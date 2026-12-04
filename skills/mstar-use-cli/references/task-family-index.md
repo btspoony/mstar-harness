@@ -20,7 +20,7 @@ The CLI publishes each command's owning skill itself: a refusal envelope carries
 | Return a `failed`/`stopped` lifecycle to `running` on the same id under explicit operator authorization (`completed` is never reopened) | `mstar workflow reopen` |
 | Validate a coordination document before trusting or replacing it | `mstar status validate` |
 | Read the open-issue rollup; enforce a plan's findings-cleanup mode over the issues linked to it | `mstar status tech-debt`, `mstar status findings-cleanup` |
-| Initialize a fresh issue store; upgrade/import recognizable execution state and activate authority; or run staged migration, backup, activation and retirement | the `store` group (`init` / `upgrade` / `migrate` / `backup` / `activate` / `retire`) |
+| Initialize a fresh execution store; retire execution-only legacy inputs; advance the collaboration schema; or run the reviewed register migration, collaboration backup, activation and retirement | `mstar store init`, `mstar store init --discard-legacy`, `mstar store upgrade`, `mstar store migrate` / `backup` / `activate` / `retire` |
 | Recover from an unsupported or discarded execution store | recover work items from Git and collaboration, then `mstar store init` (execution state is never imported, exported or restored) |
 | Read/write/list/delete retained persisted documents (`review` / unrelated `json`); the `residuals` kind refuses and the root/snapshot kinds are outside this surface | `mstar persist get`, `mstar persist write`, `mstar persist list`, `mstar persist delete` |
 | Launch argv under a fresh local execution identity; recover a stopped coordinator or explicitly named plan owner (never resume) | `mstar session run`, `mstar session recover` |
