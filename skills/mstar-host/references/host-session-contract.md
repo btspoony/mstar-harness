@@ -25,7 +25,7 @@ At each phase transition the primary PM refreshes session todos before the next 
 
 ## Host hooks
 
-Shared lifecycle skills name **host-agnostic anchors** — named moments at which the active host obliges the PM to run a host-defined coordinator action. The anchor vocabulary is frozen and carries no host identity: tool names, exact parameters, prerequisites, refusal codes, native settings and auto-trigger scope live **only** in `references/<host>.md`.
+Shared lifecycle skills name **host-agnostic anchors** — named moments at which the active host obliges the PM to run a host-defined coordinator action. The anchor vocabulary is frozen and carries no host identity: tool names, exact parameters, prerequisites, refusal codes, native settings and auto-trigger scope live **only** in the active host's reference tree (`references/<host>.md` or a host-owned reference that file names).
 
 | Anchor | Moment |
 |--------|--------|

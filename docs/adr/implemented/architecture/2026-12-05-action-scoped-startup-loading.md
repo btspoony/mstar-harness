@@ -18,6 +18,8 @@ Morning Star uses a **startup kernel plus action-scoped references**.
 - PM required reading is triggered by the owning action: dispatch, phase gate, first implement, SDD, QC, acceptance, parallel checkout, iteration/host hook, CLI or version drift.
 - Host runtime detail is loaded for runtime diagnosis, MCP/session identity, model handoff, Phase-2 or a host-hook anchor, not for ordinary entry.
 - Leaf audit and plan/documentation contracts load only for those assignment modes.
+- Mechanical path rules use `mstar path resolve` and engine resolvers as their executable carrier; detailed `.mstarc`, corpus candidate chains and the engine-absent fallback live in `mstar-conventions/references/path-resolution.md`.
+- Repeated `Load order` boilerplate is collapsed to core-first plus action-specific prerequisites; the lead/direct Boot chain remains owned only by `mstar-harness-core/references/entry-contract.md`.
 - Lifecycle loops, state transitions, Done ownership, merge policy and host-hook semantics are unchanged.
 
 The old section titles remain concise navigation anchors where callers cite them; each anchor points to the canonical reference rather than duplicating the contract.
@@ -33,6 +35,6 @@ The old section titles remain concise navigation anchors where callers cite them
 
 - Startup bytes fall substantially while the canonical corpus retains the same obligations.
 - A task can pay an extra navigation hop before operational detail. The action-load tables and exact section pointers make that hop explicit.
-- Under-loading is possible if an entry omits a trigger. Static closure/reference checks and the action matrix are the correctness controls; paired model evaluation remains the efficacy control.
+- Under-loading is possible if an entry omits a trigger. Static closure/reference checks and the action-load tables are the correctness controls; paired model evaluation remains the efficacy control.
 - Model efficacy is **insufficient evidence** until the evaluation harness materializes distinct arms. Passing lint establishes correctness only.
 - Future startup additions must place a rule in the kernel only when every entry needs it; otherwise the rule belongs in an action-scoped reference with a named trigger.

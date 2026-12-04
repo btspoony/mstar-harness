@@ -5,7 +5,7 @@ description: "Dispatch gates: PM-only leaf dispatch, executor/delegation identit
 
 ## Load order（必读顺序）
 
-**首次 Read 本 skill 前：必须先 Read `mstar-harness-core`（SKILL.md）。** 同仓 worktree、QC/PM Acceptance 检出字段 → **`mstar-branch-worktree`**。冲突时 **以 `mstar-harness-core` 为准**。
+Read `mstar-harness-core` first. Same-repo worktree and QC/PM Acceptance checkout → `mstar-branch-worktree`.
 
 ## 🚨 承接方：如果你是 leaf executor，先读本节！（身份锁 + 反递归红线）
 

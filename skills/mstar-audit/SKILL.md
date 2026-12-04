@@ -9,7 +9,7 @@ A read-only advisory skill that discovers what is worth doing in a codebase and 
 
 ## Load Order
 
-**Before first Read:** `mstar-harness-core` → `mstar-conventions` (path symbols, incl. `{REVIEW_DIR}`). On conflict, **`mstar-harness-core` wins**.
+Read `mstar-harness-core` first; resolve `{REVIEW_DIR}` through `mstar-conventions` / `mstar path resolve`.
 
 ## Hard Rules (Read-Only)
 

@@ -17,6 +17,10 @@ Plan mode: read **`omp-plan-mode-bridge.md`** when `/plan`, plan-yolo, or plan-m
 
 Runtime/upgrade, MCP delivery, in-process gates, model handoff, Phase-2 observation, coordinator identity and host-hook declarations → **`references/omp-runtime.md`**. Read only the section required by runtime diagnosis, MCP/session identity, model handoff, Phase-2 or a host-hook anchor.
 
+## Host hooks
+
+The four required OMP declarations → **`references/omp-runtime.md` § Host hooks**. Read that section at a shared anchor; this forwarding section preserves the lookup without loading runtime details during startup.
+
 ## Skill loading
 
 An entry is skill-form (**`/skill:pm`** or the `pm` skill → lead; **`/skill:drt`** or the `drt` skill → a direct entry) or command-form (`/<name>`: `/iteration-*` lead, `/amazing-*` direct); invoke it, then follow the Boot chain in `mstar-harness-core/references/entry-contract.md`. A command is never a `task` target, never a change to the declared work mode, and a direct entry is not promoted to PM orchestration. Host facts for that chain: read this omp reference; if Plan mode is active, read `omp-plan-mode-bridge.md`. Name skills in prompts and references, and prefer `skill://<name>/…` / `/skill:<name>` over absolute local paths unless maintaining this repository. Full skill-root table → `mstar-host/references/host-session-contract.md` § Skill root.

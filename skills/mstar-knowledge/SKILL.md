@@ -7,7 +7,7 @@ description: "Load for `{KNOWLEDGE_DIR}` capture at each development plan's `Don
 
 ## Load order
 
-Standalone, this skill needs nothing beyond itself and **`mstar-doc-corpus`** for document shape. When the harness is running, **`mstar-harness-core`** is the lifecycle/authorization authority and the full path chain lives in **`mstar-conventions`**; read them only in that case.
+Standalone: this skill + `mstar-doc-corpus`. Harness running: `mstar-harness-core` first; paths → `mstar-conventions`.
 
 ## Purpose
 
@@ -199,5 +199,5 @@ Inventory → assess → classify/act → document-placement check（无登记�
 | Maintain Phase 1–6 详细步骤 | `references/maintain-workflow.md` |
 | 项目知识 bootstrap（absent/stale `STRATEGY.md` / `CONCEPTS.md` / `{KNOWLEDGE_DIR}`），on demand | `references/project-knowledge-bootstrap.md` |
 
-- Only when the harness runs: **`mstar-conventions`** — 完整路径发现链与其余路径符号（`mstar-conventions/references/artifact-storage-paths.md`）
+- Only when the harness runs: **`mstar-conventions`** — 完整路径发现链与其余路径符号（`mstar-conventions/references/path-resolution.md` / `mstar-conventions/references/artifact-storage-paths.md`）
 - When the harness runs: **`mstar-artifacts`** — store.db execution rows（文档不登记；execution 行在 promotion 后经 `mstar workflow discard` 删除，`status.json` / snapshot 无读写路线且不导入；project register 仅迁移历史）

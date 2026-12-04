@@ -7,8 +7,7 @@ description: "Engine-absent execution-state boundary: without a CLI/engine, exec
 
 ## Load Order
 
-- Follow the host-selected lifecycle authority first; this archive never overrides runtime authorization and names no other `mstar-*` skill (inbound-only).
-- **条件加载**：仅当宿主**无 engine 能力**时读取本 skill —— 无 `mstar` CLI、无 engine import、engine 约束未激活。engine 约束激活（或宿主含 engine 能力）时**不加载**：engine-present 宿主以运行时 skills 的指针 + engine 校验为权威。
+Inbound-only: follow the host-selected lifecycle authority; this archive names no other `mstar-*` skill. Load only when the host has no engine capability; engine-present hosts use runtime pointers and checks.
 
 ## Scope
 

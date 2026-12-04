@@ -9,7 +9,7 @@ Host-specific **capabilities and entry behavior** for Morning Star. Process gate
 
 ## Load order
 
-**本 skill 总是在 `mstar-harness-core` 之后加载**（先 Read `mstar-harness-core` SKILL.md；宿主注入项目 `AGENTS.md` 也不跳过，见下 `## First action`）。本 skill 只适配宿主入口 / 检测 / 计划 UX；状态机与门禁以 `mstar-harness-core` 为准。
+Read `mstar-harness-core` first; this skill only adapts host entry, detection and plan UX.
 
 ## First action
 

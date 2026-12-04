@@ -9,15 +9,11 @@ Write enough to preserve the contract, then remove the reasoning transcript arou
 
 ## Load Order
 
-Read `mstar-harness-core` before the first pass — lifecycle, authorization and conflict authority. Load this skill for any passage being drafted, reviewed, trimmed or audited, on any surface: Markdown documents, code and test comments, JSDoc, module comments, prompts, descriptions, diagnostics, CLI and UI strings, agent instructions and skill bodies.
-
-Two neighbours own different tests of the same file: `mstar-skill-authoring` judges whether a skill is well formed (name, description shape, five-question body, progressive disclosure), and `mstar-coding-behavior` judges implementation behavior. Whether the prose inside is resolvable at HEAD is this skill's judgment; neither restates it. Durable knowledge documents carry three classes this file does not list — prose date stamps, machine-local paths and bilingual zh/en mixing — owned by `mstar-knowledge/references/compound-workflow.md`; where a knowledge document is in scope both lists apply, and that specific list wins on overlap.
-
-Comment necessity is the third boundary: `mstar-coding-behavior/references/comments.md` decides whether a comment should exist at all, this skill only whether its sentence resolves at HEAD.
+Read `mstar-harness-core` first. Scope and neighbouring ownership boundaries → **§ Scope** / **§ References**.
 
 ## Scope
 
-Require an explicit `scope` — paths, globs or a named artifact. When it is missing, report the missing input and stop; do not infer a repository-wide sweep or open an interview.
+Require an explicit `scope` — paths, globs or a named artifact. When it is missing, report the missing input and stop; do not infer a repository-wide sweep or open an interview. Skill structure → `mstar-skill-authoring`; implementation behavior → `mstar-coding-behavior`; comment necessity → `mstar-coding-behavior/references/comments.md`; knowledge-specific leakage → `mstar-knowledge/references/compound-workflow.md`.
 
 - Generated trees, snapshots, fixture corpora and catalogs are derivatives: change the owning source or generator template, then regenerate. Hand-editing the output is undone by the next regeneration.
 - Vendored and third-party trees are never prose targets, even inside a whole-repository scope.

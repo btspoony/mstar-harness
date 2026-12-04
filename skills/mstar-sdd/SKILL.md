@@ -5,7 +5,7 @@ description: "Subagent-driven development (SDD): file handoff, per-task implemen
 
 ## Load order
 
-**Before first Read:** `mstar-harness-core` → `mstar-dispatch-gates`. Path symbols → **`mstar-conventions`** (`{SDD_DIR}`). Plan QC after SDD → **`mstar-review-qc`**. On conflict, **`mstar-harness-core` wins**.
+Read `mstar-harness-core` + `mstar-dispatch-gates` first. Paths → `mstar-conventions`; plan QC → `mstar-review-qc`.
 
 <SUBAGENT-STOP>
 If you were dispatched as an SDD implementer or task reviewer, skip PM orchestration sections. Follow your dispatch prompt only.

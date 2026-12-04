@@ -4,11 +4,11 @@ The Boot chain loads the startup kernel: `mstar-harness-core` → `mstar-harness
 
 | Trigger | Read before acting |
 |-------|--------------------|
-| Route selection or first dispatch | `mstar-dispatch-gates`; `mstar-host` + active host reference; `mstar-conventions`; `operating-contract.md` § Host Dispatch Rule / Dispatch preconditions / PM Task Board Contract |
-| Prepare / Execute gate | `mstar-phase-gates`; `operating-contract.md` § Phase Gates / Phase Routing Pre-Flight |
-| First implement dispatch | `references/project-manager/plan-management.md` + `mstar-artifacts/references/plan-workflow-lifecycle-contract.md`; `operating-contract.md` § Dispatch preconditions |
+| Route selection or first dispatch | `mstar-dispatch-gates`; `mstar-host` + active host reference; `mstar-conventions`; `references/project-manager/operating-contract.md` § Host Dispatch Rule / Dispatch preconditions / PM Task Board Contract |
+| Prepare / Execute gate | `mstar-phase-gates`; `references/project-manager/operating-contract.md` § Phase Gates / Phase Routing Pre-Flight |
+| First implement dispatch | `references/project-manager/plan-management.md` + `mstar-artifacts/references/plan-workflow-lifecycle-contract.md`; `references/project-manager/operating-contract.md` § Dispatch preconditions |
 | `Execution mode: sdd` | `mstar-sdd` |
-| QC dispatch / findings | `mstar-review-qc`; `operating-contract.md` § Non-Bypass Constraints / PM-Specific NEVER Rules / QC / Findings / Plan Lifecycle |
+| QC dispatch / findings | `mstar-review-qc`; `references/project-manager/operating-contract.md` § Non-Bypass Constraints / PM-Specific NEVER Rules / QC / Findings / Plan Lifecycle |
 | PM Acceptance | `references/project-manager/acceptance.md` |
 | Parallel implement or checkout alignment | `mstar-branch-worktree` |
 | Iteration or host-hook anchor | `mstar-iteration`; `mstar-host/references/host-session-contract.md` § Host hooks; active host runtime reference (omp: `mstar-host/references/omp-runtime.md`) |
@@ -86,13 +86,13 @@ Pick one `Primary` route per Assignment; attach additional gates as needed.
 
 Detailed conflict priority and dev allocation → `references/project-manager/routing-and-dev-allocation.md`.
 
-**Dev spread default, non-bypass constraints, dispatch rules, phase gates, Task Board, QC lifecycle and report formats:** `operating-contract.md`. Read the owning section at the action named in the table above.
+**Dev spread default, non-bypass constraints, dispatch rules, phase gates, Task Board, QC lifecycle and report formats:** `references/project-manager/operating-contract.md`. Read the owning section at the action named in the table above.
 
 ---
 
 ## Operating contract
 
-`operating-contract.md` is the canonical home for the PM rules that are not identity or startup routing. It carries the original non-bypass constraints, host dispatch rule, PM-specific NEVER rules, phase gates, pre-flight checks, dispatch preconditions, Task Board contract, QC/findings lifecycle and report formats.
+`references/project-manager/operating-contract.md` is the canonical home for the PM rules that are not identity or startup routing. It carries the original non-bypass constraints, host dispatch rule, PM-specific NEVER rules, phase gates, pre-flight checks, dispatch preconditions, Task Board contract, QC/findings lifecycle and report formats.
 
 ---
 

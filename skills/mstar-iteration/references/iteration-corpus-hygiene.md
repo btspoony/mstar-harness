@@ -25,7 +25,7 @@
 ## Cross-links after edits
 
 1. Check that compass and affected plans point to the retained prototype revision and genuine confirmation/autonomous disposition, and that formal criteria/constraints do not contradict it. Material design changes return to `phase-1-prepare.md` §1.2.5; stale approval cannot close the corpus.
-2. Apply the existing metadata rules; README files are optional prose, not required registration tables (`mstar-conventions` § 字段权威 / Markdown 索引退役). Prototype traceability uses existing `iteration_refs`; never `primary_spec`/`spec_refs`.
+2. Apply the existing metadata rules; README files are optional prose, not required registration tables (`mstar-artifacts` field authority; `mstar-conventions` § Markdown 索引退役). Prototype traceability uses existing `iteration_refs`; never `primary_spec`/`spec_refs`.
 3. Check all §1.3 markers and Open Questions, not only writing-owned ones. An omitted specialist's product/technical gap returns to PM for re-selection, never silent deletion or reassignment to evade a round. §1.6 owns reporting and lock criteria.
 
 ## Done signals

@@ -18,7 +18,7 @@ description: "PM entry: force `project-manager` orchestration when the user invo
 
 ## Load Order
 
-The Boot chain above is this entry's load order; contract fields, mode table, naming rule and direct exit artifacts → **`mstar-harness-core/references/entry-contract.md`**.
+The `## Entry` Boot chain is authoritative; contract fields and exit semantics → **`mstar-harness-core/references/entry-contract.md`**.
 
 ## Workflow
 

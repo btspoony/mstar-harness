@@ -5,14 +5,14 @@ description: "Use when aligning work to an existing baseline (prototype, design 
 
 ## Load Order
 
-**Before the first Read of this skill: Read `mstar-harness-core` (SKILL.md)** — lifecycle, authorization, and conflict authority. The design contract, when the baseline *is* a written contract, is owned by `mstar-design-md`; this skill assumes an authoritative baseline exists and defers that contract's authority and sync direction to it; this skill does not restate those.
+Read `mstar-harness-core` first. Design-contract authority → `mstar-design-md`; load only the action-specific prerequisites below.
 
 | Also Read | When |
 |-----------|------|
 | `mstar-design-md` | any difference touches tokens, completeness levels, light/dark, or the baseline-vs-document authority rule |
 | `mstar-coding-behavior` | the round ends in code changes rather than document changes |
 
-On conflict, **`mstar-harness-core` wins**; on a design-contract question, `mstar-design-md` wins.
+On conflict, `mstar-harness-core` wins; on a design-contract question, `mstar-design-md` wins.
 
 ## Scope
 

@@ -7,15 +7,9 @@ description: "Use only when the user explicitly starts a review→fix loop on an
 
 ## Load Order
 
-1. `mstar-harness-core` — lifecycle and authorization authority.
-2. `mstar-audit`, `pr` variant → `mstar-audit/references/pr-review.md` — review execution, re-review, verdict synthesis, posting and archival contracts.
-3. `mstar-roles` → `mstar-roles/references/project-manager/pr-delivery.md`「Fix boundary」/「Push cadence」 — iteration fix-worktree discipline and push cadence; its delivery merge-back rules apply only to an iteration PR.
-4. `mstar-branch-worktree` — checkout authorization and the three-domain write table.
-5. `mstar-dispatch-gates` — Assignment fields, writable dispatch and leaf boundaries.
+Read `mstar-harness-core` first, then the required set: `mstar-audit` (`pr` variant → `mstar-audit/references/pr-review.md`), `mstar-roles/references/project-manager/pr-delivery.md`, `mstar-branch-worktree`, `mstar-dispatch-gates`.
 
-Optional external review-seat channel (not part of the required reading order) — the channel reference under References applies only when this session can load a terminal-agent skill whose own availability check passes and the host maps to an agent it can start; the default path above stays complete without it.
-
-The project-manager orchestrates; implementers fix; review seats remain read-only. Loading the review variant does not authorize its seats to implement fixes.
+The external review-seat channel is optional; the default path stays complete without it. PM orchestrates, implementers fix, review seats remain read-only.
 
 ## Scope
 

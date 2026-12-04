@@ -121,8 +121,3 @@ Global engineering invariants → **`references/execution-contract.md` § Engine
 验收仍模糊、评审冲突、重复失败、根因不可收敛 → 升级报告（状态、方案、推荐路径）。
 
 **专题 skill**（规则在各自 `SKILL.md`）：`mstar-phase-gates`、`mstar-branch-worktree`、`mstar-artifacts` 等 — 见上表索引。
-
-## References
-
-- When resolving Mode / View / Boot or direct exit → `references/entry-contract.md`
-- When routing, verifying, aligning versions or doing engineering work → `references/execution-contract.md`
