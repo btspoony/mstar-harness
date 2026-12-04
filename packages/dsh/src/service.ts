@@ -75,6 +75,7 @@ export class DshMstar extends Service {
    * engine `validateStatus` = `validateStatusV2`; a v1 document fails with
    * `status.migration-required` carrying the file-era retirement and
    * reviewed register-migration routes).
+   * see docs/specs/architecture/store-authority.md
    * @param docOrPath - parsed v2 status document or path to a status.json file.
    */
   validateStatus(docOrPath: StatusV2Doc | string): GateResult {

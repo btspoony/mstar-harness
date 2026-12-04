@@ -750,6 +750,7 @@ export function resolveReadWorkflow(harnessDir: string, hint?: SessionHint): Wor
   const harnessArg = `'${harnessDir.replace(/'/g, "'\\''")}'`
   // `store init` is create-only, so it is named only for a fresh workspace or
   // beside --discard-legacy — never as the route for an initialized store.
+  // see docs/specs/architecture/store-authority.md
   const recovery =
     `a file-era tree retires execution-only history with \`mstar store init --discard-legacy --harness ${harnessArg}\` ` +
     `(it publishes a fresh collaboration lane, or reuses this checkout's ACTIVE one); inputs that also hold a project ` +
