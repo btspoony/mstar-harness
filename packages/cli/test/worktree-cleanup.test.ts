@@ -2590,8 +2590,8 @@ describe("mstar worktree cleanup — ACTIVE execution authority", () => {
  * every store read refuse". The row is built through the public cutover — a
  * stopped historical snapshot imported by `store upgrade` — and differs from a
  * canonical completion in exactly ONE member. The baseline is taken first; a
- * genuinely invalid value still refuses and is repaired through the documented
- * backup-preview/restore route.
+ * genuinely invalid value still refuses; repair is the retained one — preserve
+ * the bytes and initialize a fresh execution store from Git.
  * ------------------------------------------------------------------------ */
 
 function legacyCleanup(root: string, workflowId: string, extra: string[] = []): RunResult {
@@ -2659,11 +2659,8 @@ function corruptStoredReviewBase(root: string, workflowId: string, planId: strin
 }
 
 describe("mstar worktree cleanup — a legacy completion without a review base", () => {
-  test("a null review_base keeps cleanup available; an invalid one refuses without deleting and is repaired through the backup restore", async () => {
+  test("a null review_base keeps cleanup available; an invalid one refuses without deleting and is repaired by a fresh execution store", async () => {
     const fx = await basicFixture("mstar-cleanup-legacy-review-base-", true);
-    // The recovery verbs are refused when their target IS the invocation's
-    // control root, so they are invoked from a directory with no control root.
-    const neutral = tmpRoot("mstar-cleanup-neutral-");
     try {
       const handoff = completedHandoff("feature/done-a", fx.doneWt, fx.deliveryWt);
       updateWorkflow(fx.root, "wf-1", (snapshot) => {
@@ -2682,16 +2679,9 @@ describe("mstar worktree cleanup — a legacy completion without a review base",
       expect(envelope(dry).status).toBe("ok");
       expect(decisionRows(dry)).toContain(`remove | worktree | ${fx.doneWt} | cleanup.remove.merged`);
 
-      const point = join(fx.root, "legacy-recovery-point.db");
-      const backup = runCli(["store", "backup", "--harness", fx.root, "--out", point], fx.root);
-      expect(backup.exitCode, backup.stdout).toBe(0);
-      const backupReceipt = (JSON.parse(backup.stdout) as { data?: { manifestPath?: string; execution?: { backupPath?: string } } }).data;
-      const executionImage = backupReceipt?.manifestPath && backupReceipt.execution?.backupPath
-        ? join(dirname(backupReceipt.manifestPath), backupReceipt.execution.backupPath)
-        : undefined;
-      expect(typeof executionImage).toBe("string");
-      expect(existsSync(executionImage as string)).toBe(true);
+      const storePath = storeDbPath({ harnessDir: fx.root });
       corruptStoredReviewBase(fx.root, "wf-1", "plan-a", "not-a-git-object-id");
+      const corruptBytes = readFileSync(storePath);
 
       const refused = legacyCleanup(fx.root, "wf-1", ["--apply"]);
       expect(refused.exitCode).toBe(1);
@@ -2699,44 +2689,48 @@ describe("mstar worktree cleanup — a legacy completion without a review base",
       expect(envelope(refused).code).toBe("store.corrupt");
       expect(message(refused)).toContain("execution_plans(wf-1,plan-a).coordination_json");
       expect(message(refused)).toContain("review_base");
-      // The refusal names the executable repair, not just the blocker.
-      const refusedRecovery = (JSON.parse(refused.stdout) as { details?: { recovery?: unknown } }).details?.recovery;
-      expect(typeof refusedRecovery).toBe("string");
-      expect(String(refusedRecovery)).toContain("mstar store execution restore-preview --harness");
-      expect(String(refusedRecovery)).toContain("mstar schema --command store.execution.restore");
-      expect(String(refusedRecovery)).toContain("--preview <preview> --operator <name> --authorization <ref>");
-      expect(message(refused)).toContain("mstar store execution restore-preview --harness");
-      // Nothing was removed by the refusal.
+      // The refusal names the RETAINED recovery: the bytes stay evidence and a
+      // fresh clone initializes a new execution store. Execution state is
+      // disposable, so naming a restore verb would advertise a dead route.
+      const refusedRecovery = String((JSON.parse(refused.stdout) as { details?: { recovery?: unknown } }).details?.recovery);
+      expect(refusedRecovery).toContain("Preserve the store.db exactly where it is");
+      expect(refusedRecovery).toContain("mstar harness scaffold");
+      expect(refusedRecovery).toContain("mstar store init");
+      expect(refusedRecovery).not.toContain("store execution");
+      expect(message(refused)).not.toContain("store execution");
+      // Nothing was removed by the refusal, and its bytes are untouched evidence.
       expect(git(["worktree", "list", "--porcelain"], fx.root).split("\n")).toContain(`worktree ${fx.doneWt}`);
       expect(git(["for-each-ref", "refs/heads/feature/done-a"], fx.root)).not.toBe("");
+      expect(readFileSync(storePath).equals(corruptBytes)).toBe(true);
 
-      // The documented recovery: preview the recovery point, then restore it.
-      const previewPath = join(fx.root, "legacy-recovery-preview.json");
-      const preview = runCli(
-        ["store", "execution", "restore-preview", "--harness", fx.root, "--backup", executionImage as string, "--out", previewPath],
-        neutral,
-      );
-      expect(preview.exitCode, preview.stdout).toBe(0);
-      expect(envelope(preview).status).toBe("ok");
-      const receipt = runCli(
-        [
-          "store", "execution", "restore", "--harness", fx.root, "--preview", previewPath,
-          "--operator", "cleanup-fixture", "--authorization", "fixture-legacy-row-accepted",
-          "--out", join(fx.root, "legacy-recovery-receipt.json"),
-        ],
-        neutral,
-      );
-      expect(receipt.exitCode, receipt.stdout).toBe(0);
-      expect(envelope(receipt).status).toBe("ok");
-
-      // The restored row reads back with its legacy value, and cleanup proceeds.
-      expect((await storedCleanupCompletion(fx.root, "wf-1", "plan-a"))?.review_base).toBeNull();
-      const applied = legacyCleanup(fx.root, "wf-1", ["--apply"]);
-      expect(applied.exitCode, applied.stdout).toBe(0);
-      expect(git(["worktree", "list", "--porcelain"], fx.root).split("\n")).not.toContain(`worktree ${fx.doneWt}`);
-      expect(git(["for-each-ref", "refs/heads/feature/done-a"], fx.root)).toBe("");
+      // The retained recovery: a disposable execution store is rebuilt through
+      // the documented scaffold → init sequence. Long-term state is the Git
+      // branches/worktrees above; the corrupt file stays untouched evidence.
+      const freshHome = tmpRoot("mstar-cleanup-fresh-store-");
+      try {
+        const freshRoot = join(freshHome, "repo");
+        mkdirSync(freshRoot, { recursive: true });
+        git(["init", "-q"], freshRoot);
+        git(["config", "user.email", "cleanup-test@example.com"], freshRoot);
+        git(["config", "user.name", "Cleanup Test"], freshRoot);
+        // Its own local repository identity, unique per run: a second checkout
+        // claiming THIS fixture's published authority is the stale-binding case,
+        // not recovery.
+        writeFixtureRepoId(freshRoot);
+        writeFileSync(join(freshRoot, "base.txt"), "base\n");
+        git(["add", "-A"], freshRoot);
+        git(["commit", "-q", "-m", "base commit"], freshRoot);
+        const scaffold = runCli(["harness", "scaffold", freshRoot], freshRoot);
+        expect(scaffold.exitCode, scaffold.stdout).toBe(0);
+        const fresh = runCli(["store", "init", "--harness", freshRoot], freshRoot);
+        expect(fresh.exitCode, fresh.stdout).toBe(0);
+        expect((JSON.parse(fresh.stdout) as { data?: { authorityState?: string } }).data?.authorityState).toBe("active");
+      } finally {
+        rmSync(freshHome, { recursive: true, force: true });
+      }
+      // The original checkout keeps its bytes exactly where they were.
+      expect(readFileSync(storePath).equals(corruptBytes)).toBe(true);
     } finally {
-      rmSync(neutral, { recursive: true, force: true });
       rmSync(fx.root, { recursive: true, force: true });
     }
   }, 60000);
