@@ -6,6 +6,12 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [5.2.1] - 2026-12-04
+
+- Version alignment with harness **5.2.1** (no OpenCode package API change).
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **5.2.1**.
+
 ## [5.2.0] - 2026-12-04
 
 - Version alignment with harness **5.2.0** (no OpenCode package API change).

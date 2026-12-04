@@ -6,6 +6,30 @@
 
 ## [Unreleased]
 
+## [5.2.1] - 2026-12-04
+
+### Breaking
+
+- **执行状态只保留 active working set。** 新的执行存储只创建活跃工作集——workflow、plan、session、lease、当前输入、in-flight 操作回执、projection、host state 与 discard ledger。唯一的迁移行改名为 `execution-base-active-only`；记录为旧 `execution-base` 世代的存储按 `store.schema-unsupported` 拒绝，不再被读取或升级。由于 `store init` 是 create-only，恢复流程先用兼容版本完成 collaboration 数据交接、确认该文件不再持有 collaboration 数据，再移走或删除旧文件并运行全新的 `mstar store init`（或改用全新 clone）。
+- **执行恢复能力已删除。** `store execution export|restore-preview|restore`、`store upgrade` 的执行部分、`store backup --pre-cutover` 以及 file-era 执行导入全部移除。`store upgrade --operator <name>` 只推进或按需建立 collaboration lane，`store backup --out` 只发布经验证的 collaboration 镜像，`store init --discard-legacy` 通过 `legacy_input_retirement` ledger 退役执行时代输入。
+- **明确四条权威通道。** Git 拥有受版本控制的文档；`local`/`mirror` 下 collaboration lane 拥有 issue、milestone 与 project identity；`remote` 下由绑定的 provider 拥有，lane 只是经验证的 observation cache 与 outbox；执行存储只保存可丢弃的活跃工作集。
+
+### Added
+
+- 在 `mstar-skill-authoring` 新增**agent 文本载体阶梯**：每条要求都上升到其最强载体（可执行约束、已验证的 canonical 链接、判断散文），且只有通过变异探针、HEAD 已验证链接或针对无独立义务文本的 no-op 探针才允许删除散文。
+- 新增 `references/agent-text-ablation.md` 并由父 skill 引用；将决策与代价记入 ADR，并在评测 harness 真正物化对照臂之前，把 paired 效果结论保持为 `insufficient evidence`。
+- 新增 **`/codebase-skills-improve [path|subsystem] [dry-run]`**：`prompt-engineer` 下的薄 `direct · writable` 入口，审计 agent 可见文本，编辑前公布验收标准、以 `AC | Evidence | Result` 表收口，并指向方法论而非复制它。
+- **终态执行只有在晋升之后才能丢弃。** `mstar workflow discard --workflow <id> --reason <text>` 在一个事务内删除 `completed`、`failed` 或 `stopped` 生命周期的 plan、session、input、lease 与操作回执，且必须先重读该类型在 close 时已经证明的晋升事实：iteration 要求所有 plan 行为 `Done` 并带 QC + acceptance 记录，已完成的 development plan 要求已记录的交付证据，verification plan 要求已登记的 `completion_policy`，而 failed/stopped 生命周期不作晋升要求。拒绝信息会指出缺失项与恢复方式——`workflow.discard-not-terminal`、`workflow.discard-promotion-missing`（`details.missing[]`）、`workflow.discard-composite-open`、`workflow.discard-unknown`、`execution.header-revision-conflict`。
+- **终态交付缺口只有一种修复方式。** `mstar workflow evidence --workflow <id> --file <absolute-json> --reason <text>` 仅在已完成的 development header 上补写缺失的 `delivery.compound`（以及可选的 `merge`），并受终态 header revision CAS 约束：header 保持 `completed`，不改写任何 plan 行，并写入可审计回执。其他缺口一律按 `workflow.evidence-terminal-refused` 拒绝，`details.cause: "unrepairable"`，维持“保留证据并升级处理”；运行中的生命周期以 `details.cause: "not-terminal"` 拒绝。
+- **丢弃以自己的回执实现重放。** 删除与回执在同一事务提交，因此完全相同的重试会重放已记录的结果，而不同的 operation id 会得到 `workflow.discard-unknown`。`mstar worktree cleanup` 对仍可读的终态执行行改为提示 discard 路径，而不是要求原样保留。
+- **权威模型由夹具端到端证明。** 新增的确定性 engine 与 CLI 夹具证明：文档修改无需登记即可通过直接发现生效；Git input pin 可以校验或报告漂移；全新 clone（`store collaboration adopt` → `harness scaffold` → `store init`）读到同样的文档、issue 与 milestone，且不含执行历史、不读取执行备份。删除已晋升的终态 workflow 后，所有长期读取保持不变。
+- **skill、文档与 ADR 统一到同一模型。** skill、specs、knowledge 页面与 dsh README 统一描述四条权威通道与 discard 路径，取代已退役的 catalog 登记与执行恢复指引；基线 ADR 移入 `implemented`，catalog 权威记录归档并建立双向 supersession 链接，single-store-upgrade 记录因其描述的升级机制已被移除而归档。
+- 新增 `bun run build`，按依赖顺序串行构建所有包与已提交的 hooks。
+
+### 版本对齐
+
+- 提升 monorepo 根、`@mstar-harness/opencode`、`@mstar-harness/opencode-v2`、`@mstar-harness/cli`、`@mstar-harness/engine`、`@mstar-harness/dsh`、Cursor/Codex/Kimi/ZCode/omp/Claude 插件清单、便携式 Agent Plugins 清单及两份 marketplace 清单：**→ 5.2.1**。
+
 ## [5.2.0] - 2026-12-04
 
 ### Breaking

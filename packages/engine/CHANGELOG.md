@@ -6,6 +6,38 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [5.2.1] - 2026-12-04
+
+### Breaking
+
+- **Execution state is active-only.** A fresh execution store creates only the active working set — workflows, plans, sessions, leases, current inputs, in-flight operation receipts, projections, host state and the discard ledger. Its single migration row is `execution-base-active-only`; a store recorded as the retired `execution-base` generation refuses `store.schema-unsupported` and is not read or upgraded. Because `store init` is create-only, recovery preserves any collaboration rows through a compatible cutover, confirms the file owns none, then moves or removes the retired file and runs a fresh `mstar store init` (or continues from a fresh clone).
+- **Execution recovery is gone.** `store execution export|restore-preview|restore`, the execution half of `store upgrade`, `store backup --pre-cutover` and file-era execution import no longer exist. `store upgrade --operator <name>` advances an admitted older collaboration lane or establishes it when absent, `store backup --out` publishes only the verified collaboration image, and `store init --discard-legacy` retires execution-era inputs through the `legacy_input_retirement` ledger.
+- **Four authority lanes, stated explicitly.** Git owns tracked documents; the collaboration lane owns issues, milestones and project identity under `local`/`mirror`; the bound provider owns them under `remote`, where the lane is a verified observation cache and outbox; the execution store holds only the disposable active working set.
+
+### Added
+
+- **Terminal execution is discarded only after promotion.** `mstar workflow discard --workflow <id> --reason <text>` deletes a `completed`, `failed` or `stopped` lifecycle's plans, sessions, inputs, leases and operation receipts in one transaction, and only after re-reading the promotion its kind already proved at close: every plan row `Done` with a QC + acceptance record for an iteration, the recorded delivery evidence for a completed development plan, a registered `completion_policy` for a verification plan, and nothing for a failed or stopped lifecycle. Refusals name the gap and its recovery — `workflow.discard-not-terminal`, `workflow.discard-promotion-missing` (`details.missing[]`), `workflow.discard-composite-open`, `workflow.discard-unknown`, `execution.header-revision-conflict`.
+- **A terminal delivery gap has exactly one repair.** `mstar workflow evidence --workflow <id> --file <absolute-json> --reason <text>` fills only a missing `delivery.compound` (plus the optional `merge`) on a completed development header, under the terminal-header revision CAS: the header stays `completed`, no plan row is rewritten and the repair writes an auditable receipt. Any other gap refuses `workflow.evidence-terminal-refused` with `details.cause: "unrepairable"` and stays preserve-and-escalate; a running lifecycle is refused with `details.cause: "not-terminal"`.
+- **A discard replays on its own receipt.** The delete and the receipt commit together, so an identical retry replays the recorded result and a different operation id answers `workflow.discard-unknown`. `mstar worktree cleanup` names the discard route for readable terminal execution rows instead of leaving them in place.
+- **The authority model is proved on fixtures.** New deterministic engine and CLI fixtures prove that a document edit is visible through direct discovery with no registration step, that a Git input pin verifies or reports drift, and that a fresh clone (`store collaboration adopt` → `harness scaffold` → `store init`) reads the same documents, issue and milestone with no execution history and no execution backup. Deleting a promoted terminal workflow leaves every long-term read unchanged.
+- **One model across skills, docs and ADRs.** Skills, specs, knowledge pages and the dsh READMEs state the four authority lanes and the discard route instead of the retired catalog registration and execution-recovery instructions; the baseline ADR moves to `implemented`, the catalog-authority record is archived with a two-way supersession link, and the single-store-upgrade record is archived because the upgrade mechanism it describes was removed.
+
+### Removed
+
+- **Dead test-support modules removed from the engine package.**
+  `store-test-runtime.ts` (320 lines) was the child-process scenario harness for
+  the minimal-upgrade suite; when that suite went, nothing bundled or imported
+  it again. `store-migration-fixtures.ts` (23 lines) built a historical schema
+  for the migration tests; the fixtures moved to the fresh schema and its only
+  export lost every caller. Neither module is imported, named by a script,
+  bundled by a test, or reachable from the package's exports — `git grep` finds
+  only changelog prose. The two headers that still described them as live now
+  say what the suites actually do.
+
+- Version alignment with harness **5.2.1**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **5.2.1**.
+
 ## [5.2.0] - 2026-12-04
 
 ### Breaking
