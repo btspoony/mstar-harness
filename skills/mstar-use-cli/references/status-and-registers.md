@@ -32,7 +32,7 @@ Complete synthetic `CaptureInput` example (adapt evidence, timestamp and semanti
 
 ## The execution authority and its historical import sources
 
-ACTIVE root/workflow/plan/merge-exclusion/session authority is `{HARNESS_DIR}/store.db` (`execution_*`), read through `mstar status validate` / `mstar plan show` and written only through public workflow/plan verbs. The files below are **read-only import/history**. `mstar store upgrade` directly reads recognized v1/v2 execution sources and preserves their original bytes; standalone `mstar migrate` staging is retired. Public persist and engine `ArtifactKind` accept `review` and `json` only.
+ACTIVE root/workflow/plan/merge-exclusion/session authority is `{HARNESS_DIR}/store.db` (`execution_*`), read through `mstar status validate` / `mstar plan show` and written only through public workflow/plan verbs. The files below are **read-only history**: execution state is active-only, so no importer reads them. Public persist and engine `ArtifactKind` accept `review` and `json` only.
 
 The two retained import files — root `{HARNESS_DIR}/status.json` and workflow `{WORKFLOW_DIR}/<workflow-id>/snapshot.json` — and what each one holds (root registry; one lifecycle's blocks) → **`mstar-project-governance`** `mstar-project-governance/references/migration-source-shapes.md`.
 
@@ -87,6 +87,10 @@ mstar workflow reopen --workflow <id> --reason <text> [--attestation <absolute-j
 ```
 
 The header keeps its identity anchors, plan rows, session rows and retained operation receipts, and the workflow re-enters the ACTIVE registry. Reopening is an explicit operator authorization: `--reason` is recorded, and the recovery-scope document is GENERATED from the reopen's own recorded facts (operator = the calling session, `authorizationRef` = the replay id, an empty `stoppedSessions` because nothing is revoked); `--attestation <absolute-json>` is an optional 1:1 override of that generated document. A supplied override is self-reported operator evidence — its structure is validated, the operator's authorization is never verified against whether the host process was running at that time. `--expect` is the closed header's terminal token; `mstar status validate` publishes that header as an identity row (`data.authority.terminalUnregistered[]`, or `data.authority.terminalAdoptions[]` for an adopted close) carrying only `id`, `status` and `revision`, never the token. Omitting `--expect` is safe: the verb reads the token from the authority and passes it as the CAS itself. The transition binds no coordinator: resume ownership afterwards through the ordinary bind/recover route.
+
+## Lifecycle discard
+
+`mstar workflow discard --workflow <id> --reason <text> [--operation <id>] [--expect <revision>]` deletes one terminal lifecycle's execution rows. The header must be `completed`/`failed`/`stopped` and unregistered; a `completed` lifecycle is deleted only after the discard re-reads the promotion its close proved (every row `Done` with a `completion` record; the close's delivery evidence for development; the registered completion policy for report-only), while `failed`/`stopped` needs none. The delete and the discard's own replay receipt commit in one transaction, so an identical retry replays and a different operation id answers `workflow.discard-unknown` once the header is gone. Git documents and collaboration work items are untouched. Refusals: `workflow.discard-not-terminal` → finish through `mstar status workflow-close`; `workflow.discard-promotion-missing` → complete the named rows or record the evidence; `workflow.discard-composite-open` → abandon the listed composite; `execution.header-revision-conflict` → re-read `status validate` and retry with its revision.
 
 ## Open items: the collaboration issue lane
 

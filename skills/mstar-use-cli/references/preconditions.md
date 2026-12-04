@@ -10,7 +10,7 @@ Commands that touch harness state resolve a harness directory first. The root is
 
 - `harness_dir` is retired: a `.mstarc` may still declare it, the value is parsed and ignored, and the root stays `<main>/.mstar`. No file edit is required.
 - `MSTAR_HARNESS_DIR` is retired: the value is read and ignored, never selects a root, and needs no `unset`.
-- `.agents/`, `.plans/` and `plans/` are never probed or adopted; a repository whose only harness is one of them is not an error — it simply resolves no harness root. `mstar harness scaffold` (then `mstar store upgrade` for an existing store) is how a root comes into existence.
+- `.agents/`, `.plans/` and `plans/` are never probed or adopted; a repository whose only harness is one of them is not an error — it simply resolves no harness root. `mstar harness scaffold` is how a root comes into existence; `mstar store init` then creates the active execution store.
 - A CLI process outside any Git work tree names the root with `--harness <absolute .mstar>`; without it the command refuses and names both recoveries.
 
 A linked checkout resolves the main worktree's `.mstar`; its own `.mstarc` is a tracked copy whose layout declaration does not move the root.
@@ -52,7 +52,7 @@ Git-derived checks derive the main worktree, the branch and clean-state facts fr
 
 ## 4. Identity and the execution authority
 
-A harness has two separate authority records in two domains: the collaboration lane's `collaboration_meta.authority_state` governs issue, milestone and project-identity operations, while the execution store's `execution_meta.authority_state` selects the coordination route. Use `mstar status validate` to discriminate the execution route. Its `state` is `active`, `legacy`, or `unreadable`. Only `active` supports normal coordinated operations; for `legacy`, the supported one-command upgrade is `mstar store upgrade --operator <name>`, which opens or creates the store and imports recognizable execution records; `unreadable` reports what could not be read and how to make it readable.
+A harness has two separate authority records in two domains: the collaboration lane's `collaboration_meta.authority_state` governs issue, milestone and project-identity operations, while the execution store's `execution_meta.authority_state` selects the coordination route. Use `mstar status validate` to discriminate the execution route. Its `state` is `active`, `legacy`, or `unreadable`. Only `active` supports normal coordinated operations; `legacy` and `unreadable` are never upgraded — recover work items from Git and collaboration and initialize a fresh store with `mstar store init`.
 
 On `active`, writes use the independently acquired caller identity, the addressed scope's full execution token, and an operation id. The session reference names a stored session row; it is not a bearer credential.
 

@@ -24,7 +24,7 @@ The description-driven commands follow the same convention: a missing **required
 
 Diagnostics go to stderr in every case; a check that prints a rollup (the tech-debt rollup) puts it on stdout.
 
-A check that reads the execution authority or the collaboration issue lane refuses `store.not-initialized` (exit `1`) when the control root has no store. The refusal names the two bootstrap paths: an empty workspace runs `mstar harness scaffold` then `mstar store init`; a workspace holding historical file state runs `mstar store upgrade` to import it. A workspace that needs no execution authority uses conversation tracking (no-plan mode) instead of creating a store.
+A check that reads the execution authority or the collaboration issue lane refuses `store.not-initialized` (exit `1`) when the control root has no store. The refusal names the two bootstrap paths: an empty workspace runs `mstar harness scaffold` then `mstar store init`; a workspace holding execution-era historical files retires them with `mstar store init --discard-legacy` (execution state is never imported). A workspace that needs no execution authority uses conversation tracking (no-plan mode) instead of creating a store.
 
 ## Command index
 

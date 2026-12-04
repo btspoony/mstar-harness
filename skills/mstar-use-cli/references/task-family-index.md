@@ -45,7 +45,8 @@ The CLI publishes each command's owning skill itself: a refusal envelope carries
 | Scaffold the audit review report; run static security checks | `mstar audit scaffold`, `mstar audit secret-scan`, `mstar audit supply-chain` |
 | PR-review arithmetic, report path (`--reviews-dir`, default the resolved `{REVIEW_DIR}`), saved-report validation, worktree setup | `mstar pr-review tally`, `mstar pr-review report-path`, `mstar pr-review validate-report`, `mstar pr-review worktree-setup` |
 | Bootstrap a harness directory | `mstar harness scaffold` |
-| Recover a workspace holding recognized v1/v2 execution sources; standalone file-staging `migrate` is retired | `mstar store upgrade` |
+| Recover a workspace holding execution-era inputs; execution state is never imported | `mstar store init --discard-legacy` (retire the inputs, then create the fresh store) |
+| Discard a terminal workflow's execution rows after its close proved promotion | `mstar workflow discard` |
 | Discover one command or payload contract | `mstar schema` |
 | Draft an offline redacted issue report | `mstar report` |
 
