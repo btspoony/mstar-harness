@@ -263,6 +263,7 @@ async function workflowRefusedNext(
   if (code === "workflow.evidence-terminal-refused") {
     // Only a still-ACTIVE header has a mutating continuation; every terminal
     // gap is preserve-and-escalate and offers no next command.
+    // see packages/engine/src/execution-discard.ts
     return details?.cause === "not-terminal"
       ? scopedNext([["mstar", "workflow", "evidence", "--workflow", workflow, "--file", "<absolute-json>"]], call)
       : undefined;
@@ -382,6 +383,7 @@ async function workflowRefusedNext(
   if (code === "execution.header-revision-conflict") {
     // Both terminal-header verbs take the same positive revision CAS; the retry
     // that drops it lets the guard derive the current revision.
+    // see packages/engine/src/execution-discard.ts
     return scopedNext([id === "workflow.discard"
       ? ["mstar", "workflow", "discard", "--workflow", workflow, "--reason", "<text>"]
       : ["mstar", "workflow", "adopt-terminal", "--workflow", workflow, "--reason", "<text>"]], call);

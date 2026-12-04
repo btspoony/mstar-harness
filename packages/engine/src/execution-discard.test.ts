@@ -21,7 +21,7 @@ function header(overrides: Partial<WorkflowSnapshot> = {}): WorkflowSnapshot {
   };
 }
 
-/** A plan lifecycle registered as a development delivery with complete evidence. */
+/** A plan lifecycle registered as a development delivery with complete evidence; see packages/engine/src/workflow.ts. */
 function development(overrides: Partial<WorkflowSnapshot> = {}): WorkflowSnapshot {
   return header({
     delivery_kind: "development",
@@ -39,7 +39,7 @@ function reportOnly(overrides: Partial<WorkflowSnapshot> = {}): WorkflowSnapshot
   });
 }
 
-/** A row the close completed: Done with the recorded QC and acceptance evidence. */
+/** A row the close completed: Done with the recorded QC and acceptance evidence; see packages/engine/src/execution-discard.ts. */
 function doneRow(id = "1a"): PlanRow {
   return {
     id,
@@ -58,7 +58,7 @@ function row(status: string, id = "1a"): PlanRow {
   return { id, status };
 }
 
-/** A row in any status that already carries the completion record the close writes. */
+/** A row in any status that already carries the completion record the close writes; see packages/engine/src/execution-discard.ts. */
 function rowWithCompletion(status: string, id = "1a"): PlanRow {
   const completed = doneRow(id);
   return { ...completed, status };

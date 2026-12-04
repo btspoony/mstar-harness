@@ -879,6 +879,7 @@ export type { WorkflowExecutionOperation } from "./execution-workflow.js";
 export { mutateExecutionWorkflow, recoverExecutionCoordinator, reopenExecutionWorkflow, workflowExecutionPolicyViolations } from "./execution-workflow.js";
 // Terminal-workflow discard: the promotion-before-delete boundary and its one
 // transactional delete.
+// see packages/engine/src/execution-discard.ts
 export type { ExecutionDiscardReceipt } from "./execution-discard.js";
 export { discardExecutionWorkflow, promotionGapDisposition, repairTerminalDeliveryEvidence } from "./execution-discard.js";
 export type {

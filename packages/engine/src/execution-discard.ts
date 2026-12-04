@@ -11,6 +11,8 @@
  *
  * Pure by construction - no store handle, no transaction, no Git read. The
  * transactional caller reads the facts and raises the returned refusal.
+ *
+ * see docs/specs/architecture/store-authority.md
  */
 import { provisionRecoveryDocument } from "./activation-provisioning.js";
 import { rowCoordinationOf, rowStatusOf } from "./coordination-transitions.js";
@@ -86,13 +88,13 @@ export type ExecutionDiscardRefusal =
 
 /** The stored facts one discard reads; every member is a plain store read. */
 export type ExecutionDiscardFacts = {
-  /** The workflow header (`execution_workflows.state_json`). */
+  /** The workflow header (`execution_workflows.state_json`); see packages/engine/src/store-db.ts. */
   header: WorkflowSnapshot;
-  /** The header's `execution_plans` rows. */
+  /** The header's `execution_plans` rows; see packages/engine/src/store-db.ts. */
   rows: readonly PlanRow[];
-  /** An `execution_registry` row still names the workflow. */
+  /** An `execution_registry` row still names the workflow; see packages/engine/src/store-db.ts. */
   registryPresent: boolean;
-  /** Operation ids of the `prepared` `execution_collaboration_intents` rows naming this workflow. */
+  /** Operation ids of the `prepared` `execution_collaboration_intents` rows naming this workflow; see packages/engine/src/collaboration-operations.ts. */
   preparedCompositeOperations: readonly string[];
 };
 
@@ -170,6 +172,8 @@ export function promotionGapDisposition(missing: readonly string[]): PromotionGa
  * The named absent promotion facts, read from what the close already stored.
  * Delivery facts come from the same rule the close consulted; the row facts are
  * the stored statuses, plus the completion record the close itself wrote.
+ *
+ * see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
  */
 function promotionMissing(header: WorkflowSnapshot, rows: readonly PlanRow[]): string[] {
   const missing: string[] = [];
@@ -179,6 +183,7 @@ function promotionMissing(header: WorkflowSnapshot, rows: readonly PlanRow[]): s
     // without a recognized kind (accepted legacy history). Discard cannot inherit
     // that silence: the deletion would take a lifecycle whose delivery never
     // declared what it was, so the kind itself is the missing fact.
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
     const kind = header.delivery_kind;
     if (kind !== "development" && kind !== "verification/report-only") {
       missing.push(
@@ -190,6 +195,7 @@ function promotionMissing(header: WorkflowSnapshot, rows: readonly PlanRow[]): s
   }
   // A development close proves its delivery block at S3; the row completion
   // record (QC + acceptance) is demanded by the iteration and report-only kinds.
+  // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
   const requiresCompletion = header.type === "iteration" || header.delivery_kind === "verification/report-only";
   for (const row of rows) {
     const name = `plans[${String(row.id ?? row.plan_id ?? "?")}]`;
@@ -197,6 +203,7 @@ function promotionMissing(header: WorkflowSnapshot, rows: readonly PlanRow[]): s
     // Independent facts: an unfinished row and a row the close never recorded are
     // two gaps, and an operator who fixes the status must not meet the second one
     // on the next attempt.
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
     if (status !== "Done") {
       missing.push(`${name}.status is ${status === "" ? "absent" : `'${status}'`}, not 'Done'`);
     }
@@ -318,6 +325,7 @@ export async function discardExecutionWorkflow(
     // registry references the header. The registry residue a terminal header
     // must not carry is deleted by `recordRootMembershipLoss`, which is also
     // the membership change that advances the root revision.
+    // see packages/engine/src/store-db.ts
     tx.db.prepare("delete from execution_inputs where workflow_id = ?").run(workflowId);
     tx.db.prepare("delete from execution_integration_leases where workflow_id = ?").run(workflowId);
     tx.db.prepare("delete from execution_sessions where workflow_id = ?").run(workflowId);
@@ -328,6 +336,7 @@ export async function discardExecutionWorkflow(
     // A terminal header holds no ACTIVE coordinator row to stop, so the
     // recovery-scope authorization is operator + reason, exactly as reopen
     // records it.
+    // see packages/engine/src/execution-workflow.ts
     const attestation = validateRecoveryAttestation(
       provisionRecoveryDocument({
         actor: callerSessionId,
@@ -373,7 +382,7 @@ export async function discardExecutionWorkflow(
   });
 }
 
-/** The addressed header, or `workflow.discard-unknown` once it has left the store. */
+/** The addressed header, or `workflow.discard-unknown` once it has left the store; see packages/engine/src/execution-store.ts. */
 function requireDiscardHeader(tx: ExecutionTransaction, workflowId: string): { revision: number; state: Record<string, unknown> } {
   try {
     return requireWorkflowState(tx, workflowId);
@@ -390,7 +399,7 @@ function requireDiscardHeader(tx: ExecutionTransaction, workflowId: string): { r
   }
 }
 
-/** The stored plan rows, merged with the coordination block `discardRefusal` reads. */
+/** The stored plan rows, merged with the coordination block `discardRefusal` reads; see packages/engine/src/execution-workflow.ts. */
 function readDiscardRows(tx: ExecutionTransaction, workflowId: string): PlanRow[] {
   return (
     tx.db
@@ -472,6 +481,7 @@ export async function repairTerminalDeliveryEvidence(
   // Only the two members the development delivery rule consults are admitted:
   // a terminal plan records no iteration delivery line, so head_ref/base_sha/
   // head_sha/delivery_close have no meaning here.
+  // see packages/engine/src/workflow.ts
   const unexpected = Object.keys(input.delivery).filter((member) => member !== "compound" && member !== "merge");
   if (unexpected.length > 0) {
     throw terminalEvidenceRefusal(
@@ -553,6 +563,7 @@ export async function repairTerminalDeliveryEvidence(
     // Per-field: a terminal repair fills only ABSENT fields. An existing merge is
     // preserved when the payload supplies just the missing compound; naming an
     // already recorded field is the overwrite this repair never performs.
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
     const overwritten = (["compound", "merge"] as const).filter(
       (member) => input.delivery[member] !== undefined && storedDelivery[member] !== undefined,
     );
@@ -567,6 +578,7 @@ export async function repairTerminalDeliveryEvidence(
     // a row status/completion record, a delivery kind or a branch anchor is
     // history/registration, so filling the block would not promote the lifecycle
     // and the honest disposition is preserve-and-escalate.
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
     const rows = readDiscardRows(tx, workflowId);
     const openGaps = promotionMissing(snapshot, rows);
     if (promotionGapDisposition(openGaps) !== "delivery-block") {
@@ -619,6 +631,7 @@ export async function repairTerminalDeliveryEvidence(
     };
     // NOT slim: the recorded snapshot is what an identical retry replays, and
     // the retention stays lifecycle-bounded (the discard prunes these later).
+    // see packages/engine/src/execution-store.ts
     writeOperationReceipt(tx, { operationId: input.operationId, requestHash, workflowId, planId: null, receipt, now });
     const { operationRecovery, ...recordedReceipt } = receipt;
     return {

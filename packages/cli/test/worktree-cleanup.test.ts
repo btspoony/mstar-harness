@@ -2659,6 +2659,7 @@ describe("mstar worktree cleanup — a legacy completion without a review base",
       expect(refusedRecovery).toContain("mstar store init");
       // The same guidance names the supported disposal of a READABLE store's
       // terminal execution rows, so an operator never edits the file instead.
+      // see packages/commands/src/families/process.ts
       expect(refusedRecovery).toContain("mstar workflow discard --workflow <id> --reason <text>");
       expect(refusedRecovery).toContain("after its promotion is proven");
       expect(refusedRecovery.indexOf("store collaboration adopt")).toBeLessThan(refusedRecovery.indexOf("mstar store init"));

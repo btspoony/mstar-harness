@@ -82,7 +82,7 @@ function recoveryOf(result: RunResult): string {
   return typeof recovery === "string" ? recovery : "";
 }
 
-/** The named promotion facts a refusal carries, read from its envelope. */
+/** The named promotion facts a refusal carries, read from its envelope; see packages/commands/src/envelope.ts. */
 function missingFacts(result: RunResult): string[] {
   const missing = envelope(result).details?.missing;
   return Array.isArray(missing) ? missing.filter((entry): entry is string => typeof entry === "string") : [];
@@ -732,7 +732,7 @@ describe("mstar workflow reopen — the explicit operator route back from a term
  * pinned separately in `packages/engine/src/execution-discard.test.ts`.
  * ------------------------------------------------------------------------ */
 
-/** The discard argv with the harness every case names. */
+/** The discard argv with the harness every case names; see packages/engine/src/execution-discard.ts. */
 function discardArgs(fixture: Fixture, extra: string[] = []): string[] {
   return ["workflow", "discard", "--workflow", WORKFLOW_ID, "--harness", fixture.harness, ...extra];
 }
@@ -746,7 +746,7 @@ interface DiscardInventory {
   operations: number;
 }
 
-/** The addressed workflow's row counts, read through its own store. */
+/** The addressed workflow's row counts, read through its own store; see packages/engine/src/store-db.ts. */
 async function executionInventory(fixture: Fixture): Promise<DiscardInventory> {
   const handle = await openStore(fixture.context, "read");
   try {
@@ -775,7 +775,7 @@ async function storedOperationIds(fixture: Fixture): Promise<string[]> {
   }
 }
 
-/** The terminal, unregistered lifecycle every completed-discard case starts from. */
+/** The terminal, unregistered lifecycle every completed-discard case starts from; see packages/engine/src/execution-discard.ts. */
 async function closedFixture(label: string): Promise<Fixture> {
   const fixture = await activeFixture(label);
   await registerAndBind(fixture);
@@ -806,6 +806,7 @@ describe("mstar workflow discard — promotion-guarded terminal cleanup", () => 
     expect(await executionInventory(fixture)).toEqual({ workflows: 0, plans: 0, sessions: 0, inputs: 0, registry: 0, operations: 1 });
     expect(await storedOperationIds(fixture)).toEqual(["discard-1"]);
     // Long-term authority is untouched by the execution delete.
+    // see docs/specs/architecture/document-corpus.md
     expect((await readCollaborationAuthority(fixture.context)).storeId).toBe(collaboration.storeId);
   }, 30_000);
 
@@ -910,6 +911,7 @@ describe("mstar workflow discard — promotion-guarded terminal cleanup", () => 
     expect(missing.some((entry) => entry.includes("completion"))).toBe(true);
     // A completion record is history on a terminal header: preserve and escalate,
     // never an ordinary plan operation.
+    // see packages/engine/src/execution-discard.ts
     expect(recoveryOf(refused)).toContain("Preserve the execution store as evidence");
     expect(recoveryOf(refused)).not.toContain("mstar plan");
     expect(jsonOf(refused).next).toBeUndefined();
@@ -923,6 +925,7 @@ describe("mstar workflow discard — promotion-guarded terminal cleanup", () => 
       expect(help).toContain(flag);
     }
     // The help names the four authority lanes; no retired lane count survives.
+    // see docs/specs/architecture/document-corpus.md
     expect(help).toContain("four authority lanes");
     expect(help).not.toContain("seven-lane");
     const schema = runCli(["schema", "--command", "workflow.discard"], fixture.root);
@@ -953,6 +956,7 @@ describe("mstar workflow discard — promotion-guarded terminal cleanup", () => 
     expect(jsonOf(repaired)).toMatchObject({ command: "workflow.evidence", status: "ok" });
     // The repair fills the delivery block only: the lifecycle stays completed and
     // no plan row is touched.
+    // see packages/engine/src/execution-discard.ts
     expect((await storedHeader(fixture)).status).toBe("completed");
     expect((await executionInventory(fixture)).plans).toBe(1);
 
@@ -985,6 +989,7 @@ describe("mstar workflow discard — promotion-guarded terminal cleanup", () => 
 
     // A terminal evidence repair must not fill a delivery block that cannot
     // promote the lifecycle; it refuses the row gap with the same disposition.
+    // see packages/engine/src/execution-discard.ts
     const payload = join(fixture.root, "row-gap-delivery.json");
     writeJson(payload, { compound: { outcome: "skipped", reason: "not repairable" } });
     const repair = runCli(
@@ -1012,6 +1017,7 @@ describe("mstar workflow discard — promotion-guarded terminal cleanup", () => 
 
     // Naming an already recorded field is still the overwrite this repair never
     // performs; nothing is written.
+    // see packages/engine/src/execution-discard.ts
     const overwrite = join(fixture.root, "merge-overwrite.json");
     writeJson(overwrite, { compound: { outcome: "skipped", reason: "not allowed" }, merge: { commit: "b".repeat(40) } });
     const refusedOverwrite = runCli(
@@ -1024,6 +1030,7 @@ describe("mstar workflow discard — promotion-guarded terminal cleanup", () => 
     expect(await storedDelivery(fixture)).toEqual({ merge });
 
     // A compound-only payload fills the absent field and keeps the recorded merge.
+    // see packages/engine/src/execution-discard.ts
     const compoundOnly = join(fixture.root, "compound-only.json");
     writeJson(compoundOnly, { compound: { outcome: "skipped", reason: "hand-built terminal header" } });
     const repaired = runCli(
@@ -1043,6 +1050,8 @@ describe("mstar workflow discard — promotion-guarded terminal cleanup", () => 
  * Rewrite the closed report-only header into the hand-built/imported terminal
  * development shape: Done row and delivery anchors, but no delivery block. That
  * is exactly the store-side gap the discard promotion gate must refuse.
+ *
+ * see packages/engine/src/execution-discard.ts
  */
 async function handBuiltDevelopmentTerminal(fixture: Fixture, delivery?: Record<string, unknown>): Promise<void> {
   const handle = await openStore(fixture.context, "write");
@@ -1057,7 +1066,7 @@ async function handBuiltDevelopmentTerminal(fixture: Fixture, delivery?: Record<
   }
 }
 
-/** The closed header's recorded delivery block, read from the real row. */
+/** The closed header's recorded delivery block, read from the real row; see packages/engine/src/store-db.ts. */
 async function storedDelivery(fixture: Fixture): Promise<Record<string, unknown>> {
   const handle = await openStore(fixture.context, "read");
   try {
