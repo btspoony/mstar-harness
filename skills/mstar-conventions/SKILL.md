@@ -37,7 +37,7 @@ description: harness 路径约定：`{HARNESS_DIR}`/`{PLAN_DIR}`/`{SDD_DIR}`/`{A
 | `{WORKFLOW_DIR}` | `{HARNESS_DIR}/workflows/` (default; `.mstarc` `workflow_dir` overrides it) — retained ordinary bodies, append-only `notes.jsonl` and workflow-owned `reports/` (e.g. `<workflow-id>/reports/e2e.md`) |
 | `{PROJECT_DIR}` | `{HARNESS_DIR}/projects/`（默认；`.mstarc` `project_dir` 声明时用声明值）——project 层目录 |
 | `{REVIEW_DIR}` | `{HARNESS_DIR}/reviews/`（默认；`.mstarc` `review_dir` 声明时用声明值）——review 运行目录树（codebase audit / PR / branch / diff review 的 report 与 evidence；`mstar audit scaffold` 写入，`mstar pr-review report-path` 解析；gitignored） |
-| `{HARNESS_DIR}/store.db` | 进程/control harness 根下的 **`execution_*` 执行权威与文档 catalog** SQLite（`resolveProcessHarnessDir` 后 `<resolved root>/store.db`；尊重 `.mstarc`）。文档 catalog（iteration/plan/document）在 local/mirror/remote 三模式同一权威。issue / milestone / project identity 不在 `store.db`：local/mirror 归 collaboration 存储，remote 归 bound provider（本地库只是 observation/cache）。功能/集成 worktree **不**在 cwd 建库；规则 → `mstar-project-governance`。 |
+| `{HARNESS_DIR}/store.db` | 进程/control harness 根下的 **`execution_*` 执行权威** SQLite（`resolveProcessHarnessDir` 后 `<resolved root>/store.db`；尊重 `.mstarc`）。文档不在此登记：knowledge/specs/ADR/plan/iteration 正文是 Git 文件，`listDocuments` / `getDocument` 直接读解析后的根，并从路径与 frontmatter 派生 identity / kind / lifecycle；`store.db` 不持有 document identity、path、kind 或 content 注册。issue / milestone / project identity 不在 `store.db`：local/mirror 归 collaboration 存储，remote 归 bound provider（本地库只是 observation/cache）。功能/集成 worktree **不**在 cwd 建库；规则 → `mstar-project-governance`。 |
 | `{HARNESS_DIR}/planboard.md` | 本地指针板（gitignored，随 `{HARNESS_DIR}` 整体忽略，**无需**新 ignore 规则）：只存 `- <id> — <ordering reason>` 与 `- ? <candidate> — <evidence>` 两类指针和一条 `review_after: yyyy-mm-dd`，不存状态；`<id>` 按 `[collaboration] mode` 取 `I-xxxxxx`（`local`/`mirror`）或 `mstar:issue:<uuid>`（`remote`）。属于 control checkout 本机，**不**镜像、不发 provider。语法与读写点 → `mstar-iteration` Phase 1 §1.1 / Phase 3 §3.3；漂移报告 → `mstar planboard check`。 |
 
 > **Engine check:** engine `resolveHarnessDir` / `resolvePlanDir` / `resolveSddDir` / `resolveIterationDir` / `resolveKnowledgeDir` / `resolveSpecsDir` / `resolveAdrDir` / `resolveWorkflowDir` / `resolveProjectDir` / `resolveReviewDir` — or run `mstar path resolve [path]`, whose JSON envelope prints the resolved dirs (including `specsDir`, `knowledgeDir`, `adrDir`) — to confirm the resolution below. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
@@ -97,7 +97,7 @@ enforcement=hard
 - `{KNOWLEDGE_DIR}`：`.mstarc` `knowledge_dir`（权威）→ `<repo-root>/.agents/knowledge/`（默认）→ 回退创建 `<repo-root>/.agents/knowledge/`（`resolveKnowledgeDir` 默认创建，`{ create: false }` 关闭）。
 - `{ADR_DIR}`：`.mstarc` `adr_dir`（权威）→ `<repo-root>/.agents/adr/`（默认）→ `<repo-root>/docs/adr/` → 回退创建 `<repo-root>/.agents/adr/`（`resolveAdrDir`）。
 
-`{HARNESS_DIR}/<kind>/` 与 legacy `designs/` **不再**是任何语料的读取源：迁移前的语料必须移到解析器实际支持的位置——specs → `.agents/specs`、`docs/specs` 或仓库根 `specs`；knowledge → `.agents/knowledge`；adr → `.agents/adr` 或 `docs/adr`——否则解析不到。`.mstarc` 已声明的仓库（含本仓库）corpus 布局不变——声明的 corpus 键仍权威。`.agents/` 默认值只描述未声明时的行为，且它位于 `{HARNESS_DIR}` 之外，所以 `.mstar/` 整体 gitignored 时 tracked 语料仍随仓库提交。`<repo-root>` 是**该 `.agents/` 默认值所属的检出**：调用方知道就传（`opts.repoRoot`——CLI 取 start 的 git top-level，scaffold 取 scaffold 根，catalog 取持有该 harness 的主 worktree），不知道时才是 harness 目录的父目录；harness 固定为 `<main worktree>/.mstar`，所以默认值始终在该检出内。
+`{HARNESS_DIR}/<kind>/` 与 legacy `designs/` **不再**是任何语料的读取源：迁移前的语料必须移到解析器实际支持的位置——specs → `.agents/specs`、`docs/specs` 或仓库根 `specs`；knowledge → `.agents/knowledge`；adr → `.agents/adr` 或 `docs/adr`——否则解析不到。`.mstarc` 已声明的仓库（含本仓库）corpus 布局不变——声明的 corpus 键仍权威。`.agents/` 默认值只描述未声明时的行为，且它位于 `{HARNESS_DIR}` 之外，所以 `.mstar/` 整体 gitignored 时 tracked 语料仍随仓库提交。`<repo-root>` 是**该 `.agents/` 默认值所属的检出**：调用方知道就传（`opts.repoRoot`——CLI 取 start 的 git top-level，scaffold 取 scaffold 根，文档发现取持有该 harness 的主 worktree），不知道时才是 harness 目录的父目录；harness 固定为 `<main worktree>/.mstar`，所以默认值始终在该检出内。
 
 > **Engine check:** engine `resolveSpecsDir` / `resolveKnowledgeDir` / `resolveAdrDir` — or run `mstar path resolve` (prints all three) — to confirm the candidate order (empty-dir-as-absent included). On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
@@ -108,40 +108,34 @@ enforcement=hard
 
 `{ITERATION_DIR}` 保留 `prototypes/` 设计上下文，再到正式 compass + guides/specs（原型路径/处置 → `mstar-iteration` Phase 1 §1.2.5）；`{PLAN_DIR}/` 放主 plan、durable gate summaries、可选 residual prose；`{REVIEW_DIR}/` 是 review 运行目录：codebase audit 的 `README.md` 报告 + 证据、PR/branch/diff review 的 `report.md` + `stage<N>-<slug>.md` 证据（进程产物，gitignored；不是 plan 产物，不经 plan 状态机）。
 
-单 plan 的 QC/PM Acceptance **原始过程报告**默认进入 **`{SDD_DIR}/review/`**（gitignored review bundle），非 `docs/`，也不默认进入 `{PLAN_DIR}`。主 plan 仅保留 durable gate summary；open finding 以 collaboration 的 linked issues 为 SSOT（`local`/`mirror` 写 `collaboration.db`，`remote` 写 bound provider，本地 lane 仅 cache/observation；`mstar plan issue-add` / `mstar issue add` 捕获），`{HARNESS_DIR}/store.db` 只承载 execution 与 catalog authority；project residual register 无条件退役为迁移历史。细则 → **`mstar-artifacts`**。
+单 plan 的 QC/PM Acceptance **原始过程报告**默认进入 **`{SDD_DIR}/review/`**（gitignored review bundle），非 `docs/`，也不默认进入 `{PLAN_DIR}`。主 plan 仅保留 durable gate summary；open finding 以 collaboration 的 linked issues 为 SSOT（`local`/`mirror` 写 `collaboration.db`，`remote` 写 bound provider，本地 lane 仅 cache/observation；`mstar plan issue-add` / `mstar issue add` 捕获），`{HARNESS_DIR}/store.db` 只承载 execution authority；project residual register 无条件退役为迁移历史。细则 → **`mstar-artifacts`**。
 
-## Issue/catalog store 路径与权威分界
+## Execution / issue store 路径与权威分界
 
-ACTIVE execution authority and the document catalog live in control-root `{HARNESS_DIR}/store.db`; issue/milestone/project rules → `mstar-project-governance`. ACTIVE root register, workflow/plan rows, coordinator sessions, registered inputs and workflow merge exclusion live in `execution_*` tables. Issues, milestones and project identity are collaboration authority instead: `local`/`mirror` read and write `collaboration.db`; `remote` takes the bound provider project as authority and keeps only a cache/observation locally. Coordinator source metadata/configuration/progress/completion and merge exclusion are domain-written; no per-row session or sealed Assignment. Historical execution files are read-only direct `mstar store upgrade` inputs, preserving original bytes; no staging writer or runtime file-state fallback remains. Retained ordinary artifacts stay with `ArtifactStore`; notes and docs never become transactional authority.
+ACTIVE execution authority lives in control-root `{HARNESS_DIR}/store.db`; documents are Git files discovered directly, and issue/milestone/project rules → `mstar-project-governance`. ACTIVE root register, workflow/plan rows, coordinator sessions, registered inputs and workflow merge exclusion live in `execution_*` tables. Issues, milestones and project identity are collaboration authority instead: `local`/`mirror` read and write `collaboration.db`; `remote` takes the bound provider project as authority and keeps only a cache/observation locally. Coordinator source metadata/configuration/progress/completion and merge exclusion are domain-written; no per-row session or sealed Assignment. Historical execution files are read-only direct `mstar store upgrade` inputs, preserving original bytes; no staging writer or runtime file-state fallback remains. Retained ordinary artifacts stay with `ArtifactStore`; notes and docs never become transactional authority.
 
-Registration (`mstar workflow register` / `mstar iteration register`) commits workflow rows, the catalog delta, the execution binding, the catalog pin and the receipt in **one execution transaction in every mode**; no composite, split journal or provider intent exists. `catalog register|update|link` are execution writes in every mode, `kind=project` is refused there (project identity → `mstar project register|update`), and only a project-endpoint `link` reads collaboration (`projectExists`, read-only, stored as a logical id).
+Registration (`mstar workflow register` / `mstar iteration register`) commits the workflow or iteration row, its plan rows, the sealed registration input and the receipt in **one execution transaction in every mode**; no composite, split journal or provider intent exists. Document inputs are not registered: prepare freezes them later as a `GitInputPin` (commit + repository-relative path + SHA-256) in `execution_inputs.input_pin_json`, and registration alone leaves that pin null. Project identity → `mstar project register|update`.
 
-### Catalog 字段权威（contract §1）
+### 字段权威（document / execution / collaboration）
 
 | 数据 | 权威 | 读法 |
 |------|------|------|
-| iteration / plan / document 的 identity、路径、kind、description、project/iteration 归属（project 经 `belongs-to` link 指向 collaboration `projects`）、spec/knowledge 关系、catalog 生命周期（`active` / `archived` / `superseded`） | **DB catalog** 行（execution store） | catalog 域 API；`mstar catalog list` / `mstar catalog show` |
+| iteration / plan / document 的 identity、路径、kind、description、frontmatter 生命周期（`active` / `archived` / `superseded`） | **Git 文件**：rootKind + repository-relative path；frontmatter 提供 title / `document_kind` / `description` / `lifecycle` | `listDocuments` / `getDocument`（`packages/engine/src/documents.ts`）；不需要 store |
 | project 的 identity、title、description、lifecycle | collaboration `projects` 行（local/mirror）或 bound provider project（remote） | `mstar project show`；`mstar project register` / `mstar project update`（local/mirror） |
 | 文档正文（compass 叙述、plan、spec/knowledge 内容、README 散文） | **文件** | 直接读文件 |
 | Root register and workflow status/phase/anchors/configuration/completion/coordinator/merge exclusion | ACTIVE DB `execution_*` authority（唯一） | `mstar status validate` / `mstar plan show`; dashboard is projection |
-| Row status/progress/task/QC/PM Acceptance/done_at/source branch/worktree | Same selected execution authority (`execution_plans` when ACTIVE) | Domain calls; catalog and projections never reset runtime state |
-| Registered plan id/title/file and metadata | Registered row inputs from a catalog revision (`execution_inputs` / `catalog_pin`) | Correct supported source/configuration facts through ordinary writers; catalog edits never silently relocate an active plan or rewrite its registered inputs |
+| Row status/progress/task/QC/PM Acceptance/done_at/source branch/worktree | Same selected execution authority (`execution_plans` when ACTIVE) | Domain calls; projections never reset runtime state |
+| Registered plan id/title/file and metadata | prepare-frozen `GitInputPin` in `execution_inputs.input_pin_json` (`metadata` carries `primary_spec` / `spec_refs` / `iteration_compass` / `iteration_refs`) | Correct supported source/configuration facts through ordinary writers; editing a document never silently rewrites a frozen input |
 
-Store is process-local and gitignored. Issue/catalog and execution domains retain their own authority boundaries. Missing stores refuse `store.not-initialized` rather than answering an empty catalog. Staged stores support ordinary read-only catalog list/show; catalog mutations require an active store and refuse `store.not-active` while staged. Staged catalog inspection does not activate execution authority, and ACTIVE execution reads never fall back to leftover root/snapshot/session files. Bootstrap/migration changes authority only through supported operator operations.
+Store is process-local and gitignored. Execution and issue domains retain their own authority boundaries, and document discovery opens no store. Missing stores refuse `store.not-initialized` rather than answering empty execution state. Staged stores support ordinary read-only execution reads; mutations require an active store and refuse `store.not-active` while staged. Staged inspection does not activate execution authority, and ACTIVE execution reads never fall back to leftover root/snapshot/session files. Bootstrap/migration changes authority only through supported operator operations.
 
 ### Markdown 索引退役（contract §4）
 
-`{ITERATION_DIR}/README.md` 的迭代行、`<iteration-id>/README.md` 的 Documents 表、`{SPECS_DIR}/README.md` / `{KNOWLEDGE_DIR}/README.md` 的登记表与 `{PLAN_DIR}` 目录索引**不再是有待维护的登记面**：README 与其它正文一样是**散文**（可留作导览），但没有任何「必须新增/维护一行」的义务；「某文档是否已登记、属于谁、什么类型、什么生命周期」一律查 catalog。
+`{ITERATION_DIR}/README.md` 的迭代行、`<iteration-id>/README.md` 的 Documents 表、`{SPECS_DIR}/README.md` / `{KNOWLEDGE_DIR}/README.md` 的登记表与 `{PLAN_DIR}` 目录索引**不再是有待维护的登记面**：README 与其它正文一样是**散文**（可留作导览），但没有任何「必须新增/维护一行」的义务；「某文档是什么类型、什么生命周期」由文件路径与 frontmatter 决定（`listDocuments` / `getDocument`）。
 
-### 职责：discover / import / register / query
+### 跨 clone（Git 即权威）
 
-`mstar catalog discover` 是只读 dry-run 提案（配置根 tracked 正文 + legacy 索引行 → 候选证据，带 reviewed source hash、显式 `unknowns` 与拟退役索引节）；`import` 按当前语义 identity/path/revision 应用该映射（source hash 仅 provenance，reviewed 字节漂移不单独拒绝），不建 workflow session、不退休索引；`register` / `update` / `link` 是单行登记与元数据/关系变更（identity 不可改；`kind=project` 拒绝 `catalog.invalid-entity`）；`query` = `list` / `show`；`reconcile` 只收口 5.0.1 遗留的 `prepared` / `execution-written` journal 行（现行注册是单事务、不写 journal，无需恢复）；`export` 是版本化 transport，回灌用 `import`。
-
-标志、revision 守卫与可改字段以 `mstar catalog --help` 为准（族名索引 → **`mstar-use-cli`**）。
-
-### 跨 clone 限制（contract §4）
-
-`store.db` 是本地/进程产物，**仅凭 tracked 正文无法重建 catalog 历史**。`discover` 只提取 tracked 正文的 title/path/content hash 与显式元数据作**候选证据**，**从不**假设文件名编码 project/iteration 归属、归档状态、执行状态或 provenance——未声明的一律以显式 `unknowns`（identity / membership / document-kind / source-missing …）披露，需人工 review 后 import；完整恢复需 `catalog export` + reviewed import。
+文档正文、路径与 frontmatter 都是 tracked 内容，新 clone 直接发现，无需 export/import。`store.db` 是本地/进程产物，执行历史不随 clone 传递；需跨 clone 的决策与经验写入 `{KNOWLEDGE_DIR}` / `{SPECS_DIR}` / `{ADR_DIR}`。
 
 Store 落在 **control / process harness 根**，不随 feature worktree cwd；Help / validator / engine import **不**打开 SQLite。文档本身不证明打包兼容或激活就绪。
 
@@ -152,7 +146,7 @@ PM 在需要持久化追踪时：
 1. **Bootstrap 唯一路径 = `mstar harness scaffold` + `mstar store init`**（store 分工见步骤 4）：scaffold 建进程目录、tracked 语料、`projects/_default/` 目录与可用 collaboration `projects` 登记、`.mstarc` 声明；`store init` 激活执行权威。**无 ACTIVE store 的 harness 没有执行权威**——用对话追踪（no-plan mode），门禁（QC/PM Acceptance）仍适用；scaffold **不**写 `status.json`。
 2. scaffold 在 `{HARNESS_DIR}` 下建 `plans/` / `iterations/` / `sdd/` / `reviews/` 与 `projects/_default/`；tracked 语料按解析后的 `{KNOWLEDGE_DIR}` / `{SPECS_DIR}` / `{ADR_DIR}` 建目录（bootstrap 默认 `.agents/knowledge|specs|adr`），并在 `{ADR_DIR}` 种子 `README.md` + `proposed/TEMPLATE.md` + `implemented/TEMPLATE.md` + 四个桶目录（class 目录由首条记录创建）。运行时 per-plan 子目录由 **`mstar-sdd`** → `mstar sdd workspace <plan-id>` 创建；`workflows/` 由 engine writers 按需创建，**不**预建。
 3. 项目根 `.gitignore` 追加 Morning Star **进程产物**忽略集（→ `references/git-tracking-and-gitignore.md`）— CLI `init` 可自动添加；文件已声明 harness 根规则时属作者所有，fence 不写入（→ `references/git-tracking-and-gitignore.md`）
-4. Store：全新、无 legacy register/catalog 的 harness 用 `mstar store init` 建 active execution/catalog store；已有或 legacy harness 用 `mstar store upgrade`（operator 见 help）导入可识别执行状态、激活 authority 并报告 skipped 项。`store activate` 是 staged `store migrate` apply 后的激活入口（attestation 自动生成，`--attestation <path>` 仅为显式覆盖，`--operator` 必填），不是 init/upgrade 的例行下一步。以回执确认 authority，再用 `mstar status validate` / `mstar plan show` 读执行状态。
+4. Store：全新、无 legacy register 的 harness 用 `mstar store init` 建 active execution store；已有或 legacy harness 用 `mstar store upgrade`（operator 见 help）导入可识别执行状态、激活 authority 并报告 skipped 项。`store activate` 是 staged `store migrate` apply 后的激活入口（attestation 自动生成，`--attestation <path>` 仅为显式覆盖，`--operator` 必填），不是 init/upgrade 的例行下一步。以回执确认 authority，再用 `mstar status validate` / `mstar plan show` 读执行状态。
 5. Git：**进程本地、结果共享** — 默认跟踪 `.mstarc`（布局声明）、`.agents/AGENTS.md`、`{KNOWLEDGE_DIR}/**`、`{SPECS_DIR}/**`、`{ADR_DIR}/**`（bootstrap 默认即 `.agents/knowledge|specs|adr`）；`{HARNESS_DIR}` 整体（含 store、`plans/`、`iterations/`、`sdd/`、`reviews/`、`workflows/`、`projects/`）gitignored。plan Markdown 仍是 authored artifact，非状态权威。跨 clone 持久 handoff = knowledge + specs + adr + `.agents/AGENTS.md` + `.mstarc`（及根 `CONCEPTS.md` / `STRATEGY.md` 若使用）；须跨 clone 的 finding 须提升（compound）或写入 tracked results — **勿**默认 `git add` 迁移源 `status.json` / `plans/`。
 
 **程序化初始化**：`scaffoldHarness`（engine）与 `mstar harness scaffold [path]`（CLI）完成目录 + **`projects/_default/` 目录及可用 collaboration `projects` 登记** + canonical gitignore snippet + `.mstarc` 声明（缺失且父目录在 scaffold 根内时）+ `.agents/AGENTS.md`（已存在则跳过）；**不**写 `status.json`，也不代替 `mstar store init` / `mstar store upgrade`（执行权威只在 store）。不创建 residual register。幂等，重跑只补缺失件；已声明的 `.gitignore` 属作者所有，字节不变。scaffold 遵循 `.mstarc`；解析出的 harness 目录名非 `.mstar` 时跳过 canonical gitignore snippet（自定义布局自行管理 ignore 规则）。
@@ -195,7 +189,7 @@ Plans are written to **`{PLAN_DIR}`** when persistent plan tracking is enabled. 
 
 ## Evidence
 
-正确结果 = 可复核产物与执行状态：`mstar plan show` / `mstar status validate` 返回 store 的对应 plan 行（状态 + `metadata` 分支字段）与 root register，plan authored 文件存在于 `{PLAN_DIR}`，`AGENTS.md` 分层与 gitignore 与本文约定一致（进程本地 / 结果共享），`mstar path resolve` 输出与路径符号表一致，tracked 正文的 catalog 行（`mstar catalog show` / `mstar catalog list`）与其实际位置一致。迁移源文件面（`status.json` / snapshot）不构成 ACTIVE 证据要求。
+正确结果 = 可复核产物与执行状态：`mstar plan show` / `mstar status validate` 返回 store 的对应 plan 行（状态 + `metadata` 分支字段）与 root register，plan authored 文件存在于 `{PLAN_DIR}`，`AGENTS.md` 分层与 gitignore 与本文约定一致（进程本地 / 结果共享），`mstar path resolve` 输出与路径符号表一致，tracked 正文经 `listDocuments` / `getDocument` 在其解析根与 frontmatter 下被一致发现。迁移源文件面（`status.json` / snapshot）不构成 ACTIVE 证据要求。
 
 ## References
 

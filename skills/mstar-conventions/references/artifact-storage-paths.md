@@ -25,7 +25,7 @@
 | **Iteration prototype** | `{ITERATION_DIR}/<iteration-id>/prototypes/` (gitignored; retained design preview/revisions, feedback and confirmation or autonomous disposition; HTML interactive, HTML/Markdown/JSON autonomous) | `mstar-iteration` Phase 1 §1.2.5; design context linked with existing `iteration_refs`, not specs or runnable acceptance evidence |
 | **迭代 README（散文）** | `.mstar/iterations/README.md`（gitignored；可选导览散文，**不是**登记索引 — 见下） | `mstar-iteration`（散文指向；**不再**维护「一行 = 一次迭代」） |
 | **planboard（本地指针板）** | `{HARNESS_DIR}/planboard.md`（gitignored，随 `{HARNESS_DIR}` 整体忽略；本地于 control checkout，不镜像、不发 provider；只存指针与一条 `review_after`） | `mstar-iteration`（Phase 1 §1.1 读与清理、Phase 3 §3.3 收口清理）；漂移报告 `mstar planboard check` |
-| **execution/catalog store** | `.mstar/store.db`（进程/control harness 根；gitignored；catalog 与 execution_* 路由/plan/lease/session/冻结输入权威） | `mstar catalog …` / 公共 workflow/plan 动词；读取 `mstar status validate` / `mstar plan show` |
+| **execution store** | `.mstar/store.db`（进程/control harness 根；gitignored；`execution_*` 路由/plan/lease/session/冻结输入权威；**不**持有 document identity / path / kind / content 注册） | 公共 workflow/plan 动词；读取 `mstar status validate` / `mstar plan show` |
 | **issue/milestone/project identity** | local/mirror：collaboration 存储（`mstar path resolve` 的 `dbPath`；user-level、gitignored；issues / `project_milestones` / `projects` 权威）。remote：bound provider project（本地 lane 仅 cache/observation） | `mstar issue …` / `mstar milestone …` / `mstar project …` |
 | **规格** | `{SPECS_DIR}/`（默认 `.agents/specs/`；解析 `.mstarc` `specs_dir` 权威 → `.agents/specs` → `docs/specs` → 根 `specs`，见 `mstar-conventions`） | `mstar-artifacts` |
 | **ADR** | `{ADR_DIR}/{bucket}/{class}/yyyy-mm-dd-topic.md`（默认 `.agents/adr/`；解析 `.mstarc` `adr_dir` 权威 → `.agents/adr` → `docs/adr`；命名与生命周期 → `mstar-doc-corpus/references/adr.md`） | `mstar-doc-corpus`（记录形状 / 生命周期） |
@@ -33,7 +33,7 @@
 | **archived knowledge** | `.mstar/archived/knowledge/`（保留原 `{KNOWLEDGE_DIR}` 相对路径） | `mstar-iteration` §1.6 corpus hygiene、`mstar-artifacts` |
 | **archived specs** | `.mstar/archived/specs/`（保留原 `{SPECS_DIR}` 相对路径） | `mstar-iteration` §1.6 corpus hygiene、`mstar-artifacts` |
 
-**索引 / 登记职责已移交 catalog（contract §1/§4）**：`{ITERATION_DIR}/README.md` 的迭代行、`<iteration-id>/README.md` 的 Documents 表、`{SPECS_DIR}` / `{KNOWLEDGE_DIR}` README 的登记表与 `{PLAN_DIR}` 目录索引**不再**是有待维护的登记面。「某文档是否已登记、属于谁、什么类型、什么生命周期」一律查 `{HARNESS_DIR}/store.db` 的 catalog 行——`mstar catalog list` / `mstar catalog show`；tracked 正文与 legacy 索引行由 `mstar catalog discover` 只读提议、review 后 `mstar catalog import`。上表顺带命名的 README 保留为**散文**（导览、`Promoted to:` 标注），没有「必须新增/维护一行」的义务。权威表述 → `mstar-conventions` SKILL.md § Catalog 字段权威 / § Markdown 索引退役；本表只声明落盘位置，不另立登记机制。
+**没有登记面**：`{ITERATION_DIR}/README.md` 的迭代行、`<iteration-id>/README.md` 的 Documents 表、`{SPECS_DIR}` / `{KNOWLEDGE_DIR}` README 的登记表与 `{PLAN_DIR}` 目录索引都不是有待维护的登记面。「某文档是什么类型、什么生命周期」由 tracked 文件的路径与 frontmatter 决定——`listDocuments` / `getDocument` 直接发现。上表顺带命名的 README 保留为**散文**（导览、`Promoted to:` 标注），没有「必须新增/维护一行」的义务。权威表述 → `mstar-conventions` SKILL.md § Markdown 索引退役；本表只声明落盘位置。
 
 ## 仓库根目录（`<repo-root>/`，与 `.git/` 同级）
 

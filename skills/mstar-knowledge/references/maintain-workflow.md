@@ -1,6 +1,6 @@
 # Maintain workflow (Phases 1–6)
 
-> **Load when:** running `Workflow — Maintain` after scope selection and outcome vocabulary are clear, or reconciling catalog/`CONCEPTS.md` after Keep/Update/Consolidate/Replace/Delete actions.
+> **Load when:** running `Workflow — Maintain` after scope selection and outcome vocabulary are clear, or reconciling document placement/`CONCEPTS.md` after Keep/Update/Consolidate/Replace/Delete actions.
 
 #### Phase 1: Inventory
 
@@ -22,13 +22,11 @@ For each doc, check:
 
 Classify each doc → Keep / Update / Consolidate / Replace / Delete. Apply changes.
 
-#### Phase 4: Reconcile the catalog（仅 active store）
+#### Phase 4: Verify document placement (no registration)
 
-Applies only when the harness store is active. With no store, skip this phase and record `catalog: n/a (no store)` in the maintenance report — the document set is its own registry, and no row is owed. A store that exists but is not active is not a skip reason: report its refusal code.
-
-1. For every doc whose verdict changed its metadata or lifecycle (`Update` / `Consolidate` / `Replace` / `Delete`), update its catalog row: `mstar catalog update` for title/description/path/source hash and for the catalog lifecycle (`active` / `archived` / `superseded`), and `mstar catalog link` for provenance/supersession relations (identity is never patched; the revision guard is in `--help`). A doc deleted outside the iteration-start §1.6 archive gate leaves git history as its record — set/keep its catalog lifecycle so the row is not a silent dangling claim.
-2. A knowledge body with **no** catalog row is a completeness gap, not a pass: register it (`mstar catalog register`, or reviewed `mstar catalog discover` + `mstar catalog import`) or report it. `{KNOWLEDGE_DIR}/README.md` index tables are **not** maintained as a register — README is prose.
-3. The knowledge-association carrier is catalog relations (`mstar catalog link`). Snapshot `plans[].metadata.knowledge_refs` and root status knowledge metadata are legacy read-only, not write targets.
+1. Every kept/updated/consolidated/replaced document lives under the resolved `{KNOWLEDGE_DIR}` so `listDocuments` / `getDocument` discover it; its frontmatter `lifecycle` (`active` / `archived` / `superseded`) matches the verdict. A doc deleted outside the iteration-start §1.6 archive gate leaves git history as its record — there is no row that could dangle.
+2. A document under the configured root whose frontmatter omits or misstates its lifecycle is a schema gap the validator reports; fix the document, do not create a registry. `{KNOWLEDGE_DIR}/README.md` tables are **not** maintained as a register — README is prose.
+3. Provenance and supersession are prose source references in the body. Snapshot `plans[].metadata.knowledge_refs` and root status knowledge metadata are migration-source read-only, not write targets.
 
 #### Phase 5: Report
 
