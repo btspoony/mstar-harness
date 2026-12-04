@@ -1,5 +1,6 @@
 import { activationAttestationDocumentConstraints } from "../activation-attestation.js";
 import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import {
@@ -169,7 +170,7 @@ function refused(id: string, error: unknown): CommandEnvelope<never> {
           // disposable-execution route rather than an impossible upgrade.
           ? "Preserve the store file. When the refusal says it still holds collaboration rows, publish them with the release that wrote the store and verify that handoff, then initialize a fresh execution store and recover work items from Git and collaboration; use a newer mstar release only when the refusal names this build as older than the store."
           : id === "store.init" && (message.includes("legacy execution state exists at ") || message.includes("legacy issue data exists at "))
-          ? "For a fresh workspace, run mstar harness scaffold then mstar store init. Execution state is never imported. A tree whose only historical inputs are execution-era (status.json, workflow snapshots) retires them and publishes a fresh collaboration lane with mstar store init --discard-legacy --harness <control-root>. A tree holding a project register or an iterations README first needs the reviewed register migration (mstar store migrate --out <path>, review it, then mstar store migrate --apply --manifest <path>, then mstar store activate --manifest <path> --operator <name>), then the same discard."
+          ? "Run mstar store init --discard-legacy --harness <control-root> for execution-only history; a tree holding a project register or an iterations README first needs the reviewed register migration steps this diagnostic lists, each targeting the selected control root, then the same discard."
           : code === "store.already-exists"
             ? "Inspect the existing execution authority with mstar status validate; do not initialize an existing store and do not migrate it."
             : code === "store.created-handle-failed"
@@ -235,14 +236,20 @@ function findLegacyWorkspaceFact(harnessDir: string): string | null {
   const first = legacyWorkspaceInputs(harnessDir)[0];
   if (first === undefined) return null;
   if (!first.execution) return `legacy issue data exists at ${first.path} and prevents store initialization`;
+  // Every step names the selected control root: the operator runs these for
+  // exactly this checkout.
+  // see packages/commands/src/families/status.ts
+  const harness = `'${harnessDir.replace(/'/g, "'\\''")}'`;
+  const ladder =
+    `"mstar store migrate --harness ${harness} --out <path>", review the manifest, then ` +
+    `"mstar store migrate --harness ${harness} --apply --manifest <path>", then ` +
+    `"mstar store activate --harness ${harness} --manifest <path> --operator <name>"`;
   return (
     `legacy execution state exists at ${first.path} and prevents store initialization. For a fresh workspace, run ` +
-    `"mstar harness scaffold" then "mstar store init". Execution state is never imported. A tree whose only historical ` +
-    `inputs are execution-era (status.json, workflow snapshots) retires them and publishes a fresh collaboration lane ` +
-    `with "mstar store init --discard-legacy --harness <control-root>". A tree holding a project register or an ` +
-    `iterations README first needs the reviewed register migration ("mstar store migrate --out <path>", review it, ` +
-    `then "mstar store migrate --apply --manifest <path>", then ` +
-    `"mstar store activate --manifest <path> --operator <name>"), then the same discard.`
+    `"mstar harness scaffold" then "mstar store init --harness ${harness}". Execution state is never imported: ` +
+    `execution-only history is retired by "mstar store init --discard-legacy --harness ${harness}", and a tree that ` +
+    `also holds a project register or an iterations README first needs the reviewed register migration (${ladder}), ` +
+    `then the same discard.`
   );
 }
 
@@ -450,7 +457,11 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
             // see docs/specs/architecture/collaboration-authority.md
             ({ epoch: laneEpoch } = await ensureCollaborationAuthority(context));
             resumed = storePresent;
-            needsPlan = storePresent ? (await readLegacyRetirement(context)).length === 0 : true;
+            // Plan from the CURRENT inputs, not the ledger count: a resumed
+            // bootstrap must also retire an execution-era input that appeared
+            // after the interrupted attempt. Recorded rows reconcile by ledger.
+            // see packages/engine/src/store-activation.ts
+            needsPlan = (preflighted ?? []).length > 0;
           } else {
             ({ epoch: laneEpoch, resumed, needsPlan } = await assertDiscardLegacyApplicable(context));
           }
@@ -464,6 +475,22 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
           const root = path.join(context.harnessDir, "retired-legacy", String(laneEpoch));
           let discarded: LegacyRetirementRow[];
           try {
+            // A resumed bootstrap may meet an execution-era input that appeared
+            // after the interrupted attempt: record it in the same ledger before
+            // retirement so the replay retires it too. Existing rows are left
+            // untouched by the insert-or-ignore plan.
+            // see packages/engine/src/store-activation.ts
+            if (plan !== null && resumed) {
+              await planLegacyRetirement(
+                context,
+                plan.map((entry) => ({
+                  kind: entry.kind,
+                  fromPath: entry.fromPath,
+                  toPath: entry.toPath,
+                  sha256: createHash("sha256").update(readFileSync(entry.fromPath)).digest("hex"),
+                })),
+              );
+            }
             discarded = await retireLegacyInputs(context, root, plan);
           } catch (error) {
             // A retirement that failed before recording any ledger row leaves no

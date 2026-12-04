@@ -171,6 +171,7 @@ for (const legacySurface of ["status.json", "workflows/workflow-only/snapshot.js
       expect(result.message).toContain("mstar harness scaffold");
       expect(result.message).toContain("mstar store init");
       expect(result.message).toContain("mstar store init --discard-legacy");
+      expect(result.message).toContain(`--harness '${harness}'`);
       expect(existsSync(join(harness, "store.db"))).toBe(false);
       expect(readFileSync(historicalPath)).toEqual(historicalBytes);
     } finally {

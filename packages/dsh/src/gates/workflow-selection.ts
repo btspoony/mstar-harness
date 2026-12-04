@@ -396,9 +396,9 @@ function fileActiveSet(harnessDir: string): { source: ActiveSetSource } | { erro
           `retire execution-only history directly with \`mstar store init --discard-legacy --harness ${harnessArg}\` ` +
           `(it publishes a fresh collaboration lane, or reuses this checkout's ACTIVE one); inputs that also hold ` +
           `a project register or an iterations README are collaboration-bearing and need the reviewed register ` +
-          `migration first (\`mstar store migrate --out <path>\`, review it, then ` +
-          `\`mstar store migrate --apply --manifest <path>\`, then ` +
-          `\`mstar store activate --manifest <path> --operator <name>\`), then that same discard`,
+          `migration first (\`mstar store migrate --harness ${harnessArg} --out <path>\`, review it, then ` +
+          `\`mstar store migrate --harness ${harnessArg} --apply --manifest <path>\`, then ` +
+          `\`mstar store activate --harness ${harnessArg} --manifest <path> --operator <name>\`), then that same discard`,
       },
     }
   }
@@ -754,9 +754,9 @@ export function resolveReadWorkflow(harnessDir: string, hint?: SessionHint): Wor
   const recovery =
     `a file-era tree retires execution-only history with \`mstar store init --discard-legacy --harness ${harnessArg}\` ` +
     `(it publishes a fresh collaboration lane, or reuses this checkout's ACTIVE one); inputs that also hold a project ` +
-    `register or an iterations README need the reviewed register migration first (\`mstar store migrate --out <path>\`, ` +
-    `review it, then \`mstar store migrate --apply --manifest <path>\`, then ` +
-    `\`mstar store activate --manifest <path> --operator <name>\`), then that same discard; a fresh workspace initializes ` +
+    `register or an iterations README need the reviewed register migration first (\`mstar store migrate --harness ${harnessArg} --out <path>\`, ` +
+    `review it, then \`mstar store migrate --harness ${harnessArg} --apply --manifest <path>\`, then ` +
+    `\`mstar store activate --harness ${harnessArg} --manifest <path> --operator <name>\`), then that same discard; a fresh workspace initializes ` +
     `with \`mstar store init --harness ${harnessArg}\`, and an initialized store starts a lifecycle`
   if (!existsSync(workflowsDir)) {
     return {
