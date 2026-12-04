@@ -9,7 +9,7 @@ input: "[direction] [scale]"
 
 - Work mode: `lead`
 - View: `project-manager`
-- Boot: `mstar-harness-core` → `references/entry-contract.md` → `mstar-roles` → `references/project-manager.md` → `mstar-iteration` → `mstar-iteration/references/command-shared-invariants.md`
+- Boot: `mstar-harness-core` → `references/entry-contract.md` → `mstar-roles` → `references/project-manager.md` → `mstar-iteration` → `mstar-host` → active host reference → `mstar-iteration/references/command-shared-invariants.md`
 - Exit: lifecycle completion (autonomous start, then execute → iteration-close → whole-chain proof → Workflow Close Out)
 
-Procedure/args/report → skill `mstar-iteration` § `command-entries.md`; fallback: read `skills/mstar-iteration/references/command-entries.md` from the installed plugin/repo.
+Procedure → skill `mstar-iteration` → `command-entries` § `iteration-loop`; fallback: read `skills/mstar-iteration/references/command-entries.md` from the installed plugin/repo.

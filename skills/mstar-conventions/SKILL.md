@@ -58,7 +58,7 @@ INI 子集、目录键、`enforcement` 优先级、相邻配置查找与 engine-
 
 ## Execution / issue store 路径与权威分界
 
-四条 authority lane：Git documents（knowledge/specs/ADR/changelog）、collaboration/provider work items（issues/milestones/project identity）、`planboard.md`（短期指针，无状态权威）、disposable execution store。字段权威、registration transaction、active/staged/missing store 行为 → **`mstar-artifacts`**；issue/milestone/project 规则 → **`mstar-project-governance`**。
+四条 authority lane：Git documents（knowledge/specs/ADR/changelog）、collaboration/provider work items（issues/milestones/project identity）、`planboard.md`（短期指针，无状态权威）、disposable execution store。字段权威与 registration transaction → **`mstar-artifacts`**；missing store 拒绝 `store.not-initialized`，staged store 只提供只读 execution reads、mutation 拒绝 `store.not-active` → **`mstar-use-cli/references/checks-and-lints.md`**；issue/milestone/project 规则 → **`mstar-project-governance`**。
 
 ### Markdown 索引退役（contract §4）
 
@@ -94,7 +94,7 @@ Plans are written to **`{PLAN_DIR}`** when persistent plan tracking is enabled. 
 
 ## 状态与权限（摘要）
 
-`Todo` | `InProgress` | `InReview` | `Blocked` | `Done` — **`Done` 仅 primary PM**。字段与 residual → **`mstar-artifacts`**。
+`Todo` | `InProgress` | `InReview` | `Blocked` | `Done` — **`Done` 仅 primary PM**。字段与 residual → **`mstar-artifacts`**；QC/PM Acceptance 门禁 → **`mstar-review-qc`**。
 
 ## 未启用 Plan 时
 

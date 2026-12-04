@@ -9,7 +9,7 @@ input: "[quick|deep] [category|simplify|branch|next|roadmap]"
 
 - Work mode: `direct · read-only`
 - View: `code-reviewer`
-- Boot: `drt` → `mstar-harness-core` → `references/entry-contract.md` → `mstar-roles` → `references/code-reviewer.md` → `mstar-audit`
+- Boot: `drt` → `mstar-harness-core` → `references/entry-contract.md` → `mstar-roles` → `references/code-reviewer.md` → `mstar-audit` → `mstar-host` → active host reference (invoke capability)
 - Exit: report
 
-Procedure/scope/report → skill `mstar-audit` § `command-entries.md`; fallback: read `skills/mstar-audit/references/command-entries.md` from the installed plugin/repo.
+Procedure → skill `mstar-audit` → `command-entries` § `amazing-audit`; fallback: read `skills/mstar-audit/references/command-entries.md` from the installed plugin/repo.

@@ -78,6 +78,8 @@ export function qoderSkillDocument(file: string, source: string): string {
   } else if (file === "skills/mstar-audit/references/pr-review.md") {
     result = result.replace(" (omp: the seat's card / `read agent://<id>`; a result that already reached the main agent is a completion whatever the card says)", " (a result that reached the main agent is complete)");
     result = replaceRequired(result, /^\*\*Host difference\*\* — nudging needs .*$/m, "**Host difference** — nudge a running seat only when the current Qoder session exposes a supported message operation. Otherwise keep the tier, shared cap and remaining budget in the dispatch prompt, and read overrun declarations from the returned result.");
+  } else if (file === "skills/mstar-audit/references/command-entries.md") {
+    result = result.replace("; on dsh, the `deep` tier's seats run the native `workflow` script `mstar-pr-seats` → `mstar-host/references/dsh-workflow-scripts.md` §3", "");
   } else if (file === "skills/mstar-iteration/references/pr-helper-discovery.md") {
     result = replaceRequired(result, /^\| `babysit` \/ `\*-babysit` \|.*$/m, "| `babysit` / `*-babysit` | Discover available skills by name through the Qoder session. |");
     result = replaceRequired(result, /^\| `greploop`（optional） \|.*$/m, "| `greploop`（optional） | Discover by name through the Qoder session; only adopt when the repo uses Greptile / has greploop. |");
@@ -91,8 +93,6 @@ export function qoderSkillDocument(file: string, source: string): string {
     result = result.replace("同一核验在共享宿主 dispatch 门禁（OpenCode v2 / dsh / omp 的 hard enforcement）内运行", "当前宿主若提供 dispatch 门禁，同一核验也可由该门禁执行");
   } else if (file === "skills/mstar-skill-authoring/SKILL.md") {
     result = result.replace("（omp / Cursor / Codex / Claude Code 等）", "（Qoder）").replace("（omp `skill://`、各宿主插件挂载等）", "（Qoder 插件挂载）");
-  } else if (file === "skills/mstar-conventions/SKILL.md") {
-    result = result.replace("；dsh=会话工作区", "");
   } else if (file === "skills/mstar-conventions/references/path-resolution.md") {
     result = result.replace("（CLI=git top-level，非 git=start 自身；dsh=会话工作区）", "（CLI=git top-level，非 git=start 自身）");
   } else if (file === "skills/mstar-conventions/references/effort-estimation.md") {
