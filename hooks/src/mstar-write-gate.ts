@@ -5,13 +5,13 @@
 // path the omp gate uses — the `gates` module of `@mstar-harness/engine`,
 // inlined into this file at build (see scripts/build-zcode-hooks.ts).
 //
-// Issue authority paths (issue-governance cutover G4b) are decided
+// Authority paths (issue-governance cutover G4b) are decided
 // BEFORE the document path and are NOT governed by `enforcement: hard`
 // (authority invariant, not document validity — omp/OpenCode refuse the same
 // two classes unconditionally): a `{HARNESS_DIR}/store.db` (`-wal`/`-shm`)
 // write is refused (`store.direct-write-refused`), and a project register is
 // routed through the DB-aware authority check — refused as
-// `project.register.retired` while the issue store is the active findings
+// `project.register.retired` while the collaboration lane is the active findings
 // authority, and refused as `store.authority-unavailable` in every other
 // lane state (below-floor runtime / missing `node:sqlite` capability /
 // corrupt / drifted / busy / staged / absent): no pre-activation register
@@ -88,10 +88,11 @@ const SKILL_POINTER = "skill: mstar-artifacts/references/status-and-residuals.md
 const ENFORCEMENT_LINE =
   "Enforcement: hard \u2014 this repo opts in via .mstarc/compass; disable for this session with MSTAR_WRITE_GATE=off.";
 const AUTHORITY_LINE =
-  "Authority invariant (not the enforcement flag) \u2014 the issue authority is not hand-writable; disable for this session with MSTAR_WRITE_GATE=off.";
+  "Authority invariant (not the enforcement flag) \u2014 harness authority state is not hand-writable; disable for this session with MSTAR_WRITE_GATE=off.";
 
 // ---------------------------------------------------------------------------
-// G4b — issue authority paths (store.db + retired registers)
+// G4b — authority paths (store.db + retired registers)
+// see docs/specs/architecture/store-authority.md
 // ---------------------------------------------------------------------------
 
 /** Refusal codes, in the frozen store / `project.register.*` vocabulary. */
@@ -100,14 +101,16 @@ const STORE_AUTHORITY_UNAVAILABLE_CODE = "store.authority-unavailable";
 const REGISTER_RETIRED_CODE = "project.register.retired";
 /** §4.3/§5: a write to a coordination document the EXECUTION authority retired
  * as a persistence route (root `status.json`, `workflows/<id>/snapshot.json`)
- * while that authority is ACTIVE (plan S4). */
+ * while that authority is ACTIVE (plan S4).
+ * see docs/specs/architecture/store-authority.md */
 const EXECUTION_DIRECT_WRITE_CODE = "execution.direct-write-refused";
 
 /** A store whose absence positively identifies the PRE-activation state
  * (legacy register authority in force, issue contract §7): missing
  * (`store.not-initialized`) or staged (`store.not-active`). Every other
  * refusal leaves the authority state UNKNOWN and is refused (the dsh
- * store-authority gate keeps the same exclusion list, mirrored). */
+ * store-authority gate keeps the same exclusion list, mirrored).
+ * see docs/specs/architecture/collaboration-authority.md */
 const PRE_ACTIVATION_CODES: readonly string[] = ["store.not-initialized", "store.not-active"];
 
 /**
@@ -185,9 +188,9 @@ function authorityViolation(code: string, message: string): ValidationResult {
 function storeDirectWriteRefusal(targetPath: string): ValidationResult {
   return authorityViolation(
     STORE_DIRECT_WRITE_CODE,
-    `${targetPath} is the issue authority database and is owned by the runtime \u2014 a direct hand write ` +
+    `${targetPath} is the execution store database and is owned by the runtime \u2014 a direct hand write ` +
       "is refused (the schema and its WAL are managed in-process). Schema changes go through `mstar store " +
-      "init|upgrade|migrate`, findings through `mstar issue add|close`",
+      "init|upgrade|migrate`, workflow/plan state through the public `mstar` verbs",
   );
 }
 
@@ -202,7 +205,7 @@ function registerRetiredRefusal(storeRevision: number | null): ValidationResult 
 
 function authorityUnavailableRefusal(
   route: { code: string; message: string },
-  authority = "the issue authority",
+  authority = "the harness authority",
   write = "register write",
 ): ValidationResult {
   return authorityViolation(
@@ -412,7 +415,7 @@ try {
   // decision is made on the canonicalized path — a symlink alias resolving to a
   // harness-root `store.db`, a project register, or a RETIRED root
   // status.json / workflow snapshot is refused like the file itself (S-G4b-03
-  // for the issue authority, §4.3/§5 for the execution authority, which
+  // for the store authority, §4.3/§5 for the execution authority, which
   // classifies the caller's path AND the path the write really lands on). What
   // stays textual is the DOCUMENT classification: the shape/validity validator
   // runs on the caller's own path, so a status.json / snapshot reached through
@@ -424,6 +427,7 @@ try {
   // repairing an already-invalid gated doc requires a deterministic edit or a
   // full-content Write. Oversized gated docs (past the 2 MiB budget) violate on
   // this host — repair out of band or for this session with MSTAR_WRITE_GATE=off.
+  // see docs/knowledge/architecture-patterns/host-write-gate-store-authority-route.md
   for (const rawPath of writeTargetPaths(tool)) {
     // Absolute from here on: the authority predicate below resolves nothing
     // itself (it tests the path it is given), so a relative `cwd` in the

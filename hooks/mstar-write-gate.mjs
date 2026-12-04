@@ -7788,7 +7788,7 @@ var init_issue_payload_schema = __esm(() => {
       projectId: {
         required: true,
         type: "string",
-        description: "Target project; must be a registered catalog project",
+        description: "Target project; must be a registered collaboration project",
         nonblankWhenPresent: true
       },
       reason: { required: true, type: "string", description: "Reason for moving the issue; nonblank", nonblankWhenPresent: true }
@@ -24658,7 +24658,7 @@ init_recovery_intent();
 // hooks/src/mstar-write-gate.ts
 var SKILL_POINTER = "skill: mstar-artifacts/references/status-and-residuals.md";
 var ENFORCEMENT_LINE = "Enforcement: hard — this repo opts in via .mstarc/compass; disable for this session with MSTAR_WRITE_GATE=off.";
-var AUTHORITY_LINE = "Authority invariant (not the enforcement flag) — the issue authority is not hand-writable; disable for this session with MSTAR_WRITE_GATE=off.";
+var AUTHORITY_LINE = "Authority invariant (not the enforcement flag) — harness authority state is not hand-writable; disable for this session with MSTAR_WRITE_GATE=off.";
 var STORE_DIRECT_WRITE_CODE = "store.direct-write-refused";
 var STORE_AUTHORITY_UNAVAILABLE_CODE = "store.authority-unavailable";
 var REGISTER_RETIRED_CODE = "project.register.retired";
@@ -24697,12 +24697,12 @@ function authorityViolation(code, message) {
   return { ok: false, severity: "high", code, message };
 }
 function storeDirectWriteRefusal(targetPath) {
-  return authorityViolation(STORE_DIRECT_WRITE_CODE, `${targetPath} is the issue authority database and is owned by the runtime — a direct hand write ` + "is refused (the schema and its WAL are managed in-process). Schema changes go through `mstar store " + "init|upgrade|migrate`, findings through `mstar issue add|close`");
+  return authorityViolation(STORE_DIRECT_WRITE_CODE, `${targetPath} is the execution store database and is owned by the runtime — a direct hand write ` + "is refused (the schema and its WAL are managed in-process). Schema changes go through `mstar store " + "init|upgrade|migrate`, workflow/plan state through the public `mstar` verbs");
 }
 function registerRetiredRefusal(storeRevision) {
   return authorityViolation(REGISTER_RETIRED_CODE, "project registers are retired migration history — the repository collaboration database (revision " + `${storeRevision === null ? "unobserved" : storeRevision}) is the only findings authority; capture and close through \`mstar plan ` + "issue-add|issue-close` (plan-scoped) or `mstar issue add|close` (unscoped). This write is refused");
 }
-function authorityUnavailableRefusal(route, authority = "the issue authority", write = "register write") {
+function authorityUnavailableRefusal(route, authority = "the harness authority", write = "register write") {
   return authorityViolation(STORE_AUTHORITY_UNAVAILABLE_CODE, `${authority} could not be read ([${route.code}] ${route.message}) — the ${write} is refused ` + "rather than applied against an unreadable authority; no older-runtime or JSON fallback exists");
 }
 function executionDirectWriteRefusal(targetPath) {
