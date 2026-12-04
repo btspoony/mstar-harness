@@ -1,6 +1,6 @@
 # Command reference
 
-The slash commands this repository ships live in [`commands/`](../commands). This page indexes all nine: the work mode and view each one runs, what it does, the argument form it accepts, which sibling to reach for, and the skill that owns its semantics.
+The slash commands this repository ships live in [`commands/`](../commands). This page indexes all ten: the work mode and view each one runs, what it does, the argument form it accepts, which sibling to reach for, and the skill that owns its semantics.
 
 Two boundaries hold across the page. Every command is a **user entry point** — none of them is a subagent target, and a leaf executor that receives one refuses it on role grounds. And this page is a **router, not a second protocol home**: the mode contract is **`mstar-harness-core`** → `references/entry-contract.md`, every behavioural rule stays with its owning skill, while the `mstar-harness` binary reference — the `plan` verbs, flags and exit codes — stays with the **`mstar-use-cli`** skill, and install / `init` / `doctor` with [`INSTALL.md`](../INSTALL.md).
 
@@ -86,6 +86,7 @@ Workflow notes are ordinary admitted append facts, not execution authority. Curr
 | [`/amazing-e2e-check`](#amazing-e2e-check) | `direct · verification` | `ops-engineer` | Explicitly requested E2E / browser / device / deployment verification | `mstar-e2e` |
 | [`/codebase-comment-cleanup`](#codebase-comment-cleanup) | `direct · writable` | `fullstack-dev` | Triage every code comment into delete / ADR / issue / keep-with-shape, ratcheted per PR | `mstar-coding-behavior` |
 | [`/codebase-arch-governance`](#codebase-arch-governance) | `direct · writable` | `fullstack-dev` | Converge a codebase toward its ideal shape in closed, verified batches | `mstar-coding-behavior` |
+| [`/codebase-skills-improve`](#codebase-skills-improve) | `direct · writable` | `prompt-engineer` | Audit agent-facing text and lift each requirement to its strongest carrier | `mstar-skill-authoring` |
 
 iteration-start locks interactively, iteration-drive resumes an already locked iteration, and iteration-loop runs the whole lifecycle autonomously. None launches a per-row PM.
 
@@ -198,6 +199,20 @@ Runtime sequence → `mstar-iteration/references/phase-2-worktree-lease.md`; fie
 **Stop conditions** — the budget (`rounds N`, one batch by default) is spent; no candidate survives the rejected-move list with a proven net reduction; or the next move needs a product or architecture decision or a destructive migration (captured as an issue, then the round ends). A destructive migration is never authorized by this entry.
 
 **Defined in** — [`commands/codebase-arch-governance.md`](../commands/codebase-arch-governance.md); semantics → `mstar-coding-behavior` (`references/architecture-governance.md`); structural decisions → `mstar-doc-corpus` → `references/adr.md`.
+
+## /codebase-skills-improve
+
+```text
+/codebase-skills-improve [path|subsystem] [dry-run]
+```
+
+**Purpose** — audit and compress agent-facing text by climbing each requirement to its strongest carrier: an executable constraint, a validated canonical link, or concise judgment prose. The round inventories every claim with its citation, classifies the carrier it has today, and removes prose only after a stronger carrier or obligation-free no-op behavior is proven. The ladder, the link bar, the deletion proofs, the safety stops and the efficacy protocol are owned by **`mstar-skill-authoring` → `references/agent-text-ablation.md`**; the entry publishes its AC list and reuses that method rather than restating it.
+
+**When** — the prompt corpus itself is the problem: a skill body at its ceiling, a reference that restates a check the repo already runs, or a rule whose only copy is prose. `/amazing-audit` surveys code rather than prompt text, `/codebase-comment-cleanup` is the same idea for code comments, and `/codebase-arch-governance` is the same idea for code shape.
+
+**Args** — a `path|subsystem` token narrows the pass; `dry-run` is a read-only exit that publishes the claim inventory and the gaps it found, and claims no byte saving; no token means the working repository's agent-facing text. Otherwise the pass is a direct writable unit: AC list before the first edit, `AC | Evidence | Result` table at the end, no plan file, workflow row or Done.
+
+**Defined in** — [`commands/codebase-skills-improve.md`](../commands/codebase-skills-improve.md); semantics → `mstar-skill-authoring` (`references/agent-text-ablation.md`); HEAD-resolvability of surviving prose → `mstar-prose`.
 
 ## /amazing-test-audit
 

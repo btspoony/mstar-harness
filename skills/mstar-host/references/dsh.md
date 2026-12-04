@@ -22,8 +22,8 @@ or a custom profile).
 - **No `sessionStart.skill`** — enter manually via a skill name through the
   mstar provider: `pm` (lead) or `drt` (a direct entry); the direct commands
   are `/amazing-audit`, `/amazing-pr-review`, `/amazing-test-audit`,
-  `/amazing-e2e-check`, `/codebase-comment-cleanup` and
-  `/codebase-arch-governance`.
+  `/amazing-e2e-check`, `/codebase-comment-cleanup`,
+  `/codebase-arch-governance` and `/codebase-skills-improve`.
 - Model-facing tools: the plugin registers exactly **three** tools on
   `ctx.tools` — **`mstar_plan_bind`** (the durable-slot producer),
   **`mstar_audit_validate`** (no MCP twin) and **`mstar_execution_clear`** (no
@@ -391,7 +391,7 @@ through the agent-flow ledger (§ Agent-flow ledger).
 | Surface | Path / invocation |
 |---------|-------------------|
 | Plugin skills | Skill **name** via the mstar skill-local provider (`ctx.skills`); canonical `$DSH_BUNDLED_SKILL_DIR/<name>` |
-| Plugin commands | The nine bundled `harness-commands/` commands — lead `/iteration-start`, `/iteration-drive`, `/iteration-loop`; direct `/amazing-audit`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance` |
+| Plugin commands | The ten bundled `harness-commands/` commands — lead `/iteration-start`, `/iteration-drive`, `/iteration-loop`; direct `/amazing-audit`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-skills-improve` |
 | Session entry | `pm` skill (lead) or `drt` skill (direct entry) → Boot chain in `mstar-harness-core/references/entry-contract.md` |
 
 ## Command delivery (dsh host, updated 2026-08-11)
