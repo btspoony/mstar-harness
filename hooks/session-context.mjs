@@ -3536,7 +3536,7 @@ async function withExecutionReadTransaction(context, body, requires = "ordinary 
     try {
       const meta = readExecutionMetaRow(db);
       if (meta.authorityState !== "active") {
-        throw new ExecutionError("execution.not-active", `the execution authority is ${meta.authorityState}; ${requires}. ` + `A staged store is inspectable only through migration diagnostics.${authorityActivationPointer(meta.authorityState)}`);
+        throw new ExecutionError("execution.not-active", `the execution authority is ${meta.authorityState}; ${requires}. ` + `A staged store is inspectable only through migration diagnostics.${authorityActivationPointer({ db }, meta.authorityState)}`);
       }
       const store = readStoreIdentity(db);
       const result = body({ db, storeId: store.storeId, epoch: store.epoch, execution: meta });
@@ -3552,8 +3552,11 @@ async function withExecutionReadTransaction(context, body, requires = "ordinary 
     handle.close();
   }
 }
-function authorityActivationPointer(authorityState) {
-  return ` Activate the ${authorityState} authority with \`mstar store upgrade --operator <name>\`.`;
+function authorityActivationPointer(tx, authorityState) {
+  if (authorityState !== "staged") {
+    return " Execution state is never imported: recover work items from Git and collaboration, then initialize a fresh " + "execution store (`mstar harness scaffold` then `mstar store init`); a store written by another build is " + "refused, never upgraded.";
+  }
+  return legacyRetirementStarted(tx.db) ? " This staged store belongs to `mstar store init --discard-legacy`: finish or retry that discard with " + "`mstar store init --discard-legacy --harness <abs>`." : " Finish the reviewed activation with `mstar store activate --manifest <migration.json> --operator <name>`.";
 }
 async function readExecutionState(context) {
   return withExecutionReadTransaction(context, (tx) => ({
@@ -3669,12 +3672,13 @@ function validateStatusV2(docOrPath, opts = {}) {
   if (!isPlainObject(doc)) {
     return { ok: false, violations: [violation4("high", "status.invalid-doc", "status document must be an object")] };
   }
-  const upgrade = `mstar store upgrade --operator <name> --harness ${harnessDir === undefined ? "<control-root>" : `'${harnessDir.replace(/'/g, "'\\''")}'`}`;
+  const discardLegacy = `mstar store init --discard-legacy --harness ${harnessDir === undefined ? "<control-root>" : `'${harnessDir.replace(/'/g, "'\\''")}'`}`;
+  const registerLadder = "the reviewed register migration (`mstar store migrate --out <path>`, then `mstar store migrate --apply --manifest <path>`, " + "then `mstar store activate --manifest <path> --operator <name>`), ";
   if (doc.version !== 2) {
     return {
       ok: false,
       violations: [
-        violation4("high", "status.migration-required", `status.json schema version 2 required — got ${JSON.stringify(doc.version)} (v1 or unknown version); import legacy state with \`${upgrade}\``, `run \`${upgrade}\``)
+        violation4("high", "status.migration-required", `status.json schema version 2 required — got ${JSON.stringify(doc.version)} (v1 or unknown version); retire execution-only history directly with \`${discardLegacy}\` (it publishes a fresh collaboration lane); inputs that also hold a project register or an iterations README are collaboration-bearing and need the reviewed register migration first: ` + registerLadder + `, then \`${discardLegacy}\``, `run ` + registerLadder + `then \`${discardLegacy}\` when a project register or an iterations README is present; execution-only history is retired directly by \`${discardLegacy}\` and needs no migration`)
       ]
     };
   }
@@ -3682,7 +3686,7 @@ function validateStatusV2(docOrPath, opts = {}) {
     return {
       ok: false,
       violations: [
-        violation4("high", "status.migration-required", `v1-shaped status.json (root plans[]) is not a v2 document — import legacy state with \`${upgrade}\``, `run \`${upgrade}\``)
+        violation4("high", "status.migration-required", `v1-shaped status.json (root plans[]) is not a v2 document — retire execution-only history directly with \`${discardLegacy}\` (it publishes a fresh collaboration lane); inputs that also hold a project register or an iterations README are collaboration-bearing and need the reviewed register migration first: ` + registerLadder + `, then \`${discardLegacy}\``, `run ` + registerLadder + `then \`${discardLegacy}\` when a project register or an iterations README is present; execution-only history is retired directly by \`${discardLegacy}\` and needs no migration`)
       ]
     };
   }
@@ -3690,7 +3694,7 @@ function validateStatusV2(docOrPath, opts = {}) {
     return {
       ok: false,
       violations: [
-        violation4("high", "status.migration-required", `v1-shaped status.json (root residual_findings) is not a v2 document — import legacy state with \`${upgrade}\``, `run \`${upgrade}\``)
+        violation4("high", "status.migration-required", `v1-shaped status.json (root residual_findings) is not a v2 document — retire execution-only history directly with \`${discardLegacy}\` (it publishes a fresh collaboration lane); inputs that also hold a project register or an iterations README are collaboration-bearing and need the reviewed register migration first: ` + registerLadder + `, then \`${discardLegacy}\``, `run ` + registerLadder + `then \`${discardLegacy}\` when a project register or an iterations README is present; execution-only history is retired directly by \`${discardLegacy}\` and needs no migration`)
       ]
     };
   }
@@ -4220,10 +4224,10 @@ function assertStoreRuntimeSupported(info = detectStoreRuntime()) {
     warnUncheckableNodeFloor();
   const runtimeHome = info.isBun ? "https://bun.sh" : "https://nodejs.org";
   if (info.hasSqlite === false) {
-    throw new StoreError("store.runtime-unsupported", `The native "node:sqlite" module is not available in this ${kind} ${info.version} runtime. The execution store requires ${kind}${floor === null ? "" : ` >=${floor}`} with native node:sqlite; upgrade the runtime (${runtimeHome}). No fallback runtime or driver is supported.`);
+    throw new StoreError("store.runtime-unsupported", `The native "node:sqlite" module is not available in this ${kind} ${info.version} runtime. ` + `The execution store requires ${kind}${floor === null ? "" : ` >=${floor}`} with native node:sqlite; upgrade the runtime ` + `(${runtimeHome}). No fallback runtime or driver is supported.`);
   }
   if (floor !== null && compareVersions(info.version, floor) < 0) {
-    throw new StoreError("store.runtime-unsupported", `${kind} ${info.version} is below the issue-store floor. The store requires the native "node:sqlite" module on ${kind}${floor === null ? "" : ` >=${floor}`}; found ${kind} ${info.version}. Upgrade the runtime for this entrypoint (${runtimeHome}). No older-runtime fallback exists${info.isBun ? "" : ", and Node 18 compatibility is not a supported contract"}.`);
+    throw new StoreError("store.runtime-unsupported", `${kind} ${info.version} is below the issue-store floor. The store requires the native ` + `"node:sqlite" module on ${kind}${floor === null ? "" : ` >=${floor}`}; found ${kind} ${info.version}. Upgrade the runtime ` + `for this entrypoint (${runtimeHome}). No older-runtime fallback exists` + `${info.isBun ? "" : ", and Node 18 compatibility is not a supported contract"}.`);
   }
 }
 async function loadSqliteDriver() {
@@ -4251,7 +4255,7 @@ function refuseOpenFailure(error, dbPath, timeout = DEFAULT_BUSY_TIMEOUT_MS) {
   if (error instanceof StoreError)
     throw error;
   if (isBusyError(error)) {
-    throw new StoreError("store.busy", `Another writer held the store past the bounded wait (${busyTimeoutMs(timeout)}ms). Retry when the competing writer is done; no write was accepted.`);
+    throw new StoreError("store.busy", `Another writer held the store past the bounded wait (${busyTimeoutMs(timeout)}ms). ` + `Retry when the competing writer is done; no write was accepted.`);
   }
   throw new StoreError("store.corrupt", `The store at ${dbPath} is unreadable or not a SQLite database: ${error.message}`);
 }
@@ -4315,7 +4319,7 @@ function assertAbsentOrRegularStoreFile(dbPath) {
   if (stats?.isFile())
     return;
   const observed = stats === undefined ? `it could not be examined (${examineError instanceof Error ? examineError.message : String(examineError)})` : stats.isSymbolicLink() ? "it is a symbolic link" : "it is not a regular file";
-  throw new StoreError("store.corrupt", `The store path ${dbPath} is not a readable regular store file: ${observed}. A store is read and written only at its own canonical path inside the resolved control root; nothing was read or written.`);
+  throw new StoreError("store.corrupt", `The store path ${dbPath} is not a readable regular store file: ${observed}. A store is read and ` + `written only at its own canonical path inside the resolved control root; nothing was read or written.`);
 }
 function isWalFormatDatabase(header, bytes) {
   if (bytes < DATABASE_HEADER_BYTES)
@@ -4440,11 +4444,11 @@ function retentionPrecondition(db) {
   try {
     held = heldCollaborationTables(db);
   } catch {
-    return "This store's collaboration rows could not be inspected: preserve the file and publish its collaboration lane with the release that wrote the store before removing it.";
+    return "This store's collaboration rows could not be inspected: preserve the file and publish its collaboration lane " + "with the release that wrote the store before removing it.";
   }
   if (held.length === 0)
     return null;
-  return `This store still holds the collaboration rows ${held.join(", ")}, and the issues, milestones and projects they record exist only in this file: publish the collaboration lane with the release that wrote the store and verify that handoff before removing the file.`;
+  return `This store still holds the collaboration rows ${held.join(", ")}, and the issues, milestones and projects they ` + `record exist only in this file: publish the collaboration lane with the release that wrote the store and verify ` + `that handoff before removing the file.`;
 }
 function validateAppliedMigrations(applied, migrations = MIGRATIONS, db) {
   if (applied.length === 0) {
@@ -4463,10 +4467,10 @@ function validateAppliedMigrations(applied, migrations = MIGRATIONS, db) {
       for (const migration of migrations)
         if (migration.version > supportedMax)
           supportedMax = migration.version;
-      const recovery = `Execution schema is disposable and the catalog was removed, so this earlier generation is not upgraded. Recover work items from Git and collaboration, then initialize a fresh execution store.`;
+      const recovery = `Execution schema is disposable and the catalog was removed, so this earlier generation is not upgraded. ` + `Recover work items from Git and collaboration, then initialize a fresh execution store.`;
       const retention = retentionPrecondition(db);
       const recoveryText = retention === null ? recovery : `${recovery} ${retention}`;
-      throw new StoreError("store.schema-unsupported", `The store records schema version ${row.version} as "${row.name}", but this build's version ${row.version} is "${compiled.name}". ${recoveryText} (highest applied ${highestApplied}, supported 1..${supportedMax}; nothing was modified.)`, {
+      throw new StoreError("store.schema-unsupported", `The store records schema version ${row.version} as "${row.name}", but this build's version ${row.version} is ` + `"${compiled.name}". ${recoveryText} ` + `(highest applied ${highestApplied}, supported 1..${supportedMax}; nothing was modified.)`, {
         storeSchemaVersion: highestApplied,
         supportedSchemaMax: supportedMax,
         firstUnsupportedMigration: row.version,
@@ -4484,10 +4488,10 @@ function validateAppliedMigrations(applied, migrations = MIGRATIONS, db) {
       for (const migration of migrations)
         if (migration.version > supportedMax)
           supportedMax = migration.version;
-      const recovery = row.version > supportedMax ? "Upgrade the harness to read this store." : "Execution schema is disposable and this build compiles no migration for that generation, so it is not upgraded. Recover work items from Git and collaboration, then initialize a fresh execution store.";
+      const recovery = row.version > supportedMax ? "Upgrade the harness to read this store." : "Execution schema is disposable and this build compiles no migration for that generation, so it is not " + "upgraded. Recover work items from Git and collaboration, then initialize a fresh execution store.";
       const retention = retentionPrecondition(db);
       const recoveryText = retention === null ? recovery : `${recovery} ${retention}`;
-      throw new StoreError("store.schema-unsupported", `The store's highest applied schema version is ${highestApplied}, this build supports versions 1..${supportedMax}, and the first unsupported migration is ${row.version}. ${recoveryText} Nothing was modified.`, {
+      throw new StoreError("store.schema-unsupported", `The store's highest applied schema version is ${highestApplied}, this build supports versions 1..${supportedMax}, ` + `and the first unsupported migration is ${row.version}. ${recoveryText} Nothing was modified.`, {
         storeSchemaVersion: highestApplied,
         supportedSchemaMax: supportedMax,
         firstUnsupportedMigration: row.version,
@@ -4495,11 +4499,19 @@ function validateAppliedMigrations(applied, migrations = MIGRATIONS, db) {
       });
     }
     if (row.version !== i + 1) {
-      throw new StoreError("store.schema-drift", `Applied schema versions are not contiguous from 1 (found version ${row.version} at position ${i + 1}). The store is refused rather than migrated; nothing was modified.`);
+      throw new StoreError("store.schema-drift", `Applied schema versions are not contiguous from 1 (found version ${row.version} at position ${i + 1}). ` + `The store is refused rather than migrated; nothing was modified.`);
     }
     max = row.version;
   }
   return max;
+}
+function legacyRetirementStarted(db) {
+  try {
+    const row = db.prepare("select legacy_input_retirement from store_meta where id = 1").get();
+    return row?.legacy_input_retirement === "started";
+  } catch {
+    return false;
+  }
 }
 function heldCollaborationTables(db, onHeld) {
   return heldTablesAmong(db, COLLABORATION_HELD_TABLES, onHeld);
@@ -4546,9 +4558,9 @@ function readExecutionMeta(db) {
   const present = presentExecutionTables(db);
   const missing = EXECUTION_TABLE_NAMES.filter((name) => !present.includes(name));
   if (missing.length > 0) {
-    throw new StoreError("store.schema-drift", `The execution schema is incomplete: missing ${missing.join(", ")}. The store is refused rather than repaired; nothing was modified.`);
+    throw new StoreError("store.schema-drift", `The execution schema is incomplete: missing ${missing.join(", ")}. ` + `The store is refused rather than repaired; nothing was modified.`);
   }
-  const row = db.prepare("select protocol_version, authority_state, revision, root_updated_at, manifest_id, activated_at from execution_meta where id = 1").get();
+  const row = db.prepare("select protocol_version, authority_state, revision, root_updated_at, manifest_id, activated_at " + "from execution_meta where id = 1").get();
   if (!row || typeof row.protocol_version !== "number" || row.authority_state !== "legacy" && row.authority_state !== "staged" && row.authority_state !== "active" || typeof row.revision !== "number" || typeof row.root_updated_at !== "string" || row.manifest_id !== null && row.manifest_id !== undefined && typeof row.manifest_id !== "string" || row.activated_at !== null && row.activated_at !== undefined && typeof row.activated_at !== "string") {
     throw new StoreError("store.corrupt", "execution_meta is missing or malformed; the execution authority state cannot be verified");
   }
@@ -4577,7 +4589,7 @@ async function openStore(context, mode, options = {}) {
   const timeout = busyTimeoutMs(options.busyTimeoutMs);
   assertAbsentOrRegularStoreFile(dbPath);
   if (!existsSync15(dbPath)) {
-    throw new StoreError("store.not-initialized", `No execution store exists at ${dbPath}, and the pre-activation file route is retired. For a genuinely empty workspace, run "mstar harness scaffold" then "mstar store init" to create and activate the store; for a workspace holding historical file state, run "mstar store upgrade --harness ${JSON.stringify(resolve18(context.harnessDir))} --operator <name>" to import it and activate the store. Nothing was created.`);
+    throw new StoreError("store.not-initialized", `No execution store exists at ${dbPath}, and the pre-activation file route is retired. For a genuinely ` + `empty workspace, run "mstar harness scaffold" then "mstar store init" to create and activate the store; ` + `for a workspace holding historical file state, run ` + `"mstar store init --discard-legacy --harness ${JSON.stringify(resolve18(context.harnessDir))}" to ` + `retire those inputs and create the store. Nothing was created.`);
   }
   const attempts = mode === "read" ? READ_OPEN_ATTEMPTS : 1;
   for (let attempt = 1;; attempt++) {
@@ -10043,10 +10055,10 @@ var __defProp, __returnValue = (v) => v, __export = (target, all) => {
       return this.issues.length === 0;
     }
   });
-}, ZodRealError, init_errors2, parse7, parseAsync, safeParse, safeParseAsync, encode, decode3, encodeAsync, decodeAsync, safeEncode, safeDecode, safeEncodeAsync, safeDecodeAsync, init_parse2, ZodType, _ZodString, ZodString, ZodStringFormat, ZodISODateTime, ZodISODate, ZodISOTime, ZodISODuration, ZodEmail, ZodGUID, ZodUUID, ZodURL, ZodEmoji, ZodNanoID, ZodCUID, ZodCUID2, ZodULID, ZodXID, ZodKSUID, ZodIPv4, ZodIPv6, ZodCIDRv4, ZodCIDRv6, ZodBase64, ZodBase64URL, ZodE164, ZodJWT, ZodNumber, ZodNumberFormat, ZodBoolean, ZodUnknown, ZodNever, ZodArray, ZodObject, ZodUnion, ZodIntersection, ZodEnum, ZodLiteral, ZodTransform, ZodOptional, ZodExactOptional, ZodNullable, ZodDefault, ZodPrefault, ZodNonOptional, ZodCatch, ZodPipe, ZodReadonly, ZodCustom, init_schemas2, ZodFirstPartyTypeKind, init_compat, init_iso = () => {}, init_coerce = () => {}, init_external, init_zod, IssueError, init_issue_error, ISSUE_KINDS, ISSUE_SEVERITIES, TERMINAL_DISPOSITIONS, ISSUE_DISPOSITIONS, ISSUE_RELATIONS, ISSUE_PROVENANCE_KINDS, ISSUE_PAYLOAD_SCHEMAS, SIMPLE_OP_NAMES, CLOSURE_FIELDS, OBSOLETE_RECOVERY, ISSUE_BATCH_LIMIT = 100, ISSUE_BATCH_OPS, revisionSchema, batchIdSchema, expectStoreSchema, addOperation, occurrenceOperation, triageOperation, reopenOperation, moveOperation, linkOperation, assignMilestoneOperation, closeOperations, operationSchemas, ISSUE_BATCH_SCHEMA, publishedBatchDocument, ISSUE_BATCH_JSON_SCHEMA, init_issue_payload_schema, STORE_ROOT_KINDS, init_store_roots, init_activation_provisioning, LEGACY_ISSUE_KIND = "review-obligation", StoreMigrationError, MIGRATION_VOCABULARY, LEGACY_REQUIRED_FIELDS, HISTORY_ONLY_ABSENT_FIELDS, init_store_migrate, StoreActivationError, DECLINE_KEYS, EFFECT_KEYS, COMPOSITE_LEDGER_SCHEMA, CONSUMER_KINDS, DISPOSITIONS, SESSION_STATES, CUTOVER_HANDLE_KINDS, init_store_activation, SOURCE_SCHEMA_FLOOR, LIVE_SESSION_STATES, LEDGER_COLUMNS, SOURCE_PROJECT_COLUMNS, init_collaboration_cutover, PLAN_OPERATION_SEMANTICS, WORKFLOW_OPERATION_SEMANTICS, init_recovery_intent, ExecutionError, KIND_KEY_LENGTHS, TOKEN_PREFIX = "exec-v1", STORE_UUID_RE, DECIMAL_RE, BASE64URL_RE, TOKEN_KEY_DECODER, ownedTransactions, OPERATION_ID_RE, EXECUTION_SESSION_STATES, init_execution_store, UUID, ISSUE_COLUMNS, init_collaboration_migration, RCF3339, SHA256, GIT_OBJECT_ID2, LINEAR_ID2, UUID2, CAPABILITY_KEYS, URL_TOKEN, HOME_PATH, URL_CREDENTIAL_KEY, EMBEDDED_PATH, CREDENTIAL_SHAPE, AUTHORIZATION_HEADER, CREDENTIAL_ASSIGNMENT, NEGATIVE_OUTCOME_CODES, MSTAR_FIELD_KEYS, OCCURRENCE_KEYS, TRANSITION_KEYS, TRANSITION_EVIDENCE_KEYS, IMPORTED_RECORD_FIELDS, IMPORTED_RECORD_KEYS, RELATION_KEYS, PROVENANCE_KEYS, PROJECT_MOVE_KEYS, ADOPTION_CAPTURE_KEYS, ADOPTION_RETAIN_KEYS, REMOTE_UNSETTLED_STATES, REMOTE_CHANGE_KINDS, REMOTE_INTENT_STATES, INTENT_STATES, SETTLED_CLAIM_KEYS, RECEIPT_OUTCOME_KINDS, RECONCILE_OUTCOME_KINDS, ISSUE_HISTORY_KEYS, init_collaboration_remote, COMPOSITE_KINDS, STORED_COMPOSITE_KINDS, RECOVERABLE_CODES, EMPTY_EVIDENCE, init_collaboration_operations, MilestoneError, OTHER_RETIRED_DISPOSITION_SQL, MILESTONE_TRANSITIONS, init_milestone_store, gitObjectId, providerId2, rfc3339, sha256Digest, issueRef, providerScope, providerIssueIdentity, scopeCapabilities, scopeOutcome2, scopeCheck2, mstarSubjectFields, occurrenceRecord, closureEvidence, importedRecordSpellings, importedRecord2, transitionRecord, relationRecord, provenanceKinds2, provenanceRecord2, projectMoveRecord, subjectHistory, issueSubject, portableSubject, remoteIssue2, milestoneDocument, projectIdentityDocument, projectDocument, snapshotProjectDocument, remoteSnapshotSchema, frozenEvent2, remoteBindDocumentSchema, remoteObserveDocumentSchema, remoteAdoptionDocumentSchema, confirmedOutcome, unconfirmedOutcome, conflictOutcome, notSentOutcome, receiptEnvelopeFields, remoteReceiptDocumentSchema, remoteReconcileDocumentSchema, migrationIssueDocument, remoteMigrationManifestSchema, remoteBatchReceiptDocumentSchema, remoteResolutionDocumentSchema, remoteForkObservationDocumentSchema, moveHandoffDocumentSchema, init_remote_documents, PROVIDER_ISSUE_ID, SEVERITY_RANK, TERMINAL, INSTANT_SECONDS_END, init_collaboration_remote_read, ISSUE_MOVE_ROUTES, PROVIDER_ISSUE_ID2, MOVE_TRANSITIONS, MOVE_COLUMNS, CARRIED_ISSUE_COLUMNS, DOCUMENT_PHASE, init_cross_authority_move, ISSUE_ACTIONS, ISSUE_ACTION_NAMES, DISPOSITIONS2, ISSUE_KIND_MAP, ISSUE_SEVERITY_MAP, TERMINAL2, init_issue, WORKFLOW_SNAPSHOT_PAYLOAD_SCHEMA, STATUS_V2_PAYLOAD_SCHEMA, init_persist_payload_schemas, DATE_RE, PLAN_STATUSES, RESIDUAL_DECISIONS, validateStatus, init_status, DATE_RE2, FindingsEvidenceError, BindingError, ProjectError, init_project, HarnessRootRetiredError, REVIEW_RUN_LEVELS, REVIEW_DATE_RE, SCAFFOLD_DIRS, ADR_BUCKETS, GITIGNORE_SNIPPET = `# Morning Star harness: the process root stays local.
+}, ZodRealError, init_errors2, parse7, parseAsync, safeParse, safeParseAsync, encode, decode3, encodeAsync, decodeAsync, safeEncode, safeDecode, safeEncodeAsync, safeDecodeAsync, init_parse2, ZodType, _ZodString, ZodString, ZodStringFormat, ZodISODateTime, ZodISODate, ZodISOTime, ZodISODuration, ZodEmail, ZodGUID, ZodUUID, ZodURL, ZodEmoji, ZodNanoID, ZodCUID, ZodCUID2, ZodULID, ZodXID, ZodKSUID, ZodIPv4, ZodIPv6, ZodCIDRv4, ZodCIDRv6, ZodBase64, ZodBase64URL, ZodE164, ZodJWT, ZodNumber, ZodNumberFormat, ZodBoolean, ZodUnknown, ZodNever, ZodArray, ZodObject, ZodUnion, ZodIntersection, ZodEnum, ZodLiteral, ZodTransform, ZodOptional, ZodExactOptional, ZodNullable, ZodDefault, ZodPrefault, ZodNonOptional, ZodCatch, ZodPipe, ZodReadonly, ZodCustom, init_schemas2, ZodFirstPartyTypeKind, init_compat, init_iso = () => {}, init_coerce = () => {}, init_external, init_zod, IssueError, init_issue_error, ISSUE_KINDS, ISSUE_SEVERITIES, TERMINAL_DISPOSITIONS, ISSUE_DISPOSITIONS, ISSUE_RELATIONS, ISSUE_PROVENANCE_KINDS, ISSUE_PAYLOAD_SCHEMAS, SIMPLE_OP_NAMES, CLOSURE_FIELDS, OBSOLETE_RECOVERY, ISSUE_BATCH_LIMIT = 100, ISSUE_BATCH_OPS, revisionSchema, batchIdSchema, expectStoreSchema, addOperation, occurrenceOperation, triageOperation, reopenOperation, moveOperation, linkOperation, assignMilestoneOperation, closeOperations, operationSchemas, ISSUE_BATCH_SCHEMA, publishedBatchDocument, ISSUE_BATCH_JSON_SCHEMA, init_issue_payload_schema, STORE_ROOT_KINDS, init_store_roots, init_activation_provisioning, LEGACY_ISSUE_KIND = "review-obligation", StoreMigrationError, MIGRATION_VOCABULARY, LEGACY_REQUIRED_FIELDS, HISTORY_ONLY_ABSENT_FIELDS, init_store_migrate, StoreActivationError, DECLINE_KEYS, EFFECT_KEYS, CONSUMER_KINDS, DISPOSITIONS, SESSION_STATES, CUTOVER_HANDLE_KINDS, init_store_activation, SOURCE_SCHEMA_FLOOR, LIVE_SESSION_STATES, LEDGER_COLUMNS, SOURCE_PROJECT_COLUMNS, init_collaboration_cutover, PLAN_OPERATION_SEMANTICS, WORKFLOW_OPERATION_SEMANTICS, init_recovery_intent, ExecutionError, KIND_KEY_LENGTHS, TOKEN_PREFIX = "exec-v1", STORE_UUID_RE, DECIMAL_RE, BASE64URL_RE, TOKEN_KEY_DECODER, ownedTransactions, OPERATION_ID_RE, EXECUTION_SESSION_STATES, init_execution_store, UUID, ISSUE_COLUMNS, init_collaboration_migration, RCF3339, SHA256, GIT_OBJECT_ID2, LINEAR_ID2, UUID2, CAPABILITY_KEYS, URL_TOKEN, HOME_PATH, URL_CREDENTIAL_KEY, EMBEDDED_PATH, CREDENTIAL_SHAPE, AUTHORIZATION_HEADER, CREDENTIAL_ASSIGNMENT, NEGATIVE_OUTCOME_CODES, MSTAR_FIELD_KEYS, OCCURRENCE_KEYS, TRANSITION_KEYS, TRANSITION_EVIDENCE_KEYS, IMPORTED_RECORD_FIELDS, IMPORTED_RECORD_KEYS, RELATION_KEYS, PROVENANCE_KEYS, PROJECT_MOVE_KEYS, ADOPTION_CAPTURE_KEYS, ADOPTION_RETAIN_KEYS, REMOTE_UNSETTLED_STATES, REMOTE_CHANGE_KINDS, REMOTE_INTENT_STATES, INTENT_STATES, SETTLED_CLAIM_KEYS, RECEIPT_OUTCOME_KINDS, RECONCILE_OUTCOME_KINDS, ISSUE_HISTORY_KEYS, init_collaboration_remote, COMPOSITE_KINDS, STORED_COMPOSITE_KINDS, RECOVERABLE_CODES, EMPTY_EVIDENCE, init_collaboration_operations, MilestoneError, OTHER_RETIRED_DISPOSITION_SQL, MILESTONE_TRANSITIONS, init_milestone_store, gitObjectId, providerId2, rfc3339, sha256Digest, issueRef, providerScope, providerIssueIdentity, scopeCapabilities, scopeOutcome2, scopeCheck2, mstarSubjectFields, occurrenceRecord, closureEvidence, importedRecordSpellings, importedRecord2, transitionRecord, relationRecord, provenanceKinds2, provenanceRecord2, projectMoveRecord, subjectHistory, issueSubject, portableSubject, remoteIssue2, milestoneDocument, projectIdentityDocument, projectDocument, snapshotProjectDocument, remoteSnapshotSchema, frozenEvent2, remoteBindDocumentSchema, remoteObserveDocumentSchema, remoteAdoptionDocumentSchema, confirmedOutcome, unconfirmedOutcome, conflictOutcome, notSentOutcome, receiptEnvelopeFields, remoteReceiptDocumentSchema, remoteReconcileDocumentSchema, migrationIssueDocument, remoteMigrationManifestSchema, remoteBatchReceiptDocumentSchema, remoteResolutionDocumentSchema, remoteForkObservationDocumentSchema, moveHandoffDocumentSchema, init_remote_documents, PROVIDER_ISSUE_ID, SEVERITY_RANK, TERMINAL, INSTANT_SECONDS_END, init_collaboration_remote_read, ISSUE_MOVE_ROUTES, PROVIDER_ISSUE_ID2, MOVE_TRANSITIONS, MOVE_COLUMNS, CARRIED_ISSUE_COLUMNS, DOCUMENT_PHASE, init_cross_authority_move, ISSUE_ACTIONS, ISSUE_ACTION_NAMES, DISPOSITIONS2, ISSUE_KIND_MAP, ISSUE_SEVERITY_MAP, TERMINAL2, init_issue, WORKFLOW_SNAPSHOT_PAYLOAD_SCHEMA, STATUS_V2_PAYLOAD_SCHEMA, init_persist_payload_schemas, DATE_RE, PLAN_STATUSES, RESIDUAL_DECISIONS, validateStatus, init_status, DATE_RE2, FindingsEvidenceError, BindingError, ProjectError, init_project, HarnessRootRetiredError, REVIEW_RUN_LEVELS, REVIEW_DATE_RE, SCAFFOLD_DIRS, ADR_BUCKETS, GITIGNORE_SNIPPET = `# Morning Star harness: the process root stays local.
 # Tracked results live under .agents/ and .mstarc declares the layout.
 .mstar/
-`, GITIGNORE_PROCESS_ENTRIES, HARNESS_ROOT_DECLARATION, init_path, PlanPathError, PLAN_CONSULTED_KEYS, init_plan_path, WORKFLOW_SNAPSHOT_FILE = "snapshot.json", WORKFLOW_LIFECYCLE_STATUSES, WORKFLOW_TERMINAL_STATUSES, WORKFLOW_LIFECYCLE_TYPES, WORKFLOW_DELIVERY_KINDS, WORKFLOW_COMPOUND_OUTCOMES, DATE_PART, RFC3339_Z_RE, DATE_ONLY_RE, DELIVERY_COMMIT_RE, WorkflowSnapshotValidationError, init_workflow, IMPLEMENTED_OPERATIONS, OPERATION_NAMES, NON_COMPLETION_OPERATIONS, PROGRESS_TRANSITIONS, init_coordination_transitions, GitInputPinError, COMMIT_PATTERN, SHA256_PATTERN, init_git_input_pin, MSTAR_REVIEW_V1_PAYLOAD_SCHEMA, init_qcreview_schema, PERSIST_PAYLOAD_CONTRACTS, EXECUTION_PIN_CONFLICT_CODE = "execution.input-pin-conflict", ExecutionPinConflictError, FROZEN_ROW_FIELDS, FROZEN_METADATA_FIELDS, GIT_OBJECT_ID3, UNFINISHED_GIT_OPERATIONS, GIT_READ_MAX_BUFFER, PLAN_PARALLELISM_VALUES, init_coordination, DEFAULT_BUSY_TIMEOUT_MS = 5000, StoreError, RUNTIME_GLOBAL, MAX_BUSY_TIMEOUT_MS = 2147483647, DATABASE_HEADER_BYTES = 100, SQLITE_FORMAT_MAGIC = "SQLite format 3\x00", WAL_FILE_FORMAT_VERSION = 2, EXECUTION_BASE_SCHEMA_SQL = `
+`, GITIGNORE_PROCESS_ENTRIES, HARNESS_ROOT_DECLARATION, init_path, PlanPathError, PLAN_CONSULTED_KEYS, init_plan_path, WORKFLOW_SNAPSHOT_FILE = "snapshot.json", WORKFLOW_LIFECYCLE_STATUSES, WORKFLOW_TERMINAL_STATUSES, WORKFLOW_LIFECYCLE_TYPES, WORKFLOW_DELIVERY_KINDS, WORKFLOW_COMPOUND_OUTCOMES, DATE_PART, RFC3339_Z_RE, DATE_ONLY_RE, DELIVERY_COMMIT_RE, WorkflowSnapshotValidationError, init_workflow, IMPLEMENTED_OPERATIONS, OPERATION_NAMES, NON_COMPLETION_OPERATIONS, PROGRESS_TRANSITIONS, init_coordination_transitions, GitInputPinError, COMMIT_PATTERN, SHA256_PATTERN, init_git_input_pin, MSTAR_REVIEW_V1_PAYLOAD_SCHEMA, init_qcreview_schema, PERSIST_PAYLOAD_CONTRACTS, EXECUTION_PIN_CONFLICT_CODE = "execution.input-pin-conflict", ExecutionPinConflictError, FROZEN_ROW_FIELDS, FROZEN_METADATA_FIELDS, GIT_OBJECT_ID3, UNFINISHED_GIT_OPERATIONS, GIT_READ_MAX_BUFFER, PLAN_PARALLELISM_VALUES, init_coordination, DEFAULT_BUSY_TIMEOUT_MS = 5000, StoreError, RUNTIME_GLOBAL, MAX_BUSY_TIMEOUT_MS = 2147483647, DATABASE_HEADER_BYTES = 100, SQLITE_FORMAT_MAGIC = "SQLite format 3\x00", WAL_FILE_FORMAT_VERSION = 2, SCHEMA_VERSION_TABLE_SQL, EXECUTION_BASE_SCHEMA_SQL = `
 create table store_meta(
   id integer primary key check (id = 1),
   store_id text not null,
@@ -10056,135 +10068,6 @@ create table store_meta(
   created_at text not null,
   activated_at text,
   legacy_input_retirement text check (legacy_input_retirement in ('started','complete'))
-);
-create table issue_counter(
-  id integer primary key check (id = 1),
-  next_value integer not null check (next_value > 0)
-);
-create table issues(
-  id text primary key,
-  project_id text not null,
-  title text not null,
-  kind text not null check (kind in ('bug','risk','improvement','request','decision','review-obligation')),
-  severity text not null check (severity in ('critical','high','medium','low','nit')),
-  disposition text not null default 'open' check (disposition in ('open','resolved','waived','duplicate','superseded','obsolete')),
-  impact text not null,
-  acceptance text not null,
-  owner text,
-  registered_at text,
-  closed_at text,
-  closure_note text,
-  created_at text not null,
-  updated_at text not null,
-  revision integer not null default 1,
-  provider text not null default 'local',
-  external_id text,
-  url text,
-  identity_key text not null unique,
-  milestone_id text references project_milestones(milestone_id)
-);
-create unique index issues_external_identity on issues(provider, external_id) where external_id is not null;
-create index issues_disposition on issues(project_id, disposition, severity);
-create index issues_milestone_disposition
-  on issues(project_id, milestone_id, disposition)
-  where milestone_id is not null;
-create trigger issues_milestone_project_insert
-before insert on issues
-when new.milestone_id is not null and not exists (
-  select 1 from project_milestones m
-  where m.milestone_id = new.milestone_id and m.project_id = new.project_id
-)
-begin
-  select raise(abort, 'milestone.project-mismatch');
-end;
-create trigger issues_milestone_project_update
-before update of project_id, milestone_id on issues
-when new.milestone_id is not null and not exists (
-  select 1 from project_milestones m
-  where m.milestone_id = new.milestone_id and m.project_id = new.project_id
-)
-begin
-  select raise(abort, 'milestone.project-mismatch');
-end;
-create table occurrences(
-  id integer primary key,
-  issue_id text not null references issues(id),
-  occurrence_key text not null unique,
-  source_kind text not null,
-  source_identity text not null,
-  root_cause_key text not null,
-  acceptance_key text not null,
-  location text not null,
-  observed_behavior text not null,
-  evidence_json text not null,
-  discovered_at text,
-  recorded_at text not null,
-  imported integer not null default 0 check (imported in (0, 1))
-);
-create index occurrences_issue_activity on occurrences(issue_id, discovered_at, id);
-create table relations(
-  from_issue text not null references issues(id),
-  relation text not null check (relation in ('related','blocks','duplicate-of','superseded-by')),
-  to_issue text not null references issues(id),
-  primary key (from_issue, relation, to_issue),
-  check (from_issue != to_issue),
-  check (relation != 'related' or from_issue < to_issue)
-);
-create table provenance(
-  id integer primary key,
-  issue_id text not null references issues(id),
-  kind text not null,
-  target text not null,
-  source_hash text not null,
-  legacy_project text,
-  legacy_bucket text,
-  legacy_entry_id text,
-  legacy_json text,
-  imported_at text,
-  origin text not null default 'scoped' check (origin in ('scoped','unscoped'))
-);
-create index provenance_lookup on provenance(kind, target, issue_id);
-create table issue_transitions(
-  id integer primary key,
-  issue_id text not null references issues(id),
-  from_disposition text not null,
-  to_disposition text not null,
-  actor text,
-  occurred_at text,
-  recorded_at text not null,
-  reason text not null,
-  evidence_json text not null,
-  imported integer not null default 0 check (imported in (0, 1)),
-  issue_revision integer not null
-);
-create table issue_project_moves(
-  id integer primary key,
-  issue_id text not null references issues(id),
-  from_project_id text not null,
-  to_project_id text not null,
-  actor text not null,
-  reason text not null,
-  occurred_at text not null,
-  recorded_at text not null,
-  issue_revision integer not null
-);
-create index issue_project_moves_issue on issue_project_moves(issue_id, id);
-create table store_operations(
-  operation_id text primary key,
-  request_hash text not null,
-  result_json text not null,
-  committed_at text not null
-);
-create table migration_receipts(
-  id integer primary key,
-  manifest_hash text not null unique,
-  phase text not null check (phase in ('applied','activated','retired')),
-  manifest_json text not null,
-  mapping_json text not null,
-  source_counts_json text not null,
-  applied_at text not null,
-  activated_at text,
-  retired_at text
 );
 create table projection_meta(
   id integer primary key check (id = 1),
@@ -10325,94 +10208,6 @@ create table execution_operations(
   committed_at text not null,
   primary key (epoch, operation_id)
 );
-create table execution_migrations(
-  manifest_id text primary key,
-  manifest_hash text not null,
-  phase text not null check (phase in ('staged','active','retired','aborted')),
-  manifest_json text not null,
-  activation_receipt_json text,
-  retirement_json text,
-  created_at text not null,
-  updated_at text not null,
-  coverage_json text
-);
-create table project_roadmaps(
-  project_id text primary key,
-  project_kind text not null default 'project' check (project_kind = 'project'),
-  content_markdown text not null,
-  content_hash text not null,
-  revision integer not null check (revision > 0),
-  updated_at text not null
-);
-create table project_milestones(
-  milestone_id text primary key not null,
-  project_id text not null,
-  project_kind text not null default 'project' check (project_kind = 'project'),
-  name text not null check (length(trim(name)) > 0),
-  status text not null default 'planned'
-    check (status in ('planned','active','delivered','dropped')),
-  ordinal integer not null check (typeof(ordinal) = 'integer' and ordinal >= 0),
-  revision integer not null default 1 check (revision > 0),
-  created_at text not null,
-  updated_at text not null,
-  effort_sessions integer check (
-    effort_sessions is null or
-    (typeof(effort_sessions) = 'integer' and effort_sessions >= 1)
-  )
-);
-create index project_milestones_order
-  on project_milestones(project_id, ordinal, milestone_id);
-create trigger project_milestones_identity_immutable
-before update of milestone_id, project_id on project_milestones
-when new.milestone_id != old.milestone_id or new.project_id != old.project_id
-begin
-  select raise(abort, 'milestone.identity-immutable');
-end;
-create table project_bindings(
-  project_id text primary key,
-  provider text not null,
-  workspace text not null,
-  team text not null,
-  remote_project text not null,
-  revision integer not null,
-  updated_at text not null
-);
-create unique index project_bindings_remote on project_bindings(provider, workspace, remote_project);
-create table issue_sync_state(
-  binding_id text not null,
-  direction text not null,
-  local_id text not null references issues(id),
-  external_id text,
-  item_state text not null check (item_state in ('unbound','pending','applied','failed','skipped')),
-  last_remote_updated_at text,
-  last_error text,
-  last_skip_reason text,
-  revision integer not null,
-  updated_at text not null,
-  pending_target text,
-  last_request_hash text,
-  last_kind_label text,
-  primary key (binding_id, direction, local_id)
-);
-create unique index issue_sync_state_external on issue_sync_state(binding_id, direction, external_id) where external_id is not null;
-create index issue_sync_state_last_error on issue_sync_state(binding_id, updated_at desc, revision desc) where last_error is not null;
-create table sync_cursor(
-  binding_id text not null,
-  direction text not null,
-  cursor text not null,
-  updated_at text not null,
-  primary key (binding_id, direction)
-);
-create table sync_runs(
-  binding_id text not null,
-  direction text not null,
-  run_id text not null,
-  holder_pid integer not null,
-  holder_host text not null,
-  started_at text not null,
-  reason text not null,
-  primary key (binding_id, direction)
-);
 create table dsh_ledger_events(
   seq_rowid integer primary key autoincrement,
   workflow_id text not null,
@@ -10457,19 +10252,6 @@ create table dsh_status_emissions(
   payload_json text not null,
   primary key(session_id, cwd)
 );
-create table collaboration_cutover(
-  id integer primary key check (id = 1),
-  manifest_id text not null,
-  manifest_digest text not null,
-  source_store_id text not null,
-  source_epoch integer not null,
-  source_schema_version integer not null,
-  source_revision integer not null,
-  target_store_id text not null,
-  target_epoch integer not null,
-  backup_path text not null,
-  fenced_at text not null
-);
 create table execution_collaboration_intents(
   execution_store_id text not null,
   execution_epoch integer not null check (execution_epoch > 0),
@@ -10495,31 +10277,6 @@ create table execution_collaboration_intents(
 create unique index execution_collaboration_intents_pending_plan
   on execution_collaboration_intents(execution_epoch, workflow_id, plan_id)
   where phase = 'prepared' and plan_id is not null;
-create table execution_collaboration_intents_legacy(
-  execution_store_id text not null,
-  execution_epoch integer not null check (execution_epoch > 0),
-  operation_id text not null,
-  kind text not null,
-  request_hash text not null,
-  workflow_id text,
-  plan_id text,
-  actor text not null,
-  expected_token text not null,
-  reserved_revision integer not null check (reserved_revision > 0),
-  target_json text not null,
-  frozen_payload text not null,
-  phase text not null check (phase in ('prepared','declined','confirmed')),
-  receipt_json text,
-  cause_code text,
-  cause_message text,
-  cause_details_json text,
-  created_at text not null,
-  updated_at text not null,
-  archived_at text not null,
-  primary key (execution_store_id, execution_epoch, operation_id)
-);
-create index execution_collaboration_intents_legacy_kind_phase
-  on execution_collaboration_intents_legacy(kind, phase);
 create table legacy_input_retirement(
   from_path text primary key,
   kind text not null check (kind in ('project-register','status','workflow-snapshot','iteration-index')),
@@ -10540,7 +10297,6 @@ values (
   0,
   strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
 );
-insert into issue_counter(id, next_value) values (1, 1);
 insert into execution_meta(id, protocol_version, authority_state, revision, root_updated_at)
 values (1, 1, 'legacy', 1, strftime('%Y-%m-%dT%H:%M:%fZ','now'));
 insert into projection_meta(id, generation, format_version, source_set_hash, built_at, checked_at, freshness, last_error_json)
@@ -11356,7 +11112,7 @@ update remote_observations
   indentAtStart: isBlock ? ctx.indent.length : ctx.indentAtStart,
   lineWidth: ctx.options.lineWidth,
   minContentWidth: ctx.options.minContentWidth
-}), containsDocumentMarker = (str) => /^(%|---|\.\.\.)/m.test(str), blockEndNewlines, MERGE_KEY = "<<", merge2, isMergeKey = (ctx, key) => (merge2.identify(key) || isScalar(key) && (!key.type || key.type === Scalar.PLAIN) && merge2.identify(key.value)) && ctx?.doc.schema.tags.some((tag) => tag.tag === merge2.tag && tag.default), YAMLMap, map, YAMLSeq, seq, string3, nullTag, boolTag, floatNaN, floatExp, float, intIdentify = (value) => typeof value === "bigint" || Number.isInteger(value), intResolve = (str, offset, radix, { intAsBigInt }) => intAsBigInt ? BigInt(str) : parseInt(str.substring(offset), radix), intOct, int, intHex, schema, stringifyJSON = ({ value }) => JSON.stringify(value), jsonScalars, jsonError, schema2, binary, pairs, YAMLOMap, omap, trueTag, falseTag, floatNaN2, floatExp2, float2, intIdentify3 = (value) => typeof value === "bigint" || Number.isInteger(value), intBin, intOct2, int2, intHex2, YAMLSet, set, intTime, floatTime, timestamp, schema3, schemas, BREAK2, SKIP3, REMOVE2, hexDigits, tagChars, flowIndicatorChars, invalidAnchorChars, GIT_CAPTURE_MAX_BYTES, MAX_STATUS_CONTENT_LENGTH, MAX_DOCUMENT_BYTES, NO_PATHS, STORE_AUTHORITY_FILES, STORE_AUTHORITY_NAMES, AUDIT_EFFORTS, AUDIT_RISKS, AUDIT_CONFIDENCES, KNOWLEDGE_BUG_PROBLEM_TYPES, KNOWLEDGE_KNOWLEDGE_PROBLEM_TYPES, KNOWLEDGE_PROBLEM_TYPES, WALK_SKIP_DIRS, REMOVAL_PATH_PATTERNS, TODO_TRACKING_PATTERNS, TODO_NON_OWNER_WORDS, POINTER_PATH_SOURCE = "(?:\\.\\/)?(?:docs|skills|packages|scripts)\\/[\\w./-]*[\\w/-]", POINTER_URL_SOURCE = "https?:\\/\\/[^\\s)]+", COMMENT_SHAPES, POINTER_PATH_RE, URL_SPAN_RE, DATED_SLUG_TOKEN_SOURCE = "\\b20\\d{6}-[a-z0-9][a-z0-9-]*\\b(?!\\.\\d)", DATED_SLUG_TOKEN_RE, MERGE_CLASSES, MUST_FIX_FIRST = 45, MUST_FIX_EACH_ADDITIONAL = 15, SHOULD_FIX_FIRST = 12, SHOULD_FIX_STEP = 3, SHOULD_FIX_MIN = 2, MAY_FIX_FIRST = 6, MAY_FIX_STEP = 2, MAY_FIX_MIN = 1, MAY_FIX_CAP = 15, NIT_FIRST = 2, NIT_EACH_ADDITIONAL = 1, NIT_CAP = 8, PR_SCORE_SCHEDULE_HINT, TALLY_COUNT_KEYS, ENVELOPE_TALLY_COUNT_KEYS, PR_REVIEW_TIER_BUDGETS, PR_REVIEW_NUDGE_CADENCE, EFFORT_ENUM_RE, RISK_ENUM_RE, CONFIDENCE_ENUM_RE, MERGE_CLASS_ENUM_RE, fsStoreInstances, UNPARSEABLE_JSON, SESSION_DECODER, ISSUE_KIND_MAP2, ISSUE_SEVERITY_MAP2, ISSUE_DISPOSITION_MAP, ISSUE_LAST_ACTIVITY_SQL = `(select max(ts) from (
+}), containsDocumentMarker = (str) => /^(%|---|\.\.\.)/m.test(str), blockEndNewlines, MERGE_KEY = "<<", merge2, isMergeKey = (ctx, key) => (merge2.identify(key) || isScalar(key) && (!key.type || key.type === Scalar.PLAIN) && merge2.identify(key.value)) && ctx?.doc.schema.tags.some((tag) => tag.tag === merge2.tag && tag.default), YAMLMap, map, YAMLSeq, seq, string3, nullTag, boolTag, floatNaN, floatExp, float, intIdentify = (value) => typeof value === "bigint" || Number.isInteger(value), intResolve = (str, offset, radix, { intAsBigInt }) => intAsBigInt ? BigInt(str) : parseInt(str.substring(offset), radix), intOct, int, intHex, schema, stringifyJSON = ({ value }) => JSON.stringify(value), jsonScalars, jsonError, schema2, binary, pairs, YAMLOMap, omap, trueTag, falseTag, floatNaN2, floatExp2, float2, intIdentify3 = (value) => typeof value === "bigint" || Number.isInteger(value), intBin, intOct2, int2, intHex2, YAMLSet, set, intTime, floatTime, timestamp, schema3, schemas, BREAK2, SKIP3, REMOVE2, hexDigits, tagChars, flowIndicatorChars, invalidAnchorChars, GIT_CAPTURE_MAX_BYTES, MAX_STATUS_CONTENT_LENGTH, MAX_DOCUMENT_BYTES, NO_PATHS, STORE_AUTHORITY_FILES, STORE_AUTHORITY_NAMES, AUDIT_EFFORTS, AUDIT_RISKS, AUDIT_CONFIDENCES, KNOWLEDGE_BUG_PROBLEM_TYPES, KNOWLEDGE_KNOWLEDGE_PROBLEM_TYPES, KNOWLEDGE_PROBLEM_TYPES, WALK_SKIP_DIRS, REMOVAL_PATH_PATTERNS, TODO_TRACKING_PATTERNS, TODO_NON_OWNER_WORDS, POINTER_PATH_SOURCE = "(?:\\.\\/)?(?:docs|skills|packages|scripts)\\/[\\w./-]*[\\w/-]", POINTER_URL_SOURCE = "https?:\\/\\/[^\\s)]+", COMMENT_SHAPES, POINTER_PATH_RE, URL_SPAN_RE, DATED_SLUG_TOKEN_SOURCE = "\\b20\\d{6}-[a-z0-9][a-z0-9-]*\\b(?!\\.\\d)", DATED_SLUG_TOKEN_RE, MERGE_CLASSES, MUST_FIX_FIRST = 45, MUST_FIX_EACH_ADDITIONAL = 15, SHOULD_FIX_FIRST = 12, SHOULD_FIX_STEP = 3, SHOULD_FIX_MIN = 2, MAY_FIX_FIRST = 6, MAY_FIX_STEP = 2, MAY_FIX_MIN = 1, MAY_FIX_CAP = 15, NIT_FIRST = 2, NIT_EACH_ADDITIONAL = 1, NIT_CAP = 8, PR_SCORE_SCHEDULE_HINT, TALLY_COUNT_KEYS, ENVELOPE_TALLY_COUNT_KEYS, PR_REVIEW_TIER_BUDGETS, PR_REVIEW_NUDGE_CADENCE, EFFORT_ENUM_RE, RISK_ENUM_RE, CONFIDENCE_ENUM_RE, MERGE_CLASS_ENUM_RE, fsStoreInstances, SESSION_DECODER, ISSUE_KIND_MAP2, ISSUE_SEVERITY_MAP2, ISSUE_DISPOSITION_MAP, ISSUE_LAST_ACTIVITY_SQL = `(select max(ts) from (
   select issues.registered_at as ts
   union all select o.discovered_at from occurrences o where o.issue_id = issues.id
   union all select t.occurred_at from issue_transitions t where t.issue_id = issues.id
@@ -14324,7 +14080,6 @@ var init_engine = __esm(() => {
     };
     DECLINE_KEYS = ["at", "code", "details", "message"];
     EFFECT_KEYS = ["acknowledgedAt", "receipt"];
-    COMPOSITE_LEDGER_SCHEMA = MIGRATIONS[0].version;
     CONSUMER_KINDS = { cli: true, "host-plugin": true, hook: true, coordinator: true };
     DISPOSITIONS = {
       reloaded: true,
@@ -15309,13 +15064,12 @@ var init_engine = __esm(() => {
       }
     };
     RUNTIME_GLOBAL = globalThis;
+    SCHEMA_VERSION_TABLE_SQL = "create table schema_version(" + "version integer primary key," + "name text not null unique," + "checksum text not null," + "applied_at text not null)";
     MIGRATIONS = [
-      { version: 1, name: "execution-base", sql: EXECUTION_BASE_SCHEMA_SQL }
+      { version: 1, name: "execution-base-active-only", sql: EXECUTION_BASE_SCHEMA_SQL }
     ];
     BASE_AUTHORITY_TABLE_NAMES = [
       "store_meta",
-      "store_operations",
-      "migration_receipts",
       "legacy_input_retirement",
       "execution_meta",
       "execution_workflows",
@@ -15326,8 +15080,6 @@ var init_engine = __esm(() => {
       "execution_inputs",
       "execution_operations",
       "execution_collaboration_intents",
-      "execution_collaboration_intents_legacy",
-      "execution_migrations",
       "dsh_ledger_events",
       "dsh_accepted_identities",
       "dsh_scan_bounds",
@@ -15342,8 +15094,7 @@ var init_engine = __esm(() => {
       "execution_sessions",
       "execution_integration_leases",
       "execution_inputs",
-      "execution_operations",
-      "execution_migrations"
+      "execution_operations"
     ];
     COLLABORATION_HELD_TABLES = [
       "issues",
@@ -22281,22 +22032,6 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
   init_store_db();
   init_store_db();
   init_workflow();
-  init_coordination_write();
-  init_status();
-  init_workflow();
-  init_execution_store();
-  init_store_activation();
-  init_coordination();
-  init_coordination_write();
-  init_execution_store();
-  init_status();
-  init_workflow();
-  init_store_db();
-  init_collaboration_store();
-  init_execution_store();
-  init_store_db();
-  UNPARSEABLE_JSON = Symbol("unparseable-json");
-  init_store_db();
   init_execution_store();
   init_coordination_write();
   init_execution_store();
@@ -22428,11 +22163,6 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
   DROPPED_KEYS = ["bytes", "lines", "records", "historical", "unrecognized"];
   DROPPED_KEY_ORDER = [...DROPPED_KEYS].sort();
   init_milestone_store();
-  init_coordination_write();
-  init_core();
-  init_execution_store();
-  init_store_db();
-  init_store_activation();
   init_recovery_intent();
 });
 
