@@ -1,7 +1,5 @@
 # `iteration-start` command entry
 
-Shared invariants remain in `command-shared-invariants.md`; phase procedures remain in their owning references.
-
 ### Arguments
 
 `/iteration-start [direction] [pause]` — a token exactly `pause` (case-insensitive) stops after Phase 1 (lock + delivery worktree) so `/iteration-drive` can resume later; the remaining tokens join into `direction`, a free-text hint that narrows the candidates and seeds `grill-me` without locking the direction. Without `pause`, auto-continue through execute, iteration-close, whole-chain proof and Workflow Close Out.

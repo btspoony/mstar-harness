@@ -1,7 +1,5 @@
 # `iteration-loop` command entry
 
-Shared invariants remain in `command-shared-invariants.md`; phase procedures remain in their owning references.
-
 ### Arguments
 
 `/iteration-loop [direction] [scale]` — a trailing token exactly `S` / `M` / `L` / `XL` (case-insensitive) is `scale`, default `M`; the remaining text is `direction` (a lone scale token means empty direction). Scale budgets business plans only (`S` 1 / `M` 2–3 / `L` 3–4 / `XL` >4); rules and exclusions → `mstar-iteration/references/autonomous-direction-lock.md` § Scale budget.

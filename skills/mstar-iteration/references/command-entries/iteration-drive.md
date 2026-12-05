@@ -1,7 +1,5 @@
 # `iteration-drive` command entry
 
-Shared invariants remain in `command-shared-invariants.md`; phase procedures remain in their owning references.
-
 ### Arguments and completion
 
 Accepts no arguments: reject a nonempty invocation before boot and name the supported no-argument form. A leaf executor that receives this command refuses it on role grounds (`mstar-dispatch-gates`) and never promotes itself to PM.
