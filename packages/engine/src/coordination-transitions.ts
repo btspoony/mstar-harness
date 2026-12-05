@@ -59,29 +59,12 @@ export const IMPLEMENTED_OPERATIONS: Readonly<Record<string, true>> = {
   "residual-close": true,
   complete: true,
 };
-const OPERATION_NAMES = Object.keys(IMPLEMENTED_OPERATIONS);
-const NON_COMPLETION_OPERATIONS = OPERATION_NAMES.filter((operation) => operation !== "complete");
-
 export const PROGRESS_TRANSITIONS: Readonly<Record<string, readonly string[]>> = {
   Todo: ["InProgress", "Blocked"],
   InProgress: ["InProgress", "Blocked", "InReview"],
   Blocked: ["Blocked", "InProgress"],
   InReview: ["InReview", "InProgress", "Blocked"],
 };
-
-export function allowedOperations(_role: CoordinationRole, row: PlanRow): string[] {
-  if (rowStatusOf(row) === "Done") return [];
-  return ["InProgress", "InReview"].includes(rowStatusOf(row))
-    ? [...OPERATION_NAMES]
-    : [...NON_COMPLETION_OPERATIONS];
-}
-
-export function assertPlanAddress(_seat: CoordinationSeat, planId: unknown): string {
-  if (!isNonEmptyString(planId)) {
-    throw new CoordinationError("coordination.invalid-input", "Invalid coordinator intent: provide the explicit planId; inspect registered workflow state with mstar status validate.", { field: "planId" });
-  }
-  return planId;
-}
 
 export function requireProgressStatus(row: PlanRow, target: PlanProgress["status"], planId: string): void {
   const current = rowStatusOf(row);
@@ -266,33 +249,6 @@ export function storedCoordinationViolations(
   input: { revision: number; route: RowValidationRoute; what: string },
 ): ValidationResult[] {
   return validateRowCoordination({ ...block, revision: input.revision }, input.what, input.route);
-}
-
-export function missingDecision(input: {
-  planId: string;
-  what: string;
-  component: string;
-  field: string;
-  source: string;
-  message: string;
-}): CoordinationError {
-  return new CoordinationError("coordination.invalid-input", input.message, {
-    plan_id: input.planId,
-    path: input.field,
-    recoveryFacts: {
-      outcome: "unresolved",
-      target: { planId: input.planId },
-      applied: [],
-      unresolved: [{
-        component: input.component, path: input.field, code: "coordination.invalid-input",
-        sourcesTried: [input.source], currentFacts: [input.message],
-        needed: input.message,
-        withheldEffect: `${input.what} on plan ${input.planId}`,
-        availableWork: ["supply the named facts through the documented operation, then retry", "independent plan operations remain available"],
-      }],
-      resolvedFrom: [], warnings: [], commitState: "none",
-    },
-  });
 }
 
 export function deliveryDiverged(message: string, details?: Record<string, unknown>): CoordinationError {

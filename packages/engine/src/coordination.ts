@@ -1392,63 +1392,6 @@ export function assertDetachedDeliveryCheckout(anchors: DeliveryAnchors, subject
   return checkout;
 }
 
-/** What proving one integration attempt from the pinned objects yields (spec §E). */
-export type IntegrationProof =
-  | { kind: "proven"; resultSha: string }
-  | { kind: "pending" }
-  | { kind: "diverged"; reason: string };
-
-/**
- * Prove the attempt from the pinned objects (spec §E): the pinned base must
- * still be an ancestor of `head`, the integration HEAD the proof is taken
- * against — otherwise the checkout has moved on and no merge in it belongs to
- * this attempt. Given that, either the source was already an ancestor of the
- * recorded base, or the first-parent path from the base to `head` carries
- * exactly one merge whose parents are exactly base then source. Zero
- * candidates is `pending` (nothing merged yet); several are `diverged` — a
- * result is never picked out of a set.
- */
-export function integrationProof(path: string, head: string, baseSha: string, sourceSha: string): IntegrationProof {
-  if (!gitObjectExists(path, baseSha)) {
-    return { kind: "diverged", reason: `the pinned base ${baseSha} is unavailable` };
-  }
-  if (!gitObjectExists(path, sourceSha)) {
-    return { kind: "diverged", reason: `the pinned source ${sourceSha} is unavailable` };
-  }
-  if (!gitObjectExists(path, head)) {
-    return { kind: "diverged", reason: `the integration HEAD ${head} is unavailable` };
-  }
-  if (!gitIsAncestor(path, baseSha, head)) {
-    return {
-      kind: "diverged",
-      reason: `the pinned base ${baseSha} is not an ancestor of the integration HEAD ${head}`,
-    };
-  }
-  if (gitIsAncestor(path, sourceSha, baseSha)) return { kind: "proven", resultSha: baseSha };
-  const range = gitRead(path, ["rev-list", "--first-parent", "--parents", `${baseSha}..${head}`]);
-  if (range === undefined) {
-    return { kind: "diverged", reason: `the first-parent path ${baseSha}..HEAD is unreadable` };
-  }
-  // One call carries the parents of every commit on the path: the proof never
-  // spawns a Git process per commit, and a commit whose parents the repository
-  // cannot report is a diverged path rather than a silently skipped candidate.
-  const candidates = range
-    .split("\n")
-    .map((entry) => entry.trim())
-    .filter((entry) => entry.length > 0)
-    .map((line) => line.split(" ").map((entry) => entry.trim()).filter((entry) => entry.length > 0))
-    .filter((ids) => ids.length === 3 && ids[1] === baseSha && ids[2] === sourceSha)
-    .map((ids) => ids[0]);
-  if (candidates.length === 0) return { kind: "pending" };
-  if (candidates.length > 1) {
-    return {
-      kind: "diverged",
-      reason: `${candidates.length} merges of ${sourceSha} onto ${baseSha} exist (${candidates.join(", ")})`,
-    };
-  }
-  return { kind: "proven", resultSha: candidates[0] };
-}
-
 /* ------------------------------------------------------------------------ *
  * § Prepare amendment component identity (shared with the ACTIVE route)
  * ------------------------------------------------------------------------ */
