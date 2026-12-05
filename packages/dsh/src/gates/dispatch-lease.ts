@@ -12,7 +12,6 @@
 import { assignmentBranchFormsOf, executionModeToN, parseAssignmentFieldsFromFrontmatter } from '@mstar-harness/engine'
 import type { AssignmentSourceResult, FrontmatterEntry, ValidationResult } from '@mstar-harness/engine'
 import { resolve } from 'node:path'
-import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import { asRecord } from './_shared.ts'
 import { activeRowsOf, readExecutionWorkflowSource } from './workflow-selection.ts'
 import type { ExecutionWorkflowSourceRead, SessionHint } from './workflow-selection.ts'
@@ -71,7 +70,6 @@ function leaseViolation(code: string, message: string, fix?: string): Validation
  */
 export async function leaseGateViolations(
   harnessDir: string | null,
-  exec: ToolExecution,
   writable: boolean | undefined,
   assignmentSource: AssignmentSourceResult,
   decision: { entries: Map<string, FrontmatterEntry> | null; planId: string | undefined },

@@ -51,8 +51,6 @@ import {
   headerCwdOf,
   isRefusedPath,
   nonEmptyString,
-  resolveSessionCwdOf,
-  type SessionCwdResolution,
 } from './session-cwd.ts'
 import {
   MSTAR_CONTRIBUTING_PACKAGE,
@@ -112,11 +110,6 @@ export interface MstarEngineStatusEndpointOptions {
 /** Structural view of the live sessions service (`get(id)` only). */
 interface SessionsView {
   get(id: string): unknown
-}
-
-/** Structural view of the session controller's persisted (cold) read. */
-interface SessionControllerView {
-  inspect(sessionId: string, signal?: AbortSignal): Promise<unknown>
 }
 
 /** The explicit unavailable result (one constructor — one shape everywhere). */
@@ -256,32 +249,6 @@ export class MstarEngineStatusGateway extends TypertRemoteService {
       )
     }
     return { status: 'selected', sessionId: sid, workflowId: wid }
-  }
-
-  /**
-   * Resolve the workspace of one session, in order: the LIVE session's header
-   * (`ctx.sessions.get(id)` → `Session.header.cwd`), then the persisted
-   * inspection (`inspect(id)` → `SessionInspection.meta.cwd`) for a session that
-   * is not attached, then — only when BOTH surfaces are genuinely silent — the
-   * workspace this host was launched in (`process.cwd()`).
-   *
-   * The last step is not a guess about the session: it is the plugin's own launch
-   * workspace, the only one it can observe without a new host API, and it is
-   * never the caller's claim (a client-asserted cwd is compared, not adopted).
-   * A missing service, a missing session or an unreadable inspection keeps its
-   * own explicit reason.
-   */
-  private async resolveSessionCwd(sessionId: string): Promise<SessionCwdResolution> {
-    const sessions = this.ctx.get('sessions') as SessionsView | undefined
-    const controller = this.ctx.get('sessionController') as SessionControllerView | undefined
-    return await resolveSessionCwdOf({
-      liveSession: (id) => (typeof sessions?.get === 'function' ? sessions.get(id) : undefined),
-      // `inspect` is optional on the host service: keep this reader undefined
-      // when the service is absent so the shared resolver answers its own
-      // `session-absent` / `session-cwd-absent` reason.
-      inspect: typeof controller?.inspect === 'function' ? (id) => controller.inspect(id) : undefined,
-      bootCwd: () => process.cwd(),
-    }, sessionId)
   }
 }
 
