@@ -122,7 +122,7 @@ import { commitExecutionRegistration } from "./execution-registration.js";
 import type { WorkflowEntry } from "./status.js";
 import type { ResidualInput } from "./coordination.js";
 import type { WorkflowSnapshot } from "./workflow.js";
-import { appendOccurrence, assignIssueMilestone, captureIssue, closeIssue, moveIssue } from "./issue.js";
+import { appendOccurrence, assignIssueMilestone, captureIssue, closeIssue, getIssue, moveIssue } from "./issue.js";
 import { discardAcrossAuthorities, moveAcrossByDocument, recordIssueMove, remoteMoveOperationId, setMoveGapForTest } from "./cross-authority-move.js";
 import { addMilestone, removeMilestone, updateMilestone } from "./milestone-store.js";
 import { applyStoreMigration, planStoreMigration } from "./store-migrate.js";
@@ -1438,6 +1438,27 @@ function writeV7Lane(location: CollaborationLocation, seed?: (db: DatabaseSync) 
   chmodSync(location.dbPath, 0o600);
 }
 
+/** see packages/engine/src/collaboration-store.test.ts - A real v9 lane: every immutable migration before v10, so its batch table has no state column. */
+function writeV9Lane(location: CollaborationLocation, seed?: (db: DatabaseSync) => void): void {
+  writeV1Lane(location);
+  const db = new DatabaseSync(location.dbPath);
+  try {
+    for (const migration of COLLABORATION_MIGRATIONS.slice(1, 9)) {
+      db.exec(migration.sql);
+      db.prepare("insert into schema_version(version, name, checksum, applied_at) values (?, ?, ?, ?)").run(
+        migration.version,
+        migration.name,
+        migrationChecksum(migration),
+        "2026-11-21T00:00:00.000Z",
+      );
+    }
+    seed?.(db);
+  } finally {
+    db.close();
+  }
+  chmodSync(location.dbPath, 0o600);
+}
+
 /** see packages/engine/src/collaboration-store.test.ts - A real v10 lane: every immutable migration before the catalog-free cut, with its ledger row. */
 function writeV10Lane(location: CollaborationLocation, seed?: (db: DatabaseSync) => void): void {
   writeV1Lane(location);
@@ -1842,6 +1863,247 @@ describe("collaboration remote schema ladder", () => {
     });
     expect(ledgerVersions(location.dbPath)).toEqual(LANE_LEDGER_VERSIONS);
     expect(issueCount(location.dbPath)).toBe(2);
+  });
+
+  test("an unbound checkout adopts an intact intermediate lane, then upgrades it", async () => {
+    const repo = makeRepo("https://github.com/v2-upgrade/adopt-intermediate.git");
+    const context = contextAt(repo);
+    const location = locationAt(repo);
+    writeV7Lane(location, (db) => {
+      db.exec(
+        "insert into catalog_entities(kind, id, title, root_kind, relative_path, registered_at, updated_at) " +
+          "values ('project', 'p-adopt', 'Adopt Project', 'projects', 'projects/p-adopt', " +
+          "'2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');" +
+          "insert into project_milestones(milestone_id, project_id, name, status, ordinal, revision, created_at, updated_at) " +
+          "values ('m-adopt', 'p-adopt', 'Adopt Milestone', 'active', 0, 1, " +
+          "'2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');" +
+          "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, " +
+          "updated_at, identity_key, issue_ref, milestone_id) values ('I-000101', 'p-adopt', 'Adopted finding', 'bug', " +
+          "'high', 'open', 'i', 'a', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', 'adopt-key', " +
+          "'mstar:issue:00000000-0000-4000-8000-000000000a01', 'm-adopt');" +
+          "insert into occurrences(issue_id, occurrence_key, source_kind, source_identity, root_cause_key, " +
+          "acceptance_key, location, observed_behavior, evidence_json, recorded_at) values ('I-000101', 'occ-adopt', " +
+          "'review', 'src-adopt', 'rc-adopt', 'ac-adopt', 'loc', 'obs', '[]', '2026-11-21T00:00:00.000Z');" +
+          "insert into issue_transitions(issue_id, from_disposition, to_disposition, actor, occurred_at, recorded_at, " +
+          "reason, evidence_json, imported, issue_revision) values ('I-000101', 'open', 'resolved', 'fixture', " +
+          "'2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', 'Adopted fix verified', '[]', 0, 2);",
+      );
+      db.prepare(
+        "insert into collaboration_operations(key_space, operation_id, request_hash, result_json, committed_at) " +
+          "values ('standalone', ?, 'fixture', ?, ?)",
+      ).run(
+        "creation:v1-store:1",
+        JSON.stringify({
+          version: 1,
+          producer: "store-init",
+          storeId: "v1-store",
+          epoch: 1,
+          repoKey: location.repoKey,
+          mode: location.mode,
+          createdAt: "2026-11-21T00:00:00.000Z",
+        }),
+        "2026-11-21T00:00:00.000Z",
+      );
+    });
+    const fixtureVersion = COLLABORATION_MIGRATIONS[6]!.version;
+    expect(ledgerVersions(location.dbPath)).toEqual(
+      COLLABORATION_MIGRATIONS.slice(0, 7).map(({ version }) => version),
+    );
+
+    await expect(openCollaborationStore(context, "read")).rejects.toMatchObject({
+      code: "collaboration.upgrade-required",
+    });
+    await expect(upgradeCollaborationStore(context, "ops-engineer")).rejects.toMatchObject({
+      code: "collaboration.stale-binding",
+    });
+
+    const laneLedger = ledgerRows(location.dbPath);
+    const laneTables = tableNames(location.dbPath);
+    const laneMeta = metaRecord(location.dbPath);
+    const adopted = await adoptCollaborationBinding(context, { expectStoreId: "v1-store" });
+    expect(adopted).toMatchObject({
+      adopted: true,
+      authority: { storeId: "v1-store", schemaVersion: fixtureVersion },
+    });
+    expect(readCollaborationBinding(context)).toMatchObject({
+      state: "active",
+      storeId: "v1-store",
+      epoch: 1,
+    });
+    expect(ledgerRows(location.dbPath)).toEqual(laneLedger);
+    expect(tableNames(location.dbPath)).toEqual(laneTables);
+    expect(metaRecord(location.dbPath)).toEqual(laneMeta);
+
+    const upgraded = await upgradeCollaborationStore(context, "ops-engineer");
+    expect(upgraded).toMatchObject({
+      fromVersion: fixtureVersion,
+      toVersion: LANE_CURRENT_VERSION,
+      storeId: "v1-store",
+      issuesBackfilled: 0,
+    });
+    expect(ledgerVersions(location.dbPath)).toEqual(LANE_LEDGER_VERSIONS);
+    const lane = await openCollaborationStore(context, "read");
+    try {
+      expect(lane.authority.schemaVersion).toBe(LANE_CURRENT_VERSION);
+      expect(
+        lane.db.prepare("select name, status from project_milestones where milestone_id = 'm-adopt'").get(),
+      ).toEqual({ name: "Adopt Milestone", status: "active" });
+    } finally {
+      lane.close();
+    }
+    const history = await getIssue(context, "I-000101");
+    expect(history).toMatchObject({
+      id: "I-000101",
+      title: "Adopted finding",
+      milestoneId: "m-adopt",
+      issueRef: "mstar:issue:00000000-0000-4000-8000-000000000a01",
+    });
+    expect(history.occurrences.map((row) => [row.occurrenceKey, row.imported])).toEqual([["occ-adopt", false]]);
+    expect(history.transitions.map((row) => `${row.fromDisposition}->${row.toDisposition} ${row.reason}`)).toEqual([
+      "open->resolved Adopted fix verified",
+    ]);
+
+    // see docs/specs/architecture/store-authority.md - Execution state is disposable, so a prior generation is refused, retained beside the fresh store, and never upgraded.
+    (await initializeStore(context)).close();
+    const prior = new DatabaseSync(storeDbPath(context));
+    try {
+      prior.prepare("update schema_version set name = 'execution-base' where version = 1").run();
+    } finally {
+      prior.close();
+    }
+    await expect(ensureCollaborationAuthority(context)).rejects.toMatchObject({ code: "store.schema-unsupported" });
+    await expect(initializeStore(context)).rejects.toMatchObject({ code: "store.already-exists" });
+
+    const retainedPath = join(context.harnessDir, "store.db.schema-18");
+    for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+      const source = `${storeDbPath(context)}${suffix}`;
+      if (existsSync(source)) renameSync(source, `${retainedPath}${suffix}`);
+    }
+    const fresh = await initializeStore(context);
+    try {
+      expect(fresh.schemaVersion).toBe(MIGRATIONS.length);
+      for (const table of ["execution_workflows", "execution_plans"]) {
+        expect(fresh.db.prepare(`select count(*) as n from ${table}`).get()).toEqual({ n: 0 });
+      }
+    } finally {
+      fresh.close();
+    }
+    const retained = new DatabaseSync(retainedPath, { readOnly: true });
+    try {
+      expect(retained.prepare("select name from schema_version where version = 1").get()).toEqual({
+        name: "execution-base",
+      });
+    } finally {
+      retained.close();
+    }
+
+    const readback = await getIssue(context, "I-000101");
+    expect(readback.occurrences.map((row) => row.occurrenceKey)).toEqual(["occ-adopt"]);
+    expect(readback.transitions.map((row) => row.reason)).toEqual(["Adopted fix verified"]);
+    const milestones = await openCollaborationStore(context, "read");
+    try {
+      expect(milestones.db.prepare("select name from project_milestones where milestone_id = 'm-adopt'").get()).toEqual({
+        name: "Adopt Milestone",
+      });
+    } finally {
+      milestones.close();
+    }
+  });
+
+  test("an unbound checkout adopts an intact v9 lane and advances it to the current batch state", async () => {
+    const repo = makeRepo("https://github.com/v2-upgrade/adopt-v9.git");
+    const context = contextAt(repo);
+    const location = locationAt(repo);
+    const v9Version = COLLABORATION_MIGRATIONS[8]!.version;
+    writeV9Lane(location, (db) => {
+      db.prepare(
+        "insert into collaboration_operations(key_space, operation_id, request_hash, result_json, committed_at) " +
+          "values ('standalone', ?, 'fixture', ?, ?)",
+      ).run(
+        "creation:v1-store:1",
+        JSON.stringify({
+          version: 1,
+          producer: "store-init",
+          storeId: "v1-store",
+          epoch: 1,
+          repoKey: location.repoKey,
+          mode: location.mode,
+          createdAt: "2026-11-21T00:00:00.000Z",
+        }),
+        "2026-11-21T00:00:00.000Z",
+      );
+    });
+    expect(ledgerVersions(location.dbPath)).toEqual(
+      COLLABORATION_MIGRATIONS.slice(0, 9).map(({ version }) => version),
+    );
+    expect(hasColumn(location.dbPath, "remote_outbox_batches", "state")).toBe(false);
+
+    await expect(openCollaborationStore(context, "read")).rejects.toMatchObject({
+      code: "collaboration.upgrade-required",
+    });
+    await expect(upgradeCollaborationStore(context, "ops-engineer")).rejects.toMatchObject({
+      code: "collaboration.stale-binding",
+    });
+
+    const adopted = await adoptCollaborationBinding(context);
+    expect(adopted).toMatchObject({
+      adopted: true,
+      authority: { storeId: "v1-store", schemaVersion: v9Version },
+    });
+    const upgraded = await upgradeCollaborationStore(context, "ops-engineer");
+    expect(upgraded).toMatchObject({
+      fromVersion: v9Version,
+      toVersion: LANE_CURRENT_VERSION,
+      issuesBackfilled: 0,
+    });
+    expect(ledgerVersions(location.dbPath)).toEqual(LANE_LEDGER_VERSIONS);
+    expect(hasColumn(location.dbPath, "remote_outbox_batches", "state")).toBe(true);
+  });
+
+  test("adoption refuses an unknown or corrupt intermediate lane and writes no binding", async () => {
+    const corruptRepo = makeRepo("https://github.com/v2-upgrade/adopt-corrupt.git");
+    const corruptContext = contextAt(corruptRepo);
+    const corrupt = locationAt(corruptRepo);
+    writeV7Lane(corrupt);
+    const tampered = new DatabaseSync(corrupt.dbPath);
+    try {
+      tampered.prepare("update schema_version set checksum = ? where version = 4").run("e".repeat(64));
+    } finally {
+      tampered.close();
+    }
+    const tamperedLedger = ledgerRows(corrupt.dbPath);
+    await expect(adoptCollaborationBinding(corruptContext)).rejects.toMatchObject({
+      code: "collaboration.unreadable",
+      details: { cause: "store.corrupt" },
+    });
+    expect(readCollaborationBinding(corruptContext)).toBeNull();
+    expect(ledgerRows(corrupt.dbPath)).toEqual(tamperedLedger);
+
+    const driftedRepo = makeRepo("https://github.com/v2-upgrade/adopt-drifted.git");
+    const driftedContext = contextAt(driftedRepo);
+    const drifted = locationAt(driftedRepo);
+    writeV7Lane(drifted, (db) => db.exec("alter table issues add column leaked text"));
+    await expect(adoptCollaborationBinding(driftedContext)).rejects.toMatchObject({
+      code: "collaboration.unreadable",
+    });
+    expect(readCollaborationBinding(driftedContext)).toBeNull();
+
+    const unknownRepo = makeRepo("https://github.com/v2-upgrade/adopt-unknown.git");
+    const unknownContext = contextAt(unknownRepo);
+    const unknown = locationAt(unknownRepo);
+    writeV7Lane(unknown);
+    const future = new DatabaseSync(unknown.dbPath);
+    try {
+      future
+        .prepare("insert into schema_version(version, name, checksum, applied_at) values (?, 'future', 'x', ?)")
+        .run(LANE_CURRENT_VERSION + 1, "2026-11-21T00:00:00.000Z");
+    } finally {
+      future.close();
+    }
+    await expect(adoptCollaborationBinding(unknownContext)).rejects.toMatchObject({
+      code: "store.schema-unsupported",
+    });
+    expect(readCollaborationBinding(unknownContext)).toBeNull();
   });
 
   test("a v2 lane gains the exact outbox tables and a partial v3 refuses without mutation", async () => {

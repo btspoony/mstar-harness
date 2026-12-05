@@ -544,6 +544,111 @@ test("store init --discard-legacy refuses an inapplicable state before any write
     if (activeStore.status !== "ok" && activeStore.status !== "usage") {
       expect(activeStore.details).toMatchObject({ reason: "discard-legacy-not-applicable" });
     }
+
+    // see docs/migration-5.0.md — after the bridge published and bound the lane, the flag has nothing to
+    // retire: the execution store is missing and the lane is ACTIVE, so the supported finish is plain init.
+    const laneRoot = mkdtempSync(join(tmpdir(), "mstar-store-init-discard-lane-"));
+    try {
+      identify(laneRoot);
+      const laneHarness = join(laneRoot, ".mstar");
+      mkdirSync(laneHarness, { recursive: true });
+      writeCurrentActiveLane(laneRoot);
+      const laneRefusal = await executeCommand("store.init", { harness: laneHarness, discardLegacy: true }, invocation(laneRoot));
+      expect(laneRefusal).toMatchObject({ status: "refused", code: "store.upgrade-state-changed" });
+      if (laneRefusal.status === "ok" || laneRefusal.status === "usage") throw new Error("expected a refusal");
+      expect(laneRefusal.details).toMatchObject({ reason: "discard-legacy-not-applicable" });
+      const laneRecovery = typeof laneRefusal.details?.recovery === "string" ? laneRefusal.details.recovery : "";
+      expect(laneRecovery).toContain("mstar store init --harness <abs>");
+      expect(laneRecovery).toContain("file-era inputs");
+      expect(existsSync(join(laneHarness, "store.db"))).toBe(false);
+
+      const plain = await executeCommand("store.init", { harness: laneHarness }, invocation(laneRoot));
+      expect(plain).toMatchObject({ status: "ok" });
+      const initialized = await openStore({ harnessDir: laneHarness, checkoutRoot: laneRoot }, "read");
+      try {
+        expect(initialized.schemaVersion).toBe(MIGRATIONS[MIGRATIONS.length - 1]!.version);
+      } finally {
+        initialized.close();
+      }
+    } finally {
+      rmSync(laneRoot, { recursive: true, force: true });
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+function laneMeta(dbPath: string): { storeId: string; state: string; epoch: number; revision: number } {
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const row = db
+      .prepare("select store_id, authority_state, authority_epoch, revision from collaboration_meta where id = 1")
+      .get() as Record<string, unknown>;
+    return {
+      storeId: String(row.store_id),
+      state: String(row.authority_state),
+      epoch: Number(row.authority_epoch),
+      revision: Number(row.revision),
+    };
+  } finally {
+    db.close();
+  }
+}
+
+test("store init --discard-legacy accepts a cutover-published ACTIVE lane and retires leftover inputs", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mstar-store-init-discard-cutover-lane-"));
+  try {
+    identify(root);
+    const harness = join(root, ".mstar");
+    mkdirSync(join(harness, "iterations"), { recursive: true });
+    const indexPath = join(harness, "iterations", "README.md");
+    writeFileSync(indexPath, "# Iterations\n");
+    const lanePath = writeCurrentActiveLane(root);
+    // see docs/specs/architecture/collaboration-authority.md - a reviewed cutover records lineage in cutover_publications, not a migration phase.
+    const lane = new DatabaseSync(lanePath);
+    try {
+      lane
+        .prepare(
+          "insert into cutover_publications(manifest_id, phase, source_store_id, source_epoch, source_schema_version, " +
+            "source_revision, manifest_digest, target_store_id, target_epoch, verified_at, fenced_at, activated_at) " +
+            "values ('cutover-fixture', 'active', 'combined-source', 1, 1, 1, 'digest', 'bridge-store', 1, ?, ?, ?)",
+        )
+        .run("2026-11-21T00:00:00.000Z", "2026-11-21T00:00:00.000Z", "2026-11-21T00:00:00.000Z");
+    } finally {
+      lane.close();
+    }
+    const laneBefore = laneMeta(lanePath);
+
+    const result = await executeCommand("store.init", { harness, discardLegacy: true }, invocation(root));
+    expect(result).toMatchObject({ status: "ok" });
+    if (result.status !== "ok") throw new Error(`expected success: ${result.message}`);
+    const data = result.data as {
+      authorityState: string;
+      collaboration: { storeId: string; epoch: number; state: string };
+      discardedInputs: unknown[];
+    };
+    expect(data).toMatchObject({
+      authorityState: "active",
+      collaboration: { storeId: "bridge-store", epoch: 1, state: "active" },
+    });
+    expect(data.discardedInputs).toEqual([expect.objectContaining({ kind: "iteration-index", from: indexPath })]);
+    expect(existsSync(indexPath)).toBe(false);
+    expect(existsSync(join(harness, "retired-legacy", "1", "iterations", "README.md"))).toBe(true);
+    const store = await openStore({ harnessDir: harness, checkoutRoot: root }, "read");
+    try {
+      expect(store.schemaVersion).toBe(MIGRATIONS[MIGRATIONS.length - 1]!.version);
+    } finally {
+      store.close();
+    }
+    expect(laneMeta(lanePath)).toEqual(laneBefore);
+    const after = new DatabaseSync(lanePath, { readOnly: true });
+    try {
+      expect(
+        after.prepare("select count(*) as n from cutover_publications where manifest_id = 'cutover-fixture'").get(),
+      ).toEqual({ n: 1 });
+    } finally {
+      after.close();
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -608,6 +713,35 @@ function writeV1Lane(root: string): string {
   }
   chmodSync(location.dbPath, 0o600);
   writeCollaborationBinding(context, { repoKey: location.repoKey, mode: "local", storeId: "v1-store", epoch: 1 });
+  return location.dbPath;
+}
+
+/** see docs/migration-5.0.md - the ACTIVE lane without an activation row that the 5.1.0 bridge leaves after adoption. */
+function writeCurrentActiveLane(root: string): string {
+  const context = { harnessDir: join(root, ".mstar"), checkoutRoot: root };
+  const location = resolveCollaborationLocation(context);
+  mkdirSync(dirname(location.dbPath), { recursive: true, mode: 0o700 });
+  const db = new DatabaseSync(location.dbPath);
+  try {
+    db.exec(SCHEMA_VERSION_TABLE_SQL);
+    for (const migration of COLLABORATION_MIGRATIONS) {
+      db.exec(migration.sql);
+      db.prepare("insert into schema_version(version, name, checksum, applied_at) values (?, ?, ?, ?)").run(
+        migration.version,
+        migration.name,
+        migrationChecksum(migration),
+        "2026-11-21T00:00:00.000Z",
+      );
+    }
+    db.prepare(
+      "insert into collaboration_meta(id, repository_key, mode, store_id, authority_state, authority_epoch, revision, " +
+        "created_at, activated_at) values (1, ?, 'local', 'bridge-store', 'active', 1, 1, ?, ?)",
+    ).run(location.repoKey, "2026-11-21T00:00:00.000Z", "2026-11-21T00:00:00.000Z");
+  } finally {
+    db.close();
+  }
+  chmodSync(location.dbPath, 0o600);
+  writeCollaborationBinding(context, { repoKey: location.repoKey, mode: "local", storeId: "bridge-store", epoch: 1 });
   return location.dbPath;
 }
 

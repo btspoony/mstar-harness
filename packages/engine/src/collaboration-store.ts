@@ -1229,13 +1229,19 @@ const COLLABORATION_V8_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   ],
 };
 
-const COLLABORATION_V10_COLUMNS: Readonly<Record<string, readonly string[]>> = {
+/** see packages/engine/src/collaboration-store.ts - The v9 inventory: v8 with the batch tables, before v10 adds their state column. A lane at v9 proves this shape before the v10 DDL. */
+const COLLABORATION_V9_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   ...COLLABORATION_V8_COLUMNS,
   remote_outbox: [...COLLABORATION_V8_COLUMNS.remote_outbox!, "batch_id", "migration_key"],
   remote_outbox_batches: [
     "batch_id", "attempt_id", "kind", "generation", "project_key", "origin_json", "observation_revision", "as_of",
-    "item_count", "from_index", "admitted_at", "state",
+    "item_count", "from_index", "admitted_at",
   ],
+};
+
+const COLLABORATION_V10_COLUMNS: Readonly<Record<string, readonly string[]>> = {
+  ...COLLABORATION_V9_COLUMNS,
+  remote_outbox_batches: [...COLLABORATION_V9_COLUMNS.remote_outbox_batches!, "state"],
 };
 
 /** The current v11 inventory: v10 with the two catalog revisions gone from the effect and publication ledgers. */
@@ -1819,6 +1825,12 @@ function assertCurrentSchema(db: StoreDb, dbPath: string): void {
   assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH);
 }
 
+/** see packages/engine/src/collaboration-store.ts - The exact v9 shape an upgrade from v9 proves before v10 adds the batch state column: a lane that already dropped or gained a batch column refuses. */
+function assertRemoteBatchSchema(db: StoreDb, dbPath: string): void {
+  assertInventory(db, dbPath, COLLABORATION_TABLES, COLLABORATION_V9_COLUMNS, true);
+  assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH);
+}
+
 function assertBatchStateSchema(db: StoreDb, dbPath: string): void {
   assertInventory(db, dbPath, COLLABORATION_TABLES, COLLABORATION_V10_COLUMNS, true);
   assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH);
@@ -1869,6 +1881,7 @@ function assertVersionInventory(db: StoreDb, dbPath: string, version: number): v
   const inventory = collaborationInventoryOf(version);
   if (inventory === COLLABORATION_CURRENT_COLUMNS) assertCurrentSchema(db, dbPath);
   else if (inventory === COLLABORATION_V10_COLUMNS) assertBatchStateSchema(db, dbPath);
+  else if (inventory === COLLABORATION_V9_COLUMNS) assertRemoteBatchSchema(db, dbPath);
   else if (inventory === COLLABORATION_V8_COLUMNS) assertCatalogHomeSchema(db, dbPath);
   else if (inventory === COLLABORATION_V7_COLUMNS) assertCatalogSourceSchema(db, dbPath);
   else if (inventory === COLLABORATION_V6_COLUMNS) assertMilestoneEffortSchema(db, dbPath);
@@ -3010,6 +3023,7 @@ export function collaborationInventoryOf(version: number): Readonly<Record<strin
   if (version < COLLABORATION_ROADMAP_REMOVAL_SCHEMA.version) return COLLABORATION_V6_COLUMNS;
   if (version < COLLABORATION_CATALOG_HOME_SCHEMA.version) return COLLABORATION_V7_COLUMNS;
   if (version < COLLABORATION_REMOTE_BATCH_SCHEMA.version) return COLLABORATION_V8_COLUMNS;
+  if (version < COLLABORATION_BATCH_STATE_SCHEMA.version) return COLLABORATION_V9_COLUMNS;
   if (version < COLLABORATION_CATALOG_FREE_SCHEMA.version) return COLLABORATION_V10_COLUMNS;
   return COLLABORATION_CURRENT_COLUMNS;
 }
@@ -3735,20 +3749,7 @@ async function readAdoptionSnapshot(location: CollaborationLocation): Promise<{
   const db = await connectAt(location.dbPath, "read", busyTimeoutMs());
   try {
     const appliedMax = validateCollaborationMigrations(readAppliedMigrations(db, false));
-    const current = COLLABORATION_MIGRATIONS[COLLABORATION_MIGRATIONS.length - 1]!.version;
-    if (appliedMax < current) {
-      if (appliedMax !== COLLABORATION_SCHEMA.version) {
-        throw new StoreError(
-          "store.schema-drift",
-          `The collaboration store at ${location.dbPath} records schema version ${String(appliedMax)}; adoption ` +
-            `recognizes the immutable v1 ledger or the current version only. Inspect the lane with mstar path resolve; ` +
-            `nothing was written.`,
-        );
-      }
-      assertLegacySchema(db, location.dbPath);
-    } else {
-      assertCurrentSchema(db, location.dbPath);
-    }
+    assertVersionInventory(db, location.dbPath, appliedMax);
     const meta = readMeta(db);
     if (meta.repoKey !== location.repoKey || meta.mode !== location.mode) {
       throw staleBinding(location.dbPath, meta, `this checkout's ${location.repoKey} (${location.mode})`);

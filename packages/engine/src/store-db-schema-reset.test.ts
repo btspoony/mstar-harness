@@ -242,7 +242,17 @@ describe("earlier execution generations are refused, not upgraded", () => {
     // see docs/specs/architecture/store-authority.md — the held rows are the only copy of that collaboration state.
     expect(message).toContain("exist only in this file");
     expect(message).toContain("issues");
-    expect((refusal as StoreError).details?.recovery).toEqual(expect.stringContaining("before removing the file"));
+    const facts = (refusal as StoreError).details;
+    const recovery = typeof facts?.recovery === "string" ? facts.recovery : "";
+    // see docs/migration-5.0.md — the usable publisher of a schema-18 combined store is the 5.1.0 bridge, not this build.
+    expect(recovery).toContain("5.1.0");
+    expect(recovery).toContain("docs/migration-5.0.md");
+    // see docs/migration-5.0.md — publication is only a handoff once the activated manifest is verified.
+    expect(recovery.indexOf("verify")).toBeGreaterThan(-1);
+    expect(recovery.indexOf("verify")).toBeLessThan(recovery.indexOf("moved aside"));
+    // see docs/migration-5.0.md — the refused file and its sidecars are moved aside, never deleted, then a plain init starts the active-only store.
+    expect(recovery).toContain("-wal/-shm");
+    expect(recovery).toContain("mstar store init --harness <abs>");
   });
 
   test("a store written by a newer build keeps the newer-build recovery and claims no held rows", async () => {

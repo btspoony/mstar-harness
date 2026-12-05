@@ -44,6 +44,7 @@ import {
   readAppliedMigrations,
   readCollaborationFence,
   readStoreAuthority,
+  StoreError,
   validateAppliedMigrations,
   type StoreContext,
 } from "./store-db.js";
@@ -1064,10 +1065,570 @@ values ('I-000009', 'p-one', 'Unannounced finding', 'bug', 'low', 'open', 'late'
       restored.close();
     }
 
-    await expect(activateCollaborationCutover(source.context, manifest, cutoverOptions(source.context, manifest.source))).rejects.toMatchObject({
-      code: "collaboration.backup-incomplete",
-    });
+    const refusal = await activateCollaborationCutover(
+      source.context,
+      manifest,
+      cutoverOptions(source.context, manifest.source),
+    ).then(
+      () => null,
+      (error: unknown) => error as StoreError,
+    );
+    expect(refusal).toMatchObject({ code: "collaboration.backup-incomplete" });
+    // see docs/specs/architecture/collaboration-authority.md — a bad image is replaced from the same unchanged reviewed attempt; a moved source is a separate risk that keeps the claim.
+    expect(refusal?.details).toMatchObject({ cause: "reviewed-rows-mismatch" });
+    const recovery = typeof refusal?.details?.recovery === "string" ? refusal.details.recovery : "";
+    expect(recovery).toContain("Replace the retained image");
+    expect(recovery).toContain("must stay unchanged");
+    expect(recovery).toContain("preserve the retained claim");
+    expect(recovery).toContain("do not plan, apply or activate");
+    expect(recovery).not.toContain("Re-plan against");
+    expect((await cutoverState(location)).claims).toHaveLength(1);
     expect(await planCollaborationCutover(source.context)).toEqual(manifest);
+    expect((await stagedRows(location)).authority.state).toBe("staged");
+  });
+
+  test("a single disposable execution-row violation is cleaned in place and the same manifest activates", async () => {
+    const repo = makeRepo("https://github.com/acme/cutover-execution-fk.git");
+    const source = await seedSource(repo);
+    const location = locationAt(repo);
+    const manifest = await planCollaborationCutover(source.context);
+    await applyCollaborationCutover(source.context, manifest);
+    const backupPath = join(
+      source.context.harnessDir,
+      "archived",
+      "store-migration",
+      "backups",
+      `collaboration-cutover-${manifest.manifestId}.db`,
+    );
+
+    // see packages/engine/src/store-db.ts - the store opener enforces foreign keys, so this raw fixture connection disables them.
+    const raw = new DatabaseSync(join(source.context.harnessDir, "store.db"));
+    try {
+      raw.exec("pragma foreign_keys=OFF");
+      raw.exec(
+        "insert into execution_inputs(workflow_id, plan_id, revision, input_json, input_hash) " +
+          "values ('orphan-workflow', 'orphan-plan', 1, '{}', 'orphan-hash')",
+      );
+    } finally {
+      raw.close();
+    }
+
+    const first = await activateCollaborationCutover(
+      source.context,
+      manifest,
+      cutoverOptions(source.context, manifest.source),
+    ).then(
+      () => null,
+      (error: unknown) => error as StoreError,
+    );
+    expect(first).toMatchObject({ code: "collaboration.backup-incomplete", details: { cause: "store.activation-stale" } });
+    const recovery = typeof first?.details?.recovery === "string" ? first.details.recovery : "";
+    // see docs/migration-5.0.md — execution rows are outside the collaboration projection and digest,
+    // so exactly that row is cleaned on the same source and the same reviewed manifest continues.
+    expect(recovery).toContain("unverified snapshot was removed");
+    expect(recovery).toContain("clean exactly the execution row this diagnostic names");
+    expect(recovery).toContain("SAME manifest activate");
+    expect(recovery).toContain("outside the collaboration projection and digest");
+    expect(recovery).toContain("Never change a collaboration row");
+    expect((await cutoverState(location)).claims).toHaveLength(1);
+    expect(existsSync(backupPath)).toBe(false);
+    const unfenced = await openStore(source.context, "read");
+    try {
+      expect(readCollaborationFence(unfenced.db)).toBeNull();
+    } finally {
+      unfenced.close();
+    }
+    expect((await stagedRows(location)).authority.state).toBe("staged");
+
+    const cleaned = await openStore(source.context, "write");
+    try {
+      const deleted = cleaned.db
+        .prepare("delete from execution_inputs where workflow_id = 'orphan-workflow' and plan_id = 'orphan-plan'")
+        .run() as { changes?: number };
+      expect(deleted.changes).toBe(1);
+      expect(cleaned.db.prepare("pragma foreign_key_check").all()).toEqual([]);
+    } finally {
+      cleaned.close();
+    }
+
+    const receipt = await activateCollaborationCutover(
+      source.context,
+      manifest,
+      cutoverOptions(source.context, manifest.source),
+    );
+    expect(receipt.phase).toBe("active");
+    const fenced = await openStore(source.context, "read");
+    try {
+      expect(readCollaborationFence(fenced.db)).not.toBeNull();
+    } finally {
+      fenced.close();
+    }
+    expect((await cutoverState(location)).authority.state).toBe("active");
+  });
+
+  test("a fresh snapshot with corruption outside the single disposable case stops instead of cleaning", async () => {
+    const repo = makeRepo("https://github.com/acme/cutover-fresh-corrupt.git");
+    const source = await seedSource(repo);
+    const location = locationAt(repo);
+    const manifest = await planCollaborationCutover(source.context);
+    await applyCollaborationCutover(source.context, manifest);
+    const backupPath = join(
+      source.context.harnessDir,
+      "archived",
+      "store-migration",
+      "backups",
+      `collaboration-cutover-${manifest.manifestId}.db`,
+    );
+
+    const raw = new DatabaseSync(join(source.context.harnessDir, "store.db"));
+    try {
+      raw.exec("pragma foreign_keys=OFF");
+      raw.exec(
+        "insert into execution_inputs(workflow_id, plan_id, revision, input_json, input_hash) " +
+          "values ('orphan-one', 'plan-one', 1, '{}', 'hash-one'), ('orphan-two', 'plan-two', 1, '{}', 'hash-two')",
+      );
+    } finally {
+      raw.close();
+    }
+
+    const first = await activateCollaborationCutover(
+      source.context,
+      manifest,
+      cutoverOptions(source.context, manifest.source),
+    ).then(
+      () => null,
+      (error: unknown) => error as StoreError,
+    );
+    expect(first).toMatchObject({ code: "collaboration.backup-incomplete", details: { cause: "store.activation-stale" } });
+    const recovery = typeof first?.details?.recovery === "string" ? first.details.recovery : "";
+    // see docs/migration-5.0.md — a fresh snapshot that fails outside the single disposable case means the source is corrupt.
+    expect(recovery).toContain("unverified snapshot taken for this attempt was removed");
+    expect(recovery).toContain("source itself fails consistency");
+    expect(recovery).toContain("Do not take another snapshot, clean source rows, or build a new manifest");
+    expect(recovery).not.toContain("clean exactly the execution row");
+    expect((await cutoverState(location)).claims).toHaveLength(1);
+    expect(existsSync(backupPath)).toBe(false);
+    const unfenced = await openStore(source.context, "read");
+    try {
+      expect(readCollaborationFence(unfenced.db)).toBeNull();
+    } finally {
+      unfenced.close();
+    }
+    expect((await stagedRows(location)).authority.state).toBe("staged");
+  });
+
+  test("a disposable violation confined to a retained image never authorizes a source delete", async () => {
+    const repo = makeRepo("https://github.com/acme/cutover-retained-execution-fk.git");
+    const source = await seedSource(repo);
+    const location = locationAt(repo);
+    const manifest = await planCollaborationCutover(source.context);
+    await applyCollaborationCutover(source.context, manifest);
+    const backupPath = join(
+      source.context.harnessDir,
+      "archived",
+      "store-migration",
+      "backups",
+      `collaboration-cutover-${manifest.manifestId}.db`,
+    );
+    mkdirSync(dirname(backupPath), { recursive: true });
+    await backupStore(source.context, { out: backupPath });
+    const image = new DatabaseSync(backupPath);
+    try {
+      image.exec("pragma foreign_keys=OFF");
+      image.exec(
+        "insert into execution_inputs(workflow_id, plan_id, revision, input_json, input_hash) " +
+          "values ('image-only', 'image-plan', 1, '{}', 'image-hash')",
+      );
+    } finally {
+      image.close();
+    }
+
+    const first = await activateCollaborationCutover(
+      source.context,
+      manifest,
+      cutoverOptions(source.context, manifest.source),
+    ).then(
+      () => null,
+      (error: unknown) => error as StoreError,
+    );
+    expect(first).toMatchObject({ code: "collaboration.backup-incomplete", details: { cause: "store.activation-stale" } });
+    const recovery = typeof first?.details?.recovery === "string" ? first.details.recovery : "";
+    // see docs/migration-5.0.md — a retained image may be the wrong copy; only a read-only source preflight may authorize a source delete.
+    expect(recovery).toContain("Do not delete a source row from image evidence alone");
+    expect(recovery).toContain("read-only preflight");
+    expect(recovery).toContain("move the failed image aside only if it still exists");
+    expect(recovery).toContain("(3) anything else - preserve the image, the retained claim");
+    expect(recovery).toContain("SAME manifest activate");
+    expect(recovery).not.toContain("source itself fails consistency");
+    expect(existsSync(backupPath)).toBe(true);
+    expect((await cutoverState(location)).claims).toHaveLength(1);
+    const unfenced = await openStore(source.context, "read");
+    try {
+      expect(readCollaborationFence(unfenced.db)).toBeNull();
+    } finally {
+      unfenced.close();
+    }
+    expect((await stagedRows(location)).authority.state).toBe("staged");
+
+    rmSync(backupPath, { force: true });
+    const receipt = await activateCollaborationCutover(
+      source.context,
+      manifest,
+      cutoverOptions(source.context, manifest.source),
+    );
+    expect(receipt.phase).toBe("active");
+    expect((await cutoverState(location)).authority.state).toBe("active");
+  });
+
+  test("a retained image beside a source with multiple violations stops and preserves everything", async () => {
+    const repo = makeRepo("https://github.com/acme/cutover-retained-source-corrupt.git");
+    const source = await seedSource(repo);
+    const location = locationAt(repo);
+    const manifest = await planCollaborationCutover(source.context);
+    await applyCollaborationCutover(source.context, manifest);
+    const backupPath = join(
+      source.context.harnessDir,
+      "archived",
+      "store-migration",
+      "backups",
+      `collaboration-cutover-${manifest.manifestId}.db`,
+    );
+    mkdirSync(dirname(backupPath), { recursive: true });
+    await backupStore(source.context, { out: backupPath });
+    const image = new DatabaseSync(backupPath);
+    try {
+      image.exec("pragma foreign_keys=OFF");
+      image.exec(
+        "insert into execution_inputs(workflow_id, plan_id, revision, input_json, input_hash) " +
+          "values ('image-only', 'image-plan', 1, '{}', 'image-hash')",
+      );
+    } finally {
+      image.close();
+    }
+    const raw = new DatabaseSync(join(source.context.harnessDir, "store.db"));
+    try {
+      raw.exec("pragma foreign_keys=OFF");
+      raw.exec(
+        "insert into execution_inputs(workflow_id, plan_id, revision, input_json, input_hash) " +
+          "values ('source-one', 'source-plan-one', 1, '{}', 'source-hash-one'), " +
+          "('source-two', 'source-plan-two', 1, '{}', 'source-hash-two')",
+      );
+    } finally {
+      raw.close();
+    }
+
+    const first = await activateCollaborationCutover(
+      source.context,
+      manifest,
+      cutoverOptions(source.context, manifest.source),
+    ).then(
+      () => null,
+      (error: unknown) => error as StoreError,
+    );
+    expect(first).toMatchObject({ code: "collaboration.backup-incomplete", details: { cause: "store.activation-stale" } });
+    const recovery = typeof first?.details?.recovery === "string" ? first.details.recovery : "";
+    // see docs/migration-5.0.md — outcome (3) preserves the image, the claim and every artifact; nothing is moved or retried.
+    expect(recovery).toContain("(3) anything else - preserve the image, the retained claim");
+    expect(recovery).toContain(
+      "do not move the image, retry the snapshot, clean source rows or build a new manifest while the claim exists",
+    );
+    expect(existsSync(backupPath)).toBe(true);
+    expect((await cutoverState(location)).claims).toHaveLength(1);
+    const unfenced = await openStore(source.context, "read");
+    try {
+      expect(readCollaborationFence(unfenced.db)).toBeNull();
+    } finally {
+      unfenced.close();
+    }
+    expect((await stagedRows(location)).authority.state).toBe("staged");
+  });
+
+  test("a retained image's own orphan never decides which source row is cleaned", async () => {
+    const repo = makeRepo("https://github.com/acme/cutover-retained-distinct-source-row.git");
+    const source = await seedSource(repo);
+    const location = locationAt(repo);
+    const manifest = await planCollaborationCutover(source.context);
+    await applyCollaborationCutover(source.context, manifest);
+    const backupPath = join(
+      source.context.harnessDir,
+      "archived",
+      "store-migration",
+      "backups",
+      `collaboration-cutover-${manifest.manifestId}.db`,
+    );
+    mkdirSync(dirname(backupPath), { recursive: true });
+    const imageOrphanRowid = 18;
+    const sourceOrphanRowid = 19;
+    await backupStore(source.context, { out: backupPath });
+    const image = new DatabaseSync(backupPath);
+    try {
+      image.exec("pragma foreign_keys=OFF");
+      image.exec(
+        "insert into execution_inputs(rowid, workflow_id, plan_id, revision, input_json, input_hash) " +
+          `values (${imageOrphanRowid}, 'image-only', 'image-plan', 1, '{}', 'image-hash')`,
+      );
+    } finally {
+      image.close();
+    }
+    const raw = new DatabaseSync(join(source.context.harnessDir, "store.db"));
+    try {
+      raw.exec("pragma foreign_keys=OFF");
+      raw.exec(
+        "insert into execution_inputs(rowid, workflow_id, plan_id, revision, input_json, input_hash) " +
+          `values (${sourceOrphanRowid}, 'source-only', 'source-plan', 1, '{}', 'source-hash')`,
+      );
+    } finally {
+      raw.close();
+    }
+
+    const first = await activateCollaborationCutover(
+      source.context,
+      manifest,
+      cutoverOptions(source.context, manifest.source),
+    ).then(
+      () => null,
+      (error: unknown) => error as StoreError,
+    );
+    expect(first).toMatchObject({ code: "collaboration.backup-incomplete", details: { cause: "store.activation-stale" } });
+    const recovery = typeof first?.details?.recovery === "string" ? first.details.recovery : "";
+    // see docs/migration-5.0.md — the image only selects the branch; the source preflight names the row, and one source violation is outcome (2).
+    expect(recovery).toContain("the image diagnostic only selects this recovery");
+    expect(recovery).toContain("eligibility and the row's identity come from the read-only preflight");
+    expect(recovery).toContain("(2) exactly one disposable execution violation - clean exactly the row the preflight names");
+    expect(recovery).not.toContain("source itself fails consistency");
+    expect(first?.message).toContain(`"rowid":${imageOrphanRowid}`);
+    expect(first?.message).not.toContain(`"rowid":${sourceOrphanRowid}`);
+    const sourceProbe = new DatabaseSync(join(source.context.harnessDir, "store.db"), { readOnly: true });
+    let sourceRowid: number | null = null;
+    try {
+      const sourceViolations = sourceProbe.prepare("pragma foreign_key_check").all() as Array<{ rowid?: unknown }>;
+      sourceRowid = typeof sourceViolations[0]?.rowid === "number" ? sourceViolations[0].rowid : null;
+    } finally {
+      sourceProbe.close();
+    }
+    expect(sourceRowid).toBe(sourceOrphanRowid);
+    expect(sourceRowid).not.toBe(imageOrphanRowid);
+    expect(existsSync(backupPath)).toBe(true);
+    expect((await cutoverState(location)).claims).toHaveLength(1);
+    const unfenced = await openStore(source.context, "read");
+    try {
+      expect(readCollaborationFence(unfenced.db)).toBeNull();
+    } finally {
+      unfenced.close();
+    }
+    expect((await stagedRows(location)).authority.state).toBe("staged");
+
+    if (sourceRowid === null) throw new Error("the source preflight named no rowid");
+    const cleaned = await openStore(source.context, "write");
+    try {
+      const deleted = cleaned.db.prepare("delete from execution_inputs where rowid = ?").run(sourceRowid) as {
+        changes?: number;
+      };
+      expect(deleted.changes).toBe(1);
+      expect(cleaned.db.prepare("pragma foreign_key_check").all()).toEqual([]);
+    } finally {
+      cleaned.close();
+    }
+    rmSync(backupPath, { force: true });
+    const receipt = await activateCollaborationCutover(
+      source.context,
+      manifest,
+      cutoverOptions(source.context, manifest.source),
+    );
+    expect(receipt.phase).toBe("active");
+    expect((await cutoverState(location)).authority.state).toBe("active");
+  });
+
+  test("a collaboration-row violation is never authorized for cleanup", async () => {
+    const repo = makeRepo("https://github.com/acme/cutover-backup-foreign-key.git");
+    const source = await seedSource(repo);
+    const location = locationAt(repo);
+    const manifest = await planCollaborationCutover(source.context);
+    await applyCollaborationCutover(source.context, manifest);
+    const backupPath = join(
+      source.context.harnessDir,
+      "archived",
+      "store-migration",
+      "backups",
+      `collaboration-cutover-${manifest.manifestId}.db`,
+    );
+    mkdirSync(dirname(backupPath), { recursive: true });
+    await backupStore(source.context, { out: backupPath });
+    const image = new DatabaseSync(backupPath);
+    try {
+      image.exec("pragma foreign_keys=OFF");
+      image.exec(`
+insert into issues(id, project_id, title, kind, severity, impact, acceptance, created_at, updated_at, identity_key, milestone_id)
+values ('I-000010', 'p-one', 'Orphaned finding', 'bug', 'low', 'i', 'a', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', 'identity-orphan', 'missing-milestone');
+`);
+    } finally {
+      image.close();
+    }
+
+    const refusal = await activateCollaborationCutover(
+      source.context,
+      manifest,
+      cutoverOptions(source.context, manifest.source),
+    ).then(
+      () => null,
+      (error: unknown) => error as StoreError,
+    );
+    expect(refusal).toMatchObject({ code: "collaboration.backup-incomplete", details: { cause: "store.activation-stale" } });
+    const recovery = typeof refusal?.details?.recovery === "string" ? refusal.details.recovery : "";
+    // see docs/migration-5.0.md — only the image is replaced; collaboration corruption keeps the claim and never authorizes row cleanup.
+    expect(recovery).toContain("fresh snapshot of the SAME unchanged reviewed source");
+    expect(recovery).toContain("never authorizes cleaning source rows");
+    expect(recovery).toContain("preserve the retained claim");
+    expect(recovery).toContain("do not plan, apply or activate");
+    expect(recovery).not.toContain("Clean exactly the execution row");
+    expect((await cutoverState(location)).claims).toHaveLength(1);
+    const sourceHandle = await openStore(source.context, "read");
+    try {
+      expect(readCollaborationFence(sourceHandle.db)).toBeNull();
+    } finally {
+      sourceHandle.close();
+    }
+    expect((await stagedRows(location)).authority.state).toBe("staged");
+  });
+
+  test("a damaged recovery point is replaced, never sent to the source cleanup", async () => {
+    const repo = makeRepo("https://github.com/acme/cutover-backup-damaged.git");
+    const source = await seedSource(repo);
+    const location = locationAt(repo);
+    const manifest = await planCollaborationCutover(source.context);
+    await applyCollaborationCutover(source.context, manifest);
+    const backupPath = join(
+      source.context.harnessDir,
+      "archived",
+      "store-migration",
+      "backups",
+      `collaboration-cutover-${manifest.manifestId}.db`,
+    );
+    mkdirSync(dirname(backupPath), { recursive: true });
+    writeFileSync(backupPath, "not a sqlite database");
+
+    const refusal = await activateCollaborationCutover(
+      source.context,
+      manifest,
+      cutoverOptions(source.context, manifest.source),
+    ).then(
+      () => null,
+      (error: unknown) => error as StoreError,
+    );
+    expect(refusal).toMatchObject({ code: "collaboration.backup-incomplete" });
+    const cause = typeof refusal?.details?.cause === "string" ? refusal.details.cause : "";
+    expect(cause).not.toBe("");
+    expect(cause).not.toBe("store.activation-stale");
+    const recovery = typeof refusal?.details?.recovery === "string" ? refusal.details.recovery : "";
+    // see docs/migration-5.0.md — an unreadable image is replaced from the same unchanged source; no cleanup path applies.
+    expect(recovery).toContain("fresh snapshot of the SAME unchanged reviewed source");
+    expect(recovery).toContain("does not conclude the source is corrupt");
+    expect(recovery).not.toContain("cleanup");
+    expect(recovery).not.toContain("isolated");
+    expect((await cutoverState(location)).claims).toHaveLength(1);
+    const sourceHandle = await openStore(source.context, "read");
+    try {
+      expect(readCollaborationFence(sourceHandle.db)).toBeNull();
+    } finally {
+      sourceHandle.close();
+    }
+    expect((await stagedRows(location)).authority.state).toBe("staged");
+  });
+
+  test("a fresh snapshot of a structurally invalid source stops instead of retrying", async () => {
+    const repo = makeRepo("https://github.com/acme/cutover-fresh-unreadable.git");
+    const source = await seedSource(repo);
+    const location = locationAt(repo);
+    const manifest = await planCollaborationCutover(source.context);
+    await applyCollaborationCutover(source.context, manifest);
+    const backupPath = join(
+      source.context.harnessDir,
+      "archived",
+      "store-migration",
+      "backups",
+      `collaboration-cutover-${manifest.manifestId}.db`,
+    );
+    // see packages/engine/src/store-db.ts - the live open tolerates a missing base authority table while the snapshot inspection refuses it.
+    const raw = new DatabaseSync(join(source.context.harnessDir, "store.db"));
+    try {
+      raw.exec("drop table dsh_scan_bounds");
+    } finally {
+      raw.close();
+    }
+
+    const refusal = await activateCollaborationCutover(
+      source.context,
+      manifest,
+      cutoverOptions(source.context, manifest.source),
+    ).then(
+      () => null,
+      (error: unknown) => error as StoreError,
+    );
+    expect(refusal).toMatchObject({ code: "collaboration.backup-incomplete", details: { cause: "store.activation-stale" } });
+    const recovery = typeof refusal?.details?.recovery === "string" ? refusal.details.recovery : "";
+    // see docs/migration-5.0.md — a schema/authority-table defect belongs to the source, so a retry cannot succeed.
+    expect(recovery).toContain("source itself fails the schema or authority-table check");
+    expect(recovery).toContain("a new snapshot of the same source cannot succeed");
+    expect(recovery).toContain("Preserve the retained claim and every artifact and stop");
+    expect(recovery).toContain("Do not rerun the activate, clean rows, or build a new manifest");
+    expect(recovery).not.toContain("does not conclude the source is corrupt");
+    expect(recovery).not.toContain("rerun the same activate so a fresh snapshot");
+    expect(recovery).not.toContain("source itself fails consistency");
+    expect(existsSync(backupPath)).toBe(false);
+    expect((await cutoverState(location)).claims).toHaveLength(1);
+    const unfenced = await openStore(source.context, "read");
+    try {
+      expect(readCollaborationFence(unfenced.db)).toBeNull();
+    } finally {
+      unfenced.close();
+    }
+    expect((await stagedRows(location)).authority.state).toBe("staged");
+  });
+
+  test("a retained image with a structural defect is replaced only from a valid source", async () => {
+    const repo = makeRepo("https://github.com/acme/cutover-retained-structural.git");
+    const source = await seedSource(repo);
+    const location = locationAt(repo);
+    const manifest = await planCollaborationCutover(source.context);
+    await applyCollaborationCutover(source.context, manifest);
+    const backupPath = join(
+      source.context.harnessDir,
+      "archived",
+      "store-migration",
+      "backups",
+      `collaboration-cutover-${manifest.manifestId}.db`,
+    );
+    mkdirSync(dirname(backupPath), { recursive: true });
+    await backupStore(source.context, { out: backupPath });
+    const image = new DatabaseSync(backupPath);
+    try {
+      image.exec("drop table dsh_scan_bounds");
+    } finally {
+      image.close();
+    }
+
+    const refusal = await activateCollaborationCutover(
+      source.context,
+      manifest,
+      cutoverOptions(source.context, manifest.source),
+    ).then(
+      () => null,
+      (error: unknown) => error as StoreError,
+    );
+    expect(refusal).toMatchObject({ code: "collaboration.backup-incomplete", details: { cause: "store.activation-stale" } });
+    const recovery = typeof refusal?.details?.recovery === "string" ? refusal.details.recovery : "";
+    expect(recovery).toContain("does not carry this build's schema ledger or a required authority table");
+    expect(recovery).toContain("replace the image only when the source is structurally valid");
+    expect(recovery).toContain("The image alone does not prove the source corrupt");
+    expect(recovery).not.toContain("source itself fails the schema or authority-table check");
+    expect(existsSync(backupPath)).toBe(true);
+    expect((await cutoverState(location)).claims).toHaveLength(1);
+    const unfenced = await openStore(source.context, "read");
+    try {
+      expect(readCollaborationFence(unfenced.db)).toBeNull();
+    } finally {
+      unfenced.close();
+    }
     expect((await stagedRows(location)).authority.state).toBe("staged");
   });
 

@@ -1,7 +1,7 @@
 ---
 module: collaboration store, execution store, repository identity, host write gates
 date: 2026-11-21
-last_updated: 2026-12-04
+last_updated: 2026-12-05
 problem_type: architecture_pattern
 category: architecture-patterns
 severity: high
@@ -184,6 +184,17 @@ Mode qualifies collaboration authority, never execution authority:
   older one is refused with the `store upgrade` recovery instead of being silently brought forward inside the fence.
   A rollback or commit whose outcome is unprovable reports `collaboration.cutover-unconfirmed`; it never claims the
   source is unchanged or retries blindly.
+- **A pre-5.2 combined store crosses through the published bridge, not a live legacy reader.** The 5.0.0/5.0.1/5.1.0
+  line admits the old execution generation; the active-only build refuses it and continues from the published lane.
+  The operator runbook is `docs/migration-5.0.md`.
+- **The cutover manifest covers the collaboration projection, not disposable execution rows.** A single foreign-key
+  violation confined to `execution_*` can therefore be removed on the isolated copy without changing the reviewed
+  manifest. The delete stays guarded: one named row, no count delta elsewhere, zero remaining foreign keys, and
+  `integrity_check = ok` before commit. Collaboration or unknown corruption is never cleaned by this route.
+- **A refused pre-fence image always leaves the target claim retained.** Distinguish a fresh snapshot that verification
+  removed from a bad image still on disk. Re-run read-only preflight on the isolated source before any delete: a clean
+  source replaces only the image, one confirmed disposable source row may be cleaned, and anything else preserves the
+  image, claim and artifacts for escalation. An image diagnostic never proves which source row is safe to delete.
 - **A shipped lane generation is immutable; a new one appends.** Each collaboration generation body is recorded in the
   lane with its compiled checksum, and a mismatch refuses `store.corrupt` rather than re-running the body. So a new
   generation is appended and the ladder proves the predecessor's shape before applying it — and a replacement of a
@@ -220,7 +231,8 @@ Mode qualifies collaboration authority, never execution authority:
   creation receipt, reviewed-cutover activation or restore lineage, and the exact live store/epoch; only a unique
   match writes the active binding. Missing, mismatched, ambiguous or foreign lineage refuses. Ordinary reads and
   writes remain `collaboration.stale-binding` until adoption; a claim file is never a binding and never promotes
-  without a recorded publication.
+  without a recorded publication. Any historical lane generation this build can upgrade may be adopted first, then
+  advanced with `store upgrade`; the provenance and scope checks are unchanged.
 - **Read from the source that owns the fact.** Execute and collaboration reads use separate source-local snapshots
   and keyed composition; required sources refuse, optional sources disclose absence, and neither null revision nor
   stale projection becomes zero or success. Timestamp each source at its own snapshot, not before either open.

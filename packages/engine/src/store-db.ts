@@ -944,6 +944,15 @@ const EXECUTION_TABLE_NAMES = [
   "execution_operations",
 ] as const;
 
+/**
+ * Whether a table belongs to the disposable execution domain. Execution rows are outside the
+ * collaboration projection and its digest, so a violation confined to these tables never
+ * invalidates a reviewed cutover manifest.
+ */
+export function isDisposableExecutionTable(table: string): boolean {
+  return (EXECUTION_TABLE_NAMES as readonly string[]).includes(table);
+}
+
 /** SHA-256 of the compiled migration SQL - what every applied row must match. */
 export function migrationChecksum(migration: Migration): string {
   return createHash("sha256").update(migration.sql, "utf8").digest("hex");
@@ -986,6 +995,20 @@ export function readAppliedMigrations(db: StoreDb, tolerateMissingTable: boolean
 }
 
 /**
+ * Recovery for a store recorded at another generation. Execution has no upgrade path, and the only
+ * usable publisher of a legacy combined store's collaboration rows is the published bridge release;
+ * the refused file stays in place until that handoff is verified, then it is moved aside (never
+ * deleted) so a plain init can start the active-only store.
+ * see docs/migration-5.0.md - the schema-18 bridge section
+ */
+const OTHER_GENERATION_RECOVERY =
+  "Execution schema is disposable and the catalog was removed, so this generation is not upgraded in place. " +
+  "When it still holds collaboration rows, publish them through the published 5.1.0 bridge as the schema-18 " +
+  "bridge section of docs/migration-5.0.md describes, and verify the activated manifest. Then move this store.db " +
+  "and its -wal/-shm sidecars aside without deleting them, and initialize the fresh execution store with " +
+  "mstar store init --harness <abs>.";
+
+/**
  * see docs/specs/architecture/store-authority.md — what removing a refused store file would destroy, or `null`
  * when a refusal has nothing to add. Held collaboration rows are the only copy of that state, so the file may go
  * only after the release that wrote the store publishes them; a failed inspection is disclosed instead of read
@@ -998,15 +1021,16 @@ function retentionPrecondition(db: StoreDb | undefined): string | null {
     held = heldCollaborationTables(db);
   } catch {
     return (
-      "This store's collaboration rows could not be inspected: preserve the file and publish its collaboration lane " +
-      "with the release that wrote the store before removing it."
+      "This store's collaboration rows could not be inspected: preserve this file and its -wal/-shm sidecars, " +
+      "publish its collaboration rows through the published 5.1.0 bridge and verify that handoff before moving " +
+      "them aside."
     );
   }
   if (held.length === 0) return null;
   return (
     `This store still holds the collaboration rows ${held.join(", ")}, and the issues, milestones and projects they ` +
-    `record exist only in this file: publish the collaboration lane with the release that wrote the store and verify ` +
-    `that handoff before removing the file.`
+    `record exist only in this file: that handoff must be verified against the activated manifest before this file ` +
+    `and its -wal/-shm sidecars are moved aside.`
   );
 }
 
@@ -1043,9 +1067,7 @@ export function validateAppliedMigrations(
       for (const candidate of applied) if (candidate.version > highestApplied) highestApplied = candidate.version;
       let supportedMax = 0;
       for (const migration of migrations) if (migration.version > supportedMax) supportedMax = migration.version;
-      const recovery =
-        `Execution schema is disposable and the catalog was removed, so this earlier generation is not upgraded. ` +
-        `Recover work items from Git and collaboration, then initialize a fresh execution store.`;
+      const recovery = OTHER_GENERATION_RECOVERY;
       const retention = retentionPrecondition(db);
       const recoveryText = retention === null ? recovery : `${recovery} ${retention}`;
       throw new StoreError(
@@ -1080,8 +1102,7 @@ export function validateAppliedMigrations(
       const recovery =
         row.version > supportedMax
           ? "Upgrade the harness to read this store."
-          : "Execution schema is disposable and this build compiles no migration for that generation, so it is not " +
-            "upgraded. Recover work items from Git and collaboration, then initialize a fresh execution store.";
+          : OTHER_GENERATION_RECOVERY;
       const retention = retentionPrecondition(db);
       const recoveryText = retention === null ? recovery : `${recovery} ${retention}`;
       throw new StoreError(
