@@ -146,7 +146,7 @@ export function listDocuments(context: StoreContext, options: ListDocumentsOptio
     const git = rootGit(root.path, rootKind, options.onFailure);
     for (const file of collectDocumentFiles(root.path, rootKind, "", git, options.onFailure)) {
       const absolute = join(root.path, file);
-      const read = readDocumentFile(absolute, rootKind, root.path, git, options.onFailure);
+      const read = readDocumentFile(absolute, rootKind, git, options.onFailure);
       if (read === null) continue;
       let summary: DocumentSummary;
       try {
@@ -224,7 +224,7 @@ export function getDocument(context: StoreContext, ref: DocumentRef): DocumentDe
     }
   }
   const failures: DocumentFailure[] = [];
-  const read = readDocumentFile(target, ref.rootKind, root.path, git, (failure) => failures.push(failure));
+  const read = readDocumentFile(target, ref.rootKind, git, (failure) => failures.push(failure));
   if (read === null) {
     const reason = failures[0]?.message ?? "is not a readable regular file; fix filesystem access and retry";
     throw new DocumentError("document.unreadable", `${ref.rootKind}:${ref.path}: ${reason}`);
@@ -272,7 +272,7 @@ function readDeclaredDocument(context: StoreContext, ref: DocumentRef): Document
   }
   const failures: DocumentFailure[] = [];
   const git = rootGit(dirname(target), ref.rootKind, (failure) => failures.push(failure));
-  const read = readDocumentFile(target, ref.rootKind, base, git, (failure) => failures.push(failure));
+  const read = readDocumentFile(target, ref.rootKind, git, (failure) => failures.push(failure));
   if (read === null) {
     const reason = failures[0]?.message ?? "is not a readable regular file; fix filesystem access and retry";
     throw new DocumentError("document.unreadable", `${ref.rootKind}:${ref.path}: ${reason}`);
@@ -440,7 +440,6 @@ function collectDocumentFiles(
 function readDocumentFile(
   absolute: string,
   rootKind: DocumentRootKind,
-  root: string,
   git: RootGit | null,
   onFailure: ((failure: DocumentFailure) => void) | undefined,
 ): DocumentRead | null {
