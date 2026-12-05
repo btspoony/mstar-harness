@@ -608,13 +608,15 @@ npx @mstar-harness/cli plugin validate --root ~/.mstar/harness
 
 Check the result with `npx @mstar-harness/cli doctor --target <host>` (per-host scope flags in the sections above), then restart or reload the host — a running host keeps the code it loaded.
 
-An existing `{HARNESS_DIR}/store.db` (or legacy `status.json` / snapshot sources) from 3.x comes forward through the public upgrade path: **stop older installed writers first**, then `mstar store upgrade --operator <name> --harness <control-root>`, which opens or creates the store, imports recognizable execution state, activates authority and reports skipped items while leaving skipped source bytes in place ([Commands reference](docs/commands.md)).
+An existing `{HARNESS_DIR}/store.db` from 3.x or 4.x does not come forward through `store upgrade`: on the current CLI that verb is the collaboration lane's schema ladder, and it never imports, restores or upgrades execution state — the 4.x import it once performed is gone. The store's issues, milestones and projects are handed on by the reviewed cutover below, and a store the current CLI refuses with `store.schema-unsupported` (an earlier generation, such as schema 18) needs the published bridge line first: [Bridge from a legacy combined store](docs/migration-5.0.md#bridge-from-a-legacy-combined-store) names the compatible releases, the preflight, and the order of adopt, upgrade, move-aside and `store init`. Execution state is not carried; recover work items from Git and collaboration ([Commands reference](docs/commands.md)).
 
 The complete list of 4.x entry changes is the release's entry in [CHANGELOG.md](CHANGELOG.md) (Chinese summary: [CHANGELOG_CN.md](CHANGELOG_CN.md)).
 
 ## Upgrading from 4.x
 
 5.0 moves issues, findings, projects, roadmaps, milestones, and portable catalog identity out of `{HARNESS_DIR}/store.db` into one user-level database per repository, and adds `[collaboration]` mode selection in `.mstarc` (an absent mode selects `local`; `mirror` and `remote` are declared). The move is a reviewed cutover — `store upgrade`, then `store collaboration plan`, `apply`, and `activate` with the operator's stop attestation — not an ordinary upgrade, and a combined store refuses runtime collaboration traffic until it runs. The last released 4.9.x CLI cannot read a cut-over repository's collaboration data: install and reload the 5.0 CLI before you activate.
+
+A combined store at an earlier generation (the last 4.9.x CLI refuses it only after the fence; the current CLI refuses it before) is not published by this build at all. Use the bridge line — published `5.0.0`, `5.0.1` or `5.1.0` — for the upgrade and the cutover, then this build to adopt and upgrade the lane, and finish with `store init` — plain when no file-era input remains, otherwise `store init --discard-legacy`, which retires the remaining inputs beside the published lane: [the versioned runbook](docs/migration-5.0.md#bridge-from-a-legacy-combined-store).
 
 Step-by-step guide, including remote binding, rebind, backup and restore, and the recovery path for the refusal classes the migration can produce: [docs/migration-5.0.md](docs/migration-5.0.md).
 

@@ -2,7 +2,7 @@
 
 This page is the operator path from a 4.9.x harness to the 5.0 collaboration authority: what breaks, the exact ladder, a worked cutover with synthetic receipts, how to bind and observe a provider-selected repository, how to declare document front matter, how to rebind, how to back up and restore the split authority, how the execution store starts fresh under the active-only model, and how to recover from the refusals these flows return. It states the behaviour this build implements; the durable contract is [collaboration-authority.md](specs/architecture/collaboration-authority.md) and the decision record is [the collaboration authority ADR](adr/implemented/architecture/2026-11-21-collaboration-state-authority.md).
 
-Every step below is a command an operator runs; none needs source knowledge, and none edits a database by hand.
+Every step below is a command an operator runs and none needs source knowledge. The one place a database is edited by hand is the single-row cleanup in [Bridge from a legacy combined store](#bridge-from-a-legacy-combined-store), and it runs on an isolated copy only — never on the original store.
 
 ## At a glance
 
@@ -74,7 +74,7 @@ The `collaboration` block names the repository key, the mode, and the database p
 
 Run the rungs in order and read each result before taking the next action. An accepted step is exit 0 with a receipt; a refusal is exit 1 with a code and a recovery line; a malformed or unreadable `--input`/`--attestation` document is usage (exit 2) and mutates nothing.
 
-The three cutover verbs read a combined source only at the execution generation this build compiles. The active-only build behind this page compiles one base schema, so it refuses a combined store written by an earlier generation with `store.schema-unsupported` before any cutover verb runs: the ladder runs on the release that wrote that store, and this line continues from the split authority it publishes (rung 5) with a fresh `store init` ([Execution state is not migrated](#execution-state-is-not-migrated)).
+The three cutover verbs read a combined source only at the execution generation this build compiles. The active-only build behind this page compiles one base schema, so it refuses a combined store written by an earlier generation with `store.schema-unsupported` before any cutover verb runs: the ladder runs on the release that wrote that store, and this line continues from the split authority it publishes (rung 5) with a fresh `store init` ([Execution state is not migrated](#execution-state-is-not-migrated)). For a store from an earlier generation the whole route — which published releases still read it, the preflight, and the order of adopt, upgrade, move-aside and plain init — is [Bridge from a legacy combined store](#bridge-from-a-legacy-combined-store).
 
 ### Rung 1 — confirm the release that owns the source
 
@@ -200,6 +200,296 @@ mstar store collaboration adopt --harness <abs> --expect-store <store-id>
 `adopt` verifies the canonical scope, the lane metadata, and the recorded publication lineage for that exact live store and epoch, writes nothing but this checkout's binding, is idempotent for the same binding, and refuses a staged authority, a foreign checkout, a missing or ambiguous lineage, or a claim naming another generation. `store init` never adopts an active authority — it initializes execution only.
 
 A bound checkout admits only the generation it recorded: a different repository key, mode, store id, or epoch refuses `collaboration.stale-binding` for reads and writes alike, so a replacement generation at the same key and mode is adopted deliberately rather than read by drift. Editing `.mstarc` or the origin never re-points a bound checkout.
+
+## Bridge from a legacy combined store
+
+A combined `{HARNESS_DIR}/store.db` recorded at an **earlier execution generation** (for example schema 18, written by the 4.x line) is refused by the current build with `store.schema-unsupported` before any cutover verb runs. It still owns the repository's issues, milestones and projects, so it is never replaced first. This section is the one supported path from that store to the current active-only execution store plus an initialized collaboration lane. The ladder above and the worked cutover describe this build; this section describes **published binaries**.
+
+Every statement here carries an evidence label:
+
+- **Tag source** — read from the source at the published release's Git tag.
+- **Operator report** — the sequence and refusals an operator recorded in [issue #982](https://github.com/btspoony/mstar-harness/issues/982); the run used published CLIs and was not re-run by this build.
+- **This build** — behaviour the current build implements and tests.
+
+### Which releases form the bridge
+
+| Published line | A schema-18 combined store | `store collaboration` verbs | Evidence |
+| --- | --- | --- | --- |
+| 4.x (`4.2.3`, `4.3.0`, `4.4.0`, `4.9.0` tested) | Not a collaboration route: `store migrate` is the register migration and publishes no combined-store collaboration rows. | Not exposed; `4.9.0` registers `init`, `upgrade`, `migrate`, `backup`, `activate`, `retire` only. | Operator report; tag source for the `4.9.0` verb list. |
+| `5.0.0`, `5.0.1`, `5.1.0` — the **bridge line** | Admitted: the bridge compiles the combined ladder through its last step and `store upgrade` advances a schema-18 store to it (the operator report: schema 23). Schema 19 is only the last 4.9.x reader's ceiling — the point past which that build refuses the store — not the ladder's last step. | `plan`, `apply`, `activate`, `restore`, `adopt`. | Tag source: all three carry the combined ladder and the collaboration verbs. Operator report: all three were found compatible. |
+| `5.2.0`, `5.2.1`, released `5.3.0` and the current build | Refused with `store.schema-unsupported`; execution is active-only. | Present. The current build's `adopt` binds any lane generation this build can upgrade; released `5.3.0` still binds a v1 or current-version lane only. | Tag source: no combined ladder. Operator report for `5.2.0` and `5.3.0`; this build for the widened adoption. |
+
+Use `5.1.0`, the newest release of the bridge line; the sequence below is the one the operator ran with it. A store at a combined generation the bridge line does not admit has no route on this page: keep it and report the recorded schema version.
+
+### The sequence
+
+Two binaries take part, each identified explicitly. The bridge is the published `5.1.0`. The current side is the first **published** release that ships this page's widened adoption, or an artifact you built from a fixed source checkout that contains it. Whichever you use, you name it: a source build still prints `5.3.0` in `--version` until release preparation bumps the number, so the banner alone cannot tell a fixed build from released `5.3.0`.
+
+```bash
+bridge="npm exec --yes --package=@mstar-harness/cli@5.1.0 -- mstar-harness"
+# either a pinned published fixed release:
+current="npm exec --yes --package=@mstar-harness/cli@<fixed-release> -- mstar-harness"
+# or the artifact of a fixed checkout, whose path and commit you record:
+current="node <fixed-checkout>/packages/cli/dist/mstar-harness.js"
+$bridge --version    # must print 5.1.0
+$current --version   # must equal the version that release or checkout records
+```
+
+`<current>` must be one you can point at — a package version, or a checkout path and commit. An unpinned `npx @mstar-harness/cli`, or an `mstar` already on `PATH`, is neither: do not use one. Released `5.3.0` does not have the widened adoption, and step 9 names its fallback. The placeholders:
+
+- `<repo>` is the real checkout's root and `<abs>` is `<repo>/.mstar`, its harness directory.
+- `<retained>` is a directory outside every checkout that holds the backup, the original and the intermediate store.
+- `<iso-repo>` is a separate clone with the real checkout's origin, and `<iso>` is `<iso-repo>/.mstar`, which holds the copy every bridge step touches.
+
+The CLI derives its repository scope from the working directory, not only from `--harness`, so every block below starts where its commands must run: `cd <iso-repo>` before an isolated bridge step (3, 6), `cd <repo>` before a real-checkout step (9–14). The operator report records that the bridge work ran on an isolated copy and does not record its layout.
+
+Stop every writer (other CLI invocations, host sessions, hooks, dashboards) before step 1 and keep them stopped through step 13.
+
+Before step 1, check for file-era inputs under `<abs>`. Step 13 has a supported finish either way; the probe tells which form to run, and it costs nothing:
+
+```bash
+for p in <abs>/status.json <abs>/iterations/README.md <abs>/workflows/*/snapshot.json <abs>/projects/*/residuals.json; do
+  if [ -e "$p" ]; then echo "file-era input: $p"; fi
+done
+```
+
+Any line printed means step 13 finishes with `store init --discard-legacy`, the supported route beside the published lane; none means the plain form. One thing the discard does not do is publish a register's rows: a project register or iterations README whose collaboration rows the combined store does not hold must be published before a lane is activated, and this page has no route for that beside a combined source. Stop before step 6 with one such register, not after.
+
+1. **Back up the original consistently and verify it.** With every handle stopped, take a SQLite-consistent copy and check it ([Before you start](#before-you-start)):
+
+   ```bash
+   mkdir -p <retained>
+   sqlite3 <abs>/store.db ".backup '<retained>/recovery.db'"
+   sqlite3 <retained>/recovery.db "PRAGMA integrity_check;"
+   ```
+
+   The result must be `ok`. Keep `recovery.db`, `<abs>/store.db`, `store.db-wal` and `store.db-shm` until step 14 passes.
+2. **Build the isolated copy.** The harness root is fixed to a checkout's main worktree, so a linked worktree cannot hold a second store: use a separate clone with the same origin, so the bridge resolves the same repository key. Clone from the real checkout's origin URL and carry its `.mstarc` over when it has one:
+
+   ```bash
+   git clone <origin-url> <iso-repo>
+   if [ -f "<repo>/.mstarc" ]; then cp "<repo>/.mstarc" "<iso-repo>/.mstarc"; fi
+   mkdir -p <iso-repo>/.mstar
+   cp <retained>/recovery.db <iso-repo>/.mstar/store.db
+   ```
+
+   `<iso>` is `<iso-repo>/.mstar`. The original under `<abs>` is not opened again until step 8 moves it.
+
+3. **Advance the copy to the bridge's combined schema.** *(bridge)* On the isolated copy only:
+
+   ```bash
+   cd <iso-repo>
+   sqlite3 <iso>/store.db "SELECT max(version) FROM schema_version;"
+   $bridge store upgrade --harness <iso> --operator <name>
+   sqlite3 <iso>/store.db "SELECT max(version) FROM schema_version;"
+   ```
+
+   The happy path is a **refusal**: exit 1, code `collaboration.cutover-required`. `store upgrade` first applies every combined migration the bridge compiles, then stops, because the collaboration rows still belong to `store.db`, and says so: "The execution schema now stands at version 23, past the last released 4.9.x build's ceiling … Complete the cutover ladder with this newer build." (**Tag source**: the verb advances the schema and then throws that code. Operator report: 23.) Prove the advance two ways before going on — the message names the new version, and the `schema_version` maximum read after the command equals it and is higher than the one read before. Any other outcome — exit 0, a different code, a version that did not move, or one other than the message names — stops here, before the preflight: keep the clone and report.
+4. **Run the read-only preflight on the copy and classify it.** The preflight answers two questions: is the copy intact, and which foreign keys dangle.
+
+   ```bash
+   sqlite3 <iso>/store.db "PRAGMA integrity_check;"
+   sqlite3 <iso>/store.db "PRAGMA foreign_key_check;"
+   ```
+
+   `PRAGMA foreign_key_check` returns one row per violation — `table`, `rowid`, `parent`, `fkid` — and nothing when the copy is consistent. Keep its output: step 5 takes the child `table` and `rowid` from it. Nothing here writes.
+
+   Then classify what it found. Only one finding has a supported cleanup:
+
+   | Finding | Class | Action |
+   | --- | --- | --- |
+   | `integrity_check` is not `ok`; a violation whose child or parent table is a collaboration table (`issues`, `occurrences`, `relations`, `provenance`, `issue_transitions`, `project_bindings`, `project_milestones`, …); a violation naming any other table. | **Collaboration parity problem, or unknown** | No cleanup. Do not plan or activate. The original and the step-1 backup stay untouched; report the finding. |
+   | `integrity_check` is `ok` and `PRAGMA foreign_key_check` returns **exactly one row**, whose child `table` is one disposable execution table (`execution_inputs`, `execution_plans`, `execution_workflows`, `execution_sessions`, `execution_integration_leases`, `execution_operations`, `execution_registry`). | **Disposable execution blocker** | Continue to step 5. The operator report's case was one `execution_inputs` row whose plan belonged to a different workflow than the workflow it named. |
+   | `integrity_check` is `ok` and `PRAGMA foreign_key_check` returns more than one row, or one row naming any other table. | **Not supported** | No cleanup. Do not plan or activate. Preserve the copy and the preflight output as evidence and report the finding. |
+   | No violation and `integrity_check` is `ok`. | Clean | Skip step 5 and go to step 6 with an unchanged copy. |
+
+   Execution rows are disposable by decision: work promoted into Git or the collaboration lane survives the store, so a dangling execution row carries nothing the lane needs. A collaboration violation does not qualify — those rows are what the cutover publishes.
+5. **Clean the named row, on the copy only.** Plain SQL cannot prove that no other table changed, so the delete runs inside a guard: it snapshots the row count of every table, deletes exactly the preflight-named row inside one `BEGIN IMMEDIATE`, and rolls back unless that row was the only change. Save this as `clean-one-row.mjs` (it needs the Node.js runtime the CLI already requires):
+
+   ```js
+   import { DatabaseSync } from "node:sqlite";
+   const [dbPath, table, rowid] = process.argv.slice(2);
+   const DISPOSABLE = ["execution_inputs", "execution_plans", "execution_workflows", "execution_sessions",
+     "execution_integration_leases", "execution_operations", "execution_registry"];
+   if (!dbPath || !DISPOSABLE.includes(table) || !/^\d+$/.test(rowid ?? "")) {
+     throw new Error("usage: node clean-one-row.mjs <copy/store.db> <disposable-table> <rowid>");
+   }
+   const db = new DatabaseSync(dbPath);
+   const quote = (t) => `"${t.replaceAll('"', '""')}"`;
+   const tables = () => db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map((r) => r.name);
+   const counts = () => Object.fromEntries(tables().map((t) => [t, db.prepare(`SELECT count(*) AS n FROM ${quote(t)}`).get().n]));
+   const before = counts();
+   db.exec("BEGIN IMMEDIATE");
+   let deleted;
+   let violations;
+   try {
+     deleted = Number(db.prepare(`DELETE FROM ${quote(table)} WHERE rowid = ?`).run(Number(rowid)).changes);
+     const after = counts();
+     const unexpected = tables().filter((t) => t !== table && before[t] !== after[t]);
+     if (deleted !== 1 || after[table] !== before[table] - 1 || unexpected.length > 0) {
+       throw new Error(`count guard failed: deleted ${deleted}, unexpected ${JSON.stringify(unexpected)}`);
+     }
+    violations = db.prepare("PRAGMA foreign_key_check").all().length;
+    if (violations !== 0) throw new Error(`foreign_key_check still reports ${violations} rows`);
+    const integrity = db.prepare("PRAGMA integrity_check").all();
+    if (integrity.length !== 1 || integrity[0].integrity_check !== "ok") {
+      throw new Error("integrity_check is not ok after the delete");
+    }
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+   console.log(JSON.stringify({ deleted, unexpected: [], violations, integrity: "ok" }));
+   ```
+
+   `<child-table>` and `<rowid>` are the `table` and `rowid` of the single `PRAGMA foreign_key_check` row from step 4 — never a row chosen another way. Read the row once, then run the guard exactly once; the supported case is one violation and one row.
+
+   ```bash
+   sqlite3 <iso>/store.db "SELECT * FROM <child-table> WHERE rowid = <rowid>;"
+   node clean-one-row.mjs <iso>/store.db <child-table> <rowid>
+   ```
+
+   The guard refuses a table outside the disposable list before it opens the copy, and inside one transaction it requires **all** of these before it commits: exactly `1` row deleted; the named table lower by exactly one; **zero count delta in every other table**; `PRAGMA foreign_key_check` zero rows; `PRAGMA integrity_check` the single row `ok`. Any other outcome rolls back and exits non-zero. Success prints `{"deleted":1,"unexpected":[],"violations":0,"integrity":"ok"}`; a failure means the delete cascaded, the row was not there, or the copy changed underneath you — preserve the failed clone and start again from step 2 with a new clone destination. The count guard matters because the SQLite CLI does not enforce foreign keys unless `PRAGMA foreign_keys` is on, and a silent cascade would pass an uncounted delete.
+
+6. **Publish the collaboration lane with the bridge.** *(bridge)* Run the three cutover verbs against the isolated copy, reviewing the manifest and writing the attestation as [the ladder](#the-ladder) describes:
+
+   ```bash
+   cd <iso-repo>
+   $bridge store collaboration plan --harness <iso> --out <abs-manifest>
+   $bridge store collaboration apply --harness <iso> --manifest <abs-manifest>
+   $bridge store collaboration activate --harness <iso> --manifest <abs-manifest> \
+     --operator <name> --attestation <abs-attestation>
+   ```
+
+   `activate` verifies the **whole** recovery image, disposable execution rows included, which is why step 5 had to come first. Do not take `store backup` for a combined source; it has none.
+
+   If `activate` refuses `collaboration.backup-incomplete`, find what the attempt left before touching anything. The claim behaviour is the same at `5.1.0` and in this build (**tag source**): an image-inspection refusal is thrown **after** the activation claim was written, the claim stays — the message contains "The activation claim is retained and the source is unchanged" — and the copy is not fenced. The failing image has two origins, and the message does not say which; **whether the image exists does**. A **fresh snapshot** is one the attempt just copied from the source, could not verify, and removed. A **retained image** is one a rerun found at the path and verified instead. The wording differs between the binaries, so never match on it: the bridge says "The source recovery point could not be written to <image> … the unverified copy was removed" for a fresh snapshot and "The recovery point at <image> cannot be verified (…)" for a retained one, while this build words the same causes differently ("The pre-fence image written to <image> could not be verified (…); the unverified copy was removed") and also reports the cause structurally as `details.cause`. Either way the diagnostic describes the image, never the source. So never infer a source row from it: rerun step 4's read-only preflight on the isolated **source** first, and decide by what the source holds:
+
+   ```bash
+   cd <iso-repo>
+   $bridge path resolve      # the collaboration block's dbPath is the canonical lane
+   sqlite3 <collaboration.db> "SELECT operation_id, result_json, committed_at FROM collaboration_operations WHERE key_space = 'standalone' AND operation_id = 'collaboration-cutover-claim';"
+   sqlite3 <iso>/store.db "SELECT count(*) FROM collaboration_cutover;"
+   sqlite3 <iso>/store.db "PRAGMA integrity_check;"
+   sqlite3 <iso>/store.db "PRAGMA foreign_key_check;"
+   if [ -e "<iso>/archived/store-migration/backups/collaboration-cutover-<manifestId>.db" ]; then echo "recovery image: present"; else echo "recovery image: absent"; fi
+   ```
+
+   The claim row's `result_json` names the `manifestId` holding the target; a fence count of `0`, or no `collaboration_cutover` table, confirms the copy is unfenced. The last line reports the image's origin and succeeds either way, so it stops nothing: `present` is a retained image, `absent` is a fresh snapshot that removed itself. Then by the source's own preflight:
+
+   - **The source is clean** — `integrity_check` is `ok` and `PRAGMA foreign_key_check` returns nothing. The image alone was the problem, so nothing in the source is touched. The reviewed manifest still describes the source: move the failed image aside **only if it exists** — a fresh failed snapshot has already removed itself, and its absence is not an error — then rerun the **same** `activate` with the shared commands below, omitting the guard line.
+   - **The source holds exactly one confirmed disposable FK row** — step 4's supported class: one violation, its `table` in the disposable list, `integrity_check` `ok`. Clean that **source** row with step 5's guard, move the failed image aside only if it exists, then rerun the **same** `activate`. The reviewed manifest stays valid — its digest covers the collaboration tables, the collaboration-owned `store_operations` receipts and the source stamp, and an execution row is outside that projection — so the claim is reused and the same manifest finishes:
+
+     ```bash
+     # clean-source case: omit this first line
+     node clean-one-row.mjs <iso>/store.db <table> <rowid>
+     if [ -e "<iso>/archived/store-migration/backups/collaboration-cutover-<manifestId>.db" ]; then
+       mkdir -p <retained>/failed-activation
+       mv "<iso>/archived/store-migration/backups/collaboration-cutover-<manifestId>.db" <retained>/failed-activation/
+     fi
+     cd <iso-repo>
+     $bridge store collaboration activate --harness <iso> --manifest <abs-manifest> \
+       --operator <name> --attestation <abs-attestation>
+     ```
+
+     The claim's request hash matches and is reused, the recovery point is taken again from the source as it now stands, and the fence and publication proceed.
+   - **The source holds a collaboration violation, an unknown table, an integrity failure or several violations.** No cleanup serves and nothing here is the operator's to change: preserve the claim, the clone, the image, the manifest and the receipt exactly as they are, and stop or escalate. No source cleanup, no fresh manifest and no snapshot retry.
+
+   A source whose collaboration rows moved since review never reaches `backup-incomplete`: `activate` refuses `collaboration.cutover-conflict`, releases this manifest's claim itself and names the re-plan.
+7. **Review the lane against the manifest.** *(bridge)* `activate` returns `phase: "active"`. Read the manifest and the lane together:
+
+   - **The manifest is the authoritative collaboration projection.** Its `counts` are what was reviewed and staged; compare them with the lane's tables and read a sample of issues and milestones. A raw table-count comparison between the combined source and the lane reports false mismatches (next section).
+   - The activation receipt's `source` (`storeId`, `epoch`, `schemaVersion`, `revision`) is the generation the preflight and cleanup produced.
+   - The lane version is the one the bridge publishes (the operator report: schema 7). Do not upgrade it yet.
+
+   Do not continue until the counts agree and the samples read back as expected. This is the **verified collaboration handoff** every later step depends on.
+8. **Retain the original.** Move the original combined store and its sidecars out of the real harness directory to a retained location — moved, not deleted:
+
+   ```bash
+   for f in store.db store.db-wal store.db-shm; do
+     if [ -e "<abs>/$f" ]; then mv "<abs>/$f" "<retained>/original/$f"; fi
+   done
+   ```
+
+   Create `<retained>/original` first and move only a sidecar that exists. The original, the step-1 backup and the isolated copy are three independent copies; keep all three. The handoff was verified in step 7, which is the only condition under which a combined store that holds collaboration rows may be moved aside.
+9. **Bind the real checkout.** *(bridge or current)*
+
+   ```bash
+   cd <repo>
+   $current store collaboration adopt --harness <abs> --expect-store <store-id>
+   ```
+
+   `adopt` writes only this checkout's binding. The current build's `adopt` binds a lane at any supported generation (**this build**). **On a released `5.3.0`** the same command refuses the bridge-published lane with `store.schema-drift` under `collaboration.unreadable`, because that binary binds only a v1 or current-version lane: run the identical `adopt` with `$bridge` instead, then continue with step 10. That works because the `5.1.0` bridge accepts exactly a v1 lane or its own current schema, 7 — the version the bridge's cutover publishes — and nothing else. An `adopt` that refused wrote no binding, so the retry is safe.
+10. **Advance the lane with the bridge.** *(bridge)*
+
+    ```bash
+    $bridge store upgrade --harness <abs> --operator <name>
+    ```
+
+    This is the bridge's lane ladder. It also leaves an intermediate execution store at `<abs>/store.db` at the bridge's combined schema (the operator report: schema 23) — the blocker step 12 removes.
+11. **Advance the lane to the current version.** *(current)*
+
+    ```bash
+    $current store upgrade --harness <abs> --operator <name>
+    ```
+
+    The receipt records the lane at the version this build compiles (the operator report: schema 11). `collaboration.stale-binding` here means step 9 did not bind: rerun it. `store.schema-unsupported` here names the intermediate execution file as a generation this build does not read: do step 12 first, then rerun this step.
+12. **Move the intermediate store aside.** With the lane active and bound, the execution file carries nothing the lane needs. Create `<retained>/intermediate`, then:
+
+    ```bash
+    for f in store.db store.db-wal store.db-shm; do
+      if [ -e "<abs>/$f" ]; then mv "<abs>/$f" "<retained>/intermediate/$f"; fi
+    done
+    ```
+
+    No `store.db*` may remain under `<abs>`; the retained intermediate is kept until step 14 passes. Leaving it in place makes the next step refuse `store.schema-unsupported`, because the current execution schema is version 1 and the intermediate is not.
+13. **Initialize the fresh execution store.** *(current)* With no `store.db*` present, run the form the probe before step 1 selected:
+
+    ```bash
+    cd <repo>
+    # no file-era input under <abs>:
+    $current store init --harness <abs>
+    # file-era inputs remain:
+    $current store init --discard-legacy --harness <abs>
+    ```
+
+    The two forms are not interchangeable. The plain form refuses while an input remains and names it. `--discard-legacy` is the supported finish when one does (**this build**): its admission accepts an ACTIVE lane that carries an active `cutover_publications` row for the live store and epoch — the lineage a cutover-published lane has — and it moves each input to `<abs>/retired-legacy/<epoch>/` and records it in `legacy_input_retirement` beside the fresh execution store. It imports nothing into the lane and leaves the lane's metadata and publication unchanged. (The operator report's released binaries refused the flag after a bridge with "the lane records no activation"; released `5.3.0` still does, which is one more reason `<current>` must be the fixed build.) The register migration a plain refusal may name cannot run here — `store migrate --apply` needs a staged lane and refuses `store.migration-active-store` — so the discard is the route, and it retires a register without publishing it. Passing `--discard-legacy` when nothing remains is the opposite mistake: it refuses `store.upgrade-state-changed` with reason `discard-legacy-not-applicable`, and the recovery is the plain form.
+14. **Read back before discarding anything.** *(current)*
+
+    ```bash
+    cd <repo>
+    $current status validate
+    $current issue list --harness <abs> --limit 200 --offset 0
+    $current issue list --harness <abs> --limit 200 --offset 200
+    $current milestone list --project <project-id>
+    $current path resolve
+    sqlite3 <collaboration.db> "SELECT count(*) FROM issues;"
+    sqlite3 <abs>/store.db "SELECT (SELECT count(*) FROM execution_workflows), (SELECT count(*) FROM execution_plans);"
+    ```
+
+    `issue list` returns one page of at most 200 rows (50 by default) and a `total` for the whole result set, so a repository with 208 issues needs `--offset 200` for the rest: walk `--offset` in steps of 200 until the pages cover `total`. Two counts are checked and they are not the same thing. **Physical parity** is the row count of the lane's `issues` table (`dbPath` in the `path resolve` collaboration block), which must equal the manifest's `counts.issues`. What `issue list` shows is the **consumer's view**: an issue whose cross-authority move has reached `switched` is hidden from the list and from its `total`, so `total` may be lower than the physical count and that is not loss. Run `milestone list` once per project. Pass when `status validate` succeeds, the physical count equals the manifest, every page reads, every project's `milestone list` returns its milestones, and the two execution counts are `0` — the fresh execution store carries no workflow or plan rows. Only then may the isolated copy and the retained intermediate store be discarded; the original combined store and the step-1 backup stay for as long as your own retention requires, because after the fence they are the only copies of the execution history.
+
+### Reading parity: the manifest, not the raw tables
+
+Three differences between the combined source and the published lane are expected and are not data loss (**operator report**):
+
+- **Execution-only operation receipts.** The source's `store_operations` also holds the receipts of execution upgrades and DSH host-state changes; the lane's `collaboration_operations` holds only collaboration operations. The operator's source held 503 rows against 491 in the lane, and every one of the 491 operation IDs was present in the target. A strict comparison of the two raw counts reports a false mismatch, so the manifest's `counts` are the parity contract: they are what was reviewed, staged and verified, and no other count is.
+- **`project_roadmaps` is retired, not missing.** A combined source still carries `project_roadmaps`; the lane has no such table because a ladder step (`collaboration-roadmap-removal`) drops it, and project identity is carried by the lane's project records. The manifest does not count roadmaps, and that is correct. The roadmap rows stay in the original and in the step-1 backup; export any roadmap you still need with a 4.9.x CLI first ([What breaks in 5.0](#what-breaks-in-50)).
+- **The lane is a projection, not a copy.** The source's execution tables, host-state tables and cutover fence ledger have no counterpart in the lane and are not expected to.
+
+### Refusals this route meets
+
+| Refusal | Where | Next action |
+| --- | --- | --- |
+| `store.schema-unsupported` | Any `<current>` verb while the schema-18 store, or the intermediate store from step 10, is under `<abs>`. | Before the handoff: the bridge line (`5.0.0`, `5.0.1`, `5.1.0`), step 2. After it: move the store and its sidecars aside (steps 7 or 12), then `store init` — plain when the probe before step 1 found no file-era input, `--discard-legacy` when it found some. |
+| `collaboration.backup-incomplete` (`[store.activation-stale]` in the message) | Step 6. | The claim is kept and the copy is unfenced. Rerun the read-only preflight on the source first — an image diagnostic never names a source row. Source clean, or exactly one disposable execution FK row cleaned there with the guard: move the failed image aside only if it exists, rerun the same `activate`. Collaboration, unknown, integrity or several violations in the source: preserve claim and artifacts, stop or escalate. |
+| `collaboration.stale-binding` | Step 11, or any `<current>` verb before adoption. | `store collaboration adopt --expect-store <store-id>` (step 9). |
+| `store.upgrade-state-changed` (`discard-legacy-not-applicable`) | Step 13 with `--discard-legacy` while no file-era input remains. | Rerun the plain form. |
+| `store init` refuses naming a legacy input | Step 13, plain form, while a file-era input remains under `<abs>`. | `mstar store init --discard-legacy --harness <abs>`: it retires the inputs beside the published lane. |
+| `collaboration.cutover-not-quiescent` | Step 6. | Settle the named blocker, then `plan` again to a fresh `--out`. |
+
+No step installs a preflight verb: step 4 is SQLite, and no step cleans a row on the original store. Whole-copy FK validation at activation stays strict by decision ([the disposable-execution ADR](adr/implemented/architecture/2026-12-03-git-collaboration-authority-disposable-execution.md)).
 
 ## A worked cutover
 
@@ -452,8 +742,9 @@ Exit 1 is a domain refusal with a code, a message naming the disagreed fact, and
 | `collaboration.not-active` | The lane is `staged`, not published. | `remote`: recovery carries current verification, never a stale document — re-verify the scope (a fresh access check per selected project, and a fresh complete observation where the scope or revision moved) and run the reviewed `remote bind` with it, which publishes a fresh staged lane and resumes its own interrupted one; where the scope was never published, run the reviewed `store collaboration apply` then `activate` sequence for that manifest, then `bind`. `store init` never publishes an authority. `local`/`mirror`: run `store collaboration activate` for its reviewed activation; adoption also refuses a staged authority. |
 | `collaboration.upgrade-required` | The lane is older than this build admits. | `mstar store upgrade --operator <name>` for a local/mirror lane; the reviewed `remote bind` for a pre-current remote cache. |
 | `collaboration.unreadable` | The file is present but invalid, corrupt, inaccessible, or another store's. | Re-resolve with `mstar path resolve`; repair access or restore a verified backup into an absent target rather than editing bytes. |
-| `collaboration.stale-binding` | The recorded binding, the lane metadata, or the checked selector disagrees with the resolved scope. | Re-resolve and correct the origin or mode; adopt an existing authority with `store collaboration adopt --expect-store <store-id>` when the selector agrees. When the origin publishes no selector, re-publish the reviewed selector — the reviewed `remote bind` cannot bind a ref that is absent. The fence then follows the state this checkout holds: one that observed the selector keeps that observation, and one recorded as bound by a v3 binding keeps the binding fence; neither is cleared by a mode change. A bound checkout is never retargeted by editing its mode. |
-| `store.schema-unsupported` | The store records an execution generation this build does not compile (an earlier generation, or the normal state for a released 4.9.x build after the fence), or the store or cache's schema is newer than this build reads. | A combined store that still owns collaboration rows is never replaced first: run the reviewed cutover (`plan`, `apply`, `activate`) with the release that admits that source, and verify the published lane and its target generation, before the execution store is replaced or discarded. Once the collaboration rows are published and verified — or when the tree holds none — replace the execution store with a fresh `mstar store init`. For a newer store or lane, install the build that wrote it and rerun; nothing was modified, and a reviewed `bind` never replaces a newer cache. |
+| `collaboration.stale-binding` | The recorded binding, the lane metadata, or the checked selector disagrees with the resolved scope. | Re-resolve and correct the origin or mode; adopt an existing authority with `store collaboration adopt --expect-store <store-id>` when the selector agrees. After a bridge publication the checkout is unbound until adopted: this build's `adopt` binds a lane at any generation this build can upgrade, and a released `5.3.0` needs the `5.1.0` bridge for the same `adopt` ([Bridge from a legacy combined store](#bridge-from-a-legacy-combined-store)). When the origin publishes no selector, re-publish the reviewed selector — the reviewed `remote bind` cannot bind a ref that is absent. The fence then follows the state this checkout holds: one that observed the selector keeps that observation, and one recorded as bound by a v3 binding keeps the binding fence; neither is cleared by a mode change. A bound checkout is never retargeted by editing its mode. |
+| `store.schema-unsupported` | The store records an execution generation this build does not compile (an earlier generation, or the normal state for a released 4.9.x build after the fence), or the store or cache's schema is newer than this build reads. | A combined store that still owns collaboration rows is never replaced first: run the reviewed cutover (`plan`, `apply`, `activate`) with the release that admits that source — for an earlier generation such as schema 18 that is the published bridge line `5.0.0`, `5.0.1` or `5.1.0` ([Bridge from a legacy combined store](#bridge-from-a-legacy-combined-store)) — and verify the published lane and its target generation. Only after that handoff is verified, move the refused `store.db` and its `-wal`/`-shm` sidecars to a retained path and run `mstar store init --harness <abs>` — plain when no file-era input remains, otherwise `--discard-legacy`, which retires the remaining inputs beside the published lane. For a newer store or lane, install the build that wrote it and rerun; nothing was modified, and a reviewed `bind` never replaces a newer cache. |
+| `store.upgrade-state-changed` | `store init --discard-legacy` refused with reason `discard-legacy-not-applicable`: no file-era input remains beside an active lane. | The flag does not apply, not the migration: rerun plain `mstar store init --harness <abs>` without `--discard-legacy`. |
 | `store.report-not-published` | The operation completed, but the `--out` report was not published — most often because a file already exists at that path, since reports are create-only. | The operation's own result stands; nothing was lost. Re-run only to obtain a file, with a fresh `--out` path, and check that `manifestFile`/`receiptFile` is non-null. Never apply a manifest that was already sitting at the path. |
 | `store.runtime-unsupported` | The running runtime does not provide native `node:sqlite` (Node.js below 24.18.0, or another runtime). | Rerun with Node.js >= 24.18.0 on `PATH`; retrying on the same runtime reproduces the refusal, and nothing was modified. |
 | `store.attestation-invalid` | The attestation document cannot be used: wrong version, missing or ill-typed field, undeclared field, two current consumers, a non-coordinator current consumer, a build/version or cutover-block disagreement, or a live source session the document does not stop. | Fix the document as named; no byte was written. Build through `mstar schema --command store.collaboration.activate`. |
@@ -466,7 +757,7 @@ Exit 1 is a domain refusal with a code, a message naming the disagreed fact, and
 | `collaboration.acknowledgement-pending` (warning) | The effect committed but its acknowledgement never landed. | Replay the same operation id to repair the acknowledgement only. |
 | `collaboration.observation-incomplete` | The admitted snapshot does not cover the required scope, or a verified check carried no snapshot. | Complete the provider traversal and re-observe. |
 | `collaboration.observation-stale` | The access check or traversal start is outside the 60-second window, or dated in the future. | Recheck access with the host and re-observe from a fresh traversal. |
-| `collaboration.backup-incomplete` | The image is not one verified snapshot window: a manifest exists at `--out`, an image lacks its claim, a generation moved during the copy, or the supplied receipt is not the manifest. | Settle open work, confirm the collaboration authority is `ACTIVE`, then take a new backup with `mstar store backup --harness <abs> --out <abs-manifest>` naming a new path. A lane that is still `staged` refuses `collaboration.not-active` instead: publish it first. A combined store has no backup to take — see [Backup and restore](#backup-and-restore). |
+| `collaboration.backup-incomplete` | The image is not one verified snapshot window: a manifest exists at `--out`, an image lacks its claim, a generation moved during the copy, the supplied receipt is not the manifest, or — during a cutover activation — the recovery image fails its verification (the bridge prints `[store.activation-stale]` in the message; this build also reports it as `details.cause`), including a dangling foreign key in disposable execution rows. | Settle open work, confirm the collaboration authority is `ACTIVE`, then take a new backup with `mstar store backup --harness <abs> --out <abs-manifest>` naming a new path. A lane that is still `staged` refuses `collaboration.not-active` instead: publish it first. A combined source has no backup to take — see [Backup and restore](#backup-and-restore). During an activation the claim is kept and the source is unfenced. The failing image — a fresh snapshot the backup removed, or a retained image — is never read as a statement about the source: rerun the read-only preflight on the source ([Bridge from a legacy combined store](#bridge-from-a-legacy-combined-store)). A clean source, or exactly one disposable execution FK row cleaned there with the guard, finishes on the same `activate` once the failed image is moved aside if it exists; a source with a collaboration violation, an unknown table, an integrity failure or several violations is preserved with its claim and escalated — no cleanup, fresh manifest or snapshot retry. |
 | `remote.selector-unavailable` | The origin could not be asked, or published no readable selector. | Restore Git access to the canonical origin and to the protected selector ref, then re-check `remote status` and continue with `bind`/`observe`. Read access alone does not create a ref the origin never published; that requires the authorized selector publication described above. |
 | `remote.unavailable` | No usable admitted observation for the required scope. | Establish the reviewed bind if missing, traverse the bound scope, and submit `remote observe`. |
 | `remote.scope-mismatch` | A verified scope disagrees with the binding, a check is missing or duplicated, or an adoption targets a marked issue or an already-bound reference. | Correct the scope, or use the exact observed unmarked identity and an unbound reference; never title-match. |
