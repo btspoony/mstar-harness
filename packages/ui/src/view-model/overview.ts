@@ -1,11 +1,10 @@
-import type { IssueFlow, IterationDTO, IterationGateStep, OverviewDTO, ResidualCounts } from "@mstar-harness/engine";
+import type { IssueFlow, OverviewDTO, ResidualCounts } from "@mstar-harness/engine";
 import type { Resolved } from "./state.ts";
 import { resolveMember } from "./state.ts";
-import { SEVERITIES, gateStepPosition, gateSteps, severityTone, type GateStepId, type GateStepPosition, type Tone, milestoneStatusTone } from "./status.ts";
+import { SEVERITIES, severityTone, type Tone, milestoneStatusTone } from "./status.ts";
 import { UNKNOWN_DATE, formatShortDate, projectionState, type ProjectionState } from "./format.ts";
 import type { WorkflowRow } from "./workflows.ts";
 import { workflowPlanRow, workflowRow, workflowStatusTone, type BranchAnchors } from "./workflows.ts";
-import { iterationGateStep } from "./iterations.ts";
 
 /** How many milestones the landing view shows. IA §3.1: up to three. */
 export const OVERVIEW_MILESTONE_LIMIT = 3;

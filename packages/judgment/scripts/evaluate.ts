@@ -661,7 +661,6 @@ export async function runEvaluationCommand(argv = process.argv.slice(2)): Promis
       const excludedGroupIds = validateFreezeQuarantine(corpus.groups, assignments, split.quarantine, split.eligibleDenominators);
       validateFreezeGroups(corpus.groups, assignments, excludedGroupIds);
       const corpusVariants = indexCorpusVariants(corpus);
-      const corpusGroups = new Map(corpus.groups.map((group) => [group.id, group]));
       const gold = readJsonLines<Gold[number]>(root, goldPath);
       const assignmentIds = new Set(Object.keys(split.assignments as Record<string, unknown>));
       const goldIds = new Set<string>();

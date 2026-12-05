@@ -521,7 +521,6 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
         // A dual-host config resolves to ["v1","v2"]; the V2 host in that set
         // still cannot read legacy flat MCP rows, so the V2 shape requirement
         // stays on whenever v2 is among the resolved generations.
-        const resolvedGeneration = input.generation ?? (resolvedGenerations.length === 1 ? resolvedGenerations[0] : undefined);
         const v2AmongResolved = resolvedGenerations.includes("v2") || input.generation === "v2";
         const v1AmongResolved = resolvedGenerations.includes("v1") || input.generation === "v1";
         // Concrete, executable recovery commands for the OTHER scope's file.

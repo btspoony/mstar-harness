@@ -257,7 +257,6 @@ export async function runShadowSupervisor(input: ShadowRunInput, signal = input.
   mkdirSync(resultDirectory, { recursive: true, mode: 0o700 });
   const baseline = freezeBaseline({ runId: input.runId, ...input.baseline });
   atomicJson(resolve(runRoot, "baseline.json"), baseline);
-  const started = performance.now();
   const events: ProbeEvent[] = [];
   const receipts: WorkUnitReceipt[] = [];
   const failures: string[] = [];
