@@ -162,6 +162,38 @@ export class StoreActivationError extends Error {
   }
 }
 
+/**
+ * One `pragma foreign_key_check` row: the child table and row that violates, and the parent table
+ * it cannot resolve.
+ */
+export type RecoveryPointForeignKeyViolation = Readonly<{
+  table: string;
+  rowid: number | string;
+  parent: string;
+}>;
+
+/**
+ * A recovery point SQLite itself refuses. `check` names the pragma that failed, and a foreign-key
+ * refusal carries the violating rows, so the caller can tell a faithful copy of a source whose
+ * violation is confined to disposable execution data from collaboration or unknown corruption
+ * without reading the message; the refusal code stays `store.activation-stale`.
+ */
+export class RecoveryPointInconsistentError extends StoreActivationError {
+  readonly check: "integrity" | "foreign-key";
+  readonly violations: readonly RecoveryPointForeignKeyViolation[];
+
+  constructor(
+    check: "integrity" | "foreign-key",
+    message: string,
+    violations: readonly RecoveryPointForeignKeyViolation[] = [],
+  ) {
+    super("store.activation-stale", message);
+    this.name = "RecoveryPointInconsistentError";
+    this.check = check;
+    this.violations = violations;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Attestation — installed consumers, quiesced sessions, approving operator
 // ---------------------------------------------------------------------------
@@ -644,18 +676,23 @@ function assertCopyIsConsistent(db: StoreDb, backupPath: string): void {
     String(Object.values(row)[0] ?? ""),
   );
   if (integrity.length !== 1 || integrity[0] !== "ok") {
-    throw new StoreActivationError(
-      "store.activation-stale",
+    throw new RecoveryPointInconsistentError(
+      "integrity",
       `the copy at ${backupPath} fails SQLite integrity_check ` +
         `(${integrity.slice(0, 3).join("; ") || "no result"}); it is not a verified recovery point.`,
     );
   }
   const violations = db.prepare("pragma foreign_key_check").all() as Array<Record<string, unknown>>;
   if (violations.length > 0) {
-    throw new StoreActivationError(
-      "store.activation-stale",
+    throw new RecoveryPointInconsistentError(
+      "foreign-key",
       `the copy at ${backupPath} holds ${violations.length} row(s) violating the schema's foreign keys ` +
         `(first: ${JSON.stringify(violations[0])}); it is not a verified recovery point.`,
+      violations.map((row) => ({
+        table: String(row.table),
+        rowid: typeof row.rowid === "number" || typeof row.rowid === "string" ? row.rowid : String(row.rowid),
+        parent: String(row.parent),
+      })),
     );
   }
 }
@@ -814,6 +851,7 @@ async function takeVerifiedBackup(
     handle.db.prepare("vacuum into ?").run(targetPath);
     const verified = await inspectBackupCopy(targetPath).catch((error: unknown) => {
       rmSync(targetPath, { force: true });
+      if (error instanceof RecoveryPointInconsistentError) throw error;
       throw new StoreActivationError(
         "store.activation-stale",
         `the backup written to ${targetPath} could not be reopened for verification (${(error as Error).message}); ` +
@@ -958,8 +996,9 @@ function assertNoPendingClaim(operations: readonly LaneOperation[], where: strin
   const claim = operations.find((row) => row.keySpace === "standalone" && row.operationId === COLLABORATION_CLAIM_KEY);
   if (claim !== undefined) {
     throw incompletePair(
-      `The collaboration authority ${where} holds a pending cutover claim, so it was frozen mid-activation. Resume or ` +
-        `abandon that activation before taking a backup.`,
+      `The collaboration authority ${where} holds a pending cutover claim, so it was frozen mid-activation. Finish ` +
+        `that attempt before taking a backup: rerun its reviewed activate, which releases only its own stale claim ` +
+        `when the live collaboration projection has drifted, then re-plan and activate the new manifest.`,
     );
   }
 }
@@ -1928,7 +1967,8 @@ export type LegacyRetirementRow = LegacyRetirementEntry &
 /**
  * `store init --discard-legacy`'s precondition: the execution store is missing,
  * OR it exists staged with this build's retirement ledger; the collaboration
- * lane is ACTIVE and its recorded activation describes the live generation.
+ * lane is ACTIVE and its lineage (a migration activation phase or an active
+ * cutover publication) describes the live generation.
  * Any other state refuses `store.upgrade-state-changed` with reason
  * `discard-legacy-not-applicable` before anything is created or moved.
  * Returns the lane epoch that names the retirement directory and whether an
@@ -1938,21 +1978,31 @@ export type LegacyRetirementRow = LegacyRetirementEntry &
 export async function assertDiscardLegacyApplicable(
   context: StoreContext,
 ): Promise<{ epoch: number; resumed: boolean; needsPlan: boolean }> {
-  const notApplicable = (detail: string): StoreError =>
+  const notApplicable = (detail: string, recovery?: string): StoreError =>
     Object.assign(
       new StoreError(
         "store.upgrade-state-changed",
         `--discard-legacy is only usable while the execution store is missing or staged with its retirement ledger, the ` +
-          `collaboration lane is ACTIVE, and its recorded activation describes the live generation (${detail}). ` +
-          `Nothing was created or moved.`,
+          `collaboration lane is ACTIVE, and its recorded activation or active cutover publication describes the live ` +
+          `generation (${detail}). Nothing was created or moved.`,
         { reason: "discard-legacy-not-applicable" },
       ),
       {
         recovery:
+          recovery ??
           "repair the state the diagnostic names until the execution store is missing (or staged with the retirement ledger) beside an ACTIVE collaboration lane with a recorded activation, then rerun mstar store init --discard-legacy --harness <abs>",
       },
     );
   const storePath = storeDbPath(context);
+  // see docs/migration-5.0.md - after the bridge published and bound the lane, the flag has nothing left
+  // to retire: a missing execution store beside an ACTIVE lane finishes with plain init when the
+  // workspace holds no file-era inputs.
+  const plainInitRecovery = existsSync(storePath)
+    ? undefined
+    : "The execution store is missing and the collaboration lane is ACTIVE. When no file-era inputs remain (no " +
+      "projects/ residual register, status.json, workflows/ snapshot or iterations README), initialize the fresh " +
+      "execution store with mstar store init --harness <abs>; otherwise repair the state the diagnostic names and " +
+      "rerun mstar store init --discard-legacy --harness <abs>.";
   let resumed = false;
   let needsPlan = true;
   if (existsSync(storePath)) {
@@ -1996,27 +2046,55 @@ export async function assertDiscardLegacyApplicable(
     resumed = true;
     needsPlan = ledgerRows === 0;
   }
-  let inspection: { storeId: string; epoch: number; state: string; activated: string | undefined };
+  let inspection: {
+    storeId: string;
+    epoch: number;
+    state: string;
+    activated: string | undefined;
+    cutoverPublished: boolean;
+  };
   try {
-    inspection = await readCollaborationStage(resolveCollaborationLocation(context), ({ db, authority }) => ({
-      storeId: authority.storeId,
-      epoch: authority.epoch,
-      state: authority.state,
-      activated: readMigrationPhaseRows(db, "activated").at(-1)?.resultJson,
-    }));
+    inspection = await readCollaborationStage(resolveCollaborationLocation(context), ({ db, authority }) => {
+      // see docs/specs/architecture/collaboration-authority.md - a reviewed cutover records its lineage in
+      // cutover_publications instead of a migration phase row, and a pre-cutover lane has no such table.
+      let cutoverPublished = false;
+      if (tableNamesOn(db).has("cutover_publications")) {
+        const row = db
+          .prepare(
+            "select manifest_id from cutover_publications where phase = 'active' and target_store_id = ? and " +
+              "target_epoch = ? order by activated_at desc limit 1",
+          )
+          .get(authority.storeId, authority.epoch) as { manifest_id?: unknown } | undefined;
+        cutoverPublished = typeof row?.manifest_id === "string";
+      }
+      return {
+        storeId: authority.storeId,
+        epoch: authority.epoch,
+        state: authority.state,
+        activated: readMigrationPhaseRows(db, "activated").at(-1)?.resultJson,
+        cutoverPublished,
+      };
+    });
   } catch {
     throw notApplicable("no readable collaboration lane exists at the resolved path");
   }
   if (inspection.state !== "active") throw notApplicable(`the collaboration lane is ${inspection.state}, not ACTIVE`);
-  if (inspection.activated === undefined) throw notApplicable("the lane records no activation");
-  let recorded: { storeId?: unknown; epoch?: unknown };
-  try {
-    recorded = JSON.parse(inspection.activated) as { storeId?: unknown; epoch?: unknown };
-  } catch {
-    throw notApplicable("the recorded activation is unreadable");
+  if (inspection.activated === undefined && !inspection.cutoverPublished) {
+    throw notApplicable(
+      "the lane records neither a migration activation phase nor an active cutover publication",
+      plainInitRecovery,
+    );
   }
-  if (recorded.storeId !== inspection.storeId || recorded.epoch !== inspection.epoch) {
-    throw notApplicable("the recorded activation does not describe the live lane generation");
+  if (inspection.activated !== undefined) {
+    let recorded: { storeId?: unknown; epoch?: unknown };
+    try {
+      recorded = JSON.parse(inspection.activated) as { storeId?: unknown; epoch?: unknown };
+    } catch {
+      throw notApplicable("the recorded activation is unreadable", plainInitRecovery);
+    }
+    if (recorded.storeId !== inspection.storeId || recorded.epoch !== inspection.epoch) {
+      throw notApplicable("the recorded activation does not describe the live lane generation", plainInitRecovery);
+    }
   }
   return { epoch: inspection.epoch, resumed, needsPlan };
 }

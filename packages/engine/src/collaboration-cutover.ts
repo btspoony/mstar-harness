@@ -25,6 +25,7 @@ import {
   StoreError,
   busyTimeoutMs,
   connect,
+  isDisposableExecutionTable,
   nowRfc3339,
   openStore,
   readAppliedMigrations,
@@ -40,9 +41,12 @@ import { readHarnessVersionOrNull } from "./core.js";
 import {
   backupStore,
   inspectBackupCopy,
+  RecoveryPointInconsistentError,
+  StoreActivationError,
   validateActivationAttestation,
   type ActivationAttestation,
   type BackupInspection,
+  type BackupReceipt,
 } from "./store-activation.js";
 
 /** The exact source generation a manifest freezes. */
@@ -175,12 +179,100 @@ function notQuiescent(blockers: Blockers, detail: string): StoreError {
   );
 }
 
-function backupIncomplete(detail: string): StoreError {
+// see docs/migration-5.0.md - the reviewed source and manifest are the authority. A bad image is
+// replaced; a source that itself moved is a different risk, and the retained claim must be
+// reconciled before any new plan/apply.
+const BACKUP_ROWS_RECOVERY =
+  "Replace the retained image with one that holds the reviewed counts and digest, then resume the same activate; " +
+  "the reviewed source and manifest must stay unchanged. If the source itself moved since review, the image cannot " +
+  "be rebuilt from it: preserve the retained claim and every artifact and reconcile the claim through the schema-18 " +
+  "bridge section of docs/migration-5.0.md; do not plan, apply or activate a new manifest while the claim exists.";
+const BACKUP_GENERATION_RECOVERY =
+  "Replace that image, or move it aside so the same activate takes a fresh pre-fence point, from the SAME unchanged " +
+  "reviewed source; a combined source has no other image to offer.";
+// see docs/migration-5.0.md - execution rows are outside the collaboration projection and digest, so the one
+// disposable row SQLite names never invalidates the reviewed manifest; the same claim and activate continue.
+const BACKUP_DISPOSABLE_ROW_RECOVERY =
+  "The unverified snapshot was removed; clean exactly the execution row this diagnostic names on the reviewed source " +
+  "itself, with the guarded procedure in the schema-18 bridge section of docs/migration-5.0.md: prove the violation " +
+  "is confined to that disposable row, delete it, and require foreign_key_check to return no rows. Then rerun the " +
+  "SAME manifest activate; the retained claim is reused and the manifest stays valid because execution rows are " +
+  "outside the collaboration projection and digest. Never change a collaboration row or build a new manifest for " +
+  "this cause.";
+const BACKUP_SOURCE_CORRUPT_RECOVERY =
+  "The unverified snapshot taken for this attempt was removed and SQLite refused it, so the source itself fails " +
+  "consistency. Preserve the retained claim and every artifact and stop: escalate with the schema-18 bridge section " +
+  "of docs/migration-5.0.md. Do not take another snapshot, clean source rows, or build a new manifest while the " +
+  "claim exists.";
+const BACKUP_RETAINED_DISPOSABLE_ROW_RECOVERY =
+  "Do not delete a source row from image evidence alone: the image diagnostic only selects this recovery, while " +
+  "eligibility and the row's identity come from the read-only preflight on the isolated source in the schema-18 " +
+  "bridge section of docs/migration-5.0.md. Follow exactly the outcome that preflight reports: (1) source clean - " +
+  "move the failed image aside only if it still exists, then rerun the SAME manifest activate; (2) exactly one " +
+  "disposable execution violation - clean exactly the row the preflight names with the guarded procedure, move the " +
+  "failed image aside only if it still exists, then rerun the SAME manifest activate (execution rows are outside the " +
+  "collaboration projection and digest, so the manifest stays valid); (3) anything else - preserve the image, the " +
+  "retained claim and every artifact and stop: escalate with that section, and do not move the image, retry the " +
+  "snapshot, clean source rows or build a new manifest while the claim exists.";
+const BACKUP_REPLACE_IMAGE_RECOVERY =
+  "Replace the retained image with a fresh snapshot of the SAME unchanged reviewed source and manifest, then resume " +
+  "the same activate; this cause never authorizes cleaning source rows. If a fresh snapshot of the unchanged source " +
+  "fails the same check, the source itself is corrupt: preserve the retained claim and every artifact and escalate " +
+  "with the schema-18 bridge section of docs/migration-5.0.md; do not plan, apply or activate a new manifest while " +
+  "the claim exists.";
+const BACKUP_FRESH_UNREADABLE_RECOVERY =
+  "The refusal does not conclude the source is corrupt: fix the access or identity cause named above and rerun the " +
+  "same activate so a fresh snapshot is taken from the SAME unchanged reviewed source. Do not clean source rows or " +
+  "build a new manifest while the retained claim exists.";
+const BACKUP_RETAINED_UNREADABLE_RECOVERY =
+  "The refusal does not conclude the source is corrupt: replace the retained image only with a fresh snapshot of the " +
+  "SAME unchanged reviewed source and resume the same activate. Do not clean source rows or build a new manifest " +
+  "while the retained claim exists.";
+const BACKUP_WRITE_RECOVERY =
+  "Fix the reported recovery-point destination and rerun the same activate; nothing was fenced.";
+
+function backupIncomplete(detail: string, facts: Readonly<{ cause: string; recovery: string }>): StoreError {
   return new StoreError(
     "collaboration.backup-incomplete",
-    `${detail} The activation claim is retained and the source is unchanged; fix the recovery-point destination and ` +
-      `rerun the same activate.`,
+    `${detail} The activation claim is retained and the source is unchanged. ${facts.recovery}`,
+    { cause: facts.cause, recovery: facts.recovery },
   );
+}
+
+/** see docs/migration-5.0.md - a violation confined to disposable execution rows cannot invalidate the reviewed manifest. */
+function isSingleDisposableExecutionViolation(error: RecoveryPointInconsistentError): boolean {
+  if (error.check !== "foreign-key" || error.violations.length !== 1) return false;
+  const violation = error.violations[0]!;
+  return isDisposableExecutionTable(violation.table) && isDisposableExecutionTable(violation.parent);
+}
+
+type InspectionOrigin = "fresh-snapshot" | "retained-image";
+
+function inspectionFailureFacts(
+  error: unknown,
+  origin: InspectionOrigin,
+): Readonly<{ cause: string; recovery: string }> {
+  const cause =
+    error !== null && typeof error === "object" && "code" in error && typeof error.code === "string"
+      ? error.code
+      : "inspection-failed";
+  if (error instanceof RecoveryPointInconsistentError && isSingleDisposableExecutionViolation(error)) {
+    return {
+      cause,
+      recovery:
+        origin === "fresh-snapshot" ? BACKUP_DISPOSABLE_ROW_RECOVERY : BACKUP_RETAINED_DISPOSABLE_ROW_RECOVERY,
+    };
+  }
+  if (error instanceof RecoveryPointInconsistentError) {
+    return {
+      cause,
+      recovery: origin === "fresh-snapshot" ? BACKUP_SOURCE_CORRUPT_RECOVERY : BACKUP_REPLACE_IMAGE_RECOVERY,
+    };
+  }
+  return {
+    cause,
+    recovery: origin === "fresh-snapshot" ? BACKUP_FRESH_UNREADABLE_RECOVERY : BACKUP_RETAINED_UNREADABLE_RECOVERY,
+  };
 }
 
 type CutoverLockOwner = Readonly<{ pid: number; host: string; startedAt: string; token: string }>;
@@ -1311,8 +1403,10 @@ async function applyUnderCutoverLock(
         if (claim !== null) {
           throw conflict(
             `An activation (manifest ${claim.manifestId}, claimed at ${claim.claimedAt}) already holds the canonical ` +
-              `target, so no other manifest may stage over it. Complete or abandon that activation in its own session; ` +
-              `nothing was staged.`,
+              `target, so no other manifest may stage over it. Preserve that attempt: when the live collaboration ` +
+              `projection has drifted since the claimed manifest, rerun that manifest's activate so it releases only ` +
+              `its own stale claim, then re-plan, apply and activate; otherwise preserve the claim and artifacts and ` +
+              `escalate. Nothing was staged.`,
           );
         }
         if (authority.state === "active") {
@@ -1554,8 +1648,10 @@ async function claimActivation(prepared: Prepared): Promise<void> {
     if (claim.requestHash === requestHash) return;
     throw conflict(
       `Another activation holds the canonical target's claim (manifest ${claim.manifestId}, source ` +
-        `${claim.sourceStoreId} epoch ${claim.sourceEpoch}, claimed at ${claim.claimedAt}). Preserve both; complete or ` +
-        `abandon that activation in its own session. Nothing was fenced.`,
+        `${claim.sourceStoreId} epoch ${claim.sourceEpoch}, claimed at ${claim.claimedAt}). Preserve that attempt: ` +
+        `when the live collaboration projection has drifted since the claimed manifest, rerun that manifest's ` +
+        `activate so it releases only its own stale claim, then re-plan, apply and activate; otherwise preserve the ` +
+        `claim and artifacts and escalate. Nothing was fenced.`,
     );
   });
 }
@@ -1568,6 +1664,7 @@ async function verifyBackupRows(path: string, manifest: CutoverManifest): Promis
     if (validateAppliedMigrations(readAppliedMigrations(db, false)) !== manifest.source.schemaVersion) {
       throw backupIncomplete(
         `The recovery point at ${path} was written at another schema than the reviewed ${manifest.source.schemaVersion}.`,
+        { cause: "reviewed-rows-mismatch", recovery: BACKUP_ROWS_RECOVERY },
       );
     }
     rows = readCutoverRows(db, "source");
@@ -1581,8 +1678,8 @@ async function verifyBackupRows(path: string, manifest: CutoverManifest): Promis
     throw backupIncomplete(
       `The retained recovery point at ${path} does not hold the reviewed rows (it records ` +
         `${counts.store_operations} legacy receipts and ${counts.issues} issues, and its row digest differs from the ` +
-        `reviewed manifest). Rename or remove that image, or re-plan against the source's current rows; a fence never ` +
-        `runs on an image that does not preserve the reviewed history.`,
+        `reviewed manifest), so a fence never runs on it.`,
+      { cause: "reviewed-rows-mismatch", recovery: BACKUP_ROWS_RECOVERY },
     );
   }
   return path;
@@ -1607,32 +1704,41 @@ async function takeOrVerifyFenceBackup(prepared: Prepared): Promise<string> {
       throw backupIncomplete(
         `The recovery point at ${out} describes ${copy.storeId} epoch ${copy.epoch} revision ${copy.revision}, not the ` +
           `reviewed source ${manifest.source.storeId} epoch ${manifest.source.epoch} revision ${manifest.source.revision}.`,
+        { cause: "reviewed-generation-mismatch", recovery: BACKUP_GENERATION_RECOVERY },
       );
     }
     return verifyBackupRows(out, manifest);
   };
-  const inspect = async (): Promise<BackupInspection> => {
+  const inspect = async (origin: InspectionOrigin): Promise<BackupInspection> => {
     try {
       return await inspectBackupCopy(out);
     } catch (error) {
       throw backupIncomplete(
-        `The recovery point at ${out} cannot be verified (${error instanceof Error ? error.message : String(error)}). ` +
-          `Rename or remove that image, or re-plan against the source's current rows.`,
+        `The recovery point at ${out} cannot be verified (${error instanceof Error ? error.message : String(error)}).`,
+        inspectionFailureFacts(error, origin),
       );
     }
   };
-  if (existsSync(out)) return verify(await inspect());
+  if (existsSync(out)) return verify(await inspect("retained-image"));
+  let receipt: BackupReceipt | null = null;
   try {
-    await backupStore(context, { out });
+    receipt = await backupStore(context, { out });
   } catch (error) {
+    if (error instanceof StoreActivationError) {
+      throw backupIncomplete(
+        `The pre-fence image written to ${out} could not be verified (${error.message}); the unverified copy was removed.`,
+        inspectionFailureFacts(error, "fresh-snapshot"),
+      );
+    }
     if (!existsSync(out)) {
       throw backupIncomplete(
         `The source recovery point could not be written to ${out} ` +
           `(${error instanceof Error ? error.message : String(error)}).`,
+        { cause: "backup-write-failed", recovery: BACKUP_WRITE_RECOVERY },
       );
     }
   }
-  return verify(await inspect());
+  return verify(receipt ?? (await inspect("retained-image")));
 }
 
 async function fenceSource(prepared: Prepared, backupPath: string): Promise<CollaborationFence> {
