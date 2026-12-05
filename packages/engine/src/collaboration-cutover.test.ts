@@ -1535,7 +1535,7 @@ values ('I-000010', 'p-one', 'Orphaned finding', 'bug', 'low', 'i', 'a', '2026-1
     expect((await stagedRows(location)).authority.state).toBe("staged");
   });
 
-  test("a fresh image that cannot be reopened does not conclude the source is corrupt", async () => {
+  test("a fresh snapshot of a structurally invalid source stops instead of retrying", async () => {
     const repo = makeRepo("https://github.com/acme/cutover-fresh-unreadable.git");
     const source = await seedSource(repo);
     const location = locationAt(repo);
@@ -1566,14 +1566,62 @@ values ('I-000010', 'p-one', 'Orphaned finding', 'bug', 'low', 'i', 'a', '2026-1
     );
     expect(refusal).toMatchObject({ code: "collaboration.backup-incomplete", details: { cause: "store.activation-stale" } });
     const recovery = typeof refusal?.details?.recovery === "string" ? refusal.details.recovery : "";
-    // see docs/migration-5.0.md — only a SQLite consistency refusal proves source corruption; an unreadable snapshot does not.
-    expect(recovery).toContain("does not conclude the source is corrupt");
-    expect(recovery).toContain(
-      "rerun the same activate so a fresh snapshot is taken from the SAME unchanged reviewed source",
-    );
+    // see docs/migration-5.0.md — a schema/authority-table defect belongs to the source, so a retry cannot succeed.
+    expect(recovery).toContain("source itself fails the schema or authority-table check");
+    expect(recovery).toContain("a new snapshot of the same source cannot succeed");
+    expect(recovery).toContain("Preserve the retained claim and every artifact and stop");
+    expect(recovery).toContain("Do not rerun the activate, clean rows, or build a new manifest");
+    expect(recovery).not.toContain("does not conclude the source is corrupt");
+    expect(recovery).not.toContain("rerun the same activate so a fresh snapshot");
     expect(recovery).not.toContain("source itself fails consistency");
-    expect(recovery).not.toContain("clean exactly the execution row");
     expect(existsSync(backupPath)).toBe(false);
+    expect((await cutoverState(location)).claims).toHaveLength(1);
+    const unfenced = await openStore(source.context, "read");
+    try {
+      expect(readCollaborationFence(unfenced.db)).toBeNull();
+    } finally {
+      unfenced.close();
+    }
+    expect((await stagedRows(location)).authority.state).toBe("staged");
+  });
+
+  test("a retained image with a structural defect is replaced only from a valid source", async () => {
+    const repo = makeRepo("https://github.com/acme/cutover-retained-structural.git");
+    const source = await seedSource(repo);
+    const location = locationAt(repo);
+    const manifest = await planCollaborationCutover(source.context);
+    await applyCollaborationCutover(source.context, manifest);
+    const backupPath = join(
+      source.context.harnessDir,
+      "archived",
+      "store-migration",
+      "backups",
+      `collaboration-cutover-${manifest.manifestId}.db`,
+    );
+    mkdirSync(dirname(backupPath), { recursive: true });
+    await backupStore(source.context, { out: backupPath });
+    const image = new DatabaseSync(backupPath);
+    try {
+      image.exec("drop table dsh_scan_bounds");
+    } finally {
+      image.close();
+    }
+
+    const refusal = await activateCollaborationCutover(
+      source.context,
+      manifest,
+      cutoverOptions(source.context, manifest.source),
+    ).then(
+      () => null,
+      (error: unknown) => error as StoreError,
+    );
+    expect(refusal).toMatchObject({ code: "collaboration.backup-incomplete", details: { cause: "store.activation-stale" } });
+    const recovery = typeof refusal?.details?.recovery === "string" ? refusal.details.recovery : "";
+    expect(recovery).toContain("does not carry this build's schema ledger or a required authority table");
+    expect(recovery).toContain("replace the image only when the source is structurally valid");
+    expect(recovery).toContain("The image alone does not prove the source corrupt");
+    expect(recovery).not.toContain("source itself fails the schema or authority-table check");
+    expect(existsSync(backupPath)).toBe(true);
     expect((await cutoverState(location)).claims).toHaveLength(1);
     const unfenced = await openStore(source.context, "read");
     try {

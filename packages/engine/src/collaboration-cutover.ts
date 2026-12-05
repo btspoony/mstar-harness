@@ -42,6 +42,7 @@ import {
   backupStore,
   inspectBackupCopy,
   RecoveryPointInconsistentError,
+  RecoveryPointStructureError,
   StoreActivationError,
   validateActivationAttestation,
   type ActivationAttestation,
@@ -228,6 +229,17 @@ const BACKUP_RETAINED_UNREADABLE_RECOVERY =
   "The refusal does not conclude the source is corrupt: replace the retained image only with a fresh snapshot of the " +
   "SAME unchanged reviewed source and resume the same activate. Do not clean source rows or build a new manifest " +
   "while the retained claim exists.";
+const BACKUP_FRESH_STRUCTURE_RECOVERY =
+  "The source itself fails the schema or authority-table check, so a new snapshot of the same source cannot succeed. " +
+  "Preserve the retained claim and every artifact and stop: escalate with the bridge and schema evidence named by " +
+  "the schema-18 bridge section of docs/migration-5.0.md. Do not rerun the activate, clean rows, or build a new " +
+  "manifest while the claim exists.";
+const BACKUP_RETAINED_STRUCTURE_RECOVERY =
+  "The image does not carry this build's schema ledger or a required authority table. Inspect the same source with " +
+  "the read-only preflight in the schema-18 bridge section of docs/migration-5.0.md: replace the image only when " +
+  "the source is structurally valid; otherwise preserve the retained claim and every artifact and escalate. The " +
+  "image alone does not prove the source corrupt, and do not clean rows or build a new manifest while the claim " +
+  "exists.";
 const BACKUP_WRITE_RECOVERY =
   "Fix the reported recovery-point destination and rerun the same activate; nothing was fenced.";
 
@@ -267,6 +279,12 @@ function inspectionFailureFacts(
     return {
       cause,
       recovery: origin === "fresh-snapshot" ? BACKUP_SOURCE_CORRUPT_RECOVERY : BACKUP_REPLACE_IMAGE_RECOVERY,
+    };
+  }
+  if (error instanceof RecoveryPointStructureError) {
+    return {
+      cause,
+      recovery: origin === "fresh-snapshot" ? BACKUP_FRESH_STRUCTURE_RECOVERY : BACKUP_RETAINED_STRUCTURE_RECOVERY,
     };
   }
   return {

@@ -173,6 +173,18 @@ export type RecoveryPointForeignKeyViolation = Readonly<{
 }>;
 
 /**
+ * A recovery point whose schema ledger is not this build's or which lacks a required base authority
+ * table. That is a persistent property of the source that produced it, so a caller can separate it
+ * from an unreadable file; the refusal code stays `store.activation-stale`.
+ */
+export class RecoveryPointStructureError extends StoreActivationError {
+  constructor(message: string) {
+    super("store.activation-stale", message);
+    this.name = "RecoveryPointStructureError";
+  }
+}
+
+/**
  * A recovery point SQLite itself refuses. `check` names the pragma that failed, and a foreign-key
  * refusal carries the violating rows, so the caller can tell a faithful copy of a source whose
  * violation is confined to disposable execution data from collaboration or unknown corruption
@@ -702,14 +714,12 @@ function assertCopySchemaIsThisBuild(db: StoreDb, backupPath: string): void {
     .prepare("select version, name from schema_version order by version")
     .all() as Array<Record<string, unknown>>;
   if (rows.length === 0) {
-    throw new StoreActivationError(
-      "store.activation-stale",
+    throw new RecoveryPointStructureError(
       `the copy at ${backupPath} records no applied migration; it is not a store this build can verify.`,
     );
   }
   if (rows.length > MIGRATIONS.length) {
-    throw new StoreActivationError(
-      "store.activation-stale",
+    throw new RecoveryPointStructureError(
       `the copy at ${backupPath} records migration ${String(rows[rows.length - 1]?.version)}, which this build does not ` +
         `have (it knows ${MIGRATIONS.length}); the copy was written by a newer build and is not a recovery point for this one.`,
     );
@@ -717,8 +727,7 @@ function assertCopySchemaIsThisBuild(db: StoreDb, backupPath: string): void {
   for (const [index, row] of rows.entries()) {
     const migration = MIGRATIONS[index]!;
     if (row.version !== migration.version || row.name !== migration.name) {
-      throw new StoreActivationError(
-        "store.activation-stale",
+      throw new RecoveryPointStructureError(
         `the copy at ${backupPath} records migration ${String(row.version)} "${String(row.name)}" at position ${index + 1}, ` +
           `not this build's ${migration.version} "${migration.name}"; the copy is not this build's store.`,
       );
@@ -754,8 +763,7 @@ export async function inspectBackupCopy(backupPath: string): Promise<BackupInspe
     assertCopySchemaIsThisBuild(db, backupPath);
     const missingTables = missingBaseAuthorityTables(db);
     if (missingTables.length > 0) {
-      throw new StoreActivationError(
-        "store.activation-stale",
+      throw new RecoveryPointStructureError(
         `the copy at ${backupPath} is missing the required authority table(s) ${missingTables.join(", ")}; ` +
           `it cannot be a recovery point, because restoring it would delete live rows it cannot restore.`,
       );
@@ -851,7 +859,7 @@ async function takeVerifiedBackup(
     handle.db.prepare("vacuum into ?").run(targetPath);
     const verified = await inspectBackupCopy(targetPath).catch((error: unknown) => {
       rmSync(targetPath, { force: true });
-      if (error instanceof RecoveryPointInconsistentError) throw error;
+      if (error instanceof RecoveryPointInconsistentError || error instanceof RecoveryPointStructureError) throw error;
       throw new StoreActivationError(
         "store.activation-stale",
         `the backup written to ${targetPath} could not be reopened for verification (${(error as Error).message}); ` +
