@@ -40,12 +40,6 @@ export type CompositeKind =
   | "residual-close"
   | "issue-move";
 
-const COMPOSITE_KINDS: ReadonlySet<string> = new Set<CompositeKind>([
-  "residual-add",
-  "residual-close",
-  "issue-move",
-]);
-
 type StoredCompositeKind = CompositeKind | "execution-register" | "execution-import";
 
 const STORED_COMPOSITE_KINDS: ReadonlySet<string> = new Set<StoredCompositeKind>([
@@ -55,11 +49,6 @@ const STORED_COMPOSITE_KINDS: ReadonlySet<string> = new Set<StoredCompositeKind>
   "execution-register",
   "execution-import",
 ]);
-
-function assertCompositeKind(value: string, what: string): CompositeKind {
-  if (!COMPOSITE_KINDS.has(value)) throw corrupt(`${what} is ${JSON.stringify(value)}`);
-  return value as CompositeKind;
-}
 
 function assertStoredCompositeKind(value: string, what: string): StoredCompositeKind {
   if (!STORED_COMPOSITE_KINDS.has(value)) throw corrupt(`${what} is ${JSON.stringify(value)}`);

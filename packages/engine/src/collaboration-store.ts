@@ -2030,12 +2030,6 @@ function assertKeyLayout(
   }
 }
 
-function hasCatalogRevision(db: StoreDb): boolean {
-  return (db.prepare("pragma table_info(collaboration_meta)").all() as Array<{ name?: unknown }>).some(
-    (column) => column.name === "catalog_revision",
-  );
-}
-
 function readMeta(db: StoreDb): CollaborationMeta {
   const record = db
     .prepare(

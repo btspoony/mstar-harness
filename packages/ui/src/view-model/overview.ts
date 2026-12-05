@@ -324,8 +324,3 @@ export function overviewModel(
     projection: projectionState(options.projection),
   };
 }
-
-/** Compass status → tone, kept local so the overview model owns its own mapping. */
-function compassStatusToneOf(status: string | null): Tone {
-  return status === "completed" ? "success" : "neutral";
-}
