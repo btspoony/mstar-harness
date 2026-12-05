@@ -17,7 +17,7 @@
  *   `{KNOWLEDGE_DIR}/**`, `knowledge/README.md`, and
  *   `<repo-root>/CONCEPTS.md`.
  */
-import { existsSync, readdirSync, readFileSync, type Dirent } from "node:fs";
+import { existsSync, readdirSync, type Dirent } from "node:fs";
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import type { GateResult, ValidationResult } from "./core.js";
 import { DocumentError, getDocument, listDocuments, type DocumentFailure } from "./documents.js";

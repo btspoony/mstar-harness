@@ -11,7 +11,6 @@ import {
   initializeRemoteCacheStore,
   ISSUE_REF_PATTERN,
   localPredecessorRetiredPath,
-  mintIssueRef,
   openRemoteCache,
   openRemoteCacheRecovery,
   readLocalPredecessorLane,

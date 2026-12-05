@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { type GateResult, type Severity, type ValidationResult } from "./core.js";
 import { isPlainObject } from "./coordination-write.js";
 import { createHash } from "node:crypto";
-import { openStore, readStoreAuthority, StoreError, type StoreContext, type StoreDb } from "./store-db.js";
+import { StoreError, type StoreContext, type StoreDb } from "./store-db.js";
 import { assertSafePathComponent } from "./path.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
 import {
@@ -13,7 +13,6 @@ import {
   readCollaborationObservation,
   withCollaborationWrite,
   type CollaborationObservation,
-  type CollaborationStamp,
 } from "./collaboration-store.js";
 import {
   normalizeSeverity,

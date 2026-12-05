@@ -25,7 +25,6 @@ import {
   StoreError,
   busyTimeoutMs,
   connect,
-  migrationChecksum,
   nowRfc3339,
   openStore,
   readAppliedMigrations,
