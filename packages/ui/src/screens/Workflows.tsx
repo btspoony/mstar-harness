@@ -22,7 +22,6 @@ import { DEFAULT_WORKFLOW_FILTERS, type WorkflowFilters } from "../view-model/wo
 import { StatusDot } from "../components/StatusDot.tsx";
 import { TruncatedText } from "../components/TruncatedText.tsx";
 import type { WorkflowListModel, WorkflowRow } from "../view-model/workflows.ts";
-import type { Tone } from "../view-model/status.ts";
 
 /** Every visible string this screen needs. Task 5 supplies them. */
 export type WorkflowsCopy = {

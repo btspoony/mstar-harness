@@ -13,7 +13,6 @@
 import { Panel, PanelBody, PanelFoot, PanelHead } from "../components/Panel.tsx";
 import { EmptyState, type AbsenceArm } from "../components/EmptyState.tsx";
 import type { ProjectListModel } from "../view-model/projects.ts";
-import type { Tone } from "../view-model/status.ts";
 import type { KeyboardEvent } from "react";
 
 /** The project list card's own head. */

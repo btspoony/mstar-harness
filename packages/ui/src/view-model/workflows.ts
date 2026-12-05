@@ -3,7 +3,7 @@ import type { WorkflowDTO, WorkflowListDTO, WorkflowPlanDTO } from "@mstar-harne
 import type { Resolved } from "./state.ts";
 import { resolveRead, resolveRecord } from "./state.ts";
 import { planStatusTone, type Tone } from "./status.ts";
-import { formatDate, type ProjectionState } from "./format.ts";
+import { formatDate } from "./format.ts";
 
 /** The branch anchors, in delivery order. */
 export type BranchAnchors = {

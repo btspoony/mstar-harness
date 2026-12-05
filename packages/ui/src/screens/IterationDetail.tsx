@@ -19,13 +19,12 @@
 import { DataTable, type DataTableColumn } from "../components/DataTable.tsx";
 import { EmptyState } from "../components/EmptyState.tsx";
 import { Field } from "../components/Field.tsx";
-import { FieldGroup } from "../components/FieldGroup.tsx";
 import { StatusDot } from "../components/StatusDot.tsx";
 import { UNKNOWN_DATE } from "../view-model/format.ts";
 import { TruncatedText } from "../components/TruncatedText.tsx";
 import type { IterationDetailModel, IterationPlanRow } from "../view-model/iterations.ts";
 import type { Resolved } from "../view-model/state.ts";
-import type { GateStepId, GateStepPosition, Tone } from "../view-model/status.ts";
+import type { GateStepId } from "../view-model/status.ts";
 
 /** Every visible string this screen needs. Task 5 supplies them. */
 export type IterationDetailCopy = {

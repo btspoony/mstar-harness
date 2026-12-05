@@ -20,7 +20,7 @@ import { ProgressBar } from "../components/ProgressBar.tsx";
 import { StatusDot } from "../components/StatusDot.tsx";
 import { TruncatedText } from "../components/TruncatedText.tsx";
 import type { FocusGroup, FocusModel, FocusPlan, FocusBinding } from "../view-model/focus.ts";
-import type { GateStepId, Tone } from "../view-model/status.ts";
+import type { GateStepId } from "../view-model/status.ts";
 
 /** Every visible string this screen needs. Task 5 supplies them. */
 export type FocusCopy = {

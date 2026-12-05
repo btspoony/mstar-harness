@@ -35,7 +35,6 @@ import {
   type IssueQuery,
   type IssueRow,
 } from "../view-model/issues.ts";
-import type { Tone } from "../view-model/status.ts";
 import type { IssueFlowSeries } from "../view-model/overview.ts";
 
 /** The filter panel's accessible name; the head carries the id. */
