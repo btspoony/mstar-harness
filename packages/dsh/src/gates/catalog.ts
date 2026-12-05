@@ -20,7 +20,6 @@ import type { PreStepDecision } from '@deepseek-ai/dsh-agent'
 import type {
   HarnessPlanView,
   HarnessRowScopeView,
-  HarnessResidualSeverity,
   HarnessResidualView,
   IterationGateView,
   MstarEngineStatusPayload,

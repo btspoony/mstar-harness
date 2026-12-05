@@ -1,6 +1,6 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { basename, isAbsolute, relative, resolve } from "node:path";
+import { basename, isAbsolute, relative } from "node:path";
 import { findMstarc, parseMstarc, type MstarcConfig } from "@mstar-harness/engine";
 import {
   CONTRACT_REVISION,
