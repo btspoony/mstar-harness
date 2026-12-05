@@ -100,7 +100,7 @@ class PlanInputError extends Error {}
 
 // The row statuses a plan admits are the engine's own progress set.
 // see packages/engine/src/coordination-write.ts
-function rowNext(workflowId: string, planId: string, status: unknown, delivery: boolean, call: Call): string[][] | undefined {
+function rowNext(workflowId: string, planId: string, status: unknown, delivery: boolean): string[][] | undefined {
   const address = ["mstar", "plan"];
   switch (status) {
     case "InReview":
@@ -165,7 +165,7 @@ function planOkNext(id: string, data: unknown, call: Call): string[][] | undefin
   if (id === "plan.bind") return scopedNext(showNext(view.workflowId), call);
   const workflowId = typeof view.workflow?.id === "string" ? view.workflow.id : "<workflow-id>";
   const planId = typeof view.plan?.id === "string" ? view.plan.id : "<plan-id>";
-  return scopedNext(rowNext(workflowId, planId, view.plan?.status, view.deliveryRoute === "integration", call), call);
+  return scopedNext(rowNext(workflowId, planId, view.plan?.status, view.deliveryRoute === "integration"), call);
 }
 
 /**

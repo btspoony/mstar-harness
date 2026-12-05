@@ -664,14 +664,14 @@ function harnessStateSource(
     // exactly one thing — no resolved `{HARNESS_DIR}` — and must never absorb
     // an initialization failure for a workspace that HAS one (the model would
     // silently lose both the cause and the recovery path).
-    return selectionErrorState(selection, facts, harnessDir)
+    return selectionErrorState(selection, facts)
   }
   if (authoritySnapshot === undefined) {
     return selectionErrorState({
       kind: 'error',
       code: 'execution.state-unavailable',
       message: 'the ACTIVE workflow state was not supplied to the catalog reader',
-    }, facts, harnessDir)
+    }, facts)
   }
   try {
     const str = (value: unknown): string | null =>
@@ -752,7 +752,7 @@ function harnessStateSource(
       kind: 'error',
       code: 'execution.state-unreadable',
       message: 'the workspace state could not be read \u2014 re-read it with "mstar status validate" and retry the step; the catalog row degrades instead of failing the step',
-    }, facts, harnessDir)
+    }, facts)
   }
 }
 
@@ -769,7 +769,6 @@ function harnessStateSource(
 function selectionErrorState(
   selection: WorkflowSelectionView,
   facts: StoreFacts,
-  harnessDir: string,
 ): MstarHarnessState {
   return {
     selection,

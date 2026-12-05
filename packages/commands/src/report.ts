@@ -77,7 +77,7 @@ function failure(issues: { field: string; limit: number }[]): ReportInputTooLarg
 }
  
 
-function redact(field: string, value: string): { value: string; count: number } {
+function redact(value: string): { value: string; count: number } {
   const result = redactSecrets(value);
   return {
     value: result.text.replace(/\[REDACTED [^\]\r\n]+\]/g, "[REDACTED]"),
@@ -116,7 +116,7 @@ export function createReport(input: ReportInput, versions: SurfaceVersions): Rep
   const redactions: { field: string; count: number }[] = [];
   const sanitized = new Map<string, string>();
   for (const [field, value] of fields) {
-    const result = redact(field, value);
+    const result = redact(value);
     if (!(field === "arguments" && Array.isArray(input.arguments))) sanitized.set(field, result.value);
     if (result.count > 0) redactions.push({ field, count: result.count });
   }
@@ -136,7 +136,7 @@ export function createReport(input: ReportInput, versions: SurfaceVersions): Rep
     safeArguments = crossesBoundary ? input.arguments.map(() => "[REDACTED]") : itemValues;
   }
   const redactSurface = (field: string, value: string): string => {
-    const result = redact(field, value);
+    const result = redact(value);
     if (result.count > 0) redactions.push({ field, count: result.count });
     return result.value;
   };
