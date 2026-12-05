@@ -8,6 +8,25 @@ Package-specific histories: [`packages/cli/CHANGELOG.md`](packages/cli/CHANGELOG
 
 ## [Unreleased]
 
+## [5.3.0] - 2026-12-05
+
+### Changed
+
+- **Reduced Morning Star startup loading** by moving operational contracts into action-scoped canonical references. PM, direct, host-runtime and leaf audit/plan detail now loads at its owning action; lifecycle, Done, merge and host-hook semantics are unchanged.
+- **Formalized `mstar-conventions` path rules** around `mstar path resolve` and engine resolvers; detailed `.mstarc`, corpus candidate chains and engine-absent fallback now live in `references/path-resolution.md`.
+- **Collapsed repeated `Load order` boilerplate** to core-first plus action-specific prerequisites; the two-mode Boot chain remains singular.
+- **Slimmed all 10 commands to ≤10 body lines** by moving nine commands' args, execution notes and report shapes into dedicated `references/command-entries/<command>.md` files; `amazing-e2e-check` keeps its single-command `SKILL.md` section. Every pointer includes a skill name and installed-tree fallback for text-only hosts.
+- Raised the omp host baseline to @oh-my-pi/pi-coding-agent **19.4.4** in the root and @mstar-harness/omp devDependencies, and moved the optional omp peer to ^19.4.4 so the packaged-plugin smoke test validates against the host range the package declares. bun.lock re-resolves the @oh-my-pi/* stack to 19.4.4. No adapter change was required: 19.4.4 advertises no new breaking changes over the already-adopted 19.4.2 surface (OpenAI-compatible reasoning-field probe, TLS/EPROTO retry, OpenAI login fallback port, and Claude Code-mode diagnostics omission).
+
+### Removed
+
+- Removed three **unreachable private helpers**: `assertCompositeKind` (and its `COMPOSITE_KINDS` set) in `packages/engine/src/collaboration-operations.ts`, `hasCatalogRevision` in `packages/engine/src/collaboration-store.ts`, and `compassStatusToneOf` in `packages/ui/src/view-model/overview.ts`. Each has zero references in the tree — the retired composite/catalog vocabulary and the compass tone mapping left them behind.
+- Removed the **unused imports** the screens and view models carry: `Tone` in nine `packages/ui/src/screens/*` files, `FieldGroup`/`StatusDot`/`Row`/`Fragment`, `GateStepPosition`, `OverviewMember` and `ProjectionState`. The compiler reports no unused import in `packages/ui` outside the file open PR #974 already rewrites.
+
+### Version alignment
+
+- Bump monorepo root, `@mstar-harness/opencode`, `@mstar-harness/opencode-v2`, `@mstar-harness/cli`, `@mstar-harness/engine`, `@mstar-harness/dsh`, Cursor/Codex/Kimi/ZCode/omp/Claude plugin manifests, the portable Agent Plugins manifest, and both marketplace manifests: **→ 5.3.0**.
+
 ## [5.2.1] - 2026-12-04
 
 ### Breaking

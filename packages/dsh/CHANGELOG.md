@@ -6,6 +6,17 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [5.3.0] - 2026-12-05
+
+### Removed
+
+- Removed the **dead code left by the panel split**: `MstarEngineStatusGateway.resolveSessionCwd` (a private copy of the resolver `panel-snapshot-endpoint.ts` still owns, plus its `SessionControllerView` view and two import specifiers), the never-read `assignableAnswer` local in `panel-shell.tsx`, and the unused `exec` parameter of `leaseGateViolations` (its one caller in `gates/adapter.ts` stopped passing it). No behaviour changes.
+- Removed the **unused imports** in the `dsh` client panel and gates (`destinations.tsx`, `PanelView.tsx`, `gates/catalog.ts`, `gates/status.ts`, `index.ts`), in `omp`'s model-handoff readiness, and in `judgment`'s evaluator scripts/runtime; the compiler reports no unused import in these files any more.
+
+- Version alignment with harness **5.3.0**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **5.3.0**.
+
 ## [5.2.1] - 2026-12-04
 
 ### Breaking

@@ -6,6 +6,25 @@
 
 ## [Unreleased]
 
+## [5.3.0] - 2026-12-05
+
+### Changed
+
+- **降低 Morning Star 启动加载量**：将操作契约下沉为按动作加载的 canonical reference。PM、direct、宿主运行时以及 leaf 审计/计划细节均在对应动作发生时加载；生命周期、Done、merge 与 host-hook 语义不变。
+- **形式化 `mstar-conventions` 路径规则**：以 `mstar path resolve` 与 engine resolver 为 executable owner；`.mstarc`、corpus 候选链与 engine-absent fallback 的细节迁入 `references/path-resolution.md`。
+- **收敛重复 `Load order`**：只保留 core-first 与动作专属前置；两模式 Boot chain 仍只有一份权威。
+- **10 个 command 均收敛到 ≤10 行正文**：9 个 command 的 args、执行说明与报告格式迁入独立的 `references/command-entries/<command>.md`；`amazing-e2e-check` 保留单 command 的 `SKILL.md` 小节。每个指针带 skill 名与安装目录 fallback，兼容纯文本 host。
+- 将 omp 宿主基线升至 @oh-my-pi/pi-coding-agent **19.4.4**（根与 @mstar-harness/omp 开发依赖），并把可选 omp peer 升至 ^19.4.4，使打包插件冒烟测试校验的宿主版本范围与包声明一致。bun.lock 将 @oh-my-pi/* 栈重新解析到 19.4.4。无需适配层改动：19.4.4 相对已采纳的 19.4.2 表面没有新的破坏性变更（OpenAI 兼容推理字段探测、TLS/EPROTO 重试、OpenAI 登录回退端口、以及 Claude Code 模式省略 diagnostics）。
+
+### Removed
+
+- 删除了三个**不可达的私有辅助函数**：`packages/engine/src/collaboration-operations.ts` 的 `assertCompositeKind`（及其 `COMPOSITE_KINDS` 集合）、`packages/engine/src/collaboration-store.ts` 的 `hasCatalogRevision`、`packages/ui/src/view-model/overview.ts` 的 `compassStatusToneOf`。三者在全树均无引用——退役的 composite/catalog 词汇与 compass 色调映射留下了它们。
+- 清除了各 screen 与 view-model 中的**未使用导入**：九个 `packages/ui/src/screens/*` 中的 `Tone`，以及 `FieldGroup`/`StatusDot`/`Row`/`Fragment`、`GateStepPosition`、`OverviewMember`、`ProjectionState`。编译器现报告 `packages/ui` 中除开放 PR #974 已重写的文件外无未使用导入。
+
+### 版本对齐
+
+- 提升 monorepo 根、`@mstar-harness/opencode`、`@mstar-harness/opencode-v2`、`@mstar-harness/cli`、`@mstar-harness/engine`、`@mstar-harness/dsh`、Cursor/Codex/Kimi/ZCode/omp/Claude 插件清单、便携式 Agent Plugins 清单及两份 marketplace 清单：**→ 5.3.0**。
+
 ## [5.2.1] - 2026-12-04
 
 ### Breaking

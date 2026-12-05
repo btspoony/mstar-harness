@@ -6,6 +6,16 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [5.3.0] - 2026-12-05
+
+### Removed
+
+- Removed the **unused imports** in the `commands` families and host-health probes (`store`, `session`, `local`, `issue-sync`, `execution-ledgers`, `definitions`, `dsh`, `mcp`); the compiler reports no unused import in `packages/commands` any more.
+
+- Version alignment with harness **5.3.0**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **5.3.0**.
+
 ## [5.2.1] - 2026-12-04
 
 ### Breaking

@@ -1,7 +1,7 @@
 {
   "name": "morning-star-harness",
   "displayName": "Morning Star Harness",
-  "version": "5.2.1",
+  "version": "5.3.0",
   "description": "Morning Star — Agent Plugin for harness engineering workflows: a TS Harness Workflow Engine (@mstar-harness/engine) that enforces deterministic workflow gates, plus mstar-* judgment skills for multi-agent code delivery across Antigravity CLI (agy), OpenCode, Cursor, Codex, Kimi Code, Devin, ZCode, and omp.",
   "author": {
     "name": "Bohao Tang",

@@ -23,27 +23,27 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { basename as basename3, dirname as dirname6, isAbsolute as isAbsolute3, join as join7, resolve as resolve6 } from "node:path";
 import { existsSync as existsSync3, mkdtempSync, realpathSync as realpathSync4, rmdirSync, statSync as statSync3 } from "node:fs";
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
-import { existsSync as existsSync10, readFileSync as readFileSync11, readdirSync as readdirSync4, realpathSync as realpathSync6 } from "node:fs";
+import { existsSync as existsSync9, readFileSync as readFileSync11, readdirSync as readdirSync4, realpathSync as realpathSync6 } from "node:fs";
 import { dirname as dirname15, join as join15, resolve as resolve13, sep as sep5 } from "node:path";
-import { existsSync as existsSync11, mkdirSync as mkdirSync5, readdirSync as readdirSync6, readFileSync as readFileSync12, realpathSync as realpathSync7, statSync as statSync6, writeFileSync as writeFileSync5 } from "node:fs";
+import { existsSync as existsSync10, mkdirSync as mkdirSync5, readdirSync as readdirSync6, readFileSync as readFileSync12, realpathSync as realpathSync7, statSync as statSync6, writeFileSync as writeFileSync5 } from "node:fs";
 import { execFileSync as execFileSync5 } from "node:child_process";
 import { basename as basename8, dirname as dirname16, isAbsolute as isAbsolute8, join as join17, relative as relative5, resolve as resolve14 } from "node:path";
 import { basename as basename9, isAbsolute as isAbsolute10, join as join19, relative as relative6, resolve as resolve15, sep as sep7 } from "node:path";
-import { closeSync as closeSync4, existsSync as existsSync14, fstatSync as fstatSync2, openSync as openSync4, readFileSync as readFileSync15, readdirSync as readdirSync7, statSync as statSync9, unlinkSync as unlinkSync4 } from "node:fs";
+import { closeSync as closeSync4, existsSync as existsSync13, fstatSync as fstatSync2, openSync as openSync4, readFileSync as readFileSync15, readdirSync as readdirSync7, statSync as statSync9, unlinkSync as unlinkSync4 } from "node:fs";
 import { dirname as dirname17, isAbsolute as isAbsolute12, join as join21, resolve as resolve17, sep as sep9 } from "node:path";
 import { createRequire as createRequire2 } from "node:module";
 import { createHash as createHash14, randomUUID as randomUUID11 } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { closeSync as closeSync5, existsSync as existsSync15, fstatSync as fstatSync3, fsyncSync as fsyncSync3, linkSync as linkSync3, lstatSync as lstatSync6, openSync as openSync5, readSync, statSync as statSync10, unlinkSync as unlinkSync5 } from "node:fs";
+import { closeSync as closeSync5, existsSync as existsSync14, fstatSync as fstatSync3, fsyncSync as fsyncSync3, linkSync as linkSync3, lstatSync as lstatSync5, openSync as openSync5, readSync, statSync as statSync10, unlinkSync as unlinkSync5 } from "node:fs";
 import { basename as basename10, dirname as dirname18, join as join22, resolve as resolve18, sep as sep10 } from "node:path";
 import {
   accessSync,
   closeSync as closeSync6,
   constants as constants3,
-  existsSync as existsSync16,
+  existsSync as existsSync15,
   linkSync as linkSync4,
-  lstatSync as lstatSync7,
-  mkdirSync as mkdirSync7,
+  lstatSync as lstatSync6,
+  mkdirSync as mkdirSync6,
   openSync as openSync6,
   readFileSync as readFileSync16,
   renameSync as renameSync4,
@@ -54,12 +54,12 @@ import {
   writeFileSync as writeFileSync6
 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
-import { basename as basename11, dirname as dirname19, join as join23, relative as relative9, resolve as resolve19, sep as sep11 } from "node:path";
+import { basename as basename11, dirname as dirname19, join as join23, relative as relative8, resolve as resolve19, sep as sep11 } from "node:path";
 import { setTimeout as sleep2 } from "node:timers/promises";
-import { existsSync as existsSync17, statSync as statSync13 } from "node:fs";
-import { basename as basename13, dirname as dirname21, join as join25, relative as relative11, resolve as resolve21 } from "node:path";
+import { existsSync as existsSync16, statSync as statSync13 } from "node:fs";
+import { basename as basename13, dirname as dirname21, join as join25, relative as relative10, resolve as resolve21 } from "node:path";
 import { readlinkSync, realpathSync as realpathSync10 } from "node:fs";
-import { basename as basename15, dirname as dirname23, relative as relative13, resolve as resolve23 } from "node:path";
+import { basename as basename15, dirname as dirname23, relative as relative12, resolve as resolve23 } from "node:path";
 var __defProp = Object.defineProperty;
 var __returnValue = (v) => v;
 function __exportSetter(name, newValue) {
@@ -8337,7 +8337,6 @@ var init_collaboration_remote = __esm(() => {
   RECONCILE_OUTCOME_KINDS = ["confirmed", "unconfirmed", "conflict"];
   ISSUE_HISTORY_KEYS = ["occurrences", "transitions", "relations", "provenance", "projectMoves"];
 });
-var COMPOSITE_KINDS;
 var STORED_COMPOSITE_KINDS;
 var RECOVERABLE_CODES;
 var EMPTY_EVIDENCE;
@@ -8351,11 +8350,6 @@ var init_collaboration_operations = __esm(() => {
   init_store_db();
   init_issue();
   init_composite_identity();
-  COMPOSITE_KINDS = new Set([
-    "residual-add",
-    "residual-close",
-    "issue-move"
-  ]);
   STORED_COMPOSITE_KINDS = new Set([
     "residual-add",
     "residual-close",
@@ -9160,7 +9154,7 @@ function validateStatusV2(docOrPath, opts = {}) {
 }
 function resolveCompassEnforcement(harnessDir) {
   const iterationsDir = resolveIterationDir(harnessDir);
-  if (!existsSync10(iterationsDir))
+  if (!existsSync9(iterationsDir))
     return { hard: false, source: "none" };
   let entries;
   try {
@@ -9172,7 +9166,7 @@ function resolveCompassEnforcement(harnessDir) {
     if (!entry.isDirectory())
       continue;
     const compassPath = join15(iterationsDir, entry.name, "delivery-compass.md");
-    if (!existsSync10(compassPath))
+    if (!existsSync9(compassPath))
       continue;
     let content;
     try {
@@ -9343,7 +9337,7 @@ function resolveHarnessDir(startDir = process.cwd(), opts = {}) {
 function nearestExistingAncestor(target) {
   let dir = resolve14(target);
   for (;; ) {
-    if (existsSync11(dir))
+    if (existsSync10(dir))
       return dir;
     const parent = dirname16(dir);
     if (parent === dir)
@@ -9406,7 +9400,7 @@ function canonicalizeNearestExisting(path) {
   let dir = abs;
   const tail = [];
   for (;; ) {
-    if (existsSync11(dir)) {
+    if (existsSync10(dir)) {
       try {
         return join17(realpathSync7(dir), ...tail);
       } catch {
@@ -10054,7 +10048,7 @@ function assertAbsentOrRegularStoreFile(dbPath) {
   let stats;
   let examineError;
   try {
-    stats = lstatSync6(dbPath);
+    stats = lstatSync5(dbPath);
   } catch (error) {
     const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
     if (code === "ENOENT")
@@ -10086,7 +10080,7 @@ function isWalFormatDatabase(header, bytes) {
   return bytes % legalPageSize === 0;
 }
 function ensureJournalForRead(dbPath) {
-  if (existsSync15(`${dbPath}-wal`))
+  if (existsSync14(`${dbPath}-wal`))
     return;
   if (!walShapedStoreFile(dbPath))
     return;
@@ -10172,7 +10166,7 @@ function assertRecordedGenerationBeforeWal(db) {
     return;
   validateAppliedMigrations(applied, MIGRATIONS, db);
 }
-function migrationChecksum2(migration) {
+function migrationChecksum(migration) {
   return createHash14("sha256").update(migration.sql, "utf8").digest("hex");
 }
 function readAppliedMigrations(db, tolerateMissingTable) {
@@ -10364,14 +10358,14 @@ function isTransientReadOpenFailure(error, dbPath) {
     return false;
   if (!isRawCantOpen(error))
     return false;
-  return existsSync15(dbPath);
+  return existsSync14(dbPath);
 }
 async function openStore(context, mode, options = {}) {
   assertStoreRuntimeSupported();
   const dbPath = storeDbPath(context);
   const timeout = busyTimeoutMs(options.busyTimeoutMs);
   assertAbsentOrRegularStoreFile(dbPath);
-  if (!existsSync15(dbPath)) {
+  if (!existsSync14(dbPath)) {
     throw new StoreError("store.not-initialized", `No execution store exists at ${dbPath}, and the pre-activation file route is retired. For a genuinely ` + `empty workspace, run "mstar harness scaffold" then "mstar store init" to create and activate the store; ` + `for a workspace holding historical file state, run ` + `"mstar store init --discard-legacy --harness ${JSON.stringify(resolve18(context.harnessDir))}" to ` + `retire those inputs and create the store. Nothing was created.`);
   }
   const attempts = mode === "read" ? READ_OPEN_ATTEMPTS : 1;
@@ -10793,13 +10787,13 @@ function assertPrivateStorePath(dbPath) {
   if (target !== anchor && !target.startsWith(`${anchor}${sep11}`)) {
     throw unreadable2(target, `it is not inside the private user storage root ${anchor}`);
   }
-  const segments = relative9(home, dirname19(target)).split(sep11).filter((segment) => segment.length > 0);
+  const segments = relative8(home, dirname19(target)).split(sep11).filter((segment) => segment.length > 0);
   let current = home;
   for (let index = 0;index < segments.length; index++) {
     current = join23(current, segments[index]);
     let stats;
     try {
-      stats = lstatSync7(current);
+      stats = lstatSync6(current);
     } catch (error) {
       if (error.code === "ENOENT")
         return;
@@ -10818,7 +10812,7 @@ function assertPrivateStorePath(dbPath) {
 function assertPrivateStoreFile(dbPath) {
   let stats;
   try {
-    stats = lstatSync7(dbPath);
+    stats = lstatSync6(dbPath);
   } catch (error) {
     throw unreadable2(dbPath, `the store file could not be examined (${publicationCause(error)})`);
   }
@@ -10831,10 +10825,10 @@ function assertPrivateStoreFile(dbPath) {
 function assertAdmittedTarget(dbPath) {
   assertPrivateStorePath(dbPath);
   assertRegularTarget(dbPath);
-  if (!existsSync16(dbPath))
+  if (!existsSync15(dbPath))
     return;
   assertPrivateStoreFile(dbPath);
-  const walSidecar = existsSync16(`${dbPath}-wal`);
+  const walSidecar = existsSync15(`${dbPath}-wal`);
   if (walSidecar || walShapedStoreFile(dbPath)) {
     throw unreadable2(dbPath, `it is a WAL-journal store (${walSidecar ? "a -wal sidecar is present" : "its header records WAL"}); the ` + `collaboration lane admits only a completed DELETE-journal store. Stop every writer and checkpoint or ` + `convert the database back to a rollback journal, or recover from a verified backup pair; no journal was ` + `repaired or created`);
   }
@@ -11020,8 +11014,8 @@ function validateCollaborationMigrations(applied) {
     const compiled = COLLABORATION_MIGRATIONS.find((migration) => migration.version === row.version);
     if (compiled === undefined)
       continue;
-    if (row.name !== compiled.name || row.checksum !== migrationChecksum2(compiled)) {
-      throw new StoreError("store.corrupt", `The collaboration store records a v${String(row.version)} "${row.name}" migration that is not this build's ` + `compiled "${compiled.name}" migration; the lane is refused rather than trusted on unknown bytes. ` + `Nothing was modified.`, { migration: row.version, recordedChecksum: row.checksum, compiledChecksum: migrationChecksum2(compiled) });
+    if (row.name !== compiled.name || row.checksum !== migrationChecksum(compiled)) {
+      throw new StoreError("store.corrupt", `The collaboration store records a v${String(row.version)} "${row.name}" migration that is not this build's ` + `compiled "${compiled.name}" migration; the lane is refused rather than trusted on unknown bytes. ` + `Nothing was modified.`, { migration: row.version, recordedChecksum: row.checksum, compiledChecksum: migrationChecksum(compiled) });
     }
   }
   return validateAppliedMigrations(applied, COLLABORATION_MIGRATIONS);
@@ -11091,7 +11085,7 @@ async function connectAt(dbPath, mode, timeout, options = {}) {
 async function openAdmission(location, requirement, expected, timeout, options = {}) {
   const dbPath = location.dbPath;
   assertAdmittedTarget(dbPath);
-  if (!existsSync16(dbPath))
+  if (!existsSync15(dbPath))
     throw notInitialized(dbPath);
   const db = await connectAt(dbPath, "read", timeout);
   try {
@@ -11159,7 +11153,7 @@ function executionProbeRefusal(dbPath, error) {
 }
 function executionStorePresence(dbPath) {
   try {
-    return lstatSync7(dbPath).isFile() ? "regular" : "unusable";
+    return lstatSync6(dbPath).isFile() ? "regular" : "unusable";
   } catch (error) {
     if (error !== null && typeof error === "object" && "code" in error && error.code === "ENOENT")
       return "absent";
@@ -11274,7 +11268,7 @@ async function openCollaborationStore(context, mode, expected) {
   assertStoreRuntimeSupported();
   const location = resolveCollaborationLocation(context);
   assertSelectedLane(context, location);
-  if (mode === "write" && existsSync16(location.dbPath)) {
+  if (mode === "write" && existsSync15(location.dbPath)) {
     try {
       accessSync(location.dbPath, constants3.W_OK);
     } catch (error) {
@@ -11302,7 +11296,7 @@ function probeRefusal(error) {
     message: error instanceof Error ? error.message : String(error)
   };
 }
-async function probeCollaborationAuthority2(context) {
+async function probeCollaborationAuthority(context) {
   try {
     return { kind: "active", authority: await readCollaborationAuthority(context) };
   } catch (error) {
@@ -23883,7 +23877,7 @@ function harnessDocKindOfTarget(targetPath) {
   if (name !== STATUS_FILE && name !== SNAPSHOT_FILE2 && name !== REGISTER_FILE)
     return null;
   const classify = (harnessDir) => {
-    const rel = relative11(harnessDir, resolved);
+    const rel = relative10(harnessDir, resolved);
     if (name === STATUS_FILE && rel === STATUS_FILE)
       return { harnessDir, kind: "status" };
     let workflowDir;
@@ -23895,10 +23889,10 @@ function harnessDocKindOfTarget(targetPath) {
       workflowDir = join25(harnessDir, "workflows");
       projectDir = join25(harnessDir, "projects");
     }
-    if (name === SNAPSHOT_FILE2 && /^[^/]+\/snapshot\.json$/.test(relative11(workflowDir, resolved))) {
+    if (name === SNAPSHOT_FILE2 && /^[^/]+\/snapshot\.json$/.test(relative10(workflowDir, resolved))) {
       return { harnessDir, kind: "snapshot" };
     }
-    if (name === REGISTER_FILE && /^[^/]+\/residuals\.json$/.test(relative11(projectDir, resolved))) {
+    if (name === REGISTER_FILE && /^[^/]+\/residuals\.json$/.test(relative10(projectDir, resolved))) {
       return { harnessDir, kind: "register" };
     }
     return null;
@@ -23960,7 +23954,7 @@ function validateStatusWriteDoc(content, filePath, kind, options = {}) {
     }
     return validateDocByKind(doc, kind);
   }
-  if (!existsSync17(filePath))
+  if (!existsSync16(filePath))
     return [];
   try {
     if (statSync13(filePath).size > MAX_STATUS_CONTENT_LENGTH) {
@@ -24101,7 +24095,7 @@ function caseFoldedDocKind(candidate) {
           base = resolve23(dir, kind === "snapshot" ? "workflows" : "projects");
         }
       }
-      if (CASE_FOLDED_SHAPES[kind].test(relative13(base, target)))
+      if (CASE_FOLDED_SHAPES[kind].test(relative12(base, target)))
         return { harnessDir: dir, kind };
     }
     const parent = dirname23(dir);
@@ -24423,7 +24417,7 @@ async function readAuthorityRoute(harnessDir) {
   } catch (error) {
     return { kind: "unavailable", ...refusalOf(error) };
   }
-  const probe = await probeCollaborationAuthority2({ harnessDir });
+  const probe = await probeCollaborationAuthority({ harnessDir });
   return probe.kind === "active" ? { kind: "retired", storeRevision: probe.authority.revision } : { kind: "unavailable", code: probe.code, message: probe.message };
 }
 function aliasedRegisterDir(resolved, landed) {
