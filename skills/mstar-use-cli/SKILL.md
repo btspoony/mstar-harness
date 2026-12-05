@@ -11,13 +11,7 @@ It is deliberately silent in one direction. Command help is generated from the s
 
 ## Load Order
 
-1. `mstar-harness-core` — lifecycle, gates, authorization and conflict authority; first read whenever it is loaded.
-2. The **owning topical skill** for the family about to run (named in the task index below) — it holds the semantics, role boundaries and surrounding workflow.
-3. This skill — the CLI transport contract for that family.
-
-Conditional scope: this applies when a CLI binary is on PATH. Where the CLI is absent, the engine-import / prose path declared by each topical skill stays authoritative; do not read the command text here as a load-order dependency, and never use this skill as a substitute for the owning skill's rules.
-
-Add `mstar-host` when the host's tool shapes decide how a command is launched.
+Read `mstar-harness-core`, then the owning topical skill, then this CLI transport contract. Add `mstar-host` only when host tool shapes decide launch behavior; without a CLI, follow the topical skill's engine-import/prose path.
 
 ## Scope
 

@@ -16,7 +16,7 @@ description: "Direct work entry: one View completes one bounded unit and ends, w
 
 ## Load Order
 
-The Boot chain above; Mode/View/Authority/Exit semantics and exit templates live in **`mstar-harness-core/references/entry-contract.md`**.
+The `## Entry` Boot chain is authoritative; Mode/View/Authority/Exit semantics → **`mstar-harness-core/references/entry-contract.md`**.
 
 ## Decision Rules
 

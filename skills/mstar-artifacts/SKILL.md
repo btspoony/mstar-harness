@@ -5,7 +5,7 @@ description: "Plan artifacts: main plans, durable review summaries, QC/PM Accept
 
 ## Load order
 
-**Before first Read of this skill: Read `mstar-harness-core` (SKILL.md), and `mstar-conventions` when path symbols matter.** Git branch / worktree / QC checkout → **`mstar-branch-worktree`**. On conflict, **`mstar-harness-core` wins**.
+Read `mstar-harness-core` first. Paths → `mstar-conventions`; Git/worktree/QC checkout → `mstar-branch-worktree`.
 
 ## Scope (plan directory artifacts)
 

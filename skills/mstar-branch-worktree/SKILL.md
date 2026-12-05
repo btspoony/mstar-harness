@@ -5,9 +5,7 @@ description: Branch authorization, control/delivery/source checkout isolation, L
 
 ## Load order（必读顺序）
 
-**首次 Read 本 skill 前：必须先 Read `mstar-harness-core`（SKILL.md）。** 冲突时 **以 `mstar-harness-core` 为准**。
-
-Spec branch naming → mstar-conventions. L1/L2 checkout isolation → Worktree isolation layers below; L2 pre-dispatch → references/parallel-writable-pre-dispatch.md. Ordinary source metadata, coordinator operations and actual serial delivery merges → mstar-iteration/references/phase-2-worktree-lease.md. Cleanup ownership/merge/refusal rules remain solely in Worktree / branch cleanup below; no per-row claim protocol.
+Read `mstar-harness-core` first. Spec naming → `mstar-conventions`; L1/L2 isolation and cleanup → the sections below.
 
 ## Scope（摘要）
 
@@ -144,7 +142,7 @@ Default process artifacts are **gitignored** (`mstar-conventions`「Git 跟踪�
 
 **Process SSOT** (gitignored: `store.db`, `projects/`, authored `plans/`, `sdd/`, `iterations/`, `archived/`; retired `status.json` / workflow snapshots / legacy session JSON have no reader or writer and are never imported) lives at the control root = the **primary checkout** (main worktree) and is **never** writable from a worktree: address it only through absolute control-root paths, and never bootstrap a second process-SSOT copy under any worktree. **Tracked results** (Git-following: `{KNOWLEDGE_DIR}`, `{SPECS_DIR}`, `{HARNESS_DIR}/AGENTS.md`, `CONCEPTS.md`) are readable from any worktree and written where the target branch is checked out (per-plan compound and Phase 3 specs/ADR promotion → the delivery worktree), then committed on that branch. **Product source** (repository code) is writable in the feature worktree on `working_branch` only.
 
-**Control harness root** = `<main-repo-root>/{HARNESS_DIR}/` — resolved from Git (the main worktree), never from a recorded state field. Discover it instead of guessing: `mstar path resolve` reports `controlRoot` / `controlHarnessDir` / `linkedWorktree` (resolution order → **`mstar-conventions`**「`{HARNESS_DIR}` 解析顺序」). A linked checkout without `.mstar/` is **not** an uninitialized harness.
+**Control harness root** = `<main-repo-root>/{HARNESS_DIR}/` — resolved from Git (the main worktree), never from a recorded state field. Discover it instead of guessing: `mstar path resolve` reports `controlRoot` / `controlHarnessDir` / `linkedWorktree` (resolution order → **`mstar-conventions/references/path-resolution.md` § Harness root**). A linked checkout without `.mstar/` is **not** an uninitialized harness.
 
 **Hard rules**
 

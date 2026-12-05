@@ -9,7 +9,7 @@ A read-only advisory skill that discovers what is worth doing in a codebase and 
 
 ## Load Order
 
-**Before first Read:** `mstar-harness-core` → `mstar-conventions` (path symbols, incl. `{REVIEW_DIR}`). On conflict, **`mstar-harness-core` wins**.
+Read `mstar-harness-core` first; resolve `{REVIEW_DIR}` through `mstar-conventions` / `mstar path resolve`.
 
 ## Hard Rules (Read-Only)
 
@@ -113,6 +113,7 @@ Workflow, audit playbook, finding format, and the security deep-dive method are 
 - `references/audit-playbook.md` — open when auditing one category or briefing a per-category pass; nine-category audit checklist with finding format and prioritization rubric
 - `references/finding-format.md` — open when writing, prioritizing or vetting a finding; structured finding shape and evidence requirements
 - `references/codebase-audit.md` — open when the target is a full codebase audit rather than the `pr` variant; full codebase audit variant: Phase 2 categories + subagent-prompt requirements, effort table, scope variants, Phase 4 excerpt & reconcile rules, audit index output templates, `mstar audit scaffold` callout (report writing → § Phase 4)
+- When running `amazing-audit`, `amazing-test-audit` or `amazing-pr-review`, open the matching `references/command-entries/amazing-audit.md`, `references/command-entries/amazing-test-audit.md` or `references/command-entries/amazing-pr-review.md` for input, delegation and report contracts.
 - `references/pr-review.md` — open when the target is a pull request, branch or diff; deep PR-review process: worktree isolation, concern lenses, evidence rules, verdict synthesis, linked-issue hygiene, three-stage pipeline, same-target re-review (§ Re-review: revalidate prior findings, review only the increment), batch session policy
 - `references/security-review.md` — open when the category focus is `security` or a checklist hit needs the exploitability bar; security deep-dive: exploitability bar, input-source triage, FP discipline, hunting angles, LLM/supply-chain/CI-CD surfaces; its sibling `references/agent-artifact-review.md` covers untrusted skill/MCP/repo/URL artifacts (install-time red flags, social-engineering leads, supply-chain gaps)
 - `references/test-audit.md` — open when the category focus is `tests` or the existing test surface is judged; test-suite audit deep method: value bar, authoring gate (grades existing tests and gates proposed ones), junk-pattern sweep, retention bar, per-candidate evidence, discovery lanes, campaign scope (per-test R/F/C/D ledger), edit shape + verification gates the report carries

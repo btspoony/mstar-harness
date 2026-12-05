@@ -5,15 +5,15 @@ description: DESIGN.md 设计系统规范：创建/审计/维护 design tokens�
 
 ## Load order
 
-**Before first Read of this skill: Read `mstar-harness-core` (SKILL.md).** For Prepare phase integration and gate rules, read `mstar-phase-gates`. For plan directory paths (`{HARNESS_DIR}`, `{SPECS_DIR}`), read `mstar-conventions`. On conflict, **`mstar-harness-core` wins**.
+Read `mstar-harness-core` first; load only the action-specific prerequisites below.
 
 | 你还可能要 Read | 何时 |
 |-----------------|------|
-| `mstar-phase-gates` | Prepare 阶段判定 gate、何时 DESIGN.md 必须就绪 |
-| `mstar-conventions` | `{HARNESS_DIR}` / `{SPECS_DIR}` 路径解析 |
-| `mstar-roles` | Product/architecture/frontend/QC role boundaries and PM-owned acceptance |
-| `mstar-coding-behavior` | 实现角色消费 DESIGN.md 前的通用编码约束 |
-| `mstar-design-system` | 一个实现需要收敛到既有 baseline（原型 / 设计导出 / 既有产品标记 / 书面契约）时：baseline 定位与机器化、三层 parity、defect/decision/phantom 分诊、coverage 证据 |
+| `mstar-phase-gates` | Prepare gate / DESIGN.md readiness |
+| `mstar-conventions` | `{HARNESS_DIR}` / `{SPECS_DIR}` resolution |
+| `mstar-roles` | role boundaries / PM acceptance |
+| `mstar-coding-behavior` | implementation constraints |
+| `mstar-design-system` | baseline convergence / parity / triage |
 
 ## Scope (DESIGN.md lifecycle)
 

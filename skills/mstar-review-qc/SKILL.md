@@ -5,9 +5,7 @@ description: "QC orchestration: SDD mandatory plan QC tri-review (`qc1`…`qc3` 
 
 ## Load order（必读顺序）
 
-**首次 Read 本 skill 时：必须先 Read `mstar-harness-core`。** 同仓检出与派发 → **`mstar-branch-worktree`** · **`mstar-dispatch-gates`**。冲突时 **以 `mstar-harness-core` 为准**。
-
-**Layers:** → **`references/review-responsibility-boundaries.md`** (L3 = independent diff/logic review, no test/build execution). Leaf QC → **`mstar-roles/references/qc-specialist/`**. L4 PM Acceptance → **`mstar-roles/references/project-manager/acceptance.md`**.
+Read `mstar-harness-core` first. Checkout/dispatch → `mstar-branch-worktree` + `mstar-dispatch-gates`; layer boundaries → `references/review-responsibility-boundaries.md`; leaf QC → `mstar-roles/references/qc-specialist/`; L4 → `mstar-roles/references/project-manager/acceptance.md`.
 
 # Morning Star QC Orchestration（PM · 编排层）
 

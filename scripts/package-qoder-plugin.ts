@@ -27,11 +27,14 @@ export function qoderHostSkill(source: string): string {
   let result = replaceRequired(source, /^description: .*$/m, 'description: "Host adapter for Qoder: entry, dispatch, plan mode, parallel dispatch, and skill loading. Read references/qoder.md."');
   result = replaceRequired(result, /## Detect active host\n[\s\S]*?(?=## Parallel dispatch)/, "## Detect active host\n\nThis package targets Qoder. Confirm the session identifies its host as Qoder, then read `references/qoder.md`. Run `mstar host detect --signals qoder` when an engine check is available.\n\n");
   result = replaceRequired(result, /^Cursor routing-eval .*\n\n/m, "");
-  result = replaceRequired(result, /^On \*\*dsh\*\* only,.*\n\n/m, "");
-  result = replaceRequired(result, /^\*\*Applicability is by capability, not host identity\*\*:.*\n/m, "When Qoder exposes `/goal`, set the goal to running the complete flow to the end, never a sub-stage:\n");
+  result = replaceRequired(result, /## Parallel dispatch\n[\s\S]*?(?=## `\/goal` directive)/, "## Parallel dispatch\n\nQoder uses its native `Agent` tool. Read `references/parallel-dispatch.md` for the shared dispatch contract.\n\n");
+  result = replaceRequired(result, /## `\/goal` directive \(host-agnostic\)\n[\s\S]*?(?=## Phase-transition todo refresh)/, "## `/goal` directive (host-agnostic)\n\nWhen Qoder exposes `/goal`, set the goal to running the complete flow to the end, never a sub-stage.\n\n");
+  result = replaceRequired(result, /## Phase-transition todo refresh \(host-agnostic\)\n[\s\S]*?(?=## Host hooks \(anchor contract\))/, "## Phase-transition todo refresh (host-agnostic)\n\nAt each phase transition, refresh session todos from ACTIVE execution rows and authored plan evidence. Todos are a projection, not state authority.\n\n");
+  result = replaceRequired(result, /## Host hooks \(anchor contract\)\n[\s\S]*?(?=## Resolve loaded skill root)/, "## Host hooks (anchor contract)\n\nQoder declares no native host-hook action. At each shared anchor, perform the shared lifecycle step and do not invent a host call.\n\n");
   result = replaceRequired(result, /## Resolve loaded skill root\n[\s\S]*?(?=## Conflict order)/, "## Resolve loaded skill root\n\nUse the plugin-qualified skill name `morning-star-harness:<name>`. Resolve reference files relative to the installed plugin's `skills/<name>/`, not the consumer workspace. Run `mstar host skill-root --host qoder --skill <name>` for the plugin-relative fallback.\n\n");
   result = replaceRequired(result, /^按 `## Default path` 执行：.*$/m, "按 `## Default path` 执行：确认 Qoder 宿主 → 读 `references/qoder.md`（计划模式另读共享 bridge）→ 按 entry contract 的 Boot 链加载 → 执行并以证据收尾。");
   result = replaceRequired(result, /^- 各宿主适配细则 →.*$/m, "- Qoder 宿主适配 → `references/qoder.md`；计划模式另读 `references/_shared/plan-mode-bridge-core.md`");
+  result = replaceRequired(result, /^- 需要并行派发、goal\/todo、host hooks 或 skill root 时打开 →.*$/m, "- Qoder 并行派发 → `references/parallel-dispatch.md`");
   return result;
 }
 
@@ -42,7 +45,10 @@ export function qoderSkillDocument(file: string, source: string): string {
   if (file === "skills/mstar-harness-core/SKILL.md") {
     result = replaceRequired(result, /^\| `mstar-host` \| .*$/m, "| `mstar-host` | Qoder 宿主适配（`mstar-host/references/qoder.md` / `parallel-dispatch.md`） |");
   } else if (file === "skills/mstar-roles/references/project-manager.md") {
-    result = replaceRequired(result, / \(dsh Agent Teams board protocol[^\n]*?\)\./, ".");
+    result = replaceRequired(result, /^\| Iteration lifecycle \|.*$/m, "| Iteration lifecycle | `mstar-iteration` |");
+    result = replaceRequired(result, /^\| Host-hook anchor \|.*$/m, "| Host-hook anchor | Qoder declares no native host-hook action. |");
+  } else if (file === "skills/mstar-roles/references/project-manager/operating-contract.md") {
+    result = result.replace(" (dsh Agent Teams board protocol → **`mstar-host`** → `mstar-host/references/dsh-agent-teams.md`)", "");
   } else if (file === "skills/mstar-iteration/references/phase-1-prepare.md") {
     result = replaceRequired(result, /托管宿主 omp 用[^\n]*?；席位取得后/, "Qoder 使用 `mstar plan bind --workflow <id>`（形状 → **`mstar-use-cli`** `mstar-use-cli/references/plan-and-workflow.md`）；席位取得后");
   } else if (file === "skills/mstar-sdd/references/sticky-implementer-session.md") {
@@ -73,6 +79,8 @@ export function qoderSkillDocument(file: string, source: string): string {
   } else if (file === "skills/mstar-audit/references/pr-review.md") {
     result = result.replace(" (omp: the seat's card / `read agent://<id>`; a result that already reached the main agent is a completion whatever the card says)", " (a result that reached the main agent is complete)");
     result = replaceRequired(result, /^\*\*Host difference\*\* — nudging needs .*$/m, "**Host difference** — nudge a running seat only when the current Qoder session exposes a supported message operation. Otherwise keep the tier, shared cap and remaining budget in the dispatch prompt, and read overrun declarations from the returned result.");
+  } else if (file === "skills/mstar-audit/references/command-entries/amazing-pr-review.md") {
+    result = result.replace("; on dsh, the `deep` tier's seats run the native `workflow` script `mstar-pr-seats` → `mstar-host/references/dsh-workflow-scripts.md` §3", "");
   } else if (file === "skills/mstar-iteration/references/pr-helper-discovery.md") {
     result = replaceRequired(result, /^\| `babysit` \/ `\*-babysit` \|.*$/m, "| `babysit` / `*-babysit` | Discover available skills by name through the Qoder session. |");
     result = replaceRequired(result, /^\| `greploop`（optional） \|.*$/m, "| `greploop`（optional） | Discover by name through the Qoder session; only adopt when the repo uses Greptile / has greploop. |");
@@ -86,8 +94,8 @@ export function qoderSkillDocument(file: string, source: string): string {
     result = result.replace("同一核验在共享宿主 dispatch 门禁（OpenCode v2 / dsh / omp 的 hard enforcement）内运行", "当前宿主若提供 dispatch 门禁，同一核验也可由该门禁执行");
   } else if (file === "skills/mstar-skill-authoring/SKILL.md") {
     result = result.replace("（omp / Cursor / Codex / Claude Code 等）", "（Qoder）").replace("（omp `skill://`、各宿主插件挂载等）", "（Qoder 插件挂载）");
-  } else if (file === "skills/mstar-conventions/SKILL.md") {
-    result = result.replace("；dsh=会话工作区", "");
+  } else if (file === "skills/mstar-conventions/references/path-resolution.md") {
+    result = result.replace("（CLI=git top-level，非 git=start 自身；dsh=会话工作区）", "（CLI=git top-level，非 git=start 自身）");
   } else if (file === "skills/mstar-conventions/references/effort-estimation.md") {
     result = result.replace("OpenCode / Cursor 等", "Qoder");
   } else if (file === "skills/mstar-artifacts/references/status-and-residuals.md") {

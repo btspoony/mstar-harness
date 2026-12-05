@@ -1,6 +1,6 @@
 # Devin host adapter
 
-Load when **mstar-host** detects Devin. An entry is skill-form on this host — **/morning-star-harness:pm** → lead, **/morning-star-harness:drt** → a direct entry (`commands/` is not a documented surface, so a command's semantics arrive as the request text); then follow the Boot chain in `mstar-harness-core/references/entry-contract.md`. A direct entry is not promoted to PM orchestration.
+Load when **mstar-host** detects Devin. An entry is skill-form on this host — **/morning-star-harness:pm** → lead, **/morning-star-harness:drt** → a direct entry (`commands/` is not a documented surface, so a command's semantics arrive as request text; load the named skill or read the command's exact named reference); then follow the Boot chain in `mstar-harness-core/references/entry-contract.md`. A direct entry is not promoted to PM orchestration.
 
 ## Native installation and detection
 

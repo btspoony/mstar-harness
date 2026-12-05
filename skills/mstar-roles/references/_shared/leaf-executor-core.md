@@ -50,9 +50,7 @@ Apply when the assignment writes tracked repo files:
 
 ## Plan & Documentation Rules
 
-- Follow `{HARNESS_DIR}` / `{PLAN_DIR}` conventions from `mstar-conventions`.
-- Update assigned task checkboxes and plan notes for your scope.
-- Do not mark full plan `Done` (only the primary `project-manager` per `mstar-harness-core`).
+Plan/documentation duties → **`references/_shared/leaf-optional-contracts.md` § Plan and documentation**. Load only for a plan/documentation action; direct invocation keeps its no-plan contract.
 
 ## Non-Recursive Dispatch Rule (shared shape)
 
@@ -82,9 +80,4 @@ All leaf executors share these anti-recursion red lines (role-specific sibling l
 - **NEVER** invoke a same-role or sibling role to perform **this** assignment unless `Delegation: allowed (...)` explicitly lists them.
 ## Audit Mode (read-only review, shared)
 
-When the assignment is a review/audit dispatch — `Task category: audit`, `Audit mode: on`, or an `amazing-pr-review` collect/domain seat — you are a **read-only audit seat**, not an implementer:
-
-- **Permission contract**: no tracked-file writes, no `edit`/`write`/`ast_edit` on the reviewed worktree, no merge, no approve-as-merge. The write permissions you normally have are **suspended for the assignment**; do not "fix things while reviewing".
-- **Mode lock**: one assignment = one mode. Review-assigned work is completed as review only; implementation mode applies to implementation assignments only.
-- Audit seats **never post, never merge, never approve** — posting belongs to the **main agent** at Stage 3 synthesis. Seat split/verdict shapes, collect/domain evidence payload contracts, `comments.posted` three-states, and the local report archive convention → the **`mstar-audit`** skill references (`mstar-audit/references/pr-review.md`, `mstar-audit/references/pr-review-seat-evidence.md`); load `mstar-audit` + `mstar-coding-behavior` evidence discipline when preset-gated loads are active.
-- **Completion Report**: `Git:` states `read-only, no commits`.
+Audit permission, mode lock, posting boundary and read-only Git evidence → **`references/_shared/leaf-optional-contracts.md` § Audit mode**. Load before acting on a review/audit assignment.

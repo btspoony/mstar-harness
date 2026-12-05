@@ -20,10 +20,7 @@ Three layers, three jobs, one boundary: knowledge (`{KNOWLEDGE_DIR}`) carries wh
 
 ## Load order
 
-Harness loading is optional and matters only when the harness already runs in this project:
-
-- **No harness**: this skill plus the one layer reference you need — that is the whole load order.
-- **Harness already running**: `mstar-harness-core` is then the first step and the lifecycle/authorization authority; directory resolution chains live in `mstar-conventions`, and process-artifact boundaries in `mstar-artifacts/references/knowledge-and-designs.md`. This skill never requires those reads, and they never change the document shape below.
+No harness: this skill plus the needed layer reference. Harness running: `mstar-harness-core` first; paths → `mstar-conventions`; process artifacts → `mstar-artifacts/references/knowledge-and-designs.md`.
 
 ## The three layers
 

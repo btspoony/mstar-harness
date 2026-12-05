@@ -7,7 +7,7 @@ description: "Use when asked to mirror this repository's local issues to Linear,
 
 ## Load Order
 
-Read **`mstar-harness-core`** first (lifecycle/authorization authority), then this skill when the task is mirroring local issues to Linear or associating Linear issues back with them. Precondition: the host exposes Linear MCP tools (`mcp__linear__*`, discovered at runtime from your own tool list — never hardcode tool names or arguments; the upstream tool list is not versioned). No Linear tools → follow Decision Rules on host set-up.
+Read `mstar-harness-core` first. This skill requires live Linear MCP tools; missing tools → Decision Rules / `references/linear-mcp.md`.
 
 ## Workflow
 

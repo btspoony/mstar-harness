@@ -7,9 +7,7 @@ description: 项目治理：milestone 结构化目标与 issue 关联、issue ca
 
 ## Load Order
 
-- 先 Read **`mstar-harness-core`**（SKILL.md；冲突时以 core 为准）。
-- 路径符号（`{PROJECT_DIR}` / `{WORKFLOW_DIR}` 解析与 `.mstarc` 声明）→ **`mstar-conventions`**。
-- 字段语义 SSOT（severity 含义、findings cleanup modes、close 协议全文、engine-check 查询）→ **`mstar-artifacts`**（`mstar-artifacts/references/status-and-residuals.md`）。本 skill 只承载**编写约定与生命周期规则**，不重复字段全文。
+Read `mstar-harness-core` first. Paths → `mstar-conventions`; field semantics → `mstar-artifacts/references/status-and-residuals.md`.
 
 ## Scope
 

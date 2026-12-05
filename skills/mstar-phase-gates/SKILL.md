@@ -5,7 +5,7 @@ description: Spec-Driven 双阶段门禁：Prepare（specify→clarify→plan）
 
 ## Load order（必读顺序）
 
-**首次 Read 本 skill 前：必须先 Read `mstar-harness-core`（SKILL.md）。** `{PLAN_DIR}` / plan 文件落盘见 **`mstar-conventions`**。冲突时 **以 `mstar-harness-core` 为准**。
+Read `mstar-harness-core` first. `{PLAN_DIR}` and plan-file placement → `mstar-conventions`.
 
 ## 适用范围：`lead` only
 
