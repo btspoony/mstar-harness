@@ -8,6 +8,24 @@ Package-specific histories: [`packages/cli/CHANGELOG.md`](packages/cli/CHANGELOG
 
 ## [Unreleased]
 
+## [5.3.1] - 2026-12-05
+
+### Changed
+
+- Added a **versioned bridge runbook** for a legacy schema-18 combined store: published `5.0.0`/`5.0.1`/`5.1.0` are the bridge line, `5.2.0` and later refuse the store, and the 4.x line has no collaboration publisher. It gives the exact order — consistent backup, upgrade on an isolated copy, read-only preflight, single-row cleanup on that copy only, plan/apply/activate, manifest review, retain the original, adopt, upgrade, move the intermediate store aside, `store init`, readback.
+- Added a **read-only preflight and classification**: a foreign-key blocker confined to disposable execution tables is removed as one named row on a copy (`changes() == 1`, no count delta elsewhere, zero FK violations, `integrity_check` ok); a collaboration or unknown blocker is never cleaned. Whole-copy verification at activation stays strict.
+- Changed `store.schema-unsupported`, `collaboration.stale-binding`, `collaboration.cutover-conflict`, `collaboration.backup-incomplete` and `store init --discard-legacy` refusals to name the **next supported action**: the bridge line, `store collaboration adopt`, the isolated cleanup, or a plain `mstar store init`.
+- Changed `store collaboration adopt` to bind a lane at **any supported generation**, so a lane an earlier release published is adopted and then upgraded; provenance, scope, lineage and claim checks are unchanged.
+- Changed `store init --discard-legacy` to admit an ACTIVE lane whose active cutover publication describes the live generation, so file-era inputs left after the schema-18 bridge are moved to `retired-legacy/<epoch>/` and recorded in `legacy_input_retirement` without being imported into the lane.
+
+### Removed
+
+- Removed the **unused bindings left after the v5.3.0 refactors**: seven import specifiers in the UI overview view-model (`IterationDTO`, `IterationGateStep`, `gateStepPosition`, `gateSteps`, `GateStepId`, `GateStepPosition`, `iterationGateStep`) and the unused `n` parameter of the zh `plansLabel`, the dead `resolvedGeneration` local in the commands `local` family with the unused `call` / `field` parameters of `rowNext` and `redact`, `selectionErrorState`'s unused `harnessDir` parameter in the dsh catalog, and the dead `corpusGroups` / `started` locals in the judgment evaluator. Call sites updated; no behaviour changes.
+
+### Version alignment
+
+- Bump monorepo root, `@mstar-harness/opencode`, `@mstar-harness/opencode-v2`, `@mstar-harness/cli`, `@mstar-harness/engine`, `@mstar-harness/dsh`, Cursor/Codex/Kimi/ZCode/omp/Claude plugin manifests, the portable Agent Plugins manifest, and both marketplace manifests: **→ 5.3.1**.
+
 ## [5.3.0] - 2026-12-05
 
 ### Changed
