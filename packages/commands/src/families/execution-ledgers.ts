@@ -58,7 +58,7 @@ import { redactSessionIds } from "../session-redaction.js";
 import { refusalEnvelope } from "../envelope.js";
 import { decodeInputDiagnostics } from "../input-diagnostics.js";
 import { engineErrorFacts } from "./family-refusal.js";
-import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
+import type { CommandDefinition, CommandEnvelope } from "../types.js";
 
 const APPEND_ID = "workflow-note.append";
 const COVERAGE_ID = "workflow-note.coverage";
