@@ -12,4 +12,4 @@ input: "[quick|deep] [category|simplify|branch|next|roadmap]"
 - Boot: `drt` → `mstar-harness-core` → `references/entry-contract.md` → `mstar-roles` → `references/code-reviewer.md` → `mstar-audit` → `mstar-host` → active host reference (invoke capability)
 - Exit: report
 
-Procedure → skill `mstar-audit` → `command-entries` § `amazing-audit`; fallback: read `skills/mstar-audit/references/command-entries.md` from the installed plugin/repo.
+Procedure → skill `mstar-audit` → `command-entries/amazing-audit`; fallback: read `skills/mstar-audit/references/command-entries/amazing-audit.md` from the installed plugin/repo.

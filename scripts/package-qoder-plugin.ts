@@ -45,7 +45,8 @@ export function qoderSkillDocument(file: string, source: string): string {
   if (file === "skills/mstar-harness-core/SKILL.md") {
     result = replaceRequired(result, /^\| `mstar-host` \| .*$/m, "| `mstar-host` | Qoder 宿主适配（`mstar-host/references/qoder.md` / `parallel-dispatch.md`） |");
   } else if (file === "skills/mstar-roles/references/project-manager.md") {
-    result = replaceRequired(result, /^\| Iteration or host-hook anchor \|.*$/m, "| Iteration or host-hook anchor | `mstar-iteration`; Qoder declares no native host-hook action. |");
+    result = replaceRequired(result, /^\| Iteration lifecycle \|.*$/m, "| Iteration lifecycle | `mstar-iteration` |");
+    result = replaceRequired(result, /^\| Host-hook anchor \|.*$/m, "| Host-hook anchor | Qoder declares no native host-hook action. |");
   } else if (file === "skills/mstar-roles/references/project-manager/operating-contract.md") {
     result = result.replace(" (dsh Agent Teams board protocol → **`mstar-host`** → `mstar-host/references/dsh-agent-teams.md`)", "");
   } else if (file === "skills/mstar-iteration/references/phase-1-prepare.md") {
@@ -78,7 +79,7 @@ export function qoderSkillDocument(file: string, source: string): string {
   } else if (file === "skills/mstar-audit/references/pr-review.md") {
     result = result.replace(" (omp: the seat's card / `read agent://<id>`; a result that already reached the main agent is a completion whatever the card says)", " (a result that reached the main agent is complete)");
     result = replaceRequired(result, /^\*\*Host difference\*\* — nudging needs .*$/m, "**Host difference** — nudge a running seat only when the current Qoder session exposes a supported message operation. Otherwise keep the tier, shared cap and remaining budget in the dispatch prompt, and read overrun declarations from the returned result.");
-  } else if (file === "skills/mstar-audit/references/command-entries.md") {
+  } else if (file === "skills/mstar-audit/references/command-entries/amazing-pr-review.md") {
     result = result.replace("; on dsh, the `deep` tier's seats run the native `workflow` script `mstar-pr-seats` → `mstar-host/references/dsh-workflow-scripts.md` §3", "");
   } else if (file === "skills/mstar-iteration/references/pr-helper-discovery.md") {
     result = replaceRequired(result, /^\| `babysit` \/ `\*-babysit` \|.*$/m, "| `babysit` / `*-babysit` | Discover available skills by name through the Qoder session. |");

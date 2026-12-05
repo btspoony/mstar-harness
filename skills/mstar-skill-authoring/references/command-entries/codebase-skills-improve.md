@@ -1,6 +1,6 @@
-# Skill-authoring command entry
+# `codebase-skills-improve` command entry
 
-## `codebase-skills-improve`
+The method remains in `mstar-skill-authoring/references/agent-text-ablation.md`.
 
 Input: `[path|subsystem] [dry-run]`. Inventory claims first; no token means the repository's agent-facing text. `dry-run` publishes the claim inventory with carrier classes and gaps, then stops with no edits, ADR write or claimed byte result.
 

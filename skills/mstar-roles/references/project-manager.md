@@ -11,9 +11,12 @@ The Boot chain loads the startup kernel: `mstar-harness-core` → `mstar-harness
 | QC dispatch / findings | `mstar-review-qc`; `references/project-manager/operating-contract.md` § Non-Bypass Constraints / PM-Specific NEVER Rules / QC / Findings / Plan Lifecycle |
 | PM Acceptance | `references/project-manager/acceptance.md` |
 | Parallel implement or checkout alignment | `mstar-branch-worktree` |
-| Iteration or host-hook anchor | `mstar-iteration`; `mstar-host/references/host-session-contract.md` § Host hooks; active host runtime reference (omp: `mstar-host/references/omp-runtime.md`) |
+| Iteration lifecycle | `mstar-iteration` |
+| Host-hook anchor | `mstar-host/references/host-session-contract.md` § Host hooks; active host runtime reference (omp: `mstar-host/references/omp-runtime.md`) |
 | CLI command or refusal | `mstar-use-cli` |
 | CLI / plugin version drift | `mstar-harness-core/references/execution-contract.md` § Version alignment |
+
+This table is the action-load correctness control referenced by the ADR; each row names the owning reference.
 
 **Not required:** `mstar-coding-behavior` for orchestration-only PM work.
 

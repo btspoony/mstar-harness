@@ -20,7 +20,7 @@ Morning Star uses a **startup kernel plus action-scoped references**.
 - Leaf audit and plan/documentation contracts load only for those assignment modes.
 - Mechanical path rules use `mstar path resolve` and engine resolvers as their executable carrier; detailed `.mstarc`, corpus candidate chains and the engine-absent fallback live in `mstar-conventions/references/path-resolution.md`.
 - Repeated `Load order` boilerplate is collapsed to core-first plus action-specific prerequisites; the lead/direct Boot chain remains owned only by `mstar-harness-core/references/entry-contract.md`.
-- Command files are thin entry shims of at most ten body lines; command-specific arguments, execution notes and report shapes live in owning `references/command-entries.md` files or the named method section. Each pointer names the owning skill and an installed-tree fallback for text-only hosts.
+- Command files are thin entry shims of at most ten body lines; each command has one self-contained `references/command-entries/<command>.md` under its owning skill (or the named single-command method section). Each pointer names the owning skill and an installed-tree fallback for text-only hosts.
 - Lifecycle loops, state transitions, Done ownership, merge policy and host-hook semantics are unchanged.
 
 The old section titles remain concise navigation anchors where callers cite them; each anchor points to the canonical reference rather than duplicating the contract.
@@ -35,7 +35,7 @@ The old section titles remain concise navigation anchors where callers cite them
 ## Consequences
 
 - Startup bytes fall substantially while the canonical corpus retains the same obligations.
-- A task can pay an extra navigation hop before operational detail. The action-load tables and exact section pointers make that hop explicit.
-- Under-loading is possible if an entry omits a trigger. Static closure/reference checks and the action-load tables are the correctness controls; paired model evaluation remains the efficacy control.
+- A task can pay an extra navigation hop before operational detail. The action-load table in `mstar-roles/references/project-manager.md` § Morning Star Skills (Required Reading) and exact file pointers make that hop explicit.
+- Under-loading is possible if an entry omits a trigger. Static closure/reference checks and that action-load table are the correctness controls; paired model evaluation remains the efficacy control.
 - Model efficacy is **insufficient evidence** until the evaluation harness materializes distinct arms. Passing lint establishes correctness only.
 - Future startup additions must place a rule in the kernel only when every entry needs it; otherwise the rule belongs in an action-scoped reference with a named trigger.

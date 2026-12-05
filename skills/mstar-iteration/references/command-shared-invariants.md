@@ -1,10 +1,10 @@
 # Iteration 命令共享 invariants + preflight
 
-本文件是 `commands/iteration-*.md`（`iteration-start` / `iteration-drive` / `iteration-loop`）**重叠内容**的单一共享副本（SSOT）。**只收录出现在 ≥2 个命令中的行**；命令专属内容迁入 **`references/command-entries.md`**，命令正文只保留 Entry 与一行指针：
+本文件是 `commands/iteration-*.md`（`iteration-start` / `iteration-drive` / `iteration-loop`）**重叠内容**的单一共享副本（SSOT）。**只收录出现在 ≥2 个命令中的行**；命令专属内容迁入 **`references/command-entries/`**，命令正文只保留 Entry 与一行指针：
 
-- `iteration-start` interactive direction lock、Plan-mode Phase 1、`pause` 与 report — command-entries § `iteration-start`
-- `iteration-loop` no-grill-me、autonomous todo、scale 与 report — command-entries § `iteration-loop`
-- `iteration-drive` no-args、resume recovery、merge authorization 与 report — command-entries § `iteration-drive`
+- `iteration-start` interactive direction lock、Plan-mode Phase 1、`pause` 与 report — `command-entries/iteration-start.md`
+- `iteration-loop` no-grill-me、autonomous todo、scale 与 report — `command-entries/iteration-loop.md`
+- `iteration-drive` no-args、resume recovery、merge authorization 与 report — `command-entries/iteration-drive.md`
 
 命令正文经一行指针引用本文件，不重复定义以下 invariants / preflight / todos / STOP。
 

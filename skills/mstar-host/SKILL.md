@@ -27,7 +27,7 @@ Cursor routing-eval (`.cursor/skills/mstar-routing-eval/`) is regression tooling
 
 ## Command text fallback
 
-A host may deliver command Markdown as request text without command discovery. Load the named owning skill, then follow the command's exact reference pointer; if skill loading is unavailable, read that named file from the installed plugin/repo (for example `skills/<owner>/references/command-entries.md` or `skills/<owner>/SKILL.md`). If neither is readable, stop and name the missing procedure; never infer it from the command title.
+A host may deliver command Markdown as request text without command discovery. Load the named owning skill, then follow the command's exact reference pointer; if skill loading is unavailable, read that named file from the installed plugin/repo (for example `skills/<owner>/references/command-entries/<command>.md` or `skills/<owner>/SKILL.md`). If neither is readable, stop and name the missing procedure; never infer it from the command title.
 
 ## Detect active host
 
