@@ -6,6 +6,17 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [5.3.1] - 2026-12-05
+
+### Removed
+
+- Removed the **dead remote-outbox helper and unused internal parameters**: `issueRefOfIntent` (zero references), the never-built `reconciled` recovery command in `collaboration-store.ts`, and the unused `projectId` / `root` / `branches` / `context` parameters of `adoptionSubject`, `readDocumentFile`, `chooseBranch` and `resumeInterruptedBackup` (each updated at its call sites). No behaviour changes.
+- Removed the **unreferenced coordination exports left by the FILE-route retirement**: `integrationProof` and its `IntegrationProof` result type in `coordination.ts`, plus `allowedOperations`, `assertPlanAddress` and `missingDecision` (with their private operation-name constants) in `coordination-transitions.ts`. None is imported anywhere in the workspace or reachable from the engine package entry points; the ACTIVE route proves integration from its own coordination path. No behaviour changes.
+
+- Version alignment with harness **5.3.1**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **5.3.1**.
+
 ## [5.3.0] - 2026-12-05
 
 ### Removed

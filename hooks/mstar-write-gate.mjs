@@ -8005,6 +8005,8 @@ var init_store_migrate = __esm(() => {
   HISTORY_ONLY_ABSENT_FIELDS = ["tracking", "target"];
 });
 var StoreActivationError;
+var RecoveryPointStructureError;
+var RecoveryPointInconsistentError;
 var DECLINE_KEYS;
 var EFFECT_KEYS;
 var CONSUMER_KINDS;
@@ -8025,6 +8027,22 @@ var init_store_activation = __esm(() => {
       super(`[${code}] ${message}`);
       this.name = "StoreActivationError";
       this.code = code;
+    }
+  };
+  RecoveryPointStructureError = class RecoveryPointStructureError extends StoreActivationError {
+    constructor(message) {
+      super("store.activation-stale", message);
+      this.name = "RecoveryPointStructureError";
+    }
+  };
+  RecoveryPointInconsistentError = class RecoveryPointInconsistentError extends StoreActivationError {
+    check;
+    violations;
+    constructor(check, message, violations = []) {
+      super("store.activation-stale", message);
+      this.name = "RecoveryPointInconsistentError";
+      this.check = check;
+      this.violations = violations;
     }
   };
   DECLINE_KEYS = ["at", "code", "details", "message"];
@@ -8048,6 +8066,16 @@ var init_store_activation = __esm(() => {
 var SOURCE_SCHEMA_FLOOR;
 var LIVE_SESSION_STATES;
 var LEDGER_COLUMNS;
+var BACKUP_ROWS_RECOVERY;
+var BACKUP_GENERATION_RECOVERY;
+var BACKUP_DISPOSABLE_ROW_RECOVERY;
+var BACKUP_SOURCE_CORRUPT_RECOVERY;
+var BACKUP_RETAINED_DISPOSABLE_ROW_RECOVERY;
+var BACKUP_REPLACE_IMAGE_RECOVERY;
+var BACKUP_FRESH_UNREADABLE_RECOVERY;
+var BACKUP_RETAINED_UNREADABLE_RECOVERY;
+var BACKUP_FRESH_STRUCTURE_RECOVERY;
+var BACKUP_RETAINED_STRUCTURE_RECOVERY;
 var SOURCE_PROJECT_COLUMNS;
 var init_collaboration_cutover = __esm(() => {
   init_collaboration_identity();
@@ -8058,6 +8086,16 @@ var init_collaboration_cutover = __esm(() => {
   SOURCE_SCHEMA_FLOOR = MIGRATIONS[MIGRATIONS.length - 1].version;
   LIVE_SESSION_STATES = { active: true, suspended: true };
   LEDGER_COLUMNS = ["operation_id", "request_hash", "result_json", "committed_at"];
+  BACKUP_ROWS_RECOVERY = "Replace the retained image with one that holds the reviewed counts and digest, then resume the same activate; " + "the reviewed source and manifest must stay unchanged. If the source itself moved since review, the image cannot " + "be rebuilt from it: preserve the retained claim and every artifact and reconcile the claim through the schema-18 " + "bridge section of docs/migration-5.0.md; do not plan, apply or activate a new manifest while the claim exists.";
+  BACKUP_GENERATION_RECOVERY = "Replace that image, or move it aside so the same activate takes a fresh pre-fence point, from the SAME unchanged " + "reviewed source; a combined source has no other image to offer.";
+  BACKUP_DISPOSABLE_ROW_RECOVERY = "The unverified snapshot was removed; clean exactly the execution row this diagnostic names on the reviewed source " + "itself, with the guarded procedure in the schema-18 bridge section of docs/migration-5.0.md: prove the violation " + "is confined to that disposable row, delete it, and require foreign_key_check to return no rows. Then rerun the " + "SAME manifest activate; the retained claim is reused and the manifest stays valid because execution rows are " + "outside the collaboration projection and digest. Never change a collaboration row or build a new manifest for " + "this cause.";
+  BACKUP_SOURCE_CORRUPT_RECOVERY = "The unverified snapshot taken for this attempt was removed and SQLite refused it, so the source itself fails " + "consistency. Preserve the retained claim and every artifact and stop: escalate with the schema-18 bridge section " + "of docs/migration-5.0.md. Do not take another snapshot, clean source rows, or build a new manifest while the " + "claim exists.";
+  BACKUP_RETAINED_DISPOSABLE_ROW_RECOVERY = "Do not delete a source row from image evidence alone: the image diagnostic only selects this recovery, while " + "eligibility and the row's identity come from the read-only preflight on the isolated source in the schema-18 " + "bridge section of docs/migration-5.0.md. Follow exactly the outcome that preflight reports: (1) source clean - " + "move the failed image aside only if it still exists, then rerun the SAME manifest activate; (2) exactly one " + "disposable execution violation - clean exactly the row the preflight names with the guarded procedure, move the " + "failed image aside only if it still exists, then rerun the SAME manifest activate (execution rows are outside the " + "collaboration projection and digest, so the manifest stays valid); (3) anything else - preserve the image, the " + "retained claim and every artifact and stop: escalate with that section, and do not move the image, retry the " + "snapshot, clean source rows or build a new manifest while the claim exists.";
+  BACKUP_REPLACE_IMAGE_RECOVERY = "Replace the retained image with a fresh snapshot of the SAME unchanged reviewed source and manifest, then resume " + "the same activate; this cause never authorizes cleaning source rows. If a fresh snapshot of the unchanged source " + "fails the same check, the source itself is corrupt: preserve the retained claim and every artifact and escalate " + "with the schema-18 bridge section of docs/migration-5.0.md; do not plan, apply or activate a new manifest while " + "the claim exists.";
+  BACKUP_FRESH_UNREADABLE_RECOVERY = "The refusal does not conclude the source is corrupt: fix the access or identity cause named above and rerun the " + "same activate so a fresh snapshot is taken from the SAME unchanged reviewed source. Do not clean source rows or " + "build a new manifest while the retained claim exists.";
+  BACKUP_RETAINED_UNREADABLE_RECOVERY = "The refusal does not conclude the source is corrupt: replace the retained image only with a fresh snapshot of the " + "SAME unchanged reviewed source and resume the same activate. Do not clean source rows or build a new manifest " + "while the retained claim exists.";
+  BACKUP_FRESH_STRUCTURE_RECOVERY = "The source itself fails the schema or authority-table check, so a new snapshot of the same source cannot succeed. " + "Preserve the retained claim and every artifact and stop: escalate with the bridge and schema evidence named by " + "the schema-18 bridge section of docs/migration-5.0.md. Do not rerun the activate, clean rows, or build a new " + "manifest while the claim exists.";
+  BACKUP_RETAINED_STRUCTURE_RECOVERY = "The image does not carry this build's schema ledger or a required authority table. Inspect the same source with " + "the read-only preflight in the schema-18 bridge section of docs/migration-5.0.md: replace the image only when " + "the source is structurally valid; otherwise preserve the retained claim and every artifact and escalate. The " + "image alone does not prove the source corrupt, and do not clean rows or build a new manifest while the claim " + "exists.";
   SOURCE_PROJECT_COLUMNS = [
     "id",
     "title",
@@ -9801,8 +9839,6 @@ var init_workflow = __esm(() => {
   };
 });
 var IMPLEMENTED_OPERATIONS;
-var OPERATION_NAMES;
-var NON_COMPLETION_OPERATIONS;
 var PROGRESS_TRANSITIONS;
 var init_coordination_transitions = __esm(() => {
   init_coordination_write();
@@ -9816,8 +9852,6 @@ var init_coordination_transitions = __esm(() => {
     "residual-close": true,
     complete: true
   };
-  OPERATION_NAMES = Object.keys(IMPLEMENTED_OPERATIONS);
-  NON_COMPLETION_OPERATIONS = OPERATION_NAMES.filter((operation) => operation !== "complete");
   PROGRESS_TRANSITIONS = {
     Todo: ["InProgress", "Blocked"],
     InProgress: ["InProgress", "Blocked", "InReview"],
@@ -10196,11 +10230,11 @@ function retentionPrecondition(db) {
   try {
     held = heldCollaborationTables(db);
   } catch {
-    return "This store's collaboration rows could not be inspected: preserve the file and publish its collaboration lane " + "with the release that wrote the store before removing it.";
+    return "This store's collaboration rows could not be inspected: preserve this file and its -wal/-shm sidecars, " + "publish its collaboration rows through the published 5.1.0 bridge and verify that handoff before moving " + "them aside.";
   }
   if (held.length === 0)
     return null;
-  return `This store still holds the collaboration rows ${held.join(", ")}, and the issues, milestones and projects they ` + `record exist only in this file: publish the collaboration lane with the release that wrote the store and verify ` + `that handoff before removing the file.`;
+  return `This store still holds the collaboration rows ${held.join(", ")}, and the issues, milestones and projects they ` + `record exist only in this file: that handoff must be verified against the activated manifest before this file ` + `and its -wal/-shm sidecars are moved aside.`;
 }
 function validateAppliedMigrations(applied, migrations = MIGRATIONS, db) {
   if (applied.length === 0) {
@@ -10219,7 +10253,7 @@ function validateAppliedMigrations(applied, migrations = MIGRATIONS, db) {
       for (const migration of migrations)
         if (migration.version > supportedMax)
           supportedMax = migration.version;
-      const recovery = `Execution schema is disposable and the catalog was removed, so this earlier generation is not upgraded. ` + `Recover work items from Git and collaboration, then initialize a fresh execution store.`;
+      const recovery = OTHER_GENERATION_RECOVERY;
       const retention = retentionPrecondition(db);
       const recoveryText = retention === null ? recovery : `${recovery} ${retention}`;
       throw new StoreError("store.schema-unsupported", `The store records schema version ${row.version} as "${row.name}", but this build's version ${row.version} is ` + `"${compiled.name}". ${recoveryText} ` + `(highest applied ${highestApplied}, supported 1..${supportedMax}; nothing was modified.)`, {
@@ -10240,7 +10274,7 @@ function validateAppliedMigrations(applied, migrations = MIGRATIONS, db) {
       for (const migration of migrations)
         if (migration.version > supportedMax)
           supportedMax = migration.version;
-      const recovery = row.version > supportedMax ? "Upgrade the harness to read this store." : "Execution schema is disposable and this build compiles no migration for that generation, so it is not " + "upgraded. Recover work items from Git and collaboration, then initialize a fresh execution store.";
+      const recovery = row.version > supportedMax ? "Upgrade the harness to read this store." : OTHER_GENERATION_RECOVERY;
       const retention = retentionPrecondition(db);
       const recoveryText = retention === null ? recovery : `${recovery} ${retention}`;
       throw new StoreError("store.schema-unsupported", `The store's highest applied schema version is ${highestApplied}, this build supports versions 1..${supportedMax}, ` + `and the first unsupported migration is ${row.version}. ${recoveryText} Nothing was modified.`, {
@@ -10671,6 +10705,7 @@ values (1, null, 1, null, null, strftime('%Y-%m-%dT%H:%M:%fZ','now'), 'unavailab
 var MIGRATIONS;
 var BASE_AUTHORITY_TABLE_NAMES;
 var EXECUTION_TABLE_NAMES;
+var OTHER_GENERATION_RECOVERY;
 var COLLABORATION_HELD_TABLES;
 var READ_OPEN_ATTEMPTS = 5;
 var READ_OPEN_BACKOFF_MS = 5;
@@ -10722,6 +10757,7 @@ var init_store_db = __esm(() => {
     "execution_inputs",
     "execution_operations"
   ];
+  OTHER_GENERATION_RECOVERY = "Execution schema is disposable and the catalog was removed, so this generation is not upgraded in place. " + "When it still holds collaboration rows, publish them through the published 5.1.0 bridge as the schema-18 " + "bridge section of docs/migration-5.0.md describes, and verify the activated manifest. Then move this store.db " + "and its -wal/-shm sidecars aside without deleting them, and initialize the fresh execution store with " + "mstar store init --harness <abs>.";
   COLLABORATION_HELD_TABLES = [
     "issues",
     "occurrences",
@@ -10837,6 +10873,10 @@ function assertCurrentSchema(db, dbPath) {
   assertInventory(db, dbPath, COLLABORATION_TABLES, COLLABORATION_CURRENT_COLUMNS, true);
   assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH);
 }
+function assertRemoteBatchSchema(db, dbPath) {
+  assertInventory(db, dbPath, COLLABORATION_TABLES, COLLABORATION_V9_COLUMNS, true);
+  assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH);
+}
 function assertBatchStateSchema(db, dbPath) {
   assertInventory(db, dbPath, COLLABORATION_TABLES, COLLABORATION_V10_COLUMNS, true);
   assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH);
@@ -10878,6 +10918,8 @@ function assertVersionInventory(db, dbPath, version) {
     assertCurrentSchema(db, dbPath);
   else if (inventory === COLLABORATION_V10_COLUMNS)
     assertBatchStateSchema(db, dbPath);
+  else if (inventory === COLLABORATION_V9_COLUMNS)
+    assertRemoteBatchSchema(db, dbPath);
   else if (inventory === COLLABORATION_V8_COLUMNS)
     assertCatalogHomeSchema(db, dbPath);
   else if (inventory === COLLABORATION_V7_COLUMNS)
@@ -11112,6 +11154,8 @@ function collaborationInventoryOf(version) {
     return COLLABORATION_V7_COLUMNS;
   if (version < COLLABORATION_REMOTE_BATCH_SCHEMA.version)
     return COLLABORATION_V8_COLUMNS;
+  if (version < COLLABORATION_BATCH_STATE_SCHEMA.version)
+    return COLLABORATION_V9_COLUMNS;
   if (version < COLLABORATION_CATALOG_FREE_SCHEMA.version)
     return COLLABORATION_V10_COLUMNS;
   return COLLABORATION_CURRENT_COLUMNS;
@@ -12158,6 +12202,7 @@ var COLLABORATION_V5_ROUTE_COLUMNS;
 var COLLABORATION_V6_COLUMNS;
 var COLLABORATION_V7_COLUMNS;
 var COLLABORATION_V8_COLUMNS;
+var COLLABORATION_V9_COLUMNS;
 var COLLABORATION_V10_COLUMNS;
 var COLLABORATION_CURRENT_COLUMNS;
 var COLLABORATION_KEY_LAYOUT_V2;
@@ -12628,7 +12673,7 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
       "source_hash"
     ]
   };
-  COLLABORATION_V10_COLUMNS = {
+  COLLABORATION_V9_COLUMNS = {
     ...COLLABORATION_V8_COLUMNS,
     remote_outbox: [...COLLABORATION_V8_COLUMNS.remote_outbox, "batch_id", "migration_key"],
     remote_outbox_batches: [
@@ -12642,9 +12687,12 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
       "as_of",
       "item_count",
       "from_index",
-      "admitted_at",
-      "state"
+      "admitted_at"
     ]
+  };
+  COLLABORATION_V10_COLUMNS = {
+    ...COLLABORATION_V9_COLUMNS,
+    remote_outbox_batches: [...COLLABORATION_V9_COLUMNS.remote_outbox_batches, "state"]
   };
   COLLABORATION_CURRENT_COLUMNS = {
     ...COLLABORATION_V10_COLUMNS,

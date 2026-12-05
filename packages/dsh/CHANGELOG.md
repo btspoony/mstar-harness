@@ -6,6 +6,16 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [5.3.1] - 2026-12-05
+
+### Removed
+
+- Removed the **unused bindings left after the v5.3.0 refactors**: seven import specifiers in the UI overview view-model (`IterationDTO`, `IterationGateStep`, `gateStepPosition`, `gateSteps`, `GateStepId`, `GateStepPosition`, `iterationGateStep`) and the unused `n` parameter of the zh `plansLabel`, the dead `resolvedGeneration` local in the commands `local` family with the unused `call` / `field` parameters of `rowNext` and `redact`, `selectionErrorState`'s unused `harnessDir` parameter in the dsh catalog, and the dead `corpusGroups` / `started` locals in the judgment evaluator. Call sites updated; no behaviour changes.
+
+- Version alignment with harness **5.3.1**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **5.3.1**.
+
 ## [5.3.0] - 2026-12-05
 
 ### Removed
