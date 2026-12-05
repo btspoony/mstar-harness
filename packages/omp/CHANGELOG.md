@@ -6,6 +6,20 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [5.3.0] - 2026-12-05
+
+### Changed
+
+- Raised the omp host baseline to @oh-my-pi/pi-coding-agent **19.4.4** in the root and @mstar-harness/omp devDependencies, and moved the optional omp peer to ^19.4.4 so the packaged-plugin smoke test validates against the host range the package declares. bun.lock re-resolves the @oh-my-pi/* stack to 19.4.4. No adapter change was required: 19.4.4 advertises no new breaking changes over the already-adopted 19.4.2 surface (OpenAI-compatible reasoning-field probe, TLS/EPROTO retry, OpenAI login fallback port, and Claude Code-mode diagnostics omission).
+
+### Removed
+
+- Removed the **unused imports** in the `dsh` client panel and gates (`destinations.tsx`, `PanelView.tsx`, `gates/catalog.ts`, `gates/status.ts`, `index.ts`), in `omp`'s model-handoff readiness, and in `judgment`'s evaluator scripts/runtime; the compiler reports no unused import in these files any more.
+
+- Version alignment with harness **5.3.0**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **5.3.0**.
+
 ## [5.2.1] - 2026-12-04
 
 ### Breaking
