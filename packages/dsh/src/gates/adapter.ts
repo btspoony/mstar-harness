@@ -325,7 +325,7 @@ export class DshHostAdapter extends Service implements HostAdapter {
       : undefined
     const { violations, writable } = await dispatchGateCore(this.config, harnessDir, text, assignmentSource, exec?.agent, hint, activeSource, { entries, planId, parseError: parse.parseError })
     if (exec !== undefined) {
-      violations.push(...await leaseGateViolations(harnessDir, exec, writable, assignmentSource, { entries, planId }, selectionHint, activeSource))
+      violations.push(...await leaseGateViolations(harnessDir, writable, assignmentSource, { entries, planId }, selectionHint, activeSource))
     }
     // Agent-flow ledger — the ONE recording point for both dispatch paths
     // (spec §2.1.1: this shared core sits behind the `tools/pre-execute`

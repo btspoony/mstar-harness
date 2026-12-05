@@ -952,7 +952,6 @@ export function PanelSeat(props: PanelSeatProps): React.ReactElement | null {
       ? { params: { project: detail.id, disposition: 'open', limit: '200', ...(assignableOffset === 0 ? {} : { offset: String(assignableOffset) }) } }
       : {}),
   })
-  const assignableAnswer = assignableView.state
   // see packages/dsh/src/client/panel/panel-shell.tsx - // A new project, an explicit retry, and the post-write reload all restart the
   // WHOLE walk from page 0 (a re-read of only the current page would leave the
   // earlier pages of another observation behind).
