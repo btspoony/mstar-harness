@@ -2595,8 +2595,6 @@ async function replaceDerivedLaneBelow(
       "`" + cli("outbox-abandon") + " --harness <abs> --operation " + operation + " --reason <text>`";
     const evidenced = (): string =>
       "`" + cli("outbox-receipt") + " --harness <abs> --input <file|->`";
-    const reconciled = (): string =>
-      "`" + cli("outbox-reconcile") + " --harness <abs> --input <file|->`";
     const rebuild = REMOTE_CACHE_REBUILD_ROUTE;
     const conflictStep = (repair: ConflictRepairHop): string => {
       if (repair.kind === "damaged") {

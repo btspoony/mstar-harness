@@ -1249,7 +1249,7 @@ export async function backupRepositoryStores(
           `was published.`,
       );
     }
-    return resumeInterruptedBackup(context, location, { manifestPath, claimPath, collaborationImagePath });
+    return resumeInterruptedBackup(location, { manifestPath, claimPath, collaborationImagePath });
   }
 
   const collaborationBefore = await liveCollaborationAuthority(context);
@@ -1339,7 +1339,6 @@ export async function backupRepositoryStores(
 }
 
 async function resumeInterruptedBackup(
-  context: StoreContext,
   location: CollaborationLocation,
   paths: { manifestPath: string; claimPath: string; collaborationImagePath: string },
 ): Promise<RepositoryBackupReceipt> {

@@ -298,7 +298,6 @@ function fewestBranch(branches: readonly (readonly z.core.$ZodIssue[])[]): reado
 function chooseBranch(
   path: readonly (string | number)[],
   raw: unknown,
-  branches: readonly (readonly z.core.$ZodIssue[])[],
 ): number | undefined {
   if (path.length === 0 || path[path.length - 1] === "link") {
     if (isObject(raw)) {
@@ -331,7 +330,7 @@ function flattenIssues(
     const path = [...base, ...normalizedPath(issue.path)];
     if (issue.code === "invalid_union") {
       const branches = Array.isArray(issue.errors) ? (issue.errors as readonly (readonly z.core.$ZodIssue[])[]) : [];
-      const choice = chooseBranch(path, valueAt(root, path), branches);
+      const choice = chooseBranch(path, valueAt(root, path));
       if (choice === undefined) {
         const raw = valueAt(root, path);
         const op = isObject(raw) ? raw.op : undefined;

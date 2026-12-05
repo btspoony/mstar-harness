@@ -1944,7 +1944,7 @@ function adoptionDocument(raw: unknown): AdoptionDocument {
   return { kind, issueRef: source.issueRef as string, source };
 }
 
-function adoptionSubject(adoption: AdoptionDocument, nativeTitle: string, projectId: string): Record<string, unknown> {
+function adoptionSubject(adoption: AdoptionDocument, nativeTitle: string): Record<string, unknown> {
   if (adoption.kind === "retain") {
     const source = adoption.source;
     return {
@@ -2068,7 +2068,7 @@ export async function prepareRemoteAdoption(context: StoreContext, request: Remo
   } else {
     parseIssuePayload("CaptureInput", { ...adoption.capture, projectId, title: native.nativeTitle });
   }
-  const subject = adoptionSubject(adoption, native.nativeTitle, projectId);
+  const subject = adoptionSubject(adoption, native.nativeTitle);
   return frozenIntent(await prepareRemoteIssueWrite(context, {
     projectId,
     operationId,
@@ -3204,15 +3204,6 @@ function batchIdOf(db: StoreDb, operationId: string): string | null {
     | { batch_id?: unknown }
     | undefined;
   return typeof row?.batch_id === "string" ? row.batch_id : null;
-}
-
-function issueRefOfIntent(db: StoreDb, operationId: string): string | null {
-  try {
-    const change = storedRequest(intentRow(db, operationId)).request.event.change;
-    return change.kind === "project-replace" ? null : change.issueRef;
-  } catch {
-    return null;
-  }
 }
 
 type LegacyReading = Readonly<{ body: unknown; legacy: boolean }>;
