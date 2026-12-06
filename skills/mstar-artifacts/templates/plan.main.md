@@ -94,13 +94,16 @@ Reuse unaffected evidence with its original range and applicability; do not repe
 
 ### Visual-evidence alternative (frontend plan, `ui_verification_mode: visual-e2e`)
 
-The plan's final task, run before the PR on the commit it ships:
+The plan's final task runs on the commit the PR will ship and completes before a PR exists:
 
 - [ ] Build and serve the changed surface locally and deterministically.
 - [ ] Run each named scenario; screenshot a simple display, record a short video for a flow.
 - [ ] Record per scenario build/ref, command, viewport/theme, expected result, actual result, outcome (`passed | failed | blocked`), artifact path.
-- [ ] Upload once and verify every URL before linking it: a temporary carrier issue (`gh issue create --attach`, read back with `gh issue view --json body`) while no PR exists, otherwise `gh pr edit|comment --attach` with the body or comment read back. The PR body carries the verified URLs under `## Visual evidence`; close the carrier issue once those links resolve, then delete the local artifacts (`mstar-phase-gates/references/ui-verification-mode.md`).
+- [ ] Upload once to a temporary carrier issue and keep only the URLs its body read-back shows (`gh issue create --attach`; `gh issue view --json body`).
+- [ ] Prepare the PR body's `## Visual evidence` section from those verified URLs; this plus the records above completes the task — no PR or pending upload is required.
 - [ ] A failing or indeterminate scenario is a finding or `Blocked`, never a silent downgrade to `unit-lint`.
+
+Delivery tail (after the PR exists): publish, verify the URLs, close the carrier, delete local artifacts — sequence, owner and recovery → `mstar-phase-gates/references/ui-verification-mode.md`.
 
 ## Plan self-review (PM before locked)
 
