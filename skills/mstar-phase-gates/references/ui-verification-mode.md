@@ -19,12 +19,12 @@ A plan's front matter carries `ui_verification_mode` with exactly one value. A f
 
 ## The final `visual-e2e` task
 
-The plan's last task runs on the commit the PR will ship and completes before a PR exists — never on a published PR:
+The plan's last task runs on the commit the PR will ship. Before initial publication it completes without a PR; when a published PR receives a push that invalidates a scenario, the same task recaptures on that PR's head — evidence never stays bound to an old head:
 
 1. Build and serve the changed surface locally and deterministically.
 2. Run each named scenario; capture a screenshot for a simple display and a short video for a flow.
 3. Record per scenario: build/ref, command, viewport and theme, expected result, actual result, outcome (`passed | failed | blocked`), artifact path.
-4. Upload once to a temporary carrier and keep only the URLs the read-back shows — the command's exit code is not the check: `gh issue create --attach <file>` on a carrier issue (or a comment on an owner-authorized one), then `gh issue view <n> --json body`.
+4. Upload once to a temporary carrier and keep only the URLs the read-back shows — the command's exit code is not the check: `gh issue create --attach <file>` on a new carrier issue or `gh issue edit <n> --attach <file>` on the existing one, then `gh issue view <n> --json body` reads the attachments it now holds.
 5. Prepare the PR body's `## Visual evidence` section from those verified URLs. Steps 3–5 are the task's completion evidence; acceptance never waits for a PR, a pending upload, or a link check.
 6. Bind evidence to the head and build that produced it; a later push that changes a verified surface recaptures the affected scenarios and refreshes the carrier and prepared section.
 
@@ -35,7 +35,7 @@ A scenario with no determinate result is `blocked` with the missing prerequisite
 The delivery step that publishes the PR owns the tail — the plan's final task does not:
 
 - Publish the prepared `## Visual evidence` section; for an iteration layer PR it rides the layer body.
-- Verify every URL in the published body (or the linked comment) resolves; repair a failed link with `gh pr edit|comment --attach` and a body refresh, or `Blocked`.
+- Verify every URL in the published body (or the linked comment) resolves; repair a failed link with `gh pr edit --attach` plus a body refresh, or `gh pr comment --attach` read back from `gh pr view --json comments`, or `Blocked`.
 - Close the carrier issue once those links resolve; the attachment assets persist.
 - Delete the local artifacts last.
 
