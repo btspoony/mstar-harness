@@ -30,7 +30,8 @@ Read `mstar-harness-core` first. `{PLAN_DIR}` and plan-file placement → `mstar
   - **Durable Roadmap Gate**：若本轮只做部分范围，plan 必须写明 roadmap（批次、依赖、暂缓项、owner/触发条件、最终完成定义）。只有一句“后续再做 / next plan”视为未通过 plan gate。
   - **Recall receipt（锁 plan 前）**：记录相关 knowledge/research 输入——复用与被否决策一并注明；无适用输入时**如实记空**。不做全库扫描、不发明知识；收据缺失不进入 plan lock。语义 → `mstar-artifacts/references/plan-workflow-lifecycle-contract.md`。
   - **ADR 落地（锁 plan 前）**：裁决 `clarify` 的每个 `ADR-candidate`——本轮不实施、须跨本轮存活 → 按 `proposed/TEMPLATE.md` 创建 `{ADR_DIR}/proposed/<class>/` 记录（写入承载本次交付的检出，`mstar path check` 语义），plan 引用路径；本轮实施 → 不在此落盘，`Done` 前经 `## Review Gate Summary` 的 `ADR: <path>` 行指向 `implemented/`（唯一 carrier → `mstar-artifacts/references/plan-files-and-reports.md`）；实施既有 `proposed/` 记录的变更在同一变更内按 lifecycle 提升为 `implemented/` 并让该行改指路径；被裁掉的候选不再记录。判据 → `mstar-doc-corpus/references/adr.md` § Proposed or implemented。
-- **开发 AC 审查**：锁 plan 前逐项退回把 live API/provider receipt、具名或已认证 host/account、安装后的 plugin/artifact、真实 browser/device、deployed environment 作为开发任务/验收门禁的条目；同轮改写为隔离 fixtures、单元/组件/集成测试或本地构建 CLI/MCP 的对应证明。另行显式授权的独立 operational/E2E workflow 可有自身真实场景，不倒灌开发 plan。此项为语义审查，不用关键词扫描充当机器 gate。
+- **开发 AC 审查**：锁 plan 前逐项退回把 live API/provider receipt、具名或已认证 host/account、安装后的 plugin/artifact、真机/已部署环境作为开发任务/验收门禁的条目；同轮改写为隔离 fixtures、单元/组件/集成测试或本地构建 CLI/MCP 的对应证明（前端 plan 的本地 `visual-e2e` 取证不属此类）。另行显式授权的独立 operational/E2E workflow 可有自身真实场景，不倒灌开发 plan。此项为语义审查，不用关键词扫描充当机器 gate。
+- **UI 验证模式**：plan 含 frontend 交付面时，front matter 必须带 owner 在 Prepare 确认的 `ui_verification_mode`（`visual-e2e` | `unit-lint`）与 `ui_verification_confirmation: owner-confirmed`；非前端写 `N/A`。缺失不得锁 plan；声明、最终取证 task 与本地/外部边界 → **`references/ui-verification-mode.md`**。
 
 ### B. Execute：`plan(locked) → tasks → implement`
 
@@ -93,6 +94,7 @@ per-plan Done 是 per-plan 的闭环终点；compound 是每个 **development pl
 9. 若中途出现 plan drift，是否先回写再继续？
 10. 实现说明中是否体现"最小耐久切片 + 手术式改动 + 可验证检查"？
 11. 每个任务是否满足容量判据：声明 Effort band、单轮闭合其 Files 与验证门、写明 split point（Task shape / session fit → `mstar-artifacts/references/plan-quality-bar.md` item 7）？
+12. 含 frontend 交付面的 plan 是否带 owner 确认的 `ui_verification_mode`（非前端写 `N/A`）？
 
 **任一项为「否」时，`Gate decision` 必须是 `blocked`**。
 
@@ -107,7 +109,7 @@ per-plan Done 是 per-plan 的闭环终点；compound 是每个 **development pl
 - Prepare 阶段证据：问题定义、歧义结论、plan 链接。
 - Execute 阶段证据：tasks 清单、实现自检、审查/验证证据。
 - 结论证据：不得仅写"done"，必须可复核（命令、输出、截图或复现步骤）。
-- **证据与变更同层。** 单测/集成测试是 plan task 的默认证据；**开发 plan** 中，真实浏览器、真机、安装/部署 E2E **不写成 task，也不构成任何 gate 的证据义务**——各层自行测试，缺环境如实记为未验证。这类验证的**唯一**落点是用户显式请求的独立 `mstar-e2e` workflow：该 workflow 自身以 plan 注册并承载命名场景，是此边界的合法例外（授权来源见 `mstar-harness-core` § 定向执行与验证边界）。issue/需求/验收文本中出现的端到端场景**不构成**在开发 plan 中加 task 的授权。
+- **证据与变更同层。** 单测/集成测试是 plan task 的默认证据；**开发 plan** 中，真机、部署 E2E、live provider、具名/已认证账号、安装产物 **不写成 task，也不构成任何 gate 的证据义务**——各层自行测试，缺环境如实记为未验证。这类验证的**唯一**落点是用户显式请求的独立 `mstar-e2e` workflow：该 workflow 自身以 plan 注册并承载命名场景，是此边界的合法例外（授权来源见 `mstar-harness-core` § 定向执行与验证边界）。issue/需求/验收文本中出现的端到端场景**不构成**在开发 plan 中加 task 的授权；前端 plan 的 `visual-e2e` 本地取证 task 由该 plan 的声明授权，**不是**这类验证 → **`references/ui-verification-mode.md`**。
 
 ## Workflow
 
@@ -116,6 +118,7 @@ Prepare（specify→clarify→plan，意图/clarify/Roadmap/Recall）→ lock �
 ## References
 
 - plan 文件落盘与路径符号 → **`mstar-conventions`**
+- UI 验证模式（声明、最终 visual 取证 task、本地/外部边界）→ **`references/ui-verification-mode.md`**：写 plan 声明、编排前端最终取证或判定外部环境归属时打开
 - 多 task 默认 `execution_mode: sdd` 的 implement 波次 → **`mstar-sdd`**
 - QC / PM Acceptance 审查链与 residual 登记 → **`mstar-review-qc`**
 - Playbook vs Hotfix → **`references/playbook-vs-hotfix.md`**：选 Spec-Driven playbook 还是 Hotfix 例外路径、或读 Execute 阶段补充时打开

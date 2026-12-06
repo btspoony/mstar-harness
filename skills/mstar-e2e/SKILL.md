@@ -13,7 +13,7 @@ Read `mstar-harness-core` first. PM/executor role routes → `mstar-roles`; host
 
 This is an explicitly requested verification workflow, separate from development iterations and routine development acceptance. Trigger phrases include “run these E2E scenarios”, “verify on this device”, “check the installed deployment”, and `/amazing-e2e-check`. A UI diff, missing screenshot, failed unit test, or reviewer suggestion does not authorize it.
 
-External-dependency language in a development AC (live API, provider receipt, authenticated/named host or account, installed plugin/artifact, real browser/device, deployed environment) does not itself trigger this skill. Prepare rewrites that AC to isolated/local proof; only the user's separate explicit scenario authorization triggers real-environment verification.
+External-dependency language in a development AC (live API, provider receipt, authenticated/named host or account, installed plugin/artifact, a device, deployed environment) does not itself trigger this skill. Prepare rewrites that AC to isolated/local proof; only the user's separate explicit scenario authorization triggers real-environment verification. A development plan's owner-confirmed `visual-e2e` mode is local capture of that plan's own final task, not this workflow → **`mstar-phase-gates/references/ui-verification-mode.md`**.
 
 ## Workflow
 

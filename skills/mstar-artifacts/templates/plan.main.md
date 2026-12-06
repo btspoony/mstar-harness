@@ -5,6 +5,8 @@ execution: sdd
 working_branch: <branch that carries this plan's work>
 main_worktree_branch: <recorded residency of the primary checkout (main worktree) — PM observes and records before the lifecycle writes, then passes it unchanged in writable Assignments; never invented at check time, and never `branch.base` (that is a creation/merge anchor, not a residency fact)>
 delivery_kind: development
+ui_verification_mode: <visual-e2e | unit-lint | N/A — owner-confirmed in Prepare; visual-e2e or unit-lint for a frontend deliverable, N/A otherwise>
+ui_verification_confirmation: <owner-confirmed — required for visual-e2e and unit-lint; omit for N/A>
 status: Todo
 ---
 
@@ -20,9 +22,9 @@ status: Todo
 
 ## Global Constraints
 
-[Project requirements — version floors, naming, exact values — copied verbatim from spec. Every task includes them. Verification scope follows `mstar-harness-core` § 定向执行与验证边界: only changed behavior and direct contracts; no local full suites without explicit user permission. Never assign real-browser/device/installed-deployment E2E evidence as a task or a gate of a development plan; each layer proves itself with its own unit/integration tests. Real-environment verification lives only in a separately requested `mstar-e2e` workflow, whose named scenarios are that workflow's own plan rows.]
+[Project requirements — version floors, naming, exact values — copied verbatim from spec. Every task includes them. Verification scope follows `mstar-harness-core` § 定向执行与验证边界: only changed behavior and direct contracts; no local full suites without explicit user permission. A development plan never assigns device, deployed-environment, live-provider, authenticated-account or installed-artifact E2E as a task or a gate; each layer proves itself with its own unit/integration tests, and that real-environment verification lives only in a separately requested `mstar-e2e` workflow, whose named scenarios are that workflow's own plan rows. A frontend deliverable's owner-confirmed `ui_verification_mode` adds its declared local capture (`mstar-phase-gates/references/ui-verification-mode.md`).]
 
-Development AC boundary: [For every task, replace any requirement for live API/provider receipts, a named/authenticated host/account, installed plugin/artifact, real browser/device, or deployed-environment proof with isolated fixtures, unit/component/integration checks, or locally built CLI/MCP evidence. Record real-environment behavior as unverified when applicable; only a separately authorized operational/E2E workflow owns real scenarios.]
+Development AC boundary: [For every task, replace any requirement for live API/provider receipts, a named/authenticated host/account, installed plugin/artifact, a device, or deployed-environment proof with isolated fixtures, unit/component/integration checks, locally built CLI/MCP evidence, or the plan's declared local capture. Record real-environment behavior as unverified when applicable; only a separately authorized operational/E2E workflow owns real scenarios.]
 
 Edit attribution example (synthetic only): [local ignored record: `2026-01-01T00:00:00Z | editor-seat | unknown | example-iteration | docs/example.md`; use actual local edit time and observable model-or-`unknown` for real work. Plan QC checks the local record, never copies its real entries into this tracked template.]
 
@@ -90,6 +92,19 @@ Reuse unaffected evidence with its original range and applicability; do not repe
 - [ ] Record `Verification mode: scoped-check` with the complete fields from `mstar-sdd/references/file-handoffs.md` § Verification evidence; no fabricated test files or outputs.
 - [ ] Commit only the assigned files. Stop when these criteria are evidenced.
 
+### Visual-evidence alternative (frontend plan, `ui_verification_mode: visual-e2e`)
+
+The plan's final task runs on the commit the PR will ship: before initial publication it completes without a PR, and an invalidating push on an existing PR recaptures on that head:
+
+- [ ] Build and serve the changed surface locally and deterministically.
+- [ ] Run each named scenario; screenshot a simple display, record a short video for a flow.
+- [ ] Record per scenario build/ref, command, viewport/theme, expected result, actual result, outcome (`passed | failed | blocked`), artifact path.
+- [ ] Upload once to a temporary carrier issue and keep only the URLs its body read-back shows (`gh issue create --attach` or `gh issue edit --attach`; `gh issue view --json body`).
+- [ ] Prepare the PR body's `## Visual evidence` section from those verified URLs; this plus the records above completes the task — no PR or pending upload is required.
+- [ ] A failing or indeterminate scenario is a finding or `Blocked`, never a silent downgrade to `unit-lint`.
+
+Delivery tail (after the PR exists): publish, verify the URLs, close the carrier, delete local artifacts — sequence, owner and recovery → `mstar-phase-gates/references/ui-verification-mode.md`.
+
 ## Plan self-review (PM before locked)
 
 1. **Spec coverage:** every spec requirement maps to a task
@@ -97,6 +112,7 @@ Reuse unaffected evidence with its original range and applicability; do not repe
 3. **Type consistency:** names match across tasks
 4. **Capacity (task shape / session fit):** every task closes its declared Files and verification gates in one implementer round — effort band declared, split point named, budget pressure never shortens verification (`mstar-artifacts/references/plan-quality-bar.md` item 7)
 5. **Compile clusters:** tasks sharing a compile cluster are not split into different publication layers, and an undeclared cluster leaves layer shape to the build probe (`mstar-iteration/references/pr-stack.md`「Sizing」)
+6. **UI verification mode:** a frontend plan carries the owner-confirmed `ui_verification_mode` and, for `visual-e2e`, its final capture task; other plans declare `N/A` (`mstar-phase-gates/references/ui-verification-mode.md`)
 
 ## SDD runtime (ephemeral)
 

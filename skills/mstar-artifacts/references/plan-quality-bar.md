@@ -34,9 +34,9 @@ Before a plan is locked, verify every item:
 
 ### 2. Verification gates
 
-Each verification step names the changed behavior, exact scoped command and expected result, or reusable evidence with its applicability. Use only checks needed for this change; discovering a repository command does not make it a gate. Scope authority → `mstar-harness-core` § 定向执行与验证边界. Verification gates stay inside the change's own layer: a development plan's task never gates on real-browser, device, or installed-deployment E2E — that verification lives only in a separately requested `mstar-e2e` workflow, whose own scenario rows are its legitimate tasks.
+Each verification step names the changed behavior, exact scoped command and expected result, or reusable evidence with its applicability. Use only checks needed for this change; discovering a repository command does not make it a gate. Scope authority → `mstar-harness-core` § 定向执行与验证边界. Verification gates stay inside the change's own layer: a development plan's task never gates on a device, deployed environment, live provider, authenticated account, or installed artifact — that verification lives only in a separately requested `mstar-e2e` workflow, whose own scenario rows are its legitimate tasks. A frontend plan's owner-confirmed `ui_verification_mode: visual-e2e` adds one final local capture task before the PR; declaration, evidence shape and boundary → **`mstar-phase-gates/references/ui-verification-mode.md`**.
 
-Development ACs must not require a live API, provider receipt, named/authenticated host or account, installed plugin/artifact, real browser/device, or deployed-environment proof. In Prepare, reject and rewrite such ACs in the same review using isolated fixtures, relevant unit/component/integration checks, or a locally built CLI/MCP. This is a review judgment, not a keyword lint: separately authorized operational/E2E scenarios belong to their independent workflow.
+Development ACs must not require a live API, provider receipt, named/authenticated host or account, installed plugin/artifact, a device, or deployed-environment proof. In Prepare, reject and rewrite such ACs in the same review using isolated fixtures, relevant unit/component/integration checks, a locally built CLI/MCP, or the plan's declared local visual capture. This is a review judgment, not a keyword lint: separately authorized operational/E2E scenarios belong to their independent workflow.
 
 | Pattern | Weak (do not use) | Strong (scope first) |
 |---------|-------------------|----------------------|
@@ -107,7 +107,7 @@ Each task fits **one focused implementer round** — the round closes the task's
 
 | This quality bar | Existing mstar element |
 |------------------|----------------------|
-| Self-contained context | `plan.main.md` front matter — the declarations `plan_id`, `title`, `execution`, `working_branch`, `main_worktree_branch`, `delivery_kind`, `status` live there and nowhere else in the plan; body labels are never declarations — plus Global Constraints and per-task Files/Interfaces |
+| Self-contained context | `plan.main.md` front matter — the declarations `plan_id`, `title`, `execution`, `working_branch`, `main_worktree_branch`, `delivery_kind`, `ui_verification_mode`, `ui_verification_confirmation`, `status` live there and nowhere else in the plan; body labels are never declarations — plus Global Constraints and per-task Files/Interfaces |
 | Verification gates | `plan.main.md` per-step "Run: `cmd`" lines |
 | Hard boundaries | `plan.main.md` per-task Files (Create/Modify) — extended with explicit Out-of-scope |
 | STOP conditions | New — not previously formalized |
