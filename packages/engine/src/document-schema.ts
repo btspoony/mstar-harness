@@ -46,12 +46,6 @@ export type DocumentSchema = {
   optional: readonly DocumentField[];
 };
 
-/** The plan table is a FUNCTION: its `delivery_kind` enum reads
- * `WORKFLOW_DELIVERY_KINDS` from `workflow.ts`, which imports back into this
- * module (`workflow` → `status` → `dispatch` → here), so building it at
- * module eval hits the const TDZ when `workflow.ts` is the cycle's entry.
- * see docs/knowledge/architecture-patterns/assignment-file-carrier.md
- */
 /** The Prepare-time owner choice for local frontend verification: the two
  * frontend modes need the recorded owner confirmation below, `N/A` declares
  * no frontend deliverable.
@@ -59,6 +53,12 @@ export type DocumentSchema = {
  */
 const UI_VERIFICATION_MODES = ["visual-e2e", "unit-lint", "N/A"] as const;
 
+/** The plan table is a FUNCTION: its `delivery_kind` enum reads
+ * `WORKFLOW_DELIVERY_KINDS` from `workflow.ts`, which imports back into this
+ * module (`workflow` → `status` → `dispatch` → here), so building it at
+ * module eval hits the const TDZ when `workflow.ts` is the cycle's entry.
+ * see docs/knowledge/architecture-patterns/assignment-file-carrier.md
+ */
 function planSchema(): DocumentSchema {
   return {
     kind: "plan",
