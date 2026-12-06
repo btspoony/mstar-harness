@@ -19,7 +19,7 @@ A plan's front matter carries `ui_verification_mode` with exactly one value. A f
 
 ## The final `visual-e2e` task
 
-The plan's last task runs on the commit the PR will ship. Before initial publication it completes without a PR; an invalidating push or a finalized delivery head recaptures the affected scenarios:
+The plan's last task runs on the accepted source head — the commit review and acceptance observe — and completes before a PR exists:
 
 1. Build and serve the changed surface locally and deterministically.
 2. Run each named scenario; capture a screenshot for a simple display and a short video for a flow.
@@ -28,9 +28,9 @@ The plan's last task runs on the commit the PR will ship. Before initial publica
 5. Read the carrier body back with `gh issue view -R <owner/repo> <n> --json body` and keep only the URLs it shows; the command's exit code is not the check.
 6. Prepare the PR body's `## Visual evidence` section from those URLs. Steps 3–6 are the task's completion evidence; acceptance never waits for a PR, a pending upload, or a link check.
 
-**Head handoff.** PM Acceptance observes the accepted source head; the first publishable head can differ after an iteration delivery merge, a post-`Done` compound commit, or a further layer advance. Before opening the PR the publisher reconciles them: unchanged verified build inputs keep the original capture and record its applicability to that head; changed inputs recapture only the affected scenarios on it through this task, in a fresh carrier. A capture is never relabeled.
+**Head handoff.** The handoff is publisher-owned and sits outside this task, before PR creation. PM Acceptance observes the accepted source head; the first publishable head can differ after an iteration delivery merge, a post-`Done` compound commit, or a further layer advance. The publisher reconciles the capture's ref with that head: unchanged verified build inputs keep the original capture and record its applicability; changed inputs recapture only the affected scenarios on the new head through this task's steps in a fresh carrier and refresh the prepared section. A capture is never relabeled.
 
-**Hotfix.** An owner-confirmed `visual-e2e` hotfix takes the non-compressed path: it finishes this task before a draft is opened, so the hotfix draft-first order never applies and the gate never blocks an existing draft.
+**Hotfix.** Owner-confirmed `visual-e2e` work does not enter the compressed hotfix lane and never opens a draft ahead of the ordinary route: it completes this task on the accepted source head, then follows review/acceptance, `Done`, compound, the publisher's head handoff, and PR delivery. Immediate draft creation belongs only to the compressed route.
 
 ## Delivery tail (after the PR exists)
 
@@ -38,7 +38,7 @@ The delivery step that publishes the PR owns the tail — the plan's final task 
 
 - Publish the prepared `## Visual evidence` section; for an iteration layer PR it rides the layer body.
 - Verify every URL in the published body (or the linked comment) resolves; repair a failed link with `gh pr edit --attach` plus a body refresh, or `gh pr comment --attach` read back from `gh pr view --json comments`, or `Blocked`.
-- Close every carrier issue that supplied the published links once they resolve; the attachment assets persist.
+- Close every carrier that supplied published links once they resolve, and close an earlier carrier once the published links entirely replace its captures; the attachment assets persist.
 - Delete the local artifacts last.
 
 ## Boundary
