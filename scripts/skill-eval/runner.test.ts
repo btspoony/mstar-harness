@@ -11,12 +11,14 @@
  * the report stage. The full suite runs with:
  * bun test scripts/skill-eval/runner.test.ts
  *
- * All prepare tests use in-memory IO + in-memory source trees, so the tested
- * prepare path performs zero subprocesses (a spy on the single exec seam
- * fails loudly if anything is ever spawned — model calls included). The git
- * argv parsing tests at the bottom use a fake exec and are named so they do
- * NOT match the `prepare` filter (they still run in the full-suite Task 2
- * verification).
+ * The `prepare`-filtered tests use in-memory IO, in-memory source trees and
+ * injected readers/seams only, so that filter performs zero real subprocesses
+ * (a spy on the single exec seam fails loudly if anything is ever spawned —
+ * model calls included). Two suites sit deliberately outside that filter and
+ * still run in the full suite: the git argv parsing tests (fake exec) and
+ * `measurement source integration (private temp git)`, which runs real
+ * read-only git against a private temporary repository to prove the measured
+ * dirty scope end to end. Neither suite name matches `prepare`.
  *
  * SYNTHETIC TAG: every Task 2 model-facing test drives a clearly tagged
  * synthetic adapter (fake spawn, scripted events.jsonl / final.md). They
@@ -665,7 +667,38 @@ describe("folded tool schema measurement", () => {
     expect(mem.writes).toHaveLength(0);
   });
 
-  test("prepare refuses an engine-only dirty measurement tree and ignores unrelated edits", async () => {
+  test("prepare measures the eval source root, not the write-containment repoRoot", async () => {
+    const roots: string[] = [];
+    const exec: ExecArgv = async (_file, args) => {
+      const at = args.indexOf("-C");
+      if (at >= 0) roots.push(args[at + 1]!);
+      return { stdout: Buffer.from(args.includes("rev-parse") ? `${"a".repeat(40)}\n` : "") };
+    };
+    const result = await prepareManifest(prepareArgs(setupMemory(), { exec }, { exec, readMeasurementSource: undefined }));
+
+    expect(result.exit).toBe(0);
+    expect(EVAL_SOURCE_ROOT).not.toBe(REPO_ROOT);
+    expect(roots).toEqual([EVAL_SOURCE_ROOT, EVAL_SOURCE_ROOT]);
+    expect(result.manifest!.toolSchemaBytes.source?.commit).toBe("a".repeat(40));
+  });
+
+  test("prepare refuses when the schema measurement source cannot be established", async () => {
+    const mem = setupMemory();
+    const result = await prepareManifest(
+      prepareArgs(mem, makeSubprocessSpy(), {
+        readMeasurementSource: async () => {
+          throw new Error("fatal: not a git repository");
+        },
+      }),
+    );
+    expect(result.exit).toBe(2);
+    expect(result.errors.join("\n")).toContain("tool-schema measurement source");
+    expect(mem.writes).toHaveLength(0);
+  });
+});
+
+describe("measurement source integration (private temp git)", () => {
+  test("an engine-only dirty measured tree is refused and an unrelated edit is accepted", async () => {
     const root = mkdtempSync(join(tmpdir(), "skill-eval-source-"));
     try {
       const engineFile = join(root, "packages/engine/payload.ts");
@@ -696,35 +729,6 @@ describe("folded tool schema measurement", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  });
-
-  test("prepare measures the eval source root, not the write-containment repoRoot", async () => {
-    const roots: string[] = [];
-    const exec: ExecArgv = async (_file, args) => {
-      const at = args.indexOf("-C");
-      if (at >= 0) roots.push(args[at + 1]!);
-      return { stdout: Buffer.from(args.includes("rev-parse") ? `${"a".repeat(40)}\n` : "") };
-    };
-    const result = await prepareManifest(prepareArgs(setupMemory(), { exec }, { exec, readMeasurementSource: undefined }));
-
-    expect(result.exit).toBe(0);
-    expect(EVAL_SOURCE_ROOT).not.toBe(REPO_ROOT);
-    expect(roots).toEqual([EVAL_SOURCE_ROOT, EVAL_SOURCE_ROOT]);
-    expect(result.manifest!.toolSchemaBytes.source?.commit).toBe("a".repeat(40));
-  });
-
-  test("prepare refuses when the schema measurement source cannot be established", async () => {
-    const mem = setupMemory();
-    const result = await prepareManifest(
-      prepareArgs(mem, makeSubprocessSpy(), {
-        readMeasurementSource: async () => {
-          throw new Error("fatal: not a git repository");
-        },
-      }),
-    );
-    expect(result.exit).toBe(2);
-    expect(result.errors.join("\n")).toContain("tool-schema measurement source");
-    expect(mem.writes).toHaveLength(0);
   });
 });
 
