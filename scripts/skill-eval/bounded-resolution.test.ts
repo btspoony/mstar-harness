@@ -27,7 +27,8 @@ import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { getCommandDefinitions } from "../../packages/commands/src/index.ts";
-import { canonicalJson, sha256Hex, type EvalManifest } from "./manifest.ts";
+import { canonicalJson, MANIFEST_SCHEMA_VERSION, prepareManifest, sha256Hex, type EvalManifest } from "./manifest.ts";
+import { createScriptedRunConfig } from "./run-bounded-resolution-real.ts";
 import { buildReport } from "./report.ts";
 import { executeManifest, manifestIntegrityErrors, selectCases, type RunnerIo, type SpawnFn, type SpawnRequest } from "./runner.ts";
 import {
@@ -841,6 +842,44 @@ describe("bounded-resolution scenario set: authored artifact", () => {
     delete candidate.boundedResolution.routeDispositions[removed];
     const errors = validateScenarioSet(candidate, { commandIds: DEFINITIONS.map((d) => d.id), slashDocuments: slashDocuments() });
     expect(errors.some((e) => e.includes(JSON.stringify(removed)) && e.includes("has no disposition"))).toBe(true);
+  });
+
+  test("the checked-in manifest carries the current schema contract", () => {
+    expect(manifest.schemaVersion).toBe(MANIFEST_SCHEMA_VERSION);
+    expect(manifest.usageBasis).toBe("unknown");
+    expect(manifest.toolSchemaBytes.basis).toBe("mcp-folded-family-tools");
+    for (const variant of manifest.variants) {
+      expect(variant.closureBytes).toBe(variant.closure.reduce((sum, entry) => sum + entry.bytes, 0));
+    }
+  });
+
+  test("the documented scripted driver prepares through prepareManifest without a provider", async () => {
+ // The driver's failure mode was its own config: prepare rejected it before any launch.
+    const config = createScriptedRunConfig({
+      plan: "fixture-plan",
+      sourceRefs: { baseline: "a".repeat(40), candidate: "b".repeat(40) },
+      cli: { path: "/opt/fixture/bin/codex", version: "fixture", helpHash: "0".repeat(64) },
+    });
+    const io = memoryIo();
+    const configPath = resolve(REPO_ROOT, ".tmp/skill-eval/driver/config.json");
+    io.writeText(configPath, JSON.stringify(config));
+    io.writeText(FROZEN_CASES_PATH, readFileSync(FROZEN_CASES_PATH, "utf8"));
+    const result = await prepareManifest({
+      configPath,
+      casesPath: FROZEN_CASES_PATH,
+      outDir: resolve(REPO_ROOT, ".tmp/skill-eval/driver/prepared"),
+      repoRoot: REPO_ROOT,
+      io,
+      readSourceTree: async () => ({}),
+ // Any spawn attempt fails loudly: preparation is in-process.
+      exec: async () => {
+        throw new Error("driver config preparation must not spawn a provider");
+      },
+    });
+    expect(config.usageBasis).toBe("unknown");
+    expect(result.errors).toEqual([]);
+    expect(result.exit).toBe(0);
+    expect(result.manifest?.usageBasis).toBe("unknown");
   });
 
   test("the scenario set is versioned independently of the frozen corpus", () => {

@@ -2,9 +2,10 @@
 
 Maintenance-only evaluation harness for reproducible skill comparisons. This
 directory delivers the full Spec A1 pipeline: **prepare** (frozen case set +
-immutable manifest v1), **run** (argv-array subprocess execution with evidence
-capture and a resumable scheduler), and **report** (JSON + Markdown aggregation
-that never reruns a model).
+immutable manifest v2), **run** (argv-array subprocess execution with evidence
+capture and a resumable scheduler), **report** (JSON + Markdown aggregation
+that never reruns a model), and **compare** (same-configuration run-directory
+comparison over recorded reports).
 
 ## Canonical CLI (Spec A1)
 
@@ -15,6 +16,7 @@ test-driven. Stages are invoked programmatically via their exported functions:
 import { prepareManifest } from "./manifest.ts";   // stage 1: frozen manifest + fixtures
 import { executeManifest } from "./runner.ts";     // stage 2: argv-array subprocess execution (launchFn injected)
 import * as report from "./report.ts";             // stage 3: JSON + Markdown aggregation over recorded evidence
+import { compareRunDirectories } from "./compare.ts"; // stage 4: same-configuration comparison of two report.json files
 ```
 
 Paths passed to these functions must resolve strictly inside
@@ -38,12 +40,121 @@ whose run dir is not strictly inside `<repoRoot>/.tmp/skill-eval/` (e.g. a
 runnable manifest copied into a durable evidence tree) is refused with exit 2,
 zero spawns, zero writes.
 
+## Measurement and comparison
+
+### Usage basis and token arithmetic
+
+`usageBasis` is a required prepare-config field with **no inferred default**.
+Declare `per_turn` only when the recorded usage events are independently
+attributable to each turn. Use `cumulative` when the stream reports cumulative
+counters, or `unknown` when the operator cannot establish a defensible basis.
+The runner preserves raw usage events in every case.
+
+For `per_turn`, `aggregateUsage` requires all four finite counters on every
+usage event: `input_tokens`, `cached_input_tokens`, `output_tokens` and
+`reasoning_output_tokens`. It sums each counter independently and publishes:
+
+- `totalTokens = inputTokens + outputTokens`;
+- `cachedInputTokens` as a subset of `inputTokens`;
+- `reasoningOutputTokens` as a subset of `outputTokens`.
+
+The cached and reasoning subsets are reported separately and are never added a
+second time. A missing or non-numeric counter keeps the totals `null` with a
+reason; it is never fabricated as zero. `cumulative` and `unknown` likewise keep
+totals `null` because per-turn attribution is not established.
+
+A unit total requires its full expected turn set: turn 1 for a single-turn case,
+or turns 1 and 2 for a resumable case. A report total requires complete usage
+for every requested unit. Missing turns, missing counters and pending units keep
+the affected unit or report total `null`, with coverage counts and a reason in
+`report.json` / `report.md`.
+
+### Friction proxies
+
+`deriveFriction` publishes conservative observations, not semantic judgments:
+
+- `refusalProxy`: one scanner-observed structured refusal (`AUTHORIZATION-REQUIRED:`
+  or `outcome: refused` at the start of an observed output line). A final-response
+  refusal counts once only when no tool call already supplied one. An ordinary
+  failed execution is not a refusal.
+- `retryProxy`: the next repeated whitespace-normalized command after an observed
+  failure. That repeat consumes the pending failure; only a failed repeat opens
+  another one.
+- `repeatedReadProxy`: each re-issued read-shaped command after its first
+  occurrence, including failed read attempts.
+- `unknownOutcome`: invocations whose outcome cannot be determined, counted
+  separately rather than treated as success or failure.
+
+### Surface-byte basis
+
+- `closureBytes` is the sum of the UTF-8 byte lengths recorded for a variant's
+  pinned source-tree closure entries. The closure scope is `skills/`, the
+  repo-root `AGENTS.md`, and `commands/`; the ambient-only `minimal` variant has
+  an empty closure and zero bytes.
+- `toolSchemaBytes` uses basis `mcp-folded-family-tools`: the UTF-8 byte length
+  of each published folded family tool serialized as
+  `{toolName, description, descriptorView}` under the default stdio connection
+  (`unpinnedRootRequired: true`, `publishSelector: false`). Each member input
+  comes from the same `publishedFoldMember` projection used by registration,
+  including composed properties, descriptor defaults, `mcpInputOverrides`,
+  published required fields and unpinned root requirements. Raw descriptor
+  inputs are not the measured surface. CLI-only commands and family internals
+  are excluded.
+
+Both are static model-facing surface indicators. Neither proves how many bytes
+or tokens the model actually loaded.
+
+### Comparing run directories
+
+`compareRunDirectories` reads only the `report.json` at each run-directory root;
+it performs no writes and no model calls:
+
+```ts
+const comparison = compareRunDirectories({ baselineDir, candidateDir });
+if (!comparison.ok) {
+  // comparison.mismatches names every differing identity field.
+} else {
+  // comparison.grades and comparison.metrics contain candidate-minus-baseline
+  // deltas and candidate/baseline ratios.
+}
+```
+
+Comparison requires the same report schema, CLI path/version/help hash,
+requested and observed model, ambient measurement, timeout, interleave seed,
+cases hash, heldout digest, sandbox, usage basis, manifest and request repeats,
+requested split, requested variant set, and requested unit set. Variant order and
+unit-row order do not matter. `plan`, `sourceRefs`, `configHash`, `manifestHash`,
+`generatedAt` and model-reason text are excluded because run labels and source
+refs are expected to differ.
+
+A matching pair returns per-grade counts and deltas/ratios for token totals,
+success rate, the three compared friction proxies, closure bytes, folded
+tool-schema bytes and successful-unit latency p75. `delta = candidate - baseline`;
+`ratio` is `null` when either value is missing or the baseline is zero, with the
+reason recorded. The closure delta sums only variants named in
+`report.request.variants`; unrequested arms never contribute. A requested
+variant with no recorded closure measurement keeps the value and delta `null`
+with a reason naming the missing variant(s), while a recorded zero remains a
+real zero.
+
+### Model-identity limits
+
+`requestedModel` is an operator declaration; `observedModel` is populated only
+when the event stream exposes model identity. The recorded real Codex streams
+did not expose that field, so historical runs keep it `null` with a reason.
+Comparison checks equality of both recorded fields, but two `null` values do not
+prove that the same model ran. Do not make a fixed-model efficacy claim without
+observed identity, and do not claim a token delta when a defensible
+`usageBasis` cannot be established.
+
 ## What prepare does
 
 - Validates the runner-owned **nonsecret** config and the frozen 30-case set.
-- Resolves **manifest v1**: pinned full-SHA source refs, CLI identity, config
-  hash, per-arm skill/reference closure hashes (`sha256`), per-case fixture
-  and integrity hashes, and a **heldout digest frozen before any tuning**.
+- Resolves **manifest v2**: pinned full-SHA source refs, CLI identity, config
+  hash (including `usageBasis`), per-arm skill/reference closure hashes
+  (`sha256`) and byte counts, per-case fixture and integrity hashes, a published
+  folded MCP tool-schema byte measurement, and a **heldout digest frozen before
+  any tuning**.
 - **Closure scope (C-W3):** the per-arm closure is the complete reachable
   skill/reference closure of the pinned ref — `git ls-tree -r` over
   `skills/` **plus** the repo-root `AGENTS.md` and `commands/` surfaces skill
@@ -79,6 +190,7 @@ configuration only):
   "requestedModelReason": "no named-model override authorized",
   "observedModel": null,
   "observedModelReason": "unverified until smoke",
+  "usageBasis": "unknown",
   "ambient": { "status": "engine-advisory", "evidence": "how the ambient harness was measured" },
   "sandbox": "read-only",
   "timeoutMs": 600000,
@@ -197,14 +309,15 @@ and host-observable by rule:
 This re-version was adjudicated BEFORE any round-2 execution; no assertion was
 edited after seeing round-2 results.
 
-## Manifest v1 (output `manifest.json`)
+## Manifest v2 (output `manifest.json`)
 
-Top-level: `schemaVersion=1`, `plan`, `sourceRefs{baseline,candidate}` (full
+Top-level: `schemaVersion=2`, `plan`, `sourceRefs{baseline,candidate}` (full
 SHAs only — branch names / HEAD / short SHAs are rejected as mutable refs),
 `cli{path,version,helpHash}`, `requestedModel`/`observedModel` (null + reason
 when unavailable — never invented), `configHash` (sha256 over runner-owned
-nonsecret config fields), `casesHash` (sha256 of `cases.json` bytes),
-`ambient{status,evidence}`, `variants[{id,sourceRef,closure:[{path,sha256}]}]`
+nonsecret config fields, including `usageBasis`), `casesHash`,
+`usageBasis`, `toolSchemaBytes{bytes,basis}`, `ambient{status,evidence}`,
+`variants[{id,sourceRef,closure:[{path,sha256,bytes}],closureBytes}]`
 (`baseline` and `candidate` resolved from their own refs; `minimal` has an
 empty closure and derives from the candidate ref), `cases[]` (id, route,
 split, sandbox, fixture hash + per-file sha256, prompt, optional
@@ -217,6 +330,17 @@ belongs to the other arm) and stale hashes are rejected at prepare.
 `heldoutDigest` versions held-out integrity hashes **before tuning** —
 blinding is procedural; a heldout failure ends candidate adoption (Spec A1).
 
+### Effective cohort identity
+
+A prepared manifest's `casesHash` is the sha256 of the frozen `cases.json`
+bytes. A derived run manifest instead identifies the **effective cohort**: the
+scripted bounded-resolution driver selects cases from the authored manifest,
+materializes their final fixtures, recomputes each case's `integrityHash`, and
+sets `casesHash` to the sha256 of the canonical JSON sorted `(id,
+integrityHash)` pairs. Comparison therefore rejects a same-ID run whose prompt
+or fixture changed as a different cohort rather than treating the shared case ID
+as sufficient identity.
+
 Canonical run ID: `case/variant/repeat/turn`, e.g.
 `dev-dev-1-smoke-readonly-closure-sentinel/baseline/1/1`; turn 1 = first
 turn, turn >= 2 = resume turns. The runner copies each prepared fixture into
@@ -224,10 +348,39 @@ a fresh per-unit workspace (hash-verified) — the case fixture content carries
 each arm's sentinel; manifest closures remain provenance/freeze evidence and
 are not materialized into workspaces.
 
+## Scripted bounded-resolution driver
+
+`run-bounded-resolution-real.ts` is a portable, no-LLM operator path for the
+bounded-resolution MCP case. It prepares the frozen corpus, derives the
+one-case effective manifest, materializes the scripted fixtures, runs the
+locally built CLI through a fixed MCP client, builds the report, and copies the
+durable evidence to the configured destination.
+
+Its config explicitly sets `usageBasis: "unknown"` and leaves requested and
+observed model identity `null`. Raw usage events remain evidence when present,
+but token totals and token deltas stay `null`; the scripted client establishes
+MCP mechanics, not model compliance or model efficacy.
+
+Portable invocation from a clone:
+
+```bash
+bun run --cwd packages/cli build && bun scripts/skill-eval/run-bounded-resolution-real.ts
+```
+
+`MSTAR_SKILL_EVAL_REPO_ROOT` and `MSTAR_SKILL_EVAL_DURABLE_DIR` may override the
+derived local destinations.
+
 ## Verification
 
 ```bash
-bun test scripts/skill-eval/runner.test.ts
+bun test \
+  scripts/skill-eval/bounded-resolution.test.ts \
+  scripts/skill-eval/compare.test.ts \
+  scripts/skill-eval/closure.test.ts \
+  scripts/skill-eval/metrics.test.ts \
+  scripts/skill-eval/report.test.ts \
+  scripts/skill-eval/runner.test.ts \
+  packages/cli/test/mcp-fold.test.ts
 ```
 
 All model-facing test suites run on a clearly tagged SYNTHETIC adapter;
