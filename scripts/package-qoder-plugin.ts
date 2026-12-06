@@ -115,7 +115,7 @@ export function qoderSkillDocument(file: string, source: string): string {
   } else if (file === "skills/mstar-dispatch-gates/SKILL.md") {
     result = result.replace("同一核验在共享宿主 dispatch 门禁（OpenCode v2 / dsh / omp 的 hard enforcement）内运行", "当前宿主若提供 dispatch 门禁，同一核验也可由该门禁执行");
   } else if (file === "skills/mstar-skill-authoring/SKILL.md") {
-    result = result.replace("（omp / Cursor / Codex / Claude Code 等）", "（Qoder）").replace("（omp `skill://`、各宿主插件挂载等）", "（Qoder 插件挂载）");
+    result = result.replace("（omp / Cursor / Codex / Claude Code 等）", "（Qoder）").replace("（slot 5；omp `skill://`、各宿主插件挂载等）", "（slot 5；Qoder 插件挂载）");
   } else if (file === "skills/mstar-conventions/references/path-resolution.md") {
     result = result.replace("（CLI=git top-level，非 git=start 自身；dsh=会话工作区）", "（CLI=git top-level，非 git=start 自身）");
   } else if (file === "skills/mstar-conventions/references/effort-estimation.md") {
