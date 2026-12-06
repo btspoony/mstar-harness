@@ -8,6 +8,32 @@ Package-specific histories: [`packages/cli/CHANGELOG.md`](packages/cli/CHANGELOG
 
 ## [Unreleased]
 
+## [5.4.0] - 2026-12-06
+
+### Breaking
+
+- Added the **owner-confirmed UI verification mode**: a plan declares `ui_verification_mode: visual-e2e | unit-lint | N/A`, a frontend plan also records `owner-confirmed`, and `visual-e2e` adds one final local capture task whose screenshot or short video is uploaded to a fresh carrier issue pinned to the PR repository (captures exclude secrets, credentials and personal data) and linked from the PR by verified attachment URLs.
+- **Breaking for existing plans:** `ui_verification_mode` is required front matter, so a plan that omits it fails `mstar lint` (`lint.plan.frontmatter.missing`) until it declares the mode — `N/A` for non-frontend work.
+- `--attach` is pinned to GitHub CLI 2.104.0 (documented at https://cli.github.com/manual/gh_issue_create); probe `--help` on `gh issue create`, `gh issue edit`, `gh pr edit` and `gh pr comment` before use, and an older CLI upgrades or `Blocked`.
+- `visual-e2e` completes on the accepted source head before any PR; the publisher reconciles that capture with the first publishable head (recorded applicability for unchanged inputs, fresh-carrier recapture for changed ones), and the delivery tail verifies links, recaptures affected rows on a surface-changing push before merge-ready, closes used and superseded carriers, then cleans up.
+- Owner-confirmed `visual-e2e` work stays out of the compressed hotfix lane: a standalone hotfix publishes through its own PR after task, acceptance, `Done`, compound and publisher handoff, while an iteration-owned hotfix opens no separate target PR and ships through its layer ref once evidence is ready.
+- Deployment, device, live-provider and authenticated-account verification stays exclusive to an independently requested `mstar-e2e` workflow; no helper skill is a dependency.
+
+### Added
+
+- Added **`/amazing-wish [product|goal] [constraints]`** — a `direct · read-only` `product-manager` entry that rewrites one product desire as a deliberately delusional 10×/100× wish, sets it against ambitious and conservative baselines (mechanism, feasibility/cost/risk, validation), and closes on a metric package — primary user-value metric, guardrails, baseline → target, cheapest falsifying experiment, and kill/change-mind criteria — plus a rewritten self-contained prompt. Empirical falsification is mandatory, metric gaming and hidden failures are prohibited, and the entry stops before implementation with no repository or lifecycle write.
+- The method lives in the new **`mstar-wish`** skill (`references/wish-prompt.md` carries the reusable meta-prompt and report contract); `docs/commands.md`, the entry inventory, the command installer/Codex warning, README pairs and host references now list the eleventh command.
+
+### Changed
+
+- Raised the omp host baseline to @oh-my-pi/pi-coding-agent **19.4.5** in the root and @mstar-harness/omp devDependencies, and moved the optional omp peer to ^19.4.5 so the packaged-plugin smoke test validates against the host range the package declares. bun.lock re-resolves the @oh-my-pi/* stack to 19.4.5. No adapter change was required: 19.4.5 advertises no new breaking changes over the already-adopted 19.4.4 surface (usage-reset logging, auth-broker version status, `usage.refreshInterval`, `fallbackImageCountBudget`, resume/tree branch UI, and assorted terminal/browser/Windows fixes).
+- `visual-e2e` now routes each scenario by evidence kind: `ego-browser` owns authorized interaction and stills, an independent Playwright Chromium context records a flow clip, and Recordly stays an optional GUI-only recorder/editor with no official CLI or agent skill. The verified `ego-browser` runtime has no stable continuous-recording API, so it is never attached to Playwright over CDP and never presented as a video recorder.
+- Each run probes its helper's actual capability and records the tool and version behind every artifact; an incapable or missing helper is repaired or the scenario is `Blocked`, never downgraded to `unit-lint` and never replaced by a screenshot where a flow video was declared.
+
+### Version alignment
+
+- Bump monorepo root, `@mstar-harness/opencode`, `@mstar-harness/opencode-v2`, `@mstar-harness/cli`, `@mstar-harness/engine`, `@mstar-harness/dsh`, Cursor/Codex/Kimi/ZCode/omp/Claude plugin manifests, the portable Agent Plugins manifest, and both marketplace manifests: **→ 5.4.0**.
+
 ## [5.3.1] - 2026-12-05
 
 ### Changed
