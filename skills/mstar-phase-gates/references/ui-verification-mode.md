@@ -8,7 +8,7 @@ A plan's front matter carries `ui_verification_mode` with exactly one value. A f
 
 | Value | Plan | Obligation |
 |---|---|---|
-| `visual-e2e` | carries a frontend deliverable | the final task below before the PR exists, and the delivery tail after it |
+| `visual-e2e` | carries a frontend deliverable | the final task below for initial publication or existing-PR recapture, and the delivery tail after it |
 | `unit-lint` | carries a frontend deliverable | existing unit/component/integration tests and lint, unchanged |
 | `N/A` | no frontend deliverable | none |
 
