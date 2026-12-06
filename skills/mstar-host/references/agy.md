@@ -9,7 +9,7 @@ Parallel PM dispatch: **`parallel-dispatch.md`** (read in dispatch rounds).
 - Plugin manifest: **`.antigravity-plugin/plugin.json`** (repo root = plugin root; skills `./skills/`, role agents `./agents/`, MCP `./mcp_config.json`).
 - Native install (global): `agy plugin install https://github.com/btspoony/mstar-harness` (or local checkout path), landing under `~/.gemini/config/plugins/morning-star-harness/`.
 - CLI install: `npx @mstar-harness/cli init --target agy --scope <global|project>`. `--scope project` additionally symlinks the 10 `commands/*.md` entrypoints under `.agents/skills/<name>/SKILL.md` because Antigravity native plugins load `skills/` and `agents/`, not `commands/`.
-- **`/pm`** or **`pm` skill**: the lead entry. **`drt` skill** (`/skill:drt`): direct entry — one View completes one bounded unit and ends. Project-linked command skills expose the lead commands `/iteration-start`, `/iteration-drive`, `/iteration-loop` and the direct commands `/amazing-audit`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-skills-improve`.
+- **`/pm`** or **`pm` skill**: the lead entry. **`drt` skill** (`/skill:drt`): direct entry — one View completes one bounded unit and ends. Project-linked command skills expose the lead commands `/iteration-start`, `/iteration-drive`, `/iteration-loop` and the direct commands `/amazing-audit`, `/amazing-wish`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-skills-improve`.
 - Root `AGENTS.md` applies only when maintaining this harness repository, not consumer projects.
 
 ## Entry resolution

@@ -69,7 +69,7 @@ const CODEX_AGENT_NAMES = [
 ];
 
 const GLOBAL_ITERATION_SKILLS_WARNING =
-  "Codex project-scoped commands (iteration-start / iteration-drive / iteration-loop / amazing-audit / codebase-comment-cleanup / codebase-arch-governance / codebase-skills-improve / amazing-test-audit / amazing-pr-review / amazing-e2e-check) are installed as project-local skills under .agents/skills/ only. Global install skips them to avoid polluting other code agents. Re-run with --scope project to enable.";
+  "Codex project-scoped commands (iteration-start / iteration-drive / iteration-loop / amazing-audit / codebase-comment-cleanup / codebase-arch-governance / codebase-skills-improve / amazing-test-audit / amazing-pr-review / amazing-e2e-check / amazing-wish) are installed as project-local skills under .agents/skills/ only. Global install skips them to avoid polluting other code agents. Re-run with --scope project to enable.";
 
 /** Run codex with args; dry-run never spawns a subprocess. env is spread so
  * the binary resolves from PATH (same contract as the dsh adapter). */

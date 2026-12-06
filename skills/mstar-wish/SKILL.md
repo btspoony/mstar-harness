@@ -1,0 +1,54 @@
+---
+name: mstar-wish
+description: "Use when a product, feature or goal should be reimagined instead of incrementally improved — `/amazing-wish`, 'make this 10x/100x', 'what would this look like from first principles', or a vague 'improve the product'. Produces a delusional wish, an ambitious and a conservative baseline, and the cheapest experiment that could kill it. Read-only: never implements, never files issues."
+---
+
+# Morning Star Wish
+
+Turn one product desire into a deliberately delusional, falsifiable wish — plus a rewritten prompt the user can reuse — without touching the product.
+
+## Load Order
+
+- Read `mstar-harness-core` first. This skill is the procedure behind `/amazing-wish` (`direct · read-only`, View `product-manager`); entry-level Mode/View/Boot → `references/command-entries/amazing-wish.md`.
+- Read the product's own evidence before asking the user anything the repository, the running product, or earlier conversation already answers.
+- Open `references/wish-prompt.md` when the user wants the reusable prompt itself, or when the report must be reproducible across products.
+
+## Workflow
+
+1. **Evidence pass.** Establish the product, its user, and the current measured baseline — numbers, not adjectives: the funnel step, latency, cost, conversion, support theme or complaint the wish is about. Every cited claim carries its source (`file:line`, a command output, a metric name, or a direct user statement); anything else is a hypothesis and is written as one.
+2. **Constraint ledger.** Split constraints into two columns. *Hard*: security, privacy, accessibility, legal, contractual, platform, budget, and anything the user explicitly fixed — these bound every approach and are never traded for ambition. *Assumption*: currently believed but unverified — it goes into the attack list and is never silently used as a fact.
+3. **Problem-existence challenge.** Before improving the solution, ask whether the problem should exist at all: the right user, the real goal, or a workaround for a different defect? A wish that deletes the problem is valid and often wins; record it explicitly instead of jumping to features.
+4. **Order-of-magnitude target.** Pick one user-value quantity and set a 10×/100× (or equivalent magnitude) target against the measured baseline, stated in what the user gets — not in what the code does.
+5. **Three approaches, delusional first.** For *delusional* (the lead and default recommendation), *ambitious*, and *conservative*: mechanism (how it could actually work), feasibility/cost/risk (naming the hard constraint where one binds), and validation (the observation that distinguishes them).
+6. **Falsification package.** Primary user-value metric; guardrails that must not degrade; baseline and target; measurement source; the cheapest experiment that could prove the wish wrong (a prototype slice, an offline eval, an instrumented cohort, a concierge run — sized in hours or days); the result that means *kill*, and the result that means *change the plan*. No kill criterion means no wish, only a slogan.
+7. **Rewrite the wish prompt.** Produce the final self-contained prompt the user can paste into a fresh session: the wish, its evidence, the hard constraints, the metric package and the falsifier. It must stand alone — no "see above".
+8. **Stop.** Report only: no implementation, branch, issue, commit, plan or workflow row.
+
+## Decision Rules
+
+- **Delusional leads.** It is the recommended path; ambitious and conservative exist to be compared against it and each states why it is not the lead. Never soften ambition into "realistic" — soften the *claim* (label it a hypothesis) and keep the target.
+- **Ambition never spends a hard constraint.** Security, privacy, accessibility, legal, contractual and user-fixed constraints bound every approach, delusional included; an approach needing one dropped is reported infeasible with that constraint named.
+- **Evidence or hypothesis, never in between.** No invented numbers, no imagined user research, no "studies show". An unsourceable claim is a hypothesis with a falsifying experiment attached.
+- **User value, not metric motion.** The primary metric must move because users get the outcome they want; a proposal that lifts the metric while harming users — gaming, dark patterns, hiding failures, deferring cost to the user, moving the proxy — is a failed wish and is reported as one.
+- **Hidden failures are failures.** Every degradation the approach introduces (reliability, cost, support load, accessibility, trust) is stated in its risk line; dropping it to make the wish look clean is not allowed.
+- **Read-only.** Worth-doing items stay in the report; capturing them as issues or starting implementation is a separate action the user asks for.
+
+## Evidence
+
+A complete answer carries these sections, in the user's language:
+
+- `Evidence` — product and user baseline with one source per number, plus the assumptions still unverified.
+- `Problem-existence challenge` — the answer, including the option that the problem should not exist.
+- `Delusional wish` — order-of-magnitude target, mechanism, feasibility/cost/risk, validation.
+- `Ambitious` and `Conservative` baselines — the same four fields, plus why each is not the lead.
+- `Metric package` — primary user-value metric, guardrails, baseline → target, measurement source, cheapest falsifying experiment, kill criterion, change-mind criterion.
+- `Wish prompt` — the rewritten, self-contained prompt, ready to paste.
+
+A correct result is falsifiable by someone who was not in the conversation: every number has a source, every constraint sits in a column, and the kill criterion is an observation the user could actually make. Reject your own draft when it reads as a generic "improve the product" list — a wish that would be identical for any product failed the evidence step, and the fix is more evidence, not more adjectives.
+
+## References
+
+| When | Open |
+|------|------|
+| The user wants the reusable prompt itself, or the report must be reproducible across products | `references/wish-prompt.md` |
+| Entry-level Mode/View/Boot/Exit, argument handling or escalation | `references/command-entries/amazing-wish.md` |

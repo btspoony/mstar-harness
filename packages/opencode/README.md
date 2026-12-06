@@ -34,7 +34,7 @@ That command executes the CLI's Node-shebang bin, so it needs **Node >=24.18.0**
 |-----------------|----------|
 | `harness-skills/` | `mstar-harness-core`, `mstar-iteration`, `mstar-sdd`, roles, phase/dispatch gates, … |
 | `harness-agents/` | Role shells (`project-manager`, `fullstack-dev`, `qc-specialist`, …) |
-| `harness-commands/` | The ten bundled commands — lead `/iteration-*`, direct `/amazing-*` and `/codebase-*`; full set → `docs/commands.md` |
+| `harness-commands/` | The eleven bundled commands — lead `/iteration-*`, direct `/amazing-*` and `/codebase-*`; full set → `docs/commands.md` |
 
 The plugin resolves **only paths inside this package** — not `process.cwd()/skills`, so your app repo root does not affect harness loading.
 

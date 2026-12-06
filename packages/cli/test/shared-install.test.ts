@@ -35,6 +35,7 @@ const COMMAND_NAMES = [
   "amazing-test-audit",
   "amazing-pr-review",
   "amazing-e2e-check",
+  "amazing-wish",
 ];
 
 function seedHarnessCommands(home: string) {
