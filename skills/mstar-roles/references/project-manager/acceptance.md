@@ -36,7 +36,7 @@ Keep acceptance scoped to the required ACs and directly affected interfaces. A b
 | --- | --- |
 | Every required AC has relevant supported passing evidence | Acceptance may pass after QC, cleanup and declared-route prerequisites hold |
 | Required AC unsupported, evidence channel unavailable, or alignment unverified | `Blocked`; identify the AC, exact gap and bounded remaining check or corrected checkout/scope |
-| A named `visual-e2e` scenario block is missing, failed, captured from another build/head, or carries no verified carrier/PR attachment URL | `Blocked`; repair or recapture the named scenario and reconsider only invalidated evidence |
+| A named `visual-e2e` scenario block is missing, failed, blocked, captured from another build/head, or carries no verified carrier/PR attachment URL | `Blocked`; repair or recapture the named scenario and reconsider only invalidated evidence |
 | Witnessed AC failure | Retain failed outcome and finding; assign the affected fix/check, then reconsider only invalidated evidence |
 | Clean checked subset, including `findings: []`, with required ACs unverified | Not a full pass and never Done; finish the named uncovered scope |
 

@@ -77,12 +77,12 @@ Serve: <serve command + local URL>
 Viewport / theme: <width×height>, <light|dark>
 Expected: <determinate expected outcome>
 Actual: <observed outcome>
-Outcome: PASS | FAIL
+Outcome: passed | failed | blocked
 Artifact: {SDD_DIR}/evidence/<task-id>/<name>.png|mp4
 GitHub URL: <one-time attachment URL, filled only after it resolves>
 ```
 
-Upload once through the canonical carrier sequence (→ **`mstar-phase-gates`** (frontend verification mode)), read each URL back from the carrier or PR body, and record only URLs that resolve on that head. A missing, failed or unverified block is incomplete evidence: repair it or Blocked, never downgrade the plan to `unit-lint`. Post-PR link verification, carrier-issue closure and local artifact deletion belong to PR delivery, not this task; a later push that changes the captured surface invalidates the affected blocks, which are recaptured and re-uploaded before merge-ready.
+Upload once through the canonical carrier sequence (→ **`mstar-phase-gates`** (frontend verification mode)), read each URL back from the carrier or PR body, and record only URLs that resolve on that head. A missing, failed, blocked or unverified block is incomplete evidence: repair it or Blocked, never downgrade the plan to `unit-lint`. Post-PR link verification, carrier-issue closure and local artifact deletion belong to PR delivery, not this task; a later push that changes the captured surface invalidates the affected blocks, which are recaptured and re-uploaded before merge-ready, and a first publication head that differs from the accepted head records why each block still applies or recaptures the affected ones before creation.
 
 For appended fixes, begin each new block with `## Verification round: <concrete label>` (for example `fix 1`). Only the last such round is active; earlier rounds remain history and cannot fill missing fields. A report without round headings is one active block. The active round supplies its complete applicable evidence, including `Verification mode` for scoped checks; executable rounds retain their own test triple without a mode. A blank/placeholder round label is invalid.
 
