@@ -1,21 +1,17 @@
 /**
- * store-db.ts - issue-store runtime boundary, connection lifecycle and the
- * checksum-verified migration framework.
+ * see docs/adr/implemented/process/2026-11-12-unreadable-store-boundary.md —
+ * issue-store runtime boundary, connection lifecycle and the checksum-verified
+ * migration framework.
  *
- * Authority: issue-store-contract.md §2 (connection/path/upgrades) and §8
- * (accepted runtime decision). User-selected runtime: direct in-process
- * `node:sqlite` on a runtime whose owning manifest declares the Node floor in
- * `engines.node` (the floor is read at runtime; `package.json` owns it) - no
- * child transport, daemon, `bun:sqlite`, driver dependency or older-runtime
- * fallback. Bun carries no floor: it is a development toolchain.
+ * Direct in-process `node:sqlite` on a runtime whose owning manifest declares
+ * the Node floor in `engines.node` (the floor is read at runtime; `package.json`
+ * owns it) - no child transport, daemon, `bun:sqlite`, driver dependency or
+ * older-runtime fallback. Bun carries no floor: it is a development toolchain.
  *
  * SQLite is NEVER acquired at module import: `node:sqlite` is loaded lazily
  * inside the connection functions only, so importing this module (or the
  * engine index, or running `mstar --help`) neither loads the driver nor
  * touches the filesystem.
- *
- * Issue-domain verbs (capture/disposition/relations) are NOT implemented
- * here - they arrive with later tasks on top of this boundary.
  */
 import { createRequire } from "node:module";
 import { createHash, randomUUID } from "node:crypto";
@@ -35,7 +31,6 @@ import {
 import { compareVersions, readDeclaredNodeFloor, warnUncheckableNodeFloor } from "./core.js";
 import { resolveProcessHarnessDir, storeDbPath } from "./path.js";
 
-/** Default bounded wait for a competing writer before a visible refusal. */
 const DEFAULT_BUSY_TIMEOUT_MS = 5000;
 
 export {
@@ -50,20 +45,14 @@ export {
   type StoreErrorCode,
 };
 
-// ---------------------------------------------------------------------------
-// Runtime boundary - detect Bun before its emulated Node version (§8)
-// ---------------------------------------------------------------------------
-
+/** Runtime probe details (`hasSqlite` is an optional test capability override; real detection runs at lazy driver load). */
 export type StoreRuntimeInfo = {
   isBun: boolean;
   version: string;
-  /** Optional capability override for tests; real detection happens at the
-   * lazy driver load (a missing DatabaseSync refuses there). */
   hasSqlite?: boolean;
 };
 
-/** The runtime global is outside this build's ambient type map. One named view
- * keeps the read checked at its use site; this is the module's only cast. */
+// see docs/specs/architecture/store-authority.md — runtime global outside ambient type map; single checked cast
 const RUNTIME_GLOBAL = globalThis as unknown as { Bun?: { version: string } };
 
 /** Read the actual runtime, preferring the Bun global over `process.versions.node` */
@@ -79,16 +68,9 @@ export function detectStoreRuntime(): StoreRuntimeInfo {
  * nothing.
  */
 export function assertStoreRuntimeSupported(info: StoreRuntimeInfo = detectStoreRuntime()): void {
-  // Each runtime's refusal names only its own floor and home: the published CLI
-  // entrypoint is a Node entry (its shebang), so Bun floors are reachable only
-  // from a Bun-hosted plugin host or a development run - never rendered as a
-  // CLI user's requirement.
+  // see docs/specs/architecture/store-authority.md — each runtime's refusal names only its own floor and home
   const kind = info.isBun ? "Bun" : "Node";
-  // The floor is a version, so `package.json` owns it: read `engines.node` from
-  // the owning manifest at runtime. Bun has no floor - it is a development
-  // toolchain, and product code never gates on the Bun version. A manifest that
-  // declares no floor leaves the version comparison unenforced; the capability
-  // refusal below is unaffected.
+  // see docs/specs/architecture/store-authority.md — `package.json` owns `engines.node`; Bun carries no floor
   const floor = kind === "Node" ? readDeclaredNodeFloor() : null;
   if (kind === "Node" && floor === null) warnUncheckableNodeFloor();
   const runtimeHome = info.isBun ? "https://bun.sh" : "https://nodejs.org";
@@ -111,15 +93,10 @@ export function assertStoreRuntimeSupported(info: StoreRuntimeInfo = detectStore
   }
 }
 
-// ---------------------------------------------------------------------------
-// Lazy driver acquisition - node:sqlite only, in-process, no transport
-// ---------------------------------------------------------------------------
-
 type SqliteModule = {
   DatabaseSync: new (path: string, options?: { readOnly?: boolean }) => StoreDb;
 };
 
-/** Load the real driver lazily; a missing capability refuses actionably. */
 async function loadSqliteDriver(): Promise<SqliteModule> {
   try {
     const mod = createRequire(import.meta.url)("node:sqlite") as Partial<SqliteModule>;
@@ -135,16 +112,9 @@ async function loadSqliteDriver(): Promise<SqliteModule> {
 }
 
 /**
- * The SAME driver through the runtime's synchronous module loader
- * (`createRequire`) - the only acquisition path a synchronous guard may use
- * (primary spec §4.3: no promise-returning guard). A static `import` cannot
- * stand in here: it is asynchronous by definition and would make every
- * synchronous file writer an unawaited async guard. Acquisition stays lazy: the
- * loader is created inside this function, never at module scope, and the driver
- * is reached only by a probe that already found a store on disk, so importing
- * this module still neither loads the driver nor opens a database. Module-scope
- * acquisition is also what makes a bundled dist evaluate `createRequire` during
- * module initialization, where a non-Node runtime has no `import.meta.url`.
+ * see docs/specs/architecture/store-authority.md — synchronous lazy `createRequire`
+ * acquisition for sync file-route guards (static `import` is async; module-scope
+ * `createRequire` fails when bundled without `import.meta.url`).
  */
 function loadSqliteDriverSync(): SqliteModule {
   try {
@@ -162,7 +132,7 @@ function loadSqliteDriverSync(): SqliteModule {
 
 // see packages/engine/src/kernel/path.ts — storeDbPath moved to kernel/path.ts and re-exported above
 
-/** SQLite's `busy_timeout` is a signed 32-bit millisecond count. */
+// see https://www.sqlite.org/pragma.html#pragma_busy_timeout — signed 32-bit millisecond count
 const MAX_BUSY_TIMEOUT_MS = 2147483647;
 
 /** The bounded wait, normalised ONCE at each public entry (contract §2): the
@@ -202,10 +172,9 @@ export function isBusyError(error: unknown): boolean {
 }
 
 /**
- * Wrap the driver handle so a bounded-wait BUSY failure on any write surfaces
- * as the stable `store.busy` refusal instead of a raw driver error (contract
- * §2: BUSY is a visible refusal, never a lost accepted write). Reads pass
- * through untouched.
+ * see docs/specs/architecture/store-authority.md — wrap the driver handle so a
+ * bounded-wait BUSY failure on any write surfaces as `store.busy` instead of
+ * a raw driver error; reads pass through untouched.
  */
 function busyAware(db: StoreDb, path: string, timeout: number): StoreDb {
   const refuseBusy = (error: unknown): never => {
@@ -278,8 +247,7 @@ function existingOnlyUri(dbPath: string): string {
   return `file:${sqliteUriPath(dbPath)}?mode=rw`;
 }
 
-/** SQLite's own file header is 100 bytes: bytes 0–15 are its format magic and
- * offsets 18/19 the file format's write/read version (`2` for WAL). */
+// see https://www.sqlite.org/fileformat2.html — 100-byte header magic and WAL write/read version (`2`)
 const DATABASE_HEADER_BYTES = 100;
 const SQLITE_FORMAT_MAGIC = "SQLite format 3\u0000";
 const WAL_FILE_FORMAT_VERSION = 2;
@@ -320,16 +288,10 @@ export function assertAbsentOrRegularStoreFile(dbPath: string): void {
 }
 
 /**
- * Is this complete SQLite file header the one shape a read-only connection
- * cannot open on its own: a WAL-format database with no journal beside it?
- * Decided from the file's own bytes, non-mutating, without a format
- * interpreter - the magic string, a legal page size, both WAL version bytes, the
- * three payload fractions and the schema/text-encoding values SQLite itself
- * writes, plus the page-aligned size every SQLite database file has. Bytes that
- * merely happen to carry `2` in both version positions are not a database and
- * get no journal. Whether the file is actually a store (its schema, migration
- * checksums and identity) stays the caller's content check: this predicate only
- * settles what the header says.
+ * see https://www.sqlite.org/fileformat2.html — predicate for a WAL-format
+ * database header (magic, page size, WAL version bytes, payload fractions,
+ * schema/text encoding, page-aligned size) that a read-only open cannot open
+ * without its `-wal` sidecar.
  */
 function isWalFormatDatabase(header: Buffer, bytes: number): boolean {
   if (bytes < DATABASE_HEADER_BYTES) return false;
@@ -339,35 +301,16 @@ function isWalFormatDatabase(header: Buffer, bytes: number): boolean {
   if (legalPageSize < 512 || legalPageSize > 65536 || (legalPageSize & (legalPageSize - 1)) !== 0) return false;
   if (header[18] !== WAL_FILE_FORMAT_VERSION || header[19] !== WAL_FILE_FORMAT_VERSION) return false;
   if (header[21] !== 64 || header[22] !== 32 || header[23] !== 32) return false;
-  // 0 is the legal "no schema recorded yet" value for both fields.
+  // see https://www.sqlite.org/fileformat2.html — 0 is the legal "no schema recorded yet" value
   if (header.readUInt32BE(44) > 4) return false;
   if (header.readUInt32BE(56) > 3) return false;
   return bytes % legalPageSize === 0;
 }
 
 /**
- * Put back the `-wal` file a read-only connection needs when SQLite's own clean
- * close has folded the journal into the database file and removed it.
- *
- * SQLite reads a WAL database THROUGH its journal: a read-only connection
- * creates the `-shm` index itself but can never create the `-wal`, so the
- * quiesced shape - every committed frame in the database file, header still
- * recording WAL, no sidecars - refuses the open with SQLITE_CANTOPEN, which
- * surfaces here as `store.corrupt` "unable to open database file". Node's
- * `node:sqlite` creates that empty journal inside its open; Bun 1.4.0 refuses
- * instead, and the shape is not rare: this runtime completes a closed handle's
- * cleanup - checkpoint, then remove the empty sidecars - when the handle is
- * collected, so a read after any writer close can meet it. The same shape is
- * what a store file copied without its sidecars has.
- *
- * The database file IS the whole committed state in that shape - a journal is
- * only absent because SQLite's own clean close removed it, or the store file was
- * copied without it - so the empty journal the read needs is created here: never
- * a fabricated frame, and never over an existing file (`wx`), so a writer that
- * created its journal first is left exactly as it is. Every other shape - a
- * rollback-journal store, a store that already has its journal, bytes that are
- * not a database, an unreadable file - is left untouched and keeps its own
- * refusal, so a refused store never gains a sidecar.
+ * see docs/specs/architecture/store-authority.md — recreate the empty `-wal`
+ * sidecar a read-only connection needs when SQLite's clean writer close
+ * checkpointed and removed it (`wx` avoids clobbering a concurrent writer).
  */
 function ensureJournalForRead(dbPath: string): void {
   if (existsSync(`${dbPath}-wal`)) return;
@@ -376,8 +319,7 @@ function ensureJournalForRead(dbPath: string): void {
   try {
     journal = openSync(`${dbPath}-wal`, "wx");
   } catch {
-    // `EEXIST` - a writer created the journal first; nothing to add. Any other
-    // failure leaves the store to the open below, which reports it.
+    // see docs/specs/architecture/store-authority.md — EEXIST means a writer created the journal first
     return;
   }
   closeSync(journal);
@@ -401,9 +343,8 @@ export function walShapedStoreFile(dbPath: string): boolean {
 }
 
 /**
- * The one connection body (pragma order, verification, busy mapping) shared by
- * the async opener and the synchronous route probe. `DatabaseSync` is handed in
- * so each caller owns its own lazy acquisition path.
+ * see docs/specs/architecture/store-authority.md — shared connection body
+ * (pragma order, verification, busy mapping) for async open and sync probe.
  */
 function openConnection(
   dbPath: string,
@@ -412,14 +353,9 @@ function openConnection(
   timeout = DEFAULT_BUSY_TIMEOUT_MS,
   options: StoreConnectOptions = {},
 ): StoreDb {
-  // node:sqlite rejects an explicit `undefined` options argument - open
-  // writers without a second argument, readers with the read-only option.
+  // see https://nodejs.org/api/sqlite.html — node:sqlite rejects an explicit `undefined` options argument
   let db: StoreDb;
   try {
-    // The final path must be a regular file inside the control root: neither
-    // intent follows a symlink out of it. A read-only connection can also never
-    // create the `-wal` a quiesced WAL store needs, so that empty journal is put
-    // back before the read open (see the helpers).
     assertAbsentOrRegularStoreFile(dbPath);
     if (mode === "read") ensureJournalForRead(dbPath);
     db =
@@ -460,7 +396,6 @@ function openConnection(
     try {
       db.close();
     } catch {
-      // already closed by fail()
     }
     if (mode === "read" && isRawCantOpen(error)) throw error;
     refuseOpenFailure(error, dbPath, timeout);
@@ -487,10 +422,6 @@ function assertRecordedGenerationBeforeWal(db: StoreDb): void {
   if (applied.length === 0) return;
   validateAppliedMigrations(applied, MIGRATIONS, db);
 }
-
-// ---------------------------------------------------------------------------
-// Schema framework - ordered, checksum-verified, immutable migrations
-// ---------------------------------------------------------------------------
 
 /** Base table recording applied migrations. */
 export const SCHEMA_VERSION_TABLE_SQL =
@@ -994,13 +925,9 @@ export function validateAppliedMigrations(
       );
     }
     if (!compiled) {
-      // The three facts are distinct and all belong in the refusal. The row's
-      // own version is the FIRST the build cannot interpret; the store's schema
-      // version is the highest row actually applied (a build that supports 1..7
-      // reading a store at 9 meets version 8 first, so calling 8 "the store
-      // version" understates the store by a whole generation); the build's
-      // supported maximum is the highest COMPILED version, not the migration
-      // count, which only coincides while the versions stay contiguous from 1.
+      // see docs/adr/implemented/process/2026-11-12-unreadable-store-boundary.md —
+      // row.version (first unsupported migration), highestApplied (store schema
+      // version), and supportedMax (highest compiled version) are distinct facts.
       let highestApplied = 0;
       for (const candidate of applied) if (candidate.version > highestApplied) highestApplied = candidate.version;
       let supportedMax = 0;
@@ -1068,7 +995,6 @@ function applyPendingMigrations(
       try {
         db.exec("rollback");
       } catch {
-        // connection-level failure during rollback - nothing was committed
       }
     }
     if (error instanceof StoreError) throw error;
@@ -1271,7 +1197,6 @@ export function readCollaborationFence(db: StoreDb): CollaborationFence | null {
   };
 }
 
-/** Read the shared metadata singleton. DB identity is checked on every open. */
 function readStoreMeta(db: StoreDb): StoreMeta {
   const row = db
     .prepare(
@@ -1302,13 +1227,8 @@ function readStoreMeta(db: StoreDb): StoreMeta {
   };
 }
 
-// ---------------------------------------------------------------------------
-// Public interface (contract §5)
-// ---------------------------------------------------------------------------
-
 // see packages/engine/src/kernel/contracts.ts — StoreContext, ExecutionAuthorityState, ExecutionMeta re-exported from kernel/contracts.ts
 
-/** Names of the execution tables present in the store (one query, no DDL). */
 function presentExecutionTables(db: StoreDb): string[] {
   const placeholders = EXECUTION_TABLE_NAMES.map(() => "?").join(", ");
   const rows = db
@@ -1366,30 +1286,10 @@ function readExecutionMeta(db: StoreDb): ExecutionMeta {
   };
 }
 
-// ---------------------------------------------------------------------------
-// Protected file-route guards (primary spec §4.3)
-// ---------------------------------------------------------------------------
-
 /**
- * How an authority probe ended. The two arms ARE the discrimination primary
- * spec §2.1/§5 requires, so neither guard has to guess:
- *
- * - `state` - the path carries no store file to read (`state: null`, the
- *   never-initialized case: no `store.db`, a `store.db` whose applied schema
- *   predates the execution tables, or one that vanished between the existence
- *   check and the open) or it carries one that was read successfully
- *   (`state: "legacy" | "staged" | "active"`). The file route is a live route
- *   for everything except a KNOWN `active` authority.
- * - `unreadable` - a store file EXISTS at `dbPath` and could not be read as a
- *   database: it cannot be opened, an I/O error, or another writer held it
- *   past the bounded wait. This is never the legacy route: a store that exists
- *   and cannot be read is refused, never answered from leftover JSON (§2.1/§5:
- *   missing/busy/corrupt/schema-incompatible stores are refusals).
- *
- * Both arms are deliberately distinct from a CONTENT verdict (`store.corrupt`,
- * `store.schema-*`, `store.runtime-unsupported`), which is thrown out of the
- * probe: a store that is observable and broken can never be mistaken for a
- * legacy one.
+ * see docs/adr/implemented/process/2026-11-12-unreadable-store-boundary.md —
+ * execution authority probe outcome (`absent` / `not-active` / `unreadable`,
+ * distinct from thrown `store.corrupt` / `store.schema-*` content verdicts).
  */
 type ExecutionAuthorityProbe =
   | { kind: "active"; dbPath: string }
@@ -1405,8 +1305,7 @@ function legacyRetirementMarker(db: StoreDb): "started" | null {
   return row?.legacy_input_retirement === "started" ? "started" : null;
 }
 
-/** Driver codes a store file that exists but cannot be read reports:
- * SQLITE_CANTOPEN / SQLITE_IOERR. */
+// see https://www.sqlite.org/rescode.html — SQLITE_CANTOPEN (14) / SQLITE_IOERR (10)
 function isOpenLevelFailure(error: unknown): boolean {
   const err = error as { errcode?: unknown; message?: string };
   if (err?.errcode === 14 || err?.errcode === 10) return true;
@@ -1414,26 +1313,9 @@ function isOpenLevelFailure(error: unknown): boolean {
 }
 
 /**
- * Is this a failure the SAME-PROCESS writer-close window produces, rather than
- * a real store verdict? Bun 1.4.0's `node:sqlite` completes a closed handle's
- * cleanup - checkpoint, then removal of the now-empty `-wal`/`-shm` - when the
- * handle is COLLECTED, so a read-only open (or a read through it) can have its
- * sidecars deleted underneath it and report SQLITE_CANTOPEN for a store that is
- * entirely intact. The window is transient: once the deferred cleanup settles,
- * the same open converges.
- *
- * The discrimination reads the DRIVER's own structured fact on the raw error -
- * the numeric SQLITE error code (`errcode` 14 = SQLITE_CANTOPEN) - and never
- * the mapped refusal shape or the database path: a harness path that merely
- * contains the word "open" must not turn an ordinary content failure into a
- * retry, and a `store.corrupt` `StoreError` is never transient.
- *
- * Only that shape is transient, and only while the database FILE itself still
- * exists: a missing file is the caller's own `store.not-initialized` decision
- * (taken before this open) and a persistent CANTOPEN - a shape that never
- * becomes readable - keeps its existing refusal once the budget is spent. Every
- * non-CANTOPEN failure (BUSY, an I/O error, a content verdict) is never
- * retried, so no genuine refusal is deferred or weakened.
+ * see docs/specs/architecture/store-authority.md — transient same-process
+ * writer-close cleanup window (`errcode` 14 = SQLITE_CANTOPEN while the db
+ * file still exists on Bun 1.4.0's GC-deferred sidecar removal).
  */
 function isRawCantOpen(error: unknown): boolean {
   return error !== null && typeof error === "object" && "errcode" in error && error.errcode === 14;
@@ -1456,12 +1338,10 @@ export const READ_OPEN_ATTEMPTS = 5;
  * reach; the whole budget stays in the low tens of milliseconds. */
 export const READ_OPEN_BACKOFF_MS = 5;
 
-/** The probe's reused read-only connection: the store file it belongs to. */
 type ProbeConnection = { dbPath: string; dev: number; ino: number; db: StoreDb };
 
 let probeConnection: ProbeConnection | null = null;
 
-/** Drop the cached probe connection (it is never reused after a failure). */
 function dropProbeConnection(): void {
   const current = probeConnection;
   probeConnection = null;
@@ -1469,21 +1349,13 @@ function dropProbeConnection(): void {
   try {
     current.db.close();
   } catch {
-    // already closed by the failing call - nothing to release here
   }
 }
 
 /**
- * The probe's connection for `dbPath`, opened lazily and reused while it is the
- * SAME store file (device + inode). Reuse is a correctness/robustness
- * requirement here, not an optimisation: `node:sqlite` keeps one file
- * descriptor per connection until the connection object is collected (measured
- * on Bun 1.4.0: 8 open/close cycles → 8 descriptors, all released only by GC),
- * so opening a connection per guard call exhausts the descriptor table of a
- * long-lived process and turns every later store open into a spurious
- * `SQLITE_CANTOPEN`. A changed store identity (a new store, an atomic
- * replacement, a restore) closes and reopens - and the authority itself is
- * re-read through the connection on every probe, so no verdict is ever cached.
+ * see docs/specs/architecture/store-authority.md — reuse the probe's
+ * read-only connection while `dev`/`ino` match (`node:sqlite` holds one fd per
+ * connection until GC on Bun 1.4.0); authority state is re-read on every call.
  */
 function probeConnectionFor(dbPath: string): StoreDb | null {
   let dev: number;
@@ -1493,7 +1365,6 @@ function probeConnectionFor(dbPath: string): StoreDb | null {
     dev = stats.dev;
     ino = stats.ino;
   } catch {
-    // The store vanished between `existsSync` and here: no authority to read.
     dropProbeConnection();
     return null;
   }
@@ -1507,37 +1378,11 @@ function probeConnectionFor(dbPath: string): StoreDb | null {
 
 
 /**
- * The execution authority state at the caller's selected database path,
- * `{kind: "state", state: null}` when no store exists there, and
- * `{kind: "unreadable"}` when a store file exists there but cannot be read. It
- * shares the runtime (`assertStoreRuntimeSupported`),
- * schema (`readAppliedMigrations` / `validateAppliedMigrations`) and metadata
- * (`readStoreMeta` / `readExecutionMeta`) checks with `openStore`, and opens
- * the SAME `node:sqlite` driver read-only through the synchronous loader.
- *
- * The existence check below is the discrimination the guards act on, taken
- * BEFORE anything else in this function, and it runs on the final path WITHOUT
- * following a link: only a path with no store file can answer `state: null`
- * without having read a store, so a dangling symlink or other non-regular final
- * path refuses `store.corrupt` first and can never reopen the retired file
- * route. A store file that EXISTS
- * and fails to open (SQLITE_CANTOPEN / an I/O error) or that another writer
- * holds past the bounded wait answers `unreadable` - never "no authority", so
- * neither guard can fall back to the retired file route for a store that is
- * there but unreadable. A path whose file vanishes between the existence check
- * and the open is the never-initialized case again (there is nothing to read).
- *
- * A store that exists and is OBSERVABLE but broken throws out of here
- * (`store.corrupt` / `store.schema-*` / `store.runtime-unsupported`), so no
- * caller can mistake a broken store for `legacy`. Per primary spec §2.1 an
- * unbound legacy entry cannot prove historical activation after the whole
- * database is removed, so absence is not an authority verdict either (the
- * durable installed binding that closes this is an explicit 2b obligation).
+ * see docs/adr/implemented/process/2026-11-12-unreadable-store-boundary.md —
+ * synchronous authority probe sharing `openStore` runtime, migration and
+ * metadata checks without following symlinks.
  */
 function probeExecutionAuthority(dbPath: string): ExecutionAuthorityProbe {
-  // The same no-link discrimination the open makes: a dangling symlink or other
-  // non-regular final path is an existing store that cannot be read, never "no
-  // store", so the retired file route cannot answer for it.
   assertAbsentOrRegularStoreFile(dbPath);
   if (!existsSync(dbPath)) {
     dropProbeConnection();
@@ -1561,7 +1406,6 @@ function probeExecutionAuthority(dbPath: string): ExecutionAuthorityProbe {
       ? { kind: "active", dbPath }
       : { kind: "not-active", dbPath, state, retirement: legacyRetirementMarker(db) };
   } catch (error) {
-    // A failed read leaves the connection's state unknown: never reuse it.
     dropProbeConnection();
     if (isOpenLevelFailure(error) || isBusyError(error)) return { kind: "unreadable", dbPath, error };
     return refuseOpenFailure(error, dbPath);
@@ -1705,7 +1549,6 @@ export function withDshWriteTransaction<T>(
       try {
         db.exec("rollback");
       } catch {
-        // Transaction may already have been closed by the driver.
       }
       throw error;
     }
@@ -1718,12 +1561,12 @@ export function withDshWriteTransaction<T>(
   }
 }
 
+/** Open store handle (`execution` is null while the store predates migration 4). */
 export type StoreHandle = {
   db: StoreDb;
   storeId: string;
   epoch: number;
   schemaVersion: number;
-  /** Execution authority metadata; null while the store predates migration 4. */
   execution: ExecutionMeta | null;
   close(): void;
 };
@@ -1757,13 +1600,7 @@ export async function openStore(
 ): Promise<StoreHandle> {
   assertStoreRuntimeSupported();
   const dbPath = storeDbPath(context);
-  // One normalisation for this whole open: the pragma's wait, the refusal text
-  // and every wrapped-write refusal below all report THIS number.
   const timeout = busyTimeoutMs(options.busyTimeoutMs);
-  // The existence discrimination runs on the final path WITHOUT following a
-  // link: a dangling symlink or any other non-regular file is an existing store
-  // that cannot be read - `store.corrupt`, never "no store" - so neither this
-  // open nor the retired file route can answer from a link target.
   assertAbsentOrRegularStoreFile(dbPath);
   if (!existsSync(dbPath)) {
     throw new StoreError(
@@ -1788,11 +1625,10 @@ export async function openStore(
   }
 }
 
-/** One open attempt: connect, then verify the schema and store identity on the
- * same connection. `openConnection` preserves eligible raw read CANTOPEN errors
- * from setup so the caller can retry them; the CONTENT stage rethrows the
- * driver's own error so a read-open CANTOPEN remains distinguishable from a
- * real content verdict. This caller owns retrying the former and mapping either. */
+/**
+ * see docs/specs/architecture/store-authority.md — one open attempt: connect,
+ * verify schema and store identity; raw read CANTOPEN errors rethrow for retry.
+ */
 async function openStoreOnce(dbPath: string, mode: "read" | "write", timeout: number): Promise<StoreHandle> {
   let db: StoreDb;
   try {
@@ -1845,7 +1681,6 @@ export function removeStagingFiles(stagingPath: string): void {
     try {
       unlinkSync(stagingPath + suffix);
     } catch {
-      // best-effort cleanup of this attempt's own staging name
     }
   }
 }
@@ -1860,12 +1695,8 @@ export function publicationCause(error: unknown): string {
 }
 
 /**
- * The refusal for a creation step that failed BEFORE any store existed at the
- * canonical path: the real cause is preserved, the absence of a published
- * store is stated (a canonical path is never called corrupt here - none was
- * ever created), and the recovery is the same public entry once the filesystem
- * condition is resolved, or a harness on a hard-link-capable filesystem
- * selected through the existing `--harness` argument.
+ * see docs/specs/architecture/store-authority.md — refusal when creation fails
+ * before publication (no canonical store exists or is called corrupt).
  */
 function publicationRefusal(step: string, error: unknown, dbPath: string): StoreError {
   const cause = publicationCause(error);
@@ -1998,17 +1829,9 @@ export async function initializeStore(
         `store.not-initialized for an existing store; a store written by another build is refused, never migrated. ` +
         `Nothing was modified.`,
     );
-  // The driver is acquired before anything is created, so a runtime that
-  // cannot run SQLite refuses without leaving a file behind.
   await loadSqliteDriver();
-  // A fast pre-check only - the create-only decision itself is the publish
-  // below, where EEXIST is the atomic arbiter even when this observation has
-  // already gone stale.
   if (existsSync(dbPath)) throw alreadyExists();
-  // Private staging name in the SAME directory (a hard link cannot cross a
-  // filesystem boundary), unique per attempt so two initializers never stage
-  // into one file. It never matches the store's own name, `*.db` or any of the
-  // retired lock names.
+  // see docs/specs/architecture/store-authority.md — unique staging file in same dir for atomic linkSync
   const stagingPath = join(dirname(dbPath), `.${basename(dbPath)}.init-${process.pid}-${randomUUID()}.tmp`);
   let claim: number;
   try {
@@ -2022,10 +1845,6 @@ export async function initializeStore(
     db = await connect(stagingPath, "write", timeout);
     db.exec("begin immediate");
     try {
-      // ONE instant for the whole creation transaction, read once. The
-      // immutable migration SQL seeds its own singleton rows with SQLite's
-      // `now`, so those are re-stamped below; version rows are inserted by the
-      // runner from the same instant through `now`, so they need no re-stamp.
       const at = nowRfc3339();
       applyPendingMigrations(db, {
         alreadyInTransaction: true, now: () => at, busyTimeoutMs: timeout,
@@ -2048,21 +1867,12 @@ export async function initializeStore(
       try {
         db.exec("rollback");
       } catch {
-        // nothing committed either way
       }
       throw error;
     }
-    // The staged bytes are verified as this build's own complete store before
-    // they can be named.
     readStoreMeta(db);
     readExecutionMeta(db);
-    // A hard link names one inode, not a journal: a WAL store's committed state
-    // lives in its `-wal` beside it, and the staging file is about to be read
-    // under a SECOND name. Fold the journal back into the database file and
-    // return to rollback-journal mode, so the published name carries every
-    // committed frame with no sidecar beside it - the first ordinary writer
-    // open converts the published store back to WAL through the usual pragma
-    // path, and a read-only open needs no journal at all.
+    // see docs/specs/architecture/store-authority.md — fold WAL into the single inode before hard-link publication
     const folded = db.prepare("pragma journal_mode=delete").get() as { journal_mode?: string } | undefined;
     if (folded?.journal_mode !== "delete") {
       throw new StoreError(
@@ -2081,16 +1891,11 @@ export async function initializeStore(
       try {
         db.close();
       } catch {
-        // connection-level failure; the staging name is unlinked below
       }
     }
     removeStagingFiles(stagingPath);
     throw error;
   }
-  // Publish: the atomic create-only step. EEXIST is a competing initializer's
-  // committed store (or a pre-existing file) - refuse it untouched. Any other
-  // failure is a filesystem/publication condition, never store corruption: no
-  // canonical store exists to be corrupted.
   try {
     linkSync(stagingPath, dbPath);
   } catch (error) {
@@ -2100,11 +1905,7 @@ export async function initializeStore(
     }
     throw publicationRefusal("linked into place at its canonical path", error, dbPath);
   }
-  // Publish the canonical DIRECTORY ENTRY before removing the only other name
-  // for this inode: if the barrier fails, the staging name is the fallback
-  // reference to the same bytes and stays, and the outcome is disclosed as the
-  // partial one it is - the store exists and is complete, so it is never removed
-  // and never called corrupt.
+  // see docs/specs/architecture/store-authority.md — fsync parent dir before unlinking the staging name
   try {
     syncDirectoryEntry(dirname(dbPath));
   } catch (error) {

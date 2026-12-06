@@ -198,11 +198,12 @@ function bumpStoreRevision(db: StoreDb): number {
 }
 
 /**
- * §3.1 the store revision one COMPOSABLE body's receipt reports, and the one
- * place such a body may advance the shared counter. A caller that owns the
- * transaction also owns its single advance of `store_meta.revision` (§3.1 admits
- * one `store_revision` increment per accepted multi-domain transaction), so it
- * hands the body the revision the transaction commits at and the body joins that
+ * see docs/specs/architecture/collaboration-authority.md — §3.1 the store
+ * revision one COMPOSABLE body's receipt reports, and the one place such a
+ * body may advance the shared counter. A caller that owns the transaction also
+ * owns its single advance of `store_meta.revision` (§3.1 admits one
+ * `store_revision` increment per accepted multi-domain transaction), so it hands
+ * the body the revision the transaction commits at and the body joins that
  * advance instead of bumping the shared counter again. The public verbs never
  * supply one — passing it is the composed route's decision, not a caller's — so
  * on the public route, where this mutation IS the transaction, the body advances
@@ -357,10 +358,10 @@ function insertCaptureProvenance(db: StoreDb, issueId: string, cols: OccurrenceC
  * Only the DB coordination frame supplies one: it is the CALLER's statement
  * about its own transaction, never something a mutation request can carry, so the
  * public verbs keep advancing the counter themselves.
+ * `committedStoreRevision` is the `store_meta.revision` value this transaction commits at.
  */
 export type ComposedTransactionRevision = {
   entryStoreRevision: number;
-  /** The `store_meta.revision` value this transaction commits at. */
   committedStoreRevision: number;
 };
 
@@ -449,11 +450,12 @@ export function captureIssueOn(
   const existing = findByIdentity(db, identityKey);
   const at = nowRfc3339();
   if (existing) {
-    // Symmetric half of the reserved-namespace invariant (mirror import): a
-    // local capture reproducing an imported row's synthetic identity would
-    // append an occurrence to an EXTERNALLY mirrored issue. The import side
-    // refuses to capture onto a local row; this side refuses to capture onto a
-    // mirrored one, so the two identity spaces cannot merge in either direction.
+    // see docs/specs/architecture/collaboration-authority.md — symmetric half of
+    // the reserved-namespace invariant (mirror import): a local capture
+    // reproducing an imported row's synthetic identity would append an
+    // occurrence to an EXTERNALLY mirrored issue. The import side refuses to
+    // capture onto a local row; this side refuses to capture onto a mirrored
+    // one, so the two identity spaces cannot merge in either direction.
     const owner = db.prepare("select provider from issues where id = ?").get(existing.id) as { provider: string } | undefined;
     if (owner !== undefined && owner.provider !== "local") {
       throw new IssueError(
@@ -956,7 +958,6 @@ function bindFilter(filter: IssueFilter): { where: string; params: unknown[] } {
     params.push(filter.severity);
   }
   if (filter.query !== undefined && filter.query !== "") {
-    // Literal substring: bound parameter, never a LIKE/GLOB pattern.
     clauses.push(
       "(instr(lower(issues.title), lower(?)) > 0 or exists (select 1 from occurrences o where o.issue_id = issues.id and instr(lower(o.observed_behavior || char(10) || o.evidence_json || char(10) || o.location), lower(?)) > 0))",
     );
@@ -1153,9 +1154,6 @@ export async function getIssueLocal(
       issueRevision: row.issue_revision,
     }));
 
-    // The other end's title — the prototype's `Title` column. Without this join the column
-    // was null on every read through this path, which the store-read copy had and this one
-    // did not.
     const relations = db
       .prepare(
         `select r.from_issue as fromIssue, r.relation, r.to_issue as toIssue, r.to_ref as toRef,
@@ -1285,17 +1283,8 @@ export function assertTerminalDisposition(disposition: TerminalDisposition): voi
   }
 }
 
-/**
- * Shared role-to-seat mapping for session-authorized issue paths.
- */
 const COORDINATOR_SEAT = "project-manager";
 
-/**
- * The seat that owns a confirmed outcome and may write it (contract §6): the
- * PM seat orchestrates dispatch/consolidation, QC tri, iteration close and a
- * PR-review round's Stage 3 synthesis. Leaf implementation/audit/QC/QA seats
- * return evidence and never write the store, and unscoped capture needs no plan.
- */
 const CAPTURE_SEAT = "project-manager";
 
 /** Derive the audited actor for coordinator-authorized issue capture and closure. */
@@ -1724,8 +1713,6 @@ export function moveIssueOn(
   }
 
   if (issue.project_id === projectId) {
-    // A composed caller needs the revision its transaction commits at, exactly
-    // like the real-move branch below; the public route advances it once here.
     const receipt: IssueReceipt = {
       issueId,
       revision: issue.revision,
@@ -1739,9 +1726,8 @@ export function moveIssueOn(
     return receipt;
   }
 
-  // The identity triple is the recorded observation, never a re-capture input:
-  // every occurrence of one issue carries the same triple, so the earliest one
-  // is representative.
+  // see docs/specs/architecture/collaboration-authority.md — every occurrence
+  // of one issue carries the same triple, so the earliest one is representative.
   const occurrence = db
     .prepare("select source_identity, root_cause_key, acceptance_key from occurrences where issue_id = ? order by id asc limit 1")
     .get(issueId) as { source_identity: string; root_cause_key: string; acceptance_key: string } | undefined;
@@ -1776,7 +1762,7 @@ export function moveIssueOn(
     at,
     issueId,
   );
-  // The reason lives in its own append-only ledger: a move leaves the
+  // see docs/specs/architecture/collaboration-authority.md — a move leaves the
   // disposition untouched, so an `issue_transitions` row would claim a
   // lifecycle change that did not happen.
   db.prepare(
@@ -1791,16 +1777,14 @@ export function moveIssueOn(
     created: false,
     fromProject: issue.project_id,
     toProject: projectId,
-    // The association must not survive the project change
-    // (`issues_milestone_project_update` forbids a foreign-project milestone),
-    // so the receipt names what the move removed.
+    // see packages/engine/src/kernel/collaboration-store.ts — `issues_milestone_project_update`
+    // forbids a foreign-project milestone, so the receipt names what the move removed.
     clearedMilestoneId: issue.milestone_id,
   };
   recordOperation(db, mutation.operationId, hash, receipt, at);
   return receipt;
 }
 
-/** A typed refusal carrying structured `details` (recovery, field facts). */
 function refusalWithDetails(code: IssueErrorCode, message: string, details: Record<string, unknown>): IssueError {
   const error = new IssueError(code, message);
   error.details = details;

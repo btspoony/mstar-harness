@@ -5,7 +5,7 @@
  * and plan-writing path gate.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { ValidationResult } from "./core.js";
 import { StoreError, type StoreContext } from "./contracts.js";
@@ -344,14 +344,8 @@ function resolveTrackedDir(
 }
 
 function ensureDir(dir: string): string {
-  mkdirSyncExported(dir);
-  return dir;
-}
-
-// see packages/engine/src/kernel/path.ts — lazy fs mkdirSync import keeps pure read callers unaffected
-import { mkdirSync } from "node:fs";
-function mkdirSyncExported(dir: string): void {
   mkdirSync(dir, { recursive: true });
+  return dir;
 }
 
 function resolveHarnessSubdir(

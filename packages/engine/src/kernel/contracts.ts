@@ -58,10 +58,6 @@ function shellQuoteContract(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
-// ---------------------------------------------------------------------------
-// Store & execution shared primitives
-// ---------------------------------------------------------------------------
-
 /** Stable refusal codes for the SQLite execution and collaboration stores. */
 export type StoreErrorCode =
   | "store.runtime-unsupported"
@@ -258,10 +254,6 @@ export type ExecutionTransaction = {
   execution: ExecutionMeta;
 };
 
-// ---------------------------------------------------------------------------
-// Workflow contracts
-// ---------------------------------------------------------------------------
-
 /** Snapshot file name inside the legacy `workflows/<id>/` document. */
 export const WORKFLOW_SNAPSHOT_FILE = "snapshot.json";
 
@@ -404,10 +396,6 @@ export function validateIntegrationMergeLease(lease: unknown): GateResult {
   }
   return { ok: violations.length === 0, violations };
 }
-
-// ---------------------------------------------------------------------------
-// Status contracts & residual validation
-// ---------------------------------------------------------------------------
 
 /** Loose shape of a parsed status.json document. */
 export type StatusDoc = {
@@ -736,10 +724,6 @@ export function validateWorkflowEntry(entry: unknown): GateResult {
   return { ok: violations.length === 0, violations };
 }
 
-// ---------------------------------------------------------------------------
-// Dispatch & assignment pure rules
-// ---------------------------------------------------------------------------
-
 /** Parsed Assignment header fields relevant to dispatch validation. */
 export type AssignmentFields = {
   executeAs?: string;
@@ -856,10 +840,6 @@ export function parseEnforcementFlagFromFrontmatter(
     entries.has("execute_as") || entries.has("delegation") || entries.has("task_category") ? "assignment" : "compass";
   return { hard: value.toLowerCase() === "hard", source };
 }
-
-// ---------------------------------------------------------------------------
-// Issue errors, vocabularies & payload schemas
-// ---------------------------------------------------------------------------
 
 /** Issue domain error codes. */
 export type IssueErrorCode =
@@ -1031,10 +1011,6 @@ export function validateResidual(entry: unknown): GateResult {
 
   return { ok: violations.length === 0, violations };
 }
-
-// ---------------------------------------------------------------------------
-// Issue DTOs and pure identity helpers
-// ---------------------------------------------------------------------------
 
 export type MutationContext = {
   operationId: string;
@@ -2001,10 +1977,6 @@ export function terminalReopenRoute(showId: string): string {
   );
 }
 
-// ---------------------------------------------------------------------------
-// Cross-authority move contracts & SQLite fences
-// ---------------------------------------------------------------------------
-
 export type IssueMoveRole = "source" | "destination";
 export type IssueMovePhase = "staged" | "verified" | "switched" | "published" | "discarded";
 export type IssueMoveRoute = "local-local" | "local-remote" | "remote-local" | "remote-unknown";
@@ -2430,10 +2402,6 @@ export function assertPresented(db: StoreDb, issueId: string): void {
 export const SWITCHED_NOT_PRESENTED_SQL =
   "not exists (select 1 from issue_moves m where m.role = 'source' and m.phase = 'switched' and m.source_issue_id = issues.id)";
 
-// ---------------------------------------------------------------------------
-// Project & register contracts
-// ---------------------------------------------------------------------------
-
 export const PROJECT_REFERENCES_DIR = "references";
 export const PROJECT_REGISTER_FILE = "residuals.json";
 export const _DEFAULT_PROJECT = "_default";
@@ -2656,10 +2624,6 @@ export class ProjectError extends Error {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Milestone & remote migration contracts
-// ---------------------------------------------------------------------------
-
 export type ProjectMilestoneStatus = "planned" | "active" | "delivered" | "dropped";
 
 export type ProjectMilestoneDTO = {
@@ -2747,10 +2711,6 @@ export type RemoteMigrationManifest = Readonly<{
   milestones: readonly RemoteMilestone[];
   issues: readonly RemoteMigrationIssue[];
 }>;
-
-// ---------------------------------------------------------------------------
-// Coordination operation & store-read query contracts
-// ---------------------------------------------------------------------------
 
 export type CoordinationRole = "coordinator";
 export type CoordinationSeat = { role: CoordinationRole; sessionId: string };
@@ -2900,10 +2860,6 @@ export function portableSubjectOfCopy(copy: MoveCopy, policy: PortableSubjectPol
     ],
   };
 }
-
-// ---------------------------------------------------------------------------
-// Canonical execution value & token grammar
-// ---------------------------------------------------------------------------
 
 function canonicalRefusal(detail: string): ExecutionError {
   return new ExecutionError(
@@ -3102,10 +3058,6 @@ export function parseExecutionToken(value: unknown): ParsedExecutionToken {
   const revision = positiveDecimal(revisionText, "the revision");
   return { kind, storeId, epoch, key: decodeTokenKey(key64, kind), revision };
 }
-
-// ---------------------------------------------------------------------------
-// Composite reservation contracts
-// ---------------------------------------------------------------------------
 
 export type CompositeKind = "residual-add" | "residual-close" | "issue-move";
 export type StoredCompositeKind = CompositeKind | "execution-register" | "execution-import";

@@ -112,11 +112,12 @@ export function mainWorktreeRoot(startDir: string, opts: GitProbeOptions = {}): 
   return worktreeList(startDir, opts)?.root ?? null;
 }
 
-/** The Git-derived main worktree of the repository containing a cwd. */
+/**
+ * The Git-derived main worktree of the repository containing a cwd
+ * (`root`: absolute realpath'd checkout root; `branch`: checked-out branch, or `""` when detached).
+ */
 export type MainWorktreeInfo = {
-  /** Absolute (realpath'd) main-worktree checkout root. */
   root: string;
-  /** Branch checked out at the main worktree (`""` when detached). */
   branch: string;
 };
 
@@ -136,10 +137,9 @@ export function readMainWorktree(cwd?: string): MainWorktreeInfo | null {
   return { root: parsed.root, branch: parsed.branch };
 }
 
+/** Options for Git worktree/checkout probes (`gitPath` defaults to `"git"`; `timeoutMs` overrides the shared probe timeout). */
 export type GitProbeOptions = {
-  /** git executable to invoke (default `git`). */
   gitPath?: string;
-  /** Override the shared probe timeout. */
   timeoutMs?: number;
 };
 

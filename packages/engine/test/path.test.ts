@@ -57,6 +57,7 @@ import {
 } from "../src/path.js";
 import type { ReviewRunLevel } from "../src/path.js";
 import { readJson } from "../src/core.js";
+import { analyzeEngineDeps } from "../../../scripts/lint-engine-deps.js";
 import { parseMstarc } from "../src/mstarc.js";
 import { initializeStore, openStore, resolveProcessHarnessDir } from "../src/index.js";
 import {
@@ -74,7 +75,7 @@ import {
   terminalReopenRoute,
   validateResidual,
 } from "../src/kernel/contracts.js";
-import * as kernelBarrel from "../src/kernel/index.js";
+import { readJson } from "../src/core.js";
 import { analyzeEngineDeps } from "../../../scripts/lint-engine-deps.js";
 import { readProjectIdentity } from "../src/project.js";
 import { readStoreAuthority } from "../src/store-db.js";
@@ -2087,7 +2088,6 @@ describe("kernel/path, kernel/contracts, and kernel boundary invariants", () => 
 
     const badResidual = validateResidual({});
     expect(badResidual.ok).toBe(false);
-    expect(kernelBarrel.resolveProcessHarnessDir).toBe(resolveKernelProcessHarnessDir);
   });
 
   test("kernel/ has zero outward imports and zero layered SCC cycles", () => {

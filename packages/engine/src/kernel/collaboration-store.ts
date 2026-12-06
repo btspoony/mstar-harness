@@ -4578,11 +4578,6 @@ export async function withRemoteCacheWriteHeld<T>(
 }
 
 /**
- * note: The outbox settlement lane: the ONLY write lane that admits a below-current remote cache,
- * constructed here alone and restricted to the outbox surface. Ordinary business verbs keep the
- * unchanged `collaboration.upgrade-required` refusal of `withRemoteCacheWrite`.
- */
-/**
  * The domain lane's held write transaction for the catalog relocation: it opens
  * the lane at its CURRENT (possibly pre-v8) schema, validates the recorded
  * binding, and keeps `BEGIN IMMEDIATE` open across the callback so the caller

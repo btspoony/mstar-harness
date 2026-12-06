@@ -215,7 +215,7 @@ export function runExecution<T>(
         try {
           handle.db.exec("rollback");
         } catch {
-          // rollback best-effort; see packages/engine/src/kernel/uow.ts
+          // see docs/specs/architecture/store-authority.md — best-effort rollback when the connection already closed
         }
         throw error;
       }
@@ -259,7 +259,7 @@ export async function readExecution<T>(
       try {
         db.exec("rollback");
       } catch {
-        // rollback best-effort; see packages/engine/src/kernel/uow.ts
+        // see docs/specs/architecture/store-authority.md — best-effort rollback when the connection already closed
       }
       throw error;
     }
@@ -290,10 +290,10 @@ export function createUnitOfWork(): UnitOfWork {
 /** Default shared `UnitOfWork` instance. */
 export const unitOfWork: UnitOfWork = createUnitOfWork();
 
-// ---------------------------------------------------------------------------
-// Composite reservation primitives (`execution_collaboration_intents`)
-// ---------------------------------------------------------------------------
-
+/**
+ * Stored composite reservation record (`execution_collaboration_intents`).
+ * see docs/specs/architecture/collaboration-authority.md
+ */
 export type StoredIntent = Readonly<{
   key: CompositeKey;
   kind: StoredCompositeKind;

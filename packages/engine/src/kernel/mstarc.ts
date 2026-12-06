@@ -36,35 +36,26 @@ export const MSTARC_REVIEW_DIR_KEY = "review_dir";
 /** `[config]` key declaring the repo hard-gate policy (`hard` / `soft`). */
 export const MSTARC_ENFORCEMENT_KEY = "enforcement";
 
-/** Parsed `.mstarc` harness config (unknown sections/keys are ignored). */
+/**
+ * Parsed `.mstarc` harness config (unknown sections/keys are ignored).
+ * `specsDir` and `adrDir` are authoritative (skipping the candidate chain);
+ * `enforcement` accepts `"hard" | "soft"`; `jevMode` / `jevTransport` are raw judgment-runtime values;
+ * `linear` / `linearMapping` are raw unvalidated `[linear]` / `[linear.mapping]` sections (see `parseLinearBinding`).
+ */
 export type MstarcConfig = {
-  /** Declared `{PLAN_DIR}`. */
   planDir?: string;
-  /** Declared `{SDD_DIR}` base (the per-plan dir joins `<plan-id>`). */
   sddDir?: string;
-  /** Declared `{ITERATION_DIR}`. */
   iterationDir?: string;
-  /** Declared `{KNOWLEDGE_DIR}`. */
   knowledgeDir?: string;
-  /** Declared `{SPECS_DIR}` (authoritative — skips the candidate chain). */
   specsDir?: string;
-  /** Declared `{ADR_DIR}` (authoritative — skips the candidate chain). */
   adrDir?: string;
-  /** Declared `{WORKFLOW_DIR}` (v3 workflow snapshots live under it). */
   workflowDir?: string;
-  /** Declared `{PROJECT_DIR}` (v3 project roadmap + register live under it). */
   projectDir?: string;
-  /** Declared `{REVIEW_DIR}` (review run reports live under it). */
   reviewDir?: string;
-  /** Declared hard-gate policy — `hard` or `soft` (anything else ignored). */
   enforcement?: "hard" | "soft";
-  /** Raw Jev mode; interpretation belongs to the judgment runtime. */
   jevMode?: string;
-  /** Raw Jev transport; interpretation belongs to the judgment runtime. */
   jevTransport?: string;
-  /** Raw `[linear]` connection keys (unvalidated; see `parseLinearBinding`). */
   linear?: Record<string, string>;
-  /** Raw `[linear.mapping]` override keys (unvalidated). */
   linearMapping?: Record<string, string>;
   collaboration?: { mode?: string; repoId?: string };
 };
@@ -158,14 +149,13 @@ export type LinearFacetMapping = {
   severity: Record<string, string>;
 };
 
-/** Validated `[linear]` connection block (the only form consumers may use). */
+/** Validated `[linear]` connection block (`mapping` overlays defaults with `[linear.mapping]`). */
 export type LinearBinding = {
   enabled: boolean;
   mode: "mirror";
   workspace: string;
   team: string;
   repo: string;
-  /** Resolved correspondence: defaults overlaid by `[linear.mapping]`. */
   mapping: LinearFacetMapping;
 };
 
@@ -282,13 +272,10 @@ export function findMstarc(startDir: string, boundary: string): string | null {
   }
 }
 
-/** A discovered `.mstarc` plus its parsed config. */
+/** A discovered `.mstarc` (`file`: absolute path, `dir`: containing dir for relative values, `config`: parsed contents). */
 export type LoadedMstarc = {
-  /** Absolute path of the `.mstarc` file. */
   file: string;
-  /** Directory containing the `.mstarc` file — base for relative values. */
   dir: string;
-  /** Parsed `[config]` contents. */
   config: MstarcConfig;
 };
 

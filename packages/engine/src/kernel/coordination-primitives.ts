@@ -241,13 +241,14 @@ export type CompletionRecord = {
   completed_at: string;
 };
 export type PreparedCoordination = {
-  /** Historical stored name of the acceptance gate; kept so recorded rows stay readable. */
+  // see docs/adr/implemented/process/2026-11-11-acceptance-carrier-rename.md — historical stored field name retained for recorded rows
   qa_gate: AcceptanceGate;
   findings_cleanup: FindingsCleanupMode;
   prepared_by: string;
   prepared_at: string;
 };
 export type CoordinatorBinding = { session_id: string; session_file: string; bound_at: string };
+/** Identity recovery record (`attested_at` records stop attestation time for interrupted integration recovery). */
 export type CoordinationIdentityRecovery = {
   operation_id: string;
   request_hash: string;
@@ -260,7 +261,6 @@ export type CoordinationIdentityRecovery = {
   snapshot_version_before: string;
   compass_version: string;
   recovered_at: string;
-  /** Stop attestation time for interrupted integration recovery. */
   attested_at?: string;
 };
 export type SnapshotCoordination = {
