@@ -102,14 +102,16 @@ the affected unit or report total `null`, with coverage counts and a reason in
   are excluded. The measurement is taken from the command definitions loaded by
   the running evaluator, so its source is always that checkout's root, derived
   from the loaded `scripts/skill-eval` module — never the prepare `repoRoot`
-  used for write containment, and never a caller-supplied override. It records
-  `source{commit,dirty}`: the full commit of that checkout and whether the
-  measured trees (`packages/cli`, `packages/commands`, `scripts/skill-eval`)
-  differ from it. Prepare fails closed (exit 2, nothing written) when the source
-  cannot be established or when the measured trees are dirty, because a dirty
-  tree is not reproducible from the commit: commit or stash those changes and
-  re-prepare. `run` and `report` refuse a prepared manifest whose recorded
-  source is missing or dirty. Only the explicit authored-corpus validation path
+  used for write containment. There is no production root override: the
+  `readMeasurementSource` hook is an injected test seam, not a caller-supplied
+  production source. It records `source{commit,dirty}`: the full commit of that
+  checkout and whether the measured trees (`packages/cli`, `packages/commands`,
+  `packages/engine`, `scripts/skill-eval`) differ from it. Prepare fails closed
+  (exit 2, nothing written) when the source cannot be established or when the
+  measured trees are dirty, because a dirty tree is not reproducible from the
+  commit: commit or stash those changes and re-prepare. `run` and `report`
+  refuse a prepared manifest whose recorded source is missing or dirty. Only the
+  explicit authored-corpus validation path
   (`validateAuthoredCorpusManifest`) exempts the source, because an authored
   case corpus is not a prepared run; a corpus fed to `run`/`report` must first
   be resolved by prepare.
@@ -182,10 +184,10 @@ observed identity, and do not claim a token delta when a defensible
   git: `git ls-tree -r -z <sha> -- AGENTS.md commands skills` + `git cat-file
   blob` for the closures, and `git rev-parse --verify HEAD` + `git
   --no-optional-locks status --porcelain --untracked-files=normal --
-  packages/cli packages/commands scripts/skill-eval` for the `toolSchemaBytes`
-  source. All are routed through a single injected exec seam so tests can spy
-  on it (spy count = 0 in the prepare suite); the measurement-source reader is
-  also injectable for tests.
+  packages/cli packages/commands packages/engine scripts/skill-eval` for the
+  `toolSchemaBytes` source. All are routed through a single injected exec seam
+  so tests can spy on it (spy count = 0 in the prepare suite); the
+  `readMeasurementSource` hook is that test seam, not a production source.
 
 Exit codes (Spec A1): `0` = immutable manifest + fixtures written; `2` =
 invalid config/cases/target, nothing written anywhere (validation, including

@@ -660,6 +660,7 @@ describe("folded tool schema measurement", () => {
     );
     expect(result.exit).toBe(2);
     expect(result.errors.join("\n")).toContain("dirty tool-schema measurement source");
+    expect(result.errors.join("\n")).toContain("packages/engine");
     expect(result.errors.join("\n")).toContain("scripts/skill-eval");
     expect(result.errors.join("\n")).toContain("Commit or stash");
     expect(mem.writes).toHaveLength(0);
@@ -711,6 +712,7 @@ describe("measurement source reader (git argv parsing)", () => {
     expect(calls[1]!.args).toContain("--porcelain");
     expect(calls[1]!.args).toContain("packages/cli");
     expect(calls[1]!.args).toContain("packages/commands");
+    expect(calls[1]!.args).toContain("packages/engine");
     expect(calls[1]!.args).toContain("scripts/skill-eval");
   });
 

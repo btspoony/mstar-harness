@@ -269,7 +269,7 @@ export interface PrepareConfigInput {
 export const EVAL_SOURCE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
 /** Trees whose modules define the measurement and the measured command/schema surface. */
-export const MEASURED_SOURCE_TREE_PATHS = ["packages/cli", "packages/commands", "scripts/skill-eval"] as const;
+export const MEASURED_SOURCE_TREE_PATHS = ["packages/cli", "packages/commands", "packages/engine", "scripts/skill-eval"] as const;
 
 /**
  * Checkout that supplied a static measurement: the commit plus whether that
