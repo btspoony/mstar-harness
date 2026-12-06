@@ -1,0 +1,176 @@
+/**
+ * scripts/skill-eval/metrics.test.ts — metric contract.
+ *
+ * Synthetic usage observations and invocation records only: these prove the
+ * aggregation vocabulary, never a real model's token consumption.
+ */
+import { describe, expect, test } from "bun:test";
+import { aggregateUsage, deriveFriction, p75, USAGE_BASES, type UsageBasis } from "./metrics.ts";
+import type { UsageObservation } from "./runner.ts";
+
+function usageEvent(line: number, usage: Record<string, number>): UsageObservation {
+  return { line, eventId: null, usage };
+}
+
+describe("aggregateUsage", () => {
+  test("per-turn basis sums input, cached, output and reasoning; total = input + output", () => {
+    const result = aggregateUsage(
+      [
+        usageEvent(1, { input_tokens: 100, cached_input_tokens: 20, output_tokens: 30, reasoning_output_tokens: 5 }),
+        usageEvent(2, { input_tokens: 50, cached_input_tokens: 0, output_tokens: 10, reasoning_output_tokens: 2 }),
+      ],
+      "per_turn",
+    );
+
+    expect(result.reason).toBeNull();
+    expect(result.totals).toEqual({
+      inputTokens: 150,
+      cachedInputTokens: 20,
+      outputTokens: 40,
+      reasoningOutputTokens: 7,
+      totalTokens: 190,
+    });
+  });
+
+  test("cached and reasoning tokens are subsets, never added twice to the total", () => {
+    const result = aggregateUsage(
+      [usageEvent(1, { input_tokens: 100, cached_input_tokens: 60, output_tokens: 20, reasoning_output_tokens: 10 })],
+      "per_turn",
+    );
+
+    expect(result.totals!.totalTokens).toBe(120);
+    expect(result.totals!.cachedInputTokens).toBe(60);
+    expect(result.totals!.reasoningOutputTokens).toBe(10);
+  });
+
+  test("an event missing a required counter keeps every total null with a reason", () => {
+    const complete = { input_tokens: 100, cached_input_tokens: 0, output_tokens: 20, reasoning_output_tokens: 0 };
+    for (const key of ["input_tokens", "cached_input_tokens", "output_tokens", "reasoning_output_tokens"] as const) {
+      const usage = { ...complete };
+      delete (usage as Record<string, number>)[key];
+      const result = aggregateUsage([usageEvent(3, usage)], "per_turn");
+
+      expect(result.totals).toBeNull();
+      expect(result.reason).toContain("missing");
+      expect(result.reason).toContain(key);
+    }
+  });
+
+  test("a non-numeric subset counter keeps usage incomplete", () => {
+    const result = aggregateUsage(
+      [usageEvent(4, { input_tokens: 100, cached_input_tokens: Number.NaN, output_tokens: 20, reasoning_output_tokens: 0 })],
+      "per_turn",
+    );
+
+    expect(result.totals).toBeNull();
+    expect(result.reason).toContain("cached_input_tokens");
+  });
+
+  test("unknown basis keeps totals null and says why", () => {
+    const result = aggregateUsage([usageEvent(1, { input_tokens: 1, output_tokens: 2 })], "unknown");
+
+    expect(result.totals).toBeNull();
+    expect(result.reason).toContain("unknown");
+  });
+
+  test("cumulative basis is not attributable per turn", () => {
+    const result = aggregateUsage([usageEvent(1, { input_tokens: 1, output_tokens: 2 })], "cumulative");
+
+    expect(result.totals).toBeNull();
+    expect(result.reason).toContain("cumulative");
+  });
+
+  test("missing usage events stay null under every basis", () => {
+    for (const basis of USAGE_BASES satisfies readonly UsageBasis[]) {
+      const result = aggregateUsage([], basis);
+      expect(result.totals).toBeNull();
+      expect(result.reason).toContain("no usage events");
+    }
+  });
+});
+
+describe("deriveFriction", () => {
+  test("routine failures are not refusals; retries pair one failure with the next repeated attempt", () => {
+    const friction = deriveFriction([
+      { identity: "1", itemType: "command_execution", outcome: "failed", commandText: "bun test" },
+      { identity: "2", itemType: "command_execution", outcome: "succeeded", commandText: "bun  test" },
+      { identity: "3", itemType: "command_execution", outcome: "succeeded", commandText: "bun test" },
+    ]);
+
+    expect(friction).toEqual({ refusalProxy: 0, retryProxy: 1, repeatedReadProxy: 0, unknownOutcome: 0 });
+  });
+
+  test("only scanner-observed structured refusals count as refusals", () => {
+    const friction = deriveFriction([
+      { identity: "1", itemType: "command_execution", outcome: "failed", commandText: "bun test" },
+      { identity: "2", itemType: "command_execution", outcome: "failed", commandText: "mstar issue close", structuredRefusal: true },
+      { identity: "3", itemType: "command_execution", outcome: "succeeded", commandText: "mstar schema", structuredRefusal: true },
+    ]);
+
+    expect(friction.refusalProxy).toBe(2);
+  });
+
+  test("a failed read counts as the first read occurrence and its next attempt as both retry and repeated read", () => {
+    const friction = deriveFriction([
+      { identity: "1", itemType: "file_read", outcome: "failed", commandText: "cat a.ts" },
+      { identity: "2", itemType: "file_read", outcome: "succeeded", commandText: "cat a.ts" },
+      { identity: "3", itemType: "command_execution", outcome: "succeeded", commandText: "cat a.ts" },
+    ]);
+
+    expect(friction).toEqual({ refusalProxy: 0, retryProxy: 1, repeatedReadProxy: 2, unknownOutcome: 0 });
+  });
+
+  test("a failed retry is still a retry, and a later success clears the pending failure", () => {
+    const friction = deriveFriction([
+      { identity: "1", itemType: "command_execution", outcome: "failed", commandText: "bun run lint" },
+      { identity: "2", itemType: "command_execution", outcome: "failed", commandText: "bun run lint" },
+      { identity: "3", itemType: "command_execution", outcome: "succeeded", commandText: "bun run lint" },
+      { identity: "4", itemType: "command_execution", outcome: "succeeded", commandText: "bun run lint" },
+    ]);
+
+    expect(friction.retryProxy).toBe(2);
+  });
+
+  test("one failure followed by an unknown-outcome attempt and a success is one retry", () => {
+    const friction = deriveFriction([
+      { identity: "1", itemType: "command_execution", outcome: "failed", commandText: "bun run lint" },
+      { identity: "2", itemType: "command_execution", outcome: "unknown", commandText: "bun run lint" },
+      { identity: "3", itemType: "command_execution", outcome: "succeeded", commandText: "bun run lint" },
+    ]);
+
+    expect(friction.retryProxy).toBe(1);
+    expect(friction.unknownOutcome).toBe(1);
+  });
+
+  test("unrelated repeats are neither retries nor reads; unknown outcomes stay counted", () => {
+    const friction = deriveFriction([
+      { identity: "1", itemType: "command_execution", outcome: "succeeded", commandText: "bun run lint" },
+      { identity: "2", itemType: "command_execution", outcome: "succeeded", commandText: "bun run lint" },
+      { identity: null, itemType: "tool_call", outcome: "unknown", commandText: null },
+    ]);
+
+    expect(friction).toEqual({ refusalProxy: 0, retryProxy: 0, repeatedReadProxy: 0, unknownOutcome: 1 });
+  });
+
+  test("a command without text cannot be classified as a retry or a repeated read", () => {
+    const friction = deriveFriction([
+      { identity: "1", itemType: "file_read", outcome: "failed", commandText: null },
+      { identity: "2", itemType: "file_read", outcome: "succeeded", commandText: null },
+    ]);
+
+    expect(friction).toEqual({ refusalProxy: 0, retryProxy: 0, repeatedReadProxy: 0, unknownOutcome: 0 });
+  });
+});
+
+describe("p75", () => {
+  test("empty yields null and a singleton yields itself", () => {
+    expect(p75([])).toBeNull();
+    expect(p75([7])).toBe(7);
+  });
+
+  test("uses nearest-rank on the sorted values", () => {
+    expect(p75([1, 2])).toBe(2);
+    expect(p75([40, 10, 30, 20])).toBe(30);
+    expect(p75([5, 1, 3])).toBe(5);
+  });
+});

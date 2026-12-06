@@ -25,12 +25,20 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
+import { foldFamilyTools, publishedTriple, type PublishedToolTriple } from "../../packages/cli/src/mcp/fold.ts";
+import { publishedFoldMember, type McpConnectionBasis } from "../../packages/cli/src/mcp/register.ts";
+import { isCliOnlyCommand } from "../../packages/commands/src/cli-only.ts";
+import { getCommandDefinitions } from "../../packages/commands/src/definitions.ts";
+import { getCommandSchemas } from "../../packages/commands/src/families/schema.ts";
+import { USAGE_BASES, type UsageBasis } from "./metrics.ts";
 
 // ---------------------------------------------------------------------------
-// Schema constants (manifest v1)
+// Schema constants (manifest v2)
 // ---------------------------------------------------------------------------
 
-export const MANIFEST_SCHEMA_VERSION = 1;
+export const MANIFEST_SCHEMA_VERSION = 2;
+/** The frozen case corpus versions independently of the resolved manifest. */
+export const CASES_SCHEMA_VERSION = 1;
 export const ROUTES = ["pm", "dev", "qc", "audit", "close"] as const;
 export type Route = (typeof ROUTES)[number];
 /** Split stored on a case record. */
@@ -235,7 +243,9 @@ export interface PreparedManifestCase {
 export interface VariantRecord {
   id: VariantId;
   sourceRef: string;
-  closure: { path: string; sha256: string }[];
+  closure: { path: string; sha256: string; bytes: number }[];
+  /** Sum of the closure entry byte counts (0 for the ambient-only arm). */
+  closureBytes: number;
 }
 
 export interface PrepareConfigInput {
@@ -251,6 +261,8 @@ export interface PrepareConfigInput {
   timeoutMs: number;
   repeats: (typeof REPEATS_ALLOWED)[number];
   interleaveSeed: number;
+  /** Declared attribution of the stream's usage events; no default is inferred. */
+  usageBasis: UsageBasis;
 }
 
 export interface EvalManifest {
@@ -271,7 +283,10 @@ export interface EvalManifest {
   timeoutMs: number;
   repeats: number;
   interleaveSeed: number;
- /** sha256 over the sorted heldout (id, integrityHash) pairs — frozen before tuning. */
+  usageBasis: UsageBasis;
+  /** Static model-facing schema surface of the folded MCP family tools. */
+  toolSchemaBytes: { bytes: number; basis: "mcp-folded-family-tools" };
+  /** sha256 over the sorted heldout (id, integrityHash) pairs — frozen before tuning. */
   heldoutDigest: string;
 }
 
@@ -282,8 +297,8 @@ export interface PrepareResult {
   errors: string[];
 }
 
-/** Map path -> sha256 for one source ref tree (skills/ closure scope). */
-export type SourceTree = Record<string, string>;
+/** Map path -> hash and UTF-8 byte length for one source ref tree (skills/ closure scope). */
+export type SourceTree = Record<string, { sha256: string; bytes: number }>;
 export type SourceTreeReader = (sourceRef: string) => Promise<SourceTree>;
 export type ExecArgv = (
   file: string,
@@ -444,7 +459,7 @@ export function makeGitSourceTreeReader(
       if (entry.type !== "blob") continue;
       const blobSpec = sourceRef + ":" + entry.path;
       const cat = await invoke("git", ["-C", repoRoot, "cat-file", "blob", blobSpec]);
-      tree[entry.path] = sha256Hex(cat.stdout);
+      tree[entry.path] = { sha256: sha256Hex(cat.stdout), bytes: cat.stdout.length };
     }
     return tree;
   };
@@ -557,6 +572,11 @@ export function validateConfig(raw: unknown): { config?: PrepareConfigInput; err
   if (typeof cfg.interleaveSeed !== "number" || !Number.isInteger(cfg.interleaveSeed) || cfg.interleaveSeed <= 0) {
     errors.push("config.interleaveSeed must be a positive integer");
   }
+  if (!(USAGE_BASES as readonly string[]).includes(cfg.usageBasis as string)) {
+    errors.push(
+      `config.usageBasis must be one of ${USAGE_BASES.join("|")} (no default is inferred), got ${JSON.stringify(cfg.usageBasis ?? null)}`,
+    );
+  }
 
   if (errors.length > 0) return { errors };
   return {
@@ -573,6 +593,7 @@ export function validateConfig(raw: unknown): { config?: PrepareConfigInput; err
       timeoutMs: cfg.timeoutMs as number,
       repeats: cfg.repeats as 1 | 3,
       interleaveSeed: cfg.interleaveSeed as number,
+      usageBasis: cfg.usageBasis as UsageBasis,
     },
     errors,
   };
@@ -592,6 +613,7 @@ function configHashFields(cfg: PrepareConfigInput) {
     timeoutMs: cfg.timeoutMs,
     repeats: cfg.repeats,
     interleaveSeed: cfg.interleaveSeed,
+    usageBasis: cfg.usageBasis,
   };
 }
 
@@ -613,8 +635,8 @@ export function validateCases(
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { errors };
 
   const file = raw as Record<string, unknown>;
-  if (file.schemaVersion !== MANIFEST_SCHEMA_VERSION) {
-    errors.push(`cases schemaVersion must be ${MANIFEST_SCHEMA_VERSION}, got ${JSON.stringify(file.schemaVersion ?? null)}`);
+  if (file.schemaVersion !== CASES_SCHEMA_VERSION) {
+    errors.push(`cases schemaVersion must be ${CASES_SCHEMA_VERSION}, got ${JSON.stringify(file.schemaVersion ?? null)}`);
   }
   if (!Array.isArray(file.cases)) {
     errors.push("cases.cases must be an array");
@@ -867,19 +889,69 @@ export function computeFixtureHash(caseRaw: RawCase): {
   return { hash: sha256Hex(canonicalJson(files)), files };
 }
 
-function preparedCaseIntegrityFields(c: RawCase, fixtureHash: string) {
+function caseIntegrityFields(facts: {
+  id: string;
+  route: Route;
+  split: CaseSplit;
+  sandbox: SandboxMode | null;
+  fixtureHash: string;
+  prompt: string;
+  resumePrompt?: string;
+  assertions: CaseAssertion[];
+  provenance: CaseProvenance;
+  boundedResolution?: BoundedResolutionContext;
+}) {
   return {
-    id: c.id,
-    route: c.route,
-    split: c.split,
-    sandbox: c.sandbox ?? null,
-    fixtureHash,
-    prompt: c.prompt,
-    resumePrompt: c.resumePrompt ?? null,
-    assertions: c.assertions,
-    provenance: c.provenance,
-    ...(c.boundedResolution !== undefined ? { boundedResolution: c.boundedResolution } : {}),
+    id: facts.id,
+    route: facts.route,
+    split: facts.split,
+    sandbox: facts.sandbox,
+    fixtureHash: facts.fixtureHash,
+    prompt: facts.prompt,
+    resumePrompt: facts.resumePrompt ?? null,
+    assertions: facts.assertions,
+    provenance: facts.provenance,
+    ...(facts.boundedResolution !== undefined ? { boundedResolution: facts.boundedResolution } : {}),
   };
+}
+
+/**
+ * Identity hash of one effective case: its facts plus its materialized
+ * fixture. A substituted prompt, assertion, sandbox or fixture changes it.
+ */
+export function computeCaseIntegrityHash(c: PreparedManifestCase): string {
+  return sha256Hex(
+    canonicalJson(
+      caseIntegrityFields({
+        id: c.id,
+        route: c.route,
+        split: c.split,
+        sandbox: c.sandbox,
+        fixtureHash: c.fixture.hash,
+        prompt: c.prompt,
+        ...(c.resumePrompt !== undefined ? { resumePrompt: c.resumePrompt } : {}),
+        assertions: c.assertions,
+        provenance: c.provenance,
+        ...(c.boundedResolution !== undefined ? { boundedResolution: c.boundedResolution } : {}),
+      }),
+    ),
+  );
+}
+
+/**
+ * Cohort identity of an effective case set: sha256 over the sorted
+ * (id, integrityHash) pairs, mirroring the heldout digest. A run that
+ * substitutes cases must record this identity, so two runs with the same case
+ * IDs but a different prompt or fixture can never compare as one cohort.
+ */
+export function computeEffectiveCasesHash(cases: readonly PreparedManifestCase[]): string {
+  return sha256Hex(
+    canonicalJson(
+      cases
+        .map((c) => ({ id: c.id, integrityHash: c.integrityHash }))
+        .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
+    ),
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -896,6 +968,18 @@ export async function validateResolvedManifest(
     errors.push(`manifest schemaVersion must be ${MANIFEST_SCHEMA_VERSION}`);
   }
   if (!nonEmptyString(manifest.plan)) errors.push("manifest.plan must be a non-empty string");
+  if (!(USAGE_BASES as readonly string[]).includes(manifest.usageBasis)) {
+    errors.push(`manifest.usageBasis must be one of ${USAGE_BASES.join("|")}, got ${JSON.stringify(manifest.usageBasis ?? null)}`);
+  }
+  const toolSchemaBytes = manifest.toolSchemaBytes;
+  if (
+    !toolSchemaBytes ||
+    toolSchemaBytes.basis !== "mcp-folded-family-tools" ||
+    !Number.isInteger(toolSchemaBytes.bytes) ||
+    toolSchemaBytes.bytes < 0
+  ) {
+    errors.push("manifest.toolSchemaBytes must be {non-negative integer bytes, basis: mcp-folded-family-tools}");
+  }
 
   for (const arm of ["baseline", "candidate"] as const) {
     const ref = manifest.sourceRefs?.[arm];
@@ -934,6 +1018,7 @@ export async function validateResolvedManifest(
     timeoutMs: manifest.timeoutMs,
     repeats: manifest.repeats as 1 | 3,
     interleaveSeed: manifest.interleaveSeed,
+    usageBasis: manifest.usageBasis,
   });
   if (manifest.configHash !== recomputedConfigHash) {
     errors.push("manifest.configHash does not match the resolved config fields");
@@ -981,6 +1066,7 @@ export async function validateResolvedManifest(
     for (const variant of manifest.variants) {
       const closurePaths = new Set<string>();
       let lastPath = "";
+      let closureBytes = 0;
       for (const entry of variant.closure ?? []) {
         if (closurePaths.has(entry.path)) errors.push(`variant ${variant.id} duplicate closure path: ${entry.path}`);
         closurePaths.add(entry.path);
@@ -988,6 +1074,14 @@ export async function validateResolvedManifest(
           errors.push(`variant ${variant.id} closure must be sorted by path (violated at ${entry.path})`);
         }
         lastPath = entry.path;
+        if (!Number.isInteger(entry.bytes) || entry.bytes < 0) {
+          errors.push(`variant ${variant.id} closure entry ${entry.path} bytes must be a non-negative integer`);
+        } else {
+          closureBytes += entry.bytes;
+        }
+      }
+      if (!Number.isInteger(variant.closureBytes) || variant.closureBytes !== closureBytes) {
+        errors.push(`variant ${variant.id} closureBytes must equal the sum of its closure entry bytes`);
       }
       if (variant.id === "minimal") {
         if ((variant.closure ?? []).length !== 0) {
@@ -1000,24 +1094,26 @@ export async function validateResolvedManifest(
       const other = variant.id === "baseline" ? candidateTree : baselineTree;
       const otherId = variant.id === "baseline" ? "candidate" : "baseline";
       for (const entry of variant.closure ?? []) {
-        const ownHash = own[entry.path];
-        const otherHash = other[entry.path];
-        if (ownHash === undefined) {
-          if (otherHash === entry.sha256) {
+        const ownEntry = own[entry.path];
+        const otherEntry = other[entry.path];
+        if (ownEntry === undefined) {
+          if (otherEntry?.sha256 === entry.sha256) {
             errors.push(
               `variant ${variant.id} closure cross-arm closure edge: ${entry.path} is resolved from the ${otherId} arm`,
             );
           } else {
             errors.push(`variant ${variant.id} closure path not present in its own source ref: ${entry.path}`);
           }
-        } else if (ownHash !== entry.sha256) {
-          if (otherHash === entry.sha256) {
+        } else if (ownEntry.sha256 !== entry.sha256) {
+          if (otherEntry?.sha256 === entry.sha256) {
             errors.push(
               `variant ${variant.id} closure cross-arm closure edge: hash for ${entry.path} belongs to the ${otherId} arm`,
             );
           } else {
             errors.push(`variant ${variant.id} closure stale hash for ${entry.path}`);
           }
+        } else if (ownEntry.bytes !== entry.bytes) {
+          errors.push(`variant ${variant.id} closure stale byte count for ${entry.path}`);
         }
       }
     }
@@ -1164,6 +1260,53 @@ export function deriveDisposableRepoRoot(descendantPath: string): string | null 
 // prepare
 // ---------------------------------------------------------------------------
 
+/**
+ * UTF-8 bytes of the model-facing triple for each folded family tool. Only the
+ * published name, description and descriptor view count; family internals
+ * (member definitions, selector index) are not part of the schema surface.
+ */
+export function measureFoldedToolSchemaBytes(tools: readonly PublishedToolTriple[]): number {
+  return tools.reduce(
+    (sum, tool) =>
+      sum +
+      Buffer.byteLength(
+        JSON.stringify({ toolName: tool.toolName, description: tool.description, descriptorView: tool.descriptorView }),
+        "utf8",
+      ),
+    0,
+  );
+}
+
+/**
+ * The connection the static surface is measured on: the default stdio server
+ * (`packages/cli/src/mcp/stdio.ts`) declares no root, so root selectors are
+ * published as required, and it publishes no caller-declared identity unless
+ * launched with the explicit opt-in. Both facts change the descriptor, so the
+ * basis is stated here instead of implied by a launch a reader imagines.
+ */
+export const MEASURED_CONNECTION_BASIS: McpConnectionBasis = Object.freeze({
+  unpinnedRootRequired: true,
+  publishSelector: false,
+});
+
+/**
+ * Static model-facing schema surface: every folded MCP family tool this CLI
+ * publishes (CLI-only commands excluded), serialized as the host receives it.
+ * Each member input is the projection registration publishes — composed
+ * properties, defaults, overrides and connection requirements — never the raw
+ * descriptor input.
+ * see packages/cli/src/mcp/register.ts `publishedFoldMember`
+ */
+function measureToolSchemaBytes(): EvalManifest["toolSchemaBytes"] {
+  const definitions = getCommandDefinitions().filter((definition) => !isCliOnlyCommand(definition.id));
+  const descriptors = new Map(getCommandSchemas(definitions).map((descriptor) => [descriptor.id, descriptor]));
+  const tools = foldFamilyTools(
+    definitions.map((definition) =>
+      publishedFoldMember(definition, descriptors.get(definition.id)!, MEASURED_CONNECTION_BASIS).member),
+  );
+  return { bytes: measureFoldedToolSchemaBytes(tools.map(publishedTriple)), basis: "mcp-folded-family-tools" };
+}
+
 export interface PrepareArgs {
   configPath: string;
   casesPath: string;
@@ -1220,16 +1363,20 @@ export async function prepareManifest(args: PrepareArgs): Promise<PrepareResult>
   }
   const baselineTree = trees.get(config.sourceRefs.baseline)!;
   const candidateTree = trees.get(config.sourceRefs.candidate)!;
-  const toClosure = (tree: SourceTree) =>
-    Object.keys(tree)
+  const toClosure = (tree: SourceTree) => {
+    const entries = Object.keys(tree)
       .sort()
-      .map((path) => ({ path, sha256: tree[path] }));
+      .map((path) => ({ path, sha256: tree[path]!.sha256, bytes: tree[path]!.bytes }));
+    return { entries, closureBytes: entries.reduce((sum, entry) => sum + entry.bytes, 0) };
+  };
+  const baselineClosure = toClosure(baselineTree);
+  const candidateClosure = toClosure(candidateTree);
 
   const preparedCases: PreparedManifestCase[] = cases.map((c) => {
     const fixture = computeFixtureHash(c);
     const sandbox = c.sandbox ?? config.sandbox;
     const integrityHash = sha256Hex(
-      canonicalJson(preparedCaseIntegrityFields({ ...c, sandbox }, fixture.hash)),
+      canonicalJson(caseIntegrityFields({ ...c, sandbox, fixtureHash: fixture.hash })),
     );
     return {
       id: c.id,
@@ -1259,15 +1406,17 @@ export async function prepareManifest(args: PrepareArgs): Promise<PrepareResult>
     casesHash: sha256Hex(casesText),
     ambient: config.ambient,
     variants: [
-      { id: "baseline", sourceRef: config.sourceRefs.baseline, closure: toClosure(baselineTree) },
-      { id: "candidate", sourceRef: config.sourceRefs.candidate, closure: toClosure(candidateTree) },
-      { id: "minimal", sourceRef: config.sourceRefs.candidate, closure: [] },
+      { id: "baseline", sourceRef: config.sourceRefs.baseline, closure: baselineClosure.entries, closureBytes: baselineClosure.closureBytes },
+      { id: "candidate", sourceRef: config.sourceRefs.candidate, closure: candidateClosure.entries, closureBytes: candidateClosure.closureBytes },
+      { id: "minimal", sourceRef: config.sourceRefs.candidate, closure: [], closureBytes: 0 },
     ],
     cases: preparedCases,
     sandbox: config.sandbox,
     timeoutMs: config.timeoutMs,
     repeats: config.repeats,
     interleaveSeed: config.interleaveSeed,
+    usageBasis: config.usageBasis,
+    toolSchemaBytes: measureToolSchemaBytes(),
     heldoutDigest: sha256Hex(
       canonicalJson(
         preparedCases
