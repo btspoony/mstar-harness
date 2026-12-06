@@ -110,7 +110,7 @@
   { "file": "skills/mstar-knowledge/references/strategy-document.md", "maxLines": 65 },
   { "file": "skills/mstar-phase-gates/SKILL.md", "maxLines": 130 },
   { "file": "skills/mstar-phase-gates/references/playbook-vs-hotfix.md", "maxLines": 40 },
-  { "file": "skills/mstar-phase-gates/references/ui-verification-mode.md", "maxLines": 50 },
+  { "file": "skills/mstar-phase-gates/references/ui-verification-mode.md", "maxLines": 60 },
   { "file": "skills/mstar-pr-loop/SKILL.md", "maxLines": 100 },
   { "file": "skills/mstar-pr-loop/references/terminal-agent-channel.md", "maxLines": 90 },
   { "file": "skills/mstar-project-governance/SKILL.md", "maxLines": 110 },

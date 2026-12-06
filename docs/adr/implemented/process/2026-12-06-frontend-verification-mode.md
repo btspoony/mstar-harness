@@ -16,7 +16,7 @@ Every plan front matter carries `ui_verification_mode` with exactly one of `visu
 
 `unit-lint` keeps the existing unit/component/integration tests and lint and adds no task; `N/A` declares no frontend deliverable. Neither value removes a check the change owes.
 
-The canonical policy is `skills/mstar-phase-gates/references/ui-verification-mode.md`; the plan template, phase gates, plan-quality bar, PM routing and E2E scope point at it. The mode authorizes local deterministic capture only: devices, deployed environments, live providers, named or authenticated accounts, and installed artifacts remain exclusive to an independently requested `mstar-e2e` workflow. Browser helpers stay optional and outside the `mstar-*` load order — `ego-browser`, then Recordly for flow video when available, then Playwright, agent-browser or headless Chromium.
+The canonical policy is `skills/mstar-phase-gates/references/ui-verification-mode.md`; the plan template, phase gates, plan-quality bar, PM routing and E2E scope point at it. The mode authorizes local deterministic capture only: devices, deployed environments, live providers, named or authenticated accounts, and installed artifacts remain exclusive to an independently requested `mstar-e2e` workflow. Browser helpers stay optional and outside the `mstar-*` load order, and evidence kind drives the choice: `ego-browser` for authorized interaction and stills, whose tested runtime offers no stable continuous recording and whose restricted CDP bridge refuses a Playwright attachment, an independent Playwright Chromium context that owns its own session for a flow clip, and a manually operated Recordly — an optional GUI recorder/editor with no official CLI or agent skill — only when a flow needs polish.
 
 ## Alternatives considered
 
@@ -33,5 +33,5 @@ The canonical policy is `skills/mstar-phase-gates/references/ui-verification-mod
 - Confirmation is a Prepare gate rather than a PR-time guess, so it cannot become ceremonial; a mode change costs a plan rewrite.
 - Binary upload size and unsupported media are contained by short clips, compressed screenshots and artifact-level trim or re-encode retries; an artifact that still cannot upload is `Blocked` with a concrete recovery, and the policy fixes no provider limit.
 - Stale evidence is bounded by the head/build binding, the accepted-to-publishable head handoff and scoped recapture in a fresh carrier rather than a full rerun or an appended old attachment.
-- Helper drift costs a fallback and never a mode change, because no helper is a load-order dependency.
+- Helper drift costs a repair or a blocked scenario, never a mode change or a screenshot passed off as a flow video, because no helper is a load-order dependency.
 - One canonical reference with pointers elsewhere keeps the rule from duplicating across the corpus, and the external-environment boundary of `mstar-e2e` is unchanged.

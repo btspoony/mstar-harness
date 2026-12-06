@@ -32,6 +32,17 @@ The plan's last task runs on the accepted source head — the commit review and 
 
 **Hotfix.** Owner-confirmed `visual-e2e` work never enters the compressed hotfix lane or opens a draft ahead of the ordinary route. A standalone hotfix completes this task on the accepted source head, then follows review/acceptance, `Done`, compound, the publisher's head handoff, and its own PR delivery. An iteration-owned hotfix keeps layer delivery: it creates no separate target PR, and its evidence — fresh carrier, read-back, updated section — is ready before the layer ref is published, with the publisher handoff applied to that layer head. Immediate draft creation belongs only to the compressed route.
 
+## Capture tooling
+
+Each scenario declares its evidence kind before the run — a still screenshot for a simple display, a short video for a flow — and the helper's real capability is probed on this host first (version, `--help`, one throwaway capture), recording the tool and version that produced the artifact, so an incapable helper surfaces before the run instead of as a silent substitution.
+
+- **Interaction and screenshots — `ego-browser` first.** It drives the authorized session and captures stills, so it owns every scenario that needs a logged-in or interactive surface.
+- **Flow video — an independent Playwright Chromium context.** Playwright owns that context's own CDP session, acknowledges the screencast frames and encodes the clip; none of that transfers to another tool. The verified `ego-browser` 2.2.1 runtime exposes no stable continuous-recording API, and its restricted CDP bridge does not route screencast acknowledgements, so it is a stills and interaction helper: never attach Playwright to it and never present it as a video recorder.
+- **Recordly — optional, GUI only.** The investigated release ships no official CLI and no official agent skill, so it is an operator's manual recorder/editor for a flow that needs polish, never an automation dependency and never a load-order member.
+- **Remaining fallbacks.** `agent-browser` and headless Chromium cover a still or a flow when the tools above are unavailable or refuse the surface; a scenario `ego-browser` already drove keeps that capture as its evidence.
+
+An incapable or missing helper is repaired, or that scenario is `Blocked` naming the exact missing capability; it never changes the mode to `unit-lint`, and a screenshot never stands in for a declared flow video.
+
 ## Delivery tail (after the PR exists)
 
 The delivery step that publishes the PR owns the tail — the plan's final task does not:
@@ -44,6 +55,6 @@ The delivery step that publishes the PR owns the tail — the plan's final task 
 
 ## Boundary
 
-`visual-e2e` authorizes local deterministic capture and nothing more: devices, deployed environments, live providers, named or authenticated accounts and installed artifacts stay exclusive to an independently requested `mstar-e2e` workflow, and browser helpers stay optional and outside the `mstar-*` load order (prefer `ego-browser`; Recordly for flow video when available; then Playwright, agent-browser or headless Chromium). Before uploading, check each artifact against the repository's current limits and, on a size or format refusal, trim or re-encode that clip or compress that screenshot without changing the observed result, retry only that artifact, and `Blocked` when it still cannot upload; no provider limit is fixed here.
+`visual-e2e` authorizes local deterministic capture and nothing more: devices, deployed environments, live providers, named or authenticated accounts and installed artifacts stay exclusive to an independently requested `mstar-e2e` workflow, and browser helpers stay optional and outside the `mstar-*` load order, with their selection procedure owned by § Capture tooling above. Before uploading, check each artifact against the repository's current limits and, on a size or format refusal, trim or re-encode that clip or compress that screenshot without changing the observed result, retry only that artifact, and `Blocked` when it still cannot upload; no provider limit is fixed here.
 
 Consumers: `mstar-artifacts/templates/plan.main.md` (declaration slots and final-task branch), `mstar-phase-gates` (Prepare gate and minimum evidence), `mstar-harness-core/references/execution-contract.md` (scope authority), `mstar-artifacts/references/plan-quality-bar.md` §2, `mstar-e2e` (external environments).
