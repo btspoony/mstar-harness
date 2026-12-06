@@ -18,9 +18,9 @@ When the task board has **>=2 independent** backend/fullstack units, prefer **`f
 
 ## Host Dispatch Rule (Critical)
 
-In invoke-based hosts (any host whose active reference exposes a callable invoke / delegation tool), an Assignment Markdown block alone is not dispatch and a dispatch turn is not complete without its matching invokes: the counting rule, dispatch-turn ordering, batch-readiness and the paste-only failure → **`mstar-host`** → `mstar-host/references/parallel-dispatch.md` § Mandatory order / § Hard rules.
+In invoke-based hosts (any host whose active reference exposes a callable invoke / delegation tool), an Assignment Markdown block alone is not dispatch and a dispatch turn is not complete without its matching invokes: the counting rule, dispatch-turn ordering, batch-readiness and the paste-only failure → **`mstar-host`** § `1. Delegation & Role Binding`.
 
-> **On dsh:** the mounted layer decides the channel, not the shape of one task — **Agent Teams** is the default on dsh for a root session with Team mode on (the `team_task_*` tools exist only then; one teammate per writable track, each handed its own absolute checkout path in the prompt — which scope the board may carry → `mstar-host/references/dsh-agent-teams.md` § Worktree hand-off and write isolation), **`subagent`** is the fallback when they are absent, and **`workflow`** carries read-only fan-out only. Board protocol, seat budget and wake discipline are not restated here → **`mstar-host`** → `mstar-host/references/dsh.md` § Delegation channels + `mstar-host/references/dsh-agent-teams.md`.
+> **On dsh:** the mounted layer decides the channel, not the shape of one task — **Agent Teams** is the default on dsh for a root session with Team mode on (the `team_task_*` tools exist only then; one teammate per writable track, each handed its own absolute checkout path in the prompt — which scope the board may carry → `mstar-host/references/host-quirks.md` § `dsh`), **`subagent`** is the fallback when they are absent, and **`workflow`** carries read-only fan-out only. Board protocol, seat budget and wake discipline are not restated here → **`mstar-host`** → `mstar-host/references/host-quirks.md` § `dsh`.
 
 **Native-workflow hosts:** when the active host reference declares a native workflow driver instead of a goal loop, iteration progress is that workflow (workflow snapshot phases + dispatch gates + child **settle notifications**), never a goal-round loop. Phase 2 progression is then the **`Rescheduling checkpoint`** (a child settle is a `result-settled` one): dispatch the ready independent work before any wait; waiting is right when a dispatched child already owns that work — **never** a duplicate unit of work against the same worktree. Procedure → `mstar-iteration` `mstar-iteration/references/phase-2-worktree-lease.md` §2.4; host declaration and its per-step rules → the active `mstar-host` reference. Dispatch mechanics and templates → `references/project-manager/dispatch-and-assignment.md`.
 
@@ -112,7 +112,7 @@ Hard block when:
 ## PM Task Board Contract (Non-Trivial Plan)
 
 - Board tasks map ID/owner/deps to their Assignment; every implement Assignment declares `PM Task Board coverage`.
-- The plan row stays the delivery authority and the board a coordination projection — mirror one board task per Assignment and keep both records in step (dsh Agent Teams board protocol → **`mstar-host`** → `mstar-host/references/dsh-agent-teams.md`).
+- The plan row stays the delivery authority and the board a coordination projection — mirror one board task per Assignment and keep both records in step (dsh Agent Teams board protocol → **`mstar-host`** → `mstar-host/references/host-quirks.md` § `dsh`).
 - Recovery from board/row drift: a board task with no plan row, or a row with no board task, is reconciled in the same coordination round with the row as authority; never dispatch from the board alone.
 - Default batch size is 1–2 coverage IDs per dispatch; `>= 3` requires the Assignment's `Why batching is safe` field, and a single-batch dispatch states why the whole plan fits one batch.
 

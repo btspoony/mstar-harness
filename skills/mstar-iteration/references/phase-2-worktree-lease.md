@@ -19,7 +19,7 @@ starts at **Phase 2 entry** — Phase 1 did walk §2.3's delivery-worktree check
 
 **Phase scope**：本参考仅约束 **Phase 2**（含 serial delivery merge 与「control root / delivery worktree 禁止产品编辑 / 每 plan feature worktree」）。已发布 layer 的 merge-ready 修复同样 **不**直接在 delivery checkout 上改——产品修复走独立 fix feature worktree，review 后由该 PR 的单一 pusher merge 回它的 layer ref，coordinator 再串行推进交付线并向上层传播 → **`mstar-iteration/references/pr-stack.md`**「Propagation」，修复边界 → **`mstar-roles/references/project-manager/pr-delivery.md`**「Fix boundary」。
 
-This Phase owns the complete per-plan dispatch loop: entry checks, session todos, backlog, delivery line/checkout management, isolated implementation, QC, PM Acceptance, real serial merge, direct Done and dispatch-first discipline. Read §2.0–§2.5 and the workflow merge-exclusion guidance below before iteration execution.
+This Phase owns the complete per-plan dispatch loop: entry checks, progress tracking, backlog, delivery line/checkout management, isolated implementation, QC, PM Acceptance, real serial merge, direct Done and dispatch-first discipline. Read §2.0–§2.5 and the workflow merge-exclusion guidance below before iteration execution.
 
 **Findings cleanup（默认）**：Phase 2 Assignment 默认 **`Findings cleanup: allow-residual`**；open finding 先经 `mstar plan issue-add` 捕获为 store issue，再离 InReview，并披露 id / issue severity / 跟踪位置。`zero-residual` 为显式 opt-in；清理与披露权威 → **`mstar-artifacts`**「Findings cleanup modes」。project register 无条件退役为迁移历史。
 
@@ -39,17 +39,15 @@ This Phase owns the complete per-plan dispatch loop: entry checks, session todos
 
 **Resume with every row Done:** when the compass `PR stack` record shows fewer published layers than the accepted delivery line holds, the resume does not enter these five gates or implement admission, and does not jump to iteration-close: it runs the delivery-only recovery — first reconcile that unpublished reviewed range against the exact refs, so the range published is the range those refs hold; then any plan whose compound disposition is not yet recorded completes it, with its tracked output committed on the delivery line (the plan's layer ref) and its outcome recorded in the plan's `## Review Gate Summary`, and any disposition already recorded is verified: its tracked output is committed on the delivery line when that capture produced tracked changes — an uncommitted capture is completed again — while a recorded no-change disposition is itself sufficient; the range is then measured again and published per `pr-stack.md`「Layer」「Sizing」「Opening」— then continues to the all-Done transition.
 
-## 2.1 Session todos（派发前设护栏）
+## 2.1 Progress tracking（自有任务板，不用宿主 Todo 工具）
 
-每个 plan wave 启动前设定 host session todos，防止范围漂移（具体 todo / plan UI 工具名 → active host reference）：
+每个 plan wave 启动前在 Morning Star 自有进度载体（`{HARNESS_DIR}/store.db`、`{HARNESS_DIR}/planboard.md`、`{PLAN_DIR}`、`{SDD_DIR}/progress.md`）记录本波目标，防止范围漂移；**禁止**调用宿主 Todo 工具（见 `mstar-host` § `3. Plan & /goal Projections (No Host Todo Tools)`）：
 
-| 宿主会话 | 工具 | 最小集合 |
-|----------|------|---------|
-| 任意宿主（有 session todo / plan UI 时） | 宿主自身的 session todo / plan UI | 当前 `plan_id`；下一批 gates（implement/QC/**PM Acceptance**）；分支 checkpoint；**仅剩 1 个非 Done plan 时追加 `phase-3-iteration-close`**（open 直至 §3.5）；首个 layer PR 发布时追加 **`delivery-chain`**，整链证明记录后追加 **`workflow-close`**（勾除条件 → `mstar-iteration/references/command-shared-invariants.md` § Session todos） |
+| 跟踪载体 | 记录范围 | 最小集合 |
+|----------|----------|---------|
+| `store.db` / `planboard.md` / `{PLAN_DIR}` / `{SDD_DIR}/progress.md` | 当前 `plan_id` 与波次里程碑 | 当前 `plan_id`；下一批 gates（implement/QC/**PM Acceptance**）；分支 checkpoint；**仅剩 1 个非 Done plan 时记录 `phase-3-iteration-close`**（open 直至 §3.5）；首个 layer PR 发布时记录 **`delivery-chain`**，整链证明记录后记录 **`workflow-close`**（关闭条件 → `mstar-iteration/references/command-shared-invariants.md` § Progress tracking） |
 
-SSOT = ACTIVE store.db 执行行 + `{PLAN_DIR}/` authored plans；todos 只追踪本轮下一步。
-
-Phase/gate 转换按 **`mstar-host`**「Phase-transition todo refresh (host-agnostic)」刷新；依据当前权威行与 plan 证据勾掉完成项，保留未决 gate 并追加下一批。todos 只是投影，不授权转换。
+SSOT = ACTIVE `store.db` 执行行 + `{PLAN_DIR}/` authored plans + `{SDD_DIR}/progress.md`；不向宿主 Todo 工具同步或投影。
 
 ## 2.2 Read backlog
 
@@ -222,7 +220,7 @@ mstar worktree cleanup --workflow <id> [--harness <path>] [--apply] [--remote] [
 
 ## 2.5 Dispatch-first（implement 派发约束）
 
-派发纪律 SSOT → **`mstar-dispatch-gates`** · **`mstar-sdd`** · **`mstar-host/references/parallel-dispatch.md`**。
+派发纪律 SSOT → **`mstar-dispatch-gates`** · **`mstar-sdd`** · **`mstar-host`** § `1. Delegation & Role Binding`。
 
 **SDD implement（Phase 2 默认）** — PM **已载入 `mstar-sdd`** 后执行：
 

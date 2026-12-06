@@ -11,7 +11,7 @@
 ## Entry
 
 1. Print `## Workflow Close Out`.
-2. **Iteration:** Append the iteration's close-out session todo (todo table — session todos SSOT → `mstar-iteration/references/command-shared-invariants.md`); a standalone development close has no such todo.
+2. **Iteration:** Track the `workflow-close` milestone on Morning Star's own progress board/store (`mstar-iteration/references/command-shared-invariants.md` § Progress tracking) without invoking host Todo tools; a standalone development close has no such milestone.
 3. Resumable: close may run in a later session, and it is idempotent against an already terminal lifecycle (a fully closed retry changes no authoritative target and does not rewrite `ended_at`).
 
 Ordered pipeline (HARD — fixed order, no skipping or inversion): **Terminal write → Unregister → Projection reconciliation → Cleanup handoff.** The terminal lifecycle's execution rows leave afterwards through the promotion-checked discard (last bullet of「Cleanup handoff」), which is not part of this pipeline and never substitutes for it.
@@ -71,7 +71,7 @@ The close-state gate checks **local state only** (valid terminal shape + no dang
 
 ## Evidence
 
-Close is complete when the ACTIVE `mstar status workflow-close` applied/replay receipt is retained, terminal `completed` + `ended_at` and the same-transaction unregister are confirmed, `mstar status validate` (no explicit file path) confirms the current DB root register does not contain the id, and `mstar iteration gate --phase 6 --workflow <id>` exits 0 with no dangling lease and consistent narrative projections. A current ACTIVE read does not return unregistered workflow history, so root absence alone is not terminal proof. Tick the iteration's host todo when done.
+Close is complete when the ACTIVE `mstar status workflow-close` applied/replay receipt is retained, terminal `completed` + `ended_at` and the same-transaction unregister are confirmed, `mstar status validate` (no explicit file path) confirms the current DB root register does not contain the id, and `mstar iteration gate --phase 6 --workflow <id>` exits 0 with no dangling lease and consistent narrative projections. A current ACTIVE read does not return unregistered workflow history, so root absence alone is not terminal proof. Record `workflow-close` complete on Morning Star's own progress board/store once verified.
 
 ## References
 

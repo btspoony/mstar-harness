@@ -4,17 +4,17 @@ Load **`mstar-harness-core`** first, then **`mstar-host`**, the active section o
 
 ## Dual-write SSOT and priority
 
-Host Plan mode artifacts (session plan files, UI todos, composer checklists) are **session UX mirrors only**. Under ACTIVE execution authority, `{HARNESS_DIR}/store.db` owns registry, workflow, plan, session, and lease rows, while `{PLAN_DIR}/<plan-id>-<name>.md` and the iteration compass remain the authored SSOT artifacts. Read state via `mstar status validate` and `mstar plan show`, and mutate state only through public `mstar` verbs (execution-era file status writes refuse with `execution.consumer-not-ready` / `execution.direct-write-refused`; lifecycle authority → `mstar-artifacts/references/plan-workflow-lifecycle-contract.md`).
+Host Plan mode artifacts (session plan files and native checklists) are **session UX mirrors only**. Under ACTIVE execution authority, `{HARNESS_DIR}/store.db` owns registry, workflow, plan, session, and lease rows, while `{PLAN_DIR}/<plan-id>-<name>.md` and the iteration compass remain the authored SSOT artifacts. Read state via `mstar status validate` and `mstar plan show`, and mutate state only through public `mstar` verbs (execution-era file status writes refuse with `execution.consumer-not-ready` / `execution.direct-write-refused`; lifecycle authority → `mstar-artifacts/references/plan-workflow-lifecycle-contract.md`).
 
-Priority order: (1) user explicit instructions this turn > (2) project `AGENTS.md` / `CLAUDE.md` > (3) `store.db` + `{PLAN_DIR}/<plan-id>-<name>.md` > (4) host session plan / todos / UI. Omit host plan URIs or todo paths from Assignment `plan_path`, **Context Loaded**, or Completion Reports whenever `{PLAN_DIR}/<plan-id>-<name>.md` applies; keep host plan bodies and `{PLAN_DIR}` mirror plans aligned in the same coordination round.
+Priority order: (1) user explicit instructions this turn > (2) project `AGENTS.md` / `CLAUDE.md` > (3) `store.db` + `{PLAN_DIR}/<plan-id>-<name>.md` > (4) host session plan / UI. Omit host plan URIs from Assignment `plan_path`, **Context Loaded**, or Completion Reports whenever `{PLAN_DIR}/<plan-id>-<name>.md` applies; track execution progress in Morning Star's own `store.db`, `{HARNESS_DIR}/planboard.md`, `{PLAN_DIR}`, and `{SDD_DIR}/progress.md` without invoking host Todo tools, and keep host plan bodies and `{PLAN_DIR}` mirror plans aligned in the same coordination round.
 
-## Bootstrap init and prefix todos
+## Bootstrap init and plan steps
 
 Before the first formal plan: discover `{HARNESS_DIR}` / `{PLAN_DIR}` per `mstar-conventions`, initialize directories and gitignore via `mstar harness scaffold`, and activate the store via `mstar store init` (or `mstar store init --discard-legacy` when execution-era files remain at the harness root).
 
-Emit these three prefix todos first, in order, and complete all three before marking any implement todo in progress:
+Include these three bootstrap steps first in the Plan-mode plan (such as `CreatePlan` or the session plan outline), in order, and complete all three on disk/store before marking any implementation task `InProgress`:
 
-| Todo ID | Goal | On-disk / store outcome |
+| Step ID | Goal | On-disk / store outcome |
 |---|---|---|
 | `harness-init` | Bootstrap harness root | `{HARNESS_DIR}/`, `{PLAN_DIR}/`, gitignore via `mstar harness scaffold`, plus ACTIVE `mstar store init` |
 | `mirror-plan` | Write SSOT main plan | `{PLAN_DIR}/<plan-id>-<name>.md` with frontmatter, task checkboxes (`- [ ]`), and `Roadmap / deferred scope` when staged |
@@ -30,9 +30,9 @@ Host **Build** / `ExitPlanMode` / `/plan` resolve switches from planning to Agen
 
 The parent Build session may maintain plans/status, route decisions, author Assignments, and dispatch subagents; it does not implement product code, author tests, run QC, or perform specialist ops directly (narrow PM Acceptance checks → `mstar-roles/references/project-manager/acceptance.md`).
 
-## Implement todo completion gate
+## Implement task completion gate
 
-Host plan approval is **not** Morning Star `Done` (primary-PM authority + PM Acceptance → `mstar-roles/references/project-manager/acceptance.md`). Before marking any implement todo complete:
+Host plan approval is **not** Morning Star `Done` (primary-PM authority + PM Acceptance → `mstar-roles/references/project-manager/acceptance.md`). Before marking any implementation task complete in `{PLAN_DIR}` or `store.db`:
 
 1. **Commit:** `git add` + `git commit` on the authorized front matter `working_branch` for that task id using configured git identity (missing identity is `Blocked`; Git red lines → `mstar-roles/references/_shared/leaf-executor-core.md` § Git NEVER (repo writes) and `mstar-roles/references/fullstack-dev-shared.md`).
 2. **SSOT checkbox & store:** mark `- [x]` on the matching line in `{PLAN_DIR}/<plan-id>-<name>.md` and update state via the public `mstar plan` verb (`notes.jsonl` stays append-only).
@@ -42,7 +42,7 @@ Host plan approval is **not** Morning Star `Done` (primary-PM authority + PM Acc
 
 Iteration Phase 1 uses a prototype-first exception to early formal dual-write (`mstar-iteration/references/phase-1-prepare.md` §1.2–§1.6):
 
-- **Single session carrier:** create and keep one host plan carrier holding research, prototype links/revisions, feedback, recommended `iteration_base_branch` / `target_branch` (no silent `main`/`master`), and pending todos; update it in place and consolidate any duplicate if permissions permit.
+- **Single session carrier:** create and keep one host plan carrier holding research, prototype links/revisions, feedback, recommended `iteration_base_branch` / `target_branch` (no silent `main`/`master`), and pending preparation steps; update it in place and consolidate any duplicate if permissions permit.
 - **Prototype-first checkpoint:** persist and present the plain-language visual HTML prototype under §1.2.5 and iterate on the same prototype until the user explicitly approves the **current revision** (feedback-close or prior-version approval does not authorize drafting; explicit autonomous mode retains an appropriate prototype with rationale). Only after formal compass/plans are ready, register the running workflow, acquire the coordinator seat, and run the `direction-lock` anchor before Review & Edit.
 - **Independent permission & recovery gate:** design approval is not Build or implementation permission; obey real Plan-mode write/invoke limits without bypassing via shell or child sessions. If Plan mode restricts package writes or required role invokes, record the pending prototype/steps in the same carrier, explain that no prototype checkpoint has passed, ask the user to trigger the host's Build / exit / resolve control to continue **prototype preparation only**, then reload PM context on the same carrier.
 - **Selected Review & Edit order:** record `product-manager` / `architect` include/skip rationales, reuse prototype contributions, invoke selected seats sequentially in that order with `writing-specialist` mandatory last, then execute PM lock and the delivery-worktree step after actual returns.
@@ -51,8 +51,8 @@ Iteration Phase 1 uses a prototype-first exception to early formal dual-write (`
 
 | Host | Plan controls & UX | Bridge specifics |
 |---|---|---|
-| `cursor` | `CreatePlan` + `SwitchMode` / `Build` (`rules/mstar-cursor-plan-mode.mdc`) | Single `CreatePlan` URI per Phase 1 session; verify mirror plan, `mstar status validate` / `mstar plan show`, bootstrap prefix todos, and `Roadmap / deferred scope` before `SwitchMode` → Agent |
-| `kimi` | `EnterPlanMode` / `ExitPlanMode`, `/plan on`, `TodoList` | Read-only exploration + `AskUserQuestion` for blocking gaps only; `ExitPlanMode` locks plan or resumes Phase 1 prototype preparation on the same carrier |
-| `zcode` | `EnterPlanMode` / `ExitPlanMode`, `TodoWrite` | Draft plan surfaced via `ExitPlanMode`; sync meaningful `TodoWrite` updates to SSOT checkboxes and store rows |
-| `omp` | `/plan`, plan-yolo / prewalk, `ask`, composer todos | Native resolve approves plan (not casual `ask`); plan-yolo model switches do not waive gates; native task worktrees stay orthogonal to L1 `Worktree path` / leases |
-| `agy`, `codex`, `qoder` | `--mode plan` + `update_steps` (`agy`), `/plan` + `update_plan` (`codex`), `EnterPlanMode` / `ExitPlanMode` (`qoder`) | Follow this shared bridge directly with the host's native exit/resolve control and live clarify/todo tools |
+| `cursor` | `CreatePlan` + `SwitchMode` / `Build` (`rules/mstar-cursor-plan-mode.mdc`) | Single `CreatePlan` URI per Phase 1 session; verify mirror plan, `mstar status validate` / `mstar plan show`, bootstrap prefix steps, and `Roadmap / deferred scope` before `SwitchMode` → Agent |
+| `kimi` | `EnterPlanMode` / `ExitPlanMode`, `/plan on` | Read-only exploration + `AskUserQuestion` for blocking gaps only; `ExitPlanMode` locks plan or resumes Phase 1 prototype preparation on the same carrier |
+| `zcode` | `EnterPlanMode` / `ExitPlanMode` | Draft plan surfaced via `ExitPlanMode`; track execution updates in `{PLAN_DIR}` checkboxes and `store.db` rows rather than host Todo tools |
+| `omp` | `/plan`, plan-yolo / prewalk, `ask` | Native resolve approves plan (not casual `ask`); plan-yolo model switches do not waive gates; native task worktrees stay orthogonal to L1 `Worktree path` / leases |
+| `agy`, `codex`, `qoder` | `--mode plan` (`agy`), `/plan` (`codex`), `EnterPlanMode` / `ExitPlanMode` (`qoder`) | Follow this shared bridge directly with the host's native exit/resolve control and live clarify tools (no host Todo tools) |

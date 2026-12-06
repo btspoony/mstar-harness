@@ -44,7 +44,7 @@ Where the rules live:
 
 - `mstar-harness-core` owns the entry and Boot order — the single loading authority, with the contract itself in [`references/entry-contract.md`](../skills/mstar-harness-core/references/entry-contract.md) — plus lifecycle, authorization, the state machine, Done ownership, task categories, and the skill index.
 - `mstar-roles` owns role identity, role prompts and preset selection only (its § Load Order). It does not own the entry/Boot order, and this page is not a load list.
-- `mstar-host` owns host detection and per-host entry details, with one reference per host (`dsh`, `omp`, `opencode`, `cursor`, `codex`, `kimi`, `zcode`, `agy`).
+- `mstar-host` owns live capability detection, runtime quirks (`references/host-quirks.md`), and the shared Plan-mode bridge (`references/plan-mode-bridge.md`) across supported hosts (`qoder`, `devin`, `agy`, `cursor`, `opencode`, `omp`, `dsh`, `kimi`, `zcode`, `codex`).
 
 PM Acceptance applies to features of every size, bug fixes, UI/residual-bearing work and report-only deliverables. It maps each required AC to evidence/result/applicability; QC approval is not a runtime log. PM may directly run only a named short bounded acceptance check; implementation, test authoring, long suites and ops stay with specialists. The procedure and report are owned by [`acceptance.md`](../skills/mstar-roles/references/project-manager/acceptance.md), not a dispatched role.
 
@@ -56,7 +56,7 @@ Topic skills, grouped by what they own:
 |-------|------|
 | `mstar-harness-core` | Lifecycle state machine, authorization, task categories, skill index |
 | `mstar-roles` | Role prompts and load selection |
-| `mstar-host` | Host adapters and per-host entry details |
+| `mstar-host` | Capability-first host adapter, quirks catalog, and Plan-mode bridge |
 | `mstar-phase-gates` | Prepare/Execute gates, clarify loop, hotfix route |
 | `mstar-iteration` | Iteration lifecycle, phases 1–3, then the shared delivery and close-out references |
 | `mstar-dispatch-gates` | Dispatch, delegation boundaries, anti-recursion |
@@ -172,7 +172,7 @@ Context and limits:
 
 **Enforcement is opt-in.** The engine validates in warn-only mode by default. Blocking requires an explicit hard setting: `.mstarc` `enforcement=hard` for a repository, or an iteration compass / Assignment header flag for one unit of work. Priority and rollback are owned by `mstar-conventions` (`soft` in `.mstarc` rolls back a hard compass). Where a host cannot refuse an action, the gate degrades to a warning — it never claims to have blocked.
 
-**What each host can enforce.** dsh and omp plug into the host lifecycle and can return a structured refusal; the ZCode hook blocks the default-branch commit and force-push, and runs the coordination/authority write gate (per-hook detail and its disable switches → [`INSTALL.md` — ZCode](../INSTALL.md#zcode)); OpenCode's plugin API has no refusal channel, so authority protection there is warn-only by documented contract. Host-specific coverage, including which checks run where, lives in the `mstar-host` references. Version drift between the global CLI and an installed host plugin is a known failure source — update the older side (`npm i -g @mstar-harness/cli@latest` for the CLI, or reinstall the plugin).
+**What each host can enforce.** dsh and omp plug into the host lifecycle and can return a structured refusal; the ZCode hook blocks the default-branch commit and force-push, and runs the coordination/authority write gate (per-hook detail and its disable switches → [`INSTALL.md` — ZCode](../INSTALL.md#zcode)); OpenCode's plugin API has no refusal channel, so authority protection there is warn-only by documented contract. Host-specific coverage, including which checks run where, lives in `skills/mstar-host/references/host-quirks.md`. Version drift between the global CLI and an installed host plugin is a known failure source — update the older side (`npm i -g @mstar-harness/cli@latest` for the CLI, or reinstall the plugin).
 
 ## Where to look next
 
@@ -182,7 +182,7 @@ Context and limits:
 | What do the slash commands do, and how do I upgrade a store? | [`docs/commands.md`](commands.md) |
 | Which flags, exit codes, and refusal codes exist? | **`mstar-use-cli`** skill |
 | Where do files live, and how do I change the layout? | **`mstar-conventions`** skill |
-| How does my host behave, and what does it enforce? | **`mstar-host`** skill and its per-host references |
+| How does my host behave, and what does it enforce? | **`mstar-host`** (`SKILL.md`, `references/host-quirks.md`, and `references/plan-mode-bridge.md`) |
 | What does a term mean in this project? | [`CONCEPTS.md`](../CONCEPTS.md) |
 | How does the per-plan / iteration lifecycle run? | [`README.md`](../README.md#lead-entries) and the **`mstar-iteration`** skill |
 | How do I develop the harness itself? | [`AGENTS.md`](../AGENTS.md) |
