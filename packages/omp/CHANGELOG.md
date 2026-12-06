@@ -6,6 +6,16 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [5.4.0] - 2026-12-06
+
+### Changed
+
+- Raised the omp host baseline to @oh-my-pi/pi-coding-agent **19.4.5** in the root and @mstar-harness/omp devDependencies, and moved the optional omp peer to ^19.4.5 so the packaged-plugin smoke test validates against the host range the package declares. bun.lock re-resolves the @oh-my-pi/* stack to 19.4.5. No adapter change was required: 19.4.5 advertises no new breaking changes over the already-adopted 19.4.4 surface (usage-reset logging, auth-broker version status, `usage.refreshInterval`, `fallbackImageCountBudget`, resume/tree branch UI, and assorted terminal/browser/Windows fixes).
+
+- Version alignment with harness **5.4.0**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **5.4.0**.
+
 ## [5.3.1] - 2026-12-05
 
 - Version alignment with harness **5.3.1**.

@@ -1603,6 +1603,7 @@ var init_path_check = __esm(() => {
 function isReviewOrAuditRound(values) {
   return classifyReviewOrAuditRound(typeof values.execute_as === "string" ? values.execute_as : "", typeof values.task_category === "string" ? values.task_category : "").roundBounded;
 }
+var UI_VERIFICATION_MODES;
 var ROUND_TEXT_FIELDS;
 var ASSIGNMENT_SCHEMA;
 var BRIEF_SCHEMA;
@@ -1612,6 +1613,7 @@ var init_document_schema = __esm(() => {
   init_document_frontmatter();
   init_dispatch();
   init_workflow();
+  UI_VERIFICATION_MODES = ["visual-e2e", "unit-lint", "N/A"];
   ROUND_TEXT_FIELDS = { task_budget: true, budget: true, return_shape: true };
   ASSIGNMENT_SCHEMA = {
     kind: "assignment",

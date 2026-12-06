@@ -6,6 +6,32 @@
 
 ## [Unreleased]
 
+## [5.4.0] - 2026-12-06
+
+### Breaking
+
+- 新增**owner 确认的 UI 验证模式**：plan 声明 `ui_verification_mode: visual-e2e | unit-lint | N/A`，前端 plan 另记 `owner-confirmed`；`visual-e2e` 增加一个最终本地取证 task，截图或短视频上传到固定 PR 仓库的全新 carrier issue（取证排除密钥、凭据与个人数据），并以校验过的附件 URL 链接到 PR。
+- **对既有 plan 为破坏性变更：** `ui_verification_mode` 成为必填 front matter，缺省时 `mstar lint` 报 `lint.plan.frontmatter.missing`，直到声明该模式（非前端工作写 `N/A`）。
+- `--attach` 钉在 GitHub CLI 2.104.0（文档：https://cli.github.com/manual/gh_issue_create）；使用前在 `gh issue create`、`gh issue edit`、`gh pr edit`、`gh pr comment` 上先跑 `--help` 探测，旧版 CLI 升级，否则 `Blocked`。
+- `visual-e2e` 在 accepted source head 上、任何 PR 之前完成；publisher 在开 PR 前把该取证与首个可发布 head 对账（输入不变则记录适用性，输入变化则以全新 carrier 重拍受影响场景）；交付尾部校验链接、在 surface-changing 推送后于 merge-ready 前重拍受影响行、关闭已用与已被取代的 carrier，最后清理本地文件。
+- owner 确认的 `visual-e2e` 工作不进入压缩热修路径：standalone 修在取证、验收、`Done`、compound 与 publisher handoff 之后通过自己的 PR 发布；iteration 修不另开 target PR，取证就绪后随迭代 layer ref 交付。
+- 部署、真机、live provider 与具名/已认证账号的验证仍专属独立请求的 `mstar-e2e` workflow；不依赖任何辅助 skill。
+
+### Added
+
+- 新增 **`/amazing-wish [product|goal] [constraints]`** —— 一个 `direct · read-only`、View 为 `product-manager` 的入口：把单个产品愿望重写为刻意“离谱”的 10 倍/100 倍愿望，与进取版、保守版方案对比（各自给出机制、可行性/成本/风险与验证方式），并以指标包收口——主用户价值指标、护栏、基线 → 目标、最便宜的可否证实验，以及放弃/改变计划的判据——最后给出可直接复用的自包含提示词。经验性否证是硬性要求，禁止指标操纵与隐藏失败，入口在实现之前停止，不写仓库或生命周期状态。
+- 方法落在新增的 **`mstar-wish`** skill（`references/wish-prompt.md` 承载可复用 meta-prompt 与报告契约）；`docs/commands.md`、入口清单、命令安装器/Codex 警告、双语 README 与各宿主参考均已列出第十一条命令。
+
+### Changed
+
+- 将 omp 宿主基线升至 @oh-my-pi/pi-coding-agent **19.4.5**（根与 @mstar-harness/omp 开发依赖），并把可选 omp peer 升至 ^19.4.5，使打包插件冒烟测试校验的宿主版本范围与包声明一致。bun.lock 将 @oh-my-pi/* 栈重新解析到 19.4.5。无需适配层改动：19.4.5 相对已采纳的 19.4.4 表面没有新的破坏性变更（usage reset 日志、auth-broker 版本状态、`usage.refreshInterval`、`fallbackImageCountBudget`、resume/tree 分支 UI，以及若干终端/浏览器/Windows 修复）。
+- `visual-e2e` 现按证据类型分派场景：`ego-browser` 负责授权交互与截图，独立 Playwright Chromium 上下文录制流程视频，Recordly 仅为可选的 GUI 录制/编辑工具（无官方 CLI，也无官方 agent skill）。已核实的 `ego-browser` 运行时没有稳定的连续录制 API，因此绝不经 CDP 挂接 Playwright，也绝不当作录屏工具描述。
+- 每次运行先探测所选 helper 的真实能力，并记录每件产物背后的工具与版本；helper 能力不足或缺失时修复该 helper，或把该场景记为 `Blocked`——不降级为 `unit-lint`，也不以截图冒充已声明的流程视频。
+
+### 版本对齐
+
+- 提升 monorepo 根、`@mstar-harness/opencode`、`@mstar-harness/opencode-v2`、`@mstar-harness/cli`、`@mstar-harness/engine`、`@mstar-harness/dsh`、Cursor/Codex/Kimi/ZCode/omp/Claude 插件清单、便携式 Agent Plugins 清单及两份 marketplace 清单：**→ 5.4.0**。
+
 ## [5.3.1] - 2026-12-05
 
 ### Changed
