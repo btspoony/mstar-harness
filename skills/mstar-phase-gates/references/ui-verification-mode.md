@@ -34,14 +34,14 @@ The plan's last task runs on the accepted source head — the commit review and 
 
 ## Capture tooling
 
-Each scenario declares its evidence kind before any action — a still screenshot for a simple display or an interactive form, a short video for a flow — and that kind selects the capture context before anything is driven; the chosen helper's real capability is probed on this host first (version, `--help`, one throwaway capture), so an incapable helper surfaces before the run instead of as a silent substitution.
+Each scenario declares its evidence kind before any action — a still screenshot for a simple display or an interactive form, a short video for a flow — and that kind selects the capture context before anything is driven; probe the chosen helper's real capability on this host first: a CLI-driven helper (`ego-browser`, Playwright, `agent-browser`, headless Chromium) by version, `--help` and one throwaway capture, a GUI-only helper (Recordly) by its app version plus a short manual launch-and-record check, never `--help`.
 
 - **A still of a display or interactive form — `ego-browser`.** It drives the authorized session and captures the still; an interactive surface stays with it rather than forcing a recorder.
 - **A declared flow video — the independent Playwright Chromium context, end to end.** That context drives the flow and records it: Playwright owns its own CDP session, acknowledges the screencast frames and encodes the clip, so `ego-browser` never pre-drives a scenario declared as a flow video and none of that capability transfers to another tool. The verified `ego-browser` 2.2.1 runtime exposes no stable continuous-recording API, and its restricted CDP bridge does not route screencast acknowledgements, so it is a stills and interaction helper: never attach Playwright to it and never present it as a video recorder.
 - **Recordly — optional, GUI only.** The investigated release ships no official CLI and no official agent skill, so it is an operator's manual recorder/editor for a flow that needs polish, never an automation dependency and never a load-order member.
-- **Remaining fallbacks.** `agent-browser` and headless Chromium cover a declared still or flow when the chosen tool is unavailable or refuses the surface; a scenario `ego-browser` already drove keeps that capture as evidence only when the scenario was declared as a still.
+- **Remaining fallbacks — declared stills only.** `agent-browser` and headless Chromium may cover a still when `ego-browser` is unavailable or refuses the surface, and a scenario `ego-browser` already drove keeps that capture as evidence only when the scenario was declared as a still; a declared flow video has no alternate recorder in this policy.
 
-An incapable or missing helper is repaired, or that scenario is `Blocked` naming the exact missing capability; it never changes the mode to `unit-lint`, and a screenshot never stands in for a declared flow video.
+Helpers apply in one order per scenario: primary by evidence kind → sanctioned same-kind fallback, stills only → repair → `Blocked` naming the exact missing capability. The mode never changes to `unit-lint`; a screenshot never stands in for a declared flow video, and a flow whose Playwright context is unavailable is repaired or `Blocked`, never recaptured by a still helper.
 
 ## Delivery tail (after the PR exists)
 
