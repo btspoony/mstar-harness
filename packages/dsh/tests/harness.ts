@@ -286,6 +286,8 @@ export function planFrontMatter(planId: string, body: string, fields: Record<str
     `working_branch: ${fields.working_branch ?? "main"}`,
     `main_worktree_branch: ${fields.main_worktree_branch ?? "main"}`,
     `delivery_kind: ${fields.delivery_kind ?? "development"}`,
+    `ui_verification_mode: ${fields.ui_verification_mode ?? "N/A"}`,
+    ...(fields.ui_verification_confirmation === undefined ? [] : [`ui_verification_confirmation: ${fields.ui_verification_confirmation}`]),
     `status: ${fields.status ?? "InProgress"}`,
     "---",
     "",
