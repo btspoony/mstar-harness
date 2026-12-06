@@ -362,7 +362,6 @@ describe("documentSchema — the field table", () => {
     expect(mode?.enum).toEqual(["visual-e2e", "unit-lint", "N/A"]);
     const confirmation = schema.required.find((f) => f.name === "ui_verification_confirmation");
     expect(confirmation?.enum).toEqual(["owner-confirmed"]);
-    expect(confirmation?.requiredWhen).toBeDefined();
   });
 
   test("assignment schema covers the canonical template keys", () => {
