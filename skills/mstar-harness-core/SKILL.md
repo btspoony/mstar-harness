@@ -83,6 +83,7 @@ Explore substitution、短窄只读辅助与转包边界 → **`references/execu
 | `mstar-skill-authoring` | skill 撰写与消融 |
 | `mstar-prose` | HEAD 可解性 |
 | `mstar-audit` | codebase/PR/security audit |
+| `mstar-wish` | delusional product wish + falsification plan |
 | `mstar-pr-loop` | PR review→fix loop |
 | `mstar-e2e` | 独立 E2E 验证 |
 | `mstar-issue-mirror` | Linear issue mirror |

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ensureSymlink } from "../src/adapters/shared-install";
@@ -24,18 +24,13 @@ console.log(JSON.stringify(await (async () => { ${body} })()));`;
   return JSON.parse(result.stdout.toString()) as string[];
 }
 
-const COMMAND_NAMES = [
-  "iteration-start",
-  "iteration-drive",
-  "iteration-loop",
-  "amazing-audit",
-  "codebase-comment-cleanup",
-  "codebase-arch-governance",
-  "codebase-skills-improve",
-  "amazing-test-audit",
-  "amazing-pr-review",
-  "amazing-e2e-check",
-];
+/** Shipped command documents, enumerated from the repository's own `commands/` directory,
+ *  so a newly shipped command joins the fixture and its link assertion without a second roster.
+ *  see packages/cli/src/adapters/shared-install.ts */
+const COMMAND_NAMES = readdirSync(join(import.meta.dir, "..", "..", "..", "commands"))
+  .filter((name) => name.endsWith(".md"))
+  .map((name) => name.slice(0, -3))
+  .sort();
 
 function seedHarnessCommands(home: string) {
   const dir = join(home, ".mstar", "harness", "commands");
@@ -48,6 +43,25 @@ function legacyLink(root: string) {
   mkdirSync(join(root, ".agents", "skills", "codebase-audit"), { recursive: true });
   return link;
 }
+
+describe("project command skill links", () => {
+  test("a real install links every project command to its canonical command source", () => {
+    const root = mkdtempSync(join(tmpdir(), "mstar-links-"));
+    const home = mkdtempSync(join(tmpdir(), "mstar-links-home-"));
+    try {
+      seedHarnessCommands(home);
+      runInstallerStep(root, home, 'return m.ensureProjectCommandSkillLinks("codex", "Codex", false);');
+      for (const name of COMMAND_NAMES) {
+        expect(existsSync(join(root, ".agents", "skills", name, "SKILL.md"))).toBe(true);
+        expect(readlinkSync(join(root, ".agents", "skills", name, "SKILL.md")))
+          .toBe(join(home, ".mstar", "harness", "commands", `${name}.md`));
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
 
 describe("legacy codebase-audit command skill link", () => {
   test("a real install removes the managed link left behind by the rename", () => {

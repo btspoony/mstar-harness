@@ -21,7 +21,7 @@ or a custom profile).
 - Plugin commands: the plugin registers the bundled **`harness-commands/`** commands on `ctx.commands` — every shipped mstar slash command (full set: `docs/commands.md`), each steering its command body into the receiving agent as a USER-source message (the mstar workflow prompt — the model executes it as a task, not injected context) and returning a success result. The plugin registers **no duplicated** mstar command tools: the writable mstar command surface on this host is the **MCP** route (the dsh package README — `@mstar-harness/dsh/README.md` in an installed host, `packages/dsh/README.md` in this repo's checkout — § Native command surface), and the only native tools are the three the MCP route cannot replace.
 - **No `sessionStart.skill`** — enter manually via a skill name through the
   mstar provider: `pm` (lead) or `drt` (a direct entry); the direct commands
-  are `/amazing-audit`, `/amazing-pr-review`, `/amazing-test-audit`,
+  are `/amazing-audit`, `/amazing-wish`, `/amazing-pr-review`, `/amazing-test-audit`,
   `/amazing-e2e-check`, `/codebase-comment-cleanup`,
   `/codebase-arch-governance` and `/codebase-skills-improve`.
 - Model-facing tools: the plugin registers exactly **three** tools on
@@ -391,7 +391,7 @@ through the agent-flow ledger (§ Agent-flow ledger).
 | Surface | Path / invocation |
 |---------|-------------------|
 | Plugin skills | Skill **name** via the mstar skill-local provider (`ctx.skills`); canonical `$DSH_BUNDLED_SKILL_DIR/<name>` |
-| Plugin commands | The ten bundled `harness-commands/` commands — lead `/iteration-start`, `/iteration-drive`, `/iteration-loop`; direct `/amazing-audit`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-skills-improve` |
+| Plugin commands | The eleven bundled `harness-commands/` commands — lead `/iteration-start`, `/iteration-drive`, `/iteration-loop`; direct `/amazing-audit`, `/amazing-wish`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-skills-improve` |
 | Session entry | `pm` skill (lead) or `drt` skill (direct entry) → Boot chain in `mstar-harness-core/references/entry-contract.md` |
 
 ## Command delivery (dsh host, updated 2026-08-11)

@@ -48,6 +48,7 @@ Every entry declares these fields once — skill-form `## Entry` block or comman
 | `/amazing-audit` | `direct · read-only` | `code-reviewer` |
 | `/amazing-test-audit` | `direct · read-only` | `code-reviewer` |
 | `/amazing-pr-review` | `direct · read-only` | `code-reviewer` |
+| `/amazing-wish` | `direct · read-only` | `product-manager` |
 | `/amazing-e2e-check` | `direct · verification` | `ops-engineer` |
 | `/codebase-comment-cleanup` | `direct · writable` | `fullstack-dev` |
 | `/codebase-arch-governance` | `direct · writable` | `fullstack-dev` |

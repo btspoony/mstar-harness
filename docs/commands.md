@@ -1,6 +1,6 @@
 # Command reference
 
-The slash commands this repository ships live in [`commands/`](../commands). This page indexes all ten: the work mode and view each one runs, what it does, the argument form it accepts, which sibling to reach for, and the skill that owns its semantics.
+The slash commands this repository ships live in [`commands/`](../commands). This page indexes all eleven: the work mode and view each one runs, what it does, the argument form it accepts, which sibling to reach for, and the skill that owns its semantics.
 
 Two boundaries hold across the page. Every command is a **user entry point** — none of them is a subagent target, and a leaf executor that receives one refuses it on role grounds. And this page is a **router, not a second protocol home**: the mode contract is **`mstar-harness-core`** → `references/entry-contract.md`, every behavioural rule stays with its owning skill, while the `mstar-harness` binary reference — the `plan` verbs, flags and exit codes — stays with the **`mstar-use-cli`** skill, and install / `init` / `doctor` with [`INSTALL.md`](../INSTALL.md).
 
@@ -43,6 +43,7 @@ Exact flags, schema and exit codes are owned by the current command help (`mstar
 | [`/iteration-drive`](#iteration-drive) | `lead` | `project-manager` | Drive/resume the selected locked iteration with one primary coordinator | `mstar-iteration` |
 | [`/iteration-loop`](#iteration-loop) | `lead` | `project-manager` | The same lifecycle end to end, autonomous lock, minimal human intervention | `mstar-iteration` |
 | [`/amazing-audit`](#amazing-audit) | `direct · read-only` | `code-reviewer` | Read-only survey of a codebase → a prioritized review report | `mstar-audit` |
+| [`/amazing-wish`](#amazing-wish) | `direct · read-only` | `product-manager` | Delusional-first product wish: three approaches, an order-of-magnitude target and the cheapest falsifying experiment | `mstar-wish` |
 | [`/amazing-test-audit`](#amazing-test-audit) | `direct · read-only` | `code-reviewer` | Read-only test-suite audit → findings to delete / repair / consolidate tests | `mstar-audit` (`tests` focus) |
 | [`/amazing-pr-review`](#amazing-pr-review) | `direct · read-only` | `code-reviewer` | Read-only pre-merge review of a PR / branch / diff → one verdict | `mstar-audit` (`pr` variant) |
 | [`/amazing-e2e-check`](#amazing-e2e-check) | `direct · verification` | `ops-engineer` | Explicitly requested E2E / browser / device / deployment verification | `mstar-e2e` |
@@ -127,6 +128,22 @@ Runtime sequence → `mstar-iteration/references/phase-2-worktree-lease.md`; fie
 **Hosts** — on dsh, the large-repo fan-out runs through the native `workflow` tool rather than `subagent`; other hosts keep their own invoke tool.
 
 **Defined in** — [`commands/amazing-audit.md`](../commands/amazing-audit.md); procedure → `mstar-audit` (common core in the skill, full-audit detail in `references/codebase-audit.md`); dsh fan-out script → `mstar-host` → `references/dsh-workflow-scripts.md`.
+
+## /amazing-wish
+
+```text
+/amazing-wish [product|goal] [constraints]
+```
+
+**Purpose** — rewrite one product desire as a deliberately delusional, observable wish and hand back the cheapest way to prove it wrong. The report leads with a 10×/100× target on the measured baseline, compares it against an ambitious and a conservative baseline (mechanism, feasibility/cost/risk, validation each), and closes on a metric package — primary user-value metric, guardrails, baseline → target, cheapest falsifying experiment, and the kill and change-mind criteria — plus a rewritten prompt the user can reuse. When no measurement exists the baseline is labelled `unknown`, the first measurement (source, segment, window) is named, and the target stays a direction-aware formula against it, using the same selected factor — `target = measured baseline × factor` when higher is better, `target = measured baseline ÷ factor` when lower is better (a 100× factor on a duration gives p75 at or below baseline ÷ 100) — with its decision rule; no number is invented. Nothing is implemented, captured or written: no source edit, issue, plan or workflow row, and findings stay in the report.
+
+**When** — the goal itself is the question rather than a defect in the code: "improve the product", "make this 10×", a new product direction, or a plan that feels incremental. `/amazing-audit` finds what is worth doing inside the existing code; this entry reimagines what the product should be before any of that work is planned.
+
+**Args** — `product|goal` is the subject and `constraints` are fixed as hard constraints; with no argument the current repository's product is the subject. `delusional` is the default lead recommendation, not an opt-in flag.
+
+**Method** — first-principles reframing → evidence pass → hard-constraint/assumption split → problem-existence challenge → delusional / ambitious / conservative approaches → metric and falsifying experiment → rewritten wish prompt. The method, its anti-gaming rules and the reusable prompt live in `mstar-wish`.
+
+**Defined in** — [`commands/amazing-wish.md`](../commands/amazing-wish.md); procedure → `mstar-wish` (`SKILL.md`, reusable prompt and report contract in `references/wish-prompt.md`).
 
 ## /codebase-comment-cleanup
 

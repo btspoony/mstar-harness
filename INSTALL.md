@@ -206,7 +206,7 @@ Install the plugin in Kimi TUI (user-scoped — all projects):
 **Notes:**
 
 - Kimi plugins are **user-scoped** today (no project-level plugin install). Managed copy lives under `$KIMI_CODE_HOME/plugins/managed/`.
-- Plugin commands: the ten `commands/` entries — `/iteration-*` for the lead lifecycle and `/amazing-*` / `/codebase-*` for direct work. `pm` and `drt` are skill entries, not commands. Full set → [`docs/commands.md`](docs/commands.md).
+- Plugin commands: the eleven `commands/` entries — `/iteration-*` for the lead lifecycle and `/amazing-*` / `/codebase-*` for direct work. `pm` and `drt` are skill entries, not commands. Full set → [`docs/commands.md`](docs/commands.md).
 - New sessions auto-load **`pm`** via `sessionStart.skill`; use `/skill:pm` anytime.
 - Project `.agents/skills/` symlinks are **not** required — skills and commands come from the plugin.
 
@@ -233,7 +233,7 @@ omp's plugin manager keeps **one user-wide plugin root**: `omp plugin link` and 
 **Notes:**
 
 - `omp plugin list` package name is root **`morning-star`**; display name remains **morning-star-harness**.
-- Enter PM with `/skill:pm`. Iteration commands: `/iteration-start`, `/iteration-drive`, `/iteration-loop`; direct entries: `/amazing-audit`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-skills-improve` (`amazing-*` makes no repository writes; `codebase-*` writes the repository). `drt` is a skill entry. Full set → [`docs/commands.md`](docs/commands.md).
+- Enter PM with `/skill:pm`. Iteration commands: `/iteration-start`, `/iteration-drive`, `/iteration-loop`; direct entries: `/amazing-audit`, `/amazing-wish`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-skills-improve` (`amazing-*` makes no repository writes; `codebase-*` writes the repository). `drt` is a skill entry. Full set → [`docs/commands.md`](docs/commands.md).
 - Host adapter: **`mstar-host`** → `references/omp.md` (`skill://mstar-host/references/omp.md`).
 
 ### dsh
@@ -297,7 +297,7 @@ npx @mstar-harness/cli init --target agy --scope global
 npx @mstar-harness/cli doctor --target agy --scope global
 ```
 
-Project (additionally symlinks the 10 `commands/*.md` entrypoints under `.agents/skills/<name>/SKILL.md`, untracked until you ignore them yourself):
+Project (additionally symlinks the 11 `commands/*.md` entrypoints under `.agents/skills/<name>/SKILL.md`, untracked until you ignore them yourself):
 
 ```bash
 npx @mstar-harness/cli init --target agy --scope project
@@ -312,7 +312,7 @@ agy plugin install https://github.com/btspoony/mstar-harness
 
 **Notes:**
 
-- Antigravity native plugins load `.antigravity-plugin/plugin.json`, `skills/`, `agents/`, and `mcp_config.json` (not `commands/`), so `--scope project` links `commands/*.md` into `.agents/skills/` for `/iteration-start`, `/iteration-drive`, `/iteration-loop`, `/amazing-audit`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, and `/codebase-skills-improve`.
+- Antigravity native plugins load `.antigravity-plugin/plugin.json`, `skills/`, `agents/`, and `mcp_config.json` (not `commands/`), so `--scope project` links `commands/*.md` into `.agents/skills/` for `/iteration-start`, `/iteration-drive`, `/iteration-loop`, `/amazing-audit`, `/amazing-wish`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, and `/codebase-skills-improve`.
 - No Antigravity lifecycle hooks (`hooks.json`) ship; skills, agents, MCP, and the CLI carry the workflow.
 - Enter PM with `/pm`. Host adapter: **`mstar-host`** → `references/agy.md`.
 
