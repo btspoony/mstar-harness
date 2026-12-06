@@ -24,7 +24,7 @@ The plan's last task runs on the accepted source head — the commit review and 
 1. Build and serve the changed surface locally and deterministically.
 2. Run each named scenario; capture a screenshot for a simple display and a short video for a flow.
 3. Record per scenario: build/ref, command, viewport and theme, expected result, actual result, outcome (`passed | failed | blocked`), artifact path.
-4. Upload to a **fresh** carrier issue — never append to an earlier one — pinned to the PR's repository: `gh issue create -R <owner/repo> --attach <file>`. Captures exclude secrets, credentials, and personal data.
+4. Upload to a **fresh** carrier issue — never append to an earlier one — pinned to the PR's repository: `gh issue create -R <owner/repo> --attach <file>`. `--attach` is a current GitHub CLI capability: an older CLI upgrades before retry, else the task is `Blocked`. Captures exclude secrets, credentials, and personal data.
 5. Read the carrier body back with `gh issue view -R <owner/repo> <n> --json body` and keep only the URLs it shows; the command's exit code is not the check.
 6. Prepare the PR body's `## Visual evidence` section from those URLs. Steps 3–6 are the task's completion evidence; acceptance never waits for a PR, a pending upload, or a link check.
 
@@ -43,7 +43,7 @@ The delivery step that publishes the PR owns the tail — the plan's final task 
 
 ## Boundary
 
-`visual-e2e` authorizes local deterministic capture and nothing more: devices, deployed environments, live providers, named or authenticated accounts and installed artifacts stay exclusive to an independently requested `mstar-e2e` workflow, and browser helpers stay optional and outside the `mstar-*` load order (prefer `ego-browser`; Recordly for flow video when available; then Playwright, agent-browser or headless Chromium). Before uploading, check each artifact against the repository's current limits and, on a size or format refusal, trim or re-encode that clip or compress that screenshot without changing the observed result, retry only that artifact, and `Blocked` when it still cannot upload; no provider limit is fixed here. A CLI without the attachment flags is repaired by upgrading it, else `Blocked`.
+`visual-e2e` authorizes local deterministic capture and nothing more: devices, deployed environments, live providers, named or authenticated accounts and installed artifacts stay exclusive to an independently requested `mstar-e2e` workflow, and browser helpers stay optional and outside the `mstar-*` load order (prefer `ego-browser`; Recordly for flow video when available; then Playwright, agent-browser or headless Chromium). Before uploading, check each artifact against the repository's current limits and, on a size or format refusal, trim or re-encode that clip or compress that screenshot without changing the observed result, retry only that artifact, and `Blocked` when it still cannot upload; no provider limit is fixed here.
 
 ## Consumers
 
