@@ -20,7 +20,7 @@
  * extension; these shapes are declared here so the extension and its tests
  * share one contract)
  *
- * see skills/mstar-host/references/omp.md
+ * see skills/mstar-host/references/host-quirks.md
  * ------------------------------------------------------------------------- */
 
 export type CheckpointReason =

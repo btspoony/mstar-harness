@@ -82,7 +82,7 @@ function writeOmpPluginTree(
   writeJson(root, "plugin.json", { name: "@mstar-harness/omp" });
   for (const skill of ["mstar-host", "mstar-harness-core", "pm"]) writeText(root, `skills/${skill}/SKILL.md`, "synthetic skill");
   for (const command of ["iteration-start", "iteration-drive", "iteration-loop", "amazing-audit", "codebase-comment-cleanup"]) writeText(root, `commands/${command}.md`, "synthetic command");
-  writeText(root, "skills/mstar-host/references/omp.md", "synthetic host reference");
+  writeText(root, "skills/mstar-host/references/host-quirks.md", "synthetic host reference");
   if (options.identityExtension !== false) writeText(root, "extensions/mcp-identity.js", "synthetic identity extension");
   writeJson(root, "package.json", { omp: { extensions: options.registerIdentityExtension === false ? [] : ["./extensions/mcp-identity.js"] } });
 }
@@ -920,7 +920,7 @@ describe("omp host health", () => {
       localHarnessRepoErrors: [],
     });
     expect(result.errors).toContain(`Missing omp plugin marker: ${path.join(harnessRepo, "packages", "omp", "plugin.json")}`);
-    expect(result.errors).toContain(`Missing omp host reference: ${path.join(harnessRepo, "packages", "omp", "skills", "mstar-host", "references", "omp.md")}`);
+    expect(result.errors).toContain(`Missing omp host reference: ${path.join(harnessRepo, "packages", "omp", "skills", "mstar-host", "references", "host-quirks.md")}`);
   });
 
   test("reports a missing session identity extension in the installed omp plugin", () => {

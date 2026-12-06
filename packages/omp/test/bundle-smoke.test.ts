@@ -735,7 +735,7 @@ describe("@mstar-harness/omp packed artifact", () => {
       expect(report.schema.rejectsWrongTypeWorkflowId).toContain("workflowId must be a string");
       // The tool has no evidence-path or attestation parameter, so the strict
       // schema refuses one instead of accepting it.
-      // see skills/mstar-host/references/omp.md
+      // see skills/mstar-host/references/host-quirks.md
       expect(report.schema.rejectsCheckpointExtraKey).toBeTruthy();
       expect(report.schema.rejectsUnknownOperation).toContain("operation must be");
       expect(report.schema.rejectsUnknownKey).toBeTruthy();

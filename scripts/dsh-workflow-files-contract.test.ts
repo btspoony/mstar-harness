@@ -6,7 +6,7 @@
  * - every script in `packages/dsh/workflows/` exists and parses as a body;
  * - `packages/dsh/package.json` ships that directory, so an installed host
  *   receives the files the skill tells it to read;
- * - the skill's per-script `meta` identity and its `**File**` anchors name
+ * - the contract's per-script `meta` identity and its `**File**` anchors name
  *   exactly the files the directory holds, both sides read from source.
  *
  * The call contract passes a shipped body verbatim as the `workflow` tool's
@@ -25,7 +25,7 @@ import vm from "node:vm";
 const ROOT = join(import.meta.dir, "..");
 const PACKAGE_DIR = join(ROOT, "packages", "dsh");
 const WORKFLOW_DIR = join(PACKAGE_DIR, "workflows");
-const CONTRACT = join(ROOT, "skills", "mstar-host", "references", "dsh-workflow-scripts.md");
+const CONTRACT = join(PACKAGE_DIR, "workflows", "README.md");
 
 const contract = readFileSync(CONTRACT, "utf8");
 const shipped = readdirSync(WORKFLOW_DIR)

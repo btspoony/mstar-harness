@@ -389,21 +389,29 @@ function sectionEnforcement(harnessDir: string | null): EnforcementFlag {
  * behaviour change.
  *
  * Both facts are otherwise reachable only through `mstar-host` →
- * `skills/mstar-host/references/dsh.md`, which a coordinator that is mid-task on something else
+ * `skills/mstar-host/references/host-quirks.md` (§ `dsh`), which a coordinator that is mid-task on something else
  * does not open; a session that never reads it dispatches writable work
  * without a board row and hand-writes header-less `workflow agent()` prompts,
  * and neither the dispatch gate (no pre-start seam on `workflow`) nor the
- * role gate (reads only `Execute as`) can correct that after the fact.
+ * role gate (reads only `execute_as`) can correct that after the fact.
  */
 const TEAM_DELEGATION_CONTRACT = [
   'delegation: Agent Teams is mounted — writable work defaults to one durable teammate per writable track: `subagent` / `subagent_fork` creates that teammate on a Team-mode root, and that teammate is reused through `send_message` instead of one creation call per task; `team_task_*` is the shared board coordinating the work.',
   'read-only: 1–2 read-only seats go to `subagent` only (a `subagent_fork` inherits the completed conversation, so review and audit seats would lose their fresh context); on a Team-mode root that same call also creates a continuable child, which is reused by name, so a read-only seat is not a free one. Fan-out of 3+ goes to `workflow`, whose children are fresh one-shot subagents and never join the team; a profile that disables the direct `subagent` rows carries read-only work of any size through `workflow`, whose script is chosen by the work.',
-  'dispatch prompt: every delegation prompt — `workflow agent()` included — opens with "## Assignment" and "Execute as: <role>"; the role gate cannot repair a header-less `workflow` child.',
+  'dispatch prompt: every delegation prompt — `workflow agent()` included — opens with YAML front matter `execute_as: <role>` and "## Assignment"; the role gate cannot repair a header-less `workflow` child.',
+  'carrier: each Assignment rides exactly one gated carrier (`subagent`/`subagent_fork` `prompt`, `team_task_create.description`, `team_task_update.description`, or `send_message.message`).',
 ].join('\n')
 
 /**
+ * Leaf delivery discipline for `skills/mstar-host/references/host-quirks.md` (§ `dsh`):
+ * `reportDelivery: quiet` strands mid-turn `report` calls after parent turn end.
+ */
+const DSH_DELIVERY_DISCIPLINE =
+  'leaf delivery: leaf subagents return their final Completion Report in the closing message, never via the `report` tool (`reportDelivery: quiet` strands reports).'
+
+/**
  * Whether the optional Agent Teams service is mounted — the same structural
- * read the ledger uses (`skills/mstar-host/references/dsh-agent-teams.md`). Read per assembly,
+ * read the ledger uses (`skills/mstar-host/references/host-quirks.md`). Read per assembly,
  * not at apply: the service may land after this plugin's apply on some
  * compositions. Never throws.
  */
@@ -430,6 +438,7 @@ function harnessRulesText(harnessDir: string | null, enforcement: EnforcementFla
     `enforcement: ${enforcement.hard ? 'hard' : 'soft'}`,
     `harness dir: ${stripInterpolationHazard(harnessDir ?? 'none')}`,
     'Before non-trivial work, read the skill `skill://mstar-harness-core` — the authoritative harness entry point (mstar-harness-core first, then topic skills).',
+    DSH_DELIVERY_DISCIPLINE,
     ...(teamMounted ? [TEAM_DELEGATION_CONTRACT] : []),
   ].join('\n')
 }

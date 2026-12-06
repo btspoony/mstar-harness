@@ -172,26 +172,25 @@ describe('mstar:harness-rules global section + mstar:engine-status context ', ()
     expect(section!.text).toContain('enforcement: soft')
     expect(section!.text).toContain(`harness dir: ${booted.harnessDir}`)
     expect(section!.text).toContain('mstar-harness-core')
+    expect(section!.text).toContain('closing message')
+    expect(section!.text).toContain('reportDelivery: quiet')
   })
 
   it('(a2) appends the delegation contract only when the Agent Teams layer is mounted', async () => {
     booted = await bootApp({ seedV2: true })
     const without = await assembleWithEngineStatus(booted.ctx)
     const withoutText = without.sections.find((s) => s.name === HARNESS_RULES_SECTION_NAME)!.text
-    // No Team service → the task board does not exist, so no contract is
-    // injected: the pointer block stays exactly as it was.
+    // see skills/mstar-host/references/host-quirks.md — without Team mode, no board/carrier contract is injected.
     expect(withoutText).not.toContain('delegation:')
     expect(withoutText).not.toContain('team_task_')
+    expect(withoutText).not.toContain('carrier:')
 
     // Any mounted board service is presence — rc.3 exposes no member read, so
     // the fixture provides a board-shaped object and nothing else.
     booted.ctx.provide('agentTeams' as never, { isEnabled: () => false, setEnabled: () => {} } as never)
     const withTeam = await assembleWithEngineStatus(booted.ctx)
     const withText = withTeam.sections.find((s) => s.name === HARNESS_RULES_SECTION_NAME)!.text
-    // The two facts a coordinator otherwise finds only in
-    // `mstar-host` → `references/dsh.md`: the channel that CREATES a teammate,
-    // and the header shape every delegation prompt needs (workflow children
-    // included).
+    // see skills/mstar-host/references/host-quirks.md — channel, YAML front-matter header, and single-carrier rule.
     expect(withText).toContain('delegation: Agent Teams is mounted')
     expect(withText).toContain('one durable teammate per writable track')
     expect(withText).toContain('`subagent` / `subagent_fork` creates that teammate')
@@ -199,8 +198,10 @@ describe('mstar:harness-rules global section + mstar:engine-status context ', ()
     // The removed rc.2 creation tool is never named by the injected contract.
     // Split so this negative pin is not itself a stale-carrier mention.
     expect(withText).not.toContain(['spawn', 'teammate'].join('_'))
-    expect(withText).toContain('"## Assignment" and "Execute as: <role>"')
+    expect(withText).toContain('YAML front matter `execute_as: <role>` and "## Assignment"')
     expect(withText).toContain('`workflow agent()` included')
+    expect(withText).toContain('exactly one gated carrier')
+    expect(withText).toContain('`team_task_create.description`, `team_task_update.description`, or `send_message.message`')
     // The read-only clause names its carriers explicitly: 1-2 seats go to
     // `subagent` only (a fork inherits the conversation), while fan-out and a
     // `subagent`-disabled profile route through `workflow`.
@@ -243,7 +244,7 @@ describe('mstar:harness-rules global section + mstar:engine-status context ', ()
     const withText = withTeam.sections.find((s) => s.name === HARNESS_RULES_SECTION_NAME)!.text
     // The dispatch contract governs dispatch with or without a workflow.
     expect(withText).toContain('one durable teammate per writable track')
-    expect(withText).toContain('"## Assignment" and "Execute as: <role>"')
+    expect(withText).toContain('YAML front matter `execute_as: <role>` and "## Assignment"')
     expect(withText).not.toContain('Morning Star (mstar)')
     expect(withText).not.toContain('harness dir:')
   })
