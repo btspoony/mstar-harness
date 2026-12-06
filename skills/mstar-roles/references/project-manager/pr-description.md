@@ -1,6 +1,6 @@
 # Public PR Description Contract
 
-Use this body interface when opening a standalone development PR or an iteration PR. Readers should understand the change and its evidence without reading the diff. This is not a new gate: it adds no receipt, validator or hash requirement and changes no acceptance or merge authorization. When a later push (including review fixes) invalidates published Evidence, Visual evidence, Untested or Open findings, refresh those sections in the same PR body. Write the following in order.
+Use this body interface when opening a standalone development PR or an iteration PR. Readers should understand the change and its evidence without reading the diff. It adds no receipt, validator or hash requirement and changes no merge authorization; a `visual-e2e` plan's publication gate is owned by `pr-delivery.md` § Publish the PR. When a later push (including review fixes) invalidates published Evidence, Visual evidence, Untested or Open findings, refresh those sections in the same PR body. Write the following in order.
 
 ## First line
 
@@ -19,7 +19,7 @@ Check selection belongs to `mstar-coding-behavior/references/evidence-selection.
 
 ## Visual evidence
 
-Required when a delivered plan declares `ui_verification_mode: visual-e2e`: one row per plan-named scenario carrying the scenario, viewport/theme, expected versus actual, outcome, and a verified carrier or PR attachment URL. Prepare this body from the carrier readback before the PR exists, so creation attaches nothing; a command's exit status is not proof and a partial attachment failure blocks publication, and every URL must resolve on the head being published. `unit-lint` writes `N/A — unit-lint mode` and keeps its test/lint evidence; `N/A` writes `N/A — no frontend deliverable`. A head push that changes a verified surface invalidates the affected rows, which are recaptured and refreshed before merge-ready; the delivery tail verifies the PR links, closes the temporary carrier issue when one was used, and only then discards the local artifacts → **`mstar-phase-gates`** (frontend verification mode).
+Required when a delivered plan declares `ui_verification_mode: visual-e2e`: one row per plan-named scenario carrying the scenario, viewport/theme, expected versus actual, outcome (`passed | failed | blocked`), and a verified carrier or PR attachment URL. Prepare this body from the carrier readback before the PR exists, so creation attaches nothing; a command's exit status is not proof and a partial attachment failure blocks publication, and every URL must resolve on the head being published. `unit-lint` writes `N/A — unit-lint mode` and keeps its test/lint evidence; `N/A` writes `N/A — no frontend deliverable`. A head push that changes a verified surface invalidates the affected rows, which are recaptured and refreshed before merge-ready; the delivery tail verifies the PR links, closes the temporary carrier issue when one was used, and only then discards the local artifacts → **`mstar-phase-gates`** (frontend verification mode).
 
 ## Try
 
