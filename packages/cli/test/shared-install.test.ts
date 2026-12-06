@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ensureSymlink } from "../src/adapters/shared-install";
@@ -24,19 +24,13 @@ console.log(JSON.stringify(await (async () => { ${body} })()));`;
   return JSON.parse(result.stdout.toString()) as string[];
 }
 
-const COMMAND_NAMES = [
-  "iteration-start",
-  "iteration-drive",
-  "iteration-loop",
-  "amazing-audit",
-  "codebase-comment-cleanup",
-  "codebase-arch-governance",
-  "codebase-skills-improve",
-  "amazing-test-audit",
-  "amazing-pr-review",
-  "amazing-e2e-check",
-  "amazing-wish",
-];
+/** Shipped command documents, enumerated from the repository's own `commands/` directory,
+ *  so a newly shipped command joins the fixture and its link assertion without a second roster.
+ *  see packages/cli/src/adapters/shared-install.ts */
+const COMMAND_NAMES = readdirSync(join(import.meta.dir, "..", "..", "..", "commands"))
+  .filter((name) => name.endsWith(".md"))
+  .map((name) => name.slice(0, -3))
+  .sort();
 
 function seedHarnessCommands(home: string) {
   const dir = join(home, ".mstar", "harness", "commands");
