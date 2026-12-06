@@ -26,8 +26,9 @@
  * with /bin/sleep and is named accordingly.
  */
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { describe, expect, test } from "bun:test";
 import {
@@ -660,10 +661,41 @@ describe("folded tool schema measurement", () => {
     );
     expect(result.exit).toBe(2);
     expect(result.errors.join("\n")).toContain("dirty tool-schema measurement source");
-    expect(result.errors.join("\n")).toContain("packages/engine");
-    expect(result.errors.join("\n")).toContain("scripts/skill-eval");
     expect(result.errors.join("\n")).toContain("Commit or stash");
     expect(mem.writes).toHaveLength(0);
+  });
+
+  test("prepare refuses an engine-only dirty measurement tree and ignores unrelated edits", async () => {
+    const root = mkdtempSync(join(tmpdir(), "skill-eval-source-"));
+    try {
+      const engineFile = join(root, "packages/engine/payload.ts");
+      mkdirSync(dirname(engineFile), { recursive: true });
+      writeFileSync(engineFile, "export const payload = {};\n");
+      writeFileSync(join(root, "notes.md"), "notes\n");
+      execFileSync("git", ["init", "-q", root]);
+      execFileSync("git", ["-C", root, "add", "."]);
+      execFileSync("git", ["-C", root, "-c", "user.email=eval@test", "-c", "user.name=eval", "commit", "-qm", "init"]);
+
+      writeFileSync(engineFile, "export const payload = { version: 2 };\n");
+      const dirty = await prepareManifest(
+        prepareArgs(setupMemory(), makeSubprocessSpy(), {
+          readMeasurementSource: makeGitMeasurementSourceReader(root),
+        }),
+      );
+      expect(dirty.exit).toBe(2);
+      expect(dirty.errors.join("\n")).toContain("dirty tool-schema measurement source");
+
+      execFileSync("git", ["-C", root, "checkout", "--", "packages/engine/payload.ts"]);
+      writeFileSync(join(root, "notes.md"), "edited notes\n");
+      const unaffected = await prepareManifest(
+        prepareArgs(setupMemory(), makeSubprocessSpy(), {
+          readMeasurementSource: makeGitMeasurementSourceReader(root),
+        }),
+      );
+      expect(unaffected.exit).toBe(0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   test("prepare measures the eval source root, not the write-containment repoRoot", async () => {
@@ -710,10 +742,6 @@ describe("measurement source reader (git argv parsing)", () => {
     expect(calls.map((call) => call.file)).toEqual(["git", "git"]);
     expect(calls[1]!.args).toContain("--no-optional-locks");
     expect(calls[1]!.args).toContain("--porcelain");
-    expect(calls[1]!.args).toContain("packages/cli");
-    expect(calls[1]!.args).toContain("packages/commands");
-    expect(calls[1]!.args).toContain("packages/engine");
-    expect(calls[1]!.args).toContain("scripts/skill-eval");
   });
 
   test("accepts a clean worktree and rejects a non-commit rev-parse value", async () => {

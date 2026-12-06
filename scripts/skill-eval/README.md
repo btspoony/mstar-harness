@@ -100,10 +100,10 @@ the affected unit or report total `null`, with coverage counts and a reason in
   published required fields and unpinned root requirements. Raw descriptor
   inputs are not the measured surface. CLI-only commands and family internals
   are excluded. The measurement is taken from the command definitions loaded by
-  the running evaluator, so its source is always that checkout's root, derived
+  the running evaluator. The default production path derives the source root
   from the loaded `scripts/skill-eval` module — never the prepare `repoRoot`
-  used for write containment. There is no production root override: the
-  `readMeasurementSource` hook is an injected test seam, not a caller-supplied
+  used for write containment. There is no production root override;
+  `readMeasurementSource` is an injected test seam, not a caller-supplied
   production source. It records `source{commit,dirty}`: the full commit of that
   checkout and whether the measured trees (`packages/cli`, `packages/commands`,
   `packages/engine`, `scripts/skill-eval`) differ from it. Prepare fails closed
