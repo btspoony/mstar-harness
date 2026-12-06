@@ -1,10 +1,6 @@
 # Public PR Description Contract
 
-Use this body interface when opening a standalone development PR or an iteration PR. Readers should understand the change and its evidence without reading the diff. This is not a new gate: it adds no receipt, validator or hash requirement and changes no acceptance or merge authorization.
-
-When a later push (including review fixes) invalidates published Evidence, Untested or Open findings, refresh those sections in the same PR body.
-
-Write the following in order.
+Use this body interface when opening a standalone development PR or an iteration PR. Readers should understand the change and its evidence without reading the diff. This is not a new gate: it adds no receipt, validator or hash requirement and changes no acceptance or merge authorization. When a later push (including review fixes) invalidates published Evidence, Untested or Open findings, refresh those sections in the same PR body. Write the following in order.
 
 ## First line
 
@@ -15,11 +11,15 @@ Start with one sentence stating what changed, who benefits and how.
 Show actual, comparable before/after observations proving this change works, not a retelling of the diff. Include the scoped command or procedure and its observed results. Publish the applicable form:
 
 - Bug: the reproduction, a regression test failing before the fix and passing afterward, and one line of root-cause evidence. When no test can reach the path, publish actual before/after runs of the same reproduction instead and explain under Untested why no regression test covers it.
-- Visual: before/after comparison screenshots, before on the left and after on the right.
+- Visual: before/after comparison screenshots, before on the left and after on the right. A plan under `ui_verification_mode: visual-e2e` carries its captures in `## Visual evidence` below.
 - Performance: a before/after table from the same machine, dataset and command, stating the conditions.
 - Documentation or agent instructions: before/after counts from scoped static checks; these do not prove runtime compliance.
 
-Check selection belongs to `mstar-coding-behavior/references/evidence-selection.md`; this interface specifies what readers see. Real-browser/E2E work still needs separate authorization under `references/project-manager/acceptance.md` § Narrow acceptance-execution exception. Disclose unavailable evidence under Untested rather than inventing results or expanding verification authority.
+Check selection belongs to `mstar-coding-behavior/references/evidence-selection.md`; this interface specifies what readers see. Real-browser/E2E work beyond the plan's owner-confirmed `visual-e2e` task still needs separate authorization under `references/project-manager/acceptance.md` § Narrow acceptance-execution exception. Disclose unavailable evidence under Untested rather than inventing results or expanding verification authority.
+
+## Visual evidence
+
+Required when a delivered plan declares `ui_verification_mode: visual-e2e`: one row per plan-named scenario carrying the scenario, viewport/theme, expected versus actual, outcome, and the GitHub attachment URL returned by `gh pr create|edit|comment --attach`. Upload once, confirm every URL resolves on the published head, then discard the local copy; a gitignored path is never presented as the durable link. `unit-lint` writes `N/A — unit-lint mode` and keeps its test/lint evidence; `N/A` writes `N/A — no frontend deliverable`. Publication stops while a required row is missing, failed, stale or unuploaded → **`mstar-phase-gates`** (frontend verification mode).
 
 ## Try
 
