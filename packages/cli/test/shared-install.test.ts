@@ -50,6 +50,25 @@ function legacyLink(root: string) {
   return link;
 }
 
+describe("project command skill links", () => {
+  test("a real install links every project command to its canonical command source", () => {
+    const root = mkdtempSync(join(tmpdir(), "mstar-links-"));
+    const home = mkdtempSync(join(tmpdir(), "mstar-links-home-"));
+    try {
+      seedHarnessCommands(home);
+      runInstallerStep(root, home, 'return m.ensureProjectCommandSkillLinks("codex", "Codex", false);');
+      for (const name of COMMAND_NAMES) {
+        expect(existsSync(join(root, ".agents", "skills", name, "SKILL.md"))).toBe(true);
+        expect(readlinkSync(join(root, ".agents", "skills", name, "SKILL.md")))
+          .toBe(join(home, ".mstar", "harness", "commands", `${name}.md`));
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("legacy codebase-audit command skill link", () => {
   test("a real install removes the managed link left behind by the rename", () => {
     const root = mkdtempSync(join(tmpdir(), "mstar-legacy-link-"));
