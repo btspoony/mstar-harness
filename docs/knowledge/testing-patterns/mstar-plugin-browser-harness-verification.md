@@ -25,7 +25,7 @@ dsh client plugin bundles (closure-factory CJS, served at `/plugins/<id>/client.
 
 ## Verification scope
 
-Browser, device, real-install and GUI-restart methods below apply only inside an explicitly requested independent `mstar-e2e` workflow, executed by ops under its named environment/scenario scope. They are not iteration or routine Acceptance gates; UI changes and missing screenshots do not activate them. One development-plan exception exists: a frontend plan whose owner confirmed `ui_verification_mode: visual-e2e` runs a single final local capture task before its PR — local build/serve, named scenarios, a screenshot or short video, evidence attached once to the PR (`mstar-phase-gates` → `references/ui-verification-mode.md`). That mode stays local and deterministic; devices, deployments, live providers, authenticated accounts and installed artifacts remain in this workflow. Routine QA remains targeted unit-only. Historical in-loop acceptance describes past evidence, not current authorization. Reuse the technical findings for affected unit checks without rerunning broad scans or real environments.
+Browser, device, real-install and GUI-restart methods below apply only inside an explicitly requested independent `mstar-e2e` workflow, executed by ops under its named environment/scenario scope. They are not iteration or routine Acceptance gates; UI changes and missing screenshots do not activate them. One development-plan exception exists: a frontend plan whose owner confirmed `ui_verification_mode: visual-e2e` runs a single final local capture task before its PR. That task may reuse only the **local build/serve** and **DOM/CSSOM harness-page** methods below, against the plan's own build; device, real-install and GUI-restart methods stay exclusive to this workflow. Evidence is uploaded once to a **fresh carrier issue pinned to the PR repository**, and the URLs its body read-back shows are linked from the PR's `## Visual evidence` section (`mstar-phase-gates` → `references/ui-verification-mode.md`). The mode stays local and deterministic; devices, deployments, live providers, authenticated accounts and installed artifacts remain in this workflow. Routine QA remains targeted unit-only. Historical in-loop acceptance describes past evidence, not current authorization. Reuse the technical findings for affected unit checks without rerunning broad scans or real environments.
 
 ## Guidance
 
@@ -75,7 +75,7 @@ Static DOM/CSSOM probes cannot prove **interactive** behavior, so the tabs-era p
 
 ## When to Apply
 
-- A frontend development plan that declared owner-confirmed `ui_verification_mode: visual-e2e` — its final local capture task reuses the harness methods below against the plan's own build.
+- A frontend development plan that declared owner-confirmed `ui_verification_mode: visual-e2e` — its final local capture task may reuse only the local build/serve and DOM/CSSOM harness-page methods against the plan's own build; device, real-install and GUI-restart methods stay in `mstar-e2e`.
 - Explicitly requested independent E2E scenarios for client-bundle CSS, rendering, animation, or layout behavior.
 - Independently authorized GUI acceptance when the named live GUI cannot be restarted; missing restart access never adds an iteration gate.
 - Named regression scenarios for dual-theme parity, animation/reduced-motion behavior, and layout invariants within that independent workflow.
