@@ -1,6 +1,6 @@
 # Public PR Description Contract
 
-Use this body interface when opening a standalone development PR or an iteration PR. Readers should understand the change and its evidence without reading the diff. This is not a new gate: it adds no receipt, validator or hash requirement and changes no acceptance or merge authorization. When a later push (including review fixes) invalidates published Evidence, Untested or Open findings, refresh those sections in the same PR body. Write the following in order.
+Use this body interface when opening a standalone development PR or an iteration PR. Readers should understand the change and its evidence without reading the diff. This is not a new gate: it adds no receipt, validator or hash requirement and changes no acceptance or merge authorization. When a later push (including review fixes) invalidates published Evidence, Visual evidence, Untested or Open findings, refresh those sections in the same PR body. Write the following in order.
 
 ## First line
 
@@ -19,7 +19,7 @@ Check selection belongs to `mstar-coding-behavior/references/evidence-selection.
 
 ## Visual evidence
 
-Required when a delivered plan declares `ui_verification_mode: visual-e2e`: one row per plan-named scenario carrying the scenario, viewport/theme, expected versus actual, outcome, and the GitHub attachment URL returned by `gh pr create|edit|comment --attach`. Upload once, confirm every URL resolves on the published head, then discard the local copy; a gitignored path is never presented as the durable link. `unit-lint` writes `N/A — unit-lint mode` and keeps its test/lint evidence; `N/A` writes `N/A — no frontend deliverable`. Publication stops while a required row is missing, failed, stale or unuploaded → **`mstar-phase-gates`** (frontend verification mode).
+Required when a delivered plan declares `ui_verification_mode: visual-e2e`: one row per plan-named scenario carrying the scenario, viewport/theme, expected versus actual, outcome, and the GitHub attachment URL. Obtain that URL through the canonical carrier sequence — a temporary carrier before the PR exists, the PR itself afterwards — then read it back from the carrier or the PR body; a command's exit status is not proof and a partial attachment failure blocks publication; confirm every URL resolves, then discard the local copy, and never present a gitignored path as the durable link. `unit-lint` writes `N/A — unit-lint mode` and keeps its test/lint evidence; `N/A` writes `N/A — no frontend deliverable`. Publication stops while a required row is missing, failed, stale or unuploaded, and a head push that changes a verified surface invalidates the affected rows → **`mstar-phase-gates`** (frontend verification mode).
 
 ## Try
 
