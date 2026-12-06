@@ -19,16 +19,18 @@ A plan's front matter carries `ui_verification_mode` with exactly one value. A f
 
 ## The final `visual-e2e` task
 
-The plan's last task runs on the commit the PR will ship. Before initial publication it completes without a PR; when a published PR receives a push that invalidates a scenario, the same task recaptures on that PR's head — evidence never stays bound to an old head:
+The plan's last task runs on the commit the PR will ship. Before initial publication it completes without a PR; an invalidating push or a finalized delivery head recaptures the affected scenarios:
 
 1. Build and serve the changed surface locally and deterministically.
 2. Run each named scenario; capture a screenshot for a simple display and a short video for a flow.
 3. Record per scenario: build/ref, command, viewport and theme, expected result, actual result, outcome (`passed | failed | blocked`), artifact path.
-4. Upload once to a temporary carrier and keep only the URLs the read-back shows — the command's exit code is not the check: `gh issue create --attach <file>` on a new carrier issue or `gh issue edit <n> --attach <file>` on the existing one, then `gh issue view <n> --json body` reads the attachments it now holds.
-5. Prepare the PR body's `## Visual evidence` section from those verified URLs. Steps 3–5 are the task's completion evidence; acceptance never waits for a PR, a pending upload, or a link check.
-6. Bind evidence to the head and build that produced it; a later push that changes a verified surface recaptures the affected scenarios and refreshes the carrier and prepared section.
+4. Upload to a **fresh** carrier issue — never append to an earlier one — pinned to the PR's repository: `gh issue create -R <owner/repo> --attach <file>`. Captures exclude secrets, credentials, and personal data.
+5. Read the carrier body back with `gh issue view -R <owner/repo> <n> --json body` and keep only the URLs it shows; the command's exit code is not the check.
+6. Prepare the PR body's `## Visual evidence` section from those URLs. Steps 3–6 are the task's completion evidence; acceptance never waits for a PR, a pending upload, or a link check.
 
-A scenario with no determinate result is `blocked` with the missing prerequisite named.
+**Head handoff.** PM Acceptance observes the accepted source head; the first publishable head can differ after an iteration delivery merge, a post-`Done` compound commit, or a further layer advance. Before opening the PR the publisher reconciles them: unchanged verified build inputs keep the original capture and record its applicability to that head; changed inputs recapture only the affected scenarios on it through this task, in a fresh carrier. A capture is never relabeled.
+
+**Hotfix.** An owner-confirmed `visual-e2e` hotfix takes the non-compressed path: it finishes this task before a draft is opened, so the hotfix draft-first order never applies and the gate never blocks an existing draft.
 
 ## Delivery tail (after the PR exists)
 
@@ -36,12 +38,12 @@ The delivery step that publishes the PR owns the tail — the plan's final task 
 
 - Publish the prepared `## Visual evidence` section; for an iteration layer PR it rides the layer body.
 - Verify every URL in the published body (or the linked comment) resolves; repair a failed link with `gh pr edit --attach` plus a body refresh, or `gh pr comment --attach` read back from `gh pr view --json comments`, or `Blocked`.
-- Close the carrier issue once those links resolve; the attachment assets persist.
+- Close every carrier issue that supplied the published links once they resolve; the attachment assets persist.
 - Delete the local artifacts last.
 
 ## Boundary
 
-`visual-e2e` authorizes local deterministic capture and nothing more: devices, deployed environments, live providers, named or authenticated accounts and installed artifacts stay exclusive to an independently requested `mstar-e2e` workflow, and browser helpers stay optional and outside the `mstar-*` load order (prefer `ego-browser`; Recordly for flow video when available; then Playwright, agent-browser or headless Chromium). A CLI without the attachment flags is repaired by upgrading it, else `Blocked`.
+`visual-e2e` authorizes local deterministic capture and nothing more: devices, deployed environments, live providers, named or authenticated accounts and installed artifacts stay exclusive to an independently requested `mstar-e2e` workflow, and browser helpers stay optional and outside the `mstar-*` load order (prefer `ego-browser`; Recordly for flow video when available; then Playwright, agent-browser or headless Chromium). Before uploading, check each artifact against the repository's current limits and, on a size or format refusal, trim or re-encode that clip or compress that screenshot without changing the observed result, retry only that artifact, and `Blocked` when it still cannot upload; no provider limit is fixed here. A CLI without the attachment flags is repaired by upgrading it, else `Blocked`.
 
 ## Consumers
 
