@@ -125,6 +125,39 @@ describe("analyzeEngineDeps — layer rules and SCC detection", () => {
     );
   });
 
+  test("rejects escaping relative imports and sibling workspace imports from kernel and non-kernel engine modules", () => {
+    withTempRepo(
+      {
+        "packages/engine/src/kernel/escape-cmd.ts": 'import { cmd } from "../../../commands/src/index.js"; export const a = cmd;\n',
+        "packages/engine/src/kernel/escape-cli.ts": 'export async function load() { return import("../../../cli/src/index.js"); }\n',
+        "packages/engine/src/kernel/escape-pkg.ts": 'import { c } from "@mstar-harness/commands"; export const b = c;\n',
+        "packages/engine/src/domains/issue/escape.ts": 'import { cli } from "../../../cli/src/index.js"; export const d = cli;\n',
+        "packages/engine/src/application/escape.ts": 'import { ui } from "@mstar-harness/ui"; export const e = ui;\n',
+        "packages/engine/src/legacy-escape.ts": 'import { x } from "../../commands/src/index.js"; export const f = x;\n',
+        "packages/commands/src/index.ts": "export const cmd = 1;\n",
+        "packages/cli/src/index.ts": "export const cli = 1;\n",
+      },
+      (root) => {
+        const report = analyzeEngineDeps(root, { strict: false });
+        expect(report.ok).toBe(false);
+
+        const kernelOutward = report.violations.filter((v) => v.kind === "kernel-outward-import");
+        expect(kernelOutward.map((v) => [v.file, v.specifier]).sort()).toEqual([
+          ["kernel/escape-cli.ts", "../../../cli/src/index.js"],
+          ["kernel/escape-cmd.ts", "../../../commands/src/index.js"],
+          ["kernel/escape-pkg.ts", "@mstar-harness/commands"],
+        ]);
+
+        const engineOutward = report.violations.filter((v) => v.kind === "engine-outward-import");
+        expect(engineOutward.map((v) => [v.file, v.specifier]).sort()).toEqual([
+          ["application/escape.ts", "@mstar-harness/ui"],
+          ["domains/issue/escape.ts", "../../../cli/src/index.js"],
+          ["legacy-escape.ts", "../../commands/src/index.js"],
+        ]);
+      },
+    );
+  });
+
   test("rejects cross-domain imports and domain-to-application imports", () => {
     withTempRepo(
       {

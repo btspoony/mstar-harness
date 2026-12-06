@@ -10,6 +10,7 @@ export type ImportKind = "static" | "dynamic" | "require" | "import-type";
 export type DepViolationKind =
   | "scc-cycle"
   | "kernel-outward-import"
+  | "engine-outward-import"
   | "cross-domain-import"
   | "domain-to-application-import"
   | "domain-to-legacy-import"
@@ -165,11 +166,29 @@ export function classifyEngineLayer(relPath: string): EngineLayer {
   return "legacy-flat";
 }
 
-function resolveInternalEngineImport(fromRelPath: string, specifier: string, knownFiles: Set<string>): string | null {
-  if (!specifier.startsWith("./") && !specifier.startsWith("../")) return null;
+type ResolvedEngineImport =
+  | { kind: "internal"; target: string }
+  | { kind: "outward"; target: string };
+
+function resolveEngineImport(
+  fromRelPath: string,
+  specifier: string,
+  knownFiles: Set<string>,
+): ResolvedEngineImport | null {
+  if (specifier.startsWith("@mstar-harness/")) {
+    return { kind: "outward", target: specifier };
+  }
+  if (specifier !== "." && specifier !== ".." && !specifier.startsWith("./") && !specifier.startsWith("../")) {
+    return null;
+  }
   const cleanSpec = specifier.split(/[?#]/)[0];
   const joined = posix.normalize(posix.join(posix.dirname(fromRelPath), cleanSpec));
-  if (joined === ".." || joined.startsWith("../")) return null;
+  if (joined === ".." || joined.startsWith("../")) {
+    return {
+      kind: "outward",
+      target: posix.normalize(posix.join("packages/engine/src", joined)),
+    };
+  }
 
   const candidates: string[] = [joined];
   const extMatch = /\.(?:[cm]?js|jsx)$/.exec(joined);
@@ -203,7 +222,7 @@ function resolveInternalEngineImport(fromRelPath: string, specifier: string, kno
   }
 
   for (const candidate of candidates) {
-    if (knownFiles.has(candidate)) return candidate;
+    if (knownFiles.has(candidate)) return { kind: "internal", target: candidate };
   }
   return null;
 }
@@ -457,16 +476,26 @@ export function analyzeEngineDeps(repoRoot: string, options: { strict?: boolean 
         }
         continue;
       }
-      const target = resolveInternalEngineImport(relFile, imp.specifier, knownFiles);
-      if (target) {
-        edges.push({
-          from: relFile,
-          to: target,
-          specifier: imp.specifier,
-          kind: imp.kind,
+      const resolved = resolveEngineImport(relFile, imp.specifier, knownFiles);
+      if (!resolved) continue;
+      if (resolved.kind === "outward") {
+        violations.push({
+          kind: layer === "kernel" ? "kernel-outward-import" : "engine-outward-import",
+          file: relFile,
           line: imp.line,
+          target: resolved.target,
+          specifier: imp.specifier,
+          message: `${relFile}:${imp.line} (${layer}) must not import outward target ${resolved.target} via "${imp.specifier}"`,
         });
+        continue;
       }
+      edges.push({
+        from: relFile,
+        to: resolved.target,
+        specifier: imp.specifier,
+        kind: imp.kind,
+        line: imp.line,
+      });
     }
   }
 

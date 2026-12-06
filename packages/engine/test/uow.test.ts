@@ -14,30 +14,18 @@ import {
   assertNoPendingCompositeForWorkflow,
   assertNoPendingCompositeReservation,
   assertOperationId,
-  backupStore,
   createUnitOfWork,
   declinedReservationCause,
   executionRootTokenOf,
   hasPreparedCompositeIntent,
   initializeCollaborationStore,
   initializeStore,
-  inspectBackupCopy,
   markDeclinedIn,
   openCollaborationStore,
-  provisionActivationDocument,
-  provisionRecoveryDocument,
   readCompositeIntent,
-  readExecution,
   reserveCompositeIntent,
   resolveCollaborationLocation,
-  runCollaboration,
-  runCollaborationHeld,
-  runExecution,
-  runRemoteCache,
-  runRemoteCacheHeld,
   unitOfWork,
-  validateActivationAttestation,
-  validateRecoveryAttestation,
   writeCollaborationBinding,
   type CompositeIntent,
   type StoreContext,
@@ -86,28 +74,80 @@ async function withTempHome<T>(home: string, fn: () => Promise<T>): Promise<T> {
 }
 
 describe("kernel/uow — UnitOfWork port, atomicity, re-entrancy, and composite reservations", () => {
-  test("unitOfWork and createUnitOfWork expose all 6 port methods", () => {
-    const created = createUnitOfWork();
-    for (const uow of [unitOfWork, created]) {
-      expect(typeof uow.runExecution).toBe("function");
-      expect(typeof uow.readExecution).toBe("function");
-      expect(typeof uow.runCollaboration).toBe("function");
-      expect(typeof uow.runCollaborationHeld).toBe("function");
-      expect(typeof uow.runRemoteCache).toBe("function");
-      expect(typeof uow.runRemoteCacheHeld).toBe("function");
+  test("readExecution refuses an inactive execution store and runCollaboration rolls back uncommitted writes on throw", async () => {
+    const env = setupHarnessRepo();
+    try {
+      const uow = createUnitOfWork();
+      const stagedHandle = await initializeStore(env.context, { authorityState: "staged" });
+      stagedHandle.close();
+
+      let callbackRan = false;
+      let readErr: unknown;
+      try {
+        await uow.readExecution(env.context, () => {
+          callbackRan = true;
+          return true;
+        });
+      } catch (err) {
+        readErr = err;
+      }
+      expect(callbackRan).toBe(false);
+      expect(readErr).toBeInstanceOf(ExecutionError);
+      expect((readErr as ExecutionError).code).toBe("execution.not-active");
+
+      await withTempHome(env.home, async () => {
+        const location = resolveCollaborationLocation(env.context, { userHome: env.home });
+        const authority = await initializeCollaborationStore(location);
+        const rawCollabDb = new DatabaseSync(location.dbPath);
+        let initialRevision = 0;
+        try {
+          rawCollabDb
+            .prepare("update collaboration_meta set authority_state = 'active', activated_at = ? where id = 1")
+            .run("2026-01-01T00:00:00Z");
+          const row = rawCollabDb.prepare("select revision from collaboration_meta where id = 1").get() as { revision: number };
+          initialRevision = row.revision;
+        } finally {
+          rawCollabDb.close();
+        }
+        writeCollaborationBinding(env.context, {
+          repoKey: location.repoKey,
+          mode: location.mode,
+          storeId: authority.storeId,
+          epoch: authority.epoch,
+          binding: "active",
+        });
+
+        const stamp = {
+          repoKey: location.repoKey,
+          mode: location.mode as "local" | "mirror",
+          storeId: authority.storeId,
+          epoch: authority.epoch,
+        };
+
+        await expect(
+          uow.runCollaboration(
+            env.context,
+            (h) => {
+              h.db.prepare("update collaboration_meta set revision = revision + 1 where id = 1").run();
+              throw new Error("collab-rollback");
+            },
+            stamp,
+          ),
+        ).rejects.toThrow("collab-rollback");
+
+        const readHandle = await openCollaborationStore(env.context, "read");
+        try {
+          const afterRow = readHandle.db
+            .prepare("select revision from collaboration_meta where id = 1")
+            .get() as { revision: number };
+          expect(afterRow.revision).toBe(initialRevision);
+        } finally {
+          readHandle.close();
+        }
+      });
+    } finally {
+      env.cleanup();
     }
-    expect(unitOfWork.runExecution).toBe(runExecution);
-    expect(unitOfWork.readExecution).toBe(readExecution);
-    expect(unitOfWork.runCollaboration).toBe(runCollaboration);
-    expect(unitOfWork.runCollaborationHeld).toBe(runCollaborationHeld);
-    expect(unitOfWork.runRemoteCache).toBe(runRemoteCache);
-    expect(unitOfWork.runRemoteCacheHeld).toBe(runRemoteCacheHeld);
-    expect(typeof backupStore).toBe("function");
-    expect(typeof inspectBackupCopy).toBe("function");
-    expect(typeof validateActivationAttestation).toBe("function");
-    expect(typeof validateRecoveryAttestation).toBe("function");
-    expect(typeof provisionActivationDocument).toBe("function");
-    expect(typeof provisionRecoveryDocument).toBe("function");
   });
 
   test("runExecution commits atomically, rolls back on throw, and refuses nested re-entry", async () => {
@@ -265,7 +305,7 @@ describe("engine dependency boundaries — kernel/ and broken storage/cross-auth
   const repoRoot = findRepoRoot();
   const engineSrc = join(repoRoot, "packages", "engine", "src");
 
-  test("kernel/ contains Task 3 modules with zero outward imports and zero cycles", () => {
+  test("kernel/ modules import nothing outside kernel/ and form no cycles", () => {
     const report = analyzeEngineDeps(repoRoot);
     const violations = report.violations.filter(
       (v) => v.kind === "kernel-outward-import" || v.kind === "scc-cycle",
@@ -285,7 +325,7 @@ describe("engine dependency boundaries — kernel/ and broken storage/cross-auth
     }
   });
 
-  test("Task 3 seams have zero multi-node SCC membership and drop forbidden back-edges", () => {
+  test("kernel and storage seams are outside every multi-node SCC", () => {
     const report = analyzeEngineDeps(repoRoot);
     const sccNodes = new Set(report.multiNodeSccs.flat());
     for (const modulePath of [
