@@ -41,11 +41,11 @@ This Phase owns the complete per-plan dispatch loop: entry checks, progress trac
 
 ## 2.1 Progress tracking（自有任务板，不用宿主 Todo 工具）
 
-每个 plan wave 启动前在 Morning Star 自有进度载体（`{HARNESS_DIR}/store.db`、`{HARNESS_DIR}/planboard.md`、`{PLAN_DIR}`、`{SDD_DIR}/progress.md`）记录本波目标，防止范围漂移；**禁止**调用宿主 Todo 工具（见 `mstar-host` § `3. Plan & /goal Projections (No Host Todo Tools)`）：
+每个 plan wave 启动前在 Morning Star 自有进度载体（`{HARNESS_DIR}/store.db`、`{PLAN_DIR}`、`{SDD_DIR}/progress.md`）记录本波目标，防止范围漂移；**禁止**调用宿主 Todo 工具（见 `mstar-host` § `3. Plan & /goal Projections (No Host Todo Tools)`）：
 
 | 跟踪载体 | 记录范围 | 最小集合 |
 |----------|----------|---------|
-| `store.db` / `planboard.md` / `{PLAN_DIR}` / `{SDD_DIR}/progress.md` | 当前 `plan_id` 与波次里程碑 | 当前 `plan_id`；下一批 gates（implement/QC/**PM Acceptance**）；分支 checkpoint；**仅剩 1 个非 Done plan 时记录 `phase-3-iteration-close`**（open 直至 §3.5）；首个 layer PR 发布时记录 **`delivery-chain`**，整链证明记录后记录 **`workflow-close`**（关闭条件 → `mstar-iteration/references/command-shared-invariants.md` § Progress tracking） |
+| `store.db` / `{PLAN_DIR}` / `{SDD_DIR}/progress.md` | 当前 `plan_id` 与波次里程碑 | 当前 `plan_id`；下一批 gates（implement/QC/**PM Acceptance**）；分支 checkpoint；**仅剩 1 个非 Done plan 时记录 `phase-3-iteration-close`**（open 直至 §3.5）；首个 layer PR 发布时记录 **`delivery-chain`**，整链证明记录后记录 **`workflow-close`**（关闭条件 → `mstar-iteration/references/command-shared-invariants.md` § Progress tracking） |
 
 SSOT = ACTIVE `store.db` 执行行 + `{PLAN_DIR}/` authored plans + `{SDD_DIR}/progress.md`；不向宿主 Todo 工具同步或投影。
 

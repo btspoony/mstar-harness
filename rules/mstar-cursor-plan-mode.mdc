@@ -15,7 +15,7 @@ When the Morning Star harness plugin or `/pm` is active and Cursor **Plan mode**
 
 ## CreatePlan plan steps (mandatory prefix)
 
-Before any implementation step, `CreatePlan` **must** list these three bootstrap plan steps (in order) and complete them on disk/store; track execution progress in Morning Star's own `{HARNESS_DIR}/store.db`, `{HARNESS_DIR}/planboard.md`, `{PLAN_DIR}`, and `{SDD_DIR}/progress.md` without invoking host Todo tools:
+Before any implementation step, `CreatePlan` **must** list these three bootstrap plan steps (in order) and complete them on disk/store; track execution progress in Morning Star's own `{HARNESS_DIR}/store.db`, `{PLAN_DIR}`, and `{SDD_DIR}/progress.md` without invoking host Todo tools:
 
 1. **`harness-init`** — `{HARNESS_DIR}/`, `{PLAN_DIR}/`, process-artifact gitignore via `mstar harness scaffold`, then `mstar store init` for the ACTIVE store (or `mstar store upgrade` for historical file state)
 2. **`mirror-plan`** — write the SSOT main plan markdown under `.mstar/plans/` (or resolved `{PLAN_DIR}`)

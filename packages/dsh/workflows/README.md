@@ -18,13 +18,15 @@ return_shape: structured verdict/findings JSON matching the seat schema; stop wh
 
 ## Shipped Scripts
 
+Each script's `meta` object declares the dsh `workflow` call metadata: `name` (short kebab-case), `description` (required string), optional `whenToUse` (string), and optional `phases[] = { title, detail? }` matching literal `phase()` / `agent({ phase })` strings.
+
 ### 1. Plan QC Tri-Review (`mstar-qc-tri`)
 
 **File** `@mstar-harness/dsh/workflows/mstar-qc-tri.js`
 
 **`meta`**
 ```json
-{"name":"mstar-qc-tri","purpose":"Plan QC tri-review across three independent read-only QC seats","readOnly":true}
+{"name":"mstar-qc-tri","description":"Plan QC tri-review: three independent read-only QC seats over one review range, each returning a verdict envelope.","whenToUse":"dsh host, execution_mode: sdd — the changed-scope plan QC tri instead of three subagent dispatches.","phases":[{"title":"qc-tri","detail":"Three concurrent read-only QC seats over the same review range."}]}
 ```
 
 - **Required `args` (non-empty strings):** `planId`, `planPath`, `range`, `reviewCwd`, `branch`, `sddDir`.
@@ -36,7 +38,7 @@ return_shape: structured verdict/findings JSON matching the seat schema; stop wh
 
 **`meta`**
 ```json
-{"name":"mstar-audit-fanout","purpose":"Read-only codebase audit fan-out batched to the 8-seat subagent pool","readOnly":true}
+{"name":"mstar-audit-fanout","description":"Large-repo codebase audit: one read-only audit seat per category, each returning findings in the audit finding format.","whenToUse":"dsh host, /amazing-audit on a repo large enough to need per-category parallel read-only fan-out (N >= 3).","phases":[{"title":"bug"},{"title":"security"},{"title":"perf"},{"title":"tests"},{"title":"tech-debt"},{"title":"migration"},{"title":"dx"},{"title":"docs"},{"title":"direction"}]}
 ```
 
 - **Required `args` (non-empty strings):** `repo`, `auditRef`, `recon`. Optional: `categories` (non-empty array; defaults to all 9: `bug`, `security`, `perf`, `tests`, `tech-debt`, `migration`, `dx`, `docs`, `direction`).
@@ -48,7 +50,7 @@ return_shape: structured verdict/findings JSON matching the seat schema; stop wh
 
 **`meta`**
 ```json
-{"name":"mstar-pr-seats","purpose":"Read-only Stage 2 PR review domain seats plus optional cross-domain security seat","readOnly":true}
+{"name":"mstar-pr-seats","description":"Deep PR review: read-only domain review seats (2-3) plus an optional independent cross-domain security seat, each returning findings with a merge class and no verdict.","whenToUse":"dsh host, /amazing-pr-review deep (3-4 seats) after the review worktree and diff basis are resolved.","phases":[{"title":"pr-seats","detail":"Domain review seats plus the cross-domain security seat."}]}
 ```
 
 - **Required `args`:** Non-empty strings `worktree`, `target`, `diffBase`, `auditRef`, `budgetLine`; array `domains` with **2–3** labels. Optional: `security` (boolean, default `true`), `diffFile` (string).
@@ -60,7 +62,7 @@ return_shape: structured verdict/findings JSON matching the seat schema; stop wh
 
 **`meta`**
 ```json
-{"name":"mstar-review-single","purpose":"Single fresh-context read-only L2 Mode A SDD task reviewer","readOnly":true}
+{"name":"mstar-review-single","description":"One read-only SDD task-review seat (code-reviewer Mode A, fresh context, no durable teammate seat), returning the complete canonical task-review report.","whenToUse":"dsh host: a mandatory SDD task review that must not consume a durable teammate seat.","phases":[{"title":"task-review","detail":"One fresh-context Mode A task reviewer."}]}
 ```
 
 - **Required `args` (non-empty strings):** `planId`, `taskId`, `reviewCwd`, `branch`, `briefPath`, `implementerReport`, `diffFile`, `diffBase`, `diffHead`, `globalConstraints`. Optional: `reviewerFocus` (string).

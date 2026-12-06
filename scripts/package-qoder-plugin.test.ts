@@ -105,6 +105,9 @@ describe("Qoder release package", () => {
       expect(existsSync(join(hostRoot, "references/zcode.md"))).toBe(false);
       const quirks = readFileSync(join(hostRoot, "references/host-quirks.md"), "utf8");
       expect(quirks).toContain("## qoder");
+      expect(quirks).toContain("Permissions & dispatch");
+      expect(quirks).toContain("MSTAR_BRANCH_GUARD=off");
+      expect(quirks).toContain("MSTAR_WRITE_GATE=off");
       expect(quirks).not.toContain("## devin");
       const bridge = readFileSync(join(hostRoot, "references/plan-mode-bridge.md"), "utf8");
       expect(bridge).toContain("## Host Plan-Control Delta");
@@ -178,7 +181,17 @@ describe("Qoder release package", () => {
       readFileSync(join(root, "skills/mstar-host/references/host-quirks.md"), "utf8"),
     );
     expect(filteredQuirks).toContain("## qoder");
+    expect(filteredQuirks).toContain("Permissions & dispatch");
+    expect(filteredQuirks).toContain("MSTAR_BRANCH_GUARD=off");
+    expect(filteredQuirks).toContain("MSTAR_WRITE_GATE=off");
     expect(filteredQuirks).not.toContain("## devin");
+    const eofQuirks = qoderHostQuirks(
+      "# Host Quirks\n\n## qoder\n\n- **Permissions & dispatch:** rely on session permissions.\n- **Hook opt-outs:** `MSTAR_BRANCH_GUARD=off` and `MSTAR_WRITE_GATE=off`.\n",
+    );
+    expect(eofQuirks).toContain("## qoder");
+    expect(eofQuirks).toContain("Permissions & dispatch");
+    expect(eofQuirks).toContain("MSTAR_BRANCH_GUARD=off");
+    expect(eofQuirks).toContain("MSTAR_WRITE_GATE=off");
     expect(() => qoderSkillDocument("skills/example/SKILL.md", "Read mstar-host/references/dsh.md")).toThrow(/unavailable host reference/);
     const hostSkill = readFileSync(join(root, "skills/mstar-host/SKILL.md"), "utf8");
     expect(() => qoderSkillDocument("skills/mstar-host/SKILL.md", `${hostSkill}\nSee references/cursor.md\n`)).toThrow(/unavailable host reference/);

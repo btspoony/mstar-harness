@@ -7,7 +7,7 @@ Date: 2026-12-06
 
 Static per-host reference files under `skills/mstar-host/` grew to 23 Markdown files (2,610 lines, 276,443 bytes — roughly 14.8% of the shipped skill corpus). Those files repeated tool schemas that the host runtime already injects on every turn, duplicated dispatch and lifecycle rules owned by `mstar-harness-core`, `mstar-dispatch-gates`, `mstar-sdd`, and `mstar-branch-worktree`, embedded installation runbooks owned by `INSTALL.md` and package `README.md` files, and drifted whenever a host plugin upgraded its tool names or hook payloads.
 
-In addition, Morning Star skills and rules instructed agents to mirror phase milestones into host Todo tools (`update_steps`, `TodoWrite`, `TodoList`, `TaskCreate`, `update_plan`, composer checklists), adding redundant tool calls and synchronization drift alongside Morning Star's authoritative execution store (`{HARNESS_DIR}/store.db`), task board (`{HARNESS_DIR}/planboard.md`), main plans (`{PLAN_DIR}`), and SDD ledger (`{SDD_DIR}/progress.md`).
+In addition, Morning Star skills and rules instructed agents to mirror phase milestones into host Todo tools (`update_steps`, `TodoWrite`, `TodoList`, `TaskCreate`, `update_plan`, composer checklists), adding redundant tool calls and synchronization drift alongside Morning Star's authoritative execution store (`{HARNESS_DIR}/store.db`), main plans (`{PLAN_DIR}`), and SDD ledger (`{SDD_DIR}/progress.md`).
 
 ## Decision
 
@@ -17,7 +17,7 @@ In addition, Morning Star skills and rules instructed agents to mirror phase mil
 - **`skills/mstar-host/references/host-quirks.md`** records only non-inferable runtime traps, payload-shape constraints, hook parameters, and delivery restrictions per host (`qoder`, `devin`, `agy`, `cursor`, `opencode`, `omp`, `dsh`, `kimi`, `zcode`, `codex`).
 - **`skills/mstar-host/references/plan-mode-bridge.md`** consolidates Plan-mode dual-write SSOT priority, bootstrap sequence, Build/Exit resume, completion gates, Iteration Phase 1 prototype-first rules, and the per-host Plan-control delta table.
 - **Heavy-plugin self-description:** Host-specific runtime mechanics that belong to a plugin (`dsh` delegation channels and tool contracts, `omp` coordinator hooks) live with the owning plugin's runtime/system-prompt surface (bounded to at most 2,048 bytes of net new system-prompt injection) rather than inside shared `skills/mstar-host/` encyclopedias.
-- **No host Todo tools:** Agents never invoke host Todo tools (`update_steps`, `TodoWrite`, `TodoList`, `TaskCreate`, `update_plan`, composer todos) to project harness state. Execution progress is tracked solely in Morning Star's `{HARNESS_DIR}/store.db`, `{HARNESS_DIR}/planboard.md`, `{PLAN_DIR}`, and `{SDD_DIR}/progress.md`; `update_steps` and `TodoWrite` remain in `detectHost` only as passive signal tokens.
+- **No host Todo tools:** Agents never invoke host Todo tools (`update_steps`, `TodoWrite`, `TodoList`, `TaskCreate`, `update_plan`, composer todos) to project harness state. Execution progress is tracked solely in Morning Star's `{HARNESS_DIR}/store.db`, `{PLAN_DIR}`, and `{SDD_DIR}/progress.md`; `update_steps` and `TodoWrite` remain in `detectHost` only as passive signal tokens.
 
 ## Alternatives considered
 

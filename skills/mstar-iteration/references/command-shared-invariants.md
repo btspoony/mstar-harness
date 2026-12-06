@@ -42,7 +42,7 @@ if command -v mstar-harness >/dev/null 2>&1; then mstar-harness dispatch validat
 
 ## Progress tracking（重叠行；drive + loop 共有）
 
-The primary coordinator tracks the entire selected iteration in Morning Star's own `{HARNESS_DIR}/store.db`, `{HARNESS_DIR}/planboard.md`, `{PLAN_DIR}`, `{SDD_DIR}/progress.md`, and compass `PR stack` without invoking host Todo tools; a row completing does not discharge its parent delivery obligations.
+The primary coordinator tracks the entire selected iteration in Morning Star's own `{HARNESS_DIR}/store.db`, `{PLAN_DIR}`, `{SDD_DIR}/progress.md`, and compass `PR stack` without invoking host Todo tools; a row completing does not discharge its parent delivery obligations.
 
 | Milestone id | 何时记录 | 何时可关闭 |
 |--------------|----------|------------|
