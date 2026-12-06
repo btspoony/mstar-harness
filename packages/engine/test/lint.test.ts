@@ -1350,15 +1350,15 @@ describe("planQualityBar", () => {
     const result = planQualityBar(VALID_PLAN_FENCE + PLAN_WITH_PLACEHOLDERS);
     expect(result.ok).toBe(false);
     expect(result.findings).toEqual([
-      { token: "TBD", line: 10, text: "- [ ] Task 1: figure out TBD details" },
-      { token: "TODO", line: 11, text: "- [ ] Task 2: TODO list" },
-      { token: "TBA", line: 12, text: "The API version is TBA." },
-      { token: "...", line: 13, text: "Files: a.ts, b.ts, ..." },
+      { token: "TBD", line: 11, text: "- [ ] Task 1: figure out TBD details" },
+      { token: "TODO", line: 12, text: "- [ ] Task 2: TODO list" },
+      { token: "TBA", line: 13, text: "The API version is TBA." },
+      { token: "...", line: 14, text: "Files: a.ts, b.ts, ..." },
     ]);
     expect(result.violations).toHaveLength(4);
     expect(result.violations.every((v) => v.code === "lint.plan-quality.placeholder")).toBe(true);
     expect(result.violations[0].message).toContain('"TBD"');
-    expect(result.violations[0].message).toContain("line 10");
+    expect(result.violations[0].message).toContain("line 11");
   });
 
   test("matches tbd/todo case-insensitively", () => {
@@ -1531,7 +1531,7 @@ describe("planQualityBar plan front-matter schema", () => {
     const plan = VALID_PLAN_FENCE.replace("status: InProgress", "status: InProgress\nflavor: spicy") + "# Plan\n";
     const result = planQualityBar(plan);
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.frontmatter.unknown"]);
-    expect(result.violations[0]!.message).toContain("plan:8: unknown field flavor");
+    expect(result.violations[0]!.message).toContain("plan:9: unknown field flavor");
   });
 });
 

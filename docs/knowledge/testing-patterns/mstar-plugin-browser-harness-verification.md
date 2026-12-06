@@ -1,7 +1,7 @@
 ---
 module: @mstar-harness/dsh
 date: 2026-08-10
-last_updated: 2026-11-09
+last_updated: 2026-12-06
 problem_type: testing_pattern
 category: testing-patterns
 severity: medium
@@ -25,7 +25,7 @@ dsh client plugin bundles (closure-factory CJS, served at `/plugins/<id>/client.
 
 ## Verification scope
 
-Browser, device, real-install and GUI-restart methods below apply only inside an explicitly requested independent `mstar-e2e` workflow, executed by ops under its named environment/scenario scope. They are not iteration or routine Acceptance gates; UI changes and missing screenshots do not activate them. Routine QA remains targeted unit-only. Historical in-loop acceptance describes past evidence, not current authorization. Reuse the technical findings for affected unit checks without rerunning broad scans or real environments.
+Browser, device, real-install and GUI-restart methods below apply only inside an explicitly requested independent `mstar-e2e` workflow, executed by ops under its named environment/scenario scope. They are not iteration or routine Acceptance gates; UI changes and missing screenshots do not activate them. One development-plan exception exists: a frontend plan whose owner confirmed `ui_verification_mode: visual-e2e` runs a single final local capture task before its PR. That task may reuse only the **local build/serve** and **DOM/CSSOM harness-page** methods below, against the plan's own build; device, real-install and GUI-restart methods stay exclusive to this workflow. Evidence is uploaded once to a **fresh carrier issue pinned to the PR repository**, and the URLs its body read-back shows are linked from the PR's `## Visual evidence` section (`mstar-phase-gates` → `references/ui-verification-mode.md`). The mode stays local and deterministic; devices, deployments, live providers, authenticated accounts and installed artifacts remain in this workflow. Routine QA remains targeted unit-only. Historical in-loop acceptance describes past evidence, not current authorization. Reuse the technical findings for affected unit checks without rerunning broad scans or real environments.
 
 ## Guidance
 
@@ -71,10 +71,11 @@ Static DOM/CSSOM probes cannot prove **interactive** behavior, so the tabs-era p
 
 ## Why This Matters
 
-"Style tag exists ≠ styles apply" and "SSR renders nodes ≠ browser renders edges" generalize to: static checks cannot see CSSOM parsing, computed styles, animation state, or layout. The harness is the only acceptance path that catches these classes; it produced the evidence that closed the CSS bug (pre-fix bundle control: `display:block`, rules 20<34), the all-edges-dropped defect, and the dual-theme/animation/layout invariants of the zone dashboard (46 PASS sidebar, 79 PASS canvas zones, agent-flow zone default ×2 + reduced-motion variant — all OVERALL PASS / 0 FAIL; theme_flip + reduced-motion evidence). Historically it replaced deferred "user-restart" acceptance in-loop. Current browser or GUI-restart acceptance requires an explicitly requested independent E2E workflow; that past evidence does not create an iteration gate.
+"Style tag exists ≠ styles apply" and "SSR renders nodes ≠ browser renders edges" generalize to: static checks cannot see CSSOM parsing, computed styles, animation state, or layout. The harness is the only acceptance path that catches these classes; it produced the evidence that closed the CSS bug (pre-fix bundle control: `display:block`, rules 20<34), the all-edges-dropped defect, and the dual-theme/animation/layout invariants of the zone dashboard (46 PASS sidebar, 79 PASS canvas zones, agent-flow zone default ×2 + reduced-motion variant — all OVERALL PASS / 0 FAIL; theme_flip + reduced-motion evidence). Historically it replaced deferred "user-restart" acceptance in-loop. Current browser or GUI-restart acceptance requires an explicitly requested independent E2E workflow; a `visual-e2e` plan's local capture is that plan's own final task (`mstar-phase-gates` → `references/ui-verification-mode.md`), and that past evidence does not create an iteration gate.
 
 ## When to Apply
 
+- A frontend development plan that declared owner-confirmed `ui_verification_mode: visual-e2e` — its final local capture task may reuse only the local build/serve and DOM/CSSOM harness-page methods against the plan's own build; device, real-install and GUI-restart methods stay in `mstar-e2e`.
 - Explicitly requested independent E2E scenarios for client-bundle CSS, rendering, animation, or layout behavior.
 - Independently authorized GUI acceptance when the named live GUI cannot be restarted; missing restart access never adds an iteration gate.
 - Named regression scenarios for dual-theme parity, animation/reduced-motion behavior, and layout invariants within that independent workflow.

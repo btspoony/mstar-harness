@@ -26,6 +26,7 @@
 - **gets**：先做一次最小的 workflow/plan 注册（`specify(min) -> plan(min)`），随后修复 commit 落盘、其 draft PR 立即开出（开出不等于进入 PR delivery；合并门禁不变，见 `plan-management.md` § Stage Transitions）——base 按路线：standalone 的 head 是登记的修复分支、base 是登记的 target 分支；iteration 的修复并入该迭代的 layer ref，按 **`mstar-iteration/references/pr-stack.md`** 随层交付，不另开面向 target 的独立 hotfix PR。
 - **skips**：PR 前的完整仪式（任务分解、QC tri），不是注册；压缩路径的其余门禁不变。
 - **owed**：plan 细节与事后补记最迟在该行进入 `InReview` 时落地，任何情况下都在 `Done` 之前；QC / review 义务不变（`QC mode: single`）。PR bot 的 review 时序不设定这个截止点 —— **延后，从不豁免**。
+- **`visual-e2e`**：owner 确认的 `visual-e2e` 前端 hotfix **不进入**压缩路径，也不按本节 gets 立即开 draft；standalone 修复按普通发布顺序（accepted source head 取证 → 验收 → `Done` → compound → publisher head reconciliation → 自己的 target PR）；iteration 修复**不另开 target PR**，按 **`mstar-iteration/references/pr-stack.md`** 并入该迭代 layer ref 随层交付，取证（全新 carrier、读回、刷新段）须在该 layer 发布前就绪，publisher handoff 作用于该 layer head。立即开 draft 仅属压缩路径。顺序与证据 → **`references/ui-verification-mode.md`** § Hotfix。
 
 **必须补记**：事后 `clarify/RCA`；触发条件、影响范围、修复与回滚摘要。
 

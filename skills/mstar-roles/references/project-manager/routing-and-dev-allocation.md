@@ -15,7 +15,7 @@ When multiple routes apply, set one `Primary` route in Assignment and treat othe
 6. Bug fix
 7. Refactor
 8. Feature size bucket (large/medium/small)
-9. User-visible UI/critical-flow unit evidence (additional gate); real browser/device/E2E requires an explicit independent `mstar-e2e` request, never an automatic iteration acceptance gate
+9. User-visible UI/critical-flow unit evidence (additional gate); a frontend plan's owner-confirmed `ui_verification_mode` adds its declared local capture task (`mstar-phase-gates/references/ui-verification-mode.md`), while device/deployment/provider/authenticated-environment verification requires an explicit independent `mstar-e2e` request, never an automatic iteration acceptance gate
 
 ## Size Heuristics
 
@@ -96,4 +96,4 @@ Document override as `Dev owner tie-break: single id — <reason>`.
 - `Dev routing` matches task board ownership
 - Parallel intent and branch/worktree policy align
 - Acceptance is PM-owned for every scope → `references/project-manager/acceptance.md`; `Acceptance gate: pm-acceptance` is the fixed gate value.
-- UI-visible changes require relevant unit/component evidence mapped to ACs; disclose unverified real-environment behavior separately, never dispatch another acceptance role or add an automatic E2E gate.
+- UI-visible changes require relevant unit/component evidence mapped to ACs plus the plan's declared `ui_verification_mode` capture when set; disclose unverified real-environment behavior separately, never dispatch another acceptance role or add an automatic E2E gate.

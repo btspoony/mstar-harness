@@ -1,7 +1,7 @@
 ---
 module: development iteration scope vs real-environment verification (mstar-iteration, mstar-review-qc, PM Acceptance)
 date: 2026-09-01
-last_updated: 2026-11-09
+last_updated: 2026-12-06
 problem_type: workflow_issue
 category: workflow-patterns
 severity: high
@@ -26,6 +26,8 @@ A development iteration owns **implementation plus unit/component checks**. A co
 - browser, device or OS-level integration.
 
 A development plan's acceptance criteria, `Acceptance gate` (the fixed `pm-acceptance` value) and QC scope must not require that evidence. The verification flow exists for it; pulling it into an iteration both stalls delivery and duplicates the flow.
+
+One declared exception stays inside the development plan: a frontend plan whose owner confirmed `ui_verification_mode: visual-e2e` runs a single final local capture task against its own build (`mstar-phase-gates` → `references/ui-verification-mode.md`). That capture is local proof of the commit it ships, not real-environment evidence — devices, deployments, live providers, named or authenticated accounts and installed artifacts remain in the external flow.
 
 ## Why the narrower wording fails
 

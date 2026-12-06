@@ -28,6 +28,7 @@ function writePlan(sandbox: RemoteSandbox): string {
       `working_branch: feature/${WORKFLOW_ID}`,
       "main_worktree_branch: main",
       "delivery_kind: development",
+      "ui_verification_mode: N/A",
       "status: InProgress",
       "---",
       "",

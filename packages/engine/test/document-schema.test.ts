@@ -29,6 +29,7 @@ const PLAN_FM = [
   "working_branch: iteration/iter-synthetic-branch",
   "main_worktree_branch: 5.0",
   "delivery_kind: development",
+  "ui_verification_mode: N/A",
   "status: Todo",
 ].join("\n");
 
@@ -104,6 +105,7 @@ describe("validateDocumentFrontmatter — missing required fields", () => {
       "document.frontmatter.missing",
       "document.frontmatter.missing",
       "document.frontmatter.missing",
+      "document.frontmatter.missing",
     ]);
     for (const v of gate.violations) {
       expect(v.severity).toBe("high");
@@ -113,7 +115,12 @@ describe("validateDocumentFrontmatter — missing required fields", () => {
     expect(fields.join(" ")).toContain("working_branch");
     expect(fields.join(" ")).toContain("main_worktree_branch");
     expect(fields.join(" ")).toContain("delivery_kind");
+    expect(fields.join(" ")).toContain("ui_verification_mode");
     expect(fields.join(" ")).toContain("status");
+    // The confirmation follows the mode: without a declared mode the plan
+    // reports one defect, not a guess at whether it is a frontend plan.
+    // see docs/adr/implemented/process/2026-12-06-frontend-verification-mode.md
+    expect(fields.join(" ")).not.toContain("ui_verification_confirmation");
   });
 
   test("missing brief task reports missing", () => {
@@ -344,11 +351,17 @@ describe("documentSchema — the field table", () => {
       "working_branch",
       "main_worktree_branch",
       "delivery_kind",
+      "ui_verification_mode",
+      "ui_verification_confirmation",
       "status",
     ]);
     expect(schema.optional.map((f) => f.name)).toContain("title");
     const status = schema.required.find((f) => f.name === "status");
     expect(status?.enum).toEqual(["Todo", "InProgress", "InReview", "Done", "Blocked"]);
+    const mode = schema.required.find((f) => f.name === "ui_verification_mode");
+    expect(mode?.enum).toEqual(["visual-e2e", "unit-lint", "N/A"]);
+    const confirmation = schema.required.find((f) => f.name === "ui_verification_confirmation");
+    expect(confirmation?.enum).toEqual(["owner-confirmed"]);
   });
 
   test("assignment schema covers the canonical template keys", () => {
@@ -391,6 +404,45 @@ task_budget: S
     expect(acceptance.required.map((f) => f.name)).toEqual(["plan_id", "gate", "verdict", "generated_at"]);
     const verdict = acceptance.required.find((f) => f.name === "verdict");
     expect(verdict?.enum).toEqual(["Approve", "Approve with residuals", "Request Changes", "Needs Discussion"]);
+  });
+});
+
+describe("validateDocumentFrontmatter — plan ui verification declarations", () => {
+  function planFm(mode: string, confirmation?: string): string {
+    return [
+      PLAN_FM.replace("ui_verification_mode: N/A", `ui_verification_mode: ${mode}`),
+      ...(confirmation === undefined ? [] : [`ui_verification_confirmation: ${confirmation}`]),
+    ].join("\n");
+  }
+
+  test.each(["visual-e2e", "unit-lint"])("%s requires the owner's confirmation", (mode) => {
+    const gate = validateDocumentFrontmatter("plan", doc(planFm(mode)), "plan");
+    const v = onlyViolation(gate);
+    expect(v.code).toBe("document.frontmatter.missing");
+    expect(v.message).toContain("ui_verification_confirmation");
+  });
+
+  test.each(["visual-e2e", "unit-lint"])("%s validates with owner-confirmed", (mode) => {
+    const gate = validateDocumentFrontmatter("plan", doc(planFm(mode, "owner-confirmed")), "plan");
+    expect(gate).toEqual({ ok: true, violations: [] });
+  });
+
+  test("N/A validates without a confirmation", () => {
+    expect(validateDocumentFrontmatter("plan", doc(planFm("N/A")), "plan").ok).toBe(true);
+  });
+
+  test("an unknown mode refuses, naming the three accepted values", () => {
+    const v = onlyViolation(validateDocumentFrontmatter("plan", doc(planFm("visual")), "plan"));
+    expect(v.code).toBe("document.frontmatter.invalid");
+    expect(v.message).toContain("visual-e2e");
+    expect(v.message).toContain("unit-lint");
+    expect(v.message).toContain("N/A");
+  });
+
+  test("a confirmation other than owner-confirmed refuses", () => {
+    const v = onlyViolation(validateDocumentFrontmatter("plan", doc(planFm("visual-e2e", "confirmed")), "plan"));
+    expect(v.code).toBe("document.frontmatter.invalid");
+    expect(v.message).toContain("owner-confirmed");
   });
 });
 
@@ -688,7 +740,10 @@ describe("validateDocumentFrontmatter — empty fenced front matter", () => {
     expect(gate.ok).toBe(false);
     expect(codesOf(gate)).not.toContain("document.frontmatter.absent");
     const missingCount = gate.violations.filter((v) => v.code === "document.frontmatter.missing").length;
-    expect(missingCount).toBe(6);
+    // The confirmation is conditional on a declared frontend mode, so an
+    // empty front matter owes its seven unconditional declarations only.
+    // see docs/adr/implemented/process/2026-12-06-frontend-verification-mode.md
+    expect(missingCount).toBe(7);
   });
 
   test("a whitespace-only fenced front matter is parsed, not absent", () => {

@@ -66,6 +66,24 @@ Check result: <actual exit/result and observed output>
 
 `Check result` accepts concrete static-tool output (for example `docs/guide.md:12: scoped rule`); a test-style PASS/exit token is not required. It must be nonempty and non-placeholder. Whether an observation is truthful and sufficient remains PM/QC's responsibility.
 
+### Visual evidence (`ui_verification_mode: visual-e2e`)
+
+The plan's final task reports one block per plan-named scenario. The round keeps the `Verification mode` and evidence its own diff requires and never invents a fourth value; the blocks are additional evidence, and `GitHub URL` records a verified carrier or PR attachment URL. Mode policy → **`mstar-phase-gates`** (frontend verification mode).
+
+```markdown
+Scenario: <scenario name from the plan's final task>
+Build / ref: <build command> @ <HEAD sha>
+Serve: <serve command + local URL>
+Viewport / theme: <width×height>, <light|dark>
+Expected: <determinate expected outcome>
+Actual: <observed outcome>
+Outcome: passed | failed | blocked
+Artifact: {SDD_DIR}/evidence/<task-id>/<name>.png|mp4
+GitHub URL: <one-time attachment URL, filled only after it resolves>
+```
+
+Upload once through the canonical carrier sequence (→ **`mstar-phase-gates`** (frontend verification mode)), read each URL back from the carrier or PR body, and record only URLs that resolve on that head. A missing, failed, blocked or unverified block is incomplete evidence: repair it or Blocked, never downgrade the plan to `unit-lint`. Post-PR link verification, carrier-issue closure and local artifact deletion belong to PR delivery, not this task; a later push that changes the captured surface invalidates the affected blocks, which are recaptured and re-uploaded before merge-ready, and a first publication head that differs from the accepted head records why each block still applies (build inputs unchanged) or recaptures the affected ones before creation, keeping each block's recorded `Build / ref` as captured rather than rewriting it to the later head.
+
 For appended fixes, begin each new block with `## Verification round: <concrete label>` (for example `fix 1`). Only the last such round is active; earlier rounds remain history and cannot fill missing fields. A report without round headings is one active block. The active round supplies its complete applicable evidence, including `Verification mode` for scoped checks; executable rounds retain their own test triple without a mode. A blank/placeholder round label is invalid.
 
 Replace every placeholder with actual evidence. Unknown or duplicate modes within the active round, missing/empty/placeholder fields, and bare `Tests: N/A` fail; do not copy the template as a report. `assertSddTddTriple` / `mstar lint <task-report> --profile mstar` validate structure only. PM/QC check the actual changed range, applicability and evidence honesty; the checker cannot establish that commands ran or intercept arbitrary shell execution. For policy changes, record the before/after expectation and triggering scenario alongside the concrete check; no broad model-eval matrix is implied.

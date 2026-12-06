@@ -46,6 +46,13 @@ export type DocumentSchema = {
   optional: readonly DocumentField[];
 };
 
+/** The Prepare-time owner choice for local frontend verification: the two
+ * frontend modes need the recorded owner confirmation below, `N/A` declares
+ * no frontend deliverable.
+ * see docs/adr/implemented/process/2026-12-06-frontend-verification-mode.md
+ */
+const UI_VERIFICATION_MODES = ["visual-e2e", "unit-lint", "N/A"] as const;
+
 /** The plan table is a FUNCTION: its `delivery_kind` enum reads
  * `WORKFLOW_DELIVERY_KINDS` from `workflow.ts`, which imports back into this
  * module (`workflow` → `status` → `dispatch` → here), so building it at
@@ -61,6 +68,13 @@ function planSchema(): DocumentSchema {
       { name: "working_branch" },
       { name: "main_worktree_branch" },
       { name: "delivery_kind", enum: WORKFLOW_DELIVERY_KINDS },
+      { name: "ui_verification_mode", enum: UI_VERIFICATION_MODES },
+      {
+        name: "ui_verification_confirmation",
+        enum: ["owner-confirmed"],
+        requiredWhen: (values) =>
+          values.ui_verification_mode === "visual-e2e" || values.ui_verification_mode === "unit-lint",
+      },
       { name: "status", enum: ["Todo", "InProgress", "InReview", "Done", "Blocked"] },
     ],
     optional: [{ name: "title" }],
