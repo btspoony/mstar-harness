@@ -4,7 +4,7 @@
  * store-db, cross-authority-move, and execution modules.
  * see packages/engine/src/kernel/index.ts
  */
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readdirSync, type Dirent } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
@@ -2097,31 +2097,31 @@ export type IssueMoveConfirmation = Readonly<{
   counts: Omit<MoveCounts, "relationsLeftBehind">;
 }>;
 
-function corruptMove(detail: string): StoreError {
+export function corruptMove(detail: string): StoreError {
   return new StoreError(
     "store.corrupt",
     `The move ledger is unreadable (${detail}); a move is never resumed or rewritten from a guess. Nothing was modified.`,
   );
 }
 
-function moveText(value: unknown, what: string): string {
+export function moveText(value: unknown, what: string): string {
   if (typeof value !== "string") throw corruptMove(`${what} is not text`);
   return value;
 }
 
-function moveNullableText(value: unknown, what: string): string | null {
+export function moveNullableText(value: unknown, what: string): string | null {
   if (value === null) return null;
   return moveText(value, what);
 }
 
-function moveCount(value: unknown, what: string): number {
+export function moveCount(value: unknown, what: string): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
     throw corruptMove(`${what} is not a non-negative safe integer`);
   }
   return value;
 }
 
-function movePhaseOf(value: unknown): IssueMovePhase {
+export function movePhaseOf(value: unknown): IssueMovePhase {
   if (
     value === "staged" ||
     value === "verified" ||
@@ -2134,19 +2134,19 @@ function movePhaseOf(value: unknown): IssueMovePhase {
   throw corruptMove(`phase is ${JSON.stringify(value)}`);
 }
 
-function moveRoleOf(value: unknown): IssueMoveRole {
+export function moveRoleOf(value: unknown): IssueMoveRole {
   if (value === "source" || value === "destination") return value;
   throw corruptMove(`role is ${JSON.stringify(value)}`);
 }
 
-function moveRouteOf(value: unknown): IssueMoveRoute {
+export function moveRouteOf(value: unknown): IssueMoveRoute {
   if (typeof value === "string" && (ISSUE_MOVE_ROUTES as readonly string[]).includes(value)) {
     return value as IssueMoveRoute;
   }
   throw corruptMove(`route is ${JSON.stringify(value)}`);
 }
 
-const MOVE_COLUMNS =
+export const MOVE_COLUMNS =
   "operation_id, role, route, request_hash, issue_ref, source_issue_id, destination_issue_id, source_authority, " +
   "destination_authority, destination_project, actor, reason, phase, payload_json, payload_digest, staged_counts, " +
   "source_store_id, source_epoch, removed_sync_rows, created_at, updated_at";
@@ -2797,3 +2797,353 @@ export type StoreReadQuery<T, TSources = StoreReadSourcesShape> = {
   execution: "not-requested" | "required" | "optional";
   run(sources: TSources): { data: T; collaborationGap?: string };
 };
+
+export type AuthorityRoute = "execution";
+
+export type AuthorityVerdict = Readonly<{
+  route: AuthorityRoute;
+  handle: Readonly<{ storeId: string; epoch: number }>;
+}>;
+
+export type PortableSubjectPolicy = Readonly<{
+  revision: "preserve" | "advance";
+  milestoneId: "source" | null;
+  appendProjectMove: false | Readonly<{ project: string; actor: string; reason: string; at: string }>;
+}>;
+
+/** Convert a carried move/migration issue copy into a portable remote-ready subject. */
+export function portableSubjectOfCopy(copy: MoveCopy, policy: PortableSubjectPolicy): Record<string, unknown> {
+  const issue = copy.issue;
+  const sourceRevision = typeof issue.revision === "number" ? issue.revision : 1;
+  const revision = policy.revision === "advance" ? sourceRevision + 1 : sourceRevision;
+  return {
+    fields: {
+      title: issue.title,
+      kind: issue.kind,
+      severity: issue.severity,
+      disposition: issue.disposition,
+      impact: issue.impact,
+      acceptance: issue.acceptance,
+      owner: issue.owner ?? null,
+      registeredAt: issue.registered_at ?? null,
+      closedAt: issue.closed_at ?? null,
+      closureNote: issue.closure_note ?? null,
+      createdAt: issue.created_at,
+      updatedAt: issue.updated_at,
+      revision,
+      milestoneId: policy.milestoneId === "source" ? (issue.milestone_id ?? null) : null,
+    },
+    occurrences: copy.occurrences.map((row) => ({
+      eventId: randomUUID(),
+      occurrenceKey: row.occurrence_key,
+      sourceKind: row.source_kind,
+      sourceIdentity: row.source_identity,
+      rootCauseKey: row.root_cause_key,
+      acceptanceKey: row.acceptance_key,
+      location: row.location,
+      observedBehavior: row.observed_behavior,
+      evidence: JSON.parse(String(row.evidence_json ?? "[]")) as string[],
+      discoveredAt: row.discovered_at ?? null,
+      recordedAt: row.recorded_at,
+      imported: row.imported === 1,
+    })),
+    transitions: copy.transitions.map((row) => ({
+      eventId: randomUUID(),
+      fromDisposition: row.from_disposition,
+      toDisposition: row.to_disposition,
+      actor: row.actor ?? null,
+      occurredAt: row.occurred_at ?? null,
+      recordedAt: row.recorded_at,
+      reason: row.reason,
+      evidence: JSON.parse(String(row.evidence_json ?? "{}")),
+      issueRevision: row.issue_revision,
+      imported: row.imported === 1,
+    })),
+    relations: copy.relations.map((edge) => ({ relation: edge.relation, target: edge.toRef })),
+    provenance: copy.provenance.map((row) => ({
+      eventId: randomUUID(),
+      kind: row.kind,
+      target: row.target,
+      sourceHash: row.source_hash,
+      origin: row.origin,
+      legacyProject: row.legacy_project ?? null,
+      legacyBucket: row.legacy_bucket ?? null,
+      legacyEntryId: row.legacy_entry_id ?? null,
+      legacyRecord: row.legacy_json == null ? null : (JSON.parse(String(row.legacy_json)) as unknown),
+      importedAt: row.imported_at ?? null,
+    })),
+    projectMoves: [
+      ...copy.projectMoves.map((row) => ({
+        eventId: randomUUID(),
+        fromProject: row.from_project_id,
+        toProject: row.to_project_id,
+        actor: row.actor,
+        reason: row.reason,
+        occurredAt: row.occurred_at,
+        recordedAt: row.recorded_at ?? null,
+        issueRevision: row.issue_revision,
+      })),
+      ...(policy.appendProjectMove === false
+        ? []
+        : [
+            {
+              eventId: randomUUID(),
+              fromProject: issue.project_id,
+              toProject: policy.appendProjectMove.project,
+              actor: policy.appendProjectMove.actor,
+              reason: policy.appendProjectMove.reason,
+              occurredAt: policy.appendProjectMove.at,
+              recordedAt: policy.appendProjectMove.at,
+              issueRevision: revision,
+            },
+          ]),
+    ],
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Canonical execution value & token grammar
+// ---------------------------------------------------------------------------
+
+function canonicalRefusal(detail: string): ExecutionError {
+  return new ExecutionError(
+    "execution.canonical-value",
+    `${detail} is not a canonical execution value \u2014 canonical form is never normalized; supply a canonical value and retry`,
+  );
+}
+
+function canonicalString(value: string): string {
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(index + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) throw canonicalRefusal("a string carrying an unpaired high surrogate");
+      index++;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      throw canonicalRefusal("a string carrying an unpaired low surrogate");
+    }
+  }
+  return JSON.stringify(value);
+}
+
+function canonicalNumber(value: number): string {
+  if (!Number.isFinite(value)) throw canonicalRefusal(`the non-finite number ${String(value)}`);
+  if (Number.isInteger(value) && !Number.isSafeInteger(value)) throw canonicalRefusal(`the unsafe integer ${value}`);
+  return String(value);
+}
+
+function canonicalArray(value: readonly unknown[], ancestors: Set<object>): string {
+  if (ancestors.has(value)) throw canonicalRefusal("a cyclic structure");
+  ancestors.add(value);
+  const parts: string[] = [];
+  for (let index = 0; index < value.length; index++) parts.push(canonical(value[index], ancestors));
+  ancestors.delete(value);
+  return `[${parts.join(",")}]`;
+}
+
+function canonicalObject(value: object, ancestors: Set<object>): string {
+  if (ancestors.has(value)) throw canonicalRefusal("a cyclic structure");
+  ancestors.add(value);
+  const record = value as Record<string, unknown>;
+  const parts = Object.keys(record)
+    .sort()
+    .map((key) => `${JSON.stringify(key)}:${canonical(record[key], ancestors)}`);
+  ancestors.delete(value);
+  return `{${parts.join(",")}}`;
+}
+
+function canonical(value: unknown, ancestors: Set<object>): string {
+  if (value === null) return "null";
+  switch (typeof value) {
+    case "boolean":
+      return value ? "true" : "false";
+    case "string":
+      return canonicalString(value);
+    case "number":
+      return canonicalNumber(value);
+    case "object":
+      break;
+    default:
+      throw canonicalRefusal(`an unsupported ${typeof value} value`);
+  }
+  if (Array.isArray(value)) return canonicalArray(value, ancestors);
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) {
+    throw canonicalRefusal("an object whose prototype is neither Object.prototype nor null");
+  }
+  return canonicalObject(value as object, ancestors);
+}
+
+/** Serialize an execution value into canonical UTF-8 JSON with trailing LF. */
+export function serializeExecutionValue(value: unknown): string {
+  return `${canonical(value, new Set())}\n`;
+}
+
+const KIND_KEY_LENGTHS: Record<ExecutionKind, number> = {
+  root: 0,
+  workflow: 1,
+  plan: 2,
+  session: 3,
+  "integration-lease": 1,
+  input: 2,
+};
+
+function isExecutionKind(value: unknown): value is ExecutionKind {
+  return typeof value === "string" && Object.prototype.hasOwnProperty.call(KIND_KEY_LENGTHS, value);
+}
+
+const TOKEN_PREFIX = "exec-v1";
+const STORE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const DECIMAL_RE = /^(0|[1-9][0-9]*)$/;
+const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
+const TOKEN_KEY_DECODER = new TextDecoder("utf-8", { fatal: true });
+
+export type ParsedExecutionToken = {
+  kind: ExecutionKind;
+  storeId: string;
+  epoch: number;
+  key: readonly string[];
+  revision: number;
+};
+
+export type ExecutionTokenExpectation = {
+  kind: ExecutionKind;
+  storeId: string;
+  epoch: number;
+  key: readonly string[];
+  revision?: number;
+};
+
+function tokenRefusal(detail: string): ExecutionError {
+  return new ExecutionError("execution.token-invalid", detail);
+}
+
+function canonicalIntegerText(value: number, what: string): string {
+  if (!Number.isInteger(value) || !Number.isSafeInteger(value) || value <= 0) {
+    throw tokenRefusal(`${what} must be a positive safe integer \u2014 got ${String(value)}`);
+  }
+  return String(value);
+}
+
+function positiveDecimal(text: string, what: string): number {
+  if (!DECIMAL_RE.test(text)) {
+    throw tokenRefusal(
+      `${what} must be a plain decimal without sign, whitespace or leading zeros \u2014 got ${JSON.stringify(text)}`,
+    );
+  }
+  const value = Number(text);
+  if (value === 0) throw tokenRefusal(`${what} must be greater than 0 \u2014 got ${JSON.stringify(text)}`);
+  if (value > Number.MAX_SAFE_INTEGER) {
+    throw tokenRefusal(`${what} exceeds Number.MAX_SAFE_INTEGER \u2014 got ${JSON.stringify(text)}`);
+  }
+  return value;
+}
+
+function assertKeyShape(kind: ExecutionKind, key: readonly string[]): void {
+  const expected = KIND_KEY_LENGTHS[kind];
+  if (key.length !== expected) {
+    throw tokenRefusal(`a ${kind} token key carries ${expected} part(s) \u2014 got ${key.length}`);
+  }
+  for (const part of key) {
+    if (!isNonEmptyString(part)) throw tokenRefusal(`every ${kind} token key part must be a non-empty string`);
+  }
+  if (kind === "session" && key[1] !== "coordinator") {
+    throw tokenRefusal(`a session token key carries role coordinator as its second part \u2014 got ${JSON.stringify(key[1])}`);
+  }
+}
+
+function encodeTokenKey(key: readonly string[]): string {
+  return Buffer.from(serializeExecutionValue(key), "utf8").toString("base64url");
+}
+
+function decodeTokenKey(key64: string, kind: ExecutionKind): readonly string[] {
+  if (!BASE64URL_RE.test(key64)) throw tokenRefusal("a token key must be unpadded base64url");
+  let decoded: unknown;
+  try {
+    decoded = JSON.parse(TOKEN_KEY_DECODER.decode(Buffer.from(key64, "base64url")));
+  } catch {
+    throw tokenRefusal("a token key must be base64url-wrapped UTF-8 JSON");
+  }
+  if (!Array.isArray(decoded) || decoded.some((part) => typeof part !== "string")) {
+    throw tokenRefusal("a token key must decode to a JSON array of strings");
+  }
+  const key = decoded as string[];
+  assertKeyShape(kind, key);
+  return key;
+}
+
+/** Build the `exec-v1:<kind>:<store UUID>:<epoch>:<key64>:<revision>` token. */
+export function executionToken(
+  kind: ExecutionKind,
+  storeId: string,
+  epoch: number,
+  key: readonly string[],
+  revision: number,
+): ExecutionToken {
+  if (!isExecutionKind(kind)) throw tokenRefusal(`unknown execution kind ${JSON.stringify(kind)}`);
+  if (!STORE_UUID_RE.test(storeId)) throw tokenRefusal(`a store identity must be a lowercase UUID \u2014 got ${JSON.stringify(storeId)}`);
+  assertKeyShape(kind, key);
+  const epochText = canonicalIntegerText(epoch, "the epoch");
+  const revisionText = canonicalIntegerText(revision, "the revision");
+  return `${TOKEN_PREFIX}:${kind}:${storeId}:${epochText}:${encodeTokenKey(key)}:${revisionText}` as ExecutionToken;
+}
+
+/** Parse and grammar-check an `exec-v1` token. */
+export function parseExecutionToken(value: unknown): ParsedExecutionToken {
+  if (typeof value !== "string") throw tokenRefusal(`an execution token must be a string \u2014 got ${typeof value}`);
+  const parts = value.split(":");
+  if (parts.length !== 6) throw tokenRefusal(`an execution token has 6 colon-separated parts \u2014 got ${parts.length}`);
+  const [prefix, kindText, storeId, epochText, key64, revisionText] = parts;
+  if (prefix !== TOKEN_PREFIX) throw tokenRefusal(`an execution token starts with ${TOKEN_PREFIX} \u2014 got ${JSON.stringify(prefix)}`);
+  if (!isExecutionKind(kindText)) throw tokenRefusal(`unknown execution kind ${JSON.stringify(kindText)}`);
+  const kind = kindText;
+  if (!STORE_UUID_RE.test(storeId)) throw tokenRefusal(`a store identity must be a lowercase UUID \u2014 got ${JSON.stringify(storeId)}`);
+  const epoch = positiveDecimal(epochText, "the epoch");
+  const revision = positiveDecimal(revisionText, "the revision");
+  return { kind, storeId, epoch, key: decodeTokenKey(key64, kind), revision };
+}
+
+// ---------------------------------------------------------------------------
+// Composite reservation contracts
+// ---------------------------------------------------------------------------
+
+export type CompositeKind = "residual-add" | "residual-close" | "issue-move";
+export type StoredCompositeKind = CompositeKind | "execution-register" | "execution-import";
+
+export type CompositeKey = Readonly<{ executionStoreId: string; executionEpoch: number; operationId: string }>;
+
+export type CollaborationStamp = Readonly<{
+  repoKey: string;
+  mode: "local" | "mirror" | "remote";
+  storeId: string;
+  epoch: number;
+}>;
+
+export type CompositeIntent = Readonly<{
+  key: CompositeKey;
+  kind: CompositeKind;
+  requestHash: string;
+  target: CollaborationStamp;
+  scope: { workflowId: string | null; planId: string | null };
+  actor: string;
+  expectedExecution: ExecutionToken;
+  frozenPayload: string;
+}>;
+
+export type StoredCompositeIntent = Omit<CompositeIntent, "kind"> & { kind: StoredCompositeKind };
+
+export type DeclineCause = Readonly<{ code: string; message: string; details: Record<string, unknown> | null }>;
+
+export type CompositeReservation = Readonly<{
+  outcome: "reserved" | "resume";
+  reservedRevision: number;
+  requestHash: string;
+}>;
+
+export type CollaborationEffectReceipt = Readonly<{
+  key: CompositeKey;
+  requestHash: string;
+  collaborationRevision: number;
+  committedAt: string;
+  facts: string;
+}>;

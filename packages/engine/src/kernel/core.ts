@@ -296,3 +296,14 @@ export function readDeclaredNodeFloor(): string | null {
  * retirement ledger.
  */
 export const ACTIVATION_PROTOCOL_VERSION = 1;
+
+/** Numeric dotted-version compare: negative when `a < b`. */
+export function compareVersions(a: string, b: string): number {
+  const pa = a.split(".").map((s) => Number.parseInt(s, 10) || 0);
+  const pb = b.split(".").map((s) => Number.parseInt(s, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (diff !== 0) return diff < 0 ? -1 : 1;
+  }
+  return 0;
+}

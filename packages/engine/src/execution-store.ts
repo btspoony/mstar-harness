@@ -33,7 +33,6 @@
  * carries the block minus `session` while the stored column carries it minus
  * `revision` (projected back from the row column, §2.2).
  */
-import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, type Dirent } from "node:fs";
 import { dirname, join } from "node:path";
@@ -52,6 +51,9 @@ import {
 } from "./coordination-write.js";
 import {
   ExecutionError,
+  executionToken,
+  parseExecutionToken,
+  serializeExecutionValue,
   type DeliveryRoute,
   type ExecutionCaller,
   type ExecutionContext,
@@ -60,10 +62,12 @@ import {
   type ExecutionMutation,
   type ExecutionSessionRef,
   type ExecutionToken,
+  type ExecutionTokenExpectation,
   type ExecutionTransaction,
+  type ParsedExecutionToken,
 } from "./kernel/contracts.js";
 import { storedCoordinationViolations } from "./coordination-transitions.js";
-import { resolveWorkflowDir } from "./path.js";
+import { resolveWorkflowDir } from "./kernel/path.js";
 import {
   unresolvedRecovery,
   type RecoveryDetails,
@@ -83,8 +87,8 @@ import {
   validateActivationAttestation,
   validateRecoveryAttestation,
   type ActivationAttestation,
-} from "./store-activation.js";
-import { provisionRecoveryDocument } from "./activation-provisioning.js";
+} from "./kernel/attestation.js";
+import { provisionRecoveryDocument } from "./kernel/activation-provisioning.js";
 import {
   legacyRetirementStarted,
   MIGRATIONS,
@@ -96,7 +100,17 @@ import {
   type ExecutionMeta,
   type StoreContext,
   type StoreDb,
-} from "./store-db.js";
+} from "./kernel/store-db.js";
+import {
+  assertActiveExecutionAuthority,
+  assertOperationId,
+  declinedReservationCause,
+  executionRootTokenOf,
+  readExecution as withExecutionReadTransaction,
+  readExecutionMetaRow,
+  readStoreIdentity,
+  runExecution as withExecutionTransaction,
+} from "./kernel/uow.js";
 import {
   isTerminalSnapshot,
   rowValidationRoute,
@@ -119,6 +133,14 @@ import {
  */
 export {
   ExecutionError,
+  assertActiveExecutionAuthority,
+  assertOperationId,
+  declinedReservationCause,
+  executionRootTokenOf,
+  executionToken,
+  parseExecutionToken,
+  serializeExecutionValue,
+  withExecutionTransaction,
   type ExecutionCaller,
   type ExecutionContext,
   type ExecutionErrorCode,
@@ -126,7 +148,9 @@ export {
   type ExecutionMutation,
   type ExecutionSessionRef,
   type ExecutionToken,
+  type ExecutionTokenExpectation,
   type ExecutionTransaction,
+  type ParsedExecutionToken,
 };
 
 /** Recovery outcome and commit boundary carried by an execution action. */
@@ -238,227 +262,6 @@ export type ExecutionReceipt<T> = ExecutionRead<T> & {
 // ---------------------------------------------------------------------------
 // Canonical value form (§3.1)
 // ---------------------------------------------------------------------------
-
-function canonicalRefusal(detail: string): ExecutionError {
-  return new ExecutionError("execution.canonical-value", `${detail} is not a canonical execution value \u2014 canonical form is never normalized; supply a canonical value and retry`);
-}
-
-/** Unpaired UTF-16 surrogates are not canonical JSON text and are never normalized away. */
-function canonicalString(value: string): string {
-  for (let index = 0; index < value.length; index++) {
-    const code = value.charCodeAt(index);
-    if (code >= 0xd800 && code <= 0xdbff) {
-      const next = value.charCodeAt(index + 1);
-      if (!(next >= 0xdc00 && next <= 0xdfff)) throw canonicalRefusal("a string carrying an unpaired high surrogate");
-      index++;
-    } else if (code >= 0xdc00 && code <= 0xdfff) {
-      throw canonicalRefusal("a string carrying an unpaired low surrogate");
-    }
-  }
-  return JSON.stringify(value);
-}
-
-function canonicalNumber(value: number): string {
-  if (!Number.isFinite(value)) throw canonicalRefusal(`the non-finite number ${String(value)}`);
-  if (Number.isInteger(value) && !Number.isSafeInteger(value)) throw canonicalRefusal(`the unsafe integer ${value}`);
-  // `String` is already the shortest round-tripping form JSON allows; -0 is "0".
-  return String(value);
-}
-
-function canonicalArray(value: readonly unknown[], ancestors: Set<object>): string {
-  if (ancestors.has(value)) throw canonicalRefusal("a cyclic structure");
-  ancestors.add(value);
-  const parts: string[] = [];
-  // Indexed, not `map`: a hole is `undefined` and must refuse rather than
-  // serialize into invalid JSON.
-  for (let index = 0; index < value.length; index++) parts.push(canonical(value[index], ancestors));
-  ancestors.delete(value);
-  return `[${parts.join(",")}]`;
-}
-
-function canonicalObject(value: object, ancestors: Set<object>): string {
-  if (ancestors.has(value)) throw canonicalRefusal("a cyclic structure");
-  ancestors.add(value);
-  const record = value as Record<string, unknown>;
-  // Default `Array#sort` compares UTF-16 code units — ECMAScript code-unit order.
-  const parts = Object.keys(record)
-    .sort()
-    .map((key) => `${JSON.stringify(key)}:${canonical(record[key], ancestors)}`);
-  ancestors.delete(value);
-  return `{${parts.join(",")}}`;
-}
-
-function canonical(value: unknown, ancestors: Set<object>): string {
-  if (value === null) return "null";
-  switch (typeof value) {
-    case "boolean":
-      return value ? "true" : "false";
-    case "string":
-      return canonicalString(value);
-    case "number":
-      return canonicalNumber(value);
-    case "object":
-      break;
-    default:
-      throw canonicalRefusal(`an unsupported ${typeof value} value`);
-  }
-  if (Array.isArray(value)) return canonicalArray(value, ancestors);
-  const prototype = Object.getPrototypeOf(value);
-  if (prototype !== Object.prototype && prototype !== null) {
-    throw canonicalRefusal("an object whose prototype is neither Object.prototype nor null");
-  }
-  return canonicalObject(value as object, ancestors);
-}
-
-/**
- * §3.1 canonical form: object keys recursively sorted by ECMAScript code-unit
- * order, array order preserved, UTF-8 JSON without whitespace and one terminal
- * LF. Plain JSON objects/arrays/null/booleans/strings and finite safe numbers
- * only — undefined, non-finite values, unsafe integers, cycles, foreign
- * prototypes and unpaired surrogates refuse. Nothing is normalized: Unicode and
- * path strings are serialized as given. This form defines operation request
- * hashes and diagnostic export hashes; it is not the DB CAS token.
- */
-export function serializeExecutionValue(value: unknown): string {
-  return `${canonical(value, new Set())}\n`;
-}
-
-// ---------------------------------------------------------------------------
-// Version tokens (§3.1)
-// ---------------------------------------------------------------------------
-
-/** §3.1 key part count per address kind. */
-const KIND_KEY_LENGTHS: Record<ExecutionKind, number> = {
-  root: 0,
-  workflow: 1,
-  plan: 2,
-  session: 3,
-  "integration-lease": 1,
-  input: 2,
-};
-
-/** §3.1: a closed address-kind set — unknown kinds are never guessed. */
-function isExecutionKind(value: unknown): value is ExecutionKind {
-  return typeof value === "string" && Object.prototype.hasOwnProperty.call(KIND_KEY_LENGTHS, value);
-}
-
-const TOKEN_PREFIX = "exec-v1";
-const STORE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const DECIMAL_RE = /^(0|[1-9][0-9]*)$/;
-const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
-const TOKEN_KEY_DECODER = new TextDecoder("utf-8", { fatal: true });
-
-/** §3.1: the grammar-checked contents of an `exec-v1` token. */
-export type ParsedExecutionToken = {
-  kind: ExecutionKind;
-  storeId: string;
-  epoch: number;
-  key: readonly string[];
-  revision: number;
-};
-
-/** The address a caller believes a token carries; every part is compared exactly. */
-export type ExecutionTokenExpectation = {
-  kind: ExecutionKind;
-  storeId: string;
-  epoch: number;
-  key: readonly string[];
-  revision?: number;
-};
-
-function tokenRefusal(detail: string): ExecutionError {
-  return new ExecutionError("execution.token-invalid", detail);
-}
-
-function canonicalIntegerText(value: number, what: string): string {
-  if (!Number.isInteger(value) || !Number.isSafeInteger(value) || value <= 0) {
-    throw tokenRefusal(`${what} must be a positive safe integer \u2014 got ${String(value)}`);
-  }
-  return String(value);
-}
-
-function positiveDecimal(text: string, what: string): number {
-  if (!DECIMAL_RE.test(text)) {
-    throw tokenRefusal(
-      `${what} must be a plain decimal without sign, whitespace or leading zeros \u2014 got ${JSON.stringify(text)}`,
-    );
-  }
-  const value = Number(text);
-  if (value === 0) throw tokenRefusal(`${what} must be greater than 0 \u2014 got ${JSON.stringify(text)}`);
-  if (value > Number.MAX_SAFE_INTEGER) {
-    throw tokenRefusal(`${what} exceeds Number.MAX_SAFE_INTEGER \u2014 got ${JSON.stringify(text)}`);
-  }
-  return value;
-}
-
-function assertKeyShape(kind: ExecutionKind, key: readonly string[]): void {
-  const expected = KIND_KEY_LENGTHS[kind];
-  if (key.length !== expected) {
-    throw tokenRefusal(`a ${kind} token key carries ${expected} part(s) \u2014 got ${key.length}`);
-  }
-  for (const part of key) {
-    if (!isNonEmptyString(part)) throw tokenRefusal(`every ${kind} token key part must be a non-empty string`);
-  }
-  if (kind === "session" && key[1] !== "coordinator") {
-    throw tokenRefusal(`a session token key carries role coordinator as its second part \u2014 got ${JSON.stringify(key[1])}`);
-  }
-}
-
-/** `key64`: unpadded base64url over `serializeExecutionValue(key)` (§3.1). */
-function encodeTokenKey(key: readonly string[]): string {
-  return Buffer.from(serializeExecutionValue(key), "utf8").toString("base64url");
-}
-
-function decodeTokenKey(key64: string, kind: ExecutionKind): readonly string[] {
-  if (!BASE64URL_RE.test(key64)) throw tokenRefusal("a token key must be unpadded base64url");
-  let decoded: unknown;
-  try {
-    decoded = JSON.parse(TOKEN_KEY_DECODER.decode(Buffer.from(key64, "base64url")));
-  } catch {
-    throw tokenRefusal("a token key must be base64url-wrapped UTF-8 JSON");
-  }
-  if (!Array.isArray(decoded) || decoded.some((part) => typeof part !== "string")) {
-    throw tokenRefusal("a token key must decode to a JSON array of strings");
-  }
-  const key = decoded as string[];
-  assertKeyShape(kind, key);
-  return key;
-}
-
-/** Build the `exec-v1:<kind>:<store UUID>:<epoch>:<key64>:<revision>` token (§3.1). */
-export function executionToken(
-  kind: ExecutionKind,
-  storeId: string,
-  epoch: number,
-  key: readonly string[],
-  revision: number,
-): ExecutionToken {
-  if (!isExecutionKind(kind)) throw tokenRefusal(`unknown execution kind ${JSON.stringify(kind)}`);
-  if (!STORE_UUID_RE.test(storeId)) throw tokenRefusal(`a store identity must be a lowercase UUID \u2014 got ${JSON.stringify(storeId)}`);
-  assertKeyShape(kind, key);
-  const epochText = canonicalIntegerText(epoch, "the epoch");
-  const revisionText = canonicalIntegerText(revision, "the revision");
-  return `${TOKEN_PREFIX}:${kind}:${storeId}:${epochText}:${encodeTokenKey(key)}:${revisionText}` as ExecutionToken;
-}
-
-/**
- * §3.1 parse: exact arity, known kind, store UUID, canonical decimals and the
- * canonical key encoding. Anything else is `execution.token-invalid` — a
- * malformed token is never coerced, trimmed or reinterpreted.
- */
-export function parseExecutionToken(value: unknown): ParsedExecutionToken {
-  if (typeof value !== "string") throw tokenRefusal(`an execution token must be a string \u2014 got ${typeof value}`);
-  const parts = value.split(":");
-  if (parts.length !== 6) throw tokenRefusal(`an execution token has 6 colon-separated parts \u2014 got ${parts.length}`);
-  const [prefix, kindText, storeId, epochText, key64, revisionText] = parts;
-  if (prefix !== TOKEN_PREFIX) throw tokenRefusal(`an execution token starts with ${TOKEN_PREFIX} \u2014 got ${JSON.stringify(prefix)}`);
-  if (!isExecutionKind(kindText)) throw tokenRefusal(`unknown execution kind ${JSON.stringify(kindText)}`);
-  const kind = kindText;
-  if (!STORE_UUID_RE.test(storeId)) throw tokenRefusal(`a store identity must be a lowercase UUID \u2014 got ${JSON.stringify(storeId)}`);
-  const epoch = positiveDecimal(epochText, "the epoch");
-  const revision = positiveDecimal(revisionText, "the revision");
-  return { kind, storeId, epoch, key: decodeTokenKey(key64, kind), revision };
-}
 
 /**
  * §3.1 CAS check: parse, then compare the current store identity, epoch, kind
@@ -726,63 +529,8 @@ export type TokenFreshness = Readonly<{
 // Store-side helpers
 // ---------------------------------------------------------------------------
 
-type StoreIdentity = { storeId: string; epoch: number };
-
 function corrupt(detail: string): StoreError {
   return new StoreError("store.corrupt", `${detail}; the execution authority cannot be verified`);
-}
-
-function readStoreIdentity(db: StoreDb): StoreIdentity {
-  const row = db.prepare("select store_id, authority_epoch from store_meta where id = 1").get() as
-    | { store_id?: unknown; authority_epoch?: unknown }
-    | undefined;
-  if (!row || typeof row.store_id !== "string" || typeof row.authority_epoch !== "number") {
-    throw corrupt("store_meta is missing or malformed");
-  }
-  return { storeId: row.store_id, epoch: row.authority_epoch };
-}
-
-/**
- * Read the execution metadata singleton inside the caller's transaction. The
- * schema/table checks are `openStore`'s (C1); this re-read exists so the
- * authority state and root revision a read or transition acts on come from the
- * SAME snapshot as the rows it touches.
- */
-function readExecutionMetaRow(db: StoreDb): ExecutionMeta {
-  const row = db
-    .prepare(
-      "select protocol_version, authority_state, revision, root_updated_at, manifest_id, activated_at " +
-        "from execution_meta where id = 1",
-    )
-    .get() as
-    | {
-        protocol_version?: unknown;
-        authority_state?: unknown;
-        revision?: unknown;
-        root_updated_at?: unknown;
-        manifest_id?: unknown;
-        activated_at?: unknown;
-      }
-    | undefined;
-  if (
-    !row ||
-    typeof row.protocol_version !== "number" ||
-    (row.authority_state !== "legacy" && row.authority_state !== "staged" && row.authority_state !== "active") ||
-    typeof row.revision !== "number" ||
-    typeof row.root_updated_at !== "string" ||
-    (row.manifest_id !== null && row.manifest_id !== undefined && typeof row.manifest_id !== "string") ||
-    (row.activated_at !== null && row.activated_at !== undefined && typeof row.activated_at !== "string")
-  ) {
-    throw corrupt("execution_meta is missing or malformed");
-  }
-  return {
-    protocolVersion: row.protocol_version,
-    authorityState: row.authority_state,
-    revision: row.revision,
-    rootUpdatedAt: row.root_updated_at,
-    manifestId: (row.manifest_id as string | null | undefined) ?? null,
-    activatedAt: (row.activated_at as string | null | undefined) ?? null,
-  };
 }
 
 function storedJsonObject(text: unknown, what: string): Record<string, unknown> {
@@ -822,6 +570,8 @@ function readFrozenInput(json: unknown, what: string): GitInputPin | null {
     throw corrupt(`${what} is not a readable Git input pin (${(error as Error).message})`);
   }
 }
+
+type StoreIdentity = { storeId: string; epoch: number };
 
 function sessionRef(store: StoreIdentity, workflowId: string, row: Record<string, unknown>): ExecutionSessionRef {
   if (row.role !== "coordinator") throw corrupt(`execution_sessions(${workflowId}) carries a non-coordinator role`);
@@ -1132,218 +882,6 @@ function readExecutionGraph(db: StoreDb, store: StoreIdentity, meta: ExecutionMe
     ...(terminalUnregistered.length === 0 ? {} : { terminalUnregistered }),
     ...(terminalAdoptions.length === 0 ? {} : { terminalAdoptions }),
   };
-}
-
-// ---------------------------------------------------------------------------
-// Transaction ownership (§4.1)
-// ---------------------------------------------------------------------------
-
-/**
- * Transaction owners per canonical DB path and async context: a nested domain
- * operation on the same store refuses `execution.reentrant` instead of opening
- * a second transaction, while independent concurrent callers (separate async
- * chains) are not treated as nested. This async-local ownership set is the
- * store's only reentrancy primitive — there is no filesystem lock.
- */
-const ownedTransactions = new AsyncLocalStorage<ReadonlySet<string>>();
-
-/**
- * §4.1 one transaction per accepted domain operation: open one handle,
- * `BEGIN IMMEDIATE`, read the store identity and execution metadata, run a
- * SYNCHRONOUS typed transition body, then commit or roll back as a unit.
- *
- * Re-entry refuses SYNCHRONOUSLY, before a handle is opened: a nested domain
- * operation cannot silently become a second transaction, and the caller's
- * transition body sees the refusal at the call site.
- *
- * Module-level export for C3/C4 and the ownership proofs; intentionally absent
- * from the package index, so it is never a public arbitrary SQL writer.
- */
-export function withExecutionTransaction<T>(
-  context: StoreContext,
-  transition: (tx: ExecutionTransaction) => T,
-): Promise<T> {
-  const dbPath = storeDbPath(context);
-  const held = ownedTransactions.getStore();
-  if (held?.has(dbPath)) {
-    throw new ExecutionError(
-      "execution.reentrant",
-      `this async context already owns a transaction on ${dbPath}. A domain operation opens exactly one ` +
-        `transaction; a nested call would commit or roll back the outer one's work and is refused before anything runs \u2014 ` +
-        `finish the outer operation first, or express the nested work inside the outer transition body.`,
-    );
-  }
-  return ownedTransactions.run(new Set([...(held ?? []), dbPath]), async () => {
-    const handle = await openStore(context, "write");
-    try {
-      if (handle.execution === null) {
-        throw new ExecutionError(
-          "execution.not-active",
-          `the store at ${dbPath} predates the execution schema (migration ${handle.schemaVersion} applied). ` +
-            `There is no execution authority to transact against \u2014 a store written by another build is never upgraded: ` +
-            `recover work items from Git and collaboration and initialize a fresh execution store before writing ` +
-            `execution state; nothing was written.`,
-        );
-      }
-      handle.db.exec("begin immediate");
-      const execution = readExecutionMetaRow(handle.db);
-      const identity = readStoreIdentity(handle.db);
-      try {
-        const result = transition({
-          db: handle.db,
-          storeId: identity.storeId,
-          epoch: identity.epoch,
-          execution,
-        });
-        if (typeof (result as { then?: unknown })?.then === "function") {
-          throw new ExecutionError(
-            "execution.reentrant",
-            "the transition body returned a promise. An execution transaction body is synchronous: nothing " +
-              "awaits, launches or reads outside the transaction between BEGIN and COMMIT \u2014 move the awaited or async work " +
-              "outside the body, before it opens or after it commits.",
-          );
-        }
-        handle.db.exec("commit");
-        return result;
-      } catch (error) {
-        try {
-          handle.db.exec("rollback");
-        } catch {
-          // nothing committed either way
-        }
-        throw error;
-      }
-    } finally {
-      handle.close();
-    }
-  });
-}
-
-// ---------------------------------------------------------------------------
-// Read and initialize (§3)
-// ---------------------------------------------------------------------------
-
-/**
- * note: The durable DECLINE of one composite reservation, read outside every transaction. The
- * composite decline commits its execution phase while HOLDING the remote-cache write lane, and a
- * provider freeze honors that same lane: a freeze that begins after a decline committed reads this
- * fact inside the lane and refuses, instead of inserting a durable intent under a released
- * reservation. `null` means this store holds no declined reservation for the key.
- */
-export async function declinedReservationCause(
-  context: StoreContext,
-  key: Readonly<{ executionStoreId: string; executionEpoch: number; operationId: string }>,
-): Promise<Readonly<{ code: string; message: string; details: Record<string, unknown> | null }> | null> {
-  const handle = await openStore(context, "read");
-  try {
-    const row = handle.db
-      .prepare(
-        "select cause_code, cause_message, cause_details_json from execution_collaboration_intents " +
-          "where execution_store_id = ? and execution_epoch = ? and operation_id = ? and phase = 'declined'",
-      )
-      .get(key.executionStoreId, key.executionEpoch, key.operationId) as Record<string, unknown> | undefined;
-    if (row === undefined) return null;
-    let details: Record<string, unknown> | null = null;
-    if (typeof row.cause_details_json === "string") {
-      try {
-        const parsed: unknown = JSON.parse(row.cause_details_json);
-        if (isPlainObject(parsed)) details = parsed;
-      } catch {
-      }
-    }
-    return {
-      code: typeof row.cause_code === "string" ? row.cause_code : "collaboration.operation-partial",
-      message: typeof row.cause_message === "string" ? row.cause_message : "the reservation was declined durably",
-      details,
-    };
-  } finally {
-    handle.close();
-  }
-}
-
-/**
- * §3 one consistent READ of the execution authority: a read-intent handle, a
- * read transaction and the metadata singleton re-read inside it, so the body
- * sees the SAME snapshot. Same fail-closed order as `withExecutionTransaction`
- * (metadata and identity first, in-transaction), without taking SQLite's write
- * lock: a reader never blocks a writer, and a migrated or staged store is never
- * read as empty authority. The body is synchronous by construction — no
- * database work happens between `begin` and `commit`.
- */
-async function withExecutionReadTransaction<T>(
-  context: StoreContext,
-  body: (tx: ExecutionTransaction) => T,
-  /**
-   * The clause the refusal states when the authority is not active. A read that
-   * decides a TRANSITION's replay is that transition's gate, so it refuses in
-   * the transition's vocabulary instead of describing itself as an ordinary read.
-   */
-  requires: string = "ordinary execution reads require an active authority",
-): Promise<T> {
-  const handle = await openStore(context, "read");
-  try {
-    if (handle.execution === null) {
-      throw new ExecutionError(
-        "execution.not-active",
-        "this store predates the execution schema, so it has no execution authority. Upgrade the store and " +
-          "initialize the execution domain before reading execution state.",
-      );
-    }
-    const db = handle.db;
-    db.exec("begin");
-    try {
-      const meta = readExecutionMetaRow(db);
-      if (meta.authorityState !== "active") {
-        throw new ExecutionError(
-          "execution.not-active",
-          `the execution authority is ${meta.authorityState}; ${requires}. ` +
-            `A staged store is inspectable only through migration diagnostics.${authorityActivationPointer({ db } as ExecutionTransaction, meta.authorityState)}`,
-        );
-      }
-      const store = readStoreIdentity(db);
-      const result = body({ db, storeId: store.storeId, epoch: store.epoch, execution: meta });
-      db.exec("commit");
-      return result;
-    } catch (error) {
-      try {
-        db.exec("rollback");
-      } catch {
-        // the read transaction is already gone
-      }
-      throw error;
-    }
-  } finally {
-    handle.close();
-  }
-}
-
-/**
- * #912: the activation route of one non-active authority state, appended by every
- * gate that refuses against that state, so staged/legacy refusals stay identical
- * across the write and read gates.
- * see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2
- */
-function authorityActivationPointer(tx: ExecutionTransaction, authorityState: string): string {
-  if (authorityState !== "staged") {
-    return " Execution state is never imported: recover work items from Git and collaboration, then initialize a fresh " +
-      "execution store (`mstar harness scaffold` then `mstar store init`); a store written by another build is " +
-      "refused, never upgraded.";
-  }
-  return legacyRetirementStarted(tx.db)
-    ? " This staged store belongs to `mstar store init --discard-legacy`: finish or retry that discard with " +
-        "`mstar store init --discard-legacy --harness <abs>`."
-    : " Finish the reviewed activation with `mstar store activate --manifest <migration.json> --operator <name>`.";
-}
-
-/**
- * The ACTIVE-authority precondition of every execution WRITE verb. The verb
- * supplies its own sentence, so each refusal keeps the vocabulary of the action
- * the caller attempted; the code and the authority state are the same for all.
- */
-export function assertActiveExecutionAuthority(tx: ExecutionTransaction, message: string): void {
-  if (tx.execution.authorityState !== "active") {
-    throw new ExecutionError("execution.not-active", `${message}${authorityActivationPointer(tx, tx.execution.authorityState)}`);
-  }
 }
 
 /**
@@ -1723,25 +1261,6 @@ export async function initializeExecutionAuthority(context: StoreContext): Promi
 // Domain creation: workflow identity, registry membership, sealed inputs (§3)
 // ---------------------------------------------------------------------------
 
-/** §3.1 operation ids: nonempty ASCII `[A-Za-z0-9._:-]+`, at most 128 characters. */
-const OPERATION_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
-
-/**
- * §3.1 the operation-id gate every domain verb runs before it touches a store:
- * the id is the store-epoch-scoped idempotency key of one request, so an
- * unusable one is refused as caller input rather than becoming a ledger row.
- */
-export function assertOperationId(value: unknown): string {
-  if (typeof value !== "string" || !OPERATION_ID_RE.test(value)) {
-    throw new CoordinationError(
-      "coordination.invalid-input",
-      "Invalid operation id: provide 1-128 ASCII characters from [A-Za-z0-9._:-]. Inspect workflow authority with mstar status validate.",
-      { rejectedValue: value },
-    );
-  }
-  return value;
-}
-
 /** §3.1: the operation kind the create request hash is namespaced by. */
 const CREATE_WORKFLOW_OPERATION = "createExecutionWorkflow";
 
@@ -2110,18 +1629,6 @@ export function writeExecutionCreation(
   });
   tx.db.prepare("update execution_meta set revision = revision + 1, root_updated_at = ? where id = 1").run(input.now);
   tx.db.prepare("update store_meta set revision = revision + 1 where id = 1").run();
-}
-
-/**
- * §3.1 the root token as THIS transaction currently holds it: the CAS a caller
- * stores back after an accepted operation that changed registry membership.
- * `execution_meta` is read from the caller's own handle rather than reused from
- * the snapshot `withExecutionTransaction` took at BEGIN, because an accepted
- * creation has already superseded that revision — so the token is exactly the
- * one a fresh `readExecutionState` would mint.
- */
-export function executionRootTokenOf(tx: ExecutionTransaction): ExecutionToken {
-  return executionToken("root", tx.storeId, tx.epoch, [], readExecutionMetaRow(tx.db).revision);
 }
 
 /**

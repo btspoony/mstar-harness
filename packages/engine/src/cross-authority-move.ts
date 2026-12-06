@@ -3,9 +3,10 @@ import {
   collaborationLocationOfRepoKey,
   resolveCollaborationLocation,
   type CollaborationLocation,
-} from "./collaboration-identity.js";
+} from "./kernel/collaboration-identity.js";
 import {
   ISSUE_REF_PATTERN,
+  advanceCollaborationRevision,
   openCollaborationStore,
   openRemoteCache,
   readCollaborationAuthority,
@@ -15,12 +16,13 @@ import {
   withRemoteCacheWrite,
   writeCollaborationStage,
   type CollaborationStoreHandle,
-} from "./collaboration-store.js";
-import type { CompositeIntent } from "./collaboration-operations.js";
+} from "./kernel/collaboration-store.js";
 import {
   ISSUE_MOVE_ROUTES,
   IssueError,
+  MOVE_COLUMNS,
   SWITCHED_NOT_PRESENTED_SQL,
+  StoreError,
   advanceIssueMove,
   assertMoveTransition,
   assertPresented,
@@ -28,12 +30,17 @@ import {
   blockingMoveFor,
   blockingMoveForRef,
   computeIdentityKey,
+  corruptMove,
   frozenMoveRefusal,
   isForwardMoveTransition,
+  moveCount,
+  moveText,
   nowRfc3339,
+  portableSubjectOfCopy,
   readIssueMove,
   recordIssueMove,
   switchedMoveFor,
+  type CompositeIntent,
   type IssueMoveConfirmation,
   type IssueMoveDocumentPhase,
   type IssueMovePhase,
@@ -44,10 +51,11 @@ import {
   type MoveCounts,
   type MoveReceipt,
   type MoveRequest,
+  type PortableSubjectPolicy,
   type StoreContext,
   type StoreDb,
 } from "./kernel/contracts.js";
-import { StoreError } from "./store-db.js";
+import { executionRootTokenOf, reserveCompositeIntent, runExecution as withExecutionTransaction } from "./kernel/uow.js";
 
 export {
   ISSUE_MOVE_ROUTES,
@@ -60,6 +68,7 @@ export {
   blockingMoveForRef,
   frozenMoveRefusal,
   isForwardMoveTransition,
+  portableSubjectOfCopy,
   readIssueMove,
   recordIssueMove,
   switchedMoveFor,
@@ -73,34 +82,11 @@ export {
   type MoveCounts,
   type MoveReceipt,
   type MoveRequest,
+  type PortableSubjectPolicy,
 };
 
 const routeIsRemoteSourced = (route: IssueMoveRoute): boolean => route.startsWith("remote-");
 const PROVIDER_ISSUE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-
-function corruptMove(detail: string): StoreError {
-  return new StoreError(
-    "store.corrupt",
-    `The move ledger is unreadable (${detail}); a move is never resumed or rewritten from a guess. Nothing was modified.`,
-  );
-}
-
-function moveText(value: unknown, what: string): string {
-  if (typeof value !== "string") throw corruptMove(`${what} is not text`);
-  return value;
-}
-
-function moveCount(value: unknown, what: string): number {
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
-    throw corruptMove(`${what} is not a non-negative safe integer`);
-  }
-  return value;
-}
-
-const MOVE_COLUMNS =
-  "operation_id, role, route, request_hash, issue_ref, source_issue_id, destination_issue_id, source_authority, " +
-  "destination_authority, destination_project, actor, reason, phase, payload_json, payload_digest, staged_counts, " +
-  "source_store_id, source_epoch, removed_sync_rows, created_at, updated_at";
 
 let moveGapForTest: ((point: "stage" | "switch" | "discard") => void | Promise<void>) | undefined;
 export function setMoveGapForTest(
@@ -319,10 +305,7 @@ async function runMoveTransition(
   phase: IssueMovePhase,
   effect: (handle: CollaborationStoreHandle) => void,
 ): Promise<void> {
-  const { advanceCollaborationRevision, reserveCompositeIntent, runCollaborationComposite } = await import(
-    "./collaboration-operations.js"
-  );
-  const { executionRootTokenOf, withExecutionTransaction } = await import("./execution-store.js");
+  const { runCollaborationComposite } = await import("./collaboration-operations.js");
   const source = await readCollaborationAuthority(context);
   const frozenPayload = JSON.stringify({
     move: request.operationId,
@@ -2994,107 +2977,6 @@ export function moveCopyOfRemoteSubject(observed: ObservedMoveSubject): MoveCopy
       relation: observedText(row.relation),
       toRef: observedText(row.target),
     })),
-  };
-}
-
-/**
- * note: How a carried copy becomes a portable subject. A move advances the revision, drops the
- * source milestone and appends its own project-move row; a migration preserves the source
- * revision and milestone and appends nothing, so the moved output stays byte-for-byte what it
- * always was.
- */
-export type PortableSubjectPolicy = Readonly<{
-  revision: "preserve" | "advance";
-  milestoneId: "source" | null;
-  appendProjectMove: false | Readonly<{ project: string; actor: string; reason: string; at: string }>;
-}>;
-
-export function portableSubjectOfCopy(copy: MoveCopy, policy: PortableSubjectPolicy): Record<string, unknown> {
-  const issue = copy.issue;
-  const sourceRevision = typeof issue.revision === "number" ? issue.revision : 1;
-  const revision = policy.revision === "advance" ? sourceRevision + 1 : sourceRevision;
-  return {
-    fields: {
-      title: issue.title,
-      kind: issue.kind,
-      severity: issue.severity,
-      disposition: issue.disposition,
-      impact: issue.impact,
-      acceptance: issue.acceptance,
-      owner: issue.owner ?? null,
-      registeredAt: issue.registered_at ?? null,
-      closedAt: issue.closed_at ?? null,
-      closureNote: issue.closure_note ?? null,
-      createdAt: issue.created_at,
-      updatedAt: issue.updated_at,
-      revision,
-      milestoneId: policy.milestoneId === "source" ? (issue.milestone_id ?? null) : null,
-    },
-    occurrences: copy.occurrences.map((row) => ({
-      eventId: randomUUID(),
-      occurrenceKey: row.occurrence_key,
-      sourceKind: row.source_kind,
-      sourceIdentity: row.source_identity,
-      rootCauseKey: row.root_cause_key,
-      acceptanceKey: row.acceptance_key,
-      location: row.location,
-      observedBehavior: row.observed_behavior,
-      evidence: JSON.parse(String(row.evidence_json ?? "[]")) as string[],
-      discoveredAt: row.discovered_at ?? null,
-      recordedAt: row.recorded_at,
-      imported: row.imported === 1,
-    })),
-    transitions: copy.transitions.map((row) => ({
-      eventId: randomUUID(),
-      fromDisposition: row.from_disposition,
-      toDisposition: row.to_disposition,
-      actor: row.actor ?? null,
-      occurredAt: row.occurred_at ?? null,
-      recordedAt: row.recorded_at,
-      reason: row.reason,
-      evidence: JSON.parse(String(row.evidence_json ?? "{}")),
-      issueRevision: row.issue_revision,
-      imported: row.imported === 1,
-    })),
-    relations: copy.relations.map((edge) => ({ relation: edge.relation, target: edge.toRef })),
-    provenance: copy.provenance.map((row) => ({
-      eventId: randomUUID(),
-      kind: row.kind,
-      target: row.target,
-      sourceHash: row.source_hash,
-      origin: row.origin,
-      legacyProject: row.legacy_project ?? null,
-      legacyBucket: row.legacy_bucket ?? null,
-      legacyEntryId: row.legacy_entry_id ?? null,
-      legacyRecord: row.legacy_json == null ? null : (JSON.parse(String(row.legacy_json)) as unknown),
-      importedAt: row.imported_at ?? null,
-    })),
-    projectMoves: [
-      ...copy.projectMoves.map((row) => ({
-        eventId: randomUUID(),
-        fromProject: row.from_project_id,
-        toProject: row.to_project_id,
-        actor: row.actor,
-        reason: row.reason,
-        occurredAt: row.occurred_at,
-        recordedAt: row.recorded_at ?? null,
-        issueRevision: row.issue_revision,
-      })),
-      ...(policy.appendProjectMove === false
-        ? []
-        : [
-            {
-              eventId: randomUUID(),
-              fromProject: issue.project_id,
-              toProject: policy.appendProjectMove.project,
-              actor: policy.appendProjectMove.actor,
-              reason: policy.appendProjectMove.reason,
-              occurredAt: policy.appendProjectMove.at,
-              recordedAt: policy.appendProjectMove.at,
-              issueRevision: revision,
-            },
-          ]),
-    ],
   };
 }
 

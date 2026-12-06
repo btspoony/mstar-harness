@@ -36,15 +36,15 @@ import {
   type StoreContext,
   type StoreDb,
 } from "./kernel/contracts.js";
-import { resolveCollaborationLocation } from "./collaboration-identity.js";
+import { resolveCollaborationLocation } from "./kernel/collaboration-identity.js";
 import {
   openCollaborationStore,
   readCollaborationBinding,
   readCollaborationObservation,
   withCollaborationWrite,
   type CollaborationObservation,
-} from "./collaboration-store.js";
-import { StoreError } from "./store-db.js";
+} from "./kernel/collaboration-store.js";
+import { StoreError } from "./kernel/contracts.js";
 
 export {
   BindingError,
@@ -81,7 +81,7 @@ export {
  * (beside the handle that builds them) and re-exported here for the existing
  * domain imports.
  */
-export type { CollaborationObservation, CollaborationProviderScope, CollaborationScope } from "./collaboration-store.js";
+export type { CollaborationObservation, CollaborationProviderScope, CollaborationScope } from "./kernel/collaboration-store.js";
 
 /** A complete plan-scoped findings observation: the open local issues it read. */
 export type FindingsObservation = Extract<CollaborationObservation, { completeness: "complete" }> &

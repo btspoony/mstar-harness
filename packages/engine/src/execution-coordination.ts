@@ -155,7 +155,7 @@ import {
 import { parseWorkingBranchValue } from "./dispatch.js";
 import { assertPlanFindingsCurrent, findingsCleanupGate, type FindingsObservation } from "./project.js";
 import { resumeExecutionSession } from "./execution-session.js";
-import { resolveCurrentAuthority } from "./store-read.js";
+import { resolveCurrentAuthority } from "./kernel/uow.js";
 import {
   PLAN_OPERATION_SEMANTICS,
   selectSemanticFields,

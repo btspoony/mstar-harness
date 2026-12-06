@@ -4,7 +4,7 @@ import {
   ISSUE_PROVENANCE_KINDS,
   ISSUE_RELATIONS,
   ISSUE_SEVERITIES,
-} from "./issue.js";
+} from "./kernel/contracts.js";
 import { z } from "zod";
 
 const gitObjectId = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, "a Git object id");

@@ -24,3 +24,10 @@ export type {
   ListDocumentsOptions,
 } from "./documents.js";
 export { DOCUMENT_KIND_NAMES, DocumentError, MAX_DOCUMENT_BYTES, getDocument, listDocuments } from "./documents.js";
+export * from "./attestation.js";
+export * from "./activation-provisioning.js";
+export * from "./store-db.js";
+export * from "./store-backup.js";
+export * from "./collaboration-identity.js";
+export * from "./collaboration-store.js";
+export * from "./uow.js";

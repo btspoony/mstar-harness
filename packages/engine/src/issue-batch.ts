@@ -1,15 +1,21 @@
 import { createHash } from "node:crypto";
-import { ISSUE_REF_PATTERN, type CollaborationStoreHandle } from "./collaboration-store.js";
-import { frozenMoveRefusal } from "./cross-authority-move.js";
-import { advanceCollaborationRevision } from "./collaboration-operations.js";
-import { resolveCollaborationLocation } from "./collaboration-identity.js";
-import { withCollaborationWrite } from "./collaboration-store.js";
-import { derivedOperationUuid } from "./composite-identity.js";
 import {
+  ISSUE_REF_PATTERN,
+  advanceCollaborationRevision,
+  withCollaborationWrite,
+  type CollaborationStoreHandle,
+} from "./kernel/collaboration-store.js";
+import { resolveCollaborationLocation } from "./kernel/collaboration-identity.js";
+import { derivedOperationUuid } from "./kernel/composite-identity.js";
+import {
+  StoreError,
+  frozenMoveRefusal,
   parseIssueBatch,
   type IssueBatchManifest,
   type IssueBatchOperation,
-} from "./issue-payload-schema.js";
+  type StoreContext,
+  type StoreDb,
+} from "./kernel/contracts.js";
 import {
   IssueError,
   appendOccurrenceOn,
@@ -29,8 +35,7 @@ import {
   triageIssueOn,
   type AuthorizedIssueMutation,
   type IssueReceipt,
-} from "./issue.js";
-import { StoreError, type StoreContext, type StoreDb } from "./store-db.js";
+} from "./issue-core.js";
 
 /** One item's own `IssueReceipt` addressed by its manifest position. */
 export type IssueBatchResult = IssueReceipt & { index: number; op: IssueBatchOperation["op"] };

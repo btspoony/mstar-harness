@@ -1,8 +1,9 @@
 import {
   remoteCompositeEntryOperationId,
   remoteCompositeOperationId,
-} from "./composite-identity.js";
+} from "./kernel/composite-identity.js";
 import {
+  advanceCollaborationRevision,
   openCollaborationStore,
   withCatalogRelocationLaneHeld,
   withCollaborationWrite,
@@ -10,7 +11,7 @@ import {
   withRemoteCacheWriteHeld,
   type CollaborationStamp,
   type CollaborationStoreHandle,
-} from "./collaboration-store.js";
+} from "./kernel/collaboration-store.js";
 import {
   declineUnderFreezeLane,
   readOutboxChain,
@@ -18,97 +19,70 @@ import {
   type RemoteIntent,
   type RemoteIntentRead,
 } from "./collaboration-remote.js";
-import { resolveCollaborationLocation } from "./collaboration-identity.js";
-import { isPlainObject } from "./coordination-write.js";
+import { resolveCollaborationLocation } from "./kernel/collaboration-identity.js";
+import { isPlainObject } from "./kernel/coordination-primitives.js";
 import {
   ExecutionError,
-  assertActiveExecutionAuthority,
-  assertOperationId,
-  declinedReservationCause,
-  withExecutionTransaction,
+  StoreError,
+  TERMINAL_DISPOSITIONS,
+  nowRfc3339,
+  terminalReopenRoute,
+  type CollaborationEffectReceipt,
+  type CompositeIntent,
+  type CompositeKey,
+  type CompositeKind,
+  type CompositeReservation,
+  type DeclineCause,
   type ExecutionContext,
   type ExecutionToken,
   type ExecutionTransaction,
-} from "./execution-store.js";
-import { StoreError, nowRfc3339, openStore, type StoreContext, type StoreDb } from "./store-db.js";
-import { TERMINAL_DISPOSITIONS, terminalReopenRoute } from "./issue.js";
+  type StoreContext,
+  type StoreDb,
+  type StoredCompositeIntent,
+  type StoredCompositeKind,
+} from "./kernel/contracts.js";
+import { openStore } from "./kernel/store-db.js";
+import {
+  assertActiveExecutionAuthority,
+  assertCompositeIntentGeneration as assertIntentGeneration,
+  assertNoForeignCompositeReservation,
+  assertNoPendingCompositeForWorkflow,
+  assertNoPendingCompositeReservation,
+  assertOperationId,
+  assertSameCompositeIntent as assertSameIntent,
+  compositeIntentConflict as intentConflict,
+  compositeIntentOfRow as compositeIntentOf,
+  confirmCompositeIntentIn,
+  declinedReservationCause,
+  hasPreparedCompositeIntent,
+  markDeclinedIn,
+  readCompositeIntent as readIntent,
+  recordedCompositeRefusal as recordedRefusal,
+  reserveCompositeIntent,
+  runExecution as withExecutionTransaction,
+  type StoredIntent,
+} from "./kernel/uow.js";
 
-export { remoteCompositeEntryOperationId, remoteCompositeOperationId } from "./composite-identity.js";
-
-export type CompositeKind =
-  | "residual-add"
-  | "residual-close"
-  | "issue-move";
-
-type StoredCompositeKind = CompositeKind | "execution-register" | "execution-import";
-
-const STORED_COMPOSITE_KINDS: ReadonlySet<string> = new Set<StoredCompositeKind>([
-  "residual-add",
-  "residual-close",
-  "issue-move",
-  "execution-register",
-  "execution-import",
-]);
-
-function assertStoredCompositeKind(value: string, what: string): StoredCompositeKind {
-  if (!STORED_COMPOSITE_KINDS.has(value)) throw corrupt(`${what} is ${JSON.stringify(value)}`);
-  return value as StoredCompositeKind;
-}
-
-/**
- * The local effect key: this execution authority generation plus the caller's
- * operation id. It is deliberately distinct from the caller-owned collaboration
- * idempotency namespace, so a composite receipt can never collide with a
- * standalone collaboration operation.
- */
-export type CompositeKey = Readonly<{ executionStoreId: string; executionEpoch: number; operationId: string }>;
-
-export type CompositeIntent = Readonly<{
-  key: CompositeKey;
-  kind: CompositeKind;
-  requestHash: string;
-  target: CollaborationStamp;
-  scope: { workflowId: string | null; planId: string | null };
-  actor: string;
-  expectedExecution: ExecutionToken;
-  frozenPayload: string;
-}>;
-
-export type CollaborationEffectReceipt = Readonly<{
-  key: CompositeKey;
-  requestHash: string;
-  collaborationRevision: number;
-  committedAt: string;
-  facts: string;
-}>;
-
-type StoredIntent = Readonly<{
-  key: CompositeKey;
-  kind: StoredCompositeKind;
-  requestHash: string;
-  workflowId: string | null;
-  planId: string | null;
-  actor: string;
-  expectedToken: string;
-  reservedRevision: number;
-  target: CollaborationStamp;
-  frozenPayload: string;
-  phase: "prepared" | "declined" | "confirmed";
-  receiptJson: string | null;
-  cause: DeclineCause | null;
-}>;
-
-type DeclineCause = Readonly<{ code: string; message: string; details: Record<string, unknown> | null }>;
+export { remoteCompositeEntryOperationId, remoteCompositeOperationId } from "./kernel/composite-identity.js";
+export { advanceCollaborationRevision } from "./kernel/collaboration-store.js";
+export {
+  assertNoForeignCompositeReservation,
+  assertNoPendingCompositeForWorkflow,
+  assertNoPendingCompositeReservation,
+  hasPreparedCompositeIntent,
+  reserveCompositeIntent,
+} from "./kernel/uow.js";
+export type {
+  CollaborationEffectReceipt,
+  CompositeIntent,
+  CompositeKey,
+  CompositeKind,
+  CompositeReservation,
+} from "./kernel/contracts.js";
 
 type EffectOutcome =
   | { kind: "committed"; receipt: CollaborationEffectReceipt }
   | { kind: "declined"; cause: DeclineCause };
-
-export type CompositeReservation = Readonly<{
-  outcome: "reserved" | "resume";
-  reservedRevision: number;
-  requestHash: string;
-}>;
 
 const RECOVERABLE_CODES: Readonly<Record<string, true>> = {
   "store.busy": true,
@@ -176,366 +150,12 @@ function text(value: unknown, what: string): string {
   return value;
 }
 
-function nullableText(value: unknown): string | null {
-  return typeof value === "string" ? value : null;
-}
-
 function parseJson(value: string, what: string): unknown {
   try {
     return JSON.parse(value);
   } catch (error) {
     throw corrupt(`${what} is not valid JSON (${messageOf(error)})`);
   }
-}
-
-function intentConflict(intent: CompositeIntent, recordedHash: string | null): ExecutionError {
-  return new ExecutionError(
-    "execution.operation-conflict",
-    `operation id ${JSON.stringify(intent.key.operationId)} is already recorded on this execution store epoch for a different ` +
-      `semantic request. An operation id is an idempotency key, not a reusable slot: retry the admitted request unchanged, ` +
-      `or use a new id for the new effect. Nothing was applied.`,
-    {
-      operation_id: intent.key.operationId,
-      kind: intent.kind,
-      recorded_fingerprint: recordedHash,
-      requested_fingerprint: intent.requestHash,
-      recovery:
-        "Reissue the same domain verb with the operation id and semantic payload already admitted; a new payload needs a new operation id.",
-    },
-  );
-}
-
-function pendingReservationRefusal(input: {
-  operationId: string;
-  pendingOperationId: string;
-  pendingKind: string;
-  workflowId: string;
-  planId: string;
-}): ExecutionError {
-  return new ExecutionError(
-    "collaboration.operation-partial",
-    `plan ${input.planId} of workflow ${input.workflowId} is reserved by pending composite operation ` +
-      `${JSON.stringify(input.pendingOperationId)} (${input.pendingKind}); ${input.operationId === input.pendingOperationId ? "this operation" : `operation ${JSON.stringify(input.operationId)}`} cannot change the facts it will finalize. Finish or retry that operation first; nothing was modified.`,
-    {
-      operation_id: input.pendingOperationId,
-      phase: "prepared",
-      workflow_id: input.workflowId,
-      plan_id: input.planId,
-      blocked_operation_id: input.operationId,
-      recovery:
-        `Reissue the pending verb with the same --operation id and payload to resume and finalize it, or let its deterministic ` +
-        `refusal be recorded; then retry this operation. The reservation is never abandoned automatically.`,
-    },
-  );
-}
-
-function recordedRefusal(operationId: string, cause: DeclineCause | null): Error {
-  const code = cause?.code ?? "collaboration.operation-partial";
-  const message = cause?.message ?? `composite operation ${operationId} was declined before any effect`;
-  const error = new Error(message) as Error & { code: string; details?: Record<string, unknown> };
-  error.name = "RecordedCompositeRefusal";
-  error.code = code;
-  const recovery =
-    typeof cause?.details?.recovery === "string"
-      ? cause.details.recovery
-      : "issue the corrected request under a new operation id";
-  const confirmedComponents = cause?.details?.confirmed_components;
-  const durable = Array.isArray(confirmedComponents) && confirmedComponents.length > 0;
-  error.details = {
-    ...(cause?.details ?? {}),
-    operation_id: operationId,
-    phase: "declined",
-    recovery: durable
-      ? `This operation id was declined durably; the confirmed components named here are durable and are never re-sent, ` +
-        `while its execution acknowledgement was not applied. ${recovery}`
-      : `This operation id was declined durably and its effect was never applied. ${recovery}`,
-  };
-  return error;
-}
-
-function assertIntentGeneration(tx: ExecutionTransaction, intent: StoredCompositeIntent): void {
-  if (intent.key.executionStoreId === tx.storeId && intent.key.executionEpoch === tx.epoch) return;
-  throw new StoreError(
-    "collaboration.stale-binding",
-    `The recorded intent belongs to execution store ${intent.key.executionStoreId} epoch ${intent.key.executionEpoch}, but ` +
-      `this transaction addresses store ${tx.storeId} epoch ${tx.epoch}. A composite resumes only under the admitted authority; ` +
-      `re-read the plan and reissue the verb, or inspect the collaboration cutover receipts.`,
-    {
-      recorded_store_id: intent.key.executionStoreId,
-      recorded_epoch: intent.key.executionEpoch,
-      current_store_id: tx.storeId,
-      current_epoch: tx.epoch,
-    },
-  );
-}
-
-function assertSameIntent(recorded: StoredIntent, intent: CompositeIntent): void {
-  const same =
-    recorded.kind === intent.kind &&
-    recorded.actor === intent.actor &&
-    recorded.workflowId === intent.scope.workflowId &&
-    recorded.planId === intent.scope.planId &&
-    recorded.frozenPayload === intent.frozenPayload &&
-    recorded.target.repoKey === intent.target.repoKey &&
-    recorded.target.mode === intent.target.mode &&
-    recorded.target.storeId === intent.target.storeId &&
-    recorded.target.epoch === intent.target.epoch;
-  if (same) return;
-  throw new ExecutionError(
-    "execution.operation-conflict",
-    `operation id ${JSON.stringify(intent.key.operationId)} is reserved for a different frozen intent. The reservation ` +
-      `records what the first attempt admitted (payload, actor, scope and target authority); retry that exact intent, or use a ` +
-      `new operation id. Nothing was applied.`,
-    { operation_id: intent.key.operationId, kind: intent.kind },
-  );
-}
-
-function readIntent(db: StoreDb, key: CompositeKey): StoredIntent | null {
-  const row = db
-    .prepare(
-      "select kind, request_hash, workflow_id, plan_id, actor, expected_token, reserved_revision, target_json, " +
-        "frozen_payload, phase, receipt_json, cause_code, cause_message, cause_details_json from execution_collaboration_intents " +
-        "where execution_store_id = ? and execution_epoch = ? and operation_id = ?",
-    )
-    .get(key.executionStoreId, key.executionEpoch, key.operationId) as Record<string, unknown> | undefined;
-  if (row === undefined) return null;
-  const what = `execution_collaboration_intents(${key.executionEpoch},${key.operationId})`;
-  const target = parseJson(text(row.target_json, `${what}.target_json`), `${what}.target_json`);
-  if (!isPlainObject(target)) throw corrupt(`${what}.target_json carries no collaboration stamp`);
-  const phase = text(row.phase, `${what}.phase`);
-  if (phase !== "prepared" && phase !== "declined" && phase !== "confirmed") {
-    throw corrupt(`${what}.phase is ${JSON.stringify(phase)}`);
-  }
-  const kind = assertStoredCompositeKind(text(row.kind, `${what}.kind`), `${what}.kind`);
-  if (typeof row.reserved_revision !== "number" || !Number.isSafeInteger(row.reserved_revision)) {
-    throw corrupt(`${what}.reserved_revision is not a safe integer`);
-  }
-  const causeCode = nullableText(row.cause_code);
-  const causeDetailsJson = nullableText(row.cause_details_json);
-  return {
-    key,
-    kind,
-    requestHash: text(row.request_hash, `${what}.request_hash`),
-    workflowId: nullableText(row.workflow_id),
-    planId: nullableText(row.plan_id),
-    actor: text(row.actor, `${what}.actor`),
-    expectedToken: text(row.expected_token, `${what}.expected_token`),
-    reservedRevision: row.reserved_revision,
-    target: {
-      repoKey: text(target.repoKey, `${what}.target_json.repoKey`),
-      mode: text(target.mode, `${what}.target_json.mode`) as CollaborationStamp["mode"],
-      storeId: text(target.storeId, `${what}.target_json.storeId`),
-      epoch: typeof target.epoch === "number" ? target.epoch : 0,
-    },
-    frozenPayload: text(row.frozen_payload, `${what}.frozen_payload`),
-    phase,
-    receiptJson: nullableText(row.receipt_json),
-    cause:
-      causeCode === null
-        ? null
-        : {
-            code: causeCode,
-            message: nullableText(row.cause_message) ?? "",
-            details:
-              causeDetailsJson === null
-                ? null
-                : ((parseJson(causeDetailsJson, `${what}.cause_details_json`) as Record<string, unknown> | null) ?? null),
-          },
-  };
-}
-
-/**
- * The exclusion half of the reservation: any OTHER pending composite on the same
- * addressed plan row. Every conflicting execution writer calls this before it
- * changes that row (`withExecutionPlanOperation`), and a second composite calls
- * it before it reserves, so the facts an operation admitted cannot move
- * underneath it while it is in flight.
- */
-export function assertNoForeignCompositeReservation(
-  tx: ExecutionTransaction,
-  address: { workflowId: string; planId: string; operationId: string },
-): void {
-  const pending = tx.db
-    .prepare(
-      "select operation_id, kind from execution_collaboration_intents where execution_epoch = ? and phase = 'prepared' " +
-        "and plan_id is not null and workflow_id = ? and plan_id = ? and operation_id != ?",
-    )
-    .get(tx.epoch, address.workflowId, address.planId, address.operationId) as
-    | { operation_id?: unknown; kind?: unknown }
-    | undefined;
-  if (pending === undefined) return;
-  throw pendingReservationRefusal({
-    operationId: address.operationId,
-    pendingOperationId: text(pending.operation_id, "execution_collaboration_intents.operation_id"),
-    pendingKind: text(pending.kind, "execution_collaboration_intents.kind"),
-    workflowId: address.workflowId,
-    planId: address.planId,
-  });
-}
-
-/** The same exclusion for a DIFFERENT owning verb: any pending reservation on this row blocks it. */
-export function assertNoPendingCompositeReservation(
-  tx: ExecutionTransaction,
-  address: { workflowId: string; planId: string; operationId: string },
-): void {
-  const pending = tx.db
-    .prepare(
-      "select operation_id, kind from execution_collaboration_intents where execution_epoch = ? and phase = 'prepared' " +
-        "and plan_id is not null and workflow_id = ? and plan_id = ?",
-    )
-    .get(tx.epoch, address.workflowId, address.planId) as { operation_id?: unknown; kind?: unknown } | undefined;
-  if (pending === undefined) return;
-  throw pendingReservationRefusal({
-    operationId: address.operationId,
-    pendingOperationId: text(pending.operation_id, "execution_collaboration_intents.operation_id"),
-    pendingKind: text(pending.kind, "execution_collaboration_intents.kind"),
-    workflowId: address.workflowId,
-    planId: address.planId,
-  });
-}
-
-/**
- * Record the reservation of one admitted composite, or resume the identical one.
- * The owning verb calls this INSIDE the execution transaction that authenticated
- * the caller, fenced the token and froze the payload, so the reservation and the
- * admission facts commit together.
- *
- * `revision` is the addressed row's revision at admission. A matching prepared
- * row keeps it; a row that moved while the reservation existed (a writer outside
- * the composite frame, or a re-opened lifecycle) is REFRESHED here, which is the
- * supported re-admission path: the frozen payload is never re-interpreted.
- */
-export function reserveCompositeIntent(
-  tx: ExecutionTransaction,
-  intent: CompositeIntent,
-  reservation: { revision: number },
-): CompositeReservation {
-  assertIntentGeneration(tx, intent);
-  const row = readIntent(tx.db, intent.key);
-  const now = nowRfc3339();
-  if (row === null) {
-    const committed = tx.db
-      .prepare("select request_hash from execution_operations where epoch = ? and operation_id = ?")
-      .get(tx.epoch, intent.key.operationId) as { request_hash?: unknown } | undefined;
-    if (committed !== undefined) {
-      throw new ExecutionError(
-        "execution.operation-conflict",
-        `operation id ${JSON.stringify(intent.key.operationId)} already has a committed execution receipt in this store ` +
-          `epoch; a composite reserves an unused id before it applies any effect. Nothing was applied.`,
-        {
-          operation_id: intent.key.operationId,
-          recorded_fingerprint: typeof committed.request_hash === "string" ? committed.request_hash : null,
-          requested_fingerprint: intent.requestHash,
-          recovery: "Use a new operation id for this composite; the committed receipt keeps its own id.",
-        },
-      );
-    }
-    if (intent.scope.planId !== null && intent.scope.workflowId !== null) {
-      assertNoForeignCompositeReservation(tx, {
-        workflowId: intent.scope.workflowId,
-        planId: intent.scope.planId,
-        operationId: intent.key.operationId,
-      });
-    }
-    tx.db
-      .prepare(
-        "insert into execution_collaboration_intents(execution_store_id, execution_epoch, operation_id, kind, request_hash, " +
-          "workflow_id, plan_id, actor, expected_token, reserved_revision, target_json, frozen_payload, phase, created_at, updated_at) " +
-          "values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'prepared', ?, ?)",
-      )
-      .run(
-        intent.key.executionStoreId,
-        intent.key.executionEpoch,
-        intent.key.operationId,
-        intent.kind,
-        intent.requestHash,
-        intent.scope.workflowId,
-        intent.scope.planId,
-        intent.actor,
-        intent.expectedExecution,
-        reservation.revision,
-        JSON.stringify(intent.target),
-        intent.frozenPayload,
-        now,
-        now,
-      );
-    return { outcome: "reserved", reservedRevision: reservation.revision, requestHash: intent.requestHash };
-  }
-  assertSameIntent(row, intent);
-  if (row.phase === "declined") throw recordedRefusal(intent.key.operationId, row.cause);
-  if (row.phase === "confirmed") throw intentConflict(intent, row.requestHash);
-  if (row.reservedRevision !== reservation.revision) {
-    tx.db
-      .prepare(
-        "update execution_collaboration_intents set reserved_revision = ?, updated_at = ? " +
-          "where execution_store_id = ? and execution_epoch = ? and operation_id = ? and phase = 'prepared'",
-      )
-      .run(reservation.revision, now, intent.key.executionStoreId, intent.key.executionEpoch, intent.key.operationId);
-  }
-  return { outcome: "resume", reservedRevision: reservation.revision, requestHash: row.requestHash };
-}
-
-/** True when this exact operation already holds a live reservation (a resume, not a new admission). */
-export function hasPreparedCompositeIntent(tx: ExecutionTransaction, key: CompositeKey): boolean {
-  const row = tx.db
-    .prepare(
-      "select 1 as found from execution_collaboration_intents where execution_store_id = ? and execution_epoch = ? " +
-        "and operation_id = ? and phase = 'prepared'",
-    )
-    .get(key.executionStoreId, key.executionEpoch, key.operationId) as { found?: number } | undefined;
-  return row !== undefined;
-}
-
-/**
- * The workflow-lifecycle half of the reservation: a terminal transition would
- * invalidate the running witness every admitted composite depends on, so it
- * refuses while ANY composite of this workflow is pending. The pending operation
- * is named with its own resume/decline recovery, so the operator settles it
- * first and then closes the lifecycle.
- */
-export function assertNoPendingCompositeForWorkflow(tx: ExecutionTransaction, workflowId: string): void {
-  const pending = tx.db
-    .prepare(
-      "select operation_id, kind, plan_id from execution_collaboration_intents " +
-        "where execution_epoch = ? and phase = 'prepared' and workflow_id = ? order by created_at limit 1",
-    )
-    .get(tx.epoch, workflowId) as { operation_id?: unknown; kind?: unknown; plan_id?: unknown } | undefined;
-  if (pending === undefined) return;
-  const operationId = text(pending.operation_id, "execution_collaboration_intents.operation_id");
-  const kind = text(pending.kind, "execution_collaboration_intents.kind");
-  throw new ExecutionError(
-    "collaboration.operation-partial",
-    `workflow ${workflowId} still has pending composite operation ${JSON.stringify(operationId)} (${kind}); a terminal ` +
-      `lifecycle would invalidate the facts it will finalize, so the transition is withheld. Nothing was modified.`,
-    {
-      operation_id: operationId,
-      kind,
-      phase: "prepared",
-      workflow_id: workflowId,
-      ...(typeof pending.plan_id === "string" ? { plan_id: pending.plan_id } : {}),
-      recovery:
-        `Reissue the pending verb with the same --operation id and payload to resume and finalize it (or let its deterministic ` +
-        `refusal be recorded), then retry the lifecycle transition.`,
-    },
-  );
-}
-
-/**
- * The single collaboration revision advance of one accepted effect transaction.
- * The composed domain bodies join it through `ComposedTransactionRevision`
- * instead of advancing the shared counter for themselves, exactly as the
- * combined store's frame advanced it once before composing them. This is the
- * same statement `issue.ts` keeps private for its own public verbs.
- */
-export function advanceCollaborationRevision(handle: CollaborationStoreHandle): number {
-  handle.db.prepare("update collaboration_meta set revision = revision + 1 where id = 1").run();
-  const row = handle.db
-    .prepare("select revision from collaboration_meta where id = 1")
-    .get() as { revision?: unknown } | undefined;
-  if (typeof row?.revision !== "number") {
-    throw corrupt("collaboration_meta.revision is unreadable after the advance");
-  }
-  return row.revision;
 }
 
 function readEffect(db: StoreDb, key: CompositeKey): { requestHash: string; outcome: EffectOutcome } | null {
@@ -659,31 +279,6 @@ async function declineEffect(context: StoreContext, intent: CompositeIntent, err
     },
     intent.target,
   );
-}
-
-function markDeclinedIn(
-  tx: ExecutionTransaction,
-  intent: StoredCompositeIntent,
-  cause: DeclineCause,
-): void {
-  assertIntentGeneration(tx, intent);
-  const row = readIntent(tx.db, intent.key);
-  if (row === null || row.phase !== "prepared") return;
-  tx.db
-    .prepare(
-      "update execution_collaboration_intents set phase = 'declined', cause_code = ?, cause_message = ?, " +
-        "cause_details_json = ?, updated_at = ? " +
-        "where execution_store_id = ? and execution_epoch = ? and operation_id = ? and phase = 'prepared'",
-    )
-    .run(
-      cause.code,
-      cause.message,
-      cause.details === null ? null : JSON.stringify(cause.details),
-      nowRfc3339(),
-      intent.key.executionStoreId,
-      intent.key.executionEpoch,
-      intent.key.operationId,
-    );
 }
 
 async function markDeclined(
@@ -1437,18 +1032,7 @@ async function finalizeComposite<T>(
     }
     assertSameIntent(row, intent);
     const result = finalize(tx, receipt);
-    tx.db
-      .prepare(
-        "update execution_collaboration_intents set phase = 'confirmed', receipt_json = ?, updated_at = ? " +
-          "where execution_store_id = ? and execution_epoch = ? and operation_id = ? and phase = 'prepared'",
-      )
-      .run(
-        JSON.stringify(result),
-        nowRfc3339(),
-        intent.key.executionStoreId,
-        intent.key.executionEpoch,
-        intent.key.operationId,
-      );
+    confirmCompositeIntentIn(tx, intent.key, JSON.stringify(result));
     return result;
   });
 }
@@ -1564,21 +1148,6 @@ const EMPTY_EVIDENCE: CompositeEvidence = {
   abandonedComponents: [],
   resolvedConflicts: [],
 };
-
-type StoredCompositeIntent = Omit<CompositeIntent, "kind"> & { kind: StoredCompositeKind };
-
-function compositeIntentOf(row: StoredIntent): StoredCompositeIntent {
-  return {
-    key: row.key,
-    kind: row.kind,
-    requestHash: row.requestHash,
-    target: row.target,
-    scope: { workflowId: row.workflowId, planId: row.planId },
-    actor: row.actor,
-    expectedExecution: row.expectedToken as ExecutionToken,
-    frozenPayload: row.frozenPayload,
-  };
-}
 
 function persistedCause(row: StoredIntent): DeclineCause {
   return (
