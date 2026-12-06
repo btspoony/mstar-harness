@@ -27,9 +27,10 @@ import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { getCommandDefinitions } from "../../packages/commands/src/index.ts";
-import { canonicalJson, sha256Hex, type EvalManifest } from "./manifest.ts";
+import { canonicalJson, MANIFEST_SCHEMA_VERSION, prepareManifest, sha256Hex, type EvalManifest } from "./manifest.ts";
+import { createScriptedRunConfig } from "./run-bounded-resolution-real.ts";
 import { buildReport } from "./report.ts";
-import { executeManifest, manifestIntegrityErrors, selectCases, type RunnerIo, type SpawnFn, type SpawnRequest } from "./runner.ts";
+import { executeManifest, manifestIntegrityErrors, selectCases, validateAuthoredCorpusManifest, type RunnerIo, type SpawnFn, type SpawnRequest } from "./runner.ts";
 import {
   MCP_GUESS_PATH_ACTIONS,
   classifyMcpResponse,
@@ -406,10 +407,17 @@ function memoryIo(): RunnerIo & { files: Map<string, string>; dirs: Set<string> 
 }
 
 function seedRun(io: RunnerIo, candidate: EvalManifest): void {
-  io.writeText(RUN_MANIFEST_PATH, `${JSON.stringify(candidate, null, 2)}\n`);
+  const runnable: EvalManifest = {
+    ...candidate,
+    toolSchemaBytes: {
+      ...candidate.toolSchemaBytes,
+      source: candidate.toolSchemaBytes.source ?? { commit: candidate.sourceRefs.candidate, dirty: false },
+    },
+  };
+  io.writeText(RUN_MANIFEST_PATH, `${JSON.stringify(runnable, null, 2)}\n`);
   // Prepared fixtures: the runner verifies each seeded file's sha256 against
   // the manifest record, so a drifted fixture fails loudly here.
-  for (const c of candidate.cases) {
+  for (const c of runnable.cases) {
     const authored = fixtureFilesFor(c.id);
     for (const file of c.fixture.files) {
       const content = authored.find((f) => f.path === file.path)?.content;
@@ -574,8 +582,9 @@ function syntheticSpawn(
 // ---------------------------------------------------------------------------
 
 describe("bounded-resolution scenario set: authored artifact", () => {
-  test("passes the evaluator's own integrity checks (configHash, heldoutDigest, casesHash)", () => {
-    expect(manifestIntegrityErrors(manifest)).toEqual([]);
+  test("passes the authored-corpus integrity path while the run gate still requires a measurement source", () => {
+    expect(validateAuthoredCorpusManifest(manifest)).toEqual([]);
+    expect(manifestIntegrityErrors(manifest).join(" ")).toContain("toolSchemaBytes.source");
     // This artifact is authored directly (there is no separate cases-file byte
     // source): `casesHash` binds the canonical serialization of the authored
     // case set, and the manifest records that basis explicitly.
@@ -841,6 +850,43 @@ describe("bounded-resolution scenario set: authored artifact", () => {
     delete candidate.boundedResolution.routeDispositions[removed];
     const errors = validateScenarioSet(candidate, { commandIds: DEFINITIONS.map((d) => d.id), slashDocuments: slashDocuments() });
     expect(errors.some((e) => e.includes(JSON.stringify(removed)) && e.includes("has no disposition"))).toBe(true);
+  });
+
+  test("the checked-in manifest carries the current schema contract", () => {
+    expect(manifest.schemaVersion).toBe(MANIFEST_SCHEMA_VERSION);
+    expect(manifest.usageBasis).toBe("unknown");
+    expect(manifest.toolSchemaBytes.basis).toBe("mcp-folded-family-tools");
+    for (const variant of manifest.variants) {
+      expect(variant.closureBytes).toBe(variant.closure.reduce((sum, entry) => sum + entry.bytes, 0));
+    }
+  });
+
+  test("the documented scripted driver prepares through prepareManifest without a provider", async () => {
+    const config = createScriptedRunConfig({
+      plan: "fixture-plan",
+      sourceRefs: { baseline: "a".repeat(40), candidate: "b".repeat(40) },
+      cli: { path: "/opt/fixture/bin/codex", version: "fixture", helpHash: "0".repeat(64) },
+    });
+    const io = memoryIo();
+    const configPath = resolve(REPO_ROOT, ".tmp/skill-eval/driver/config.json");
+    io.writeText(configPath, JSON.stringify(config));
+    io.writeText(FROZEN_CASES_PATH, readFileSync(FROZEN_CASES_PATH, "utf8"));
+    const result = await prepareManifest({
+      configPath,
+      casesPath: FROZEN_CASES_PATH,
+      outDir: resolve(REPO_ROOT, ".tmp/skill-eval/driver/prepared"),
+      repoRoot: REPO_ROOT,
+      io,
+      readSourceTree: async () => ({}),
+      readMeasurementSource: async () => ({ commit: "a".repeat(40), dirty: false }),
+      exec: async () => {
+        throw new Error("driver config preparation must not spawn a provider");
+      },
+    });
+    expect(config.usageBasis).toBe("unknown");
+    expect(result.errors).toEqual([]);
+    expect(result.exit).toBe(0);
+    expect(result.manifest?.usageBasis).toBe("unknown");
   });
 
   test("the scenario set is versioned independently of the frozen corpus", () => {

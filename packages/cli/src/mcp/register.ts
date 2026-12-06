@@ -3,7 +3,7 @@ import { admitCommandInput, getCommandSchemas, isCliOnlyCommand, isPayloadPlaceh
 import { z } from "zod";
 import type { CommandAdmission, CommandDefinition, CommandEnvelope, CommandSchemaDescriptor, InvocationContext, RefusalDiagnostic } from "@mstar-harness/commands";
 import { createMcpEffects, type McpEffects } from "./effects.js";
-import { actionOf, definitionForAction, foldFamilyTools, type FoldedFamilyTool } from "./fold.js";
+import { actionOf, definitionForAction, foldFamilyTools, publishedTriple, type FoldedFamilyTool, type FoldMember } from "./fold.js";
 import { inputFields } from "../schema-branches.js";
 import { surfaceAssignmentRecovery } from "../command-adapter.js";
 import { validateCommandOutcome } from "./outcome.js";
@@ -52,6 +52,16 @@ export type ResolveContextCall = Readonly<{
 }>;
 
 /**
+ * The published input contract kept per definition: the admission schema and
+ * the host-facing JSON projection registration folds.
+ */
+export type McpInputContract = Readonly<{
+  readonly schema: z.ZodType;
+  readonly jsonSchema: Readonly<Record<string, unknown>>;
+  readonly unpinnedRootGate: readonly string[];
+}>;
+
+/**
  * The MCP-facing input shape: the command's own input plus the domain-owned
  * payload contracts, so a caller can construct a declared payload from
  * `tools/list` instead of guessing at an opaque field. Payload values keep
@@ -91,7 +101,7 @@ function mcpInputContract(
   definition: CommandDefinition,
   descriptor: CommandSchemaDescriptor,
   options: Readonly<{ unpinnedRootRequired: boolean; rootInputs: readonly string[]; publishSelector: boolean }>,
-) {
+): McpInputContract {
   const input = definition.input;
   const jsonSchema = descriptor.input as Record<string, unknown>;
   const selector = definition.cli.options.find((option) => option.context === "sessionId");
@@ -153,6 +163,63 @@ function mcpInputContract(
 function rootInputsOf(definition: CommandDefinition, descriptor: CommandSchemaDescriptor): readonly string[] {
   if (definition.rootInputs !== undefined) return definition.rootInputs;
   return inputFields(descriptor.input as Record<string, unknown>).has("harness") ? ["harness"] : [];
+}
+
+/** The connection facts that change what registration publishes. */
+export type McpConnectionBasis = Readonly<{
+  readonly unpinnedRootRequired: boolean;
+  readonly publishSelector: boolean;
+}>;
+
+/** One family member as registration hands it to the fold, plus the admission facts the call path reads. */
+export type PublishedFoldMember = Readonly<{
+  readonly member: FoldMember;
+  readonly contract: McpInputContract;
+  readonly harnessDefault: boolean;
+  readonly rootInputs: readonly string[];
+}>;
+
+/**
+ * Project one definition onto the member input a host lists: the schema's own
+ * fields, the composed payload properties, the published required list (the
+ * command's own requirements plus the unpinned root selector), the descriptor
+ * defaults, the command's `mcpInputOverrides`, and the caller-identity
+ * selector when the connection publishes it.
+ *
+ * Registration and the static schema measurement BOTH fold this projection: a
+ * measurement folded from the raw descriptor input omits everything composed
+ * here, so it would report a surface no host lists.
+ */
+export function publishedFoldMember(
+  definition: CommandDefinition,
+  descriptor: CommandSchemaDescriptor,
+  basis: McpConnectionBasis,
+): PublishedFoldMember {
+  const selector = definition.cli.options.find((option) => option.context === "sessionId");
+  const rootInputs = rootInputsOf(definition, descriptor);
+  const contract = mcpInputContract(definition, descriptor, { ...basis, rootInputs });
+  const publishedOverrides = Object.fromEntries(
+    Object.entries(definition.mcpInputOverrides ?? {}).map(([field, schema]) => [field, schema.toJSONSchema()]),
+  );
+  const schemaProperties = contract.jsonSchema.properties;
+  const properties = schemaProperties !== null && typeof schemaProperties === "object" ? { ...schemaProperties } : {};
+  return {
+    member: {
+      definition,
+      input: {
+        ...(descriptor.input as Readonly<Record<string, unknown>>),
+        required: contract.jsonSchema.required,
+        properties: {
+          ...properties,
+          ...publishedOverrides,
+        },
+      },
+      ...(selector === undefined || !basis.publishSelector ? {} : { selector: { key: selector.key } }),
+    },
+    contract,
+    harnessDefault: rootInputs.includes("harness"),
+    rootInputs,
+  };
 }
 
 function handlerInput(definition: CommandDefinition, input: unknown, defaultHarness: string | undefined, harnessIsRoot: boolean): unknown {
@@ -722,7 +789,7 @@ export function registerMcpCommands(
   const prepared = new Map<string, {
     definition: CommandDefinition;
     descriptor: CommandSchemaDescriptor;
-    contract: ReturnType<typeof mcpInputContract>;
+    contract: McpInputContract;
     harnessDefault: boolean;
     rootInputs: readonly string[];
   }>();
@@ -732,26 +799,15 @@ export function registerMcpCommands(
   // the runtime surface only.
   const members = definitions.filter((definition) => !isCliOnlyCommand(definition.id)).map((definition) => {
     const descriptor = getCommandSchemas([definition])[0]!;
-    const selector = definition.cli.options.find((option) => option.context === "sessionId");
-    const rootInputs = rootInputsOf(definition, descriptor);
-    const harnessIsRoot = rootInputs.includes("harness");
-    const contract = mcpInputContract(definition, descriptor, { unpinnedRootRequired, rootInputs, publishSelector: callerIdentity });
-    const publishedOverrides = Object.fromEntries(
-      Object.entries(definition.mcpInputOverrides ?? {}).map(([field, schema]) => [field, schema.toJSONSchema()]),
-    );
-    prepared.set(definition.id, { definition, descriptor, contract, harnessDefault: harnessIsRoot, rootInputs });
-    return {
+    const published = publishedFoldMember(definition, descriptor, { unpinnedRootRequired, publishSelector: callerIdentity });
+    prepared.set(definition.id, {
       definition,
-      // The composed contract's `required` is the published authority: the
-      // command's own required fields plus the unpinned-connection root-selector
-      // rule. The input schema's own copy predates both.
-      // why: the composed contract's `properties` carry the published defaults
-      // (`contract.jsonSchema` copies `descriptor.defaults`); the raw descriptor
-      // input predates them, so publishing it alone loses the default.
-      // see packages/commands/src/families/schema.ts `commandSchemaDescriptor`
-      input: { ...(descriptor.input as Readonly<Record<string, unknown>>), required: contract.jsonSchema.required, properties: { ...contract.jsonSchema.properties as Readonly<Record<string, unknown>>, ...publishedOverrides } },
-      ...(selector === undefined || !callerIdentity ? {} : { selector: { key: selector.key } }),
-    };
+      descriptor,
+      contract: published.contract,
+      harnessDefault: published.harnessDefault,
+      rootInputs: published.rootInputs,
+    });
+    return published.member;
   });
   const families = foldFamilyTools(members);
   onToolsRegistered?.(families.map((family) => family.toolName));
@@ -837,8 +893,9 @@ export function registerMcpCommands(
     // still enforced — `validateCommandOutcome` validates each response against
     // the SELECTED definition's own output schema — and the envelope shape a
     // caller needs is in the response it gets back.
-    server.registerTool(family.toolName, {
-      description: family.description,
+    const published = publishedTriple(family);
+    server.registerTool(published.toolName, {
+      description: published.description,
       inputSchema,
     }, async (admitted, extra) => {
       // The resolver and the context consume only the primitive session

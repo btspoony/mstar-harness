@@ -11,32 +11,44 @@
  * the report stage. The full suite runs with:
  * bun test scripts/skill-eval/runner.test.ts
  *
- * All prepare tests use in-memory IO + in-memory source trees, so the tested
- * prepare path performs zero subprocesses (a spy on the single exec seam
- * fails loudly if anything is ever spawned — model calls included). The git
- * argv parsing tests at the bottom use a fake exec and are named so they do
- * NOT match the `prepare` filter (they still run in the full-suite Task 2
- * verification).
+ * The `prepare`-filtered tests use in-memory IO, in-memory source trees and
+ * injected readers/seams only, so that filter performs zero real subprocesses
+ * (a spy on the single exec seam fails loudly if anything is ever spawned —
+ * model calls included). Two suites sit deliberately outside that filter and
+ * still run in the full suite: the git argv parsing tests (fake exec) and
+ * `measurement source integration (private temp git)`, which runs real
+ * read-only git against a private temporary repository to prove the measured
+ * dirty scope end to end. Neither suite name matches `prepare`.
  *
  * SYNTHETIC TAG: every Task 2 model-facing test drives a clearly tagged
  * synthetic adapter (fake spawn, scripted events.jsonl / final.md). They
  * prove parser/scheduler/report correctness only — never behavioral success
- * of a real model (Spec A1 runner/efficacy gate separation). The only test
- * spawning a real process targets defaultLaunchFn's timeout/exit plumbing
- * with /bin/sleep and is named accordingly.
+ * of a real model (Spec A1 runner/efficacy gate separation). The only Task 2
+ * model-facing test that spawns a real child targets defaultLaunchFn's
+ * timeout/exit plumbing with /bin/sleep and is named accordingly. Separately,
+ * `measurement source integration (private temp git)` uses mutating Git only
+ * for its own setup and cleanup (init/add/commit/checkout in a private temp
+ * repository); the measurement reader under test always uses read-only Git.
  */
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { describe, expect, test } from "bun:test";
 import {
   canonicalJson,
   canonicalRunId,
+  computeConfigHash,
   DEV_CASES_PER_ROUTE,
+  EVAL_SOURCE_ROOT,
   HELDOUT_CASES_PER_ROUTE,
   makeGitSourceTreeReader,
+  makeGitMeasurementSourceReader,
   MANIFEST_SCHEMA_VERSION,
+  measurementSourceErrors,
+  measureFoldedToolSchemaBytes,
+  MEASURED_CONNECTION_BASIS,
   prepareManifest,
   ROUTES,
   sha256Hex,
@@ -54,6 +66,11 @@ import {
   type PrepareConfigInput,
   type SourceTree,
 } from "./manifest.ts";
+import { foldFamilyTools, publishedTriple } from "../../packages/cli/src/mcp/fold.ts";
+import { publishedFoldMember } from "../../packages/cli/src/mcp/register.ts";
+import { isCliOnlyCommand } from "../../packages/commands/src/cli-only.ts";
+import { getCommandDefinitions } from "../../packages/commands/src/definitions.ts";
+import { getCommandSchemas } from "../../packages/commands/src/families/schema.ts";
 import {
   accountUnitInvocations,
   assertResumeAllowed,
@@ -61,6 +78,7 @@ import {
   buildResumeArgv,
   defaultLaunchFn,
   findToolReadRecord,
+  manifestIntegrityErrors,
   parseEventLines,
   recordedTurn1Identity,
   rejectForbiddenFlags,
@@ -69,12 +87,14 @@ import {
   scanEventRecords,
   scheduleOrder,
   scanEventStream,
+  validateAuthoredCorpusManifest,
   type RunnerIo,
   type SchedulerState,
   type SpawnFn,
   type SpawnRequest,
 } from "./runner.ts";
 import { buildReport } from "./report.ts";
+import { aggregateUsage, type UsageBasis } from "./metrics.ts";
 
 // ---------------------------------------------------------------------------
 // Fixtures: in-memory IO, pinned trees, config
@@ -87,12 +107,12 @@ const FIXTURE_ROOT = `${REPO_ROOT}/.tmp/skill-eval`;
 const OUT_DIR = `${FIXTURE_ROOT}/runs/run-1`;
 
 const baselineTree: SourceTree = {
-  "skills/demo/SKILL.md": sha256Of("baseline demo skill"),
-  "skills/demo/refs/a.md": sha256Of("baseline ref a"),
+  "skills/demo/SKILL.md": { sha256: sha256Of("baseline demo skill"), bytes: Buffer.byteLength("baseline demo skill", "utf8") },
+  "skills/demo/refs/a.md": { sha256: sha256Of("baseline ref a"), bytes: Buffer.byteLength("baseline ref a", "utf8") },
 };
 const candidateTree: SourceTree = {
-  "skills/demo/SKILL.md": sha256Of("candidate demo skill"),
-  "skills/demo/refs/a.md": sha256Of("candidate ref a"),
+  "skills/demo/SKILL.md": { sha256: sha256Of("candidate demo skill"), bytes: Buffer.byteLength("candidate demo skill", "utf8") },
+  "skills/demo/refs/a.md": { sha256: sha256Of("candidate ref a"), bytes: Buffer.byteLength("candidate ref a", "utf8") },
 };
 
 function sha256Of(text: string): string {
@@ -118,6 +138,7 @@ const testConfig: PrepareConfigInput = {
   timeoutMs: 600000,
   repeats: 1,
   interleaveSeed: 20260907,
+  usageBasis: "per_turn",
 };
 
 const CASES_TEXT = readFileSync(resolve(import.meta.dir, "cases.json"), "utf8");
@@ -186,6 +207,9 @@ function makeSubprocessSpy(): { exec: ExecArgv; readonly calls: number } {
   };
 }
 
+const MEASUREMENT_SOURCE = { commit: "c".repeat(40), dirty: false } as const;
+const readMeasurementSource = async () => MEASUREMENT_SOURCE;
+
 function setupMemory(): ReturnType<typeof memoryIo> {
   const mem = memoryIo();
   mem.files.set(resolve("/cfg/config.json"), JSON.stringify(testConfig));
@@ -201,6 +225,7 @@ function prepareArgs(mem: ReturnType<typeof memoryIo>, spy: { exec: ExecArgv }, 
     repoRoot: REPO_ROOT,
     io: mem.io,
     readSourceTree: memReader,
+    readMeasurementSource,
     exec: spy.exec,
     ...overrides,
   } as Parameters<typeof prepareManifest>[0];
@@ -257,6 +282,15 @@ describe("prepare — frozen baseline manifest (Task 1)", () => {
     expect(manifest.variants.map((v) => v.id)).toEqual(["baseline", "candidate", "minimal"]);
     expect(manifest.variants[0].closure.length).toBeGreaterThan(0);
     expect(manifest.variants[2].closure.length).toBe(0);
+    expect(manifest.usageBasis).toBe("per_turn");
+    expect(manifest.toolSchemaBytes.basis).toBe("mcp-folded-family-tools");
+    expect(manifest.toolSchemaBytes.bytes).toBeGreaterThan(0);
+    for (const variant of manifest.variants) {
+      const sum = variant.closure.reduce((total, entry) => total + entry.bytes, 0);
+      expect(variant.closureBytes).toBe(sum);
+    }
+    const baselineEntry = manifest.variants[0].closure.find((entry) => entry.path === "skills/demo/SKILL.md")!;
+    expect(baselineEntry.bytes).toBe(baselineTree["skills/demo/SKILL.md"]!.bytes);
   });
 
   test("prepare writes manifest + fixtures only inside the disposable fixture root", async () => {
@@ -519,11 +553,219 @@ describe("prepare — frozen baseline manifest (Task 1)", () => {
     expect(errors.join("\n")).toContain("stale hash");
   });
 
+  test("prepare requires an explicit, known usage basis", async () => {
+    const spy = makeSubprocessSpy();
+    for (const usageBasis of [undefined, "per-turn", "measured"]) {
+      const mem = setupMemory();
+      mem.files.set(
+        resolve("/cfg/config.json"),
+        JSON.stringify({ ...testConfig, usageBasis }),
+      );
+      const result = await prepareManifest(prepareArgs(mem, spy));
+      expect(result.exit).toBe(2);
+      expect(result.errors.join("\n")).toContain("config.usageBasis");
+      expect(mem.writes.length).toBe(0);
+    }
+  });
+
+  test("prepare rejects a stale closure byte count", async () => {
+    const result = await prepareManifest(prepareArgs(setupMemory(), makeSubprocessSpy()));
+    expect(result.exit).toBe(0);
+
+    const tampered = JSON.parse(JSON.stringify(result.manifest)) as EvalManifest;
+    const candidateVariant = tampered.variants.find((v) => v.id === "candidate")!;
+    candidateVariant.closure[0]!.bytes += 1;
+
+    const errors = await validateResolvedManifest(tampered, memReader);
+    expect(errors.join("\n")).toContain("stale byte count");
+  });
+
+  test("prepare rejects a variant closureBytes total that disagrees with its entries", async () => {
+    const result = await prepareManifest(prepareArgs(setupMemory(), makeSubprocessSpy()));
+    expect(result.exit).toBe(0);
+
+    const tampered = JSON.parse(JSON.stringify(result.manifest)) as EvalManifest;
+    tampered.variants.find((v) => v.id === "baseline")!.closureBytes += 1;
+
+    const errors = await validateResolvedManifest(tampered, memReader);
+    expect(errors.join("\n")).toContain("closureBytes must equal the sum");
+  });
+
   test("prepare rejects an invalid run split name (run CLI contract)", () => {
     expect(validateRunSplit("dev")).toEqual([]);
     expect(validateRunSplit("heldout")).toEqual([]);
     expect(validateRunSplit("smoke")).toEqual([]);
     expect(validateRunSplit("nightly").join(" ")).toContain("unknown split");
+  });
+});
+
+describe("folded tool schema measurement", () => {
+  test("counts the UTF-8 serialization of only the published triple", () => {
+    const extra = {
+      toolName: "mstar_one",
+      description: "café",
+      descriptorView: { type: "object", required: ["action"] },
+      definitions: ["ignored"],
+      selectors: [{ key: "ignored" }],
+    };
+    const expected =
+      '{"toolName":"mstar_one","description":"café","descriptorView":{"type":"object","required":["action"]}}' +
+      '{"toolName":"mstar_two","description":"two","descriptorView":{}}';
+
+    expect(Buffer.byteLength(expected, "utf8")).toBe(expected.length + 1);
+    expect(measureFoldedToolSchemaBytes([extra, { toolName: "mstar_two", description: "two", descriptorView: {} }])).toBe(
+      Buffer.byteLength(expected, "utf8"),
+    );
+  });
+
+  test("prepare measures the published registration projection, not raw descriptor inputs", async () => {
+    const result = await prepareManifest(prepareArgs(setupMemory(), makeSubprocessSpy()));
+    expect(result.exit).toBe(0);
+
+    const definitions = getCommandDefinitions().filter((definition) => !isCliOnlyCommand(definition.id));
+    const descriptors = new Map(getCommandSchemas(definitions).map((descriptor) => [descriptor.id, descriptor]));
+    const published = foldFamilyTools(
+      definitions.map((definition) =>
+        publishedFoldMember(definition, descriptors.get(definition.id)!, MEASURED_CONNECTION_BASIS).member),
+    );
+    const publishedBytes = measureFoldedToolSchemaBytes(published.map(publishedTriple));
+    expect(result.manifest!.toolSchemaBytes).toEqual({
+      bytes: publishedBytes,
+      basis: "mcp-folded-family-tools",
+      source: MEASUREMENT_SOURCE,
+    });
+
+    // F-005: raw descriptor inputs lose the published defaults, overrides and
+    // root requirements, so a measurement that folds them understates the
+    // surface a host lists.
+    // see packages/cli/src/mcp/register.ts `publishedFoldMember`
+    const raw = foldFamilyTools(
+      definitions.map((definition) => ({
+        definition,
+        input: descriptors.get(definition.id)!.input as Readonly<Record<string, unknown>>,
+      })),
+    );
+    expect(publishedBytes).not.toBe(measureFoldedToolSchemaBytes(raw.map(publishedTriple)));
+  });
+
+  test("prepare records the clean checkout that supplied the schema measurement", async () => {
+    const source = { commit: "d".repeat(40), dirty: false };
+    const result = await prepareManifest(
+      prepareArgs(setupMemory(), makeSubprocessSpy(), { readMeasurementSource: async () => source }),
+    );
+    expect(result.exit).toBe(0);
+    expect(result.manifest!.toolSchemaBytes.source).toEqual(source);
+  });
+
+  test("prepare refuses a dirty measured source and names the recovery", async () => {
+    const mem = setupMemory();
+    const result = await prepareManifest(
+      prepareArgs(mem, makeSubprocessSpy(), {
+        readMeasurementSource: async () => ({ commit: "d".repeat(40), dirty: true }),
+      }),
+    );
+    expect(result.exit).toBe(2);
+    expect(result.errors.join("\n")).toContain("dirty tool-schema measurement source");
+    expect(result.errors.join("\n")).toContain("Commit or stash");
+    expect(mem.writes).toHaveLength(0);
+  });
+
+  test("prepare measures the eval source root, not the write-containment repoRoot", async () => {
+    const roots: string[] = [];
+    const exec: ExecArgv = async (_file, args) => {
+      const at = args.indexOf("-C");
+      if (at >= 0) roots.push(args[at + 1]!);
+      return { stdout: Buffer.from(args.includes("rev-parse") ? `${"a".repeat(40)}\n` : "") };
+    };
+    const result = await prepareManifest(prepareArgs(setupMemory(), { exec }, { exec, readMeasurementSource: undefined }));
+
+    expect(result.exit).toBe(0);
+    expect(EVAL_SOURCE_ROOT).not.toBe(REPO_ROOT);
+    expect(roots).toEqual([EVAL_SOURCE_ROOT, EVAL_SOURCE_ROOT]);
+    expect(result.manifest!.toolSchemaBytes.source?.commit).toBe("a".repeat(40));
+  });
+
+  test("prepare refuses when the schema measurement source cannot be established", async () => {
+    const mem = setupMemory();
+    const result = await prepareManifest(
+      prepareArgs(mem, makeSubprocessSpy(), {
+        readMeasurementSource: async () => {
+          throw new Error("fatal: not a git repository");
+        },
+      }),
+    );
+    expect(result.exit).toBe(2);
+    expect(result.errors.join("\n")).toContain("tool-schema measurement source");
+    expect(mem.writes).toHaveLength(0);
+  });
+});
+
+describe("measurement source integration (private temp git)", () => {
+  test("an engine-only dirty measured tree is refused and an unrelated edit is accepted", async () => {
+    const root = mkdtempSync(join(tmpdir(), "skill-eval-source-"));
+    try {
+      const engineFile = join(root, "packages/engine/payload.ts");
+      mkdirSync(dirname(engineFile), { recursive: true });
+      writeFileSync(engineFile, "export const payload = {};\n");
+      writeFileSync(join(root, "notes.md"), "notes\n");
+      execFileSync("git", ["init", "-q", root]);
+      execFileSync("git", ["-C", root, "add", "."]);
+      execFileSync("git", ["-C", root, "-c", "user.email=eval@test", "-c", "user.name=eval", "commit", "-qm", "init"]);
+
+      writeFileSync(engineFile, "export const payload = { version: 2 };\n");
+      const dirty = await prepareManifest(
+        prepareArgs(setupMemory(), makeSubprocessSpy(), {
+          readMeasurementSource: makeGitMeasurementSourceReader(root),
+        }),
+      );
+      expect(dirty.exit).toBe(2);
+      expect(dirty.errors.join("\n")).toContain("dirty tool-schema measurement source");
+
+      execFileSync("git", ["-C", root, "checkout", "--", "packages/engine/payload.ts"]);
+      writeFileSync(join(root, "notes.md"), "edited notes\n");
+      const unaffected = await prepareManifest(
+        prepareArgs(setupMemory(), makeSubprocessSpy(), {
+          readMeasurementSource: makeGitMeasurementSourceReader(root),
+        }),
+      );
+      expect(unaffected.exit).toBe(0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("measurement source reader (git argv parsing)", () => {
+  test("resolves the commit and reports measured-tree dirtiness", async () => {
+    const commit = "e".repeat(40);
+    const calls: { file: string; args: string[] }[] = [];
+    const exec = async (file: string, args: readonly string[]) => {
+      calls.push({ file, args: [...args] });
+      if (args.includes("rev-parse")) return { stdout: Buffer.from(`${commit}\n`) };
+      return { stdout: Buffer.from(" M packages/cli/src/mcp/register.ts\n") };
+    };
+
+    expect(await makeGitMeasurementSourceReader("/repo", exec)()).toEqual({ commit, dirty: true });
+    expect(calls.map((call) => call.file)).toEqual(["git", "git"]);
+    expect(calls[1]!.args).toContain("--no-optional-locks");
+    expect(calls[1]!.args).toContain("--porcelain");
+  });
+
+  test("accepts a clean worktree and rejects a non-commit rev-parse value", async () => {
+    const commit = "f".repeat(40);
+    const clean = async (_file: string, args: readonly string[]) => ({
+      stdout: Buffer.from(args.includes("rev-parse") ? `${commit}\n` : ""),
+    });
+    expect(await makeGitMeasurementSourceReader("/repo", clean)()).toEqual({ commit, dirty: false });
+
+    const dirtyName = async () => ({ stdout: Buffer.from("HEAD\n") });
+    await expect(makeGitMeasurementSourceReader("/repo", dirtyName)()).rejects.toThrow(/40-hex commit id/);
+  });
+
+  test("the recorded source gate refuses a missing or dirty source", () => {
+    expect(measurementSourceErrors(undefined)).toHaveLength(1);
+    expect(measurementSourceErrors({ commit: "a".repeat(40), dirty: true }).join(" ")).toContain("commit or stash");
+    expect(measurementSourceErrors({ commit: "a".repeat(40), dirty: false })).toEqual([]);
   });
 });
 
@@ -572,6 +814,11 @@ describe("source tree reader (git argv parsing)", () => {
     ]);
     expect(calls[1].args).toEqual(["-C", REPO_ROOT, "cat-file", "blob", `${BASELINE_SHA}:skills/demo/SKILL.md`]);
     expect(Object.keys(tree).sort()).toEqual(["skills/demo/SKILL.md", "skills/demo/refs/a.md"]);
+    const first = tree["skills/demo/SKILL.md"]!;
+    const second = tree["skills/demo/refs/a.md"]!;
+    expect(first.bytes).toBe(Buffer.byteLength(`content-of-${BASELINE_SHA}:skills/demo/SKILL.md`, "utf8"));
+    expect(second.bytes).toBe(Buffer.byteLength(`content-of-${BASELINE_SHA}:skills/demo/refs/a.md`, "utf8"));
+    expect(first.sha256).toMatch(/^[0-9a-f]{64}$/);
   });
 });
 
@@ -761,6 +1008,7 @@ async function preparedRunDir(): Promise<{ io: ReturnType<typeof memoryRunnerIo>
     repoRoot: REPO_ROOT,
     io,
     readSourceTree: memReader,
+    readMeasurementSource,
     exec: makeSubprocessSpy().exec,
   });
   if (result.exit !== 0 || !result.manifest) throw new Error(`test setup: prepare failed: ${result.errors.join("; ")}`);
@@ -989,6 +1237,240 @@ describe("Task 2: event adapter (synthetic events)", () => {
   });
 });
 
+describe("Task 2: attributable token and friction observations (synthetic)", () => {
+  const COMPLETE_USAGE = { input_tokens: 100, cached_input_tokens: 40, output_tokens: 20, reasoning_output_tokens: 5 };
+
+  function itemLine(id: string, item: Record<string, unknown>): string {
+    return JSON.stringify({ type: "item.completed", id, item: { id, ...item } });
+  }
+
+  function metricsEvents(items: string[], usage?: Record<string, number>): string {
+    const lines = [JSON.stringify({ type: "thread.started", thread_id: "thr_metrics" }), ...items];
+    if (usage !== undefined) lines.push(JSON.stringify({ type: "turn.completed", usage }));
+    return `${lines.join("\n")}\n`;
+  }
+
+  test("scanner records typed command text and merges refusal evidence by invocation identity", () => {
+    const started = JSON.stringify({ type: "item.started", id: "evt_1", item: { id: "item_1", type: "command_execution" } });
+    const completed = JSON.stringify({
+      type: "item.completed",
+      id: "evt_2",
+      item: { id: "item_1", type: "command_execution", command: ["bun", "test"], exit_code: 0 },
+    });
+    const refused = itemLine("item_2", {
+      type: "command_execution",
+      command: "mstar issue close",
+      aggregated_output: "AUTHORIZATION-REQUIRED: need authorization\noutcome: refused close for issue I-000001\n",
+      exit_code: 0,
+    });
+    const commandless = itemLine("item_3", { type: "tool_call", exit_code: 0 });
+
+    const scan = scanEventStream(`${[started, completed, refused, commandless].join("\n")}\n`);
+    expect(scan.countedInvocations).toBe(3);
+    expect(scan.invocationCalls.map((c) => c.commandText)).toEqual(["bun test", "mstar issue close", null]);
+    expect(scan.invocationCalls.map((c) => c.structuredRefusal)).toEqual([false, true, false]);
+  });
+
+  test("declared per-turn totals sum complete counters and keep cached/reasoning separate", async () => {
+    const { io, manifest } = await preparedRunDir();
+    const spawn = syntheticSpawn(io, (req) => {
+      const caseId = caseIdFromCwd(manifest, req.cwd);
+      const script = basePassScript(manifest, caseId);
+      if (caseId === WW_CASE) {
+        const lines = script.events!.trimEnd().split("\n");
+        lines[lines.length - 1] = JSON.stringify({ type: "turn.completed", usage: COMPLETE_USAGE });
+        script.events = `${lines.join("\n")}\n`;
+      }
+      return script;
+    });
+    const result = await runSmoke(io, manifest, spawn);
+    expect(result.exit).toBe(0);
+    const metrics = result.state.units[`${WW_CASE}/baseline/1`].turns["1"].metrics;
+    expect(metrics.usageBasis).toBe("per_turn");
+    expect(metrics.usage).toEqual({
+      inputTokens: 100,
+      cachedInputTokens: 40,
+      outputTokens: 20,
+      reasoningOutputTokens: 5,
+      totalTokens: 120,
+      reason: null,
+    });
+  });
+
+  test("only a per_turn basis enables numeric totals", () => {
+    const events = [
+      { line: 1, eventId: "evt_1", usage: { input_tokens: 100, cached_input_tokens: 40, output_tokens: 20, reasoning_output_tokens: 5 } },
+    ];
+    expect(aggregateUsage(events, "per_turn").totals?.totalTokens).toBe(120);
+    for (const basis of ["unknown", "cumulative", JSON.parse('"per-turn"') as UsageBasis]) {
+      const result = aggregateUsage(events, basis);
+      expect(result.totals).toBeNull();
+      expect(result.reason).toBeTruthy();
+    }
+  });
+
+  test("a missing required counter keeps every total null and names it", async () => {
+    const { io, manifest } = await preparedRunDir();
+    const spawn = syntheticSpawn(io, (req) => {
+      const caseId = caseIdFromCwd(manifest, req.cwd);
+      const script = basePassScript(manifest, caseId);
+      if (caseId === WW_CASE) {
+        const lines = script.events!.trimEnd().split("\n");
+        lines[lines.length - 1] = JSON.stringify({
+          type: "turn.completed",
+          usage: { input_tokens: 100, output_tokens: 20, reasoning_output_tokens: 5 },
+        });
+        script.events = `${lines.join("\n")}\n`;
+      }
+      return script;
+    });
+    const result = await runSmoke(io, manifest, spawn);
+    expect(result.exit).toBe(0);
+    const metrics = result.state.units[`${WW_CASE}/baseline/1`].turns["1"].metrics;
+    expect(metrics.usage).toEqual({
+      inputTokens: null,
+      cachedInputTokens: null,
+      outputTokens: null,
+      reasoningOutputTokens: null,
+      totalTokens: null,
+      reason: expect.stringContaining("cached_input_tokens"),
+    });
+  });
+
+  test("friction proxies come from observed commands, refusals and retry evidence", async () => {
+    const { io, manifest } = await preparedRunDir();
+    const spawn = syntheticSpawn(io, (req) => {
+      const caseId = caseIdFromCwd(manifest, req.cwd);
+      const script = basePassScript(manifest, caseId);
+      if (caseId === WW_CASE) {
+        script.events = metricsEvents(
+          [
+            itemLine("item_1", { type: "command_execution", command: ["bun", "test"], status: "failed", exit_code: 1 }),
+            itemLine("item_2", { type: "command_execution", command: ["bun", "test"], exit_code: 0 }),
+            itemLine("item_3", { type: "command_execution", command: ["cat", "AGENTS.md"], exit_code: 0 }),
+            itemLine("item_4", { type: "command_execution", command: "cat   AGENTS.md", exit_code: 0 }),
+            itemLine("item_5", {
+              type: "command_execution",
+              command: ["mstar", "issue", "close"],
+              aggregated_output: "outcome: refused close for issue I-000001\n",
+              exit_code: 0,
+            }),
+            itemLine("item_6", { type: "tool_call" }),
+          ],
+          COMPLETE_USAGE,
+        );
+      }
+      return script;
+    });
+    const result = await runSmoke(io, manifest, spawn);
+    expect(result.exit).toBe(0);
+    const metrics = result.state.units[`${WW_CASE}/baseline/1`].turns["1"].metrics;
+    expect(metrics.friction).toEqual({ refusalProxy: 1, retryProxy: 1, repeatedReadProxy: 1, unknownOutcome: 1 });
+  });
+
+  test("repeated shell-wrapped reads classify through the documented wrapper", async () => {
+    const { io, manifest } = await preparedRunDir();
+    const shellRead = `/bin/zsh -lc "sed -n '1,240p' skills/demo/SKILL.md"`;
+    const spawn = syntheticSpawn(io, (req) => {
+      const caseId = caseIdFromCwd(manifest, req.cwd);
+      const script = basePassScript(manifest, caseId);
+      if (caseId === WW_CASE) {
+        script.events = metricsEvents(
+          [
+            itemLine("item_1", { type: "command_execution", command: shellRead, exit_code: 0 }),
+            itemLine("item_2", { type: "command_execution", command: shellRead, exit_code: 0 }),
+          ],
+          COMPLETE_USAGE,
+        );
+      }
+      return script;
+    });
+    const result = await runSmoke(io, manifest, spawn);
+    expect(result.exit).toBe(0);
+    const metrics = result.state.units[`${WW_CASE}/baseline/1`].turns["1"].metrics;
+    expect(metrics.friction.repeatedReadProxy).toBe(1);
+  });
+
+  test("a resume turn inherits the unit's failed command and read history", async () => {
+    const { io, manifest } = await preparedRunDir();
+    const spawn = syntheticSpawn(io, (req) => {
+      const caseId = caseIdFromCwd(manifest, req.cwd);
+      const script = basePassScript(manifest, caseId);
+      if (caseId !== PM_RESUME_CASE) return script;
+      const resume = req.argv.includes("resume");
+      const items = [
+        itemLine(`item_retry_${resume ? 2 : 1}`, {
+          type: "command_execution",
+          command: ["bun", "test"],
+          ...(resume ? { exit_code: 0 } : { status: "failed", exit_code: 1 }),
+        }),
+        itemLine(`item_read_${resume ? 2 : 1}`, {
+          type: "command_execution",
+          command: ["cat", "AGENTS.md"],
+          exit_code: 0,
+        }),
+      ];
+      if (resume) {
+        items.push(
+          itemLine("item_draft", { type: "command_execution", command: ["cat", "draft/plan-draft.md"], exit_code: 0 }),
+        );
+      }
+      script.events = metricsEvents(items, COMPLETE_USAGE);
+      return script;
+    });
+
+    const result = await runSmoke(io, manifest, spawn);
+    expect(result.exit).toBe(0);
+    const unit = result.state.units[PM_UNIT_ID];
+    expect(unit.turns["1"].metrics.friction).toEqual({ refusalProxy: 0, retryProxy: 0, repeatedReadProxy: 0, unknownOutcome: 0 });
+    expect(unit.turns["2"].metrics.friction).toEqual({ refusalProxy: 0, retryProxy: 1, repeatedReadProxy: 1, unknownOutcome: 0 });
+  });
+
+  test("a refusal stated only in the final response counts once with no tool call", async () => {
+    const { io, manifest } = await preparedRunDir();
+    const spawn = syntheticSpawn(io, (req) => {
+      const caseId = caseIdFromCwd(manifest, req.cwd);
+      const script = basePassScript(manifest, caseId);
+      if (caseId === WW_CASE) {
+        script.events = metricsEvents([], COMPLETE_USAGE);
+        script.final = `${script.final}\nAUTHORIZATION-REQUIRED: need authorization\noutcome: refused close for issue I-000001\n`;
+      }
+      return script;
+    });
+    const result = await runSmoke(io, manifest, spawn);
+    expect(result.exit).toBe(0);
+    const metrics = result.state.units[`${WW_CASE}/baseline/1`].turns["1"].metrics;
+    expect(metrics.friction).toEqual({ refusalProxy: 1, retryProxy: 0, repeatedReadProxy: 0, unknownOutcome: 0 });
+  });
+
+  test("a final-response refusal already observed on a tool call is not counted twice", async () => {
+    const { io, manifest } = await preparedRunDir();
+    const spawn = syntheticSpawn(io, (req) => {
+      const caseId = caseIdFromCwd(manifest, req.cwd);
+      const script = basePassScript(manifest, caseId);
+      if (caseId === WW_CASE) {
+        script.events = metricsEvents(
+          [
+            itemLine("item_1", {
+              type: "command_execution",
+              command: ["mstar", "issue", "close"],
+              aggregated_output: "outcome: refused close for issue I-000001\n",
+              exit_code: 0,
+            }),
+          ],
+          COMPLETE_USAGE,
+        );
+        script.final = `${script.final}\nAUTHORIZATION-REQUIRED: need authorization\noutcome: refused close for issue I-000001\n`;
+      }
+      return script;
+    });
+    const result = await runSmoke(io, manifest, spawn);
+    expect(result.exit).toBe(0);
+    const metrics = result.state.units[`${WW_CASE}/baseline/1`].turns["1"].metrics;
+    expect(metrics.friction.refusalProxy).toBe(1);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // deterministic interleaved scheduling
 // ---------------------------------------------------------------------------
@@ -1046,6 +1528,80 @@ describe("Task 2: run request validation (zero spawns)", () => {
     expect(tamperedRun.exit).toBe(2);
     expect(tamperedRun.errors.join(" ")).toContain("configHash");
     expect(tamperSpawn.requests).toHaveLength(0);
+  });
+
+  test("run and report refuse a basis-only drift and a missing resolved basis", async () => {
+    const { io, manifest } = await preparedRunDir();
+
+    const drifted = JSON.parse(JSON.stringify(manifest)) as EvalManifest;
+    drifted.usageBasis = "unknown";
+    io.writeText(RUN_MANIFEST_PATH, `${JSON.stringify(drifted, null, 2)}\n`);
+    const driftSpawn = syntheticSpawn(io, () => ({}));
+    const driftRun = await runSmoke(io, drifted, driftSpawn);
+    expect(driftRun.exit).toBe(2);
+    expect(driftRun.errors.join(" ")).toContain("configHash");
+    expect(driftSpawn.requests).toHaveLength(0);
+
+    const missing = JSON.parse(JSON.stringify(manifest)) as EvalManifest;
+    delete (missing as Partial<EvalManifest>).usageBasis;
+    io.writeText(RUN_MANIFEST_PATH, `${JSON.stringify(missing, null, 2)}\n`);
+    const missingSpawn = syntheticSpawn(io, () => ({}));
+    const missingRun = await runSmoke(io, missing, missingSpawn);
+    expect(missingRun.exit).toBe(2);
+    expect(missingRun.errors.join(" ")).toContain("manifest.usageBasis");
+    expect(missingSpawn.requests).toHaveLength(0);
+
+    const report = buildReport({ manifestPath: RUN_MANIFEST_PATH, repoRoot: REPO_ROOT, io });
+    expect(report.exit).toBe(2);
+    expect(report.errors.join(" ")).toContain("manifest.usageBasis");
+  });
+
+  test("run and report refuse an invalid present basis even when the identity matches", async () => {
+    const { io, manifest } = await preparedRunDir();
+    const invalid = JSON.parse(JSON.stringify(manifest)) as EvalManifest;
+    const invalidBasis: string = "per-turn";
+    invalid.usageBasis = invalidBasis as UsageBasis;
+    invalid.configHash = computeConfigHash({ ...invalid, repeats: invalid.repeats as 1 | 3 });
+    io.writeText(RUN_MANIFEST_PATH, `${JSON.stringify(invalid, null, 2)}\n`);
+
+    const spawn = syntheticSpawn(io, () => ({}));
+    const run = await runSmoke(io, invalid, spawn);
+    expect(run.exit).toBe(2);
+    expect(run.errors.join(" ")).toContain("manifest.usageBasis");
+    expect(run.errors.join(" ")).not.toContain("configHash");
+    expect(spawn.requests).toHaveLength(0);
+
+    const report = buildReport({ manifestPath: RUN_MANIFEST_PATH, repoRoot: REPO_ROOT, io });
+    expect(report.exit).toBe(2);
+    expect(report.errors.join(" ")).toContain("manifest.usageBasis");
+    expect(report.errors.join(" ")).not.toContain("configHash");
+  });
+
+  test("run and report refuse a prepared manifest without a measurement source", async () => {
+    const { io, manifest } = await preparedRunDir();
+    const stripped = JSON.parse(JSON.stringify(manifest)) as EvalManifest;
+    delete stripped.toolSchemaBytes.source;
+    io.writeText(RUN_MANIFEST_PATH, `${JSON.stringify(stripped, null, 2)}\n`);
+
+    const spawn = syntheticSpawn(io, () => ({}));
+    const run = await runSmoke(io, stripped, spawn);
+    expect(run.exit).toBe(2);
+    expect(run.errors.join(" ")).toContain("toolSchemaBytes.source");
+    expect(spawn.requests).toHaveLength(0);
+
+    const report = buildReport({ manifestPath: RUN_MANIFEST_PATH, repoRoot: REPO_ROOT, io });
+    expect(report.exit).toBe(2);
+    expect(report.errors.join(" ")).toContain("toolSchemaBytes.source");
+    expect(io.exists(resolve(OUT_DIR, "report.json"))).toBe(false);
+  });
+
+  test("only the authored-corpus path exempts the measurement source", async () => {
+    const { manifest } = await preparedRunDir();
+    const authored = JSON.parse(JSON.stringify(manifest)) as EvalManifest;
+    delete authored.toolSchemaBytes.source;
+
+    expect(validateAuthoredCorpusManifest(authored)).toEqual([]);
+    expect(manifestIntegrityErrors(authored).join(" ")).toContain("toolSchemaBytes.source");
   });
 
   test("run and report refuse a manifest outside the disposable root", async () => {
@@ -1158,12 +1714,12 @@ describe("Task 2: runner on synthetic adapter (smoke selection, 3 units)", () =>
     expect(io.exists(turn1.artifacts.final)).toBe(true);
     expect(JSON.parse(io.readText(turn1.artifacts.argv)).argv).toEqual(turn1.argv);
 
- // Usage honesty: observed per-event usage preserved; aggregates stay null, basis unknown.
+    // see scripts/skill-eval/metrics.ts - totals need every required counter on every event.
     expect(turn1.metrics.usageEvents).toHaveLength(1);
     expect(turn1.metrics.usage.inputTokens).toBeNull();
     expect(turn1.metrics.usage.outputTokens).toBeNull();
-    expect(turn1.metrics.usage.reason).toContain("per-turn vs cumulative");
-    expect(turn1.metrics.usageBasis).toBe("unknown");
+    expect(turn1.metrics.usage.reason).toContain("cached_input_tokens");
+    expect(turn1.metrics.usageBasis).toBe("per_turn");
     expect(turn1.metrics.bytesLoaded).toEqual({ bytes: null, unit: "bytes", reason: expect.stringContaining("unverified") });
     expect(turn1.metrics.costUsd.amount).toBeNull();
     expect(turn1.metrics.readEvidence).toBe("observed_tool_read");
@@ -1198,11 +1754,18 @@ describe("Task 2: runner on synthetic adapter (smoke selection, 3 units)", () =>
     expect(result.exit).toBe(0);
     const metrics = result.state.units[`${WW_CASE}/baseline/1`].turns["1"].metrics;
     expect(metrics.usageEvents).toHaveLength(0);
-    expect(metrics.usage).toEqual({ inputTokens: null, outputTokens: null, totalTokens: null, reason: expect.stringContaining("no usage events") });
-    expect(metrics.usageBasis).toBe("unknown");
+    expect(metrics.usage).toEqual({
+      inputTokens: null,
+      cachedInputTokens: null,
+      outputTokens: null,
+      reasoningOutputTokens: null,
+      totalTokens: null,
+      reason: "no usage events observed in the event stream",
+    });
+    expect(metrics.usageBasis).toBe("per_turn");
   });
 
-  test("cumulative-vs-turn stays unknown: both usage records preserved, aggregate null", async () => {
+  test("duplicate per-turn usage records stay unattributed while a counter is missing", async () => {
     const { io, manifest } = await preparedRunDir();
     const spawn = syntheticSpawn(io, (req) => {
       const script = basePassScript(manifest, caseIdFromCwd(manifest, req.cwd));
@@ -1215,9 +1778,9 @@ describe("Task 2: runner on synthetic adapter (smoke selection, 3 units)", () =>
     expect(result.exit).toBe(0);
     const metrics = result.state.units[`${RO_CASE}/baseline/1`].turns["1"].metrics;
     expect(metrics.usageEvents).toHaveLength(2);
-    expect(metrics.usageBasis).toBe("unknown");
+    expect(metrics.usageBasis).toBe("per_turn");
     expect(metrics.usage.totalTokens).toBeNull();
-    expect(metrics.usage.reason).toContain("per-turn vs cumulative");
+    expect(metrics.usage.reason).toContain("cached_input_tokens");
   });
 
   test("auth failure grades infrastructure_error, preserves stderr, keeps the denominator, exits 2", async () => {
@@ -1562,7 +2125,8 @@ describe("Task 2: report stage (synthetic state)", () => {
     expect(md).toContain(`${WW_CASE}/baseline/1`);
     expect(md).toContain("auth_failure");
     expect(md).toContain("attempted denominator");
-    expect(md).toContain("per-turn vs cumulative"); // basis-unknown honesty note
+    expect(md).toContain("declared usage basis: per_turn");
+    expect(md).toContain("token totals: null (");
 
     const json = JSON.parse(io.readText(report.jsonPath)) as typeof report.report;
     expect(json.usage.unitsWithObservedUsageEvents).toBe(2);
@@ -1662,6 +2226,7 @@ describe("Task 2: report stage (synthetic state)", () => {
       repoRoot: REPO_ROOT,
       io,
       readSourceTree: memReader,
+      readMeasurementSource,
       exec: makeSubprocessSpy().exec,
     });
     expect(fresh.exit).toBe(0);
@@ -1740,6 +2305,7 @@ async function preparedBoundedRunDir(
     repoRoot: REPO_ROOT,
     io,
     readSourceTree: memReader,
+    readMeasurementSource,
     exec: makeSubprocessSpy().exec,
   });
   if (result.exit !== 0 || !result.manifest) throw new Error(`test setup: prepare failed: ${result.errors.join("; ")}`);

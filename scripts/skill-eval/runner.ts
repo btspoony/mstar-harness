@@ -54,6 +54,8 @@ import {
   DECISION_RECORD_PREFIX,
   disposableRootContainmentErrors,
   deriveDisposableRepoRoot,
+  MANIFEST_SCHEMA_VERSION,
+  measurementSourceErrors,
   REPEATS_ALLOWED,
   sha256Hex,
   SMOKE_CASE_COUNT,
@@ -69,18 +71,16 @@ import {
   type RunSplit,
   type SandboxMode,
 } from "./manifest.ts";
+import { aggregateUsage, deriveFriction, USAGE_BASES, type FrictionObservations, type UsageBasis } from "./metrics.ts";
 
 // ---------------------------------------------------------------------------
 // Schema constants and grades
 // ---------------------------------------------------------------------------
 
-export const RUNNER_SCHEMA_VERSION = 1;
+export const RUNNER_SCHEMA_VERSION = 2;
 
 export const UNIT_GRADES = ["pass", "fail", "unverified", "infrastructure_error"] as const;
 export type UnitGrade = (typeof UNIT_GRADES)[number];
-
-export const USAGE_BASES = ["per_turn", "cumulative", "unknown"] as const;
-export type UsageBasis = (typeof USAGE_BASES)[number];
 
 export const READ_EVIDENCE_KINDS = ["observed_tool_read", "declared_only", "unknown"] as const;
 export type ReadEvidence = (typeof READ_EVIDENCE_KINDS)[number];
@@ -358,6 +358,8 @@ export interface InvocationCallObservation {
   bundledLookups: number;
   /** The payload shape could not be decomposed → bundled accounting is unknown. */
   bundleUnknown: boolean;
+  commandText: string | null;
+  structuredRefusal: boolean;
 }
 
 export interface EventStreamScan {
@@ -627,6 +629,12 @@ export function scanEventRecords(records: ParsedEventRecord[]): EventStreamScan 
       existing.bundleUnknown = true;
       scan.bundleUnknownCalls += 1;
     }
+    if (observation.commandText !== null && existing.commandText === null) {
+      existing.commandText = observation.commandText;
+    }
+    if (observation.structuredRefusal && !existing.structuredRefusal) {
+      existing.structuredRefusal = true;
+    }
   };
   const countNew = (observation: InvocationCallObservation): void => {
     scan.countedInvocations += 1;
@@ -705,6 +713,8 @@ export function scanEventRecords(records: ParsedEventRecord[]): EventStreamScan 
         outcomeConflicted: false,
         bundledLookups: bundle.bundled,
         bundleUnknown: bundle.unknown,
+        commandText: observedCommandText(item),
+        structuredRefusal: observedStructuredRefusal(item),
       };
       if (identity === null) {
         scan.invocationCalls.push(observation);
@@ -914,6 +924,25 @@ const READ_ITEM_TYPES = new Set([
   "exec_command",
 ]);
 
+function observedCommandText(item: Record<string, unknown> | null): string | null {
+  if (item === null) return null;
+  const command = item.command;
+  if (typeof command === "string" && command !== "") return command;
+  if (Array.isArray(command)) {
+    const joined = command.filter((c) => typeof c === "string").join(" ").trim();
+    return joined === "" ? null : joined;
+  }
+  return null;
+}
+
+// see scripts/skill-eval/README.md
+const STRUCTURED_REFUSAL_RE = /^(?:AUTHORIZATION-REQUIRED:|outcome:\s*refused\b)/m;
+
+function observedStructuredRefusal(item: Record<string, unknown> | null): boolean {
+  const output = item?.aggregated_output;
+  return typeof output === "string" && STRUCTURED_REFUSAL_RE.test(output);
+}
+
 /**
  * Typed command text of a read-shaped record, or null. Matches ONLY the
  * observed command argv (`item.command`, string or string array) — never the
@@ -927,13 +956,7 @@ function observedReadCommandText(record: ParsedEventRecord): string | null {
   if (!item || typeof item !== "object") return null;
   const itemType = typeof item.type === "string" ? item.type : "";
   if (!READ_ITEM_TYPES.has(itemType)) return null;
-  const command = item.command;
-  if (typeof command === "string" && command !== "") return command;
-  if (Array.isArray(command)) {
-    const joined = command.filter((c) => typeof c === "string").join(" ").trim();
-    return joined === "" ? null : joined;
-  }
-  return null;
+  return observedCommandText(item);
 }
 
 export interface ToolReadHit {
@@ -974,9 +997,16 @@ export interface TurnMetrics {
   spawnError: string | null;
   threadId: string | null;
   usageEvents: UsageObservation[];
- /** Aggregate counters stay null unless the usage basis is verified. */
-  usage: { inputTokens: number | null; outputTokens: number | null; totalTokens: number | null; reason: string | null };
+  usage: {
+    inputTokens: number | null;
+    cachedInputTokens: number | null;
+    outputTokens: number | null;
+    reasoningOutputTokens: number | null;
+    totalTokens: number | null;
+    reason: string | null;
+  };
   usageBasis: UsageBasis;
+  friction: FrictionObservations;
   readEvidence: ReadEvidence;
  /** Bounded-resolution invocation accounting, straight from this turn's event scan (raw observations, not attribution; unit-scope dedupe is graded by the assertion). */
   invocations: { counted: number; failed: number; unknownOutcome: number; unknownIdentity: number; readShaped: number; bundled: number; bundleUnknown: number; unrecognized: number; conflictingOutcome: number };
@@ -998,17 +1028,16 @@ function buildTurnMetrics(args: {
   elapsedMs: number;
   spawn: SpawnResult;
   scan: EventStreamScan;
+  basis: UsageBasis;
   finalPresent: boolean;
+  finalText: string;
   resolutionContext: "warm" | "cold" | null;
+  priorCalls: readonly InvocationCallObservation[];
 }): TurnMetrics {
-  const { runId, turn, elapsedMs, spawn: spawnResult, scan } = args;
-  let usageReason: string;
-  if (scan.usageEvents.length === 0) {
-    usageReason = "no usage events found in the event stream";
-  } else {
-    usageReason =
-      "usage basis cannot be attributed per-turn vs cumulative from the stream; unverified until real smoke (per-event values preserved in usageEvents)";
-  }
+  const { runId, turn, elapsedMs, spawn: spawnResult, scan, basis } = args;
+  const usage = aggregateUsage(scan.usageEvents, basis);
+  const friction = deriveFriction(scan.invocationCalls, args.priorCalls);
+  const finalRefusal = friction.refusalProxy === 0 && STRUCTURED_REFUSAL_RE.test(args.finalText);
   const readEvidence: ReadEvidence = scan.toolActivityObserved
     ? "observed_tool_read"
     : args.finalPresent
@@ -1024,8 +1053,16 @@ function buildTurnMetrics(args: {
     spawnError: spawnResult.spawnError,
     threadId: scan.threadId,
     usageEvents: scan.usageEvents,
-    usage: { inputTokens: null, outputTokens: null, totalTokens: null, reason: usageReason },
-    usageBasis: "unknown",
+    usage: {
+      inputTokens: usage.totals?.inputTokens ?? null,
+      cachedInputTokens: usage.totals?.cachedInputTokens ?? null,
+      outputTokens: usage.totals?.outputTokens ?? null,
+      reasoningOutputTokens: usage.totals?.reasoningOutputTokens ?? null,
+      totalTokens: usage.totals?.totalTokens ?? null,
+      reason: usage.reason,
+    },
+    usageBasis: basis,
+    friction: finalRefusal ? { ...friction, refusalProxy: 1 } : friction,
     readEvidence,
     invocations: {
       counted: scan.countedInvocations,
@@ -1305,6 +1342,15 @@ function collectTurnStreams(unit: UnitRecord, io: RunnerIo): UnitTurnStream[] {
     out.push({ turn: turnRec.turn, threadId: turnRec.threadId, readable, records });
   }
   return out.sort((a, b) => a.turn - b.turn);
+}
+
+function priorTurnInvocationCalls(unit: UnitRecord, io: RunnerIo, turn: number): InvocationCallObservation[] {
+  const calls: InvocationCallObservation[] = [];
+  const prior = Object.values(unit.turns)
+    .filter((record) => record.turn < turn)
+    .sort((a, b) => a.turn - b.turn);
+  for (const record of prior) calls.push(...scanEventStream(safeRead(io, record.artifacts.events)).invocationCalls);
+  return calls;
 }
 
 function gradeToolReadAssertion(
@@ -2010,12 +2056,30 @@ export function exitForGrades(grades: Record<UnitGrade | "pending", number>): 0 
 }
 
 /**
+ * Authored corpora are case inputs, not prepared runs: only that explicit path
+ * may omit the measurement source; run and report keep the default.
+ * see scripts/skill-eval/README.md
+ */
+export interface ManifestIntegrityOptions {
+  requireMeasurementSource?: boolean;
+}
+
+/**
  * Cheap in-process integrity re-check of a frozen manifest (configHash +
  * heldoutDigest recomputation — no subprocess, no ref refresh). Used by the
  * run stage before spawning and by the report stage before aggregating.
  */
-export function manifestIntegrityErrors(manifest: EvalManifest): string[] {
+export function manifestIntegrityErrors(
+  manifest: EvalManifest,
+  options: ManifestIntegrityOptions = {},
+): string[] {
   const errors: string[] = [];
+  if (options.requireMeasurementSource !== false) {
+    errors.push(...measurementSourceErrors(manifest.toolSchemaBytes?.source));
+  }
+  if (!(USAGE_BASES as readonly string[]).includes(manifest.usageBasis)) {
+    errors.push(`manifest.usageBasis must be one of ${USAGE_BASES.join("|")}, got ${JSON.stringify(manifest.usageBasis ?? null)}`);
+  }
   try {
     const recomputed = computeConfigHash({
       plan: manifest.plan,
@@ -2030,6 +2094,7 @@ export function manifestIntegrityErrors(manifest: EvalManifest): string[] {
       timeoutMs: manifest.timeoutMs,
       repeats: manifest.repeats as 1 | 3,
       interleaveSeed: manifest.interleaveSeed,
+      usageBasis: manifest.usageBasis,
     });
     if (recomputed !== manifest.configHash) errors.push("manifest.configHash does not match the resolved config fields (frozen manifest tampered?)");
   } catch (error) {
@@ -2043,6 +2108,17 @@ export function manifestIntegrityErrors(manifest: EvalManifest): string[] {
     errors.push("manifest.heldoutDigest does not match the heldout integrity hashes (frozen manifest tampered?)");
   }
   return errors;
+}
+
+/**
+ * Authored corpus manifests are case inputs, not prepared runs: validate their
+ * shared config identity while exempting the measurement source those corpora
+ * do not carry. Run and report keep the stricter default and never use this
+ * path; a corpus fed to them must first be resolved by prepare.
+ * see scripts/skill-eval/README.md
+ */
+export function validateAuthoredCorpusManifest(manifest: EvalManifest): string[] {
+  return manifestIntegrityErrors(manifest, { requireMeasurementSource: false });
 }
 
 /** Single selection SSOT for run AND report : smoke = the
@@ -2154,7 +2230,9 @@ export async function executeManifest(args: RunArgs): Promise<RunResult> {
       errors: [`cannot read manifest ${manifestPath}: ${(error as Error).message}`],
     };
   }
-  if (manifest.schemaVersion !== 1) errors.push(`manifest schemaVersion must be 1, got ${String(manifest.schemaVersion)}`);
+  if (manifest.schemaVersion !== MANIFEST_SCHEMA_VERSION) {
+    errors.push(`manifest schemaVersion must be ${MANIFEST_SCHEMA_VERSION}, got ${String(manifest.schemaVersion)}`);
+  }
   errors.push(...manifestIntegrityErrors(manifest));
   errors.push(...validateRunSplit(args.split));
   if (!isAbsolute(manifest.cli?.path ?? "")) errors.push("manifest.cli.path must be an absolute path");
@@ -2306,7 +2384,7 @@ export async function executeManifest(args: RunArgs): Promise<RunResult> {
       else if (spawnResult.code !== 0) infrastructureReason = scan.authFailure ? "auth_failure" : "nonzero_exit";
       const status: TurnRecord["status"] = infrastructureReason === null ? "completed" : "infrastructure_error";
 
-      const metrics = buildTurnMetrics({ runId, turn, elapsedMs, spawn: spawnResult, scan, finalPresent, resolutionContext: caseRec.boundedResolution?.context ?? null });
+      const metrics = buildTurnMetrics({ runId, turn, elapsedMs, spawn: spawnResult, scan, basis: manifest.usageBasis, finalPresent, finalText: safeRead(io, finalFile), resolutionContext: caseRec.boundedResolution?.context ?? null, priorCalls: priorTurnInvocationCalls(unit, io, turn) });
       io.writeText(metricsFile, `${JSON.stringify(metrics, null, 2)}\n`);
       const record: TurnRecord = {
         runId,
