@@ -339,8 +339,8 @@ describe('native tool surface — three tools, no MCP duplicates', () => {
     // The model-facing registry view: every `mstar_` name the model can call
     // on this host. The COUNT is the assertion — a fourth native tool means
     // the rule in the module header was broken, not that a name is missing.
-    const names = app.ctx.tools.schemas()
-      .map(schema => schema.name)
+    const names = app.ctx.tools.getAll()
+      .map(tool => tool.name)
       .filter(name => name.startsWith('mstar_'))
       .sort()
     expect(names).toHaveLength(NATIVE_SURFACE.length)

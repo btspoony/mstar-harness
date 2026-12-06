@@ -27,7 +27,7 @@ import { Context, Service, type Fiber } from '@deepseek-ai/cordis'
 import { load as parseYaml } from 'js-yaml'
 import { createScope } from '@deepseek-ai/dsh-scope'
 import type { PromptContext, PromptSection } from '@deepseek-ai/dsh-system-prompt'
-import { Session, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
+import { SessionId, SessionSeq, type Session } from '@deepseek-ai/dsh-session'
 import { MessageId, type ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import {
@@ -527,7 +527,10 @@ export class FakeSessionsRegistry extends Service {
 
   /** Record one live session (the real store's `create`/`enter` contract). */
   register(session: unknown): void {
-    const rec = session as { id?: unknown; header?: { id?: unknown } } | null | undefined
+    const rec = session as { id?: unknown; header?: { id?: unknown }; readonlyView?: unknown; log?: readonly unknown[] } | null | undefined
+    if (rec !== null && typeof rec === 'object' && rec.log !== undefined && typeof rec.readonlyView !== 'function') {
+      Object.assign(rec, { readonlyView: () => sessionReadonlyView(rec as { header: unknown; log: readonly unknown[] }) })
+    }
     const id = typeof rec?.header?.id === 'string' && rec.header.id !== ''
       ? rec.header.id
       : typeof rec?.id === 'string' && rec.id !== ''
@@ -553,7 +556,10 @@ export class FakeSessionsRegistry extends Service {
    * `[carrier, 'session/event', session, event]` and cordis `dispatch`
    * shifts the leading object as `this` before the event name.
    */
-  append(session: { log: unknown[] }, type: string, data: object): void {
+  append(session: { log: unknown[]; header?: unknown; readonlyView?: unknown }, type: string, data: object): void {
+    if (typeof session.readonlyView !== 'function') {
+      Object.assign(session, { readonlyView: () => sessionReadonlyView(session as { header: unknown; log: readonly unknown[] }) })
+    }
     const event = { type, seq: session.log.length, time: 1_700_000_000_000 + session.log.length, data }
     session.log.push(event)
     this.app.events.emit({}, 'session/event', session, event)
@@ -714,6 +720,31 @@ export class FakeSettingsRegistry extends Service {
 
 let fakeChildSeq = 0
 
+/** One structural fake Session's stable read-only data view (projection-registry key). */
+const fakeSessionViews = new WeakMap<object, Record<string, unknown>>()
+export function sessionReadonlyView(session: { header: unknown; log: readonly unknown[] }): Record<string, unknown> {
+  const cached = fakeSessionViews.get(session)
+  if (cached !== undefined) return cached
+  const snapshot = (from = 0, to = session.log.length): readonly unknown[] =>
+    session.log.slice(Number(from), Number(to))
+  const view: Record<string, unknown> = {
+    header: session.header,
+    inheritedEventCount: 0,
+    get seq() { return session.log.length },
+    get isEmpty() { return session.log.length === 0 },
+    readEvents: async (from = 0, to = session.log.length) => snapshot(from, to),
+    eventAt: (seq: number) => session.log[Number(seq)],
+    snapshotEvents: snapshot,
+  }
+  fakeSessionViews.set(session, view)
+  return view
+}
+
+/** Attach the alpha.4 `Session.readonlyView()` face to a structural fake. */
+export function withSessionView<T extends { log: readonly unknown[]; header: unknown }>(session: T): T & { readonlyView(): Record<string, unknown> } {
+  return Object.assign(session, { readonlyView: () => sessionReadonlyView(session) })
+}
+
 /**
  * Seed a detached session carrying one `user/message` with `prompt` text —
  * the Assignment carrier shape the real tool-subagent hands to the subagent
@@ -721,7 +752,7 @@ let fakeChildSeq = 0
  * parse reads through the start request's prompt blocks).
  */
 export function seededSession(id: SessionId, prompt: string): Session {
-  return Session.create(id, [{
+  const event = {
     type: 'user/message',
     seq: SessionSeq(0),
     time: 1_700_000_000_000,
@@ -732,7 +763,17 @@ export function seededSession(id: SessionId, prompt: string): Session {
       source: { kind: 'user' },
     },
     surfaceOp: 'append',
-  }])
+  }
+  // `Session.create` is gone in dsh 0.2.3-alpha.4 (the session package is
+  // type-only); the persona channel reads this carrier structurally, while the
+  // projection registry keys on `readonlyView()`.
+  return withSessionView({
+    id,
+    header: { id, cwd: process.cwd() },
+    log: [event],
+    seq: 1,
+    eventAt: (seq: SessionSeq) => (seq === SessionSeq(0) ? event : undefined),
+  }) as unknown as Session
 }
 
 /**
@@ -1383,6 +1424,10 @@ export async function bootApp(options: BootOptions = {}): Promise<BootResult> {
     // profile loader before composing plugin rows.
     { name: '@deepseek-ai/dsh-loader-fake' },
     { name: '@deepseek-ai/dsh-skill' },
+    // dsh-system-prompt injects `sessionProjections` since 0.2.3-alpha.4, so
+    // the projection registry row mounts before it (the real dsh app composes
+    // it in the base bundle).
+    { name: '@deepseek-ai/dsh-session-projection' },
     // The real dsh-tools ToolRegistry service injects `systemPrompt`
     // (unlike the removed peer-stub), so the system-prompt row mounts
     // before the tool registry row. `withoutSystemPrompt` models a host
@@ -1392,11 +1437,11 @@ export async function bootApp(options: BootOptions = {}): Promise<BootResult> {
     // when the v2 seams register their model-facing tools (the real dsh app
     // always composes dsh-tools).
     { name: '@deepseek-ai/dsh-tools' },
-    // The native tool executor row: `ToolsService.execute` delegates the whole
-    // batch to the mounted executor, and the real dsh app composes this row
-    // after the registry (without one, every execute throws
-    // TOOL_EXECUTOR_UNAVAILABLE).
-    { name: '@deepseek-ai/dsh-tool-executor-native' },
+    // The native tool registry row: `ToolsService.execute` delegates the whole
+    // batch to the mounted root registry (`setRoot`), and the real dsh app
+    // composes this row after the registry (without one, every execute throws
+    // TOOL_REGISTRY_UNAVAILABLE).
+    { name: '@deepseek-ai/dsh-tool-registry-native' },
     // The command registry row mounts before the plugin so `ctx.commands`
     // exists when the bundled mstar commands register (the real dsh app
     // always composes dsh-commands).
@@ -1512,6 +1557,9 @@ export async function bootApp(options: BootOptions = {}): Promise<BootResult> {
     // The `ctx.skills` registry seam — the REAL package, installed from the
     // npm registry; the host app provides it at runtime via peerDependencies.
     ['@deepseek-ai/dsh-skill', await import('@deepseek-ai/dsh-skill')],
+    // The `ctx.sessionProjections` registry seam the real dsh-system-prompt
+    // injects since 0.2.3-alpha.4 — the REAL package (npm registry).
+    ['@deepseek-ai/dsh-session-projection', await import('@deepseek-ai/dsh-session-projection')],
     // The `ctx.systemPrompt` service seam the real dsh-tools ToolRegistry
     // injects — the REAL package (npm registry), optionally with the
     // mstar-registration failure injected (`systemPromptFailure`).
@@ -1522,9 +1570,9 @@ export async function bootApp(options: BootOptions = {}): Promise<BootResult> {
     // default export provides the ToolRegistry service (the host app provides
     // it at runtime via peerDependencies).
     ['@deepseek-ai/dsh-tools', await import('@deepseek-ai/dsh-tools')],
-    // The executor row: `apply` calls `ctx.tools.setExecutor(new
-    // NativeToolExecutor(ctx))`, the only thing that makes `execute` runnable.
-    ['@deepseek-ai/dsh-tool-executor-native', await import('@deepseek-ai/dsh-tool-executor-native')],
+    // The registry row: `apply` calls `ctx.tools.setRoot(new
+    // NativeToolRegistry())`, the only thing that makes `execute` runnable.
+    ['@deepseek-ai/dsh-tool-registry-native', await import('@deepseek-ai/dsh-tool-registry-native')],
     // The fake `subagents` service (only mounted when `subagents: 'fake'` is
     // set, see the row list) — a `{ default }` module so the seam unwrap
     // resolves the class.

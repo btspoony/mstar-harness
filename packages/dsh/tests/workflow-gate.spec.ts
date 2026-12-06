@@ -61,7 +61,7 @@ import { Context } from '@deepseek-ai/cordis'
 import type { PreToolDecision, ToolExecution, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
 import { SEVERITY_ORDER } from '@mstar-harness/engine/kernel'
 import { iterationViolationView } from '../src/gates/_shared.ts'
-import { bootApp, collaborationDbPathAt, gitInit, restartSeam, seamDisposers, seedHarness, seedActiveWorkflow, FakeSessionsRegistry, type BootResult } from './harness.ts'
+import { bootApp, collaborationDbPathAt, gitInit, restartSeam, seamDisposers, seedHarness, seedActiveWorkflow, FakeSessionsRegistry, withSessionView, type BootResult } from './harness.ts'
 import type { DispatchGateAdvisory } from '../src/index.ts'
 import { DISPATCH_LOGGER } from '../src/gates/dispatch.ts'
 import { readAgentFlow } from '../src/gates/agent-flow.ts'
@@ -849,7 +849,7 @@ function parentSession(id: string, cwd: string): {
   eventAt(seq: number): unknown
 } {
   const log: unknown[] = []
-  return {
+  const session = {
     // The real SessionHeader requires `createdAt` (the consumer's native
     // incarnation input), so the fixture carries one too.
     header: { id, cwd, createdAt: 1_700_000_000_000 },
@@ -857,6 +857,7 @@ function parentSession(id: string, cwd: string): {
     get seq(): number { return log.length },
     eventAt(seq: number): unknown { return log[seq] },
   }
+  return withSessionView(session)
 }
 
 describe('workflow gate — Task 4 ledger integration (verdict rows + P-c observation)', () => {
