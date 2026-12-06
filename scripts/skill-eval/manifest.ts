@@ -268,8 +268,8 @@ export interface PrepareConfigInput {
  */
 export const EVAL_SOURCE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
-/** Trees whose modules define the measured command and schema surface. */
-export const MEASURED_SOURCE_TREE_PATHS = ["packages/cli", "packages/commands"] as const;
+/** Trees whose modules define the measurement and the measured command/schema surface. */
+export const MEASURED_SOURCE_TREE_PATHS = ["packages/cli", "packages/commands", "scripts/skill-eval"] as const;
 
 /**
  * Checkout that supplied a static measurement: the commit plus whether that
@@ -1400,7 +1400,6 @@ export interface PrepareArgs {
   io?: Io;
   readSourceTree?: SourceTreeReader;
   readMeasurementSource?: MeasurementSourceReader;
-  measurementSourceRoot?: string;
  /** Every subprocess (including read-only git) must flow through this seam. */
   exec?: ExecArgv;
 }
@@ -1415,8 +1414,7 @@ export async function prepareManifest(args: PrepareArgs): Promise<PrepareResult>
   const exec = args.exec ?? defaultExecArgv;
   const readSourceTree = args.readSourceTree ?? makeGitSourceTreeReader(args.repoRoot, exec);
   const readMeasurementSource =
-    args.readMeasurementSource ??
-    makeGitMeasurementSourceReader(args.measurementSourceRoot ?? EVAL_SOURCE_ROOT, exec);
+    args.readMeasurementSource ?? makeGitMeasurementSourceReader(EVAL_SOURCE_ROOT, exec);
 
   const fail = (errors: string[]): PrepareResult => ({ exit: 2 as const, errors });
 

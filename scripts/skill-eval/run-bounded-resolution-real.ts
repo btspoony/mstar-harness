@@ -100,7 +100,6 @@ async function main(): Promise<void> {
     casesPath: resolve(root, "scripts/skill-eval/cases.json"),
     outDir: resolve(out, "prepared"),
     repoRoot: root,
-    measurementSourceRoot: resolve(scriptDir, "../.."),
   });
   if (prepared.exit !== 0 || !prepared.manifest) throw new Error(`prepare failed: ${prepared.errors.join("; ")}`);
   writeFileSync(fullManifestPath, `${JSON.stringify(prepared.manifest, null, 2)}\n`);

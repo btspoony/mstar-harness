@@ -660,6 +660,7 @@ describe("folded tool schema measurement", () => {
     );
     expect(result.exit).toBe(2);
     expect(result.errors.join("\n")).toContain("dirty tool-schema measurement source");
+    expect(result.errors.join("\n")).toContain("scripts/skill-eval");
     expect(result.errors.join("\n")).toContain("Commit or stash");
     expect(mem.writes).toHaveLength(0);
   });
@@ -677,21 +678,6 @@ describe("folded tool schema measurement", () => {
     expect(EVAL_SOURCE_ROOT).not.toBe(REPO_ROOT);
     expect(roots).toEqual([EVAL_SOURCE_ROOT, EVAL_SOURCE_ROOT]);
     expect(result.manifest!.toolSchemaBytes.source?.commit).toBe("a".repeat(40));
-  });
-
-  test("an explicit measurementSourceRoot overrides the eval source root", async () => {
-    const roots: string[] = [];
-    const exec: ExecArgv = async (_file, args) => {
-      const at = args.indexOf("-C");
-      if (at >= 0) roots.push(args[at + 1]!);
-      return { stdout: Buffer.from(args.includes("rev-parse") ? `${"b".repeat(40)}\n` : "") };
-    };
-    const result = await prepareManifest(
-      prepareArgs(setupMemory(), { exec }, { exec, readMeasurementSource: undefined, measurementSourceRoot: "/accepted/eval-worktree" }),
-    );
-
-    expect(result.exit).toBe(0);
-    expect(roots).toEqual(["/accepted/eval-worktree", "/accepted/eval-worktree"]);
   });
 
   test("prepare refuses when the schema measurement source cannot be established", async () => {
@@ -725,6 +711,7 @@ describe("measurement source reader (git argv parsing)", () => {
     expect(calls[1]!.args).toContain("--porcelain");
     expect(calls[1]!.args).toContain("packages/cli");
     expect(calls[1]!.args).toContain("packages/commands");
+    expect(calls[1]!.args).toContain("scripts/skill-eval");
   });
 
   test("accepts a clean worktree and rejects a non-commit rev-parse value", async () => {
