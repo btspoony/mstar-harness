@@ -1458,7 +1458,7 @@
         "excluded": "requires the repository under audit"
       },
       "amazing-wish": {
-        "excluded": "requires a chosen product and its measured user evidence; the delusional-first and falsification outcomes are covered by the skill's three pressure scenarios, not a synthetic trace"
+        "excluded": "requires a chosen product and its measured user evidence; no synthetic input/output pair authored in this set"
       },
       "amazing-e2e-check": {
         "excluded": "requires installed deployments and real devices"

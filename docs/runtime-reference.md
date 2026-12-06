@@ -5,7 +5,7 @@ Morning Star is an Agent Plugin for harness engineering workflows: a TypeScript 
 Read it when you are running Morning Star in your own repository or wiring it into a host. It does not replace:
 
 - **Installation and host setup** — commands, config files, path layouts, manual fallbacks → [`INSTALL.md`](../INSTALL.md).
-- **Slash commands** — the ten user entry points and the store CLI walkthrough → [`docs/commands.md`](commands.md).
+- **Slash commands** — the eleven user entry points and the store CLI walkthrough → [`docs/commands.md`](commands.md).
 - **Behaviour rules** — each concern's own skill file. This page maps them and points at them instead of restating them.
 
 ## Components

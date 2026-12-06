@@ -9,7 +9,7 @@ Turn one product desire into a deliberately delusional, falsifiable wish — plu
 
 ## Load Order
 
-- Read `mstar-harness-core` first. This skill is the procedure behind `/amazing-wish` (`direct · read-only`, View `product-manager`); entry-level Mode/View/Boot → `references/command-entries/amazing-wish.md`.
+- Read `mstar-harness-core` first. This skill is the procedure behind `/amazing-wish` (`direct · read-only`, View `product-manager`); entry-level Mode/View/Boot → **`mstar-harness-core/references/entry-contract.md`** and the `/amazing-wish` command in `commands/`.
 - Read the product's own evidence before asking the user anything the repository, the running product, or earlier conversation already answers.
 - Open `references/wish-prompt.md` when the user wants the reusable prompt itself, or when the report must be reproducible across products.
 
@@ -51,4 +51,4 @@ A correct result is falsifiable by someone who was not in the conversation: ever
 | When | Open |
 |------|------|
 | The user wants the reusable prompt itself, or the report must be reproducible across products | `references/wish-prompt.md` |
-| Entry-level Mode/View/Boot/Exit, argument handling or escalation | `references/command-entries/amazing-wish.md` |
+| Argument handling, the read-only boundary, or escalation out of this entry | `references/command-entries/amazing-wish.md` |

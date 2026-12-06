@@ -297,7 +297,7 @@ npx @mstar-harness/cli init --target agy --scope global
 npx @mstar-harness/cli doctor --target agy --scope global
 ```
 
-Project (additionally symlinks the 10 `commands/*.md` entrypoints under `.agents/skills/<name>/SKILL.md`, untracked until you ignore them yourself):
+Project (additionally symlinks the 11 `commands/*.md` entrypoints under `.agents/skills/<name>/SKILL.md`, untracked until you ignore them yourself):
 
 ```bash
 npx @mstar-harness/cli init --target agy --scope project
