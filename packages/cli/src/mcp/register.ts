@@ -911,6 +911,11 @@ export function registerMcpCommands(
       const requestContext: InvocationContext = Object.freeze({
         ...resolved,
         ...(sessionId === undefined ? {} : { sessionId }),
+        // An accepted caller-declared selector exists on this request alone, so
+        // the continuation scope must name it; a managed process identity
+        // (`resolved.sessionId`) stays unmarked — it is not the caller's.
+        // see packages/commands/src/families/navigation.ts (scopedArgv)
+        ...(admitted.sessionId === undefined ? {} : { sessionIdSource: "flag" as const }),
         ...(resolved.host === undefined ? {} : { host: resolved.host }),
         versions: Object.freeze({ ...resolved.versions }),
         signal: extra.mcpReq.signal,

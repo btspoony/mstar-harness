@@ -56,7 +56,7 @@ async function bind(f: Fixture, who = identity()): Promise<Result> {
   if (!("workflows" in state.data)) throw new Error("workflow authority missing");
   const row = state.data.workflows.find((item) => item.state.id === who.workflowId);
   if (!row) throw new Error("workflow row missing");
-  return cli(["plan", "bind", "--execution", "--workflow", who.workflowId, "--coordinator", "--expect", row.workflowToken,
+  return cli(["plan", "bind", "--workflow", who.workflowId, "--expect", row.workflowToken,
     "--operation", `bind-${who.sessionId}`, "--harness", f.harness], f, who);
 }
 function prepareArgs(f: Fixture, id: string, path: string, branch: string, expectToken: string, op: string): string[] {
@@ -107,7 +107,7 @@ describe("mstar plan — ACTIVE coordinator operations", () => {
     const absent = cli(["plan", "prepare", "--plan", PLAN, "--worktree-path", f.worktree, "--working-branch", "feature/plan-coordination",
       "--expect", await readExecutionAuthority(f.context, { workflowId: WF, planId: PLAN }).then((r) => r.token), "--operation", "unbound", "--harness", f.harness], f);
     expect(absent.code).toBe(2); expect(absent.json).toMatchObject({ command: "plan.prepare", status: "usage", code: "command.invalid-input" });
-    expect(absent.json.message).toContain("verified binding");
+    expect(absent.json.details?.helpRoute).toBe("mstar plan prepare --help");
   }, 30_000);
   test("prepare, changed-source refresh, and progress update ACTIVE plan", async () => {
     const f = await fixture(); await register(f); expect((await bind(f)).code).toBe(0);
@@ -169,10 +169,10 @@ describe("mstar plan — ACTIVE coordinator operations", () => {
     const foreign = cli(await close(peerPlan, peerWorkflow, Number(issue.revision), "foreign-close"), f, peer);
     expect(foreign.code).toBe(1); expect(foreign.json.code).toBe("issue.scope-refused"); expect((await issues(f))[0]!.disposition).toBe("open");
   }, 15_000);
-  test("ACTIVE authority accepts the ceremony flags as no-ops and refuses retired verbs", async () => {
+  test("ACTIVE authority binds with the acquired identity and refuses retired verbs", async () => {
     const f = await fixture(); await register(f);
-    // see packages/commands/src/families/plan.ts (active bind accepts --execution/--coordinator as no-ops; only =false is refused)
-    const legacy = cli(["plan", "bind", "--coordinator", "--workflow", WF, "--session-id", "legacy"], f); expect(legacy.json.status).not.toBe("usage");
+    // see packages/commands/src/families/plan.ts (bind takes the acquired identity; no ceremony flag is part of the shape)
+    const acquired = cli(["plan", "bind", "--workflow", WF, "--session-id", "legacy"], f); expect(acquired.json.status).not.toBe("usage");
     const retired = cli(["plan", "handoff"], f, identity()); expect(retired.code).not.toBe(0); expect(retired.stdout + retired.stderr).toMatch(/unknown|retired|usage/i);
   });
   test("retired workflow verbs are absent from CLI help", () => {

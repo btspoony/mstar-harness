@@ -218,9 +218,7 @@ async function registerAndBind(fixture: Fixture): Promise<void> {
   if (workflow === undefined) throw new Error(`workflow ${WORKFLOW_ID} is not in the authority register`);
   const bound = runCli([
     "plan", "bind",
-    "--execution",
     "--workflow", WORKFLOW_ID,
-    "--coordinator",
     "--expect", workflow.workflowToken,
     "--operation", "bind-1",
     "--harness", fixture.harness,
@@ -1087,7 +1085,7 @@ describe("mstar workflow discard — promotion-guarded terminal cleanup", () => 
     // see packages/commands/src/families/workflow.ts
     const overwriteNext = jsonOf(refusedOverwrite).next;
     expect(Array.isArray(overwriteNext) && overwriteNext.some((argv) => Array.isArray(argv) && argv.includes("--reason") && argv.includes("evidence"))).toBe(true);
-    expect(recoveryOf(refusedOverwrite)).toContain("Remove the recorded field");
+    expect(recoveryOf(refusedOverwrite)).toContain("Remove the recorded optional `merge`");
     expect(await storedDelivery(fixture)).toEqual({ merge });
 
     // A compound-only payload fills the absent field and keeps the recorded merge.

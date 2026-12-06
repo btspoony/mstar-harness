@@ -449,10 +449,9 @@ exit 0`);
     const configPath = path.join(tmp, "opencode.json");
     const result = runInitCli(["--yes", "--target", "opencode", "--output", configPath], cliEnv());
     expect(result.status).not.toBe(0);
-    // One sentence for a failed global install, shared with install mode.
-    expect(result.stderr).toContain(
-      `The global install of @mstar-harness/cli@${SYNTH_PUBLISHED_LATER} failed, so the CLI on PATH stays at ${PACKAGE_VERSION}.`,
-    );
+    // see packages/cli/src/index.ts (global-install refusal): the failed spec, the PATH version and the recovery command are the contract.
+    expect(result.stderr).toContain(`@mstar-harness/cli@${SYNTH_PUBLISHED_LATER}`);
+    expect(result.stderr).toContain(PACKAGE_VERSION);
     expect(result.stderr).toContain("Recovery:");
     expect(result.stderr).toContain(`npm i -g @mstar-harness/cli@${SYNTH_PUBLISHED_LATER}`);
   });

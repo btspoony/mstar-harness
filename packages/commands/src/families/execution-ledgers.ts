@@ -218,7 +218,7 @@ export function getExecutionLedgerCommandDefinitions(): readonly CommandDefiniti
         arguments: [],
         options: [
           { key: "workflow", flags: "--workflow <id>", required: true },
-          { key: "sessionRef", flags: "--session-ref <wire>", required: true, help: "The active coordinator session reference from the `plan bind --execution` receipt; wire format exec-session-v1:<base64url JSON>." },
+          { key: "sessionRef", flags: "--session-ref <wire>", required: true, help: "The active coordinator session reference from the `plan bind` receipt; wire format exec-session-v1:<base64url JSON>." },
           { key: "id", flags: "--id <id>", required: true, help: "Record identity carried on the appended line for correlation; retrying the same id appends another record." },
           { key: "text", flags: "--text <text>", required: true },
           { key: "ts", flags: "--ts <rfc3339>", required: false, help: "RFC3339 timestamp; omitted timestamps default to current time." },

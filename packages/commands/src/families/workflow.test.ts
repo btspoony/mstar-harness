@@ -57,7 +57,8 @@ afterAll(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: t
 async function harness(): Promise<string> {
   const root = mkdtempSync(join(tmpdir(), "workflow-family-"));
   roots.push(root);
-  execFileSync("git", ["init", "-q"], { cwd: root, stdio: ["ignore", "ignore", "ignore"] });
+  // see packages/commands/src/families/workflow.ts (delivery-worktree resolves the registered branch.base)
+  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root, stdio: ["ignore", "ignore", "ignore"] });
   // see packages/engine/src/execution-coordination.ts (assertWorkingBranchIsFeature reads the control branch from HEAD)
   execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"], { cwd: root });
   writeFileSync(
@@ -104,7 +105,7 @@ async function bind(harnessDir: string, workflow: string = WORKFLOW): Promise<vo
   const boundWorkflow = authority.data.workflows.find((entry) => entry.state.id === workflow);
   if (boundWorkflow === undefined) throw new Error("registered workflow was absent from the execution view");
   const bound = await executeCommand("plan.bind", {
-    execution: true, workflow, coordinator: true,
+    workflow,
     expect: boundWorkflow.workflowToken, operation: "anchor-bind", harness: harnessDir,
   }, sessionContext());
   expect(bound).toMatchObject({ status: "ok" });
@@ -161,6 +162,153 @@ function writeEvidenceFiles(harnessDir: string): { qc: string; consolidated: str
   const acceptance = join(harnessDir, "plans", "acceptance.md");
   for (const file of [qc, consolidated, acceptance]) writeFileSync(file, "# fixture evidence\n");
   return { qc, consolidated, acceptance };
+}
+
+type World = Readonly<{ root: string; harness: string; workflow: string; plan: string; ctx: InvocationContext }>;
+
+async function bindIn(harnessDir: string, workflow: string, ctx: InvocationContext): Promise<void> {
+  const authority = await readExecutionAuthority({ harnessDir }, { workflowId: workflow });
+  if (!("workflows" in authority.data)) throw new Error("fixture: registration produced no workflow view");
+  const boundWorkflow = authority.data.workflows.find((entry) => entry.state.id === workflow);
+  if (boundWorkflow === undefined) throw new Error("fixture: registered workflow was absent from the execution view");
+  const bound = await executeCommand("plan.bind", {
+    workflow, expect: boundWorkflow.workflowToken,
+    operation: `nav-bind-${workflow}`, harness: harnessDir,
+  }, ctx);
+  if (bound.status !== "ok") throw new Error(`fixture: navigation bind failed: ${JSON.stringify(bound)}`);
+}
+
+async function navigationWorld(): Promise<World> {
+  const harnessDir = await harness();
+  const ctx = { ...sessionContext(), cwd: dirname(harnessDir) };
+  const registered = await executeCommand("workflow.register", {
+    workflow: WORKFLOW, planId: PLAN, planTitle: "Anchor plan", planFile: "plans/plan-anchor.md",
+    deliveryKind: "development", project: "engine",
+    branchBase: "main", branchWork: "feature/plan-anchor", branchTarget: "main", harness: harnessDir,
+  }, ctx);
+  if (registered.status !== "ok") throw new Error(`fixture: registration failed: ${JSON.stringify(registered)}`);
+  await bindIn(harnessDir, WORKFLOW, ctx);
+  return { root: dirname(harnessDir), harness: harnessDir, workflow: WORKFLOW, plan: PLAN, ctx };
+}
+
+/** see packages/commands/src/families/workflow.ts (workflow.compass-ref repairs an iteration workflow's compass_ref) */
+async function iterationWorld(): Promise<World> {
+  const harnessDir = await harness();
+  const ctx = { ...sessionContext(), cwd: dirname(harnessDir) };
+  const compassRef = "iterations/iter-compass/delivery-compass.md";
+  mkdirSync(dirname(join(harnessDir, compassRef)), { recursive: true });
+  writeFileSync(join(harnessDir, compassRef),
+    "---\niteration_id: iter-compass\nstart_date: 2026-10-01\nstatus: active\niteration_base_branch: main\ntarget_branch: main\n---\n");
+  const registered = await executeCommand("iteration.register", {
+    workflow: "iter-compass", compassRef, branchBase: "main", branchTargetIteration: "main",
+    row: [JSON.stringify({ id: PLAN, title: "Anchor plan", file: "plans/plan-anchor.md" })],
+    harness: harnessDir,
+  }, ctx);
+  if (registered.status !== "ok") throw new Error(`fixture: iteration registration failed: ${JSON.stringify(registered)}`);
+  await bindIn(harnessDir, "iter-compass", ctx);
+  return { root: dirname(harnessDir), harness: harnessDir, workflow: "iter-compass", plan: PLAN, ctx };
+}
+
+function lifecycle(world: World, status: string): Promise<CommandEnvelope<unknown>> {
+  return executeCommand("workflow.lifecycle", {
+    workflow: world.workflow, status, reason: `fixture ${status}`, harness: world.harness,
+  }, world.ctx);
+}
+
+/** see packages/engine/src/workflow.ts (consultDeliveryEvidence reads the completed rows and the registered route) */
+async function reviewCompleteWorld(): Promise<World> {
+  const harnessDir = await harness();
+  await activateCollaboration(harnessDir);
+  const root = dirname(harnessDir);
+  const worktree = join(root, "delivery-checkout");
+  execFileSync("git", ["worktree", "add", "-q", "-b", "feature/plan-anchor", worktree], { cwd: root });
+  const ctx = { ...sessionContext(), cwd: root };
+  const registered = await executeCommand("workflow.register", {
+    workflow: WORKFLOW, planId: PLAN, planTitle: "Anchor plan", planFile: "plans/plan-anchor.md",
+    deliveryKind: "development", project: "engine",
+    branchBase: "main", branchWork: "feature/plan-anchor", branchTarget: "main", harness: harnessDir,
+  }, ctx);
+  if (registered.status !== "ok") throw new Error(`fixture: registration failed: ${JSON.stringify(registered)}`);
+  await bindIn(harnessDir, WORKFLOW, ctx);
+  const prepared = await executeCommand("plan.prepare", {
+    workflow: WORKFLOW, plan: PLAN, worktreePath: worktree, workingBranch: "feature/plan-anchor",
+    acceptanceGate: "pm-acceptance", harness: harnessDir,
+  }, ctx);
+  if (prepared.status !== "ok") throw new Error(`fixture: plan.prepare failed: ${JSON.stringify(prepared)}`);
+  await stepToReview(harnessDir, WORKFLOW);
+  const files = writeEvidenceFiles(harnessDir);
+  const completed = await executeCommand("plan.complete", {
+    workflow: WORKFLOW, plan: PLAN, harness: harnessDir, operation: "nav-close-complete",
+    evidence: {
+      qc: { decision: "Approve", reports: [files.qc], consolidated: files.consolidated },
+      acceptance: { gate: "pm-acceptance", decision: "pass", report: files.acceptance },
+    },
+  }, ctx);
+  if (completed.status !== "ok") throw new Error(`fixture: plan.complete failed: ${JSON.stringify(completed)}`);
+  return { root, harness: harnessDir, workflow: WORKFLOW, plan: PLAN, ctx };
+}
+
+/** see packages/engine/src/execution-store.ts (execution_workflows / execution_sessions are the header and coordinator rows) */
+async function insertWorkflow(
+  harnessDir: string,
+  state: Record<string, unknown> & { id: string },
+  session?: Readonly<{ sessionId: string; state: string }>,
+): Promise<void> {
+  const store = await openStore({ harnessDir }, "write");
+  try {
+    const at = "2026-10-01T00:00:00.000Z";
+    store.db.prepare(
+      "insert into execution_workflows(workflow_id, revision, creator_session_id, state_json, created_at, updated_at) values (?, 1, null, ?, ?, ?)",
+    ).run(state.id, JSON.stringify({ schema_version: 1, type: "plan", started_at: at, updated_at: at, ...state }), at, at);
+    if (session !== undefined) {
+      const meta = store.db.prepare("select authority_epoch as epoch from store_meta where id = 1").get() as { epoch: number };
+      const epoch = meta.epoch;
+      store.db.prepare(
+        "insert into execution_sessions(workflow_id, role, session_id, epoch, revision, state, bound_at) values (?, 'coordinator', ?, ?, 1, ?, ?)",
+      ).run(state.id, session.sessionId, epoch, session.state, at);
+    }
+  } finally {
+    store.close();
+  }
+}
+
+/** A plan row as the store holds it; see packages/engine/src/execution-discard.ts (readDiscardRows) */
+async function insertPlanRow(harnessDir: string, workflow: string, planId: string, status: string): Promise<void> {
+  const store = await openStore({ harnessDir }, "write");
+  try {
+    store.db.prepare(
+      "insert into execution_plans(workflow_id, plan_id, revision, ordinal, state_json, coordination_json) values (?, ?, 1, 0, ?, '{}')",
+    ).run(workflow, planId, JSON.stringify({
+      id: planId, plan_id: planId, title: planId, file: `plans/${planId}.md`, status,
+    }));
+  } finally {
+    store.close();
+  }
+}
+
+function writeJson(root: string, name: string, value: unknown): string {
+  const file = join(root, name);
+  writeFileSync(file, typeof value === "string" ? value : JSON.stringify(value));
+  return file;
+}
+
+/** see packages/engine/src/execution-discard.ts (a prepared composite intent blocks the discard) */
+async function insertPreparedComposite(harnessDir: string, workflow: string, operationId: string): Promise<void> {
+  const store = await openStore({ harnessDir }, "write");
+  try {
+    const meta = store.db.prepare("select store_id, authority_epoch from store_meta where id = 1").get() as {
+      store_id: string;
+      authority_epoch: number;
+    };
+    const at = new Date().toISOString();
+    store.db.prepare(
+      "insert into execution_collaboration_intents(execution_store_id, execution_epoch, operation_id, kind, request_hash, " +
+        "workflow_id, plan_id, actor, expected_token, reserved_revision, target_json, frozen_payload, phase, created_at, updated_at) " +
+        "values (?, ?, ?, 'residual-add', 'fixture-hash', ?, null, 'fixture', 'fixture-token', 1, '{}', '{}', 'prepared', ?, ?)",
+    ).run(meta.store_id, meta.authority_epoch, operationId, workflow, at, at);
+  } finally {
+    store.close();
+  }
 }
 
 describe("workflow family advisories", () => {
@@ -406,6 +554,60 @@ describe("workflow envelopes carry next", () => {
       "mstar", "session", "recover", "--prior-session", "former-holder",
     ]));
     expect(reopened.next?.[0]).not.toContain("plan");
+    // see packages/commands/src/families/workflow.ts (reopen-not-terminal seat):
+    // a fresh invocation before that recovery addresses the same running header
+    // and revoked row, so it must name the audited recovery again (with its
+    // operator attestation) instead of a bind the engine refuses.
+    const repeated = await executeCommand("workflow.reopen", {
+      workflow: "wf-adopted", reason: "fixture second reopen", harness: harnessDir,
+    }, sessionContext());
+    expect(repeated).toMatchObject({ status: "refused", code: "workflow.reopen-not-terminal", details: { status: "running" } });
+    expect(repeated.next?.[0]).toEqual(expect.arrayContaining([
+      "mstar", "session", "recover", "--prior-session", "former-holder", "--attestation", "<absolute-attestation.json>",
+    ]));
+    expect(repeated.next?.[0]).not.toContain("plan");
+  });
+
+  test("a repeated reopen by the recovered active coordinator never renames the revoked predecessor", async () => {
+    // The reviewed recovery installs a new ACTIVE coordinator while the former
+    // holder's row stays revoked. A later reopen by that active coordinator is a
+    // refused reopen of a running lifecycle whose LIVE seat is its own: the
+    // revoked predecessor is history, not a replacement to advertise.
+    // see packages/engine/src/execution-store.ts (readInactiveCoordinatorSessions keeps revoked rows)
+    const harnessDir = await harness();
+    const store = await openStore({ harnessDir }, "write");
+    try {
+      const at = "2026-10-01T00:00:00.000Z";
+      store.db.prepare(
+        "insert into execution_workflows(workflow_id, revision, creator_session_id, state_json, created_at, updated_at) values (?, 1, ?, ?, ?, ?)",
+      ).run("wf-recovered", "former-holder", JSON.stringify({
+        id: "wf-recovered", schema_version: 1, type: "plan", status: "running",
+        started_at: at, updated_at: at,
+      }), at, at);
+      store.db.prepare(
+        "insert into execution_plans(workflow_id, plan_id, revision, ordinal, state_json, coordination_json) values (?, ?, 1, 0, ?, '{}')",
+      ).run("wf-recovered", "plan-a", JSON.stringify({
+        id: "plan-a", plan_id: "plan-a", title: "Plan A", file: "plans/plan-a.md", status: "Todo",
+        metadata: { project_id: "_default" },
+      }));
+      store.db.prepare("insert into execution_registry(workflow_id, entry_json) values (?, ?)")
+        .run("wf-recovered", JSON.stringify({ id: "wf-recovered", type: "plan", status: "running", started_at: at, dir: "workflows/wf-recovered" }));
+      const epoch = (store.db.prepare("select authority_epoch as epoch from store_meta where id = 1").get() as { epoch: number }).epoch;
+      const insert = "insert into execution_sessions(workflow_id, role, session_id, epoch, revision, state, bound_at) values (?, 'coordinator', ?, ?, 1, ?, ?)";
+      store.db.prepare(insert).run("wf-recovered", "former-holder", epoch, "revoked", at);
+      store.db.prepare(insert).run("wf-recovered", "recovered-holder", epoch, "active", at);
+    } finally {
+      store.close();
+    }
+    const refused = await executeCommand("workflow.reopen", {
+      workflow: "wf-recovered", reason: "fixture repeat reopen", harness: harnessDir,
+    }, { ...context(), sessionId: "recovered-holder" });
+    expect(refused).toMatchObject({ status: "refused", code: "workflow.reopen-not-terminal", details: { status: "running" } });
+    // see packages/engine/src/execution-store.ts (readWorkflowView: the ACTIVE session row is the seat):
+    // the live seat is this caller's, so the repair is the bind replay that
+    // resolves the same root; no recovery names the revoked former holder.
+    expect(refused.next?.[0]).toEqual(["mstar", "plan", "bind", "--workflow", "wf-recovered", "--harness", harnessDir]);
+    expect(refused.next?.[0]).not.toContain("--prior-session");
   });
 
   test("a refused reopen of a paused lifecycle names its resume and one Next suffix", async () => {
@@ -774,6 +976,978 @@ describe("workflow envelopes carry next", () => {
       "mstar", "workflow", "delivery-anchors", "--workflow", WORKFLOW, "--branch-target", "<branch>", "--reason", "<text>", "--harness", harnessDir,
     ]);
   });
+});
+
+/**
+ * One row of the workflow-family navigation enumeration: the command and
+ * scenario, the invocation, and either the top-level `next[]` it must carry or
+ * the named reason no lawful argv step exists.
+ * see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md
+ */
+type NavigationRow = {
+  command: string;
+  scenario: string;
+  noNextReason?: string;
+  run: () => Promise<CommandEnvelope<unknown>>;
+  assert?: (envelope: CommandEnvelope<unknown>) => void;
+};
+
+describe("workflow navigation enumeration", () => {
+  test("every workflow navigation branch carries a top-level next or a named no-argv reason", async () => {
+    const world = await navigationWorld();
+    const otherOperator = { ...world.ctx, sessionId: "other-operator" };
+    const iteration = await iterationWorld();
+    const compound = writeJson(world.root, "nav-compound.json", { compound: { outcome: "created" } });
+    const terminalEvidence = {
+      workflow: "wf-repair-ok", reason: "fixture terminal repair", file: compound, harness: world.harness,
+    };
+    const rows: NavigationRow[] = [
+      {
+        command: "workflow.register",
+        scenario: "anonymous caller",
+        run: async () => {
+          const harnessDir = await harness();
+          return executeCommand("workflow.register", {
+            workflow: WORKFLOW, planId: PLAN, planTitle: "Anchor plan", planFile: "plans/plan-anchor.md",
+            deliveryKind: "development", branchBase: "main", branchWork: "feature/plan-anchor", branchTarget: "main",
+            harness: harnessDir,
+          }, { ...context(), cwd: dirname(harnessDir) });
+        },
+        assert: (envelope) => expect(envelope.next?.[0]).toEqual(expect.arrayContaining([
+          "mstar", "plan", "bind", "--workflow", WORKFLOW, "--session-id", "<session-id>",
+        ])),
+      },
+      {
+        command: "workflow.register",
+        scenario: "identified caller",
+        run: async () => {
+          const harnessDir = await harness();
+          return executeCommand("workflow.register", {
+            workflow: WORKFLOW, planId: PLAN, planTitle: "Anchor plan", planFile: "plans/plan-anchor.md",
+            deliveryKind: "development", branchBase: "main", branchWork: "feature/plan-anchor", branchTarget: "main",
+            harness: harnessDir,
+          }, { ...sessionContext(), cwd: dirname(harnessDir) });
+        },
+        assert: (envelope) => {
+          expect(envelope.next?.[0]?.slice(0, 5)).toEqual(["mstar", "plan", "bind", "--workflow", WORKFLOW]);
+          expect(envelope.next?.[0]).not.toContain("<session-id>");
+        },
+      },
+      {
+        command: "workflow.register",
+        scenario: "title constrained by the plan document",
+        run: async () => {
+          const harnessDir = await harness();
+          return executeCommand("workflow.register", {
+            workflow: "wf-title", planId: PLAN, planTitle: "A title the document does not state",
+            planFile: "plans/plan-anchor.md", deliveryKind: "development", harness: harnessDir,
+          }, { ...sessionContext(), cwd: dirname(harnessDir) });
+        },
+        assert: (envelope) => {
+          expect(envelope).toMatchObject({ code: "workflow.register.title-constraint" });
+          expect(envelope.next?.[0]?.slice(0, 5)).toEqual(["mstar", "workflow", "register", "--workflow", "wf-title"]);
+          expect(envelope.next?.[0]).toEqual(expect.arrayContaining(["--plan-title", "Anchor plan"]));
+        },
+      },
+      {
+        command: "workflow.register",
+        scenario: "root token from another revision",
+        run: async () => {
+          const harnessDir = await harness();
+          const ctx = { ...sessionContext(), cwd: dirname(harnessDir) };
+          const stale = (await readExecutionAuthority({ harnessDir })).token;
+          const first = await executeCommand("workflow.register", {
+            workflow: WORKFLOW, planId: PLAN, planTitle: "Anchor plan", planFile: "plans/plan-anchor.md",
+            deliveryKind: "development", branchBase: "main", branchWork: "feature/plan-anchor", branchTarget: "main",
+            harness: harnessDir,
+          }, ctx);
+          if (first.status !== "ok") throw new Error(`fixture: first registration failed: ${JSON.stringify(first)}`);
+          return executeCommand("workflow.register", {
+            workflow: "wf-stale", planId: PLAN, planTitle: "Anchor plan", planFile: "plans/plan-anchor.md",
+            deliveryKind: "development", branchBase: "main", branchWork: "feature/plan-anchor", branchTarget: "main",
+            expect: stale, operation: "nav-stale-register", harness: harnessDir,
+          }, ctx);
+        },
+        assert: (envelope) => {
+          expect(envelope).toMatchObject({ code: "execution.stale-token" });
+          expect(envelope.next).toEqual([["mstar", "status", "validate"]]);
+        },
+      },
+      {
+        command: "workflow.register",
+        scenario: "root token from another revision from a foreign harness",
+        run: async () => {
+          const harnessDir = await harness();
+          const stale = (await readExecutionAuthority({ harnessDir })).token;
+          const first = await executeCommand("workflow.register", {
+            workflow: WORKFLOW, planId: PLAN, planTitle: "Anchor plan", planFile: "plans/plan-anchor.md",
+            deliveryKind: "development", branchBase: "main", branchWork: "feature/plan-anchor", branchTarget: "main",
+            harness: harnessDir,
+          }, { ...sessionContext(), cwd: dirname(harnessDir) });
+          if (first.status !== "ok") throw new Error(`fixture: first registration failed: ${JSON.stringify(first)}`);
+          return executeCommand("workflow.register", {
+            workflow: "wf-stale", planId: PLAN, planTitle: "Anchor plan", planFile: "plans/plan-anchor.md",
+            deliveryKind: "development", branchBase: "main", branchWork: "feature/plan-anchor", branchTarget: "main",
+            expect: stale, operation: "nav-stale-register", harness: harnessDir,
+          }, { ...sessionContext(), cwd: process.cwd() });
+        },
+        assert: (envelope) => expect(envelope).toMatchObject({ code: "execution.stale-token" }),
+        noNextReason: "the current token is published by `status validate`, which cannot name a foreign --harness; nothing else publishes it",
+      },
+      {
+        command: "workflow.lifecycle",
+        scenario: "running to paused",
+        run: async () => {
+          const paused = await navigationWorld();
+          return lifecycle(paused, "paused");
+        },
+        assert: (envelope) => {
+          expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "workflow", "lifecycle"]);
+          expect(envelope.next?.[0]).toEqual(expect.arrayContaining(["--status", "running"]));
+        },
+      },
+      {
+        command: "workflow.lifecycle",
+        scenario: "running to failed",
+        run: async () => {
+          const failing = await navigationWorld();
+          return lifecycle(failing, "failed");
+        },
+        assert: (envelope) => expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "workflow", "reopen"]),
+      },
+      {
+        command: "workflow.lifecycle",
+        scenario: "running to stopped",
+        run: async () => {
+          const stopping = await navigationWorld();
+          return lifecycle(stopping, "stopped");
+        },
+        assert: (envelope) => expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "workflow", "reopen"]),
+      },
+      {
+        command: "workflow.lifecycle",
+        scenario: "close before its rows are Done",
+        run: async () => {
+          const active = await navigationWorld();
+          return executeCommand("workflow.lifecycle", {
+            workflow: active.workflow, status: "completed", reason: "fixture close", harness: active.harness,
+          }, active.ctx);
+        },
+        assert: (envelope) => {
+          expect(envelope).toMatchObject({ code: "coordination.invalid-transition" });
+          expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "plan", "show"]);
+        },
+      },
+      {
+        command: "workflow.lifecycle",
+        scenario: "delivery evidence incomplete: compound",
+        run: async () => {
+          const reviewed = await reviewCompleteWorld();
+          return executeCommand("workflow.lifecycle", {
+            workflow: reviewed.workflow, status: "completed", reason: "fixture close", harness: reviewed.harness,
+          }, reviewed.ctx);
+        },
+        assert: (envelope) => {
+          expect(envelope).toMatchObject({
+            code: "coordination.invalid-transition", details: { code: "PHASE6_DELIVERY_EVIDENCE_INCOMPLETE" },
+          });
+          expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "workflow", "evidence"]);
+        },
+      },
+      {
+        command: "workflow.lifecycle",
+        scenario: "delivery evidence incomplete: branch anchor",
+        run: async () => {
+          const reviewed = await reviewCompleteWorld();
+          const store = await openStore({ harnessDir: reviewed.harness }, "write");
+          try {
+            store.db.prepare("update execution_workflows set state_json = json_remove(state_json, '$.branch.target') where workflow_id = ?")
+              .run(reviewed.workflow);
+          } finally {
+            store.close();
+          }
+          return executeCommand("workflow.lifecycle", {
+            workflow: reviewed.workflow, status: "completed", reason: "fixture close", harness: reviewed.harness,
+          }, reviewed.ctx);
+        },
+        assert: (envelope) => {
+          expect(envelope).toMatchObject({
+            code: "coordination.invalid-transition", details: { code: "PHASE6_DELIVERY_EVIDENCE_INCOMPLETE" },
+          });
+          expect(envelope.details?.missing).toEqual(expect.arrayContaining(["branch.target"]));
+          expect(envelope.next?.[0]).toEqual(expect.arrayContaining(["mstar", "workflow", "delivery-anchors", "--branch-target"]));
+        },
+      },
+      {
+        command: "workflow.lifecycle",
+        scenario: "delivery evidence incomplete: delivery branch",
+        run: async () => {
+          const reviewed = await reviewCompleteWorld();
+          const store = await openStore({ harnessDir: reviewed.harness }, "write");
+          try {
+            store.db.prepare("update execution_workflows set state_json = json_remove(state_json, '$.branch.work') where workflow_id = ?")
+              .run(reviewed.workflow);
+          } finally {
+            store.close();
+          }
+          return executeCommand("workflow.lifecycle", {
+            workflow: reviewed.workflow, status: "completed", reason: "fixture close", harness: reviewed.harness,
+          }, reviewed.ctx);
+        },
+        assert: (envelope) => {
+          expect(envelope).toMatchObject({
+            code: "coordination.invalid-transition", details: { code: "PHASE6_DELIVERY_EVIDENCE_INCOMPLETE" },
+          });
+          expect(envelope.details?.missing).toEqual(expect.arrayContaining(["branch.work"]));
+          expect(envelope.next?.[0]).toEqual(expect.arrayContaining(["mstar", "workflow", "delivery-anchors", "--branch-work"]));
+        },
+      },
+      {
+        command: "workflow.lifecycle",
+        scenario: "delivery evidence incomplete: completion policy",
+        run: async () => {
+          const harnessDir = await harness();
+          await activateCollaboration(harnessDir);
+          const ctx = { ...sessionContext(), cwd: dirname(harnessDir) };
+          const registered = await executeCommand("workflow.register", {
+            workflow: WORKFLOW, planId: PLAN, planTitle: "Anchor plan",
+            planFile: "plans/plan-anchor.md", deliveryKind: "verification/report-only",
+            project: "engine", completionPolicy: "report: plans/plan-anchor-report.md", harness: harnessDir,
+          }, ctx);
+          if (registered.status !== "ok") throw new Error(`fixture: registration failed: ${JSON.stringify(registered)}`);
+          const store = await openStore({ harnessDir }, "write");
+          try {
+            store.db.prepare("update execution_workflows set state_json = json_remove(state_json, '$.completion_policy') where workflow_id = ?")
+              .run(WORKFLOW);
+          } finally {
+            store.close();
+          }
+          await bindIn(harnessDir, WORKFLOW, ctx);
+          await stepToReview(harnessDir, WORKFLOW);
+          const files = writeEvidenceFiles(harnessDir);
+          const completed = await executeCommand("plan.complete", {
+            workflow: WORKFLOW, plan: PLAN, harness: harnessDir, operation: "nav-close-policy",
+            evidence: {
+              qc: { decision: "Approve", reports: [files.qc], consolidated: files.consolidated },
+              acceptance: { gate: "pm-acceptance", decision: "pass", report: files.acceptance },
+            },
+          }, ctx);
+          if (completed.status !== "ok") throw new Error(`fixture: plan.complete failed: ${JSON.stringify(completed)}`);
+          return executeCommand("workflow.lifecycle", {
+            workflow: WORKFLOW, status: "completed", reason: "fixture close", harness: harnessDir,
+          }, ctx);
+        },
+        assert: (envelope) => {
+          expect(envelope).toMatchObject({
+            code: "coordination.invalid-transition", details: { code: "PHASE6_DELIVERY_EVIDENCE_INCOMPLETE" },
+          });
+          expect(envelope.details?.missing).toEqual(expect.arrayContaining([expect.stringContaining("completion_policy")]));
+          expect(envelope.next?.[0]).toEqual(expect.arrayContaining(["mstar", "workflow", "lifecycle", "--status", "failed"]));
+        },
+      },
+      {
+        command: "workflow.lifecycle",
+        scenario: "delivery kind unregistered",
+        run: async () => {
+          // see packages/engine/src/workflow.ts (consultDeliveryEvidence reads the registered kind before any row route)
+          const harnessDir = await harness();
+          await insertWorkflow(harnessDir, { id: "wf-kind", status: "running" }, { sessionId: SESSION, state: "active" });
+          const store = await openStore({ harnessDir }, "write");
+          try {
+            store.db.prepare("insert into execution_registry(workflow_id, entry_json) values(?, ?)").run(
+              "wf-kind",
+              JSON.stringify({ id: "wf-kind", type: "plan", started_at: "2026-10-01T00:00:00.000Z", dir: "workflows/wf-kind" }),
+            );
+          } finally {
+            store.close();
+          }
+          return executeCommand("workflow.lifecycle", {
+            workflow: "wf-kind", status: "completed", reason: "fixture close", harness: harnessDir,
+          }, { ...sessionContext(), cwd: dirname(harnessDir) });
+        },
+        assert: (envelope) => {
+          expect(envelope).toMatchObject({
+            code: "coordination.invalid-transition", details: { code: "PHASE6_DELIVERY_KIND_UNREGISTERED" },
+          });
+          expect(envelope.next?.[0]).toEqual(expect.arrayContaining(["mstar", "workflow", "lifecycle", "--status", "failed"]));
+        },
+      },
+      {
+        command: "workflow.evidence",
+        scenario: "active route",
+        run: async () => {
+          const active = await navigationWorld();
+          return executeCommand("workflow.evidence", {
+            workflow: active.workflow, file: writeJson(active.root, "nav-compound.json", { compound: { outcome: "created" } }),
+            harness: active.harness,
+          }, active.ctx);
+        },
+        assert: (envelope) => expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "plan", "show"]),
+      },
+      {
+        command: "workflow.evidence",
+        scenario: "terminal repair on a completed development header",
+        run: async () => {
+          await insertWorkflow(world.harness, {
+            id: "wf-repair-ok", status: "completed", ended_at: "2026-10-01T01:00:00.000Z",
+            delivery_kind: "development", branch: { base: "main", work: "feature/plan-anchor", target: "main" },
+          });
+          return executeCommand("workflow.evidence", terminalEvidence, world.ctx);
+        },
+        assert: (envelope) => {
+          expect(envelope).toMatchObject({ status: "ok" });
+          expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "workflow", "discard"]);
+        },
+      },
+      {
+        command: "workflow.evidence",
+        scenario: "terminal repair on a failed header",
+        run: async () => {
+          await insertWorkflow(world.harness, {
+            id: "wf-repair-failed", status: "failed", ended_at: "2026-10-01T01:00:00.000Z",
+            delivery_kind: "development", branch: { base: "main", work: "feature/plan-anchor", target: "main" },
+          });
+          return executeCommand("workflow.evidence", {
+            ...terminalEvidence, workflow: "wf-repair-failed",
+          }, world.ctx);
+        },
+        assert: (envelope) => {
+          expect(envelope).toMatchObject({ code: "workflow.evidence-terminal-refused", details: { cause: "not-completed" } });
+          expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "workflow", "discard"]);
+        },
+      },
+      {
+        command: "workflow.evidence",
+        scenario: "terminal repair on an unrepairable header",
+        run: async () => {
+          await insertWorkflow(world.harness, {
+            id: "wf-repair-kind", status: "completed", ended_at: "2026-10-01T01:00:00.000Z",
+            delivery_kind: "verification/report-only",
+          });
+          return executeCommand("workflow.evidence", {
+            ...terminalEvidence, workflow: "wf-repair-kind",
+          }, world.ctx);
+        },
+        assert: (envelope) => expect(envelope).toMatchObject({
+          code: "workflow.evidence-terminal-refused", details: { cause: "unrepairable" },
+        }),
+        noNextReason: "no argv supplies a missing delivery kind on terminal history; the store is preserved and escalated",
+      },
+      {
+        command: "workflow.evidence",
+        scenario: "terminal repair on a registered header",
+        run: async () => {
+          const active = await navigationWorld();
+          return executeCommand("workflow.evidence", {
+            workflow: active.workflow, reason: "fixture terminal repair",
+            file: writeJson(active.root, "nav-compound.json", { compound: { outcome: "created" } }), harness: active.harness,
+          }, active.ctx);
+        },
+        assert: (envelope) => {
+          expect(envelope).toMatchObject({ code: "workflow.evidence-terminal-refused", details: { cause: "not-terminal" } });
+          expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "workflow", "evidence"]);
+          expect(envelope.next?.[0]).not.toContain("--reason");
+        },
+      },
+      {
+        command: "workflow.evidence",
+        scenario: "terminal repair with an unexpected member",
+        run: async () => {
+          await insertWorkflow(world.harness, {
+            id: "wf-payload-member", status: "completed", ended_at: "2026-10-01T01:00:00.000Z",
+            delivery_kind: "development", branch: { base: "main", work: "feature/plan-anchor", target: "main" },
+          });
+          return executeCommand("workflow.evidence", {
+            ...terminalEvidence, workflow: "wf-payload-member",
+            file: writeJson(world.root, "nav-unexpected.json", { compound: { outcome: "created" }, extra: "x" }),
+          }, world.ctx);
+        },
+        assert: (envelope) => {
+          expect(envelope).toMatchObject({ code: "workflow.evidence-terminal-refused", details: { cause: "unexpected-member" } });
+          expect(envelope.next?.[0]).toEqual(expect.arrayContaining(["mstar", "workflow", "evidence", "--reason"]));
+        },
+      },
+      {
+        command: "workflow.evidence",
+        scenario: "terminal repair missing its compound",
+        run: async () => {
+          await insertWorkflow(world.harness, {
+            id: "wf-payload-missing", status: "completed", ended_at: "2026-10-01T01:00:00.000Z",
+            delivery_kind: "development", branch: { base: "main", work: "feature/plan-anchor", target: "main" },
+          });
+          return executeCommand("workflow.evidence", {
+            ...terminalEvidence, workflow: "wf-payload-missing",
+            file: writeJson(world.root, "nav-empty.json", {}),
+          }, world.ctx);
+        },
+        assert: (envelope) => {
+          expect(envelope).toMatchObject({ code: "workflow.evidence-terminal-refused", details: { cause: "missing-compound" } });
+          expect(envelope.next?.[0]).toEqual(expect.arrayContaining(["mstar", "workflow", "evidence", "--reason"]));
+        },
+      },
+      {
+        command: "workflow.evidence",
+        scenario: "terminal repair over a recorded compound",
+        run: async () => {
+          await insertWorkflow(world.harness, {
+            id: "wf-payload-recorded", status: "completed", ended_at: "2026-10-01T01:00:00.000Z",
+            delivery_kind: "development", branch: { base: "main", work: "feature/plan-anchor", target: "main" },
+            delivery: { compound: { outcome: "skipped", reason: "fixture recorded" } },
+          });
+          return executeCommand("workflow.evidence", { ...terminalEvidence, workflow: "wf-payload-recorded" }, world.ctx);
+        },
+        assert: (envelope) => {
+          expect(envelope).toMatchObject({
+            code: "workflow.evidence-terminal-refused",
+            details: { cause: "already-recorded", members: ["compound"] },
+          });
+          // see packages/engine/src/execution-discard.ts (promotionGapDisposition):
+          // no replacement document is admissible once compound is recorded; the
+          // recorded evidence is consumed by the discard, never rewritten.
+          expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "workflow", "discard"]);
+        },
+      },
+      {
+        command: "workflow.evidence",
+        scenario: "terminal repair over a recorded optional merge",
+        run: async () => {
+          await insertWorkflow(world.harness, {
+            id: "wf-merge-recorded", status: "completed", ended_at: "2026-10-01T01:00:00.000Z",
+            delivery_kind: "development", branch: { base: "main", work: "feature/plan-anchor", target: "main" },
+            delivery: { merge: { commit: "a".repeat(40) } },
+          });
+          return executeCommand("workflow.evidence", {
+            ...terminalEvidence, workflow: "wf-merge-recorded",
+            // see packages/engine/src/execution-discard.ts (already-recorded members):
+            // compound is the genuinely missing member, and the supplied merge is
+            // the recorded one this payload would overwrite.
+            file: writeJson(world.root, "nav-merge-overwrite.json", { compound: { outcome: "created" }, merge: { commit: "b".repeat(40) } }),
+          }, world.ctx);
+        },
+        assert: (envelope) => {
+          expect(envelope).toMatchObject({
+            code: "workflow.evidence-terminal-refused",
+            details: { cause: "already-recorded", members: ["merge"] },
+          });
+          // see packages/engine/src/execution-discard.ts (already-recorded members):
+          // dropping the recorded optional merge and supplying the missing
+          // compound leaves an admissible repair.
+          expect(envelope.next?.[0]).toEqual(expect.arrayContaining(["mstar", "workflow", "evidence", "--reason"]));
+        },
+      },
+      {
+        command: "workflow.evidence",
+        scenario: "terminal repair over a recorded merge with a remaining promotion gap",
+        run: async () => {
+          await insertWorkflow(world.harness, {
+            id: "wf-merge-gapped", status: "completed", ended_at: "2026-10-01T01:00:00.000Z",
+            delivery_kind: "development", branch: { base: "main", work: "feature/plan-anchor", target: "main" },
+            delivery: { merge: { commit: "a".repeat(40) } },
+          });
+          await insertPlanRow(world.harness, "wf-merge-gapped", "row-todo", "Todo");
+          return executeCommand("workflow.evidence", {
+            ...terminalEvidence, workflow: "wf-merge-gapped",
+            file: writeJson(world.root, "nav-merge-gapped.json", { compound: { outcome: "created" }, merge: { commit: "b".repeat(40) } }),
+          }, world.ctx);
+        },
+        noNextReason: "an unfinished row is history a corrected document cannot fill",
+        assert: (envelope) => {
+          expect(envelope).toMatchObject({
+            code: "workflow.evidence-terminal-refused",
+            details: {
+              cause: "already-recorded",
+              members: ["merge"],
+              promotionGaps: expect.arrayContaining([expect.stringContaining("row-todo")]),
+            },
+          });
+          // see packages/engine/src/execution-discard.ts (already-recorded repairable):
+          // the compound alone would not promote the header, so no payload retry
+          // is advertised and the disposition is preserve-and-escalate.
+          expect(envelope.next).toBeUndefined();
+          expect(String(envelope.details?.recovery ?? "")).toContain("Preserve the execution store");
+        },
+      },
+      {
+        command: "workflow.evidence",
+        scenario: "terminal repair with a stale expected revision",
+        run: async () => {
+          await insertWorkflow(world.harness, {
+            id: "wf-revision", status: "completed", ended_at: "2026-10-01T01:00:00.000Z",
+            delivery_kind: "development", branch: { base: "main", work: "feature/plan-anchor", target: "main" },
+          });
+          return executeCommand("workflow.evidence", { ...terminalEvidence, workflow: "wf-revision", expect: "99" }, world.ctx);
+        },
+        assert: (envelope) => {
+          expect(envelope).toMatchObject({ code: "execution.header-revision-conflict" });
+          expect(envelope.next).toEqual([
+            ["mstar", "status", "validate"],
+            ["mstar", "workflow", "evidence", "--workflow", "wf-revision", "--reason", "<text>", "--file", "<absolute-json>", "--harness", world.harness],
+          ]);
+        },
+      },
+      {
+        command: "workflow.evidence",
+        scenario: "terminal repair with a stale expected revision from a foreign harness",
+        run: async () => {
+          await insertWorkflow(world.harness, {
+            id: "wf-revision-foreign", status: "completed", ended_at: "2026-10-01T01:00:00.000Z",
+            delivery_kind: "development", branch: { base: "main", work: "feature/plan-anchor", target: "main" },
+          });
+          return executeCommand("workflow.evidence", { ...terminalEvidence, workflow: "wf-revision-foreign", expect: "99" },
+            { ...world.ctx, cwd: process.cwd() });
+        },
+        assert: (envelope) => {
+          expect(envelope).toMatchObject({ code: "execution.header-revision-conflict" });
+          // see packages/commands/src/families/navigation.ts (statusRead suppresses a foreign cwd store read)
+          expect(envelope.next).toEqual([[
+            "mstar", "workflow", "evidence", "--workflow", "wf-revision-foreign", "--reason", "<text>", "--file", "<absolute-json>",
+            "--harness", world.harness,
+          ]]);
+        },
+      },
+      {
+        command: "workflow.evidence",
+        scenario: "malformed payload file",
+        run: async () => {
+          const active = await navigationWorld();
+          return executeCommand("workflow.evidence", {
+            workflow: active.workflow, file: writeJson(active.root, "nav-malformed.json", "{"), harness: active.harness,
+          }, active.ctx);
+        },
+        assert: (envelope) => {
+          expect(envelope).toMatchObject({ code: "workflow.evidence.file-malformed" });
+          expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "workflow", "evidence"]);
+        },
+      },
+      {
+        command: "workflow.execution-policy",
+        scenario: "running workflow",
+        run: async () => {
+          const active = await navigationWorld();
+          return executeCommand("workflow.execution-policy", {
+            workflow: active.workflow, file: writeJson(active.root, "nav-policy.json", { plan_parallelism: "serial" }),
+            harness: active.harness,
+          }, active.ctx);
+        },
+        assert: (envelope) => expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "plan", "show"]),
+      },
+      {
+        command: "workflow.execution-policy",
+        scenario: "malformed policy file",
+        run: async () => {
+          const active = await navigationWorld();
+          return executeCommand("workflow.execution-policy", {
+            workflow: active.workflow, file: writeJson(active.root, "nav-malformed.json", "{"), harness: active.harness,
+          }, active.ctx);
+        },
+        assert: (envelope) => {
+          expect(envelope).toMatchObject({ code: "workflow.execution-policy.file-malformed" });
+          expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "workflow", "execution-policy"]);
+        },
+      },
+      {
+        command: "workflow.delivery-anchors",
+        scenario: "running workflow",
+        run: async () => {
+          const active = await navigationWorld();
+          return executeCommand("workflow.delivery-anchors", {
+            workflow: active.workflow, branchWork: "feature/plan-anchor", reason: "fixture anchor repair", harness: active.harness,
+          }, active.ctx);
+        },
+        assert: (envelope) => expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "plan", "show"]),
+      },
+      {
+        command: "workflow.delivery-worktree",
+        scenario: "detached delivery checkout at the creation base",
+        run: async () => {
+          const active = await navigationWorld();
+          const checkout = mkdtempSync(join(tmpdir(), "workflow-delivery-checkout-"));
+          roots.push(checkout);
+          execFileSync("git", ["worktree", "add", "-q", "--detach", checkout, "HEAD"], { cwd: active.root });
+          return executeCommand("workflow.delivery-worktree", {
+            workflow: active.workflow, path: checkout, harness: active.harness,
+          }, active.ctx);
+        },
+        assert: (envelope) => expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "plan", "show"]),
+      },
+      {
+        command: "workflow.compass-ref",
+        scenario: "iteration workflow",
+        run: () => executeCommand("workflow.compass-ref", {
+          workflow: iteration.workflow, compass: "iterations/iter-compass/delivery-compass.md",
+          reason: "fixture compass repair", harness: iteration.harness,
+        }, iteration.ctx),
+        assert: (envelope) => expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "plan", "show"]),
+      },
+      {
+        command: "workflow.phase",
+        scenario: "gate does not produce the requested phase",
+        run: () => executeCommand("workflow.phase", {
+          workflow: WORKFLOW, phase: "Execute",
+          compass: writeJson(world.root, "nav-compass.md", "---\niteration_id: wf-anchor\n---\n"),
+          harness: world.harness,
+        }, world.ctx),
+        assert: (envelope) => expect(envelope.status).toBe("refused"),
+        noNextReason: "the phase gate names its blocking evidence; no argv jumps a phase the compass does not produce",
+      },
+      {
+        command: "workflow.adopt-terminal",
+        scenario: "unregistered running header",
+        run: async () => {
+          await insertWorkflow(world.harness, {
+            id: "wf-adopt-ok", status: "running",
+          });
+          return executeCommand("workflow.adopt-terminal", {
+            workflow: "wf-adopt-ok", reason: "fixture adoption", harness: world.harness,
+          }, world.ctx);
+        },
+        assert: (envelope) => expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "workflow", "reopen"]),
+      },
+      {
+        command: "workflow.adopt-terminal",
+        scenario: "self-settlement refused",
+        run: async () => {
+          await insertWorkflow(world.harness, { id: "wf-adopt-self", status: "running" }, { sessionId: SESSION, state: "active" });
+          return executeCommand("workflow.adopt-terminal", {
+            workflow: "wf-adopt-self", reason: "fixture adoption", harness: world.harness,
+          }, world.ctx);
+        },
+        assert: (envelope) => expect(envelope).toMatchObject({
+          code: "execution.adoption-refused", details: { adoption_refusal: "self-settlement" },
+        }),
+        noNextReason: "only a distinct operator identity can settle the caller's own row, and argv cannot change the caller",
+      },
+      {
+        command: "workflow.reopen",
+        scenario: "ok after a failed close preserves the holder through a bind",
+        run: async () => {
+          const failing = await navigationWorld();
+          await lifecycle(failing, "failed");
+          const input = {
+            workflow: failing.workflow, reason: "fixture reopen", operation: "nav-reopen-replay", harness: failing.harness,
+          };
+          const first = await executeCommand("workflow.reopen", input, failing.ctx);
+          expect(first).toMatchObject({ status: "ok" });
+          const retried = await executeCommand("workflow.reopen", input, failing.ctx);
+          expect(retried.next).toEqual(first.next);
+          return retried;
+        },
+        assert: (envelope) => {
+          expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "plan", "bind"]);
+          expect(JSON.stringify(envelope.next)).not.toContain("session");
+        },
+      },
+      {
+        command: "workflow.reopen",
+        scenario: "completed lifecycle",
+        run: async () => {
+          await insertWorkflow(world.harness, { id: "wf-reopen-completed", status: "completed", ended_at: "2026-10-01T01:00:00.000Z" });
+          return executeCommand("workflow.reopen", {
+            workflow: "wf-reopen-completed", reason: "fixture reopen of a completed lifecycle", harness: world.harness,
+          }, world.ctx);
+        },
+        assert: (envelope) => {
+          expect(envelope).toMatchObject({ code: "workflow.reopen-completed" });
+          expect(envelope.next?.[0]?.slice(0, 5)).toEqual(["mstar", "workflow", "register", "--workflow", "<new-workflow-id>"]);
+        },
+      },
+      {
+        command: "workflow.reopen",
+        scenario: "retired integration anchor",
+        run: async () => {
+          await insertWorkflow(world.harness, {
+            id: "wf-reopen-retired", status: "failed", ended_at: "2026-10-01T01:00:00.000Z",
+            branch: { base: "main", work: "feature/retired", target: "main", integration: { base: "main", target: "main" } },
+          });
+          return executeCommand("workflow.reopen", {
+            workflow: "wf-reopen-retired", reason: "fixture reopen of a retired header", harness: world.harness,
+          }, world.ctx);
+        },
+        assert: (envelope) => {
+          expect(envelope).toMatchObject({ code: "workflow.reopen-retired-anchor" });
+          expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "workflow", "register"]);
+        },
+      },
+      {
+        command: "workflow.reopen",
+        scenario: "paused lifecycle",
+        run: async () => {
+          const paused = await navigationWorld();
+          await lifecycle(paused, "paused");
+          return executeCommand("workflow.reopen", {
+            workflow: paused.workflow, reason: "fixture reopen of a paused lifecycle", harness: paused.harness,
+          }, paused.ctx);
+        },
+        assert: (envelope) => {
+          expect(envelope).toMatchObject({ code: "workflow.reopen-not-terminal", details: { status: "paused" } });
+          expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "workflow", "lifecycle"]);
+        },
+      },
+      {
+        command: "workflow.reopen",
+        scenario: "running lifecycle held by another operator",
+        run: () => executeCommand("workflow.reopen", {
+          workflow: WORKFLOW, reason: "fixture reopen", harness: world.harness,
+        }, otherOperator),
+        assert: (envelope) => {
+          expect(envelope).toMatchObject({ code: "workflow.reopen-not-terminal", details: { status: "running" } });
+          expect(envelope.next?.[0]).toEqual(expect.arrayContaining(["mstar", "session", "recover", "--prior-session", SESSION]));
+          expect(envelope.next?.[0]).not.toContain("bind");
+        },
+      },
+      {
+        command: "workflow.reopen",
+        scenario: "running lifecycle whose seat cannot be read",
+        run: async () => {
+          const damaged = await navigationWorld();
+          const store = await openStore({ harnessDir: damaged.harness }, "write");
+          try {
+            const now = new Date().toISOString();
+            store.db.prepare("insert into execution_workflows(workflow_id, revision, creator_session_id, state_json, created_at, updated_at) values('wf-damaged-nav', 1, null, ?, ?, ?)")
+              .run(JSON.stringify({ status: "running" }), now, now);
+            store.db.prepare("insert into execution_registry(workflow_id, entry_json) values('wf-damaged-nav', 'not-json')").run();
+          } finally {
+            store.close();
+          }
+          return executeCommand("workflow.reopen", {
+            workflow: damaged.workflow, reason: "fixture reopen", harness: damaged.harness,
+          }, damaged.ctx);
+        },
+        assert: (envelope) => expect(envelope).toMatchObject({ code: "workflow.reopen-not-terminal" }),
+        noNextReason: "a failed authority read proves neither a free seat nor a holder, so no bind or recovery is lawful",
+      },
+      {
+        command: "workflow.reopen",
+        scenario: "malformed attestation document",
+        run: async () => {
+          const failing = await navigationWorld();
+          await lifecycle(failing, "failed");
+          return executeCommand("workflow.reopen", {
+            workflow: failing.workflow, reason: "fixture reopen",
+            attestation: writeJson(failing.root, "nav-attestation.json", "{"), harness: failing.harness,
+          }, failing.ctx);
+        },
+        assert: (envelope) => {
+          expect(envelope).toMatchObject({ code: "workflow.reopen.attestation-malformed" });
+          expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "workflow", "reopen"]);
+        },
+      },
+      {
+        command: "workflow.reopen",
+        scenario: "unreadable attestation document",
+        run: async () => {
+          const failing = await navigationWorld();
+          await lifecycle(failing, "failed");
+          return executeCommand("workflow.reopen", {
+            workflow: failing.workflow, reason: "fixture reopen",
+            attestation: join(failing.root, "nav-missing-attestation.json"), harness: failing.harness,
+          }, failing.ctx);
+        },
+        assert: (envelope) => {
+          expect(envelope).toMatchObject({ status: "refused" });
+          expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "workflow", "reopen"]);
+        },
+      },
+      {
+        command: "workflow.discard",
+        scenario: "running workflow",
+        run: async () => {
+          const active = await navigationWorld();
+          return executeCommand("workflow.discard", {
+            workflow: active.workflow, reason: "fixture discard", harness: active.harness,
+          }, active.ctx);
+        },
+        assert: (envelope) => {
+          expect(envelope).toMatchObject({ code: "workflow.discard-not-terminal" });
+          expect(envelope.next?.[0]?.slice(0, 4)).toEqual(["mstar", "status", "workflow-close", "--workflow"]);
+        },
+      },
+      {
+        command: "workflow.discard",
+        scenario: "ok from the store's own root",
+        run: async () => {
+          const world2 = await navigationWorld();
+          await lifecycle(world2, "failed");
+          return executeCommand("workflow.discard", {
+            workflow: world2.workflow, reason: "fixture discard", operation: "nav-discard-local", harness: world2.harness,
+          }, world2.ctx);
+        },
+        assert: (envelope) => {
+          expect(envelope).toMatchObject({ status: "ok" });
+          expect(envelope.next).toEqual([["mstar", "status", "validate"]]);
+        },
+      },
+      {
+        command: "workflow.discard",
+        scenario: "ok from an invocation outside the store root",
+        run: async () => {
+          const world3 = await navigationWorld();
+          await lifecycle(world3, "failed");
+          return executeCommand("workflow.discard", {
+            workflow: world3.workflow, reason: "fixture discard", operation: "nav-discard-foreign", harness: world3.harness,
+          }, { ...world3.ctx, cwd: process.cwd() });
+        },
+        assert: (envelope) => expect(envelope).toMatchObject({ status: "ok" }),
+        noNextReason: "no store-addressed read exists for a separately named harness: `status validate` declares no --harness",
+      },
+      {
+        command: "workflow.discard",
+        scenario: "header already discarded",
+        run: async () => {
+          const world4 = await navigationWorld();
+          await lifecycle(world4, "failed");
+          expect(await executeCommand("workflow.discard", {
+            workflow: world4.workflow, reason: "fixture discard", operation: "nav-discard-first", harness: world4.harness,
+          }, world4.ctx)).toMatchObject({ status: "ok" });
+          return executeCommand("workflow.discard", {
+            workflow: world4.workflow, reason: "fixture discard again", operation: "nav-discard-again", harness: world4.harness,
+          }, world4.ctx);
+        },
+        assert: (envelope) => expect(envelope).toMatchObject({ code: "workflow.discard-unknown" }),
+        noNextReason: "the deleted header has no address; an identical retry replays its receipt and no other argv removes it again",
+      },
+      {
+        command: "workflow.discard",
+        scenario: "completed header missing its delivery block",
+        run: async () => {
+          await insertWorkflow(world.harness, {
+            id: "wf-promotion", status: "completed", ended_at: "2026-10-01T01:00:00.000Z",
+            delivery_kind: "development", branch: { base: "main", work: "feature/plan-anchor", target: "main" },
+          });
+          return executeCommand("workflow.discard", {
+            workflow: "wf-promotion", reason: "fixture discard", harness: world.harness,
+          }, world.ctx);
+        },
+        assert: (envelope) => {
+          expect(envelope).toMatchObject({ code: "workflow.discard-promotion-missing" });
+          expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "workflow", "evidence"]);
+        },
+      },
+      {
+        command: "workflow.discard",
+        scenario: "a prepared composite operation",
+        run: async () => {
+          const active = await navigationWorld();
+          await lifecycle(active, "failed");
+          await insertPreparedComposite(active.harness, active.workflow, "op-nav-prepared");
+          return executeCommand("workflow.discard", {
+            workflow: active.workflow, reason: "fixture discard", harness: active.harness,
+          }, active.ctx);
+        },
+        assert: (envelope) => {
+          expect(envelope).toMatchObject({ code: "workflow.discard-composite-open" });
+          expect(envelope.next?.[0]).toEqual(expect.arrayContaining([
+            "mstar", "store", "composite-abandon", "--operation", "op-nav-prepared",
+          ]));
+        },
+      },
+      {
+        command: "workflow.discard",
+        scenario: "stale header revision",
+        run: async () => {
+          const active = await navigationWorld();
+          await lifecycle(active, "failed");
+          return executeCommand("workflow.discard", {
+            workflow: active.workflow, reason: "fixture discard", expect: "99", harness: active.harness,
+          }, active.ctx);
+        },
+        assert: (envelope) => {
+          expect(envelope).toMatchObject({ code: "execution.header-revision-conflict" });
+          expect(envelope.next?.[0]).toEqual(expect.arrayContaining([
+            "mstar", "workflow", "discard", "--workflow", WORKFLOW, "--reason", "<text>", "--harness",
+          ]));
+          expect(envelope.next?.[0]).not.toContain("--expect");
+        },
+      },
+    ];
+
+    // The guard owns the inventory: an owned command with no row, or a required
+    // branch whose row was removed, fails here rather than only checking the
+    // rows a change happened to supply.
+    // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md
+    const requiredBranches: ReadonlyArray<readonly [string, string]> = [
+      ["workflow.register", "anonymous caller"],
+      ["workflow.register", "identified caller"],
+      ["workflow.register", "title constrained by the plan document"],
+      ["workflow.register", "root token from another revision"],
+      ["workflow.register", "root token from another revision from a foreign harness"],
+      ["workflow.lifecycle", "running to paused"],
+      ["workflow.lifecycle", "running to failed"],
+      ["workflow.lifecycle", "running to stopped"],
+      ["workflow.lifecycle", "close before its rows are Done"],
+      ["workflow.lifecycle", "delivery evidence incomplete: compound"],
+      ["workflow.lifecycle", "delivery evidence incomplete: branch anchor"],
+      ["workflow.lifecycle", "delivery evidence incomplete: delivery branch"],
+      ["workflow.lifecycle", "delivery evidence incomplete: completion policy"],
+      ["workflow.lifecycle", "delivery kind unregistered"],
+      ["workflow.evidence", "active route"],
+      ["workflow.evidence", "terminal repair on a completed development header"],
+      ["workflow.evidence", "terminal repair on a failed header"],
+      ["workflow.evidence", "terminal repair on an unrepairable header"],
+      ["workflow.evidence", "terminal repair on a registered header"],
+      ["workflow.evidence", "terminal repair with an unexpected member"],
+      ["workflow.evidence", "terminal repair missing its compound"],
+      ["workflow.evidence", "terminal repair over a recorded compound"],
+      ["workflow.evidence", "terminal repair over a recorded optional merge"],
+      ["workflow.evidence", "terminal repair over a recorded merge with a remaining promotion gap"],
+      ["workflow.evidence", "terminal repair with a stale expected revision"],
+      ["workflow.evidence", "terminal repair with a stale expected revision from a foreign harness"],
+      ["workflow.evidence", "malformed payload file"],
+      ["workflow.execution-policy", "running workflow"],
+      ["workflow.execution-policy", "malformed policy file"],
+      ["workflow.delivery-anchors", "running workflow"],
+      ["workflow.delivery-worktree", "detached delivery checkout at the creation base"],
+      ["workflow.compass-ref", "iteration workflow"],
+      ["workflow.phase", "gate does not produce the requested phase"],
+      ["workflow.adopt-terminal", "unregistered running header"],
+      ["workflow.adopt-terminal", "self-settlement refused"],
+      ["workflow.reopen", "ok after a failed close preserves the holder through a bind"],
+      ["workflow.reopen", "completed lifecycle"],
+      ["workflow.reopen", "retired integration anchor"],
+      ["workflow.reopen", "paused lifecycle"],
+      ["workflow.reopen", "running lifecycle held by another operator"],
+      ["workflow.reopen", "running lifecycle whose seat cannot be read"],
+      ["workflow.reopen", "malformed attestation document"],
+      ["workflow.reopen", "unreadable attestation document"],
+      ["workflow.discard", "running workflow"],
+      ["workflow.discard", "ok from the store's own root"],
+      ["workflow.discard", "ok from an invocation outside the store root"],
+      ["workflow.discard", "header already discarded"],
+      ["workflow.discard", "completed header missing its delivery block"],
+      ["workflow.discard", "a prepared composite operation"],
+      ["workflow.discard", "stale header revision"],
+    ];
+    const ownedCommands = getWorkflowCommandDefinitions()
+      .map(({ id }) => id)
+      .filter((id) => id.startsWith("workflow."));
+    expect(ownedCommands.filter((id) => !rows.some((row) => row.command === id)), "workflow commands with no navigation row").toEqual([]);
+    const covered = new Set(rows.map((row) => `${row.command} / ${row.scenario}`));
+    expect(
+      requiredBranches.map(([command, scenario]) => `${command} / ${scenario}`).filter((label) => !covered.has(label)),
+      "workflow branches with no navigation row",
+    ).toEqual([]);
+
+
+    const missing: string[] = [];
+    const envelopes: CommandEnvelope<unknown>[] = [];
+    for (const row of rows) {
+      const label = `${row.command} / ${row.scenario}`;
+      const envelope = await row.run();
+      envelopes.push(envelope);
+      const next = envelope.next;
+      if (row.noNextReason === undefined) {
+        if (next === undefined || next.length === 0) missing.push(label);
+        for (const argv of next ?? []) {
+          expect(argv.length, label).toBeGreaterThan(0);
+          expect(argv[0], label).toBe("mstar");
+        }
+      } else if (next !== undefined) {
+        missing.push(`${label} (unexpected next: ${row.noNextReason})`);
+      }
+    }
+    expect(missing, "workflow branches without a lawful continuation").toEqual([]);
+    for (const [index, row] of rows.entries()) row.assert?.(envelopes[index]!);
+  }, 240000);
 });
 
 describe("workflow.evidence — the published iteration close-delta payload", () => {

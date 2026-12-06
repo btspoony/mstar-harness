@@ -1,6 +1,6 @@
 import { engineErrorFacts } from "./family-refusal.js";
 import { refusalEnvelope } from "../envelope.js";
-import { addMilestone, assignIssueMilestone, queryMilestones, resolveProcessHarnessDir, updateMilestone, withStoreRead, type MilestonePatch, type MutationContext, type StoreContext } from "@mstar-harness/engine";
+import { addMilestone, assignIssueMilestone, classifyUnexpectedCommandError, queryMilestones, resolveProcessHarnessDir, updateMilestone, withStoreRead, type MilestonePatch, type MutationContext, type StoreContext } from "@mstar-harness/engine";
 import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
@@ -27,6 +27,13 @@ export function failure(id: string, error: unknown): CommandEnvelope<never> {
       ? "Verify the issue and milestone ids and the issue/store revisions the request was planned against, then retry as the project-manager seat. Run mstar milestone assign --project project-id --issue issue-id --id milestone-id --reason reason --expect-issue 0 --expect-store 0 --operation retry-id --actor project-manager, or pass --clear instead of --id to unassign."
         : "Select the existing milestone project and retry the requested read.";
   if (error instanceof UsageError) return refusalEnvelope({ command: id, status: "usage", code: "usage", exitCode: 2, message, details: { operation: id }, recovery: fallbackRecovery });
+  if (code === undefined) {
+    return {
+      version: 1, command: id, status: "error", code: `${id}.internal-error`, exitCode: 1, message,
+      details: { operation: id },
+      ...classifyUnexpectedCommandError({ command: id, error }),
+    };
+  }
   const engineRecovery = code === "milestone.invalid-input" && recovery === undefined ? invalidInputRecovery : recovery;
   return refusalEnvelope({ command: id, status: "refused", code: code ?? `${id}.internal-error`, exitCode: 1, message, details: { operation: id, ...details }, recovery: engineRecovery ?? fallbackRecovery });
 }

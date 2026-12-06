@@ -1,0 +1,78 @@
+import { describe, expect, test } from "bun:test";
+import type { CommandDefinition } from "@mstar-harness/commands";
+import { z } from "zod";
+import { validateCommandOutcome } from "./outcome.js";
+
+const definition = { id: "plan.bind", output: z.object({}) } as unknown as CommandDefinition;
+
+describe("MCP outcome republishing", () => {
+  test("preserves top-level navigation and failure facts while rebuilding a refusal", () => {
+    const next = [["mstar", "plan", "show", "--plan", "plan-1"]];
+    const outcome = validateCommandOutcome(definition, {
+      version: 1, command: "plan.bind", status: "refused", code: "plan.stale", exitCode: 1,
+      message: "stale plan", next,
+      category: "state", cause: "plan.stale", commitState: "none", retryable: true, diagnosticId: "diag-1",
+      details: { helpRoute: "mstar plan bind --help", recovery: "Run mstar plan show." },
+    });
+    expect(outcome.next).toEqual(next);
+    expect(outcome).toMatchObject({ category: "state", cause: "plan.stale", commitState: "none", retryable: true, diagnosticId: "diag-1" });
+    expect(outcome.details ?? {}).not.toHaveProperty("next");
+    expect(outcome.message).toContain("Next: mstar plan show --plan plan-1");
+  });
+
+  test("preserves a usage refusal's top-level navigation and facts", () => {
+    const next = [["mstar", "plan", "bind", "--workflow", "workflow-1"]];
+    const outcome = validateCommandOutcome(definition, {
+      version: 1, command: "plan.bind", status: "usage", code: "command.invalid-input", exitCode: 2,
+      message: "invalid input", next, category: "input", cause: "plan.invalid-input", commitState: "none",
+      retryable: true, diagnosticId: "diag-2",
+      details: { helpRoute: "mstar plan bind --help" },
+    });
+    expect(outcome.status).toBe("usage");
+    expect(outcome.next).toEqual(next);
+    expect(outcome).toMatchObject({ category: "input", cause: "plan.invalid-input", diagnosticId: "diag-2" });
+    expect(outcome.details ?? {}).not.toHaveProperty("next");
+  });
+
+  test("never reads or writes details.next", () => {
+    const outcome = validateCommandOutcome(definition, {
+      version: 1, command: "plan.bind", status: "refused", code: "plan.stale", exitCode: 1,
+      message: "stale plan", details: { next: [["mstar", "plan", "show"]], helpRoute: "mstar plan bind --help" },
+    });
+    expect(outcome).not.toHaveProperty("next");
+    expect(outcome.details ?? {}).not.toHaveProperty("next");
+    expect(outcome.message).not.toContain("Next:");
+  });
+
+  test("publishes the classifier's explicit empty cause unchanged", () => {
+    // The taxonomy preserves an explicit empty causal string; MCP's failure
+    // validation must not turn that supported outcome into a thrown error.
+    // see packages/engine/src/error-taxonomy.ts (classifyUnexpectedCommandError)
+    const outcome = validateCommandOutcome(definition, {
+      version: 1, command: "plan.bind", status: "error", code: "command.internal", exitCode: 1,
+      message: "unexpected failure",
+      category: "internal", cause: "", commitState: "unknown", retryable: false, diagnosticId: "diag-empty",
+    });
+    expect(outcome).toMatchObject({
+      status: "error", code: "command.internal", category: "internal", cause: "",
+      commitState: "unknown", retryable: false, diagnosticId: "diag-empty",
+    });
+  });
+
+  test("drops a retired nested next from an error outcome without promoting it", () => {
+    const next = [["mstar", "plan", "show", "--plan", "plan-1"]];
+    const outcome = validateCommandOutcome(definition, {
+      version: 1, command: "plan.bind", status: "error", code: "command.internal", exitCode: 1,
+      message: "unexpected failure", next,
+      category: "internal", cause: "command.internal", commitState: "unknown", retryable: false, diagnosticId: "diag-3",
+      details: { next: [["mstar", "plan", "bind"]], parser: "engine" },
+    });
+    expect(outcome.status).toBe("error");
+    expect(outcome.next).toEqual(next);
+    expect(outcome).toMatchObject({
+      category: "internal", cause: "command.internal", commitState: "unknown", retryable: false, diagnosticId: "diag-3",
+    });
+    expect(outcome.details ?? {}).not.toHaveProperty("next");
+    expect(outcome.details).toMatchObject({ parser: "engine" });
+  });
+});

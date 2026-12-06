@@ -176,8 +176,6 @@ async function makeFixture(): Promise<Fixture> {
     [
       "plan",
       "bind",
-      "--execution",
-      "--coordinator",
       "--workflow",
       WORKFLOW_ID,
       "--expect",

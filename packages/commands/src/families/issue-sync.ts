@@ -11,6 +11,7 @@ import {
   identityConflict,
   ingestRecords,
   isOlderInstant,
+  classifyUnexpectedCommandError,
   openCollaborationStore,
   PUSH_DIRECTION,
   planPushItem,
@@ -194,6 +195,14 @@ function failure(id: string, error: unknown): CommandEnvelope<never> {
   }
   const facts = engineErrorFacts(error);
   const code = facts.code ?? id + ".internal-error";
+  if (facts.code === undefined) {
+    return {
+      version: 1, command: id, status: "error", code, exitCode: 1,
+      message: error instanceof Error ? error.message : String(error),
+      details: { operation: id, ...facts.details },
+      ...classifyUnexpectedCommandError({ command: id, error }),
+    };
+  }
   // shortcut: the recovery below is chosen at runtime (the engine's own text, then
   // this family's per-code RECOVERY map); the refusal prover evaluates only literal,
   // conditional, `??`/`||` over provable arms, const bindings and declared helpers, so

@@ -475,10 +475,20 @@ describe("MCP session identity", () => {
     const base = context(fixture.root);
     const trusted = trustingContext(base);
     const bound = await registeredMcpCall("plan.bind", {
-      execution: true, coordinator: true, workflow, harness: fixture.harness, expect: token,
+      workflow, harness: fixture.harness, expect: token,
       operation: "bind-recorded-owner", sessionId: owner.sessionId,
     }, base, trusted);
     expect(bound.status).toBe("ok");
+    // see packages/commands/src/families/navigation.ts (scopedArgv): the accepted
+    // request-scoped identity survives into the CLI continuation, so a shell with
+    // no ambient identity runs the receipt unchanged but for the plan placeholder.
+    const receipt = bound.next?.[0] ?? [];
+    expect(receipt).toEqual(expect.arrayContaining(["--session-id", owner.sessionId, "--harness", fixture.harness]));
+    const followed = await runCli(
+      receipt.slice(1).map((token) => (token === "<plan-id>" ? plan : token)),
+      context(fixture.root),
+    );
+    expect(followed).toMatchObject({ status: "ok", command: "plan.show" });
     const sessionRef = encodeExecutionSessionRef({
       storeId: fixture.authority.storeId, epoch: fixture.authority.epoch,
       workflowId: workflow, role: "coordinator", sessionId: owner.sessionId,

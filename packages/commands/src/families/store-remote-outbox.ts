@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
   SddScriptError,
+  classifyUnexpectedCommandError,
   abandonRemoteIntent,
   dispatchRemoteIntent,
   prepareRemoteResolution,
@@ -63,6 +64,13 @@ function refused(id: string, error: unknown): CommandEnvelope<never> {
     : undefined;
   if (error instanceof SddScriptError) {
     return refusalEnvelope({ command: id, status: "usage", code: "usage", exitCode: 2, message });
+  }
+  if (code === `${id}.internal-error`) {
+    return {
+      version: 1, command: id, status: "error", code, exitCode: 1, message,
+      ...(details === undefined ? {} : { details }),
+      ...classifyUnexpectedCommandError({ command: id, error }),
+    };
   }
   return refusalEnvelope({
     command: id,
