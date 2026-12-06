@@ -30,7 +30,7 @@ The plan's last task runs on the accepted source head — the commit review and 
 
 **Head handoff.** The handoff is publisher-owned and sits outside this task, before PR creation. PM Acceptance observes the accepted source head; the first publishable head can differ after an iteration delivery merge, a post-`Done` compound commit, or a further layer advance. The publisher reconciles the capture's ref with that head: unchanged verified build inputs keep the original capture and record its applicability; changed inputs recapture only the affected scenarios on the new head through this task's steps in a fresh carrier and refresh the prepared section. A capture is never relabeled.
 
-**Hotfix.** Owner-confirmed `visual-e2e` work does not enter the compressed hotfix lane and never opens a draft ahead of the ordinary route: it completes this task on the accepted source head, then follows review/acceptance, `Done`, compound, the publisher's head handoff, and PR delivery. Immediate draft creation belongs only to the compressed route.
+**Hotfix.** Owner-confirmed `visual-e2e` work never enters the compressed hotfix lane or opens a draft ahead of the ordinary route. A standalone hotfix completes this task on the accepted source head, then follows review/acceptance, `Done`, compound, the publisher's head handoff, and its own PR delivery. An iteration-owned hotfix keeps layer delivery: it creates no separate target PR, and its evidence — fresh carrier, read-back, updated section — is ready before the layer ref is published, with the publisher handoff applied to that layer head. Immediate draft creation belongs only to the compressed route.
 
 ## Delivery tail (after the PR exists)
 

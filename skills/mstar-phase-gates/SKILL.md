@@ -102,7 +102,7 @@ per-plan Done 是 per-plan 的闭环终点；compound 是每个 **development pl
 
 ## Hotfix 例外
 
-**热修通道（hotfix lane）**：既有分支上的几行修复走既有压缩路径 —— 先做一次最小的 workflow/plan 注册，再落修复与 PR；预 PR 的完整仪式（任务分解、QC tri）不欠。owner 确认的 `visual-e2e` 前端修复**不进入**此压缩路径（立即开 draft 仅属压缩路径），按普通 standalone 发布顺序执行：accepted source head 上的最终取证 → 验收 → `Done` → compound → publisher 的 head reconciliation → PR。gets / skips / owed 与证据要求 → **`references/playbook-vs-hotfix.md`** § Hotfix 例外（full）；模式契约 → **`references/ui-verification-mode.md`** § Hotfix。
+**热修通道（hotfix lane）**：既有分支上的几行修复走既有压缩路径 —— 先做一次最小的 workflow/plan 注册，再落修复与 PR；预 PR 的完整仪式（任务分解、QC tri）不欠。owner 确认的 `visual-e2e` 前端修复**不进入**此压缩路径（立即开 draft 仅属压缩路径）：standalone 修复按普通 standalone 发布顺序执行（accepted source head 取证 → 验收 → `Done` → compound → publisher head reconciliation → 自己的 target PR）；iteration 修复**不另开 target PR**，并入该迭代 layer ref 随层交付，取证须在该 layer 发布前就绪。gets / skips / owed 与证据要求 → **`references/playbook-vs-hotfix.md`** § Hotfix 例外（full）；模式契约 → **`references/ui-verification-mode.md`** § Hotfix。
 
 ## 最小证据要求
 
