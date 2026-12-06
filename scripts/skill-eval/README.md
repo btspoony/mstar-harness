@@ -99,7 +99,12 @@ the affected unit or report total `null`, with coverage counts and a reason in
   including composed properties, descriptor defaults, `mcpInputOverrides`,
   published required fields and unpinned root requirements. Raw descriptor
   inputs are not the measured surface. CLI-only commands and family internals
-  are excluded.
+  are excluded. The measurement is taken from the command definitions loaded by
+  the running evaluator, so it records its source as `source{commit,dirty}`: the
+  full commit of the checkout that supplied them, and whether that worktree
+  differed from the commit. A dirty source is still recorded because it explains
+  why the count may not reproduce from the commit alone; prepare refuses (exit
+  2, nothing written) when the source cannot be established.
 
 Both are static model-facing surface indicators. Neither proves how many bytes
 or tokens the model actually loaded.
@@ -153,8 +158,8 @@ observed identity, and do not claim a token delta when a defensible
 - Resolves **manifest v2**: pinned full-SHA source refs, CLI identity, config
   hash (including `usageBasis`), per-arm skill/reference closure hashes
   (`sha256`) and byte counts, per-case fixture and integrity hashes, a published
-  folded MCP tool-schema byte measurement, and a **heldout digest frozen before
-  any tuning**.
+  folded MCP tool-schema byte measurement with its source checkout, and a
+  **heldout digest frozen before any tuning**.
 - **Closure scope (C-W3):** the per-arm closure is the complete reachable
   skill/reference closure of the pinned ref — `git ls-tree -r` over
   `skills/` **plus** the repo-root `AGENTS.md` and `commands/` surfaces skill
@@ -165,10 +170,13 @@ observed identity, and do not claim a token delta when a defensible
 - Materializes case fixtures **only** under the disposable root
   `<repoRoot>/.tmp/skill-eval/` (gitignored). Real main/control checkouts are
   never a write target; symlink escapes are rejected.
-- Performs **zero model calls**. The only production subprocess is read-only
-  git (`git ls-tree -r -z <sha> -- AGENTS.md commands skills` +
-  `git cat-file blob`), routed through a single injected exec seam so tests
-  can spy on it (spy count = 0 in the prepare suite).
+- Performs **zero model calls**. The production subprocesses are read-only
+  git: `git ls-tree -r -z <sha> -- AGENTS.md commands skills` + `git cat-file
+  blob` for the closures, and `git rev-parse --verify HEAD` + `git
+  --no-optional-locks status --porcelain --untracked-files=normal` for the
+  `toolSchemaBytes` source. All are routed through a single injected exec seam
+  so tests can spy on it (spy count = 0 in the prepare suite); the
+  measurement-source reader is also injectable for callers without a checkout.
 
 Exit codes (Spec A1): `0` = immutable manifest + fixtures written; `2` =
 invalid config/cases/target, nothing written anywhere (validation, including
@@ -316,7 +324,8 @@ SHAs only — branch names / HEAD / short SHAs are rejected as mutable refs),
 `cli{path,version,helpHash}`, `requestedModel`/`observedModel` (null + reason
 when unavailable — never invented), `configHash` (sha256 over runner-owned
 nonsecret config fields, including `usageBasis`), `casesHash`,
-`usageBasis`, `toolSchemaBytes{bytes,basis}`, `ambient{status,evidence}`,
+`usageBasis`, `toolSchemaBytes{bytes,basis,source{commit,dirty}}`,
+`ambient{status,evidence}`,
 `variants[{id,sourceRef,closure:[{path,sha256,bytes}],closureBytes}]`
 (`baseline` and `candidate` resolved from their own refs; `minimal` has an
 empty closure and derives from the candidate ref), `cases[]` (id, route,
