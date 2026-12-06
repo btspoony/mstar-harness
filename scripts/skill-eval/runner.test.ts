@@ -37,6 +37,7 @@ import {
   DEV_CASES_PER_ROUTE,
   HELDOUT_CASES_PER_ROUTE,
   makeGitSourceTreeReader,
+  makeGitMeasurementSourceReader,
   MANIFEST_SCHEMA_VERSION,
   measureFoldedToolSchemaBytes,
   MEASURED_CONNECTION_BASIS,
@@ -196,6 +197,9 @@ function makeSubprocessSpy(): { exec: ExecArgv; readonly calls: number } {
   };
 }
 
+const MEASUREMENT_SOURCE = { commit: "c".repeat(40), dirty: false } as const;
+const readMeasurementSource = async () => MEASUREMENT_SOURCE;
+
 function setupMemory(): ReturnType<typeof memoryIo> {
   const mem = memoryIo();
   mem.files.set(resolve("/cfg/config.json"), JSON.stringify(testConfig));
@@ -211,6 +215,7 @@ function prepareArgs(mem: ReturnType<typeof memoryIo>, spy: { exec: ExecArgv }, 
     repoRoot: REPO_ROOT,
     io: mem.io,
     readSourceTree: memReader,
+    readMeasurementSource,
     exec: spy.exec,
     ...overrides,
   } as Parameters<typeof prepareManifest>[0];
@@ -617,6 +622,7 @@ describe("folded tool schema measurement", () => {
     expect(result.manifest!.toolSchemaBytes).toEqual({
       bytes: publishedBytes,
       basis: "mcp-folded-family-tools",
+      source: MEASUREMENT_SOURCE,
     });
 
     // F-005: raw descriptor inputs lose the published defaults, overrides and
@@ -630,6 +636,57 @@ describe("folded tool schema measurement", () => {
       })),
     );
     expect(publishedBytes).not.toBe(measureFoldedToolSchemaBytes(raw.map(publishedTriple)));
+  });
+
+  test("prepare records the checkout that supplied the schema measurement", async () => {
+    const source = { commit: "d".repeat(40), dirty: true };
+    const result = await prepareManifest(
+      prepareArgs(setupMemory(), makeSubprocessSpy(), { readMeasurementSource: async () => source }),
+    );
+    expect(result.exit).toBe(0);
+    expect(result.manifest!.toolSchemaBytes.source).toEqual(source);
+  });
+
+  test("prepare refuses when the schema measurement source cannot be established", async () => {
+    const mem = setupMemory();
+    const result = await prepareManifest(
+      prepareArgs(mem, makeSubprocessSpy(), {
+        readMeasurementSource: async () => {
+          throw new Error("fatal: not a git repository");
+        },
+      }),
+    );
+    expect(result.exit).toBe(2);
+    expect(result.errors.join("\n")).toContain("tool-schema measurement source");
+    expect(mem.writes).toHaveLength(0);
+  });
+});
+
+describe("measurement source reader (git argv parsing)", () => {
+  test("resolves the commit and reports worktree dirtiness", async () => {
+    const commit = "e".repeat(40);
+    const calls: { file: string; args: string[] }[] = [];
+    const exec = async (file: string, args: readonly string[]) => {
+      calls.push({ file, args: [...args] });
+      if (args.includes("rev-parse")) return { stdout: Buffer.from(`${commit}\n`) };
+      return { stdout: Buffer.from(" M packages/cli/src/mcp/register.ts\n") };
+    };
+
+    expect(await makeGitMeasurementSourceReader("/repo", exec)()).toEqual({ commit, dirty: true });
+    expect(calls.map((call) => call.file)).toEqual(["git", "git"]);
+    expect(calls[1]!.args).toContain("--no-optional-locks");
+    expect(calls[1]!.args).toContain("--porcelain");
+  });
+
+  test("accepts a clean worktree and rejects a non-commit rev-parse value", async () => {
+    const commit = "f".repeat(40);
+    const clean = async (_file: string, args: readonly string[]) => ({
+      stdout: Buffer.from(args.includes("rev-parse") ? `${commit}\n` : ""),
+    });
+    expect(await makeGitMeasurementSourceReader("/repo", clean)()).toEqual({ commit, dirty: false });
+
+    const dirtyName = async () => ({ stdout: Buffer.from("HEAD\n") });
+    await expect(makeGitMeasurementSourceReader("/repo", dirtyName)()).rejects.toThrow(/40-hex commit id/);
   });
 });
 
@@ -872,6 +929,7 @@ async function preparedRunDir(): Promise<{ io: ReturnType<typeof memoryRunnerIo>
     repoRoot: REPO_ROOT,
     io,
     readSourceTree: memReader,
+    readMeasurementSource,
     exec: makeSubprocessSpy().exec,
   });
   if (result.exit !== 0 || !result.manifest) throw new Error(`test setup: prepare failed: ${result.errors.join("; ")}`);
@@ -1165,7 +1223,6 @@ describe("Task 2: attributable token and friction observations (synthetic)", () 
       { line: 1, eventId: "evt_1", usage: { input_tokens: 100, cached_input_tokens: 40, output_tokens: 20, reasoning_output_tokens: 5 } },
     ];
     expect(aggregateUsage(events, "per_turn").totals?.totalTokens).toBe(120);
- // A runtime value outside the enum has no attribution branch: it must not sum.
     for (const basis of ["unknown", "cumulative", JSON.parse('"per-turn"') as UsageBasis]) {
       const result = aggregateUsage(events, basis);
       expect(result.totals).toBeNull();
@@ -1234,7 +1291,6 @@ describe("Task 2: attributable token and friction observations (synthetic)", () 
 
   test("repeated shell-wrapped reads classify through the documented wrapper", async () => {
     const { io, manifest } = await preparedRunDir();
-    // Real round-1 smoke shape: command_execution with a string shell wrapper.
     const shellRead = `/bin/zsh -lc "sed -n '1,240p' skills/demo/SKILL.md"`;
     const spawn = syntheticSpawn(io, (req) => {
       const caseId = caseIdFromCwd(manifest, req.cwd);
@@ -1254,6 +1310,41 @@ describe("Task 2: attributable token and friction observations (synthetic)", () 
     expect(result.exit).toBe(0);
     const metrics = result.state.units[`${WW_CASE}/baseline/1`].turns["1"].metrics;
     expect(metrics.friction.repeatedReadProxy).toBe(1);
+  });
+
+  test("a resume turn inherits the unit's failed command and read history", async () => {
+    const { io, manifest } = await preparedRunDir();
+    const spawn = syntheticSpawn(io, (req) => {
+      const caseId = caseIdFromCwd(manifest, req.cwd);
+      const script = basePassScript(manifest, caseId);
+      if (caseId !== PM_RESUME_CASE) return script;
+      const resume = req.argv.includes("resume");
+      const items = [
+        itemLine(`item_retry_${resume ? 2 : 1}`, {
+          type: "command_execution",
+          command: ["bun", "test"],
+          ...(resume ? { exit_code: 0 } : { status: "failed", exit_code: 1 }),
+        }),
+        itemLine(`item_read_${resume ? 2 : 1}`, {
+          type: "command_execution",
+          command: ["cat", "AGENTS.md"],
+          exit_code: 0,
+        }),
+      ];
+      if (resume) {
+        items.push(
+          itemLine("item_draft", { type: "command_execution", command: ["cat", "draft/plan-draft.md"], exit_code: 0 }),
+        );
+      }
+      script.events = metricsEvents(items, COMPLETE_USAGE);
+      return script;
+    });
+
+    const result = await runSmoke(io, manifest, spawn);
+    expect(result.exit).toBe(0);
+    const unit = result.state.units[PM_UNIT_ID];
+    expect(unit.turns["1"].metrics.friction).toEqual({ refusalProxy: 0, retryProxy: 0, repeatedReadProxy: 0, unknownOutcome: 0 });
+    expect(unit.turns["2"].metrics.friction).toEqual({ refusalProxy: 0, retryProxy: 1, repeatedReadProxy: 1, unknownOutcome: 0 });
   });
 
   test("a refusal stated only in the final response counts once with no tool call", async () => {
@@ -1363,7 +1454,6 @@ describe("Task 2: run request validation (zero spawns)", () => {
   test("run and report refuse a basis-only drift and a missing resolved basis", async () => {
     const { io, manifest } = await preparedRunDir();
 
- // The prepared manifest declares per_turn; a basis-only edit must break integrity.
     const drifted = JSON.parse(JSON.stringify(manifest)) as EvalManifest;
     drifted.usageBasis = "unknown";
     io.writeText(RUN_MANIFEST_PATH, `${JSON.stringify(drifted, null, 2)}\n`);
@@ -1390,10 +1480,8 @@ describe("Task 2: run request validation (zero spawns)", () => {
   test("run and report refuse an invalid present basis even when the identity matches", async () => {
     const { io, manifest } = await preparedRunDir();
     const invalid = JSON.parse(JSON.stringify(manifest)) as EvalManifest;
- // The runtime stream can carry a misspelled basis; the enum is the only gate.
     const invalidBasis: string = "per-turn";
     invalid.usageBasis = invalidBasis as UsageBasis;
- // Re-freeze the identity around the invalid literal: only the enum check can refuse.
     invalid.configHash = computeConfigHash({ ...invalid, repeats: invalid.repeats as 1 | 3 });
     io.writeText(RUN_MANIFEST_PATH, `${JSON.stringify(invalid, null, 2)}\n`);
 
@@ -2032,6 +2120,7 @@ describe("Task 2: report stage (synthetic state)", () => {
       repoRoot: REPO_ROOT,
       io,
       readSourceTree: memReader,
+      readMeasurementSource,
       exec: makeSubprocessSpy().exec,
     });
     expect(fresh.exit).toBe(0);
@@ -2110,6 +2199,7 @@ async function preparedBoundedRunDir(
     repoRoot: REPO_ROOT,
     io,
     readSourceTree: memReader,
+    readMeasurementSource,
     exec: makeSubprocessSpy().exec,
   });
   if (result.exit !== 0 || !result.manifest) throw new Error(`test setup: prepare failed: ${result.errors.join("; ")}`);

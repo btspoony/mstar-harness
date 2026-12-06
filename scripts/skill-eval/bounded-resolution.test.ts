@@ -854,7 +854,6 @@ describe("bounded-resolution scenario set: authored artifact", () => {
   });
 
   test("the documented scripted driver prepares through prepareManifest without a provider", async () => {
- // The driver's failure mode was its own config: prepare rejected it before any launch.
     const config = createScriptedRunConfig({
       plan: "fixture-plan",
       sourceRefs: { baseline: "a".repeat(40), candidate: "b".repeat(40) },
@@ -871,7 +870,7 @@ describe("bounded-resolution scenario set: authored artifact", () => {
       repoRoot: REPO_ROOT,
       io,
       readSourceTree: async () => ({}),
- // Any spawn attempt fails loudly: preparation is in-process.
+      readMeasurementSource: async () => ({ commit: "a".repeat(40), dirty: false }),
       exec: async () => {
         throw new Error("driver config preparation must not spawn a provider");
       },

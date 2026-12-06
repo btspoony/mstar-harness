@@ -13,12 +13,9 @@ export type UsageBasis = (typeof USAGE_BASES)[number];
 
 export type TokenTotals = Readonly<{
   inputTokens: number;
-  /** Subset of `inputTokens`; reported separately, never added again. */
   cachedInputTokens: number;
   outputTokens: number;
-  /** Subset of `outputTokens`; reported separately, never added again. */
   reasoningOutputTokens: number;
-  /** `inputTokens + outputTokens` (the cached/reasoning subsets excluded). */
   totalTokens: number;
 }>;
 
@@ -29,7 +26,6 @@ export type FrictionObservations = Readonly<{
   unknownOutcome: number;
 }>;
 
-/** Numeric usage counter, or undefined when absent or not a finite number. */
 function counter(usage: Record<string, number>, key: string): number | undefined {
   const value = usage[key];
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
@@ -111,11 +107,6 @@ const READ_EXECUTABLES: Record<string, true> = {
 
 const SHELL_EXECUTABLES: Record<string, true> = { sh: true, bash: true, zsh: true, dash: true, ksh: true };
 
-/**
- * First-word executable of a command, unwrapping the documented
- * `sh -c/-lc "<program>"` shell form. Only the classifier looks inside; the
- * full normalized command stays the repetition identity.
- */
 function executableOf(command: string): string {
   const [outer, ...rest] = command.split(" ");
   const outerName = outer.slice(outer.lastIndexOf("/") + 1);
@@ -129,6 +120,14 @@ function executableOf(command: string): string {
   return inner.slice(inner.lastIndexOf("/") + 1);
 }
 
+interface FrictionCall {
+  identity: string | null;
+  itemType: string;
+  outcome: "failed" | "succeeded" | "unknown";
+  commandText: string | null;
+  structuredRefusal?: boolean;
+}
+
 /**
  * Conservative proxies over observed invocations. A refusal counts only when
  * the scanner observed a structured refusal envelope; a failed execution alone
@@ -137,16 +136,15 @@ function executableOf(command: string): string {
  * only a failed attempt opens a new one. A repeated read is a re-issued
  * read-shaped command after its first occurrence, failed attempts included.
  * Undetermined outcomes are counted separately, never treated as success.
+ *
+ * `priorCalls` are the unit's earlier turns, in order: they seed the pending
+ * failure and repeated-read state without being counted again, so a command
+ * retried or a file re-read in a resume turn is attributed to that turn.
+ * see scripts/skill-eval/README.md
  */
 export function deriveFriction(
-  calls: readonly {
-    identity: string | null;
-    itemType: string;
-    outcome: "failed" | "succeeded" | "unknown";
-    commandText: string | null;
-    /** Scanner-observed structured refusal envelope for this call. */
-    structuredRefusal?: boolean;
-  }[],
+  calls: readonly FrictionCall[],
+  priorCalls: readonly FrictionCall[] = [],
 ): FrictionObservations {
   let refusalProxy = 0;
   let retryProxy = 0;
@@ -155,20 +153,24 @@ export function deriveFriction(
   const failedCommands = new Set<string>();
   const seenReads = new Set<string>();
 
+  const observe = (call: FrictionCall): { retried: boolean; repeatedRead: boolean } => {
+    const command = call.commandText === null ? null : call.commandText.trim().replace(/\s+/g, " ");
+    if (command === null) return { retried: false, repeatedRead: false };
+    const retried = failedCommands.delete(command);
+    if (call.outcome === "failed") failedCommands.add(command);
+    const readShaped = /read/i.test(call.itemType) || READ_EXECUTABLES[executableOf(command)] === true;
+    const repeatedRead = readShaped && seenReads.has(command);
+    if (readShaped) seenReads.add(command);
+    return { retried, repeatedRead };
+  };
+
+  for (const call of priorCalls) observe(call);
   for (const call of calls) {
     if (call.structuredRefusal === true) refusalProxy += 1;
     if (call.outcome === "unknown") unknownOutcome += 1;
-    const command = call.commandText === null ? null : call.commandText.trim().replace(/\s+/g, " ");
-    if (command === null) continue;
-
-    if (failedCommands.delete(command)) retryProxy += 1;
-    if (call.outcome === "failed") failedCommands.add(command);
-
-    const executable = executableOf(command);
-    if (/read/i.test(call.itemType) || READ_EXECUTABLES[executable] === true) {
-      if (seenReads.has(command)) repeatedReadProxy += 1;
-      else seenReads.add(command);
-    }
+    const { retried, repeatedRead } = observe(call);
+    if (retried) retryProxy += 1;
+    if (repeatedRead) repeatedReadProxy += 1;
   }
 
   return { refusalProxy, retryProxy, repeatedReadProxy, unknownOutcome };

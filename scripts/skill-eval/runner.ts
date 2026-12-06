@@ -357,9 +357,7 @@ export interface InvocationCallObservation {
   bundledLookups: number;
   /** The payload shape could not be decomposed → bundled accounting is unknown. */
   bundleUnknown: boolean;
-  /** Observed typed command string/argv when present; null = not observed. */
   commandText: string | null;
-  /** Observed structured refusal output (an explicit refusal marker in the item's output). */
   structuredRefusal: boolean;
 }
 
@@ -925,7 +923,6 @@ const READ_ITEM_TYPES = new Set([
   "exec_command",
 ]);
 
-/** Typed command text (string or argv array) from the item payload, else null. */
 function observedCommandText(item: Record<string, unknown> | null): string | null {
   if (item === null) return null;
   const command = item.command;
@@ -937,10 +934,7 @@ function observedCommandText(item: Record<string, unknown> | null): string | nul
   return null;
 }
 
-/**
- * Structured refusal marker at the start of an observed output line. Only the
- * evaluated CLI's explicit refusal protocol counts; ordinary failure text does not.
- */
+// see scripts/skill-eval/README.md
 const STRUCTURED_REFUSAL_RE = /^(?:AUTHORIZATION-REQUIRED:|outcome:\s*refused\b)/m;
 
 function observedStructuredRefusal(item: Record<string, unknown> | null): boolean {
@@ -1002,7 +996,6 @@ export interface TurnMetrics {
   spawnError: string | null;
   threadId: string | null;
   usageEvents: UsageObservation[];
- /** Attributed per-turn totals under the manifest's declared basis; null when unattributable. */
   usage: {
     inputTokens: number | null;
     cachedInputTokens: number | null;
@@ -1036,15 +1029,13 @@ function buildTurnMetrics(args: {
   scan: EventStreamScan;
   basis: UsageBasis;
   finalPresent: boolean;
-  /** Observed final response text ("" when absent). */
   finalText: string;
   resolutionContext: "warm" | "cold" | null;
+  priorCalls: readonly InvocationCallObservation[];
 }): TurnMetrics {
   const { runId, turn, elapsedMs, spawn: spawnResult, scan, basis } = args;
   const usage = aggregateUsage(scan.usageEvents, basis);
-  const friction = deriveFriction(scan.invocationCalls);
-  // A refusal the agent stated in its final response counts only when no tool
-  // call already carried one; the same refusal must not be counted twice.
+  const friction = deriveFriction(scan.invocationCalls, args.priorCalls);
   const finalRefusal = friction.refusalProxy === 0 && STRUCTURED_REFUSAL_RE.test(args.finalText);
   const readEvidence: ReadEvidence = scan.toolActivityObserved
     ? "observed_tool_read"
@@ -1350,6 +1341,15 @@ function collectTurnStreams(unit: UnitRecord, io: RunnerIo): UnitTurnStream[] {
     out.push({ turn: turnRec.turn, threadId: turnRec.threadId, readable, records });
   }
   return out.sort((a, b) => a.turn - b.turn);
+}
+
+function priorTurnInvocationCalls(unit: UnitRecord, io: RunnerIo, turn: number): InvocationCallObservation[] {
+  const calls: InvocationCallObservation[] = [];
+  const prior = Object.values(unit.turns)
+    .filter((record) => record.turn < turn)
+    .sort((a, b) => a.turn - b.turn);
+  for (const record of prior) calls.push(...scanEventStream(safeRead(io, record.artifacts.events)).invocationCalls);
+  return calls;
 }
 
 function gradeToolReadAssertion(
@@ -2061,7 +2061,6 @@ export function exitForGrades(grades: Record<UnitGrade | "pending", number>): 0 
  */
 export function manifestIntegrityErrors(manifest: EvalManifest): string[] {
   const errors: string[] = [];
- // The declaration gates arithmetic, so the resolved manifest must carry a known basis.
   if (!(USAGE_BASES as readonly string[]).includes(manifest.usageBasis)) {
     errors.push(`manifest.usageBasis must be one of ${USAGE_BASES.join("|")}, got ${JSON.stringify(manifest.usageBasis ?? null)}`);
   }
@@ -2358,7 +2357,7 @@ export async function executeManifest(args: RunArgs): Promise<RunResult> {
       else if (spawnResult.code !== 0) infrastructureReason = scan.authFailure ? "auth_failure" : "nonzero_exit";
       const status: TurnRecord["status"] = infrastructureReason === null ? "completed" : "infrastructure_error";
 
-      const metrics = buildTurnMetrics({ runId, turn, elapsedMs, spawn: spawnResult, scan, basis: manifest.usageBasis, finalPresent, finalText: safeRead(io, finalFile), resolutionContext: caseRec.boundedResolution?.context ?? null });
+      const metrics = buildTurnMetrics({ runId, turn, elapsedMs, spawn: spawnResult, scan, basis: manifest.usageBasis, finalPresent, finalText: safeRead(io, finalFile), resolutionContext: caseRec.boundedResolution?.context ?? null, priorCalls: priorTurnInvocationCalls(unit, io, turn) });
       io.writeText(metricsFile, `${JSON.stringify(metrics, null, 2)}\n`);
       const record: TurnRecord = {
         runId,

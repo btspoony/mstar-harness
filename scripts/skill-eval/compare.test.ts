@@ -137,9 +137,6 @@ function runCompare(baseline: EvalReport, candidate: EvalReport) {
 
 describe("comparison identity", () => {
   const drifts: ReadonlyArray<{ field: string; mutate: (report: EvalReport) => void; digest?: true }> = [
-    // Simulate a report written under a foreign runner schema version. The
-    // candidate is derived from the live constant so a schema bump never makes
-    // the two sides identical.
     { field: "schemaVersion", mutate: (r) => void Reflect.set(r, "schemaVersion", RUNNER_SCHEMA_VERSION + 1) },
     { field: "manifest.cli.path", mutate: (r) => void (r.manifest.cli.path = "/opt/other-cli") },
     { field: "manifest.cli.version", mutate: (r) => void (r.manifest.cli.version = "eval-cli 9.9.9") },
@@ -171,8 +168,6 @@ describe("comparison identity", () => {
       expect(result.ok).toBe(false);
       if (result.ok) return;
       expect(result.mismatches.map((m) => m.field)).toEqual([field]);
-      // Digest-valued fields are proven by the refusal and the mismatched field;
-      // their values are never compared.
       if (!digest) expect(result.mismatches[0]!.baseline).not.toEqual(result.mismatches[0]!.candidate);
     });
   }
@@ -200,12 +195,6 @@ describe("comparison identity", () => {
   });
 });
 
-/**
- * The documented one-case driver starts from the prepared corpus and
- * substitutes a case with its own fixture. These cases bind that producer to
- * the comparison contract: the same case ID with a different prompt or
- * materialized fixture must not compare as the same cohort.
- */
 describe("effective cohort identity", () => {
   function authoredManifest(): EvalManifest {
     return JSON.parse(readFileSync(join(import.meta.dir, "bounded-resolution.manifest.json"), "utf8")) as EvalManifest;
@@ -300,7 +289,6 @@ describe("metric deltas", () => {
   });
 
   test("scopes the closure sum to the requested variants", () => {
-    // A subset request runs only `minimal`; the pinned arms still carry closure bytes in the report.
     const baseline = reportFor();
     baseline.request.variants = ["minimal"];
     baseline.closureBytes = { byVariant: { baseline: 120, candidate: 200, minimal: 0 } };

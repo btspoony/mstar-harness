@@ -17,7 +17,7 @@
  * assertion failures only, 2 infrastructure / unverified / pending.
  */
 import { join, resolve } from "node:path";
-import { deriveDisposableRepoRoot, disposableRootContainmentErrors, MANIFEST_SCHEMA_VERSION, sha256Hex, type EvalManifest } from "./manifest.ts";
+import { deriveDisposableRepoRoot, disposableRootContainmentErrors, MANIFEST_SCHEMA_VERSION, sha256Hex, type EvalManifest, type ToolSchemaMeasurement } from "./manifest.ts";
 import {
   exitForGrades,
   manifestIntegrityErrors,
@@ -92,7 +92,7 @@ export interface EvalReport {
     ambient: EvalManifest["ambient"];
     timeoutMs: number;
     usageBasis: UsageBasis;
-    toolSchemaBytes: { bytes: number; basis: "mcp-folded-family-tools" } | null;
+    toolSchemaBytes: ToolSchemaMeasurement | null;
   };
   manifestHash: string;
   request: SchedulerState["requested"];
@@ -110,7 +110,7 @@ export interface EvalReport {
   outcomes: { success: number; refusal: number; unknown: number };
   friction: FrictionObservations;
   closureBytes: { byVariant: Record<string, number> };
-  toolSchemaBytes: { bytes: number; basis: "mcp-folded-family-tools" } | null;
+  toolSchemaBytes: ToolSchemaMeasurement | null;
   latencyP75Ms: number | null;
   elapsed: { totalMs: number; unitsCounted: number };
   assertions: { pass: number; fail: number; unverified: number };
@@ -286,6 +286,13 @@ function unitRow(unit: UnitRecord, grade: UnitGrade | "pending", manifest: EvalM
   };
 }
 
+function toolSchemaLine(measurement: ToolSchemaMeasurement | null): string {
+  if (measurement === null) return "null";
+  const source = measurement.source;
+  const provenance = source === undefined ? "" : `; source ${source.commit}${source.dirty ? " (dirty worktree)" : ""}`;
+  return `${measurement.bytes} (${measurement.basis}${provenance})`;
+}
+
 function toMarkdown(report: EvalReport): string {
   const lines: string[] = [];
   lines.push(`# skill-eval run report`);
@@ -337,9 +344,7 @@ function toMarkdown(report: EvalReport): string {
   lines.push(
     `- closure bytes by variant: ${Object.entries(report.closureBytes.byVariant).map(([variant, bytes]) => `${variant}=${bytes}`).join(" ")}`,
   );
-  lines.push(
-    `- folded tool-schema bytes: ${report.toolSchemaBytes === null ? "null" : `${report.toolSchemaBytes.bytes} (${report.toolSchemaBytes.basis})`}`,
-  );
+  lines.push(`- folded tool-schema bytes: ${toolSchemaLine(report.toolSchemaBytes)}`);
   lines.push(`- latency p75 over successful units: ${report.latencyP75Ms === null ? "null" : `${report.latencyP75Ms} ms`}`);
   lines.push(
     `- elapsed: ${report.elapsed.totalMs} ms over ${report.elapsed.unitsCounted} counted turns`,

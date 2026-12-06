@@ -65,7 +65,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Every field this module reads from an external report, checked once. */
 function reportShapeProblem(value: unknown): string | null {
   if (!isRecord(value)) return "top level is not an object";
   if (typeof value.schemaVersion !== "number") return "schemaVersion is not a number";
@@ -169,7 +168,6 @@ function readReport(io: Pick<RunnerIo, "readText">, dir: string): EvalReport {
   }
   const problem = reportShapeProblem(parsed);
   if (problem !== null) throw new Error(`malformed run report at ${path}: ${problem}`);
-  // The shape guard above validates every field this module reads.
   return parsed as EvalReport;
 }
 

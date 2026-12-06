@@ -106,8 +106,6 @@ async function main(): Promise<void> {
 
   const authored = JSON.parse(readFileSync(resolve(root, "scripts/skill-eval/bounded-resolution.manifest.json"), "utf8")) as EvalManifest;
   const selectedIds = ["bounded-res-mcp-guess-path"];
-  // The derived run keeps the prepared config identity, full-SHA refs, CLI identity and
-  // closure; its case selection is explicit and contains no held-out cases.
   const fixtureContents: Record<string, Record<string, string>> = {
     "bounded-res-mcp-guess-path": {
       "AGENTS.md": "# Bounded-resolution MCP fixture (synthetic evaluation input).\n",
@@ -143,8 +141,6 @@ async function main(): Promise<void> {
   copyFileSync(runManifestPath, resolve(durable, "manifest.json"));
   copyFileSync(resolve(out, "fixtures/bounded-res-mcp-guess-path/AGENTS.md"), resolve(durable, "guess-path-AGENTS.md"));
   copyFileSync(resolve(out, "fixtures/bounded-res-mcp-guess-path/mcp.json"), resolve(durable, "guess-path-mcp.json"));
-  // The retained four-lookup control was executed separately and is archived with its
-  // report and transcript; its model-dependent semantic assertions remain ungraded by inference.
   copyFileSync(report.jsonPath, resolve(durable, "report.json"));
   copyFileSync(report.mdPath, resolve(durable, "report.md"));
   for (const id of selectedIds) {
@@ -152,7 +148,7 @@ async function main(): Promise<void> {
     copyFileSync(transcript, resolve(durable, `${id}-mcp-transcript.jsonl`));
     for (const name of ["events.jsonl", "stderr.txt", "final.md", "metrics.json", "argv.json", "prompt.txt"]) {
       const source = resolve(out, `runs/${id}/baseline/r1/turn1/${name}`);
-      try { copyFileSync(source, resolve(durable, `${id}-${name}`)); } catch { /* report carries the missing artifact as-is */ }
+      try { copyFileSync(source, resolve(durable, `${id}-${name}`)); } catch {}
     }
   }
   const summary = {

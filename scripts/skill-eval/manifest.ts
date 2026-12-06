@@ -32,10 +32,6 @@ import { getCommandDefinitions } from "../../packages/commands/src/definitions.t
 import { getCommandSchemas } from "../../packages/commands/src/families/schema.ts";
 import { USAGE_BASES, type UsageBasis } from "./metrics.ts";
 
-// ---------------------------------------------------------------------------
-// Schema constants (manifest v2)
-// ---------------------------------------------------------------------------
-
 export const MANIFEST_SCHEMA_VERSION = 2;
 /** The frozen case corpus versions independently of the resolved manifest. */
 export const CASES_SCHEMA_VERSION = 1;
@@ -244,7 +240,6 @@ export interface VariantRecord {
   id: VariantId;
   sourceRef: string;
   closure: { path: string; sha256: string; bytes: number }[];
-  /** Sum of the closure entry byte counts (0 for the ambient-only arm). */
   closureBytes: number;
 }
 
@@ -261,8 +256,29 @@ export interface PrepareConfigInput {
   timeoutMs: number;
   repeats: (typeof REPEATS_ALLOWED)[number];
   interleaveSeed: number;
-  /** Declared attribution of the stream's usage events; no default is inferred. */
   usageBasis: UsageBasis;
+}
+
+/**
+ * Checkout that supplied a static measurement: the commit plus whether that
+ * checkout differed from it, so the recorded count is reproducible.
+ * see scripts/skill-eval/README.md
+ */
+export interface MeasurementSource {
+  commit: string;
+  dirty: boolean;
+}
+
+/**
+ * Folded MCP family-tool schema measurement. `source` is optional on the type
+ * because an authored corpus manifest carries no measurement of its own; every
+ * prepared manifest records it, and resolved-manifest validation requires it.
+ * see scripts/skill-eval/README.md
+ */
+export interface ToolSchemaMeasurement {
+  bytes: number;
+  basis: "mcp-folded-family-tools";
+  source?: MeasurementSource;
 }
 
 export interface EvalManifest {
@@ -284,9 +300,7 @@ export interface EvalManifest {
   repeats: number;
   interleaveSeed: number;
   usageBasis: UsageBasis;
-  /** Static model-facing schema surface of the folded MCP family tools. */
-  toolSchemaBytes: { bytes: number; basis: "mcp-folded-family-tools" };
-  /** sha256 over the sorted heldout (id, integrityHash) pairs — frozen before tuning. */
+  toolSchemaBytes: ToolSchemaMeasurement;
   heldoutDigest: string;
 }
 
@@ -980,6 +994,15 @@ export async function validateResolvedManifest(
   ) {
     errors.push("manifest.toolSchemaBytes must be {non-negative integer bytes, basis: mcp-folded-family-tools}");
   }
+  const measurementSource = toolSchemaBytes?.source;
+  if (
+    !measurementSource ||
+    typeof measurementSource.commit !== "string" ||
+    !FULL_SHA_RE.test(measurementSource.commit) ||
+    typeof measurementSource.dirty !== "boolean"
+  ) {
+    errors.push("manifest.toolSchemaBytes.source must record the supplying checkout as {full 40-hex commit, dirty: boolean}");
+  }
 
   for (const arm of ["baseline", "candidate"] as const) {
     const ref = manifest.sourceRefs?.[arm];
@@ -1297,14 +1320,38 @@ export const MEASURED_CONNECTION_BASIS: McpConnectionBasis = Object.freeze({
  * descriptor input.
  * see packages/cli/src/mcp/register.ts `publishedFoldMember`
  */
-function measureToolSchemaBytes(): EvalManifest["toolSchemaBytes"] {
+function measureToolSchemaBytes(source: MeasurementSource): ToolSchemaMeasurement {
   const definitions = getCommandDefinitions().filter((definition) => !isCliOnlyCommand(definition.id));
   const descriptors = new Map(getCommandSchemas(definitions).map((descriptor) => [descriptor.id, descriptor]));
   const tools = foldFamilyTools(
     definitions.map((definition) =>
       publishedFoldMember(definition, descriptors.get(definition.id)!, MEASURED_CONNECTION_BASIS).member),
   );
-  return { bytes: measureFoldedToolSchemaBytes(tools.map(publishedTriple)), basis: "mcp-folded-family-tools" };
+  return { bytes: measureFoldedToolSchemaBytes(tools.map(publishedTriple)), basis: "mcp-folded-family-tools", source };
+}
+
+export type MeasurementSourceReader = () => Promise<MeasurementSource>;
+
+/**
+ * Source identity of the running checkout: the commit it is at and whether the
+ * worktree differs from that commit. Read-only git argv; `--no-optional-locks`
+ * keeps `status` from refreshing the index, so prepare writes nothing.
+ * see scripts/skill-eval/README.md
+ */
+export function makeGitMeasurementSourceReader(
+  repoRoot: string,
+  invoke: ExecArgv = defaultExecArgv,
+): MeasurementSourceReader {
+  return async () => {
+    const commit = (await invoke("git", ["-C", repoRoot, "rev-parse", "--verify", "HEAD"])).stdout.toString("utf8").trim();
+    if (!FULL_SHA_RE.test(commit)) {
+      throw new Error(`git rev-parse HEAD returned ${JSON.stringify(commit)}, not a full 40-hex commit id`);
+    }
+    const status = (
+      await invoke("git", ["--no-optional-locks", "-C", repoRoot, "status", "--porcelain", "--untracked-files=normal"])
+    ).stdout.toString("utf8");
+    return { commit, dirty: status.trim().length > 0 };
+  };
 }
 
 export interface PrepareArgs {
@@ -1314,6 +1361,7 @@ export interface PrepareArgs {
   repoRoot: string;
   io?: Io;
   readSourceTree?: SourceTreeReader;
+  readMeasurementSource?: MeasurementSourceReader;
  /** Every subprocess (including read-only git) must flow through this seam. */
   exec?: ExecArgv;
 }
@@ -1325,8 +1373,9 @@ export interface PrepareArgs {
  */
 export async function prepareManifest(args: PrepareArgs): Promise<PrepareResult> {
   const io = args.io ?? nodeIo;
-  const readSourceTree =
-    args.readSourceTree ?? makeGitSourceTreeReader(args.repoRoot, args.exec ?? defaultExecArgv);
+  const exec = args.exec ?? defaultExecArgv;
+  const readSourceTree = args.readSourceTree ?? makeGitSourceTreeReader(args.repoRoot, exec);
+  const readMeasurementSource = args.readMeasurementSource ?? makeGitMeasurementSourceReader(args.repoRoot, exec);
 
   const fail = (errors: string[]): PrepareResult => ({ exit: 2 as const, errors });
 
@@ -1393,6 +1442,13 @@ export async function prepareManifest(args: PrepareArgs): Promise<PrepareResult>
     };
   });
 
+  let measurementSource: MeasurementSource;
+  try {
+    measurementSource = await readMeasurementSource();
+  } catch (error) {
+    return fail([`prepare could not establish the tool-schema measurement source: ${(error as Error).message}`]);
+  }
+
   const manifest: EvalManifest = {
     schemaVersion: MANIFEST_SCHEMA_VERSION,
     plan: config.plan,
@@ -1416,7 +1472,7 @@ export async function prepareManifest(args: PrepareArgs): Promise<PrepareResult>
     repeats: config.repeats,
     interleaveSeed: config.interleaveSeed,
     usageBasis: config.usageBasis,
-    toolSchemaBytes: measureToolSchemaBytes(),
+    toolSchemaBytes: measureToolSchemaBytes(measurementSource),
     heldoutDigest: sha256Hex(
       canonicalJson(
         preparedCases
