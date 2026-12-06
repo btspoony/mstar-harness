@@ -56,7 +56,11 @@ const VARIANTS: VariantRecord[] = [
   { id: "minimal", sourceRef: CONFIG.sourceRefs.candidate, closure: [], closureBytes: 0 },
 ];
 
-const TOOL_SCHEMA_BYTES = { bytes: 4096, basis: "mcp-folded-family-tools" } as const;
+const TOOL_SCHEMA_BYTES = {
+  bytes: 4096,
+  basis: "mcp-folded-family-tools",
+  source: { commit: "a".repeat(40), dirty: false },
+} as const;
 
 function preparedCase(id: string): PreparedManifestCase {
   return {

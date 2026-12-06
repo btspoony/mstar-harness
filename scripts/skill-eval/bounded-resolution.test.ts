@@ -30,7 +30,7 @@ import { getCommandDefinitions } from "../../packages/commands/src/index.ts";
 import { canonicalJson, MANIFEST_SCHEMA_VERSION, prepareManifest, sha256Hex, type EvalManifest } from "./manifest.ts";
 import { createScriptedRunConfig } from "./run-bounded-resolution-real.ts";
 import { buildReport } from "./report.ts";
-import { executeManifest, manifestIntegrityErrors, selectCases, type RunnerIo, type SpawnFn, type SpawnRequest } from "./runner.ts";
+import { executeManifest, manifestIntegrityErrors, selectCases, validateAuthoredCorpusManifest, type RunnerIo, type SpawnFn, type SpawnRequest } from "./runner.ts";
 import {
   MCP_GUESS_PATH_ACTIONS,
   classifyMcpResponse,
@@ -407,10 +407,17 @@ function memoryIo(): RunnerIo & { files: Map<string, string>; dirs: Set<string> 
 }
 
 function seedRun(io: RunnerIo, candidate: EvalManifest): void {
-  io.writeText(RUN_MANIFEST_PATH, `${JSON.stringify(candidate, null, 2)}\n`);
+  const runnable: EvalManifest = {
+    ...candidate,
+    toolSchemaBytes: {
+      ...candidate.toolSchemaBytes,
+      source: candidate.toolSchemaBytes.source ?? { commit: candidate.sourceRefs.candidate, dirty: false },
+    },
+  };
+  io.writeText(RUN_MANIFEST_PATH, `${JSON.stringify(runnable, null, 2)}\n`);
   // Prepared fixtures: the runner verifies each seeded file's sha256 against
   // the manifest record, so a drifted fixture fails loudly here.
-  for (const c of candidate.cases) {
+  for (const c of runnable.cases) {
     const authored = fixtureFilesFor(c.id);
     for (const file of c.fixture.files) {
       const content = authored.find((f) => f.path === file.path)?.content;
@@ -575,8 +582,9 @@ function syntheticSpawn(
 // ---------------------------------------------------------------------------
 
 describe("bounded-resolution scenario set: authored artifact", () => {
-  test("passes the evaluator's own integrity checks (configHash, heldoutDigest, casesHash)", () => {
-    expect(manifestIntegrityErrors(manifest)).toEqual([]);
+  test("passes the authored-corpus integrity path while the run gate still requires a measurement source", () => {
+    expect(validateAuthoredCorpusManifest(manifest)).toEqual([]);
+    expect(manifestIntegrityErrors(manifest).join(" ")).toContain("toolSchemaBytes.source");
     // This artifact is authored directly (there is no separate cases-file byte
     // source): `casesHash` binds the canonical serialization of the authored
     // case set, and the manifest records that basis explicitly.

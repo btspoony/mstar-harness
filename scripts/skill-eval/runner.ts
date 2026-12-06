@@ -55,6 +55,7 @@ import {
   disposableRootContainmentErrors,
   deriveDisposableRepoRoot,
   MANIFEST_SCHEMA_VERSION,
+  measurementSourceErrors,
   REPEATS_ALLOWED,
   sha256Hex,
   SMOKE_CASE_COUNT,
@@ -2055,12 +2056,27 @@ export function exitForGrades(grades: Record<UnitGrade | "pending", number>): 0 
 }
 
 /**
+ * Authored corpora are case inputs, not prepared runs: only that explicit path
+ * may omit the measurement source; run and report keep the default.
+ * see scripts/skill-eval/README.md
+ */
+export interface ManifestIntegrityOptions {
+  requireMeasurementSource?: boolean;
+}
+
+/**
  * Cheap in-process integrity re-check of a frozen manifest (configHash +
  * heldoutDigest recomputation — no subprocess, no ref refresh). Used by the
  * run stage before spawning and by the report stage before aggregating.
  */
-export function manifestIntegrityErrors(manifest: EvalManifest): string[] {
+export function manifestIntegrityErrors(
+  manifest: EvalManifest,
+  options: ManifestIntegrityOptions = {},
+): string[] {
   const errors: string[] = [];
+  if (options.requireMeasurementSource !== false) {
+    errors.push(...measurementSourceErrors(manifest.toolSchemaBytes?.source));
+  }
   if (!(USAGE_BASES as readonly string[]).includes(manifest.usageBasis)) {
     errors.push(`manifest.usageBasis must be one of ${USAGE_BASES.join("|")}, got ${JSON.stringify(manifest.usageBasis ?? null)}`);
   }
@@ -2092,6 +2108,17 @@ export function manifestIntegrityErrors(manifest: EvalManifest): string[] {
     errors.push("manifest.heldoutDigest does not match the heldout integrity hashes (frozen manifest tampered?)");
   }
   return errors;
+}
+
+/**
+ * Authored corpus manifests are case inputs, not prepared runs: validate their
+ * shared config identity while exempting the measurement source those corpora
+ * do not carry. Run and report keep the stricter default and never use this
+ * path; a corpus fed to them must first be resolved by prepare.
+ * see scripts/skill-eval/README.md
+ */
+export function validateAuthoredCorpusManifest(manifest: EvalManifest): string[] {
+  return manifestIntegrityErrors(manifest, { requireMeasurementSource: false });
 }
 
 /** Single selection SSOT for run AND report : smoke = the

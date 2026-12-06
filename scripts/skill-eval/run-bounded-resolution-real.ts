@@ -13,7 +13,7 @@ import {
   type PreparedManifestCase,
   type PrepareConfigInput,
 } from "./manifest.ts";
-import { executeManifest, selectCases } from "./runner.ts";
+import { executeManifest, selectCases, validateAuthoredCorpusManifest } from "./runner.ts";
 
 import { createMcpClientLaunch } from "./mcp-client-launch.ts";
 
@@ -100,11 +100,14 @@ async function main(): Promise<void> {
     casesPath: resolve(root, "scripts/skill-eval/cases.json"),
     outDir: resolve(out, "prepared"),
     repoRoot: root,
+    measurementSourceRoot: resolve(scriptDir, "../.."),
   });
   if (prepared.exit !== 0 || !prepared.manifest) throw new Error(`prepare failed: ${prepared.errors.join("; ")}`);
   writeFileSync(fullManifestPath, `${JSON.stringify(prepared.manifest, null, 2)}\n`);
 
   const authored = JSON.parse(readFileSync(resolve(root, "scripts/skill-eval/bounded-resolution.manifest.json"), "utf8")) as EvalManifest;
+  const authoredErrors = validateAuthoredCorpusManifest(authored);
+  if (authoredErrors.length > 0) throw new Error(`authored corpus invalid: ${authoredErrors.join("; ")}`);
   const selectedIds = ["bounded-res-mcp-guess-path"];
   const fixtureContents: Record<string, Record<string, string>> = {
     "bounded-res-mcp-guess-path": {

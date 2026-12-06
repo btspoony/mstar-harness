@@ -100,11 +100,19 @@ the affected unit or report total `null`, with coverage counts and a reason in
   published required fields and unpinned root requirements. Raw descriptor
   inputs are not the measured surface. CLI-only commands and family internals
   are excluded. The measurement is taken from the command definitions loaded by
-  the running evaluator, so it records its source as `source{commit,dirty}`: the
-  full commit of the checkout that supplied them, and whether that worktree
-  differed from the commit. A dirty source is still recorded because it explains
-  why the count may not reproduce from the commit alone; prepare refuses (exit
-  2, nothing written) when the source cannot be established.
+  the running evaluator, so its source is that checkout's root — derived from
+  the loaded `scripts/skill-eval` module, or an explicit
+  `measurementSourceRoot` — not the prepare `repoRoot` used for write
+  containment. It records `source{commit,dirty}`: the full commit of that
+  checkout and whether the measured trees (`packages/cli`, `packages/commands`)
+  differ from it. Prepare fails closed (exit 2, nothing written) when the source
+  cannot be established or when the measured trees are dirty, because a dirty
+  tree is not reproducible from the commit: commit or stash those changes and
+  re-prepare. `run` and `report` refuse a prepared manifest whose recorded
+  source is missing or dirty. Only the explicit authored-corpus validation path
+  (`validateAuthoredCorpusManifest`) exempts the source, because an authored
+  case corpus is not a prepared run; a corpus fed to `run`/`report` must first
+  be resolved by prepare.
 
 Both are static model-facing surface indicators. Neither proves how many bytes
 or tokens the model actually loaded.
@@ -173,10 +181,11 @@ observed identity, and do not claim a token delta when a defensible
 - Performs **zero model calls**. The production subprocesses are read-only
   git: `git ls-tree -r -z <sha> -- AGENTS.md commands skills` + `git cat-file
   blob` for the closures, and `git rev-parse --verify HEAD` + `git
-  --no-optional-locks status --porcelain --untracked-files=normal` for the
-  `toolSchemaBytes` source. All are routed through a single injected exec seam
-  so tests can spy on it (spy count = 0 in the prepare suite); the
-  measurement-source reader is also injectable for callers without a checkout.
+  --no-optional-locks status --porcelain --untracked-files=normal --
+  packages/cli packages/commands` for the `toolSchemaBytes` source. All are
+  routed through a single injected exec seam so tests can spy on it (spy count
+  = 0 in the prepare suite); the measurement-source reader and its root are
+  also injectable for callers without a checkout.
 
 Exit codes (Spec A1): `0` = immutable manifest + fixtures written; `2` =
 invalid config/cases/target, nothing written anywhere (validation, including

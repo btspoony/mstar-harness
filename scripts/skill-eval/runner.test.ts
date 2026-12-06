@@ -35,10 +35,12 @@ import {
   canonicalRunId,
   computeConfigHash,
   DEV_CASES_PER_ROUTE,
+  EVAL_SOURCE_ROOT,
   HELDOUT_CASES_PER_ROUTE,
   makeGitSourceTreeReader,
   makeGitMeasurementSourceReader,
   MANIFEST_SCHEMA_VERSION,
+  measurementSourceErrors,
   measureFoldedToolSchemaBytes,
   MEASURED_CONNECTION_BASIS,
   prepareManifest,
@@ -70,6 +72,7 @@ import {
   buildResumeArgv,
   defaultLaunchFn,
   findToolReadRecord,
+  manifestIntegrityErrors,
   parseEventLines,
   recordedTurn1Identity,
   rejectForbiddenFlags,
@@ -78,6 +81,7 @@ import {
   scanEventRecords,
   scheduleOrder,
   scanEventStream,
+  validateAuthoredCorpusManifest,
   type RunnerIo,
   type SchedulerState,
   type SpawnFn,
@@ -638,13 +642,56 @@ describe("folded tool schema measurement", () => {
     expect(publishedBytes).not.toBe(measureFoldedToolSchemaBytes(raw.map(publishedTriple)));
   });
 
-  test("prepare records the checkout that supplied the schema measurement", async () => {
-    const source = { commit: "d".repeat(40), dirty: true };
+  test("prepare records the clean checkout that supplied the schema measurement", async () => {
+    const source = { commit: "d".repeat(40), dirty: false };
     const result = await prepareManifest(
       prepareArgs(setupMemory(), makeSubprocessSpy(), { readMeasurementSource: async () => source }),
     );
     expect(result.exit).toBe(0);
     expect(result.manifest!.toolSchemaBytes.source).toEqual(source);
+  });
+
+  test("prepare refuses a dirty measured source and names the recovery", async () => {
+    const mem = setupMemory();
+    const result = await prepareManifest(
+      prepareArgs(mem, makeSubprocessSpy(), {
+        readMeasurementSource: async () => ({ commit: "d".repeat(40), dirty: true }),
+      }),
+    );
+    expect(result.exit).toBe(2);
+    expect(result.errors.join("\n")).toContain("dirty tool-schema measurement source");
+    expect(result.errors.join("\n")).toContain("Commit or stash");
+    expect(mem.writes).toHaveLength(0);
+  });
+
+  test("prepare measures the eval source root, not the write-containment repoRoot", async () => {
+    const roots: string[] = [];
+    const exec: ExecArgv = async (_file, args) => {
+      const at = args.indexOf("-C");
+      if (at >= 0) roots.push(args[at + 1]!);
+      return { stdout: Buffer.from(args.includes("rev-parse") ? `${"a".repeat(40)}\n` : "") };
+    };
+    const result = await prepareManifest(prepareArgs(setupMemory(), { exec }, { exec, readMeasurementSource: undefined }));
+
+    expect(result.exit).toBe(0);
+    expect(EVAL_SOURCE_ROOT).not.toBe(REPO_ROOT);
+    expect(roots).toEqual([EVAL_SOURCE_ROOT, EVAL_SOURCE_ROOT]);
+    expect(result.manifest!.toolSchemaBytes.source?.commit).toBe("a".repeat(40));
+  });
+
+  test("an explicit measurementSourceRoot overrides the eval source root", async () => {
+    const roots: string[] = [];
+    const exec: ExecArgv = async (_file, args) => {
+      const at = args.indexOf("-C");
+      if (at >= 0) roots.push(args[at + 1]!);
+      return { stdout: Buffer.from(args.includes("rev-parse") ? `${"b".repeat(40)}\n` : "") };
+    };
+    const result = await prepareManifest(
+      prepareArgs(setupMemory(), { exec }, { exec, readMeasurementSource: undefined, measurementSourceRoot: "/accepted/eval-worktree" }),
+    );
+
+    expect(result.exit).toBe(0);
+    expect(roots).toEqual(["/accepted/eval-worktree", "/accepted/eval-worktree"]);
   });
 
   test("prepare refuses when the schema measurement source cannot be established", async () => {
@@ -663,7 +710,7 @@ describe("folded tool schema measurement", () => {
 });
 
 describe("measurement source reader (git argv parsing)", () => {
-  test("resolves the commit and reports worktree dirtiness", async () => {
+  test("resolves the commit and reports measured-tree dirtiness", async () => {
     const commit = "e".repeat(40);
     const calls: { file: string; args: string[] }[] = [];
     const exec = async (file: string, args: readonly string[]) => {
@@ -676,6 +723,8 @@ describe("measurement source reader (git argv parsing)", () => {
     expect(calls.map((call) => call.file)).toEqual(["git", "git"]);
     expect(calls[1]!.args).toContain("--no-optional-locks");
     expect(calls[1]!.args).toContain("--porcelain");
+    expect(calls[1]!.args).toContain("packages/cli");
+    expect(calls[1]!.args).toContain("packages/commands");
   });
 
   test("accepts a clean worktree and rejects a non-commit rev-parse value", async () => {
@@ -687,6 +736,12 @@ describe("measurement source reader (git argv parsing)", () => {
 
     const dirtyName = async () => ({ stdout: Buffer.from("HEAD\n") });
     await expect(makeGitMeasurementSourceReader("/repo", dirtyName)()).rejects.toThrow(/40-hex commit id/);
+  });
+
+  test("the recorded source gate refuses a missing or dirty source", () => {
+    expect(measurementSourceErrors(undefined)).toHaveLength(1);
+    expect(measurementSourceErrors({ commit: "a".repeat(40), dirty: true }).join(" ")).toContain("commit or stash");
+    expect(measurementSourceErrors({ commit: "a".repeat(40), dirty: false })).toEqual([]);
   });
 });
 
@@ -1496,6 +1551,33 @@ describe("Task 2: run request validation (zero spawns)", () => {
     expect(report.exit).toBe(2);
     expect(report.errors.join(" ")).toContain("manifest.usageBasis");
     expect(report.errors.join(" ")).not.toContain("configHash");
+  });
+
+  test("run and report refuse a prepared manifest without a measurement source", async () => {
+    const { io, manifest } = await preparedRunDir();
+    const stripped = JSON.parse(JSON.stringify(manifest)) as EvalManifest;
+    delete stripped.toolSchemaBytes.source;
+    io.writeText(RUN_MANIFEST_PATH, `${JSON.stringify(stripped, null, 2)}\n`);
+
+    const spawn = syntheticSpawn(io, () => ({}));
+    const run = await runSmoke(io, stripped, spawn);
+    expect(run.exit).toBe(2);
+    expect(run.errors.join(" ")).toContain("toolSchemaBytes.source");
+    expect(spawn.requests).toHaveLength(0);
+
+    const report = buildReport({ manifestPath: RUN_MANIFEST_PATH, repoRoot: REPO_ROOT, io });
+    expect(report.exit).toBe(2);
+    expect(report.errors.join(" ")).toContain("toolSchemaBytes.source");
+    expect(io.exists(resolve(OUT_DIR, "report.json"))).toBe(false);
+  });
+
+  test("only the authored-corpus path exempts the measurement source", async () => {
+    const { manifest } = await preparedRunDir();
+    const authored = JSON.parse(JSON.stringify(manifest)) as EvalManifest;
+    delete authored.toolSchemaBytes.source;
+
+    expect(validateAuthoredCorpusManifest(authored)).toEqual([]);
+    expect(manifestIntegrityErrors(authored).join(" ")).toContain("toolSchemaBytes.source");
   });
 
   test("run and report refuse a manifest outside the disposable root", async () => {

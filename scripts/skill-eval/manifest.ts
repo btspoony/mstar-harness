@@ -24,7 +24,8 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { basename, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { foldFamilyTools, publishedTriple, type PublishedToolTriple } from "../../packages/cli/src/mcp/fold.ts";
 import { publishedFoldMember, type McpConnectionBasis } from "../../packages/cli/src/mcp/register.ts";
 import { isCliOnlyCommand } from "../../packages/commands/src/cli-only.ts";
@@ -260,8 +261,20 @@ export interface PrepareConfigInput {
 }
 
 /**
+ * Checkout whose loaded modules supply the folded schema measurement: the
+ * running `scripts/skill-eval` module's repository root, which need not be the
+ * prepare `repoRoot` used for write containment.
+ * see scripts/skill-eval/README.md
+ */
+export const EVAL_SOURCE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+
+/** Trees whose modules define the measured command and schema surface. */
+export const MEASURED_SOURCE_TREE_PATHS = ["packages/cli", "packages/commands"] as const;
+
+/**
  * Checkout that supplied a static measurement: the commit plus whether that
- * checkout differed from it, so the recorded count is reproducible.
+ * checkout differed from it. A clean source is required, because a dirty tree
+ * is not reproducible from the recorded commit.
  * see scripts/skill-eval/README.md
  */
 export interface MeasurementSource {
@@ -995,14 +1008,7 @@ export async function validateResolvedManifest(
     errors.push("manifest.toolSchemaBytes must be {non-negative integer bytes, basis: mcp-folded-family-tools}");
   }
   const measurementSource = toolSchemaBytes?.source;
-  if (
-    !measurementSource ||
-    typeof measurementSource.commit !== "string" ||
-    !FULL_SHA_RE.test(measurementSource.commit) ||
-    typeof measurementSource.dirty !== "boolean"
-  ) {
-    errors.push("manifest.toolSchemaBytes.source must record the supplying checkout as {full 40-hex commit, dirty: boolean}");
-  }
+  errors.push(...measurementSourceErrors(measurementSource));
 
   for (const arm of ["baseline", "candidate"] as const) {
     const ref = manifest.sourceRefs?.[arm];
@@ -1333,9 +1339,9 @@ function measureToolSchemaBytes(source: MeasurementSource): ToolSchemaMeasuremen
 export type MeasurementSourceReader = () => Promise<MeasurementSource>;
 
 /**
- * Source identity of the running checkout: the commit it is at and whether the
- * worktree differs from that commit. Read-only git argv; `--no-optional-locks`
- * keeps `status` from refreshing the index, so prepare writes nothing.
+ * Source identity of a checkout: its commit and whether the measured trees
+ * differ from it. Read-only git argv; `--no-optional-locks` keeps `status`
+ * from refreshing the index, so prepare writes nothing.
  * see scripts/skill-eval/README.md
  */
 export function makeGitMeasurementSourceReader(
@@ -1348,10 +1354,42 @@ export function makeGitMeasurementSourceReader(
       throw new Error(`git rev-parse HEAD returned ${JSON.stringify(commit)}, not a full 40-hex commit id`);
     }
     const status = (
-      await invoke("git", ["--no-optional-locks", "-C", repoRoot, "status", "--porcelain", "--untracked-files=normal"])
+      await invoke("git", [
+        "--no-optional-locks",
+        "-C",
+        repoRoot,
+        "status",
+        "--porcelain",
+        "--untracked-files=normal",
+        "--",
+        ...MEASURED_SOURCE_TREE_PATHS,
+      ])
     ).stdout.toString("utf8");
     return { commit, dirty: status.trim().length > 0 };
   };
+}
+
+/**
+ * Gate for a recorded measurement source: a prepare run must name the clean
+ * checkout that supplied the loaded command definitions, and a dirty tree is
+ * refused because the bytes cannot be reproduced from the commit alone.
+ * see scripts/skill-eval/README.md
+ */
+export function measurementSourceErrors(source: MeasurementSource | undefined): string[] {
+  if (
+    !source ||
+    typeof source.commit !== "string" ||
+    !FULL_SHA_RE.test(source.commit) ||
+    typeof source.dirty !== "boolean"
+  ) {
+    return ["manifest.toolSchemaBytes.source must record the supplying checkout as {full 40-hex commit, dirty: boolean}; re-prepare the manifest"];
+  }
+  if (source.dirty) {
+    return [
+      `manifest.toolSchemaBytes.source.dirty is true at commit ${source.commit}: a dirty measurement source is not reproducible; commit or stash ${MEASURED_SOURCE_TREE_PATHS.join(", ")} and re-prepare`,
+    ];
+  }
+  return [];
 }
 
 export interface PrepareArgs {
@@ -1362,6 +1400,7 @@ export interface PrepareArgs {
   io?: Io;
   readSourceTree?: SourceTreeReader;
   readMeasurementSource?: MeasurementSourceReader;
+  measurementSourceRoot?: string;
  /** Every subprocess (including read-only git) must flow through this seam. */
   exec?: ExecArgv;
 }
@@ -1375,7 +1414,9 @@ export async function prepareManifest(args: PrepareArgs): Promise<PrepareResult>
   const io = args.io ?? nodeIo;
   const exec = args.exec ?? defaultExecArgv;
   const readSourceTree = args.readSourceTree ?? makeGitSourceTreeReader(args.repoRoot, exec);
-  const readMeasurementSource = args.readMeasurementSource ?? makeGitMeasurementSourceReader(args.repoRoot, exec);
+  const readMeasurementSource =
+    args.readMeasurementSource ??
+    makeGitMeasurementSourceReader(args.measurementSourceRoot ?? EVAL_SOURCE_ROOT, exec);
 
   const fail = (errors: string[]): PrepareResult => ({ exit: 2 as const, errors });
 
@@ -1447,6 +1488,11 @@ export async function prepareManifest(args: PrepareArgs): Promise<PrepareResult>
     measurementSource = await readMeasurementSource();
   } catch (error) {
     return fail([`prepare could not establish the tool-schema measurement source: ${(error as Error).message}`]);
+  }
+  if (measurementSource.dirty) {
+    return fail([
+      `prepare refuses a dirty tool-schema measurement source: uncommitted changes under ${MEASURED_SOURCE_TREE_PATHS.join(", ")} make the folded schema bytes unreproducible from commit ${measurementSource.commit}. Commit or stash those changes, then re-prepare.`,
+    ]);
   }
 
   const manifest: EvalManifest = {
