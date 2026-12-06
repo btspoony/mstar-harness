@@ -20,7 +20,7 @@ Acceptance procedure, report and narrow execution exception → `mstar-roles/ref
 | Map DoD → evidence; fill named gaps; close residuals | **L4** PM Acceptance | **Does not** own |
 | Affected executable evidence | **L1** implementer/ops; PM only within the narrow acceptance-check exception | **NEVER** — consume evidence |
 | Explicitly user-authorized full local suite | Separate bounded action by implementer/ops; core authorization contract | **NEVER** |
-| Real browser / device / E2E | Explicit independent **`mstar-e2e`** workflow; ops executor | **NEVER**; not an L4 gate |
+| Real-environment browser / device / E2E (a plan's declared local `visual-e2e` capture is its own final task, not this row) | Explicit independent **`mstar-e2e`** workflow; ops executor | **NEVER**; not an L4 gate |
 
 **Why:** SDD plan QC is **N=3 parallel** on a **shared** `Review cwd`. Build/test/lint toolchains contend for caches and locks and falsely `Blocked` peer reviewers. QC remains independent diff review, not acceptance or runtime-test execution.
 
@@ -53,4 +53,4 @@ A candidate never becomes Critical/Warning/must-fix/Important merely because it 
 
 Task reviewer Minor → `{SDD_DIR}/progress.md` § Minor. Plan QC Minor → `{SDD_DIR}/review/qcN.md` + optional residual via PM.
 
-QC review and PM Acceptance gate dispositions must not demand real-environment evidence for development plans: live API/provider receipts, named or authenticated hosts or accounts, installed plugins or deployed artifacts, real browser or device interaction, or deployed-environment output are **not** acceptable gate conditions for code-level deliverables. Each layer proves itself with isolated unit/integration tests and built-command smoke; real-environment verification only occurs in a separately requested `mstar-e2e` workflow.
+QC review and PM Acceptance gate dispositions must not demand real-environment evidence for development plans: live API/provider receipts, named or authenticated hosts or accounts, installed plugins or deployed artifacts, device interaction, or deployed-environment output are **not** acceptable gate conditions for code-level deliverables. Each layer proves itself with isolated unit/integration tests and built-command smoke; real-environment verification only occurs in a separately requested `mstar-e2e` workflow. A plan's owner-confirmed `ui_verification_mode: visual-e2e` adds its own final local capture task and is not a real-environment condition → `mstar-phase-gates/references/ui-verification-mode.md`.

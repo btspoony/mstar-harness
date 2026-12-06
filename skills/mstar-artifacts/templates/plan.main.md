@@ -99,7 +99,7 @@ The plan's final task, run before the PR on the commit it ships:
 - [ ] Build and serve the changed surface locally and deterministically.
 - [ ] Run each named scenario; screenshot a simple display, record a short video for a flow.
 - [ ] Record per scenario build/ref, command, viewport/theme, expected result, actual result, outcome (`passed | failed | blocked`), artifact path.
-- [ ] Upload once with `gh pr create|edit|comment --attach <file>`; the PR body carries the returned URLs under `## Visual evidence`; confirm each resolves, then delete the local artifacts.
+- [ ] Upload once and verify every URL before linking it: a temporary carrier issue (`gh issue create --attach`, read back with `gh issue view --json body`) while no PR exists, otherwise `gh pr edit|comment --attach` with the body or comment read back. The PR body carries the verified URLs under `## Visual evidence`; close the carrier issue once those links resolve, then delete the local artifacts (`mstar-phase-gates/references/ui-verification-mode.md`).
 - [ ] A failing or indeterminate scenario is a finding or `Blocked`, never a silent downgrade to `unit-lint`.
 
 ## Plan self-review (PM before locked)

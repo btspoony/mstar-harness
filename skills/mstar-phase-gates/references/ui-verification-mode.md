@@ -24,8 +24,11 @@ The plan's last task runs before the PR is published, on the commit it ships:
 1. Build and serve the changed surface locally and deterministically.
 2. Run each named scenario; capture a screenshot for a simple display and a short video for a flow.
 3. Record per scenario: build/ref, command, viewport and theme, expected result, actual result, outcome (`passed | failed | blocked`), artifact path.
-4. Upload the artifacts once with `gh pr create|edit|comment --attach <file>`; the PR body carries the returned URLs under `## Visual evidence`. Confirm each URL resolves, then delete the local artifacts.
-5. Bind evidence to the head and build that produced it; a later push that changes a verified surface recaptures only the affected scenarios.
+4. Publish once and verify the URLs before anything links them — the command's exit code is not the check:
+   - **No PR yet** — `gh issue create --attach <file>` on a temporary carrier issue, read it back with `gh issue view <n> --json body`, and use the verified attachment URLs as the PR body's `## Visual evidence` links. Close the carrier issue once those PR links resolve; the assets persist.
+   - **Existing PR** — `gh pr edit <n> --attach <file>` or `gh pr comment <n> --attach <file>`, read back `gh pr view <n> --json body` (or `--json comments`), and verify the URLs in the updated body or comment.
+5. Delete the local artifacts only after every URL the PR uses resolves. A CLI without the attachment flags is repaired by upgrading it, else `Blocked`; a failed upload never downgrades the mode.
+6. Bind evidence to the head and build that produced it; a later push that changes a verified surface recaptures only the affected scenarios.
 
 A scenario with no determinate result is `blocked` with the missing prerequisite named. A failing scenario is a finding — fixed or disclosed — never a pass.
 

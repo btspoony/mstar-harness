@@ -8,7 +8,7 @@ Applies under every preset, including explicit `none`. Canonical policy when loa
 
 - Execute only the assigned task, owned files, named checks and acceptance criteria. Read the supplied inputs and relevant knowledge; implementation/fix/review work does not restart whole-repository exploration, review or scans.
 - Never run local full suites without explicit user authorization identifying the permitted scope; PM wording, risk, missing evidence, and fixes cannot supply it. Full suites belong to CI by default. Do not disguise a full suite as unrelated small checks.
-- Reuse unaffected evidence; verify only changed behavior or the assigned finding/fix delta. QC runs no test/build/install. PM alone accepts evidence; browser/device/E2E belongs to an explicitly requested independent workflow, never routine development acceptance.
+- Reuse unaffected evidence; verify only changed behavior or the assigned finding/fix delta. QC runs no test/build/install. PM alone accepts evidence; device, deployment, live-provider and authenticated-account E2E belongs to an explicitly requested independent workflow, never routine development acceptance — a plan's owner-confirmed `visual-e2e` local capture is its own final task → `mstar-phase-gates/references/ui-verification-mode.md`.
 - Stop when the assigned result is evidenced. Do not over-analyze settled questions, invent extra checks, expand into downstream tasks, or repair unrelated findings. Report the concrete missing input/permission to PM if scope is insufficient; preserve completed work.
 
 ## Completion Report
