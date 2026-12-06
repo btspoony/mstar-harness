@@ -99,7 +99,7 @@ The plan's final task runs on the accepted source head — the commit review and
 - [ ] Build and serve the changed surface locally and deterministically.
 - [ ] Run each named scenario; screenshot a simple display, record a short video for a flow.
 - [ ] Record per scenario build/ref, command, viewport/theme, expected result, actual result, outcome (`passed | failed | blocked`), artifact path.
-- [ ] Upload once to a **fresh** carrier issue pinned to the PR repository and keep only the URLs its body read-back shows (`gh issue create -R <owner/repo> --attach` only when `gh issue create --help` shows `--attach`, else upgrade or `Blocked`; `gh issue view -R <owner/repo> <n> --json body`); captures exclude secrets, credentials, and personal data.
+- [ ] Upload once to a **fresh** carrier issue pinned to the PR repository and keep only the URLs its body read-back shows (`--attach` only after `gh issue create/edit` and `gh pr edit/comment` `--help` show it, else upgrade or `Blocked`; `gh issue create -R <owner/repo> --attach`; `gh issue view -R <owner/repo> <n> --json body`); captures exclude secrets, credentials, and personal data.
 - [ ] Prepare the PR body's `## Visual evidence` section from those verified URLs; this plus the records above completes the task — no PR or pending upload is required.
 - [ ] A failing or indeterminate scenario is a finding or `Blocked`, never a silent downgrade to `unit-lint`.
 

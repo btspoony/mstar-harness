@@ -24,7 +24,7 @@ The plan's last task runs on the accepted source head — the commit review and 
 1. Build and serve the changed surface locally and deterministically.
 2. Run each named scenario; capture a screenshot for a simple display and a short video for a flow.
 3. Record per scenario: build/ref, command, viewport and theme, expected result, actual result, outcome (`passed | failed | blocked`), artifact path.
-4. Upload to a **fresh** carrier issue — never append to an earlier one — pinned to the PR's repository: `gh issue create -R <owner/repo> --attach <file>`. `--attach` is verified on GitHub CLI 2.104.0 and documented at https://cli.github.com/manual/gh_issue_create: probe `--help` for the flag before use, upgrade an older CLI, else `Blocked`. Captures exclude secrets, credentials, and personal data.
+4. Upload to a **fresh** carrier issue — never append to an earlier one — pinned to the PR's repository: `gh issue create -R <owner/repo> --attach <file>`. `--attach` is verified on GitHub CLI 2.104.0 (manual: https://cli.github.com/manual/gh_issue_create): probe `--help` on `gh issue create`, `gh issue edit`, `gh pr edit` and `gh pr comment` before any use, upgrade an older CLI, else `Blocked`. Captures exclude secrets, credentials, and personal data.
 5. Read the carrier body back with `gh issue view -R <owner/repo> <n> --json body` and keep only the URLs it shows; the command's exit code is not the check.
 6. Prepare the PR body's `## Visual evidence` section from those URLs. Steps 3–6 are the task's completion evidence; acceptance never waits for a PR, a pending upload, or a link check.
 
