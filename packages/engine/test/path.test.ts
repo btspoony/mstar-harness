@@ -75,8 +75,6 @@ import {
   terminalReopenRoute,
   validateResidual,
 } from "../src/kernel/contracts.js";
-import { readJson } from "../src/core.js";
-import { analyzeEngineDeps } from "../../../scripts/lint-engine-deps.js";
 import { readProjectIdentity } from "../src/project.js";
 import { readStoreAuthority } from "../src/store-db.js";
 import { ensureCollaborationAuthority } from "../src/store-activation.js";
