@@ -96,10 +96,10 @@ Max **3** tasks per micro-batch without user override. See `project-manager.md` 
 
 | Host | Sticky implementer |
 |------|-------------------|
-| **Cursor** | `Task` with `resume: <host_agent_id>` — **`mstar-host/references/cursor.md`** § SDD sticky |
+| **Cursor** | `Task` with `resume: <host_agent_id>` — **`mstar-host/references/host-quirks.md`** § `cursor` |
 | **OpenCode** | Resume only if task tool supports it; else micro-batch or `fresh` per task |
 | **Codex** | Thread resume only when callable multi-agent tool documents agent id; else micro-batch or `fresh` |
-| **dsh** | **Agent Teams mode (default):** the durable teammate is resumed by name — `send_message({ agent, message })` addresses the `list_agents` name path (`reviewer/checker`; root is `lead`) — so the teammate, not a resume token, carries the context. **Direct-`subagent` mode:** continuation resume is the same `{ agent, message }` call with the recorded child's name; no separate id field exists. Either way a second child is never spawned for the same work — **`mstar-host/references/dsh.md`** § Pick the delegation channel before you delegate + § Delegation channels |
+| **dsh** | **Agent Teams mode (default):** the durable teammate is resumed by name — `send_message({ agent, message })` addresses the `list_agents` name path (`reviewer/checker`; root is `lead`) — so the teammate, not a resume token, carries the context. **Direct-`subagent` mode:** continuation resume is the same `{ agent, message }` call with the recorded child's name; no separate id field exists. Either way a second child is never spawned for the same work — **`mstar-host/references/host-quirks.md`** § `dsh` |
 
 ## PM NEVER (sticky)
 

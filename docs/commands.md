@@ -127,7 +127,7 @@ Runtime sequence → `mstar-iteration/references/phase-2-worktree-lease.md`; fie
 
 **Hosts** — on dsh, the large-repo fan-out runs through the native `workflow` tool rather than `subagent`; other hosts keep their own invoke tool.
 
-**Defined in** — [`commands/amazing-audit.md`](../commands/amazing-audit.md); procedure → `mstar-audit` (common core in the skill, full-audit detail in `references/codebase-audit.md`); dsh fan-out script → `mstar-host` → `references/dsh-workflow-scripts.md`.
+**Defined in** — [`commands/amazing-audit.md`](../commands/amazing-audit.md); procedure → `mstar-audit` (common core in the skill, full-audit detail in `references/codebase-audit.md`); dsh fan-out script → `mstar-host` (`skills/mstar-host/references/host-quirks.md` § `dsh`, `packages/dsh/workflows/`).
 
 ## /amazing-wish
 

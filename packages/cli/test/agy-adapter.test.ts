@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { agyAgentsRoot } from "@mstar-harness/commands";
 import { getAdapter } from "../src/adapters";
 import { SUPPORTED_TARGETS } from "../src/types";
 
@@ -30,11 +31,12 @@ describe("agy target registration", () => {
     expect(adapter.target).toBe("agy");
     expect(adapter.mode).toBe("install");
     expect(adapter.installsPlugin).toBe(true);
+    expect(agyAgentsRoot("/tmp/example-home")).toBe(join("/tmp/example-home", ".gemini", "config", "agents"));
   });
 });
 
 describe("agyAdapter dry-run", () => {
-  test("project previews plugin install and command-to-skill symlinks without writing", async () => {
+  test("project previews plugin install, command-to-skill symlinks, and project agents without writing", async () => {
     const root = mkdtempSync(join(tmpdir(), "mstar-agy-dry-"));
     try {
       const { location, notes } = await dryRun("project", root);
@@ -43,18 +45,20 @@ describe("agyAdapter dry-run", () => {
       const source = join(root, ".mstar", "harness", "commands", "iteration-start.md");
       const destination = resolve(root, ".agents", "skills", "iteration-start", "SKILL.md");
       expect(notes).toContain(`Linked ${destination} -> ${source}`);
+      expect(notes.some((n) => n.includes(join(root, ".agents", "agents")))).toBe(true);
       expect(readdirSync(root)).toEqual([]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });
 
-  test("global skips command links and emits project-scope notice covering all project commands", async () => {
+  test("global skips command links, previews global agents, and emits project-scope notice", async () => {
     const root = mkdtempSync(join(tmpdir(), "mstar-agy-dry-"));
     try {
       const { notes } = await dryRun("global", root);
       expect(notes.some((n) => n.startsWith("Linked ") && n.includes("iteration-start"))).toBe(false);
       expect(notes.some((n) => n.includes("--scope project"))).toBe(true);
+      expect(notes.some((n) => n.includes(join(root, ".gemini", "config", "agents")))).toBe(true);
       expect(readdirSync(root)).toEqual([]);
     } finally {
       rmSync(root, { recursive: true, force: true });

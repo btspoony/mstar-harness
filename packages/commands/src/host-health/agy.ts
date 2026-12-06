@@ -15,6 +15,10 @@ export function agyPluginsRoot(home: string = os.homedir()): string {
   return path.join(home, ".gemini", "config", "plugins");
 }
 
+export function agyAgentsRoot(home: string = os.homedir()): string {
+  return path.join(home, ".gemini", "config", "agents");
+}
+
 export function agyPluginInstallPath(home: string = os.homedir()): string {
   return path.join(agyPluginsRoot(home), AGY_PLUGIN_NAME);
 }

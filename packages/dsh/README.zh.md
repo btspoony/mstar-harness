@@ -254,7 +254,7 @@ mstar 技能通过 dsh skill-filesystem 提供者以**单一规范挂载**接入
 
 ## Workflow scripts
 
-模型交给 dsh **`workflow`** 工具的四个只读扇出脚本以包相对的普通 JavaScript 放在 `workflows/`——不是 TypeScript，也没有 `export const meta` 语句——因此脚本可被原样读取、diff 与回传。`scripts/dsh-workflow-files-contract.test.ts`（仓库根）校验的是交付面而非摘要：每个已发布正文可解析、`package.json` 会发布 `workflows` 目录、且 skill 的 `meta` 身份与 `**File**` 锚点正好指向磁盘上的这些文件——重命名、新增脚本或目录未发布都会失败，而一次刻意的改写不会。何时使用、其 `meta` 身份、参数规则、席位数守卫与失败面见 skill `mstar-host` → `references/dsh-workflow-scripts.md`；本表是文件清单。
+模型交给 dsh **`workflow`** 工具的四个只读扇出脚本以包相对的普通 JavaScript 放在 `workflows/`——不是 TypeScript，也没有 `export const meta` 语句——因此脚本可被原样读取、diff 与回传。`scripts/dsh-workflow-files-contract.test.ts`（仓库根）校验的是交付面而非摘要：每个已发布正文可解析、`package.json` 会发布 `workflows` 目录、且 [`workflows/README.md`](workflows/README.md) 的 `meta` 身份与 `**File**` 锚点正好指向磁盘上的这些文件——重命名、新增脚本或目录未发布都会失败，而一次刻意的改写不会。何时使用、其 `meta` 身份、参数规则、席位数守卫与失败面见 [`workflows/README.md`](workflows/README.md)（以及 skill `mstar-host` → `references/host-quirks.md` § `dsh`）；本表是文件清单。
 
 | 文件 | 用途 | 必需 `args` |
 | --- | --- | --- |
@@ -407,7 +407,7 @@ bun run build
 
 组合步骤在**该行被发射时**携带一条 `mstar-engine` catalog 用户消息（`<mstar_engine_status>` 块——见 Engine-status catalog 一节）：首次发射与变化时发射，绝不仅因 turn 开始，未解析到 `{HARNESS_DIR}` 的工作区则完全没有。该块是 payload 的投影，故其中不重复版本 / harness 目录 / enforcement 水印——常驻 system prompt 仅在解析出 ACTIVE workflow 时才携带它们（无工作流上下文时这些 section 不注入任何内容；未提供 `system-prompt` 服务的组合则由该行自行携带这三行）。闸门决策额外添加：派发否决以注册表物化的 `PreToolDecision { kind: 'deny', reason }` 错误呈现；状态闸门以 `mstar/status-gate` 咨询呈现（告警放行、hard 修复逃生或降级放行）；派发闸门以 `mstar/dispatch-gate` 咨询呈现（告警放行或降级）；技能 lint 闸门以 `mstar/skill-lint` 咨询呈现（告警放行、hard 修复逃生或降级放行）。每条模型可见的行都能从会话日志重建（catalog 形态 source + 咨询事件）。
 
-**Leaf 交付纪律（PM 2026-08-12）**：leaf 子代理在**最终（closing）消息**中交回完成报告，**不**通过 `report` 工具交付——dsh tool-subagent-report 默认 `reportDelivery: quiet` 会把报告投递到父代理的 next-step 队列，父代理 turn 结束（无 step 边界）后报告会滞留队列。closing 消息是可靠交付通道；`report` 保留给「中途发现、需要父代理改变下一步」的发现（SSOT：`skills/mstar-host/references/dsh.md` → PM dispatch）。
+**Leaf 交付纪律（PM 2026-08-12）**：leaf 子代理在**最终（closing）消息**中交回完成报告，**不**通过 `report` 工具交付——dsh tool-subagent-report 默认 `reportDelivery: quiet` 会把报告投递到父代理的 next-step 队列，父代理 turn 结束（无 step 边界）后报告会滞留队列。closing 消息是可靠交付通道；`report` 保留给「中途发现、需要父代理改变下一步」的发现（SSOT：`skills/mstar-host/references/host-quirks.md` § `dsh`）。
 
 #### Token effect
 
@@ -439,7 +439,7 @@ catalog 行在委托之后追加到组合步骤消息的**末尾**——请求�
 - **`lintSkillWrite` 类型化否决尚未接入生产**——传入文档分支的 hard 否决（`SkillLintVetoError`，码 `skill-lint.veto`）已导出并测试覆盖，但尚无生产调用方：engine `HostAdapter` 没有携带内容的技能写入钩子（只有 `beforeStatusWrite`/`beforeDispatch`/`beforeMerge`），且 fs intent 槽位内容盲。接线随未来携带内容的钩子落地；在此之前监听器路径只通过修复逃生咨询执行（从不否决）。
 - **CLI 宿主信号列表与 engine 联合一致**——CLI 的 `hostSignals` 列表（`packages/commands/src/families/local.ts`）接受与 engine `ToolSignal` 联合相同的 token，包括 `subagent` 与 Agent Teams 的 `team_task_create` token；因此 `mstar host detect --signals subagent` 解析为 `dsh` 而不再被拒绝，未知 token 仍返回 usage 信封。
 - **入口是 `src/gates/*` 之上的模块索引**——`src/index.ts` 提供 gate 模块的具名导出，保留插件 manifest、单一 cordis augmentation 点、命令注册与 `apply()` 启动接线，不再冻结导出数量。入口必须仅使用具名导出，因为存在 default export 时 dsh Loader 会丢弃 namespace metadata；service 导出同时向消费者提供 `ctx.dshMstar` 的类型 augmentation。
-- **engine dsh 行待上游化**——engine `host.ts` 的 dsh 改动（`DetectResult`、`ToolSignal`、`resolveSkillRoot`）位于 mstar-workflow engine 镜像，计划经用户授权的上游 PR 合入 mstar-harness；`mstar-host` 技能镜像（§ Detect / § Resolve loaded skill root / `references/dsh.md`）随之一并更新。
+- **engine dsh 行待上游化**——engine `host.ts` 的 dsh 改动（`DetectResult`、`ToolSignal`、`resolveSkillRoot`）位于 mstar-workflow engine 镜像，计划经用户授权的上游 PR 合入 mstar-harness；`mstar-host` 技能镜像（§ Detect active host / § Runtime Capability Protocol / `references/host-quirks.md` § `dsh`）随之一并更新。
 - **迭代 stepper：Step 1 为 compass 驱动，Step 5 为 schema 驱动**——工作流面板的 Step 1（iteration-start）在 steering compass `status: active`（Phase 1 进行中）时为当前步（无 gate 判定 → 无 PASS/FAIL 徽标）；Step 5（merge-ready）是 engine 闸门永不点亮为当前的 schema 常量（transition 只覆盖 Phase 2→3→4，merge-ready 从不是 gate transition）；仅当 Step 4 为当前步时作为 `next` 渲染，其余为 idle——已记录于迭代 guide，非缺陷。完整面板限制清单见 Web 客户端插件一节。
 - **`dsh-llm-fallbacks` 为可选的开发期依赖**——dsh 原生覆盖 subagent 定制，fallbacks 因此严格可选：`src/` 对其零导入（运行时与类型——被消费面是本地结构镜像 `fallbacks-structural.ts`，由探测的 exact-keys 漂移闸门 + `typecheck:tests` 的 real → view 可赋值检查保持同步），`package.json` 仅在 `devDependencies` 携带它（类型镜像 + 真实包测试 harness），`dist/` 无导入也无类型引用（仅 1 处命名该包的字符串字面量——探测的 loader 条目匹配；建议日志写作 `fallbacks`）。激活是**单独显式安装**（双命令契约），绝不传递；不再有 `--external` 护栏——未来的值导入必须按设计重新加入运行时依赖。
 - **仅用于开发期的 `dsh-llm-fallbacks` 安装会嵌套第二份 `react`**——该包钉定外部 `react ^18` peer，因此在 React 19 的工作区（本仓库）里，这份仅开发期可用的插件会自带一棵 React 18 树。它无法影响出厂行为：该包的 `./client` 面未挂进 dashboard 的 React 树，且 `src` 从不导入该包（只有测试套件导入），运行时不受影响。已接受——决策与理由记于 `docs/adr/implemented/architecture/2026-11-12-fallbacks-dependency-boundaries.md`；为此不引入 lockfile 变动、alias 或 override。

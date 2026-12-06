@@ -54,9 +54,9 @@ compass/plans 初稿落盘前，必须锁定**单一**迭代方向、成功标�
 | **`interactive`** | **默认**（未显式声明 mode 时一律用此） | 与用户/产品**逐问**收敛方向与 branch policy；不得静默默认 `main`/`master` |
 | **`autonomous`** | **仅**当 caller / Assignment **显式**声明 `Direction lock mode: autonomous`（或等价书面 opt-in） | 代码优先调研 → 排序候选 → **锁定推荐方向并落盘 rationale**；不因「是否同意该方向」例行问用户。细则 → **`references/autonomous-direction-lock.md`** |
 
-**宿主 Plan UX（interactive）**：若宿主提供 Plan 会话（先写 session plan、后点 Build 才执行 todos）：
+**宿主 Plan UX（interactive）**：若宿主提供 Plan 会话（先写 session plan、后点 Build 才进入执行）：
 
-- Where the host permits it, scaffold only the session-plan outline and todos, then update that same session plan from user feedback. Do not author the formal compass, guides, plans or specs before §1.2.5; an empty outline is not design approval.
+- Where the host permits it, scaffold only the session-plan outline and preparation steps (without invoking host Todo tools), then update that same session plan from user feedback. Do not author the formal compass, guides, plans or specs before §1.2.5; an empty outline is not design approval.
 - Branch policy：在 plan 中写推荐值 + rationale（不得静默 `main`/`master`，门禁 → **`mstar-branch-worktree`** § Git 功能分支门禁（业务仓库））；用户可用反馈改正；仅在用户明确结束反馈后仍缺字段时再追问。
 - 访谈式收敛 **仅**在反馈结束后仍有阻塞缺口时可选发起。
 - **禁止**为更新内容再开第二份 session plan。
@@ -186,7 +186,7 @@ Allowed owners are `product-manager`, `architect`, `writing-specialist` or `PM` 
 
 ## 1.5 登记执行状态（formal iteration 必填）
 
-iteration 正式全流程**必须**经 **`mstar iteration register`** 注册到当前权威（登记要求各 plan 行文档已就绪）。完成注册后先取得本 session 的 coordinator 席位 —— **席位绑定是各宿主自己的入口，不是 `## Host hooks` 锚点**：托管宿主 omp 用 `mstar_coordinator {operation:"bind", workflowId}`（→ **`mstar-host`** `mstar-host/references/omp-runtime.md` § Coordinator identity and session association），dsh 用原生 `mstar_plan_bind`（→ `mstar-host/references/dsh.md` § Tools map），其余本地操作者用短形式 `mstar plan bind --workflow <id>`（形状 → **`mstar-use-cli`** `mstar-use-cli/references/plan-and-workflow.md`）；席位取得后再执行下面的 `direction-lock` host action，最后进入 §1.6 Review & Edit；该 ACTIVE arm 不支持未注册 workflow 的预留。
+iteration 正式全流程**必须**经 **`mstar iteration register`** 注册到当前权威（登记要求各 plan 行文档已就绪）。完成注册后先取得本 session 的 coordinator 席位 —— **席位绑定是各宿主自己的入口，不是 `## Host hooks` 锚点**：托管宿主 omp 用 `mstar_coordinator {operation:"bind", workflowId}`（→ **`mstar-host`** `mstar-host/references/host-quirks.md` § `omp`），dsh 用原生 `mstar_plan_bind`（→ `mstar-host/references/host-quirks.md` § `dsh`），其余本地操作者用短形式 `mstar plan bind --workflow <id>`（形状 → **`mstar-use-cli`** `mstar-use-cli/references/plan-and-workflow.md`）；席位取得后再执行下面的 `direction-lock` host action，最后进入 §1.6 Review & Edit；该 ACTIVE arm 不支持未注册 workflow 的预留。
 <!-- host-hook: direction-lock -->
 > Execute the active host reference's `## Host hooks` declaration for `direction-lock`; this file defines no host action.
 

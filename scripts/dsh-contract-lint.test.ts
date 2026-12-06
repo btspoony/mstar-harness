@@ -260,7 +260,7 @@ describe("checkSeatBounding — seat front matter carries the bounding fields", 
     expect(result.rows).toEqual([]);
   });
 
-  test("F-1: the three real dsh documents scan their segments and stay clean", () => {
+  test("F-1: the real dsh documents scan their segments and stay clean", () => {
     const docs: Doc[] = DOCS.map((rel) => ({ rel, text: read(rel) }));
     const result = checkSeatBounding(docs);
     // Derived, never pinned: the floor is "at least one segment", not a count.
@@ -630,7 +630,7 @@ describe("dsh-contract-lint executable — the current tree passes", () => {
     expect(stdout).toContain(`${Object.keys(carrierMap()).length} carrier tools`);
   });
 
-  test("the three dsh host documents are the ones the gates read", () => {
+  test("the dsh host documents are the ones the gates read", () => {
     expect(DOCS).toContain(TEAM_DOC);
     for (const rel of DOCS) expect(read(rel).length).toBeGreaterThan(0);
   });

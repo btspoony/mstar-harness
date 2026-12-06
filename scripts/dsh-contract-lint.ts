@@ -6,7 +6,8 @@
  * `file:line <reason>` row (exit 1) instead of a reviewer's memory:
  *
  * 1. Seat bounding (#555 acceptance 1) — every Assignment in
- *    `skills/mstar-host/references/{dsh,dsh-workflow-scripts,dsh-agent-teams}.md`
+ *    `skills/mstar-host/references/host-quirks.md` and
+ *    `packages/dsh/workflows/README.md`
  *    that the engine's own field gate demands bounding fields for (a review
  *    seat, or an `audit` round) must carry a `Budget` label AND a `Return shape`
  *    label. The engine decides: each `## Assignment` segment is handed whole to
@@ -15,9 +16,9 @@
  *    the header extent, the seat list or the audit trigger.
  * 2. Carrier vocabulary (#555 acceptance 2) — every `<tool>.<field>` carrier
  *    citation in those documents must match the owning carrier map, and
- *    `dsh-agent-teams.md` must still name every carrier tool.
+ *    `skills/mstar-host/references/host-quirks.md` (§ `dsh`) must still name every carrier tool.
  *    Its negative leg is the mirror image: a carrier rc.3 removed must not
- *    reappear in the owning declaration or in `dsh-agent-teams.md`, so a
+ *    reappear in the owning declaration or in `host-quirks.md`, so a
  *    future edit cannot silently reintroduce a tool the host no longer ships.
  * 3. README pin (I-000829) — `packages/dsh/README.i18n.yaml` records exactly
  *    the sibling `README*.md` files of its package, one record each, and each
@@ -61,16 +62,15 @@ import {
 
 /** The dsh host documents the gates read (relative to the repo root). */
 export const DOCS = [
-  "skills/mstar-host/references/dsh.md",
-  "skills/mstar-host/references/dsh-agent-teams.md",
-  "skills/mstar-host/references/dsh-workflow-scripts.md",
+  "skills/mstar-host/references/host-quirks.md",
+  "packages/dsh/workflows/README.md",
 ] as const;
 
 /** The document that must keep naming every carrier tool. */
-export const TEAM_DOC = "skills/mstar-host/references/dsh-agent-teams.md";
+export const TEAM_DOC = "skills/mstar-host/references/host-quirks.md";
 
 /** The canonical seat-template document: check 1 must keep reading segments from it. */
-export const SEAT_TEMPLATE_DOC = "skills/mstar-host/references/dsh-workflow-scripts.md";
+export const SEAT_TEMPLATE_DOC = "packages/dsh/workflows/README.md";
 
 /** The dsh package whose README language pair is pinned. */
 export const README_RECORDER = "packages/dsh/README.i18n.yaml";

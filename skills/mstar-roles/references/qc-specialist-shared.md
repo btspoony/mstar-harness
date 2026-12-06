@@ -105,7 +105,7 @@ External topic skills below are **presets activated by PM**, never unconditional
 Role-owned procedures — **always read with this file, never preset-gated**: `references/qc-specialist/reviewer-workflow.md`, `references/qc-specialist/reviewer-checklist.md`, `references/qc-specialist/report-template.md`; `references/qc-specialist/deep-review-lenses.md` on demand.
 
 1. `mstar-harness-core` → `mstar-dispatch-gates` + `mstar-branch-worktree` → `mstar-artifacts` (review bundle paths and naming)
-2. Host: `mstar-host` → active host reference
+2. Host: `mstar-host` → `mstar-host/references/host-quirks.md` § `<host>`
 3. On demand: `mstar-conventions` (paths); `mstar-design-md` (UI vs DESIGN.md); `mstar-design-system` (implementation-vs-baseline differences); `mstar-use-cli` (seat runs or interprets a CLI check — report validation, checkout alignment, reading a refusal code)
 
 ## Completion Report

@@ -74,7 +74,7 @@ Entry skill: **`mstar-harness-core`** (loaded before other `mstar-*` skills).
 ## Docs
 
 - [Monorepo README](https://github.com/btspoony/mstar-harness#readme) — cross-host overview
-- Host adapter: `mstar-host` → `references/omp.md` (`skill://mstar-host/references/omp.md`)
+- Host adapter: `mstar-host` → `references/host-quirks.md` (`skill://mstar-host/references/host-quirks.md`)
 
 ## Development (this monorepo)
 

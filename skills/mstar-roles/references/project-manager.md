@@ -12,7 +12,7 @@ The Boot chain loads the startup kernel: `mstar-harness-core` → `mstar-harness
 | PM Acceptance | `references/project-manager/acceptance.md` |
 | Parallel implement or checkout alignment | `mstar-branch-worktree` |
 | Iteration lifecycle | `mstar-iteration` |
-| Host-hook anchor | `mstar-host/references/host-session-contract.md` § Host hooks; active host runtime reference (omp: `mstar-host/references/omp-runtime.md`) |
+| Host-hook anchor | `mstar-host` § 4. Host Hooks (Anchor Contract) + `mstar-host/references/host-quirks.md` § `<host>` |
 | CLI command or refusal | `mstar-use-cli` |
 | CLI / plugin version drift | `mstar-harness-core/references/execution-contract.md` § Version alignment |
 

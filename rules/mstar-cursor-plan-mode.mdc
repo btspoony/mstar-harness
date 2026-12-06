@@ -5,7 +5,7 @@ alwaysApply: true
 
 # Morning Star × Cursor Plan mode
 
-When the Morning Star harness plugin or `/pm` is active and Cursor **Plan mode** applies (CreatePlan / built-in plan todos):
+When the Morning Star harness plugin or `/pm` is active and Cursor **Plan mode** applies (`CreatePlan`):
 
 ## SSOT vs CreatePlan
 
@@ -13,20 +13,20 @@ When the Morning Star harness plugin or `/pm` is active and Cursor **Plan mode**
 - **CreatePlan** is a **session mirror** only; do not treat the Cursor plan file URI as the only plan record.
 - A control root with no ACTIVE store has no execution authority: bootstrap it with `mstar harness scaffold` + `mstar store init` (or `mstar store upgrade` to import historical file state), or track the work in conversation (no-plan mode). Root `status.json`, workflow snapshots, and session envelopes are read-only migration inputs — the retired file route refuses reads and writes (`execution.consumer-not-ready` / `execution.direct-write-refused`).
 
-## CreatePlan todos (mandatory prefix)
+## CreatePlan plan steps (mandatory prefix)
 
-Before any implement/code todo, CreatePlan **must** list these three bootstrap todos (in order) and complete them on disk:
+Before any implementation step, `CreatePlan` **must** list these three bootstrap plan steps (in order) and complete them on disk/store; track execution progress in Morning Star's own `{HARNESS_DIR}/store.db`, `{PLAN_DIR}`, and `{SDD_DIR}/progress.md` without invoking host Todo tools:
 
 1. **`harness-init`** — `{HARNESS_DIR}/`, `{PLAN_DIR}/`, process-artifact gitignore via `mstar harness scaffold`, then `mstar store init` for the ACTIVE store (or `mstar store upgrade` for historical file state)
 2. **`mirror-plan`** — write the SSOT main plan markdown under `.mstar/plans/` (or resolved `{PLAN_DIR}`)
 3. **`spec-register`** — ACTIVE registry/workflow/plan rows via `mstar workflow register`; prepared inputs via `mstar plan prepare`
 
-## Implement todo done gate
+## Implement step completion gate
 
-Do **not** mark an implement todo complete until:
+Do **not** mark an implementation step complete in `{PLAN_DIR}` / `store.db` until:
 
 - `git commit` on the authorized Working branch for that **task id** (no end-of-plan batch commit unless PM allowed)
-  Each todo's commit uses the configured identity; missing/failing identity is Blocked, never fabricate or use `-c` identity overrides → `mstar-roles/references/_shared/leaf-executor-core.md` § Git NEVER (repo writes).
+  Each task's commit uses the configured identity; missing/failing identity is Blocked, never fabricate or use `-c` identity overrides → `mstar-roles/references/_shared/leaf-executor-core.md` § Git NEVER (repo writes).
 - matching checkbox `- [x]` in the SSOT plan file
 - execution state (PM only): the appropriate public `mstar plan` verb for store-backed status
 - evidence: real `git log -1 --format='%h %an <%ae>'`
@@ -40,24 +40,24 @@ Do **not** mark an implement todo complete until:
 
 When Plan mode is used to **start a new iteration**:
 
-- **CreatePlan once** as a blank session carrier with pending preparation / Build-bound todos; record its path. The Phase 1 bridge overrides early formal dual-write/bootstrap until the prototype checkpoint passes.
+- **CreatePlan once** as a blank session carrier with pending preparation / Build-bound steps; record its path. The Phase 1 bridge overrides early formal dual-write/bootstrap until the prototype checkpoint passes.
 - **Feedback loop**: update the same session carrier and, when host writes permit, the iteration-package prototype. No formal compass/guides/plans/specs before approval of the presented **current prototype**. Do not turn feedback into a mandatory questionnaire.
-- Feedback-close permits minimal deferred clarification for blocking gaps; it is not design approval. Prototype feedback/revision/re-presentation and restricted-write recovery follow **`mstar-host`** → `references/cursor-plan-mode-bridge.md` (no alternate tool/child bypass).
+- Feedback-close permits minimal deferred clarification for blocking gaps; it is not design approval. Prototype feedback/revision/re-presentation and restricted-write recovery follow **`mstar-host`** → `mstar-host/references/plan-mode-bridge.md` (no alternate tool/child bypass).
 - Never open a second CreatePlan. Consolidate an accidental duplicate into the original and remove it only when host permissions permit.
 - **Do not** dispatch Review & Edit, commit, or create the integration branch until the user clicks **Build**.
-- Detail: **`mstar-host`** → `references/cursor-plan-mode-bridge.md` § `mstar-iteration` Phase 1 in Plan mode.
+- Detail: **`mstar-host`** → `mstar-host/references/plan-mode-bridge.md` § `mstar-iteration` Phase 1 in Plan mode.
 
 ## Build resume contract
 
 When the user clicks **Build** or Cursor switches from Plan mode to Agent mode:
 
 - Treat Build as **resume**, not as a replay of `/pm`.
-- Before editing product files, reload the Morning Star entry: `mstar-harness-core` → `mstar-host` Cursor reference → `cursor-plan-mode-bridge`.
+- Before editing product files, reload the Morning Star entry: `mstar-harness-core` → `mstar-host` (`mstar-host/references/host-quirks.md` § `cursor`) → `mstar-host/references/plan-mode-bridge.md`.
 - If the plan belongs to Morning Star, default to `project-manager` orchestration: plan/status upkeep is allowed; implementation, tests, review, and ops execution must be dispatched.
-- Do not start an implement/code todo until the SSOT plan exists, `mstar status validate` / `mstar plan show` confirms the registered workflow/plan row, and the task has a PM Assignment with `Execute as`, `Delegation`, `Working branch` or `Branch policy`, and SSOT `Plan Path`.
+- Do not start an implementation step until the SSOT plan exists, `mstar status validate` / `mstar plan show` confirms the registered workflow/plan row, and the task has a PM Assignment with `Execute as`, `Delegation`, `Working branch` or `Branch policy`, and SSOT `Plan Path`.
 - If any field is missing, report **Blocked** and restore the harness state before implementation.
 - For Phase 1 Build: resume the **same** open CreatePlan carrier. Do not replay approved feedback; if the current prototype is unconfirmed, finish its checkpoint **before** formal authoring. Then follow the bridge's selected Review & Edit (mandatory writer last), PM lock and integration sequence. **Design approval is not implementation authorization; Build cannot substitute for current-prototype approval.**
 
 ## Detail
 
-Shared contract → **`mstar-host`** → `references/_shared/plan-mode-bridge-core.md`. Cursor specifics → **`mstar-host`** → `references/cursor-plan-mode-bridge.md`. Conflict with harness invariants → **`mstar-harness-core`** wins.
+Plan-mode bridge → **`mstar-host`** → `mstar-host/references/plan-mode-bridge.md`. Cursor specifics → **`mstar-host`** → `mstar-host/references/host-quirks.md` (§ `cursor`). Conflict with harness invariants → **`mstar-harness-core`** wins.

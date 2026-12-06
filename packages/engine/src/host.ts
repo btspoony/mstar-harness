@@ -7,7 +7,7 @@
  * skills' deterministic rules, never redefine them (roadmap §8.5 C2):
  * - `skills/mstar-host/SKILL.md` § Detect active host — the ordered table
  *   explicit qoder identity → devin → agy → cursor → opencode → omp → dsh → kimi → zcode → codex ("Order matters").
- * - `mstar-host` SKILL.md § Resolve loaded skill root — per-host skill-root
+ * - `mstar-host` SKILL.md § Runtime Capability Protocol — per-host skill-root
  *   resolution.
  * - roadmap §8.4 — the
  *   `HostAdapter` shared contract (all hooks optional; no concrete adapters
@@ -119,8 +119,8 @@ export function detectHost(signals: readonly ToolSignal[]): DetectResult {
 export type SkillRootPaths = { skill: string; rel?: string };
 
 /**
- * Resolve the loaded skill root for a host (mstar-host § Resolve loaded
- * skill root). Returns the canonical resolution string for the host —
+ * Resolve the loaded skill root for a host (mstar-host § Runtime
+ * Capability Protocol). Returns the canonical resolution string for the host —
  * resolve the loaded skill directory first, never `skills/<name>/…` from a
  * consumer app cwd (that layout exists in the harness source / plugin
  * package only).

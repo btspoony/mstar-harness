@@ -101,7 +101,7 @@ When a skill ships executables or assets under `scripts/` / `templates/` / `refe
 
 Agents 按 **skill 名** 发现 skill；文档若给出完整仓内相对路径，agent 常在应用仓库 cwd 下按字面搜索而找不到。先解析已加载 skill 根目录，再拼 `scripts/…` / `references/…`。
 
-在本 harness：解析方式见 **`mstar-host`** § Resolve loaded skill root（omp `skill://`、各宿主插件挂载等）。其它环境按当地 skill 安装约定解析。
+在本 harness：解析方式见 **`mstar-host`** § Runtime Capability Protocol（slot 5；omp `skill://`、各宿主插件挂载等）。其它环境按当地 skill 安装约定解析。
 
 ## Progressive Disclosure
 
