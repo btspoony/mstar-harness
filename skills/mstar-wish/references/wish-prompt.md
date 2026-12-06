@@ -37,4 +37,4 @@ Rules: label every claim evidence or hypothesis; never game a metric, hide a fai
 
 Verify the rewritten prompt before returning it: it names the product, carries the hard constraints verbatim, states the metric with its baseline and target, and ends with a falsifier. If a reader without the conversation could not run the experiment from the prompt alone, it is not finished.
 
-The prompt is a deliverable, not a run: `/amazing-wish` stops after the report. Turning the wish into work is a separate request — the `pm` skill for one plan, in the active host's spelling (for example `/skill:pm` on omp), `/iteration-start` for iteration or multi-plan work, or an ordinary implementation ask.
+The prompt is a deliverable, not a run: `/amazing-wish` stops after the report. Turning the wish into work is a separate request — the `pm` skill for one plan, in the active host's spelling (for example `/skill:pm`), `/iteration-start` for iteration or multi-plan work, or an ordinary implementation ask.
