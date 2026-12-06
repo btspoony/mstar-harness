@@ -132,7 +132,7 @@ Workflow Close Out (Terminal write → Unregister → Projection reconciliation 
 
 ## Workflow
 
-lifecycle 总览见上文 **`## 设计思路`** 图。执行时按 **`## Phase route map`** 选当前动作的一行 detail：`start`（范围 + compass + §1.6 Review & Edit 链）→ `Autonomous Execute`（五道闸 → §2.4 per-plan 循环：分支 → 实现 → QC → PM Acceptance → 串行 merge → Done → compound；其间按层发布 PR、跟踪并落地 ready prefix）→ `iteration-close`（§3.1–§3.5 specs/ADR promotion）→ `whole-chain proof`（`references/pr-stack.md`）→ `Workflow Close Out`（Terminal write → Unregister → Projection reconciliation → Cleanup handoff）。每波用 §2.1 自有进度/任务板设护栏防范围漂移；action 切换以上方 **Phase transition gates** 为准。
+lifecycle 总览见上文 **`## 设计思路`** 图。执行时按 **`## Phase route map`** 选当前动作的一行 detail：`start`（范围 + compass + §1.6 Review & Edit 链）→ `Autonomous Execute`（五道闸 → §2.4 per-plan 循环：分支 → 实现 → QC → PM Acceptance → 串行 merge → Done → compound；其间按层发布 PR、跟踪并落地 ready prefix）→ `iteration-close`（§3.1–§3.5 specs/ADR promotion）→ `whole-chain proof`（`references/pr-stack.md`）→ `Workflow Close Out`（Terminal write → Unregister → Projection reconciliation → Cleanup handoff）。每波用 §2.1 Progress tracking 设护栏防范围漂移；action 切换以上方 **Phase transition gates** 为准。
 
 ## Evidence
 
