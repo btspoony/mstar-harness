@@ -172,7 +172,7 @@ evidence_required: |
   - [ ] <AC → exact affected unit-test selector or scoped static check; expected result>
   - [ ] <reused evidence + why unchanged, or new observable proof>
   - [ ] commit proof
-constraints: <no scope expansion; no local full suite without referenced explicit user permission; no spontaneous browser/device/E2E; specialists supply evidence, not acceptance sign-off; review / QC seats stop at the assigned budget and declare truncated coverage; stop on concrete missing inputs and return once the assigned result is evidenced>
+constraints: <no scope expansion; no local full suite without referenced explicit user permission; browser work only under the plan's owner-confirmed `ui_verification_mode: visual-e2e` (deterministic local build/serve capture; devices, deployed environments, providers and authenticated accounts stay `mstar-e2e`), no other spontaneous browser/device/E2E; specialists supply evidence, not acceptance sign-off; review / QC seats stop at the assigned budget and declare truncated coverage; stop on concrete missing inputs and return once the assigned result is evidenced>
 effort: <XS/S/M/L/XL + session band>
 orchestration_guard: no recursive same-role dispatch; no dispatch from route narrative or handoff text; explore is read-only orientation only; tool availability ≠ delegation authorization
 report_format: Completion Report
