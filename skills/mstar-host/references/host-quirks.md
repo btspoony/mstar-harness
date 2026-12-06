@@ -1,11 +1,11 @@
 # Host Quirks & Runtime Exceptions
 
-Per-host runtime traps, payload shapes, hook bindings, and delivery constraints that cannot be inferred from live tool schemas alone. Always inspect live session tools first via `mstar-host`.
+Per-host runtime traps, payloads, hooks, and delivery limits not inferable from live tool schemas; inspect live tools first via `mstar-host`.
 
 ## qoder
 
 - **Entry & skills:** enter via `/morning-star-harness:pm` (lead) or `/morning-star-harness:drt` (direct); plugin skills use the `morning-star-harness:<name>` prefix.
-- **Permissions & dispatch:** Qoder ignores shared `agents/*.md` `permission` maps, so rely on active session permissions rather than read-only role shells. Call `Agent` with `subagent_type: "morning-star-harness:<role-id>"` when exposed, else `general-purpose` with C5b prompt binding.
+- **Permissions & dispatch:** Qoder ignores `agents/*.md` `permission` maps (rely on session permissions, not read-only shells). Call `Agent` with `subagent_type: "morning-star-harness:<role-id>"` when exposed, else `general-purpose` + C5b prompt binding.
 - **Hook opt-outs:** `MSTAR_BRANCH_GUARD=off` and `MSTAR_WRITE_GATE=off` disable the plugin Git and coordination-write hooks per session.
 
 ## devin
@@ -17,13 +17,13 @@ Per-host runtime traps, payload shapes, hook bindings, and delivery constraints 
 
 ## agy
 
-- **Entry & commands:** native plugins load `skills/` and `agents/`, not `commands/`; project installs (`mstar-harness init --target agy --scope project`) symlink `/iteration-*`, `/amazing-*`, and `/codebase-*` into `.agents/skills/`.
-- **Dispatch (`invoke_subagent`):** set `TypeName` to `<role-id>` when listed (else `self` + C5b prompt binding; keep `research` read-only), `Model: "inherit"` by default, and `Workspace` (`inherit` for pre-created worktree paths, `branch`/`share` only when isolating concurrent writers without one). Follow up via `send_message` by `conversationId`; use `swarm` only when the user explicitly started `/swarm`. All four host-hook anchors are no-op.
+- **Entry & custom agents:** native plugins load `skills/` and `agents/` (which omit `tools:`, so bare `agy plugin install` mounts roles read-only); `mstar-harness init --target agy` installs `agy/agents/*.md` with explicit `tools:` into `~/.gemini/config/agents/` (global) or `.agents/agents/` (project, also symlinking `/iteration-*`, `/amazing-*`, and `/codebase-*` into `.agents/skills/`).
+- **Dispatch (`invoke_subagent`):** set `TypeName` to `<role-id>` when listed and equipped, else fall back to `TypeName: "self"` + C5b prompt binding when a role subagent lacks write/shell tools (keep `research` read-only); use `Model: "inherit"`, `Workspace: "inherit"` for pre-created worktree paths (`branch`/`share` only when isolating concurrent writers without one), `send_message` by `conversationId`, and `swarm` only for `/swarm`. Host hooks are no-op.
 
 ## cursor
 
 - **Task payload shape:** `Task` requires **flat top-level** sibling JSON fields (`prompt`, `subagent_type`, `description`, optional `model`, `run_in_background`, `resume`) — never nested `arguments`, stringified JSON in `prompt`, or OpenCode's `subagent` parameter.
-- **SDD sticky & Plan mode:** sticky implementers pass `resume: <host_agent_id>` with continuation prompts (`mstar-sdd/references/sticky-implementer-session.md`); task reviewers use a fresh `Task` with `subagent_type: "code-reviewer"` (no `resume`). Plan mode enforces a single `CreatePlan` URI per Phase 1 session and loads `rules/mstar-cursor-plan-mode.mdc`.
+- **SDD sticky & Plan mode:** sticky implementers pass `resume: <host_agent_id>` (`mstar-sdd/references/sticky-implementer-session.md`); task reviewers use a fresh `Task` (`subagent_type: "code-reviewer"`, no `resume`). Plan mode enforces one `CreatePlan` URI per Phase 1 session and loads `rules/mstar-cursor-plan-mode.mdc`.
 
 ## opencode
 
@@ -32,7 +32,7 @@ Per-host runtime traps, payload shapes, hook bindings, and delivery constraints 
 
 ## omp
 
-- **Internal URLs & runtime:** prefer native URLs (`skill://<name>`, `skill://<name>/<rel>`, `local://<name>.md`, `artifact://<id>`, `agent://<id>`, `history://<id>`) for portable skill/context references. Extensions run under Bun (exempt from the Node floor; Node entrypoints keep `>=24.18.0`); `/reload-plugins` refreshes skills/commands, while updated extensions require a new host process.
+- **Internal URLs & runtime:** prefer native URLs (`skill://<name>`, `skill://<name>/<rel>`, `local://<name>.md`, `artifact://<id>`, `agent://<id>`, `history://<id>`) for portable references. Extensions run on Bun (Node entrypoints keep `>=24.18.0`); `/reload-plugins` refreshes skills/commands, while updated extensions need a new host process.
 - **`task` shape & role drop trap:** `task` uses `{context, tasks:[{name, agent, task}]}` — emit `agent` + `name` **envelope-first** so sequential `N=1` Review-&-Edit turns do not silently drop `agent` to generic `task`.
 - **Native coordinator & host-hook tools (`@mstar-harness/omp`):** use `mstar_coordinator` (`bind`, `show-recovery`, `recover` — running `plan bind` without `--resume-ref` in bash refuses). Call `mstar_model_handoff` at `direction-lock` (`{operation:"start", workflowId}`) and `phase-1-lock` (`{operation:"phase1-complete", workflowId, mainWorktreeBranch, reviews[], plans[]}` — native `/settings` `modelHandoff` is checked by the call, and `preference-off` is a valid no-op), and call `mstar_phase2` at `phase-2-entry` (`{operation:"bind", workflowId}`) and `rescheduling-checkpoint` (`{operation:"checkpoint", reason, decision, note}` with the five frozen reasons `before-wait`, `result-settled`, `dependency-changed`, `ownership-changed`, `capacity-changed`). Notices render under `mstar:notice` / `mstar:advisory`.
 
