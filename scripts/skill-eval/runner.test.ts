@@ -23,9 +23,12 @@
  * SYNTHETIC TAG: every Task 2 model-facing test drives a clearly tagged
  * synthetic adapter (fake spawn, scripted events.jsonl / final.md). They
  * prove parser/scheduler/report correctness only — never behavioral success
- * of a real model (Spec A1 runner/efficacy gate separation). The only test
- * spawning a real process targets defaultLaunchFn's timeout/exit plumbing
- * with /bin/sleep and is named accordingly.
+ * of a real model (Spec A1 runner/efficacy gate separation). The only Task 2
+ * model-facing test that spawns a real child targets defaultLaunchFn's
+ * timeout/exit plumbing with /bin/sleep and is named accordingly. Separately,
+ * `measurement source integration (private temp git)` uses mutating Git only
+ * for its own setup and cleanup (init/add/commit/checkout in a private temp
+ * repository); the measurement reader under test always uses read-only Git.
  */
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
