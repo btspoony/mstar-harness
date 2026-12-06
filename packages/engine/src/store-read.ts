@@ -1,29 +1,9 @@
 /** see packages/engine/src/store-read.ts - store-read.ts -- the issue-store READ boundary (state-projection-contract §6). One request = one read handle (`withStoreRead`): an optional lazy projection refresh for the views that need projected execution rows, then every view query inside ONE read transaction over committed store data. The view readers return DTOs only -- no source JSON is read or parsed here, and no filesystem probe happens in a view (source I/O is isolated in the projection refresh boundary, `refreshProjections`). Why the view SQL is written out here instead of calling `listIssues` / `getIssue` / `listCatalog`: those functions each open their OWN connection, which would break both contract §6 requirements -- "one store handle per request" and one transaction that sees issue, catalog and projection rows at the same point in time. The issue readers below therefore mirror `issue.ts` (`LAST_ACTIVITY_SQL`, `bindFilter`, `listIssues`, `getIssue`) statement for statement, and `store-read.test.ts` pins the two readers to the same answer so a future change to one side cannot drift silently. Refusals reuse the frozen vocabulary: `store.not-active` for a staged store, the issue domain's `issue.not-found` for an absent issue, and the engine's `SddScriptError(…, 2)` usage failure (the CLI's exit-2 / HTTP-400 class) for a request shape the contract does not define -- an unknown view, a missing required filter or an out-of-range page. */
 import { createHash } from "node:crypto";
-import type { DocumentKind, DocumentLifecycle } from "./documents.js";
-import {
-  assertExecutionSelection,
-  readExecutionAuthority,
-  type ExecutionReadSelection,
-} from "./execution-read.js";
+import type { DocumentKind, DocumentLifecycle } from "./kernel/documents.js";
 import type { ExecutionPlanView, ExecutionRead, ExecutionState } from "./execution-store.js";
-import {
-  assertIssueStoreActive,
-  IssueError,
-  ISSUE_DISPOSITIONS,
-  ISSUE_KINDS,
-  ISSUE_SEVERITIES,
-  TERMINAL_DISPOSITIONS,
-  vocabularyMap,
-  type Disposition,
-  type IssueDetail,
-  type IssueFilter,
-  type IssueKind,
-  type IssuePage,
-  type ProviderOnlyIssue,
-  type Severity,
-} from "./issue.js";
-import { readMilestonesOn, type MilestoneRead } from "./milestone-store.js";
+import { assertIssueStoreActive } from "./issue-core.js";
+import { readMilestonesOn } from "./milestone-store-core.js";
 import {
   ISSUE_REF_PATTERN,
   openCollaborationStore,
@@ -31,7 +11,7 @@ import {
   type CollaborationObservation,
   type CollaborationScope,
   type CollaborationStoreHandle,
-} from "./collaboration-store.js";
+} from "./kernel/collaboration-store.js";
 import {
   openRemoteReadView,
   remoteCollaborationObservation,
@@ -44,18 +24,52 @@ import {
   remoteResidualCounts,
   type RemoteReadView,
 } from "./collaboration-remote-read.js";
-import { resolveCollaborationLocation, type CollaborationLocation } from "./collaboration-identity.js";
-import { DocumentError, getDocument, listDocuments, type DocumentFailure, type DocumentSummary } from "./documents.js";
+import { resolveCollaborationLocation, type CollaborationLocation } from "./kernel/collaboration-identity.js";
+import { DocumentError, getDocument, listDocuments, type DocumentFailure, type DocumentSummary } from "./kernel/documents.js";
 import { ProjectionError, refreshProjections, type ProjectionFreshness, type SourceDiagnostic } from "./projection.js";
 import { SddScriptError } from "./sdd.js";
-import { legacyRetirementStarted, openStore, StoreError, type StoreContext, type StoreDb, type StoreHandle } from "./store-db.js";
-import { ExecutionError } from "./execution-store.js";
+import { legacyRetirementStarted, openStore, StoreError, type StoreContext, type StoreDb, type StoreHandle } from "./kernel/store-db.js";
 import type { AuthorityVerdict } from "./recovery-intent.js";
 import { isAbsolute, join } from "node:path";
-import { SWITCHED_NOT_PRESENTED_SQL, assertPresented } from "./cross-authority-move.js";
-import { isPlainObject } from "./coordination-write.js";
-import { canonicalizeNearestExisting } from "./path.js";
+import type { Severity } from "./kernel/core.js";
+import {
+  ExecutionError,
+  ISSUE_DISPOSITIONS,
+  ISSUE_KINDS,
+  ISSUE_SEVERITIES,
+  IssueError,
+  SWITCHED_NOT_PRESENTED_SQL,
+  TERMINAL_DISPOSITIONS,
+  assertPresented,
+  vocabularyMap,
+  type Disposition,
+  type IssueDetail,
+  type IssueFilter,
+  type IssueKind,
+  type IssuePage,
+  type MilestoneRead,
+  type ProviderOnlyIssue,
+  type StoreReadQuery as KernelStoreReadQuery,
+  type StoreReadSourcesShape,
+} from "./kernel/contracts.js";
+import { isPlainObject } from "./kernel/coordination-primitives.js";
+import { canonicalizeNearestExisting } from "./kernel/path.js";
 import { WORKFLOW_TERMINAL_STATUSES } from "./workflow.js";
+import {
+  readExecutionSource,
+  resolveCurrentAuthority,
+  resolveExecutionReadRoute,
+  type ExecutionReadRoute,
+  type ExecutionSourceRead,
+} from "./authority-route.js";
+
+export {
+  readExecutionSource,
+  resolveCurrentAuthority,
+  resolveExecutionReadRoute,
+  type ExecutionReadRoute,
+  type ExecutionSourceRead,
+};
 
 /** Refusal codes the read boundary itself raises. */
 export type StoreReadErrorCode = "store.not-active" | "store.read-unstable" | "store.read-corpus-unavailable";
@@ -195,31 +209,15 @@ async function discoverDocuments(context: StoreContext): Promise<DocumentSnapsho
 }
 
 /** The handles one view's synchronous work is composed from. */
-export type StoreReadSources = {
-  context: StoreContext;
-  documents: readonly DocumentSummary[];
-  collaboration: CollaborationStoreHandle | null;
-  remote: RemoteReadView | null;
-  execution: StoreHandle | null;
-};
+export type StoreReadSources = StoreReadSourcesShape<
+  DocumentSummary,
+  CollaborationStoreHandle,
+  RemoteReadView,
+  StoreHandle
+>;
 
-/**
- * One request's view work. `run` executes synchronously inside each opened
- * source's own read transaction, so the view composes its data by key in
- * memory and never joins across files. `collaboration`/`execution` declare
- * which sources the view reads; a source that is optional and unavailable
- * reaches `run` as `null`, while a required one refuses. A view whose data has
- * a known content gap reports the original code as `collaborationGap`.
- */
-export type StoreReadQuery<T> = {
-  view: string;
-  needsProjection: boolean;
-  /** see docs/specs/architecture/overview.md - only a view that serves document facts walks the corpus. */
-  documents: "required" | "not-requested";
-  collaboration: { scope: CollaborationScope; required: boolean; projectIds?: readonly string[] } | null;
-  execution: "not-requested" | "required" | "optional";
-  run(sources: StoreReadSources): { data: T; collaborationGap?: string };
-};
+/** One request's view work. */
+export type StoreReadQuery<T> = KernelStoreReadQuery<T, StoreReadSources>;
 
 /** Contract §6 dashboard views. */
 export type DashboardView =
@@ -812,84 +810,6 @@ function readProjectionFor(handle: StoreHandle): ReadProjection {
     );
   }
   return readProjectionBlock(handle.db);
-}
-
-// ---------------------------------------------------------------------------
-// Execution-source read route (primary spec §5)
-// ---------------------------------------------------------------------------
-
-/**
- * Which route answers an execution-SOURCE read for this control harness. There
- * is exactly ONE: the execution DB authority. The pre-activation file route is
- * retired (issue #428), so this type is the single-member acknowledgement of
- * that route and exists only to name the reader-facing decision.
- */
-export type ExecutionReadRoute = "execution";
-
-/**
- * §5 the CURRENT authority verdict of one control root: the ACTIVE execution
- * authority plus the durable authority generation it was read at. This is the
- * ONE place a consumer establishes the authority, and the value a commit
- * boundary re-resolves before an effect lands (A26: authority
- * activation/epoch changed during the call).
- *
- * There is no second arm (the pre-activation file route is retired). A store
- * that is ABSENT refuses `store.not-initialized` with the two-path bootstrap
- * recovery, and a store that EXISTS but records a non-active authority refuses
- * `execution.not-active` naming its activation or fresh-store recovery. Serving leftover JSON
- * because the authority could not be established is exactly the fallback §5
- * forbids.
- */
-export async function resolveCurrentAuthority(context: StoreContext): Promise<AuthorityVerdict> {
-  const handle = await openStore(context, "read");
-  try {
-    if (handle.execution === null || handle.execution.authorityState !== "active") {
-      throw new ExecutionError(
-        "execution.not-active",
-        `The control harness at ${context.harnessDir} records no ACTIVE execution authority ` +
-          `(recorded state: ${handle.execution === null ? "absent \u2014 the schema predates the execution domain" : handle.execution.authorityState}). ` +
-          "The pre-activation file route is retired, so there is no second authority to fall back to: " +
-          (handle.execution?.authorityState === "staged" && legacyRetirementStarted(handle.db)
-            ? "this staged store belongs to `mstar store init --discard-legacy`, so finish or retry that discard, then retry."
-            : "finish the reviewed activation with `mstar store activate --manifest <migration.json> --operator <name>` for a " +
-              "staged store, or retire the file-era inputs and initialize a fresh execution store, then retry."),
-      );
-    }
-    return { route: "execution", handle: { storeId: handle.storeId, epoch: handle.epoch } };
-  } finally {
-    handle.close();
-  }
-}
-
-/**
- * §5 resolve the route of one execution-source read. Opening the store is the
- * whole probe: the execution metadata is read with the schema and identity the
- * same reader `readExecutionAuthority` uses, so no consumer re-implements a
- * floor, a schema check or an authority-state rule — and the retired file
- * route is never a fallback.
- */
-export async function resolveExecutionReadRoute(context: StoreContext): Promise<ExecutionReadRoute> {
-  return (await resolveCurrentAuthority(context)).route;
-}
-
-/**
- * §5 one source read, served by the ACTIVE authority. The address is validated
- * before the route is probed, so a malformed selection can never be answered by
- * a route verdict.
- *
- * `execution` is not a hint: the adapter re-asserts the active authority inside
- * its own read transaction, so an authority that changed between the probe and
- * the read refuses instead of serving a staged store.
- */
-export type ExecutionSourceRead = { route: "execution"; read: ExecutionRead<ExecutionState | ExecutionPlanView> };
-
-export async function readExecutionSource(
-  context: StoreContext,
-  selection: ExecutionReadSelection = {},
-): Promise<ExecutionSourceRead> {
-  const addressed = assertExecutionSelection(selection);
-  await resolveExecutionReadRoute(context);
-  return { route: "execution", read: await readExecutionAuthority(context, addressed) };
 }
 
 type ViewSources = Pick<StoreReadQuery<unknown>, "documents" | "collaboration" | "execution">;

@@ -10,15 +10,15 @@ import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import type { GateResult, ValidationResult, Severity } from "./core.js";
 import type { ActiveLifecycleBranch } from "./lifecycle-branches.js";
-import { checkoutRoot, gitProbeTimeoutMs, worktreeList } from "./git-probe.js";
-import { resolveHarnessDir } from "./path.js";
-import { deliveryBranchOf, validateIntegrationMergeLease, type WorkflowBranchAnchors, type WorkflowLifecycleType } from "./workflow.js";
+import { checkoutRoot, gitProbeTimeoutMs, readMainWorktree, worktreeList, type MainWorktreeInfo } from "./kernel/git-probe.js";
+import { resolveHarnessDir } from "./kernel/path.js";
+import { deliveryBranchOf, validateIntegrationMergeLease, type WorkflowBranchAnchors, type WorkflowLifecycleType } from "./kernel/contracts.js";
 
 // Git probe timeout — bounded so a hung git (dead NFS mount, pathological
 // repo, stray hook) cannot block `mstar worktree check` or engine callers
 // indefinitely. Owned by `git-probe.ts` (default 10s;
 // `MSTAR_GIT_PROBE_TIMEOUT_MS` or a per-call `timeoutMs` overrides it).
-export { gitProbeTimeoutMs };
+export { gitProbeTimeoutMs, readMainWorktree, type MainWorktreeInfo };
 
 /** One L2 parallel implement track (mstar-branch-worktree L2 table). */
 export type WorktreeTrack = {
@@ -28,34 +28,7 @@ export type WorktreeTrack = {
   workingBranch: string;
 };
 
-/** The Git-derived main worktree of the repository containing a cwd. */
-export type MainWorktreeInfo = {
-  /** Absolute (realpath'd) main-worktree checkout root. */
-  root: string;
-  /** Branch checked out at the main worktree (`""` when detached). */
-  branch: string;
-};
-
-/**
- * Discover the main worktree of the repository containing `cwd` (default
- * `process.cwd()`): the FIRST record of `git worktree list --porcelain -z`,
- * never the first attached branch or a name-matched path. Bounded by the
- * shared probe timeout; unavailable Git, a hung git, a bare repository,
- * malformed output, or an inaccessible root yield `null` — callers fail
- * closed (`worktree.main.unresolved`), never fall through.
- */
-export function readMainWorktree(cwd?: string): MainWorktreeInfo | null {
-  const parsed = worktreeList(cwd ?? process.cwd());
-  // A record without a branch attribute and not detached is malformed, and an
-  // inaccessible root is not a proof of identity — both fail closed.
-  if (parsed === null || parsed.branch === null) return null;
-  try {
-    realpathSync(parsed.root);
-  } catch {
-    return null;
-  }
-  return { root: parsed.root, branch: parsed.branch };
-}
+// see packages/engine/src/kernel/git-probe.ts — readMainWorktree and MainWorktreeInfo re-exported above
 
 /**
  * Primary-residency equality primitive: the main worktree must be on the

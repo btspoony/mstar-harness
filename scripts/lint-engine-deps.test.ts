@@ -1,0 +1,286 @@
+import { describe, expect, test } from "bun:test";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import {
+  analyzeEngineDeps,
+  classifyEngineLayer,
+  extractImportSpecifiers,
+  findMultiNodeSccs,
+} from "./lint-engine-deps.ts";
+
+const SCRIPT = resolve(import.meta.dir, "lint-engine-deps.ts");
+
+function withTempRepo(files: Record<string, string>, fn: (repoRoot: string) => void): void {
+  const root = mkdtempSync(join(tmpdir(), "mstar-engine-deps-"));
+  try {
+    for (const [relPath, content] of Object.entries(files)) {
+      const full = join(root, relPath);
+      mkdirSync(dirname(full), { recursive: true });
+      writeFileSync(full, content, "utf8");
+    }
+    fn(root);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+describe("extractImportSpecifiers", () => {
+  test("extracts static, dynamic, type, and require specifiers while ignoring comments and strings", () => {
+    const src = [
+      "// import { x } from './commented.js';",
+      'const msg = "import(\'./not-an-import.js\')";',
+      'import { a } from "./alpha.js";',
+      'import type { Beta } from "../kernel/beta.js";',
+      'export { gamma } from "./gamma.js";',
+      'type Move = import("./move.js").MoveReceipt;',
+      "async function load() {",
+      '  const m = await import("./dyn.js");',
+      '  const r = require("@mstar-harness/engine");',
+      "  return [m, r, msg];",
+      "}",
+    ].join("\n");
+
+    const extracted = extractImportSpecifiers(src, "sample.ts");
+    expect(extracted.map((e) => [e.kind, e.specifier])).toEqual([
+      ["static", "./alpha.js"],
+      ["static", "../kernel/beta.js"],
+      ["static", "./gamma.js"],
+      ["import-type", "./move.js"],
+      ["dynamic", "./dyn.js"],
+      ["require", "@mstar-harness/engine"],
+    ]);
+  });
+});
+
+describe("findMultiNodeSccs", () => {
+  test("detects 2-node and 3-node cycles and ignores acyclic DAGs", () => {
+    const nodes = ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts"];
+    const edges = [
+      { from: "a.ts", to: "b.ts" },
+      { from: "b.ts", to: "c.ts" },
+      { from: "c.ts", to: "a.ts" },
+      { from: "b.ts", to: "d.ts" },
+      { from: "d.ts", to: "e.ts" },
+    ];
+    expect(findMultiNodeSccs(nodes, edges)).toEqual([["a.ts", "b.ts", "c.ts"]]);
+    expect(
+      findMultiNodeSccs(["x.ts", "y.ts", "z.ts"], [
+        { from: "x.ts", to: "y.ts" },
+        { from: "y.ts", to: "z.ts" },
+      ]),
+    ).toEqual([]);
+  });
+});
+
+describe("classifyEngineLayer", () => {
+  test("classifies kernel, domains, application, and legacy-flat paths", () => {
+    expect(classifyEngineLayer("kernel/core.ts")).toBe("kernel");
+    expect(classifyEngineLayer("domains/issue/issue.ts")).toBe("domain:issue");
+    expect(classifyEngineLayer("domains/review-qc/audit.ts")).toBe("domain:review-qc");
+    expect(classifyEngineLayer("application/issue.ts")).toBe("application");
+    expect(classifyEngineLayer("status.ts")).toBe("legacy-flat");
+    expect(classifyEngineLayer("issue-sync/push.ts")).toBe("legacy-flat");
+  });
+});
+
+describe("analyzeEngineDeps — layer rules and SCC detection", () => {
+  test("detects static and dynamic multi-node SCC cycles inside kernel", () => {
+    withTempRepo(
+      {
+        "packages/engine/src/kernel/a.ts": 'import { b } from "./b.js"; export const a = b;\n',
+        "packages/engine/src/kernel/b.ts":
+          'export async function b() { return await import("./a.js"); }\n',
+      },
+      (root) => {
+        const report = analyzeEngineDeps(root, { strict: false });
+        expect(report.ok).toBe(false);
+        expect(report.layeredSccs).toEqual([["kernel/a.ts", "kernel/b.ts"]]);
+        expect(report.violations.some((v) => v.kind === "scc-cycle")).toBe(true);
+      },
+    );
+  });
+
+  test("rejects kernel imports pointing to domains, application, or legacy-flat", () => {
+    withTempRepo(
+      {
+        "packages/engine/src/kernel/ok.ts": 'import { join } from "node:path"; export const ok = join("a", "b");\n',
+        "packages/engine/src/kernel/bad-domain.ts": 'import { x } from "../domains/issue/x.js"; export const y = x;\n',
+        "packages/engine/src/kernel/bad-app.ts": 'export async function load() { return import("../application/u.js"); }\n',
+        "packages/engine/src/kernel/bad-legacy.ts": 'import { z } from "../legacy.js"; export const w = z;\n',
+        "packages/engine/src/domains/issue/x.ts": "export const x = 1;\n",
+        "packages/engine/src/application/u.ts": "export const u = 1;\n",
+        "packages/engine/src/legacy.ts": "export const z = 1;\n",
+      },
+      (root) => {
+        const report = analyzeEngineDeps(root, { strict: false });
+        expect(report.ok).toBe(false);
+        const outward = report.violations.filter((v) => v.kind === "kernel-outward-import");
+        expect(outward.map((v) => v.target).sort()).toEqual([
+          "application/u.ts",
+          "domains/issue/x.ts",
+          "legacy.ts",
+        ]);
+      },
+    );
+  });
+
+  test("rejects cross-domain imports and domain-to-application imports", () => {
+    withTempRepo(
+      {
+        "packages/engine/src/kernel/contracts.ts": "export const K = 1;\n",
+        "packages/engine/src/domains/issue/a.ts": [
+          'import { K } from "../../kernel/contracts.js";',
+          'import { R } from "../collaboration/remote.js";',
+          'export const a = [K, R];',
+        ].join("\n"),
+        "packages/engine/src/domains/issue/b.ts":
+          'export async function run() { return import("../../application/move.js"); }\n',
+        "packages/engine/src/domains/collaboration/remote.ts": "export const R = 2;\n",
+        "packages/engine/src/application/move.ts": "export const M = 3;\n",
+      },
+      (root) => {
+        const report = analyzeEngineDeps(root, { strict: false });
+        expect(report.ok).toBe(false);
+        expect(
+          report.violations.some(
+            (v) =>
+              v.kind === "cross-domain-import" &&
+              v.file === "domains/issue/a.ts" &&
+              v.target === "domains/collaboration/remote.ts",
+          ),
+        ).toBe(true);
+        expect(
+          report.violations.some(
+            (v) =>
+              v.kind === "domain-to-application-import" &&
+              v.file === "domains/issue/b.ts" &&
+              v.target === "application/move.ts",
+          ),
+        ).toBe(true);
+      },
+    );
+  });
+
+  test("enforces application/issue transitive domain isolation", () => {
+    withTempRepo(
+      {
+        "packages/engine/src/kernel/uow.ts": "export const uow = 1;\n",
+        "packages/engine/src/domains/issue/index.ts": 'import { uow } from "../../kernel/uow.js"; export const i = uow;\n',
+        "packages/engine/src/domains/collaboration/index.ts": 'import { uow } from "../../kernel/uow.js"; export const c = uow;\n',
+        "packages/engine/src/domains/workflow/index.ts": "export const wf = 1;\n",
+        "packages/engine/src/application/helper.ts": 'import { wf } from "../domains/workflow/index.js"; export const h = wf;\n',
+        "packages/engine/src/application/issue.ts": [
+          'import { i } from "../domains/issue/index.js";',
+          'import { c } from "../domains/collaboration/index.js";',
+          'import { h } from "./helper.js";',
+          "export const out = [i, c, h];",
+        ].join("\n"),
+      },
+      (root) => {
+        const report = analyzeEngineDeps(root, { strict: false });
+        expect(report.ok).toBe(false);
+        expect(
+          report.violations.some(
+            (v) =>
+              v.kind === "application-issue-forbidden-domain" &&
+              v.target === "domains/workflow/index.ts",
+          ),
+        ).toBe(true);
+      },
+    );
+  });
+
+  test("staged mode passes clean kernel with legacy-flat SCCs and root-barrel imports, while strict mode fails", () => {
+    withTempRepo(
+      {
+        "packages/engine/src/kernel/core.ts": "export const core = 1;\n",
+        "packages/engine/src/kernel/path.ts": 'import { core } from "./core.js"; export const p = core;\n',
+        "packages/engine/src/legacy-a.ts": 'import { core } from "./kernel/core.js"; import { b } from "./legacy-b.js"; export const a = [core, b];\n',
+        "packages/engine/src/legacy-b.ts": 'import { a } from "./legacy-a.js"; export const b = a;\n',
+        "packages/cli/src/cmd.ts": [
+          'import { core } from "@mstar-harness/engine";',
+          'import { p } from "@mstar-harness/engine/kernel";',
+          "export const out = [core, p];",
+        ].join("\n"),
+        "scripts/tool.ts": 'const x = await import("@mstar-harness/engine"); export { x };\n',
+        "hooks/src/hook.ts": 'import { something } from "@mstar-harness/engine/issue"; export { something };\n',
+      },
+      (root) => {
+        const staged = analyzeEngineDeps(root, { strict: false });
+        expect(staged.ok).toBe(true);
+        expect(staged.violations).toEqual([]);
+        expect(staged.legacySccs).toEqual([["legacy-a.ts", "legacy-b.ts"]]);
+        expect(staged.rootBarrelImports.map((r) => r.file).sort()).toEqual([
+          "packages/cli/src/cmd.ts",
+          "scripts/tool.ts",
+        ]);
+
+        const strict = analyzeEngineDeps(root, { strict: true });
+        expect(strict.ok).toBe(false);
+        expect(strict.violations.some((v) => v.kind === "scc-cycle")).toBe(true);
+        expect(strict.violations.some((v) => v.kind === "legacy-flat-module")).toBe(true);
+        expect(strict.violations.filter((v) => v.kind === "root-barrel-import")).toHaveLength(2);
+      },
+    );
+  });
+
+  test("strict mode passes when all engine modules are acyclic in kernel/domains/application and all consumers use subpaths", () => {
+    withTempRepo(
+      {
+        "packages/engine/src/kernel/core.ts": "export const core = 1;\n",
+        "packages/engine/src/domains/issue/issue.ts": 'import { core } from "../../kernel/core.js"; export const issue = core;\n',
+        "packages/engine/src/domains/collaboration/remote.ts": 'import { core } from "../../kernel/core.js"; export const remote = core;\n',
+        "packages/engine/src/application/issue.ts": [
+          'import { issue } from "../domains/issue/issue.js";',
+          'import { remote } from "../domains/collaboration/remote.js";',
+          "export const app = [issue, remote];",
+        ].join("\n"),
+        "packages/cli/src/cmd.ts": 'import { app } from "@mstar-harness/engine/application/issue"; export { app };\n',
+      },
+      (root) => {
+        const strict = analyzeEngineDeps(root, { strict: true });
+        expect(strict.ok).toBe(true);
+        expect(strict.violations).toEqual([]);
+        expect(strict.multiNodeSccs).toEqual([]);
+        expect(strict.rootBarrelImports).toEqual([]);
+      },
+    );
+  });
+});
+
+describe("lint-engine-deps CLI", () => {
+  test("exits 0 on clean strict fixture repo and exits 1 on failing strict fixture repo", () => {
+    withTempRepo(
+      {
+        "packages/engine/src/kernel/core.ts": "export const core = 1;\n",
+        "packages/cli/src/cmd.ts": 'import { core } from "@mstar-harness/engine/kernel"; export { core };\n',
+      },
+      (root) => {
+        const proc = Bun.spawnSync([process.execPath, SCRIPT, "--root", root, "--strict", "--json"], {
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        expect(proc.exitCode).toBe(0);
+        const parsed = JSON.parse(proc.stdout.toString());
+        expect(parsed.ok).toBe(true);
+        expect(parsed.mode).toBe("strict");
+      },
+    );
+
+    withTempRepo(
+      {
+        "packages/engine/src/kernel/core.ts": "export const core = 1;\n",
+        "packages/cli/src/cmd.ts": 'import { core } from "@mstar-harness/engine"; export { core };\n',
+      },
+      (root) => {
+        const proc = Bun.spawnSync([process.execPath, SCRIPT, "--root", root, "--strict"], {
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        expect(proc.exitCode).toBe(1);
+        expect(proc.stderr.toString()).toContain("root-barrel-import");
+      },
+    );
+  });
+});

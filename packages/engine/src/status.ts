@@ -39,432 +39,53 @@
  */
 import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
-import { readJson, SEVERITY_ORDER, type GateResult, type Severity, type ValidationResult } from "./core.js";
-import { resolveIterationDir } from "./path.js";
-import { isNonEmptyString, isPlainObject } from "./coordination-write.js";
-import { extractFrontmatterAndBody, parseDocumentFrontmatterEntries } from "./document-frontmatter.js";
-import { parseEnforcementFlagFromFrontmatter, type EnforcementFlag } from "./dispatch.js";
-import { ISSUE_DISPOSITIONS } from "./issue.js";
-import { loadMstarc } from "./mstarc.js";
-// Call-time-only cycle with workflow.ts (workflow.ts imports validatePlanRow
-// from this module): neither module dereferences the other's bindings during
-// module evaluation, so the ESM live-binding cycle is safe.
+import { readJson, type GateResult, type Severity, type ValidationResult } from "./kernel/core.js";
+import { resolveIterationDir } from "./kernel/path.js";
+import { isPlainObject } from "./kernel/coordination-primitives.js";
+import { extractFrontmatterAndBody, parseDocumentFrontmatterEntries } from "./kernel/document-frontmatter.js";
 import {
-  WORKFLOW_LIFECYCLE_TYPES,
   WORKFLOW_SNAPSHOT_FILE,
   WORKFLOW_TERMINAL_STATUSES,
-  type WorkflowLifecycleType,
-} from "./workflow.js";
+  isOpenResidual,
+  normalizeSeverity,
+  parseEnforcementFlagFromFrontmatter,
+  rowPlanId,
+  rowPlanIds,
+  validatePlanRow,
+  validateResidual,
+  validateWorkflowEntry,
+  type EnforcementFlag,
+  type PlanRow,
+  type ResidualEntry,
+  type StatusDoc,
+  type StatusV2Doc,
+  type WorkflowEntry,
+} from "./kernel/contracts.js";
+import { loadMstarc } from "./kernel/mstarc.js";
 
-/**
- * Loose shape of a parsed status.json document. All fields are `unknown`
- * because documents come from JSON at runtime; validators narrow them.
- */
-export type StatusDoc = {
-  version?: unknown;
-  updated_at?: unknown;
-  plans?: unknown;
-  residual_findings?: unknown;
-  metadata?: unknown;
-  [key: string]: unknown;
+export {
+  isOpenResidual,
+  normalizeSeverity,
+  rowPlanId,
+  rowPlanIds,
+  validatePlanRow,
+  validateResidual,
+  validateWorkflowEntry,
+  type PlanRow,
+  type ResidualEntry,
+  type StatusDoc,
+  type StatusV2Doc,
+  type WorkflowEntry,
 };
 
-/**
- * v2 root status document (`{HARNESS_DIR}/status.json`( — hard
- * cutover): `version`, `updated_at`, `workflows[]` only. The list holds
- * ACTIVE (non-terminal) lifecycles; terminal writers unregister AFTER the
- * snapshot write (removal-at-terminal).
- */
-export type StatusV2Doc = {
-  version: 2;
-  updated_at: string;
-  workflows: WorkflowEntry[];
-};
-
-/** One active lifecycle entry of the v2 root `workflows[]` list. */
-export type WorkflowEntry = {
-  id: string;
-  type: WorkflowLifecycleType;
-  started_at: string;
- /** Harness-relative snapshot dir (e.g. `workflows/<id>`), never absolute. */
-  dir: string;
-};
-
-/** Residual entry as parsed from status.json (loose — validated by `validateResidual`). */
-export type ResidualEntry = {
-  id?: unknown;
-  title?: unknown;
-  severity?: unknown;
-  source?: unknown;
-  scope?: unknown;
-  decision?: unknown;
-  owner?: unknown;
-  target?: unknown;
-  tracking?: unknown;
-  detail_doc?: unknown;
-  lifecycle?: unknown;
-  closed_at?: unknown;
-  closure_note?: unknown;
-  closure_evidence?: unknown;
-  superseded_by?: unknown;
-  [key: string]: unknown;
-};
-
-/** Plan row as parsed from status.json (loose — validated by `validatePlanRow`). */
-export type PlanRow = {
-  id?: unknown;
-  plan_id?: unknown;
-  title?: unknown;
-  file?: unknown;
-  status?: unknown;
-  /** Opaque plan metadata; metadata.track_branches retains active L2 Assignment working branches. */
-  metadata?: unknown;
-  [key: string]: unknown;
-};
-
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-
-/**
- * Every plan id a `plans[]` row can be addressed by
- * (`mstar-project-governance/references/migration-source-shapes.md` § "Plan-key
- * compatibility": read accepts `id` or the legacy `plan_id`; write prefers
- * `id`). Both non-empty keys are reported, in canonical-first order: a row
- * whose two keys disagree is ambiguous (`status.plan-row.dual-id`), and an
- * ownership guard keyed on one of them would let the other escape protection.
- * Empty strings never count; a non-object or a row carrying neither key has
- * no address.
- */
-export function rowPlanIds(row: unknown): string[] {
-  if (!isPlainObject(row)) return [];
-  const ids: string[] = [];
-  for (const value of [row.id, row.plan_id]) {
-    if (isNonEmptyString(value)) ids.push(value);
-  }
-  return [...new Set(ids)];
-}
-
-/** The canonical single plan id of a row — `id`, else legacy `plan_id`. */
-export function rowPlanId(row: unknown): string | undefined {
-  return rowPlanIds(row)[0];
-}
-
-const PLAN_STATUSES = ["Todo", "InProgress", "InReview", "Blocked", "Done"] as const;
-const RESIDUAL_DECISIONS = ["defer", "accept", "risk-accepted"] as const;
-/**
- * A historical residual register row's `lifecycle` IS an issue disposition
- * written in the register era, so it is the one issue vocabulary — read at call
- * time, never at module evaluation, because this module is reached from
- * `issue.ts`'s own import graph.
- */
-function residualLifecycles(): readonly string[] {
-  return ISSUE_DISPOSITIONS;
-}
+// see packages/engine/src/kernel/contracts.ts — StatusDoc/StatusV2Doc/WorkflowEntry/ResidualEntry/PlanRow/rowPlanIds/normalizeSeverity/isOpenResidual/validatePlanRow/validateResidual/validateWorkflowEntry live in kernel/contracts.ts
+export { STATUS_V2_PAYLOAD_SCHEMA } from "./kernel/coordination-primitives.js";
 
 function violation(severity: Severity, code: string, message: string, fix?: string): ValidationResult {
   return { ok: false, severity, code, message, fix };
 }
 
-/**
- * Normalize a residual `severity` value for reading/rolling up
- * (status-and-residuals.md § "Residual findings: `severity` (SSOT, machine
- * field)"; the legacy read mapping is archived in
- * `mstar-project-governance/references/migration-source-shapes.md` § "Document
- * validation and severity history"): legacy `"warning"` → `"low"`;
- * `null`/`""` → `"medium"`; anything else passes
- * through unchanged (unknown values match no enum bucket, same as jq).
- */
-export function normalizeSeverity(value: unknown): unknown {
-  if (value === "warning") return "low";
-  if (value === null || value === "") return "medium";
-  return value;
-}
-
-// The literal lives in the acyclic leaf `persist-payload-schemas.ts` (same
- // reason as WORKFLOW_SNAPSHOT_PAYLOAD_SCHEMA: coordination.ts reads it at
- // module evaluation time). Re-exported to keep every existing import working.
-export { STATUS_V2_PAYLOAD_SCHEMA } from "./persist-payload-schemas.js";
-
-/**
- * jq semantics: an entry is open when `.lifecycle // "open"` equals `"open"`
- * (`mstar-project-governance/references/migration-source-shapes.md` § "In-place
- * closure shape of migrated records" — `open` maps omitted/`false`/`null` to
- * open; live items stay open until an authorized issue disposition).
- * The jq alternative operator `//` yields the default for `false` AND
- * `null` (not just null) — `lifecycle: false` therefore counts as open.
- * Exported for consumers that need the shared open semantics (e.g. the
- * iteration phase-gate entry check) instead of a local re-implementation.
- */
-export function isOpenResidual(entry: Record<string, unknown>): boolean {
-  const lifecycle = entry.lifecycle;
-  const effective = lifecycle === false || lifecycle === null || lifecycle === undefined ? "open" : lifecycle;
-  return effective === "open";
-}
-
-function validateNonEmptyString(
-  violations: ValidationResult[],
-  value: unknown,
-  field: string,
-  missingCode: string,
-  invalidCode: string,
-): void {
-  if (value === undefined) {
-    violations.push(violation("high", missingCode, `missing required field: ${field}`));
-  } else if (typeof value !== "string" || value.trim() === "") {
-    violations.push(violation("medium", invalidCode, `${field} must be a non-empty string`));
-  }
-}
-
-/**
- * Validate one `plans[]` row. The retired row shape lives in
- * `mstar-project-governance/references/migration-source-shapes.md`
- * § "`workflows/<id>/snapshot.json`"; read accepts `id` or `plan_id` and write
- * keeps one canonical key (§ "Plan-key compatibility" in the same reference).
- * Required: `id` (or legacy `plan_id`), `title`, `file`, `status` (one of
- * Todo|InProgress|InReview|Blocked|Done); `metadata` optional but must be an
- * object when present.
- */
-export function validatePlanRow(row: unknown): GateResult {
-  const violations: ValidationResult[] = [];
-  if (!isPlainObject(row)) {
-    return { ok: false, violations: [violation("high", "status.plan-row.invalid", "plan row must be an object")] };
-  }
-  const { id, plan_id: planId, title, file, status, metadata } = row;
-
-  if (id === undefined && planId === undefined) {
-    violations.push(violation("high", "status.plan-row.missing-id", "missing required field: id (or legacy plan_id)"));
-  } else {
- // Non-empty check applies to whichever key(s) are present — the absent-key
- // case is the missing-id violation above (legacy plan_id-only rows pass).
-    if (id !== undefined) {
-      validateNonEmptyString(violations, id, "id", "status.plan-row.missing-id", "status.plan-row.invalid-id");
-    }
-    if (planId !== undefined) {
-      validateNonEmptyString(
-        violations,
-        planId,
-        "plan_id",
-        "status.plan-row.missing-plan-id",
-        "status.plan-row.invalid-plan-id",
-      );
-    }
-    if (id !== undefined && planId !== undefined && id !== planId) {
-      violations.push(
-        violation(
-          "medium",
-          "status.plan-row.dual-id",
-          "row has both id and plan_id with different values \u2014 write one canonical key (prefer id)",
-        ),
-      );
-    }
-  }
-
-  validateNonEmptyString(violations, title, "title", "status.plan-row.missing-title", "status.plan-row.invalid-title");
-  validateNonEmptyString(violations, file, "file", "status.plan-row.missing-file", "status.plan-row.invalid-file");
-
-  if (status === undefined) {
-    violations.push(violation("high", "status.plan-row.missing-status", "missing required field: status"));
-  } else if (typeof status !== "string" || !(PLAN_STATUSES as readonly string[]).includes(status)) {
-    violations.push(
-      violation(
-        "medium",
-        "status.plan-row.invalid-status",
-        `status must be one of ${PLAN_STATUSES.join(" | ")} \u2014 got ${JSON.stringify(status)}`,
-      ),
-    );
-  }
-
-  if (metadata !== undefined && !isPlainObject(metadata)) {
-    violations.push(violation("medium", "status.plan-row.invalid-metadata", "metadata must be an object"));
-  }
-
-  return { ok: violations.length === 0, violations };
-}
-
-/**
- * Validate one residual entry: `mstar-project-governance/references/migration-source-shapes.md`
- * § "`projects/<id>/residuals.json` register" (entry fields) +
- * § "Document validation and severity history" (the nine required fields).
- * Required `id`, `title`, `severity`, `source`, `scope`, `decision`, `owner`,
- * `target`, `tracking`; `severity` from the enum (legacy `"warning"` is read
- * but forbidden on new entries — flagged with fix); `decision` from
- * defer|accept|risk-accepted; `lifecycle` optional from the close enum.
- */
-export function validateResidual(entry: unknown): GateResult {
-  const violations: ValidationResult[] = [];
-  if (!isPlainObject(entry)) {
-    return { ok: false, violations: [violation("high", "status.residual.invalid", "residual entry must be an object")] };
-  }
-  const { id, title, severity, source, scope, decision, owner, target, tracking, detail_doc, lifecycle, closed_at } = entry;
-
-  validateNonEmptyString(violations, id, "id", "status.residual.missing-id", "status.residual.invalid-id");
-  validateNonEmptyString(violations, title, "title", "status.residual.missing-title", "status.residual.invalid-title");
-  validateNonEmptyString(violations, source, "source", "status.residual.missing-source", "status.residual.invalid-source");
-  validateNonEmptyString(violations, scope, "scope", "status.residual.missing-scope", "status.residual.invalid-scope");
-  validateNonEmptyString(violations, owner, "owner", "status.residual.missing-owner", "status.residual.invalid-owner");
-
-  if (severity === undefined) {
-    violations.push(violation("high", "status.residual.missing-severity", "missing required field: severity"));
-  } else if (typeof severity !== "string" || (!(SEVERITY_ORDER as readonly string[]).includes(severity) && severity !== "warning")) {
-    violations.push(
-      violation(
-        "medium",
-        "status.residual.invalid-severity",
-        `severity must be one of ${SEVERITY_ORDER.join(" | ")} \u2014 got ${JSON.stringify(severity)}`,
-      ),
-    );
-  } else if (severity === "warning") {
-    violations.push(
-      violation(
-        "low",
-        "status.residual.legacy-warning",
-        `severity "warning" is legacy \u2014 forbidden on new entries; read paths normalize it to "low"`,
-        "use \"low\" (normalizeSeverity maps 'warning' \u2192 'low')",
-      ),
-    );
-  }
-
-  if (decision === undefined) {
-    violations.push(violation("high", "status.residual.missing-decision", "missing required field: decision"));
-  } else if (typeof decision !== "string" || !(RESIDUAL_DECISIONS as readonly string[]).includes(decision)) {
-    violations.push(
-      violation(
-        "medium",
-        "status.residual.invalid-decision",
-        `decision must be one of ${RESIDUAL_DECISIONS.join(" | ")} \u2014 got ${JSON.stringify(decision)}`,
-      ),
-    );
-  }
-
-  if (target === undefined) {
-    violations.push(violation("high", "status.residual.missing-target", "missing required field: target"));
-  } else if (typeof target !== "string" && target !== null) {
-    violations.push(violation("medium", "status.residual.invalid-target", "target must be a string or null"));
-  }
-
-  if (tracking === undefined) {
-    violations.push(violation("high", "status.residual.missing-tracking", "missing required field: tracking"));
-  } else if (typeof tracking !== "string" && tracking !== null) {
-    violations.push(violation("medium", "status.residual.invalid-tracking", "tracking must be a string or null"));
-  }
-
-  if (detail_doc !== undefined && typeof detail_doc !== "string" && detail_doc !== null) {
-    violations.push(violation("medium", "status.residual.invalid-detail-doc", "detail_doc must be a string or null"));
-  }
-
- // closed_at format is enforced whenever the field is present, regardless of
- // lifecycle (`mstar-project-governance/references/migration-source-shapes.md`
- // § "In-place closure shape of migrated records" — the close protocol sets
- // `closed_at` (YYYY-MM-DD) + `closure_note`).
-  if (closed_at !== undefined && (typeof closed_at !== "string" || !DATE_RE.test(closed_at))) {
-    violations.push(violation("medium", "status.residual.invalid-closed-at", "closed_at must be YYYY-MM-DD"));
-  }
-
-  if (lifecycle !== undefined) {
-    if (typeof lifecycle !== "string" || !residualLifecycles().includes(lifecycle)) {
-      violations.push(
-        violation(
-          "medium",
-          "status.residual.invalid-lifecycle",
-          `lifecycle must be one of ${residualLifecycles().join(" | ")} \u2014 got ${JSON.stringify(lifecycle)}`,
-        ),
-      );
-    } else if (lifecycle !== "open") {
- // Closed-lifecycle completeness
- // (`mstar-project-governance/references/migration-source-shapes.md`
- // § "In-place closure shape of migrated records": "Closed records add
- // `lifecycle`, `closed_at` (YYYY-MM-DD) and non-empty `closure_note`").
-      if (closed_at === undefined) {
-        violations.push(
-          violation(
-            "high",
-            "status.residual.closed-missing-closed-at",
-            `lifecycle "${lifecycle}" requires closed_at (YYYY-MM-DD)`,
-            'set closed_at (e.g. "2026-08-08")',
-          ),
-        );
-      }
-      if (entry.closure_note === undefined) {
-        violations.push(
-          violation(
-            "medium",
-            "status.residual.closed-missing-closure-note",
-            `lifecycle "${lifecycle}" requires closure_note (what changed; how verified)`,
-            "add closure_note explaining the close",
-          ),
-        );
-      }
-    }
-  }
-
-  return { ok: violations.length === 0, violations };
-}
-
-/**
- * True when `dir` is a harness-relative path: not absolute (POSIX `/`,
- * Windows `C:\`), and no `..` segment can escape the harness dir. The v2
- * root `workflows[].dir` is resolved against `{HARNESS_DIR}` by
- * `validateStatusV2` and the root writers, so traversal must fail closed.
- */
-function isHarnessRelativePath(dir: string): boolean {
-  if (dir.startsWith("/") || dir.startsWith("\\")) return false;
-  if (/^[A-Za-z]:[\\/]/.test(dir)) return false;
-  return !dir.split(/[\\/]+/).includes("..");
-}
-
-/**
- * Validate one v2 root `workflows[]` entry (): required `id`,
- * `type` (plan | iteration), `started_at`, `dir` — harness-relative, never
- * absolute and never containing `..`. The removal-at-terminal invariant
- * (snapshot exists and is non-terminal) is checked at document level by
- * `validateStatusV2` when a harness dir is known.
- */
-export function validateWorkflowEntry(entry: unknown): GateResult {
-  const violations: ValidationResult[] = [];
-  if (!isPlainObject(entry)) {
-    return {
-      ok: false,
-      violations: [violation("high", "status.workflow.invalid", "workflow entry must be an object")],
-    };
-  }
-
-  validateNonEmptyString(violations, entry.id, "id", "status.workflow.missing-id", "status.workflow.invalid-id");
-
-  if (entry.type === undefined) {
-    violations.push(violation("high", "status.workflow.missing-type", "missing required field: type"));
-  } else if (typeof entry.type !== "string" || !(WORKFLOW_LIFECYCLE_TYPES as readonly string[]).includes(entry.type)) {
-    violations.push(
-      violation(
-        "medium",
-        "status.workflow.invalid-type",
-        `type must be one of ${WORKFLOW_LIFECYCLE_TYPES.join(" | ")} \u2014 got ${JSON.stringify(entry.type)}`,
-      ),
-    );
-  }
-
-  validateNonEmptyString(
-    violations,
-    entry.started_at,
-    "started_at",
-    "status.workflow.missing-started-at",
-    "status.workflow.invalid-started-at",
-  );
-
-  if (entry.dir === undefined) {
-    violations.push(violation("high", "status.workflow.missing-dir", "missing required field: dir"));
-  } else if (typeof entry.dir !== "string" || entry.dir.trim() === "") {
-    violations.push(violation("medium", "status.workflow.invalid-dir", "dir must be a non-empty string"));
-  } else if (!isHarnessRelativePath(entry.dir)) {
-    violations.push(
-      violation(
-        "medium",
-        "status.workflow.invalid-dir",
-        `dir must be a harness-relative path (no absolute paths, no ".." segments) \u2014 got ${JSON.stringify(entry.dir)}`,
-      ),
-    );
-  }
-
-  return { ok: violations.length === 0, violations };
-}
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * Validate a v2 status.json document ( — hard cutover). Accepts a

@@ -47,14 +47,14 @@ import { basename, join, relative, sep } from "node:path";
 import vm from "node:vm";
 import { SOURCE_CODE, SOURCE_COMMENT, maskLiterals, scanSource } from "./comment-scan.js";
 import type { SourceDialect } from "./comment-scan.js";
-import type { GateResult, Severity, ValidationResult } from "./core.js";
+import type { GateResult, Severity, ValidationResult } from "./kernel/core.js";
 import {
   DocumentFrontmatterError,
   extractFrontmatterAndBody,
   parseDocumentFrontmatter,
   type JsonObject,
-} from "./document-frontmatter.js";
-import { validateDocumentFrontmatterExtraction } from "./document-schema.js";
+} from "./kernel/document-frontmatter.js";
+import { validateDocumentFrontmatterExtraction } from "./kernel/document-schema.js";
 
 function violation(severity: Severity, code: string, message: string, fix?: string): ValidationResult {
   return { ok: false, severity, code, message, fix };

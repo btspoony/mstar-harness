@@ -27,6 +27,7 @@ import {
   resolveProjectRoot,
   writeJson,
 } from "../src/core.js";
+import { declaredNodeFloorFrom, harnessVersionOrNullFrom } from "../src/kernel/core.js";
 import type { GateResult } from "../src/core.js";
 
 describe("Severity enum + total order", () => {
@@ -358,6 +359,73 @@ describe("readDeclaredNodeFloor — bundled entrypoints", () => {
       expect(ran.stdout.trim()).toBe(declaredFloorValue);
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("kernel/core — nested dist/ package-root resolution and node_modules boundary", () => {
+  test("harnessVersionOrNullFrom resolves package.json across dist/, dist/chunks/, and dist/domains/issue/", () => {
+    const dir = mkdtempSync(join(tmpdir(), "core-nested-dist-version-"));
+    try {
+      const engineRoot = join(dir, "node_modules", "@mstar-harness", "engine");
+      const syntheticVersion = "0.0.0-synthetic-nested";
+      mkdirSync(join(engineRoot, "dist", "chunks"), { recursive: true });
+      mkdirSync(join(engineRoot, "dist", "domains", "issue"), { recursive: true });
+      writeFileSync(
+        join(engineRoot, "package.json"),
+        JSON.stringify({ name: "@mstar-harness/engine", version: syntheticVersion }),
+        "utf8",
+      );
+      expect(harnessVersionOrNullFrom(join(engineRoot, "dist"))).toBe(syntheticVersion);
+      expect(harnessVersionOrNullFrom(join(engineRoot, "dist", "chunks"))).toBe(syntheticVersion);
+      expect(harnessVersionOrNullFrom(join(engineRoot, "dist", "domains", "issue"))).toBe(syntheticVersion);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("harnessVersionOrNullFrom stops at node_modules without reading an enclosing app manifest", () => {
+    const dir = mkdtempSync(join(tmpdir(), "core-node-modules-stop-"));
+    try {
+      const nestedDist = join(dir, "node_modules", "@mstar-harness", "engine", "dist");
+      mkdirSync(nestedDist, { recursive: true });
+      writeFileSync(
+        join(dir, "package.json"),
+        JSON.stringify({ name: "outer-app", version: "9.9.9-outer" }),
+        "utf8",
+      );
+      expect(harnessVersionOrNullFrom(nestedDist)).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("declaredNodeFloorFrom resolves engines.node across nested dist/ segments and stops at node_modules", () => {
+    const dir = mkdtempSync(join(tmpdir(), "core-nested-dist-floor-"));
+    try {
+      const engineRoot = join(dir, "node_modules", "@mstar-harness", "engine");
+      const floor = "99.1.0-synthetic";
+      mkdirSync(join(engineRoot, "dist", "chunks"), { recursive: true });
+      mkdirSync(join(engineRoot, "dist", "domains", "issue"), { recursive: true });
+      writeFileSync(
+        join(engineRoot, "package.json"),
+        JSON.stringify({ name: "@mstar-harness/engine", engines: { node: `>=${floor}` } }),
+        "utf8",
+      );
+      expect(declaredNodeFloorFrom(join(engineRoot, "dist"))).toBe(floor);
+      expect(declaredNodeFloorFrom(join(engineRoot, "dist", "chunks"))).toBe(floor);
+      expect(declaredNodeFloorFrom(join(engineRoot, "dist", "domains", "issue"))).toBe(floor);
+
+      const isolatedDist = join(dir, "isolated", "node_modules", "other-pkg", "dist");
+      mkdirSync(isolatedDist, { recursive: true });
+      writeFileSync(
+        join(dir, "isolated", "package.json"),
+        JSON.stringify({ name: "@mstar-harness/cli", engines: { node: ">=1.0.0-outer" } }),
+        "utf8",
+      );
+      expect(declaredNodeFloorFrom(isolatedDist)).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

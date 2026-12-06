@@ -25,400 +25,85 @@
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { type GateResult, type Severity, type ValidationResult } from "./core.js";
+import { type GateResult, type Severity, type ValidationResult } from "./kernel/core.js";
 import {
+  WORKFLOW_SNAPSHOT_PAYLOAD_SCHEMA,
   isPlainObject,
   validateRowCoordination,
   validateSnapshotCoordination,
   type RowValidationRoute,
   type SnapshotCoordination,
-} from "./coordination-write.js";
-import { canonicalizeNearestExisting, resolvePlanDir } from "./path.js";
+} from "./kernel/coordination-primitives.js";
+import { canonicalizeNearestExisting, resolvePlanDir } from "./kernel/path.js";
 import { canonicalRegisteredPlanPath, resolveRegisteredPlanFile } from "./plan-path.js";
-import { validatePlanRow, type PlanRow } from "./status.js";
+import {
+  CLOSE_PHASE,
+  EXECUTE_PHASE,
+  LEGACY_WORKTREE_PATH_CODE,
+  PREPARE_PHASE,
+  WORKFLOW_COMPOUND_OUTCOMES,
+  WORKFLOW_DELIVERY_KINDS,
+  WORKFLOW_LIFECYCLE_STATUSES,
+  WORKFLOW_LIFECYCLE_TYPES,
+  WORKFLOW_SNAPSHOT_FILE,
+  WORKFLOW_TERMINAL_STATUSES,
+  assertDeliveryRegistrationCoherence,
+  deliveryBranchOf,
+  deriveLifecyclePhase,
+  isStandaloneDevelopmentWorkflow,
+  isStandaloneReportOnlyWorkflow,
+  rowValidationRoute,
+  stableJson,
+  validateIntegrationMergeLease,
+  validatePlanRow,
+  type DeliveryRegistrationEvidence,
+  type IntegrationMergeLease,
+  type LifecyclePhaseDerivation,
+  type PlanRow,
+  type WorkflowBranchAnchors,
+  type WorkflowCompoundOutcome,
+  type WorkflowDeliveryCloseInput,
+  type WorkflowDeliveryEvidence,
+  type WorkflowDeliveryKind,
+  type WorkflowExecutionPolicy,
+  type WorkflowLifecycleStatus,
+  type WorkflowLifecycleType,
+  type WorkflowSnapshot,
+} from "./kernel/contracts.js";
 
-/** Snapshot file name inside the legacy `workflows/<id>/` document. */
-export const WORKFLOW_SNAPSHOT_FILE = "snapshot.json";
-
-/** Lifecycle status enum ( - terminal set = completed|failed|stopped). */
-export const WORKFLOW_LIFECYCLE_STATUSES = ["running", "paused", "completed", "failed", "stopped"] as const;
-
-/** Terminal statuses: snapshot must carry `ended_at` and no dangling leases. */
-export const WORKFLOW_TERMINAL_STATUSES = ["completed", "failed", "stopped"] as const;
-
-/** Lifecycle type enum ( - id reuses the orchestration id). */
-export const WORKFLOW_LIFECYCLE_TYPES = ["plan", "iteration"] as const;
-
-/**
- * Delivery kinds declared at registration (mstar-artifacts/references/plan-workflow-lifecycle-contract.md
- * §1). The declared kind is recorded at registration and never inferred
- * retroactively; `development` carries the full PR/merge delivery lifecycle,
- * `verification/report-only` follows the explicit completion policy recorded
- * alongside it.
- */
-export const WORKFLOW_DELIVERY_KINDS = ["development", "verification/report-only"] as const;
-
-// The literal lives in an acyclic leaf module: coordination.ts reads it at
-// module evaluation time for PERSIST_PAYLOAD_CONTRACTS, and this module's own
-// import graph reaches coordination.ts — a binding here would be a TDZ.
-export { WORKFLOW_SNAPSHOT_PAYLOAD_SCHEMA } from "./persist-payload-schemas.js";
-
-export type WorkflowDeliveryKind = (typeof WORKFLOW_DELIVERY_KINDS)[number];
-
-/**
- * Compound disposition outcomes (contract §4c): `created` / `updated` /
- * reasoned `skipped`. The disposition is recorded on the workflow before the
- * PR head is finalized, so the delivery evidence names the compound outcome
- * it was taken from.
- */
-export const WORKFLOW_COMPOUND_OUTCOMES = ["created", "updated", "skipped"] as const;
-
-export type WorkflowCompoundOutcome = (typeof WORKFLOW_COMPOUND_OUTCOMES)[number];
-
-/**
- * Delivery evidence recorded on the snapshot (contract §3 lifecycle stages,
- * §4c/§4d/§4f, seam S3). Each member is recorded by its owner through the
- * ACTIVE execution evidence seam at its stage, and the close consultation reads
- * the block for the DECLARED delivery kind - never inferring one from whichever
- * members happen to be present (§1):
- *
- * - `head_ref` - the delivery head ref: for an iteration, the latest layer ref
- *   `iteration-stack/<workflow-id>/sNN` - the serial integration point. It
- *   advances only through completion (`plan complete`), never through anchor
- *   repair, and stays absent while no layer ref exists yet;
- * - `compound` - compound disposition (§4c), recorded before the PR head is
- *   finalized; `skipped` carries the mandatory reason;
- * - `merge` - §4f: the OPTIONAL provider merge/squash commit. Nothing else is
- *   recorded here: the PR identity is the registered
- *   `branch.work`/`branch.target` pair (derived, §4d), and the merge is proven
- *   by local Git (`verifyDeliveryEvidence`), never by a sentence. The commit
- *   exists for the one shape patch equivalence cannot show on its own - a squash
- *   of a multi-commit delivery, whose single commit is not the delivery branch
- *   tip; it must carry the delivery's own diff (equal patch id), not merely be
- *   an ancestor of the target.
- *
- * A `verification/report-only` workflow records NO delivery evidence: its
- * registered `completion_policy` is a registration-time declaration of what the
- * deliverable is, not a runtime artifact to fulfil with a sentence (§1).
- */
-export type WorkflowDeliveryEvidence = {
-  head_ref?: string;
-  base_sha?: string;
-  head_sha?: string;
-  delivery_close?: WorkflowDeliveryCloseInput;
-  compound?: { outcome: WorkflowCompoundOutcome; reason?: string };
-  merge?: { commit?: string };
+export {
+  CLOSE_PHASE,
+  EXECUTE_PHASE,
+  LEGACY_WORKTREE_PATH_CODE,
+  PREPARE_PHASE,
+  WORKFLOW_COMPOUND_OUTCOMES,
+  WORKFLOW_DELIVERY_KINDS,
+  WORKFLOW_LIFECYCLE_STATUSES,
+  WORKFLOW_LIFECYCLE_TYPES,
+  WORKFLOW_SNAPSHOT_FILE,
+  WORKFLOW_SNAPSHOT_PAYLOAD_SCHEMA,
+  WORKFLOW_TERMINAL_STATUSES,
+  assertDeliveryRegistrationCoherence,
+  deliveryBranchOf,
+  deriveLifecyclePhase,
+  isStandaloneDevelopmentWorkflow,
+  isStandaloneReportOnlyWorkflow,
+  rowValidationRoute,
+  stableJson,
+  validateIntegrationMergeLease,
+  type DeliveryRegistrationEvidence,
+  type IntegrationMergeLease,
+  type LifecyclePhaseDerivation,
+  type WorkflowBranchAnchors,
+  type WorkflowCompoundOutcome,
+  type WorkflowDeliveryCloseInput,
+  type WorkflowDeliveryEvidence,
+  type WorkflowDeliveryKind,
+  type WorkflowExecutionPolicy,
+  type WorkflowLifecycleStatus,
+  type WorkflowLifecycleType,
+  type WorkflowSnapshot,
 };
-
-/** One close-delta delivery advance: base commit, result commit, and the workflow-owned layer ref that publishes it. */
-export type WorkflowDeliveryCloseInput = { base_sha: string; result_sha: string; layer_ref: string };
-
-export type WorkflowLifecycleStatus = (typeof WORKFLOW_LIFECYCLE_STATUSES)[number];
-export type WorkflowLifecycleType = (typeof WORKFLOW_LIFECYCLE_TYPES)[number];
-
-/**
- * First-class lifecycle execution policy ( - keys copied from root
- * `metadata` at migrate; values accepted-but-opaque this iteration, no
- * semantic gate).
- */
-export type WorkflowExecutionPolicy = {
-  plan_parallelism?: unknown;
-  worktree_mode?: unknown;
-  push_policy?: unknown;
-};
-
-/**
- * The branch anchors of one lifecycle (`type: plan` and `type: iteration`).
- *
- * A plan workflow records `base` / `work` / `target` (the branch it was created
- * from, its delivery branch, its PR target); an iteration records `base` /
- * `target`. An iteration has NO delivery branch anchor: the serial integration
- * point is the latest layer ref, recorded as `delivery.head_ref` through plan
- * completion - never a registered branch. Stored terminal rows registered
- * before the anchor retired keep their `branch.integration` value as inert
- * history that nothing reads. `base` is the protected start anchor in both
- * shapes: cleanup Rule 2 never deletes it and L1 uses it as the explicit
- * main-worktree residency fallback - it is NEVER a feature branch.
- */
-export type WorkflowBranchAnchors = {
-  /** Protected base anchor: the branch the lifecycle starts from (iteration `iteration_base_branch`, a plan's creation/merge anchor). Cleanup Rule 2 never deletes it and L1 uses it as the explicit main-worktree residency fallback - it is NEVER a feature branch. */
-  base?: string;
-  /** Delivery branch of a `type: plan` workflow (`work` is current, `source` the pre-rename spelling): the PR head and the plan row's working branch. */
-  work?: string;
-  /** The pre-rename spelling of `work`, still carried by rows registered before the rename. READ-COMPAT ONLY - never write it, and never read it outside `deliveryBranchOf`. */
-  source?: string;
-  target?: string;
-};
-
-/**
- * The delivery branch a `branch` object records, resolved through the ONE rule
- * that knows both spellings: `work` is the current key and `source` the key
- * rows registered before the rename carry. Every reader goes through here - a
- * second place reading either key would be a second source of truth for the
- * same field.
- */
-export function deliveryBranchOf(branch: unknown): string | undefined {
-  if (!isPlainObject(branch)) return undefined;
-  if (nonEmptyString(branch.work)) return branch.work;
-  return nonEmptyString(branch.source) ? branch.source : undefined;
-}
-
-/**
- * The Prepare phase an iteration factually sits in before any plan executes.
- * Single source of truth for the free-form phase label: the registration
- * producer writes it, and the Prepare readers/writers in coordination.ts
- * derive or admit against it. Exported because coordination.ts already
- * imports this module (the reverse import would create a cycle).
- */
-export const PREPARE_PHASE = "phase-1-prepare";
-
-/**
- * The forward phase labels an iteration's ABSENT `phase` derives to once
- * execution ownership exists (R3). They are the same stage names the iteration
- * gate transitions to (`iteration.ts` `PhaseTransition`), so a derived label
- * and the gate can never disagree about what stage the work is in: execution
- * underway (`EXECUTE_PHASE`), or every row Done with the close still pending
- * (`CLOSE_PHASE`). A genuinely unstarted iteration derives `PREPARE_PHASE`
- * instead - never the other way round: execution facts are never reset to fit
- * a Prepare label.
- */
-export const EXECUTE_PHASE = "phase-2-execute";
-export const CLOSE_PHASE = "phase-3-close";
-
-/**
- * The phase derivation for a snapshot that declares NO phase (R3 / #293).
- *
- * A registered iteration whose producer predates the phase declaration (or one
- * registered by hand) carries no `phase` at all. That absence is not a
- * lifecycle state: the state is provable from the facts the document already
- * holds. `deriveLifecyclePhase` reads exactly those facts:
- *
- * - not a running `type: iteration` - a plan snapshot has no phase concept,
- *   and a terminal document carries its own outcome - nothing is derived and
- *   `facts` names why;
- * - running with NO execution progress anywhere - every row remains `Todo`,
- *   no row progress, no `coordination.progress`, and no workflow
- *   `integration_merge_lease` - derives `PREPARE_PHASE`. A prepared row config
- *   or coordinator binding does not itself start execution;
- * - running WITH execution progress derives the applicable FORWARD label:
- *   `CLOSE_PHASE` when every row is `Done`, otherwise `EXECUTE_PHASE`.
- *
- * The result is a pure read - no snapshot byte is touched (`facts` is the
- * provenance a caller can report). This is the ONE definition of "what phase
- * does this document factually sit in"; the registration producer writes
- * `PREPARE_PHASE` at creation for the same reason this derives it for old
- * documents.
- */
-export type LifecyclePhaseDerivation = Readonly<{
-  /** The derived phase, or `undefined` when the facts prove none. */
-  phase: string | undefined;
-  /** The lifecycle facts the decision rests on, in stable order (provenance). */
-  facts: readonly string[];
-}>;
-
-export function deriveLifecyclePhase(snapshot: WorkflowSnapshot): LifecyclePhaseDerivation {
-  const facts: string[] = [`type=${snapshot.type}`, `status=${snapshot.status}`];
-  if (snapshot.type !== "iteration" || snapshot.status !== "running") {
-    return { phase: undefined, facts };
-  }
-  const ownership: string[] = [];
-  if (snapshot.integration_merge_lease !== undefined) ownership.push("workflow integration_merge_lease");
-  const rows = Array.isArray(snapshot.plans) ? snapshot.plans : [];
-  for (const row of rows) {
-    const planId = typeof row.id === "string" && row.id !== "" ? row.id : "(unnamed row)";
-    if (row.status !== undefined && row.status !== "Todo") ownership.push(`plan ${planId} status=${String(row.status)}`);
-    if (row.progress !== undefined && row.progress !== 0) ownership.push(`plan ${planId} progress=${String(row.progress)}`);
-    if (isPlainObject(row.coordination) && row.coordination.progress !== undefined) ownership.push(`plan ${planId} progress`);
-  }
-  if (ownership.length === 0) {
-    return { phase: PREPARE_PHASE, facts: [...facts, `plans=${rows.length}`, "every row Todo", "no execution ownership"] };
-  }
-  const allDone = rows.length > 0 && rows.every((row) => row.status === "Done");
-  return { phase: allDone ? CLOSE_PHASE : EXECUTE_PHASE, facts: [...facts, ...ownership] };
-}
-
-/** Normative claimed_at form: RFC 3339 UTC with explicit `Z` (ADR field table). */
-const DATE_PART = String.raw`\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])`;
-const RFC3339_Z_RE = new RegExp(String.raw`^${DATE_PART}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$`);
-/** Repo local-date convention: `YYYY-MM-DD` (used by the real control status.json lease). */
-const DATE_ONLY_RE = new RegExp(String.raw`^${DATE_PART}$`);
-
-/**
- * Snapshot top-level `integration_merge_lease` (v3 — relocated from the v1
- * root `metadata.integration_merge_lease`). Absent = unclaimed; writers delete
- * the key on release (never `null`/tombstone).
- */
-export type IntegrationMergeLease = {
-  holder: string;
-  claimed_at: string;
-  plan_id: string;
-  source_branch: string;
-  target_branch: string;
-  session_label?: string;
-  [key: string]: unknown;
-};
-
-/**
- * Validate one snapshot top-level `integration_merge_lease` object
- * (`mstar-project-governance/references/migration-source-shapes.md`
- * § "Migration-source top-level fields" — the retired snapshot top-level
- * shape): required `holder` / `claimed_at` / `plan_id` / `source_branch` /
- * `target_branch`; optional `session_label`. Absent = unclaimed; `null` and
- * tombstone objects are invalid (writers delete the key on release).
- * Integration merges into `spec_integration_branch` are serial — one holder
- * at a time (status-and-residuals.md § "Integration merge exclusion (ACTIVE
- * `execution_integration_leases`)").
- */
-export function validateIntegrationMergeLease(lease: unknown): GateResult {
-  const violations: ValidationResult[] = [];
-  if (!isPlainObject(lease)) {
-    return {
-      ok: false,
-      violations: [
-        violation(
-          "high",
-          "lease.merge-lease.invalid",
-          "integration_merge_lease must be an object \u2014 absent means unclaimed; null and tombstone objects are invalid; writers delete the key on release",
-        ),
-      ],
-    };
-  }
-  validateNonEmptyString(
-    violations,
-    lease.holder,
-    "holder",
-    "lease.merge-lease.missing-holder",
-    "lease.merge-lease.invalid-holder",
-  );
-  if (lease.claimed_at === undefined) {
-    violations.push(violation("high", "lease.merge-lease.missing-claimed-at", "missing required field: claimed_at"));
-  } else if (
-    typeof lease.claimed_at !== "string" ||
-    !(RFC3339_Z_RE.test(lease.claimed_at) || DATE_ONLY_RE.test(lease.claimed_at))
-  ) {
-    violations.push(
-      violation(
-        "medium",
-        "lease.merge-lease.invalid-claimed-at",
-        "claimed_at must be an RFC 3339 UTC timestamp with explicit Z (e.g. 2026-07-22T04:00:00Z) or a YYYY-MM-DD date",
-      ),
-    );
-  }
-  validateNonEmptyString(violations, lease.plan_id, "plan_id", "lease.merge-lease.missing-plan-id", "lease.merge-lease.invalid-plan-id");
-  validateNonEmptyString(
-    violations,
-    lease.source_branch,
-    "source_branch",
-    "lease.merge-lease.missing-source-branch",
-    "lease.merge-lease.invalid-source-branch",
-  );
-  validateNonEmptyString(
-    violations,
-    lease.target_branch,
-    "target_branch",
-    "lease.merge-lease.missing-target-branch",
-    "lease.merge-lease.invalid-target-branch",
-  );
-  if (lease.session_label !== undefined && typeof lease.session_label !== "string") {
-    violations.push(
-      violation(
-        "medium",
-        "lease.merge-lease.invalid-session-label",
-        "session_label must be a string (display only \u2014 never used for ownership comparison)",
-      ),
-    );
-  }
-  return { ok: violations.length === 0, violations };
-}
-
-export type WorkflowSnapshot = {
-  schema_version: 1;
-  id: string;
-  type: WorkflowLifecycleType;
-  status: WorkflowLifecycleStatus;
-  started_at: string;
-  ended_at?: string;
-  updated_at: string;
-  phase?: string;
-  plans: PlanRow[];
-  execution_policy?: WorkflowExecutionPolicy;
-  integration_merge_lease?: IntegrationMergeLease;
-  branch?: WorkflowBranchAnchors;
-  delivery_worktree_path?: string;
-  legacy_metadata?: Record<string, unknown>;
-  compass_ref?: string;
-  /**
-   * Workflow-level coordinator identity and recovery evidence. Plan rows
-   * carry ordinary prepared/progress/completion data.
-   */
-  coordination?: SnapshotCoordination;
-  /**
-   * Delivery kind declared at registration (mstar-artifacts/references/plan-workflow-lifecycle-contract.md
-   * §1). Recorded by the registration producer; never inferred from runtime
-   * behavior or from the presence/absence of other fields.
-   */
-  delivery_kind?: WorkflowDeliveryKind;
-  /** Project register id recorded at registration (contract §3 register row). */
-  project?: string;
-  projects?: string[];
-  /**
-   * Explicit completion policy for `verification/report-only` workflows,
-   * recorded at registration (contract §1): names the evidence that completes
-   * the workflow (e.g. acceptance artifacts or the report location).
-   */
-  completion_policy?: string;
-  /**
-   * Delivery evidence collected over the lifecycle (contract §3/§4c/§4d/§4f,
-   * seam S3). Optional at the schema level - it is populated stage by stage
-   * through the ACTIVE evidence operation and consulted by the close path (and
-   * the read-only phase-6 gate) for the declared `delivery_kind`.
-   */
-  delivery?: WorkflowDeliveryEvidence;
-};
-
-
-/** True exactly for a single-row standalone development plan workflow (spec A1). */
-export function isStandaloneDevelopmentWorkflow(snapshot: WorkflowSnapshot): boolean {
-  return (
-    snapshot.type === "plan" &&
-    snapshot.delivery_kind === "development" &&
-    Array.isArray(snapshot.plans) &&
-    snapshot.plans.length === 1
-  );
-}
-
-/** True exactly for a single-row verification/report-only plan workflow (spec A1). */
-export function isStandaloneReportOnlyWorkflow(snapshot: WorkflowSnapshot): boolean {
-  return (
-    snapshot.type === "plan" &&
-    snapshot.delivery_kind === "verification/report-only" &&
-    Array.isArray(snapshot.plans) &&
-    snapshot.plans.length === 1
-  );
-}
-
-/** Classify row coordination validation: standalone delivery vs integration delivery. */
-export function rowValidationRoute(snapshot: WorkflowSnapshot, row: PlanRow): RowValidationRoute {
-  if (isStandaloneDevelopmentWorkflow(snapshot) && snapshot.plans[0]?.id === row.id) {
-    return "standalone-development";
-  }
-  if (isStandaloneReportOnlyWorkflow(snapshot) && snapshot.plans[0]?.id === row.id) {
-    return "standalone-report-only";
-  }
-  return "integration";
-}
-
-
-
-/** Stable JSON for change detection (sorted keys, recursive). */
-export function stableJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
-  if (isPlainObject(value)) {
-    const keys = Object.keys(value).sort();
-    return `{${keys.map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(",")}}`;
-  }
-  return JSON.stringify(value) ?? "undefined";
-}
 
 function violation(severity: Severity, code: string, message: string, fix?: string): ValidationResult {
   return { ok: false, severity, code, message, fix };
@@ -845,8 +530,7 @@ export function validateWorkflowSnapshot(doc: unknown): GateResult {
   return { ok: violations.length === 0, violations };
 }
 
-/** Machine code of the v1 read-alias migration diagnostic (`readWorkflowSnapshot`). */
-export const LEGACY_WORKTREE_PATH_CODE = "workflow.snapshot.legacy-control-worktree-path";
+// see packages/engine/src/kernel/contracts.ts — LEGACY_WORKTREE_PATH_CODE re-exported from kernel/contracts.ts
 
 /**
  * Machine code of the read-time absent-phase derivation diagnostic
@@ -963,42 +647,7 @@ function nonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.trim() !== "";
 }
 
-/** Delivery-registration inputs every producer declares (contract §1/§4a). */
-export type DeliveryRegistrationEvidence = {
-  branchWork?: string;
-  branchTarget?: string;
-  completionPolicy?: string;
-};
-
-/**
- * Per-kind registration-evidence coherence (contract §1) - the ONE rule shared
- * by all registration and migration paths that declare a delivery kind. A
- * `development` workflow declares BOTH delivery anchors and a
- * `verification/report-only` workflow declares the completion policy that
- * completes it. Missing fields are incomplete registration, never an exemption.
- * `what` prefixes the refusal with the caller's operation name.
- */
-export function assertDeliveryRegistrationCoherence(
-  kind: WorkflowDeliveryKind,
-  evidence: DeliveryRegistrationEvidence,
-  what: string,
-): void {
-  if (kind === "development" && (!nonEmptyString(evidence.branchWork) || !nonEmptyString(evidence.branchTarget))) {
-    throw new Error(
-      `${what}: a development workflow requires its delivery branch and its target branch (--branch-work/--branch-target) \u2014 missing branch fields are incomplete registration, not an exempt workflow (contract \u00a71/\u00a74a)`,
-    );
-  }
-  if (kind === "verification/report-only" && !nonEmptyString(evidence.completionPolicy)) {
-    throw new Error(
-      `${what}: a verification/report-only workflow requires the completion policy (--completion-policy) naming the evidence that completes it (contract \u00a71)`,
-    );
-  }
-  for (const [field, value] of Object.entries({ branchWork: evidence.branchWork, branchTarget: evidence.branchTarget, completionPolicy: evidence.completionPolicy })) {
-    if (value !== undefined && !nonEmptyString(value)) {
-      throw new Error(`${what}: ${field} must be a non-empty string when given`);
-    }
-  }
-}
+// see packages/engine/src/kernel/contracts.ts — DeliveryRegistrationEvidence and assertDeliveryRegistrationCoherence re-exported from kernel/contracts.ts
 
 /**
  * Delivery-kind evidence consultation is the pure rule the terminal close runs

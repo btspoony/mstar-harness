@@ -25,8 +25,8 @@
 import { lstatSync, readdirSync, type Dirent, type Stats } from "node:fs";
 import { createHash } from "node:crypto";
 import { isAbsolute, join } from "node:path";
-import type { GateResult, Severity, ValidationResult } from "./core.js";
-import { resolveReviewRunDir } from "./path.js";
+import type { GateResult, Severity, ValidationResult } from "./kernel/core.js";
+import { resolveReviewRunDir } from "./kernel/path.js";
 import { AUDIT_CATEGORIES, AUDIT_CONFIDENCES, AUDIT_EFFORTS, AUDIT_RISKS } from "./audit.js";
 
 /** Merge classes for accepted PR-review findings (pr-review.md § Merge class). */

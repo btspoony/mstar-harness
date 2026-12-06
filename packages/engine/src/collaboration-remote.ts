@@ -22,13 +22,26 @@ import {
   withRemoteCacheWriteHeld,
   assertIssueRef,
   assertRemoteCacheIdentity,
+  withCollaborationLockFile,
   type CollaborationAuthority,
   type CollaborationBinding,
   type CollaborationStoreHandle,
   type IssueRef,
-} from "./collaboration-store.js";
-import { IssueError, ISSUE_DISPOSITIONS, ISSUE_KINDS, ISSUE_PROVENANCE_KINDS, ISSUE_RELATIONS, ISSUE_SEVERITIES, occurrenceColumns, requireSemanticKey, type CaptureInput } from "./issue.js";
-import { parseIssuePayload } from "./issue-payload-schema.js";
+} from "./kernel/collaboration-store.js";
+import {
+  blockingMoveForRef,
+  IssueError,
+  ISSUE_DISPOSITIONS,
+  ISSUE_KINDS,
+  ISSUE_PROVENANCE_KINDS,
+  ISSUE_RELATIONS,
+  ISSUE_SEVERITIES,
+  occurrenceColumns,
+  parseIssuePayload,
+  REMOTE_MIGRATION_BATCH_LIMIT,
+  requireSemanticKey,
+  type CaptureInput,
+} from "./kernel/contracts.js";
 import {
   assertSelectionUnchanged,
   CollaborationIdentityError,
@@ -36,9 +49,8 @@ import {
   type CollaborationLocation,
   type CollaborationSelectorProject,
   type CollaborationSelection,
-} from "./collaboration-identity.js";
-import { withCollaborationLockFile } from "./collaboration-cutover.js";
-import { declinedReservationCause } from "./execution-store.js";
+} from "./kernel/collaboration-identity.js";
+import { declinedReservationCause } from "./kernel/uow.js";
 import {
   StoreError,
   nowRfc3339,
@@ -46,9 +58,8 @@ import {
   type StoreContext,
   type StoreDb,
   type StoreErrorCode,
-} from "./store-db.js";
-import { derivedOperationUuid, remoteCompositeEntryOperationId, remoteCompositeOperationId } from "./composite-identity.js";
-import { REMOTE_MIGRATION_BATCH_LIMIT } from "./collaboration-migration.js";
+} from "./kernel/store-db.js";
+import { derivedOperationUuid, remoteCompositeEntryOperationId, remoteCompositeOperationId } from "./kernel/composite-identity.js";
 
 let remoteBindTransitionGapForTest: (() => void) | undefined;
 export function setRemoteBindTransitionGapForTest(callback: (() => void) | undefined): void {
@@ -6499,7 +6510,6 @@ async function moveFenceOf(
   if (issueRef === null) return undefined;
   if (origin.verb === "issue-move") return undefined;
   if (resolveCollaborationLocation(context).mode !== "remote") return undefined;
-  const { blockingMoveForRef } = await import("./cross-authority-move.js");
   return (db) => {
     const frozen = blockingMoveForRef(db, issueRef);
     if (frozen === null) return;

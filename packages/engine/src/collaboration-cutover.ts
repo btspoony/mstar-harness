@@ -1,12 +1,11 @@
-import { createHash, randomUUID } from "node:crypto";
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import { hostname } from "node:os";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import {
   resolveCollaborationLocation,
   type CollaborationLocation,
   type CollaborationMode,
-} from "./collaboration-identity.js";
+} from "./kernel/collaboration-identity.js";
 import {
   COLLABORATION_COLUMNS,
   COLLABORATION_CUTOVER_TABLES,
@@ -15,11 +14,12 @@ import {
   mintIssueRef,
   readCollaborationStage,
   beginBindingClaim,
+  withCollaborationLockFile,
   writeCollaborationBinding,
   writeCollaborationStage,
   type CollaborationAuthority,
   type CollaborationStamp,
-} from "./collaboration-store.js";
+} from "./kernel/collaboration-store.js";
 import {
   MIGRATIONS,
   StoreError,
@@ -36,19 +36,23 @@ import {
   type CollaborationFence,
   type StoreContext,
   type StoreDb,
-} from "./store-db.js";
-import { readHarnessVersionOrNull } from "./core.js";
+} from "./kernel/store-db.js";
+import { readHarnessVersionOrNull } from "./kernel/core.js";
+import {
+  StoreActivationError,
+  validateActivationAttestation,
+  type ActivationAttestation,
+} from "./kernel/attestation.js";
 import {
   backupStore,
   inspectBackupCopy,
   RecoveryPointInconsistentError,
   RecoveryPointStructureError,
-  StoreActivationError,
-  validateActivationAttestation,
-  type ActivationAttestation,
   type BackupInspection,
   type BackupReceipt,
-} from "./store-activation.js";
+} from "./kernel/store-backup.js";
+
+export { withCollaborationLockFile } from "./kernel/collaboration-store.js";
 
 /** The exact source generation a manifest freezes. */
 export type CutoverSource = Readonly<{
@@ -91,8 +95,6 @@ const SOURCE_SCHEMA_FLOOR = MIGRATIONS[MIGRATIONS.length - 1]!.version;
 const CLAIM_KEY = "collaboration-cutover-claim";
 
 const CUTOVER_LOCK_BASENAME = "collaboration-cutover.lock";
-const CUTOVER_LOCK_RECOVERY_SUFFIX = ".recover";
-const STALE_LOCK_ATTEMPTS = 3;
 
 type Blockers = readonly Readonly<{ code: string; subject: string }>[];
 
@@ -293,193 +295,18 @@ function inspectionFailureFacts(
   };
 }
 
-type CutoverLockOwner = Readonly<{ pid: number; host: string; startedAt: string; token: string }>;
-
 function cutoverLockPath(context: StoreContext): string {
   return join(context.harnessDir, CUTOVER_LOCK_BASENAME);
-}
-
-function cutoverRecoveryPath(path: string): string {
-  return `${path}${CUTOVER_LOCK_RECOVERY_SUFFIX}`;
-}
-
-function readCutoverLock(path: string): CutoverLockOwner | null {
-  let raw: string;
-  try {
-    raw = readFileSync(path, "utf8");
-  } catch {
-    return null;
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return null;
-  }
-  if (!isReceiptObject(parsed)) return null;
-  const { pid, host, startedAt, token } = parsed;
-  if (!isCount(pid) || !Number.isInteger(pid) || pid < 1) return null;
-  if (!isText(host) || !isText(startedAt) || !isText(token)) return null;
-  return { pid, host, startedAt, token };
-}
-
-function processIsAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as { code?: string }).code === "EPERM";
-  }
-}
-
-function lockCreateRefusal(label: string, path: string, error: unknown): StoreError {
-  return new StoreError(
-    "collaboration.cutover-conflict",
-    `The ${label} lock at ${path} could not be created ` +
-      `(${error instanceof Error ? error.message : String(error)}). Fix the control harness directory and retry. ` +
-      `Nothing was inspected, claimed, fenced or published.`,
-  );
-}
-
-function cutoverLockRefusal(label: string, path: string, owner: CutoverLockOwner | null): StoreError {
-  const header = "Nothing was inspected, claimed, fenced or published.";
-  if (owner === null) {
-    return new StoreError(
-      "collaboration.cutover-conflict",
-      `The ${label} lock at ${path} is unreadable or malformed. Confirm that no ${label} process is running ` +
-        `on any host that shares this harness, remove that file, and retry. ${header}`,
-    );
-  }
-  if (owner.host === hostname()) {
-    return new StoreError(
-      "collaboration.cutover-conflict",
-      `Another ${label} is running on this host (pid ${String(owner.pid)}, started at ${owner.startedAt}) ` +
-        `and holds ${path}. Wait for it to finish; a stuck run must be stopped before retrying. ${header}`,
-    );
-  }
-  return new StoreError(
-    "collaboration.cutover-conflict",
-    `The ${label} lock at ${path} is held on host ${owner.host} (pid ${String(owner.pid)}, started at ` +
-      `${owner.startedAt}), which cannot be probed from here. Confirm that the ${label} is not running on that host, ` +
-      `remove the lock file only then, and retry. ${header}`,
-  );
-}
-
-function cutoverRecoveryRefusal(label: string, recoveryPath: string, holder: CutoverLockOwner | null): StoreError {
-  const who =
-    holder === null
-      ? "an unreadable recovery slot"
-      : `pid ${String(holder.pid)} on ${holder.host}, started at ${holder.startedAt}`;
-  return new StoreError(
-    "collaboration.cutover-conflict",
-    `Another process is recovering the stale ${label} lock (recovery slot ${recoveryPath}, ${who}). ` +
-      `Wait for it and retry; if that process is gone, confirm no ${label} is running and remove the recovery slot ` +
-      `file, then retry. Nothing was inspected, claimed, fenced or published.`,
-  );
-}
-
-function releaseCutoverLockFile(path: string, token: string): void {
-  try {
-    const held = readCutoverLock(path);
-    if (held !== null && held.token === token) unlinkSync(path);
-  } catch {
-  }
-}
-
-function recoverStaleCutoverLock(
-  label: string,
-  path: string,
-  recoveryPath: string,
-  staleOwner: CutoverLockOwner,
-  attemptToken: string,
-): boolean {
-  const recoveryOwner: CutoverLockOwner = {
-    pid: process.pid,
-    host: hostname(),
-    startedAt: new Date().toISOString(),
-    token: recoverySlotToken(attemptToken),
-  };
-  try {
-    writeFileSync(recoveryPath, `${JSON.stringify(recoveryOwner)}\n`, { flag: "wx", mode: 0o600 });
-  } catch (error) {
-    if ((error as { code?: string }).code === "EEXIST") return false;
-    throw lockCreateRefusal(label, recoveryPath, error);
-  }
-  try {
-    const current = readCutoverLock(path);
-    if (current === null) return true;
-    if (current.token !== staleOwner.token) return true;
-    unlinkSync(path);
-    return true;
-  } finally {
-    releaseCutoverLockFile(recoveryPath, recoveryOwner.token);
-  }
-}
-
-function recoverySlotToken(attemptToken: string): string {
-  return `${attemptToken}:recover:${randomUUID()}`;
-}
-
-function acquireCutoverLock(label: string, path: string, recoveryPath: string, owner: CutoverLockOwner): void {
-  for (let attempt = 1; ; attempt++) {
-    try {
-      writeFileSync(path, `${JSON.stringify(owner)}\n`, { flag: "wx", mode: 0o600 });
-      return;
-    } catch (error) {
-      if ((error as { code?: string }).code !== "EEXIST") throw lockCreateRefusal(label, path, error);
-    }
-    const held = readCutoverLock(path);
-    if (held === null) throw cutoverLockRefusal(label, path, null);
-    const stale = held.host === owner.host && !processIsAlive(held.pid);
-    if (!stale || attempt >= STALE_LOCK_ATTEMPTS) throw cutoverLockRefusal(label, path, held);
-    if (!recoverStaleCutoverLock(label, path, recoveryPath, held, owner.token)) {
-      throw cutoverRecoveryRefusal(label, recoveryPath, readCutoverLock(recoveryPath));
-    }
-  }
 }
 
 /**
  * The one local OS cutover lock. Scope: `plan`, `apply`, `activate` (and the
  * durable fence entry) serialize their whole inspect/claim/fence/publish
  * critical section across processes of this host and across hosts that share
- * the control harness. It is exported as the shared critical-section primitive
- * for the operator verbs that wrap multi-step work. Ordinary collaboration
- * writers do not take it: the operator's complete-stop assertion covers them.
- *
- * Acquisition is an exclusive create carrying `{pid, host, startedAt, token}`;
- * stale recovery goes through its own exclusive recovery slot (see
- * `recoverStaleCutoverLock`). A live or foreign-host lock refuses with a named
- * recovery, and release removes a file only when it still carries this
- * attempt's token, in `finally`, so a throwing step never leaves the lock held.
+ * the control harness.
  */
 export async function withCollaborationCutoverLock<T>(context: StoreContext, work: () => Promise<T>): Promise<T> {
   return withCollaborationLockFile(cutoverLockPath(context), "collaboration cutover", work);
-}
-
-/**
- * The same exclusive-file primitive over an EXPLICIT path. Two checkouts of one
- * repository resolve one canonical store path but different harness roots, so a
- * critical section over shared store bytes (retirement, publication) keys its
- * lock by that store/binding path instead of `{HARNESS_DIR}`. The stale-lock
- * recovery protocol is the cutover lock's; only the label and location differ.
- */
-export async function withCollaborationLockFile<T>(
-  path: string,
-  label: string,
-  work: () => Promise<T>,
-): Promise<T> {
-  const owner: CutoverLockOwner = {
-    pid: process.pid,
-    host: hostname(),
-    startedAt: new Date().toISOString(),
-    token: randomUUID(),
-  };
-  acquireCutoverLock(label, path, cutoverRecoveryPath(path), owner);
-  try {
-    return await work();
-  } finally {
-    releaseCutoverLockFile(path, owner.token);
-  }
 }
 
 function tableExists(db: StoreDb, table: string): boolean {

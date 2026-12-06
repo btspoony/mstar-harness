@@ -1,11 +1,10 @@
 /** see packages/engine/src/planboard.ts - planboard.ts — the `{HARNESS_DIR}/planboard.md` grammar and its findings. The board holds pointers only: an ordered list of captured issue ids, a list of not-yet-captured candidates with the evidence that names them, and one `review_after` date. It is gitignored local execution state, never mirrored and never sent to a provider, so nothing here is collaboration authority. This module parses the closed grammar and reports drift. It writes nothing, and the caller decides what to do with the findings — the verb that exposes it exits 0 for every finding class because a stale line is the normal state of a board between iterations, not a failure. */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { resolveCollaborationLocation } from "./collaboration-identity.js";
-import { openCollaborationStore, type CollaborationStoreHandle } from "./collaboration-store.js";
-import { SWITCHED_NOT_PRESENTED_SQL } from "./cross-authority-move.js";
+import { resolveCollaborationLocation } from "./kernel/collaboration-identity.js";
+import { openCollaborationStore, type CollaborationStoreHandle } from "./kernel/collaboration-store.js";
+import { SWITCHED_NOT_PRESENTED_SQL, type StoreContext } from "./kernel/contracts.js";
 import type { RemoteIssueRead, RemoteReadView } from "./collaboration-remote-read.js";
-import type { StoreContext } from "./store-db.js";
 
 export const PLANBOARD_FILE = "planboard.md";
 /** The board caps each section; a 21st entry is a grammar violation, not a list. */

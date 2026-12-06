@@ -24,6 +24,7 @@
  *
  * Contract: see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
  */
+import type { WorkflowExecutionOperation } from "./kernel/contracts.js";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
@@ -167,14 +168,7 @@ import { validateWorkflowEntry, type PlanRow } from "./status.js";
  * token. Without it, a pointer stored in the wrong form left every later reader
  * comparing against a double-joined path with no public way back (I-000863).
  */
-export type WorkflowExecutionOperation =
-  | { kind: "phase"; phase: NonNullable<WorkflowSnapshot["phase"]>; compassPath: string }
-  | { kind: "lifecycle"; status: WorkflowSnapshot["status"]; reason: string }
-  | { kind: "execution-policy"; policy: NonNullable<WorkflowSnapshot["execution_policy"]> }
-  | { kind: "delivery-worktree"; path: string }
-  | { kind: "delivery"; delivery: NonNullable<WorkflowSnapshot["delivery"]> }
-  | { kind: "delivery-anchors"; branch: { base?: string; work?: string; target?: string }; reason: string }
-  | { kind: "compass-ref"; compassPath: string; reason: string };
+export type { WorkflowExecutionOperation };
 
 /** §3 one DB workflow-operation request: the §3.1 envelope plus what it addresses. */
 export type WorkflowOperationRequest<Operation extends WorkflowExecutionOperation = WorkflowExecutionOperation> =

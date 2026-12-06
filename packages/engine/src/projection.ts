@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
-import { openStore, type StoreContext, type StoreDb, type StoreHandle } from "./store-db.js";
-import { DocumentError, getDocument, listDocuments, type DocumentDetail, type DocumentFailure } from "./documents.js";
-import type { StoreRootKind } from "./store-roots.js";
-import { isPlainObject } from "./coordination-write.js";
-import { parseDocumentFrontmatter } from "./document-frontmatter.js";
+import { openStore, type StoreContext, type StoreDb, type StoreHandle } from "./kernel/store-db.js";
+import { DocumentError, getDocument, listDocuments, type DocumentDetail, type DocumentFailure } from "./kernel/documents.js";
+import type { StoreRootKind } from "./kernel/store-roots.js";
+import { isPlainObject } from "./kernel/coordination-primitives.js";
+import { parseDocumentFrontmatter } from "./kernel/document-frontmatter.js";
 import { validateCompassFrontmatter } from "./iteration.js";
 import { readExecutionState, type ExecutionState } from "./execution-store.js";
 import { rowPlanId, validatePlanRow, validateWorkflowEntry } from "./status.js";
-import { resolveCurrentAuthority } from "./store-read.js";
+import { resolveCurrentAuthority } from "./kernel/uow.js";
 import {
   deliveryBranchOf,
   LEGACY_WORKTREE_PATH_CODE,
