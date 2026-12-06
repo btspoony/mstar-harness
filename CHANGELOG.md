@@ -8,6 +8,27 @@ Package-specific histories: [`packages/cli/CHANGELOG.md`](packages/cli/CHANGELOG
 
 ## [Unreleased]
 
+## [5.4.1] - 2026-12-06
+
+### Added
+
+- Proposed a **zero-ceremony intent kernel** architecture: self-navigating command envelopes, independently buildable engine domains over one SQLite authority, standalone task-pack skills, risk-tiered gates, and bounded host tool profiles. The proposal keeps the complete workflow and safety guarantees while targeting a 10× reduction in total tokens per successful task, with an 80% minimum floor and a measured-baseline requirement before any efficacy claim.
+
+### Changed
+
+- Replaced the 23 static per-host files under `skills/mstar-host/` with a 3-file capability-first adapter (`SKILL.md`, `references/host-quirks.md`, `references/plan-mode-bridge.md`, ~90% smaller) that relies on live tool-schema introspection plus a compact non-inferable quirks catalog.
+- Migrated all external `mstar-host/references/*` pointers across `skills/`, `rules/mstar-cursor-plan-mode.mdc`, `codex/agents/*.toml`, and `docs/`, and added `docs/adr/implemented/architecture/2026-12-06-capability-first-host-adapter.md`.
+- Removed instructions to invoke host Todo tools (`update_steps`, `TodoWrite`, `TodoList`, `TaskCreate`, `update_plan`, composer todos) across Morning Star skills and rules; progress is tracked in Morning Star's own `store.db`, `{PLAN_DIR}`, and `{SDD_DIR}/progress.md` (`update_steps` and `TodoWrite` remain passive `detectHost` signals only).
+
+### Fixed
+
+- Shipped `agy/agents/*.md` custom subagent shells with explicit `tools:` (`read_file`, `write_file`, `edit_file`, `run_command`), `subagent: true`, `mainAgent: false`, and `model: inherit` so Antigravity role subagents retain write and shell access without hanging.
+- Updated `mstar-harness init --target agy` and `doctor --target agy` (`--scope global|project`) to install and validate `agy/agents/*.md` into `~/.gemini/config/agents/` or `.agents/agents/`, added `agyAgentsRoot()`, and documented the bare-plugin read-only trap and `TypeName: "self"` + C5b fallback in `skills/mstar-host/references/host-quirks.md`.
+
+### Version alignment
+
+- Bump monorepo root, `@mstar-harness/opencode`, `@mstar-harness/opencode-v2`, `@mstar-harness/cli`, `@mstar-harness/engine`, `@mstar-harness/dsh`, Cursor/Codex/Kimi/ZCode/omp/Claude plugin manifests, the portable Agent Plugins manifest, and both marketplace manifests: **→ 5.4.1**.
+
 ## [5.4.0] - 2026-12-06
 
 ### Breaking

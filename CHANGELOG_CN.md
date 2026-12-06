@@ -6,6 +6,27 @@
 
 ## [Unreleased]
 
+## [5.4.1] - 2026-12-06
+
+### Added
+
+- 提出**零仪式意图内核**架构：命令结果自带导航，engine 按 domain 独立构建但共享单一 SQLite authority，skill 改为可独立加载的任务包，门禁按真实风险分级，宿主工具面按需暴露并有界输出。方案保留完整工作流与安全保证，以成功任务总 token 降低 10 倍为目标、至少降低 80% 为底线，并在宣称效果前先建立可测量基线。
+
+### Changed
+
+- 将 `skills/mstar-host/` 下 23 份静态宿主百科精简为 3 份能力优先适配文档（`SKILL.md`、`references/host-quirks.md`、`references/plan-mode-bridge.md`，体积缩减约 90%），基于实时工具 schema 自省与不可推断陷阱清单驱动宿主适配。
+- 迁移 `skills/`、`rules/mstar-cursor-plan-mode.mdc`、`codex/agents/*.toml` 与 `docs/` 中所有外部 `mstar-host/references/*` 引用，并新增架构决策记录 `docs/adr/implemented/architecture/2026-12-06-capability-first-host-adapter.md`。
+- 移除 Morning Star skills 与规则中调用宿主 Todo 工具（`update_steps`、`TodoWrite`、`TodoList`、`TaskCreate`、`update_plan`、composer todos）的指令，进度统一由 Morning Star 自有 `store.db`、`{PLAN_DIR}` 与 `{SDD_DIR}/progress.md` 维护（`update_steps` 与 `TodoWrite` 仅保留作 `detectHost` 被动识别信号）。
+
+### Fixed
+
+- 新增 `agy/agents/*.md` 自定义子代理路由壳，显式声明 `tools:`（`read_file`、`write_file`、`edit_file`、`run_command`）、`subagent: true`、`mainAgent: false` 与 `model: inherit`，使 Antigravity 角色子代理获得写入与命令执行权限且不挂起。
+- 更新 `mstar-harness init --target agy` 与 `doctor --target agy`（`--scope global|project`）以在 `~/.gemini/config/agents/` 或 `.agents/agents/` 安装与校验 `agy/agents/*.md`，新增 `agyAgentsRoot()`，并在 `skills/mstar-host/references/host-quirks.md` 记录纯插件只读陷阱及 `TypeName: "self"` + C5b 回退。
+
+### 版本对齐
+
+- 提升 monorepo 根、`@mstar-harness/opencode`、`@mstar-harness/opencode-v2`、`@mstar-harness/cli`、`@mstar-harness/engine`、`@mstar-harness/dsh`、Cursor/Codex/Kimi/ZCode/omp/Claude 插件清单、便携式 Agent Plugins 清单及两份 marketplace 清单：**→ 5.4.1**。
+
 ## [5.4.0] - 2026-12-06
 
 ### Breaking
