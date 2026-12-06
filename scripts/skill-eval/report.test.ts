@@ -1,0 +1,436 @@
+/**
+ * scripts/skill-eval/report.test.ts — report aggregation of token totals,
+ * outcomes, friction, closure bytes and folded tool-schema bytes.
+ *
+ * SYNTHETIC fixtures only: the manifest and scheduler state below are built
+ * in memory, so these cases prove the aggregation semantics and never claim a
+ * real model run. The report itself is described by `scripts/skill-eval/report.ts`.
+ */
+import { describe, expect, test } from "bun:test";
+import { resolve } from "node:path";
+import {
+  canonicalJson,
+  computeConfigHash,
+  MANIFEST_SCHEMA_VERSION,
+  sha256Hex,
+  type EvalManifest,
+  type PrepareConfigInput,
+  type PreparedManifestCase,
+  type VariantRecord,
+} from "./manifest.ts";
+import type { FrictionObservations } from "./metrics.ts";
+import { buildReport } from "./report.ts";
+import {
+  RUNNER_SCHEMA_VERSION,
+  type RunnerIo,
+  type SchedulerState,
+  type TurnMetrics,
+  type TurnRecord,
+  type UnitGrade,
+  type UnitRecord,
+} from "./runner.ts";
+
+const REPO_ROOT = "/repo";
+const RUN_DIR = `${REPO_ROOT}/.tmp/skill-eval/report-run`;
+const MANIFEST_PATH = `${RUN_DIR}/manifest.json`;
+
+const CONFIG: PrepareConfigInput = {
+  plan: "synthetic-report-fixture",
+  sourceRefs: { baseline: "a".repeat(40), candidate: "b".repeat(40) },
+  cli: { path: "/opt/eval-cli", version: "eval-cli 0.0.0", helpHash: sha256Hex("help") },
+  requestedModel: null,
+  requestedModelReason: "synthetic fixture",
+  observedModel: null,
+  observedModelReason: "synthetic fixture",
+  ambient: { status: "engine-advisory", evidence: "synthetic fixture" },
+  sandbox: "read-only",
+  timeoutMs: 600000,
+  repeats: 1,
+  interleaveSeed: 7,
+  usageBasis: "per_turn",
+};
+
+const VARIANTS: VariantRecord[] = [
+  { id: "baseline", sourceRef: CONFIG.sourceRefs.baseline, closure: [{ path: "skills/demo/SKILL.md", sha256: sha256Hex("baseline"), bytes: 120 }], closureBytes: 120 },
+  { id: "candidate", sourceRef: CONFIG.sourceRefs.candidate, closure: [{ path: "skills/demo/SKILL.md", sha256: sha256Hex("candidate"), bytes: 200 }], closureBytes: 200 },
+  { id: "minimal", sourceRef: CONFIG.sourceRefs.candidate, closure: [], closureBytes: 0 },
+];
+
+const TOOL_SCHEMA_BYTES = {
+  bytes: 4096,
+  basis: "mcp-folded-family-tools",
+  source: { commit: "a".repeat(40), dirty: false },
+} as const;
+
+function preparedCase(id: string): PreparedManifestCase {
+  return {
+    id,
+    route: "dev",
+    split: "dev",
+    fixture: { hash: sha256Hex(`fixture:${id}`), files: [] },
+    prompt: `synthetic prompt ${id}`,
+    assertions: [],
+    provenance: { coverage: [] },
+    sandbox: "read-only",
+    integrityHash: sha256Hex(`integrity:${id}`),
+  };
+}
+
+function manifestFor(caseIds: string[]): EvalManifest {
+  const cases = caseIds.map(preparedCase);
+  return {
+    schemaVersion: MANIFEST_SCHEMA_VERSION,
+    plan: CONFIG.plan,
+    sourceRefs: CONFIG.sourceRefs,
+    cli: CONFIG.cli,
+    requestedModel: CONFIG.requestedModel,
+    requestedModelReason: CONFIG.requestedModelReason ?? null,
+    observedModel: CONFIG.observedModel,
+    observedModelReason: CONFIG.observedModelReason ?? null,
+    configHash: computeConfigHash(CONFIG),
+    casesHash: sha256Hex(canonicalJson(caseIds)),
+    ambient: CONFIG.ambient,
+    variants: VARIANTS,
+    cases,
+    sandbox: CONFIG.sandbox,
+    timeoutMs: CONFIG.timeoutMs,
+    repeats: CONFIG.repeats,
+    interleaveSeed: CONFIG.interleaveSeed,
+    usageBasis: CONFIG.usageBasis,
+    toolSchemaBytes: TOOL_SCHEMA_BYTES,
+    heldoutDigest: sha256Hex(canonicalJson([])),
+  };
+}
+
+function memoryIo(): RunnerIo {
+  const files = new Map<string, string>();
+  const dirs = new Set<string>();
+  const ensureAncestors = (p: string): void => {
+    let cur = resolve(p);
+    for (;;) {
+      dirs.add(cur);
+      const parent = resolve(cur, "..");
+      if (parent === cur) break;
+      cur = parent;
+    }
+  };
+  return {
+    readText: (p) => {
+      const value = files.get(resolve(p));
+      if (value === undefined) throw new Error(`ENOENT: ${p}`);
+      return value;
+    },
+    writeText: (p, content) => {
+      ensureAncestors(resolve(p, ".."));
+      files.set(resolve(p), content);
+    },
+    ensureDir: (p) => {
+      ensureAncestors(p);
+    },
+    exists: (p) => files.has(resolve(p)) || dirs.has(resolve(p)),
+    realpath: (p) => resolve(p),
+    readDir: (p) => {
+      const base = resolve(p);
+      const names = new Set<string>();
+      for (const key of [...files.keys(), ...dirs.keys()]) {
+        if (!key.startsWith(`${base}/`)) continue;
+        names.add(key.slice(base.length + 1).split("/")[0]!);
+      }
+      return [...names];
+    },
+    isFile: (p) => files.has(resolve(p)),
+    copyFile: (from, to) => {
+      const value = files.get(resolve(from));
+      if (value === undefined) throw new Error(`ENOENT: ${from}`);
+      ensureAncestors(resolve(to, ".."));
+      files.set(resolve(to), value);
+    },
+    removeDeep: (p) => {
+      const base = resolve(p);
+      for (const key of [...files.keys()]) if (key === base || key.startsWith(`${base}/`)) files.delete(key);
+      for (const key of [...dirs.keys()]) if (key === base || key.startsWith(`${base}/`)) dirs.delete(key);
+    },
+    rename: (from, to) => {
+      const src = resolve(from);
+      const dst = resolve(to);
+      const moved = [...files.keys()].filter((key) => key === src || key.startsWith(`${src}/`));
+      if (moved.length === 0 && !dirs.has(src)) throw new Error(`ENOENT: ${from}`);
+      ensureAncestors(dst);
+      for (const key of moved) {
+        files.set(dst + key.slice(src.length), files.get(key)!);
+        files.delete(key);
+      }
+    },
+  };
+}
+
+const COMPLETE_USAGE = {
+  inputTokens: 10,
+  cachedInputTokens: 2,
+  outputTokens: 5,
+  reasoningOutputTokens: 1,
+  totalTokens: 15,
+  reason: null,
+} as const;
+
+const ZERO_FRICTION: FrictionObservations = { refusalProxy: 0, retryProxy: 0, repeatedReadProxy: 0, unknownOutcome: 0 };
+
+function metrics(
+  turn: number,
+  elapsedMs: number,
+  usage: Partial<TurnMetrics["usage"]> = {},
+  friction: Partial<FrictionObservations> = {},
+): TurnMetrics {
+  return {
+    runId: `run/${turn}`,
+    turn,
+    elapsedMs,
+    exitCode: 0,
+    signal: null,
+    timedOut: false,
+    spawnError: null,
+    threadId: "thr_fixture",
+    usageEvents: [],
+    usage: { ...COMPLETE_USAGE, ...usage },
+    usageBasis: "per_turn",
+    friction: { ...ZERO_FRICTION, ...friction },
+    readEvidence: "declared_only",
+    invocations: { counted: 0, failed: 0, unknownOutcome: 0, unknownIdentity: 0, readShaped: 0, bundled: 0, bundleUnknown: 0, unrecognized: 0, conflictingOutcome: 0 },
+    resolutionContext: null,
+    bytesLoaded: { bytes: null, unit: "bytes", reason: "synthetic fixture" },
+    costUsd: { amount: null, reason: "synthetic fixture" },
+    adapterWarnings: [],
+  };
+}
+
+function turnRecord(m: TurnMetrics): TurnRecord {
+  return {
+    runId: m.runId,
+    turn: m.turn,
+    argv: ["eval-cli"],
+    status: "completed",
+    exitCode: m.exitCode,
+    signal: m.signal,
+    timedOut: m.timedOut,
+    spawnError: m.spawnError,
+    infrastructureReason: null,
+    threadId: m.threadId,
+    metrics: m,
+    artifacts: { prompt: "prompt.md", events: "events.jsonl", stderr: "stderr.log", final: "final.md", metrics: "metrics.json", argv: "argv.json" },
+  };
+}
+
+function unit(caseId: string, variant: string, grade: UnitGrade | null, turns: TurnMetrics[], resumable = false): UnitRecord {
+  return {
+    unitId: `${caseId}/${variant}/1`,
+    caseId,
+    variant,
+    repeat: 1,
+    caseSplit: "dev",
+    cwd: "/ws",
+    sandbox: "read-only",
+    resumable,
+    turn1Ephemeral: !resumable,
+    threadId: "thr_fixture",
+    grade,
+    failureReason: null,
+    turns: Object.fromEntries(turns.map((m) => [String(m.turn), turnRecord(m)])),
+    grading: null,
+    fixtureDiff: null,
+  };
+}
+
+function reportFor(caseIds: string[], units: UnitRecord[], variants: string[] = ["baseline"]) {
+  const manifest = manifestFor(caseIds);
+  const state: SchedulerState = {
+    schemaVersion: RUNNER_SCHEMA_VERSION,
+    manifestPath: MANIFEST_PATH,
+    manifestHash: sha256Hex(`${JSON.stringify(manifest, null, 2)}\n`),
+    requested: { split: "dev", variants, repeats: 1 },
+    interleaveSeed: CONFIG.interleaveSeed,
+    units: Object.fromEntries(units.map((u) => [u.unitId, u])),
+  };
+  const io = memoryIo();
+  io.writeText(MANIFEST_PATH, `${JSON.stringify(manifest, null, 2)}\n`);
+  io.writeText(`${RUN_DIR}/scheduler/state.json`, `${JSON.stringify(state, null, 2)}\n`);
+  return buildReport({ manifestPath: MANIFEST_PATH, repoRoot: REPO_ROOT, io });
+}
+
+describe("report usage aggregation", () => {
+  test("sums complete per-turn usage into unit and report totals", () => {
+    const result = reportFor(
+      ["case-a", "case-b"],
+      [
+        unit("case-a", "baseline", "pass", [
+          metrics(1, 100, { inputTokens: 10, cachedInputTokens: 2, outputTokens: 5, reasoningOutputTokens: 1, totalTokens: 15 }),
+          metrics(2, 50, { inputTokens: 20, cachedInputTokens: 4, outputTokens: 10, reasoningOutputTokens: 2, totalTokens: 30 }),
+        ], true),
+        unit("case-b", "baseline", "pass", [
+          metrics(1, 300, { inputTokens: 30, cachedInputTokens: 6, outputTokens: 15, reasoningOutputTokens: 3, totalTokens: 45 }),
+          metrics(2, 300, { inputTokens: 40, cachedInputTokens: 8, outputTokens: 20, reasoningOutputTokens: 4, totalTokens: 60 }),
+        ], true),
+      ],
+    );
+
+    const rowA = result.report.units.find((u) => u.unitId === "case-a/baseline/1")!;
+    expect(rowA.usage).toEqual({ inputTokens: 30, cachedInputTokens: 6, outputTokens: 15, reasoningOutputTokens: 3, totalTokens: 45 });
+    expect(rowA.usageReason).toBeNull();
+
+    expect(result.report.usage.unitsWithCompleteUsage).toBe(2);
+    expect(result.report.usage.unitsWithoutCompleteUsage).toBe(0);
+    expect(result.report.usage.totals).toEqual({ inputTokens: 100, cachedInputTokens: 20, outputTokens: 50, reasoningOutputTokens: 10, totalTokens: 150 });
+    expect(result.report.usage.totalReason).toBeNull();
+    expect(result.exit).toBe(0);
+  });
+
+  test("keeps unit and report totals null when any requested unit is incomplete", () => {
+    const reason = "usage event at line 3 is missing or has a non-numeric output_tokens";
+    const result = reportFor(
+      ["case-a", "case-b"],
+      [
+        unit("case-a", "baseline", "pass", [metrics(1, 100)]),
+        unit("case-b", "baseline", "pass", [
+          metrics(1, 200, {
+            inputTokens: null,
+            cachedInputTokens: null,
+            outputTokens: null,
+            reasoningOutputTokens: null,
+            totalTokens: null,
+            reason,
+          }),
+        ]),
+      ],
+    );
+
+    const rowA = result.report.units.find((u) => u.unitId === "case-a/baseline/1")!;
+    expect(rowA.usage).not.toBeNull();
+
+    const rowB = result.report.units.find((u) => u.unitId === "case-b/baseline/1")!;
+    expect(rowB.usage).toBeNull();
+    expect(rowB.usageReason).toBe(reason);
+
+    expect(result.report.usage.totals).toBeNull();
+    expect(result.report.usage.totalReason).toContain("1 of 2");
+    expect(result.report.usage.unitsWithCompleteUsage).toBe(1);
+    expect(result.report.usage.unitsWithoutCompleteUsage).toBe(1);
+  });
+
+  test("keeps a resumable unit incomplete while its resume turn is missing", () => {
+    const result = reportFor(
+      ["case-resumable", "case-complete"],
+      [
+        unit("case-resumable", "baseline", null, [metrics(1, 100)], true),
+        unit("case-complete", "baseline", "pass", [metrics(1, 200), metrics(2, 200)], true),
+      ],
+    );
+
+    const interrupted = result.report.units.find((u) => u.unitId === "case-resumable/baseline/1")!;
+    expect(interrupted.grade).toBe("pending");
+    expect(interrupted.usage).toBeNull();
+    expect(interrupted.usageReason).toContain("turn 2");
+
+    const complete = result.report.units.find((u) => u.unitId === "case-complete/baseline/1")!;
+    expect(complete.usage).not.toBeNull();
+
+    expect(result.report.usage.totals).toBeNull();
+    expect(result.report.usage.totalReason).toContain("1 of 2");
+    expect(result.report.usage.unitsWithCompleteUsage).toBe(1);
+    expect(result.report.usage.unitsWithoutCompleteUsage).toBe(1);
+  });
+});
+
+describe("report outcomes", () => {
+  test("maps grades to success/refusal/unknown without relabeling the grades", () => {
+    const result = reportFor(
+      ["case-pass", "case-refused", "case-failed", "case-unverified", "case-pending"],
+      [
+        unit("case-pass", "baseline", "pass", [metrics(1, 100)]),
+        unit("case-refused", "baseline", "fail", [metrics(1, 100, {}, { refusalProxy: 1 })]),
+        unit("case-failed", "baseline", "fail", [metrics(1, 100, {}, { retryProxy: 1 })]),
+        unit("case-unverified", "baseline", "unverified", [metrics(1, 100)]),
+      ],
+    );
+
+    const outcomes = Object.fromEntries(result.report.units.map((u) => [u.unitId, u.outcome]));
+    expect(outcomes).toEqual({
+      "case-pass/baseline/1": "success",
+      "case-refused/baseline/1": "refusal",
+      "case-failed/baseline/1": "unknown",
+      "case-unverified/baseline/1": "unknown",
+      "case-pending/baseline/1": "unknown",
+    });
+    expect(result.report.outcomes).toEqual({ success: 1, refusal: 1, unknown: 3 });
+    expect(result.report.grades).toEqual({ pass: 1, fail: 2, unverified: 1, infrastructure_error: 0, pending: 1 });
+    expect(result.exit).toBe(2);
+  });
+
+  test("sums per-turn friction into unit and report observations", () => {
+    const result = reportFor(
+      ["case-a"],
+      [
+        unit("case-a", "baseline", "pass", [
+          metrics(1, 100, {}, { refusalProxy: 1, retryProxy: 1 }),
+          metrics(2, 100, {}, { retryProxy: 2, repeatedReadProxy: 3, unknownOutcome: 1 }),
+        ]),
+      ],
+    );
+
+    const expected = { refusalProxy: 1, retryProxy: 3, repeatedReadProxy: 3, unknownOutcome: 1 };
+    expect(result.report.units[0]!.friction).toEqual(expected);
+    expect(result.report.friction).toEqual(expected);
+  });
+});
+
+describe("report surface measurements", () => {
+  test("reports closure bytes per variant on rows and in the report", () => {
+    const result = reportFor(
+      ["case-a"],
+      [
+        unit("case-a", "baseline", "pass", [metrics(1, 100)]),
+        unit("case-a", "candidate", "pass", [metrics(1, 100)]),
+        unit("case-a", "minimal", "pass", [metrics(1, 100)]),
+      ],
+      ["baseline", "candidate", "minimal"],
+    );
+
+    expect(result.report.closureBytes.byVariant).toEqual({ baseline: 120, candidate: 200, minimal: 0 });
+    const byVariant = Object.fromEntries(result.report.units.map((u) => [u.variant, u.closureBytes]));
+    expect(byVariant).toEqual({ baseline: 120, candidate: 200, minimal: 0 });
+  });
+
+  test("publishes the manifest's folded tool-schema bytes and measurement facts", () => {
+    const manifest = manifestFor(["case-a"]);
+    const result = reportFor(["case-a"], [unit("case-a", "baseline", "pass", [metrics(1, 100)])]);
+
+    expect(result.report.toolSchemaBytes).toEqual(TOOL_SCHEMA_BYTES);
+    expect(result.report.manifest.toolSchemaBytes).toEqual(TOOL_SCHEMA_BYTES);
+    expect(result.report.manifest.usageBasis).toBe(manifest.usageBasis);
+    expect(result.report.manifest.casesHash).toBe(manifest.casesHash);
+    expect(result.report.manifest.ambient).toEqual(manifest.ambient);
+    expect(result.report.manifest.timeoutMs).toBe(manifest.timeoutMs);
+  });
+});
+
+describe("report latency", () => {
+  test("takes p75 of total elapsed milliseconds across successful units only", () => {
+    const result = reportFor(
+      ["case-pass", "case-fail"],
+      [
+        unit("case-pass", "baseline", "pass", [metrics(1, 100), metrics(2, 50)]),
+        unit("case-fail", "baseline", "fail", [metrics(1, 1000)]),
+      ],
+    );
+    expect(result.report.latencyP75Ms).toBe(150);
+  });
+
+  test("yields null latency when no unit succeeded", () => {
+    const result = reportFor(
+      ["case-a", "case-b"],
+      [
+        unit("case-a", "baseline", "fail", [metrics(1, 100)]),
+        unit("case-b", "baseline", "unverified", [metrics(1, 100)]),
+      ],
+    );
+    expect(result.report.latencyP75Ms).toBeNull();
+  });
+});

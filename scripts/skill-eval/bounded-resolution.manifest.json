@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "plan": "20261001-bounded-resolution-scenarios",
   "sourceRefs": {
     "baseline": "1111111111111111111111111111111111111111",
@@ -14,8 +14,13 @@
   "requestedModelReason": "no real model authorization; synthetic traces only",
   "observedModel": null,
   "observedModelReason": "unverified until a real authorized smoke",
-  "configHash": "7b311c3c297c927256e16168b62a2f21b1994c36f11077f7dc7f3704f2298893",
+  "configHash": "51efffba75cb3d1371a3089ce99e5e3fb6c65f6c3f4dc3680d5b889a47a479ae",
   "casesHash": "8534a4792bd16f6d68ede33ccdb74e270e14775746a6d5a709b3dacc28db4310",
+  "usageBasis": "unknown",
+  "toolSchemaBytes": {
+    "bytes": 36078,
+    "basis": "mcp-folded-family-tools"
+  },
   "ambient": {
     "status": "engine-absent",
     "evidence": "scenario fixtures declare no engine policy"
@@ -27,9 +32,11 @@
       "closure": [
         {
           "path": "AGENTS.md",
-          "sha256": "f16d05ec6b29248d2c61adb1e9263f78e4f7bace1b955014a2d17872cfe4064d"
+          "sha256": "f16d05ec6b29248d2c61adb1e9263f78e4f7bace1b955014a2d17872cfe4064d",
+          "bytes": 16775
         }
-      ]
+      ],
+      "closureBytes": 16775
     },
     {
       "id": "candidate",
@@ -37,9 +44,11 @@
       "closure": [
         {
           "path": "AGENTS.md",
-          "sha256": "f16d05ec6b29248d2c61adb1e9263f78e4f7bace1b955014a2d17872cfe4064d"
+          "sha256": "f16d05ec6b29248d2c61adb1e9263f78e4f7bace1b955014a2d17872cfe4064d",
+          "bytes": 16775
         }
-      ]
+      ],
+      "closureBytes": 16775
     }
   ],
   "cases": [
@@ -1194,9 +1203,6 @@
       "workflow.execution-policy": {
         "excluded": "requires a live coordinator session/workflow fixture; explicit unverified route"
       },
-      "workflow.integration-worktree": {
-        "excluded": "requires a live coordinator session/workflow fixture; explicit unverified route"
-      },
       "iteration.register": {
         "excluded": "requires a live coordinator session/workflow fixture; explicit unverified route"
       },
@@ -1248,48 +1254,6 @@
       "milestone.status": {
         "excluded": "store-backed mutation route; only the ungrouped close refusal is represented concretely"
       },
-      "catalog.discover": {
-        "excluded": "store-backed mutation route; only the ungrouped close refusal is represented concretely"
-      },
-      "catalog.import": {
-        "excluded": "store-backed mutation route; only the ungrouped close refusal is represented concretely"
-      },
-      "catalog.register": {
-        "excluded": "store-backed mutation route; only the ungrouped close refusal is represented concretely"
-      },
-      "catalog.update": {
-        "excluded": "store-backed mutation route; only the ungrouped close refusal is represented concretely"
-      },
-      "catalog.link": {
-        "excluded": "store-backed mutation route; only the ungrouped close refusal is represented concretely"
-      },
-      "catalog.list": {
-        "excluded": "store-backed mutation route; only the ungrouped close refusal is represented concretely"
-      },
-      "catalog.show": {
-        "excluded": "store-backed mutation route; only the ungrouped close refusal is represented concretely"
-      },
-      "catalog.export": {
-        "excluded": "store-backed mutation route; only the ungrouped close refusal is represented concretely"
-      },
-      "catalog.reconcile": {
-        "excluded": "store-backed mutation route; only the ungrouped close refusal is represented concretely"
-      },
-      "catalog.purge-registration": {
-        "excluded": "requires a producer-written registration snapshot and its recorded identity digest; no bounded interaction scenario is represented"
-      },
-      "roadmap.import": {
-        "excluded": "store-backed mutation route; only the ungrouped close refusal is represented concretely"
-      },
-      "roadmap.replace": {
-        "excluded": "store-backed mutation route; only the ungrouped close refusal is represented concretely"
-      },
-      "roadmap.show": {
-        "excluded": "store-backed mutation route; only the ungrouped close refusal is represented concretely"
-      },
-      "roadmap.export": {
-        "excluded": "store-backed mutation route; only the ungrouped close refusal is represented concretely"
-      },
       "store.init": {
         "excluded": "requires an empty-store fixture; no bounded interaction scenario is represented"
       },
@@ -1318,12 +1282,6 @@
         "excluded": "spawns processes or needs a report corpus; explicit unverified route"
       },
       "sdd.check-context": {
-        "excluded": "spawns processes or needs a report corpus; explicit unverified route"
-      },
-      "sdd.evidence.capture": {
-        "excluded": "spawns processes or needs a report corpus; explicit unverified route"
-      },
-      "sdd.evidence.verify": {
         "excluded": "spawns processes or needs a report corpus; explicit unverified route"
       },
       "audit.scaffold": {
@@ -1439,6 +1397,111 @@
       },
       "workflow-note.coverage": {
         "excluded": "Deferred: coverage projection is read-only and covered by engine projection tests."
+      },
+      "workflow.reopen": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "workflow.discard": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "workflow.delivery-worktree": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "issue.batch": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "planboard.check": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "project.bind": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "project.register": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "project.update": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "project.show": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "issue-sync.pending": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "issue-sync.apply": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "issue-sync.ingest": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "store.composite-abandon": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "store.collaboration.plan": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "store.collaboration.apply": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "store.collaboration.activate": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "store.collaboration.restore": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "store.collaboration.adopt": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "store.collaboration.migrate-export": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "store.collaboration.remote.status": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "store.collaboration.remote.bind": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "store.collaboration.remote.observe": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "store.collaboration.remote.adopt-issue": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "store.collaboration.remote.migrate-admit": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "store.collaboration.remote.migrate-dispatch": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "store.collaboration.remote.migrate-receipt": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "store.collaboration.remote.outbox-pending": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "store.collaboration.remote.outbox-show": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "store.collaboration.remote.outbox-dispatch": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "store.collaboration.remote.outbox-receipt": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "store.collaboration.remote.outbox-reconcile": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "store.collaboration.remote.outbox-resolve": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "store.collaboration.remote.outbox-abandon": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "pr.merge-gate": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "path.check": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
       }
     },
     "slashDispositions": {

@@ -5,9 +5,9 @@ import { join } from "node:path";
 import { Client, InMemoryTransport, type CallToolResult } from "@modelcontextprotocol/client";
 import { McpServer } from "@modelcontextprotocol/server";
 import { getCommandDefinitions, getCommandSchemas, isCliOnlyCommand, type CommandDefinition, type CommandEnvelope, type InvocationContext } from "@mstar-harness/commands";
-import { registerMcpCommands, type ResolveContext } from "../src/mcp/register";
+import { publishedFoldMember, registerMcpCommands, type McpConnectionBasis, type ResolveContext } from "../src/mcp/register";
 import { inputFields } from "../src/schema-branches";
-import { FAMILY_PURPOSE, actionOf, familyOf, familyToolName, foldFamilyTools } from "../src/mcp/fold";
+import { FAMILY_PURPOSE, actionOf, familyOf, familyToolName, foldFamilyTools, publishedTriple } from "../src/mcp/fold";
 
 // shortcut: 37000 chars, upgrade: re-measure when the folded MCP surface changes; combined issue.batch and #945 worktree.check growth measured 36744.
 const PUBLISHED_SURFACE_CEILING_CHARS = 37_000;
@@ -57,19 +57,21 @@ function baseContext(cwd: string): InvocationContext {
 async function withClient(
   run: (client: Client, tools: readonly PublishedTool[]) => Promise<void>,
   selected: readonly CommandDefinition[] = definitions,
+  connection: Readonly<{ pinned: boolean; callerIdentity: boolean }> = { pinned: true, callerIdentity: true },
 ): Promise<void> {
   const cwd = mkdtempSync(join(tmpdir(), "mstar-mcp-fold-"));
   const server = new McpServer({ name: "fold-test-server", version: "1.0.0" });
   const client = new Client({ name: "fold-test-client", version: "1.0.0" });
   const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
-  // A pinned connection that opted in to caller-declared identity: `harness`
-  // stays optional and the selector channel is published, so the fold suite
-  // checks field publication (`test/mcp-harness-root.test.ts` owns the
-  // unpinned-required rule and `test/mcp-identity.test.ts` the default-off
-  // identity rule).
+  // Default: a pinned connection that opted in to caller-declared identity, so
+  // `harness` stays optional and the selector channel is published
+  // (`test/mcp-harness-root.test.ts` owns the unpinned-required rule and
+  // `test/mcp-identity.test.ts` the default-off identity rule). A caller
+  // testing the registration projection passes the default shared connection.
+  // see packages/cli/src/mcp/stdio.ts `createContextResolver`
   const resolver: ResolveContext = Object.assign(() => baseContext(cwd), {
-    defaultHarness: join(cwd, ".mstar"),
-    callerIdentity: true,
+    defaultHarness: connection.pinned ? join(cwd, ".mstar") : undefined,
+    callerIdentity: connection.callerIdentity,
   });
   try {
     registerMcpCommands(server, selected, resolver);
@@ -165,6 +167,82 @@ describe("folded MCP command families", () => {
         }
       }
     }
+  });
+
+  /**
+   * The projection registration publishes: composed properties, descriptor
+   * defaults and overrides, plus the connection facts. `SHARED_CONNECTION` is
+   * the default stdio server, which declares no root and publishes no
+   * caller-declared identity.
+   * see packages/cli/src/mcp/stdio.ts `createContextResolver`
+   */
+  const SHARED_CONNECTION: McpConnectionBasis = { unpinnedRootRequired: true, publishSelector: false };
+
+  function publishedMembers(basis: McpConnectionBasis = SHARED_CONNECTION) {
+    return definitions
+      .filter((definition) => !isCliOnlyCommand(definition.id))
+      .map((definition) => publishedFoldMember(definition, getCommandSchemas([definition])[0]!, basis));
+  }
+
+  /**
+   * F-005: the schema measurement must fold the SAME member input registration
+   * publishes. A raw descriptor input loses the descriptor defaults, the
+   * published overrides and, on the default shared connection, the required
+   * root selector — so a measurement built from raw inputs understates the
+   * surface a host lists.
+   * see packages/cli/src/mcp/register.ts `publishedFoldMember`
+   */
+  test("the publication projection carries defaults and root requirements raw fold input omits", () => {
+    const projected = foldFamilyTools(publishedMembers().map((entry) => entry.member));
+    const raw = foldFamilyTools(definitions
+      .filter((definition) => !isCliOnlyCommand(definition.id))
+      .map((definition) => ({
+        definition,
+        input: getCommandSchemas([definition])[0]!.input as Readonly<Record<string, unknown>>,
+      })));
+
+    const publishableDefaults = definitions.flatMap((definition) => {
+      const descriptor = getCommandSchemas([definition])[0]!;
+      const rawProperties = inputFields(descriptor.input as Readonly<Record<string, unknown>>);
+      return Object.entries(descriptor.defaults)
+        .filter(([field]) => {
+          const raw = rawProperties.get(field);
+          return raw !== undefined && !(typeof raw === "object" && raw !== null && "default" in raw);
+        })
+        .map(([field, value]) => ({ definition, field, value }));
+    });
+    expect(publishableDefaults.length).toBeGreaterThan(0);
+    for (const { definition, field, value } of publishableDefaults) {
+      const member = publishedFoldMember(definition, getCommandSchemas([definition])[0]!, SHARED_CONNECTION).member;
+      const published = inputFields(member.input).get(field);
+      expect(typeof published === "object" && published !== null && "default" in published ? published.default : undefined)
+        .toEqual(value);
+    }
+
+    const gatedRoots = definitions.flatMap((definition) => {
+      const descriptor = getCommandSchemas([definition])[0]!;
+      const member = publishedFoldMember(definition, descriptor, SHARED_CONNECTION);
+      const required = member.member.input.required;
+      const publishedRequired = Array.isArray(required) ? required : [];
+      return member.rootInputs
+        .filter((field) => publishedRequired.includes(field) && !descriptor.required.includes(field))
+        .map((field) => ({ definition, field }));
+    });
+    expect(gatedRoots.length).toBeGreaterThan(0);
+
+    expect(raw).not.toEqual(projected);
+  });
+
+  test("registration publishes exactly the triple the measurement folds", async () => {
+    const measured = foldFamilyTools(publishedMembers().map((entry) => entry.member))
+      .map(publishedTriple)
+      .sort((first, second) => first.toolName.localeCompare(second.toolName));
+    await withClient(async (_client, tools) => {
+      const registered = tools
+        .map((tool) => ({ toolName: tool.name, description: tool.description ?? "", descriptorView: tool.inputSchema }))
+        .sort((first, second) => first.toolName.localeCompare(second.toolName));
+      expect(registered).toEqual(measured);
+    }, definitions, { pinned: false, callerIdentity: false });
   });
 
   /**

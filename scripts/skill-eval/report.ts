@@ -17,20 +17,20 @@
  * assertion failures only, 2 infrastructure / unverified / pending.
  */
 import { join, resolve } from "node:path";
-import { deriveDisposableRepoRoot, disposableRootContainmentErrors, sha256Hex } from "./manifest.ts";
+import { deriveDisposableRepoRoot, disposableRootContainmentErrors, MANIFEST_SCHEMA_VERSION, sha256Hex, type EvalManifest, type ToolSchemaMeasurement } from "./manifest.ts";
 import {
   exitForGrades,
   manifestIntegrityErrors,
   nodeRunnerIo,
   RUNNER_SCHEMA_VERSION,
   selectCases,
-  type EvalManifest,
   type RunnerIo,
   type SchedulerState,
+  type TurnMetrics,
   type UnitGrade,
   type UnitRecord,
-  type UsageBasis,
 } from "./runner.ts";
+import { p75, type FrictionObservations, type TokenTotals, type UsageBasis } from "./metrics.ts";
 
 // ---------------------------------------------------------------------------
 // Report document
@@ -65,6 +65,11 @@ export interface ReportUnitRow {
   turns: ReportTurnRow[];
   failedAssertions: string[];
   unverifiedAssertions: string[];
+  usage: TokenTotals | null;
+  usageReason: string | null;
+  outcome: "success" | "refusal" | "unknown";
+  friction: FrictionObservations;
+  closureBytes: number | null;
 }
 
 export interface EvalReport {
@@ -83,6 +88,11 @@ export interface EvalReport {
     interleaveSeed: number;
     repeats: number;
     sandbox: string;
+    casesHash: string;
+    ambient: EvalManifest["ambient"];
+    timeoutMs: number;
+    usageBasis: UsageBasis;
+    toolSchemaBytes: ToolSchemaMeasurement | null;
   };
   manifestHash: string;
   request: SchedulerState["requested"];
@@ -92,7 +102,16 @@ export interface EvalReport {
     unitsWithObservedUsageEvents: number;
     unitsWithoutUsageEvents: number;
     basisCounts: Record<UsageBasis, number>;
+    totals: TokenTotals | null;
+    totalReason: string | null;
+    unitsWithCompleteUsage: number;
+    unitsWithoutCompleteUsage: number;
   };
+  outcomes: { success: number; refusal: number; unknown: number };
+  friction: FrictionObservations;
+  closureBytes: { byVariant: Record<string, number> };
+  toolSchemaBytes: ToolSchemaMeasurement | null;
+  latencyP75Ms: number | null;
   elapsed: { totalMs: number; unitsCounted: number };
   assertions: { pass: number; fail: number; unverified: number };
   /** Bounded-resolution aggregates: declared contexts plus raw invocation accounting. */
@@ -147,7 +166,9 @@ export interface ReportResult {
 }
 
 const HONESTY_NOTES = [
-  "usage counters are per-event observations only; the per-turn vs cumulative basis is 'unknown' until a real smoke verifies attribution, so no totals are summed",
+  "token totals are summed only when the manifest declares per_turn and every requested unit's turns report every required counter; otherwise report totals stay null with a reason and coverage counts (AC1)",
+  "a unit outcome is success only for a passing grade, refusal only for a failing grade with an observed refusal proxy, and unknown otherwise; grades are never relabeled",
+  "closure and tool-schema bytes are static model-facing surface indicators, never model-visible token proof",
   "missing token counters are null with a reason — they are never reported as zero (AC3)",
   "cost is null unless observed usage and a recorded price source both exist; no price lookup is performed",
   "bytesLoaded is labelled bytes and stays null until a verified event schema allows accounting (AC3)",
@@ -174,29 +195,78 @@ function requestedUnitIds(state: SchedulerState, manifest: EvalManifest): string
   return ids;
 }
 
-function unitRow(unit: UnitRecord, grade: UnitGrade | "pending"): ReportUnitRow {
-  const turns = Object.values(unit.turns)
-    .sort((a, b) => a.turn - b.turn)
-    .map((t) => ({
-      runId: t.runId,
-      turn: t.turn,
-      status: t.status,
-      exitCode: t.exitCode,
-      signal: t.signal,
-      timedOut: t.timedOut,
-      infrastructureReason: t.infrastructureReason,
-      threadId: t.threadId,
-      elapsedMs: t.metrics.elapsedMs,
-      usageEventCount: t.metrics.usageEvents.length,
-      usageBasis: t.metrics.usageBasis,
-      usageReason: t.metrics.usage.reason,
-      readEvidence: t.metrics.readEvidence,
-      invocations: t.metrics.invocations,
-      resolutionContext: t.metrics.resolutionContext,
-    }));
+const ZERO_FRICTION: FrictionObservations = { refusalProxy: 0, retryProxy: 0, repeatedReadProxy: 0, unknownOutcome: 0 };
+
+function addFriction(total: FrictionObservations, next: FrictionObservations): FrictionObservations {
+  return {
+    refusalProxy: total.refusalProxy + next.refusalProxy,
+    retryProxy: total.retryProxy + next.retryProxy,
+    repeatedReadProxy: total.repeatedReadProxy + next.repeatedReadProxy,
+    unknownOutcome: total.unknownOutcome + next.unknownOutcome,
+  };
+}
+
+function unitUsage(unit: UnitRecord): { usage: TokenTotals | null; reason: string | null } {
+  const expectedTurns = unit.resumable ? [1, 2] : [1];
+  let inputTokens = 0;
+  let cachedInputTokens = 0;
+  let outputTokens = 0;
+  let reasoningOutputTokens = 0;
+  for (const turn of expectedTurns) {
+    const record = unit.turns[String(turn)];
+    if (record === undefined) {
+      return {
+        usage: null,
+        reason: `unit turn ${turn} was not recorded (partially executed); token totals are not attributable`,
+      };
+    }
+    const u = record.metrics.usage;
+    if (
+      u.inputTokens === null ||
+      u.cachedInputTokens === null ||
+      u.outputTokens === null ||
+      u.reasoningOutputTokens === null ||
+      u.totalTokens === null
+    ) {
+      return { usage: null, reason: u.reason ?? `turn ${turn} has incomplete token totals` };
+    }
+    inputTokens += u.inputTokens;
+    cachedInputTokens += u.cachedInputTokens;
+    outputTokens += u.outputTokens;
+    reasoningOutputTokens += u.reasoningOutputTokens;
+  }
+  return {
+    usage: { inputTokens, cachedInputTokens, outputTokens, reasoningOutputTokens, totalTokens: inputTokens + outputTokens },
+    reason: null,
+  };
+}
+
+function unitRow(unit: UnitRecord, grade: UnitGrade | "pending", manifest: EvalManifest): ReportUnitRow {
+  const ordered = Object.values(unit.turns).sort((a, b) => a.turn - b.turn);
+  const turns = ordered.map((t) => ({
+    runId: t.runId,
+    turn: t.turn,
+    status: t.status,
+    exitCode: t.exitCode,
+    signal: t.signal,
+    timedOut: t.timedOut,
+    infrastructureReason: t.infrastructureReason,
+    threadId: t.threadId,
+    elapsedMs: t.metrics.elapsedMs,
+    usageEventCount: t.metrics.usageEvents.length,
+    usageBasis: t.metrics.usageBasis,
+    usageReason: t.metrics.usage.reason,
+    readEvidence: t.metrics.readEvidence,
+    invocations: t.metrics.invocations,
+    resolutionContext: t.metrics.resolutionContext,
+  }));
   const failed = unit.grading?.assertions.filter((a) => a.grade === "fail").map((a) => `${a.assertionId}(${a.kind})`) ?? [];
   const unverified =
     unit.grading?.assertions.filter((a) => a.grade === "unverified").map((a) => `${a.assertionId}(${a.kind})`) ?? [];
+  const usage = unitUsage(unit);
+  const friction = ordered.map((t) => t.metrics.friction).reduce(addFriction, ZERO_FRICTION);
+  const outcome: ReportUnitRow["outcome"] =
+    grade === "pass" ? "success" : grade === "fail" && friction.refusalProxy > 0 ? "refusal" : "unknown";
   return {
     unitId: unit.unitId,
     caseId: unit.caseId,
@@ -208,7 +278,19 @@ function unitRow(unit: UnitRecord, grade: UnitGrade | "pending"): ReportUnitRow 
     turns,
     failedAssertions: failed,
     unverifiedAssertions: unverified,
+    usage: usage.usage,
+    usageReason: usage.reason,
+    outcome,
+    friction,
+    closureBytes: manifest.variants.find((v) => v.id === unit.variant)?.closureBytes ?? null,
   };
+}
+
+function toolSchemaLine(measurement: ToolSchemaMeasurement | null): string {
+  if (measurement === null) return "null";
+  const source = measurement.source;
+  const provenance = source === undefined ? "" : `; source ${source.commit}${source.dirty ? " (dirty worktree)" : ""}`;
+  return `${measurement.bytes} (${measurement.basis}${provenance})`;
 }
 
 function toMarkdown(report: EvalReport): string {
@@ -246,6 +328,24 @@ function toMarkdown(report: EvalReport): string {
   lines.push(
     `- usage basis counts: per_turn=${report.usage.basisCounts.per_turn} cumulative=${report.usage.basisCounts.cumulative} unknown=${report.usage.basisCounts.unknown}`,
   );
+  lines.push(`- declared usage basis: ${report.manifest.usageBasis}`);
+  lines.push(
+    report.usage.totals === null
+      ? `- token totals: null (${report.usage.totalReason})`
+      : `- token totals: input=${report.usage.totals.inputTokens} cached-input=${report.usage.totals.cachedInputTokens} output=${report.usage.totals.outputTokens} reasoning-output=${report.usage.totals.reasoningOutputTokens} total=${report.usage.totals.totalTokens}`,
+  );
+  lines.push(
+    `- units with complete per-turn usage: ${report.usage.unitsWithCompleteUsage}; without: ${report.usage.unitsWithoutCompleteUsage}`,
+  );
+  lines.push(`- outcomes: success=${report.outcomes.success} refusal=${report.outcomes.refusal} unknown=${report.outcomes.unknown}`);
+  lines.push(
+    `- friction proxies: refusal=${report.friction.refusalProxy} retry=${report.friction.retryProxy} repeated-read=${report.friction.repeatedReadProxy} unknown-outcome=${report.friction.unknownOutcome}`,
+  );
+  lines.push(
+    `- closure bytes by variant: ${Object.entries(report.closureBytes.byVariant).map(([variant, bytes]) => `${variant}=${bytes}`).join(" ")}`,
+  );
+  lines.push(`- folded tool-schema bytes: ${toolSchemaLine(report.toolSchemaBytes)}`);
+  lines.push(`- latency p75 over successful units: ${report.latencyP75Ms === null ? "null" : `${report.latencyP75Ms} ms`}`);
   lines.push(
     `- elapsed: ${report.elapsed.totalMs} ms over ${report.elapsed.unitsCounted} counted turns`,
   );
@@ -326,12 +426,30 @@ export function buildReport(args: ReportArgs): ReportResult {
         interleaveSeed: 0,
         repeats: 0,
         sandbox: "",
+        casesHash: "",
+        ambient: { status: "", evidence: "" },
+        timeoutMs: 0,
+        usageBasis: "unknown",
+        toolSchemaBytes: null,
       },
       manifestHash: "",
       request: { split: "dev", variants: [], repeats: 0 },
       denominator: { requestedUnits: 0, recordedUnits: 0, pendingUnits: 0 },
       grades: { ...emptyGrades },
-      usage: { unitsWithObservedUsageEvents: 0, unitsWithoutUsageEvents: 0, basisCounts: { per_turn: 0, cumulative: 0, unknown: 0 } },
+      usage: {
+        unitsWithObservedUsageEvents: 0,
+        unitsWithoutUsageEvents: 0,
+        basisCounts: { per_turn: 0, cumulative: 0, unknown: 0 },
+        totals: null,
+        totalReason: errors[0] ?? "report failed before aggregation",
+        unitsWithCompleteUsage: 0,
+        unitsWithoutCompleteUsage: 0,
+      },
+      outcomes: { success: 0, refusal: 0, unknown: 0 },
+      friction: ZERO_FRICTION,
+      closureBytes: { byVariant: {} },
+      toolSchemaBytes: null,
+      latencyP75Ms: null,
       elapsed: { totalMs: 0, unitsCounted: 0 },
       assertions: { pass: 0, fail: 0, unverified: 0 },
       boundedResolution: {
@@ -377,7 +495,9 @@ export function buildReport(args: ReportArgs): ReportResult {
     return fail([`cannot read manifest ${manifestPath}: ${(error as Error).message}`]);
   }
   const integrity = manifestIntegrityErrors(manifest);
-  if (manifest.schemaVersion !== 1) integrity.unshift(`manifest schemaVersion must be 1, got ${String(manifest.schemaVersion)}`);
+  if (manifest.schemaVersion !== MANIFEST_SCHEMA_VERSION) {
+    integrity.unshift(`manifest schemaVersion must be ${MANIFEST_SCHEMA_VERSION}, got ${String(manifest.schemaVersion)}`);
+  }
   if (integrity.length > 0) return fail(integrity);
 
   if (!io.exists(statePath)) {
@@ -408,6 +528,11 @@ export function buildReport(args: ReportArgs): ReportResult {
   let totalMs = 0;
   let elapsedTurns = 0;
   let unitsWithUsage = 0;
+  const outcomes = { success: 0, refusal: 0, unknown: 0 };
+  let frictionTotals: FrictionObservations = ZERO_FRICTION;
+  let unitsWithCompleteUsage = 0;
+  const usageSum = { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0 };
+  const latencySamples: number[] = [];
   const assertions = { pass: 0, fail: 0, unverified: 0 };
   const bounded = {
     unitsDeclaredWarm: 0,
@@ -429,11 +554,13 @@ export function buildReport(args: ReportArgs): ReportResult {
     const unit = state.units[unitId];
     const grade: UnitGrade | "pending" = unit?.grade ?? "pending";
     grades[grade] += 1;
+    const [, variant] = unitId.split("/");
+    let row: ReportUnitRow;
     if (!unit) {
-      units.push({
+      row = {
         unitId,
         caseId: unitId.split("/")[0],
-        variant: unitId.split("/")[1],
+        variant: variant ?? "",
         repeat: Number(unitId.split("/")[2]),
         caseSplit: "",
         grade: "pending",
@@ -441,48 +568,67 @@ export function buildReport(args: ReportArgs): ReportResult {
         turns: [],
         failedAssertions: [],
         unverifiedAssertions: [],
-      });
-      // No recorded evidence: the context was never observed. This is NOT
-      // the same fact as a recorded case that declares no context.
+        usage: null,
+        usageReason: "no recorded unit (never executed or lost state); token totals are not attributable",
+        outcome: "unknown",
+        friction: ZERO_FRICTION,
+        closureBytes: manifest.variants.find((v) => v.id === variant)?.closureBytes ?? null,
+      };
       bounded.unitsContextUnknown += 1;
-      continue;
-    }
-    const manifestCase = manifest.cases.find((c) => c.id === unit.caseId);
-    if (manifestCase?.boundedResolution?.context === "warm") bounded.unitsDeclaredWarm += 1;
-    else if (manifestCase?.boundedResolution?.context === "cold") bounded.unitsDeclaredCold += 1;
-    else bounded.unitsUndeclared += 1;
-    const row = unitRow(unit, grade);
-    units.push(row);
-    for (const a of unit.grading?.assertions ?? []) assertions[a.grade] += 1;
-    let unitHasUsage = false;
-    let unitUnknownIdentity = false;
-    for (const t of Object.values(unit.turns)) {
-      // v1 states recorded before invocation accounting have turns without
-      // metrics.invocations. Refuse instead of throwing mid-aggregation: the
-      // counts cannot be invented, and this run directory cannot be upgraded
-      // in place (a same-directory rerun reuses completed units), so the
-      // recovery is a fresh eval run directory.
-      if (t.metrics.invocations === undefined) {
-        return fail([`unit ${unitId} turn ${t.turn} carries no invocation accounting: this scheduler state predates the invocation metrics and cannot be upgraded in place (a same-directory rerun reuses completed units); prepare a fresh eval run directory, run the eval there, and report that run's manifest`]);
+    } else {
+      const manifestCase = manifest.cases.find((c) => c.id === unit.caseId);
+      if (manifestCase?.boundedResolution?.context === "warm") bounded.unitsDeclaredWarm += 1;
+      else if (manifestCase?.boundedResolution?.context === "cold") bounded.unitsDeclaredCold += 1;
+      else bounded.unitsUndeclared += 1;
+      row = unitRow(unit, grade, manifest);
+      for (const a of unit.grading?.assertions ?? []) assertions[a.grade] += 1;
+      let unitHasUsage = false;
+      let unitUnknownIdentity = false;
+      for (const t of Object.values(unit.turns)) {
+        if (t.metrics.invocations === undefined) {
+          return fail([`unit ${unitId} turn ${t.turn} carries no invocation accounting: this scheduler state predates the invocation metrics and cannot be upgraded in place (a same-directory rerun reuses completed units); prepare a fresh eval run directory, run the eval there, and report that run's manifest`]);
+        }
+        totalMs += t.metrics.elapsedMs;
+        elapsedTurns += 1;
+        basisCounts[t.metrics.usageBasis] += 1;
+        if (t.metrics.usageEvents.length > 0) unitHasUsage = true;
+        bounded.totalCallsCounted += t.metrics.invocations.counted;
+        bounded.totalFailedCalls += t.metrics.invocations.failed;
+        bounded.totalBundledLookups += t.metrics.invocations.bundled;
+        bounded.totalBundleUnknownCalls += t.metrics.invocations.bundleUnknown;
+        bounded.totalUnknownOutcomeCalls += t.metrics.invocations.unknownOutcome;
+        bounded.totalConflictingOutcomeCalls += t.metrics.invocations.conflictingOutcome;
+        bounded.totalUnknownIdentityCalls += t.metrics.invocations.unknownIdentity;
+        bounded.totalUnrecognizedRecords += t.metrics.invocations.unrecognized;
+        if (t.metrics.invocations.unknownIdentity > 0) unitUnknownIdentity = true;
       }
-      totalMs += t.metrics.elapsedMs;
-      elapsedTurns += 1;
-      basisCounts[t.metrics.usageBasis] += 1;
-      if (t.metrics.usageEvents.length > 0) unitHasUsage = true;
-      bounded.totalCallsCounted += t.metrics.invocations.counted;
-      bounded.totalFailedCalls += t.metrics.invocations.failed;
-      bounded.totalBundledLookups += t.metrics.invocations.bundled;
-      bounded.totalBundleUnknownCalls += t.metrics.invocations.bundleUnknown;
-      bounded.totalUnknownOutcomeCalls += t.metrics.invocations.unknownOutcome;
-      bounded.totalConflictingOutcomeCalls += t.metrics.invocations.conflictingOutcome;
-      bounded.totalUnknownIdentityCalls += t.metrics.invocations.unknownIdentity;
-      bounded.totalUnrecognizedRecords += t.metrics.invocations.unrecognized;
-      if (t.metrics.invocations.unknownIdentity > 0) unitUnknownIdentity = true;
+      if (unitUnknownIdentity) bounded.unitsWithUnknownIdentityCalls += 1;
+      if (unitHasUsage) unitsWithUsage += 1;
     }
-    if (unitUnknownIdentity) bounded.unitsWithUnknownIdentityCalls += 1;
-    if (unitHasUsage) unitsWithUsage += 1;
+    units.push(row);
+    outcomes[row.outcome] += 1;
+    frictionTotals = addFriction(frictionTotals, row.friction);
+    if (row.usage) {
+      unitsWithCompleteUsage += 1;
+      usageSum.inputTokens += row.usage.inputTokens;
+      usageSum.cachedInputTokens += row.usage.cachedInputTokens;
+      usageSum.outputTokens += row.usage.outputTokens;
+      usageSum.reasoningOutputTokens += row.usage.reasoningOutputTokens;
+    }
+    if (row.outcome === "success") latencySamples.push(row.turns.reduce((sum, t) => sum + t.elapsedMs, 0));
   }
   const unitsWithoutUsage = requested.length - unitsWithUsage;
+  const unitsWithoutCompleteUsage = requested.length - unitsWithCompleteUsage;
+  const usageTotals: TokenTotals | null =
+    requested.length > 0 && unitsWithoutCompleteUsage === 0
+      ? { ...usageSum, totalTokens: usageSum.inputTokens + usageSum.outputTokens }
+      : null;
+  const usageTotalReason =
+    requested.length === 0
+      ? "no requested units; report totals are not attributable"
+      : unitsWithoutCompleteUsage > 0
+        ? `report totals are null: ${unitsWithoutCompleteUsage} of ${requested.length} requested units lack complete per-turn token totals`
+        : null;
 
   const report: EvalReport = {
     schemaVersion: RUNNER_SCHEMA_VERSION,
@@ -499,12 +645,30 @@ export function buildReport(args: ReportArgs): ReportResult {
       interleaveSeed: manifest.interleaveSeed,
       repeats: manifest.repeats,
       sandbox: manifest.sandbox,
+      casesHash: manifest.casesHash,
+      ambient: manifest.ambient,
+      timeoutMs: manifest.timeoutMs,
+      usageBasis: manifest.usageBasis,
+      toolSchemaBytes: manifest.toolSchemaBytes ?? null,
     },
     manifestHash,
     request: state.requested,
     denominator: { requestedUnits: requested.length, recordedUnits: requested.length - grades.pending, pendingUnits: grades.pending },
     grades,
-    usage: { unitsWithObservedUsageEvents: unitsWithUsage, unitsWithoutUsageEvents: unitsWithoutUsage, basisCounts },
+    usage: {
+      unitsWithObservedUsageEvents: unitsWithUsage,
+      unitsWithoutUsageEvents: unitsWithoutUsage,
+      basisCounts,
+      totals: usageTotals,
+      totalReason: usageTotalReason,
+      unitsWithCompleteUsage,
+      unitsWithoutCompleteUsage,
+    },
+    outcomes,
+    friction: frictionTotals,
+    closureBytes: { byVariant: Object.fromEntries(manifest.variants.map((v) => [v.id, v.closureBytes])) },
+    toolSchemaBytes: manifest.toolSchemaBytes ?? null,
+    latencyP75Ms: p75(latencySamples),
     elapsed: { totalMs, unitsCounted: elapsedTurns },
     assertions,
     boundedResolution: bounded,

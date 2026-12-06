@@ -1,0 +1,305 @@
+/**
+ * scripts/skill-eval/compare.ts — same-configuration run-directory comparison.
+ *
+ * Reads only each run directory's report.json: no writes and no model calls.
+ * Source refs, plan, hashes and run labels are excluded from identity because
+ * baseline and candidate must differ there; every other configuration fact
+ * that makes two reports comparable is part of it.
+ */
+import { join } from "node:path";
+import { canonicalJson } from "./manifest.ts";
+import type { EvalReport } from "./report.ts";
+import { nodeRunnerIo, type RunnerIo, type UnitGrade } from "./runner.ts";
+
+export type MetricDelta = Readonly<{
+  baseline: number | null;
+  candidate: number | null;
+  delta: number | null;
+  ratio: number | null;
+  reason: string | null;
+}>;
+
+type GradeKey = UnitGrade | "pending";
+
+type MetricName =
+  | "totalTokens"
+  | "inputTokens"
+  | "cachedInputTokens"
+  | "outputTokens"
+  | "reasoningOutputTokens"
+  | "successRate"
+  | "refusalProxy"
+  | "retryProxy"
+  | "repeatedReadProxy"
+  | "closureBytes"
+  | "toolSchemaBytes"
+  | "latencyP75Ms";
+
+export type CompareResult =
+  | Readonly<{
+      ok: false;
+      mismatches: ReadonlyArray<{ field: string; baseline: unknown; candidate: unknown }>;
+    }>
+  | Readonly<{
+      ok: true;
+      grades: Record<GradeKey, MetricDelta>;
+      metrics: Record<MetricName, MetricDelta>;
+    }>;
+
+const REQUIRED_GRADE_KEYS = ["pass", "fail", "unverified", "infrastructure_error", "pending"] as const;
+const REQUIRED_TOKEN_KEYS = [
+  "totalTokens",
+  "inputTokens",
+  "cachedInputTokens",
+  "outputTokens",
+  "reasoningOutputTokens",
+] as const;
+const REQUIRED_FRICTION_KEYS = ["refusalProxy", "retryProxy", "repeatedReadProxy"] as const;
+
+const NO_REQUESTED_UNITS = "no requested units; a success rate is not attributable";
+const NO_CLOSURE_BYTES = "no variant closure bytes are recorded";
+const NO_TOOL_SCHEMA_BYTES = "tool-schema bytes are not recorded";
+const NO_LATENCY_SAMPLES = "no successful-unit latency samples are recorded";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function reportShapeProblem(value: unknown): string | null {
+  if (!isRecord(value)) return "top level is not an object";
+  if (typeof value.schemaVersion !== "number") return "schemaVersion is not a number";
+
+  const manifest = value.manifest;
+  if (!isRecord(manifest)) return "manifest is not an object";
+  const cli = manifest.cli;
+  if (!isRecord(cli)) return "manifest.cli is not an object";
+  for (const key of ["path", "version", "helpHash"] as const) {
+    if (typeof cli[key] !== "string") return `manifest.cli.${key} is not a string`;
+  }
+  for (const key of ["requestedModel", "observedModel"] as const) {
+    const model = manifest[key];
+    if (model !== null && typeof model !== "string") return `manifest.${key} is not a string or null`;
+  }
+  if (!isRecord(manifest.ambient)) return "manifest.ambient is not an object";
+  for (const key of ["timeoutMs", "interleaveSeed", "repeats"] as const) {
+    if (typeof manifest[key] !== "number") return `manifest.${key} is not a number`;
+  }
+  for (const key of ["casesHash", "heldoutDigest", "sandbox", "usageBasis"] as const) {
+    if (typeof manifest[key] !== "string") return `manifest.${key} is not a string`;
+  }
+
+  const request = value.request;
+  if (!isRecord(request)) return "request is not an object";
+  if (typeof request.split !== "string") return "request.split is not a string";
+  if (!Array.isArray(request.variants) || request.variants.some((variant) => typeof variant !== "string")) {
+    return "request.variants is not a string array";
+  }
+  if (typeof request.repeats !== "number") return "request.repeats is not a number";
+
+  if (!Array.isArray(value.units)) return "units is not an array";
+  if (value.units.some((unit) => !isRecord(unit) || typeof unit.unitId !== "string")) {
+    return "units contains a row without a string unitId";
+  }
+
+  const grades = value.grades;
+  if (!isRecord(grades)) return "grades is not an object";
+  for (const key of REQUIRED_GRADE_KEYS) {
+    if (typeof grades[key] !== "number") return `grades.${key} is not a number`;
+  }
+
+  const usage = value.usage;
+  if (!isRecord(usage)) return "usage is not an object";
+  const totals = usage.totals;
+  if (totals !== null) {
+    if (!isRecord(totals)) return "usage.totals is not an object or null";
+    for (const key of REQUIRED_TOKEN_KEYS) {
+      if (typeof totals[key] !== "number") return `usage.totals.${key} is not a number`;
+    }
+  }
+  if (usage.totalReason !== null && typeof usage.totalReason !== "string") {
+    return "usage.totalReason is not a string or null";
+  }
+
+  if (!isRecord(value.outcomes) || typeof value.outcomes.success !== "number") {
+    return "outcomes.success is not a number";
+  }
+
+  if (!isRecord(value.friction)) return "friction is not an object";
+  for (const key of REQUIRED_FRICTION_KEYS) {
+    if (typeof value.friction[key] !== "number") return `friction.${key} is not a number`;
+  }
+
+  if (!isRecord(value.denominator) || typeof value.denominator.requestedUnits !== "number") {
+    return "denominator.requestedUnits is not a number";
+  }
+
+  const closureBytes = value.closureBytes;
+  if (!isRecord(closureBytes) || !isRecord(closureBytes.byVariant)) {
+    return "closureBytes.byVariant is not an object";
+  }
+  if (Object.values(closureBytes.byVariant).some((bytes) => typeof bytes !== "number")) {
+    return "closureBytes.byVariant contains a non-number";
+  }
+
+  const toolSchemaBytes = value.toolSchemaBytes;
+  if (toolSchemaBytes !== null && (!isRecord(toolSchemaBytes) || typeof toolSchemaBytes.bytes !== "number")) {
+    return "toolSchemaBytes is not an object with numeric bytes or null";
+  }
+
+  if (value.latencyP75Ms !== null && typeof value.latencyP75Ms !== "number") {
+    return "latencyP75Ms is not a number or null";
+  }
+  return null;
+}
+
+function readReport(io: Pick<RunnerIo, "readText">, dir: string): EvalReport {
+  const path = join(dir, "report.json");
+  let text: string;
+  try {
+    text = io.readText(path);
+  } catch (error) {
+    throw new Error(`cannot read run report ${path}: ${(error as Error).message}`);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    throw new Error(`malformed run report JSON at ${path}: ${(error as Error).message}`);
+  }
+  const problem = reportShapeProblem(parsed);
+  if (problem !== null) throw new Error(`malformed run report at ${path}: ${problem}`);
+  return parsed as EvalReport;
+}
+
+function identityFacts(report: EvalReport): ReadonlyArray<readonly [string, unknown]> {
+  return [
+    ["schemaVersion", report.schemaVersion],
+    ["manifest.cli.path", report.manifest.cli.path],
+    ["manifest.cli.version", report.manifest.cli.version],
+    ["manifest.cli.helpHash", report.manifest.cli.helpHash],
+    ["manifest.requestedModel", report.manifest.requestedModel],
+    ["manifest.observedModel", report.manifest.observedModel],
+    ["manifest.ambient", report.manifest.ambient],
+    ["manifest.timeoutMs", report.manifest.timeoutMs],
+    ["manifest.interleaveSeed", report.manifest.interleaveSeed],
+    ["manifest.casesHash", report.manifest.casesHash],
+    ["manifest.heldoutDigest", report.manifest.heldoutDigest],
+    ["manifest.sandbox", report.manifest.sandbox],
+    ["manifest.usageBasis", report.manifest.usageBasis],
+    ["manifest.repeats", report.manifest.repeats],
+    ["request.repeats", report.request.repeats],
+    ["request.split", report.request.split],
+    ["request.variants", [...report.request.variants].sort()],
+    ["requestedUnitIds", report.units.map((unit) => unit.unitId).sort()],
+  ];
+}
+
+function metricDelta(
+  baseline: number | null,
+  candidate: number | null,
+  baselineReason: string | null = null,
+  candidateReason: string | null = null,
+): MetricDelta {
+  if (baseline === null || candidate === null) {
+    const reasons: string[] = [];
+    if (baseline === null) reasons.push(`baseline: ${baselineReason ?? "value is not recorded"}`);
+    if (candidate === null) reasons.push(`candidate: ${candidateReason ?? "value is not recorded"}`);
+    return { baseline, candidate, delta: null, ratio: null, reason: reasons.join("; ") };
+  }
+  return {
+    baseline,
+    candidate,
+    delta: candidate - baseline,
+    ratio: baseline === 0 ? null : candidate / baseline,
+    reason: baseline === 0 ? "ratio is null because the baseline value is zero" : null,
+  };
+}
+
+function requestedClosureBytes(report: EvalReport): { bytes: number | null; reason: string | null } {
+  const requested = report.request.variants;
+  if (requested.length === 0) return { bytes: null, reason: NO_CLOSURE_BYTES };
+  const missing = requested.filter((variant) => !Object.hasOwn(report.closureBytes.byVariant, variant));
+  if (missing.length > 0) {
+    return { bytes: null, reason: `no closure bytes recorded for requested variant(s): ${missing.join(", ")}` };
+  }
+  return {
+    bytes: requested.reduce((sum, variant) => sum + report.closureBytes.byVariant[variant]!, 0),
+    reason: null,
+  };
+}
+
+export function compareRunDirectories(args: {
+  baselineDir: string;
+  candidateDir: string;
+  io?: Pick<RunnerIo, "readText">;
+}): CompareResult {
+  const io = args.io ?? nodeRunnerIo;
+  const baseline = readReport(io, args.baselineDir);
+  const candidate = readReport(io, args.candidateDir);
+
+  const baselineFacts = identityFacts(baseline);
+  const candidateFacts = identityFacts(candidate);
+  const mismatches: Array<{ field: string; baseline: unknown; candidate: unknown }> = [];
+  for (let index = 0; index < baselineFacts.length; index += 1) {
+    const [field, baselineValue] = baselineFacts[index]!;
+    const candidateValue = candidateFacts[index]![1];
+    if (canonicalJson(baselineValue) !== canonicalJson(candidateValue)) {
+      mismatches.push({ field, baseline: baselineValue, candidate: candidateValue });
+    }
+  }
+  if (mismatches.length > 0) return { ok: false, mismatches };
+
+  const tokenDelta = (pick: (report: EvalReport) => number | null): MetricDelta =>
+    metricDelta(pick(baseline), pick(candidate), baseline.usage.totalReason, candidate.usage.totalReason);
+
+  const baselineClosure = requestedClosureBytes(baseline);
+  const candidateClosure = requestedClosureBytes(candidate);
+  const baselineSuccessRate =
+    baseline.denominator.requestedUnits === 0
+      ? null
+      : baseline.outcomes.success / baseline.denominator.requestedUnits;
+  const candidateSuccessRate =
+    candidate.denominator.requestedUnits === 0
+      ? null
+      : candidate.outcomes.success / candidate.denominator.requestedUnits;
+
+  const grades: Record<GradeKey, MetricDelta> = {
+    pass: metricDelta(baseline.grades.pass, candidate.grades.pass),
+    fail: metricDelta(baseline.grades.fail, candidate.grades.fail),
+    unverified: metricDelta(baseline.grades.unverified, candidate.grades.unverified),
+    infrastructure_error: metricDelta(baseline.grades.infrastructure_error, candidate.grades.infrastructure_error),
+    pending: metricDelta(baseline.grades.pending, candidate.grades.pending),
+  };
+
+  const metrics: Record<MetricName, MetricDelta> = {
+    totalTokens: tokenDelta((report) => report.usage.totals?.totalTokens ?? null),
+    inputTokens: tokenDelta((report) => report.usage.totals?.inputTokens ?? null),
+    cachedInputTokens: tokenDelta((report) => report.usage.totals?.cachedInputTokens ?? null),
+    outputTokens: tokenDelta((report) => report.usage.totals?.outputTokens ?? null),
+    reasoningOutputTokens: tokenDelta((report) => report.usage.totals?.reasoningOutputTokens ?? null),
+    successRate: metricDelta(baselineSuccessRate, candidateSuccessRate, NO_REQUESTED_UNITS, NO_REQUESTED_UNITS),
+    refusalProxy: metricDelta(baseline.friction.refusalProxy, candidate.friction.refusalProxy),
+    retryProxy: metricDelta(baseline.friction.retryProxy, candidate.friction.retryProxy),
+    repeatedReadProxy: metricDelta(baseline.friction.repeatedReadProxy, candidate.friction.repeatedReadProxy),
+    closureBytes: metricDelta(
+      baselineClosure.bytes,
+      candidateClosure.bytes,
+      baselineClosure.reason,
+      candidateClosure.reason,
+    ),
+    toolSchemaBytes: metricDelta(
+      baseline.toolSchemaBytes?.bytes ?? null,
+      candidate.toolSchemaBytes?.bytes ?? null,
+      NO_TOOL_SCHEMA_BYTES,
+      NO_TOOL_SCHEMA_BYTES,
+    ),
+    latencyP75Ms: metricDelta(
+      baseline.latencyP75Ms,
+      candidate.latencyP75Ms,
+      NO_LATENCY_SAMPLES,
+      NO_LATENCY_SAMPLES,
+    ),
+  };
+
+  return { ok: true, grades, metrics };
+}

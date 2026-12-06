@@ -1,0 +1,408 @@
+/**
+ * scripts/skill-eval/compare.test.ts — same-configuration run-directory comparison.
+ *
+ * SYNTHETIC report documents only: every fixture below is an in-memory
+ * report.json, so these cases prove comparison identity and delta semantics
+ * and never claim a real model run.
+ */
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { EvalManifest } from "./manifest.ts";
+import type { EvalReport, ReportUnitRow } from "./report.ts";
+import { RUNNER_SCHEMA_VERSION, type UnitGrade } from "./runner.ts";
+import { deriveSelectedManifest } from "./run-bounded-resolution-real.ts";
+import { compareRunDirectories } from "./compare.ts";
+
+const BASELINE_DIR = "/runs/baseline";
+const CANDIDATE_DIR = "/runs/candidate";
+const DERIVED_CASE_ID = "bounded-res-mcp-guess-path";
+const DERIVED_FIXTURES = {
+  [DERIVED_CASE_ID]: {
+    "AGENTS.md": "# Bounded-resolution MCP fixture (synthetic evaluation input).\n",
+    "mcp.json": "{\"command\":\"node\",\"args\":[\"${MSTAR_CLI_PATH}\",\"mcp\"]}\n",
+  },
+};
+const ZERO_FRICTION = { refusalProxy: 0, retryProxy: 0, repeatedReadProxy: 0, unknownOutcome: 0 } as const;
+
+function unitRow(unitId: string, grade: UnitGrade | "pending" = "pass"): ReportUnitRow {
+  const [caseId, variant, repeat] = unitId.split("/");
+  return {
+    unitId,
+    caseId: caseId!,
+    variant: variant!,
+    repeat: Number(repeat),
+    caseSplit: "dev",
+    grade,
+    failureReason: null,
+    turns: [],
+    failedAssertions: [],
+    unverifiedAssertions: [],
+    usage: null,
+    usageReason: "synthetic fixture",
+    outcome: grade === "pass" ? "success" : "unknown",
+    friction: ZERO_FRICTION,
+    closureBytes: null,
+  };
+}
+
+function reportFor(): EvalReport {
+  return {
+    schemaVersion: RUNNER_SCHEMA_VERSION,
+    generatedAt: "2026-12-06T00:00:00.000Z",
+    manifest: {
+      plan: "synthetic-compare-fixture",
+      sourceRefs: { baseline: "a".repeat(40), candidate: "b".repeat(40) },
+      cli: { path: "/opt/eval-cli", version: "eval-cli 0.0.0", helpHash: "help-hash" },
+      requestedModel: "requested-model",
+      requestedModelReason: "synthetic fixture",
+      observedModel: "observed-model",
+      observedModelReason: "synthetic fixture",
+      configHash: "config-hash",
+      heldoutDigest: "heldout-digest",
+      interleaveSeed: 7,
+      repeats: 1,
+      sandbox: "read-only",
+      casesHash: "cases-hash",
+      ambient: { status: "engine-advisory", evidence: "synthetic fixture" },
+      timeoutMs: 600000,
+      usageBasis: "per_turn",
+      toolSchemaBytes: { bytes: 4096, basis: "mcp-folded-family-tools" },
+    },
+    manifestHash: "manifest-hash",
+    request: { split: "dev", variants: ["baseline", "candidate"], repeats: 1 },
+    denominator: { requestedUnits: 4, recordedUnits: 4, pendingUnits: 0 },
+    grades: { pass: 2, fail: 1, unverified: 1, infrastructure_error: 0, pending: 0 },
+    usage: {
+      unitsWithObservedUsageEvents: 4,
+      unitsWithoutUsageEvents: 0,
+      basisCounts: { per_turn: 4, cumulative: 0, unknown: 0 },
+      totals: { inputTokens: 100, cachedInputTokens: 20, outputTokens: 50, reasoningOutputTokens: 10, totalTokens: 150 },
+      totalReason: null,
+      unitsWithCompleteUsage: 4,
+      unitsWithoutCompleteUsage: 0,
+    },
+    outcomes: { success: 2, refusal: 1, unknown: 1 },
+    friction: { refusalProxy: 1, retryProxy: 0, repeatedReadProxy: 2, unknownOutcome: 0 },
+    closureBytes: { byVariant: { baseline: 120, candidate: 200 } },
+    toolSchemaBytes: { bytes: 4096, basis: "mcp-folded-family-tools" },
+    latencyP75Ms: 1000,
+    elapsed: { totalMs: 4000, unitsCounted: 4 },
+    assertions: { pass: 2, fail: 1, unverified: 1 },
+    boundedResolution: {
+      unitsDeclaredWarm: 0,
+      unitsDeclaredCold: 0,
+      unitsUndeclared: 4,
+      unitsContextUnknown: 0,
+      totalCallsCounted: 0,
+      totalFailedCalls: 0,
+      totalBundledLookups: 0,
+      totalBundleUnknownCalls: 0,
+      totalUnknownOutcomeCalls: 0,
+      totalConflictingOutcomeCalls: 0,
+      totalUnknownIdentityCalls: 0,
+      totalUnrecognizedRecords: 0,
+      unitsWithUnknownIdentityCalls: 0,
+    },
+    units: [
+      unitRow("case-a/baseline/1"),
+      unitRow("case-a/candidate/1", "fail"),
+      unitRow("case-b/baseline/1", "unverified"),
+      unitRow("case-b/candidate/1"),
+    ],
+    notes: [],
+  };
+}
+
+function filesIo(reports: { baseline?: string; candidate?: string }) {
+  const files = new Map<string, string>();
+  if (reports.baseline !== undefined) files.set(join(BASELINE_DIR, "report.json"), reports.baseline);
+  if (reports.candidate !== undefined) files.set(join(CANDIDATE_DIR, "report.json"), reports.candidate);
+  return {
+    readText: (path: string): string => {
+      const text = files.get(path);
+      if (text === undefined) throw new Error(`ENOENT: no such file: ${path}`);
+      return text;
+    },
+  };
+}
+
+function runCompare(baseline: EvalReport, candidate: EvalReport) {
+  return compareRunDirectories({
+    baselineDir: BASELINE_DIR,
+    candidateDir: CANDIDATE_DIR,
+    io: filesIo({ baseline: JSON.stringify(baseline), candidate: JSON.stringify(candidate) }),
+  });
+}
+
+describe("comparison identity", () => {
+  const drifts: ReadonlyArray<{ field: string; mutate: (report: EvalReport) => void; digest?: true }> = [
+    { field: "schemaVersion", mutate: (r) => void Reflect.set(r, "schemaVersion", RUNNER_SCHEMA_VERSION + 1) },
+    { field: "manifest.cli.path", mutate: (r) => void (r.manifest.cli.path = "/opt/other-cli") },
+    { field: "manifest.cli.version", mutate: (r) => void (r.manifest.cli.version = "eval-cli 9.9.9") },
+    { field: "manifest.cli.helpHash", digest: true, mutate: (r) => void (r.manifest.cli.helpHash = "other-help-hash") },
+    { field: "manifest.requestedModel", mutate: (r) => void (r.manifest.requestedModel = "other-requested") },
+    { field: "manifest.observedModel", mutate: (r) => void (r.manifest.observedModel = "other-observed") },
+    {
+      field: "manifest.ambient",
+      mutate: (r) => void (r.manifest.ambient = { status: "engine-advisory", evidence: "other evidence" }),
+    },
+    { field: "manifest.timeoutMs", mutate: (r) => void (r.manifest.timeoutMs = 600001) },
+    { field: "manifest.interleaveSeed", mutate: (r) => void (r.manifest.interleaveSeed = 8) },
+    { field: "manifest.casesHash", digest: true, mutate: (r) => void (r.manifest.casesHash = "other-cases-hash") },
+    { field: "manifest.heldoutDigest", digest: true, mutate: (r) => void (r.manifest.heldoutDigest = "other-heldout-digest") },
+    { field: "manifest.sandbox", mutate: (r) => void (r.manifest.sandbox = "workspace-write") },
+    { field: "manifest.usageBasis", mutate: (r) => void (r.manifest.usageBasis = "cumulative") },
+    { field: "manifest.repeats", mutate: (r) => void (r.manifest.repeats = 3) },
+    { field: "request.repeats", mutate: (r) => void (r.request.repeats = 3) },
+    { field: "request.split", mutate: (r) => void (r.request.split = "heldout") },
+    { field: "request.variants", mutate: (r) => void (r.request.variants = ["baseline"]) },
+    { field: "requestedUnitIds", mutate: (r) => void (r.units[0]!.unitId = "case-z/baseline/1") },
+  ];
+
+  for (const { field, mutate, digest } of drifts) {
+    test(`refuses a mismatched ${field}`, () => {
+      const candidate = structuredClone(reportFor());
+      mutate(candidate);
+      const result = runCompare(reportFor(), candidate);
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.mismatches.map((m) => m.field)).toEqual([field]);
+      if (!digest) expect(result.mismatches[0]!.baseline).not.toEqual(result.mismatches[0]!.candidate);
+    });
+  }
+
+  test("ignores source refs, plan and run labels", () => {
+    const candidate = structuredClone(reportFor());
+    candidate.generatedAt = "2026-12-07T00:00:00.000Z";
+    candidate.manifest.plan = "other-plan";
+    candidate.manifest.sourceRefs = { baseline: "c".repeat(40), candidate: "d".repeat(40) };
+    candidate.manifest.configHash = "other-config-hash";
+    candidate.manifestHash = "other-manifest-hash";
+    candidate.manifest.requestedModelReason = "other requested reason";
+    candidate.manifest.observedModelReason = "other observed reason";
+    const result = runCompare(reportFor(), candidate);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.metrics.totalTokens.delta).toBe(0);
+  });
+
+  test("treats requested units and variants as order-independent", () => {
+    const candidate = structuredClone(reportFor());
+    candidate.units.reverse();
+    candidate.request.variants.reverse();
+    expect(runCompare(reportFor(), candidate).ok).toBe(true);
+  });
+});
+
+describe("effective cohort identity", () => {
+  function authoredManifest(): EvalManifest {
+    return JSON.parse(readFileSync(join(import.meta.dir, "bounded-resolution.manifest.json"), "utf8")) as EvalManifest;
+  }
+
+  function reportFromDerived(
+    authored: EvalManifest,
+    fixtures: Readonly<Record<string, Readonly<Record<string, string>>>> = DERIVED_FIXTURES,
+  ): EvalReport {
+    const report = reportFor();
+    report.manifest.casesHash = deriveSelectedManifest({
+      prepared: authored,
+      authored,
+      selectedIds: [DERIVED_CASE_ID],
+      fixtureContents: fixtures,
+    }).casesHash;
+    return report;
+  }
+
+  function authoredWithEditedPrompt(): EvalManifest {
+    const edited = authoredManifest();
+    edited.cases.find((c) => c.id === DERIVED_CASE_ID)!.prompt += " (edited)";
+    return edited;
+  }
+
+  test("compares runs with identical effective cases and fixtures", () => {
+    expect(runCompare(reportFromDerived(authoredManifest()), reportFromDerived(authoredManifest())).ok).toBe(true);
+  });
+
+  test("refuses the same case ID with a different prompt as a different cohort", () => {
+    const result = runCompare(reportFromDerived(authoredManifest()), reportFromDerived(authoredWithEditedPrompt()));
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.mismatches.map((m) => m.field)).toEqual(["manifest.casesHash"]);
+  });
+
+  test("refuses the same case ID with a different fixture as a different cohort", () => {
+    const editedFixtures = {
+      [DERIVED_CASE_ID]: { ...DERIVED_FIXTURES[DERIVED_CASE_ID], "AGENTS.md": "# Edited fixture.\n" },
+    };
+    const result = runCompare(reportFromDerived(authoredManifest()), reportFromDerived(authoredManifest(), editedFixtures));
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.mismatches.map((m) => m.field)).toEqual(["manifest.casesHash"]);
+  });
+});
+
+describe("metric deltas", () => {
+  test("reports per-grade and per-metric deltas and ratios", () => {
+    const candidate = structuredClone(reportFor());
+    candidate.usage.totals = {
+      inputTokens: 200,
+      cachedInputTokens: 30,
+      outputTokens: 100,
+      reasoningOutputTokens: 20,
+      totalTokens: 300,
+    };
+    candidate.outcomes = { success: 3, refusal: 0, unknown: 1 };
+    candidate.friction = { refusalProxy: 2, retryProxy: 0, repeatedReadProxy: 1, unknownOutcome: 0 };
+    candidate.closureBytes = { byVariant: { baseline: 120, candidate: 210 } };
+    candidate.toolSchemaBytes = { bytes: 2048, basis: "mcp-folded-family-tools" };
+    candidate.latencyP75Ms = 800;
+    candidate.grades = { pass: 3, fail: 0, unverified: 1, infrastructure_error: 0, pending: 0 };
+
+    const result = runCompare(reportFor(), candidate);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.metrics.totalTokens).toEqual({ baseline: 150, candidate: 300, delta: 150, ratio: 2, reason: null });
+    expect(result.metrics.inputTokens).toEqual({ baseline: 100, candidate: 200, delta: 100, ratio: 2, reason: null });
+    expect(result.metrics.cachedInputTokens).toEqual({ baseline: 20, candidate: 30, delta: 10, ratio: 1.5, reason: null });
+    expect(result.metrics.outputTokens).toEqual({ baseline: 50, candidate: 100, delta: 50, ratio: 2, reason: null });
+    expect(result.metrics.reasoningOutputTokens).toEqual({ baseline: 10, candidate: 20, delta: 10, ratio: 2, reason: null });
+    expect(result.metrics.successRate).toEqual({ baseline: 0.5, candidate: 0.75, delta: 0.25, ratio: 1.5, reason: null });
+    expect(result.metrics.refusalProxy).toEqual({ baseline: 1, candidate: 2, delta: 1, ratio: 2, reason: null });
+    expect(result.metrics.retryProxy.baseline).toBe(0);
+    expect(result.metrics.retryProxy.candidate).toBe(0);
+    expect(result.metrics.retryProxy.delta).toBe(0);
+    expect(result.metrics.retryProxy.ratio).toBeNull();
+    expect(result.metrics.retryProxy.reason).toContain("zero");
+    expect(result.metrics.repeatedReadProxy).toEqual({ baseline: 2, candidate: 1, delta: -1, ratio: 0.5, reason: null });
+    expect(result.metrics.closureBytes).toEqual({ baseline: 320, candidate: 330, delta: 10, ratio: 1.03125, reason: null });
+    expect(result.metrics.toolSchemaBytes).toEqual({ baseline: 4096, candidate: 2048, delta: -2048, ratio: 0.5, reason: null });
+    expect(result.metrics.latencyP75Ms).toEqual({ baseline: 1000, candidate: 800, delta: -200, ratio: 0.8, reason: null });
+
+    expect(result.grades.pass).toEqual({ baseline: 2, candidate: 3, delta: 1, ratio: 1.5, reason: null });
+    expect(result.grades.fail).toEqual({ baseline: 1, candidate: 0, delta: -1, ratio: 0, reason: null });
+    expect(result.grades.unverified).toEqual({ baseline: 1, candidate: 1, delta: 0, ratio: 1, reason: null });
+    expect(result.grades.infrastructure_error.delta).toBe(0);
+    expect(result.grades.infrastructure_error.ratio).toBeNull();
+    expect(result.grades.pending.delta).toBe(0);
+  });
+
+  test("scopes the closure sum to the requested variants", () => {
+    const baseline = reportFor();
+    baseline.request.variants = ["minimal"];
+    baseline.closureBytes = { byVariant: { baseline: 120, candidate: 200, minimal: 0 } };
+    const candidate = structuredClone(baseline);
+    candidate.closureBytes = { byVariant: { baseline: 9000, candidate: 12000, minimal: 0 } };
+
+    const result = runCompare(baseline, candidate);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.metrics.closureBytes.baseline).toBe(0);
+    expect(result.metrics.closureBytes.candidate).toBe(0);
+    expect(result.metrics.closureBytes.delta).toBe(0);
+  });
+
+  test("keeps a missing requested closure measurement distinct from zero", () => {
+    const baseline = reportFor();
+    baseline.closureBytes = { byVariant: { baseline: 120 } };
+    const result = runCompare(baseline, reportFor());
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.metrics.closureBytes.baseline).toBeNull();
+    expect(result.metrics.closureBytes.delta).toBeNull();
+    expect(result.metrics.closureBytes.reason).toContain("candidate");
+  });
+
+  test("keeps unknown totals null with both side reasons", () => {
+    const baseline = reportFor();
+    baseline.usage.totals = null;
+    baseline.usage.totalReason = "baseline usage is incomplete";
+    baseline.toolSchemaBytes = null;
+    baseline.latencyP75Ms = null;
+    baseline.denominator = { requestedUnits: 0, recordedUnits: 0, pendingUnits: 0 };
+    baseline.outcomes = { success: 0, refusal: 0, unknown: 0 };
+    baseline.closureBytes = { byVariant: {} };
+    baseline.units = [];
+
+    const candidate = structuredClone(baseline);
+    candidate.usage.totalReason = "candidate usage is incomplete";
+
+    const result = runCompare(baseline, candidate);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.metrics.totalTokens.baseline).toBeNull();
+    expect(result.metrics.totalTokens.candidate).toBeNull();
+    expect(result.metrics.totalTokens.delta).toBeNull();
+    expect(result.metrics.totalTokens.ratio).toBeNull();
+    expect(result.metrics.totalTokens.reason).toContain("baseline usage is incomplete");
+    expect(result.metrics.totalTokens.reason).toContain("candidate usage is incomplete");
+    expect(result.metrics.toolSchemaBytes.reason).toContain("tool-schema");
+    expect(result.metrics.latencyP75Ms.reason).toContain("latency");
+    expect(result.metrics.successRate.reason).toContain("requested units");
+    expect(result.metrics.closureBytes.reason).toContain("closure");
+    expect(result.metrics.totalTokens.reason).not.toContain("undefined");
+  });
+
+  test("keeps an observed side visible when only the candidate total is missing", () => {
+    const candidate = structuredClone(reportFor());
+    candidate.usage.totals = null;
+    candidate.usage.totalReason = "candidate usage is incomplete";
+    const result = runCompare(reportFor(), candidate);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.metrics.totalTokens.baseline).toBe(150);
+    expect(result.metrics.totalTokens.candidate).toBeNull();
+    expect(result.metrics.totalTokens.delta).toBeNull();
+    expect(result.metrics.totalTokens.reason).toContain("candidate usage is incomplete");
+  });
+
+  test("leaves the ratio null for a zero baseline while keeping the delta", () => {
+    const baseline = reportFor();
+    baseline.usage.totals = {
+      inputTokens: 0,
+      cachedInputTokens: 0,
+      outputTokens: 0,
+      reasoningOutputTokens: 0,
+      totalTokens: 0,
+    };
+    baseline.grades = { pass: 0, fail: 0, unverified: 0, infrastructure_error: 0, pending: 0 };
+    const candidate = structuredClone(reportFor());
+    const result = runCompare(baseline, candidate);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.metrics.totalTokens).toEqual({ baseline: 0, candidate: 150, delta: 150, ratio: null, reason: "ratio is null because the baseline value is zero" });
+    expect(result.grades.pass.baseline).toBe(0);
+    expect(result.grades.pass.ratio).toBeNull();
+    expect(result.grades.pass.delta).toBe(2);
+  });
+});
+
+describe("report reading", () => {
+  test("throws with the missing report path", () => {
+    expect(() =>
+      compareRunDirectories({ baselineDir: BASELINE_DIR, candidateDir: CANDIDATE_DIR, io: filesIo({ candidate: "{}" }) }),
+    ).toThrow(`${BASELINE_DIR}/report.json`);
+  });
+
+  test("throws with the path and the JSON parse reason", () => {
+    expect(() =>
+      compareRunDirectories({
+        baselineDir: BASELINE_DIR,
+        candidateDir: CANDIDATE_DIR,
+        io: filesIo({ baseline: "{ not json", candidate: "{}" }),
+      }),
+    ).toThrow(/malformed run report JSON at .*baseline\/report\.json/);
+  });
+
+  test("throws when a report document is missing required fields", () => {
+    expect(() =>
+      compareRunDirectories({
+        baselineDir: BASELINE_DIR,
+        candidateDir: CANDIDATE_DIR,
+        io: filesIo({ baseline: JSON.stringify({ schemaVersion: RUNNER_SCHEMA_VERSION }), candidate: "{}" }),
+      }),
+    ).toThrow(/malformed run report at .*baseline\/report\.json.*manifest/);
+  });
+});

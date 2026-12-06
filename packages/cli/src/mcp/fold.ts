@@ -162,6 +162,22 @@ export type FoldedFamilyTool = Readonly<{
 }>;
 
 /**
+ * The model-facing triple a host lists: the published name, description and
+ * descriptor view. Family internals (member definitions, selector index,
+ * accepted field map) are transport state and never reach `tools/list`.
+ */
+export type PublishedToolTriple = Readonly<{
+  toolName: string;
+  description: string;
+  descriptorView: Readonly<Record<string, unknown>>;
+}>;
+
+/** Project one folded family onto the triple a host receives. */
+export function publishedTriple(tool: FoldedFamilyTool): PublishedToolTriple {
+  return { toolName: tool.toolName, description: tool.description, descriptorView: tool.descriptorView };
+}
+
+/**
  * The fields one member input publishes, including the branches of a union
  * input (`schema` is an anyOf of three selector objects). The traversal is
  * shared with the rendered contract (`schema-branches.ts`), so the family index
