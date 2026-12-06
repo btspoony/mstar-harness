@@ -23,7 +23,7 @@ The plan's last task runs on the accepted source head — the commit review and 
 
 1. Build and serve the changed surface locally and deterministically.
 2. Run each named scenario; capture a screenshot for a simple display and a short video for a flow.
-3. Record per scenario: build/ref, command, viewport and theme, expected result, actual result, outcome (`passed | failed | blocked`), artifact path.
+3. Record per scenario: build/ref, command, capture tool and version, viewport and theme, expected result, actual result, outcome (`passed | failed | blocked`), artifact path.
 4. Upload to a **fresh** carrier issue — never append to an earlier one — pinned to the PR's repository: `gh issue create -R <owner/repo> --attach <file>`. `--attach` is verified on GitHub CLI 2.104.0 (manual: https://cli.github.com/manual/gh_issue_create): probe `--help` on `gh issue create`, `gh issue edit`, `gh pr edit` and `gh pr comment` before any use, upgrade an older CLI, else `Blocked`. Captures exclude secrets, credentials, and personal data.
 5. Read the carrier body back with `gh issue view -R <owner/repo> <n> --json body` and keep only the URLs it shows; the command's exit code is not the check.
 6. Prepare the PR body's `## Visual evidence` section from those URLs. Steps 3–6 are the task's completion evidence; acceptance reads the completed read-back URLs (step 5) and never waits for PR publication or a later refresh.
@@ -34,12 +34,12 @@ The plan's last task runs on the accepted source head — the commit review and 
 
 ## Capture tooling
 
-Each scenario declares its evidence kind before the run — a still screenshot for a simple display, a short video for a flow — and the helper's real capability is probed on this host first (version, `--help`, one throwaway capture), recording the tool and version that produced the artifact, so an incapable helper surfaces before the run instead of as a silent substitution.
+Each scenario declares its evidence kind before any action — a still screenshot for a simple display or an interactive form, a short video for a flow — and that kind selects the capture context before anything is driven; the chosen helper's real capability is probed on this host first (version, `--help`, one throwaway capture), so an incapable helper surfaces before the run instead of as a silent substitution.
 
-- **Interaction and screenshots — `ego-browser` first.** It drives the authorized session and captures stills, so it owns every scenario that needs a logged-in or interactive surface.
-- **Flow video — an independent Playwright Chromium context.** Playwright owns that context's own CDP session, acknowledges the screencast frames and encodes the clip; none of that transfers to another tool. The verified `ego-browser` 2.2.1 runtime exposes no stable continuous-recording API, and its restricted CDP bridge does not route screencast acknowledgements, so it is a stills and interaction helper: never attach Playwright to it and never present it as a video recorder.
+- **A still of a display or interactive form — `ego-browser`.** It drives the authorized session and captures the still; an interactive surface stays with it rather than forcing a recorder.
+- **A declared flow video — the independent Playwright Chromium context, end to end.** That context drives the flow and records it: Playwright owns its own CDP session, acknowledges the screencast frames and encodes the clip, so `ego-browser` never pre-drives a scenario declared as a flow video and none of that capability transfers to another tool. The verified `ego-browser` 2.2.1 runtime exposes no stable continuous-recording API, and its restricted CDP bridge does not route screencast acknowledgements, so it is a stills and interaction helper: never attach Playwright to it and never present it as a video recorder.
 - **Recordly — optional, GUI only.** The investigated release ships no official CLI and no official agent skill, so it is an operator's manual recorder/editor for a flow that needs polish, never an automation dependency and never a load-order member.
-- **Remaining fallbacks.** `agent-browser` and headless Chromium cover a still or a flow when the tools above are unavailable or refuse the surface; a scenario `ego-browser` already drove keeps that capture as its evidence.
+- **Remaining fallbacks.** `agent-browser` and headless Chromium cover a declared still or flow when the chosen tool is unavailable or refuses the surface; a scenario `ego-browser` already drove keeps that capture as evidence only when the scenario was declared as a still.
 
 An incapable or missing helper is repaired, or that scenario is `Blocked` naming the exact missing capability; it never changes the mode to `unit-lint`, and a screenshot never stands in for a declared flow video.
 
