@@ -1348,6 +1348,14 @@ export {
   WORKFLOW_OPERATION_SEMANTICS,
 } from "./recovery-intent.js";
 
+/**
+ * The no-code unexpected-failure taxonomy: every such failure names a stable
+ * category, cause, commit boundary, retry verdict and diagnostic identity.
+ * Typed refusals keep their own contract; ADDITIVE export on the root surface.
+ */
+export type { CommandCommitState, CommandErrorCategory, CommandFailureFacts } from "./error-taxonomy.js";
+export { classifyUnexpectedCommandError } from "./error-taxonomy.js";
+
 // why: No Linear credential and no OAuth flow live in the engine: mstar performs no
 // Linear request, and the bearer belongs to the host's own credential store.
 

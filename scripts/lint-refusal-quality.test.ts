@@ -4,18 +4,18 @@ describe("recovery executability", () => {
   const grammar: CliGrammar = {
     verbs: new Set(["plan bind", "status findings-cleanup"]),
     flagsByVerb: new Map([
-      ["plan bind", new Set(["--execution", "--workflow"])],
+      ["plan bind", new Set(["--force", "--workflow"])],
       ["status findings-cleanup", new Set<string>()],
     ]),
     positionalsByVerb: new Map([["status findings-cleanup", [{ key: "planId", required: true, variadic: false }]]]),
     optionsByVerb: new Map([
       ["plan bind", [
-        { flags: ["--execution"], required: false, takesValue: false },
+        { flags: ["--force"], required: false, takesValue: false },
         { flags: ["--workflow"], required: false, takesValue: true },
       ]],
       ["status findings-cleanup", []],
     ]),
-    booleanFlagsByVerb: new Map([["plan bind", new Set(["--execution"])]]),
+    booleanFlagsByVerb: new Map([["plan bind", new Set(["--force"])]]),
   };
 
   test("reports an unknown flag", () => {
@@ -54,16 +54,16 @@ describe("recovery executability", () => {
 
   test("rejects a value supplied to a boolean flag", () => {
     for (const recovery of [
-      "Run mstar plan bind --execution true --workflow plan-1",
-      "Run mstar plan bind --execution=true --workflow plan-1",
-      "Run mstar plan bind --execution= --workflow plan-1",
+      "Run mstar plan bind --force true --workflow plan-1",
+      "Run mstar plan bind --force=true --workflow plan-1",
+      "Run mstar plan bind --force= --workflow plan-1",
     ]) {
-      expect(recoveryFailure(recovery, grammar)).toMatch(/boolean flag --execution/);
+      expect(recoveryFailure(recovery, grammar)).toMatch(/boolean flag --force/);
     }
   });
 
   test("accepts the boolean flag spelled without a value", () => {
-    expect(recoveryFailure("Run mstar plan bind --execution --workflow plan-1", grammar)).toBeUndefined();
+    expect(recoveryFailure("Run mstar plan bind --force --workflow plan-1", grammar)).toBeUndefined();
   });
 
   test("does not read a command's own trailing action-word verb as a second command's lead-in", () => {
@@ -98,10 +98,458 @@ describe("recovery executability at the repository gate", () => {
   });
 
   test("rejects a value supplied to a boolean flag in envelope recovery text", () => {
-    const findings = failures(envelope('recovery: "Run mstar plan bind --execution true --workflow plan-1"'));
+    const findings = failures(envelope('recovery: "Run mstar issue add --discard true --file <capture.json> --actor project-manager"'));
     expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
-    expect(findings[0]?.reason).toMatch(/boolean flag --execution/);
+    expect(findings[0]?.reason).toMatch(/boolean flag --discard/);
   });
+
+  test("rejects every malformed arm of a helper-produced recovery command", () => {
+    // see scripts/lint-refusal-quality.ts (stringHelperReturns): every return is an alternative, so each arm is validated.
+    const source = `
+      function repair(state: string): string {
+        if (state === "read") return "Run mstar status validate.";
+        return "Run mstar issue add --discard true --file <capture.json> --actor project-manager";
+      }
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: repair(state) });
+    `;
+    const findings = failures(source);
+    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(findings[0]?.reason).toMatch(/boolean flag --discard/);
+    const unknown = failures(`
+      function repair(state: string): string {
+        if (state === "read") return "Run mstar status validate.";
+        return "Run mstar status validate --bogus";
+      }
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: repair(state) });
+    `);
+    expect(unknown.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(unknown[0]?.reason).toMatch(/unsupported option --bogus/);
+  });
+
+  test("accepts a helper whose every recovery arm names an executable command", () => {
+    const findings = failures(`
+      function repair(state: string): string {
+        return state === "read" ? "Run mstar status validate." : "Run mstar issue add --discard --actor project-manager.";
+      }
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: repair(state) });
+    `);
+    expect(findings).toEqual([]);
+  });
+
+  test("rejects an emitted next array that advertises nothing", () => {
+    for (const [next, reason] of [
+      ["[]", /empty array/],
+      ["[[]]", /empty argv/],
+      ['[[""]]', /empty command token/],
+    ] as const) {
+      const findings = failures(envelope(`recovery: "Run mstar status validate", next: ${next}`));
+      expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+      expect(findings[0]?.reason).toMatch(reason);
+    }
+  });
+
+  test("rejects a malformed empty-suffix concatenation arm", () => {
+    // see scripts/lint-refusal-quality.ts (RECOVERY_EMPTY): the empty suffix is a real
+    // command (`--workflow` with no value), not an unreachable representative.
+    const findings = failures(envelope('recovery: "Run mstar plan bind --workflow" + (condition ? "" : " wf")'));
+    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(findings[0]?.reason).toMatch(/option value for --workflow/);
+  });
+
+  test("checks every alternative of a conditional next token", () => {
+    const bad = failures(envelope('recovery: "Run mstar status validate", next: [["mstar", "status", "validate", condition ? "--help" : "--bogus"]]'));
+    expect(bad.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(bad[0]?.reason).toMatch(/unsupported option --bogus/);
+    const good = failures(envelope('recovery: "Run mstar status validate", next: [["mstar", "status", "validate", condition ? "--help" : "--help"]]'));
+    expect(good).toEqual([]);
+  });
+
+  test("checks a next array returned by a same-file helper", () => {
+    const bad = failures(`
+      function continuation(flag: boolean): string[][] {
+        return flag ? [["mstar", "status", "validate"]] : [["mstar", "status", "validate", "--bogus"]];
+      }
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: continuation(flag) });
+    `);
+    expect(bad.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(bad[0]?.reason).toMatch(/unsupported option --bogus/);
+    const good = failures(`
+      function continuation(): string[][] { return [["mstar", "status", "validate"]]; }
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: continuation() });
+    `);
+    expect(good).toEqual([]);
+  });
+
+  test("checks a next array referenced through a local constant", () => {
+    const bad = failures(`
+      const RETRY = [["mstar", "status", "validate"], ["mstar", "plan", "show", "--bogus"]];
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: RETRY });
+    `);
+    expect(bad.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(bad[0]?.reason).toMatch(/unsupported option --bogus/);
+    const good = failures(`
+      const RETRY = [["mstar", "status", "validate"], ["mstar", "plan", "show", "--workflow", "wf"]];
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: RETRY });
+    `);
+    expect(good).toEqual([]);
+  });
+
+  test("fails closed when a next shape cannot be established", () => {
+    const opaqueEntry = failures(`
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [buildArgv()] });
+    `);
+    expect(opaqueEntry.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(opaqueEntry[0]?.reason).toMatch(/entry cannot be proven/);
+    const opaqueValue = failures(`
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: runtimeContinuation });
+    `);
+    expect(opaqueValue.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(opaqueValue[0]?.reason).toMatch(/shape cannot be established/);
+    // An imported builder is opaque to a single-file scanner, not a shape defect.
+    // see scripts/lint-refusal-quality.ts (opaqueProducer)
+    const imported = failures(`
+      import { bindArgv } from "./navigation.js";
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [bindArgv("wf")] });
+    `);
+    expect(imported).toEqual([]);
+  });
+
+  test("rejects a malformed empty/nullish concatenation arm", () => {
+    // see scripts/lint-refusal-quality.ts (coalescing texts): `??` keeps an empty left operand while the sibling outcome is nullish.
+    const findings = failures(envelope('recovery: "Run mstar plan bind --workflow" + ((condition ? "" : undefined) ?? " wf")'));
+    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(findings[0]?.reason).toMatch(/option value for --workflow/);
+  });
+
+  test("keeps the proven arm and reports an unprovable local alternative", () => {
+    const findings = failures(`
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [condition ? ["mstar", "status", "validate"] : localArgv()] });
+    `);
+    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(findings[0]?.reason).toMatch(/alternative cannot be proven/);
+    const imported = failures(`
+      import { bindArgv } from "./navigation.js";
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [condition ? ["mstar", "status", "validate"] : bindArgv("wf")] });
+    `);
+    expect(imported).toEqual([]);
+  });
+
+  test("reports an unprovable local table value", () => {
+    const findings = failures(`
+      const flags: Record<string, string[]> = { a: ["--help"], b: localFlags() };
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [["mstar", "status", "validate", ...flags[key]]] });
+    `);
+    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(findings[0]?.reason).toMatch(/table value cannot be proven/);
+    const imported = failures(`
+      import { recoverArgv } from "./navigation.js";
+      const flags = { a: recoverArgv("wf", "prior") };
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [["mstar", "session", "recover", ...flags[key]]] });
+    `);
+    expect(imported).toEqual([]);
+  });
+
+  test("reports an unprovable local fallback operand", () => {
+    const findings = failures(envelope('recovery: "Run mstar status validate", next: [["mstar", "status", "validate", ...(localFlags() || [])]]'));
+    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(findings[0]?.reason).toMatch(/alternative cannot be proven/);
+  });
+
+  test("fails closed on a local mapper spread", () => {
+    const report = (expression: string) => failures(`
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [["mstar", "status", "validate", ...["row"].map(${expression})]] });
+    `);
+    // see scripts/lint-refusal-quality.ts (local .map spread): no callback shape is proof.
+    for (const expression of ['(flag) => call.workflowId ?? flag', '(flag) => flag === "<placeholder>" ? "--help" : flag']) {
+      const findings = report(expression);
+      expect({ expression, classification: findings.map(({ classification }) => classification) })
+        .toEqual({ expression, classification: ["unreachable-recovery"] });
+      expect(findings[0]?.reason).toMatch(/spread cannot be proven/);
+    }
+    const unprovableReceiver = failures(`
+      const rows = loadRows();
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [["mstar", "status", "validate", ...rows.map((flag) => "--help")]] });
+    `);
+    expect(unprovableReceiver.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(unprovableReceiver[0]?.reason).toMatch(/spread cannot be proven/);
+  });
+
+  test("reports an unprovable helper return instead of an empty alternative list", () => {
+    // see scripts/lint-refusal-quality.ts (tokenLists callable branch): `?? []` must not
+    // turn an unprovable mapper return into zero alternatives.
+    for (const method of ["map", "flatMap"]) {
+      const findings = failures(`
+        const flags = () => ["--bogus"].${method}((flag) => flag);
+        refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [["mstar", "status", "validate", ...flags()]] });
+      `);
+      expect({ method, classification: findings.map(({ classification }) => classification) })
+        .toEqual({ method, classification: ["unreachable-recovery"] });
+      expect(findings[0]?.reason).toMatch(/spread cannot be proven/);
+    }
+  });
+
+  test("checks the retry argv construction and reports a wrong flag", () => {
+    // see packages/commands/src/families/plan.ts (retryArgv): one literal argv per verb, no mapper.
+    const source = (mutation: string) => `
+      function retryArgv(id: string, call: { workflowId?: string; input: { plan?: string } }, extra: readonly string[]): string[] | undefined {
+        const workflow = call.workflowId ?? "<workflow-id>";
+        const plan = call.input.plan ?? "<plan-id>";
+        switch (id) {
+          case "plan.complete":
+            return ["mstar", "plan", "complete", "--workflow", workflow, "--plan", plan, "--file", "<absolute-evidence.json>"${mutation}, ...extra];
+          default:
+            return undefined;
+        }
+      }
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [retryArgv("plan.complete", { input: {} }, ["--operation", "<new-operation-id>"])] });
+    `;
+    expect(failures(source(""))).toEqual([]);
+    const mutated = failures(source(', "--bogus"'));
+    expect(mutated.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(mutated[0]?.reason).toMatch(/unsupported option --bogus/);
+  });
+
+  test("reports an unresolved local shorthand table value", () => {
+    const findings = failures(`
+      const b = localFlags();
+      const flags = { a: ["--help"], b };
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [["mstar", "status", "validate", ...flags[key]]] });
+    `);
+    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(findings[0]?.reason).toMatch(/table value cannot be proven/);
+  });
+
+  test("does not infer a spread-only receiver is non-empty", () => {
+    const findings = failures(`
+      const rows = loadRows();
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [...rows].map((row) => ["mstar", "status", "validate"]) });
+    `);
+    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(findings[0]?.reason).toMatch(/nonempty output cannot be proven/);
+  });
+
+  test("reports an unprovable local spread token list", () => {
+    const findings = failures(envelope('recovery: "Run mstar status validate", next: [["mstar", "status", "validate", ...localFlags()]]'));
+    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(findings[0]?.reason).toMatch(/spread cannot be proven/);
+    const imported = failures(`
+      import { recoverArgv } from "./navigation.js";
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [["mstar", "session", "recover", ...recoverArgv("wf", "prior")]] });
+    `);
+    expect(imported).toEqual([]);
+  });
+
+  test("accounts for receiver emptiness in a mapped continuation", () => {
+    const empty = failures(envelope('recovery: "Run mstar status validate", next: [].map((row) => ["mstar", "status", "validate"])'));
+    expect(empty.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(empty[0]?.reason).toMatch(/empty receiver/);
+    const unproven = failures(`
+      const rows = loadRows();
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: rows.map((row) => ["mstar", "status", "validate"]) });
+    `);
+    expect(unproven.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(unproven[0]?.reason).toMatch(/nonempty output cannot be proven/);
+    // see scripts/lint-refusal-quality.ts (lengthGuard): a non-empty fallback keeps the mapped output non-empty.
+    const guarded = failures(`
+      const rows = loadRows();
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: (rows.length === 0 ? ["<row>"] : rows).map((row) => ["mstar", "status", "validate"]) });
+    `);
+    expect(guarded).toEqual([]);
+    const nonEmpty = failures(envelope('recovery: "Run mstar status validate", next: ["row"].map((row) => ["mstar", "status", "validate"])'));
+    expect(nonEmpty).toEqual([]);
+  });
+
+  test("fails closed on a map it cannot prove", () => {
+    // A named local callback's emitted argv is checked, not the receiver's shape.
+    // see scripts/lint-refusal-quality.ts (literalMapperArgvs)
+    const named = failures(`
+      const replace = () => ["mstar", "status", "validate", "--bogus"];
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [["mstar", "status", "validate"]].map(replace) });
+    `);
+    expect(named.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(named[0]?.reason).toMatch(/unsupported option --bogus/);
+    const unproven = failures(`
+      const transform = (argv: readonly string[]) => mergeFlags(argv);
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [["mstar", "status", "validate"]].map(transform) });
+    `);
+    expect(unproven.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(unproven[0]?.reason).toMatch(/mapped output cannot be proven/);
+    // see scripts/lint-refusal-quality.ts (mapperFunction): a mutable or written binding
+    // may run a value the proof never saw, so its initializer is not accepted.
+    const mutable = failures(`
+      let replace = () => ["mstar", "status", "validate"];
+      replace = () => ["mstar", "status", "validate", "--bogus"];
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [["mstar", "status", "validate"]].map(replace) });
+    `);
+    expect(mutable.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(mutable[0]?.reason).toMatch(/mapped output cannot be proven/);
+    const captured = failures(`
+      const replace = () => ["mstar", "status", "validate"];
+      function hijack() { replace = () => ["mstar", "status", "validate", "--bogus"]; }
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [["mstar", "status", "validate"]].map(replace) });
+    `);
+    expect(captured.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(captured[0]?.reason).toMatch(/mapped output cannot be proven/);
+    // see scripts/lint-refusal-quality.ts (mapperReturn): only one unconditional return proves the whole output.
+    const incomplete = [
+      'const replace = () => { return; };',
+      'const replace = (argv: readonly string[]) => { if (condition) return ["mstar", "status", "validate"]; };',
+      'const replace = (argv: readonly string[]) => { if (condition) return ["mstar", "status", "validate"]; return ["mstar", "status", "validate", "--bogus"]; };',
+    ];
+    for (const declaration of incomplete) {
+      const findings = failures(`
+        ${declaration}
+        refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [["mstar", "status", "validate"]].map(replace) });
+      `);
+      expect({ declaration, classification: findings.map(({ classification }) => classification) })
+        .toEqual({ declaration, classification: ["unreachable-recovery"] });
+      expect(findings[0]?.reason).toMatch(/mapped output cannot be proven/);
+    }
+    // see scripts/lint-refusal-quality.ts (nextValue flatMap branch): flattening removes the argv layer.
+    const flattened = failures(envelope('recovery: "Run mstar status validate", next: [1].flatMap(() => ["mstar", "status", "validate"])'));
+    expect(flattened.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(flattened[0]?.reason).toMatch(/top-level flatMap/);
+  });
+
+  test("fails closed on a mutated continuation binding", () => {
+    // see scripts/lint-refusal-quality.ts (literalMapperList): in-place mutation is invisible
+    // to binding tracking, so a mapper returning an identifier is not inferred at all.
+    const captured = failures(`
+      const argv = ["mstar", "status", "validate"];
+      const build = () => argv;
+      argv.push("--bogus");
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [1].map(build) });
+    `);
+    expect(captured.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(captured[0]?.reason).toMatch(/mapped output cannot be proven/);
+    // see scripts/lint-refusal-quality.ts (literalMapperList): conditional arms of direct literals stay proven.
+    const conditional = failures(envelope('recovery: "Run mstar status validate", next: [1].map(() => condition ? ["mstar", "status", "validate"] : ["mstar", "status", "validate", "--help"])'));
+    expect(conditional).toEqual([]);
+    // see scripts/lint-refusal-quality.ts (resolveReference): an initializer is not the value
+    // a mutable binding holds when the mapped command runs.
+    const reassigned = failures(`
+      let emitted = ["mstar", "status", "validate"];
+      const replace = () => emitted;
+      emitted = ["mstar", "status", "validate", "--bogus"];
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [["mstar", "status", "validate"]].map(replace) });
+    `);
+    expect(reassigned.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(reassigned[0]?.reason).toMatch(/mapped output cannot be proven/);
+    const spread = failures(`
+      let flags = ["--help"];
+      flags = ["--bogus"];
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [["mstar", "status", "validate", ...flags]] });
+    `);
+    expect(spread.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(spread[0]?.reason).toMatch(/spread cannot be proven/);
+  });
+
+  test("fails closed on a mapper that shadows an imported builder", () => {
+    // see scripts/lint-refusal-quality.ts (locallyBound): a local binding with an imported
+    // name is local, so its emitted output must be proved rather than inherited opaque.
+    const findings = failures(`
+      import { scopedArgv } from "./navigation.js";
+      const scopedArgv = (argv: readonly string[]) => argv.map((flag) => flag);
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [["mstar", "status", "validate"]].map((argv) => scopedArgv(argv)) });
+    `);
+    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(findings[0]?.reason).toMatch(/mapped output cannot be proven/);
+  });
+
+  test("fails closed on a mixed opaque mapper arm", () => {
+    // see scripts/lint-refusal-quality.ts (opaqueMapperOutput): one imported arm must not
+    // stand for the whole mapper when another arm is a local value it never saw.
+    const findings = failures(`
+      import { scopedArgv } from "./navigation.js";
+      const argv = ["mstar", "status", "validate"];
+      const build = () => condition ? scopedArgv(argv) : argv;
+      argv.push("--bogus");
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [1].map(build) });
+    `);
+    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(findings[0]?.reason).toMatch(/mapped output cannot be proven/);
+    // see scripts/lint-refusal-quality.ts (opaqueMapperOutput): every arm opaque still keeps the receiver proof.
+    const opaque = failures(`
+      import { scopedArgv } from "./navigation.js";
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [["mstar", "status", "validate"]].map(() => condition ? scopedArgv(["mstar", "status", "validate"]) : scopedArgv(["mstar", "status", "validate", "--help"])) });
+    `);
+    expect(opaque).toEqual([]);
+  });
+
+  test("fails closed on an opacity-proving table value", () => {
+    // see scripts/lint-refusal-quality.ts (opaqueMapperOutput): a property-mediated return is
+    // not a direct imported call, so a mixed table value is never dereferenced.
+    const findings = failures(`
+      import { scopedArgv } from "./navigation.js";
+      const argv = ["mstar", "status", "validate"];
+      const table = { value: condition ? scopedArgv(argv) : argv };
+      argv.push("--bogus");
+      const build = () => table.value;
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [1].map(build) });
+    `);
+    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(findings[0]?.reason).toMatch(/mapped output cannot be proven/);
+  });
+
+  test("fails closed on a parameter shadowing an imported builder", () => {
+    // see scripts/lint-refusal-quality.ts (locallyBound): a parameter is a local binding, so
+    // a call through it is not the imported builder and its output must be proved.
+    const findings = failures(`
+      import { scopedArgv } from "./navigation.js";
+      function render(scopedArgv: (argv: readonly string[]) => string[]) {
+        return refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [1].map(() => scopedArgv(["mstar", "status", "validate"])) });
+      }
+    `);
+    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(findings[0]?.reason).toMatch(/mapped output cannot be proven/);
+  });
+
+  test("fails closed on a spread mapper array", () => {
+    // see scripts/lint-refusal-quality.ts (literalMapperList): a spread or bound element is
+    // not a literal token, so in-place mutation cannot hide behind an initializer.
+    const spread = failures(`
+      const argv = ["mstar", "status", "validate"];
+      const build = () => [...argv];
+      argv.push("--bogus");
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [1].map(build) });
+    `);
+    expect(spread.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(spread[0]?.reason).toMatch(/mapped output cannot be proven/);
+    const bound = failures(`
+      const flag = "--bogus";
+      const build = () => ["mstar", "status", "validate", flag];
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [["mstar", "status", "validate"]].map(build) });
+    `);
+    expect(bound.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(bound[0]?.reason).toMatch(/mapped output cannot be proven/);
+    // see scripts/lint-refusal-quality.ts (literalMapperList): literal elements stay proven.
+    const literal = failures(envelope('recovery: "Run mstar status validate", next: [1].map(() => ["mstar", "status", "validate"])'));
+    expect(literal).toEqual([]);
+  });
+
+  test("bounds an oversized next[] expansion before allocating it", () => {
+    // see scripts/lint-refusal-quality.ts (argvAlternatives canExpand): 2^5 fits the budget, 2^6 does not.
+    const continuation = (count: number) => envelope(`recovery: "Run mstar status validate", next: [["mstar", "session", "run", "--workflow", "wf", "--role", "coordinator", "--"${Array.from({ length: count }, (_, index) => `, condition ? "${index}a" : "${index}b"`).join("")}]]`);
+    expect(failures(continuation(5))).toEqual([]);
+    const over = failures(continuation(6));
+    expect(over.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(over[0]?.reason).toMatch(/expands beyond 32 alternatives/);
+  });
+
+  test("bounds an oversized recovery-text expansion", () => {
+    // see scripts/lint-refusal-quality.ts (concatenation texts): 2^5 arms are proven, 2^6 fail closed.
+    const prefix = (count: number) => Array.from({ length: count }, () => '(condition ? "Run " : "Run ") + ').join("");
+    expect(failures(envelope(`recovery: ${prefix(5)}"mstar status validate"`))).toEqual([]);
+    const over = failures(envelope(`recovery: ${prefix(6)}"mstar status validate"`));
+    expect(over.map(({ classification }) => classification)).toEqual(["missing-recovery"]);
+  });
+
+  test("rejects an empty next arm beside a valid one", () => {
+    const findings = failures(envelope('recovery: "Run mstar status validate", next: condition ? [] : [["mstar", "status", "validate"]]'));
+    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(findings[0]?.reason).toMatch(/empty array/);
+  });
+
 
   test("rejects a recovery missing a required positional argument", () => {
     const findings = failures(envelope('recovery: "Run mstar status findings-cleanup"'));
@@ -118,9 +566,9 @@ describe("recovery executability at the repository gate", () => {
   });
 
   test("rejects an empty attached value on a boolean flag", () => {
-    const findings = failures(envelope('recovery: "Run mstar plan bind --execution= --workflow plan-1"'));
+    const findings = failures(envelope('recovery: "Run mstar issue add --discard= --file <capture.json> --actor project-manager"'));
     expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
-    expect(findings[0]?.reason).toMatch(/boolean flag --execution/);
+    expect(findings[0]?.reason).toMatch(/boolean flag --discard/);
   });
 
   test("rejects an unknown flag after a dotted path value", () => {

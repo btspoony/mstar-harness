@@ -1,6 +1,7 @@
 export * from "./types.js";
 export { refusalEnvelope, refusalMessageBody, shellWord } from "./envelope.js";
 export type { RefusalDiagnostic, RefusalInput } from "./envelope.js";
+export type { CommandCommitState, CommandErrorCategory, CommandFailureFacts } from "@mstar-harness/engine";
 export { owningSkillFor } from "./owning-skills.js";
 export { decodeInputDiagnostics, safeReceivedValue, sanitizeInputScalar } from "./input-diagnostics.js";
 export {
@@ -21,7 +22,7 @@ export {
 } from "./coordinator-seat.js";
 export { isCliOnlyCommand } from "./cli-only.js";
 export { getPlanCommandDefinitions } from "./families/plan.js";
-export { BIND_NOOP_VALUE_REFUSALS, PROGRESS_RECOVERY } from "./families/plan.js";
+export { PROGRESS_RECOVERY } from "./families/plan.js";
 export { getSessionCommandDefinitions } from "./families/session.js";
 export { getWorkflowCommandDefinitions } from "./families/workflow.js";
 export { getIssueCommandDefinitions } from "./families/issue.js";

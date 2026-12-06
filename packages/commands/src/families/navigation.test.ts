@@ -1,0 +1,169 @@
+import { afterAll, describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { bindArgv, recoverArgv, scopedArgv, scopedNext, statusRead, terminalRepairStep } from "./navigation.js";
+
+const cwd = process.cwd();
+const flagSession = { cwd, sessionId: "flag-session", sessionIdSource: "flag" as const };
+
+const roots: string[] = [];
+afterAll(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
+
+function tempRoot(): string {
+  const root = mkdtempSync(join(tmpdir(), "navigation-"));
+  roots.push(root);
+  return root;
+}
+
+/** A temp git checkout carrying the fixed `.mstar` root the process probe resolves. */
+function harnessRoot(): string {
+  const root = tempRoot();
+  execFileSync("git", ["init", "-q"], { cwd: root, stdio: "ignore" });
+  mkdirSync(join(root, ".mstar"));
+  return root;
+}
+
+/** The process probe reads cwd, so the fixture owns it for the call and restores it after. */
+function withinRoot<T>(root: string, fn: () => T): T {
+  const previous = process.cwd();
+  try {
+    process.chdir(root);
+    return fn();
+  } finally {
+    process.chdir(previous);
+  }
+}
+
+describe("scopedArgv", () => {
+  test("appends the flag-supplied session id and the harness", () => {
+    expect(scopedArgv(["mstar", "plan", "show"], { ...flagSession, harness: "/tmp/harness" }))
+      .toEqual(["mstar", "plan", "show", "--session-id", "flag-session", "--harness", "/tmp/harness"]);
+  });
+
+  test("leaves an env-supplied or absent session id out", () => {
+    expect(scopedArgv(["mstar", "plan", "show"], { cwd, sessionId: "env-session", sessionIdSource: "env" }))
+      .toEqual(["mstar", "plan", "show"]);
+    expect(scopedArgv(["mstar", "plan", "show"], { cwd }))
+      .toEqual(["mstar", "plan", "show"]);
+  });
+
+  test("does not repeat a selector the argv already names", () => {
+    expect(scopedArgv(["mstar", "session", "recover", "--session-id", "<new-session-id>"], { ...flagSession, harness: "/tmp/harness" }))
+      .toEqual(["mstar", "session", "recover", "--session-id", "<new-session-id>", "--harness", "/tmp/harness"]);
+    expect(scopedArgv(["mstar", "plan", "show", "--harness", "<root>"], { ...flagSession, harness: "/tmp/harness" }))
+      .toEqual(["mstar", "plan", "show", "--harness", "<root>", "--session-id", "flag-session"]);
+  });
+
+  test("names the identity only where the destination declares the selector", () => {
+    // see packages/commands/src/families/navigation.ts (SESSION_SELECTOR_VERBS):
+    // `store upgrade` and `store collaboration activate` declare no session
+    // selector; a copy-runnable continuation must not carry one.
+    expect(scopedArgv(["mstar", "store", "upgrade", "--operator", "<name>"], flagSession))
+      .toEqual(["mstar", "store", "upgrade", "--operator", "<name>"]);
+    expect(scopedArgv(["mstar", "store", "collaboration", "activate", "--harness", "/tmp/harness"], flagSession))
+      .toEqual(["mstar", "store", "collaboration", "activate", "--harness", "/tmp/harness"]);
+    // see packages/commands/src/families/issue.ts (issue show declares no --session-id):
+    // the root is copied, the identity is not.
+    expect(scopedArgv(["mstar", "issue", "show", "--id", "issue-1"], { ...flagSession, harness: "/tmp/harness" }))
+      .toEqual(["mstar", "issue", "show", "--id", "issue-1", "--harness", "/tmp/harness"]);
+  });
+
+  test("never names --harness on `mstar status validate`", () => {
+    expect(scopedArgv(["mstar", "status", "validate"], { ...flagSession, harness: "/tmp/harness" }))
+      .toEqual(["mstar", "status", "validate", "--session-id", "flag-session"]);
+    expect(scopedArgv(["mstar", "status", "show"], { cwd, harness: "/tmp/harness" }))
+      .toEqual(["mstar", "status", "show", "--harness", "/tmp/harness"]);
+  });
+});
+
+describe("terminalRepairStep", () => {
+  test("never advertises a terminal write when the gap facts are unknown", () => {
+    // A command commit integrated before its engine publication sees no
+    // `promotionGaps`: unknown admissibility is not permission to write.
+    // see packages/engine/src/execution-discard.ts (already-recorded promotionGaps)
+    expect(terminalRepairStep(undefined)).toBe("escalate");
+    expect(terminalRepairStep({ cause: "already-recorded", members: ["merge"] })).toBe("escalate");
+    expect(terminalRepairStep({ members: ["compound"] })).toBe("escalate");
+    // see packages/engine/src/execution-discard.ts (already-recorded promotionGaps):
+    // malformed gap facts are not an empty (repairable) list.
+    expect(terminalRepairStep({ members: ["merge"], promotionGaps: "none" })).toBe("escalate");
+  });
+
+  test("advertises the repair its recorded members and remaining gaps allow", () => {
+    expect(terminalRepairStep({ members: ["merge"], promotionGaps: [] })).toBe("retry");
+    expect(terminalRepairStep({ members: ["compound"], promotionGaps: [] })).toBe("discard");
+    // see packages/engine/src/execution-discard.ts (promotionGapDisposition):
+    // a remaining non-delivery gap blocks every write, including the discard.
+    expect(terminalRepairStep({ members: ["merge"], promotionGaps: ["plans[row-a].status is 'Todo', not 'Done'"] })).toBe("escalate");
+    expect(terminalRepairStep({ members: ["compound"], promotionGaps: ["plans[row-a].status is 'Todo', not 'Done'"] })).toBe("escalate");
+    // see packages/commands/src/families/navigation.ts (terminalRepairStep):
+    // unknown member facts prove no repair either.
+    expect(terminalRepairStep({ promotionGaps: [] })).toBe("escalate");
+  });
+});
+
+describe("scopedNext", () => {
+  test("keeps an absent continuation absent", () => {
+    expect(scopedNext(undefined, flagSession)).toBeUndefined();
+  });
+
+  test("scopes every argv of a continuation", () => {
+    expect(scopedNext([["mstar", "status", "validate"], ["mstar", "plan", "show"]], { ...flagSession, harness: "/tmp/harness" }))
+      .toEqual([
+        ["mstar", "status", "validate", "--session-id", "flag-session"],
+        ["mstar", "plan", "show", "--session-id", "flag-session", "--harness", "/tmp/harness"],
+      ]);
+  });
+});
+
+describe("statusRead", () => {
+  test("reads the process root when the call names no harness", () => {
+    expect(statusRead({ cwd }, ["mstar", "plan", "show"])).toEqual([["mstar", "status", "validate"]]);
+  });
+
+  test("reads the process root when the named harness resolves to it", () => {
+    const root = harnessRoot();
+    expect(statusRead({ cwd: root, harness: ".mstar" })).toEqual([["mstar", "status", "validate"]]);
+  });
+
+  test("keeps the caller's root read when the named harness is another root", () => {
+    const root = harnessRoot();
+    const other = tempRoot();
+    expect(statusRead({ cwd: root, harness: other }, ["mstar", "plan", "show"])).toEqual([["mstar", "plan", "show"]]);
+  });
+
+  test("offers no read when another root is named and the caller supplied none", () => {
+    const root = harnessRoot();
+    const other = tempRoot();
+    expect(statusRead({ cwd: root, harness: other })).toEqual([]);
+  });
+
+  test("classifies the named harness against the invocation cwd, not the process cwd", () => {
+    const processRoot = harnessRoot();
+    const invocation = tempRoot();
+    withinRoot(processRoot, () => {
+      expect(statusRead({ cwd: invocation, harness: ".mstar" }, ["mstar", "plan", "show"]))
+        .toEqual([["mstar", "plan", "show"]]);
+    });
+  });
+});
+
+describe("bindArgv", () => {
+  test("names a replacement identity only when one is supplied", () => {
+    expect(bindArgv("wf-1")).toEqual(["mstar", "plan", "bind", "--workflow", "wf-1"]);
+    expect(bindArgv("wf-1", "<session-id>"))
+      .toEqual(["mstar", "plan", "bind", "--workflow", "wf-1", "--session-id", "<session-id>"]);
+  });
+});
+
+describe("recoverArgv", () => {
+  test("carries the prior holder and the operator's own proof document", () => {
+    expect(recoverArgv("wf-1", "prior-session")).toEqual([
+      "mstar", "session", "recover", "--workflow", "wf-1",
+      "--prior-session", "prior-session", "--reason", "<text>", "--operation", "<id>", "--session-id", "<new-session-id>",
+      "--attestation", "<absolute-attestation.json>",
+    ]);
+  });
+});

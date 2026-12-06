@@ -288,10 +288,8 @@ function bindCoordinator(
     [
       "plan",
       "bind",
-      "--execution",
       "--workflow",
       workflowId,
-      "--coordinator",
       "--expect",
       token,
       "--operation",

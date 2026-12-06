@@ -838,7 +838,7 @@ describe("prerequisite identity — managed coordinator bind transport", () => {
     // The bounded classifier recognizes the two supported shell identities and
     // one command shape, and returns an actionable redirect instead of letting
     // the CLI trust an injected environment value.
-    const bindCommand = "mstar plan bind --coordinator --workflow fixture-iteration";
+    const bindCommand = "mstar plan bind --workflow fixture-iteration";
     for (const toolName of ["bash", "functions.bash"]) {
       const refused = await harness.emitToolCall({
         type: "tool_call",

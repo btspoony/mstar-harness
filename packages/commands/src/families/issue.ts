@@ -6,6 +6,7 @@ import {
   assertIssueWriteSeat,
   batchIssues,
   captureIssue,
+  classifyUnexpectedCommandError,
   closeIssue,
   discardAcrossAuthorities,
   getIssue,
@@ -127,6 +128,13 @@ function refused(id: string, error: unknown, input?: IssueInput): CommandEnvelop
   const details = engineDetails === undefined
     ? (hasPaths ? { paths } : undefined)
     : (hasPaths ? { paths, ...engineDetails } : engineDetails);
+  if (code === `${id}.internal-error`) {
+    return {
+      version: 1, command: id, status: "error", code, exitCode: 1, message,
+      details: details ?? {},
+      ...classifyUnexpectedCommandError({ command: id, error }),
+    };
+  }
   return refusalEnvelope({
     command: id, status: "refused", code, exitCode: 1, message,
     details: details ?? {},
@@ -150,7 +158,12 @@ function payload<T>(input: IssueInput): T {
     }
   }
   if (value === undefined && input.file !== undefined) {
-    if (!path.isAbsolute(input.file)) throw new Error("file must be an absolute path");
+    if (!path.isAbsolute(input.file)) {
+      const error = new Error("file must be an absolute path") as Error & { code: string; paths: string[] };
+      error.code = "issue.invalid-payload";
+      error.paths = ["file"];
+      throw error;
+    }
     try {
       value = JSON.parse(readFileSync(input.file, "utf8")) as unknown;
     } catch {
@@ -160,7 +173,12 @@ function payload<T>(input: IssueInput): T {
       throw error;
     }
   }
-  if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error("payload must be a JSON object");
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    const error = new Error("payload must be a JSON object") as Error & { code: string; paths: string[] };
+    error.code = "issue.invalid-payload";
+    error.paths = ["payload"];
+    throw error;
+  }
   return value as T;
 }
 function mutation(input: IssueInput): MutationContext {

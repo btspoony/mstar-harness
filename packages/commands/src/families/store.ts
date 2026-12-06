@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import {
   SddScriptError,
+  classifyUnexpectedCommandError,
   StoreError,
   activateCollaborationCutover,
   activateStore,
@@ -111,6 +112,13 @@ function refused(id: string, error: unknown): CommandEnvelope<never> {
     ? error.code
     : `${id}.internal-error`;
   const facts = engineErrorFacts(error);
+  if (!(error instanceof SddScriptError) && facts.code === undefined) {
+    return {
+      version: 1, command: id, status: "error", code, exitCode: 1, message,
+      ...(facts.details === undefined ? {} : { details: facts.details }),
+      ...classifyUnexpectedCommandError({ command: id, error }),
+    };
+  }
   return error instanceof SddScriptError
     ? refusalEnvelope({ command: id, status: "usage", code: "usage", exitCode: 2, message })
     // reachability: manual — the repo-identity, cutover-not-quiescent, cutover-unconfirmed and not-initialized branches recover through runtime-selected store verbs, persisted-evidence inspection, or the collaboration-restore route whose required flags directly follow the registered verb name, so the action-word candidate scan cannot parse them; no single statically provable command covers these branches
@@ -187,12 +195,7 @@ function refused(id: string, error: unknown): CommandEnvelope<never> {
                           : id === "store.activate"
                             ? "Align the migration manifest and activation state to the same verified store state. Run mstar store activate --manifest <path> --operator <name>."
                             : "Resolve the retirement preconditions and recorded activation evidence named by the diagnostic. Run mstar store retire."),
-      // The guard's refusal is only actionable with the rows it names; every
-      // discard-legacy refusal carries its reason, moved and remaining inputs.
-      // see docs/specs/architecture/collaboration-authority.md
-      ...((typeof facts.details?.reason === "string" && facts.details.reason.startsWith("discard-legacy-"))
-        ? { details: facts.details }
-        : {}),
+      ...(facts.details === undefined ? {} : { details: facts.details }),
     });
 }
 

@@ -580,6 +580,19 @@ export async function repairTerminalDeliveryEvidence(
       );
     }
     const storedDelivery = isPlainObject(state.delivery) ? state.delivery : {};
+    // The repair is admissible only while the delivery block is the WHOLE gap:
+    // a row status/completion record, a delivery kind or a branch anchor is
+    // history/registration, so filling the block would not promote the lifecycle
+    // and the honest disposition is preserve-and-escalate.
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
+    const rows = readDiscardRows(tx, workflowId);
+    const openGaps = promotionMissing(snapshot, rows);
+    // see packages/commands/src/families/workflow.ts (already-recorded promotionGaps):
+    // a corrected document can add only the missing compound, so any remaining
+    // gap leaves no admissible replacement payload; the refusal publishes that
+    // fact with the members it found.
+    const promotionGaps = openGaps.filter((entry) => !entry.startsWith("delivery.compound"));
+    const repairable = promotionGapDisposition(openGaps) === "delivery-block";
     // Per-field: a terminal repair fills only ABSENT fields. An existing merge is
     // preserved when the payload supplies just the missing compound; naming an
     // already recorded field is the overwrite this repair never performs.
@@ -591,19 +604,14 @@ export async function repairTerminalDeliveryEvidence(
       throw terminalEvidenceRefusal(
         "already-recorded",
         `workflow ${workflowId} already records ${overwritten.join(", ")}; a terminal delivery repair fills only absent ` +
-          "fields and never overwrites recorded evidence. Remove the recorded field(s) from the payload and retry the " +
-          "same `mstar workflow evidence --workflow <id> --reason <text> --file <absolute-json>` command with only the " +
-          "missing fields. Nothing was written.",
+          "fields and never overwrites recorded evidence. Nothing was written.",
+        // see packages/commands/src/families/workflow.ts (already-recorded continuation):
+        // the caller cannot see the stored block, and which member is recorded
+        // decides whether a corrected document can progress at all.
+        { members: overwritten, promotionGaps },
       );
     }
-    // The repair is admissible only while the delivery block is the WHOLE gap:
-    // a row status/completion record, a delivery kind or a branch anchor is
-    // history/registration, so filling the block would not promote the lifecycle
-    // and the honest disposition is preserve-and-escalate.
-    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
-    const rows = readDiscardRows(tx, workflowId);
-    const openGaps = promotionMissing(snapshot, rows);
-    if (promotionGapDisposition(openGaps) !== "delivery-block") {
+    if (!repairable) {
       throw terminalEvidenceRefusal(
         "unrepairable",
         `workflow ${workflowId} has non-delivery promotion gaps: ${openGaps.join("; ")}. The delivery block alone would ` +

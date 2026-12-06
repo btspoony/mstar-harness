@@ -942,10 +942,10 @@ test("generated CLI adapter decodes schema-typed numeric options and registers b
     const numericResult = JSON.parse(numeric.stdout) as { code?: string; message?: string };
     expect(numericResult.code).not.toBe("command.invalid-input");
 
-  const boolean = await run(["plan", "bind", "--execution"]);
+  const boolean = await run(["milestone", "assign", "--clear"]);
   const booleanResult = JSON.parse(boolean.stdout);
-  expect(booleanResult.command).toBe("plan.bind");
-  expect(booleanResult.details?.diagnostics ?? []).not.toContainEqual(expect.objectContaining({ path: "execution" }));
+  expect(booleanResult.command).toBe("milestone.assign");
+  expect(booleanResult.details?.diagnostics ?? []).not.toContainEqual(expect.objectContaining({ path: "clear" }));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -977,7 +977,7 @@ describe("generated CLI adapter — minted identity transport", () => {
       process.env.MSTAR_HOST_SESSION_ID = "ambient-host";
       for (const malformed of ["not json", "[]", '"scalar"', minted({ sessionId: "" }), minted({ planId: null })]) {
         process.env.MSTAR_EXECUTION_IDENTITY = malformed;
-        const result = await run(["plan", "bind", "--execution", "--workflow", "wf-adapter", "--coordinator"]);
+        const result = await run(["plan", "bind", "--workflow", "wf-adapter"]);
         const envelope: unknown = JSON.parse(result.stdout);
         expect(field(envelope, "exitCode")).toBe(2);
         expect(field(envelope, "code")).toBe("command.invalid-input");
@@ -995,7 +995,7 @@ describe("generated CLI adapter — minted identity transport", () => {
     const prior = process.env.MSTAR_EXECUTION_IDENTITY;
     try {
       process.env.MSTAR_EXECUTION_IDENTITY = minted({ workflowId: "wf-elsewhere" });
-      const result = await run(["plan", "bind", "--execution", "--workflow", "wf-adapter", "--coordinator"]);
+      const result = await run(["plan", "bind", "--workflow", "wf-adapter"]);
       const envelope: unknown = JSON.parse(result.stdout);
       expect(result.status).toBe(2);
       expect(field(envelope, "code")).toBe("command.invalid-input");

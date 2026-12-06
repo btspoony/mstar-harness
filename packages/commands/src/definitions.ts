@@ -1,11 +1,13 @@
 import { commandEnvelopeSchema, refusalEnvelope } from "./envelope.js";
+import { classifyUnexpectedCommandError } from "@mstar-harness/engine";
 import { decodeInputDiagnostics, safeReceivedValue } from "./input-diagnostics.js";
 import { z } from "zod";
 import type { CommandDefinition, CommandEnvelope, CommandRequirement, InvocationContext } from "./types.js";
 import { getStatusCommandDefinitions } from "./families/status.js";
 import { getCoordinationChecksCommandDefinitions } from "./families/coordination-checks.js";
 import { getPersistCommandDefinitions } from "./families/persist.js";
-import { getPlanCommandDefinitions, PROGRESS_RECOVERY } from "./families/plan.js";
+import { getPlanCommandDefinitions, BIND_RECOVERY, PROGRESS_RECOVERY } from "./families/plan.js";
+import { SESSION_SELECTOR_VERBS } from "./families/navigation.js";
 import { getSessionCommandDefinitions } from "./families/session.js";
 import { getWorkflowCommandDefinitions } from "./families/workflow.js";
 import { getStoreCommandDefinitions } from "./families/store.js";
@@ -163,6 +165,26 @@ const canonicalDefinitions: readonly CommandDefinition[] = [
   ...getReportCommandDefinitions(),
 ];
 validateCommandDefinitions(canonicalDefinitions);
+/**
+ * The continuation scope forwards a flag-supplied identity only to the verbs
+ * `SESSION_SELECTOR_VERBS` names, so that set and the catalog must agree in both
+ * directions: a verb that declares the selector without the entry would lose
+ * the identity, and an entry the catalog stopped declaring would emit a flag
+ * its destination rejects.
+ * see packages/commands/src/families/navigation.ts (scopedArgv)
+ */
+function validateNavigationIdentityGrammar(): void {
+  for (const definition of canonicalDefinitions) {
+    const spelling = definition.cli.path.join(" ");
+    const declaresSelector = definition.cli.options.some((option) => option.context === "sessionId");
+    if (declaresSelector !== (SESSION_SELECTOR_VERBS[spelling] === true)) {
+      throw new CommandDefinitionError(
+        `${definition.id}: navigation identity grammar disagrees with the catalog (declares --session-id: ${String(declaresSelector)})`,
+      );
+    }
+  }
+}
+validateNavigationIdentityGrammar();
 const commandSchemasById = new Map(getCommandSchemas(canonicalDefinitions).map((descriptor) => [descriptor.id, descriptor] as const));
 
 export function getCommandDefinitions(): readonly CommandDefinition[] {
@@ -273,10 +295,21 @@ async function runAdmitted(bindings: AdmittedBindings, context: InvocationContex
     }
     return envelope;
   } catch (error) {
-    if (request.signal.aborted) {
-      return { version: 1, command: id, status: "error", code: "command.cancelled", exitCode: 1, message: "cancelled" };
-    }
-    return { version: 1, command: id, status: "error", code: "command.internal", exitCode: 1, message: error instanceof Error ? error.message : String(error) };
+    const cancelled = request.signal.aborted === true;
+    const facts = classifyUnexpectedCommandError({ command: id, error, aborted: cancelled });
+    // see packages/engine/src/error-taxonomy.ts (classifyUnexpectedCommandError):
+    // a signal alone does not place the write boundary, so the carried state (or
+    // its own "unknown" default) is read without the abort flag's "none".
+    const commitState = cancelled
+      ? classifyUnexpectedCommandError({ command: id, error }).commitState
+      : facts.commitState;
+    return {
+      version: 1, command: id, status: "error",
+      code: cancelled ? "command.cancelled" : "command.internal", exitCode: 1,
+      message: cancelled ? "cancelled" : error instanceof Error ? error.message : String(error),
+      ...facts,
+      commitState,
+    };
   }
 }
 
@@ -334,10 +367,24 @@ export function admitCommandInput(
     effectiveInput = effectiveObject;
   }
   const effectiveRecord = isInputObject ? effectiveInput as Record<string, unknown> : {};
-  const parsed = schema.safeParse(effectiveInput);
-  const diagnostics = parsed.success ? [] : decodeInputDiagnostics(parsed.error, effectiveInput);
   const selector = definition.cli.options.find((option) => option.context === "sessionId");
   const selectorValue = selector === undefined ? undefined : effectiveRecord[selector.key];
+  // why: the session selector is transport metadata the definition declares as
+  // a context option, never a schema field, so a strict family schema must not
+  // reject it; every other undeclared key stays a refusal. Projection is
+  // conservative: only a directly inspectable object schema that explicitly
+  // LACKS the key may drop it. A composed or opaque schema is left to its own
+  // validation, which admits or refuses the field with its own diagnostic — a
+  // silent drop would delete an input the schema declares.
+  // see packages/commands/src/families/plan.ts (the context session selector)
+  const objectSchema = selector !== undefined && schema instanceof z.ZodObject ? schema : undefined;
+  let schemaInput: unknown = effectiveInput;
+  if (objectSchema !== undefined && selector !== undefined
+    && objectSchema.shape[selector.key] === undefined && Object.hasOwn(effectiveRecord, selector.key)) {
+    schemaInput = Object.fromEntries(Object.entries(effectiveRecord).filter(([key]) => key !== selector.key));
+  }
+  const parsed = schema.safeParse(schemaInput);
+  const diagnostics = parsed.success ? [] : decodeInputDiagnostics(parsed.error, schemaInput);
   const selectorInvalid = selectorValue !== undefined && (typeof selectorValue !== "string" || selectorValue.trim() === "");
   const selectorDiagnostic = selectorInvalid && selector !== undefined && !diagnostics.some((entry) => entry.path === selector.key)
     ? [{
@@ -431,6 +478,7 @@ export function admitCommandInput(
         conditionalRequirements: conditionalRequirementFacts,
       },
       ...(definition.id === "plan.progress" ? { recovery: PROGRESS_RECOVERY } : {}),
+      ...(definition.id === "plan.bind" ? { recovery: BIND_RECOVERY } : {}),
       ...(rejected === undefined ? {} : { rejected }),
     }) };
   }

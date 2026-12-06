@@ -1,7 +1,7 @@
 /** see docs/specs/architecture/collaboration-authority.md for the project↔provider bind contract. */
 import { refusalEnvelope } from "../envelope.js";
 import { engineErrorFacts } from "./family-refusal.js";
-import { SddScriptError } from "@mstar-harness/engine";
+import { SddScriptError, classifyUnexpectedCommandError } from "@mstar-harness/engine";
 import {
   bindProject,
   readProjectBinding,
@@ -160,6 +160,13 @@ function failure(id: string, error: unknown): CommandEnvelope<never> {
       : "Inspect the recorded binding with `mstar project show --project <id>`, correct the named condition, then retry.");
   if (error instanceof SddScriptError) {
     return refusalEnvelope({ command: id, status: "usage", code: "usage", exitCode: 2, message, details: { operation: id }, recovery });
+  }
+  if (facts.code === undefined) {
+    return {
+      version: 1, command: id, status: "error", code, exitCode: 1, message,
+      details: { operation: id },
+      ...classifyUnexpectedCommandError({ command: id, error }),
+    };
   }
   return refusalEnvelope({ command: id, status: "refused", code, exitCode: 1, message, details: { operation: id, ...facts.details }, recovery });
 }

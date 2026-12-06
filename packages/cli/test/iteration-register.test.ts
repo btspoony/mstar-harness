@@ -7,7 +7,7 @@
  * Contract pinned here:
  * - exit 0: an iteration registers end to end — root entry + snapshot on
  *   disk, both documents pass `mstar status validate`, and the registered
- *   workflow accepts a coordinator binding (`plan bind --coordinator`).
+ *   workflow accepts a coordinator binding (`plan bind --workflow`).
  * - exit 1: engine/IO refusals — hostile workflow id and domain-invalid rows
  *   (duplicate ids, missing fields, a supplied row status).
  * - exit 2: usage — omitted/blank required flags, malformed/non-object row
@@ -16,6 +16,8 @@
  *
  * Every case runs the real CLI as a subprocess against an isolated temp
  * fixture harness — no live harness is ever touched.
+ *
+ * see packages/commands/src/families/plan.ts (the active bind arm)
  */
 import { describe, expect, test } from "bun:test";
 import { ensureCollaborationAuthority, initializeStore, openStore, readExecutionState, registerProject, type ExecutionState } from "@mstar-harness/engine";
@@ -227,7 +229,7 @@ describe("mstar iteration register", () => {
   test("the registered workflow accepts a coordinator binding (exit 0)", async () => {
     await setupHarness(async (harness) => {
       expect(runCli(registerArgs(harness)).exitCode).toBe(0);
-      const bind = runCli(["plan", "bind", "--coordinator", "--execution", "--workflow", WORKFLOW_ID, "--harness", harness, "--session-id", FIXTURE_SESSION_ID], harness);
+      const bind = runCli(["plan", "bind", "--workflow", WORKFLOW_ID, "--harness", harness, "--session-id", FIXTURE_SESSION_ID], harness);
       expect(bind.exitCode).toBe(0);
       const payload = envelope(bind).data;
       if (!payload || typeof payload !== "object" || !("data" in payload)) throw new Error("bind receipt carries no session record");

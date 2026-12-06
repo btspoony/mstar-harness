@@ -20,6 +20,7 @@ import { commandEnvelopeSchema } from "../envelope.js";
 import { refusalEnvelope } from "../envelope.js";
 import { IDENTITY_SUPPLIES, SESSION_REF_SUPPLIES, TOKEN_SUPPLIES, withLeafSeat } from "../identity-supplies.js";
 import { closedReplacementFacts, replacementRegistrationArgv, type ReplacementFacts } from "../replacement-registration.js";
+import { bindArgv, recoverArgv, scopedNext, statusRead, terminalRepairStep, type NavigationScope } from "./navigation.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 
 const transitions = [
@@ -54,32 +55,16 @@ type Call = Readonly<{
   terminalEvidence?: boolean;
 }>;
 
-// see packages/cli/src/command-adapter.ts (resolveCliSessionIdentity): a flag-supplied identity does not survive into the next process.
-function scoped(argv: string[], call: Call): string[] {
-  const args = [...argv];
-  // A recovery states its own `--session-id` (the replacement identity); the
-  // caller's flag-supplied id is never a second one.
-  // see packages/commands/src/families/session.ts (session.recover --session-id)
-  if (call.context.sessionIdSource === "flag" && call.context.sessionId !== undefined && !argv.includes("--session-id")) {
-    args.push("--session-id", call.context.sessionId);
-  }
-  // see packages/commands/src/families/status.ts (status.validate declares no --harness)
-  if (call.harness !== undefined && !argv.includes("--harness")
-    && !(argv[1] === "status" && argv[2] === "validate")) args.push("--harness", call.harness);
-  return args;
-}
-function scopedNext(next: string[][] | undefined, call: Call): string[][] | undefined {
-  return next === undefined ? undefined : next.map((argv) => scoped(argv, call));
+/** The invocation facts every continuation is scoped with; see packages/commands/src/families/navigation.ts (NavigationScope). */
+function scopeOf(call: Call): NavigationScope {
+  return {
+    cwd: call.context.cwd,
+    sessionId: call.context.sessionId,
+    sessionIdSource: call.context.sessionIdSource,
+    harness: call.harness,
+  };
 }
 
-// see packages/commands/src/families/plan.ts (plan.bind requires an acquired identity; a recovery names the live holder it replaces)
-const bindArgv = (workflow: string, identity?: string): string[] => ["mstar", "plan", "bind", "--workflow", workflow, ...(identity === undefined ? [] : ["--session-id", identity])];
-// The stop/reload proof is the operator's own document: naming the file keeps the
-// engine from generating the attestation this continuation is supposed to require.
-// see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
-const recoverArgv = (workflow: string, prior: string): string[] => ["mstar", "session", "recover", "--workflow", workflow,
-  "--prior-session", prior, "--reason", "<text>", "--operation", "<id>", "--session-id", "<new-session-id>",
-  "--attestation", "<absolute-attestation.json>"];
 /**
  * The registration a refusal continues with, restating the caller's own delivery
  * inputs so no placeholder but the title has to be substituted.
@@ -169,6 +154,7 @@ async function coordinatorSeat(call: Call, workflow: string): Promise<Seat> {
 
 // see packages/engine/src/execution-workflow.ts (applyWorkflowOperation): the step is the one the resulting lifecycle reaches
 async function workflowNext(id: string, workflowId: unknown, data: unknown, call: Call): Promise<string[][] | undefined> {
+  const scope = scopeOf(call);
   const workflow = typeof workflowId === "string" && workflowId !== "" ? workflowId : "<workflow-id>";
   // Registration and reopen leave a running lifecycle whose seat may already be
   // held: the bind is lawful only for an identified caller the store does not
@@ -179,7 +165,7 @@ async function workflowNext(id: string, workflowId: unknown, data: unknown, call
     // see packages/engine/src/execution-workflow.ts (reopenExecutionWorkflow preserves the coordinator binding)
     const held = (data as { data?: { workflows?: Array<{ state?: { id?: unknown }; coordinator?: { sessionId?: unknown } | null }> } } | null)
       ?.data?.workflows?.find((entry) => entry.state?.id === workflowId)?.coordinator?.sessionId;
-    if (typeof held === "string" && held !== "" && held !== call.context.sessionId) return scopedNext([recoverArgv(workflow, held)], call);
+    if (typeof held === "string" && held !== "" && held !== call.context.sessionId) return scopedNext([recoverArgv(workflow, held)], scope);
     // No projection means no live seat: adoption kept the former holder's
     // revoked row, which the bind and the creator fence both refuse.
     // see packages/engine/src/execution-store.ts (adoptTerminalWorkflow revokes the holder row)
@@ -188,12 +174,12 @@ async function workflowNext(id: string, workflowId: unknown, data: unknown, call
       : undefined;
     // Lawful from a distinct replacement identity, states a NEW --session-id.
     // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator: self-settlement)
-    if (revoked !== undefined) return scopedNext([recoverArgv(workflow, revoked)], call);
+    if (revoked !== undefined) return scopedNext([recoverArgv(workflow, revoked)], scope);
     // An anonymous caller has no identity to bind with, and the bind refuses
     // without one; the identity step comes first.
     // see packages/commands/src/families/plan.ts (plan.bind requires an acquired identity)
-    if (call.context.sessionId === undefined) return scopedNext([bindArgv(workflow, "<session-id>")], call);
-    return scopedNext([bindArgv(workflow)], call);
+    if (call.context.sessionId === undefined) return scopedNext([bindArgv(workflow, "<session-id>")], scope);
+    return scopedNext([bindArgv(workflow)], scope);
   }
   // A terminal close leaves the registry, so its status comes from the terminal projection.
   // see packages/engine/src/execution-store.ts (ExecutionState: the receipt carries the resulting lifecycle)
@@ -212,24 +198,24 @@ async function workflowNext(id: string, workflowId: unknown, data: unknown, call
   if (id === "workflow.adopt-terminal") {
     return scopedNext([status === "failed" || status === "stopped"
       ? ["mstar", "workflow", "reopen", "--workflow", workflow, "--reason", "<text>"]
-      : ["mstar", "status", "workflow-close", "--workflow", workflow, "--reason", "<text>"]], call);
+      : ["mstar", "status", "workflow-close", "--workflow", workflow, "--reason", "<text>"]], scope);
   }
   switch (status) {
     case "running":
-      return scopedNext([["mstar", "plan", "show", "--workflow", workflow, "--plan", "<plan-id>"]], call);
+      return scopedNext([["mstar", "plan", "show", "--workflow", workflow, "--plan", "<plan-id>"]], scope);
     case "paused":
       // A paused lifecycle is resumed; a plan read on it is refused anyway.
       // see packages/engine/src/execution-workflow.ts (assertRunningWorkflow)
-      return scopedNext([["mstar", "workflow", "lifecycle", "--workflow", workflow, "--status", "running", "--reason", "<text>"]], call);
+      return scopedNext([["mstar", "workflow", "lifecycle", "--workflow", workflow, "--status", "running", "--reason", "<text>"]], scope);
     case "failed":
     case "stopped":
-      return scopedNext([["mstar", "workflow", "reopen", "--workflow", workflow, "--reason", "<text>"]], call);
+      return scopedNext([["mstar", "workflow", "reopen", "--workflow", workflow, "--reason", "<text>"]], scope);
     case "completed": {
       // The closed header's own kind and anchors decide what its replacement
       // must restate; a bare register refuses an incomplete declaration.
       // see packages/engine/src/workflow.ts (assertDeliveryRegistrationCoherence)
       const facts = await closedReplacementFacts(call.context.cwd, call.harness, workflow === "<workflow-id>" ? undefined : workflow);
-      return scopedNext([replacementRegistrationArgv("<new-workflow-id>", facts)], call);
+      return scopedNext([replacementRegistrationArgv("<new-workflow-id>", facts)], scope);
     }
     default:
       return undefined;
@@ -245,6 +231,7 @@ async function workflowRefusedNext(
   call: Call,
   replacement: ReplacementFacts | undefined,
 ): Promise<string[][] | undefined> {
+  const scope = scopeOf(call);
   const workflow = typeof details?.workflow_id === "string" && details.workflow_id !== ""
     ? details.workflow_id
     : typeof addressedWorkflow === "string" && addressedWorkflow !== "" ? addressedWorkflow : "<workflow-id>";
@@ -252,7 +239,7 @@ async function workflowRefusedNext(
   // none of them is a generic retry of the same verb.
   // see packages/engine/src/execution-discard.ts (discardRefusal)
   if (code === "workflow.discard-not-terminal") {
-    return scopedNext([["mstar", "status", "workflow-close", "--workflow", workflow, "--reason", "<text>"]], call);
+    return scopedNext([["mstar", "status", "workflow-close", "--workflow", workflow, "--reason", "<text>"]], scope);
   }
   if (code === "workflow.discard-promotion-missing") {
     const missing = Array.isArray(details?.missing) ? details.missing.filter((entry): entry is string => typeof entry === "string") : [];
@@ -261,18 +248,35 @@ async function workflowRefusedNext(
     // see packages/engine/src/execution-discard.ts (promotionGapDisposition)
     if (promotionGapDisposition(missing) !== "delivery-block") return undefined;
     return scopedNext([["mstar", "workflow", "evidence", "--workflow", workflow, "--reason", "<text>",
-      "--file", "<absolute-json>"]], call);
+      "--file", "<absolute-json>"]], scope);
   }
   if (code === "workflow.evidence-terminal-refused") {
-    // Only still-ACTIVE headers have another route, and only payload errors are
-    // retryable on the same terminal route; lifecycle gaps stop here.
+    // Each refusal cause names its own route: a still-ACTIVE header continues
+    // through the ordinary evidence route, a failed or stopped one is discarded,
+    // and only payload errors replay the same terminal repair.
     // see packages/engine/src/execution-discard.ts
     const cause = details?.cause;
     if (cause === "not-terminal") {
-      return scopedNext([["mstar", "workflow", "evidence", "--workflow", workflow, "--file", "<absolute-json>"]], call);
+      return scopedNext([["mstar", "workflow", "evidence", "--workflow", workflow, "--file", "<absolute-json>"]], scope);
     }
-    if (cause === "already-recorded" || cause === "unexpected-member" || cause === "missing-compound") {
-      return scopedNext([["mstar", "workflow", "evidence", "--workflow", workflow, "--reason", "<text>", "--file", "<absolute-json>"]], call);
+    // A failed or stopped lifecycle promoted nothing, so it is discarded directly.
+    // see packages/engine/src/execution-discard.ts (terminalEvidenceRefusal not-completed)
+    if (cause === "not-completed") {
+      return scopedNext([["mstar", "workflow", "discard", "--workflow", workflow, "--reason", "<text>"]], scope);
+    }
+    if (cause === "already-recorded") {
+      // see packages/commands/src/families/navigation.ts (terminalRepairStep):
+      // absent promotion-gap facts are unknown, never a reason to advertise a write.
+      const step = terminalRepairStep(details);
+      if (step === "discard") {
+        return scopedNext([["mstar", "workflow", "discard", "--workflow", workflow, "--reason", "<text>"]], scope);
+      }
+      return step === "retry"
+        ? scopedNext([["mstar", "workflow", "evidence", "--workflow", workflow, "--reason", "<text>", "--file", "<absolute-json>"]], scope)
+        : undefined;
+    }
+    if (cause === "unexpected-member" || cause === "missing-compound") {
+      return scopedNext([["mstar", "workflow", "evidence", "--workflow", workflow, "--reason", "<text>", "--file", "<absolute-json>"]], scope);
     }
     return undefined;
   }
@@ -281,28 +285,52 @@ async function workflowRefusedNext(
       ? details.prepared_operations.filter((entry): entry is string => typeof entry === "string")
       : [];
     return scopedNext([["mstar", "store", "composite-abandon", "--operation", prepared[0] ?? "<operation-id>",
-      "--operator", "<name>", "--reason", "<text>"]], call);
+      "--operator", "<name>", "--reason", "<text>"]], scope);
   }
   if (code === "workflow.discard-unknown") return undefined;
   const evidenceArgv = (verb: "evidence" | "execution-policy"): string[][] =>
     [["mstar", "workflow", verb, "--workflow", workflow, "--file", "<absolute-json>"]];
   if (code === "workflow.reopen-completed") {
-    return scopedNext([replacementRegistrationArgv("<new-workflow-id>", replacement)], call);
+    return scopedNext([replacementRegistrationArgv("<new-workflow-id>", replacement)], scope);
+  }
+  // A retired integration anchor is never resurrected; further work registers
+  // a replacement under the current shape.
+  // see packages/engine/src/execution-workflow.ts (workflow.reopen-retired-anchor)
+  if (code === "workflow.reopen-retired-anchor") {
+    return scopedNext([replacementRegistrationArgv("<new-workflow-id>", replacement)], scope);
   }
   if (code === "workflow.reopen-not-terminal") {
-    if (details?.status === "paused") return scopedNext([["mstar", "workflow", "lifecycle", "--workflow", workflow, "--status", "running", "--reason", "<text>"]], call);
+    if (details?.status === "paused") return scopedNext([["mstar", "workflow", "lifecycle", "--workflow", workflow, "--status", "running", "--reason", "<text>"]], scope);
     if (details?.status !== "running") return undefined;
-    // A running lifecycle needs no reopen, and the seat decides the step: a
-    // free seat or this caller's own takes the bind — which resolves the root
-    // this call named (`status validate` declares no --harness and would answer
-    // about whatever root the next process sits in) — while a different live
-    // holder can only be replaced by the audited recovery naming it, and a bind
-    // from this identity would be refused.
+    // A running lifecycle needs no reopen, and the seat decides the step: this
+    // caller's own held seat takes the bind (which resolves the root this call
+    // named — `status validate` declares no --harness and would answer about
+    // whatever root the next process sits in), a different live holder can only
+    // be replaced by the audited recovery naming it, and a bind from this
+    // identity would be refused.
     // see packages/engine/src/execution-store.ts (bindExecutionSession: a live holder is never replaced by a bind)
     const seat = await coordinatorSeat(call, workflow);
     if (seat === "unreadable") return undefined;
-    if (seat !== "free" && seat.holder !== call.context.sessionId) return scopedNext([recoverArgv(workflow, seat.holder)], call);
-    return scopedNext([bindArgv(workflow)], call);
+    if (seat !== "free") {
+      // see packages/engine/src/execution-store.ts (readWorkflowView: the ACTIVE session row is the seat):
+      // the live seat alone decides, so a revoked predecessor row is history once
+      // a recovered holder owns it, never a second replacement this caller would
+      // advertise against itself.
+      return seat.holder === call.context.sessionId
+        ? scopedNext([bindArgv(workflow)], scope)
+        : scopedNext([recoverArgv(workflow, seat.holder)], scope);
+    }
+    // A FREE seat can still be an adopted workflow whose holder row was revoked:
+    // neither the bind nor the creator fence can install a later caller, so the
+    // refused reopen takes the same decision as a successful one instead of
+    // advertising a bind that cannot run.
+    // see packages/engine/src/execution-store.ts (adoptTerminalWorkflow revokes the holder row)
+    const revoked = await recordedHolder(call, workflow);
+    if (revoked !== undefined) return scopedNext([recoverArgv(workflow, revoked)], scope);
+    // An anonymous caller has no identity to bind with.
+    // see packages/commands/src/families/plan.ts (plan.bind requires an acquired identity)
+    if (call.context.sessionId === undefined) return scopedNext([bindArgv(workflow, "<session-id>")], scope);
+    return scopedNext([bindArgv(workflow)], scope);
   }
   // The selected document's H1 is the title authority; the correction restates it
   // on the same registration, which is why the retry reads that document.
@@ -310,7 +338,7 @@ async function workflowRefusedNext(
   if (code === "workflow.register.title-constraint") {
     const title = canonicalTitle(call.register);
     if (title === undefined) return undefined;
-    return scopedNext([registerArgv(workflow, call.register, title)], call);
+    return scopedNext([registerArgv(workflow, call.register, title)], scope);
   }
   // The delivery-evidence consultation is the workflow close's own gate. Each
   // member the refusal names has its own repair: a registered anchor is
@@ -321,48 +349,48 @@ async function workflowRefusedNext(
     if (details.code === "PHASE6_DELIVERY_EVIDENCE_INCOMPLETE") {
       const missing = Array.isArray(details.missing) ? details.missing.filter((entry): entry is string => typeof entry === "string") : [];
       if (missing.some((entry) => entry.startsWith("completion_policy"))) {
-        return scopedNext([["mstar", "workflow", "lifecycle", "--workflow", workflow, "--status", "failed", "--reason", "<text>"]], call);
+        return scopedNext([["mstar", "workflow", "lifecycle", "--workflow", workflow, "--status", "failed", "--reason", "<text>"]], scope);
       }
       const anchors = [
         ...(missing.includes("branch.work") ? ["--branch-work", "<branch>"] : []),
         ...(missing.includes("branch.target") ? ["--branch-target", "<branch>"] : []),
       ];
       if (anchors.length > 0) {
-        return scopedNext([["mstar", "workflow", "delivery-anchors", "--workflow", workflow, ...anchors, "--reason", "<text>"]], call);
+        return scopedNext([["mstar", "workflow", "delivery-anchors", "--workflow", workflow, ...anchors, "--reason", "<text>"]], scope);
       }
-      return scopedNext(evidenceArgv("evidence"), call);
+      return scopedNext(evidenceArgv("evidence"), scope);
     }
     if (details.code === "PHASE6_DELIVERY_KIND_UNREGISTERED") {
-      return scopedNext([["mstar", "workflow", "lifecycle", "--workflow", workflow, "--status", "failed", "--reason", "<text>"]], call);
+      return scopedNext([["mstar", "workflow", "lifecycle", "--workflow", workflow, "--status", "failed", "--reason", "<text>"]], scope);
     }
     return undefined;
   }
   // A close before its rows are Done continues at the row read the refusal names.
   // see packages/engine/src/execution-workflow.ts (applyLifecycleTransition)
   if (code === "coordination.invalid-transition" && Array.isArray(details?.not_done)) {
-    return scopedNext([["mstar", "plan", "show", "--workflow", workflow, "--plan", "<plan-id>"]], call);
+    return scopedNext([["mstar", "plan", "show", "--workflow", workflow, "--plan", "<plan-id>"]], scope);
   }
   // A recovery naming a revoked predecessor is refused while a DIFFERENT live
   // holder owns the workflow: the holder's own reference or an audited recovery
   // naming THAT holder is the way back, never this row.
   // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
   if (code === "coordination.invalid-transition" && typeof details?.holder === "string" && details.holder !== "") {
-    return scopedNext([recoverArgv(workflow, details.holder)], call);
+    return scopedNext([recoverArgv(workflow, details.holder)], scope);
   }
   // The caller's own coordinator row is suspended, revoked or absent.
   // see packages/engine/src/execution-store.ts (liveSession)
   if (code === "execution.session-unavailable") {
-    if (typeof details?.holder === "string" && details.holder !== "") return scopedNext([recoverArgv(workflow, details.holder)], call);
+    if (typeof details?.holder === "string" && details.holder !== "") return scopedNext([recoverArgv(workflow, details.holder)], scope);
     const prior = typeof details?.row_state === "string" && typeof details?.session_id === "string" ? details.session_id : undefined;
-    return scopedNext([prior === undefined ? bindArgv(workflow) : recoverArgv(workflow, prior)], call);
+    return scopedNext([prior === undefined ? bindArgv(workflow) : recoverArgv(workflow, prior)], scope);
   }
   const readFailure = /^E[A-Z0-9]+$/.test(code);
   if (code === "workflow.evidence.file-malformed" || (readFailure && id === "workflow.evidence")) {
     return scopedNext(call.terminalEvidence
       ? [["mstar", "workflow", "evidence", "--workflow", workflow, "--reason", "<text>", "--file", "<absolute-json>"]]
-      : evidenceArgv("evidence"), call);
+      : evidenceArgv("evidence"), scope);
   }
-  if (code === "workflow.execution-policy.file-malformed" || (readFailure && id === "workflow.execution-policy")) return scopedNext(evidenceArgv("execution-policy"), call);
+  if (code === "workflow.execution-policy.file-malformed" || (readFailure && id === "workflow.execution-policy")) return scopedNext(evidenceArgv("execution-policy"), scope);
   // The engine refused the SUPPLIED attestation or blocked the activation on
   // it; the same verb without --attestation lets the engine generate the
   // document from its own recorded facts.
@@ -370,17 +398,17 @@ async function workflowRefusedNext(
   // packages/engine/src/store-activation.ts (attestationRefusal)
   if (code === "store.attestation-invalid" || code === "store.activation-blocked") {
     return id === "workflow.reopen"
-      ? scopedNext([["mstar", "workflow", "reopen", "--workflow", workflow, "--reason", "<text>"]], call)
+      ? scopedNext([["mstar", "workflow", "reopen", "--workflow", workflow, "--reason", "<text>"]], scope)
       : id === "workflow.adopt-terminal"
-        ? scopedNext([["mstar", "workflow", "adopt-terminal", "--workflow", workflow, "--reason", "<text>"]], call)
+        ? scopedNext([["mstar", "workflow", "adopt-terminal", "--workflow", workflow, "--reason", "<text>"]], scope)
         : undefined;
   }
   const attestationRefused = code === `${id}.attestation-unreadable` || code === `${id}.attestation-malformed` || readFailure;
   if (attestationRefused) {
     return id === "workflow.reopen"
-      ? scopedNext([["mstar", "workflow", "reopen", "--workflow", workflow, "--reason", "<text>"]], call)
+      ? scopedNext([["mstar", "workflow", "reopen", "--workflow", workflow, "--reason", "<text>"]], scope)
       : id === "workflow.adopt-terminal"
-        ? scopedNext([["mstar", "workflow", "adopt-terminal", "--workflow", workflow, "--reason", "<text>"]], call)
+        ? scopedNext([["mstar", "workflow", "adopt-terminal", "--workflow", workflow, "--reason", "<text>"]], scope)
         : undefined;
   }
   // see packages/engine/src/execution-store.ts (adoptTerminalWorkflow: omitted --expect derives the revision)
@@ -390,30 +418,35 @@ async function workflowRefusedNext(
     // then generate for it.
     // see packages/engine/src/store-activation.ts (attestationRefusal)
     return scopedNext([["mstar", "workflow", "adopt-terminal", "--workflow", workflow, "--reason", "<text>",
-      ...(call.attestation === undefined ? [] : ["--attestation", call.attestation])]], call);
+      ...(call.attestation === undefined ? [] : ["--attestation", call.attestation])]], scope);
   }
   if (code === "execution.header-revision-conflict") {
     // Terminal-header revisions are shared by discard, adoption and the
     // terminal evidence repair; the retry is the verb that was attempted.
     // see packages/engine/src/execution-discard.ts
     if (id === "workflow.evidence") {
-      return scopedNext([
-        ["mstar", "status", "validate"],
-        ["mstar", "workflow", "evidence", "--workflow", workflow, "--reason", "<text>", "--file", "<absolute-json>"],
-      ], call);
+      const retry = ["mstar", "workflow", "evidence", "--workflow", workflow, "--reason", "<text>", "--file", "<absolute-json>"];
+      // The retry alone addresses the same store; `status validate` declares no
+      // --harness and is only lawful when this invocation's root is that store.
+      // see packages/commands/src/families/navigation.ts (statusRead)
+      const read = statusRead(scope);
+      return scopedNext(read.length === 0 ? [retry] : [...read, retry], scope);
     }
     return scopedNext([id === "workflow.discard"
       ? ["mstar", "workflow", "discard", "--workflow", workflow, "--reason", "<text>"]
-      : ["mstar", "workflow", "adopt-terminal", "--workflow", workflow, "--reason", "<text>"]], call);
+      : ["mstar", "workflow", "adopt-terminal", "--workflow", workflow, "--reason", "<text>"]], scope);
   }
   if (code === "collaboration.mode-unavailable") return undefined;
   // A running lifecycle's token is published; a terminal header's is not, so the
   // reopen's own omitted expectation is the only repair.
   // see packages/engine/src/execution-store.ts (assertExecutionToken)
   if (code === "execution.stale-token") {
-    return id === "workflow.reopen"
-      ? scopedNext([["mstar", "workflow", "reopen", "--workflow", workflow, "--reason", "<text>"]], call)
-      : scopedNext([["mstar", "status", "validate"]], call);
+    if (id === "workflow.reopen") return scopedNext([["mstar", "workflow", "reopen", "--workflow", workflow, "--reason", "<text>"]], scope);
+    // The current token is published by `status validate`, which cannot name an
+    // explicitly addressed harness; a foreign invocation has no lawful read.
+    // see packages/commands/src/families/navigation.ts (statusRead)
+    const read = statusRead(scope);
+    return read.length === 0 ? undefined : scopedNext(read, scope);
   }
   return undefined;
 }
@@ -482,7 +515,13 @@ async function engineRefusal(id: string, error: unknown, call: Call, workflow?: 
             ? details?.cause === "not-terminal"
               ? "This header is still running or still registered: omit --reason to record delivery evidence through the ordinary ACTIVE coordinator route, or close the lifecycle first."
               : details?.cause === "already-recorded"
-                ? "Remove the recorded field(s) the refusal names from the --file payload and retry the same `mstar workflow evidence --workflow <id> --reason <text> --file <absolute-json>` with only the missing fields; recorded evidence is preserved."
+                ? !Array.isArray(details.promotionGaps)
+                  ? "The refusal published no promotion-gap facts, so a terminal repair cannot be proven admissible and no write is advertised. Re-read `mstar status validate`, preserve the execution store as evidence, and escalate to the operator or PM if no admissible repair appears."
+                  : terminalRepairStep(details) === "escalate"
+                    ? "The recorded evidence cannot be repaired into a promotion: non-delivery facts (a row status, completion record or registration anchor) still block it, and a terminal header never rewrites them. Preserve the execution store as evidence and escalate to the operator or PM; the repair and the discard stay refused."
+                    : terminalRepairStep(details) === "discard"
+                      ? "This terminal header already records `compound`, which is the whole development delivery rule; no replacement document is admissible, so the repair is spent. Proceed with `mstar workflow discard --workflow <id> --reason <text>`, which consumes the recorded evidence."
+                      : "Remove the recorded optional `merge` from the --file payload and retry the same `mstar workflow evidence --workflow <id> --reason <text> --file <absolute-json>` supplying the missing `compound`; recorded evidence is preserved."
                 : details?.cause === "unexpected-member" || details?.cause === "missing-compound"
                   ? "Correct the --file payload and retry the same `mstar workflow evidence --workflow <id> --reason <text> --file <absolute-json>`: only `compound` (and the optional `merge`) is accepted, and `compound` is required."
                   : "Preserve the execution store as evidence and escalate to the operator or PM. A terminal header's row, delivery-kind or registration gap has no mutating repair, and the discard stays refused."
@@ -536,7 +575,7 @@ async function engineRefusal(id: string, error: unknown, call: Call, workflow?: 
   // closed header's own registration facts, so they are read once here and the
   // continuation receives them instead of re-deriving them.
   // see packages/commands/src/replacement-registration.ts
-  const replacement = code === "workflow.reopen-completed"
+  const replacement = code === "workflow.reopen-completed" || code === "workflow.reopen-retired-anchor"
     ? await closedReplacementFacts(call.context.cwd, call.harness, typeof workflow === "string" ? workflow : undefined)
     : undefined;
   return refusalEnvelope({
@@ -1049,7 +1088,7 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
             operationId: input.operation ?? randomUUID(),
             delivery: evidence as WorkflowDeliveryEvidence,
           });
-          return ok("workflow.evidence", repaired, scopedNext([["mstar", "workflow", "discard", "--workflow", input.workflow, "--reason", "<text>"]], { context, harness: input.harness }));
+          return ok("workflow.evidence", repaired, scopedNext([["mstar", "workflow", "discard", "--workflow", input.workflow, "--reason", "<text>"]], scopeOf({ context, harness: input.harness })));
         }
         const applied = await mutateExecutionWorkflow(executionContextFor({ harnessDir: root }, identity), {
           workflowId: input.workflow,
@@ -1332,7 +1371,12 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
             reason: input.reason,
             operationId: input.operation ?? randomUUID(),
           });
-          return ok(id, discarded);
+          // Nothing addresses the deleted header; the lawful next step is the
+          // store read, and only when this invocation's root is the store's own.
+          // see packages/commands/src/families/navigation.ts (statusRead)
+          const scope = scopeOf({ context, harness: input.harness });
+          const rootRead = scopedNext(statusRead(scope), scope) ?? [];
+          return ok(id, discarded, rootRead.length === 0 ? undefined : rootRead);
         } catch (error) {
           return await engineRefusal(id, error, { context, harness: input.harness }, input.workflow);
         }

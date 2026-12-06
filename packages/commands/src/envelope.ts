@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { CommandCommitState, CommandErrorCategory, CommandFailureFacts } from "@mstar-harness/engine";
 import type { CommandEnvelope } from "./types.js";
 import { owningSkillFor } from "./owning-skills.js";
 
@@ -23,6 +24,7 @@ type RefusalInputFields = Readonly<{
   rejected?: Readonly<{ path: string; expected: string; received: string }>;
   details?: Record<string, unknown>;
   next?: string[][];
+  failure?: Partial<CommandFailureFacts>;
 }>;
 
 export type RefusalInput = RefusalInputFields & (
@@ -30,11 +32,29 @@ export type RefusalInput = RefusalInputFields & (
   | Readonly<{ status: "refused"; exitCode: number }>
 );
 
+const NEXT_SCHEMA = z.array(z.array(z.string().min(1)).min(1)).min(1).optional();
+
+// The engine taxonomy owns these vocabularies; `satisfies` keeps this runtime
+// copy from drifting into a value the type does not accept.
+const FAILURE_CATEGORIES = ["input", "authorization", "state", "conflict", "unavailable", "internal"] as const satisfies readonly CommandErrorCategory[];
+const COMMIT_STATES = ["none", "committed", "partial", "unknown"] as const satisfies readonly CommandCommitState[];
+
+const optionalFailureFactsSchema = {
+  category: z.enum(FAILURE_CATEGORIES).optional(),
+  // The classifier preserves every string the thrown value carries, including
+  // an explicit empty one; only a missing identity is minted.
+  // see packages/engine/src/error-taxonomy.ts (classifyUnexpectedCommandError)
+  cause: z.string().optional(),
+  commitState: z.enum(COMMIT_STATES).optional(),
+  retryable: z.boolean().optional(),
+  diagnosticId: z.string().min(1).optional(),
+};
+
 /**
  * The shared command-output envelope contract. It lives HERE (a leaf module
- * that imports only `types.js`) rather than in `definitions.js` so that a
+ * that imports only `types.js` at runtime) rather than in `definitions.js` so that a
  * family module can publish its `output` schema without importing the
- * definition aggregator — importing `definitions.js` from a family closes an
+ * definition aggregator — importing `definitions.js` from a family closes a
  * ESM cycle (definitions → family → definitions) whose evaluation order leaves
  * the family's own top-level bindings uninitialized (TDZ). `definitions.js`
  * re-exports this binding for every existing consumer, byte-for-byte.
@@ -47,6 +67,8 @@ const failureEnvelopeSchema = z.object({
   exitCode: z.number().int().refine((code) => code !== 0),
   message: z.string(),
   details: z.record(z.string(), z.unknown()).optional(),
+  next: NEXT_SCHEMA,
+  ...optionalFailureFactsSchema,
 }).passthrough();
 
 export const commandEnvelopeSchema = z.discriminatedUnion("status", [
@@ -57,6 +79,7 @@ export const commandEnvelopeSchema = z.discriminatedUnion("status", [
     code: z.string().min(1),
     exitCode: z.literal(0),
     data: z.unknown(),
+    next: NEXT_SCHEMA,
   }).passthrough(),
   failureEnvelopeSchema,
   z.object({
@@ -67,6 +90,8 @@ export const commandEnvelopeSchema = z.discriminatedUnion("status", [
     exitCode: z.literal(2),
     message: z.string(),
     details: z.record(z.string(), z.unknown()).optional(),
+    next: NEXT_SCHEMA,
+    ...optionalFailureFactsSchema,
   }).passthrough(),
 ]);
 
@@ -127,7 +152,10 @@ export function refusalEnvelope(input: RefusalInput): CommandEnvelope<never> {
   const recovery = input.recovery ?? (input.status === "usage"
     ? `Run ${helpRoute} and correct the flagged input.${skill === undefined ? "" : ` Owning skill: ${skill}.`}`
     : undefined);
-  const { diagnostics, details, rejected } = input;
+  const { diagnostics, details, rejected, next } = input;
+  // Navigation has one lawful location; a details.next a caller carried is not
+  // re-published under the retired location.
+  const { next: _retiredNext, ...detailFields } = details ?? {};
   const summary = input.status === "usage" && diagnostics !== undefined && diagnostics.length > 1
     ? diagnosticSummary(diagnostics)
     : undefined;
@@ -135,25 +163,28 @@ export function refusalEnvelope(input: RefusalInput): CommandEnvelope<never> {
     ? input.message
     : `Rejected ${rejected.path}: expected ${rejected.expected}; received ${rejected.received}`);
   const envelopeDetails = {
-    ...details,
+    ...detailFields,
     ...(diagnostics === undefined ? {} : { diagnostics }),
     ...(summary === undefined ? {} : { diagnosticSummary: summary.counts }),
     helpRoute,
     ...(skill === undefined ? {} : { skill }),
     ...(recovery === undefined ? {} : { recovery }),
-    ...(input.next === undefined ? {} : { next: input.next }),
   };
+  const failure = input.failure ?? {};
   if (input.status === "refused") {
     return {
       version: 1, command: input.command, status: "refused", code: input.code, exitCode: input.exitCode,
-      message: `${input.message}${refusalSuffix(helpRoute, recovery, input.next)}`,
+      message: `${input.message}${refusalSuffix(helpRoute, recovery, next)}`,
       details: envelopeDetails,
-      ...(input.next === undefined ? {} : { next: input.next }),
+      ...failure,
+      ...(next === undefined ? {} : { next }),
     };
   }
   return {
     version: 1, command: input.command, status: "usage", code: input.code, exitCode: 2,
     message, details: envelopeDetails,
+    ...failure,
+    ...(next === undefined ? {} : { next }),
   };
 }
 
