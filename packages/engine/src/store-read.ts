@@ -52,7 +52,12 @@ import { legacyRetirementStarted, openStore, StoreError, type StoreContext, type
 import { ExecutionError } from "./execution-store.js";
 import type { AuthorityVerdict } from "./recovery-intent.js";
 import { isAbsolute, join } from "node:path";
-import { SWITCHED_NOT_PRESENTED_SQL, assertPresented } from "./cross-authority-move.js";
+import {
+  SWITCHED_NOT_PRESENTED_SQL,
+  assertPresented,
+  type StoreReadQuery as KernelStoreReadQuery,
+  type StoreReadSourcesShape,
+} from "./kernel/contracts.js";
 import { isPlainObject } from "./coordination-write.js";
 import { canonicalizeNearestExisting } from "./path.js";
 import { WORKFLOW_TERMINAL_STATUSES } from "./workflow.js";
@@ -195,31 +200,15 @@ async function discoverDocuments(context: StoreContext): Promise<DocumentSnapsho
 }
 
 /** The handles one view's synchronous work is composed from. */
-export type StoreReadSources = {
-  context: StoreContext;
-  documents: readonly DocumentSummary[];
-  collaboration: CollaborationStoreHandle | null;
-  remote: RemoteReadView | null;
-  execution: StoreHandle | null;
-};
+export type StoreReadSources = StoreReadSourcesShape<
+  DocumentSummary,
+  CollaborationStoreHandle,
+  RemoteReadView,
+  StoreHandle
+>;
 
-/**
- * One request's view work. `run` executes synchronously inside each opened
- * source's own read transaction, so the view composes its data by key in
- * memory and never joins across files. `collaboration`/`execution` declare
- * which sources the view reads; a source that is optional and unavailable
- * reaches `run` as `null`, while a required one refuses. A view whose data has
- * a known content gap reports the original code as `collaborationGap`.
- */
-export type StoreReadQuery<T> = {
-  view: string;
-  needsProjection: boolean;
-  /** see docs/specs/architecture/overview.md - only a view that serves document facts walks the corpus. */
-  documents: "required" | "not-requested";
-  collaboration: { scope: CollaborationScope; required: boolean; projectIds?: readonly string[] } | null;
-  execution: "not-requested" | "required" | "optional";
-  run(sources: StoreReadSources): { data: T; collaborationGap?: string };
-};
+/** One request's view work. */
+export type StoreReadQuery<T> = KernelStoreReadQuery<T, StoreReadSources>;
 
 /** Contract §6 dashboard views. */
 export type DashboardView =

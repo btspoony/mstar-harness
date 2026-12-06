@@ -12,348 +12,124 @@ import {
   type CompleteCollaborationObservation,
 } from "./collaboration-store.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
-import { SWITCHED_NOT_PRESENTED_SQL, assertPresented, frozenMoveRefusal } from "./cross-authority-move.js";
-import type {
-  ProviderIssueIdentity,
-  RemoteIntent,
-  RemoteIssue,
-  RemoteIssueWrite,
-  RemoteObservedSubject,
-} from "./collaboration-remote.js";
-import { MIGRATIONS, StoreError, type StoreContext, type StoreDb } from "./store-db.js";
-import { IssueError, type IssueErrorCode } from "./issue-error.js";
 import {
+  ClosureEvidence,
+  CaptureInput,
+  ISSUE_ACTION_NAMES,
+  ISSUE_ACTIONS,
   ISSUE_DISPOSITIONS,
   ISSUE_KINDS,
+  ISSUE_PAYLOAD_SCHEMAS,
+  ISSUE_PROVENANCE_KINDS,
+  ISSUE_RELATIONS,
   ISSUE_SEVERITIES,
+  IssueAction,
+  IssueActionSpec,
+  IssueDetail,
+  IssueError,
+  IssueErrorCode,
+  IssueFilter,
+  IssueLink,
+  IssueMove,
+  IssueOccurrence,
+  IssuePage,
+  IssueProjectMove,
+  IssueProvenance,
+  IssueReceipt,
+  IssueRelation,
+  IssueReopen,
+  IssueSummary,
+  IssueTransition,
+  IssueTriage,
+  MilestoneAssignment,
+  MoveReceipt,
+  MutationContext,
+  OccurrenceColumns,
+  OccurrenceInput,
+  ProviderIssueIdentity,
+  ProviderOnlyIssue,
+  SWITCHED_NOT_PRESENTED_SQL,
   TERMINAL_DISPOSITIONS,
+  assertPresented,
+  computeIdentityKey,
+  frozenMoveRefusal,
+  lengthDelimited,
+  occurrenceColumns,
   parseIssuePayload,
+  requireSemanticKey,
+  terminalReopenRoute,
+  vocabularyMap,
   type Disposition,
   type IssueKind,
   type IssuePayloadName,
   type IssueProvenanceKind,
   type IssueRelationKind,
-  type Severity,
+  type StoreContext,
+  type StoreDb,
   type TerminalDisposition,
-} from "./issue-payload-schema.js";
+} from "./kernel/contracts.js";
+import type { Severity } from "./kernel/core.js";
+import { MIGRATIONS, StoreError } from "./store-db.js";
 
-export { IssueError };
-export type { IssueErrorCode } from "./issue-error.js";
 export {
+  ISSUE_ACTIONS,
+  ISSUE_ACTION_NAMES,
   ISSUE_DISPOSITIONS,
   ISSUE_KINDS,
+  ISSUE_PAYLOAD_SCHEMAS,
   ISSUE_PROVENANCE_KINDS,
   ISSUE_RELATIONS,
   ISSUE_SEVERITIES,
+  IssueError,
   TERMINAL_DISPOSITIONS,
-} from "./issue-payload-schema.js";
-export type {
-  Disposition,
-  IssueKind,
-  IssuePayloadName,
-  IssueProvenanceKind,
-  IssueRelationKind,
-  PayloadFieldSchema,
-  Severity,
-  TerminalDisposition,
-} from "./issue-payload-schema.js";
-export { ISSUE_PAYLOAD_SCHEMAS } from "./issue-payload-schema.js";
-
-export type MutationContext = {
-  operationId: string;
-  actor: string;
-  expectedRevision?: number;
+  computeIdentityKey,
+  lengthDelimited,
+  occurrenceColumns,
+  requireSemanticKey,
+  terminalReopenRoute,
+  vocabularyMap,
+  type CaptureInput,
+  type ClosureEvidence,
+  type Disposition,
+  type IssueAction,
+  type IssueActionSpec,
+  type IssueDetail,
+  type IssueErrorCode,
+  type IssueFilter,
+  type IssueKind,
+  type IssueLink,
+  type IssueMove,
+  type IssueOccurrence,
+  type IssuePage,
+  type IssuePayloadName,
+  type IssueProjectMove,
+  type IssueProvenance,
+  type IssueProvenanceKind,
+  type IssueReceipt,
+  type IssueRelation,
+  type IssueRelationKind,
+  type IssueReopen,
+  type IssueSummary,
+  type IssueTransition,
+  type IssueTriage,
+  type MilestoneAssignment,
+  type MoveReceipt,
+  type MutationContext,
+  type OccurrenceColumns,
+  type OccurrenceInput,
+  type ProviderOnlyIssue,
+  type Severity,
+  type TerminalDisposition,
 };
+export type { PayloadFieldSchema } from "./kernel/contracts.js";
 
-export type CaptureInput = {
-  projectId: string;
-  title: string;
-  kind: IssueKind;
-  severity: Severity;
-  impact: string;
-  acceptance: string;
-  owner?: string;
-  sourceIdentity: string;
-  rootCauseKey: string;
-  acceptanceKey: string;
-  occurrenceKey: string;
-  sourceKind: string;
-  location: string;
-  observedBehavior: string;
-  evidence: string[];
-  discoveredAt: string;
-};
-
-export type OccurrenceInput = {
-  sourceIdentity: string;
-  rootCauseKey: string;
-  acceptanceKey: string;
-  occurrenceKey: string;
-  sourceKind: string;
-  location: string;
-  observedBehavior: string;
-  evidence: string[];
-  discoveredAt: string;
-};
-
-export type MilestoneAssignment = {
-  projectId: string;
-  milestoneId: string | null;
-  reason: string;
-};
-
-/**
- * One member of the issue action vocabulary: which domain facts hang off it.
- * `payload` names a registry entry above, `read` marks the non-mutating
- * actions, `cas` mirrors the bodies that enforce the caller's
- * `expectedRevision`, and `disposition` is the closure default.
- */
-export type IssueActionSpec = {
-  payload: IssuePayloadName | null;
-  read: boolean;
-  cas: boolean;
-  disposition: TerminalDisposition | null;
-};
-
-/**
- * The issue action vocabulary (#453): the single production definition of the
- * `issue.*` action names. The command family derives its transport tables from
- * this one, so the tokens cannot drift across copies. Declaration order is the
- * order the commands are published in.
- */
-export const ISSUE_ACTIONS = {
-  add: { payload: "CaptureInput", read: false, cas: false, disposition: null },
-  list: { payload: null, read: true, cas: false, disposition: null },
-  show: { payload: null, read: true, cas: false, disposition: null },
-  occurrence: { payload: "OccurrenceInput", read: false, cas: false, disposition: null },
-  triage: { payload: "IssueTriage", read: false, cas: true, disposition: null },
-  close: { payload: "ClosureEvidence", read: false, cas: true, disposition: "resolved" },
-  reopen: { payload: "IssueReopen", read: false, cas: true, disposition: null },
-  move: { payload: "IssueMove", read: false, cas: true, disposition: null },
-  waive: { payload: "ClosureEvidence", read: false, cas: true, disposition: "waived" },
-  duplicate: { payload: "ClosureEvidence", read: false, cas: true, disposition: "duplicate" },
-  supersede: { payload: "ClosureEvidence", read: false, cas: true, disposition: "superseded" },
-  link: { payload: "IssueLink", read: false, cas: true, disposition: null },
-  export: { payload: null, read: true, cas: false, disposition: null },
-} as const satisfies Record<string, IssueActionSpec>;
-
-export type IssueAction = keyof typeof ISSUE_ACTIONS;
-
-/** The vocabulary in declaration order (`Object.keys` keeps literal-key order). */
-export const ISSUE_ACTION_NAMES: readonly IssueAction[] = Object.keys(ISSUE_ACTIONS) as IssueAction[];
-
-export type IssueReceipt = {
-  issueId: string;
-  occurrenceId?: number | string;
-  revision: number;
-  storeRevision: number;
-  created: boolean;
-  /** The project a move left (`fromProject === toProject` for a no-op). */
-  fromProject?: string;
-  /** The project a move entered, or the issue's current project for a no-op. */
-  toProject?: string;
-  /**
-   * The milestone a real move cleared (a milestone belongs to one project);
-   * `null` when the issue had none or the move was a same-project no-op.
-   */
-  clearedMilestoneId?: string | null;
-};
-
-export type IssueFilter = {
-  projectId?: string;
-  disposition?: Disposition;
-  kind?: IssueKind;
-  severity?: Severity;
-  query?: string;
-  limit?: number;
-  offset?: number;
-};
-
-export type IssueSummary = {
-  id: string;
-  projectId: string;
-  title: string;
-  kind: IssueKind;
-  severity: Severity;
-  disposition: Disposition;
-  registeredAt: string | null;
-  lastActivity: string | null;
-  revision: number;
-  milestoneId: string | null;
-  issueRef?: string;
-  nativeStatus?: string;
-};
-
-/**
- * note: An observed provider issue that carries no MStar marker. It is VISIBLE
- * (never hidden by the issue list/detail), and it is never given a disposition,
- * severity, count or closure: its native status is a separate display fact.
- */
-export type ProviderOnlyIssue = {
-  kind: "provider-only";
-  issueRef: null;
-  projectId: string;
-  title: string;
-  nativeStatus: string;
-  providerUpdatedAt: string;
-  identity: ProviderIssueIdentity;
-};
-
-export type IssuePage = {
-  items: IssueSummary[];
-  total: number;
-  /** How many projects the whole result set spans — the page's own span is not it. */
-  projectCount: number;
-  storeRevision: number;
-  providerIssues?: ProviderOnlyIssue[];
-};
-
-export type IssueOccurrence = {
-  id: number;
-  eventId?: string;
-  occurrenceKey: string;
-  sourceKind: string;
-  sourceIdentity: string;
-  rootCauseKey: string;
-  acceptanceKey: string;
-  location: string;
-  observedBehavior: string;
-  evidence: string[];
-  discoveredAt: string | null;
-  recordedAt: string;
-  imported: boolean;
-};
-
-export type IssueTransition = {
-  id: number;
-  eventId?: string;
-  fromDisposition: string;
-  toDisposition: string;
-  actor: string | null;
-  occurredAt: string | null;
-  recordedAt: string;
-  reason: string;
-  evidence: unknown;
-  imported: boolean;
-  issueRevision: number;
-};
-
-export type IssueRelation = {
-  fromIssue: string;
-  relation: string;
-  toIssue: string | null;
-  toRef?: string | null;
-  /** The other end's title — the prototype's `Title` column. `null` when it has none. */
-  title: string | null;
-};
-
-export type IssueProvenance = {
-  id: number;
-  eventId?: string;
-  kind: string;
-  target: string;
-  sourceHash: string;
-  origin: "scoped" | "unscoped";
-  legacyProject: string | null;
-  legacyBucket: string | null;
-  legacyEntryId: string | null;
-  legacyJson: string | null;
-  importedAt: string | null;
-};
-
-/** One recorded project reassignment of an issue (append-only history). */
-export type IssueProjectMove = {
-  fromProject: string;
-  toProject: string;
-  actor: string;
-  reason: string;
-  occurredAt: string;
-  issueRevision: number;
-};
-
-export type IssueDetail = {
-  id: string;
-  projectId: string;
-  title: string;
-  kind: IssueKind;
-  severity: Severity;
-  disposition: Disposition;
-  impact: string;
-  acceptance: string;
-  owner: string | null;
-  registeredAt: string | null;
-  closedAt: string | null;
-  closureNote: string | null;
-  createdAt: string;
-  updatedAt: string;
-  revision: number;
-  milestoneId: string | null;
-  provider: string;
-  externalId: string | null;
-  url: string | null;
-  identityKey: string;
-  occurrences: IssueOccurrence[];
-  transitions: IssueTransition[];
-  relations: IssueRelation[];
-  provenance: IssueProvenance[];
-  /** Oldest first; empty on a store older than the project-move migration. */
-  projectMoves: IssueProjectMove[];
-  issueRef?: string;
-  nativeTitle?: string;
-  nativeStatus?: string;
-  providerIdentity?: ProviderIssueIdentity;
-};
-
-export type IssueTriage = {
-  kind?: IssueKind;
-  severity?: Severity;
-  title?: string;
-  impact?: string;
-  acceptance?: string;
-  owner?: string | null;
-  reason: string;
-};
-
-/**
- * Closure evidence (contract §4/§5). `references` carry the acceptance
- * evidence a `resolved` closure rests on; `alignmentRef` records the
- * **authority** that supplied it — the QA gate's acceptance when the QA seat
- * produced the evidence, or the PM acceptance record when it did not (§6:
- * leaf audit/QC/QA seats return evidence and never write the store, so the QA
- * gate is an evidence authority and the envelope-proven seat performs the
- * write). `waived` keeps its own alignmentRef requirement (user/architect
- * alignment), and duplicate/superseded name their canonical issue.
- */
-export type ClosureEvidence = {
-  reason: string;
-  scope?: string;
-  references?: string[];
-  canonicalIssueId?: string | null;
-  alignmentRef?: string;
-};
-export type IssueReopen = { reason: string };
-
-/**
- * A project reassignment carries the target project and its audit reason. The
- * issue's project-scoped identity is recomputed from the recorded occurrence
- * triple, and any milestone membership is cleared because a milestone belongs
- * to exactly one project.
- */
-export type IssueMove = {
-  projectId: string;
-  reason: string;
-  toAuthority?: string;
-  stage?: string;
-};
-
-export type IssueLink =
-  | { relation: IssueRelationKind; issueId: string }
-  | { kind: IssueProvenanceKind; target: string };
-
-/** A lookup map for one declared vocabulary tuple — the only way one is built. */
-export function vocabularyMap<const T extends string>(values: readonly T[]): Record<T, true> {
-  return Object.fromEntries(values.map((value) => [value, true])) as Record<T, true>;
-}
+import type {
+  RemoteIntent,
+  RemoteIssue,
+  RemoteIssueWrite,
+  RemoteObservedSubject,
+} from "./collaboration-remote.js";
+// see packages/engine/src/kernel/contracts.ts — issue types and actions re-exported above
 
 const DISPOSITIONS: Record<Disposition, true> = vocabularyMap(ISSUE_DISPOSITIONS);
 const ISSUE_KIND_MAP: Record<IssueKind, true> = vocabularyMap(ISSUE_KINDS);
@@ -365,40 +141,7 @@ function requireNonblank(label: string, value: string): string {
   return trimmed;
 }
 
-/** The domain's dedup rule; the remote freeze boundary reuses it so a new intent refuses the same guessed keys. */
-export function requireSemanticKey(label: string, value: string): string {
-  const trimmed = typeof value === "string" ? value.trim() : "";
-  if (!trimmed || /^unknown$/i.test(trimmed) || trimmed === "?") {
-    throw new IssueError(
-      "issue.ambiguous-identity",
-      `${label} is unknown or ambiguous; capture refuses a guessed dedup. Record a PM triage decision.`,
-    );
-  }
-  return trimmed;
-}
-
-function sha256(text: string): string {
-  return createHash("sha256").update(text, "utf8").digest("hex");
-}
-
-function nowRfc3339(): string {
-  return new Date().toISOString();
-}
-
-/** Length-delimited tuple so field values cannot collide across the join. */
-export function lengthDelimited(parts: readonly string[]): string {
-  return parts.map((part) => `${Buffer.byteLength(part, "utf8")}:${part}`).join("\n");
-}
-
-export function computeIdentityKey(
-  projectId: string,
-  sourceIdentity: string,
-  rootCauseKey: string,
-  acceptanceKey: string,
-): string {
-  const normalized = sourceIdentity.normalize("NFC").trim();
-  return sha256(lengthDelimited([projectId, normalized, rootCauseKey, acceptanceKey]));
-}
+// see packages/engine/src/kernel/contracts.ts — requireSemanticKey, lengthDelimited, computeIdentityKey re-exported above
 
 function parseEvidence(json: string): string[] {
   try {
@@ -501,54 +244,15 @@ export function recordOperation(db: StoreDb, operationId: string, hash: string, 
   ).run(operationId, hash, JSON.stringify(result), at);
 }
 
-/** note: The normalized occurrence identity one observation carries; the remote genesis reuses it. */
-export type OccurrenceColumns = {
-  sourceIdentity: string;
-  rootCauseKey: string;
-  acceptanceKey: string;
-  occurrenceKey: string;
-  sourceKind: string;
-  location: string;
-  observedBehavior: string;
-  evidenceJson: string;
-  discoveredAt: string | null;
-};
-
-/**
- * The normalized occurrence identity columns. Field shape and nonblank rules
- * belong to the payload schema (`issue-payload-schema.ts`); this keeps only the
- * domain's semantic-key quality rule (`unknown`/`?` is a guessed dedup) and the
- * trimming the storage columns carry.
- */
-export function occurrenceColumns(input: OccurrenceInput): OccurrenceColumns {
-  const failures: IssueError[] = [];
-  const semanticKeys: Record<"rootCauseKey" | "acceptanceKey", string> = { rootCauseKey: "", acceptanceKey: "" };
-  for (const label of ["rootCauseKey", "acceptanceKey"] as const) {
-    try {
-      semanticKeys[label] = requireSemanticKey(label, input[label]);
-    } catch (error) {
-      if (!(error instanceof IssueError)) throw error;
-      failures.push(error);
-    }
-  }
-  if (failures.length > 0) {
-    throw Object.assign(
-      new IssueError("issue.ambiguous-identity", failures.map((error) => error.message.replace(/^\[[^\]]+\]\s*/, "")).join("; ")),
-      { details: { causes: failures.map((error) => ({ code: error.code, message: error.message.replace(/^\[[^\]]+\]\s*/, ""), ...error.details })) } },
-    );
-  }
-  return {
-    sourceIdentity: input.sourceIdentity.trim(),
-    rootCauseKey: semanticKeys.rootCauseKey,
-    acceptanceKey: semanticKeys.acceptanceKey,
-    occurrenceKey: input.occurrenceKey.trim(),
-    sourceKind: input.sourceKind.trim(),
-    location: input.location.trim(),
-    observedBehavior: input.observedBehavior.trim(),
-    evidenceJson: JSON.stringify(input.evidence),
-    discoveredAt: input.discoveredAt.trim(),
-  };
+function sha256(text: string): string {
+  return createHash("sha256").update(text, "utf8").digest("hex");
 }
+
+function nowRfc3339(): string {
+  return new Date().toISOString();
+}
+
+// see packages/engine/src/kernel/contracts.ts — OccurrenceColumns and occurrenceColumns re-exported above
 
 type IssueRow = {
   id: string;
@@ -1938,19 +1642,7 @@ export function assertObservedMultiPlanAcceptance(plans: readonly string[], evid
   }
 }
 
-/**
- * note: The deliberate-reopen route one terminal-state refusal names. It is shared so every
- * refusal that must point at reopening states the same registered inputs, and it never presents
- * reopening as the default next step.
- */
-export function terminalReopenRoute(showId: string): string {
-  return (
-    `Inspect the issue with \`mstar issue show --id ${showId}\`. Reopening a terminal issue is a deliberate ` +
-    `change, never a default step: read the registered inputs with \`mstar issue reopen --help\` or ` +
-    `\`mstar schema IssueReopen\`; the reason is that JSON payload's field, supplied with --payload or --file ` +
-    `alongside --actor project-manager and the issue's current revision as --expect.`
-  );
-}
+// see packages/engine/src/kernel/contracts.ts — terminalReopenRoute re-exported above
 
 /**
  * note: The terminal-state transition refusal with its usable next steps, shared by the local
@@ -2547,9 +2239,7 @@ export async function moveIssue(
   return withWrite(context, (handle) => moveIssueOn(handle.db, issueId, input, mutation), issueId);
 }
 
-/** note: The receipt the staged route returns, re-exported so a transport need not import the ledger module. */
-export type { MoveReceipt } from "./cross-authority-move.js";
-type MoveReceipt = import("./cross-authority-move.js").MoveReceipt;
+// see packages/engine/src/kernel/contracts.ts — MoveReceipt re-exported above
 
 /**
  * The milestone-assignment body on a caller-owned handle. The store CAS keeps

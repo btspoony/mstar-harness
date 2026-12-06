@@ -1,0 +1,471 @@
+import { classifyReviewOrAuditRound, isReadOnlyAssignmentRole, WORKFLOW_DELIVERY_KINDS } from "./contracts.js";
+import type { GateResult, ValidationResult } from "./core.js";
+import {
+  DocumentFrontmatterError,
+  extractFrontmatterAndBody,
+  parseDocumentFrontmatterEntries,
+  type FrontmatterAndBody,
+  type FrontmatterEntry,
+} from "./document-frontmatter.js";
+
+export type DocumentKind = "plan" | "assignment" | "sdd-brief" | "pm-acceptance";
+
+export type DocumentFieldType = "string" | "integer" | "list" | "iso-datetime";
+
+/** One schema field row. */
+export type DocumentField = {
+  name: string;
+  type?: DocumentFieldType;
+  enum?: readonly string[];
+  requiredWhen?: (values: Record<string, unknown>) => boolean;
+};
+
+export type DocumentSchema = {
+  kind: DocumentKind;
+  required: readonly DocumentField[];
+  optional: readonly DocumentField[];
+};
+
+const UI_VERIFICATION_MODES = ["visual-e2e", "unit-lint", "N/A"] as const;
+
+function planSchema(): DocumentSchema {
+  return {
+    kind: "plan",
+    required: [
+      { name: "plan_id" },
+      { name: "execution", enum: ["sdd", "inline"] },
+      { name: "working_branch" },
+      { name: "main_worktree_branch" },
+      { name: "delivery_kind", enum: WORKFLOW_DELIVERY_KINDS },
+      { name: "ui_verification_mode", enum: UI_VERIFICATION_MODES },
+      {
+        name: "ui_verification_confirmation",
+        enum: ["owner-confirmed"],
+        requiredWhen: (values) =>
+          values.ui_verification_mode === "visual-e2e" || values.ui_verification_mode === "unit-lint",
+      },
+      { name: "status", enum: ["Todo", "InProgress", "InReview", "Done", "Blocked"] },
+    ],
+    optional: [{ name: "title" }],
+  };
+}
+
+function isReviewOrAuditRound(values: Record<string, unknown>): boolean {
+  return classifyReviewOrAuditRound(
+    typeof values.execute_as === "string" ? values.execute_as : "",
+    typeof values.task_category === "string" ? values.task_category : "",
+  ).roundBounded;
+}
+
+const ROUND_TEXT_FIELDS: Record<string, true> = { task_budget: true, budget: true, return_shape: true };
+
+const ASSIGNMENT_SCHEMA: DocumentSchema = {
+  kind: "assignment",
+  required: [
+    { name: "execute_as" },
+    { name: "delegation" },
+    { name: "task_category" },
+    { name: "budget", requiredWhen: isReviewOrAuditRound },
+    { name: "return_shape", requiredWhen: isReviewOrAuditRound },
+    { name: "task_budget", requiredWhen: (values) => !isReviewOrAuditRound(values) },
+  ],
+  optional: [
+    { name: "execution_mode" },
+    { name: "sdd_implementer_session" },
+    { name: "sdd_dir" },
+    { name: "sdd_context_file" },
+    { name: "skill_presets" },
+    { name: "qc_mode" },
+    { name: "review_package_path" },
+    { name: "qc_report_path" },
+    { name: "who_runs_this_turn" },
+    { name: "primary" },
+    { name: "dev_routing" },
+    { name: "parallelism" },
+    { name: "additional_gates" },
+    { name: "phase_gate_checklist" },
+    { name: "working_branch" },
+    { name: "branch_policy" },
+    { name: "control_harness_root" },
+    { name: "review_cwd" },
+    { name: "review_range" },
+    { name: "diff_basis" },
+    { name: "worktree_path" },
+    { name: "write_domain", enum: ["control", "work"] },
+    { name: "control_write_paths", type: "list" },
+    { name: "main_worktree_branch" },
+    { name: "acceptance_gate" },
+    { name: "acceptance_gate_reason" },
+    { name: "findings_cleanup" },
+    { name: "why_this_agent" },
+    { name: "pm_task_board_coverage" },
+    { name: "roadmap_deferred_scope" },
+    { name: "task" },
+    { name: "inputs" },
+    { name: "severity_bar" },
+    { name: "input_provenance" },
+    { name: "deliverables" },
+    { name: "acceptance_criteria" },
+    { name: "evidence_required" },
+    { name: "constraints" },
+    { name: "effort" },
+    { name: "plan_scope" },
+    { name: "checkpoint_comment_rule" },
+    { name: "why_batching_is_safe" },
+    { name: "scope" },
+    { name: "orchestration_guard" },
+    { name: "plan_path" },
+    { name: "report_format" },
+    { name: "execution_evidence" },
+    { name: "enforcement", enum: ["hard"] },
+    { name: "plan_id" },
+    { name: "iteration_id" },
+    { name: "workflow_id" },
+  ],
+};
+
+const BRIEF_SCHEMA: DocumentSchema = {
+  kind: "sdd-brief",
+  required: [{ name: "plan_id" }, { name: "task", type: "integer" }],
+  optional: [{ name: "files", type: "list" }],
+};
+
+const ACCEPTANCE_SCHEMA: DocumentSchema = {
+  kind: "pm-acceptance",
+  required: [
+    { name: "plan_id" },
+    { name: "gate", enum: ["pm-acceptance"] },
+    { name: "verdict", enum: ["Approve", "Approve with residuals", "Request Changes", "Needs Discussion"] },
+    { name: "generated_at", type: "iso-datetime" },
+  ],
+  optional: [],
+};
+
+let schemas: Record<DocumentKind, DocumentSchema> | undefined;
+
+/** The field table for one document kind: required and optional rows with their enum/type declarations. */
+export function documentSchema(kind: DocumentKind): DocumentSchema {
+  schemas ??= {
+    plan: planSchema(),
+    assignment: ASSIGNMENT_SCHEMA,
+    "sdd-brief": BRIEF_SCHEMA,
+    "pm-acceptance": ACCEPTANCE_SCHEMA,
+  };
+  return schemas[kind];
+}
+
+function violation(severity: ValidationResult["severity"], code: string, message: string, fix?: string): ValidationResult {
+  return { ok: false, severity, code, message, ...(fix !== undefined ? { fix } : {}) };
+}
+
+const ISO_DATETIME_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+
+function isIsoDateTime(value: string): boolean {
+  const match = value.match(ISO_DATETIME_RE);
+  if (match === null) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+  const zone = match[7]!;
+  if (month < 1 || month > 12) return false;
+  const monthLength = [31, year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]!;
+  if (day < 1 || day > monthLength) return false;
+  if (hour > 23 || minute > 59 || second > 59) return false;
+  if (zone !== "Z") {
+    const offsetHour = Number(zone.slice(1, 3));
+    const offsetMinute = Number(zone.slice(4, 6));
+    if (offsetHour > 14 || offsetMinute > 59 || (offsetHour === 14 && offsetMinute > 0)) return false;
+  }
+  return true;
+}
+
+/**
+ * Validate one document's front matter against its kind schema.
+ */
+export function validateDocumentFrontmatter(kind: DocumentKind, content: string, source: string): GateResult {
+  return validateDocumentFrontmatterExtraction(kind, extractFrontmatterAndBody(content), source);
+}
+
+/**
+ * The same schema validation over an already-extracted front-matter block.
+ */
+export function validateDocumentFrontmatterExtraction(
+  kind: DocumentKind,
+  extraction: FrontmatterAndBody,
+  source: string,
+  opts: { entries?: Map<string, FrontmatterEntry> | null; parseError?: DocumentFrontmatterError | null } = {},
+): GateResult {
+  const { frontmatter, fenced } = extraction;
+  const schema = documentSchema(kind);
+  const violations: ValidationResult[] = [];
+  if (!fenced) {
+    return {
+      ok: false,
+      violations: [
+        violation(
+          "high",
+          "document.frontmatter.absent",
+          `${source}:1: no front matter fence \u2014 the document must open with a "---" line closed by a second "---" line`,
+        ),
+      ],
+    };
+  }
+
+  // see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md
+  let entries: Map<string, FrontmatterEntry>;
+  try {
+    if (opts.parseError !== undefined && opts.parseError !== null) throw opts.parseError;
+    entries = opts.entries ?? parseDocumentFrontmatterEntries(frontmatter, source);
+  } catch (error) {
+    if (error instanceof DocumentFrontmatterError) {
+      violations.push(
+        violation(
+          "high",
+          "document.frontmatter.invalid",
+          `${source}:${error.line}: invalid front matter at line ${error.line}: ${error.message}`,
+          error.fix,
+        ),
+      );
+    } else {
+      violations.push(
+        violation("high", "document.frontmatter.invalid", `${source}: invalid front matter: ${(error as Error).message}`),
+      );
+    }
+    return { ok: false, violations };
+  }
+
+  const values: Record<string, unknown> = {};
+  for (const [key, entry] of entries) values[key] = entry.value;
+
+  const known = new Set([...schema.required, ...schema.optional].map((f) => f.name));
+
+  for (const [key, entry] of entries) {
+    if (!known.has(key)) {
+      violations.push(
+        violation(
+          "high",
+          "document.frontmatter.unknown",
+          `${source}:${entry.line}: unknown field ${key} \u2014 not a field of the ${kind} schema`,
+          `remove ${key} or use a known ${kind} field`,
+        ),
+      );
+    }
+  }
+
+  for (const field of schema.required) {
+    // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
+    const required = field.requiredWhen !== undefined ? field.requiredWhen(values) : true;
+    if (!required) continue;
+    if (!entries.has(field.name)) {
+      violations.push(
+        violation(
+          "high",
+          "document.frontmatter.missing",
+          `${source}:1: missing required field ${field.name}`,
+          `add a ${field.name}: line to the front matter`,
+        ),
+      );
+      continue;
+    }
+    const requiredEntry = entries.get(field.name)!;
+    const value = requiredEntry.value;
+    // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
+    if (field.enum === undefined && Array.isArray(value) && value.length > 0) {
+      violations.push(
+        violation(
+          "high",
+          "document.frontmatter.invalid",
+          `${source}:${requiredEntry.line}: invalid ${field.name} \u2014 accepted values: a non-blank scalar, not a list`,
+          `write ${field.name} as a single scalar value`,
+        ),
+      );
+      continue;
+    }
+    if (
+      field.enum === undefined &&
+      typeof value === "object" &&
+      value !== null &&
+      !Array.isArray(value) &&
+      Object.keys(value as object).length > 0
+    ) {
+      violations.push(
+        violation(
+          "high",
+          "document.frontmatter.invalid",
+          `${source}:${requiredEntry.line}: invalid ${field.name} \u2014 accepted values: a non-blank scalar, not a nested map`,
+          `write ${field.name} as a single scalar value`,
+        ),
+      );
+      continue;
+    }
+    // see docs/knowledge/conventions/plan-frontmatter-declarations.md
+    if (field.enum === undefined && requiredEntry.kind === "block-scalar" && !ROUND_TEXT_FIELDS[field.name]) {
+      violations.push(
+        violation(
+          "high",
+          "document.frontmatter.invalid",
+          `${source}:${requiredEntry.line}: invalid ${field.name} \u2014 accepted values: a scalar on the key line, not a block scalar`,
+          `write ${field.name}: <value> on one line`,
+        ),
+      );
+      continue;
+    }
+    let blankOrEmpty: boolean;
+    if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+      blankOrEmpty = String(value).trim() === "";
+    } else if (Array.isArray(value)) {
+      blankOrEmpty = value.length === 0;
+    } else {
+      blankOrEmpty = value === null || Object.keys(value as object).length === 0;
+    }
+    if (
+      !blankOrEmpty &&
+      (field.name === "task_budget" || field.name === "budget" || field.name === "return_shape") &&
+      typeof value === "string" &&
+      value.trim().toLowerCase() === "n/a"
+    ) {
+      blankOrEmpty = true;
+    }
+    if (blankOrEmpty) {
+      violations.push(
+        violation(
+          "high",
+          "document.frontmatter.missing",
+          `${source}:${requiredEntry.line}: missing required field ${field.name}`,
+          `replace the ${field.name}: line with usable content \u2014 adding a second ${field.name} key is refused as a duplicate`,
+        ),
+      );
+    }
+  }
+
+  // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
+  const alreadyReported = new Set(
+    violations.map((v) => v.message.match(/(?:missing required field|invalid) ([A-Za-z_]+)/)?.[1]).filter(Boolean),
+  );
+  for (const field of [...schema.required, ...schema.optional]) {
+    const entry = entries.get(field.name);
+    if (entry === undefined || alreadyReported.has(field.name)) continue;
+    if (field.enum !== undefined && (typeof entry.value !== "string" || !field.enum.includes(entry.value))) {
+      violations.push(
+        violation(
+          "high",
+          "document.frontmatter.invalid",
+          `${source}:${entry.line}: invalid ${field.name} ${JSON.stringify(entry.value)} \u2014 accepted values: ${field.enum.join(" | ")}`,
+          `set ${field.name} to one of: ${field.enum.join(", ")}`,
+        ),
+      );
+      continue;
+    }
+    if (field.type === "integer" && !(typeof entry.value === "number" && Number.isInteger(entry.value))) {
+      violations.push(
+        violation(
+          "high",
+          "document.frontmatter.invalid",
+          `${source}:${entry.line}: invalid ${field.name} ${JSON.stringify(entry.value)} \u2014 accepted values: integer`,
+          `set ${field.name} to an integer`,
+        ),
+      );
+    } else if (field.type === "list" && !Array.isArray(entry.value)) {
+      violations.push(
+        violation(
+          "high",
+          "document.frontmatter.invalid",
+          `${source}:${entry.line}: invalid ${field.name} \u2014 accepted values: a list of paths`,
+          `write ${field.name} as a "- item" block list or a [a, b] flow array`,
+        ),
+      );
+    } else if (field.type === "iso-datetime") {
+      const valid = typeof entry.value === "string" && isIsoDateTime(entry.value);
+      if (!valid) {
+        violations.push(
+          violation(
+            "high",
+            "document.frontmatter.invalid",
+            `${source}:${entry.line}: invalid ${field.name} ${JSON.stringify(entry.value)} \u2014 accepted values: ISO-8601 date-time YYYY-MM-DDTHH:mm:ssZ, optionally with a fractional-seconds part, or with a +HH:mm / -HH:mm offset between -14:00 and +14:00`,
+            `set ${field.name} to an ISO-8601 date-time such as 2026-11-26T08:00:00Z`,
+          ),
+        );
+      }
+    }
+  }
+
+  if (kind === "assignment") {
+    const branchEntry = entries.get("working_branch");
+    const policyEntry = entries.get("branch_policy");
+    // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
+    const branchList = Array.isArray(branchEntry?.value) ? (branchEntry!.value as unknown[]) : null;
+    const hasBranchList =
+      branchList !== null && branchList.length > 0 && branchList.every((item) => typeof item === "string" && item.trim() !== "");
+    const hasBranch =
+      branchEntry !== undefined && (typeof branchEntry.value === "string" ? branchEntry.value.trim() !== "" : branchList !== null);
+    const hasPolicy = policyEntry !== undefined && typeof policyEntry.value === "string" && policyEntry.value.trim() !== "";
+    if (branchList !== null && !hasBranchList) {
+      violations.push(
+        violation(
+          "high",
+          "document.frontmatter.invalid",
+          `${source}:${branchEntry!.line}: invalid working_branch \u2014 accepted values: a non-blank scalar or a flat list of non-blank strings`,
+          "write working_branch as a single scalar or a string list (parallel tracks)",
+        ),
+      );
+    }
+    const worktreeEntry = entries.get("worktree_path");
+    if (Array.isArray(worktreeEntry?.value)) {
+      const worktreeList = worktreeEntry!.value as unknown[];
+      if (!(worktreeList.length > 0 && worktreeList.every((item) => typeof item === "string" && item.trim() !== ""))) {
+        violations.push(
+          violation(
+            "high",
+            "document.frontmatter.invalid",
+            `${source}:${worktreeEntry!.line}: invalid worktree_path \u2014 accepted values: a non-blank scalar or a flat list of non-blank strings`,
+            "write worktree_path as a single scalar or a string list (parallel tracks)",
+          ),
+        );
+      }
+    }
+    if (hasBranch && hasPolicy) {
+      violations.push(
+        violation(
+          "high",
+          "document.frontmatter.invalid",
+          `${source}:${policyEntry!.line}: invalid branch declaration \u2014 accepted values: exactly one of working_branch or branch_policy, not both`,
+          "remove one of working_branch / branch_policy",
+        ),
+      );
+    }
+    const controlWritePaths = entries.get("control_write_paths");
+    const roleValue = entries.get("execute_as")?.value;
+    const role = typeof roleValue === "string" ? roleValue.trim().replace(/^@/, "").split(/\s+/)[0] ?? "" : "";
+    const writable = !isReadOnlyAssignmentRole(role);
+    if (writable && !hasBranch && !hasPolicy) {
+      const line = branchEntry?.line ?? policyEntry?.line ?? 1;
+      violations.push(
+        violation(
+          "high",
+          "document.frontmatter.invalid",
+          `${source}:${line}: invalid branch declaration \u2014 accepted values: exactly one of working_branch or branch_policy; a writable assignment carries one non-empty declaration`,
+          "add exactly one of working_branch or branch_policy with a non-empty value",
+        ),
+      );
+    }
+    if (Array.isArray(controlWritePaths?.value)) {
+      for (const target of controlWritePaths.value) {
+        if (typeof target === "string" && /[*?[\]{}]/.test(target)) {
+          violations.push(
+            violation(
+              "high",
+              "document.frontmatter.invalid",
+              `${source}:${controlWritePaths.line}: invalid control_write_paths entry ${JSON.stringify(target)} \u2014 accepted values: concrete paths, no globs`,
+              "list concrete paths in control_write_paths",
+            ),
+          );
+        }
+      }
+    }
+  }
+
+  return { ok: violations.length === 0, violations };
+}

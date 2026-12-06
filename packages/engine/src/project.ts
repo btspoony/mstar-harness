@@ -1,11 +1,41 @@
 /** see packages/engine/src/project.ts - Engine project module — project layer (conventions: mstar-conventions/references/artifact-storage-paths.md § project layer; project register validator. This module is the only register validator; the register re-hosts the residual entry schema from `status.ts` via import — no copy. Spec sources (each export cites the plan/compass section it enforces): - Register file `projects/<id>/residuals.json` shape `{ entries: { [key]: (ResidualEntry & { source_plan, registered_at, lifecycle_id? })[] } }` ( ) — entries keyed by plan id, each value an ARRAY of entries (v1 `residual_findings[plan-id]` semantics preserved verbatim: a plan may hold 2+ open residuals); entry validation delegates verbatim to `validateResidual` (status.ts), so the severity enum + lifecycle semantics are preserved at the new address. - `_DEFAULT_PROJECT` fallback for project-less flows (compass ruling 2). - Theme-scoped research corpus `projects/<id>/references/`: engine owns `PROJECT_REFERENCES_DIR` + `listProjectReferenceFiles` — directory metadata only (`readdirSync` with `withFileTypes`), never file bodies, never a markdown schema; placement semantics are skills prose, not engine validation. - Project-register consumers: `findingsCleanupGate` (findings-cleanup modes; issue-governance cutover G2a — it consumes the authoritative open issues linked to the plan in `store.db`, never the legacy register) lives HERE. The legacy register rollup (`techDebtRollup`) is deleted (plan QC fix wave FW-5): the register authority is retired and the findings rollup computes from the issue store (`readIssueRollup`), so the register-walking reader had no supported caller left. status.ts no longer imports this module (the former module cycle stays broken). */
-import { readdirSync, type Dirent } from "node:fs";
-import { join } from "node:path";
-import { type GateResult, type Severity, type ValidationResult } from "./core.js";
-import { isPlainObject } from "./coordination-write.js";
 import { createHash } from "node:crypto";
-import { StoreError, type StoreContext, type StoreDb } from "./store-db.js";
-import { assertSafePathComponent } from "./path.js";
+import { type GateResult, type Severity, type ValidationResult } from "./kernel/core.js";
+import { isPlainObject } from "./kernel/coordination-primitives.js";
+import { assertSafePathComponent } from "./kernel/path.js";
+import {
+  BindingError,
+  FindingsEvidenceError,
+  PROJECT_REFERENCES_DIR,
+  PROJECT_REGISTER_FILE,
+  ProjectError,
+  _DEFAULT_PROJECT,
+  contractViolation as violation,
+  listProjectReferenceFiles,
+  normalizeSeverity,
+  validateProjectRegister,
+  validateResidual,
+  type BindingErrorCode,
+  type FindingsCleanupMode,
+  type FindingsEvidenceCode,
+  type ProjectBinding,
+  type ProjectBindingMutation,
+  type ProjectBindingRead,
+  type ProjectBindingReceipt,
+  type ProjectBindingTarget,
+  type ProjectErrorCode,
+  type ProjectIdentity,
+  type ProjectIdentityLifecycle,
+  type ProjectMutation,
+  type ProjectPatch,
+  type ProjectReceipt,
+  type ProjectRegisterDoc,
+  type ProjectRegisterEntry,
+  type ProjectRegisterInput,
+  type ResidualEntry,
+  type StoreContext,
+  type StoreDb,
+} from "./kernel/contracts.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
 import {
   openCollaborationStore,
@@ -14,143 +44,37 @@ import {
   withCollaborationWrite,
   type CollaborationObservation,
 } from "./collaboration-store.js";
-import {
-  normalizeSeverity,
-  validateResidual,
-  type ResidualEntry,
-} from "./status.js";
+import { StoreError } from "./store-db.js";
 
-/** Theme-scoped research directory name inside `projects/<id>/`. */
-export const PROJECT_REFERENCES_DIR = "references";
-
-/** Project register file name inside `projects/<id>/` (). */
-export const PROJECT_REGISTER_FILE = "residuals.json";
-
-/** Fallback project id for project-less flows ( — compass ruling 2). */
-export const _DEFAULT_PROJECT = "_default";
-
-
-/** One register entry: the v1 residual entry verbatim + register provenance. */
-export type ProjectRegisterEntry = ResidualEntry & {
-  source_plan: string;
-  registered_at: string;
-  lifecycle_id?: string;
+export {
+  BindingError,
+  FindingsEvidenceError,
+  PROJECT_REFERENCES_DIR,
+  PROJECT_REGISTER_FILE,
+  ProjectError,
+  _DEFAULT_PROJECT,
+  listProjectReferenceFiles,
+  validateProjectRegister,
+  type BindingErrorCode,
+  type FindingsCleanupMode,
+  type FindingsEvidenceCode,
+  type ProjectBinding,
+  type ProjectBindingMutation,
+  type ProjectBindingRead,
+  type ProjectBindingReceipt,
+  type ProjectBindingTarget,
+  type ProjectErrorCode,
+  type ProjectIdentity,
+  type ProjectIdentityLifecycle,
+  type ProjectMutation,
+  type ProjectPatch,
+  type ProjectReceipt,
+  type ProjectRegisterDoc,
+  type ProjectRegisterEntry,
+  type ProjectRegisterInput,
 };
 
-/**
- * Register document shape (`projects/<id>/residuals.json`(;
- * `entries` keyed by plan id, each value an ARRAY of
- * register entries — v1 `residual_findings[plan-id] = entries[]`
- * multi-finding semantics preserved verbatim (a plan can hold 2+ open
- * residuals). `migration_notes[]` (the old single-entry collapse record)
- * is gone: no entries are ever skipped.
- */
-export type ProjectRegisterDoc = {
-  entries?: Record<string, ProjectRegisterEntry[]>;
-  [key: string]: unknown;
-};
-
-
-/** Findings cleanup policy mirror of Assignment `Findings cleanup`. */
-export type FindingsCleanupMode = "zero-residual" | "allow-residual";
-
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-
-function violation(severity: Severity, code: string, message: string, fix?: string): ValidationResult {
-  return { ok: false, severity, code, message, fix };
-}
-
-function validateNonEmptyString(
-  violations: ValidationResult[],
-  value: unknown,
-  field: string,
-  missingCode: string,
-  invalidCode: string,
-): void {
-  if (value === undefined) {
-    violations.push(violation("high", missingCode, `missing required field: ${field}`));
-  } else if (typeof value !== "string" || value.trim() === "") {
-    violations.push(violation("medium", invalidCode, `${field} must be a non-empty string`));
-  }
-}
-
-/**
- * Validate a project register document (`projects/<id>/residuals.json`,
- *  `{ entries: { [key]: entry[] } }` keyed by
- * plan id, each value an ARRAY of entries (v1 `residual_findings[plan-id]`
- * multi-finding semantics preserved — a plan may hold 2+ open residuals).
- * Each entry is validated by the v1 `validateResidual` verbatim (severity
- * enum + lifecycle semantics preserved — the register re-hosts, never
- * copies) plus the register provenance fields `source_plan` (must match its
- * entries key) and `registered_at` (YYYY-MM-DD), and the optional
- * `lifecycle_id`.
- */
-export function validateProjectRegister(doc: unknown): GateResult {
-  const violations: ValidationResult[] = [];
-  if (!isPlainObject(doc)) {
-    return {
-      ok: false,
-      violations: [violation("high", "project.register.invalid", "project register must be an object")],
-    };
-  }
-
-  if (doc.entries === undefined) {
-    violations.push(violation("high", "project.register.missing-entries", "missing required field: entries"));
-  } else if (!isPlainObject(doc.entries)) {
-    violations.push(violation("high", "project.register.invalid-entries", "entries must be an object keyed by plan id"));
-  } else {
-    for (const [key, entries] of Object.entries(doc.entries)) {
-      if (key.trim() === "") {
-        violations.push(violation("medium", "project.register.invalid-key", "entries keys must be non-empty plan ids"));
-      }
-      if (!Array.isArray(entries)) {
-        violations.push(
-          violation(
-            "high",
-            "project.register.invalid-entry-list",
-            `entries[${JSON.stringify(key)}] must be an array of residual entries (one entry per residual; v1 multi-finding semantics)`,
-          ),
-        );
-        continue;
-      }
-      for (const entry of entries) {
- // Residual entry shape/semantics verbatim (severity enum + lifecycle
- // states — the register re-hosts them at the new address).
-        violations.push(...validateResidual(entry).violations);
-        if (!isPlainObject(entry)) continue;
-
-        validateNonEmptyString(
-          violations,
-          entry.source_plan,
-          "source_plan",
-          "project.register.missing-source-plan",
-          "project.register.invalid-source-plan",
-        );
-        if (entry.registered_at === undefined) {
-          violations.push(violation("high", "project.register.missing-registered-at", "missing required field: registered_at"));
-        } else if (typeof entry.registered_at !== "string" || !DATE_RE.test(entry.registered_at)) {
-          violations.push(violation("medium", "project.register.invalid-registered-at", "registered_at must be YYYY-MM-DD"));
-        }
-        if (entry.lifecycle_id !== undefined && (typeof entry.lifecycle_id !== "string" || entry.lifecycle_id.trim() === "")) {
-          violations.push(violation("medium", "project.register.invalid-lifecycle-id", "lifecycle_id must be a non-empty string"));
-        }
- // The register is keyed by plan id (), so a mismatched
- // source_plan is corrupted provenance.
-        if (typeof entry.source_plan === "string" && entry.source_plan.trim() !== "" && entry.source_plan !== key) {
-          violations.push(
-            violation(
-              "medium",
-              "project.register.mismatched-source-plan",
-              `source_plan ${JSON.stringify(entry.source_plan)} does not match the entries key ${JSON.stringify(key)} \u2014 entries are keyed by plan id`,
-            ),
-          );
-        }
-      }
-    }
-  }
-
-  return { ok: violations.length === 0, violations };
-}
+// see packages/engine/src/kernel/contracts.ts — PROJECT_REFERENCES_DIR, PROJECT_REGISTER_FILE, _DEFAULT_PROJECT, validateProjectRegister re-exported above
 
 /**
  * The collaboration read contract types are owned by `collaboration-store.ts`
@@ -268,38 +192,12 @@ export async function findingsCleanupGate(
   return { ...decision, collaboration: observation };
 }
 
-/**
- * The two named findings-evidence refusals (contract §Operator commands and
- * refusals): the required scope was not fully proved, or the preflight
- * observation no longer applies.
- */
-export type FindingsEvidenceCode = "collaboration.observation-incomplete" | "collaboration.observation-stale";
-
-/**
- * A findings decision could not be re-proved against current scope. `details`
- * names the scope and both snapshots, so the caller repeats the same gate
- * against current scope instead of retrying the stale one.
- */
-export class FindingsEvidenceError extends Error {
-  readonly code: FindingsEvidenceCode;
-  readonly details: Record<string, unknown>;
-
-  constructor(code: FindingsEvidenceCode, message: string, details: Record<string, unknown> = {}) {
-    super(`[${code}] ${message}`);
-    this.name = "FindingsEvidenceError";
-    this.code = code;
-    this.details = details;
-  }
-}
+// see packages/engine/src/kernel/contracts.ts — FindingsEvidenceError, listProjectReferenceFiles, BindingError, ProjectBinding* re-exported above
 
 /**
  * The pre-commit applicability re-sample of one findings decision: the complete
  * observation a gate decided on must still name the same plan scope, authority
- * stamp and revision. The recorded evidence is untrusted input here (a stored
- * completion record is re-read, not re-observed), so a scope this repo cannot
- * re-observe refuses as `observation-incomplete`; a moved lane refuses as
- * `observation-stale` and names both snapshots. The evidence itself is never
- * rewritten — the caller repeats the same gate against current scope.
+ * stamp and revision.
  */
 export async function assertPlanFindingsCurrent(
   context: StoreContext,
@@ -351,108 +249,6 @@ export async function assertPlanFindingsCurrent(
     );
   }
 }
-
-/**
- * List theme-scoped research files under `<projectDir>/references/`
- * (compass ruling 1): top-level
- * files plus files exactly one subdirectory deep; deeper nesting ignored;
- * directories never listed; regular files only (`Dirent.isFile()`). Returns
- * paths relative to the references root with `/` separators, sorted by code
- * unit. Strays named exactly `residuals.json` at the references **root**
- * are excluded — project-layer filenames are never research rows. `projectDir` is the **per-project** directory (the caller
- * resolves `join(resolveProjectDir(startDir), projectId)`; `_DEFAULT_PROJECT`
- * is the fallback id), never the projects root. Missing or unreadable
- * `references/` → `[]`; never throws; never opens a file body.
- */
-export function listProjectReferenceFiles(projectDir: string): string[] {
-  const root = join(projectDir, PROJECT_REFERENCES_DIR);
-  let entries: Dirent[];
-  try {
-    entries = readdirSync(root, { withFileTypes: true });
-  } catch {
-    return [];
-  }
-  const files: string[] = [];
-  for (const entry of entries) {
-    if (entry.name === PROJECT_REGISTER_FILE) continue;
-    if (entry.isFile()) {
-      files.push(entry.name);
-    } else if (entry.isDirectory()) {
-      let nested: Dirent[];
-      try {
-        nested = readdirSync(join(root, entry.name), { withFileTypes: true });
-      } catch {
-        continue; // unreadable subdirectory contributes nothing
-      }
-      for (const child of nested) {
-        if (child.isFile()) files.push(`${entry.name}/${child.name}`);
-      }
-    }
-  }
-  return files.sort();
-}
-
-// ---------------------------------------------------------------------------
-// Provider correspondence (binding-config plan Task 5)
-// ---------------------------------------------------------------------------
-
-/** Refusal vocabulary for the project↔provider correspondence. */
-export type BindingErrorCode =
-  | "linear.project-unregistered"
-  | "linear.rebind-refused"
-  | "linear.binding-invalid"
-  | "linear.binding-absent"
-  | "linear.revision-conflict"
-  | "linear.binding-conflict"
-  | "store.operation-conflict"
-  | "store.not-active";
-
-export class BindingError extends Error {
-  readonly code: BindingErrorCode;
-
-  constructor(code: BindingErrorCode, message: string) {
-    super(`[${code}] ${message}`);
-    this.name = "BindingError";
-    this.code = code;
-  }
-}
-
-/** One stored correspondence row (`project_bindings`, migration 15). */
-export type ProjectBinding = {
-  projectId: string;
-  provider: string;
-  workspace: string;
-  team: string;
-  /** The external project this store project mirrors. */
-  remoteProject: string;
-  revision: number;
-  updatedAt: string;
-};
-
-/** What the caller supplies: the connection facts come from `.mstarc`. */
-export type ProjectBindingTarget = {
-  provider: string;
-  workspace: string;
-  team: string;
-  remoteProject: string;
-};
-
-export type ProjectBindingMutation = { operationId: string; expectedStoreRevision?: number };
-
-/** `bound` or a NAMED absence — never a silent null. */
-export type ProjectBindingRead =
-  | { kind: "bound"; binding: ProjectBinding }
-  | { kind: "absent"; code: "linear.binding-absent"; message: string };
-
-export type ProjectBindingReceipt = {
-  projectId: string;
-  provider: string;
-  remoteProject: string;
-  revision: number;
-  storeRevision: number;
-  /** False when the identical pair was already recorded (the no-op success). */
-  changed: boolean;
-};
 
 function bindingWrite<T>(context: StoreContext, fn: (db: StoreDb) => T): Promise<T> {
   return withCollaborationWrite(context, (handle) => fn(handle.db));
@@ -654,55 +450,7 @@ export function bindProject(
   });
 }
 
-export type ProjectIdentityLifecycle = "active" | "archived" | "superseded";
-
-/** One collaboration project identity row. */
-export type ProjectIdentity = {
-  projectId: string;
-  title: string;
-  description: string | null;
-  relativePath: string | null;
-  lifecycle: ProjectIdentityLifecycle;
-  revision: number;
-  registeredAt: string | null;
-  updatedAt: string | null;
-  sourceHash: string | null;
-};
-
-export type ProjectRegisterInput = {
-  projectId: string;
-  title: string;
-  description?: string | null;
-  relativePath?: string;
-};
-
-export type ProjectPatch = {
-  title?: string;
-  description?: string | null;
-  lifecycle?: ProjectIdentityLifecycle;
-};
-
-export type ProjectMutation = { operationId: string; expectedStoreRevision?: number };
-
-export type ProjectReceipt = { projectId: string; revision: number; changed: boolean; storeRevision: number };
-
-export type ProjectErrorCode =
-  | "project.invalid-input"
-  | "project.conflict"
-  | "project.not-found"
-  | "project.revision-conflict"
-  | "store.not-active"
-  | "store.operation-conflict";
-
-export class ProjectError extends Error {
-  readonly code: ProjectErrorCode;
-
-  constructor(code: ProjectErrorCode, message: string) {
-    super(`[${code}] ${message}`);
-    this.name = "ProjectError";
-    this.code = code;
-  }
-}
+// see packages/engine/src/kernel/contracts.ts — ProjectError, ProjectIdentity* re-exported above
 
 function projectRow(db: StoreDb, projectId: string): ProjectIdentity | null {
   const row = db

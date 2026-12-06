@@ -12,22 +12,47 @@
  * `coordination-envelope.ts` for the migration side, and the coordinator
  * binding is written by `execution-session.ts`.
  */
-import { execFileSync, spawnSync } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
-import { closeSync, existsSync, fstatSync, openSync, readFileSync, readdirSync, statSync, unlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
-import { type ValidationResult } from "./core.js";
+import { type ValidationResult } from "./kernel/core.js";
 import {
   CoordinationError,
+  PERSIST_PAYLOAD_CONTRACTS,
   canonicalTarget,
   isNonEmptyString,
   isPlainObject,
+  persistPayloadContracts,
   type PlanProgress,
   type PlanPrepareConfig,
   type CompletionEvidence,
   type DeliveryResultInput,
-} from "./coordination-write.js";
+} from "./kernel/coordination-primitives.js";
+import {
+  gitIsAncestor,
+  gitObjectExists,
+  gitPatchId,
+  gitRead,
+  readMainWorktree,
+  type MainWorktreeInfo,
+} from "./kernel/git-probe.js";
+import {
+  assertSafePathComponent,
+  canonicalizeNearestExisting,
+  resolveHarnessDir,
+  resolvePlanDir,
+  resolveProcessHarnessDir,
+  resolveSddDir,
+  resolveWorkflowDir,
+} from "./kernel/path.js";
+import {
+  StoreError,
+  rowPlanIds,
+  type CoordinationRole,
+  type PlanCoordinationOperation,
+  type ResidualInput,
+  type WorkflowSnapshot,
+} from "./kernel/contracts.js";
 
 import {
   type IntentContext,
@@ -41,82 +66,30 @@ import {
   gitProof,
   deliveryDiverged,
   deliveryUnresolved,
-  type CoordinationRole,
   type EvidencePathRef,
   type DeliveryAnchors,
 } from "./coordination-transitions.js";
-import {
-  assertSafePathComponent,
-  canonicalizeNearestExisting,
-  resolveHarnessDir,
-  resolvePlanDir,
-  resolveSddDir,
-  resolveWorkflowDir,
-} from "./path.js";
-import { readMainWorktree, type MainWorktreeInfo } from "./worktree.js";
-import { rowPlanIds } from "./status.js";
-import { StoreError } from "./store-db.js";
 import { readGitInputPin, verifyGitInputPin, type GitInputPin } from "./git-input-pin.js";
-import {
-  type CaptureInput,
-  type ClosureEvidence,
-  type TerminalDisposition,
-} from "./issue.js";
 import {
   DERIVED_PHASE_CODE,
   consultDeliveryEvidence,
   deliveryBranchOf,
   readWorkflowSnapshot,
   stableJson,
-  type WorkflowSnapshot,
 } from "./workflow.js";
-import { MSTAR_REVIEW_V1_PAYLOAD_SCHEMA } from "./qcreview-schema.js";
 
-/**
- * Persist payload contracts are owned by their validating domains. `json` is
- * intentionally syntax-only: arbitrary JSON has no domain validator; use the
- * review kind for governed documents.
- *
- * Published as BOTH a value (`PERSIST_PAYLOAD_CONTRACTS`) and a callable
- * (`persistPayloadContracts`); `packages/commands` reads it inside command
- * construction. The retired `status`/`snapshot` kinds — the file execution
- * route's transports — no longer appear here.
- */
-export const PERSIST_PAYLOAD_CONTRACTS = {
-  review: { schema: MSTAR_REVIEW_V1_PAYLOAD_SCHEMA, validation: "mstar.review/v1" },
-  json: {
-    schema: null,
-    validation: "parse-only",
-    reason: "Arbitrary JSON has no declared domain shape.",
-    alternative: "Use review for governed artifacts.",
-  },
-} as const;
-
-export function persistPayloadContracts(): typeof PERSIST_PAYLOAD_CONTRACTS {
-  return PERSIST_PAYLOAD_CONTRACTS;
-}
-
-/* ------------------------------------------------------------------------ *
- * § Types — public surface
- * ------------------------------------------------------------------------ */
-
-/**
- * Re-exported from the storage layer because this module is the public entry
- * point for the scoped writers: callers catch `CoordinationError` and branch
- * on its `code` without importing the storage layer directly.
- */
-export { CoordinationError };
-
-/** The sole plan coordinator identity. */
-export type { CoordinationRole };
-
-export type ResidualInput = Omit<CaptureInput, "projectId">;
-export type PlanCoordinationOperation =
-  | { kind: "prepare"; config?: PlanPrepareConfig }
-  | { kind: "progress"; progress: PlanProgress }
-  | { kind: "residual-add"; entries: ResidualInput[] }
-  | { kind: "residual-close"; issueId: string; disposition: TerminalDisposition; evidence: ClosureEvidence; expectedIssueRevision: number }
-  | { kind: "complete"; evidence: CompletionEvidence; delivery?: DeliveryResultInput };
+export {
+  CoordinationError,
+  PERSIST_PAYLOAD_CONTRACTS,
+  gitIsAncestor,
+  gitObjectExists,
+  gitRead,
+  persistPayloadContracts,
+  resolveProcessHarnessDir,
+  type CoordinationRole,
+  type PlanCoordinationOperation,
+  type ResidualInput,
+};
 
 
 const SNAPSHOT_FILE = "snapshot.json";
@@ -168,46 +141,7 @@ function isWithin(parent: string, child: string): boolean {
   return child === parent || child.startsWith(parent.endsWith(sep) ? parent : `${parent}${sep}`);
 }
 
-/**
- * The process-wide harness root (spec §C1): resolved from the **main**
- * worktree's root, never from the checkout the process happens to sit in.
- * This is the fix for the process-root bug — a process inside a linked
- * worktree must not resolve the worktree's own `.mstar`.
- *
- * Returns `null` when no harness root is resolvable (the unscoped CLI keeps
- * its existing non-Git fallback). Throws `coordination.not-in-git` when the
- * cwd is provably a linked checkout (a `.git` **file**) whose main worktree
- * cannot be read — falling back to local artifacts there is exactly the bug.
- */
-export function resolveProcessHarnessDir(cwd: string = process.cwd(), harnessDir?: string): string | null {
-  if (isNonEmptyString(harnessDir)) return resolve(cwd, harnessDir);
-  const start = resolve(cwd);
-  const main: MainWorktreeInfo | null = readMainWorktree(start);
-  if (main !== null) return resolveHarnessDir(main.root);
-  for (let dir = start; ;) {
-    let linked = false;
-    try {
-      const marker = statSync(join(dir, ".git"));
-      // Stop at the nearest independent repository, not its enclosing checkout.
-      if (marker.isDirectory()) return resolveHarnessDir(start, { localProbe: true, workspaceRoot: dir });
-      linked = marker.isFile();
-    } catch (error) {
-      const code = errorCode(error);
-      if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
-    }
-    if (linked) {
-      throw new CoordinationError(
-        "coordination.not-in-git",
-        "`mstar path resolve`; pass its `controlHarnessDir` where the command takes a control root. The linked checkout's main worktree cannot be read.",
-        { cwd: start, marker: join(dir, ".git") },
-      );
-    }
-    const parent = dirname(dir);
-    if (parent === dir) break;
-    dir = parent;
-  }
-  return resolveHarnessDir(start);
-}
+// see packages/engine/src/kernel/path.ts — resolveProcessHarnessDir moved to kernel/path.ts and re-exported above
 
 /* ------------------------------------------------------------------------ *
  * § Intent resolution (S2): trusted root, associated target
@@ -676,178 +610,7 @@ const UNFINISHED_GIT_OPERATIONS: ReadonlyArray<readonly [string, string]> = [
 
 export type GitCheckout = { head: string; clean: boolean; operation: string | undefined };
 
-/**
- * How long one read-only Git read may take. The snapshot write lock waits 30s,
- * so a `git` that never answers (a stalled filesystem, a contended lock) has to
- * give up well short of it rather than hold the row for the whole budget.
- */
-const GIT_READ_TIMEOUT_MS = 10_000;
-/**
- * Small git reads (refs, cherry lists, status) fit comfortably below this; the
- * one unbounded read — a delivery range's diff — streams through a temp file in
- * `gitPatchId` instead, so no buffer size can turn into a hard refusal.
- */
-const GIT_READ_MAX_BUFFER = 16 * 1024 * 1024;
-
-
-/**
- * One own property of an unknown thrown value, read without asserting a shape.
- */
-function propertyOf(value: unknown, key: string): unknown {
-  if (typeof value !== "object" || value === null) return undefined;
-  return Object.entries(value).find(([name]) => name === key)?.[1];
-}
-
-/**
- * The environment could not answer a Git read — a missing or non-executable
- * `git`, or a read that outlived its timeout. That says nothing about whether a
- * branch merged or diverged, so it is refused as its own failure instead of
- * being reported as repository state (spec §E — nothing is repaired by
- * guessing).
- */
-function gitUnavailable(cwd: string, args: readonly string[], error: unknown): CoordinationError {
-  const code = propertyOf(error, "code");
-  const signal = propertyOf(error, "signal");
-  const message = propertyOf(error, "message");
-  const timedOut = code === "ETIMEDOUT";
-  const cause = timedOut
-    ? `git did not answer within ${GIT_READ_TIMEOUT_MS}ms${typeof signal === "string" ? ` (${signal})` : ""}`
-    : typeof code === "string"
-      ? code
-      : typeof message === "string"
-        ? message
-        : String(error);
-  return new CoordinationError(
-    "coordination.git-unavailable",
-    "Git state cannot be read. Inspect workflow registration with mstar status validate. Git availability requires a readable checkout.",
-    { path: cwd, command: `git ${args.join(" ")}`, cause },
-  );
-}
-
-/**
- * The scratch file `gitPatchId` streams the delivery diff through could not be
- * created. The obstacle is the process `TMPDIR`, not the repository, so the
- * cause names that write and the setting to move rather than the checkout
- * sentence `gitUnavailable` states — an operator sent to "repair the checkout"
- * would never find it.
- */
-function gitScratchUnavailable(scratch: string, error: unknown): CoordinationError {
-  const code = propertyOf(error, "code");
-  return new CoordinationError(
-    "coordination.git-scratch-unavailable",
-    `Git state cannot be read: the delivery diff could not be written to its scratch file ${scratch}` +
-      `${typeof code === "string" ? ` (${code})` : ""}. Point TMPDIR at a writable directory, then retry the close.`,
-    { path: scratch, cause: typeof code === "string" ? code : String(error) },
-  );
-}
-
-/** The raw read; `gitRead` is its trimmed form, `stdin` is how a diff reaches `patch-id`. */
-function gitPipe(cwd: string, args: readonly string[], stdin?: string): string | undefined {
-  try {
-    return execFileSync("git", ["-C", cwd, ...args], {
-      stdio: [stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"],
-      input: stdin,
-      encoding: "utf8",
-      timeout: GIT_READ_TIMEOUT_MS,
-      maxBuffer: GIT_READ_MAX_BUFFER,
-    });
-  } catch (error) {
-    if (typeof propertyOf(error, "status") === "number") return undefined;
-    throw gitUnavailable(cwd, args, error);
-  }
-}
-
-/**
- * One read-only `git` read. Every argument is a separate argv entry, so branch
- * names, worktree paths and revisions never reach a shell.
- *
- * A non-zero exit is the repository answering — no such object, not an
- * ancestor, not a worktree — and resolves to `undefined`. An error without an
- * exit status means `git` itself never answered, which is refused rather than
- * folded into `undefined` (see `gitUnavailable`).
- *
- * DB proofs run before SQLite ownership. Final synchronous, read-only Git
- * identity/branch/status probes at commit retain actual checkout facts without
- * file-byte witnesses; they never await or take a harness lock.
- */
-export function gitRead(cwd: string, args: readonly string[]): string | undefined {
-  return gitPipe(cwd, args)?.trim();
-}
-
-export function gitObjectExists(cwd: string, sha: string): boolean {
-  return gitRead(cwd, ["cat-file", "-e", `${sha}^{commit}`]) !== undefined;
-}
-
-/** `git merge-base --is-ancestor`: the repository's own answer, never a heuristic. */
-export function gitIsAncestor(cwd: string, ancestor: string, descendant: string): boolean {
-  return gitRead(cwd, ["merge-base", "--is-ancestor", ancestor, descendant]) !== undefined;
-}
-
-/**
- * `git patch-id --stable` over one diff range: the content hash a cherry-pick,
- * rebase or squash keeps even though its commit id changes. `undefined` when the
- * range has no diff or Git cannot read it. The diff reaches `patch-id` on stdin,
- * so no revision, path or byte ever becomes part of a command line.
- */
-function gitPatchId(cwd: string, from: string, to: string): string | undefined {
-  // The diff streams to a temp file and `patch-id` reads it back from disk: a
-  // large delivery must still prove itself, and no in-memory cap is allowed to
-  // become the reason a close refuses. Same failure shape as `gitPipe`: the
-  // repository answering with a non-zero exit is `undefined`, git never
-  // answering is `gitUnavailable` — while a scratch file that cannot be created
-  // is neither, and names the environment setting that blocked it.
-  const scratch = join(tmpdir(), `mstar-patchid-${process.pid}-${randomUUID()}`);
-  // The scratch write is the first thing this proof does, and its failure is
-  // the environment's `TMPDIR` rather than the repository: it is refused as
-  // such, before the read try below, whose own catch keeps stating Git's.
-  let diffFd: number | undefined;
-  try {
-    diffFd = openSync(scratch, "w+");
-  } catch (error) {
-    throw gitScratchUnavailable(scratch, error);
-  }
-  try {
-    const diff = spawnSync("git", ["-C", cwd, "diff", "--no-color", "--no-ext-diff", from, to], {
-      stdio: ["ignore", diffFd, "pipe"],
-      encoding: "utf8",
-      timeout: GIT_READ_TIMEOUT_MS,
-    });
-    if (diff.error !== undefined) throw gitUnavailable(cwd, ["diff", from, to], diff.error);
-    if (diff.status !== 0) return undefined;
-    if (fstatSync(diffFd).size === 0) return undefined;
-    closeSync(diffFd);
-    diffFd = undefined;
-    const patchFd = openSync(scratch, "r");
-    try {
-      const id = spawnSync("git", ["-C", cwd, "patch-id", "--stable"], {
-        stdio: [patchFd, "pipe", "pipe"],
-        encoding: "utf8",
-        timeout: GIT_READ_TIMEOUT_MS,
-      });
-      if (id.error !== undefined) throw gitUnavailable(cwd, ["patch-id", "--stable"], id.error);
-      const first = id.status === 0 ? id.stdout.trim().split(" ")[0] : undefined;
-      return isNonEmptyString(first) ? first : undefined;
-    } finally {
-      closeSync(patchFd);
-    }
-  } catch (error) {
-    if (error instanceof Error && error.name === "CoordinationError") throw error;
-    throw gitUnavailable(cwd, ["diff", from, to], error);
-  } finally {
-    if (diffFd !== undefined) {
-      try {
-        closeSync(diffFd);
-      } catch {
-        /* already closed */
-      }
-    }
-    try {
-      unlinkSync(scratch);
-    } catch {
-      /* best-effort scratch cleanup */
-    }
-  }
-}
+// see packages/engine/src/kernel/git-probe.ts — gitPipe/gitRead/gitObjectExists/gitIsAncestor/gitPatchId moved to kernel/git-probe.ts
 
 /** `undefined` when `path` is not a readable Git worktree. */
 function gitCheckout(path: string): GitCheckout | undefined {

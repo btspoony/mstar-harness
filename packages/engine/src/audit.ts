@@ -17,8 +17,19 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, type Dirent } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import type { GateResult, ValidationResult } from "./core.js";
-import { resolveReviewRunDir, type ReviewRunLevel } from "./path.js";
+import type { GateResult, ValidationResult } from "./kernel/core.js";
+import { resolveReviewRunDir, type ReviewRunLevel } from "./kernel/path.js";
+import {
+  CI_IAC_LEAK_SHAPES,
+  NEVER_COMMIT_FILENAMES,
+  VALUE_PATTERNS,
+  WHOLE_MATCH_PATTERNS,
+  buildLineStarts,
+  lineAt,
+  redactSecrets,
+  type RedactResult,
+  type SecretFinding,
+} from "./kernel/redaction.js";
 
 function violation(severity: ValidationResult["severity"], code: string, message: string, fix?: string): ValidationResult {
   return { ok: false, severity, code, message, fix };
@@ -60,266 +71,17 @@ export const AUDIT_CATEGORIES = [
 ] as const;
 export type AuditCategory = (typeof AUDIT_CATEGORIES)[number];
 
-// ---------------------------------------------------------------------------
-// Secret redaction — mstar-audit Hard Rule 4
-// ---------------------------------------------------------------------------
+/** Secret redaction re-exports. see packages/engine/src/kernel/redaction.ts */
 
-/** A redacted credential occurrence: 1-based line + credential type. */
-export type SecretFinding = { line: number; type: string };
-
-/** Result of `redactSecrets`: redacted text + the findings summary. */
-export type RedactResult = { text: string; findings: SecretFinding[] };
-
-/**
- * Whole-match credential patterns — the match is fully replaced. Patterns
- * are deliberately conservative (prefixed signatures + minimum lengths) to
- * avoid false positives (mstar-audit Hard Rule 4: reference file:line and
- * credential type only, never the value). Exported as the D-2 SSOT: both
- * `redactSecrets` and `scanSecrets` share this one table, so reviewers can
- * reconcile against exactly what the engine scans. Extending it only ever
- * ADDS detections for consumers of either reader — existing-pattern
- * behavior of the dsh audit seam (`validateAuditDoc`) stays byte-identical.
- */
-export const WHOLE_MATCH_PATTERNS: readonly { type: string; re: RegExp }[] = [
-  // the whole PEM/OpenSSH block (header through END marker) is
- // one credential — redacting only the header left the base64 body raw.
- // [\s\S] (not `.`) spans newlines; single alternation keeps it linear.
-  { type: "private-key", re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g },
-  { type: "aws-access-key", re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g },
-  { type: "github-token", re: /\bgh[pousr]_[A-Za-z0-9]{36,}\b/g },
- // Fine-grained PATs: github_pat_<22 alnum>_<59 alnum>. A flat floor on the
- // combined tail stays conservative without encoding GitHub's split lengths.
-  { type: "github-pat", re: /\bgithub_pat_[A-Za-z0-9_]{40,}\b/g },
- // Stripe secret keys: sk_live_<24+ alnum>. Test-mode keys (sk_test_) are
- // deliberately NOT flagged — they hold no production authority.
-  { type: "stripe-live-key", re: /\bsk_live_[A-Za-z0-9]{16,}\b/g },
-  { type: "slack-token", re: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g },
- // Segments are capped ({10,1024}) so a dot-less run of eyJ-prefixed text
- // cannot backtrack quadratically — per-start work is bounded, keeping the
- // whole scan linear. 1024 chars covers ES/RS-family signatures (RS256
- // ~342 chars); only oversized exotic JWTs fall outside.
-  { type: "jwt", re: /\beyJ[A-Za-z0-9_-]{10,1024}\.[A-Za-z0-9_-]{10,1024}\.[A-Za-z0-9_-]{10,1024}\b/g },
-  { type: "api-secret-key", re: /\bsk-[A-Za-z0-9-]{20,}\b/g },
-];
-
-/**
- * Key-value assignment patterns — for redaction the key name is preserved
- * and only the value is replaced. Value minimum lengths (8 quoted / 16
- * unquoted) keep the scan conservative (`token: x` and `password: 1234`
- * are not flagged). Keys may carry optional quotes (JSON/YAML
- * `"password": "..."`), which are preserved in the replacement: group 1 =
- * optional open quote, group 3 = optional close quote, group 4 = separator,
- * group 5 = value (dropped). Exported as part of the D-2 SSOT — shared by
- * `redactSecrets` and `scanSecrets`.
- */
-export const VALUE_PATTERNS: readonly { typeOf: (key: string) => string; re: RegExp }[] = [
-  {
-    typeOf: (key) =>
-      key
-        .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
-        .toLowerCase()
-        .replace(/[_-]+/g, "-"),
-    re: /(["']?)\b(password|passwd|api[_-]?key|access[_-]?token|auth[_-]?token|secret|token)\b(["']?)(\s*[:=]\s*)("[^"\n]{8,}"|'[^'\n]{8,}'|[A-Za-z0-9_./+\-=]{16,})/gi,
-  },
-];
-
-/**
- * Never-commit filename patterns (security-review.md §6): a file whose name
- * matches should not be committed regardless of content — `.env*`, `*.pem`,
- * `*.key`, `id_rsa`-family, plus named credential stores. All patterns are
- * matched against the path BASENAME, never the full path.
- */
-export const NEVER_COMMIT_FILENAMES: readonly { type: string; re: RegExp }[] = [
- // `.env*` glob semantics: basename STARTS with ".env" — covers `.env`,
- // `.env.production`, `.envrc`; does NOT flag `foo.env` / `config.env`.
-  { type: "env-file", re: /^\.env/i },
-  { type: "private-key-file", re: /\.(?:pem|key)$/i },
-  { type: "ssh-private-key-file", re: /^id_(?:rsa|ed25519|ecdsa|dsa)$/ },
-  { type: "credentials-json", re: /^credentials\.json$/i },
-  { type: "service-account-json", re: /^service-account\.json$/i },
-  { type: "git-credentials", re: /^\.?git-credentials$/i },
-];
-
-/**
- * CI/IaC credential-leak shapes (security-review.md §6). Each entry is one
- * deterministic line shape; match groups feed the finding message. All
- * shapes are additive on top of the pattern tables above and never capture
- * secret VALUES into findings (Hard Rule 4) — only file:line + type.
- */
-export const CI_IAC_LEAK_SHAPES: readonly { kind: string; description: string; re: RegExp }[] = [
- // GitHub Actions plaintext `env:` assignment of a secret-looking var:
- // `env: API_TOKEN="literal"` — literals carry no `${{ }}` interpolation.
-  {
-    kind: "actions-plaintext-env",
-    description: 'GitHub Actions env assignment with plaintext literal',
-    re: /^\s*(?:-\s+)?env:\s*[A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|KEY)[A-Z0-9_]*\s*[:=]\s*["']?[A-Za-z0-9_/+=-]{8,}["']?\s*$/,
-  },
- // `echo ${{ secrets.X }}` / `printf` exposure: piping a context secret to
- // stdout can land in build logs (masking is best-effort).
-  {
-    kind: "actions-secret-echo",
-    description: 'echo of a GitHub Actions secrets context value',
-    re: /\becho\b[^#\n]*\$\{\{\s*secrets\.[A-Za-z0-9_]+\s*\}\}/,
-  },
- // Dockerfile ENV/ARG whose NAME looks like a credential: values bake into
- // image layers even when the build arg intent was injection at build time.
-  {
-    kind: "dockerfile-credential-env",
-    description: 'Dockerfile ENV/ARG with credential-looking name',
-    re: /^\s*(?:ENV|ARG)\s+[A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|APIKEY|API_KEY|ACCESS_KEY|PRIVATE_KEY)[A-Z0-9_]*\b/i,
-  },
- // Terraform hardcoded password: `password = "literal"` in any block.
-  {
-    kind: "terraform-hardcoded-password",
-    description: 'Terraform hardcoded password attribute',
-    re: /^\s*password\s*=\s*"[^$\{][^"]*"\s*$/,
-  },
-];
-
-/**
- * Line-number lookup via precomputed line-start offsets: O(n) to build once,
- * O(log n) per query — `redactSecrets` calls it once per match, so the total
- * stays linear instead of O(matches × text length).
- */
-function buildLineStarts(text: string): number[] {
-  const starts = [0];
-  for (let i = 0; i < text.length; i++) {
-    if (text[i] === "\n") starts.push(i + 1);
-  }
-  return starts;
-}
-
-function lineAt(starts: number[], index: number): number {
-  let lo = 0;
-  let hi = starts.length - 1;
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >> 1;
-    if (starts[mid] <= index) lo = mid;
-    else hi = mid - 1;
-  }
-  return lo + 1;
-}
-
-/** Start offset of the line containing `index` (binary search over the
- * same precomputed offsets `lineAt` uses). */
-function lineStartOf(text: string, index: number): number {
-  return text.lastIndexOf("\n", index - 1) + 1;
-}
-
-/**
- * Scan text for credential patterns and replace every occurrence with a
- * `[REDACTED <type>@<line> in <file>]` marker (file omitted when `filePath`
- * is not provided), per mstar-audit Hard Rule 4. Newlines are preserved so
- * line numbers stay stable. Returns the redacted text plus a deduplicated,
- * line-sorted findings summary (`{ line, type }`).
- */
-export function redactSecrets(text: string, filePath?: string): RedactResult {
- // simplify: single linear scan (line starts precomputed once, O(n) build and O(log n) per lookup; the JWT whole-match pattern bounds its segments ({10,1024}) so per-position backtracking stays constant), upgrade: precompute per-pattern match tables if a scan ever shows up in a redaction profile.
-  const starts = buildLineStarts(text);
-  const marker = (type: string, index: number) =>
-    `[REDACTED ${type}@${lineAt(starts, index)}${filePath === undefined ? "" : ` in ${filePath}`}]`;
-
- // One span per regex match over the ORIGINAL text: {start, end} plus the
- // precomputed replacement. Every table feeds the same list so overlaps are
- // merged before any replacement is applied — applying ORIGINAL lengths
- // against already-modified text corrupted output . `priority`
- // breaks exact ties (same start AND end): the CI/IaC span wins over the
- // value span over the whole-match span — a bare `password = "…"` line
- // keeps the Terraform shape, matching what scanSecrets reports for it.
-  type RedactSpan = { start: number; end: number; priority: number; text: string; type: string };
-  const spans: RedactSpan[] = [];
-
-  for (const pattern of WHOLE_MATCH_PATTERNS) {
-    for (const match of text.matchAll(pattern.re)) {
-      if (match.index === undefined) continue;
-      spans.push({
-        start: match.index,
-        end: match.index + match[0].length,
-        priority: 0,
-        text: marker(pattern.type, match.index),
-        type: pattern.type,
-      });
-    }
-  }
-  for (const pattern of VALUE_PATTERNS) {
-    for (const match of text.matchAll(pattern.re)) {
-      if (match.index === undefined) continue;
-      const type = pattern.typeOf(match[2]);
- // match[1]/match[3] = optional key quotes, match[4] = separator —
- // all preserved; the value (match[5]) is dropped and replaced by the
- // marker.
-      const replacement = `${match[1]}${match[2]}${match[3]}${match[4]}${marker(type, match.index)}`;
-      spans.push({ start: match.index, end: match.index + match[0].length, priority: 1, text: replacement, type });
-    }
-  }
-  // the CI/IaC shapes are part of the scan contract, so the
- // redactor consumes them too — a finding shape that can be detected must
- // never survive redaction with its value intact. These shapes are
- // LINE-scoped (matched against one line at a time by `scanSecrets`), so
- // here each match is replaced up to its line end; leading indentation is
- // preserved. Additive on top of the two tables above, so every whole-
- // match/value match still lands exactly as before (the dsh audit seam
- // keeps its pre-existing behavior for those outcomes).
-  for (const shape of CI_IAC_LEAK_SHAPES) {
- // 'm' flag : the ^/$ anchors are line-scoped — a shape must
- // fire on ANY line of a multi-line evidence text, not only at the
- // string edges.
-    const lineScoped = new RegExp(shape.re.source, shape.re.ignoreCase ? "gim" : "gm");
-    for (const match of text.matchAll(lineScoped)) {
-      if (match.index === undefined) continue;
- // Each regex above anchors at a line start — replace through
- // end-of-line. Clamping at the line end also keeps a `\s*$`-swallowed
- // trailing newline out of the replacement, so line structure stays
- // intact.
-      const lineEnd = text.indexOf("\n", match.index);
-      const end = lineEnd === -1 ? text.length : lineEnd;
-      spans.push({
-        start: match.index,
-        end,
-        priority: 2,
-        text: `${" ".repeat(match.index - lineStartOf(text, match.index))}${marker(shape.kind, match.index)}`,
-        type: shape.kind,
-      });
-    }
-  }
-
- // Merge overlapping spans: sort by start asc, end desc (longer first),
- // priority desc (the exact-tie order above). Each overlap group keeps its
- // LONGEST span — nested whole-match/value matches inside a PEM block or
- // an env line are absorbed by the outer span. Deterministic: a tie in
- // start resolves to the longer span; an exact tie to the higher priority.
- // Dropped spans produce no finding — their marker never appears in the
- // output.
-  spans.sort((a, b) => a.start - b.start || b.end - a.end || b.priority - a.priority);
-  const merged: RedactSpan[] = [];
-  let groupMaxEnd = -1;
-  let best: RedactSpan | null = null;
-  for (const span of spans) {
-    if (span.start < groupMaxEnd) {
-      if (groupMaxEnd < span.end) groupMaxEnd = span.end;
-      if (span.end - span.start > best!.end - best!.start) best = span;
-    } else {
-      if (best !== null) merged.push(best);
-      groupMaxEnd = span.end;
-      best = span;
-    }
-  }
-  if (best !== null) merged.push(best);
-
- // Apply from the end so earlier indices stay valid in the original text.
-  let out = text;
-  for (let i = merged.length - 1; i >= 0; i--) {
-    const r = merged[i];
-    out = out.slice(0, r.start) + r.text + out.slice(r.end);
-  }
-
-  const findings: SecretFinding[] = merged.map((r) => ({ line: lineAt(starts, r.start), type: r.type }));
-  const deduped = new Map<string, SecretFinding>();
-  for (const f of findings) deduped.set(`${f.line}:${f.type}`, f);
-  const sorted = [...deduped.values()].sort((a, b) => a.line - b.line || a.type.localeCompare(b.type));
-
-  return { text: out, findings: sorted };
-}
+export {
+  CI_IAC_LEAK_SHAPES,
+  NEVER_COMMIT_FILENAMES,
+  VALUE_PATTERNS,
+  WHOLE_MATCH_PATTERNS,
+  redactSecrets,
+  type RedactResult,
+  type SecretFinding,
+};
 
 // ---------------------------------------------------------------------------
 // Secret scanning — mstar-audit security-review.md §6 (deterministic static

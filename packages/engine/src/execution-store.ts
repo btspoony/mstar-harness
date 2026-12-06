@@ -50,7 +50,18 @@ import {
   type CoordinationErrorCode,
   type RowCoordination,
 } from "./coordination-write.js";
-import type { DeliveryRoute } from "./execution-coordination.js";
+import {
+  ExecutionError,
+  type DeliveryRoute,
+  type ExecutionCaller,
+  type ExecutionContext,
+  type ExecutionErrorCode,
+  type ExecutionKind,
+  type ExecutionMutation,
+  type ExecutionSessionRef,
+  type ExecutionToken,
+  type ExecutionTransaction,
+} from "./kernel/contracts.js";
 import { storedCoordinationViolations } from "./coordination-transitions.js";
 import { resolveWorkflowDir } from "./path.js";
 import {
@@ -106,81 +117,16 @@ import {
  * wrong-authority-store and stale-epoch cases); the `execution.*` codes are this
  * domain's own namespace.
  */
-export type ExecutionErrorCode =
-  | "execution.not-active"
-  | "execution.not-empty"
-  | "execution.reentrant"
-  | "execution.token-invalid"
-  | "execution.token-kind"
-  | "execution.scope-mismatch"
-  | "execution.stale-token"
-  | "execution.session-unavailable"
-  | "execution.canonical-value"
-  | "execution.operation-conflict"
-  | "execution.lease-held"
-  | "execution.partial-effect"
-  | "execution.migration-conflict"
-  | "execution.adoption-refused"
-  | "execution.header-revision-conflict"
-  | "execution.adoption-invalid"
-  | "execution.delivery-declaration-required"
-  | "execution.workflow-skip-unmatched"
-  | "execution.compass-skip-unmatched"
-  | "execution.composite-not-found"
-  | "execution.composite-not-abandonable"
-  | "collaboration.unreadable"
-  // `workflow.reopen` eligibility refusals: one code per documented reason, so a
-  // caller branches on the exact refusal instead of parsing the message.
-  | "workflow.reopen-completed"
-  | "workflow.reopen-not-terminal"
-  | "workflow.reopen-retired-anchor"
-  // `workflow.discard` refusals: one code per documented reason (plan
-  // section "Discard contract"). `workflow.discard-unknown` is the transactional
-  // caller's, because the pure validator only sees an existing header.
-  // see packages/commands/src/families/workflow.ts
-  | "workflow.discard-not-terminal"
-  | "workflow.discard-promotion-missing"
-  | "workflow.discard-composite-open"
-  | "workflow.discard-unknown"
-  // The narrow terminal-safe `workflow evidence --reason` repair: one code, with
-  // `details.cause` naming which disposition refused it.
-  // see packages/engine/src/execution-discard.ts
-  | "workflow.evidence-terminal-refused"
-  | "collaboration.operation-partial"
-  | "store.not-active"
-  | "store.stale-epoch"
-  // The store-upgrade importer's gate for the retired integration model: an
-  // ACTIVE iteration registered under `branch.integration` refuses the import.
-  // see docs/specs/architecture/store-authority.md
-  | "store.upgrade-active-integration-workflow";
-
-/**
- * Typed refusal with an actionable, stable code. `details` is the
- * machine-readable half: the field facts the refusal names plus the contract's
- * `recovery` sidecar (`RecoveryDetails`), so a consumer never has to parse the
- * prose to learn what was withheld and which decision is still open.
- */
-export class ExecutionError extends Error {
-  readonly code: ExecutionErrorCode;
-  readonly details?: Record<string, unknown>;
-
-  constructor(code: ExecutionErrorCode, message: string, details?: Record<string, unknown>) {
-    super(`[${code}] ${message}`);
-    this.name = "ExecutionError";
-    this.code = code;
-    this.details = details;
-  }
-}
-
-/** Versioned coordinator-owned execution records. */
-export type ExecutionKind = "root" | "workflow" | "plan" | "session" | "integration-lease" | "input";
-export type ExecutionToken = string & { readonly __executionToken: unique symbol };
-export type ExecutionSessionRef = {
-  storeId: string;
-  epoch: number;
-  workflowId: string;
-  role: "coordinator";
-  sessionId: string;
+export {
+  ExecutionError,
+  type ExecutionCaller,
+  type ExecutionContext,
+  type ExecutionErrorCode,
+  type ExecutionKind,
+  type ExecutionMutation,
+  type ExecutionSessionRef,
+  type ExecutionToken,
+  type ExecutionTransaction,
 };
 
 /** Recovery outcome and commit boundary carried by an execution action. */
@@ -265,26 +211,12 @@ export type ExecutionState = {
  * acquisition), NEVER from model request JSON — a caller-written role string
  * authorizes nothing.
  */
-export type ExecutionCaller = {
-  sessionId: string;
-  role: "coordinator";
-  workflowId: string;
-};
-
-/** §3: a domain call's context — the addressed store plus the trusted caller. */
-export type ExecutionContext = StoreContext & { caller: ExecutionCaller };
-
 /**
  * §3 the per-call envelope of ONE domain mutation: the operation id that makes
  * an identical retry a replay, the session reference the caller claims (an
  * identity the store revalidates, never a bearer credential) and the CAS token
  * the caller read. The addressed record is added by the verb that takes it.
  */
-export type ExecutionMutation = {
-  operationId: string;
-  session: ExecutionSessionRef;
-  expected: ExecutionToken;
-};
 
 /**
  * §3: the committed result of a domain operation. `data`/`token` describe the
@@ -1214,15 +1146,6 @@ function readExecutionGraph(db: StoreDb, store: StoreIdentity, meta: ExecutionMe
  * store's only reentrancy primitive — there is no filesystem lock.
  */
 const ownedTransactions = new AsyncLocalStorage<ReadonlySet<string>>();
-
-/** What a transition or read body may address — the owned handle plus the store identity it read. */
-export type ExecutionTransaction = {
-  db: StoreDb;
-  storeId: string;
-  epoch: number;
-  /** `execution_meta` as read inside this transaction; `authorityState` still applies. */
-  execution: ExecutionMeta;
-};
 
 /**
  * §4.1 one transaction per accepted domain operation: open one handle,

@@ -23,93 +23,31 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { closeSync, existsSync, fstatSync, fsyncSync, linkSync, lstatSync, openSync, readSync, statSync, unlinkSync } from "node:fs";
 import type { Stats } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
-import { resolveProcessHarnessDir } from "./coordination.js";
-import { readDeclaredNodeFloor, warnUncheckableNodeFloor } from "./core.js";
+import {
+  nowRfc3339,
+  StoreError,
+  type ExecutionAuthorityState,
+  type ExecutionMeta,
+  type StoreContext,
+  type StoreDb,
+  type StoreErrorCode,
+} from "./kernel/contracts.js";
+import { readDeclaredNodeFloor, warnUncheckableNodeFloor } from "./kernel/core.js";
+import { resolveProcessHarnessDir, storeDbPath } from "./kernel/path.js";
 
 /** Default bounded wait for a competing writer before a visible refusal. */
 const DEFAULT_BUSY_TIMEOUT_MS = 5000;
 
-/** Stable refusal codes (contract §5). `store.already-exists` is the
- * create-only initializer's refusal for an existing store - never reuse
- * `store.not-initialized` for a store that is already on disk. */
-export type StoreErrorCode =
-  | "store.runtime-unsupported"
-  | "store.not-initialized"
-  | "store.already-exists"
-  | "store.schema-unsupported"
-  | "store.schema-drift"
-  | "store.corrupt"
-  | "store.busy"
-  | "store.upgrade-attestation-missing"
-  | "store.upgrade-active-integration-workflow"
-  | "store.upgrade-sync-run-open"
-  | "store.upgrade-composite-open"
-  | "store.upgrade-state-changed"
-  | "store.upgrade-staged-record-missing"
-  | "store.upgrade-staged-record-malformed"
-  | "store.upgrade-staged-record-inconsistent"
-  | "store.upgrade-staged-manifest-missing"
-  // The file-route guards below refuse through this boundary too: the control
-  // harness's ACTIVE execution authority retires the root/snapshot/session file
-  // route (primary spec §4.3), and that refusal is a store-authority verdict -
-  // not a `coordination.*` scoped-writer refusal and not a payload error.
-  | "execution.direct-write-refused"
-  | "execution.consumer-not-ready"
-  | "execution.workflow-identity-mismatch"
-  | "store.stale-epoch"
-  | "store.not-active"
-  | "store.publication-failed"
-  | "store.publication-barrier-failed"
-  | "store.created-handle-failed"
-  | "store.upgrade-dsh-source-refused"
-  | "store.upgrade-dsh-ack-unmatched"
-  | "store.upgrade-dsh-failed"
-  | "collaboration.not-initialized"
-  | "collaboration.not-active"
-  | "collaboration.upgrade-required"
-  | "collaboration.mode-unavailable"
-  | "collaboration.operation-partial"
-  | "issue.move-in-progress"
-  | "collaboration.move-phase-invalid"
-  | "collaboration.move-destination-occupied"
-  | "collaboration.unreadable"
-  | "collaboration.stale-binding"
-  | "collaboration.observation-incomplete"
-  | "collaboration.observation-stale"
-  | "remote.input-invalid"
-  | "remote.scope-mismatch"
-  | "remote.denied"
-  | "remote.revoked"
-  | "remote.unsafe-fidelity"
-  | "remote.unavailable"
-  | "remote.operation-conflict"
-  | "remote.intent-not-found"
-  | "remote.dispatch-refused"
-  | "remote.effect-pending"
-  | "remote.effect-mismatch"
-  | "migration.output-exists"
-  | "migration.publish-failed"
-  | "collaboration.cutover-required"
-  | "collaboration.restore-legacy-catalog"
-  | "catalog.duplicate"
-  | "collaboration.cutover-conflict"
-  | "collaboration.cutover-not-quiescent"
-  | "collaboration.cutover-unconfirmed"
-  | "collaboration.backup-incomplete"
-  | "store.attestation-invalid";
-
-/** Typed refusal with an actionable, stable code and optional machine facts. */
-export class StoreError extends Error {
-  readonly code: StoreErrorCode;
-  details?: Record<string, unknown>;
-
-  constructor(code: StoreErrorCode, message: string, details?: Record<string, unknown>) {
-    super(`[${code}] ${message}`);
-    this.name = "StoreError";
-    this.code = code;
-    if (details !== undefined) this.details = details;
-  }
-}
+export {
+  StoreError,
+  nowRfc3339,
+  storeDbPath,
+  type ExecutionAuthorityState,
+  type ExecutionMeta,
+  type StoreContext,
+  type StoreDb,
+  type StoreErrorCode,
+};
 
 // ---------------------------------------------------------------------------
 // Runtime boundary - detect Bun before its emulated Node version (§8)
@@ -187,17 +125,6 @@ export function assertStoreRuntimeSupported(info: StoreRuntimeInfo = detectStore
 // Lazy driver acquisition - node:sqlite only, in-process, no transport
 // ---------------------------------------------------------------------------
 
-/** Minimal structural view of the synchronous driver used by the store. */
-export interface StoreDb {
-  exec(sql: string): void;
-  prepare(sql: string): {
-    run(...params: unknown[]): unknown;
-    get(...params: unknown[]): unknown;
-    all(...params: unknown[]): unknown[];
-  };
-  close(): void;
-}
-
 type SqliteModule = {
   DatabaseSync: new (path: string, options?: { readOnly?: boolean }) => StoreDb;
 };
@@ -243,14 +170,7 @@ function loadSqliteDriverSync(): SqliteModule {
   }
 }
 
-/** The caller's selected harness root, not a process-discovery starting address.
- * Process/FILE callers discover through `resolveProcessHarnessDir` first; its
- * explicit override keeps even a missing or empty selected root authoritative. */
-export function storeDbPath(context: { harnessDir: string }): string {
-  if (!context?.harnessDir) throw new StoreError("store.corrupt", "StoreContext.harnessDir is required");
-  const root = resolve(context.harnessDir);
-  return join(resolveProcessHarnessDir(root, root) ?? root, "store.db");
-}
+// see packages/engine/src/kernel/path.ts — storeDbPath moved to kernel/path.ts and re-exported above
 
 /** SQLite's `busy_timeout` is a signed 32-bit millisecond count. */
 const MAX_BUSY_TIMEOUT_MS = 2147483647;
@@ -958,9 +878,7 @@ export function migrationChecksum(migration: Migration): string {
   return createHash("sha256").update(migration.sql, "utf8").digest("hex");
 }
 
-export function nowRfc3339(): string {
-  return new Date().toISOString();
-}
+// see packages/engine/src/kernel/contracts.ts — nowRfc3339 re-exported from kernel/contracts.ts
 
 export type AppliedMigration = { version: number; name: string; checksum: string };
 
@@ -1398,40 +1316,7 @@ function readStoreMeta(db: StoreDb): StoreMeta {
 // Public interface (contract §5)
 // ---------------------------------------------------------------------------
 
-/** Selected harness directory; process callers resolve discovery before
- * constructing this context. FILE guards separately discover from targets. */
-export type StoreContext = {
-  harnessDir: string;
-  /**
-   * The caller's own checkout root, when known. Tracked results (`specs` /
-   * `knowledge`) follow the branch the caller has checked out; without it the
-   * catalog falls back to the process harness (correct for a primary
-   * checkout, wrong for a linked worktree).
-   */
-  checkoutRoot?: string;
-};
-
-/**
- * Execution-domain authority state (primary spec §2.1). This is its own
- * namespace: the collaboration lane has its own authority state, so an
- * active collaboration authority is NOT an active execution authority.
- *
- * The execution authority is coordinator-only: migration 9 removed the
- * plan-PM session rows and the per-plan `execution_leases` table, so nothing
- * here reads or writes a second seat's identity or a per-plan claim.
- */
-export type ExecutionAuthorityState = "legacy" | "staged" | "active";
-
-/** The `execution_meta` singleton (id = 1) as read from a migrated store. */
-export type ExecutionMeta = {
-  protocolVersion: number;
-  authorityState: ExecutionAuthorityState;
-  revision: number;
-  /** Imported root timestamp; the row-creation instant until a root is imported. */
-  rootUpdatedAt: string;
-  manifestId: string | null;
-  activatedAt: string | null;
-};
+// see packages/engine/src/kernel/contracts.ts — StoreContext, ExecutionAuthorityState, ExecutionMeta re-exported from kernel/contracts.ts
 
 /** Names of the execution tables present in the store (one query, no DDL). */
 function presentExecutionTables(db: StoreDb): string[] {

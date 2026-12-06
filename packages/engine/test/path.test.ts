@@ -59,6 +59,23 @@ import type { ReviewRunLevel } from "../src/path.js";
 import { readJson } from "../src/core.js";
 import { parseMstarc } from "../src/mstarc.js";
 import { initializeStore, openStore, resolveProcessHarnessDir } from "../src/index.js";
+import {
+  resolveProcessHarnessDir as resolveKernelProcessHarnessDir,
+  storeDbPath as kernelStoreDbPath,
+} from "../src/kernel/path.js";
+import {
+  ISSUE_KINDS,
+  SWITCHED_NOT_PRESENTED_SQL,
+  StoreError,
+  TERMINAL_DISPOSITIONS,
+  classifyReviewOrAuditRound,
+  computeIdentityKey,
+  requireSemanticKey,
+  terminalReopenRoute,
+  validateResidual,
+} from "../src/kernel/contracts.js";
+import * as kernelBarrel from "../src/kernel/index.js";
+import { analyzeEngineDeps } from "../../../scripts/lint-engine-deps.js";
 import { readProjectIdentity } from "../src/project.js";
 import { readStoreAuthority } from "../src/store-db.js";
 import { ensureCollaborationAuthority } from "../src/store-activation.js";
@@ -2035,6 +2052,51 @@ describe("assignmentSourceHomes (compass D14)", () => {
     expect(homes[1]!.root).toBe(resolveIterationDir(harnessDir));
     expect(homes[2]!.root).toBe(resolveWorkflowDir(harnessDir, { harnessDir }));
     expect(homes[0]!.root).toBe(join(resolve(harnessDir), "sdd"));
+  });
+});
+
+describe("kernel/path, kernel/contracts, and kernel boundary invariants", () => {
+  test("kernel/path resolveProcessHarnessDir resolves main worktree from linked worktree and storeDbPath resolves store.db", () => {
+    const base = tmpRoot("kernel-path-proc-");
+    const repo = join(base, "repo");
+    const wt = join(base, "wt");
+    mkdirSync(join(repo, ".mstar"), { recursive: true });
+    gitRepo(repo);
+    git(["worktree", "add", "-b", "wt-branch", wt], repo);
+
+    expect(resolveKernelProcessHarnessDir(wt)).toBe(join(repo, ".mstar"));
+    expect(kernelStoreDbPath({ harnessDir: join(repo, ".mstar") })).toBe(join(repo, ".mstar", "store.db"));
+    expect(() => kernelStoreDbPath({ harnessDir: "" })).toThrow(StoreError);
+  });
+
+  test("kernel/contracts exposes shared contracts and pure helpers without domain imports", () => {
+    expect(ISSUE_KINDS).toContain("bug");
+    expect(TERMINAL_DISPOSITIONS).toContain("resolved");
+    expect(SWITCHED_NOT_PRESENTED_SQL).toContain("issue_moves");
+    expect(terminalReopenRoute("ISS-1")).toContain("ISS-1");
+
+    const keyA = computeIdentityKey("proj", "src-id", "rc-1", "ac-1");
+    const keyB = computeIdentityKey("proj", "src-id", "rc-1", "ac-1");
+    expect(keyA).toBe(keyB);
+    expect(() => requireSemanticKey("rootCauseKey", "unknown")).toThrow();
+    expect(() => requireSemanticKey("rootCauseKey", "?")).toThrow();
+
+    expect(classifyReviewOrAuditRound("@QC-Specialist-2 (lens)", "logic").roundBounded).toBe(true);
+    expect(classifyReviewOrAuditRound("fullstack-dev", "audit").roundBounded).toBe(true);
+    expect(classifyReviewOrAuditRound("fullstack-dev", "logic").roundBounded).toBe(false);
+
+    const badResidual = validateResidual({});
+    expect(badResidual.ok).toBe(false);
+    expect(kernelBarrel.resolveProcessHarnessDir).toBe(resolveKernelProcessHarnessDir);
+  });
+
+  test("kernel/ has zero outward imports and zero layered SCC cycles", () => {
+    const repoRoot = findRepoRoot();
+    const report = analyzeEngineDeps(repoRoot);
+    const kernelViolations = report.violations.filter(
+      (v) => v.kind === "kernel-outward-import" || v.kind === "scc-cycle",
+    );
+    expect(kernelViolations).toEqual([]);
   });
 });
 
