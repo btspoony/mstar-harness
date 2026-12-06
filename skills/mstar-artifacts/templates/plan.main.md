@@ -94,17 +94,16 @@ Reuse unaffected evidence with its original range and applicability; do not repe
 
 ### Visual-evidence alternative (frontend plan, `ui_verification_mode: visual-e2e`)
 
-The plan's final task runs on the commit the PR will ship: before initial publication it completes without a PR, and an invalidating push on an existing PR recaptures on that head:
+The plan's final task runs on the accepted source head — the commit review and acceptance observe — and completes without a PR; a later push or finalized head is the publisher's handoff below:
 
 - [ ] Build and serve the changed surface locally and deterministically.
 - [ ] Run each named scenario; screenshot a simple display, record a short video for a flow.
 - [ ] Record per scenario build/ref, command, viewport/theme, expected result, actual result, outcome (`passed | failed | blocked`), artifact path.
 - [ ] Upload once to a **fresh** carrier issue pinned to the PR repository and keep only the URLs its body read-back shows (`gh issue create -R <owner/repo> --attach`; `gh issue view -R <owner/repo> --json body`); captures exclude secrets, credentials, and personal data.
 - [ ] Prepare the PR body's `## Visual evidence` section from those verified URLs; this plus the records above completes the task — no PR or pending upload is required.
-- [ ] Reconcile the accepted head with the first publishable head before opening the PR: unchanged build inputs keep the original capture with recorded applicability; changed inputs recapture the affected scenarios in a fresh carrier (canonical § Head handoff).
 - [ ] A failing or indeterminate scenario is a finding or `Blocked`, never a silent downgrade to `unit-lint`.
 
-Delivery tail (after the PR exists): publish, verify the URLs, close the carrier, delete local artifacts — sequence, owner and recovery → `mstar-phase-gates/references/ui-verification-mode.md`.
+Publisher actions (sequence, owner and recovery → `mstar-phase-gates/references/ui-verification-mode.md`): before PR creation reconcile the accepted capture ref with the first publishable head — unchanged build inputs keep the original capture with recorded applicability, changed inputs recapture affected scenarios in a fresh carrier; after publication verify each URL, close the used and superseded carriers, then delete local artifacts.
 
 ## Plan self-review (PM before locked)
 
