@@ -35,7 +35,6 @@ type RunResult = {
   status: number | null; signal: string | null; stdout: string; stderr: string;
   timedOut: boolean; overflowed: boolean; cancelled: boolean; cleanupUnknown: boolean; termination?: ProcessTermination; error?: string;
   processGroup?: number;
-  pid?: number;
 };
 
 function violation(code: string, message: string, fix: string): ValidationResult {
@@ -97,7 +96,7 @@ function runProcess(file: string, args: readonly string[], cwd: string, timeoutM
     signal?.removeEventListener("abort", onAbort);
     child.stdout?.destroy();
     child.stderr?.destroy();
-    resolve({ status, signal: sig, stdout, stderr, timedOut, overflowed, cancelled, cleanupUnknown, ...(termination === undefined ? {} : { termination }), ...(error === undefined ? {} : { error }), ...(platform !== "win32" && child.pid !== undefined ? { processGroup: child.pid } : {}), ...(child.pid !== undefined ? { pid: child.pid } : {}) });
+    resolve({ status, signal: sig, stdout, stderr, timedOut, overflowed, cancelled, cleanupUnknown, ...(termination === undefined ? {} : { termination }), ...(error === undefined ? {} : { error }), ...(platform !== "win32" && child.pid !== undefined ? { processGroup: child.pid } : {}) });
   };
   const onAbort = (): void => {
     cancelled = true;
@@ -172,22 +171,7 @@ function shellQuote(value: string): string {
   return /^[A-Za-z0-9_@%+,./:=-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
 }
 
-function quotePath(value: string, platform: NodeJS.Platform): string {
-  // Windows recovery commands run in cmd.exe: double quotes, and Windows paths
-  // cannot contain a double quote.
-  return platform === "win32" ? `"${value}"` : shellQuote(value);
-}
 
-function windowsHasDescendants(pid: number): boolean {
-  const script = `$root=${pid}; $queue=[System.Collections.Generic.Queue[int]]::new(); $queue.Enqueue($root); $found=@(); while($queue.Count -gt 0){ $p=$queue.Dequeue(); $kids=Get-CimInstance Win32_Process -Filter "ParentProcessId=$p"; foreach($k in $kids){ $found += [int]$k.ProcessId; $queue.Enqueue([int]$k.ProcessId) } }; if($found.Count -gt 0){ Write-Output ($found -join ',') }`;
-  try {
-    const found = execFileSync("powershell.exe", ["-NoProfile", "-Command", script], { encoding: "utf8", windowsHide: true, timeout: gitProbeTimeoutMs() });
-    return found.trim() !== "";
-  } catch {
-    // An unavailable or failed query cannot prove the tree ended.
-    return true;
-  }
-}
 
 /** Validate only the delivered PR head tree; intermediate commits are not publication gates. */
 export async function deliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTreeOptions = {}): Promise<GateResult> {
@@ -218,6 +202,13 @@ export async function deliveryTreeCheckWithPlatform(input: DeliveryTreeInput, op
 }
 
 async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTreeOptions, platform: NodeJS.Platform): Promise<GateResult> {
+  if (platform === "win32") {
+    return gate([violation(
+      "worktree.delivery.platform-unsupported",
+      "the final-tree delivery check cannot prove Windows process-tree cleanup",
+      "Run the final-tree check from a POSIX runner, or verify and clean the temporary checkout manually on Windows.",
+    )]);
+  }
   const repo = input.repo ?? "";
   const head = input.head ?? "";
   const testCommand = input.testCommand ?? "";
@@ -267,7 +258,7 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
         violation(
           "worktree.delivery.cleanup-failed",
           `worktree add ended after its leader exited, so process-group cleanup is unproven; temporary checkout ${checkout} was preserved`,
-          `Inspect and terminate any surviving processes of worktree add manually, then run git -C ${quotePath(repo, platform)} worktree remove --force ${quotePath(checkout, platform)} and delete ${quotePath(temp, platform)}. This check never signals a possibly reused process group.`,
+          `Inspect and terminate any surviving processes of worktree add manually, then run git -C ${shellQuote(repo)} worktree remove --force ${shellQuote(checkout)} and delete ${shellQuote(temp)}. This check never signals a possibly reused process group.`,
         ),
       ]);
     }
@@ -296,18 +287,7 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
         violation(
           "worktree.delivery.cleanup-failed",
           `final command ended after its leader exited, so process-group cleanup is unproven; temporary checkout ${checkout} was preserved`,
-          `Inspect and terminate any surviving processes of the final command manually, then run git -C ${quotePath(repo, platform)} worktree remove --force ${quotePath(checkout, platform)} and delete ${quotePath(temp, platform)}. This check never signals a possibly reused process group.`,
-        ),
-      ]);
-    }
-    if (platform === "win32" && run.pid !== undefined && run.status !== null && run.signal === null && !run.cancelled && !run.timedOut && !run.overflowed && run.error === undefined && windowsHasDescendants(run.pid)) {
-      preserveCheckout = true;
-      return gate([
-        ...outcome,
-        violation(
-          "worktree.delivery.cleanup-failed",
-          `Windows normal close left descendant processes or the descendant probe failed; temporary checkout ${checkout} was preserved`,
-          `Inspect and terminate the command's descendants manually, then run git -C ${quotePath(repo, platform)} worktree remove --force ${quotePath(checkout, platform)} and delete ${quotePath(temp, platform)}. This check never signals a possibly reused process group.`,
+          `Inspect and terminate any surviving processes of the final command manually, then run git -C ${shellQuote(repo)} worktree remove --force ${shellQuote(checkout)} and delete ${shellQuote(temp)}. This check never signals a possibly reused process group.`,
         ),
       ]);
     }
@@ -335,7 +315,7 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
             violation(
               "worktree.delivery.cleanup-failed",
               `final command ended but process group ${run.processGroup} still has live members; temporary checkout ${checkout} was preserved`,
-              `Inspect processes in group ${run.processGroup} and terminate them manually, then run git -C ${quotePath(repo, platform)} worktree remove --force ${quotePath(checkout, platform)} and delete ${quotePath(temp, platform)}. This check never signals a possibly recycled process group.`,
+              `Inspect processes in group ${run.processGroup} and terminate them manually, then run git -C ${shellQuote(repo)} worktree remove --force ${shellQuote(checkout)} and delete ${shellQuote(temp)}. This check never signals a possibly recycled process group.`,
             ),
           ]);
         }
@@ -365,14 +345,14 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
           ? `temporary checkout ${checkout} still exists`
           : `temporary checkout ${checkout} is no longer on disk but Git may still register it`;
         const preserved = checkoutExists
-          ? `The directory ${quotePath(checkout, platform)} and ${quotePath(temp, platform)} were preserved.`
-          : `Delete ${quotePath(temp, platform)} if it remains.`;
+          ? `The directory ${shellQuote(checkout)} and ${shellQuote(temp)} were preserved.`
+          : `Delete ${shellQuote(temp)} if it remains.`;
         const cleanupOutcome = signal?.aborted && !outcome.some((item) => item.code === "worktree.delivery.cancelled")
           ? [...outcome, cancelled()]
           : outcome;
         throw new DeliveryCleanupError(
           `${state} under ${root}; remove did not complete: ${detail}`,
-          `Run git -C ${quotePath(repo, platform)} worktree remove --force ${quotePath(checkout, platform)}; if the directory is already gone or locked, run git -C ${quotePath(repo, platform)} worktree unlock ${quotePath(checkout, platform)} followed by git -C ${quotePath(repo, platform)} worktree prune. ${preserved} Then rerun.`,
+          `Run git -C ${shellQuote(repo)} worktree remove --force ${shellQuote(checkout)}; if the directory is already gone or locked, run git -C ${shellQuote(repo)} worktree unlock ${shellQuote(checkout)} followed by git -C ${shellQuote(repo)} worktree prune. ${preserved} Then rerun.`,
           cleanupOutcome,
         );
       }
@@ -382,7 +362,7 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
       if (addAttempted && !registrationKnown) {
         throw new DeliveryCleanupUnknownCancelled(
           `The final-tree check was cancelled and temporary checkout ${checkout} under ${root} may still be registered because the registration probe failed${registrationDetail === "" ? "" : `: ${registrationDetail}`}.`,
-          `Inspect git -C ${quotePath(repo, platform)} worktree list --porcelain. If ${quotePath(checkout, platform)} is registered, remove it with git -C ${quotePath(repo, platform)} worktree remove --force ${quotePath(checkout, platform)}; otherwise run git -C ${quotePath(repo, platform)} worktree prune. Delete ${quotePath(temp, platform)} if it remains, then rerun.`,
+          `Inspect git -C ${shellQuote(repo)} worktree list --porcelain. If ${shellQuote(checkout)} is registered, remove it with git -C ${shellQuote(repo)} worktree remove --force ${shellQuote(checkout)}; otherwise run git -C ${shellQuote(repo)} worktree prune. Delete ${shellQuote(temp)} if it remains, then rerun.`,
           outcome,
         );
       }
@@ -391,7 +371,7 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
     if (addAttempted && !registrationKnown) {
       throw new DeliveryCleanupError(
         `cannot determine whether temporary checkout ${checkout} under ${root} is still registered${registrationDetail === "" ? "" : `: ${registrationDetail}`}`,
-        `Inspect git -C ${quotePath(repo, platform)} worktree list --porcelain. If ${quotePath(checkout, platform)} is registered, remove it with git -C ${quotePath(repo, platform)} worktree remove --force ${quotePath(checkout, platform)}; otherwise run git -C ${quotePath(repo, platform)} worktree prune. Delete ${quotePath(temp, platform)} if it remains, then rerun.`,
+        `Inspect git -C ${shellQuote(repo)} worktree list --porcelain. If ${shellQuote(checkout)} is registered, remove it with git -C ${shellQuote(repo)} worktree remove --force ${shellQuote(checkout)}; otherwise run git -C ${shellQuote(repo)} worktree prune. Delete ${shellQuote(temp)} if it remains, then rerun.`,
         outcome,
       );
     }
