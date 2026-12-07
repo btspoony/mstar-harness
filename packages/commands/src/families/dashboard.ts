@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
 import { refusalEnvelope } from "../envelope.js";
-import { engineErrorFacts } from "./family-refusal.js";
+import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 import { decodeInputDiagnostics } from "../input-diagnostics.js";
 import type { CommandDefinition, CommandEffects, CommandEnvelope, InvocationContext } from "../types.js";
 import type { RunningDashboard } from "../dashboard/server.js";
@@ -102,7 +102,10 @@ async function execute(input: Input, context: InvocationContext): Promise<Comman
   } catch (error) {
     const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string"
       ? error.code
-      : "dashboard.start-failed";
+      : undefined;
+    // An uncoded start failure is the shared classifier's.
+    // see packages/commands/src/families/family-refusal.ts (unexpectedThrowFailure)
+    if (code === undefined) return unexpectedThrowFailure(id, error, context);
     return failure(code, error);
   } finally {
     started.slot.waiters--;

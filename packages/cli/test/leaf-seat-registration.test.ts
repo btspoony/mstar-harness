@@ -50,15 +50,13 @@ function context(cwd: string, sessionId: string): InvocationContext {
   };
 }
 
-/** `plan.bind --execution` is the coordinator registration the leaf must never mint. */
+/** see packages/commands/src/families/plan.ts (the active bind arm) — the coordinator registration the leaf must never mint. */
 async function bindThroughCli(cwd: string, harness: string) {
   process.env.MSTAR_HOST_SESSION_ID = "leaf-session";
   const identity = resolveCliSessionIdentity(undefined);
   const envelope = await executeCommand(
     "plan.bind",
     {
-      execution: true,
-      coordinator: true,
       workflow: "wf-leaf",
       harness,
       // A full token shape: the omission that skips the pre-bind authority read,

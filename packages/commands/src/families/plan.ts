@@ -16,14 +16,16 @@ import {
   issuePayloadSchema,
   type PlanCoordinationOperation,
 } from "@mstar-harness/engine";
-import { readFileSync, realpathSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { refusalEnvelope } from "../envelope.js";
 import { commandEnvelopeSchema } from "../envelope.js";
 import { IDENTITY_SUPPLIES, SESSION_REF_SUPPLIES, TOKEN_SUPPLIES, withLeafSeat } from "../identity-supplies.js";
 import { closedReplacementFacts, replacementRegistrationArgv, type ReplacementFacts } from "../replacement-registration.js";
+import { unexpectedThrowFailure } from "./family-refusal.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
+import { bindArgv, issueCloseArgvs, recoverArgv, scopedNext, statusRead, type NavigationScope } from "./navigation.js";
 
 const progressPayloadSchema = z.record(z.string(), z.unknown());
 /**
@@ -69,8 +71,6 @@ const completionEvidenceSchema = z.object({
 const inputSchema = z.object({
   sessionRef: z.string().min(1).optional(),
   resumeRef: z.string().min(1).optional(),
-  coordinator: z.boolean().optional(),
-  execution: z.boolean().optional(),
   workflow: z.string().min(1).optional(),
   plan: z.string().min(1).optional(),
   file: z.string().min(1).optional(),
@@ -91,7 +91,7 @@ const inputSchema = z.object({
   deliveryLayerRef: z.string().min(1).optional(),
   expectIssue: z.number().int().nonnegative().optional(),
 });
-const bindInputSchema = inputSchema.omit({ plan: true }).passthrough();
+const bindInputSchema = inputSchema.omit({ plan: true }).strict();
 type PlanInput = z.infer<typeof inputSchema>;
 
 const optionKeys = Object.keys(inputSchema.shape);
@@ -126,46 +126,25 @@ function showNext(workflowId: unknown): string[][] {
  * see packages/engine/src/execution-coordination.ts (deliveryRouteOf) */
 type Call = { context: InvocationContext; input: PlanInput; delivery?: boolean; workflowId?: string };
 
-// see packages/cli/src/command-adapter.ts (resolveCliSessionIdentity): a flag-supplied identity does not survive into the next process.
-function scoped(argv: string[], call: Call): string[] {
-  const args = [...argv];
-  // A recovery names its own replacement identity; the caller's flag-supplied id
-  // is never a second one.
-  // see packages/commands/src/families/session.ts (session.recover --session-id)
-  if (call.context.sessionIdSource === "flag" && call.context.sessionId !== undefined && !argv.includes("--session-id")) {
-    args.push("--session-id", call.context.sessionId);
-  }
-  // see packages/commands/src/families/status.ts (status.validate declares no --harness)
-  if (call.input.harness !== undefined && !argv.includes("--harness")
-    && !(argv[1] === "status" && argv[2] === "validate")) args.push("--harness", call.input.harness);
-  return args;
-}
-function scopedNext(next: string[][] | undefined, call: Call): string[][] | undefined {
-  return next === undefined ? undefined : next.map((argv) => scoped(argv, call));
-}
-// see packages/commands/src/families/status.ts (status.validate declares no --harness)
-function statusRead(call: Call, rootRead?: string[]): string[][] {
-  const rootReadArgv = rootRead === undefined ? [] : [rootRead];
-  if (call.input.harness === undefined) return [["mstar", "status", "validate"]];
-  try {
-    const named = resolveProcessHarnessDir(call.context.cwd, call.input.harness);
-    const processRoot = resolveProcessHarnessDir(call.context.cwd);
-    return named !== null && processRoot !== null && realpathSync(named) === realpathSync(processRoot)
-      ? [["mstar", "status", "validate"]]
-      : rootReadArgv;
-  } catch {
-    return rootReadArgv;
-  }
+/** The invocation facts every continuation is scoped with; see packages/commands/src/families/navigation.ts (NavigationScope). */
+function scopeOf(call: Call): NavigationScope {
+  return {
+    cwd: call.context.cwd,
+    sessionId: call.context.sessionId,
+    sessionIdSource: call.context.sessionIdSource,
+    harness: call.input.harness,
+  };
 }
 
 // see packages/engine/src/coordination-write.ts (PROGRESS_TRANSITIONS: the receipt's own row decides the verb)
 function planOkNext(id: string, data: unknown, call: Call): string[][] | undefined {
   const view = (data as { data?: { workflowId?: unknown; workflow?: { id?: unknown }; plan?: { id?: unknown; status?: unknown }; deliveryRoute?: unknown } } | null)?.data;
   if (view === undefined) return undefined;
-  if (id === "plan.bind") return scopedNext(showNext(view.workflowId), call);
+  const scope = scopeOf(call);
+  if (id === "plan.bind") return scopedNext(showNext(view.workflowId), scope);
   const workflowId = typeof view.workflow?.id === "string" ? view.workflow.id : "<workflow-id>";
   const planId = typeof view.plan?.id === "string" ? view.plan.id : "<plan-id>";
-  return scopedNext(rowNext(workflowId, planId, view.plan?.status, view.deliveryRoute === "integration"), call);
+  return scopedNext(rowNext(workflowId, planId, view.plan?.status, view.deliveryRoute === "integration"), scope);
 }
 
 /**
@@ -188,24 +167,6 @@ async function completionIsDeliveryRoute(call: Call): Promise<boolean> {
   }
 }
 
-const PLAN_SHOW = ["mstar", "plan", "show", "--workflow", "<workflow-id>", "--plan", "<plan-id>"];
-const PLAN_PREPARE = ["mstar", "plan", "prepare", "--workflow", "<workflow-id>", "--plan", "<plan-id>", "--worktree-path", "<absolute-path>", "--working-branch", "<branch>"];
-const PLAN_RETRY: Readonly<Record<string, string[] | undefined>> = {
-  "plan.show": PLAN_SHOW,
-  "plan.prepare": PLAN_PREPARE,
-  "plan.issue-add": ["mstar", "plan", "issue-add", "--workflow", "<workflow-id>", "--plan", "<plan-id>", "--entries", "<json-array>"],
-  "plan.issue-close": ["mstar", "plan", "issue-close", "--workflow", "<workflow-id>", "--plan", "<plan-id>", "--issue", "<issue-id>", "--disposition", "<disposition>", "--expect-issue", "<issue-revision>", "--file", "<absolute-evidence.json>"],
-  "plan.complete": ["mstar", "plan", "complete", "--workflow", "<workflow-id>", "--plan", "<plan-id>", "--file", "<absolute-evidence.json>"],
-  "plan.progress": ["mstar", "plan", "progress", "--workflow", "<workflow-id>", "--plan", "<plan-id>", "--progress", "<json-progress-object>"],
-};
-function retryArgv(id: string, call: Call, extra: readonly string[]): string[] | undefined {
-  const template = PLAN_RETRY[id];
-  if (template === undefined) return undefined;
-  const workflowId = call.workflowId ?? call.input.workflow;
-  return [...template.map((arg) =>
-    arg === "<workflow-id>" ? workflowId ?? arg : arg === "<plan-id>" ? call.input.plan ?? arg : arg), ...extra];
-}
-
 // see packages/engine/src/execution-store.ts (sessionBindRefusal, liveSession, readCommittedOperation, assertExecutionToken) and packages/engine/src/coordination-transitions.ts: the continuation keys on the structured cause, and undefined means the repair is not argv — the refusal's recovery states it.
 function planRefusedNext(
   id: string,
@@ -214,36 +175,67 @@ function planRefusedNext(
   call: Call,
   replacement: ReplacementFacts | undefined,
 ): string[][] | undefined {
+  const scope = scopeOf(call);
   const workflow = typeof details?.workflow_id === "string" && details.workflow_id !== ""
     ? details.workflow_id
     : call.workflowId ?? call.input.workflow ?? "<workflow-id>";
+  const plan = call.input.plan ?? "<plan-id>";
+  // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md:
+  // both selectors are already resolved, so only a genuinely unknown fact stays
+  // a placeholder the operator fills.
   // One recovery shape for every cause that replaces or installs a coordinator:
   // --prior-session names a RECORDED row, and --unowned is lawful only when none exists.
   // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
   // The operator's own stop/reload document is the trust boundary: naming the
   // file keeps the engine from generating the proof the gate requires.
   // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
-  const recover = (prior: string | undefined): string[][] => [["mstar", "session", "recover", "--workflow", workflow,
-    ...(prior === undefined ? ["--unowned"] : ["--prior-session", prior]),
-    "--reason", "<text>", "--operation", "<id>", "--session-id", "<new-session-id>",
-    "--attestation", "<absolute-attestation.json>"]];
-  const bindArgv = ["mstar", "plan", "bind", "--workflow", workflow];
+  const recover = (prior: string | undefined): string[][] => [prior === undefined
+    ? ["mstar", "session", "recover", "--workflow", workflow, "--unowned",
+      "--reason", "<text>", "--operation", "<id>", "--session-id", "<new-session-id>",
+      "--attestation", "<absolute-attestation.json>"]
+    : recoverArgv(workflow, prior)];
+  // The operation-conflict retry selects one argv per verb: command and flag positions are
+  // literal per arm, and delivery operands are caller values in proven value slots.
+  // see packages/engine/src/execution-coordination.ts (captureCompletionWitnesses)
+  const retryOperationNext = (): string[][] | undefined => {
+    switch (id) {
+      case "plan.show":
+        return [["mstar", "plan", "show", "--workflow", workflow, "--plan", plan, "--operation", "<new-operation-id>"]];
+      case "plan.prepare":
+        return [["mstar", "plan", "prepare", "--workflow", workflow, "--plan", plan, "--worktree-path", "<absolute-path>", "--working-branch", "<branch>", "--operation", "<new-operation-id>"]];
+      case "plan.issue-add":
+        return [["mstar", "plan", "issue-add", "--workflow", workflow, "--plan", plan, "--entries", "<json-array>", "--operation", "<new-operation-id>"]];
+      case "plan.issue-close":
+        return [["mstar", "plan", "issue-close", "--workflow", workflow, "--plan", plan, "--issue", "<issue-id>", "--disposition", "<disposition>", "--expect-issue", "<issue-revision>", "--file", "<absolute-evidence.json>", "--operation", "<new-operation-id>"]];
+      case "plan.complete":
+        return [["mstar", "plan", "complete", "--workflow", workflow, "--plan", plan, "--file", "<absolute-evidence.json>", "--operation", "<new-operation-id>",
+          ...(deliveryArgs(call.input).length > 0
+            ? deliveryArgs(call.input)
+            : call.delivery === true
+              ? ["--delivery-base-sha", "<delivery-base-sha>", "--delivery-result-sha", "<delivery-result-sha>", "--delivery-layer-ref", "<delivery-layer-ref>"]
+              : [])]];
+      case "plan.progress":
+        return [["mstar", "plan", "progress", "--workflow", workflow, "--plan", plan, "--progress", "<json-progress-object>", "--operation", "<new-operation-id>"]];
+      default:
+        return undefined;
+    }
+  };
   // A recovery naming a revoked predecessor is refused while a DIFFERENT live
   // holder owns the workflow: that holder's own audited recovery is the way back,
   // and no bind replays here.
   // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
-  if (typeof details?.holder === "string" && details.holder !== "") return scopedNext(recover(details.holder), call);
+  if (typeof details?.holder === "string" && details.holder !== "") return scopedNext(recover(details.holder), scope);
   if (id === "plan.bind") {
     if (code === "execution.session-unavailable") {
       // A revoked predecessor names its own row here: the workflow's live holder,
       // when one exists, was answered above and is never rebound.
       // see packages/engine/src/execution-store.ts (liveSession)
       const prior = typeof details?.row_state === "string" && typeof details?.session_id === "string" ? details.session_id : undefined;
-      if (prior !== undefined) return scopedNext(recover(prior), call);
+      if (prior !== undefined) return scopedNext(recover(prior), scope);
       // A creator-recorded workflow with no coordinator row is the one ownerless case.
       // see packages/engine/src/execution-store.ts (sessionBindRefusal)
-      if (typeof details?.creator_session_id === "string" && details?.recorded_coordinator_rows === 0) return scopedNext(recover(undefined), call);
-      return scopedNext([bindArgv], call);
+      if (typeof details?.creator_session_id === "string" && details?.recorded_coordinator_rows === 0) return scopedNext(recover(undefined), scope);
+      return scopedNext([bindArgv(workflow)], scope);
     }
     // Only a running lifecycle binds; a completed one is superseded, never bound.
     // see packages/engine/src/execution-workflow.ts (the reopen guard)
@@ -253,66 +245,127 @@ function planRefusedNext(
           // The kind and its required evidence are registration-fixed, so the
           // replacement restates the closed header's own route.
           // see packages/engine/src/workflow.ts (assertDeliveryRegistrationCoherence)
-          return scopedNext([replacementRegistrationArgv("<new-workflow-id>", replacement)], call);
+          return scopedNext([replacementRegistrationArgv("<new-workflow-id>", replacement)], scope);
         case "failed":
         case "stopped":
-          return scopedNext([["mstar", "workflow", "reopen", "--workflow", workflow, "--reason", "<text>"]], call);
+          return scopedNext([["mstar", "workflow", "reopen", "--workflow", workflow, "--reason", "<text>"]], scope);
         case "paused":
-          return scopedNext([["mstar", "workflow", "lifecycle", "--workflow", workflow, "--status", "running", "--reason", "<text>"]], call);
+          return scopedNext([["mstar", "workflow", "lifecycle", "--workflow", workflow, "--status", "running", "--reason", "<text>"]], scope);
         default:
           return undefined;
       }
     }
-    if (code === "execution.stale-token") return scopedNext([[...bindArgv, "--expect", "<current-token>"]], call);
+    if (code === "execution.stale-token") return scopedNext([["mstar", "plan", "bind", "--workflow", workflow, "--expect", "<current-token>"]], scope);
     // see packages/engine/src/execution-store.ts (assertExecutionToken)
-    if (code === "execution.token-kind") return scopedNext([...statusRead(call), [...bindArgv, "--expect", "<current-token>"]], call);
-    if (code === "execution.operation-conflict") return scopedNext([[...bindArgv, "--operation", "<new-operation-id>"]], call);
+    if (code === "execution.token-kind") {
+      return scopedNext([["mstar", "status", "validate"],
+        ["mstar", "plan", "bind", "--workflow", workflow, "--expect", "<current-token>"]], scope);
+    }
+    if (code === "execution.operation-conflict") return scopedNext([["mstar", "plan", "bind", "--workflow", workflow, "--operation", "<new-operation-id>"]], scope);
     return undefined;
   }
-  // see packages/engine/src/execution-store.ts (readExecutionPlan)
-  if (code === "coordination.plan-not-found") return scopedNext([["mstar", "plan", "show", "--workflow", workflow, "--plan", "<plan-id>"]], call);
+  // The named id matches no row, so re-reading it refuses again: the repair is the read
+  // that lists the rows this store holds, from which the operator selects one. It names the
+  // root the refused call resolved, so an explicit --harness keeps addressing that store.
+  // see packages/commands/src/families/status.ts (status.validate --harness)
+  if (code === "coordination.plan-not-found") {
+    const read = statusRead(scope, ["mstar", "status", "validate"]);
+    return read.length === 0 ? undefined : scopedNext(read, scope);
+  }
   // Every plan read/write resolves the caller's own live row first.
   // see packages/engine/src/execution-store.ts (liveSession)
   if (code === "execution.session-unavailable") {
     const prior = typeof details?.row_state === "string" && typeof details?.session_id === "string" ? details.session_id : undefined;
-    return scopedNext(prior === undefined ? [bindArgv] : recover(prior), call);
+    return scopedNext(prior === undefined ? [bindArgv(workflow)] : recover(prior), scope);
   }
   // see packages/engine/src/execution-store.ts (assertExecutionToken, readCommittedOperation)
-  if (code === "execution.stale-token") return scopedNext([PLAN_SHOW], call);
-  if (code === "execution.operation-conflict") {
-    // A retry states the merge pair whenever the route needs one, including when
-    // the conflicted request itself omitted it.
-    // see packages/engine/src/execution-coordination.ts (captureCompletionWitnesses)
-    const pair = id !== "plan.complete"
-      ? []
-      : deliveryArgs(call.input).length > 0
-        ? deliveryArgs(call.input)
-        : call.delivery === true
-          ? ["--delivery-base-sha", "<delivery-base-sha>", "--delivery-result-sha", "<delivery-result-sha>", "--delivery-layer-ref", "<delivery-layer-ref>"]
-          : [];
-    const retry = retryArgv(id, call, ["--operation", "<new-operation-id>", ...pair]);
-    return retry === undefined ? undefined : scopedNext([retry], call);
+  if (code === "execution.stale-token") return scopedNext([["mstar", "plan", "show", "--workflow", workflow, "--plan", plan]], scope);
+  // A token from another address names no current plan revision; the read is the repair.
+  // see packages/engine/src/execution-store.ts (assertExecutionToken)
+  if (code === "execution.token-kind") return scopedNext([["mstar", "plan", "show", "--workflow", workflow, "--plan", plan]], scope);
+  if (code === "execution.operation-conflict") return scopedNext(retryOperationNext(), scope);
+  if (code === "coordination.progress-transition") return scopedNext([["mstar", "plan", "show", "--workflow", workflow, "--plan", plan]], scope);
+  // A plan write lands only while the lifecycle runs; the refusal's own status names the way back.
+  // see packages/engine/src/execution-coordination.ts (assertRunningWorkflow)
+  if (code === "coordination.workflow-not-running") {
+    switch (details?.status) {
+      case "failed":
+      case "stopped":
+        return scopedNext([["mstar", "workflow", "reopen", "--workflow", workflow, "--reason", "<text>"]], scope);
+      case "paused":
+        return scopedNext([["mstar", "workflow", "lifecycle", "--workflow", workflow, "--status", "running", "--reason", "<text>"]], scope);
+      default:
+        // A completed lifecycle is superseded, never resumed: reading the row is the only lawful step.
+        // see packages/engine/src/execution-coordination.ts (assertRunningWorkflow)
+        return scopedNext([["mstar", "plan", "show", "--workflow", workflow, "--plan", plan]], scope);
+    }
   }
-  if (code === "coordination.progress-transition") return scopedNext([PLAN_SHOW], call);
-  if (code === "coordination.prepare-status") return scopedNext(statusRead(call, ["mstar", "plan", "show", "--workflow", workflow, "--plan", call.input.plan ?? "<plan-id>"]), call);
+  // A completion needs the reviewed state; the row's own status names the verb that reaches it.
+  // see packages/engine/src/execution-coordination.ts (requireCompletableStatus)
+  if (id === "plan.complete" && code === "coordination.plan-status") {
+    return details?.status === "Done"
+      ? scopedNext([["mstar", "plan", "show", "--workflow", workflow, "--plan", plan]], scope)
+      : scopedNext([["mstar", "plan", "progress", "--workflow", workflow, "--plan", plan, "--progress", "<json-progress-object>"]], scope);
+  }
+  if (code === "coordination.prepare-status") {
+    const read = statusRead(scope, ["mstar", "plan", "show", "--workflow", workflow, "--plan", plan]);
+    return read.length === 0 ? undefined : scopedNext(read, scope);
+  }
   // see packages/engine/src/execution-coordination.ts (planScopeOf)
   if (code === "coordination.scope-mismatch") {
     return details !== undefined && "expected" in details && "actual" in details
-      ? scopedNext([["mstar", "workflow", "delivery-anchors", "--workflow", workflow, "--branch-work", "<branch>", "--reason", "<text>"]], call)
-      : scopedNext([PLAN_PREPARE], call);
+      ? scopedNext([["mstar", "workflow", "delivery-anchors", "--workflow", workflow, "--branch-work", "<branch>", "--reason", "<text>"]], scope)
+      : scopedNext([["mstar", "plan", "prepare", "--workflow", workflow, "--plan", plan,
+        "--worktree-path", "<absolute-path>", "--working-branch", "<branch>"]], scope);
   }
   // The integration route refuses a completion that does not state the merge it performed.
   // see packages/engine/src/execution-coordination.ts (captureCompletionWitnesses)
   if (id === "plan.complete" && code === "coordination.invalid-input" && details?.missing === "delivery") {
-    const complete = retryArgv(id, call, ["--delivery-base-sha", "<delivery-base-sha>", "--delivery-result-sha", "<delivery-result-sha>", "--delivery-layer-ref", "<delivery-layer-ref>"]);
-    return complete === undefined ? undefined : scopedNext([complete], call);
+    return scopedNext([["mstar", "plan", "complete", "--workflow", workflow, "--plan", plan, "--file", "<absolute-evidence.json>",
+      "--delivery-base-sha", "<delivery-base-sha>", "--delivery-result-sha", "<delivery-result-sha>", "--delivery-layer-ref", "<delivery-layer-ref>"]], scope);
   }
   // The delivery-evidence consultation gates the workflow close, never a plan
   // verb, so its PHASE6 details are the workflow family's continuations.
   // see packages/engine/src/execution-workflow.ts (applyLifecycleTransition)
   if (id === "plan.complete" && code === "coordination.invalid-transition") {
-    if (typeof details?.required === "string") return scopedNext([[...PLAN_PREPARE, "--acceptance-gate", "pm-acceptance"]], call);
+    if (typeof details?.required === "string") {
+      return scopedNext([["mstar", "plan", "prepare", "--workflow", workflow, "--plan", plan,
+        "--worktree-path", "<absolute-path>", "--working-branch", "<branch>", "--acceptance-gate", "pm-acceptance"]], scope);
+    }
     return undefined;
+  }
+  // Open findings block a completion until each is closed; the refusal names the issues to close.
+  // see packages/engine/src/execution-coordination.ts (findingsOpenRefusal)
+  if (id === "plan.complete" && code === "coordination.findings-open") {
+    const findings = Array.isArray(details?.findings)
+      ? details.findings.filter((finding): finding is string => typeof finding === "string" && finding !== "")
+      : [];
+    // One close argv per open finding, in the engine's order; the imported builder keeps
+    // both the runtime issue ids and the collection's cardinality outside the single-file proof.
+    // see packages/commands/src/families/navigation.ts (issueCloseArgvs)
+    return scopedNext(issueCloseArgvs(workflow, plan, findings.length === 0 ? ["<issue-id>"] : findings), scope);
+  }
+  // A stale issue revision is repaired by the issue read that carries the current one.
+  // see packages/commands/src/families/issue.ts (issue.revision-conflict recovery)
+  if (code === "issue.revision-conflict") return scopedNext([["mstar", "issue", "show", "--id", call.input.issue ?? "<issue-id>"]], scope);
+  // The reachable state already carries an execution store, which the initializer refuses;
+  // the upgrade publishes the missing collaboration lane for this scope.
+  // see packages/commands/src/families/store.ts (store.upgrade: create the collaboration authority when this scope has none)
+  if (code === "collaboration.not-initialized") return scopedNext([["mstar", "store", "upgrade", "--operator", "<name>"]], scope);
+  if (code === "collaboration.not-active") {
+    // scopedNext owns named-root resolution and drops an unresolvable root.
+    // see packages/commands/src/families/navigation.ts (scopedNext, namedHarness)
+    let root: string | null = null;
+    try {
+      root = resolveProcessHarnessDir(call.context.cwd, call.input.harness);
+    } catch {
+      // see packages/commands/src/families/navigation.ts (namedHarness): an unresolvable named root publishes no rootless continuation.
+      root = null;
+    }
+    if (root === null && call.input.harness === undefined) return undefined;
+    return scopedNext([["mstar", "store", "collaboration", "activate",
+      "--manifest", "<absolute-manifest.json>", "--operator", "<name>", "--attestation", "<absolute-attestation.json>",
+      ...(root === null ? [] : ["--harness", root])]], scopeOf({ ...call, input: { ...call.input, harness: root ?? call.input.harness } }));
   }
   // The provider lane settles the effect; no plan argv repeats it.
   // see packages/engine/src/execution-coordination.ts (runCollaborationComposite)
@@ -344,23 +397,8 @@ function isEvidencePathField(field: unknown): boolean {
     field.startsWith("progress.evidence_paths[");
 }
 export const PROGRESS_RECOVERY = "The progress value must be the JSON progress object (status, summary, evidence_paths) and the plan revision must be current. Run mstar plan progress --workflow <workflow-id> --plan <plan-id> --progress '<json-progress-object>'.";
-/**
- * The refusal a `=false` value on a bind no-op flag earns. The CLI renders both
- * flags value-less, so its parser rejects `--execution=false` before this family
- * runs and re-publishes this same refusal from its diagnostic; one owner keeps
- * both routes' wording identical.
- * see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md (the no-op decision)
- */
-export const BIND_NOOP_VALUE_REFUSALS = {
-  execution: {
-    message: "--execution is a no-op and takes no value; omit --execution",
-    recovery: "Omit --execution: the short form already binds, so --execution=false states a value the flag no longer carries. Run mstar plan bind --workflow <workflow-id>.",
-  },
-  coordinator: {
-    message: "--coordinator is a no-op and takes no value; omit --coordinator",
-    recovery: "Omit --coordinator: the short form already binds, so --coordinator=false states a value the flag no longer carries. Run mstar plan bind --workflow <workflow-id>.",
-  },
-} as const;
+/** The one recovery a refused bind input states: the retired ceremony flags are not inputs. */
+export const BIND_RECOVERY = "The coordinator bind takes only --workflow <workflow-id> (or --resume-ref <session-ref>) with its transport options; the retired ceremony flags are not inputs. Run mstar plan bind --workflow <workflow-id> and inspect mstar plan bind --help for the option set.";
 async function failure(id: string, error: unknown, call: Call): Promise<CommandEnvelope<never>> {
   if (error instanceof PlanInputError) {
     return refusalEnvelope({
@@ -371,7 +409,11 @@ async function failure(id: string, error: unknown, call: Call): Promise<CommandE
   const message = error instanceof Error ? error.message : String(error);
   const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string"
     ? error.code
-    : `${id}.internal-error`;
+    : undefined;
+  // An uncoded throw carries no family code: the shared classifier owns the
+  // failure facts and the abort fact.
+  // see packages/commands/src/families/family-refusal.ts (unexpectedThrowFailure)
+  if (code === undefined) return unexpectedThrowFailure(id, error, call.context);
   const details = error !== null && typeof error === "object" && "details" in error
     && error.details !== null && typeof error.details === "object" && !Array.isArray(error.details)
     ? error.details as Record<string, unknown>
@@ -479,6 +521,8 @@ async function failure(id: string, error: unknown, call: Call): Promise<CommandE
                     ? "Correct the source checkout and branch, then retry mstar plan prepare --workflow <workflow-id> --plan <plan-id> --worktree-path <absolute-path> --working-branch <branch> --acceptance-gate pm-acceptance."
                     : id === "plan.progress"
                       ? PROGRESS_RECOVERY
+                      : (id === "plan.issue-add" || id === "plan.issue-close") && code === "collaboration.not-active"
+                        ? "Bring this checkout's collaboration lane to ACTIVE before repeating the residual: finish its reviewed activation sequence, then run mstar store upgrade --operator <name>. Reissue this same verb with the same --operation id and payload; never retry under a new operation id."
                       : (id === "plan.issue-add" || id === "plan.issue-close") && code.startsWith("collaboration.")
                         ? "The residual's collaboration effect or its plan finalization is incomplete. In a remote checkout the provider intent is settled first: inspect it with mstar store collaboration remote outbox-show --harness <abs> --operation <intent-id>, dispatch it and record its receipt, then reissue this same verb with the same --operation id and payload; never retry under a new operation id."
                         : id === "plan.issue-add"
@@ -594,22 +638,10 @@ async function execute(id: string, input: PlanInput, context: InvocationContext)
         );
         return ok(id, await resumeExecutionSession(executionContextFor({ harnessDir: root }, identity), ref), planOkNext(id, { data: { workflowId: ref.workflowId } }, call));
       }
-      // A no-op that swallowed `false` would hide a mistaken caller: each flag
-      // names its one legal value, so a contradicting one is stated. Rule #341
-      // class 3 needs one statically provable recovery per branch.
-      // The CLI renders both as value-less boolean flags, so commander rejects
-      // `--execution=false` before this arm runs and the adapter republishes
-      // these same rows; only a hand-decoded argv reaches this arm from a CLI.
-      // see packages/cli/src/command-adapter.ts (bindNoopValueDiagnostic)
-      for (const flag of ["execution", "coordinator"] as const) {
-        if (input[flag] !== false) continue;
-        const refusal = BIND_NOOP_VALUE_REFUSALS[flag];
-        return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: refusal.message, recovery: refusal.recovery });
-      }
       // The ACTIVE bind carries the workflow's coordinator seat only: every
       // per-plan bind arm existed for the removed scoped-PM seat, so `--workflow`
-      // is the whole bind and the seat flags are accepted as no-ops.
-      // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md (the no-op decision)
+      // is the whole bind.
+      // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md (one intent is one command)
       if (context.sessionId === undefined || input.workflow === undefined) {
         return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: `active bind requires runtime session identity and workflow (identity ${IDENTITY_SUPPLIES}).` });
       }
@@ -680,8 +712,9 @@ async function execute(id: string, input: PlanInput, context: InvocationContext)
     // A coordinator intent reaches the ACTIVE operation by ANY of the three
     // supported transports: an explicit `--workflow` (with `--plan`, the same
     // default `show` applies), a minted launch identity, or a session
-    // reference. No extra `--coordinator` ceremony is required — the
-    // coordinator is the only remaining seat.
+    // reference. No extra ceremony is required — the coordinator is the only
+    // remaining seat.
+    // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md (one intent is one command)
     const activeRoute = input.sessionRef !== undefined ||
       context.executionIdentity !== undefined ||
       input.workflow !== undefined;
@@ -775,10 +808,6 @@ function optionHelpFor(verb: (typeof commandNames)[number]): Partial<Record<stri
   if (verb === "bind") return {
     expect: PLAN_BIND_EXPECT_HELP,
     sessionRef: `optional session transport: ${SESSION_REF_SUPPLIES}`,
-    // Accepted only so older spellings still run; `--workflow` is the whole bind.
-    // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md (the no-op decision)
-    execution: "no-op: the short form already binds; supplying it as false is refused",
-    coordinator: "no-op: the coordinator seat is the only bind; supplying it as false is refused",
   };
   if (verb === "prepare") return { acceptanceGate: "Only pm-acceptance is accepted; use --acceptance-gate pm-acceptance to recover a retired mandatory gate.", expect: PLAN_EXPECT_HELP, sessionRef: `optional session transport: ${SESSION_REF_SUPPLIES}` };
   if (verb === "show") return { sessionRef: `optional session transport: ${SESSION_REF_SUPPLIES}` };

@@ -70,6 +70,18 @@ function writeJson(path: string, value: unknown): void {
   writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
 }
 
+// see packages/commands/src/families/issue.ts (refusal recovery): the first `mstar` invocation is the repair this test executes.
+function advertisedInvocation(recovery: string): string[] {
+  const start = recovery.indexOf("mstar ");
+  if (start < 0) throw new Error(`recovery names no mstar invocation: ${recovery}`);
+  const rest = recovery.slice(start);
+  const end = recovery[start - 1] === "`" ? rest.indexOf("`") : rest.search(/[;.]\s/);
+  const argv = (end < 0 ? rest : rest.slice(0, end)).trim().split(/\s+/)
+    .map((token) => token.replace(/`/g, "").replace(/[,.;]+$/, ""));
+  if (argv.some((token) => /^<.*>$/.test(token))) throw new Error(`recovery advertises an unbound placeholder: ${recovery}`);
+  return argv.slice(1);
+}
+
 function capturePayload(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     projectId: "proj-a",
@@ -203,9 +215,8 @@ describe("mstar issue CLI bundle", () => {
     ], root);
     expect(operationConflict.exitCode).toBe(1);
     expect(jsonOf(operationConflict)).toMatchObject({ status: "refused", code: "store.operation-conflict" });
-    expect(String(jsonOf(operationConflict).message)).toContain(
-      "Recovery: Replay the original request that reserved this operation id unchanged to receive its recorded receipt, or run this operation with a fresh `--operation-id`.",
-    );
+    const conflictRecovery = (jsonOf(operationConflict).details as { recovery?: string } | undefined)?.recovery ?? "";
+    expect(conflictRecovery).toContain("--operation-id");
 
     const closeIdConflict = runBundle("node", [
       "issue", "reopen", "--id", created.issueId,
@@ -215,9 +226,8 @@ describe("mstar issue CLI bundle", () => {
     ], root);
     expect(closeIdConflict.exitCode).toBe(1);
     expect(jsonOf(closeIdConflict)).toMatchObject({ status: "refused", code: "store.operation-conflict" });
-    expect(String(jsonOf(closeIdConflict).message)).toContain(
-      "Recovery: Replay the original request that reserved this operation id unchanged to receive its recorded receipt, or run this operation with a fresh `--operation-id`.",
-    );
+    const closeIdRecovery = (jsonOf(closeIdConflict).details as { recovery?: string } | undefined)?.recovery ?? "";
+    expect(closeIdRecovery).toContain("--operation-id");
 
     const shown = runBundle("node", ["issue", "show", "--id", created.issueId, "--harness", harness], root);
     expect(shown.exitCode).toBe(0);
@@ -245,9 +255,10 @@ describe("mstar issue CLI bundle", () => {
     ], root);
     expect(openRefusal.exitCode).toBe(1);
     expect(jsonOf(openRefusal)).toMatchObject({ status: "refused", code: "issue.invalid-disposition" });
-    expect(String(jsonOf(openRefusal).message)).toContain("Only terminal→open is accepted; open cannot transition to open");
-    expect(String(jsonOf(openRefusal).message)).toContain("Help: mstar issue reopen --help");
-    expect(String(jsonOf(openRefusal).message)).toContain("Recovery: Run `mstar issue show --id I-000001`; only resolved|waived|duplicate|superseded|obsolete issues can reopen, and open issues stay open.");
+    const openDetails = jsonOf(openRefusal).details as { helpRoute?: string; recovery?: string };
+    expect(openDetails.helpRoute).toBe("mstar issue reopen --help");
+    const openRepair = runBundle("node", [...advertisedInvocation(openDetails.recovery ?? ""), "--harness", harness], root);
+    expect(openRepair.exitCode, openRepair.stdout).toBe(0);
 
     const stale = runBundle("node", [
       "issue", "reopen", "--id", created.issueId, "--payload", JSON.stringify({ reason: "stale attempt" }),
@@ -256,9 +267,10 @@ describe("mstar issue CLI bundle", () => {
     ], root);
     expect(stale.exitCode).toBe(1);
     expect(jsonOf(stale)).toMatchObject({ status: "refused", code: "issue.revision-conflict" });
-    expect(String(jsonOf(stale).message)).toContain(
-      "Recovery: Run `mstar issue show --id I-000001` against the same harness selection if one was supplied, then rerun the original command with `--expect <current-revision>` added or replacing the stale value, keeping `--operation-id`, `--actor`, and the original payload unchanged.",
-    );
+    const staleRepair = runBundle("node", [
+      ...advertisedInvocation((jsonOf(stale).details as { recovery?: string } | undefined)?.recovery ?? ""), "--harness", harness,
+    ], root);
+    expect(staleRepair.exitCode, staleRepair.stdout).toBe(0);
     const finalShow = runBundle("node", ["issue", "show", "--id", created.issueId, "--harness", harness], root);
     expect((jsonOf(finalShow).data as { revision: number }).revision).toBe(detail.revision);
   });
@@ -288,7 +300,9 @@ describe("mstar issue CLI bundle", () => {
     ], root);
     expect(refused.exitCode).toBe(1);
     expect(jsonOf(refused)).toMatchObject({ status: "refused", code: "issue.invalid-disposition" });
-    expect(String(jsonOf(refused).message)).toContain("references");
+    const refusedDetails = jsonOf(refused).details as { errors?: Array<{ path?: string }>; disposition?: string };
+    expect(refusedDetails.errors?.map((entry) => entry.path)).toContain("references");
+    expect(refusedDetails.disposition).toBe("obsolete");
 
     const closeFile = join(root, "obsolete-close.json");
     writeJson(closeFile, {
@@ -335,12 +349,12 @@ describe("mstar issue CLI bundle", () => {
     expect((jsonOf(afterReopen).data as { disposition: string }).disposition).toBe("open");
   });
 
-  test("unknown schema type is a usage refusal with available type names", () => {
+  test("unknown schema type is a usage refusal that names the rejected selector", () => {
     const result = runBundle("shebang", ["schema", "HandofffEvidence"], process.cwd());
     expect(result.exitCode).toBe(2);
     const response = jsonOf(result);
     expect(response.status).toBe("usage");
-    expect(String(response.message)).toContain("unknown payload type");
+    expect(response.details).toMatchObject({ selectors: ["type"] });
   });
 
   test("link creates a relation against an existing issue at the reviewed revision", async () => {
@@ -379,9 +393,10 @@ describe("mstar issue CLI bundle", () => {
     ], root);
     expect(stale.exitCode).toBe(1);
     expect(jsonOf(stale)).toMatchObject({ status: "refused", code: "issue.revision-conflict" });
-    expect(String(jsonOf(stale).message)).toContain(
-      "Recovery: Run `mstar issue show --id I-000001` against the same harness selection if one was supplied, then rerun the original command with `--expect <current-revision>` added or replacing the stale value, keeping `--operation-id`, `--actor`, and the original payload unchanged.",
-    );
+    const staleRepair = runBundle("node", [
+      ...advertisedInvocation((jsonOf(stale).details as { recovery?: string } | undefined)?.recovery ?? ""), "--harness", harness,
+    ], root);
+    expect(staleRepair.exitCode, staleRepair.stdout).toBe(0);
     const replay = runBundle("shebang", [
       "issue", "link", "--id", "I-000001", "--file", file, "--expect", expectedRevision,
       "--operation-id", "link-related", "--actor", "project-manager", "--harness", harness,
@@ -405,11 +420,12 @@ describe("mstar issue CLI bundle", () => {
     expect(result.exitCode).toBe(1);
     const body = jsonOf(result);
     expect(body.status).toBe("refused");
+    const errors = (body.details as { paths?: string[] } | undefined)?.paths ?? [];
     for (const field of [
       "projectId", "kind", "severity", "impact", "acceptance", "sourceIdentity", "rootCauseKey", "acceptanceKey",
       "occurrenceKey", "sourceKind", "location", "observedBehavior", "evidence", "discoveredAt",
     ]) {
-      expect(body.message).toContain(field);
+      expect(errors).toContain(`payload.${field}`);
     }
   });
 
@@ -517,7 +533,8 @@ describe("mstar issue CLI bundle", () => {
     ], root);
     expect(incomplete.exitCode).toBe(1);
     expect(jsonOf(incomplete).status).toBe("refused");
-    expect(String(jsonOf(incomplete).message)).toContain("alignmentRef");
+    const incompleteErrors = (jsonOf(incomplete).details as { errors?: Array<{ path?: string }> } | undefined)?.errors ?? [];
+    expect(incompleteErrors.map((entry) => entry.path)).toContain("alignmentRef");
     const unchanged = runBundle("node", ["issue", "show", "--id", created.issueId, "--harness", harness], root);
     expect(jsonOf(unchanged).data).toMatchObject({ disposition: "open", revision: created.revision });
 
@@ -544,8 +561,10 @@ describe("mstar issue CLI bundle", () => {
         "--actor", "project-manager", option, "unused", "--harness", harness,
       ], root);
       expect(result.exitCode).toBe(2);
-      expect(jsonOf(result).code).toBe("command.invalid-input");
-      expect(String(jsonOf(result).message)).toContain("unknown option");
+      const usage = jsonOf(result);
+      expect(usage.code).toBe("command.invalid-input");
+      const diagnostics = (usage.details as { diagnostics?: Array<{ expected?: string; received?: string }> } | undefined)?.diagnostics ?? [];
+      expect(diagnostics).toContainEqual(expect.objectContaining({ expected: "recognized option", received: option }));
     }
   });
   test("triage still enforces the capture-seat actor check", async () => {

@@ -111,10 +111,15 @@ export class McpControlRootError extends Error {
   }
 }
 
-function unresolvedControlRootMessage(cwd: string, rootInputs: readonly string[]): string {
-  const recovery = rootInputs.length > 0
-    ? `Recovery: pass the call's \`${rootInputs[0]}\` selector naming the control root \u2014 the absolute \`<main worktree>/.mstar\` path; \`mstar path resolve\` prints it as \`controlHarnessDir\`.`
-    : "Recovery: this command publishes no root selector on a shared connection. Run it through the CLI from the repository (`mstar <command>`), or use a command that publishes a root selector.";
+function unresolvedControlRootMessage(cwd: string, rootInputs: readonly string[], optionalRoot = false): string {
+  const recovery = optionalRoot
+    // The tool DOES accept a root; only its field name is withheld, so the recovery
+    // points at the supported route without naming the selector.
+    // see packages/commands/src/types.ts (optionalRoot)
+    ? "Recovery: retry this call with the absolute `<main worktree>/.mstar` root it accepts; `mstar path resolve` prints it. This refusal deliberately does not name a selector field."
+    : rootInputs.length > 0
+      ? `Recovery: pass the call's \`${rootInputs[0]}\` selector naming the control root \u2014 the absolute \`<main worktree>/.mstar\` path; \`mstar path resolve\` prints it as \`controlHarnessDir\`.`
+      : "Recovery: this command publishes no root selector on a shared connection. Run it through the CLI from the repository (`mstar <command>`), or use a command that publishes a root selector.";
   return (
     `[mcp.control-root-unresolved] This call named no control root. ` +
     `The MCP server is one shared service, so its launch cwd (${cwd}) and its launch configuration never choose a repository. ` +
@@ -241,7 +246,10 @@ export function createContextResolver(options: McpStdioOptions = {}): ResolveCon
     else if (ROOT_FREE_COMMANDS.has(definition.id)) controlRoot = null;
     else {
       const cwd = process.cwd();
-      throw new McpControlRootError(unresolvedControlRootMessage(cwd, definition.rootInputs ?? []), { cwd });
+      // An optional root selector is not advertised by this refusal: the command keeps
+      // its historical rootless contract instead of naming a selector it may omit.
+      // see packages/commands/src/types.ts (optionalRoot)
+      throw new McpControlRootError(unresolvedControlRootMessage(cwd, definition.rootInputs ?? [], definition.optionalRoot === true), { cwd });
     }
     return {
       cwd: options.workspace ?? (controlRoot === null ? process.cwd() : dirname(controlRoot)),

@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
+import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 import type { AdrLintFailure } from "@mstar-harness/engine";
 import {
   assertDefaultBranchProtected,
@@ -158,6 +159,14 @@ const schemas: Record<(typeof verbs)[number], z.ZodType<Input>> = {
   "roles.validate": z.object({ rolesDir: z.string().optional(), skillsDir: z.string().optional() }),
   "qc.validate-report": z.object({ reportFile: z.string().optional() }),
 };
+/**
+ * A deliberate expected-input condition (missing report/assignment/lint target/
+ * design/knowledge/skill file, invalid workflow id): it keeps the family's
+ * refusal contract and is never the classifier's `command.internal`.
+ * see packages/commands/src/families/family-refusal.ts (unexpectedThrowFailure)
+ */
+class ValidationInputError extends Error {}
+
 function ok(id: string, data: unknown): CommandEnvelope { return { version: 1, command: id, status: "ok", code: `${id}.ok`, exitCode: 0, data }; }
 function refusal(id: string, code: string, message: string, details?: Record<string, unknown>, recovery?: string): CommandEnvelope<never> {
   return refusalEnvelope({ command: id, status: "refused", code, exitCode: 1, message, ...(details === undefined ? {} : { details }), recovery });
@@ -935,7 +944,7 @@ async function execute(id: string, input: Input, context: InvocationContext): Pr
     switch (id) {
       case "dispatch.validate": {
         const file = absolute(context.cwd, required(input.assignmentFile, "usage: dispatch validate <assignment-file> [--branch <branch>]"));
-        if (!existsSync(file)) throw new Error(`assignment file not found: ${file}`);
+        if (!existsSync(file)) throw new ValidationInputError(`assignment file not found: ${file}`);
         // why: the read goes through the ONE source resolver (compass D14) —
         // the CLI's input is already a file, so its content is inline input
         // to the resolver and a pointer line inside it follows the same
@@ -1077,9 +1086,9 @@ async function execute(id: string, input: Input, context: InvocationContext): Pr
         const plan = input.plan ?? input.planId;
         if (!input.entry && !plan) throw new SddScriptError("usage: worktree check <plan-id> --workflow <id> [--harness <path>] [--main-branch <branch>] (or --plan <plan-id>)", 2);
         const workflow = required(input.workflow, "usage: worktree check <plan-id> --workflow <id> [--harness <path>] [--main-branch <branch>] (or --plan <plan-id>)");
-        if (workflow === "." || workflow === ".." || workflow.includes("/") || workflow.includes("\\")) throw new Error(`invalid workflow id ${JSON.stringify(workflow)}`);
+        if (workflow === "." || workflow === ".." || workflow.includes("/") || workflow.includes("\\")) throw new ValidationInputError(`invalid workflow id ${JSON.stringify(workflow)}`);
         const harness = resolveProcessHarnessDir(context.cwd, input.harness) ?? context.controlRoot;
-        if (!harness) throw new Error("harness directory not found");
+        if (!harness) throw new ValidationInputError("harness directory not found");
         // The pre-activation snapshot arm is retired (issue #428): the ACTIVE
         // execution authority is the only source, so a control root without one
         // refuses out of `readExecutionState` instead of reading leftover JSON.
@@ -1170,7 +1179,7 @@ async function execute(id: string, input: Input, context: InvocationContext): Pr
         const failures: FrontMatterFailure[] = [];
         for (const named of files) {
           const file = absolute(context.cwd, named);
-          if (!existsSync(file)) throw new Error(`assignment file not found: ${file}`);
+          if (!existsSync(file)) throw new ValidationInputError(`assignment file not found: ${file}`);
           const source = resolveAssignmentFile(file, context);
           if (!source.ok) {
             return rejected(
@@ -1221,7 +1230,7 @@ async function execute(id: string, input: Input, context: InvocationContext): Pr
         // The seat count is read FROM the caller's assignment, whose path the
         // shared rule already required to be absolute on an unnamed workspace.
         const file = absolute(context.cwd, named);
-        if (!existsSync(file)) throw new Error(`assignment file not found: ${file}`);
+        if (!existsSync(file)) throw new ValidationInputError(`assignment file not found: ${file}`);
         // why: the seat count is read from the caller's assignment through the
         // ONE source resolver — `dispatch validate` and this verb must answer
         // the same for one assignment file, including its pointer form.
@@ -1270,7 +1279,7 @@ async function execute(id: string, input: Input, context: InvocationContext): Pr
             ? "usage: lint <target> (file or dir) - or omit the target only with --type adr | specs | knowledge to resolve the corpus directory"
             : `usage: lint --type ${forced} needs a target - only adr | specs | knowledge resolve their directory without one`, 2);
         }
-        if (!existsSync(abs)) throw new Error(`lint target not found: ${abs}`);
+        if (!existsSync(abs)) throw new ValidationInputError(`lint target not found: ${abs}`);
         const isDir = statSync(abs).isDirectory();
         // see packages/engine/src/compound.ts validateSchemaYaml — one document
         // per `compound validate`; the corpus type walks the resolved tree.
@@ -1439,7 +1448,7 @@ async function execute(id: string, input: Input, context: InvocationContext): Pr
       case "design-md.validate": {
         const dir = absolute(context.cwd, required(input.dir, "usage: design-md validate <dir>"));
         const lightPath = path.join(dir, "DESIGN.md");
-        if (!existsSync(lightPath)) throw new Error(`design file not found: ${lightPath}`);
+        if (!existsSync(lightPath)) throw new ValidationInputError(`design file not found: ${lightPath}`);
         const light = readFileSync(lightPath, "utf8");
         const violations: Violation[] = [...validateDesignTokenFrontmatter(light).violations];
         const darkPath = path.join(dir, "DESIGN.dark.md");
@@ -1450,7 +1459,7 @@ async function execute(id: string, input: Input, context: InvocationContext): Pr
       }
       case "compound.validate": {
         const docPath = absolute(context.cwd, required(input.docPath, "usage: compound validate <doc-path> [--knowledge-dir <dir>]"));
-        if (!existsSync(docPath)) throw new Error(`knowledge doc not found: ${docPath}`);
+        if (!existsSync(docPath)) throw new ValidationInputError(`knowledge doc not found: ${docPath}`);
         const violations: Violation[] = [...validateSchemaYaml(readFileSync(docPath, "utf8")).violations];
         if (input.knowledgeDir !== undefined) {
           const knowledgeDir = absolute(context.cwd, input.knowledgeDir);
@@ -1508,7 +1517,7 @@ async function execute(id: string, input: Input, context: InvocationContext): Pr
       case "skill.lint": {
         const dir = absolute(context.cwd, required(input.skillDir, "usage: skill lint <skill-dir>"));
         const skillFile = path.join(dir, "SKILL.md");
-        if (!existsSync(skillFile)) throw new Error(`SKILL.md not found: ${skillFile}`);
+        if (!existsSync(skillFile)) throw new ValidationInputError(`SKILL.md not found: ${skillFile}`);
         const text = readFileSync(skillFile, "utf8");
         const violations: Violation[] = [...lintFrontmatter(text).violations];
         const profile = classifySkillLint(path.basename(dir));
@@ -1546,14 +1555,21 @@ async function execute(id: string, input: Input, context: InvocationContext): Pr
         // The report path is required but may still be relative: the shared rule
         // already refused a relative one on an unnamed workspace.
         const file = absolute(context.cwd, required(input.reportFile, "report file is required"));
-        if (!existsSync(file)) throw new Error(`report file not found: ${file}`);
+        if (!existsSync(file)) throw new ValidationInputError(`report file not found: ${file}`);
         const gate = validateQcReport(readFileSync(file, "utf8"));
         return gate.ok ? ok(id, gateData(gate)) : rejected(id, gate, "qc.report.invalid");
       }
     default:
       return failed(id, new Error(`unsupported validation command: ${id}`));
     }
-  } catch (error) { return failed(id, error); }
+  } catch (error) {
+    // Expected input conditions keep the family refusal; only a genuinely
+    // unexpected uncoded throw is the classifier's.
+    // see packages/commands/src/families/family-refusal.ts (unexpectedThrowFailure)
+    return !(error instanceof ValidationInputError) && !(error instanceof SddScriptError) && engineErrorFacts(error).code === undefined
+      ? unexpectedThrowFailure(id, error, context)
+      : failed(id, error);
+  }
 }
 async function awaitSpawn(context: InvocationContext, argv: readonly string[], cwd = context.cwd): Promise<{ ok: boolean; stdout: string; stderr: string }> {
   const result = await context.effects.spawn({ argv, cwd, env: {}, signal: context.signal });

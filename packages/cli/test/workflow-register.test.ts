@@ -228,8 +228,7 @@ describe("mstar workflow register", () => {
       if (workflow === undefined) throw new Error("registered workflow was absent from the execution view");
 
       const bound = runCli([
-        "plan", "bind", "--execution", "--workflow", WORKFLOW_ID, "--coordinator",
-        "--expect", workflow.workflowToken, "--operation", "bind-registration-cli",
+        "plan", "bind", "--workflow", WORKFLOW_ID, "--expect", workflow.workflowToken, "--operation", "bind-registration-cli",
         "--harness", harness, "--session-id", SESSION_ID,
       ]);
       expect(bound.exitCode).toBe(0);

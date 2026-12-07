@@ -1,7 +1,7 @@
 /** see docs/specs/architecture/collaboration-authority.md for the project↔provider bind contract. */
 import { refusalEnvelope } from "../envelope.js";
-import { engineErrorFacts } from "./family-refusal.js";
-import { SddScriptError } from "@mstar-harness/engine";
+import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
+import { SddScriptError, classifyUnexpectedCommandError } from "@mstar-harness/engine";
 import {
   bindProject,
   readProjectBinding,
@@ -128,7 +128,7 @@ const RECOVERY: Record<string, string> = {
     "Another process holds the store. Wait for it to finish (or close the other mstar session), then retry.",
 };
 
-function failure(id: string, error: unknown): CommandEnvelope<never> {
+function failure(id: string, error: unknown, context?: InvocationContext): CommandEnvelope<never> {
   const message = error instanceof Error ? error.message : String(error);
   if (error instanceof UsageError) {
     return refusalEnvelope({
@@ -150,6 +150,8 @@ function failure(id: string, error: unknown): CommandEnvelope<never> {
   }
   const facts = engineErrorFacts(error);
   const code = facts.code ?? `${id}.internal-error`;
+  // see packages/commands/src/families/family-refusal.ts (unexpectedThrowFailure)
+  if (!(error instanceof SddScriptError) && facts.code === undefined && context !== undefined) return unexpectedThrowFailure(id, error, context);
   // Unmapped codes keep their own code and a truthful recovery: "retry" is
   // never the answer for a store this build cannot read (F5).
   const recovery =
@@ -160,6 +162,13 @@ function failure(id: string, error: unknown): CommandEnvelope<never> {
       : "Inspect the recorded binding with `mstar project show --project <id>`, correct the named condition, then retry.");
   if (error instanceof SddScriptError) {
     return refusalEnvelope({ command: id, status: "usage", code: "usage", exitCode: 2, message, details: { operation: id }, recovery });
+  }
+  if (facts.code === undefined) {
+    return {
+      version: 1, command: id, status: "error", code, exitCode: 1, message,
+      details: { operation: id },
+      ...classifyUnexpectedCommandError({ command: id, error }),
+    };
   }
   return refusalEnvelope({ command: id, status: "refused", code, exitCode: 1, message, details: { operation: id, ...facts.details }, recovery });
 }
@@ -258,7 +267,7 @@ async function run(id: string, input: Input, invocation: InvocationContext): Pro
       }),
     );
   } catch (error) {
-    return failure(id, error);
+    return failure(id, error, invocation);
   }
 }
 

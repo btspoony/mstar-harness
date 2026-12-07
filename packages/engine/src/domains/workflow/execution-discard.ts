@@ -580,22 +580,6 @@ export async function repairTerminalDeliveryEvidence(
       );
     }
     const storedDelivery = isPlainObject(state.delivery) ? state.delivery : {};
-    // Per-field: a terminal repair fills only ABSENT fields. An existing merge is
-    // preserved when the payload supplies just the missing compound; naming an
-    // already recorded field is the overwrite this repair never performs.
-    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
-    const overwritten = (["compound", "merge"] as const).filter(
-      (member) => input.delivery[member] !== undefined && storedDelivery[member] !== undefined,
-    );
-    if (overwritten.length > 0) {
-      throw terminalEvidenceRefusal(
-        "already-recorded",
-        `workflow ${workflowId} already records ${overwritten.join(", ")}; a terminal delivery repair fills only absent ` +
-          "fields and never overwrites recorded evidence. Remove the recorded field(s) from the payload and retry the " +
-          "same `mstar workflow evidence --workflow <id> --reason <text> --file <absolute-json>` command with only the " +
-          "missing fields. Nothing was written.",
-      );
-    }
     // The repair is admissible only while the delivery block is the WHOLE gap:
     // a row status/completion record, a delivery kind or a branch anchor is
     // history/registration, so filling the block would not promote the lifecycle
@@ -603,7 +587,35 @@ export async function repairTerminalDeliveryEvidence(
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
     const rows = readDiscardRows(tx, workflowId);
     const openGaps = promotionMissing(snapshot, rows);
-    if (promotionGapDisposition(openGaps) !== "delivery-block") {
+    // see packages/commands/src/families/workflow.ts (already-recorded promotionGaps):
+    // a corrected document can add only the missing compound, so any remaining
+    // gap leaves no admissible replacement payload; the refusal publishes that
+    // fact with the members it found.
+    const promotionGaps = openGaps.filter((entry) => !entry.startsWith("delivery.compound"));
+    const repairable = promotionGapDisposition(openGaps) === "delivery-block";
+    // Per-field: a terminal repair fills only ABSENT fields. An existing merge is
+    // preserved when the payload supplies just the missing compound; naming an
+    // already recorded field is the overwrite this repair never performs.
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
+    const overwritten = (["compound", "merge"] as const).filter(
+      (member) => input.delivery[member] !== undefined && storedDelivery[member] !== undefined,
+    );
+    // The stored block names compound even when the refusal's overwritten members do
+    // not; the command needs that presence to know whether a merge-only retry is spent.
+    // see packages/commands/src/families/workflow.ts (already-recorded continuation)
+    const recorded = (["compound", "merge"] as const).filter((member) => storedDelivery[member] !== undefined);
+    if (overwritten.length > 0) {
+      throw terminalEvidenceRefusal(
+        "already-recorded",
+        `workflow ${workflowId} already records ${overwritten.join(", ")}; a terminal delivery repair fills only absent ` +
+          "fields and never overwrites recorded evidence. Nothing was written.",
+        // see packages/commands/src/families/workflow.ts (already-recorded continuation):
+        // the caller cannot see the stored block, and which member is recorded
+        // decides whether a corrected document can progress at all.
+        { members: overwritten, recorded, promotionGaps },
+      );
+    }
+    if (!repairable) {
       throw terminalEvidenceRefusal(
         "unrepairable",
         `workflow ${workflowId} has non-delivery promotion gaps: ${openGaps.join("; ")}. The delivery block alone would ` +

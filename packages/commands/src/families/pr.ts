@@ -6,7 +6,7 @@ import {
 import { z } from "zod";
 import { resolveCliPath } from "../host-health.js";
 import { commandEnvelopeSchema, refusalEnvelope, type RefusalDiagnostic } from "../envelope.js";
-import { engineErrorFacts } from "./family-refusal.js";
+import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 import { launchDirectoryRefusal } from "./launch-workspace.js";
 import { decodeInputDiagnostics } from "../input-diagnostics.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
@@ -466,7 +466,11 @@ export function getPrCommandDefinitions(): readonly CommandDefinition[] {
         try {
           return await mergeGate(parsed.data, context);
         } catch (error) {
-          return failure(error);
+          // An uncoded throw carries no family code; a known UsageError keeps its usage shape.
+          // see packages/commands/src/families/family-refusal.ts (unexpectedThrowFailure)
+          return !(error instanceof UsageError) && engineErrorFacts(error).code === undefined
+            ? unexpectedThrowFailure(id, error, context)
+            : failure(error);
         }
       }
       return refusalEnvelope({

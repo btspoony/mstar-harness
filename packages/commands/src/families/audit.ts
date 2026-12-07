@@ -19,7 +19,7 @@ import { z } from "zod";
 import { resolveCliPath } from "../host-health.js";
 import { commandEnvelopeSchema } from "../envelope.js";
 import { refusalEnvelope } from "../envelope.js";
-import { engineErrorFacts } from "./family-refusal.js";
+import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 import { launchDirectoryRefusal } from "./launch-workspace.js";
 import { decodeInputDiagnostics } from "../input-diagnostics.js";
 import type { CommandDefinition, CommandEffect, CommandEnvelope, InvocationContext } from "../types.js";
@@ -225,7 +225,27 @@ async function execute(verb: Verb, input: Input, context: InvocationContext): Pr
     }
     const result = supplyChainChecks(root);
     return result.ok ? ok(id, result) : refusalEnvelope({ command: id, status: "refused", code: "audit.supply-chain.findings", exitCode: 1, message: `${result.findings.length} supply-chain findings`, details: { findings: result.findings, violations: result.violations } , recovery: "Resolve the listed dependency and policy violations. Run mstar audit supply-chain."});
-  } catch (error) { return failure(id, error); }
+  } catch (error) {
+    // A known input refusal keeps its usage contract, and so does an expected
+    // filesystem failure (an unreadable/nonexistent findings path): both are
+    // caller-repairable input problems, not internal faults. Only a genuinely
+    // uncoded throw is classified.
+    // see packages/commands/src/families/family-refusal.ts (unexpectedThrowFailure)
+    return error instanceof SddScriptError || engineErrorFacts(error).code !== undefined || expectedScaffoldFileFailure(error)
+      ? failure(id, error)
+      : unexpectedThrowFailure(id, error, context);
+  }
+}
+
+// The findings path is read before the report is scaffolded, so its own read
+// failure is an expected input refusal — POSIX read codes (ENOENT/EISDIR/...) or
+// the existence precheck's message — and keeps the verb's audit.<verb>.refused
+// contract. The code stays unset so `failure` publishes it.
+// see packages/commands/src/families/family-refusal.ts (unexpectedThrowFailure owns only the uncoded case)
+function expectedScaffoldFileFailure(error: unknown): boolean {
+  const record = error !== null && typeof error === "object" ? (error as Record<string, unknown>) : undefined;
+  const code = typeof record?.code === "string" ? record.code : undefined;
+  return /^E[A-Z0-9]+$/.test(code ?? "") || (error instanceof Error && error.message.startsWith("findings file not found"));
 }
 function makeDefinition(verb: Verb): CommandDefinition<Input, unknown> {
   const contract = contracts[verb];

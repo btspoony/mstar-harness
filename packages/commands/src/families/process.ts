@@ -6,6 +6,7 @@ import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 import { refusalEnvelope } from "../envelope.js";
+import { unexpectedThrowFailure } from "./family-refusal.js";
 
 type Input = { context?: string; argv?: string[]; workflow?: string; harness?: string; apply?: boolean; remote?: boolean; allWorkflows?: boolean; worktree?: string[]; verbose?: boolean; pr?: string; branch?: string; diff?: boolean; workingTree?: boolean; commit?: string; targetPath?: string };
 const execArgvSchema = z.array(z.string()).min(1);
@@ -15,7 +16,7 @@ const cleanupInput = z.object({ workflow: z.string(), harness: z.string().option
 const setupInput = z.object({ pr: z.string().optional(), branch: z.string().optional(), diff: z.boolean().optional(), workingTree: z.boolean().optional(), commit: z.string().optional(), targetPath: z.string().optional() }) as z.ZodType<Input>;
 
 function ok(id: string, data: unknown): CommandEnvelope { return { version: 1, command: id, status: "ok", code: `${id}.ok`, exitCode: 0, data }; }
-export function failure(id: string, error: unknown): CommandEnvelope<never> {
+export function failure(id: string, error: unknown, context?: InvocationContext): CommandEnvelope<never> {
   const message = error instanceof Error ? error.message : String(error);
   const details = error !== null && typeof error === "object" && "details" in error
     && error.details !== null && typeof error.details === "object" && !Array.isArray(error.details)
@@ -26,8 +27,14 @@ export function failure(id: string, error: unknown): CommandEnvelope<never> {
   if (error !== null && typeof error === "object" && "exitCode" in error && typeof error.exitCode === "number") {
     return { version: 1, command: id, status: "error", code: "command.child-failed", exitCode: error.exitCode, message, ...(details === undefined ? {} : { details }) };
   }
-  const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : `${id}.refused`;
-  return refusalEnvelope({ command: id, status: "refused", code, exitCode: 1, message, ...(details === undefined ? {} : { details }) , recovery: id === "sdd.exec"
+  const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : undefined;
+  // A known SddScriptError/child-exit outcome above keeps its contract; only an
+  // uncoded throw with the invocation context is classified. A cleanup blocker
+  // the operator can repair arrives with its own `worktree.cleanup.refused` code,
+  // so an uncoded cleanup throw is an unexpected fault here.
+  // see packages/commands/src/families/family-refusal.ts (unexpectedThrowFailure)
+  if (code === undefined && context !== undefined) return unexpectedThrowFailure(id, error, context);
+  return refusalEnvelope({ command: id, status: "refused", code: code ?? `${id}.refused`, exitCode: 1, message, ...(details === undefined ? {} : { details }) , recovery: id === "sdd.exec"
         ? "Verify the admitted executable, feature-worktree context, working directory, and child environment. Run mstar sdd exec <command> <args...>."
         : id === "worktree.cleanup" && code === "store.corrupt"
           // A malformed stored row is evidence, never something a live edit
@@ -69,21 +76,21 @@ function definitions(): readonly CommandDefinition[] {
         const child = await invocation.effects.spawn({ argv: input.argv, cwd: context.featureCwd, env: { ...process.env } as Record<string, string>, signal: invocation.signal });
         if (child.exitCode === 0) return ok("sdd.exec", { stdout: child.stdout, stderr: child.stderr, signal: child.signal });
         return { version: 1, command: "sdd.exec", status: "error", code: "sdd.exec.child-exit", exitCode: child.exitCode ?? 1, message: child.signal ? `child terminated by ${child.signal}` : `child exited with status ${child.exitCode}`, details: { stdout: child.stdout, stderr: child.stderr, signal: child.signal } };
-      } catch (error) { return failure("sdd.exec", error); }
+      } catch (error) { return failure("sdd.exec", error, invocation); }
     }),
     make("worktree.cleanup", cleanupInput, [], [{ key: "workflow", flags: "--workflow <id>", required: false }, { key: "harness", flags: "--harness <path>", required: false }, { key: "apply", flags: "--apply", required: false }, { key: "remote", flags: "--remote", required: false }, { key: "worktree", flags: "--worktree <path...>", required: false, variadic: true }, { key: "allWorkflows", flags: "--all-workflows", required: false }, { key: "verbose", flags: "--verbose", required: false }], ["read", "write", "process"], "Plan and optionally execute guarded worktree/branch cleanup. Dry-run by default; apply uses ownership, merge-evidence, active-lease, checked-out, foreign, dirty, locked, and non-terminal protections.", async (input, invocation) => {
       try {
         if (!input.workflow) throw new SddScriptError("usage: worktree cleanup --workflow <id>", 2);
         return await cleanupWorktrees(input, invocation);
       } catch (error) {
-        return failure("worktree.cleanup", error);
+        return failure("worktree.cleanup", error, invocation);
       }
     }),
     make("pr-review.worktree-setup", setupInput, [], [{ key: "pr", flags: "--pr <n>", required: false }, { key: "branch", flags: "--branch <name>", required: false }, { key: "diff", flags: "--diff", required: false }, { key: "workingTree", flags: "--working-tree", required: false }, { key: "commit", flags: "--commit <sha>", required: false }, { key: "targetPath", flags: "--path <dir>", required: false }], ["read", "write", "process"], "Create an isolated review worktree: resolve the base, fetch explicit refs, run one admitted input mode, compute its diff basis inside the worktree, and write an identity-bound sidecar and diff snapshot.", async (input, invocation) => {
       try {
         return await setupReviewWorktree(input, invocation);
       } catch (error) {
-        return failure("pr-review.worktree-setup", error);
+        return failure("pr-review.worktree-setup", error, invocation);
       }
     }),
   ];
@@ -93,7 +100,13 @@ export function getProcessCommandDefinitions(): readonly CommandDefinition[] { r
 type ProcessReply = { exitCode: number | null; signal: string | null; stdout: string; stderr: string };
 async function processReply(invocation: InvocationContext, argv: readonly string[], cwd: string): Promise<ProcessReply> {
   if (invocation.signal.aborted) throw Object.assign(new Error("process admission cancelled"), { code: "command.cancelled" });
-  return invocation.effects.spawn({ argv, cwd, env: Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)), signal: invocation.signal });
+  const result = await invocation.effects.spawn({ argv, cwd, env: Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)), signal: invocation.signal });
+  // A killed child is a cancellation only when the invocation itself was aborted;
+  // SIGSEGV, SIGKILL and the like are unexpected deaths the classifier owns.
+  // see packages/commands/src/families/family-refusal.ts (unexpectedThrowFailure)
+  if (invocation.signal.aborted) throw Object.assign(new Error("process cancelled"), { code: "command.cancelled" });
+  if (result.signal !== null) throw new Error(`process terminated by ${result.signal}`);
+  return result;
 }
 async function git(invocation: InvocationContext, args: readonly string[], cwd: string): Promise<string> {
   const result = await processReply(invocation, ["git", ...args], cwd);
@@ -103,6 +116,22 @@ async function git(invocation: InvocationContext, args: readonly string[], cwd: 
 async function gitProbe(invocation: InvocationContext, args: readonly string[], cwd: string): Promise<string> {
   const result = await processReply(invocation, ["git", ...args], cwd);
   return result.exitCode === 0 ? result.stdout.trim() : "";
+}
+/**
+ * An expected cleanup blocker: the operator repairs the named ownership,
+ * evidence, checkout or repository state and reruns. Only a thrower inside
+ * `cleanupWorktrees` uses this — an uncoded throw there is an unexpected fault.
+ * see packages/commands/src/families/process.ts (failure)
+ */
+function cleanupRefused(message: string): Error {
+  return Object.assign(new Error(message), { code: "worktree.cleanup.refused" });
+}
+/** A cleanup read or mutation whose non-zero exit is an expected operator blocker.
+ * see packages/commands/src/families/process.ts (cleanupRefused) */
+async function cleanupGit(invocation: InvocationContext, args: readonly string[], cwd: string): Promise<string> {
+  const result = await processReply(invocation, ["git", ...args], cwd);
+  if (result.exitCode !== 0) throw cleanupRefused(result.stderr.trim() || `git ${args.join(" ")} exited ${result.exitCode}`);
+  return result.stdout.trim();
 }
 async function setupReviewWorktree(input: Input, invocation: InvocationContext): Promise<CommandEnvelope> {
   const modes = [input.pr !== undefined, input.branch !== undefined, input.diff === true, input.workingTree === true, input.commit !== undefined].filter(Boolean).length;
@@ -306,9 +335,9 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
   if (!input.workflow) throw new SddScriptError("usage: worktree cleanup --workflow <id>", 2);
   if (input.workflow === "." || input.workflow === ".." || input.workflow.includes("/") || input.workflow.includes("\\")) throw new SddScriptError(`invalid workflow id ${JSON.stringify(input.workflow)}`, 1);
   const main = readMainWorktree(invocation.cwd);
-  if (!main) throw new Error("cannot resolve the main worktree of the current repository — run inside the repo");
+  if (!main) throw cleanupRefused("cannot resolve the main worktree of the current repository — run inside the repo");
   const harness = resolveProcessHarnessDir(invocation.cwd, input.harness);
-  if (!harness) throw new Error("harness directory not found");
+  if (!harness) throw cleanupRefused("harness directory not found");
   // Source selection: the ACTIVE execution authority answers with ONE
   // authoritative read (`readExecutionCleanupState`) that addresses the workflow
   // independently of registry membership and carries the complete protective
@@ -318,14 +347,14 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
   const { selected, workflows: snapshots } = await readExecutionCleanupState({ harnessDir: harness }, input.workflow);
   const records: Array<CleanupFacts["worktrees"][number] & { tip: string }> = [];
   let current: { path: string; branch: string | null; tip: string; locked: boolean } | undefined;
-  for (const line of (await git(invocation, ["worktree", "list", "--porcelain"], main.root)).split(/\r?\n/)) {
-    if (!line) { if (current) records.push({ ...current, isMain: records.length === 0, clean: (await git(invocation, ["status", "--porcelain"], current.path)) === "" }); current = undefined; }
+  for (const line of (await cleanupGit(invocation, ["worktree", "list", "--porcelain"], main.root)).split(/\r?\n/)) {
+    if (!line) { if (current) records.push({ ...current, isMain: records.length === 0, clean: (await cleanupGit(invocation, ["status", "--porcelain"], current.path)) === "" }); current = undefined; }
     else if (line.startsWith("worktree ")) current = { path: line.slice(9), branch: null, tip: "", locked: false };
     else if (current && line.startsWith("HEAD ")) current.tip = line.slice(5);
     else if (current && line.startsWith("branch ")) current.branch = line.slice(7).replace(/^refs\/heads\//, "");
     else if (current && line.startsWith("locked")) current.locked = true;
   }
-  if (current) records.push({ ...current, isMain: records.length === 0, clean: (await git(invocation, ["status", "--porcelain"], current.path)) === "" });
+  if (current) records.push({ ...current, isMain: records.length === 0, clean: (await cleanupGit(invocation, ["status", "--porcelain"], current.path)) === "" });
   const claimsFor = (field: "branch" | "path", value: string) => snapshots.flatMap((snapshot) => cleanupClaims(snapshot, field, value));
   const targets: CleanupTarget[] = [];
   const pathKey = (value: string) => {
@@ -335,9 +364,14 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
   const probeWorktreeBranches = async (): Promise<Map<string, { branch: string | null; head: string }>> => {
     let raw: string;
     try {
-      raw = await git(invocation, ["worktree", "list", "--porcelain"], main.root);
+      raw = await cleanupGit(invocation, ["worktree", "list", "--porcelain"], main.root);
     } catch (error) {
-      throw new Error(`cannot read the live worktree inventory (${error instanceof Error ? error.message : String(error)}), so the delivery checkout phase cannot be proven; inspect the repository and rerun mstar worktree cleanup.`);
+      // Only a recognized git non-zero exit is restated as a cleanup blocker,
+      // with the phase it could not prove; a cancellation keeps its own code and
+      // an unexpected fault (a TypeError from the effect) propagates untouched.
+      // see packages/commands/src/families/process.ts (cleanupGit)
+      if (error === null || typeof error !== "object" || !("code" in error) || error.code !== "worktree.cleanup.refused") throw error;
+      throw cleanupRefused(`cannot read the live worktree inventory (${error instanceof Error ? error.message : String(error)}), so the delivery checkout phase cannot be proven; inspect the repository and rerun mstar worktree cleanup.`);
     }
     const inventory = new Map<string, { branch: string | null; head: string }>();
     let current: { branch: string | null; head: string } | undefined;
@@ -376,7 +410,7 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
     const ownershipClaims = explicitlyAsserted ? [...pathClaims, ...branchClaims] : pathClaims;
     if (inScope) targets.push({ kind: "worktree", ref: wt.path, branch: wt.branch ?? "", tip: wt.tip, owner: cleanupOwner(ownershipClaims, snapshots) });
   }
-  const local = (await git(invocation, ["for-each-ref", "--format=%(refname:short)%09%(objectname)", "refs/heads"], main.root)).split(/\r?\n/).filter(Boolean);
+  const local = (await cleanupGit(invocation, ["for-each-ref", "--format=%(refname:short)%09%(objectname)", "refs/heads"], main.root)).split(/\r?\n/).filter(Boolean);
   for (const line of local) {
     const [branch, tip] = line.split("\t");
     const claims = claimsFor("branch", branch!);
@@ -399,7 +433,7 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
   const baseOids = new Map<string, string>();
   for (const base of bases) baseOids.set(base, await gitProbe(invocation, ["rev-parse", "--verify", "--quiet", `${base}^{commit}`], main.root));
   if (input.remote) {
-    const remoteRows = (await git(invocation, ["for-each-ref", "--format=%(refname:short)%09%(objectname)", "refs/remotes/origin"], main.root)).split(/\r?\n/).filter((line) => line && !line.startsWith("origin/HEAD"));
+    const remoteRows = (await cleanupGit(invocation, ["for-each-ref", "--format=%(refname:short)%09%(objectname)", "refs/remotes/origin"], main.root)).split(/\r?\n/).filter((line) => line && !line.startsWith("origin/HEAD"));
     for (const line of remoteRows) {
       const [fullName, tip] = line.split("\t");
       const branch = fullName!.replace(/^origin\//, "");
@@ -453,7 +487,7 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
   }
   }
   const defaultBranch = (await gitProbe(invocation, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], main.root)).replace(/^origin\//, "") || records[0]?.branch;
-  if (!defaultBranch) throw new Error("cannot determine the default branch");
+  if (!defaultBranch) throw cleanupRefused("cannot determine the default branch");
   // see skills/mstar-branch-worktree/references/worktree-cleanup.md — an apply
   // invocation re-plans after each deletion wave and EVERY destructive pass
   // re-obtains the open-PR base list: nothing is carried between passes, so a
@@ -547,7 +581,7 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
   // worktrees until the branch waves are done.
   const deferred = new Set(plan.filter((row) => row.kind === "worktree" && row.verdict === "remove" && (deliveryPathKeys.has(pathKey(row.ref)) || records.some((wt) => wt.path === row.ref && wt.branch !== null && evidenceBaseBranches.has(wt.branch)))).map(({ ref }) => ref));
   for (const row of plan) if (row.kind === "worktree" && row.verdict === "remove" && !deferred.has(row.ref) && !records.find((wt) => wt.path === row.ref)?.isMain) {
-    await git(invocation, ["worktree", "remove", row.ref], main.root);
+    await cleanupGit(invocation, ["worktree", "remove", row.ref], main.root);
   }
   // see skills/mstar-branch-worktree/references/worktree-cleanup.md — `git
   // branch -d` judges merge evidence against the checkout it runs in, so a
@@ -562,7 +596,7 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
   const deleteBranchRow = async (row: { ref: string }): Promise<true> => {
     const target = targets.find((candidate) => candidate.kind === "local-branch" && candidate.ref === row.ref);
     if (target === undefined) {
-      throw new Error(`cleanup discovered branch "${row.ref}" after the candidate inventory was captured, so it carries no current merge proof; rerun mstar worktree cleanup with fresh facts to re-prove and clean it.`);
+      throw cleanupRefused(`cleanup discovered branch "${row.ref}" after the candidate inventory was captured, so it carries no current merge proof; rerun mstar worktree cleanup with fresh facts to re-prove and clean it.`);
     }
     const owner = target?.owner;
     const ownerSnapshot = snapshots.find((snapshot) => snapshot.id === owner?.workflowId);
@@ -570,11 +604,11 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
       const headRef = typeof ownerSnapshot.delivery?.head_ref === "string" ? ownerSnapshot.delivery.head_ref : "";
       const checkout = typeof ownerSnapshot.delivery_worktree_path === "string" ? ownerSnapshot.delivery_worktree_path : "";
       if (headRef === "" || checkout === "" || !fs.existsSync(checkout)) {
-        throw new Error(`cannot delete branch ${row.ref}: workflow ${owner.workflowId} has no readable recorded delivery checkout for its delivery head ref; restore the detached delivery worktree and its layer ref, then rerun mstar worktree cleanup.`);
+        throw cleanupRefused(`cannot delete branch ${row.ref}: workflow ${owner.workflowId} has no readable recorded delivery checkout for its delivery head ref; restore the detached delivery worktree and its layer ref, then rerun mstar worktree cleanup.`);
       }
       const record = records.find((wt) => pathKey(wt.path) === pathKey(checkout));
       if (record === undefined || record.isMain) {
-        throw new Error(`cannot delete branch ${row.ref}: the recorded delivery checkout ${checkout} is not a non-main linked worktree of this repository; recreate it with git worktree add --detach, then rerun mstar worktree cleanup.`);
+        throw cleanupRefused(`cannot delete branch ${row.ref}: the recorded delivery checkout ${checkout} is not a non-main linked worktree of this repository; recreate it with git worktree add --detach, then rerun mstar worktree cleanup.`);
       }
       const resolveCommonDir = async (cwd: string): Promise<string> => {
         const raw = await gitProbe(invocation, ["rev-parse", "--git-common-dir"], cwd);
@@ -583,19 +617,19 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
       const controlCommon = await resolveCommonDir(main.root);
       const checkoutCommon = await resolveCommonDir(checkout);
       if (controlCommon === "" || checkoutCommon !== controlCommon) {
-        throw new Error(`cannot delete branch ${row.ref}: the recorded delivery checkout ${checkout} belongs to a different repository (common Git dir ${checkoutCommon || "unreadable"}); restore the linked delivery worktree of this repository, then rerun mstar worktree cleanup.`);
+        throw cleanupRefused(`cannot delete branch ${row.ref}: the recorded delivery checkout ${checkout} belongs to a different repository (common Git dir ${checkoutCommon || "unreadable"}); restore the linked delivery worktree of this repository, then rerun mstar worktree cleanup.`);
       }
       const detachedProbe = await processReply(invocation, ["git", "symbolic-ref", "--quiet", "HEAD"], checkout);
       if (detachedProbe.exitCode !== 1) {
-        throw new Error(`cannot prove the merge evidence for branch ${row.ref}: the recorded delivery checkout ${checkout} must be detached at the delivery head ref ${headRef}; inspect it with git -C ${checkout} symbolic-ref HEAD, then rerun mstar worktree cleanup.`);
+        throw cleanupRefused(`cannot prove the merge evidence for branch ${row.ref}: the recorded delivery checkout ${checkout} must be detached at the delivery head ref ${headRef}; inspect it with git -C ${checkout} symbolic-ref HEAD, then rerun mstar worktree cleanup.`);
       }
       const baseOid = await gitProbe(invocation, ["rev-parse", "--verify", `${headRef}^{commit}`], main.root);
       const checkoutOid = await gitProbe(invocation, ["rev-parse", "--verify", "HEAD^{commit}"], checkout);
       if (baseOid === "" || checkoutOid !== baseOid) {
-        throw new Error(`cannot prove the merge evidence for branch ${row.ref}: the recorded delivery checkout ${checkout} must be detached at the delivery head ref ${headRef || "(unrecorded)"} (resolved ${baseOid || "unreadable"}), but its HEAD is ${checkoutOid || "unreadable"}; restore it, then rerun mstar worktree cleanup.`);
+        throw cleanupRefused(`cannot prove the merge evidence for branch ${row.ref}: the recorded delivery checkout ${checkout} must be detached at the delivery head ref ${headRef || "(unrecorded)"} (resolved ${baseOid || "unreadable"}), but its HEAD is ${checkoutOid || "unreadable"}; restore it, then rerun mstar worktree cleanup.`);
       }
       const reply = await processReply(invocation, ["git", "branch", "-d", row.ref], checkout);
-      if (reply.exitCode !== 0) throw new Error(reply.stderr.trim() || `git branch -d ${row.ref} exited ${reply.exitCode}`);
+      if (reply.exitCode !== 0) throw cleanupRefused(reply.stderr.trim() || `git branch -d ${row.ref} exited ${reply.exitCode}`);
       return true;
     }
     const base = ownerSnapshot?.branch?.target;
@@ -604,15 +638,23 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
       ? ((await processReply(invocation, ["git", "merge-base", "--is-ancestor", target?.tip ?? row.ref, "HEAD"], sameNamed)).exitCode === 0 ? sameNamed : main.root)
       : sameNamed ?? main.root;
     const reply = await processReply(invocation, ["git", "branch", "-d", row.ref], deletionCwd);
-    if (reply.exitCode !== 0) throw new Error(reply.stderr.trim() || `git branch -d ${row.ref} exited ${reply.exitCode}`);
+    if (reply.exitCode !== 0) throw cleanupRefused(reply.stderr.trim() || `git branch -d ${row.ref} exited ${reply.exitCode}`);
     return true;
   };
   const deleteRemoteRow = async (row: { ref: string }): Promise<true> => {
     const target = targets.find((candidate) => candidate.kind === "remote-branch" && candidate.ref === row.ref);
     if (target === undefined) {
-      throw new Error(`cleanup discovered remote branch "${row.ref}" after the candidate inventory was captured, so it carries no current merge proof; rerun mstar worktree cleanup with fresh facts to re-prove and clean it.`);
+      throw cleanupRefused(`cleanup discovered remote branch "${row.ref}" after the candidate inventory was captured, so it carries no current merge proof; rerun mstar worktree cleanup with fresh facts to re-prove and clean it.`);
     }
-    await git(invocation, ["push", `--force-with-lease=refs/heads/${target.branch}:${target.tip}`, "origin", `:refs/heads/${target.branch}`], main.root);
+    // The lease pins the tip this plan observed. Only git's own stale-lease
+    // rejection ("(stale info)") is that expected blocker; a network, auth or
+    // permission failure stays uncoded and reaches the classifier as an
+    // unexpected fault. see packages/commands/src/families/process.ts (failure)
+    const reply = await processReply(invocation, ["git", "push", `--force-with-lease=refs/heads/${target.branch}:${target.tip}`, "origin", `:refs/heads/${target.branch}`], main.root);
+    if (reply.exitCode !== 0) {
+      const message = reply.stderr.trim() || `git push --force-with-lease exited ${reply.exitCode}`;
+      throw /\(stale info\)/.test(reply.stderr) ? cleanupRefused(message) : new Error(message);
+    }
     return true;
   };
   // see skills/mstar-branch-worktree/references/worktree-cleanup.md — the
@@ -648,11 +690,11 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
     if (row.verdict !== "remove") continue;
     const phase = classifyPhase(row.ref, phaseInventory);
     if (phase === "absent") {
-      throw new Error(`cannot prove the worktree phase for "${row.ref}": it is not in the live worktree inventory; inspect the checkout and rerun mstar worktree cleanup.`);
+      throw cleanupRefused(`cannot prove the worktree phase for "${row.ref}": it is not in the live worktree inventory; inspect the checkout and rerun mstar worktree cleanup.`);
     }
     if (phase === "attached") attachedRows.push(row);
   }
-  for (const row of attachedRows) await git(invocation, ["worktree", "remove", row.ref], main.root);
+  for (const row of attachedRows) await cleanupGit(invocation, ["worktree", "remove", row.ref], main.root);
   let postPlan: CleanupDecision[] = [];
   if (attachedRows.length > 0) {
     // see skills/mstar-branch-worktree/references/worktree-cleanup.md — a
@@ -665,7 +707,7 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
     let waves = 0;
     for (;;) {
       if (++waves > targets.length + 2) {
-        throw new Error(`worktree cleanup did not converge after ${waves - 1} branch wave(s); a ref keeps reappearing without a resolvable candidate. Rerun mstar worktree cleanup with fresh facts.`);
+        throw cleanupRefused(`worktree cleanup did not converge after ${waves - 1} branch wave(s); a ref keeps reappearing without a resolvable candidate. Rerun mstar worktree cleanup with fresh facts.`);
       }
       const postRefresh = await cleanupWorktrees({ ...input, apply: false }, { ...invocation, cwd: main.root }, assertedOwnerKeys, layerBranches.length > 0);
       if (postRefresh.status !== "ok") return postRefresh;
@@ -677,10 +719,10 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
       for (const row of postPlan) if (row.kind === "worktree" && row.verdict === "remove") {
         const phase = classifyPhase(row.ref, inventory);
         if (phase === "absent") {
-          throw new Error(`cannot prove the worktree phase for "${row.ref}": it is not in the live worktree inventory; inspect the checkout and rerun mstar worktree cleanup.`);
+          throw cleanupRefused(`cannot prove the worktree phase for "${row.ref}": it is not in the live worktree inventory; inspect the checkout and rerun mstar worktree cleanup.`);
         }
         if (phase !== "attached") continue;
-        await git(invocation, ["worktree", "remove", row.ref], main.root);
+        await cleanupGit(invocation, ["worktree", "remove", row.ref], main.root);
         progressed = true;
       }
       for (const row of postPlan) if (row.kind === "local-branch" && row.verdict === "remove") { await deleteBranchRow(row); progressed = true; }
@@ -701,20 +743,20 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
     if (row.verdict !== "remove") continue;
     const entry = detachedInventory.get(pathKey(row.ref));
     if (entry === undefined) {
-      throw new Error(`cannot remove the delivery checkout "${row.ref}": it is no longer in the live worktree inventory; inspect the checkout and rerun mstar worktree cleanup.`);
+      throw cleanupRefused(`cannot remove the delivery checkout "${row.ref}": it is no longer in the live worktree inventory; inspect the checkout and rerun mstar worktree cleanup.`);
     }
     if (entry.branch !== null) {
-      throw new Error(`cannot remove the delivery checkout "${row.ref}": it is now attached to "${entry.branch}" after a detached removal was proven; rerun mstar worktree cleanup.`);
+      throw cleanupRefused(`cannot remove the delivery checkout "${row.ref}": it is now attached to "${entry.branch}" after a detached removal was proven; rerun mstar worktree cleanup.`);
     }
     const containing = (await gitProbe(invocation, ["for-each-ref", "--contains", entry.head, "--format=%(refname)"], main.root)).split(/\r?\n/).filter(Boolean);
     if (entry.head === "" || containing.length === 0) {
-      throw new Error(`cannot remove the delivery checkout "${row.ref}": its HEAD ${entry.head || "(unreadable)"} is no longer reachable from any ref; retained — restore the delivery line and rerun mstar worktree cleanup.`);
+      throw cleanupRefused(`cannot remove the delivery checkout "${row.ref}": its HEAD ${entry.head || "(unreadable)"} is no longer reachable from any ref; retained — restore the delivery line and rerun mstar worktree cleanup.`);
     }
     const liveHead = await gitProbe(invocation, ["rev-parse", "--verify", "HEAD^{commit}"], row.ref);
     if (liveHead !== entry.head) {
-      throw new Error(`cannot remove the delivery checkout "${row.ref}": its HEAD moved after the proof (${entry.head || "unreadable"} -> ${liveHead || "unreadable"}); rerun mstar worktree cleanup.`);
+      throw cleanupRefused(`cannot remove the delivery checkout "${row.ref}": its HEAD moved after the proof (${entry.head || "unreadable"} -> ${liveHead || "unreadable"}); rerun mstar worktree cleanup.`);
     }
-    await git(invocation, ["worktree", "remove", row.ref], main.root);
+    await cleanupGit(invocation, ["worktree", "remove", row.ref], main.root);
   }
   return ok("worktree.cleanup", { workflow: input.workflow, dryRun: false, decisions: [...plan, ...secondPlan, ...finalPlan, ...deferredRows, ...postPlan, ...detachedRows], probeNotes: [...new Set(probeNotes)] });
 }

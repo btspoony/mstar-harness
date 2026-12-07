@@ -5,18 +5,18 @@
  *
  * WHAT THIS TEST ACTUALLY EXERCISES (a real regression over real artifacts)
  *
- * 1. THE BUILT CLI BUNDLE — `packages/cli/dist/mstar-harness.js`, the CLI
- *    package's declared `bin` entrypoint, built with `bun build --target node`.
+ * 1. THE BUILT CLI BUNDLE — the CLI package's declared `bin` entrypoint,
+ *    built with `bun build --target node`.
  *    It is spawned as a subprocess under the runtime running this test and is
  *    driven through the ACTIVE execution transport: `workflow register`
- *    (write/creation), `plan bind --coordinator` (bind), `plan prepare`
+ *    (write/creation), `plan bind --workflow` (bind), `plan prepare`
  *    (write), `plan show` (read), `plan bind --resume-ref`
  *    (read-only resume) and a `plan progress` write plus its
  *    exact retry. Nothing asserts the CLI's own claim alone: the authority is
  *    re-read through the engine's public readers and through `node:sqlite`
  *    directly.
  * 2. THE BUILT ENGINE GENERATION — `@mstar-harness/engine` resolves through
- *    the package's declared `exports` to `packages/engine/dist/engine.js`.
+ *    the package's declared `exports` to its built engine entry.
  *    Only that built artifact is imported (NEVER TypeScript source), and it
  *    runs real `node:sqlite` against a populated temporary store.
  * 3. THE COMMITTED ZCODE HOOK BUNDLE — `hooks/mstar-write-gate.mjs`, the
@@ -400,10 +400,8 @@ test("built CLI runs bind/resume/read/write on a populated execution store (DB-o
       [
         "plan",
         "bind",
-        "--execution",
         "--workflow",
         WORKFLOW_ID,
-        "--coordinator",
         "--expect",
         coordinatorToken,
         "--operation",
@@ -415,7 +413,7 @@ test("built CLI runs bind/resume/read/write on a populated execution store (DB-o
       ],
       coordinatorIdentity(),
     ),
-    "plan bind --coordinator",
+    "plan bind --workflow",
   );
   assert.equal(claimed.command, "plan.bind");
   assert.equal(claimed.status, "ok");
@@ -480,7 +478,7 @@ test("built CLI runs bind/resume/read/write on a populated execution store (DB-o
 
   // --- read-only resume: an existing reference resumes under this identity --
   const resumed = ok(
-    runCli(fixture, ["plan", "bind", "--execution", "--resume-ref", coordinatorWire, "--session-id", COORDINATOR_ID], coordinatorIdentity()),
+    runCli(fixture, ["plan", "bind", "--resume-ref", coordinatorWire, "--session-id", COORDINATOR_ID], coordinatorIdentity()),
     "plan bind --resume-ref",
   );
   assert.equal(resumed.command, "plan.bind");
@@ -600,10 +598,8 @@ test("the store the built CLI wrote is a real node:sqlite authority", async () =
       [
         "plan",
         "bind",
-        "--execution",
         "--workflow",
         WORKFLOW_ID,
-        "--coordinator",
         "--expect",
         coordinatorToken,
         "--operation",
@@ -615,7 +611,7 @@ test("the store the built CLI wrote is a real node:sqlite authority", async () =
       ],
       coordinatorIdentity(),
     ),
-    "plan bind --coordinator",
+    "plan bind --workflow",
   );
 
   // Read the store the CLI actually wrote, straight through node:sqlite.

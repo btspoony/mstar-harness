@@ -335,5 +335,18 @@ describe("SDD command family", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
-});
 
+  test("the SDD adapter classifies an uncoded throw with the abort fact", () => {
+    const ctx = { cwd: process.cwd(), controlRoot: null, versions: { engine: null, cli: null, plugin: null, host: null, platform: null }, signal: new AbortController().signal, effects: {} } as never;
+    // see packages/commands/src/families/sdd.ts (failed)
+    expect(failed("sdd.workspace", new Error("boom"), ctx)).toMatchObject({
+      status: "error", code: "command.internal",
+      category: "internal", cause: "command.internal", commitState: "unknown", retryable: false,
+    });
+    expect(failed("sdd.workspace", new Error("boom"), { ...(ctx as object), signal: AbortSignal.abort() } as never)).toMatchObject({
+      status: "error", code: "command.cancelled",
+      category: "state", cause: "command.cancelled", commitState: "unknown", message: "cancelled",
+    });
+  });
+
+});
