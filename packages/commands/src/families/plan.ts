@@ -353,22 +353,19 @@ function planRefusedNext(
   // see packages/commands/src/families/store.ts (store.upgrade: create the collaboration authority when this scope has none)
   if (code === "collaboration.not-initialized") return scopedNext([["mstar", "store", "upgrade", "--operator", "<name>"]], scope);
   if (code === "collaboration.not-active") {
-    // Activation names its target absolutely: the originating call may have
-    // passed a relative root or none at all, and the next process may run from
-    // another directory. An unresolvable harness must not turn this refusal into an
-    // internal error: the emitted recovery is the lane's activation/upgrade route,
-    // and this continuation keeps the activation argv, omitting only the harness the
-    // resolver could not name (`scopedArgv` still forwards one the call supplied).
-    // see packages/engine/src/coordination.ts (resolveProcessHarnessDir throws coordination.not-in-git)
+    // scopedNext owns named-root resolution and drops an unresolvable root.
+    // see packages/commands/src/families/navigation.ts (scopedNext, namedHarness)
     let root: string | null = null;
     try {
       root = resolveProcessHarnessDir(call.context.cwd, call.input.harness);
     } catch {
+      // see packages/commands/src/families/navigation.ts (namedHarness): an unresolvable named root publishes no rootless continuation.
       root = null;
     }
+    if (root === null && call.input.harness === undefined) return undefined;
     return scopedNext([["mstar", "store", "collaboration", "activate",
       "--manifest", "<absolute-manifest.json>", "--operator", "<name>", "--attestation", "<absolute-attestation.json>",
-      ...(root === null ? [] : ["--harness", root])]], scope);
+      ...(root === null ? [] : ["--harness", root])]], scopeOf({ ...call, input: { ...call.input, harness: root ?? call.input.harness } }));
   }
   // The provider lane settles the effect; no plan argv repeats it.
   // see packages/engine/src/execution-coordination.ts (runCollaborationComposite)

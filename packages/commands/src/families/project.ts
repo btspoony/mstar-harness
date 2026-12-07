@@ -151,7 +151,7 @@ function failure(id: string, error: unknown, context?: InvocationContext): Comma
   const facts = engineErrorFacts(error);
   const code = facts.code ?? `${id}.internal-error`;
   // see packages/commands/src/families/family-refusal.ts (unexpectedThrowFailure)
-  if (facts.code === undefined && context !== undefined) return unexpectedThrowFailure(id, error, context);
+  if (!(error instanceof SddScriptError) && facts.code === undefined && context !== undefined) return unexpectedThrowFailure(id, error, context);
   // Unmapped codes keep their own code and a truthful recovery: "retry" is
   // never the answer for a store this build cannot read (F5).
   const recovery =
