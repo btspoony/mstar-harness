@@ -269,7 +269,7 @@ function leafLoadViolations(
         .replace(/[\s,()`]/g, "");
       if (!ownTokens.some((token) => clause.includes(token)) || residual !== "") flag("wish.leaf.route");
       const outside = `${line.slice(0, declaration.start)} ${line.slice(declaration.end)}`;
-      if (WISH_ROUTE_VOCAB.test(outside)) flag("wish.leaf.route");
+      if (WISH_ROUTE_VOCAB.test(outside) || WISH_IMPLICIT_ROUTE.test(outside)) flag("wish.leaf.route");
       if (WISH_ARROW.test(outside)) flag("wish.load.arrow");
     } else if (WISH_ROUTE_VOCAB.test(line) || WISH_IMPLICIT_ROUTE.test(line)) {
       flag("wish.leaf.route");

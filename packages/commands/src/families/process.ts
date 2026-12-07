@@ -167,7 +167,7 @@ async function setupReviewWorktree(input: Input, invocation: InvocationContext):
       recovery: code === "prreview.setup.not-a-repository"
         ? "Run mstar pr-review worktree-setup --path <worktree-path> --branch <branch> from inside a Git checkout, then retry."
         : code === "prreview.setup.fetch-failed"
-          ? "Verify network access and Git credentials for origin. Run mstar pr-review worktree-setup --path <worktree-path> --branch <branch>; if the refs are already present locally, pass an explicit local commit or branch input."
+          ? "Verify network access and Git credentials for origin, then retry. Run mstar pr-review worktree-setup --path <worktree-path> --branch <branch> from inside the source checkout."
           : code === "prreview.setup.worktree-add-failed"
             ? "Choose a free --path outside existing worktrees, or remove and prune the stale worktree entry. Run mstar pr-review worktree-setup --path <worktree-path> --branch <branch> to retry."
             : code === "prreview.setup.probe-signaled"

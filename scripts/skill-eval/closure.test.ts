@@ -35,15 +35,9 @@
  *    referenced target, a removed anchor heading, and a manufactured cycle
  *    are each reported by the checker (i.e. the suite fails on such real
  *    regressions).
- * 7. Owned entry closure (`/amazing-wish`) — a machine-readable `Closure:`
- *    contract is the sole loading instruction in the router and task card:
- *    it enumerates the unconditional files, the excluded skills and the
- *    exact trigger tokens per reference. The test parses exactly one
- *    contract per owner fail-closed, traverses the reachable set from the
- *    router, evaluates a fixed scenario-to-token map, and rejects unknown
- *    tokens/segments, unconditional excluded loads, and any outside-contract
- *    arrow chain, `mstar-*`/host/reference target mention or imperative
- *    load against a skill/core/role/host/adapter/reference/prompt target.
+ *
+ * The `/amazing-wish` task-pack contract, closure graph and scenarios are owned
+ * by `scripts/skill-eval/wish-contract.test.ts`; this file does not assert them.
  *
  * Rule owners (I-000856 honesty record; no test asserts these sentences).
  * Policy prose stays unpinned on purpose — a semantic rephrase must not fail
@@ -58,7 +52,7 @@
  * - PM required reading → `mstar-roles/references/project-manager.md`
  *   (preset-exempt, never gated by `Skill presets:`).
  * - Phase transitions → `evaluatePhaseGate` (engine) and the close-state probe
- *   suites (`packages/engine/src/execution-workflow.test.ts`,
+ *   suites (`packages/engine/src/domains/workflow/execution-store.test.ts`,
  *   `packages/commands/test/coordination-checks.test.ts`,
  *   `packages/cli/test/execution-session.test.ts`); this suite asserts none
  *   of them.

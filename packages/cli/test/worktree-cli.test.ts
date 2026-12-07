@@ -567,7 +567,7 @@ describe("mstar worktree check — final PR tree (--delivery-check)", () => {
     const root = tmpRoot("mstar-wt-delivery-final-");
     try {
       const { repo, base } = boundaryFixture(root);
-      commitFiles(repo, { "ready.txt": null }, "intermediate red");
+      commitFiles(repo, { "ready.txt": "red\n" }, "intermediate red");
       commitFiles(repo, { "ready.txt": "green\n" }, "final green");
       const result = runCli(["worktree", "check", "--delivery-check", JSON.stringify({ repo, head: "HEAD", testCommand: "test -f ready.txt" })]);
       const output = expectOutput(result, "ok", "worktree.check.ok", 0);
@@ -620,6 +620,26 @@ describe("mstar worktree check — final PR tree (--delivery-check)", () => {
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// mstar worktree qc-alignment — byte-identical alignment fields (audit-004)
+// see packages/engine/src/domains/workflow/worktree.ts
+// ---------------------------------------------------------------------------
+
+/** One QC Assignment fixture with the three alignment front matter keys — the
+ * canonical PM template shape; real QC/QA packs use it.
+ * see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md
+ */
+function qcAssignmentFixture(planId: string, range: string): string {
+  return `---
+execute_as: qc-specialist
+task_category: logic
+plan_id: ${planId}
+review_range: "${range}"
+diff_basis: "${range}"
+---
+`;
+}
 
 describe("mstar worktree qc-alignment — QC/QA alignment fields (audit-004)", () => {
   test("real-shape tri pack: 3 assignments, front matter fields, byte-identical (exit 0)", () => {

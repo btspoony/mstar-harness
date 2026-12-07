@@ -716,6 +716,8 @@ describe("process command family", () => {
     expect(result.message).toContain("Authentication failed");
     expect(result.message).toContain("Recovery:");
     expect(result.message).toContain("credentials");
+    expect(result.message).toContain("mstar pr-review worktree-setup --path <worktree-path> --branch <branch>");
+    expect(result.message).not.toContain("explicit local commit");
     expect(result.details).toMatchObject({ fetchError: expect.stringContaining("Authentication failed") });
     expect(result.code).not.toBe("command.internal");
   });

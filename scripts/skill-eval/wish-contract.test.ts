@@ -154,6 +154,9 @@ describe("owned entry closure (/amazing-wish task pack)", () => {
     const original = leafText(WISH_CMD_REF_REL);
     const implicit = `${original}\nReusable prompt requests are handled here.\n`;
     expect(codesFor(routerText, cardText, { [WISH_CMD_REF_REL]: implicit })).toEqual(["wish.leaf.route"]);
+    const sameLine = original.replace("`past-read-only`.", "`past-read-only`. Reusable prompt requests are handled here.");
+    expect(sameLine).not.toBe(original);
+    expect(codesFor(routerText, cardText, { [WISH_CMD_REF_REL]: sameLine })).toEqual(["wish.leaf.route"]);
     const neutral = `${original}\nThe report may discuss prompt quality and comparison tradeoffs; requests remain in their declared scenarios.\n`;
     expect(codesFor(routerText, cardText, { [WISH_CMD_REF_REL]: neutral })).toEqual([]);
   });
