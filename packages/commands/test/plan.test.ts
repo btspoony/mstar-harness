@@ -1815,6 +1815,19 @@ describe("plan residual-add / residual-close composite commands", () => {
     expect(planIds).toEqual(expect.arrayContaining(NAVIGATION_STATUSES.map((status) => navigationRowId(status))));
   });
 
+  test("a missing plan without an explicit harness lists the store rows instead of re-reading the plan", async () => {
+    // The refused plan id is never re-read: `plan show` on it refuses again. The repair
+    // is the listing read of the store this call discovered from its cwd.
+    // see packages/commands/src/families/plan.ts (coordination.plan-not-found)
+    const world = await navigationWorld();
+    const refused = await definition("plan.show").execute(
+      { workflow: world.workflow, plan: "row-missing" } as never,
+      world.ctx,
+    );
+    expect(refused).toMatchObject({ status: "refused", code: "coordination.plan-not-found" });
+    expect(refused.next).toEqual([["mstar", "status", "validate"]]);
+  });
+
   test("a named harness that holds no store publishes no rootless recovery", async () => {
     // see packages/commands/src/families/plan.ts (planRefusedNext): the plan-not-found
     // repair always names the addressed root through statusRead's required fallback, and a
