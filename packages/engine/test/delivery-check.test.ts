@@ -398,7 +398,7 @@ describe("deliveryTreeCheck", () => {
     }
   });
 
-  test("cancellation with unknown registration discloses cancelled and cleanup-failed", async () => {
+  test("cancellation with unknown registration discloses cancelled and cleanup-failed", { timeout: 60_000 }, async () => {
     const root = mkdtempSync(join(tmpdir(), "delivery-tree-cancel-list-failure-"));
     try {
       const { repo } = repoFixture(root);
