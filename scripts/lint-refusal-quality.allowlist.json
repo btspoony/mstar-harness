@@ -60,7 +60,7 @@
     "expectedCount": 1
   },
   {
-    "signature": "missing-recovery:packages/commands/src/families/audit.ts:be6c3ec7ad16",
+    "signature": "missing-recovery:packages/commands/src/families/audit.impl.ts:be6c3ec7ad16",
     "justification": "Engine-supplied recovery text forwarded through a local refusal adapter whose caller passes engine facts (family-refusal.ts type-checks the string but proves no reachable command); strict static proof cannot cover it \u2014 see I-000872.",
     "trackingIssue": "I-000872",
     "expectedCount": 1
