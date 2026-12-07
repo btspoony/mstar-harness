@@ -16,7 +16,7 @@ description: "Direct work entry: one View completes one bounded unit and ends, w
 
 ## Load Order
 
-The `## Entry` Boot chain is authoritative; Mode/View/Authority/Exit semantics → **`mstar-harness-core/references/entry-contract.md`**.
+The `## Entry` Boot chain is authoritative for a request routed through this skill. A registered standalone task-pack command (`/amazing-wish`) declares its own bounded boot — entry → its method skill's task card, with lifecycle core, `mstar-roles` and the host reference excluded; a unit that needs lifecycle, authorization, role or host semantics is an escalation that stops and hands off to the lead entry. Its Mode/View/Authority/Exit still come from **`mstar-harness-core/references/entry-contract.md`**.
 
 ## Decision Rules
 

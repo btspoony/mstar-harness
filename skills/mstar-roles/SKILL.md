@@ -1,13 +1,13 @@
 ---
 name: mstar-roles
-description: "Role prompt hub and single role-selection authority: identity-first `references/<role>.md`, PM-activated skill presets, the none/named-preset/resume decision. Always load for any Morning Star role."
+description: "Role prompt hub and single role-selection authority: identity-first `references/<role>.md`, PM-activated skill presets, the none/named-preset/resume decision. Load when a session resolves to a Morning Star role."
 ---
 
 ## Load Order
 
 This hub is the **single role-selection authority** for Morning Star roles (Spec A2): `mstar-harness-core` stays the lifecycle/authorization semantic authority and owns entry / Boot resolution, while this hub owns only which role and which preset the session loads.
 
-Entry / Mode / View / Boot resolution happens upstream in **`mstar-harness-core/references/entry-contract.md`**; this section selects the resolved View's identity reference and preset only.
+Entry / Mode / View / Boot resolution happens upstream in **`mstar-harness-core/references/entry-contract.md`**; this section selects the resolved View's identity reference and preset only. A direct entry registered as a standalone task pack (`/amazing-wish`) may carry its View identity as metadata and run its task card without this hub; when the unit needs identity resolution, a preset or another role reference, it stops and hands off to the lead entry instead of loading this hub in-pack.
 
 1. Read this `mstar-roles` skill; resolve role mapping and parameter tables below.
 2. Read the corresponding `references/<role>.md` file — **identity-first**: mission, scope, and NEVER rules come before any skill list. Non-PM roles also read the linked minimal leaf boundary (`references/_shared/leaf-executor-core.md` — role-owned, always loads with the reference).
