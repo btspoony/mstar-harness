@@ -6,6 +6,7 @@ import {
   assertIssueWriteSeat,
   batchIssues,
   captureIssue,
+  classifyUnexpectedCommandError,
   closeIssue,
   discardAcrossAuthorities,
   getIssue,
@@ -130,6 +131,13 @@ function refused(id: string, error: unknown, input?: IssueInput, context?: Invoc
   const details = engineDetails === undefined
     ? (hasPaths ? { paths } : undefined)
     : (hasPaths ? { paths, ...engineDetails } : engineDetails);
+  if (code === `${id}.internal-error`) {
+    return {
+      version: 1, command: id, status: "error", code, exitCode: 1, message,
+      details: details ?? {},
+      ...classifyUnexpectedCommandError({ command: id, error }),
+    };
+  }
   return refusalEnvelope({
     command: id, status: "refused", code, exitCode: 1, message,
     details: details ?? {},
