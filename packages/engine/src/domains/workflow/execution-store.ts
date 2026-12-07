@@ -92,7 +92,6 @@ import { provisionRecoveryDocument } from "../../kernel/activation-provisioning.
 import {
   legacyRetirementStarted,
   MIGRATIONS,
-  openStore,
   readStoreAuthority,
   StoreError,
   storeDbPath,
@@ -108,7 +107,6 @@ import {
   executionRootTokenOf,
   readExecution as withExecutionReadTransaction,
   readExecutionMetaRow,
-  readStoreIdentity,
   runExecution as withExecutionTransaction,
 } from "../../kernel/uow.js";
 import {
