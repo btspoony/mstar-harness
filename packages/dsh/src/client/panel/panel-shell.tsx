@@ -44,7 +44,11 @@ import {
   type MilestoneDraftStore,
   type SessionBinding,
 } from '@mstar-harness/ui'
-import type { IterationGateStep, IterationListDTO, WorkflowDTO } from '@mstar-harness/engine'
+import type {
+  IterationGateStep,
+  IterationListDTO,
+  WorkflowDTO,
+} from '@mstar-harness/engine/application'
 import css from './panel.module.css'
 import type { PanelSnapshot } from '../../panel/panel-snapshot.ts'
 import type { MilestoneWriteResult } from './panel-snapshot-client.ts'

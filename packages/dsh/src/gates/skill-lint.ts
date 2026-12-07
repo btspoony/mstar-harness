@@ -13,16 +13,17 @@
 import { readFileSync } from 'node:fs'
 import { basename, dirname, resolve, sep } from 'node:path'
 import { type Context } from '@deepseek-ai/cordis'
+import { resolveSkillRoot } from '@mstar-harness/engine/kernel'
 import {
   classifySkillLint,
   findEphemeralCitations,
   lintFiveQuestion,
   lintFrontmatter,
   resolveAssetPath,
-  resolveSkillRoot,
   stripFrontmatter,
-} from '@mstar-harness/engine'
-import type { EphemeralCitation, GateResult, ValidationResult } from '@mstar-harness/engine'
+} from '@mstar-harness/engine/lint'
+import type { GateResult, ValidationResult } from '@mstar-harness/engine/kernel'
+import type { EphemeralCitation } from '@mstar-harness/engine/lint'
 import type { FsTarget, FsWriteIntent } from '@deepseek-ai/dsh-fs'
 import { formatViolation, packagedSkillsDir, runContentBlindIntentGate, HarnessResolver, actorAgentOf } from './_shared.ts'
 import type { Config } from './_shared.ts'

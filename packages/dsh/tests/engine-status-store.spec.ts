@@ -24,7 +24,8 @@ import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { initializeStore, readDshStatusEmission, type DshSelectedGeneration } from '@mstar-harness/engine'
+import { initializeStore, type DshSelectedGeneration } from '@mstar-harness/engine/kernel'
+import { readDshStatusEmission } from '@mstar-harness/engine/workflow'
 import {
   readWorkflowSessionBinding,
   updateWorkflowSessionBinding,

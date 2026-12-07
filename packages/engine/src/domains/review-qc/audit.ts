@@ -1,0 +1,1106 @@
+/** see skills/mstar-audit/SKILL.md
+ * Engine audit module — secret redaction, credential / CI-leak scanning,
+ * supply-chain checks and the codebase-audit review report renderer.
+ *
+ * Spec sources (all embedded as constants — no runtime skill-file reads):
+ * - mstar-audit SKILL.md Hard Rules (read-only; never reproduce secret
+ *   values — reference file:line + credential type only).
+ * - mstar-audit SKILL.md § Output format + references/codebase-audit.md
+ *   § Output format: the review report is
+ *   `{REVIEW_DIR}/<date>-codebase-<level>-<round>/README.md` — one report
+ *   index (Findings / Direction / Needs verification / Hardening & checked
+ *   notes / Findings considered and rejected / Red-team dispositions), no
+ *   per-finding plan files.
+ * - mstar-audit/references/finding-format.md: category codes, evidence
+ *   requirements.
+ */
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, type Dirent } from "node:fs";
+import { basename, join, resolve } from "node:path";
+import type { GateResult, ValidationResult } from "../../kernel/core.js";
+import { resolveReviewRunDir, type ReviewRunLevel } from "../../kernel/path.js";
+import {
+  CI_IAC_LEAK_SHAPES,
+  NEVER_COMMIT_FILENAMES,
+  VALUE_PATTERNS,
+  WHOLE_MATCH_PATTERNS,
+  buildLineStarts,
+  lineAt,
+  redactSecrets,
+  type RedactResult,
+  type SecretFinding,
+} from "../../kernel/redaction.js";
+
+function violation(severity: ValidationResult["severity"], code: string, message: string, fix?: string): ValidationResult {
+  return { ok: false, severity, code, message, fix };
+}
+
+// see skills/mstar-audit/SKILL.md - ---------------------------------------------------------------------------
+// Finding enums — mstar-audit/references/finding-format.md
+// ---------------------------------------------------------------------------
+
+/** Priority values (references/finding-format.md § Finding template). */
+export const AUDIT_PRIORITIES = ["P1", "P2", "P3"] as const;
+export type AuditPriority = (typeof AUDIT_PRIORITIES)[number];
+
+/** Effort values (Morning Star agent-oriented effort scale). */
+export const AUDIT_EFFORTS = ["XS", "S", "M", "L", "XL"] as const;
+export type AuditEffort = (typeof AUDIT_EFFORTS)[number];
+
+/** Risk values. */
+export const AUDIT_RISKS = ["LOW", "MED", "HIGH"] as const;
+export type AuditRisk = (typeof AUDIT_RISKS)[number];
+
+/** Confidence values (finding-format.md § Template — Confidence: HIGH
+ * (certain, read the code) / MED (strong signal, verify) / LOW (smell,
+ * investigate)). Enum SSOT for finding-doc lint + AuditFinding. */
+export const AUDIT_CONFIDENCES = ["HIGH", "MED", "LOW"] as const;
+export type AuditConfidence = (typeof AUDIT_CONFIDENCES)[number];
+
+/** Category codes (finding-format.md § Category codes). */
+export const AUDIT_CATEGORIES = [
+  "bug",
+  "security",
+  "perf",
+  "tests",
+  "tech-debt",
+  "migration",
+  "dx",
+  "docs",
+  "direction",
+] as const;
+export type AuditCategory = (typeof AUDIT_CATEGORIES)[number];
+
+/** Secret redaction re-exports. see packages/engine/src/kernel/redaction.ts */
+
+export {
+  CI_IAC_LEAK_SHAPES,
+  NEVER_COMMIT_FILENAMES,
+  VALUE_PATTERNS,
+  WHOLE_MATCH_PATTERNS,
+  redactSecrets,
+  type RedactResult,
+  type SecretFinding,
+};
+
+// see skills/mstar-audit/SKILL.md - ---------------------------------------------------------------------------
+// Secret scanning — mstar-audit security-review.md §6 (deterministic static
+// checks lifted out of reviewer hands; findings stay LLM triage)
+// ---------------------------------------------------------------------------
+
+/** One `scanSecrets` finding: file + 1-based line + credential type ONLY —
+ * never the secret value (mstar-audit Hard Rule 4). */
+export type ScannedSecret = { file: string; line: number; type: string };
+
+/** see skills/mstar-audit/SKILL.md
+ * Safe-placeholder exclusions (security-review.md §6 "do NOT flag").
+ * `${ENV_VAR}` indirection and `process.env.X` / `os.environ.get(...)`
+ * reads are the intended safe forms of environment indirection, and
+ * `<your_api_key>`-style literals are documentation placeholders.
+ *
+ * The exclusion applies to the MATCHED VALUE REGION only, never to the
+ * whole line : `process.env.X ?? "sk_live_…"` shares a line
+ * with a real key, so a line-wide skip would hide committed credentials.
+ */
+const SAFE_PLACEHOLDER_SHAPES: readonly RegExp[] = [
+  /\$\{[A-Za-z_][A-Za-z0-9_]*\}/g, // see skills/mstar-audit/SKILL.md - ${ENV_VAR} shell/compose indirection
+  /process\.env\.[A-Za-z_][A-Za-z0-9_]*/g, // see skills/mstar-audit/SKILL.md - process.env.FOO (Node)
+  /os\.environ(?:\.get)?\(?\s*["']/g, // see skills/mstar-audit/SKILL.md - os.environ / os.environ.get(...) (Python)
+];
+
+/** see skills/mstar-audit/SKILL.md - Placeholder literals explicitly listed as safe in security-review.md §6. */
+const SAFE_PLACEHOLDER_VALUES = ["your-api-key-here", "<your_api_key>", "<your-api-key>"] as const;
+
+/** see skills/mstar-audit/SKILL.md
+ * Mask every safe-placeholder occurrence in `line` with spaces before
+ * pattern evaluation: only the placeholder span itself is exempted, so a
+ * literal credential elsewhere on the line still fires (the
+ * former whole-line skip hid committed keys sitting next to a
+ * `process.env.X` reference). Each masked span grows by one wrapping
+ * quote layer when present, so leftover empty quotes cannot be mistaken
+ * for a non-whitespace credential value.
+ */
+function maskSafePlaceholders(line: string): string {
+  let masked = line;
+  for (const shape of [...SAFE_PLACEHOLDER_VALUES, ...SAFE_PLACEHOLDER_SHAPES]) {
+    if (typeof shape === "string") {
+      let at = masked.toLowerCase().indexOf(shape);
+      while (at !== -1) {
+        let from = at;
+        let to = at + shape.length;
+        if (masked[from - 1] === '"' || masked[from - 1] === "'") from--;
+        if (masked[to] === '"' || masked[to] === "'") to++;
+        masked = masked.slice(0, from) + " ".repeat(to - from) + masked.slice(to);
+        at = masked.toLowerCase().indexOf(shape);
+      }
+    } else {
+ // see skills/mstar-audit/SKILL.md - matchAll clones the regex, so the tables' lastIndex state is never
+ // mutated here — same guarantee `redactSecrets` relies on.
+      for (const match of masked.matchAll(shape)) {
+        if (match.index === undefined) continue;
+        let from = match.index;
+        let to = match.index + match[0].length;
+        if (masked[from - 1] === '"' || masked[from - 1] === "'") from--;
+        if (masked[to] === '"' || masked[to] === "'") to++;
+        masked = masked.slice(0, from) + " ".repeat(to - from) + masked.slice(to);
+      }
+    }
+  }
+  return masked;
+}
+
+/** see skills/mstar-audit/SKILL.md
+ * Read-only per-line secret scan over the given files. Report-only by
+ * design — it never redacts, never writes, and its findings carry
+ * `file:line` + credential type only (Hard Rule 4). Patterns come from the
+ * D-2 SSOT tables above (`WHOLE_MATCH_PATTERNS`, `VALUE_PATTERNS`) plus the
+ * never-commit filename list (`NEVER_COMMIT_FILENAMES`) and CI/IaC leak
+ * shapes (`CI_IAC_LEAK_SHAPES`). Safe-placeholder spans are masked before
+ * pattern evaluation (only the span — a key beside it still fires). Files
+ * that cannot be read are counted in `unreadableFiles` instead of being
+ * silently skipped: a security gate must never report clean over input it
+ * could not inspect. */
+
+/** Result of {@link scanSecrets}: findings plus how many selected files
+ * could not be read (fail-closed signal for CLI gates). */
+export type ScanSecretsResult = { findings: ScannedSecret[]; unreadableFiles: number };
+
+/** see skills/mstar-audit/SKILL.md - Credential-looking KEY in an Actions env map: contains TOKEN / SECRET /
+ * PASSWORD / KEY (same shapes as the same-line shortcut). */
+const ACTIONS_ENV_KEY = /[A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|KEY)[A-Z0-9_]*/;
+
+/** see skills/mstar-audit/SKILL.md
+ * Two-pass scan of the canonical GitHub Actions block mapping:
+ * find an `env:` opener line, then flag credential-looking `KEY: literal`
+ * children at DEEPER indent until dedent. A `${{ }}` (or `${...}`)
+ * indirection value is the safe form and is never flagged.
+ */
+function scanActionsEnvMap(lines: readonly string[]): number[] {
+  const out: number[] = [];
+  let inMap = false;
+  let mapIndent = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const rawLine = lines[i] ?? "";
+    if (!rawLine.trim()) continue;
+    const indent = rawLine.length - rawLine.trimStart().length;
+    const line = maskSafePlaceholders(rawLine);
+    if (inMap) {
+      if (indent <= mapIndent) {
+        inMap = false; // see skills/mstar-audit/SKILL.md - dedent closes the env map
+      } else if (line.trim() !== "") {
+ // see skills/mstar-audit/SKILL.md - Only the placeholder span is masked — a literal key sharing the
+         // line with a `${ENV_VAR}` reference still fires.
+        const child = /^\s*(?:["']?)([A-Za-z0-9_-]+)(?:["']?)\s*:\s*(.+?)\s*$/.exec(line);
+        const value = child?.[2] ?? "";
+        if (
+          child !== null &&
+          ACTIONS_ENV_KEY.test(child[1]) &&
+          !/^\$\{\{[^}]*\}\}$/.test(value) && // see skills/mstar-audit/SKILL.md - ${{ secrets.X }} — safe form
+          !/^\$\{[^}]*\}$/.test(value) // see skills/mstar-audit/SKILL.md - ${ENV_VAR} — safe form
+        ) {
+          out.push(i + 1);
+        }
+      }
+      if (inMap) continue;
+    }
+ // see skills/mstar-audit/SKILL.md - Opener: bare `env:` mapping (no inline value on the same line);
+ // a trailing YAML comment does not stop `env:` opening a map.
+    if (/^\s*(?:-\s+)?env:\s*(?:#.*)?$/.test(line)) {
+      inMap = true;
+      mapIndent = indent;
+    }
+  }
+  return out;
+}
+
+export function scanSecrets(files: readonly string[]): ScanSecretsResult {
+  const findings: ScannedSecret[] = [];
+  let unreadableFiles = 0;
+ // see skills/mstar-audit/SKILL.md - D-2 SSOT: the private-key row spans the whole PEM block, so it needs a
+ // full-file pass (the per-line loop below can never see it). The regex
+ // comes from the exported table — the same row redactSecrets uses — so
+ // table edits propagate instead of drifting from a second copy.
+  const privateKeyRow = WHOLE_MATCH_PATTERNS.find((pattern) => pattern.type === "private-key");
+  if (privateKeyRow === undefined) {
+    throw new Error("scanSecrets: WHOLE_MATCH_PATTERNS is missing its private-key row (full-text PEM pass)");
+  }
+  for (const file of files) {
+    let text: string;
+    try {
+      text = readFileSync(file, "utf8");
+    } catch {
+ // see skills/mstar-audit/SKILL.md - Fail closed: the file was selected (tracked) but could not be
+ // inspected — surface the gap instead of implying a clean read.
+      unreadableFiles++;
+      continue;
+    }
+    const base = basename(file);
+ // see skills/mstar-audit/SKILL.md - Never-commit filenames fire regardless of content.
+    for (const entry of NEVER_COMMIT_FILENAMES) {
+      if (entry.re.test(base)) findings.push({ file, line: 1, type: entry.type });
+    }
+    const starts = buildLineStarts(text);
+ // see skills/mstar-audit/SKILL.md - Full-text pass for the private-key row: a PEM block spans multiple
+ // lines, so the per-line loop below can never see it. Reported once at
+ // the header line. Pattern and type both come from the SSOT row above.
+    for (const match of text.matchAll(privateKeyRow.re)) {
+      if (match.index === undefined) continue;
+      findings.push({ file, line: lineAt(starts, match.index), type: privateKeyRow.type });
+    }
+    const lines = text.split("\n");
+ // see skills/mstar-audit/SKILL.md - Canonical YAML block mapping — `env:` opener + indented children —
+ // is invisible to single-line shapes; scan it before the line loop.
+    for (const lineNo of scanActionsEnvMap(lines)) {
+      findings.push({ file, line: lineNo, type: "actions-plaintext-env" });
+    }
+    for (let i = 0; i < lines.length; i++) {
+  // see skills/mstar-audit/SKILL.md - the safe-placeholder vocab masks only ITS OWN span —
+ // the rest of the line stays live for pattern evaluation, so a real
+ // key beside a `process.env.X` reference is still reported.
+      const line = maskSafePlaceholders(lines[i] ?? "");
+ // see skills/mstar-audit/SKILL.md - str.match never leaks lastIndex between calls; the VALUE_PATTERNS
+ // exec below resets it explicitly because /g exec advances it.
+      for (const pattern of WHOLE_MATCH_PATTERNS) {
+        if (line.match(pattern.re) !== null) findings.push({ file, line: i + 1, type: pattern.type });
+      }
+      for (const pattern of VALUE_PATTERNS) {
+        const match = pattern.re.exec(line);
+        pattern.re.lastIndex = 0;
+ // see skills/mstar-audit/SKILL.md - Skip env-indirection VALUES (safe form): the whole value is
+ // `${...}` indirection rather than an inline literal.
+        if (match !== null && !/^\$\{[^}]*\}$/.test(match[5])) {
+          findings.push({ file, line: i + 1, type: pattern.typeOf(match[2]) });
+        }
+      }
+      for (const shape of CI_IAC_LEAK_SHAPES) {
+        if (shape.re.test(line)) findings.push({ file, line: i + 1, type: shape.kind });
+      }
+    }
+  }
+  return { findings, unreadableFiles };
+}
+
+// see skills/mstar-audit/SKILL.md - ---------------------------------------------------------------------------
+// Supply-chain gate — pr-review programmatic checks (lockfiles + workflow
+// action pins); reachable/runtime-relevant triage stays with the reviewer
+// ---------------------------------------------------------------------------
+
+/** Kinds of supply-chain findings (B-11): lockfile presence/duplication at
+ * install boundaries and GitHub Actions pin/exposure shapes. */
+export type SupplyChainFindingKind =
+  | "lockfile-missing"
+  | "lockfile-duplicate"
+  | "action-unpinned"
+  | "pull_request_target-head";
+
+export type SupplyChainFinding = { kind: SupplyChainFindingKind; file: string; line?: number };
+
+/** Result of {@link supplyChainChecks}: gate verdict + machine findings. */
+export type SupplyChainResult = GateResult & { findings: SupplyChainFinding[] };
+
+/** see skills/mstar-audit/SKILL.md - Lockfile basenames treated as install-boundary evidence. */
+const LOCKFILE_NAMES = [
+  "package-lock.json",
+  "pnpm-lock.yaml",
+  "yarn.lock",
+  "bun.lock",
+  "bun.lockb",
+  "Cargo.lock",
+  "poetry.lock",
+  "uv.lock",
+  "Gemfile.lock",
+  "composer.lock",
+] as const;
+
+function rootLockfiles(root: string): string[] {
+  let entries: Dirent[];
+  try {
+    entries = readdirSync(root, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const names = new Set<string>(LOCKFILE_NAMES);
+  const present = entries.filter((entry) => entry.isFile() && names.has(entry.name)).map((entry) => join(root, entry.name));
+  if (present.length === 0) return [];
+  // see skills/mstar-audit/SKILL.md - inside a git repository the AUTHORITATIVE install input is
+ // the tracked file set — a worktree-but-ignored lockfile is still a
+ // reproducibility gap. Outside a repo (no git / bare directory), fall
+ // back to filesystem presence.
+  try {
+    const tracked = new Set(
+      execFileSync("git", ["ls-files", "-z", "--", "."], {
+        cwd: root,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      })
+        .split("\0")
+        .filter((f) => f !== ""),
+    );
+    return present.filter((p) => tracked.has(basename(p)));
+  } catch {
+    return present;
+  }
+}
+
+/**
+ * Deterministic supply-chain checks over `repoRoot` (read-only):
+ * - `lockfile-missing`: no recognized lockfile at the repo root
+ * (package-lock.json / pnpm-lock.yaml / yarn.lock / bun.lock[b] /
+ * Cargo.lock / poetry.lock / uv.lock / Gemfile.lock / composer.lock).
+ * - `lockfile-duplicate`: two or more distinct lockfiles at the root —
+ * ambiguous install boundaries.
+ * - `action-unpinned`: `.github/workflows/*.yml` steps using mutable refs
+ * (`@main`, `@master`, `@latest` or any non-SHA ref).
+ * - `pull_request_target-head`: a workflow triggers on `pull_request_target`
+ * AND checks out the PR head — untrusted code with secrets access.
+ *
+ * Tri-age judgment (reachable / runtime-relevant) is deliberately left to
+ * the reviewer (C-class). Violation codes mirror finding kinds with the
+ * `audit.supply.` prefix; `ok` is false iff any finding exists.
+ */
+export function supplyChainChecks(repoRoot: string): SupplyChainResult {
+  const findings: SupplyChainFinding[] = [];
+  const violations: ValidationResult[] = [];
+
+ // see skills/mstar-audit/SKILL.md - Lockfile existence / duplication at the repo root.
+  const lockfiles = rootLockfiles(repoRoot);
+  if (lockfiles.length === 0) {
+    findings.push({ kind: "lockfile-missing", file: repoRoot });
+    violations.push(
+      violation("medium", "audit.supply.lockfile-missing", `no recognized lockfile at ${repoRoot}`, "commit a lockfile (package-lock.json, pnpm-lock.yaml, yarn.lock, bun.lock, \u2026)"),
+    );
+  } else if (lockfiles.length > 1) {
+    findings.push({ kind: "lockfile-duplicate", file: lockfiles.map((f) => f.replace(`${repoRoot}/`, "")).join(", ") });
+    violations.push(
+      violation("medium", "audit.supply.lockfile-duplicate", `multiple lockfiles at ${repoRoot}: ${lockfiles.join(", ")}`, "keep exactly one lockfile per package manager"),
+    );
+  }
+
+ // see skills/mstar-audit/SKILL.md - Workflow scans: unpinned actions + pull_request_target PR-head checkout.
+  const workflowsDir = join(repoRoot, ".github", "workflows");
+  let wfEntries: Dirent[] = [];
+  try {
+    wfEntries = readdirSync(workflowsDir, { withFileTypes: true });
+  } catch {
+    wfEntries = []; // see skills/mstar-audit/SKILL.md - no workflows dir → no workflow findings
+  }
+  for (const entry of wfEntries) {
+    if (!entry.isFile() || !/\.(?:ya?ml)$/.test(entry.name)) continue;
+    const wfPath = join(workflowsDir, entry.name);
+    const relPath = `.github/workflows/${entry.name}`;
+    let text: string;
+    try {
+      text = readFileSync(wfPath, "utf8");
+    } catch {
+      continue;
+    }
+    const lines = text.split("\n");
+ // see skills/mstar-audit/SKILL.md - A pull_request_target trigger grants the invoked workflow access to
+ // repo secrets; combined with an EXPLICIT PR-head checkout
+ // (`ref: github.event.pull_request.head.sha|ref`) it runs untrusted
+ // code with those secrets. Plain checkout under pull_request_target
+ // defaults to the base ref — that safe shape is NOT flagged.
+    const hasPrt =
+ // see skills/mstar-audit/SKILL.md - Trigger forms of the `on:` key: block (trigger on its own indented
+ // line under `on:`, with or without a `- ` marker), inline scalar
+ // (`on: pull_request_target`) and inline flow sequence
+ // (`on: [push, pull_request_target]`). Inline forms stay anchored to
+ // the line start so comments or differently-named keys do not fire.
+      /(?:^|\n)\s*(?:(?:-\s+)?pull_request_target\b|on:\s*(?:\[[^\]]*\s*)?pull_request_target\b)/.test(text);
+  // see skills/mstar-audit/SKILL.md - pair each checkout step with its OWN `with:` map (scanned
+ // until the map dedents) instead of a fixed ±6-line window — a verbose
+ // `with:` block places the head ref far below the `uses:` line. A step
+ // is a PR-head checkout iff its paired map contains a head.sha/head.ref
+ // expression.
+    const prtHeadSteps = new Set<number>();
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i] ?? "";
+      if (!/uses:\s*actions\/checkout\b/.test(line)) continue;
+ // see skills/mstar-audit/SKILL.md - Step boundary: a verbose `with:` map is a SIBLING of the `uses:` key
+ // (same indent), so the step ends only when a line dedents to or above
+ // the STEP-ITEM indent (the `- ` list marker), not at `with:` itself.
+      let stepIndent = line.length - line.trimStart().length;
+      for (let k = i - 1; k >= 0; k--) {
+        const up = lines[k] ?? "";
+        const ind = up.length - up.trimStart().length;
+        if (up.trimStart().startsWith("- ") && ind < stepIndent) {
+          stepIndent = ind;
+          break;
+        }
+      }
+      for (let j = i + 1; j < lines.length; j++) {
+        const l2 = lines[j] ?? "";
+        if (l2.trim() && l2.length - l2.trimStart().length <= stepIndent) break; // see skills/mstar-audit/SKILL.md - step ended
+        if (/github\.event\.pull_request\.head\.(?:sha|ref)\b/.test(l2)) {
+          prtHeadSteps.add(i);
+          break;
+        }
+      }
+    }
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i] ?? "";
+ // see skills/mstar-audit/SKILL.md - Mutable-ref action usage: @main/@master/@latest and any non-version,
+ // non-full-SHA ref are flagged (pin-to-SHA is the fix). A trailing
+ // YAML comment after the ref does not hide the unpinned ref.
+      const uses = /^\s*(?:-\s+)?uses:\s*(\S+)@(\S+)\s*(?:#.*)?$/.exec(line);
+      if (uses !== null) {
+        const ref = uses[2].replace(/^["']|["']$/g, "");
+        const shaLike = /^[0-9a-f]{40}$/.test(ref);
+        const versionLike = /^v\d+(?:\.\d+)*$/.test(ref);
+        if (!shaLike && !versionLike) {
+          findings.push({ kind: "action-unpinned", file: relPath, line: i + 1 });
+          violations.push(
+            violation(
+              "high",
+              "audit.supply.action-unpinned",
+              `${relPath}:${i + 1} uses \`${uses[1]}@${ref}\` \u2014 mutable ref`,
+              "pin the action to a full commit SHA",
+            ),
+          );
+        }
+      }
+ // see skills/mstar-audit/SKILL.md - pull_request_target + explicit PR-head checkout, structurally paired.
+      if (hasPrt && prtHeadSteps.has(i)) {
+        findings.push({ kind: "pull_request_target-head", file: relPath, line: i + 1 });
+        violations.push(
+          violation(
+            "high",
+            "audit.supply.pull_request_target-head",
+            `${relPath}:${i + 1} checks out the PR head under pull_request_target`,
+            "check out the base ref or use a pull_request trigger for untrusted code",
+          ),
+        );
+      }
+    }
+  }
+
+  return { ok: violations.length === 0, violations, findings };
+}
+
+// see skills/mstar-audit/SKILL.md - ---------------------------------------------------------------------------
+// Report scaffolding — mstar-audit SKILL.md § Output format
+// ({REVIEW_DIR}/<date>-codebase-<level>-<round>/README.md)
+// ---------------------------------------------------------------------------
+
+/** One audit finding, shaped after finding-format.md. */
+export type AuditFinding = {
+  title: string;
+  category: AuditCategory;
+  impact: string;
+  effort: AuditEffort;
+  risk: AuditRisk;
+  confidence: AuditConfidence;
+  /** see skills/mstar-audit/SKILL.md - Free-text string (legacy form, rendered byte-for-byte) or a structured
+   * location. Authored JSON should prefer the structured form. */
+  evidence: readonly (string | AuditEvidence)[];
+  priority: AuditPriority;
+  fixSketch?: string;
+  verification?: string;
+  /** see skills/mstar-audit/SKILL.md - Source-derived root-cause identity (audit-finding-contract.md §4).
+   * Optional; never invented by the engine. */
+  fingerprint?: string;
+  /** see skills/mstar-audit/SKILL.md - Entry-point → propagation → sink path (§5). Supplements evidence. */
+  trace?: readonly AuditTraceStep[];
+  /** see skills/mstar-audit/SKILL.md - Author-supplied severity assessment (§6). Never inferred from
+   * priority/risk/confidence. */
+  severity?: AuditSeverity;
+};
+
+/** One structured evidence location. `file` is a safe repository-relative
+ * POSIX path; `line` is omitted when unknown (never invented). */
+export type AuditEvidence = { file: string; line?: number; description: string };
+
+/** Trace-step kind (§5): where data enters, how it travels, where it lands. */
+export type AuditTraceKind = "entrypoint" | "propagation" | "sink";
+
+/** One trace step. `line` is a positive safe integer; `scope` names the
+ * enclosing route/function/module. */
+export type AuditTraceStep = { kind: AuditTraceKind; file: string; line: number; scope: string; description: string };
+
+/** Severity rank ordinal labels (§6). Harness diagnostic `Severity` is a
+ * DIFFERENT enum (`nit`, no `informational`) — never conflate them. */
+export type AuditSeverityRank = "informational" | "low" | "medium" | "high" | "critical";
+
+export type AuditSeverity = { likelihood: AuditSeverityRank; impact: AuditSeverityRank; overall: AuditSeverityRank };
+
+/**
+ * Options for `scaffoldAuditReport`. `date` defaults to the local calendar
+ * date, `level` to `standard`; `round` is allocated when omitted. `dir` is
+ * the exact-run-dir override (the CLI's `--dir`).
+ */
+export type ScaffoldAuditReportOptions = {
+  /** see skills/mstar-audit/SKILL.md - `{REVIEW_DIR}` root the run dir is composed under. */
+  reviewsDir: string;
+  /** see skills/mstar-audit/SKILL.md - Exact run dir: when present it IS the output dir and nothing is derived
+   * from its name (`level` / `round` / `reviewsDir` then only seed the
+   * returned metadata). */
+  dir?: string;
+  /** see skills/mstar-audit/SKILL.md - Audit effort level (default `standard`). */
+  level?: ReviewRunLevel;
+  /** see skills/mstar-audit/SKILL.md - Run round; omit to allocate the next free round for `date` + `level`. */
+  round?: number;
+  date?: string;
+  repoName?: string;
+  repoShortSha?: string;
+  needsVerification?: readonly { lead: string; how: string; evidence?: string }[];
+  hardeningChecked?: readonly { kind: "Hardening" | "Checked and clean"; text: string }[];
+};
+
+/** Result of `scaffoldAuditReport`: the run dir and its report index. */
+export type ScaffoldAuditReportResult = {
+  outDir: string;
+  file: string;
+  date: string;
+  level: ReviewRunLevel;
+  round: number;
+};
+
+const escapeCell = (value: string) => value.replace(/\|/g, "\\|");
+const truncate = (value: string, max: number) => (value.length > max ? `${value.slice(0, max)}\u2026` : value);
+/** see skills/mstar-audit/SKILL.md - Line-break collapse for index rows (table-safe single-line text). */
+const collapseEvidenceWs = (value: string): string => value.replace(/\s*[\r\n]\s*/g, " ");
+/** see skills/mstar-audit/SKILL.md - Render one evidence item: strings byte-for-byte; structured locations as
+ * `file:line — description`, or `file — description` when the line is
+ * omitted (never invented). */
+const evidenceText = (item: string | AuditEvidence): string =>
+  typeof item === "string" ? item : `${item.file}${item.line !== undefined ? `:${item.line}` : ""} \u2014 ${item.description}`;
+
+// see skills/mstar-audit/SKILL.md - ---------------------------------------------------------------------------
+// Finding gates — audit-finding-contract.md §§3–6 (deterministic only)
+// ---------------------------------------------------------------------------
+
+/** see skills/mstar-audit/SKILL.md - Fingerprint grammar (§4): source-derived identity token. The trailing
+ * `(?![\s\S])` is JS's true end-of-input assertion (\z): a bare `$` would
+ * also match before a final CR/LS/PS, letting a value like "valid-id\r"
+ * slip through into finding metadata. */
+const AUDIT_FINGERPRINT_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]*(?![\s\S])/;
+/** see skills/mstar-audit/SKILL.md - Rank ordinal for the §6 ceiling (`overall ≤ impact`). No numeric product. */
+const AUDIT_SEVERITY_ORDER: Record<AuditSeverityRank, number> = { informational: 0, low: 1, medium: 2, high: 3, critical: 4 };
+/** see skills/mstar-audit/SKILL.md - Default_Ignorable_Code_Point (JS has no \p{DI} property): the exact
+ * Unicode property set — soft hyphen, CGJ, Arabic letter mark, hangul
+ * fillers, Khmer vowel modifiers, Mongolian FVS, ZW characters, bidi
+ * controls, joiners/deprecated/interlinear format chars, Hangul filler,
+ * variation selectors, BOM, halfwidth form, halfwidth junk, CJK compat
+ * ideograph filler, linear-B format, and the full tags/variation-selector
+ * supplementary planes (U+E0000–U+E0FFF covers U+E0100–U+E01EF). */
+const DEFAULT_IGNORABLE_RE =
+  /[\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF0-\uFFF8\u{1BCA0}-\u{1BCA3}\u{1D173}-\u{1D17A}\u{E0000}-\u{E0FFF}]/u;
+/** see skills/mstar-audit/SKILL.md - A lone UTF-16 surrogate is invalid anywhere (§3 deterministic predicates). */
+const LONE_SURROGATE_RE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+/** see skills/mstar-audit/SKILL.md - Runtime shape guard (§3): JavaScript callers bypass type-checking, so
+ * every carrier is shape-checked before any field is dereferenced — a
+ * malformed carrier yields a stable `audit.finding.*.shape` violation, not
+ * a native TypeError. Arrays are not plain objects. */
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** see skills/mstar-audit/SKILL.md - Visible content: ≥1 code point outside White_Space and
+ * Default_Ignorable_Code_Point; lone surrogates invalid. Multilingual text
+ * is never stripped. */
+function isVisibleText(value: string): boolean {
+  if (LONE_SURROGATE_RE.test(value)) return false;
+  for (const ch of value) {
+    if (!/\p{White_Space}/u.test(ch) && !DEFAULT_IGNORABLE_RE.test(ch)) return true;
+  }
+  return false;
+}
+
+/** see skills/mstar-audit/SKILL.md - Safe repository-relative POSIX path (§3): reject empty paths, absolute /
+ * drive / UNC paths, backslashes, control characters, empty / `.` / `..`
+ * segments, and segments ending in a dot or space. Never normalizes unsafe
+ * input into acceptance; never checks filesystem existence. */
+function safeAuditPath(value: string): boolean {
+  if (typeof value !== "string") return false; // see skills/mstar-audit/SKILL.md - runtime shape (JS callers)
+  if (value === "") return false;
+  if (value.includes("\\")) return false;
+  if (/[\u0000-\u001F\u007F-\u009F]/.test(value)) return false;
+  // see skills/mstar-audit/SKILL.md - A lone surrogate is invalid UTF-8 on write: it would silently become
+  // U+FFFD, so the persisted location must never differ from the supplied
+  // one. Falls under the same `audit.finding.path.unsafe` code family.
+  if (LONE_SURROGATE_RE.test(value)) return false;
+  if (value.startsWith("/")) return false;
+  if (/^[A-Za-z]:/.test(value)) return false;
+  for (const segment of value.split("/")) {
+    if (segment === "" || segment === "." || segment === "..") return false;
+    if (segment.endsWith(".") || segment.endsWith(" ")) return false;
+  }
+  return true;
+}
+
+/**
+ * Deterministic finding gates (audit-finding-contract.md §§2–6): fingerprint
+ * grammar / exact uniqueness / ordinal ordering of the supplied subsequence,
+ * `severity.overall ≤ severity.impact`, nonempty trace topology, positive
+ * safe-integer trace lines, safe typed paths, visible well-formed text, and
+ * opaque-field credential rejection (a fingerprint or typed location that
+ * `redactSecrets` would alter is REJECTED, never redacted into a different
+ * identity). Contextual judgement (reportability, semantic exclusion,
+ * coverage) stays in skill prose (§2).
+ *
+ * Violation codes are stable `audit.finding.<family>.<rule>`; messages carry
+ * `findings[index].field` paths only — never raw submitted values. Pure:
+ * the input is never mutated and nothing is sorted or repaired.
+ */
+export function validateAuditFindingGates(findings: readonly AuditFinding[]): GateResult {
+  const violations: ValidationResult[] = [];
+  const seen = new Map<string, number>();
+  let previousFingerprint: string | undefined;
+
+ // see skills/mstar-audit/SKILL.md - Runtime shape (JS callers): findings itself must be an array.
+  if (!Array.isArray(findings)) {
+    violations.push(violation("high", "audit.finding.shape", "findings \u2014 audit.finding.shape"));
+    return { ok: false, violations };
+  }
+
+  findings.forEach((finding, index) => {
+    const at = (field: string): string => `findings[${index}].${field}`;
+    const push = (code: string, field: string): void => {
+      violations.push(violation("high", code, `${at(field)} \u2014 ${code}`));
+    };
+
+ // see skills/mstar-audit/SKILL.md - Runtime shape: a non-object finding cannot be dereferenced safely (JS
+ // callers bypass type-checking) — one stable violation, no field paths.
+    if (!isPlainObject(finding)) {
+      violations.push(violation("high", "audit.finding.shape", `findings[${index}] \u2014 audit.finding.shape`));
+      return;
+    }
+
+ // see skills/mstar-audit/SKILL.md - §4 fingerprint: grammar, credential rejection, exact uniqueness,
+ // strict ASCII ordering of the supplied subsequence (absent ones skipped;
+ // out-of-order input is rejected, never sorted — positions control the
+ // report row order).
+    // Omission (absent key) is the only benign case: a supplied `null` or
+    // any wrong type must enter this block and fail the grammar/shape check
+    // as a usage error (`!= null` would silently treat `null` as omitted).
+    if (finding.fingerprint !== undefined) {
+      const fingerprint = finding.fingerprint;
+      if (typeof fingerprint !== "string" || !AUDIT_FINGERPRINT_RE.test(fingerprint)) push("audit.finding.fingerprint.grammar", "fingerprint");
+      else if (redactSecrets(fingerprint).text !== fingerprint) push("audit.finding.fingerprint.secret", "fingerprint");
+      else {
+        const firstAt = seen.get(fingerprint);
+        if (firstAt !== undefined) push("audit.finding.fingerprint.duplicate", "fingerprint");
+        else seen.set(fingerprint, index);
+        if (previousFingerprint !== undefined && fingerprint < previousFingerprint) {
+          push("audit.finding.fingerprint.order", "fingerprint");
+        }
+        previousFingerprint = fingerprint;
+      }
+    }
+
+ // see skills/mstar-audit/SKILL.md - §6 severity ceiling: only `overall ≤ impact` is computed; invalid ranks
+ // are errors (no inference from priority/risk/confidence).
+    if (finding.severity !== undefined) {
+      if (!isPlainObject(finding.severity)) {
+        push("audit.finding.severity.shape", "severity");
+      } else {
+      const { likelihood, impact, overall } = finding.severity;
+      const rankOf = (r: unknown): number | undefined => AUDIT_SEVERITY_ORDER[r as AuditSeverityRank];
+      for (const [field, value] of [
+        ["likelihood", likelihood],
+        ["impact", impact],
+        ["overall", overall],
+      ] as const) {
+        if (rankOf(value) === undefined) push("audit.finding.severity.rank", `severity.${field}`);
+      }
+      const impactRank = rankOf(impact);
+      const overallRank = rankOf(overall);
+      if (impactRank !== undefined && overallRank !== undefined && overallRank > impactRank) {
+        push("audit.finding.severity.overall-exceeds-impact", "severity.overall");
+      }
+      }
+    }
+
+    const textViolation = (field: string, value: unknown): void => {
+      if (value === undefined) return;
+      if (typeof value !== "string") push("audit.finding.text.type", field);
+      else if (LONE_SURROGATE_RE.test(value)) push("audit.finding.text.surrogate", field);
+      else if (!isVisibleText(value)) push("audit.finding.text.invisible", field);
+    };
+
+ // see skills/mstar-audit/SKILL.md - §5 trace: nonempty array; length 1 allows entrypoint|sink; length >1
+ // requires first entrypoint, last sink, propagation between.
+    if (finding.trace !== undefined) {
+      if (!Array.isArray(finding.trace)) push("audit.finding.trace.shape", "trace");
+      else if (finding.trace.length === 0) push("audit.finding.trace.empty", "trace");
+      else {
+        const kinds = finding.trace.map((s) => (isPlainObject(s) ? s.kind : undefined));
+        const topologyOk =
+          finding.trace.length === 1
+            ? kinds[0] === "entrypoint" || kinds[0] === "sink"
+            : kinds[0] === "entrypoint" && kinds[kinds.length - 1] === "sink" && kinds.slice(1, -1).every((k) => k === "propagation");
+        if (!topologyOk) push("audit.finding.trace.topology", "trace");
+        finding.trace.forEach((step, stepIndex) => {
+          const stepAt = `trace[${stepIndex}]`;
+          if (!isPlainObject(step)) {
+            push("audit.finding.trace.shape", stepAt);
+            return;
+          }
+          if (typeof step.line !== "number" || !Number.isSafeInteger(step.line) || step.line <= 0) {
+            push("audit.finding.trace.line", `${stepAt}.line`);
+          }
+          const stepFile = step.file;
+          if (typeof stepFile !== "string" || !safeAuditPath(stepFile)) push("audit.finding.path.unsafe", `${stepAt}.file`);
+          else if (redactSecrets(stepFile).text !== stepFile) push("audit.finding.path.secret", `${stepAt}.file`);
+          if (step.scope === undefined) push("audit.finding.trace.shape", `${stepAt}.scope`);
+          else textViolation(`${stepAt}.scope`, step.scope);
+          if (step.description === undefined) push("audit.finding.trace.shape", `${stepAt}.description`);
+          else textViolation(`${stepAt}.description`, step.description);
+        });
+      }
+    }
+
+ // see skills/mstar-audit/SKILL.md - §3 typed evidence objects
+    if (!Array.isArray(finding.evidence)) push("audit.finding.evidence.shape", "evidence");
+    else
+    finding.evidence.forEach((item, itemIndex) => {
+      if (typeof item === "string") {
+        textViolation(`evidence[${itemIndex}]`, item);
+        return;
+      }
+      if (!isPlainObject(item)) {
+        push("audit.finding.evidence.shape", `evidence[${itemIndex}]`);
+        return;
+      }
+      const itemFile = item.file;
+      if (typeof itemFile !== "string" || !safeAuditPath(itemFile)) push("audit.finding.path.unsafe", `evidence[${itemIndex}].file`);
+      else if (redactSecrets(itemFile).text !== itemFile) push("audit.finding.path.secret", `evidence[${itemIndex}].file`);
+      if (item.line !== undefined && (typeof item.line !== "number" || !Number.isSafeInteger(item.line) || item.line <= 0)) {
+        push("audit.finding.evidence.line", `evidence[${itemIndex}].line`);
+      }
+      textViolation(`evidence[${itemIndex}].description`, item.description);
+    });
+
+ // see skills/mstar-audit/SKILL.md - §3 visible-text predicate on finding text fields (title, impact, supplied
+ // fixSketch / verification).
+    textViolation("title", finding.title);
+    textViolation("impact", finding.impact);
+    textViolation("fixSketch", finding.fixSketch);
+    textViolation("verification", finding.verification);
+    // see skills/mstar-audit/SKILL.md - trace step text fields are validated in the §5 loop above — no
+    // duplicate pass (one bad field must yield one violation).
+  });
+
+  return { ok: violations.length === 0, violations };
+}
+
+/** see skills/mstar-audit/SKILL.md
+ * One redaction wrapper for every free-text scaffold channel: finding
+ * fields (via {@link redactFinding}) AND the non-finding report channels
+ * (`needsVerification`, `hardeningChecked`).
+ * All user-supplied strings pass through this before any rendering, so no
+ * channel can reach an artifact with raw credential material.
+ */
+function redactText(text: string): string {
+  return redactSecrets(text).text;
+}
+
+/** see skills/mstar-audit/SKILL.md
+ * Redact credential patterns from a finding's free-text fields (title /
+ * impact / evidence / fixSketch / verification) before rendering, making
+ * the codebase-audit.md Engine-check promise literal: the review report
+ * README never carries raw credential values (mstar-audit Hard
+ * Rule 4). Enum fields (category/effort/risk/priority/confidence) are
+ * machine-checked enums and pass through untouched.
+ */
+function redactFinding(finding: AuditFinding): AuditFinding {
+  return {
+    ...finding,
+    title: redactText(finding.title),
+    impact: redactText(finding.impact),
+ // see skills/mstar-audit/SKILL.md - String evidence redacts normally; structured locations redact the
+ // description only — file/line are opaque identity/location fields the
+ // gate already verified unaltered by redaction (§8).
+    evidence: finding.evidence.map((item) =>
+      typeof item === "string" ? redactText(item) : { ...item, description: redactText(item.description) },
+    ),
+    ...(finding.trace !== undefined
+      ? { trace: finding.trace.map((step) => ({ ...step, scope: redactText(step.scope), description: redactText(step.description) })) }
+      : {}),
+    ...(finding.fixSketch !== undefined ? { fixSketch: redactText(finding.fixSketch) } : {}),
+    ...(finding.verification !== undefined ? { verification: redactText(finding.verification) } : {}),
+  };
+}
+
+
+/** see skills/mstar-audit/SKILL.md - Security-disposition carry-over: re-runs rebuild README.md from scratch,
+ * so "Needs verification" / "Hardening & checked notes" entries rendered by
+ * a previous run (or added by hand) are lifted from the existing index
+ * unless the caller supplies fresh ones. Entry lines start with `- `. */
+function extractSecurityDispositionSections(text: string): { needsVerification: string[]; hardeningChecked: string[] } {
+  const grab = (heading: string): string[] => {
+ // see skills/mstar-audit/SKILL.md - No `m` flag: `$` must match only at end of string — with `m`, `$`
+ // also matches at every line ending, so the lazy group would stop
+ // after the FIRST entry line and silently drop the rest.
+ // Tolerances for hand-edited indexes: case-insensitive heading,
+ // flexible spacing inside the ATX heading, blank line(s) before the
+ // body, and CRLF line endings.
+    const match = text.match(
+      new RegExp(`(?:^|\\r?\\n)##[ \\t]+${heading}[ \\t]*\\r?\\n(?:[ \\t]*\\r?\\n)?([\\s\\S]*?)(?=\\r?\\n## |$)`, "i"),
+    );
+    if (!match) return [];
+    return match[1]
+      .split(/\r?\n/)
+      .map((line) => line.replace(/\r$/, ""))
+      .filter((line) => line.startsWith("- "));
+  };
+  return { needsVerification: grab("Needs verification"), hardeningChecked: grab("Hardening & checked notes") };
+}
+/** see skills/mstar-audit/SKILL.md - Render one finding's detail block — assessment fields, Impact, the full
+ * Evidence list, the Trace table, Fix sketch and Verification. Prose and
+ * multi-line text stay verbatim (only the heading is collapsed to one line).
+ * Carries no plan concepts (no Status block, no depends-on, no planned-at):
+ * the run's README is its only artifact and must hold each finding in full. */
+function renderFindingDetail(num: string, finding: AuditFinding): string {
+  const sections = [
+    `### ${num}. ${collapseEvidenceWs(finding.title)}`,
+    "",
+    `- **Priority**: ${finding.priority}`,
+    `- **Effort**: ${finding.effort}`,
+    `- **Risk**: ${finding.risk}`,
+    `- **Confidence**: ${finding.confidence}`,
+    ...(finding.fingerprint !== undefined ? [`- **Fingerprint**: ${finding.fingerprint}`] : []),
+    ...(finding.severity !== undefined
+      ? [`- **Likelihood**: ${finding.severity.likelihood}`, `- **Severity impact**: ${finding.severity.impact}`, `- **Severity**: ${finding.severity.overall}`]
+      : []),
+    "",
+    "**Impact**",
+    "",
+    finding.impact,
+  ];
+  if (finding.evidence.length > 0) {
+    sections.push("", "**Evidence**", "", ...finding.evidence.map((item) => `- ${evidenceText(item)}`));
+  }
+  if (finding.trace !== undefined) {
+    sections.push(
+      "",
+      "**Trace**",
+      "",
+      "| Kind | Location | Scope / Description |",
+      "|------|----------|---------------------|",
+      ...finding.trace.map(
+        (step) =>
+          `| ${escapeCell(step.kind)} | ${escapeCell(`${step.file}:${step.line}`)} | ${escapeCell(`${step.scope} \u2014 ${step.description}`).replace(/\r\n|\r|\n/g, "\\n")} |`,
+      ),
+    );
+  }
+  if (finding.fixSketch !== undefined) sections.push("", "**Fix sketch**", "", finding.fixSketch);
+  if (finding.verification !== undefined) sections.push("", "**Verification**", "", finding.verification);
+  return sections.join("\n");
+}
+
+/** see skills/mstar-audit/SKILL.md - Render the run's report index (`README.md`) — mstar-audit
+ * references/codebase-audit.md § Output format · Audit index. `rows` is the
+ * batch of findings this run reports, numbered in order; `details` carries one
+ * rendered detail block per row (the `## Finding detail` section).
+ * `needsVerification` / `hardeningChecked` carry the security-disposition entry
+ * lines documented by `references/security-review.md`; empty arrays omit the section. */
+function renderIndex(params: {
+  date: string;
+  repoName: string;
+  repoShortSha: string;
+  rows: {
+    num: string;
+    title: string;
+    category: string;
+    impact: string;
+    effort: string;
+    risk: string;
+    confidence: string;
+    evidence: string;
+    fingerprint?: string;
+    likelihood?: string;
+    severityImpact?: string;
+    severity?: string;
+  }[];
+  details: readonly string[];
+  needsVerification: readonly string[];
+  hardeningChecked: readonly string[];
+}): string {
+  const { date, repoName, repoShortSha, rows, details, needsVerification, hardeningChecked } = params;
+ // see skills/mstar-audit/SKILL.md - §8: the Fingerprint column appears if any displayed row carries one; the
+ // severity columns are appended after (retained prose) Impact when any row
+ // has severity. Unrated rows show `—`; legacy-only batches keep the old
+ // header bytes exactly.
+  const showFingerprint = rows.some((r) => r.fingerprint !== undefined);
+  const showSeverity = rows.some((r) => r.likelihood !== undefined || r.severityImpact !== undefined || r.severity !== undefined);
+  const cell = (value: string | undefined): string => escapeCell(value ?? "\u2014");
+  const findingsRows = rows
+    .map(
+      (r) =>
+        `| ${r.num} | ${escapeCell(r.title)} | ${r.category} | ${escapeCell(truncate(r.impact, 80))} | ${r.effort} | ${r.risk} | ${r.confidence} | ${escapeCell(truncate(r.evidence, 80))}` +
+        (showFingerprint ? ` | ${cell(r.fingerprint)}` : "") +
+        (showSeverity ? ` | ${cell(r.likelihood)} | ${cell(r.severityImpact)} | ${cell(r.severity)}` : "") +
+        " |",
+    )
+    .join("\n");
+  const directionRows = rows
+    .filter((r) => r.category === "direction")
+    .map((r) => `- ${escapeCell(r.title)} \u2014 ${escapeCell(truncate(r.impact, 120))}`)
+    .join("\n");
+  const sections = [
+    `# Audit Report \u2014 ${repoName} @ ${repoShortSha} (${date})`,
+    "",
+    "## Findings",
+    "",
+    "| # | Finding | Category | Impact | Effort | Risk | Confidence | Evidence" +
+      (showFingerprint ? " | Fingerprint" : "") +
+      (showSeverity ? " | Likelihood | Severity impact | Severity" : "") +
+      " |",
+    "|---|---------|----------|--------|--------|------|------------|----------" +
+      (showFingerprint ? "|------------" : "") +
+      (showSeverity ? "|------------|-----------------|----------" : "") +
+      "|",
+    findingsRows,
+  ];
+  if (details.length > 0) {
+    // see skills/mstar-audit/SKILL.md - The table above is the overview; the detail blocks carry each finding
+    // in full (evidence list, trace, fix sketch, verification).
+    sections.push("", "## Finding detail", "", details.join("\n\n"));
+  }
+  if (directionRows !== "") {
+    sections.push("", "## Direction", "", directionRows);
+  }
+  if (needsVerification.length > 0) {
+    sections.push("", "## Needs verification", "", ...needsVerification);
+  }
+  if (hardeningChecked.length > 0) {
+    sections.push("", "## Hardening & checked notes", "", ...hardeningChecked);
+  }
+  sections.push(
+    "",
+    "## Red-team dispositions",
+    "",
+    "- <finding>: <survived / refuted / hallucination-dropped / uncovered-kept>, <one-line reason>",
+  );
+  return `${sections.join("\n")}\n`;
+}
+
+/** see skills/mstar-audit/SKILL.md - Local calendar date `YYYY-MM-DD` — the run dir / report date, never UTC. */
+function localToday(): string {
+  const now = new Date();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${now.getFullYear()}-${month}-${day}`;
+}
+
+/**
+ * Write the run's review report
+ * (`{REVIEW_DIR}/<date>-codebase-<level>-<round>/README.md`, mstar-audit
+ * SKILL.md § Output format · references/codebase-audit.md § Output format):
+ * ONE report index rendered from the supplied findings — no per-finding
+ * plan files, no Status blocks. The run dir is the SSOT (§ 2); an omitted
+ * `round` allocates the next free round for `date` + `level` unless
+ * `options.dir` names the directory outright. The "Findings considered and
+ * rejected" section is author-written, not a scaffold input: this function
+ * neither renders nor preserves it, so a rebuild drops it (the carry-over
+ * covers only the two security dispositions). Security dispositions
+ * (`needsVerification` / `hardeningChecked`) render in their documented
+ * sections. Policy: a SUPPLIED option is the authoritative current set and
+ * replaces the section (resolved leads can be removed, revised entries
+ * updated); an OMITTED option carries the previous section over from the
+ * existing README so hand-added entries survive the rebuild.
+ */
+export function scaffoldAuditReport(
+  findings: readonly AuditFinding[],
+  options: ScaffoldAuditReportOptions,
+): ScaffoldAuditReportResult {
+  const date = options.date ?? localToday();
+  const level = options.level ?? "standard";
+ // see skills/mstar-audit/SKILL.md - Contract §3 integration: the deterministic gates run BEFORE the first
+ // mkdirSync/write — a rejected batch causes zero new files and leaves any
+ // existing README untouched. Direct engine callers get the same gate.
+  const gate = validateAuditFindingGates(findings);
+  if (!gate.ok) {
+    const first = gate.violations[0];
+    throw new TypeError(`invalid audit findings \u2014 ${first.code}: ${first.message}`);
+  }
+  let outDir: string;
+  if (options.dir !== undefined) {
+    outDir = resolve(options.dir);
+    mkdirSync(outDir, { recursive: true });
+  } else if (options.round !== undefined) {
+    outDir = resolveReviewRunDir({ reviewsDir: options.reviewsDir, date, spec: { kind: "codebase", level, round: options.round } });
+    mkdirSync(outDir, { recursive: true });
+  } else {
+    // see skills/mstar-audit/SKILL.md - Auto-allocated rounds reserve their directory atomically: a plain
+    // listing + `mkdir -p` lets two concurrent runs read the same listing
+    // and both take the same round, so the later write destroys the earlier
+    // report. A non-recursive `mkdir` fails with EEXIST for the loser, which
+    // then takes the next round. An explicit round / dir is the caller's
+    // deliberate reuse and keeps its directory.
+    mkdirSync(options.reviewsDir, { recursive: true });
+    for (;;) {
+      const candidate = resolveReviewRunDir({ reviewsDir: options.reviewsDir, date, spec: { kind: "codebase", level } });
+      try {
+        mkdirSync(candidate);
+        outDir = candidate;
+        break;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      }
+    }
+  }
+ // see skills/mstar-audit/SKILL.md - An explicit dir names its own round; an allocated one is echoed as the
+ // run-dir name's trailing segment (§ 2 SSOT).
+  const round = options.round ?? (options.dir !== undefined ? 1 : Number(basename(outDir).split("-").pop()));
+  const file = join(outDir, "README.md");
+  const carried = existsSync(file)
+    ? extractSecurityDispositionSections(readFileSync(file, "utf8"))
+    : { needsVerification: [] as string[], hardeningChecked: [] as string[] };
+
+ // see skills/mstar-audit/SKILL.md - Redact ONCE up front — every rendered row shares these redacted copies
+ // instead of calling redactFinding again per column.
+  const redacted = findings.map(redactFinding);
+  const details = redacted.map((finding, index) => renderFindingDetail(String(index + 1).padStart(3, "0"), finding));
+  const rows = redacted.map((finding, index) => ({
+    num: String(index + 1).padStart(3, "0"),
+    title: finding.title,
+    category: finding.category,
+    impact: finding.impact,
+    effort: finding.effort,
+    risk: finding.risk,
+    confidence: finding.confidence,
+    evidence: finding.evidence.length > 0 ? collapseEvidenceWs(evidenceText(finding.evidence[0])) : "",
+    fingerprint: finding.fingerprint,
+    likelihood: finding.severity?.likelihood,
+    severityImpact: finding.severity?.impact,
+    severity: finding.severity?.overall,
+  }));
+
+ // see skills/mstar-audit/SKILL.md - Disposition policy: an option that IS supplied is the caller's
+ // authoritative current set — it REPLACES the section, so resolved leads
+ // can be removed and revised entries can be updated on a rerun. An
+ // OMITTED option carries the previous section over, protecting hand-added
+ // or earlier-run entries from being wiped by the README rebuild.
+ // Every supplied entry passes the shared redaction wrapper first: carried-over lines were
+ // already redacted when written.
+  const needsVerificationLines =
+    options.needsVerification !== undefined
+      ? options.needsVerification.map(
+          (nv) =>
+            `- ${escapeCell(redactText(nv.lead))}: ${escapeCell(redactText(nv.how))}${
+              nv.evidence ? ` (${escapeCell(redactText(nv.evidence))})` : ""
+            }`,
+        )
+      : carried.needsVerification;
+  const hardeningCheckedLines =
+    options.hardeningChecked !== undefined
+      ? options.hardeningChecked.map((hc) => `- ${hc.kind}: ${escapeCell(redactText(hc.text))}`)
+      : carried.hardeningChecked;
+
+  writeFileSync(
+    file,
+    renderIndex({
+      date,
+      repoName: options.repoName ?? "repo",
+      repoShortSha: options.repoShortSha ?? "unknown",
+      rows,
+      details,
+      needsVerification: needsVerificationLines,
+      hardeningChecked: hardeningCheckedLines,
+    }),
+  );
+
+  return { outDir, file, date, level, round };
+}

@@ -9,7 +9,7 @@
 import { describe, expect, it } from 'bun:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import type { WorkflowDTO } from '@mstar-harness/engine'
+import type { WorkflowDTO } from '@mstar-harness/engine/application'
 import { PanelShell } from '../src/client/panel/panel-shell.tsx'
 import type { PanelSnapshot } from '../src/panel/panel-snapshot.ts'
 

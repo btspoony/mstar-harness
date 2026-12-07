@@ -42,7 +42,7 @@
 import { existsSync } from 'node:fs'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
-import { parseCompassFrontmatter } from '@mstar-harness/engine'
+import { parseCompassFrontmatter } from '@mstar-harness/engine/workflow'
 import { asRecord, sessionHintOf } from './_shared.ts'
 import type { HarnessResolver } from './_shared.ts'
 // The shared root discriminator and the `subagent/start` root walk (explicit

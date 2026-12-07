@@ -1,0 +1,3169 @@
+/**
+ * store-activation.ts — the activation barrier, the retirement of the legacy
+ * sources and the consistent backup (issue-store-contract §7).
+ *
+ * Boundaries this module owns, and does not cross:
+ * - `activateStore` is the ONE point where the DB replaces the live registers
+ *   as the collaboration issue authority (§1, D19 `apply≠activate≠retire`).
+ *   see packages/engine/src/collaboration-store.ts
+ *   It requires
+ *   the reviewed applied receipt, a strict installed-consumer attestation
+ *   (concrete entrypoints/versions, quiesced sessions, the approving operator;
+ *   never session credentials), and a verified `VACUUM INTO` backup of the
+ *   staged store. The register PATH SET is revalidated twice: on the inspection
+ *   connection, and again INSIDE the flip transaction, so a new unreviewed
+ *   legacy register landing in the window after the inspection pass refuses
+ *   instead of letting the epoch bump against a source set that no longer
+ *   matches the reviewed one. Content-byte drift is NOT a refusal — the
+ *   recorded digests are provenance. The authority-state flip, the epoch
+ *   increment and the receipt row commit in ONE transaction — the epoch is
+ *   atomic, not a follow-up write.
+ * - Every receipt carries the authority generation (`storeId` + `epoch`), and
+ *   `assertAuthorityCurrent` / the retirement re-check refuse a resumed handle
+ *   or receipt from an earlier generation with `store.stale-epoch` instead of
+ *   letting it act against a superseded generation (§5).
+ * - `retireStoreSources` moves the reviewed registers into
+ *   `<resolved root>/archived/store-migration/<activation-receipt-id>/` under
+ *   a resumable per-item ledger, preserving copy-before-remove ordering and
+ *   path containment. A mixed-content index file loses only the lines of the
+ *   table that still carries one of its reviewed row identities; every other
+ *   byte — narrative, unrelated tables, rows added after review — stays.
+ * - The archived registers are historical migration input, never a rollback
+ *   path: recovery after activation is the verified SQLite-consistent backup
+ *   plus reconciliation (§7), and the marker says so explicitly.
+ * - Nothing here reads or writes a lease, session, workflow snapshot or
+ *   `status.json`. The migration path cannot steal, release or rebind a lease,
+ *   and no marker or warning is treated as a fence against an old binary —
+ *   the fence is the attestation, the register set and the epoch.
+ */
+import { createHash, randomUUID } from "node:crypto";
+import { closeSync, fsyncSync, openSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  linkSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+  type Dirent,
+} from "node:fs";
+import { createRequire } from "node:module";
+import { basename, dirname, join, resolve, sep } from "node:path";
+import { storeRootDir, type StoreRootKind } from "../kernel/store-roots.js";
+import { resolveCollaborationLocation, type CollaborationLocation, type CollaborationMode } from "../kernel/collaboration-identity.js";
+import {
+  COLLABORATION_MIGRATIONS,
+  admitCollaborationImage,
+  applyCollaborationLadder,
+  beginBindingClaim,
+  clearBindingClaim,
+  collaborationInventoryOf,
+  readBindingClaim,
+  assertCollaborationTargetAdmission,
+  assertControlCheckoutScope,
+  initializeCollaborationStore,
+  openCollaborationStore,
+  readCollaborationAuthority,
+  readCollaborationBinding,
+  readCollaborationStage,
+  readRemoteCacheAuthority,
+  writeCollaborationBinding,
+  writeCollaborationStage,
+  type CollaborationAuthority,
+} from "../kernel/collaboration-store.js";
+import {
+  detectIndexFamily,
+  indexRowIdentity,
+  readTables,
+  type IndexFamily,
+  type RawTable,
+} from "../domains/workflow/legacy-index.js";
+import { writeJson } from "../kernel/core.js";
+import { provisionActivationDocument, type ProvisionProcessFacts } from "../kernel/activation-provisioning.js";
+import {
+  ACTIVATION_PROTOCOL_VERSION,
+  CONSUMER_KINDS,
+  CUTOVER_HANDLE_KINDS,
+  DISPOSITIONS,
+  SESSION_STATES,
+  StoreActivationError,
+  validateActivationAttestation,
+  validateRecoveryAttestation,
+  type ActivationAttestation,
+  type AttestationConsumerKind,
+  type AttestationDisposition,
+  type CutoverAttestation,
+  type CutoverStoppedHandle,
+  type InstalledConsumerAttestation,
+  type StoppedSessionAttestation,
+  type StoreActivationErrorCode,
+} from "../kernel/attestation.js";
+import {
+  BACKUP_RECEIPT_VERSION,
+  RecoveryPointInconsistentError,
+  RecoveryPointStructureError,
+  backupCountsOf as countsOf,
+  backupStore,
+  inspectBackupCopy,
+  readStoreMetaRow as readMetaRow,
+  sameBackupCounts as sameCounts,
+  sameBackupExecution as sameExecution,
+  scalarCount as scalar,
+  type BackupExecutionMeta,
+  type BackupInspection,
+  type BackupReceipt,
+  type LiveStoreMeta as LiveMeta,
+  type RecoveryPointForeignKeyViolation,
+} from "../kernel/store-backup.js";
+import {
+  insertMigrationPhaseRow,
+  migrationManifestHash,
+  readMigrationPhaseRow,
+  readMigrationPhaseRows,
+  receiptOfStoredApply,
+  type MigrationManifest,
+  type MigrationReceipt,
+  type StoredApply,
+} from "./store-migrate.js";
+import {
+  assertStoreRuntimeSupported,
+  busyTimeoutMs,
+  connect,
+  nowRfc3339,
+  openStore,
+  readCollaborationFence,
+  heldCollaborationSourceTables,
+  storeDbPath,
+  syncDirectoryEntry,
+  tableNamesOn,
+  StoreError,
+  type ExecutionAuthorityState,
+  type ExecutionMeta,
+  type StoreContext,
+  type StoreDb,
+} from "../kernel/store-db.js";
+
+export {
+  ACTIVATION_PROTOCOL_VERSION,
+  BACKUP_RECEIPT_VERSION,
+  CONSUMER_KINDS,
+  CUTOVER_HANDLE_KINDS,
+  DISPOSITIONS,
+  RecoveryPointInconsistentError,
+  RecoveryPointStructureError,
+  SESSION_STATES,
+  StoreActivationError,
+  backupStore,
+  inspectBackupCopy,
+  validateActivationAttestation,
+  validateRecoveryAttestation,
+  type ActivationAttestation,
+  type AttestationConsumerKind,
+  type AttestationDisposition,
+  type BackupExecutionMeta,
+  type BackupInspection,
+  type BackupReceipt,
+  type CutoverAttestation,
+  type CutoverStoppedHandle,
+  type InstalledConsumerAttestation,
+  type RecoveryPointForeignKeyViolation,
+  type StoppedSessionAttestation,
+  type StoreActivationErrorCode,
+};
+
+/**
+ * The verified recovery point the activation barrier takes of the STAGED
+ * collaboration lane. Every fact is read from the copy itself, so a recovery
+ * point never describes a generation its bytes do not hold.
+ */
+export type ActivationRecoveryPoint = {
+  backupPath: string;
+  bytes: number;
+  takenAt: string;
+  authority: CollaborationAuthority;
+  counts: Readonly<Record<string, number>>;
+};
+
+export type ActivationReceipt = {
+  receiptVersion: number;
+  phase: "activated";
+  /** see docs/specs/architecture/store-authority.md - True when an identical activation was already recorded (no second epoch bump). */
+  replayed: boolean;
+  activationHash: string;
+  applyManifestHash: string;
+  storeId: string;
+  previousEpoch: number;
+  /** see docs/specs/architecture/store-authority.md - The live authority epoch this activation created. */
+  epoch: number;
+  revision: number;
+  attestationHash: string;
+  attestation: ActivationAttestation;
+  backup: ActivationRecoveryPoint;
+  activatedAt: string;
+};
+
+/** One retired residual register: exact bytes moved out of the live root. */
+export type RetiredRegister = {
+  project: string;
+  relativePath: string;
+  sha256: string;
+  bytes: number;
+  archivedPath: string;
+};
+
+type RetirementSectionSource = {
+  rootKind: StoreRootKind;
+  relativePath: string;
+  header: string;
+  startLine: number;
+  endLine: number;
+  sha256: string;
+  preservedLines: number;
+  family: IndexFamily;
+  rows: string[];
+};
+
+/** One retired index section: the reviewed lines removed, the rest preserved. */
+export type RetiredSection = {
+  rootKind: StoreRootKind;
+  relativePath: string;
+  header: string;
+  startLine: number;
+  endLine: number;
+  /** see docs/specs/architecture/store-authority.md - SHA-256 of the whole original file at retirement time. */
+  sha256: string;
+  archivedPath: string;
+  /** see docs/specs/architecture/store-authority.md - SHA-256 of the live file after only the reviewed section was removed. */
+  liveSha256: string;
+  preservedLines: number;
+  removedLines: number;
+};
+
+export type RetirementReceipt = {
+  receiptVersion: number;
+  phase: "retired";
+  replayed: boolean;
+  retirementHash: string;
+  applyManifestHash: string;
+  activationHash: string;
+  storeId: string;
+  epoch: number;
+  archiveDir: string;
+  markerPath: string;
+  registers: RetiredRegister[];
+  sections: RetiredSection[];
+  /** see docs/specs/architecture/store-authority.md - True when a recorded ledger from an earlier attempt was resumed to the end. */
+  resumed: boolean;
+  retiredAt: string;
+};
+
+/** The authority generation a consumer handle binds to (§5 `store.stale-epoch`). */
+export type StoreAuthorityHandle = { storeId: string; epoch: number };
+
+// see docs/specs/architecture/store-authority.md - ---------------------------------------------------------------------------
+// Small shared helpers
+// ---------------------------------------------------------------------------
+
+/** see docs/specs/architecture/store-authority.md - SHA-256 of raw bytes — the only correctness token used for source bytes. */
+function sha256Bytes(bytes: Buffer): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+function readIfExists(path: string): Buffer | undefined {
+  try {
+    return readFileSync(path);
+  } catch {
+    return undefined;
+  }
+}
+
+/** see docs/specs/architecture/store-authority.md - Atomic text write: same-dir temp + rename, so a reader never sees a partial file. */
+function writeTextAtomic(path: string, text: string): void {
+  mkdirSync(dirname(path), { recursive: true });
+  const tmp = join(dirname(path), `.${basename(path)}.${process.pid}.tmp`);
+  try {
+    writeFileSync(tmp, text, "utf8");
+    renameSync(tmp, path);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
+
+/**
+ * Canonicalize a path: the nearest EXISTING ancestor is resolved through
+ * `realpathSync` and the remaining segments are re-joined.
+ */
+export function canonicalPath(value: string): string {
+  let current = resolve(value);
+  const trailing: string[] = [];
+  for (;;) {
+    try {
+      return join(realpathSync(current), ...[...trailing].reverse());
+    } catch {
+      const parent = dirname(current);
+      if (parent === current) return resolve(value);
+      trailing.push(basename(current));
+      current = parent;
+    }
+  }
+}
+
+/** Root containment check using canonical prefixes. */
+export function isPathWithin(root: string, candidate: string): boolean {
+  const parent = canonicalPath(root);
+  const child = canonicalPath(candidate);
+  if (child === parent) return true;
+  return child.startsWith(parent.endsWith(sep) ? parent : `${parent}${sep}`);
+}
+
+function refuseUnlessSameGeneration(live: StoreAuthorityHandle, expected: StoreAuthorityHandle, what: string): void {
+  if (live.storeId !== expected.storeId) {
+    throw new StoreActivationError(
+      "store.activation-stale",
+      `${what} belongs to store_id ${expected.storeId}, but the live store is ${live.storeId}; ` +
+        `re-resolve the control root and re-attest. Nothing was changed.`,
+    );
+  }
+  if (live.epoch !== expected.epoch) {
+    throw new StoreActivationError(
+      "store.stale-epoch",
+      `${what} belongs to authority epoch ${expected.epoch}, but the live store is epoch ${live.epoch}; the generation it ` +
+        `was admitted under has been superseded. Resume with the current activation receipt. Nothing was changed.`,
+    );
+  }
+}
+
+/** The live authority generation, read-only. */
+export async function currentAuthorityHandle(context: StoreContext): Promise<StoreAuthorityHandle> {
+  const handle = await openStore(context, "read");
+  try {
+    const meta = readMetaRow(handle.db);
+    return { storeId: meta.storeId, epoch: meta.epoch };
+  } finally {
+    handle.close();
+  }
+}
+
+/**
+ * Guard a resume: a handle captured before a barrier must refuse once the
+ * authority generation has advanced.
+ */
+export async function assertAuthorityCurrent(context: StoreContext, handle: StoreAuthorityHandle): Promise<void> {
+  refuseUnlessSameGeneration(await currentAuthorityHandle(context), handle, "the handle");
+}
+
+/**
+ * One verified image of the collaboration lane. Every fact comes from the copy
+ * itself, exactly like the execution half: identity, state, epoch, both
+ * revisions and the row counts the image was verified to hold.
+ */
+export type CollaborationBackupImage = Readonly<{
+  path: string;
+  authority: CollaborationAuthority;
+  takenAt: string;
+  counts: Readonly<Record<string, number>>;
+}>;
+
+/**
+ * The verified collaboration image one `store backup` publishes. Execution
+ * state is disposable and is never a recovery point, so the manifest names the
+ * collaboration image only.
+ *
+ * `collaboration.path` is a SAFE SIBLING BASENAME: the image is published
+ * beside the manifest, and a restore resolves it against the manifest location
+ * the operator supplied. `manifestPath` records where the manifest was
+ * published (provenance), never the locator a restore depends on — a moved,
+ * intact image therefore restores from its new directory.
+ */
+export type RepositoryBackupReceipt = Readonly<{
+  version: 1;
+  manifestPath: string;
+  collaboration: CollaborationBackupImage;
+}>;
+
+type CollaborationCounts = Readonly<Record<string, number>>;
+
+type CollaborationImageInspection = Readonly<{
+  authority: CollaborationAuthority;
+  counts: CollaborationCounts;
+  operations: readonly Readonly<{
+    keySpace: string;
+    operationId: string;
+    executionStoreId: string | null;
+    executionEpoch: number | null;
+    state: EffectState;
+  }>[];
+}>;
+
+const COLLABORATION_CLAIM_KEY = "collaboration-cutover-claim";
+
+type EffectState = "acknowledged" | "declined" | "unacknowledged" | "unreadable";
+
+const DECLINE_KEYS = ["at", "code", "details", "message"];
+const EFFECT_KEYS = ["acknowledgedAt", "receipt"];
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function hasExactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
+  const present = Object.keys(value).sort();
+  return present.length === keys.length && keys.every((key, index) => present[index] === key);
+}
+
+function isOwnedDecline(row: Record<string, unknown>, declined: unknown): boolean {
+  if (!isPlainRecord(declined) || !hasExactKeys(declined, DECLINE_KEYS)) return false;
+  if (typeof declined.code !== "string" || declined.code.trim() === "") return false;
+  if (typeof declined.message !== "string" || declined.message.trim() === "") return false;
+  if (typeof declined.at !== "string" || Number.isNaN(Date.parse(declined.at))) return false;
+  if (declined.details !== null && !isPlainRecord(declined.details)) return false;
+  if (typeof row.execution_store_id !== "string" || row.execution_store_id === "") return false;
+  if (typeof row.execution_epoch !== "number" || !Number.isSafeInteger(row.execution_epoch)) return false;
+  // hash-gate: authorized — A row with no recorded request hash is not a complete recorded decline; treating it as settled history would replay a refusal that was never recorded.
+  if (typeof row.request_hash !== "string" || row.request_hash === "") return false;
+  return true;
+}
+
+function effectStateOf(row: Record<string, unknown>): EffectState {
+  if (row.key_space !== "composite") return "acknowledged";
+  const raw = row.result_json;
+  if (typeof raw !== "string") return "unreadable";
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return "unreadable";
+  }
+  if (!isPlainRecord(parsed)) return "unreadable";
+  if (hasExactKeys(parsed, ["declined"])) return isOwnedDecline(row, parsed.declined) ? "declined" : "unreadable";
+  if (!hasExactKeys(parsed, EFFECT_KEYS)) return "unreadable";
+  if (!isPlainRecord(parsed.receipt)) return "unreadable";
+  return typeof parsed.acknowledgedAt === "string" ? "acknowledged" : "unacknowledged";
+}
+
+type LaneOperation = {
+  keySpace: string;
+  operationId: string;
+  executionStoreId: string | null;
+  executionEpoch: number | null;
+  state: EffectState;
+};
+
+function assertNoPendingClaim(operations: readonly LaneOperation[], where: string): void {
+  const claim = operations.find((row) => row.keySpace === "standalone" && row.operationId === COLLABORATION_CLAIM_KEY);
+  if (claim !== undefined) {
+    throw incompletePair(
+      `The collaboration authority ${where} holds a pending cutover claim, so it was frozen mid-activation. Finish ` +
+        `that attempt before taking a backup: rerun its reviewed activate, which releases only its own stale claim ` +
+        `when the live collaboration projection has drifted, then re-plan and activate the new manifest.`,
+    );
+  }
+}
+
+function assertLaneQuiescent(operations: readonly LaneOperation[], where: string): void {
+  assertNoPendingClaim(operations, where);
+  const outstanding = operations.filter((row) => row.state === "unacknowledged" || row.state === "unreadable");
+  if (outstanding.length > 0) {
+    throw incompletePair(
+      `The collaboration authority ${where} holds ${outstanding.length} composite effect(s) that are not settled ` +
+        `(${outstanding.map((row) => `${row.operationId}: ${row.state}`).join(", ")}). Replay each owning verb so its ` +
+        `acknowledgement lands (or its refusal is recorded), then take the backup against a quiescent authority.`,
+    );
+  }
+}
+
+const LANE_OPERATION_COLUMNS = "key_space, operation_id, execution_store_id, execution_epoch, request_hash, result_json";
+
+async function liveLaneOperations(context: StoreContext): Promise<LaneOperation[]> {
+  const location = resolveCollaborationLocation(context);
+  return readCollaborationStage(location, ({ db }) =>
+    (
+      db
+        .prepare(`select ${LANE_OPERATION_COLUMNS} from collaboration_operations order by operation_id`)
+        .all() as Array<Record<string, unknown>>
+    ).map((row) => ({
+      keySpace: String(row.key_space),
+      operationId: String(row.operation_id),
+      executionStoreId: typeof row.execution_store_id === "string" ? row.execution_store_id : null,
+      executionEpoch: typeof row.execution_epoch === "number" ? row.execution_epoch : null,
+      state: effectStateOf(row),
+    })),
+  );
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function incompletePair(detail: string): StoreError {
+  return new StoreError("collaboration.backup-incomplete", `${detail} Nothing was written.`);
+}
+
+function canonicalJsonOf(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJsonOf).join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, entry]) => entry !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${canonicalJsonOf(entry)}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+async function inspectCollaborationImage(path: string, expected: Readonly<{ repoKey: string; mode: CollaborationMode }>): Promise<CollaborationImageInspection> {
+  assertStoreRuntimeSupported();
+  if (!existsSync(path)) throw incompletePair(`The collaboration image ${path} is missing.`);
+  const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as {
+    DatabaseSync: new (p: string, options?: { readOnly?: boolean }) => StoreDb;
+  };
+  let db: StoreDb;
+  try {
+    db = new DatabaseSync(path, { readOnly: true });
+  } catch (error) {
+    throw incompletePair(`The collaboration image ${path} cannot be opened (${messageOf(error)}).`);
+  }
+  try {
+    db.exec("pragma query_only=ON");
+    const integrity = (db.prepare("pragma integrity_check").all() as Array<Record<string, unknown>>)
+      .map((row) => String(Object.values(row)[0] ?? ""));
+    if (integrity.length !== 1 || integrity[0] !== "ok") {
+      throw incompletePair(
+        `The collaboration image ${path} fails SQLite integrity_check (${integrity.slice(0, 3).join("; ") || "no result"}).`,
+      );
+    }
+    const violations = db.prepare("pragma foreign_key_check").all() as Array<Record<string, unknown>>;
+    if (violations.length > 0) {
+      throw incompletePair(`The collaboration image ${path} holds ${violations.length} row(s) violating its foreign keys.`);
+    }
+    const maxVersion = scalar(db, "select max(version) as n from schema_version");
+    const applied = scalar(db, "select count(*) as n from schema_version");
+    if (maxVersion < 1 || applied !== maxVersion) {
+      throw incompletePair(`The collaboration image ${path} records a non-contiguous schema ledger.`);
+    }
+    if (maxVersion > COLLABORATION_MIGRATIONS[COLLABORATION_MIGRATIONS.length - 1]!.version) {
+      throw incompletePair(
+        `The collaboration image ${path} records schema version ${String(maxVersion)}, which this build does not have; ` +
+          `it is not a recovery point for this build. Restore it with a build that supports schema version ` +
+          `${String(maxVersion)}, or select another verified backup this build can admit.`,
+      );
+    }
+    const inventory = collaborationInventoryOf(maxVersion);
+    const tables = tableNamesOn(db);
+    for (const [table, columns] of Object.entries(inventory)) {
+      if (!tables.has(table)) {
+        throw incompletePair(`The collaboration image ${path} is missing the collaboration table ${table}.`);
+      }
+      const present = new Set(
+        (db.prepare(`pragma table_info(${table})`).all() as Array<{ name?: unknown }>).map((row) => String(row.name)),
+      );
+      const missing = columns.filter((column) => !present.has(column));
+      if (missing.length > 0) {
+        throw incompletePair(
+          `The collaboration image ${path} table ${table} is missing the column(s) ${missing.join(", ")}.`,
+        );
+      }
+    }
+    const meta = db
+      .prepare(
+        "select repository_key, mode, store_id, authority_state, authority_epoch, revision " +
+          "from collaboration_meta where id = 1",
+      )
+      .get() as Record<string, unknown> | undefined;
+    if (
+      meta === undefined ||
+      typeof meta.repository_key !== "string" ||
+      (meta.mode !== "local" && meta.mode !== "mirror") ||
+      typeof meta.store_id !== "string" ||
+      (meta.authority_state !== "staged" && meta.authority_state !== "active") ||
+      typeof meta.authority_epoch !== "number" ||
+      typeof meta.revision !== "number"
+    ) {
+      throw incompletePair(`The collaboration image ${path} records no readable collaboration_meta singleton.`);
+    }
+    if (meta.repository_key !== expected.repoKey || meta.mode !== expected.mode) {
+      throw new StoreError(
+        "collaboration.stale-binding",
+        `The collaboration image ${path} belongs to repository ${meta.repository_key} (${String(meta.mode)}), not to this ` +
+          `checkout's ${expected.repoKey} (${expected.mode}). A verified image of another repository never restores here; ` +
+          `run the recovery from a checkout of that repository. Nothing was written.`,
+      );
+    }
+    const counts: Record<string, number> = {};
+    for (const table of Object.keys(inventory)) counts[table] = scalar(db, `select count(*) as n from ${table}`);
+    const operations = (
+      db
+        .prepare(`select ${LANE_OPERATION_COLUMNS} from collaboration_operations order by operation_id`)
+        .all() as Array<Record<string, unknown>>
+    ).map((row) => ({
+      keySpace: String(row.key_space),
+      operationId: String(row.operation_id),
+      executionStoreId: typeof row.execution_store_id === "string" ? row.execution_store_id : null,
+      executionEpoch: typeof row.execution_epoch === "number" ? row.execution_epoch : null,
+      state: effectStateOf(row),
+    }));
+    return {
+      authority: {
+        repoKey: meta.repository_key,
+        mode: meta.mode,
+        storeId: meta.store_id,
+        epoch: meta.authority_epoch,
+        state: meta.authority_state,
+        schemaVersion: maxVersion,
+        revision: meta.revision,
+      },
+      counts,
+      operations,
+    };
+  } catch (error) {
+    if (error instanceof StoreError) throw error;
+    throw incompletePair(`The collaboration image ${path} is not a readable collaboration store (${messageOf(error)}).`);
+  } finally {
+    db.close();
+  }
+}
+
+async function liveCollaborationAuthority(context: StoreContext): Promise<CollaborationAuthority> {
+  const handle = await openCollaborationStore(context, "read");
+  handle.close();
+  return handle.authority;
+}
+
+async function repairOwnRestorePublication(
+  context: StoreContext,
+  dbPath: string,
+  collaborationImagePath: string,
+): Promise<CollaborationAuthority | null> {
+  const imageSha = sha256Bytes(readFileSync(collaborationImagePath));
+  const db = await connect(dbPath, "read", busyTimeoutMs());
+  let recorded: { storeId: string; epoch: number; restoredFrom: string } | null = null;
+  try {
+    const meta = db.prepare("select store_id, authority_epoch, repository_key, mode from collaboration_meta where id = 1").get();
+    if (meta === null || typeof meta !== "object" || !("store_id" in meta) || typeof meta.store_id !== "string") return null;
+    const rows = db
+      .prepare(
+        "select result_json from collaboration_operations where key_space = 'standalone' and operation_id like 'restore:%'",
+      )
+      .all() as Array<{ result_json?: unknown }>;
+    for (const row of rows) {
+      if (typeof row.result_json !== "string") continue;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(row.result_json);
+      } catch {
+        continue;
+      }
+      if (parsed === null || typeof parsed !== "object") continue;
+      const record = parsed as Record<string, unknown>;
+      const restoredFrom = record.restoredFrom;
+      // hash-gate: authorized — Adopt only a restore record naming this database image's exact sha256; a record for different image bytes describes another restore and cannot repair this one.
+      if (record.imageSha256 !== imageSha) continue;
+      const authority = record.authority;
+      if (authority === null || typeof authority !== "object") continue;
+      const storeId = (authority as Record<string, unknown>).storeId;
+      const epoch = (authority as Record<string, unknown>).epoch;
+      if (typeof storeId !== "string" || storeId !== meta.store_id || typeof epoch !== "number") continue;
+      recorded = {
+        storeId,
+        epoch,
+        restoredFrom: restoredFrom !== null && typeof restoredFrom === "object" ? JSON.stringify(restoredFrom) : "{}",
+      };
+      break;
+    }
+  } finally {
+    db.close();
+  }
+  if (recorded === null) return null;
+  const location = resolveCollaborationLocation(context);
+  try {
+    syncDirectoryEntry(dirname(dbPath));
+    writeCollaborationBinding(context, {
+      repoKey: location.repoKey,
+      mode: location.mode,
+      storeId: recorded.storeId,
+      epoch: recorded.epoch,
+      binding: "active",
+    });
+    return await readCollaborationAuthority(context);
+  } catch (error) {
+    throw new StoreError(
+      "collaboration.operation-partial",
+      `The collaboration authority was PUBLISHED at ${dbPath} (store ${recorded.storeId}, epoch ${recorded.epoch}) but this ` +
+        `retry could not finish binding it (${messageOf(error)}). The database is already in place and is never overwritten: ` +
+        `repair the reported cause (for example a read-only harness directory) and re-run the SAME restore command.`,
+      {
+        phase: "published",
+        authority: { storeId: recorded.storeId, epoch: recorded.epoch, repoKey: location.repoKey, mode: location.mode, path: dbPath },
+        failure: messageOf(error),
+        recovery: "Repair the reported cause, then re-run the same restore command: it repairs the binding and returns the published authority.",
+      },
+    );
+  }
+}
+
+/**
+ * `backupRepositoryStores` — the verified collaboration image.
+ *
+ * Preconditions, all proved before anything is published: the live lane holds
+ * no pending cutover claim and no composite effect whose execution half never
+ * acknowledged it, and the collaboration authority is ACTIVE. The image is then
+ * copied with SQLite's own snapshot (`VACUUM INTO`) into a PRIVATE, uniquely
+ * owned file and re-opened against its own bytes. The authority must hold the
+ * SAME generation — identity, epoch, revision AND catalog revision — before and
+ * after the copy, and the verified image must describe exactly that generation.
+ * Only then is the image linked into its canonical name and the manifest
+ * published, both create-only. A concurrent attempt that wins either name is
+ * refused; this attempt removes only the files it created and never another
+ * attempt's image. Every refusal is `collaboration.backup-incomplete` with
+ * nothing named as a backup.
+ */
+export async function backupRepositoryStores(
+  context: StoreContext,
+  options: {
+    out: string;
+    hooks?: { afterImage?: () => void | Promise<void> };
+  },
+): Promise<RepositoryBackupReceipt> {
+  if (typeof options?.out !== "string" || options.out.trim() === "") {
+    throw incompletePair("A repository backup needs the absolute manifest path it publishes (--out <abs-manifest>).");
+  }
+  const manifestPath = resolve(options.out);
+  const collaborationImagePath = `${manifestPath}.collaboration.db`;
+  const location = resolveCollaborationLocation(context);
+
+  if (existsSync(manifestPath)) {
+    throw incompletePair(
+      `A repository backup manifest already exists at ${manifestPath}; pass --out <path> naming a new destination instead of ` +
+        `overwriting a recorded recovery point.`,
+    );
+  }
+  const claimPath = `${manifestPath}.backup-attempt.json`;
+  if (existsSync(collaborationImagePath) || existsSync(claimPath)) {
+    if (!existsSync(claimPath)) {
+      throw incompletePair(
+        `An image name exists at ${collaborationImagePath} without a manifest and without this attempt's durable claim, so it ` +
+          `never belonged to a verified snapshot window. Remove it or pass --out <path> naming a new destination; nothing ` +
+          `was published.`,
+      );
+    }
+    return resumeInterruptedBackup(location, { manifestPath, claimPath, collaborationImagePath });
+  }
+
+  const collaborationBefore = await liveCollaborationAuthority(context);
+  if (collaborationBefore.state !== "active") {
+    throw incompletePair(
+      `The collaboration authority at ${location.dbPath} is ${collaborationBefore.state}; a repository backup is taken of ` +
+        `the ACTIVE authority only. Publish it with its own activation first.`,
+    );
+  }
+  assertLaneQuiescent(await liveLaneOperations(context), `at ${location.dbPath}`);
+
+  const attempt = `${process.pid}-${randomUUID()}`;
+  const privateImage = join(dirname(collaborationImagePath), `.${basename(collaborationImagePath)}.${attempt}.tmp`);
+  const linked: string[] = [];
+  let claimWritten = false;
+  let inspection: CollaborationImageInspection | undefined;
+
+  try {
+    await writeCollaborationImage(location.dbPath, privateImage);
+    inspection = await inspectCollaborationImage(privateImage, location).catch((error: unknown) => {
+      throw error instanceof StoreError ? error : incompletePair(`The collaboration image could not be verified (${messageOf(error)}).`);
+    });
+
+    await options.hooks?.afterImage?.();
+
+    const collaborationAfter = await liveCollaborationAuthority(context).catch((error: unknown) => {
+      throw incompletePair(`The collaboration authority changed during the copy and cannot be re-read (${messageOf(error)}).`);
+    });
+    const sameGeneration = (generation: CollaborationAuthority): boolean =>
+      generation.storeId === collaborationBefore.storeId &&
+      generation.epoch === collaborationBefore.epoch &&
+      generation.revision === collaborationBefore.revision;
+    if (!sameGeneration(collaborationAfter) || !sameGeneration(inspection.authority)) {
+      throw incompletePair(
+        `The collaboration authority moved while the image was copied (store ${collaborationBefore.storeId} epoch ` +
+          `${collaborationBefore.epoch} revision ${collaborationBefore.revision} -> revision ${collaborationAfter.revision}, ` +
+          `image revision ${inspection.authority.revision}); a backup is only published against one stable generation. ` +
+          `Stop the writers and retry.`,
+      );
+    }
+    assertLaneQuiescent(inspection.operations, `at ${privateImage}`);
+
+    const claim: BackupAttemptClaim = {
+      version: 1,
+      attempt,
+      takenAt: new Date().toISOString(),
+      collaboration: {
+        name: basename(collaborationImagePath),
+        privatePath: privateImage,
+        sha256: sha256Bytes(readFileSync(privateImage)),
+        storeId: inspection.authority.storeId,
+        epoch: inspection.authority.epoch,
+        revision: inspection.authority.revision,
+      },
+    };
+    publishBackupClaim(claimPath, claim);
+    claimWritten = true;
+
+    linkSync(privateImage, collaborationImagePath);
+    linked.push(collaborationImagePath);
+  } catch (error) {
+    if (!claimWritten) removeOwnedClaim(claimPath, attempt);
+    for (const path of linked) rmSync(path, { force: true });
+    rmSync(`${privateImage}-wal`, { force: true });
+    rmSync(`${privateImage}-shm`, { force: true });
+    throw error instanceof StoreError
+      ? error
+      : incompletePair(`The backup image could not be published (${messageOf(error)}).`);
+  } finally {
+    if (!claimWritten || existsSync(manifestPath)) rmSync(privateImage, { force: true });
+  }
+
+  const receipt: RepositoryBackupReceipt = {
+    version: 1,
+    manifestPath,
+    collaboration: {
+      path: basename(collaborationImagePath),
+      authority: inspection!.authority,
+      takenAt: new Date().toISOString(),
+      counts: inspection!.counts,
+    },
+  };
+  publishBackupManifest(manifestPath, receipt);
+  rmSync(claimPath, { force: true });
+  rmSync(privateImage, { force: true });
+  return receipt;
+}
+
+async function resumeInterruptedBackup(
+  location: CollaborationLocation,
+  paths: { manifestPath: string; claimPath: string; collaborationImagePath: string },
+): Promise<RepositoryBackupReceipt> {
+  const claim = requireBackupAttemptClaim(paths.claimPath);
+  const side = claim.collaboration;
+  if (side.name !== basename(paths.collaborationImagePath)) {
+    throw incompletePair(
+      `The backup attempt at ${paths.claimPath} names ${side.name}, not this destination's image; nothing was published.`,
+    );
+  }
+  const imageDir = dirname(paths.collaborationImagePath);
+  if (existsSync(paths.collaborationImagePath)) {
+    let stats: ReturnType<typeof lstatSync>;
+    try {
+      stats = lstatSync(paths.collaborationImagePath);
+    } catch (error) {
+      throw incompletePair(
+        `The backup attempt's image ${paths.collaborationImagePath} cannot be inspected (${messageOf(error)}); nothing was published.`,
+      );
+    }
+    if (!stats.isFile() || stats.size === 0) {
+      throw incompletePair(
+        `The backup attempt's image ${paths.collaborationImagePath} is not a complete regular file, so this attempt never ` +
+          `verified it; re-copying over it would adopt unverified bytes. Remove it and retry, or pass --out <path> naming a ` +
+          `new destination. Nothing was published.`,
+      );
+    }
+    // hash-gate: authorized — Reuse the destination image only when its bytes equal the digest this attempt verified; a replaced image never shared the attempt's snapshot window.
+    if (sha256Bytes(readFileSync(paths.collaborationImagePath)) !== side.sha256) {
+      throw incompletePair(
+        `The image at ${paths.collaborationImagePath} is not the one this attempt copied (its bytes differ from the recorded ` +
+          `attempt), so it never shared a verified snapshot window. Remove it or pass --out <path> naming a new destination; ` +
+          `nothing was published.`,
+      );
+    }
+  } else if (!reusePrivateImage(side, paths.collaborationImagePath, claim.attempt, imageDir)) {
+    throw incompletePair(
+      `The interrupted attempt's image ${paths.collaborationImagePath} is missing and its own retained verified image ` +
+        `(${side.privatePath}) is gone, so the attempt cannot be completed. An image is never re-copied from the live ` +
+        `authority; pass --out <path> naming a new destination and take a fresh backup.`,
+    );
+  }
+  if (ownsPrivateImage(side, claim.attempt, imageDir)) rmSync(side.privatePath, { force: true });
+  const inspection = await inspectCollaborationImage(paths.collaborationImagePath, location);
+  assertLaneQuiescent(inspection.operations, `at ${paths.collaborationImagePath}`);
+  const receipt: RepositoryBackupReceipt = {
+    version: 1,
+    manifestPath: paths.manifestPath,
+    collaboration: {
+      path: basename(paths.collaborationImagePath),
+      authority: inspection.authority,
+      takenAt: new Date().toISOString(),
+      counts: inspection.counts,
+    },
+  };
+  publishBackupManifest(paths.manifestPath, receipt);
+  rmSync(paths.claimPath, { force: true });
+  return receipt;
+}
+
+type BackupAttemptClaim = {
+  version: 1;
+  attempt: string;
+  takenAt: string;
+  collaboration: {
+    name: string;
+    privatePath: string;
+    sha256: string;
+    storeId: string;
+    epoch: number;
+    revision: number;
+  };
+};
+
+function ownsPrivateImage(side: BackupAttemptClaim["collaboration"], attempt: string, imageDir: string): boolean {
+  if (basename(side.privatePath) !== `.${side.name}.${attempt}.tmp`) return false;
+  if (dirname(side.privatePath) !== imageDir) return false;
+  try {
+    if (realpathSync(dirname(side.privatePath)) !== realpathSync(imageDir)) return false;
+  } catch {
+    return false;
+  }
+  let stats: ReturnType<typeof lstatSync>;
+  try {
+    stats = lstatSync(side.privatePath);
+  } catch {
+    return false;
+  }
+  if (!stats.isFile() || stats.size === 0) return false;
+  // hash-gate: authorized — Adopt the retained private image as this attempt's evidence only when its bytes match the digest the attempt verified.
+  return sha256Bytes(readFileSync(side.privatePath)) === side.sha256;
+}
+
+function reusePrivateImage(
+  side: BackupAttemptClaim["collaboration"],
+  publicPath: string,
+  attempt: string,
+  imageDir: string,
+): boolean {
+  if (!ownsPrivateImage(side, attempt, imageDir)) return false;
+  if (!existsSync(side.privatePath)) return false;
+  let stats: ReturnType<typeof statSync>;
+  try {
+    stats = statSync(side.privatePath);
+  } catch {
+    return false;
+  }
+  if (!stats.isFile() || stats.size === 0) return false;
+  // hash-gate: authorized — Re-verify the private image bytes immediately before linking it into the public name so bytes changed after the ownership check are never published.
+  if (sha256Bytes(readFileSync(side.privatePath)) !== side.sha256) {
+    throw incompletePair(
+      `The attempt's retained private image ${side.privatePath} no longer matches the digest this attempt verified, so it ` +
+        `cannot be reused. Remove it and pass --out <path> naming a new destination; nothing was published.`,
+    );
+  }
+  try {
+    linkSync(side.privatePath, publicPath);
+  } catch (error) {
+    throw incompletePair(`The verified private image could not be published at ${publicPath} (${messageOf(error)}).`);
+  }
+  return true;
+}
+
+function removeOwnedClaim(path: string, attempt: string): void {
+  try {
+    const claimed = requireBackupAttemptClaim(path);
+    if (claimed.attempt === attempt) rmSync(path, { force: true });
+  } catch {
+  }
+}
+
+function publishBackupClaim(path: string, claim: BackupAttemptClaim): void {
+  mkdirSync(dirname(path), { recursive: true });
+  const tmp = join(dirname(path), `.${basename(path)}.${process.pid}.${randomUUID()}.tmp`);
+  try {
+    writeFileSync(tmp, `${JSON.stringify(claim, null, 2)}\n`, "utf8");
+    linkSync(tmp, path);
+  } catch (error) {
+    if (error !== null && typeof error === "object" && "code" in error && error.code === "EEXIST") {
+      throw incompletePair(
+        `Another attempt already claims the backup destination ${path}; inspect it before retrying, or pass --out <path> ` +
+          `naming a new destination.`,
+      );
+    }
+    throw incompletePair(`The backup attempt evidence could not be recorded at ${path} (${messageOf(error)}).`);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
+
+function requireBackupAttemptClaim(path: string): BackupAttemptClaim {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(path, "utf8"));
+  } catch (error) {
+    throw incompletePair(`The backup attempt evidence at ${path} cannot be read (${messageOf(error)}); nothing was published.`);
+  }
+  const isSide = (value: unknown): value is BackupAttemptClaim["collaboration"] => {
+    if (value === null || typeof value !== "object") return false;
+    const side = value as Record<string, unknown>;
+    return (
+      typeof side.name === "string" &&
+      typeof side.privatePath === "string" &&
+      typeof side.sha256 === "string" &&
+      /^[0-9a-f]{64}$/.test(side.sha256) &&
+      typeof side.storeId === "string" &&
+      typeof side.epoch === "number" &&
+      typeof side.revision === "number"
+    );
+  };
+  const record = parsed as Record<string, unknown> | null;
+  if (
+    record === null ||
+    typeof record !== "object" ||
+    record.version !== 1 ||
+    typeof record.attempt !== "string" ||
+    !isSide(record.collaboration)
+  ) {
+    throw incompletePair(`The backup attempt evidence at ${path} is malformed; nothing was published.`);
+  }
+  return record as BackupAttemptClaim;
+}
+
+function publishBackupManifest(manifestPath: string, receipt: RepositoryBackupReceipt): void {
+  try {
+    publishTextCreateOnly(manifestPath, `${JSON.stringify(receipt, null, 2)}\n`);
+  } catch (error) {
+    if (existsSync(manifestPath)) {
+      throw incompletePair(
+        `The backup was published at ${manifestPath} but its directory entry could not be synchronized ` +
+          `(${messageOf(error)}); the manifest and its image are retained with UNCERTAIN durability. Verify the backup from ` +
+          `a second process before relying on it for recovery.`,
+      );
+    }
+    throw error instanceof StoreError
+      ? error
+      : incompletePair(`The manifest could not be published at ${manifestPath} (${messageOf(error)}).`);
+  }
+}
+
+function allocateRecoveryGeneration(
+  storeDir: string,
+  storeId: string,
+  backupEpoch: number,
+): { epoch: number; generation: number; previousEpoch: number | null } {
+  const path = join(storeDir, "restore-lineage.json");
+  let generation = 1;
+  let previousEpoch: number | null = null;
+  try {
+    const parsed = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    if (typeof parsed.generation === "number" && Number.isSafeInteger(parsed.generation)) generation = parsed.generation + 1;
+    const prior = parsed.epochByStore;
+    if (prior !== null && typeof prior === "object" && !Array.isArray(prior)) {
+      const last = (prior as Record<string, unknown>)[storeId];
+      if (typeof last === "number" && Number.isSafeInteger(last)) previousEpoch = last;
+    }
+  } catch {
+  }
+  const epoch = Math.max(backupEpoch, previousEpoch ?? 0) + 1;
+  const body = {
+    version: 1,
+    generation,
+    epochByStore: { ...(previousEpoch === null ? {} : { [storeId]: previousEpoch }), [storeId]: epoch },
+    allocatedAt: nowRfc3339(),
+  };
+  mkdirSync(storeDir, { recursive: true, mode: 0o700 });
+  const tmp = join(storeDir, `.restore-lineage.${process.pid}.${randomUUID()}.tmp`);
+  try {
+    writeFileSync(tmp, `${JSON.stringify(body, null, 2)}\n`, { mode: 0o600 });
+    renameSync(tmp, path);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+  return { epoch, generation, previousEpoch };
+}
+
+async function writeCollaborationImage(dbPath: string, out: string): Promise<void> {
+  mkdirSync(dirname(out), { recursive: true });
+  const source = await connect(dbPath, "write", busyTimeoutMs(), { keepJournalMode: true, noCreate: true }).catch((error: unknown) => {
+    throw incompletePair(`The collaboration authority at ${dbPath} cannot be read for a copy (${messageOf(error)}).`);
+  });
+  try {
+    source.prepare("vacuum into ?").run(out);
+  } catch (error) {
+    throw incompletePair(`The collaboration image could not be written to ${out} (${messageOf(error)}).`);
+  } finally {
+    source.close();
+  }
+}
+
+
+function publishTextCreateOnly(path: string, text: string): void {
+  mkdirSync(dirname(path), { recursive: true });
+  const tmp = join(dirname(path), `.${basename(path)}.${process.pid}.${randomUUID()}.tmp`);
+  try {
+    writeFileSync(tmp, text, "utf8");
+    linkSync(tmp, path);
+  } catch (error) {
+    if (error !== null && typeof error === "object" && "code" in error && error.code === "EEXIST") {
+      throw incompletePair(`A repository backup manifest already exists at ${path}.`);
+    }
+    throw error;
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+  syncDirectoryEntry(dirname(path));
+}
+
+/**
+ * `restoreCollaborationBackup` — the scoped collaboration restore.
+ *
+ * It validates the collaboration image (and the manifest it was published
+ * under), the repository/mode it belongs to, and the lane's settled effect
+ * boundary; then it stages a private copy, bumps the restored authority's
+ * epoch, records the restore receipt in the same transaction and publishes the
+ * canonical path create-only. An absent target is the only admitted
+ * destination: a live, corrupt or foreign collaboration authority is never
+ * overwritten, quarantined or deleted. Execution sessions, leases and rows are
+ * neither copied nor changed.
+ */
+export async function restoreCollaborationBackup(
+  context: StoreContext,
+  receipt: RepositoryBackupReceipt,
+  options: { operator: string; attestation: ActivationAttestation; manifestPath?: string },
+): Promise<CollaborationAuthority> {
+  const location = resolveCollaborationLocation(context);
+  if (location.mode === "remote") {
+    throw new StoreError(
+      "collaboration.mode-unavailable",
+      `This checkout selects remote collaboration, where the provider is the authority: restoring a local image ` +
+        `cannot restore or retarget that authority. Re-establish the cache with "mstar store collaboration remote bind" ` +
+        `and a complete "remote observe". Nothing was written.`,
+    );
+  }
+  const supplied = requireRepositoryBackupReceipt(receipt);
+  await assertControlCheckoutScope(context, location);
+  assertCollaborationTargetAdmission(location);
+
+  const manifestFile = resolve(options?.manifestPath ?? supplied.manifestPath);
+  const collaborationImagePath = join(dirname(manifestFile), supplied.collaboration.path);
+
+  let manifestText: string;
+  try {
+    manifestText = readFileSync(manifestFile, "utf8");
+  } catch (error) {
+    throw incompletePair(`The backup manifest ${manifestFile} cannot be read (${messageOf(error)}).`);
+  }
+  let manifest: unknown;
+  try {
+    manifest = JSON.parse(manifestText) as unknown;
+  } catch {
+    throw incompletePair(`The backup manifest ${manifestFile} is not readable JSON.`);
+  }
+  if (canonicalJsonOf(manifest) !== canonicalJsonOf(supplied)) {
+    throw incompletePair(
+      `The supplied receipt is not the manifest published at ${manifestFile}; supply the verified backup's own ` +
+        `manifest rather than images assembled by hand.`,
+    );
+  }
+
+  const collaborationInspection = await inspectCollaborationImage(collaborationImagePath, location);
+  const recorded = supplied.collaboration.authority;
+  if (
+    collaborationInspection.authority.storeId !== recorded.storeId ||
+    collaborationInspection.authority.epoch !== recorded.epoch ||
+    collaborationInspection.authority.revision !== recorded.revision ||
+    collaborationInspection.authority.state !== recorded.state ||
+    canonicalJsonOf(collaborationInspection.counts) !== canonicalJsonOf(supplied.collaboration.counts)
+  ) {
+    throw incompletePair(
+      `The collaboration image at ${collaborationImagePath} does not describe the generation the manifest records.`,
+    );
+  }
+  assertCausalBoundary(supplied, collaborationInspection);
+
+  const attestation = validateActivationAttestation(options?.attestation);
+  const operator = options?.operator;
+  if (typeof operator !== "string" || operator.trim() === "") {
+    throw new StoreError(
+      "store.attestation-invalid",
+      "A collaboration restore requires the named operator (--operator <name>); it is recorded as the approving actor.",
+    );
+  }
+  if (attestation.operator.actor !== operator) {
+    throw new StoreError(
+      "store.attestation-invalid",
+      `The attestation names operator ${attestation.operator.actor}, not ${operator}. Attest this restore under the operator ` +
+        `who actually approved it; nothing was restored.`,
+    );
+  }
+
+  const dbPath = location.dbPath;
+  if (existsSync(dbPath)) {
+    const repaired = await repairOwnRestorePublication(context, dbPath, collaborationImagePath);
+    if (repaired !== null) return repaired;
+    throw new StoreError(
+      "collaboration.cutover-conflict",
+      `A collaboration authority already exists at ${dbPath}. A restore is create-only: it never overwrites, quarantines or ` +
+        `deletes a live, staged or corrupt authority. Inspect the existing authority with "mstar path resolve", move it aside ` +
+        `only through an explicit operator action after reconciliation, then restore into the absent target. Nothing was written.`,
+    );
+  }
+
+  const dir = dirname(dbPath);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const stagingDir = join(dir, `.restore-${process.pid}-${randomUUID()}`);
+  const stagingPath = join(stagingDir, basename(dbPath));
+  try {
+    mkdirSync(stagingDir, { mode: 0o700 });
+  } catch (error) {
+    throw incompletePair(`A private staging directory could not be created beside ${dbPath} (${messageOf(error)}).`);
+  }
+  let staged = false;
+  let nextEpoch = 0;
+  let newStoreId = "";
+  try {
+    copyFileSync(collaborationImagePath, stagingPath);
+    chmodSync(stagingPath, 0o600);
+    const imageSha = sha256Bytes(readFileSync(stagingPath));
+    const stagedInspection = await inspectCollaborationImage(stagingPath, location);
+    if (canonicalJsonOf(stagedInspection.counts) !== canonicalJsonOf(collaborationInspection.counts)) {
+      throw incompletePair(`The staged copy of ${collaborationImagePath} does not hold the verified rows.`);
+    }
+    if (collaborationInspection.authority.schemaVersion < COLLABORATION_MIGRATIONS[COLLABORATION_MIGRATIONS.length - 1]!.version) {
+      const db = await connect(stagingPath, "write", busyTimeoutMs(), { keepJournalMode: true });
+      try {
+        db.exec("begin immediate");
+        try {
+          applyCollaborationLadder(db, stagingPath);
+          db.exec("commit");
+        } catch (error) {
+          try {
+            db.exec("rollback");
+          } catch {
+          }
+          throw error;
+        }
+      } catch (error) {
+        throw error instanceof StoreError
+          ? error
+          : incompletePair(
+              `The verified collaboration image ${collaborationImagePath} could not be advanced to this build's schema (${messageOf(error)}).`,
+            );
+      } finally {
+        db.close();
+      }
+    }
+    const admitted = await admitCollaborationImage(location, stagingPath).catch((error: unknown) => {
+      throw error instanceof StoreError
+        ? error
+        : incompletePair(`The staged copy of ${collaborationImagePath} is not an admissible collaboration store (${messageOf(error)}).`);
+    });
+    if (admitted.storeId !== recorded.storeId || admitted.epoch !== recorded.epoch || admitted.state !== recorded.state) {
+      throw incompletePair(
+        `The staged copy of ${collaborationImagePath} is not the generation the manifest records (identity, epoch or state changed).`,
+      );
+    }
+    const restoredAt = nowRfc3339();
+    const lineage = allocateRecoveryGeneration(dir, recorded.storeId, recorded.epoch);
+    nextEpoch = lineage.epoch;
+    newStoreId = randomUUID();
+    const db = await connect(stagingPath, "write", busyTimeoutMs(), { keepJournalMode: true });
+    try {
+      db.exec("begin immediate");
+      try {
+        const flipped = db
+          .prepare(
+            "update collaboration_meta set authority_state = 'active', store_id = ?, authority_epoch = ?, activated_at = ? " +
+              "where id = 1 and store_id = ? and repository_key = ? and mode = ? and authority_epoch = ?",
+          )
+          .run(newStoreId, nextEpoch, restoredAt, recorded.storeId, location.repoKey, location.mode, recorded.epoch) as { changes?: number };
+        if (Number(flipped?.changes) !== 1) {
+          throw incompletePair(
+            `The verified collaboration image changed between its inspection and the restore transaction (identity, ` +
+              `repository, mode or epoch no longer match).`,
+          );
+        }
+        db.prepare(
+          "insert into collaboration_operations(key_space, operation_id, request_hash, result_json, committed_at) " +
+            "values ('standalone', ?, ?, ?, ?)",
+        ).run(
+          `restore:${nextEpoch}:${imageSha}`,
+          imageSha,
+          JSON.stringify({
+            version: 3,
+            imagePath: basename(collaborationImagePath),
+            imageSha256: imageSha,
+            restoredFrom: { storeId: recorded.storeId, epoch: recorded.epoch, revision: recorded.revision },
+            lineage: { generation: lineage.generation, previousEpoch: lineage.previousEpoch },
+            authority: { storeId: newStoreId, epoch: nextEpoch, repoKey: location.repoKey, mode: location.mode },
+            operator,
+            restoredAt,
+          }),
+          restoredAt,
+        );
+        db.exec("commit");
+      } catch (error) {
+        try {
+          db.exec("rollback");
+        } catch {
+        }
+        throw error;
+      }
+      const folded = db.prepare("pragma journal_mode=delete").get() as { journal_mode?: string } | undefined;
+      if (folded?.journal_mode !== "delete") {
+        throw incompletePair(`The restored image could not be folded into one database file (${String(folded?.journal_mode ?? "unknown")}).`);
+      }
+    } finally {
+      db.close();
+    }
+    try {
+      linkSync(stagingPath, dbPath);
+    } catch (error) {
+      if (error !== null && typeof error === "object" && "code" in error && error.code === "EEXIST") {
+        throw new StoreError(
+          "collaboration.cutover-conflict",
+          `A collaboration authority appeared at ${dbPath} while this restore was staging; it is never overwritten. ` +
+            `Inspect the existing authority and retry only against an absent target.`,
+        );
+      }
+      throw incompletePair(`The restored image could not be published at ${dbPath} (${messageOf(error)}).`);
+    }
+    staged = true;
+  } finally {
+    try {
+      for (const suffix of ["", "-journal", "-wal", "-shm"]) rmSync(`${stagingPath}${suffix}`, { force: true });
+      rmdirSync(stagingDir);
+    } catch {
+    }
+  }
+  if (!staged) throw incompletePair(`The restore did not publish ${dbPath}.`);
+  const target = { repoKey: location.repoKey, mode: location.mode, storeId: newStoreId, epoch: nextEpoch, binding: "active" as const };
+  try {
+    syncDirectoryEntry(dir);
+    writeCollaborationBinding(context, target);
+    clearBindingClaim(context);
+    return await readCollaborationAuthority(context);
+  } catch (error) {
+    throw new StoreError(
+      "collaboration.operation-partial",
+      `The collaboration authority was PUBLISHED at ${dbPath} (store ${newStoreId}, epoch ${nextEpoch}) but the post-publication ` +
+        `step failed (${messageOf(error)}), so this checkout is not bound to it yet. Re-run the SAME restore command: it ` +
+        `recognises this request's published generation by its image digest, repairs the binding and returns the authority; ` +
+        `the database is already in place and is never overwritten.`,
+      {
+        phase: "published",
+        authority: { storeId: newStoreId, epoch: nextEpoch, repoKey: location.repoKey, mode: location.mode, path: dbPath },
+        failure: messageOf(error),
+        recovery:
+          "Re-run the same restore command (same --backup manifest and operator): it repairs the binding for the already " +
+          "published generation and returns that authority.",
+      },
+    );
+  }
+}
+
+function requireRepositoryBackupReceipt(value: unknown): RepositoryBackupReceipt {
+  const bad = (detail: string): never => {
+    throw incompletePair(`The supplied repository backup receipt is not usable: ${detail}.`);
+  };
+  if (value === null || typeof value !== "object" || Array.isArray(value)) bad("it is not an object");
+  const receipt = value as Record<string, unknown>;
+  if (receipt.version !== 1) bad(`its version is ${JSON.stringify(receipt.version)}, not this build's 1`);
+  const manifestPath = receipt.manifestPath;
+  if (typeof manifestPath !== "string" || manifestPath.trim() === "") bad("it names no manifest path");
+  const requireSibling = (name: unknown, what: string): void => {
+    if (typeof name !== "string" || name.trim() === "") bad(`its ${what} names no image`);
+    const imageName = name as string;
+    if (imageName !== basename(imageName) || imageName === "." || imageName === "..") {
+      bad(`its ${what} is ${JSON.stringify(imageName)}, not a sibling file name (an image is resolved beside its manifest)`);
+    }
+  };
+  const collaboration = receipt.collaboration;
+  if (collaboration === null || typeof collaboration !== "object") bad("it carries no collaboration image");
+  const image = collaboration as Record<string, unknown>;
+  if (image.authority === null || typeof image.authority !== "object") {
+    bad("its collaboration image names no verified authority");
+  }
+  requireSibling(image.path, "collaboration image");
+  if (image.counts === null || typeof image.counts !== "object" || Array.isArray(image.counts)) {
+    bad("its collaboration image records no row counts");
+  }
+  return value as RepositoryBackupReceipt;
+}
+
+function assertCausalBoundary(receipt: RepositoryBackupReceipt, collaboration: CollaborationImageInspection): void {
+  assertNoPendingClaim(collaboration.operations, `at ${receipt.collaboration.path}`);
+  for (const row of collaboration.operations) {
+    if (row.keySpace !== "composite") continue;
+    if (row.state === "unreadable") {
+      throw incompletePair(
+        `The collaboration image records composite row ${row.operationId} whose result is neither a receipt nor a recorded ` +
+          `refusal; an uninterpretable effect is never restored as history.`,
+      );
+    }
+    if (row.state === "unacknowledged") {
+      throw incompletePair(
+        `The collaboration image records composite effect ${row.operationId} (execution store ${String(row.executionStoreId)}) ` +
+          `without its acknowledgement; that root's owning verb must replay it before this image can be restored over it.`,
+      );
+    }
+  }
+}
+
+/**
+ * `ensureCollaborationAuthority` — the fresh/file-era bootstrap.
+ *
+ * A checkout whose combined store provably holds no collaboration rows (or no
+ * store at all) gets its repository's collaboration authority from here:
+ * `initializeCollaborationStore` creates it create-only or reuses the matching
+ * record WITHOUT clearing it, and a freshly created empty staged lane is
+ * published as this scope's first active generation. A lane that recorded any
+ * staging evidence belongs to a cutover or register import and is never
+ * published by a bootstrap. A combined source that still owns collaboration rows
+ * is not a fresh scope: it directs to the reviewed cutover.
+ */
+export type LegacyRetirementEntry = Readonly<{
+  kind: string;
+  fromPath: string;
+  toPath: string;
+  sha256: string;
+}>;
+
+export type LegacyRetirementRow = LegacyRetirementEntry &
+  Readonly<{ state: "pending" | "moved"; cause: string | null; movedAt: string | null }>;
+
+/**
+ * `store init --discard-legacy`'s precondition: the execution store is missing,
+ * OR it exists staged with this build's retirement ledger; the collaboration
+ * lane is ACTIVE and its lineage (a migration activation phase or an active
+ * cutover publication) describes the live generation.
+ * Any other state refuses `store.upgrade-state-changed` with reason
+ * `discard-legacy-not-applicable` before anything is created or moved.
+ * Returns the lane epoch that names the retirement directory and whether an
+ * existing ledger is being resumed.
+ * see docs/specs/architecture/collaboration-authority.md
+ */
+export async function assertDiscardLegacyApplicable(
+  context: StoreContext,
+): Promise<{ epoch: number; resumed: boolean; needsPlan: boolean }> {
+  const notApplicable = (detail: string, recovery?: string): StoreError =>
+    Object.assign(
+      new StoreError(
+        "store.upgrade-state-changed",
+        `--discard-legacy is only usable while the execution store is missing or staged with its retirement ledger, the ` +
+          `collaboration lane is ACTIVE, and its recorded activation or active cutover publication describes the live ` +
+          `generation (${detail}). Nothing was created or moved.`,
+        { reason: "discard-legacy-not-applicable" },
+      ),
+      {
+        recovery:
+          recovery ??
+          "repair the state the diagnostic names until the execution store is missing (or staged with the retirement ledger) beside an ACTIVE collaboration lane with a recorded activation, then rerun mstar store init --discard-legacy --harness <abs>",
+      },
+    );
+  const storePath = storeDbPath(context);
+  // see docs/migration-5.0.md - after the bridge published and bound the lane, the flag has nothing left
+  // to retire: a missing execution store beside an ACTIVE lane finishes with plain init when the
+  // workspace holds no file-era inputs.
+  const plainInitRecovery = existsSync(storePath)
+    ? undefined
+    : "The execution store is missing and the collaboration lane is ACTIVE. When no file-era inputs remain (no " +
+      "projects/ residual register, status.json, workflows/ snapshot or iterations README), initialize the fresh " +
+      "execution store with mstar store init --harness <abs>; otherwise repair the state the diagnostic names and " +
+      "rerun mstar store init --discard-legacy --harness <abs>.";
+  let resumed = false;
+  let needsPlan = true;
+  if (existsSync(storePath)) {
+    let state: string | undefined;
+    let marker: string | null = null;
+    let ledgerRows = 0;
+    try {
+      const handle = await openStore(context, "read");
+      try {
+        const meta = handle.db.prepare("select authority_state, legacy_input_retirement from store_meta where id = 1").get() as
+          | { authority_state?: unknown; legacy_input_retirement?: unknown }
+          | undefined;
+        state = typeof meta?.authority_state === "string" ? meta.authority_state : undefined;
+        marker = typeof meta?.legacy_input_retirement === "string" ? meta.legacy_input_retirement : null;
+        const row = handle.db.prepare("select count(*) as n from legacy_input_retirement").get() as
+          | { n?: unknown }
+          | undefined;
+        ledgerRows = typeof row?.n === "number" ? row.n : 0;
+      } finally {
+        handle.close();
+      }
+    } catch (error) {
+      // see docs/specs/architecture/collaboration-authority.md
+      // A typed generation/durability refusal keeps its own code, retention
+      // facts and handoff recovery; the generic gate covers only state that was
+      // positively read as inapplicable.
+      if (
+        error instanceof StoreError &&
+        (error.code === "store.schema-unsupported" ||
+          error.code === "store.schema-drift" ||
+          error.code === "store.corrupt")
+      ) {
+        throw error;
+      }
+      throw notApplicable("the existing execution store cannot be read");
+    }
+    if (state !== "staged") throw notApplicable(`the execution store is ${state ?? "unreadable"}, not staged`);
+    if (marker !== "started" && ledgerRows === 0) {
+      throw notApplicable("the staged execution store records neither a retirement marker nor a retirement ledger");
+    }
+    resumed = true;
+    needsPlan = ledgerRows === 0;
+  }
+  let inspection: {
+    storeId: string;
+    epoch: number;
+    state: string;
+    activated: string | undefined;
+    cutoverPublished: boolean;
+  };
+  try {
+    inspection = await readCollaborationStage(resolveCollaborationLocation(context), ({ db, authority }) => {
+      // see docs/specs/architecture/collaboration-authority.md - a reviewed cutover records its lineage in
+      // cutover_publications instead of a migration phase row, and a pre-cutover lane has no such table.
+      let cutoverPublished = false;
+      if (tableNamesOn(db).has("cutover_publications")) {
+        const row = db
+          .prepare(
+            "select manifest_id from cutover_publications where phase = 'active' and target_store_id = ? and " +
+              "target_epoch = ? order by activated_at desc limit 1",
+          )
+          .get(authority.storeId, authority.epoch) as { manifest_id?: unknown } | undefined;
+        cutoverPublished = typeof row?.manifest_id === "string";
+      }
+      return {
+        storeId: authority.storeId,
+        epoch: authority.epoch,
+        state: authority.state,
+        activated: readMigrationPhaseRows(db, "activated").at(-1)?.resultJson,
+        cutoverPublished,
+      };
+    });
+  } catch {
+    throw notApplicable("no readable collaboration lane exists at the resolved path");
+  }
+  if (inspection.state !== "active") throw notApplicable(`the collaboration lane is ${inspection.state}, not ACTIVE`);
+  if (inspection.activated === undefined && !inspection.cutoverPublished) {
+    throw notApplicable(
+      "the lane records neither a migration activation phase nor an active cutover publication",
+      plainInitRecovery,
+    );
+  }
+  if (inspection.activated !== undefined) {
+    let recorded: { storeId?: unknown; epoch?: unknown };
+    try {
+      recorded = JSON.parse(inspection.activated) as { storeId?: unknown; epoch?: unknown };
+    } catch {
+      throw notApplicable("the recorded activation is unreadable", plainInitRecovery);
+    }
+    if (recorded.storeId !== inspection.storeId || recorded.epoch !== inspection.epoch) {
+      throw notApplicable("the recorded activation does not describe the live lane generation", plainInitRecovery);
+    }
+  }
+  return { epoch: inspection.epoch, resumed, needsPlan };
+}
+
+export async function readLegacyRetirement(context: StoreContext): Promise<LegacyRetirementRow[]> {
+  const handle = await openStore(context, "read");
+  try {
+    const rows = handle.db
+      .prepare(
+        "select from_path, kind, to_path, sha256, state, cause, moved_at from legacy_input_retirement order by rowid",
+      )
+      .all() as Array<Record<string, unknown>>;
+    return rows.map((row) => ({
+      kind: String(row.kind),
+      fromPath: String(row.from_path),
+      toPath: String(row.to_path),
+      sha256: String(row.sha256),
+      state: row.state === "moved" ? "moved" : "pending",
+      cause: typeof row.cause === "string" ? row.cause : null,
+      movedAt: typeof row.moved_at === "string" ? row.moved_at : null,
+    }));
+  } finally {
+    handle.close();
+  }
+}
+
+/** Commit one `pending` row per blocking input; an existing row is kept (resume). */
+export async function planLegacyRetirement(
+  context: StoreContext,
+  entries: readonly LegacyRetirementEntry[],
+): Promise<void> {
+  if (entries.length === 0) return;
+  const handle = await openStore(context, "write");
+  try {
+    handle.db.exec("begin immediate");
+    try {
+      const insert = handle.db.prepare(
+        "insert or ignore into legacy_input_retirement(from_path, kind, to_path, sha256, state, cause, moved_at) " +
+          "values (?, ?, ?, ?, 'pending', NULL, NULL)",
+      );
+      for (const entry of entries) insert.run(entry.fromPath, entry.kind, entry.toPath, entry.sha256);
+      handle.db.exec("commit");
+    } catch (error) {
+      try {
+        handle.db.exec("rollback");
+      } catch {
+      }
+      throw error;
+    }
+  } finally {
+    handle.close();
+  }
+}
+
+/** Commit one moved input after its bytes are archived. */
+export async function markLegacyRetirementMoved(context: StoreContext, fromPath: string): Promise<void> {
+  const handle = await openStore(context, "write");
+  try {
+    handle.db.exec("begin immediate");
+    try {
+      const at = nowRfc3339();
+      const changed = handle.db
+        .prepare("update legacy_input_retirement set state = 'moved', cause = NULL, moved_at = ? where from_path = ? and state = 'pending'")
+        .run(at, fromPath);
+      if (affectedRows(changed) === 0) {
+        const row = handle.db.prepare("select state from legacy_input_retirement where from_path = ?").get(fromPath);
+        if (row === undefined) {
+          throw new StoreError("store.corrupt", `the retirement ledger records no input ${fromPath}`);
+        }
+      }
+      handle.db.exec("commit");
+    } catch (error) {
+      try {
+        handle.db.exec("rollback");
+      } catch {
+      }
+      throw error;
+    }
+  } finally {
+    handle.close();
+  }
+}
+
+/** Record why one pending input could not be retired, for the next attempt. */
+export async function markLegacyRetirementCause(
+  context: StoreContext,
+  fromPath: string,
+  cause: string,
+): Promise<void> {
+  const handle = await openStore(context, "write");
+  try {
+    handle.db.exec("begin immediate");
+    try {
+      handle.db
+        .prepare("update legacy_input_retirement set cause = ? where from_path = ? and state = 'pending'")
+        .run(cause, fromPath);
+      handle.db.exec("commit");
+    } catch (error) {
+      try {
+        handle.db.exec("rollback");
+      } catch {
+      }
+      throw error;
+    }
+  } finally {
+    handle.close();
+  }
+}
+
+function sha256OfFileBytes(filePath: string): string {
+  return createHash("sha256").update(readFileSync(filePath)).digest("hex");
+}
+
+function retirementPartition(rows: LegacyRetirementRow[]): {
+  moved: LegacyRetirementRow[];
+  remaining: LegacyRetirementRow[];
+} {
+  const moved = rows.filter((row) => row.state === "moved" || (!existsSync(row.fromPath) && existsSync(row.toPath)));
+  return { moved, remaining: rows.filter((row) => !moved.includes(row)) };
+}
+
+function retirementDestinationOccupied(toPath: string): StoreError {
+  return Object.assign(
+    new StoreError(
+      "store.upgrade-state-changed",
+      `the retirement destination ${toPath} already exists; nothing was created or moved`,
+      { reason: "discard-legacy-destination-occupied", path: toPath },
+    ),
+    {
+      recovery:
+        "move the occupied retirement file aside or choose a harness whose retired-legacy directory is free, then rerun mstar store init --discard-legacy --harness <abs>",
+    },
+  );
+}
+
+function retirementIncomplete(root: string, rows: LegacyRetirementRow[], cause: string): StoreError {
+  const { moved, remaining } = retirementPartition(rows);
+  return Object.assign(
+    new StoreError(
+      "store.upgrade-state-changed",
+      `the legacy-input retirement under ${root} did not complete (${cause}); ${String(moved.length)} input(s) are already ` +
+        `retired and ${String(remaining.length)} remain. The execution store is staged and no store activation was published.`,
+      { reason: "discard-legacy-retirement-incomplete", moved, remaining, cause },
+    ),
+    {
+      recovery:
+        "re-run mstar store init --discard-legacy --harness <abs> to finish the remaining moves; the execution store is activated only after every input is retired",
+    },
+  );
+}
+
+function retirementNeedsOperator(root: string, reason: string, detail: string, rows: LegacyRetirementRow[]): StoreError {
+  const { moved, remaining } = retirementPartition(rows);
+  return Object.assign(
+    new StoreError(
+      "store.upgrade-state-changed",
+      `the legacy-input retirement under ${root} needs operator intervention (${detail}); ${String(moved.length)} input(s) are ` +
+        `already retired and ${String(remaining.length)} remain. The execution store stays staged.`,
+      { reason, moved, remaining },
+    ),
+    {
+      recovery:
+        "restore the named input or its archived copy from your own copy (the bytes are the evidence), then re-run mstar store init --discard-legacy --harness <abs>",
+    },
+  );
+}
+
+function movePreservingBytes(from: string, to: string): void {
+  mkdirSync(dirname(to), { recursive: true });
+  try {
+    renameSync(from, to);
+    return;
+  } catch (error) {
+    const code = error !== null && typeof error === "object" && "code" in error ? error.code : undefined;
+    if (code !== "EXDEV") throw error;
+  }
+  const temp = `${to}.${String(process.pid)}.tmp`;
+  writeFileSync(temp, readFileSync(from));
+  const fd = openSync(temp, "r+");
+  try {
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  renameSync(temp, to);
+  rmSync(from, { force: true });
+}
+
+/**
+ * Retire the inputs a pending activation blocks on through the v24
+ * `legacy_input_retirement` ledger: commit pending -> archive the bytes
+ * atomically -> commit moved. A partial retirement stays staged and resumable.
+ * see docs/specs/architecture/collaboration-authority.md
+ */
+export async function retireLegacyInputs(
+  context: StoreContext,
+  root: string,
+  plan: readonly { kind: string; fromPath: string; toPath: string }[] | null,
+): Promise<LegacyRetirementRow[]> {
+  let rows = await readLegacyRetirement(context);
+  if (rows.length === 0) {
+    if (plan === null) {
+      throw new StoreError(
+        "store.corrupt",
+        "the retirement ledger records no input and this attempt supplied no plan; nothing was retired.",
+      );
+    }
+    const entries: LegacyRetirementEntry[] = plan.map((input) => ({
+      kind: input.kind,
+      fromPath: input.fromPath,
+      toPath: input.toPath,
+      sha256: sha256OfFileBytes(input.fromPath),
+    }));
+    for (const entry of entries) {
+      if (existsSync(entry.toPath)) throw retirementDestinationOccupied(entry.toPath);
+    }
+    await planLegacyRetirement(context, entries);
+    rows = await readLegacyRetirement(context);
+  }
+  if (rows.length === 0) {
+    await activateStagedExecutionStore(context);
+    return rows;
+  }
+  // A moved row is durable evidence: its archive must still exist and hash to
+  // the recorded bytes, or the retry never activates the store.
+  // see docs/specs/architecture/collaboration-authority.md
+  for (const row of rows) {
+    if (row.state !== "moved") continue;
+    if (!existsSync(row.toPath)) {
+      throw retirementNeedsOperator(root, "discard-legacy-archive-missing", `the archived copy ${row.toPath} for the retired input ${row.fromPath} is missing`, rows);
+    }
+    // hash-gate: authorized — every retired row's archive must still hash to the bytes the ledger recorded.
+    if (sha256OfFileBytes(row.toPath) !== row.sha256) {
+      throw retirementNeedsOperator(root, "discard-legacy-archive-changed", `the archived copy ${row.toPath} for the retired input ${row.fromPath} no longer matches the recorded sha256`, rows);
+    }
+  }
+  // see docs/specs/architecture/collaboration-authority.md
+  for (const row of rows) {
+    if (row.state === "moved" || !existsSync(row.toPath)) continue;
+    // hash-gate: authorized — the archived copy must hash to the bytes the ledger recorded; a mismatch is an operator-visible loss, never a silent overwrite.
+    if (sha256OfFileBytes(row.toPath) !== row.sha256) {
+      throw retirementNeedsOperator(root, "discard-legacy-archive-changed", `the archived copy at ${row.toPath} does not match the recorded sha256`, rows);
+    }
+    // A published archive with its source still present is the crash/EACCES state
+    // of a cross-filesystem move. The row becomes moved only once the source is
+    // gone: retiring it from the archive alone would leave both copies behind.
+    // see docs/specs/architecture/collaboration-authority.md
+    if (existsSync(row.fromPath)) {
+      // hash-gate: authorized — the source must still hash to the recorded bytes before it is removed.
+      if (sha256OfFileBytes(row.fromPath) !== row.sha256) {
+        throw retirementNeedsOperator(root, "discard-legacy-source-changed", `the recorded input ${row.fromPath} changed since the retirement ledger was written`, rows);
+      }
+      let removalFailure: string | null = null;
+      try {
+        rmSync(row.fromPath, { force: true });
+      } catch (error) {
+        removalFailure = error instanceof Error ? error.message : String(error);
+      }
+      if (existsSync(row.fromPath)) {
+        const cause =
+          `the archived copy ${row.toPath} is published but the reported input ${row.fromPath} could not be removed` +
+          (removalFailure === null ? "" : ` (${removalFailure})`);
+        await markLegacyRetirementCause(context, row.fromPath, cause).catch(() => undefined);
+        throw retirementIncomplete(root, await readLegacyRetirement(context), cause);
+      }
+    }
+    await markLegacyRetirementMoved(context, row.fromPath);
+  }
+  rows = await readLegacyRetirement(context);
+  for (const row of rows) {
+    if (row.state === "moved") continue;
+    if (!existsSync(row.fromPath)) {
+      throw retirementNeedsOperator(root, "discard-legacy-archive-missing", `the recorded input ${row.fromPath} is absent from both its source and the archived copy at ${row.toPath}`, rows);
+    }
+    // hash-gate: authorized — the source must still hash to the bytes the ledger recorded before it is retired.
+    if (sha256OfFileBytes(row.fromPath) !== row.sha256) {
+      throw retirementNeedsOperator(root, "discard-legacy-source-changed", `the recorded input ${row.fromPath} changed since the retirement ledger was written`, rows);
+    }
+    try {
+      movePreservingBytes(row.fromPath, row.toPath);
+    } catch (error) {
+      const cause = error instanceof Error ? error.message : String(error);
+      await markLegacyRetirementCause(context, row.fromPath, cause).catch(() => undefined);
+      throw retirementIncomplete(root, await readLegacyRetirement(context), cause);
+    }
+    try {
+      await markLegacyRetirementMoved(context, row.fromPath);
+    } catch (error) {
+      const cause = error instanceof Error ? error.message : String(error);
+      await markLegacyRetirementCause(context, row.fromPath, cause).catch(() => undefined);
+      throw retirementIncomplete(root, await readLegacyRetirement(context), cause);
+    }
+  }
+  const completed = await readLegacyRetirement(context);
+  await activateStagedExecutionStore(context);
+  return completed;
+}
+
+/** Publish the staged execution store once every blocking input is retired. */
+export async function activateStagedExecutionStore(context: StoreContext): Promise<void> {
+  const handle = await openStore(context, "write");
+  try {
+    handle.db.exec("begin immediate");
+    try {
+      const at = nowRfc3339();
+      const store = handle.db
+        .prepare(
+          "update store_meta set authority_state = 'active', activated_at = ?, legacy_input_retirement = 'complete' " +
+            "where id = 1 and authority_state = 'staged'",
+        )
+        .run(at);
+      const execution = handle.db
+        .prepare(
+          "update execution_meta set authority_state = 'active', activated_at = ?, root_updated_at = ? " +
+            "where id = 1 and authority_state = 'staged'",
+        )
+        .run(at, at);
+      if (affectedRows(store) !== 1 || affectedRows(execution) !== 1) {
+        throw new StoreActivationError(
+          "store.activation-stale",
+          "the staged execution store changed while its legacy-input retirement completed; nothing was activated.",
+        );
+      }
+      handle.db.exec("commit");
+    } catch (error) {
+      try {
+        handle.db.exec("rollback");
+      } catch {
+      }
+      throw error;
+    }
+  } finally {
+    handle.close();
+  }
+}
+
+export async function ensureCollaborationAuthority(context: StoreContext): Promise<CollaborationAuthority> {
+  const location = resolveCollaborationLocation(context);
+  const binding = readCollaborationBinding(context);
+  if (binding !== null && (binding.repoKey !== location.repoKey || binding.mode !== location.mode)) {
+    throw new StoreError(
+      "collaboration.stale-binding",
+      `This control checkout is bound to repository ${binding.repoKey} (${binding.mode}), but now resolves to ` +
+        `${location.repoKey} (${location.mode}); a retargeted checkout never adopts another repository's authority. ` +
+        `Re-resolve the scope deliberately (mstar path resolve) or start a new checkout for the other repository. ` +
+        `Nothing was created or changed.`,
+    );
+  }
+  if (existsSync(storeDbPath(context))) {
+    const handle = await openStore(context, "read");
+    try {
+      const fence = readCollaborationFence(handle.db);
+      if (fence === null) {
+        const held = heldCollaborationSourceTables(handle.db);
+        if (held.length > 0) {
+          throw new StoreError(
+            "collaboration.cutover-required",
+            `The combined store at ${storeDbPath(context)} still owns collaboration rows (${held.join(", ")}); it is not a ` +
+              `fresh scope. Move that authority with the reviewed cutover: mstar store collaboration plan, apply, then ` +
+              `activate. No collaboration authority was created or changed.`,
+          );
+        }
+      }
+    } finally {
+      handle.close();
+    }
+  }
+  const claim = readBindingClaim(context);
+  if (claim !== null && (claim.repoKey !== location.repoKey || claim.mode !== location.mode)) {
+    throw new StoreError(
+      "collaboration.stale-binding",
+      `An interrupted activation claim for repository ${claim.repoKey} (${claim.mode}) is recorded in this checkout, which now ` +
+        `resolves to ${location.repoKey} (${location.mode}). A mismatched attempt is never discarded or replaced silently: ` +
+        `finish that activation under its own scope or remove the claim deliberately (mstar path resolve). Nothing was ` +
+        `created or changed.`,
+    );
+  }
+  if (location.mode === "remote") {
+    try {
+      return await readRemoteCacheAuthority(context);
+    } catch (error) {
+      if (
+        error instanceof StoreError &&
+        (error.code === "collaboration.not-initialized" || error.code === "collaboration.not-active")
+      ) {
+        throw new StoreError(
+          "remote.unavailable",
+          `This control checkout resolves remote collaboration but its verified cache lane at ${location.dbPath} is ` +
+            `${error.code === "collaboration.not-initialized" ? "absent" : "not published"}. A remote checkout initializes ` +
+            `execution only, after the reviewed remote bind has created that lane for the checked selector generation: ` +
+            `run mstar store collaboration remote status --harness ${context.harnessDir}, have the Host Agent verify the ` +
+            `selected scope, then run mstar store collaboration remote bind --harness ${context.harnessDir} ` +
+            `--input <file|-> and retry this verb. Nothing was created.`,
+        );
+      }
+      throw error;
+    }
+  }
+  const authority = await initializeCollaborationStore(location);
+  if (authority.state === "active") {
+    const binding = readCollaborationBinding(context);
+    if (binding !== null && binding.state === "active" && binding.storeId === authority.storeId) return authority;
+    throw new StoreError(
+      "collaboration.stale-binding",
+      `This checkout holds no finalized binding for the ACTIVE collaboration authority store ${authority.storeId} at ` +
+        `${location.dbPath}, and store init never adopts an active authority. Acquire it with the supported adoption verb: ` +
+        `mstar store collaboration adopt --harness ${context.harnessDir} --expect-store ${authority.storeId} (it verifies the ` +
+        `recorded publication lineage), or re-run the activation/restore that published this generation. Nothing was adopted ` +
+        `or changed.`,
+    );
+  }
+  const published = await writeCollaborationStage(location, ({ db, authority: current }) => {
+    if (current.state === "active") return current;
+    const evidence =
+      scalar(db, "select count(*) as n from cutover_publications") +
+      scalar(db, "select count(*) as n from collaboration_operations") +
+      current.revision;
+    if (evidence !== 0) {
+      throw new StoreError(
+        "collaboration.not-active",
+        `The collaboration authority at ${location.dbPath} is staged and holds recorded staging evidence, so it belongs to a ` +
+          `reviewed activation (a cutover or a file-era register import). Publish it with that activation \u2014 ` +
+          `mstar store collaboration activate --manifest <path> --operator <name> \u2014 instead of treating it as a fresh scope. ` +
+          `Nothing was written.`,
+      );
+    }
+    const at = nowRfc3339();
+    const flipped = db
+      .prepare(
+        "update collaboration_meta set authority_state = 'active', activated_at = ? " +
+          "where id = 1 and authority_state = 'staged' and store_id = ? and authority_epoch = ? and revision = 0",
+      )
+      .run(at, current.storeId, current.epoch) as { changes?: number };
+    if (Number(flipped?.changes) !== 1) {
+      throw new StoreError(
+        "collaboration.not-active",
+        `The staged collaboration authority at ${location.dbPath} changed while it was being published; inspect it with ` +
+          `mstar path resolve before retrying. Nothing was written.`,
+      );
+    }
+    db.prepare(
+      "insert into collaboration_operations(key_space, operation_id, request_hash, result_json, committed_at) " +
+        "values ('standalone', ?, ?, ?, ?)",
+    ).run(
+      `creation:${current.storeId}:${current.epoch}`,
+      current.storeId,
+      JSON.stringify({
+        version: 1,
+        producer: "store-init",
+        storeId: current.storeId,
+        epoch: current.epoch,
+        repoKey: location.repoKey,
+        mode: location.mode,
+        createdAt: at,
+      }),
+      at,
+    );
+    return { ...current, state: "active" as const };
+  });
+  writeCollaborationBinding(context, {
+    repoKey: location.repoKey,
+    mode: location.mode,
+    storeId: published.storeId,
+    epoch: published.epoch,
+    binding: "active",
+  });
+  return published;
+}
+
+
+/** The reviewed authority a recovery point has to belong to (primary spec §6 item 2). */
+export type ReviewedBackupAuthority = {
+  storeId: string;
+  epoch: number;
+  schemaVersion: number;
+};
+
+/**
+ * Re-verify a recovery-point receipt for a first-write step that must be
+ * gated on a consistent backup — the execution migration's staged apply is
+ * that caller (§6 item 2, §8).
+ *
+ * Three things are checked and none of them is taken on trust:
+ *
+ * 1. the receipt's shape, and that its destination is inside the authorized
+ *    control root (§4.3 — a migration recovery point never lives outside the
+ *    root it protects);
+ * 2. the COPY behind it, reopened read-only: identity, epoch, revision,
+ *    authority state, schema version, row counts and the execution
+ *    protocol/state/root-revision/manifest identity must all equal what the
+ *    receipt claims, so the receipt is never a credential for bytes that
+ *    changed under it;
+ * 3. the RECEIPT must belong to the reviewed authority the caller names
+ *    (store identity, epoch and schema version) and the live store must still
+ *    hold the same row counts and authority state, so work committed after
+ *    the point refuses.
+ *
+ * What it deliberately does NOT compare is the live root `revision` or the
+ * live execution state: the step being gated *is* the one that advances them.
+ * A re-apply of an already-staged manifest therefore passes this gate without a
+ * fresh backup — the rollback point a no-write replay needs is the one it was
+ * staged under.
+ */
+export async function assertBackupDescribesStore(
+  context: StoreContext,
+  receipt: BackupReceipt,
+  reviewed: ReviewedBackupAuthority,
+): Promise<void> {
+  const stale = (detail: string): never => {
+    throw new StoreActivationError("store.activation-stale", detail);
+  };
+  if (
+    !receipt ||
+    (receipt.receiptVersion !== ACTIVATION_PROTOCOL_VERSION && receipt.receiptVersion !== BACKUP_RECEIPT_VERSION) ||
+    typeof receipt.backupPath !== "string" ||
+    receipt.backupPath.trim() === ""
+  ) {
+    stale(
+      "the supplied recovery point is not a backup receipt of this protocol version; take one with `backupStore` and " +
+        "apply the manifest that names it.",
+    );
+  }
+  const controlRoot = dirname(storeDbPath(context));
+  if (!isPathWithin(controlRoot, receipt.backupPath)) {
+    stale(
+      `the recovery point ${receipt.backupPath} is outside the authorized control root ${controlRoot}; a migration ` +
+        `recovery point must live inside the root it protects.`,
+    );
+  }
+  const liveStore = canonicalPath(storeDbPath(context));
+  const candidate = canonicalPath(receipt.backupPath);
+  if (candidate === liveStore || candidate === `${liveStore}-wal` || candidate === `${liveStore}-shm`) {
+    stale(
+      `the recovery point ${receipt.backupPath} names the live store database (${liveStore}), not an independent copy. ` +
+        `A migration recovery point must be taken with \`backupStore\` (SQLite \`VACUUM INTO\`); the live database and its ` +
+        `WAL/SHM sidecars cannot be their own recovery point.`,
+    );
+  }
+  if (
+    receipt.storeId !== reviewed.storeId ||
+    receipt.epoch !== reviewed.epoch ||
+    receipt.schemaVersion !== reviewed.schemaVersion
+  ) {
+    stale(
+      `the recovery point ${receipt.backupPath} belongs to store ${receipt.storeId} epoch ${receipt.epoch} schema ` +
+        `${receipt.schemaVersion}, not to the reviewed authority ${reviewed.storeId} epoch ${reviewed.epoch} schema ` +
+        `${reviewed.schemaVersion}; take a recovery point of the reviewed authority.`,
+    );
+  }
+  let copy: BackupInspection;
+  try {
+    copy = await inspectBackupCopy(receipt.backupPath);
+  } catch (error) {
+    throw new StoreActivationError(
+      "store.activation-stale",
+      `the recovery point ${receipt.backupPath} cannot be reopened for verification (${(error as Error).message}).`,
+    );
+  }
+  if (
+    copy.storeId !== receipt.storeId ||
+    copy.epoch !== receipt.epoch ||
+    copy.revision !== receipt.revision ||
+    copy.authorityState !== receipt.authorityState ||
+    copy.schemaVersion !== receipt.schemaVersion ||
+    !sameExecution(copy.execution, receipt.execution ?? null) ||
+    !sameCounts(copy.counts, receipt.counts)
+  ) {
+    stale(
+      `the copy at ${receipt.backupPath} does not match the receipt recorded for it; the receipt is not evidence for ` +
+        `these bytes, so it is not a verified recovery point.`,
+    );
+  }
+  const handle = await openStore(context, "read");
+  try {
+    const meta = readMetaRow(handle.db);
+    const counts = countsOf(handle.db);
+    if (meta.authorityState !== receipt.authorityState || !sameCounts(counts, receipt.counts)) {
+      stale(
+        `the recovery point ${receipt.backupPath} no longer describes the live execution store ` +
+          `(${meta.authorityState}, ${counts.issues} legacy issue row(s) live). ` +
+          `Legacy issue rows committed after the point would be silently outside its coverage; take a fresh backup.`,
+      );
+    }
+  } finally {
+    handle.close();
+  }
+}
+
+type RegisterSource = { project: string; absolutePath: string; relativePath: string };
+
+/** see docs/specs/architecture/store-authority.md
+ * Enumerate the live registers through the configured project resolver — the
+ * same resolver the planner uses (never a hard-coded `.mstar`, never
+ * `_default` only, symlinks never followed).
+ */
+function currentRegisterSources(context: StoreContext): RegisterSource[] {
+  const projectsRoot = storeRootDir(context, "projects");
+  let entries: Dirent[];
+  try {
+    entries = readdirSync(projectsRoot, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const sources: RegisterSource[] = [];
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    if (entry.isSymbolicLink() || !entry.isDirectory()) continue;
+    const absolutePath = join(projectsRoot, entry.name, "residuals.json");
+    let info;
+    try {
+      info = lstatSync(absolutePath);
+    } catch {
+      continue; // see docs/specs/architecture/store-authority.md - a project directory without a register has nothing to retire
+    }
+    if (info.isSymbolicLink() || !info.isFile()) continue;
+    sources.push({ project: entry.name, absolutePath, relativePath: `${entry.name}/residuals.json` });
+  }
+  return sources;
+}
+
+/** see docs/specs/architecture/store-authority.md
+ * Revalidate the reviewed manifest against the live sources by PATH SET: the
+ * register set (an unreviewed register that appeared, a reviewed one that is
+ * gone). Content drift is not a refusal — the recorded digests describe what
+ * was reviewed and are never re-compared.
+ */
+function revalidateSources(context: StoreContext, manifest: MigrationManifest, mode: "activation" | "retirement"): void {
+  const reviewed = new Set(manifest.sources.map((source) => source.relativePath));
+  const retired = new Set(manifest.retirement.registers.map((register) => register.relativePath));
+  const changed = (detail: string): never => {
+    throw new StoreActivationError(
+      mode === "activation" ? "store.migration-source-changed" : "store.legacy-write-detected",
+      `${detail} ` +
+        (mode === "activation"
+          ? "Nothing was activated; re-run the preview, review the final manifest, apply it and re-attest."
+          : "Nothing was retired; re-preview and re-apply, then resume retirement."),
+    );
+  };
+
+  for (const source of currentRegisterSources(context)) {
+    if (!reviewed.has(source.relativePath) && !retired.has(source.relativePath)) {
+      changed(`an unreviewed legacy register appeared at ${source.relativePath}.`);
+    }
+  }
+  for (const reviewedSource of manifest.sources) {
+    const live = readIfExists(join(storeRootDir(context, "projects"), reviewedSource.relativePath));
+    // see docs/specs/architecture/store-authority.md - A register an earlier retirement attempt already moved is verified per
+    // item against the archive instead of against the live file.
+    if (live === undefined && !retired.has(reviewedSource.relativePath)) {
+      changed(`register ${reviewedSource.relativePath} is gone.`);
+    }
+  }
+}
+
+/**
+ * The reviewed manifest's recorded applied phase, read-only: the lane row
+ * addressed by the manifest's OWN canonical hash. Whether that row is still the
+ * FINAL applied import, and whether it belongs to this lane generation, is
+ * decided by the activation/retirement barrier from the recorded store id,
+ * epoch and live revision.
+ */
+export async function appliedReceiptFor(context: StoreContext, manifest: MigrationManifest): Promise<MigrationReceipt> {
+  if (resolve(manifest.controlRoot) !== resolve(context.harnessDir)) {
+    throw new StoreActivationError(
+      "store.activation-stale",
+      `the manifest was reviewed for control root ${manifest.controlRoot}, not ${context.harnessDir}; nothing was activated.`,
+    );
+  }
+  const manifestHash = migrationManifestHash(manifest);
+  const found = await readCollaborationStage(resolveCollaborationLocation(context), ({ db }) =>
+    readMigrationPhaseRow(db, "applied", manifestHash),
+  );
+  if (found === undefined) {
+    throw new StoreActivationError(
+      "store.activation-stale",
+      "this collaboration authority has no recorded apply receipt for the reviewed manifest; apply the reviewed manifest first " +
+        "(store migrate --apply --manifest <path>).",
+    );
+  }
+  const stored = JSON.parse(found.resultJson) as StoredApply;
+  if (typeof stored.counts?.storeRevision !== "number") {
+    throw new StoreActivationError(
+      "store.activation-stale",
+      "the recorded apply receipt carries no store revision; the staged lane cannot be checked against the reviewed apply.",
+    );
+  }
+  return receiptOfStoredApply(stored, manifestHash, found.committedAt, true);
+}
+
+/** The recorded activation receipt of an applied manifest (§7); read-only. */
+export async function activationReceiptFor(context: StoreContext, manifest: MigrationManifest): Promise<ActivationReceipt> {
+  const apply = await appliedReceiptFor(context, manifest);
+  const row = await readCollaborationStage(resolveCollaborationLocation(context), ({ db }) =>
+    readMigrationPhaseRow(db, "activated", apply.manifestHash),
+  );
+  if (row === undefined) {
+    throw new StoreActivationError(
+      "store.activation-stale",
+      `the applied manifest ${apply.manifestHash.slice(0, 16)} has no recorded activation; run "store activate" ` +
+        `with the reviewed manifest and attestation first.`,
+    );
+  }
+  const recorded = JSON.parse(row.resultJson) as Omit<ActivationReceipt, "replayed">;
+  return { ...recorded, replayed: true };
+}
+
+function activationHashOf(parts: {
+  applyManifestHash: string;
+  storeId: string;
+  previousEpoch: number;
+  epoch: number;
+  attestationHash: string;
+  backupPath: string;
+}): string {
+  return sha256Bytes(Buffer.from(`activation\u0000${JSON.stringify(parts)}`, "utf8"));
+}
+
+function affectedRows(result: unknown): number {
+  if (result === null || typeof result !== "object" || !("changes" in result)) return 0;
+  return typeof result.changes === "number" ? result.changes : 0;
+}
+
+async function takeLaneRecoveryPoint(
+  context: StoreContext,
+  location: CollaborationLocation,
+  authority: CollaborationAuthority,
+): Promise<ActivationRecoveryPoint> {
+  const targetPath = join(
+    dirname(storeDbPath(context)),
+    "archived",
+    "store-migration",
+    "backups",
+    `pre-activation-${authority.storeId.slice(0, 8)}-e${authority.epoch}-r${authority.revision}.db`,
+  );
+  const takenAt = new Date().toISOString();
+  if (existsSync(targetPath)) {
+    let existing: CollaborationImageInspection;
+    try {
+      existing = await inspectCollaborationImage(targetPath, location);
+    } catch (error) {
+      throw new StoreActivationError(
+        "store.activation-stale",
+        `the existing recovery point at ${targetPath} cannot be verified (${messageOf(error)}). Refusing to overwrite a ` +
+          `recorded recovery point.`,
+      );
+    }
+    if (
+      existing.authority.storeId !== authority.storeId ||
+      existing.authority.epoch !== authority.epoch ||
+      existing.authority.revision !== authority.revision ||
+      existing.authority.state !== authority.state
+    ) {
+      throw new StoreActivationError(
+        "store.activation-stale",
+        `the existing recovery point at ${targetPath} does not describe this staged lane ` +
+          `(identity/epoch/revision/state mismatch). Refusing to overwrite a recorded recovery point.`,
+      );
+    }
+    return { backupPath: targetPath, bytes: statSync(targetPath).size, takenAt, authority: existing.authority, counts: existing.counts };
+  }
+  await writeCollaborationImage(location.dbPath, targetPath);
+  const verified = await inspectCollaborationImage(targetPath, location).catch((error: unknown) => {
+    rmSync(targetPath, { force: true });
+    throw new StoreActivationError(
+      "store.activation-stale",
+      `the recovery point written to ${targetPath} could not be verified (${messageOf(error)}); the unverified copy was ` +
+        `removed. Nothing was activated.`,
+    );
+  });
+  if (verified.authority.storeId !== authority.storeId || verified.authority.revision !== authority.revision) {
+    rmSync(targetPath, { force: true });
+    throw new StoreActivationError(
+      "store.activation-stale",
+      `the recovery point written to ${targetPath} describes store ${verified.authority.storeId} revision ` +
+        `${verified.authority.revision}, not this staged lane ${authority.storeId} revision ${authority.revision}; the ` +
+        `unverified copy was removed. Nothing was activated.`,
+    );
+  }
+  return { backupPath: targetPath, bytes: statSync(targetPath).size, takenAt, authority: verified.authority, counts: verified.counts };
+}
+
+async function activeExecutionSessions(context: StoreContext): Promise<StoppedSessionAttestation[]> {
+  if (!existsSync(storeDbPath(context))) return [];
+  const handle = await openStore(context, "read");
+  try {
+    const rows = handle.db.prepare("select session_id from execution_sessions where state = 'active'").all();
+    const sessions: StoppedSessionAttestation[] = [];
+    for (const row of rows) {
+      if (row === null || typeof row !== "object" || !("session_id" in row) || typeof row.session_id !== "string") continue;
+      if (row.session_id === "") continue;
+      sessions.push({ sessionId: row.session_id, host: "local", state: "stopped" });
+    }
+    return sessions;
+  } finally {
+    handle.close();
+  }
+}
+
+/** see docs/specs/architecture/store-authority.md - The generated document's actor, or the coded refusal its preflight raises (same code, message and recovery as before the move). */
+function requireGeneratedOperator(operator: string | undefined): string {
+  if (operator === undefined || operator.trim() === "") {
+    throw Object.assign(
+      new StoreActivationError(
+        "store.operator-required",
+        "the activation generates its operator attestation when --attestation is omitted, and the generated document records the invoking operator; pass --operator <name> (or --attestation <absolute-json> to supply the document explicitly)",
+      ),
+      { recovery: "run mstar store activate --manifest <path> --operator <name> (add --attestation <absolute-json> to override the generated document)" },
+    );
+  }
+  return operator;
+}
+
+/**
+ * `activateStore(context, receipt, attestation)` — the barrier. Addresses the
+ * reviewed applied receipt by its OWN recorded row identity (the apply row
+ * `id`, never a manifest digest) and requires it to be the FINAL one (latest
+ * applied manifest, unchanged source path set, no post-apply store change), a
+ * valid attestation, and a verified consistent backup. It then flips the
+ * authority state and increments the epoch atomically with the receipt row.
+ */
+export async function activateStore(
+  context: StoreContext,
+  receipt: MigrationReceipt,
+  attestation?: ActivationAttestation,
+  hooks: { afterStage?(stage: "flip" | "inspection" | "retirement" | "section-write", completed: number): void } = {},
+  // see docs/specs/architecture/store-authority.md - `processFacts` is the ACCEPTED provisioning limit
+  // `activation-provisioning.ts` documents at `ProvisionProcessFacts`: an
+  // explicit direct-engine/test input, never evidence of an installed consumer
+  // (production CLI callers omit it). It exists because a Bun-driven run
+  // refuses on the generated path — Bun is never an admissible consumer — so
+  // the generated success path is proven at this transaction with injected
+  // facts, the same class of seam as the `hooks` above.
+  // `now` is the activation transaction's own clock: one instant stamps the
+  // generated document and every activation stamp below.
+  options: { operator?: string; processFacts?: ProvisionProcessFacts; now?: () => string } = {},
+): Promise<ActivationReceipt> {
+  if (
+    !receipt ||
+    receipt.phase !== "applied" ||
+    typeof receipt.manifestHash !== "string" ||
+    typeof receipt.storeRevision !== "number"
+  ) {
+    throw new StoreActivationError(
+      "store.activation-stale",
+      "the activation requires the reviewed apply receipt (manifestHash, storeRevision); re-apply the reviewed manifest.",
+    );
+  }
+  const validated = attestation === undefined ? undefined : validateActivationAttestation(attestation);
+
+  const location = resolveCollaborationLocation(context);
+  // A staged store created for `store init --discard-legacy` records its recovery
+  // marker in `store_meta`; until every input is retired, activation must not
+  // publish the lane or apply any catalog delta.
+  // see docs/specs/architecture/collaboration-authority.md
+  const storePath = storeDbPath(context);
+  if (existsSync(storePath)) {
+    const gate = await openStore(context, "write");
+    try {
+      gate.db.exec("begin immediate");
+      try {
+        // v24 introduced the marker; a pre-v24 execution store cannot carry it
+        // and keeps the existing activation path.
+        // see docs/specs/architecture/collaboration-authority.md
+        const hasMarkerColumn = (
+          gate.db.prepare("pragma table_info(store_meta)").all() as Array<{ name?: unknown }>
+        ).some((column) => column.name === "legacy_input_retirement");
+        const marker = hasMarkerColumn
+          ? (gate.db.prepare("select legacy_input_retirement from store_meta where id = 1").get() as
+              | { legacy_input_retirement?: unknown }
+              | undefined)
+          : undefined;
+        if (marker?.legacy_input_retirement === "started") {
+          throw Object.assign(
+            new StoreActivationError(
+              "store.activation-blocked",
+              `the execution store records a started legacy-input retirement; complete "mstar store init --discard-legacy ` +
+                `--harness <abs>" before activating this store. Nothing was activated or applied.`,
+            ),
+            {
+              details: { reason: "discard-legacy-pending" },
+              recovery:
+                "complete mstar store init --discard-legacy --harness <abs> (retire every blocking legacy input) before re-running mstar store activate with the same manifest",
+            },
+          );
+        }
+        gate.db.exec("commit");
+      } catch (error) {
+        try {
+          gate.db.exec("rollback");
+        } catch {
+        }
+        throw error;
+      }
+    } finally {
+      gate.close();
+    }
+  }
+  const inspection = await readCollaborationStage(location, ({ db, authority }) => ({
+    authority,
+    applied: readMigrationPhaseRow(db, "applied", receipt.manifestHash),
+    lastApplied: readMigrationPhaseRows(db, "applied").at(-1),
+    recorded: readMigrationPhaseRow(db, "activated", receipt.manifestHash),
+  }));
+
+  if (inspection.authority.state === "active") {
+    if (inspection.recorded === undefined) {
+      throw new StoreActivationError(
+        "store.activation-stale",
+        `the collaboration authority is already active under a different activation; the reviewed manifest ` +
+          `${receipt.manifestHash.slice(0, 16)} is not its published import, and the authority generation cannot be ` +
+          `replaced by a new receipt.`,
+      );
+    }
+    const published = JSON.parse(inspection.recorded.resultJson) as Omit<ActivationReceipt, "replayed">;
+    if (published.storeId !== inspection.authority.storeId || published.epoch !== inspection.authority.epoch) {
+      throw new StoreActivationError(
+        "store.activation-stale",
+        `the recorded activation belongs to store ${published.storeId} epoch ${published.epoch}, not this live authority ` +
+          `${inspection.authority.storeId} epoch ${inspection.authority.epoch}; it cannot be served as this store's activation.`,
+      );
+    }
+    writeCollaborationBinding(context, {
+      repoKey: location.repoKey,
+      mode: location.mode,
+      storeId: published.storeId,
+      epoch: published.epoch,
+      binding: "active",
+    });
+    clearBindingClaim(context);
+    return { ...published, replayed: true };
+  }
+
+  if (inspection.applied === undefined) {
+    throw new StoreActivationError(
+      "store.activation-stale",
+      `the reviewed manifest ${receipt.manifestHash.slice(0, 16)} has no recorded apply receipt in this collaboration ` +
+        `lane; re-apply the reviewed manifest and use its receipt. Nothing was activated.`,
+    );
+  }
+  if (inspection.recorded !== undefined) {
+    throw new StoreActivationError(
+      "store.activation-stale",
+      `the lane records an activation for ${receipt.manifestHash.slice(0, 16)} but is still staged; the recorded activation ` +
+        `does not describe this lane generation. Nothing was activated.`,
+    );
+  }
+  if (inspection.lastApplied === undefined || inspection.lastApplied.rowid !== inspection.applied.rowid) {
+    throw new StoreActivationError(
+      "store.activation-stale",
+      `the reviewed manifest is not the FINAL applied import (a later apply is recorded); revalidate the final manifest, ` +
+        `re-apply it and re-attest. Nothing was activated.`,
+    );
+  }
+  const appliedStored = JSON.parse(inspection.applied.resultJson) as StoredApply;
+  const manifest = appliedStored.manifest;
+  if (resolve(manifest.controlRoot) !== resolve(context.harnessDir)) {
+    throw new StoreActivationError(
+      "store.activation-stale",
+      `the applied manifest was reviewed for control root ${manifest.controlRoot}, not ${context.harnessDir}. Nothing was activated.`,
+    );
+  }
+  const meta = inspection.authority;
+  if (meta.revision !== receipt.storeRevision) {
+    throw new StoreActivationError(
+      "store.activation-stale",
+      `the staged lane is at revision ${meta.revision}, but the reviewed apply committed revision ` +
+        `${receipt.storeRevision}; the staged lane changed after the reviewed apply. Re-apply the final manifest first.`,
+    );
+  }
+  revalidateSources(context, manifest, "activation");
+
+  const generatedOperator = validated === undefined ? requireGeneratedOperator(options.operator) : "";
+
+  const backup = await takeLaneRecoveryPoint(context, location, meta);
+
+  // see docs/specs/architecture/store-authority.md - Test seam: an old binary writes a register here — after the inspection pass
+  // above and before the barrier transaction below.
+  hooks.afterStage?.("inspection", 0);
+
+  const stoppedSessions = await activeExecutionSessions(context);
+
+  const rollbackClaim = beginBindingClaim(context, {
+    repoKey: location.repoKey,
+    mode: location.mode,
+    storeId: meta.storeId,
+    epoch: meta.epoch + 1,
+  });
+
+  let activated: ActivationReceipt;
+  try {
+    activated = await writeCollaborationStage(location, ({ db, authority }) => {
+    // see docs/specs/architecture/store-authority.md - ONE instant for the whole flip: the generated document attests it and
+    // every activation stamp records it.
+    const at = (options.now ?? (() => new Date().toISOString()))();
+    if (authority.state !== "staged" || authority.storeId !== meta.storeId || authority.revision !== meta.revision) {
+      throw new StoreActivationError(
+        "store.activation-stale",
+        "the staged lane changed while the barrier was running; the activation was rolled back. Re-check and retry.",
+      );
+    }
+    revalidateSources(context, manifest, "activation");
+    let activationValidated = validated;
+    if (activationValidated === undefined) {
+      const provisioned = provisionActivationDocument(
+        {
+          actor: generatedOperator,
+          authorizationRef: `migration-applied:${receipt.manifestHash}`,
+          attestedAt: at,
+          stoppedSessions,
+        },
+        options.processFacts,
+      );
+      if (!provisioned.ok) {
+        throw Object.assign(
+          new StoreActivationError("store.attestation-invalid", provisioned.message),
+          { recovery: "run the same verb through the installed Node CLI: mstar store activate --manifest <path> --operator <name> (an explicit --attestation <absolute-json> also overrides)" },
+        );
+      }
+      activationValidated = validateActivationAttestation(provisioned.document);
+    }
+    const attestationHash = sha256Bytes(Buffer.from(`attestation\u0000${JSON.stringify(activationValidated)}`, "utf8"));
+    const epoch = meta.epoch + 1;
+    const revision = meta.revision + 1;
+    const activationHash = activationHashOf({
+      applyManifestHash: receipt.manifestHash,
+      storeId: meta.storeId,
+      previousEpoch: meta.epoch,
+      epoch,
+      attestationHash,
+      backupPath: backup.backupPath,
+    });
+    const changed = db
+      .prepare(
+        "update collaboration_meta set authority_state = 'active', authority_epoch = ?, revision = ?, activated_at = ? " +
+          "where id = 1 and authority_state = 'staged' and store_id = ? and authority_epoch = ? and revision = ?",
+      )
+      .run(epoch, revision, at, meta.storeId, meta.epoch, meta.revision);
+    if (affectedRows(changed) !== 1) {
+      throw new StoreActivationError(
+        "store.activation-stale",
+        "the staged lane changed inside the barrier transaction; the activation was rolled back. Re-check and retry.",
+      );
+    }
+    hooks.afterStage?.("flip", 0);
+    const stored: ActivationReceipt = {
+      receiptVersion: ACTIVATION_PROTOCOL_VERSION,
+      phase: "activated",
+      replayed: false,
+      activationHash,
+      applyManifestHash: receipt.manifestHash,
+      storeId: meta.storeId,
+      previousEpoch: meta.epoch,
+      epoch,
+      revision,
+      attestationHash,
+      attestation: activationValidated,
+      backup,
+      activatedAt: at,
+    };
+    insertMigrationPhaseRow(db, "activated", receipt.manifestHash, stored, at);
+    return stored;
+    }).then((receiptRecord) => {
+      writeCollaborationBinding(context, {
+        repoKey: location.repoKey,
+        mode: location.mode,
+        storeId: receiptRecord.storeId,
+        epoch: receiptRecord.epoch,
+        binding: "active",
+      });
+      clearBindingClaim(context);
+      return receiptRecord;
+    });
+  } catch (error) {
+    rollbackClaim();
+    throw error;
+  }
+  return activated;
+}
+
+// see docs/specs/architecture/store-authority.md - ---------------------------------------------------------------------------
+// Retirement of the legacy sources (§7)
+// ---------------------------------------------------------------------------
+
+type LedgerRegisterItem = {
+  project: string;
+  relativePath: string;
+  sha256: string;
+  archivePath: string;
+  state: "pending" | "archived" | "verified";
+};
+
+type LedgerSectionItem = {
+  rootKind: StoreRootKind;
+  relativePath: string;
+  header: string;
+  startLine: number;
+  endLine: number;
+  sha256: string;
+  preservedLines: number;
+  /** see docs/specs/architecture/store-authority.md - The recognized family of the reviewed table; a row identity lives in one family only. */
+  family: IndexFamily;
+  /** see docs/specs/architecture/store-authority.md
+   * The normalized locations of the rows THIS table was reviewed to retire,
+   * read from the reviewed plan's own per-section record. Identity is row-level
+   * and family-scoped: a live table is retired when it still carries these rows,
+   * whatever its line number or column labels.
+   */
+  reviewedRows: string[];
+  /** see docs/specs/architecture/store-authority.md
+   * The reviewed locations actually excised, recorded when the rewrite
+   * happened. A verified item resumes against exactly these, so a later
+   * re-derivation from the reviewed span can never select another table.
+   */
+  retiredRows: string[] | null;
+  /** see docs/specs/architecture/store-authority.md - Lines actually removed from the live file, as observed on the rewrite. */
+  removedLines: number | null;
+  archivePath: string;
+  expectedLiveSha256: string | null;
+  state: "pending" | "verified";
+};
+
+type RetirementLedger = {
+  version: number;
+  applyManifestHash: string;
+  activationHash: string;
+  storeId: string;
+  epoch: number;
+  archiveDir: string;
+  successorDbPath: string;
+  backupPath: string;
+  startedAt: string;
+  updatedAt: string;
+  retirementHash: string | null;
+  registers: LedgerRegisterItem[];
+  sections: LedgerSectionItem[];
+};
+
+/** see docs/specs/architecture/store-authority.md - Repository/harness-relative path segments, traversal-refused. */
+function relativePathSegments(relativePath: string): string[] {
+  const segments = relativePath.split(/[\\/]+/);
+  if (segments.length === 0 || segments.some((segment) => segment === "" || segment === "." || segment === "..")) {
+    throw new StoreActivationError(
+      "store.migration-source-changed",
+      `the catalog source path "${relativePath}" is not a safe root-relative path; nothing was retired.`,
+    );
+  }
+  return segments;
+}
+
+function readLedger(path: string): RetirementLedger | undefined {
+  const bytes = readIfExists(path);
+  if (bytes === undefined) return undefined;
+  try {
+    return JSON.parse(bytes.toString("utf8")) as RetirementLedger;
+  } catch (error) {
+    throw new StoreActivationError(
+      "store.activation-stale",
+      `the retirement ledger at ${path} is unreadable (${(error as Error).message}); refusing to guess at partial retirement state.`,
+    );
+  }
+}
+
+function writeLedger(path: string, ledger: RetirementLedger): void {
+  ledger.updatedAt = new Date().toISOString();
+  writeJson(path, ledger);
+}
+
+function markerText(ledger: RetirementLedger, receipt: RetirementReceipt | null): string {
+  return [
+    `# Legacy source archive \u2014 reviewed import \`${ledger.applyManifestHash.slice(0, 16)}\``,
+    "",
+    "Retired from the live control root by `mstar store retire`, after the activation barrier passed.",
+    "",
+    `- successor authority: \`${ledger.successorDbPath}\` (store_id \`${ledger.storeId}\`, authority epoch ${ledger.epoch})`,
+    `- activation receipt: \`${ledger.activationHash}\``,
+    `- retirement receipt: ${receipt === null ? "pending" : `\`${receipt.retirementHash}\``}`,
+    `- recovery point: \`${ledger.backupPath}\``,
+    `- archived: ${ledger.registers.length} residual register(s), ${ledger.sections.length} reviewed index section(s)`,
+    `- last updated: ${ledger.updatedAt}`,
+    "",
+    "These archived bytes are historical migration input, not a post-activation rollback path: they were the",
+    "pre-activation authority and are superseded history, and restoring them would recreate a second authority.",
+    "Recovery after activation uses the verified SQLite-consistent `VACUUM INTO` backup above plus reconciliation.",
+    "",
+    "The per-item retirement ledger (`ledger.json`, same directory) is the resumable record of exactly which",
+    "bytes and sections were moved and verified.",
+    "",
+  ].join("\n");
+}
+
+/** see docs/specs/architecture/store-authority.md - Write the marker disclosure; a resumed run completes a missing one. */
+function finalizeDisclosure(ledgerPath: string, ledger: RetirementLedger, receipt: RetirementReceipt): void {
+  writeLedger(ledgerPath, ledger);
+  writeTextAtomic(join(ledger.archiveDir, "MARKER.md"), markerText(ledger, receipt));
+}
+
+/** see docs/specs/architecture/store-authority.md
+ * Move one register out of the live root: copy first (so the original bytes
+ * exist before anything is removed), then unlink the live file. A crash between
+ * the steps resumes from the ledger: the archive is the witness. The recorded
+ * review digest is provenance — it is never re-compared, so a register whose
+ * bytes changed since review is archived as it is now.
+ */
+function retireRegister(context: StoreContext, ledgerPath: string, ledger: RetirementLedger, item: LedgerRegisterItem): void {
+  const livePath = join(storeRootDir(context, "projects"), item.relativePath);
+  const liveBytes = readIfExists(livePath);
+  if (liveBytes !== undefined) {
+    mkdirSync(dirname(item.archivePath), { recursive: true });
+    rmSync(item.archivePath, { force: true });
+    copyFileSync(livePath, item.archivePath);
+    item.state = "archived";
+    writeLedger(ledgerPath, ledger);
+    unlinkSync(livePath);
+  } else if (readIfExists(item.archivePath) === undefined) {
+    throw new StoreActivationError(
+      "store.migration-source-changed",
+      `register ${item.relativePath} is gone and no archive copy exists; the reviewed source cannot be retired truthfully. ` +
+        `Nothing was retired.`,
+    );
+  }
+  item.state = "verified";
+  writeLedger(ledgerPath, ledger);
+}
+
+function verifyArchivedRegister(item: LedgerRegisterItem): void {
+  if (readIfExists(item.archivePath) === undefined) {
+    throw new StoreActivationError(
+      "store.migration-source-changed",
+      `the archived register ${item.relativePath} is missing; refusing to claim retirement.`,
+    );
+  }
+}
+
+/** see docs/specs/architecture/store-authority.md
+ * The live rows of one recognized table that still match a reviewed item's
+ * identities, with their line numbers. The table is read with the SAME family
+ * detection and the SAME identity resolution the reviewed plan used, so an
+ * equivalent spelling of a reviewed location (`guides//intro.md`,
+ * `guides/./intro.md`, a backslash separator) is the same identity rather than
+ * a different string.
+ */
+function matchedRowsIn(
+  table: RawTable,
+  owner: string | null,
+  wanted: { family: IndexFamily; identities: Set<string> },
+): { identity: string; line: number }[] {
+  const family = detectIndexFamily(table.header);
+  if (family === null || family !== wanted.family) return [];
+  const hits: { identity: string; line: number }[] = [];
+  for (const row of table.rows) {
+    const identity = indexRowIdentity(family, row.cells, owner);
+    if (identity !== null && wanted.identities.has(identity)) hits.push({ identity, line: row.line });
+  }
+  return hits;
+}
+
+/** see docs/specs/architecture/store-authority.md
+ * The live table one reviewed retirement item targets, chosen by REVIEWED ROW
+ * IDENTITY: among the recognized tables of the item's family, the one holding
+ * the most of the item's reviewed row identities. A table's line slot, its
+ * header labels, the file's total length and an unreviewed row that merely
+ * reuses an id or a location are never identity.
+ *
+ * `undefined` means none of the item's reviewed rows remains anywhere in the
+ * file — an earlier attempt's rewrite, or rows never present at all.
+ */
+function selectReviewedSection(
+  live: string,
+  item: LedgerSectionItem,
+): { table: RawTable; hits: { identity: string; line: number }[] } | undefined {
+  const wanted = { family: item.family, identities: new Set(item.retiredRows ?? item.reviewedRows) };
+  if (wanted.identities.size === 0) return undefined;
+  const slash = item.relativePath.indexOf("/");
+  const owner = slash === -1 ? null : item.relativePath.slice(0, slash);
+  let best: { table: RawTable; hits: { identity: string; line: number }[] } | undefined;
+  for (const table of readTables(live)) {
+    const hits = matchedRowsIn(table, owner, wanted);
+    if (hits.length === 0) continue;
+    if (best === undefined || hits.length > best.hits.length) best = { table, hits };
+  }
+  return best;
+}
+
+/** see docs/specs/architecture/store-authority.md
+ * Excise one reviewed index section: archive the whole original file, then
+ * rewrite the live file without the reviewed rows only.
+ *
+ * The target is associated by the reviewed row identities of ONE family, never
+ * by a line coordinate or a header. Rows the plan did not review — including a
+ * row another iteration added to the same table after review — are not the
+ * reviewed identity and survive verbatim, along with their header and
+ * delimiter; the whole table (header, delimiter and every row) disappears only
+ * when the reviewed rows were all of it. Every kept byte is the original line,
+ * so narrative, security dispositions and unrelated tables are untouched.
+ *
+ * The lines actually removed are recorded as observed, so no resume path ever
+ * re-derives them from the reviewed span. Completion is proven by the reviewed
+ * rows' absence, not by a total length or an archive.
+ */
+function retireSection(context: StoreContext, ledgerPath: string, ledger: RetirementLedger, item: LedgerSectionItem, hooks: { afterStage?(stage: "section-write", completed: number): void }): void {
+  const livePath = join(storeRootDir(context, item.rootKind), ...relativePathSegments(item.relativePath));
+  const live = readIfExists(livePath)?.toString("utf8");
+  if (live === undefined) {
+    throw new StoreActivationError(
+      "store.migration-source-changed",
+      `catalog source ${item.rootKind}:${item.relativePath} is gone; the reviewed section cannot be retired truthfully. ` +
+        `Nothing was retired.`,
+    );
+  }
+  const selection = selectReviewedSection(live, item);
+  if (selection === undefined) {
+    // see docs/specs/architecture/store-authority.md - None of the target's reviewed rows remains (an earlier attempt's rewrite,
+    // or the rows were already excised): finish from the archive witness.
+    item.removedLines ??= 0;
+    verifyRetiredSection(livePath, item);
+    item.state = "verified";
+    writeLedger(ledgerPath, ledger);
+    return;
+  }
+  const reviewedLines = new Set(selection.hits.map((hit) => hit.line));
+  const survivingRows = selection.table.rows.filter((row) => !reviewedLines.has(row.line));
+  const dropped = new Set<number>();
+  if (survivingRows.length === 0) {
+    // see docs/specs/architecture/store-authority.md - The reviewed rows were the whole table: header and delimiter go with them.
+    for (let line = selection.table.firstLine; line <= selection.table.lastLine; line += 1) dropped.add(line);
+  } else {
+    for (const line of reviewedLines) dropped.add(line);
+  }
+  const excised = live
+    .split("\n")
+    .filter((_line, index) => !dropped.has(index + 1))
+    .join("\n");
+  mkdirSync(dirname(item.archivePath), { recursive: true });
+  rmSync(item.archivePath, { force: true });
+  copyFileSync(livePath, item.archivePath);
+  item.retiredRows = [...new Set(selection.hits.map((hit) => hit.identity))].sort();
+  item.removedLines = dropped.size;
+  item.expectedLiveSha256 = sha256Bytes(Buffer.from(excised, "utf8"));
+  writeLedger(ledgerPath, ledger);
+  writeTextAtomic(livePath, excised);
+  item.state = "verified";
+  hooks.afterStage?.("section-write", 0);
+  verifyRetiredSection(livePath, item);
+  writeLedger(ledgerPath, ledger);
+}
+
+function verifyRetiredSection(livePath: string, item: LedgerSectionItem): void {
+  const live = readIfExists(livePath)?.toString("utf8");
+  if (live === undefined) {
+    throw new StoreActivationError(
+      "store.migration-source-changed",
+      `catalog source ${item.rootKind}:${item.relativePath} is gone; refusing to claim retirement.`,
+    );
+  }
+  if (selectReviewedSection(live, item) !== undefined) {
+    throw new StoreActivationError(
+      "store.migration-source-changed",
+      `catalog source ${item.rootKind}:${item.relativePath} still holds a reviewed row of the retired section; refusing to claim retirement.`,
+    );
+  }
+  if (readIfExists(item.archivePath) === undefined) {
+    throw new StoreActivationError(
+      "store.migration-source-changed",
+      `the archived original of ${item.relativePath} is missing; refusing to claim retirement.`,
+    );
+  }
+}
+
+/**
+ * `retireStoreSources(context, activationReceipt)` — move the reviewed
+ * sources out of the live root under a resumable per-item ledger. Revalidates
+ * the live DB identity, the authority epoch, the activation receipt and the
+ * register PATH SET first; a resumed attempt continues from the recorded item
+ * states to complete the remaining registrations and section excisions; an
+ * unexpected unreviewed register stops the transition without deleting
+ * anything.
+ */
+export async function retireStoreSources(
+  context: StoreContext,
+  activationReceipt: ActivationReceipt,
+  hooks: { afterStage?(stage: "retirement" | "section-write", completed: number): void } = {},
+): Promise<RetirementReceipt> {
+  if (
+    !activationReceipt ||
+    activationReceipt.phase !== "activated" ||
+    typeof activationReceipt.applyManifestHash !== "string" ||
+    typeof activationReceipt.activationHash !== "string" ||
+    typeof activationReceipt.storeId !== "string" ||
+    typeof activationReceipt.epoch !== "number"
+  ) {
+    throw new StoreActivationError(
+      "store.activation-stale",
+      'retirement requires the recorded activation receipt (applyManifestHash, activationHash, storeId, epoch); run "store activate" first.',
+    );
+  }
+
+  const location = resolveCollaborationLocation(context);
+  const lane = await readCollaborationStage(location, ({ db, authority }) => ({
+    authority,
+    applied: readMigrationPhaseRow(db, "applied", activationReceipt.applyManifestHash),
+    activation: readMigrationPhaseRow(db, "activated", activationReceipt.applyManifestHash),
+    retired: readMigrationPhaseRow(db, "retired", activationReceipt.applyManifestHash),
+  }));
+  if (lane.authority.state !== "active") {
+    throw new StoreActivationError(
+      "store.not-active",
+      `the collaboration authority is ${lane.authority.state}; legacy sources are retired only after the activation barrier ` +
+        `made it active. Nothing was retired.`,
+    );
+  }
+  refuseUnlessSameGeneration(
+    { storeId: lane.authority.storeId, epoch: lane.authority.epoch },
+    { storeId: activationReceipt.storeId, epoch: activationReceipt.epoch },
+    "the activation receipt",
+  );
+  if (lane.activation === undefined) {
+    throw new StoreActivationError(
+      "store.activation-stale",
+      `no activation is recorded for the reviewed import ${activationReceipt.applyManifestHash.slice(0, 16)} in this ` +
+        `collaboration lane; nothing was retired.`,
+    );
+  }
+  const recordedActivation = JSON.parse(lane.activation.resultJson) as Omit<ActivationReceipt, "replayed">;
+  // hash-gate: authorized — Retire the lane's sources only against the recorded activation receipt; a hash naming another activation must refuse instead of retiring foreign evidence.
+  if (recordedActivation.activationHash !== activationReceipt.activationHash) {
+    throw new StoreActivationError(
+      "store.activation-stale",
+      `the supplied activation hash ${activationReceipt.activationHash.slice(0, 16)} is not the one recorded for this import ` +
+        `(${recordedActivation.activationHash.slice(0, 16)}); nothing was retired.`,
+    );
+  }
+  if (recordedActivation.storeId !== lane.authority.storeId || recordedActivation.epoch !== lane.authority.epoch) {
+    throw new StoreActivationError(
+      "store.activation-stale",
+      `the recorded activation belongs to store ${recordedActivation.storeId} epoch ${recordedActivation.epoch}, not this ` +
+        `authority ${lane.authority.storeId} epoch ${lane.authority.epoch}; nothing was retired.`,
+    );
+  }
+  if (lane.applied === undefined) {
+    throw new StoreActivationError(
+      "store.activation-stale",
+      `the applied import behind this activation is missing from the collaboration lane; nothing was retired.`,
+    );
+  }
+  const manifest = (JSON.parse(lane.applied.resultJson) as StoredApply).manifest;
+  const meta = lane.authority;
+
+  const registers = manifest.retirement.registers;
+  const sections: readonly RetirementSectionSource[] = [];
+  const archiveDir = join(dirname(storeDbPath(context)), "archived", "store-migration", activationReceipt.applyManifestHash);
+  const ledgerPath = join(archiveDir, "ledger.json");
+  const retirementHash = sha256Bytes(
+    Buffer.from(
+      `retirement\u0000${JSON.stringify({
+        applyManifestHash: activationReceipt.applyManifestHash,
+        activationHash: activationReceipt.activationHash,
+        storeId: meta.storeId,
+        epoch: meta.epoch,
+        registers: registers.map((register) => ({ relativePath: register.relativePath, sha256: register.sha256 })),
+        sections: sections.map((section) => ({
+          rootKind: section.rootKind,
+          relativePath: section.relativePath,
+          startLine: section.startLine,
+          endLine: section.endLine,
+          sha256: section.sha256,
+          })),
+        })}`,
+        "utf8",
+      ),
+    );
+
+  if (lane.retired !== undefined) {
+    const receipt = JSON.parse(lane.retired.resultJson) as RetirementReceipt;
+    const existing = readLedger(ledgerPath);
+    if (existing !== undefined) finalizeDisclosure(ledgerPath, existing, receipt);
+    return { ...receipt, replayed: true };
+  }
+
+  const existingLedger = readLedger(ledgerPath);
+  if (existingLedger && (existingLedger.storeId !== meta.storeId || existingLedger.epoch !== meta.epoch)) {
+    throw new StoreActivationError(
+      "store.activation-stale",
+      `the retirement ledger at ${ledgerPath} belongs to a different activation generation; refusing to resume another ` +
+        `generation's partial retirement. Nothing was retired.`,
+    );
+  }
+  revalidateSources(context, manifest, "retirement");
+  const resumed = existingLedger !== undefined;
+
+  const ledger: RetirementLedger = existingLedger ?? {
+    version: ACTIVATION_PROTOCOL_VERSION,
+    applyManifestHash: activationReceipt.applyManifestHash,
+    activationHash: activationReceipt.activationHash,
+    storeId: meta.storeId,
+    epoch: meta.epoch,
+    archiveDir,
+    successorDbPath: storeDbPath(context),
+    backupPath: activationReceipt.backup.backupPath,
+    startedAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    retirementHash: null,
+    registers: registers
+      .map((register) => ({
+        project: register.project,
+        relativePath: register.relativePath,
+        sha256: register.sha256,
+        archivePath: join(archiveDir, "registers", ...relativePathSegments(register.relativePath)),
+        state: "pending" as const,
+      }))
+      .sort((a, b) => a.relativePath.localeCompare(b.relativePath)),
+    sections: sections
+      .map((section) => ({
+        rootKind: section.rootKind,
+        relativePath: section.relativePath,
+        header: section.header,
+        startLine: section.startLine,
+        endLine: section.endLine,
+        sha256: section.sha256,
+        preservedLines: section.preservedLines,
+        family: section.family,
+        reviewedRows: section.rows,
+        retiredRows: null,
+        removedLines: null,
+        archivePath: join(archiveDir, "index-sections", section.rootKind, ...relativePathSegments(section.relativePath)),
+        expectedLiveSha256: null,
+        state: "pending" as const,
+      }))
+      .sort((a, b) => a.relativePath.localeCompare(b.relativePath) || a.startLine - b.startLine),
+  };
+  for (const item of ledger.sections) {
+    const section = sections.find(
+      (candidate) => candidate.rootKind === item.rootKind && candidate.relativePath === item.relativePath && candidate.startLine === item.startLine,
+    );
+    if (section === undefined) continue;
+    item.family = section.family;
+    item.reviewedRows = section.rows;
+  }
+  mkdirSync(archiveDir, { recursive: true });
+  writeLedger(ledgerPath, ledger);
+  let completed = 0;
+  for (const item of ledger.registers) {
+    if (item.state === "verified") {
+      verifyArchivedRegister(item);
+      continue;
+    }
+    retireRegister(context, ledgerPath, ledger, item);
+    completed += 1;
+    hooks.afterStage?.("retirement", completed);
+  }
+  for (const item of ledger.sections) {
+    retireSection(context, ledgerPath, ledger, item, hooks);
+    completed += 1;
+    hooks.afterStage?.("retirement", completed);
+  }
+
+  const at = new Date().toISOString();
+  const retiredRegisters: RetiredRegister[] = ledger.registers.map((item) => ({
+    project: item.project,
+    relativePath: item.relativePath,
+    sha256: item.sha256,
+    bytes: statSync(item.archivePath).size,
+    archivedPath: item.archivePath,
+  }));
+  const retiredSections: RetiredSection[] = ledger.sections.map((item) => ({
+    rootKind: item.rootKind,
+    relativePath: item.relativePath,
+    header: item.header,
+    startLine: item.startLine,
+    endLine: item.endLine,
+    sha256: item.sha256,
+    archivedPath: item.archivePath,
+    liveSha256: item.expectedLiveSha256!,
+    preservedLines: item.preservedLines,
+    removedLines: item.removedLines ?? item.endLine - item.startLine + 1,
+  }));
+
+  const receipt: RetirementReceipt = {
+    receiptVersion: ACTIVATION_PROTOCOL_VERSION,
+    phase: "retired",
+    replayed: false,
+    retirementHash,
+    applyManifestHash: activationReceipt.applyManifestHash,
+    activationHash: activationReceipt.activationHash,
+    storeId: meta.storeId,
+    epoch: meta.epoch,
+    archiveDir,
+    markerPath: join(archiveDir, "MARKER.md"),
+    registers: retiredRegisters,
+    sections: retiredSections,
+    resumed,
+    retiredAt: at,
+  };
+  const written = await writeCollaborationStage(location, ({ db, authority }) => {
+    if (authority.storeId !== meta.storeId || authority.epoch !== meta.epoch) {
+      throw new StoreActivationError(
+        "store.stale-epoch",
+        `the authority changed generation while the sources were being retired (${meta.storeId} epoch ${meta.epoch} -> ` +
+          `${authority.storeId} epoch ${authority.epoch}); nothing was recorded. Resume with the current activation receipt.`,
+      );
+    }
+    insertMigrationPhaseRow(db, "retired", activationReceipt.applyManifestHash, receipt, at);
+    return receipt;
+  });
+  ledger.retirementHash = receipt.retirementHash;
+  finalizeDisclosure(ledgerPath, ledger, written);
+  return written;
+}

@@ -1,30 +1,38 @@
 import type { Plugin } from "@opencode-ai/plugin";
 import {
   applyEnforcement,
-  assignmentFrontmatterEntries,
   assertStoreRuntimeSupported,
-  caseFoldedRegisterRoot,
-  composeDispatchGate,
   detectStoreRuntime,
   extractFrontmatterAndBody,
-  harnessDocKindOfTarget,
   isReadOnlyAssignmentRole,
+  parseSimpleFrontmatter,
+  probeCollaborationAuthority,
+  readJson,
+  resolveHarnessDir,
+  validateProjectRegister,
+} from "@mstar-harness/engine/kernel";
+import {
+  assignmentFrontmatterEntries,
+  caseFoldedRegisterRoot,
+  composeDispatchGate,
+  harnessDocKindOfTarget,
   isStoreAuthorityTarget,
   landedPathOf,
   parseAssignmentFieldsFromFrontmatter,
-  parseSimpleFrontmatter,
-  probeCollaborationAuthority,
   readAssignmentSource,
-  readJson,
-  resolveExecutionReadRoute,
-  resolveHarnessDir,
   resolveRepoEnforcement,
   SymlinkResolutionError,
-  validateProjectRegister,
   validateStatus,
   validateWorkflowSnapshot,
-} from "@mstar-harness/engine";
-import type { EnforcementFlag, GateResult, HarnessDocKind, StatusV2Doc, ValidationResult } from "@mstar-harness/engine";
+} from "@mstar-harness/engine/workflow";
+import { resolveExecutionReadRoute } from "@mstar-harness/engine/application";
+import type {
+  EnforcementFlag,
+  GateResult,
+  StatusV2Doc,
+  ValidationResult,
+} from "@mstar-harness/engine/kernel";
+import type { HarnessDocKind } from "@mstar-harness/engine/workflow";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

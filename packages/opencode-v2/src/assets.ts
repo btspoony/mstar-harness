@@ -31,8 +31,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { extractFrontmatterAndBody, parseSimpleFrontmatter } from "@mstar-harness/engine";
-import type { JsonObject } from "@mstar-harness/engine";
+import { extractFrontmatterAndBody, parseSimpleFrontmatter } from "@mstar-harness/engine/kernel";
+import type { JsonObject } from "@mstar-harness/engine/kernel";
 
 /** V2 agent-mode literals at v2.4.2
  * (installed: `@opencode/schema@2.4.2` `dist/config/agent.d.ts:26`):

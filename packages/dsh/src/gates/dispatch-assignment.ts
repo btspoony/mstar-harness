@@ -19,8 +19,13 @@
  * see docs/knowledge/architecture-patterns/assignment-file-carrier.md
  */
 import { basename } from 'node:path'
-import { extractFrontmatterAndBody, legacyAssignmentShape, parseDocumentFrontmatterEntries, parseEnforcementFlag, parseEnforcementFlagFromFrontmatter } from '@mstar-harness/engine'
-import type { AssignmentFields, FrontmatterEntry } from '@mstar-harness/engine'
+import {
+  extractFrontmatterAndBody,
+  parseDocumentFrontmatterEntries,
+  parseEnforcementFlagFromFrontmatter,
+} from '@mstar-harness/engine/kernel'
+import { legacyAssignmentShape, parseEnforcementFlag } from '@mstar-harness/engine/workflow'
+import type { AssignmentFields, FrontmatterEntry } from '@mstar-harness/engine/kernel'
 import { resolveSeamHard } from './_shared.ts'
 import type { Config } from './_shared.ts'
 

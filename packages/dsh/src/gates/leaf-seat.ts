@@ -20,7 +20,7 @@
  *   leaf naming a bound coordinator session there.
  */
 import type { PreToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
-import type { ExecutionIdentity } from '@mstar-harness/engine'
+import type { ExecutionIdentity } from '@mstar-harness/engine/kernel'
 import { coordinatorSeatCommandFor, coordinatorSeatToolNames } from './coordinator-seat.ts'
 
 export function isLeafSeatHeader(header: unknown): boolean {

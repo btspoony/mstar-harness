@@ -3,18 +3,25 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { initializeStore } from "@mstar-harness/engine/kernel";
 import {
   bindExecutionSession,
   createExecutionWorkflow,
   createFsStore,
-  ensureCollaborationAuthority,
-  initializeStore,
-  mutateExecutionPlan,
-  mutateExecutionWorkflow,
   readExecutionAuthority,
   setArtifactStore,
-} from "@mstar-harness/engine";
-import type { ExecutionCaller, ExecutionContext, ExecutionSessionRef, ExecutionToken } from "@mstar-harness/engine";
+} from "@mstar-harness/engine/workflow";
+import {
+  ensureCollaborationAuthority,
+  mutateExecutionPlan,
+  mutateExecutionWorkflow,
+} from "@mstar-harness/engine/application";
+import type {
+  ExecutionCaller,
+  ExecutionContext,
+  ExecutionSessionRef,
+  ExecutionToken,
+} from "@mstar-harness/engine/kernel";
 import { inspectPhase1Readiness, reserveHandoffBinding } from "../src/model-handoff-readiness";
 import type {
   HandoffBinding,

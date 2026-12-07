@@ -16,11 +16,43 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/engine.js"
     },
-    "./package.json": "./package.json",
+    "./kernel": {
+      "types": "./dist/kernel/index.d.ts",
+      "default": "./dist/kernel/index.js"
+    },
+    "./workflow": {
+      "types": "./dist/domains/workflow/index.d.ts",
+      "default": "./dist/domains/workflow/index.js"
+    },
+    "./issue": {
+      "types": "./dist/domains/issue/index.d.ts",
+      "default": "./dist/domains/issue/index.js"
+    },
+    "./collaboration": {
+      "types": "./dist/domains/collaboration/index.d.ts",
+      "default": "./dist/domains/collaboration/index.js"
+    },
+    "./review-qc": {
+      "types": "./dist/domains/review-qc/index.d.ts",
+      "default": "./dist/domains/review-qc/index.js"
+    },
+    "./lint": {
+      "types": "./dist/domains/lint/index.d.ts",
+      "default": "./dist/domains/lint/index.js"
+    },
+    "./application": {
+      "types": "./dist/application/index.d.ts",
+      "default": "./dist/application/index.js"
+    },
+    "./application/issue": {
+      "types": "./dist/application/issue.d.ts",
+      "default": "./dist/application/issue.js"
+    },
     "./src/audit": {
       "types": "./dist/audit.d.ts",
       "default": "./dist/audit.js"
-    }
+    },
+    "./package.json": "./package.json"
   },
   "files": [
     "dist"

@@ -13,7 +13,7 @@ import type {
   IterationGateStep,
   IterationListDTO,
   IterationPlanDTO,
-} from "@mstar-harness/engine";
+} from "@mstar-harness/engine/application";
 
 import type { Resolved } from "./state.ts";
 import { resolveRead, resolveRecord } from "./state.ts";

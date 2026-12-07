@@ -17,28 +17,23 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { type Context } from '@deepseek-ai/cordis'
 import {
-  assertLightDarkParity,
   canonicalizeNearestExisting,
+  redactSecrets,
+  resolveKnowledgeDir,
+  resolveReviewDir,
+} from '@mstar-harness/engine/kernel'
+import type { GateResult, SecretFinding, ValidationResult } from '@mstar-harness/engine/kernel'
+import { probeCheckoutRoot } from '@mstar-harness/engine/workflow'
+import {
+  assertLightDarkParity,
   collectLegacyArchiveReferenceTexts,
   lintLoadOrder,
   mergeLegacyArchiveReferences,
-  probeCheckoutRoot,
   referenceExists,
-  resolveKnowledgeDir,
-  resolveReviewDir,
   validateDesignTokenFrontmatter,
   validateRoleMapping,
   validateSchemaYaml,
-} from '@mstar-harness/engine'
-// `./src/audit` subpath import is PURE-FUNCTION-ONLY: it resolves to the
-// separate `dist/audit.js` bundle, a distinct module instance from the
-// barrel's `dist/engine.js` (each inlines its own copies of core/path/
-// status/workflow). Stateful engine functions (registerWorkflow,
-// promoteAuditPlans, writeJson, …) MUST NOT be imported via this subpath —
-// cross-instance state would be duplicated. `redactSecrets` is a pure regex
-// scan (no mutable module-level state), so this import is safe.
-import { redactSecrets } from '@mstar-harness/engine/src/audit'
-import type { GateResult, SecretFinding, ValidationResult } from '@mstar-harness/engine'
+} from '@mstar-harness/engine/lint'
 import type { FsTarget, FsWriteIntent } from '@deepseek-ai/dsh-fs'
 import { formatViolation, runContentBlindIntentGate, HarnessResolver, actorAgentOf } from './_shared.ts'
 import type { Config } from './_shared.ts'

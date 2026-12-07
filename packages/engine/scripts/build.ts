@@ -30,18 +30,35 @@
  * into an indented `__esm(...)` init body where a column-0 line scan would not
  * see it.
  */
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const PACKAGE_ROOT = join(import.meta.dir, "..");
 const DIST = join(PACKAGE_ROOT, "dist");
 
-const ENTRIES: Array<{ entrypoint: string; name: string }> = [
-  { entrypoint: "src/index.ts", name: "engine.js" },
-  { entrypoint: "src/audit.ts", name: "audit.js" },
+const ENTRY_SPECS: Array<{ entrypoint: string; distRel: string }> = [
+  { entrypoint: "src/index.ts", distRel: "engine.js" },
+  { entrypoint: "src/audit.ts", distRel: "audit.js" },
+  { entrypoint: "src/kernel/index.ts", distRel: "kernel/index.js" },
+  { entrypoint: "src/domains/workflow/index.ts", distRel: "domains/workflow/index.js" },
+  { entrypoint: "src/domains/issue/index.ts", distRel: "domains/issue/index.js" },
+  { entrypoint: "src/domains/collaboration/index.ts", distRel: "domains/collaboration/index.js" },
+  { entrypoint: "src/domains/review-qc/index.ts", distRel: "domains/review-qc/index.js" },
+  { entrypoint: "src/domains/lint/index.ts", distRel: "domains/lint/index.js" },
+  { entrypoint: "src/application/index.ts", distRel: "application/index.js" },
+  { entrypoint: "src/application/issue.ts", distRel: "application/issue.js" },
 ];
+
+function collectJsFiles(dir: string, out: string[] = []): string[] {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) collectJsFiles(full, out);
+    else if (entry.isFile() && entry.name.endsWith(".js")) out.push(full);
+  }
+  return out.sort();
+}
 
 /** see packages/engine/scripts/debug-esm.ts — resolve the graph's CommonJS
  * nodes to their ESM builds. */
@@ -56,19 +73,35 @@ const esmAliasPlugin: Bun.BunPlugin = {
   },
 };
 
-for (const { entrypoint, name } of ENTRIES) {
-  const result = await Bun.build({
-    entrypoints: [join(PACKAGE_ROOT, entrypoint)],
-    target: "node",
-    outdir: DIST,
-    naming: { entry: name },
-    plugins: [esmAliasPlugin],
-  });
-  if (!result.success) {
-    for (const log of result.logs) console.error(log);
-    process.exit(1);
-  }
-  console.log(`  ${name}  ${(result.outputs[0].size / 1024).toFixed(2)} KB`);
+const result = await Bun.build({
+  entrypoints: ENTRY_SPECS.map((spec) => join(PACKAGE_ROOT, spec.entrypoint)),
+  root: join(PACKAGE_ROOT, "src"),
+  outdir: DIST,
+  target: "node",
+  format: "esm",
+  splitting: true,
+  naming: {
+    entry: "[dir]/[name].js",
+    chunk: "chunks/[name]-[hash].js",
+  },
+  plugins: [esmAliasPlugin],
+});
+if (!result.success) {
+  for (const log of result.logs) console.error(log);
+  process.exit(1);
+}
+
+const rawIndexArtifact = join(DIST, "index.js");
+const engineArtifact = join(DIST, "engine.js");
+if (!existsSync(rawIndexArtifact)) {
+  console.error("dist/index.js: missing after Bun.build (needed for rename to dist/engine.js)");
+  process.exit(1);
+}
+renameSync(rawIndexArtifact, engineArtifact);
+
+for (const output of result.outputs) {
+  const rel = output.path === rawIndexArtifact ? "engine.js" : relative(DIST, output.path);
+  console.log(`  ${rel}  ${(output.size / 1024).toFixed(2)} KB`);
 }
 
 /** Failures of the interop-free invariant, each with its measurement. */
@@ -76,40 +109,37 @@ const violations: string[] = [];
 /** Scratch dir for the probe copies; never inside `dist/`, removed either way. */
 const probeDir = mkdtempSync(join(tmpdir(), "mstar-engine-dist-probe-"));
 try {
-  /** `[artifact name, scratch copy path]` for every artifact that built. */
-  const probes: Array<[string, string]> = [];
-  for (const { name } of ENTRIES) {
-    const artifact = join(DIST, name);
-    if (!existsSync(artifact)) {
-      violations.push(`${name}: missing (the build must produce it)`);
-      continue;
+  for (const { distRel } of ENTRY_SPECS) {
+    if (!existsSync(join(DIST, distRel))) {
+      violations.push(`${distRel}: missing (the build must produce it)`);
     }
+  }
+  const distJsFiles = collectJsFiles(DIST);
+  for (const artifact of distJsFiles) {
+    const rel = relative(DIST, artifact);
     const source = readFileSync(artifact, "utf8");
     for (const token of ["__require(", "__commonJS("]) {
       const count = source.split("\n").filter((line) => line.includes(token)).length;
-      if (count > 0) violations.push(`${name}: ${count}x ${token}`);
+      if (count > 0) violations.push(`${rel}: ${count}x ${token}`);
     }
-    // The invariant is a property of initialization, not of call shape: force
-    // every `import.meta.url` to `undefined` (what a runtime without it sees)
-    // in a scratch copy. All copies are written before the first import — bun's
-    // resolver does not reliably see a sibling written into the probe dir
-    // afterwards, reporting a false resolution failure.
-    const probe = join(probeDir, name);
+    const probe = join(probeDir, rel);
+    mkdirSync(dirname(probe), { recursive: true });
     writeFileSync(probe, source.replaceAll("import.meta.url", "undefined"));
-    probes.push([name, probe]);
   }
-  for (const [name, probe] of probes) {
-    // Whatever the artifact evaluates at initialization throws here: the
-    // interop banner, a module-scope binding, and a module-scope *immediately
-    // invoked* acquisition alike. A deferred, function-scoped acquisition
-    // never runs during import and stays permitted. The specifier is a runtime
-    // scratch path, so this cannot be a static import.
+  for (const { distRel } of ENTRY_SPECS) {
+    const probe = join(probeDir, distRel);
+    if (!existsSync(probe)) continue;
     try {
       const probeModule: object = await import(pathToFileURL(probe).href);
-      console.log(`  ${name}  probe ok: imports without import.meta.url, ${Object.keys(probeModule).length} exports`);
+      const exportCount = Object.keys(probeModule).length;
+      if (exportCount === 0) {
+        violations.push(`${distRel}: imported without import.meta.url but exported 0 symbols`);
+      } else {
+        console.log(`  ${distRel}  probe ok: imports without import.meta.url, ${exportCount} exports`);
+      }
     } catch (error) {
       violations.push(
-        `${name}: throws at initialization without import.meta.url — ` +
+        `${distRel}: throws at initialization without import.meta.url — ` +
           `${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`,
       );
     }

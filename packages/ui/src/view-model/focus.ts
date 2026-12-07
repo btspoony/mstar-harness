@@ -35,7 +35,11 @@ import {
   type MilestoneRow,
   type ResidualModel,
 } from "./overview.ts";
-import type { IterationGateStep, OverviewDTO, WorkflowDTO } from "@mstar-harness/engine";
+import type {
+  IterationGateStep,
+  OverviewDTO,
+  WorkflowDTO,
+} from "@mstar-harness/engine/application";
 
 /** The session's delivery position, or the explicit "no iteration" arm. */
 export type DeliveryLine =

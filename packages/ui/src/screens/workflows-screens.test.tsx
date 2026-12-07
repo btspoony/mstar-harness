@@ -12,7 +12,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { WorkflowDTO, WorkflowListDTO } from "@mstar-harness/engine";
+import type { WorkflowDTO, WorkflowListDTO } from "@mstar-harness/engine/application";
 
 import { workflowDetailModel, workflowListModel } from "../view-model/workflows.ts";
 import { Workflows, type WorkflowsCopy } from "./Workflows.tsx";

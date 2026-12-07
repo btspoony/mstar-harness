@@ -22,7 +22,7 @@
  */
 
 import type { ConnectionRpcResult } from '@deepseek-ai/dsh-client-connection/client'
-import type { ReadEnvelope } from '@mstar-harness/engine'
+import type { ReadEnvelope } from '@mstar-harness/engine/application'
 import type { PanelSnapshotRead } from '../../panel/panel-snapshot.ts'
 import type { DashboardViewRead } from '../../panel/panel-snapshot-endpoint.ts'
 import {

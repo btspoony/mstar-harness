@@ -18,7 +18,8 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import * as engine from "@mstar-harness/engine";
+import * as engineKernel from "@mstar-harness/engine/kernel";
+import * as engineApplication from "@mstar-harness/engine/application";
 
 /** Ambient MSTAR_HARNESS_DIR would redirect every `.mstar` fixture — pinned out. */
 const ENV_KEY = "MSTAR_HARNESS_DIR";
@@ -41,7 +42,7 @@ afterEach(() => {
 const validRegister = { entries: {} };
 /** Below every Node floor this product declares, so the REAL assertion refuses. */
 const belowFloor = "0.0.0";
-const declaredNodeFloor = engine.readDeclaredNodeFloor();
+const declaredNodeFloor = engineKernel.readDeclaredNodeFloor();
 /** Store reads the plugin performs below the floor: must stay at zero. */
 let storeReads = 0;
 
@@ -55,7 +56,7 @@ async function makeActiveHarnessProject(): Promise<{ harness: string; registerPa
   mkdirSync(join(harness, "projects", "_default"), { recursive: true });
   // REAL active store through the engine's own initializer — built BEFORE the
   // detection stub exists, since the engine's floor assertion gates it too.
-  const handle = await engine.initializeStore({ harnessDir: harness });
+  const handle = await engineKernel.initializeStore({ harnessDir: harness });
   handle.close();
   return { harness, registerPath: join(harness, "projects", "_default", "residuals.json") };
 }
@@ -68,11 +69,20 @@ const fixture = await makeActiveHarnessProject();
 /** Captured BEFORE the override: Bun 1.4.4's `mock.restore()` does not drop a
  * `mock.module` replacement, so teardown re-registers this snapshot — otherwise
  * the stub leaks into every later file of the package's one-process `bun test`. */
-const realEngine = { ...engine };
+const realEngineKernel = { ...engineKernel };
+const realEngineApplication = { ...engineApplication };
 
-mock.module("@mstar-harness/engine", () => ({
-  ...engine,
+mock.module("@mstar-harness/engine/kernel", () => ({
+  ...engineKernel,
   detectStoreRuntime: () => ({ isBun: false, version: belowFloor }),
+}));
+
+mock.module("@mstar-harness/engine/application", () => ({
+  ...engineApplication,
+  resolveExecutionReadRoute: async () => {
+    storeReads += 1;
+    throw new Error("resolveExecutionReadRoute was reached below the runtime floor");
+  },
   withStoreRead: async () => {
     storeReads += 1;
     throw new Error("withStoreRead was reached below the runtime floor");
@@ -85,14 +95,15 @@ const { validateStatusWrite } = await import("../src/mstar.js");
 
 afterAll(() => {
   mock.restore();
-  mock.module("@mstar-harness/engine", () => realEngine);
+  mock.module("@mstar-harness/engine/kernel", () => realEngineKernel);
+  mock.module("@mstar-harness/engine/application", () => realEngineApplication);
 });
 
 describe("opencode runtime floor — below the declared Node floor", () => {
   test("refuses the register write before reading the store", async () => {
     let thrown: { code?: string; message: string } | null = null;
     try {
-      engine.assertStoreRuntimeSupported({ isBun: false, version: belowFloor });
+      engineKernel.assertStoreRuntimeSupported({ isBun: false, version: belowFloor });
     } catch (error) {
       thrown = error as { code?: string; message: string };
     }

@@ -15,7 +15,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { commentMask } from "./ascii-literal-utils.ts";
-import { commentMask as engineCommentMask } from "../packages/engine/src/comment-scan.ts";
+import { commentMask as engineCommentMask } from "../packages/engine/src/domains/lint/comment-scan.ts";
 
 describe("commentMask — one implementation", () => {
   test("this module re-exports the engine tokenizer, not a copy", () => {

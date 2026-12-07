@@ -39,15 +39,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { zod } from "@oh-my-pi/pi-coding-agent";
 import type { ExtensionAPI, ExtensionContext, SessionEntry } from "@oh-my-pi/pi-coding-agent";
+import { initializeStore, resolveHarnessDir } from "@mstar-harness/engine/kernel";
 import {
   bindExecutionSession,
   createExecutionWorkflow,
-  ensureCollaborationAuthority,
-  initializeStore,
   readExecutionAuthority,
-  resolveHarnessDir,
-} from "@mstar-harness/engine";
-import type { ExecutionCaller, ExecutionContext, ExecutionSessionRef } from "@mstar-harness/engine";
+} from "@mstar-harness/engine/workflow";
+import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
+import type {
+  ExecutionCaller,
+  ExecutionContext,
+  ExecutionSessionRef,
+} from "@mstar-harness/engine/kernel";
 import { inspectPhase1Readiness, reserveHandoffBinding } from "../src/model-handoff-readiness";
 import type { HandoffBinding, Phase1CompletionInput } from "../src/model-handoff-readiness";
 import { executionBindingOf } from "../src/coordinator-identity";

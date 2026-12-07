@@ -3,14 +3,14 @@ import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'bun:test'
-import {
-  createExecutionWorkflow,
-  ensureCollaborationAuthority,
-  initializeStore,
-  openStore,
-  readExecutionState,
-} from '@mstar-harness/engine'
-import type { ExecutionCaller, ExecutionContext, IntegrationMergeLease } from '@mstar-harness/engine'
+import { initializeStore, openStore } from '@mstar-harness/engine/kernel'
+import { createExecutionWorkflow, readExecutionState } from '@mstar-harness/engine/workflow'
+import { ensureCollaborationAuthority } from '@mstar-harness/engine/application'
+import type {
+  ExecutionCaller,
+  ExecutionContext,
+  IntegrationMergeLease,
+} from '@mstar-harness/engine/kernel'
 import type { ToolExecution, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
 import { buildCatalogPayloadWithStore } from '../src/gates/catalog.ts'
 import { ENGINE_STATUS_CONTEXT_NAME } from '../src/gates/system-prompt.ts'

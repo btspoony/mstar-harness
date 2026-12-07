@@ -9,8 +9,13 @@
  *
  * No barrel: importers name this module by explicit relative path.
  */
-import { assignmentBranchFormsOf, executionModeToN, parseAssignmentFieldsFromFrontmatter } from '@mstar-harness/engine'
-import type { AssignmentSourceResult, FrontmatterEntry, ValidationResult } from '@mstar-harness/engine'
+import {
+  assignmentBranchFormsOf,
+  executionModeToN,
+  parseAssignmentFieldsFromFrontmatter,
+} from '@mstar-harness/engine/workflow'
+import type { FrontmatterEntry, ValidationResult } from '@mstar-harness/engine/kernel'
+import type { AssignmentSourceResult } from '@mstar-harness/engine/workflow'
 import { resolve } from 'node:path'
 import { asRecord } from './_shared.ts'
 import { activeRowsOf, readExecutionWorkflowSource } from './workflow-selection.ts'

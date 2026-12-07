@@ -8,29 +8,31 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, sep } from "node:path";
 import {
-  PlanPathError,
   canonicalizeNearestExisting,
+  readMainWorktree,
+  resolveHarnessDir,
+  resolveIterationDir,
+  resolvePlanDir,
+  resolveWorkflowDir,
+} from "@mstar-harness/engine/kernel";
+import {
+  PlanPathError,
   executionContextFor,
   isDistinctCheckout,
   parseCompassFrontmatter,
   probeCheckoutRoot,
   readExecutionAuthority,
-  readMainWorktree,
-  resolveHarnessDir,
-  resolveIterationDir,
-  resolvePlanDir,
   resolveRegisteredPlanFile,
   resumeExecutionSession,
-  resolveWorkflowDir,
   validateCompassFrontmatter,
-} from "@mstar-harness/engine";
+} from "@mstar-harness/engine/workflow";
+import type { ExecutionIdentity } from "@mstar-harness/engine/kernel";
 import type {
   ExecutionBinding,
-  ExecutionIdentity,
   ExecutionPlanView,
   ExecutionRead,
   ExecutionState,
-} from "@mstar-harness/engine";
+} from "@mstar-harness/engine/workflow";
 // The one reviewed host-side constructor of the §3.1 binding value a durable
 // record persists (coordinator-identity.ts). E1 reuses it instead of declaring a
 // second constructor for the same value.

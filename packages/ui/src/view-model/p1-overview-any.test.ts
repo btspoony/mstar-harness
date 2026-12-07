@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import { issueQuery, parseIssueQuery } from "./issues";
 import { overviewModel } from "./overview";
-import type { OverviewDTO } from "@mstar-harness/engine";
+import type { OverviewDTO } from "@mstar-harness/engine/application";
 
 const projection = { generation: 3, freshness: "current" as const, builtAt: null, checkedAt: "", diagnostics: [] };
 
