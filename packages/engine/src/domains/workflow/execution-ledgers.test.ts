@@ -54,7 +54,6 @@ import {
   workflowNotesLedgerPath,
   type WorkflowNote,
 } from "./execution-ledgers.js";
-import { sha256Bytes } from "../../kernel/coordination-primitives.js";
 import {
   bindExecutionSession,
   createExecutionWorkflow,

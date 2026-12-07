@@ -2345,7 +2345,7 @@ describe("execution-session: \u00A72.3 coordinator binding and the plan read", (
   test("serves a plan only to the caller that holds the coordinator session", async () => {
     const shared = "host-shared";
     const fixture = await createdWorkflow("session-read-scope", shared);
-    const { context, storeId, epoch, workflowToken, planTokens } = fixture;
+    const { context, storeId, workflowToken, planTokens } = fixture;
     const coordinator = sessionCaller("wf-1", shared);
     const bound = await bindExecutionSession(domainContext(context, coordinator), sessionBind("wf-1", workflowToken, "bind-read"));
     const read = (caller: ExecutionCaller, session: ExecutionSessionRef, planId: string) =>

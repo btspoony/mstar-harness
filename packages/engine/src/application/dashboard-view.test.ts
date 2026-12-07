@@ -384,10 +384,6 @@ const GATE_CASES: ReadonlyArray<{
   { iterationId: "iter-done", status: "completed", startDate: "2026-09-05", endDate: "2026-09-25", planStatus: "InProgress", gateStep: 4 },
 ];
 
-function operation(operationId: string): { actor: string; operationId: string } {
-  return { actor: "project-manager", operationId };
-}
-
 function compassDoc(entry: { iterationId: string; status: string; startDate: string; endDate?: string; plans?: string[] }): string {
   const plans = entry.plans ?? [];
   return [
