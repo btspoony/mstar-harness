@@ -78,10 +78,14 @@ function runProcess(file: string, args: readonly string[], cwd: string, timeoutM
         termination = "windows-tree";
       } catch {
         termination = child.kill("SIGKILL") ? "direct-child" : "none";
+        cleanupUnknown = true;
       }
     } else {
       try { process.kill(-child.pid, "SIGKILL"); termination = "process-group"; }
-      catch { termination = child.kill("SIGKILL") ? "direct-child" : "none"; }
+      catch {
+        termination = child.kill("SIGKILL") ? "direct-child" : "none";
+        cleanupUnknown = true;
+      }
     }
   };
   const finish = (status: number | null, sig: string | null, error?: string): void => {
@@ -162,6 +166,11 @@ function outputTail(output: string): string {
   return trimmed.length > OUTPUT_TAIL ? `...${trimmed.slice(-OUTPUT_TAIL)}` : trimmed;
 }
 
+/** Quote a path for a recovery command line; a shell metacharacter must not split it. */
+function shellQuote(value: string): string {
+  return /^[A-Za-z0-9_@%+,./:=-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
+}
+
 /** Validate only the delivered PR head tree; intermediate commits are not publication gates. */
 export async function deliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTreeOptions = {}): Promise<GateResult> {
   return deliveryTreeCheckWithPlatform(input, opts, process.platform);
@@ -178,9 +187,10 @@ export async function deliveryTreeCheckWithPlatform(input: DeliveryTreeInput, op
       return gate([...base, violation("worktree.delivery.cleanup-failed", error.message, error.recovery)]);
     }
     if (error instanceof DeliveryCleanupCancelled) {
-      return gate(error.outcome.length > 0
+      const base = error.outcome.some((item) => item.code === "worktree.delivery.cancelled")
         ? error.outcome
-        : [violation("worktree.delivery.cancelled", "the final-tree delivery check was cancelled", "Rerun the final-tree check when the invocation is not being cancelled.")]);
+        : [...error.outcome, violation("worktree.delivery.cancelled", "the final-tree delivery check was cancelled", "Rerun the final-tree check when the invocation is not being cancelled.")];
+      return gate(base);
     }
     if (error instanceof DeliveryCleanupError) {
       return gate([...error.outcome, violation("worktree.delivery.cleanup-failed", error.message, error.recovery)]);
@@ -207,7 +217,7 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
     return gate([violation("worktree.delivery.repo-invalid", `repo "${repo}" does not exist or cannot be inspected`, "Pass an existing absolute Git checkout directory.")]);
   }
   if (!stat.isDirectory()) return gate([violation("worktree.delivery.repo-invalid", `repo "${repo}" is not a directory`, "Pass an existing absolute Git checkout directory.")]);
-  if (testCommand === "" || testCommand.includes("\u0000")) {
+  if (testCommand.trim() === "" || testCommand.includes("\u0000")) {
     return gate([violation("worktree.delivery.test-command-invalid", "testCommand is empty or contains NUL", "Pass one shell command that installs dependencies, builds, and runs the scoped tests for the final PR tree.")]);
   }
   if (signal?.aborted) return gate([cancelled()]);
@@ -229,6 +239,20 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
   try {
     addAttempted = true;
     const added = await git(gitPath, repo, env, ["worktree", "add", "--detach", checkout, headSha], signal);
+    if (added.cleanupUnknown) {
+      preserveCheckout = true;
+      outcome = added.status !== 0 || added.timedOut || added.overflowed
+        ? [signal?.aborted ? cancelled() : violation("worktree.delivery.checkout-failed", `cannot check out final head ${headSha.slice(0, 12)}: ${added.stderr.trim() || added.error || "worktree add failed"}`, "Verify the final head can be checked out in a detached worktree, then rerun.")]
+        : [];
+      return gate([
+        ...outcome,
+        violation(
+          "worktree.delivery.cleanup-failed",
+          `worktree add ended after its leader exited, so process-group cleanup is unproven; temporary checkout ${checkout} was preserved`,
+          `Inspect and terminate any surviving processes of worktree add manually, then run git -C ${shellQuote(repo)} worktree remove --force ${shellQuote(checkout)} and delete ${shellQuote(temp)}. This check never signals a possibly reused process group.`,
+        ),
+      ]);
+    }
     if (added.status !== 0 || added.timedOut || added.overflowed) {
       outcome = [signal?.aborted ? cancelled() : violation("worktree.delivery.checkout-failed", `cannot check out final head ${headSha.slice(0, 12)}: ${added.stderr.trim() || added.error || "worktree add failed"}`, "Verify the final head can be checked out in a detached worktree, then rerun.")];
       return gate(outcome);
@@ -254,7 +278,7 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
         violation(
           "worktree.delivery.cleanup-failed",
           `final command ended after its leader exited, so process-group cleanup is unproven; temporary checkout ${checkout} was preserved`,
-          `Inspect and terminate any surviving processes of the final command manually, then run git -C ${repo} worktree remove --force ${checkout} and delete ${temp}. This check never signals a possibly reused process group.`,
+          `Inspect and terminate any surviving processes of the final command manually, then run git -C ${shellQuote(repo)} worktree remove --force ${shellQuote(checkout)} and delete ${shellQuote(temp)}. This check never signals a possibly reused process group.`,
         ),
       ]);
     }
@@ -282,7 +306,7 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
             violation(
               "worktree.delivery.cleanup-failed",
               `final command ended but process group ${run.processGroup} still has live members; temporary checkout ${checkout} was preserved`,
-              `Inspect processes in group ${run.processGroup} and terminate them manually, then run git -C ${repo} worktree remove --force ${checkout} and delete ${temp}. This check never signals a possibly recycled process group.`,
+              `Inspect processes in group ${run.processGroup} and terminate them manually, then run git -C ${shellQuote(repo)} worktree remove --force ${shellQuote(checkout)} and delete ${shellQuote(temp)}. This check never signals a possibly recycled process group.`,
             ),
           ]);
         }
@@ -312,11 +336,11 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
           ? `temporary checkout ${checkout} still exists`
           : `temporary checkout ${checkout} is no longer on disk but Git may still register it`;
         const preserved = checkoutExists
-          ? `The directory ${checkout} and ${temp} were preserved.`
-          : `Delete ${temp} if it remains.`;
+          ? `The directory ${shellQuote(checkout)} and ${shellQuote(temp)} were preserved.`
+          : `Delete ${shellQuote(temp)} if it remains.`;
         throw new DeliveryCleanupError(
           `${state} under ${root}; remove did not complete: ${detail}`,
-          `Run git -C ${repo} worktree remove --force ${checkout}; if the directory is already gone or locked, run git -C ${repo} worktree unlock ${checkout} followed by git -C ${repo} worktree prune. ${preserved} Then rerun.`,
+          `Run git -C ${shellQuote(repo)} worktree remove --force ${shellQuote(checkout)}; if the directory is already gone or locked, run git -C ${shellQuote(repo)} worktree unlock ${shellQuote(checkout)} followed by git -C ${shellQuote(repo)} worktree prune. ${preserved} Then rerun.`,
           outcome,
         );
       }
@@ -326,7 +350,7 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
       if (addAttempted && !registrationKnown) {
         throw new DeliveryCleanupUnknownCancelled(
           `The final-tree check was cancelled and temporary checkout ${checkout} under ${root} may still be registered because the registration probe failed${registrationDetail === "" ? "" : `: ${registrationDetail}`}.`,
-          `Inspect git -C ${repo} worktree list --porcelain. If ${checkout} is registered, remove it with git -C ${repo} worktree remove --force ${checkout}; otherwise run git -C ${repo} worktree prune. Delete ${temp} if it remains, then rerun.`,
+          `Inspect git -C ${shellQuote(repo)} worktree list --porcelain. If ${shellQuote(checkout)} is registered, remove it with git -C ${shellQuote(repo)} worktree remove --force ${shellQuote(checkout)}; otherwise run git -C ${shellQuote(repo)} worktree prune. Delete ${shellQuote(temp)} if it remains, then rerun.`,
           outcome,
         );
       }
@@ -335,7 +359,7 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
     if (addAttempted && !registrationKnown) {
       throw new DeliveryCleanupError(
         `cannot determine whether temporary checkout ${checkout} under ${root} is still registered${registrationDetail === "" ? "" : `: ${registrationDetail}`}`,
-        `Inspect git -C ${repo} worktree list --porcelain. If ${checkout} is registered, remove it with git -C ${repo} worktree remove --force ${checkout}; otherwise run git -C ${repo} worktree prune. Delete ${temp} if it remains, then rerun.`,
+        `Inspect git -C ${shellQuote(repo)} worktree list --porcelain. If ${shellQuote(checkout)} is registered, remove it with git -C ${shellQuote(repo)} worktree remove --force ${shellQuote(checkout)}; otherwise run git -C ${shellQuote(repo)} worktree prune. Delete ${shellQuote(temp)} if it remains, then rerun.`,
         outcome,
       );
     }
