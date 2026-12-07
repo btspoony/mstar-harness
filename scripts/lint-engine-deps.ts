@@ -450,7 +450,10 @@ function scanRootBarrelImports(repoRoot: string): RootBarrelFinding[] {
       ) {
         const cleanSpec = imp.specifier.split(/[?#]/)[0];
         const normalized = posix.normalize(posix.join(posix.dirname(relFile), cleanSpec));
-        if (/^packages\/engine\/src\/(?:index|audit)(?:\.[cm]?[jt]s)?$/.test(normalized)) {
+        // see packages/engine/package.json — a directory spelling (`..` from a
+        // subdirectory, or `../../src`) names the same retired entry as an
+        // explicit `index`/`audit` file.
+        if (/^packages\/engine\/src(?:\/(?:index|audit))?(?:\.[cm]?[jt]s)?$/.test(normalized)) {
           findings.push({
             file: relFile,
             line: imp.line,

@@ -425,6 +425,26 @@ describe("analyzeEngineDeps — layer rules and SCC detection", () => {
       },
     );
   });
+
+  test("rejects a directory spelling of the retired root from a colocated test", () => {
+    withTempRepo(
+      {
+        "packages/engine/src/application/issue.ts": "export const issue = 1;\n",
+        "packages/engine/src/application/issue.test.ts":
+          'import { issue } from ".."; export const c = issue;\n',
+        "packages/engine/test/case.ts": 'import { issue } from "../src"; export const c = issue;\n',
+      },
+      (root) => {
+        const report = analyzeEngineDeps(root);
+        expect(report.violations.filter((v) => v.kind === "root-barrel-import").map((v) => [v.file, v.specifier])).toEqual([
+          ["packages/engine/src/application/issue.test.ts", ".."],
+          ["packages/engine/test/case.ts", "../src"],
+        ]);
+        // see packages/engine/package.json — test files stay out of the production graph.
+        expect(report.engineFileCount).toBe(1);
+      },
+    );
+  });
 });
 
 describe("lint-engine-deps CLI", () => {
