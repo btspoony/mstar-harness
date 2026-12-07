@@ -569,7 +569,7 @@ describe("mstar worktree check — final PR tree (--delivery-check)", () => {
       const { repo, base } = boundaryFixture(root);
       commitFiles(repo, { "ready.txt": "red\n" }, "intermediate red");
       commitFiles(repo, { "ready.txt": "green\n" }, "final green");
-      const result = runCli(["worktree", "check", "--delivery-check", JSON.stringify({ repo, head: "HEAD", testCommand: "test -f ready.txt" })]);
+      const result = runCli(["worktree", "check", "--delivery-check", JSON.stringify({ repo, head: "HEAD", testCommand: "test \"$(cat ready.txt)\" = green" })]);
       const output = expectOutput(result, "ok", "worktree.check.ok", 0);
       expect(output.data?.violations).toEqual([]);
       expect(base).not.toBe(git(["rev-parse", "HEAD"], repo));
