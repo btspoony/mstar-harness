@@ -1,9 +1,11 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { deliveryTreeCheck, deliveryTreeCheckWithPlatform, type DeliveryTreeInput } from "../src/domains/workflow/delivery-check.js";
+import { setDeliveryCommandSpawnForTest, type DeliveryCommandSpawn } from "../src/domains/workflow/delivery-command-spawn.js";
 import type { GateResult } from "../src/kernel/core.js";
 
 function git(args: string[], cwd: string): string {
@@ -50,6 +52,22 @@ function fakeGit(root: string, body: string): string {
   writeFileSync(wrapper, `#!/bin/sh\nREAL=${JSON.stringify(realGit)}\n${body}\nexec "$REAL" "$@"\n`, { mode: 0o755 });
   chmodSync(wrapper, 0o755);
   return wrapper;
+}
+
+class FakeCommandChild extends EventEmitter {
+  pid = 4242;
+  exitCode: number | null = null;
+  signalCode: NodeJS.Signals | null = null;
+  stdout = Object.assign(new EventEmitter(), { destroy(): void {} });
+  stderr = Object.assign(new EventEmitter(), { destroy(): void {} });
+  kill(): boolean { return true; }
+}
+
+function fakeCommandBoundary(): { spawn: DeliveryCommandSpawn; child: FakeCommandChild; started: Promise<void> } {
+  const child = new FakeCommandChild();
+  const { promise, resolve } = Promise.withResolvers<void>();
+  const spawn = (() => { resolve(); return child; }) as unknown as DeliveryCommandSpawn;
+  return { spawn, child, started: promise };
 }
 
 
@@ -480,32 +498,34 @@ describe("deliveryTreeCheck", () => {
     }
   });
 
-  test("cancellation with unknown registration discloses cancelled and cleanup-failed", { timeout: 60_000 }, async () => {
-    const root = mkdtempSync(join(tmpdir(), "delivery-tree-cancel-list-failure-"));
+  test("cancellation after the final command leader exited discloses cancelled and manual cleanup", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-leader-exited-"));
     try {
       const { repo } = repoFixture(root);
       commit(repo, "ready.txt", "ready\n");
-      const started = join(root, "command-started");
-      const bgPid = join(root, "bg.pid");
-      const gitPath = fakeGit(root, `if [ "$3" = "worktree" ] && [ "$4" = "list" ]; then echo "fatal: list unavailable" >&2; exit 1; fi`);
+      const boundary = fakeCommandBoundary();
       const controller = new AbortController();
+      setDeliveryCommandSpawnForTest(boundary.spawn);
       try {
-        const pending = deliveryTreeCheck(input(repo, `sleep 30 & echo $! > ${JSON.stringify(bgPid)}; : > ${JSON.stringify(started)}; wait`), { gitPath, signal: controller.signal });
-        const deadline = Date.now() + 10_000;
-        while (!existsSync(started)) {
-          if (Date.now() > deadline) throw new Error("final command did not start");
-          await Bun.sleep(5);
-        }
+        const pending = deliveryTreeCheck(input(repo, "true"), { signal: controller.signal });
+        await boundary.started;
+        boundary.child.exitCode = 0;
         controller.abort();
+        boundary.child.emit("close", 0, null);
         const result = await pending;
         expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cancelled", "worktree.delivery.cleanup-failed"]);
-        expect(result.violations[0]?.code).toBe("worktree.delivery.cancelled");
-        expect(["cleanup is unproven", "may still be registered"].some((text) => result.violations[1]?.message.includes(text))).toBe(true);
-        expect(["Inspect and terminate any surviving processes", "Inspect git -C"].some((text) => result.violations[1]?.fix.includes(text))).toBe(true);
-        expect(result.violations[1]?.fix).toContain("worktree remove --force");
-        const pid = Number(readFileSync(bgPid, "utf8").trim());
-        try { process.kill(pid, "SIGKILL"); } catch {}
+        const cleanup = result.violations[1]!;
+        expect(cleanup.message).toContain("ended after its leader exited");
+        const checkout = /temporary checkout (\S+) was preserved/.exec(cleanup.message)?.[1];
+        expect(checkout).toBeDefined();
+        expect(existsSync(checkout!)).toBe(true);
+        expect(cleanup.fix).toContain("Inspect and terminate any surviving processes of the final command manually");
+        expect(cleanup.fix).toContain("worktree remove --force");
+        execFileSync("git", ["-C", repo, "worktree", "remove", "--force", checkout!]);
+        rmSync(dirname(checkout!), { recursive: true, force: true });
+        expect(worktreeCount(repo)).toBe(1);
       } finally {
+        setDeliveryCommandSpawnForTest(undefined);
         controller.abort();
       }
     } finally {

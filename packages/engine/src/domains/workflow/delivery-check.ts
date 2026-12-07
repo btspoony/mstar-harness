@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { GateResult, ValidationResult } from "../../kernel/core.js";
 import { gitProbeTimeoutMs } from "../../kernel/git-probe.js";
+import { deliveryCommandSpawn, type DeliveryCommandSpawn } from "./delivery-command-spawn.js";
 import { shellQuote } from "./worktree.js";
 
 export type DeliveryTreeInput = {
@@ -46,13 +47,13 @@ function gate(violations: ValidationResult[]): GateResult {
   return { ok: violations.length === 0, violations };
 }
 
-function runProcess(file: string, args: readonly string[], cwd: string, timeoutMs: number, env: NodeJS.ProcessEnv, signal?: AbortSignal, shell = false): Promise<RunResult> {
+function runProcess(file: string, args: readonly string[], cwd: string, timeoutMs: number, env: NodeJS.ProcessEnv, signal?: AbortSignal, shell = false, spawnChild: DeliveryCommandSpawn = spawn): Promise<RunResult> {
   const { promise, resolve } = Promise.withResolvers<RunResult>();
   if (signal?.aborted) {
     resolve({ status: null, signal: null, stdout: "", stderr: "", timedOut: false, overflowed: false, cancelled: true, cleanupUnknown: false });
     return promise;
   }
-  const child = spawn(file, [...args], { cwd, env, shell, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawnChild(file, [...args], { cwd, env, shell, detached: true, stdio: ["ignore", "pipe", "pipe"] });
   let stdout = "";
   let stderr = "";
   let bytes = 0;
@@ -250,7 +251,7 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
       outcome = [signal?.aborted ? cancelled() : violation("worktree.delivery.checkout-failed", `cannot check out final head ${headSha.slice(0, 12)}: ${added.stderr.trim() || added.error || "worktree add failed"}`, "Verify the final head can be checked out in a detached worktree, then rerun.")];
       return gate(outcome);
     }
-    const run = await runProcess(testCommand, [], checkout, timeoutMs, env, signal, true);
+    const run = await runProcess(testCommand, [], checkout, timeoutMs, env, signal, true, deliveryCommandSpawn());
     const output = outputTail(run.stdout + run.stderr);
     const commandOutcome = (): ValidationResult[] => {
       const items: ValidationResult[] = [];
