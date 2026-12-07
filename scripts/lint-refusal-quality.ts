@@ -955,10 +955,9 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
   interface ArgvEnv {
     depth: number;
     seen: ReadonlySet<ts.Node>;
-    // A binding whose length was proven non-empty on this path, from a returned
-    // `read.length === 0 ? undefined : read` guard.
+    // see scripts/lint-refusal-quality.test.ts (guarded empty-arm elimination): the path proof tracks a binding returned only when non-empty.
     guarded?: ReadonlySet<string>;
-    // The statusRead value being proven has its empty arm eliminated by that guard.
+    // see scripts/lint-refusal-quality.test.ts (guarded empty-arm elimination): this statusRead value has its empty arm eliminated.
     nonEmptyStatusRead?: boolean;
   }
   const nextProof = (): NextProof => ({ entries: [], defects: [] });
@@ -2026,8 +2025,7 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
       shapeFailures.push(...proof.defects);
       argvEntries.push(...proof.entries);
     }
-    // The statusRead empty arm is reported last: an argv the grammar rejects is the more
-    // specific defect, and a caller can still see the emptiness on the next fix.
+    // see scripts/lint-refusal-quality.test.ts (STATUS_READ_EMPTY precedence): grammar failures remain the first reported defect.
     const failure = shapeFailures.find((defect) => !defect.startsWith(STATUS_READ_EMPTY))
       ?? argvTexts.map((text) => argvViolation(recoveryFailure(text, getGrammar()))).find((value) => value !== undefined)
       ?? argvEntries.map((argv) => argvViolation(argvFailure(argv, getGrammar()))).find((value) => value !== undefined)
