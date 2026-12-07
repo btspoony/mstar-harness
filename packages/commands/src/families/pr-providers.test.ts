@@ -3,10 +3,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 /**
- * The forge defaults are installed lazily, when a command family's execution
- * half first loads. These probes run each scenario in a fresh process because
- * the registry is a module singleton, and each one stays on the PUBLIC PR
- * family surface: registration, then a command's own outcome.
+ * see packages/commands/src/families/pr-providers.ts (ensurePrDefaults) — the
+ * forge defaults are installed lazily, when a command family's execution half
+ * first loads. These probes run each scenario in a fresh process because the
+ * registry is a module singleton, and each one stays on the PUBLIC PR family
+ * surface: registration, then a command's own outcome.
  */
 const FAMILIES = resolve(import.meta.dir);
 
@@ -40,10 +41,10 @@ console.log(pr.reviewPublisherFor("github") ? "present" : "missing", pr.register
   });
 
   test("a custom github provider registered before the first merge-gate load is the one the gate runs", () => {
-    // The override is observable through the command's own outcome: the custom
-    // adapter's head and empty thread set reach the gate's success envelope,
-    // while the built-in GitHub adapter would have called `spawn` (refused by
-    // this fixture) and could not produce that answer.
+    // see packages/commands/src/families/pr.impl.ts (mergeGate): the override is
+    // observable through the command's own outcome — the custom adapter's head
+    // and empty thread set reach the gate's success envelope, while the built-in
+    // GitHub adapter would have called `spawn` (refused by this fixture).
     const out = run(`import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

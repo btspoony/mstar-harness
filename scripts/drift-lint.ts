@@ -827,8 +827,8 @@ export function buildEngineExportNames(root: string, entries: readonly string[] 
         if (exported) engineExports.add(exported);
       }
     }
-    // A local block re-exports this module's own declarations/imports; the
-    // exported name is what a citation may use.
+    // see packages/engine/src/application/dashboard-view.ts (export block): a
+    // local block publishes this module's own names to a citation.
     for (const m of source.matchAll(/export\s+(?:type\s+)?\{([^}]*)\}(?!\s*from\b)/g)) {
       for (const raw of m[1].split(",")) {
         const exported = raw.trim().replace(/^type\s+/, "").split(/\s+as\s+/).pop()?.trim();

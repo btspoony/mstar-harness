@@ -249,7 +249,7 @@ describe("checkEngineCallouts — Guard 1 CLI citation binary-prefix check", () 
   const callout = (body: string) =>
     `> ${ENGINE_CHECK_MARKER} ${body}`;
 
- /** A subpath index; the entries a case does not name export nothing. */
+ /** see scripts/drift-lint.ts (EngineExportIndex) — the entries a case does not name export nothing. */
   const subpathIndex = (bySubpath: Record<string, string[]>) => ({
     union: new Set(Object.values(bySubpath).flat()),
     forSubpath: (subpath: string) => new Set(bySubpath[subpath] ?? []),

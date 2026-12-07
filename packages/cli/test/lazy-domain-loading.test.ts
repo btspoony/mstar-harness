@@ -37,8 +37,9 @@ const DOMAIN_SYMBOLS: Readonly<Record<(typeof FORBIDDEN)[number], readonly strin
   lint: ["validateRoleMapping", "findUnclassifiedComments", "lintIterationCompass"],
 };
 
-/** The lane's home, handed to every child process; Bun caches its own homedir
- * at start, so the fixture is built by a child that also receives it. */
+/** see packages/engine/src/kernel/collaboration-store.ts (homedir) — Bun caches
+ * its own homedir at start, so the fixture is built by a child that also
+ * receives this lane home. */
 const laneHome = join(mkdtempSync(join(tmpdir(), "mstar-lazy-home-")), "home");
 mkdirSync(laneHome, { recursive: true });
 
@@ -91,14 +92,16 @@ function walkJavaScript(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-/** True when `text` DECLARES `symbol` (bundler-suffixed declarations included). */
+/** see packages/engine/test/domain-isolation.test.ts (findForbiddenSymbolMatches) —
+ * the same declaration shape, bundler suffixes included. */
 function declares(text: string, symbol: string): boolean {
   const escaped = symbol.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(`\\b(?:(?:async\\s+)?function(?:\\s*\\*\\s*|\\s+)|(?:class|const|let|var)\\s+)${escaped}(?:\\$\\d+|\\d+)?(?![A-Za-z0-9_$])`).test(text);
 }
 
 /**
- * The domains each engine dist module carries, by symbol ownership: a module is
+ * see packages/engine/test/domain-isolation.test.ts (WORKFLOW_ONLY_SYMBOLS) — the
+ * domains each engine dist module carries, by symbol ownership: a module is
  * marked only when it DECLARES one of that domain's implementation symbols, so
  * the mark follows the implementation wherever the bundler put it — a domain
  * entry that only re-exports carries no mark, and the chunk that holds the code
@@ -157,17 +160,17 @@ function runCli(args: readonly string[], cwd: string, trace: string): Run {
   return { exitCode: proc.exitCode, stdout: proc.stdout.toString(), stderr: proc.stderr.toString(), marks };
 }
 
-/** The domain a mark names. */
+/** see packages/cli/test/lazy-domain-loading.test.ts (runCli) — the mark layout. */
 function markDomain(mark: string): string {
   return mark.split("\t")[0] ?? "";
 }
 
-/** The engine dist module a mark names, relative to `dist/`. */
+/** see packages/cli/test/lazy-domain-loading.test.ts (runCli) — the mark layout. */
 function markModule(mark: string): string {
   return mark.split("\t")[1] ?? "";
 }
 
-/** Marks for one domain outside its own entry file. */
+/** see packages/cli/test/lazy-domain-loading.test.ts (runCli) — the mark layout. */
 function behindEntryMarks(marks: readonly string[], domain: string): string[] {
   return marks.filter((mark) => markDomain(mark) === domain && !markModule(mark).startsWith(`domains/${domain}/`));
 }
@@ -196,7 +199,7 @@ function makeFixtureHarness(root: string): string {
   return root;
 }
 
-/** The fixture initializer, run under the lane home. */
+/** see packages/cli/test/command-adapter.test.ts (cliHarness) — the same store settlement. */
 function setupScript(harness: string): string {
   const kernel = resolve(CLI_ROOT, "..", "engine", "dist", "kernel", "index.js");
   const application = resolve(CLI_ROOT, "..", "engine", "dist", "application", "index.js");
@@ -281,9 +284,9 @@ describe("built CLI domain initialization", () => {
   });
 
   test("a forbidden domain reached indirectly through the application surface is observed", () => {
-    // `planboard check` imports @mstar-harness/engine/application and never a
-    // domain entry: the workflow implementation must still be recorded, through
-    // an application module, proving the probe follows a non-facade path.
+    // see packages/commands/src/families/planboard.ts (checkPlanboard): the
+    // family imports the application surface and no domain entry, so the
+    // workflow implementation is recorded only if the probe follows that path.
     const trace = tracePath();
     const run = runCli(["planboard", "check"], fixtureRoot, trace);
     expect(run.exitCode, `stderr: ${run.stderr}`).toBe(0);
