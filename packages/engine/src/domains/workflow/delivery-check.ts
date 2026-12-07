@@ -166,7 +166,9 @@ function outputTail(output: string): string {
   return trimmed.length > OUTPUT_TAIL ? `...${trimmed.slice(-OUTPUT_TAIL)}` : trimmed;
 }
 
-/** Quote a path for a recovery command line; a shell metacharacter must not split it. */
+/** Quote a path for a recovery command line; a shell metacharacter must not split it.
+ * see packages/engine/src/domains/workflow/worktree.ts (shellQuote)
+ */
 function shellQuote(value: string): string {
   return /^[A-Za-z0-9_@%+,./:=-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
 }
