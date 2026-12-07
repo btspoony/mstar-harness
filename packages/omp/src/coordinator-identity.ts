@@ -6,21 +6,23 @@
  */
 import {
   assertSafeSessionId,
+  validateExecutionIdentity,
+  type ExecutionIdentity,
+  type ActivationAttestation,
+} from "@mstar-harness/engine/kernel";
+import {
   bindExecutionSession,
   executionContextFor,
   readExecutionAuthority,
-  recoverExecutionCoordinator,
-  validateExecutionIdentity,
   type ExecutionBinding,
-  type ExecutionIdentity,
   type ExecutionPlanView,
   type ExecutionRead,
   type ExecutionReceipt,
   type ExecutionSessionRef,
   type ExecutionState,
   type ExecutionToken,
-  type ActivationAttestation,
-} from "@mstar-harness/engine";
+} from "@mstar-harness/engine/workflow";
+import { recoverExecutionCoordinator } from "@mstar-harness/engine/application";
 import { randomUUID } from "node:crypto";
 
 /** The host-owned tool name (the only advertised managed bootstrap route). */
