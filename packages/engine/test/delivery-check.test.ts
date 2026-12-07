@@ -61,6 +61,15 @@ function fakeTaskkill(root: string): { dir: string; log: string } {
   return { dir, log };
 }
 
+function fakePowershell(root: string, body: string): string {
+  const dir = join(root, "ps-bin");
+  mkdirSync(dir);
+  const file = join(dir, "powershell.exe");
+  writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  chmodSync(file, 0o755);
+  return dir;
+}
+
 describe("deliveryTreeCheck", () => {
   test("a red intermediate commit does not block a green final PR tree", async () => {
     const root = mkdtempSync(join(tmpdir(), "delivery-tree-final-only-"));
@@ -357,6 +366,94 @@ describe("deliveryTreeCheck", () => {
     }
   });
 
+  test("Windows normal close with no descendants cleans up", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-win-clean-"));
+    const previousPath = process.env.PATH;
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      const gitBinary = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+      process.env.PATH = fakePowershell(root, "exit 0");
+      const result = await deliveryTreeCheckWithPlatform(input(repo, "true"), { gitPath: gitBinary }, "win32");
+      if (previousPath === undefined) delete process.env.PATH;
+      else process.env.PATH = previousPath;
+      expect(result).toEqual({ ok: true, violations: [] });
+      expect(worktreeCount(repo)).toBe(1);
+    } finally {
+      if (previousPath === undefined) delete process.env.PATH;
+      else process.env.PATH = previousPath;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("Windows normal close with a descendant or failed probe preserves the checkout", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-win-descendant-"));
+    const previousPath = process.env.PATH;
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      const gitBinary = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+      process.env.PATH = fakePowershell(root, "printf '123\\n'");
+      const result = await deliveryTreeCheckWithPlatform(input(repo, "true"), { gitPath: gitBinary }, "win32");
+      expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cleanup-failed"]);
+      const cleanup = result.violations[0];
+      const checkout = /temporary checkout (\S+) was preserved/.exec(cleanup?.message ?? "")?.[1];
+      expect(checkout).toBeDefined();
+      expect(existsSync(checkout!)).toBe(true);
+      execFileSync(gitBinary, ["-C", repo, "worktree", "remove", "--force", checkout!]);
+      rmSync(dirname(checkout!), { recursive: true, force: true });
+    } finally {
+      if (previousPath === undefined) delete process.env.PATH;
+      else process.env.PATH = previousPath;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("Windows descendant probe failure preserves the checkout", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-win-probe-fail-"));
+    const previousPath = process.env.PATH;
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      const gitBinary = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+      process.env.PATH = fakePowershell(root, "exit 1");
+      const result = await deliveryTreeCheckWithPlatform(input(repo, "true"), { gitPath: gitBinary }, "win32");
+      expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cleanup-failed"]);
+      const cleanup = result.violations[0];
+      const checkout = /temporary checkout (\S+) was preserved/.exec(cleanup?.message ?? "")?.[1];
+      expect(checkout).toBeDefined();
+      expect(existsSync(checkout!)).toBe(true);
+      execFileSync(gitBinary, ["-C", repo, "worktree", "remove", "--force", checkout!]);
+      rmSync(dirname(checkout!), { recursive: true, force: true });
+    } finally {
+      if (previousPath === undefined) delete process.env.PATH;
+      else process.env.PATH = previousPath;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("Windows recovery text double-quotes paths with spaces", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-win-quote-"));
+    const previousPath = process.env.PATH;
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      const spaced = `${repo} space`;
+      renameSync(repo, spaced);
+      const gitPath = fakeGit(root, `if [ "$3" = "worktree" ] && [ "$4" = "remove" ]; then echo "fatal: remove denied" >&2; exit 1; fi`);
+      process.env.PATH = fakePowershell(root, "exit 0");
+      const result = await deliveryTreeCheckWithPlatform(input(spaced, "true"), { gitPath }, "win32");
+      expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cleanup-failed"]);
+      const fix = result.violations[0]?.fix ?? "";
+      expect(fix).toContain(`"${spaced}"`);
+      expect(fix).not.toContain(`'${spaced}'`);
+    } finally {
+      if (previousPath === undefined) delete process.env.PATH;
+      else process.env.PATH = previousPath;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("an aborted worktree add with unproven cleanup preserves the checkout", async () => {
     const root = mkdtempSync(join(tmpdir(), "delivery-tree-add-unknown-"));
     try {
@@ -460,6 +557,28 @@ describe("deliveryTreeCheck", () => {
       try {
         const result = await deliveryTreeCheck(input(repo, "exit 1"), { gitPath, signal: controller.signal });
         expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.failed", "worktree.delivery.cancelled"]);
+      } finally {
+        clearInterval(watcher);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a remove failure during cancellation keeps cancelled and cleanup-failed", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-cancel-remove-fail-"));
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      const cleanupStarted = join(root, "cleanup-started");
+      const gitPath = fakeGit(root, `if [ "$3" = "worktree" ] && [ "$4" = "list" ]; then : > ${JSON.stringify(cleanupStarted)}; fi\nif [ "$3" = "worktree" ] && [ "$4" = "remove" ]; then echo "fatal: remove denied" >&2; exit 1; fi`);
+      const controller = new AbortController();
+      const watcher = setInterval(() => {
+        if (existsSync(cleanupStarted)) controller.abort();
+      }, 20);
+      try {
+        const result = await deliveryTreeCheck(input(repo, "exit 1"), { gitPath, signal: controller.signal });
+        expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.failed", "worktree.delivery.cancelled", "worktree.delivery.cleanup-failed"]);
       } finally {
         clearInterval(watcher);
       }
