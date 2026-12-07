@@ -489,11 +489,15 @@ describe("deliveryTreeCheck", () => {
       const bgPid = join(root, "bg.pid");
       const gitPath = fakeGit(root, `if [ "$3" = "worktree" ] && [ "$4" = "list" ]; then echo "fatal: list unavailable" >&2; exit 1; fi`);
       const controller = new AbortController();
-      const watcher = setInterval(() => {
-        if (existsSync(started)) controller.abort();
-      }, 20);
       try {
-        const result = await deliveryTreeCheck(input(repo, `: > ${JSON.stringify(started)}; sleep 2 & echo $! > ${JSON.stringify(bgPid)}`), { gitPath, signal: controller.signal });
+        const pending = deliveryTreeCheck(input(repo, `sleep 30 & echo $! > ${JSON.stringify(bgPid)}; : > ${JSON.stringify(started)}; wait`), { gitPath, signal: controller.signal });
+        const deadline = Date.now() + 10_000;
+        while (!existsSync(started)) {
+          if (Date.now() > deadline) throw new Error("final command did not start");
+          await Bun.sleep(5);
+        }
+        controller.abort();
+        const result = await pending;
         expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cancelled", "worktree.delivery.cleanup-failed"]);
         expect(result.violations[0]?.code).toBe("worktree.delivery.cancelled");
         expect(["cleanup is unproven", "may still be registered"].some((text) => result.violations[1]?.message.includes(text))).toBe(true);
@@ -502,7 +506,7 @@ describe("deliveryTreeCheck", () => {
         const pid = Number(readFileSync(bgPid, "utf8").trim());
         try { process.kill(pid, "SIGKILL"); } catch {}
       } finally {
-        clearInterval(watcher);
+        controller.abort();
       }
     } finally {
       rmSync(root, { recursive: true, force: true });
