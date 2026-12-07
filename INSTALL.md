@@ -384,7 +384,7 @@ Development evidence is the targeted unit/component/integration evidence for the
 
 Use when you cannot run the CLI or need to mirror the same layout by hand.
 
-Supported targets: `opencode`, `cursor`, `codex`, `zcode`, `omp`, `dsh` (via the two `dsh plugin --profile web add` commands — see [dsh](#dsh) above), `agy`. Kimi, StepCode, Devin and Qoder use native plugin installation only (see [Kimi](#kimi), [StepCode](#stepcode), [Devin](#devin) and [Qoder](#qoder)); this CLI has no init or doctor target for them.
+Supported targets: `opencode`, `cursor`, `codex`, `zcode`, `omp`, `dsh` (via the two `dsh plugin --profile web add` commands — see [dsh](#dsh) above), `agy`. Kimi uses Kimi TUI `/plugins install` (see [Kimi](#kimi) above) and supports `doctor --target kimi`. StepCode, Devin and Qoder use native plugin installation only (see [StepCode](#stepcode), [Devin](#devin) and [Qoder](#qoder)); this CLI has no init or doctor target for them.
 
 ### OpenCode
 
