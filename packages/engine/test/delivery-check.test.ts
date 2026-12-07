@@ -233,14 +233,21 @@ describe("deliveryTreeCheck", () => {
     try {
       const { repo } = repoFixture(root);
       commit(repo, "ready.txt", "ready\n");
+      const started = join(root, "started");
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 100);
       try {
-        const result = await deliveryTreeCheck(input(repo, "sleep 2"), { timeoutMs: 30_000, signal: controller.signal });
+        const pending = deliveryTreeCheck(input(repo, `touch ${JSON.stringify(started)}; exec sleep 30`), { timeoutMs: 30_000, signal: controller.signal });
+        const deadline = Date.now() + 10_000;
+        while (!existsSync(started)) {
+          if (Date.now() > deadline) throw new Error("final command did not start");
+          await Bun.sleep(5);
+        }
+        controller.abort();
+        const result = await pending;
         expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cancelled"]);
         expect(worktreeCount(repo)).toBe(1);
       } finally {
-        clearTimeout(timer);
+        controller.abort();
       }
     } finally {
       rmSync(root, { recursive: true, force: true });
