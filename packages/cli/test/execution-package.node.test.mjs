@@ -66,8 +66,9 @@ import { DatabaseSync } from "node:sqlite";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-/* Exercise the built engine through its declared package subpath exports,
- * not source paths, so this remains a package-level regression. */
+/* see docs/specs/architecture/store-authority.md — exercise the built engine
+ * through its declared package subpath exports, not source paths, so this
+ * remains a package-level regression. */
 import { bindExecutionSession, createExecutionWorkflow, encodeExecutionSessionRef, initializeExecutionAuthority, readExecutionAuthority } from "@mstar-harness/engine/workflow";
 import { ensureCollaborationAuthority, mutateExecutionPlan } from "@mstar-harness/engine/application";
 import { initializeStore, serializeExecutionValue } from "@mstar-harness/engine/kernel";

@@ -21,6 +21,7 @@ import {
 } from "./pr-providers.js";
 
 /**
+ * see skills/mstar-audit/references/pr-review.md
  * The execution half of `pr merge-gate`: the forge adapters and the review-qc
  * decision. Only `./pr.js` reaches it, so publishing the catalogue does not
  * initialize `review-qc`. The GitHub adapters register on first load, before
@@ -31,7 +32,7 @@ const id = "pr.merge-gate";
 
 const ok = (data: unknown): CommandEnvelope => ({ version: 1, command: id, status: "ok", code: `${id}.ok`, exitCode: 0, data });
 
-/** why: a caller-correctable input error; `recovery` names the supported retry. */
+/** see skills/mstar-audit/references/pr-review.md — why: a caller-correctable input error; `recovery` names the supported retry. */
 class UsageError extends Error {
   constructor(message: string, readonly diagnostics?: readonly RefusalDiagnostic[], readonly recovery?: string) { super(message); }
 }
@@ -80,7 +81,7 @@ const failure = (error: unknown): CommandEnvelope<never> => {
     });
   }
   if (code === undefined) {
-    // why: the refusal builder admits only usage/refused, and an error envelope
+    // see skills/mstar-audit/references/pr-review.md — why: the refusal builder admits only usage/refused, and an error envelope
     // is returned before the refusal normalizer reads details.recovery — so
     // `message` is the only channel a reader sees here, and details.recovery is
     // a compatibility mirror.
@@ -212,7 +213,7 @@ async function mergeGate(input: Input, context: InvocationContext): Promise<Comm
       details: providerDetails,
       recovery: "The thread payload could not be read. Rerun the scan; if it repeats, verify that the host serving this PR returns reviewThreads. Run mstar pr merge-gate --pr <n> --provider <id>, passing details.provider.",
     });
-    // why: threads are read across several requests, so a head that moves
+    // see skills/mstar-audit/references/pr-review.md — why: threads are read across several requests, so a head that moves
     // mid-scan makes the enumeration — and any waiver bound to it — stale.
     if (pageResult.headRefOid !== head) {
       return refusalEnvelope({

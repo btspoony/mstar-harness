@@ -13,6 +13,7 @@ import type { CommandEnvelope, InvocationContext } from "../types.js";
 import { idFor, type Input, type Verb } from "./audit.js";
 
 /**
+ * see skills/mstar-audit/SKILL.md
  * The engine-reading half of the audit family: findings parsing, the review-qc
  * scaffold/scan/supply-chain calls. Only `./audit.js` reaches it, inside the
  * asynchronous `execute` boundary.
@@ -39,7 +40,7 @@ function parseFindings(text: string): { findings: AuditFinding[]; needsVerificat
   const doc = Array.isArray(data) ? { findings: data } : data;
   if (doc === null || typeof doc !== "object" || !Array.isArray((doc as Record<string, unknown>).findings)) throw new SddScriptError("findings file must be an array or an object with a findings array", 2);
   const raw = doc as Record<string, unknown>;
-  // The report's "considered and rejected" section is author-written: the
+  // see skills/mstar-audit/SKILL.md — The report's "considered and rejected" section is author-written: the
   // scaffold has no input for it, so a key here would be silently dropped.
   if (raw.rejected !== undefined) throw new SddScriptError('findings file key "rejected" is not a scaffold input; write "## Findings considered and rejected" in the report after scaffold', 2);
   const findings = (raw.findings as unknown[]).map((value, index): AuditFinding => {
@@ -127,7 +128,7 @@ export async function executeAudit(verb: Verb, input: Input, context: Invocation
       if (input.date !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(input.date)) throw new SddScriptError("--date must be YYYY-MM-DD", 2);
       if (input.sha !== undefined && !/^[0-9a-f]{7,40}$/.test(input.sha)) throw new SddScriptError("--sha must be a 7-40 char hex commit SHA", 2);
       const dirOverride = input.dir === undefined ? undefined : resolvePath(context.cwd, input.dir);
-      // --dir pins the run dir outright: --level / --round are then ignored
+      // see skills/mstar-audit/SKILL.md — --dir pins the run dir outright: --level / --round are then ignored
       // entirely (not even validated), and the harness review root is only
       // resolved when the engine has to derive the run dir from it; otherwise
       // its parent stands in as a root the engine never reads.
@@ -165,7 +166,7 @@ export async function executeAudit(verb: Verb, input: Input, context: Invocation
       }
       return ok(id, result);
     }
-    // Both verbs take the checkout itself as their subject (`path` defaults to
+    // see skills/mstar-audit/SKILL.md — Both verbs take the checkout itself as their subject (`path` defaults to
     // the invocation directory). On a connection that declared no workspace
     // that directory is the MCP server's launch directory (the HOST's
     // checkout), so the repository is a required, absolute input: scanning or

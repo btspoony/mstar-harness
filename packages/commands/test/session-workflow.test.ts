@@ -125,14 +125,14 @@ describe("session and workflow command families", () => {
     // that named no attestation would let the engine generate that proof from the
     // request's own facts, which is exactly the silent takeover the transition
     // must not perform.
-    // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
+    // see packages/engine/src/application/execution-workflow.ts (recoverExecutionCoordinator)
     const { harness } = await runFixture("recovery-gate", { bind: RUN_HOLDER });
     const holder = executionContextFor(
       { harnessDir: harness },
       { source: "local", sessionId: RUN_HOLDER, workflowId: RUN_WORKFLOW, role: "coordinator" },
     );
     await bindExecutionSession(holder, { workflowId: RUN_WORKFLOW, operationId: "gate-holder-bind" });
-    // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator replaces only the holder it names)
+    // see packages/engine/src/application/execution-workflow.ts (recoverExecutionCoordinator replaces only the holder it names)
     const store = await openStore({ harnessDir: harness }, "write");
     try {
       store.db.prepare("update execution_sessions set state = 'revoked' where workflow_id = ?").run(RUN_WORKFLOW);
@@ -152,7 +152,7 @@ describe("session and workflow command families", () => {
     expect(recovery).toContain("never generates the stop proof");
     expect(refused.next?.[0]).toEqual(expect.arrayContaining(["--attestation", "<absolute-attestation.json>"]));
     // The retry reaches the authority this call resolved, not whatever root the
-    // next process happens to sit in - see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md
+    // next process happens to sit in - see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md
     expect(refused.next?.[0]).toEqual(expect.arrayContaining(["--harness", harness]));
   });
 

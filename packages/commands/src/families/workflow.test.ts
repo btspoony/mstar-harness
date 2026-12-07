@@ -59,7 +59,7 @@ async function harness(prefix = "workflow-family-"): Promise<string> {
   roots.push(root);
   // see packages/commands/src/families/workflow.ts (delivery-worktree resolves the registered branch.base)
   execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root, stdio: ["ignore", "ignore", "ignore"] });
-  // see packages/engine/src/execution-coordination.ts (assertWorkingBranchIsFeature reads the control branch from HEAD)
+  // see packages/engine/src/application/execution-coordination.ts (assertWorkingBranchIsFeature reads the control branch from HEAD)
   execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"], { cwd: root });
   writeFileSync(
     join(root, ".mstarc"),
@@ -131,7 +131,7 @@ function deliverAnchors(harnessDir: string, anchors: { base?: string; work?: str
   }, sessionContext());
 }
 
-/** see packages/engine/src/execution-coordination.ts (collaborationTarget) */
+/** see packages/engine/src/application/execution-coordination.ts (collaborationTarget) */
 async function activateCollaboration(harnessDir: string): Promise<void> {
   const storeContext = { harnessDir };
   const location = resolveCollaborationLocation(storeContext);
@@ -145,7 +145,7 @@ async function activateCollaboration(harnessDir: string): Promise<void> {
   writeCollaborationBinding(storeContext, await readCollaborationAuthority(storeContext));
 }
 
-/** see packages/engine/src/execution-coordination.ts (requireCompletableStatus) */
+/** see packages/engine/src/application/execution-coordination.ts (requireCompletableStatus) */
 async function stepToReview(harnessDir: string, workflow: string): Promise<void> {
   for (const status of ["InProgress", "InReview"] as const) {
     const stepped = await executeCommand("plan.progress", {
@@ -155,7 +155,7 @@ async function stepToReview(harnessDir: string, workflow: string): Promise<void>
   }
 }
 
-/** see packages/engine/src/coordination.ts (planAreaRoots) */
+/** see packages/engine/src/domains/workflow/coordination.ts (planAreaRoots) */
 function writeEvidenceFiles(harnessDir: string): { qc: string; consolidated: string; acceptance: string } {
   const qc = join(harnessDir, "plans", "qc.md");
   const consolidated = join(harnessDir, "plans", "qc-consolidated.md");
@@ -215,7 +215,7 @@ function lifecycle(world: World, status: string): Promise<CommandEnvelope<unknow
   }, world.ctx);
 }
 
-/** see packages/engine/src/workflow.ts (consultDeliveryEvidence reads the completed rows and the registered route) */
+/** see packages/engine/src/domains/workflow/workflow.ts (consultDeliveryEvidence reads the completed rows and the registered route) */
 async function reviewCompleteWorld(): Promise<World> {
   const harnessDir = await harness();
   await activateCollaboration(harnessDir);
@@ -248,7 +248,7 @@ async function reviewCompleteWorld(): Promise<World> {
   return { root, harness: harnessDir, workflow: WORKFLOW, plan: PLAN, ctx };
 }
 
-/** see packages/engine/src/execution-store.ts (execution_workflows / execution_sessions are the header and coordinator rows) */
+/** see packages/engine/src/domains/workflow/execution-store.ts (execution_workflows / execution_sessions are the header and coordinator rows) */
 async function insertWorkflow(
   harnessDir: string,
   state: Record<string, unknown> & { id: string },
@@ -272,7 +272,7 @@ async function insertWorkflow(
   }
 }
 
-/** A plan row as the store holds it; see packages/engine/src/execution-discard.ts (readDiscardRows) */
+/** A plan row as the store holds it; see packages/engine/src/domains/workflow/execution-discard.ts (readDiscardRows) */
 async function insertPlanRow(harnessDir: string, workflow: string, planId: string, status: string): Promise<void> {
   const store = await openStore({ harnessDir }, "write");
   try {
@@ -292,7 +292,7 @@ function writeJson(root: string, name: string, value: unknown): string {
   return file;
 }
 
-/** see packages/engine/src/execution-discard.ts (a prepared composite intent blocks the discard) */
+/** see packages/engine/src/domains/workflow/execution-discard.ts (a prepared composite intent blocks the discard) */
 async function insertPreparedComposite(harnessDir: string, workflow: string, operationId: string): Promise<void> {
   const store = await openStore({ harnessDir }, "write");
   try {
@@ -456,7 +456,7 @@ describe("workflow envelopes carry next", () => {
   test("a completed lifecycle's continuation is a new registration, never a reopen", async () => {
     // A completed id is create-only: reopening it is refused, so the lawful next
     // step registers a replacement under a new id.
-    // see packages/engine/src/execution-store.ts (resolveCreateWorkflow)
+    // see packages/engine/src/domains/workflow/execution-store.ts (resolveCreateWorkflow)
     const harnessDir = await harness();
     const store = await openStore({ harnessDir }, "write");
     try {
@@ -475,19 +475,19 @@ describe("workflow envelopes carry next", () => {
     expect(refused).toMatchObject({ status: "refused", code: "workflow.reopen-completed" });
     const retry = refused.next?.[0] ?? [];
     expect(retry.slice(0, 5)).toEqual(["mstar", "workflow", "register", "--workflow", "<new-workflow-id>"]);
-    // see packages/engine/src/workflow.ts (assertDeliveryRegistrationCoherence)
+    // see packages/engine/src/domains/workflow/workflow.ts (assertDeliveryRegistrationCoherence)
     expect(retry).toEqual(expect.arrayContaining(["--branch-work", "--branch-target", "--completion-policy"]));
     expect(retry.filter((arg) => arg === "--harness")).toHaveLength(1);
   });
 
   test("a completed development lifecycle's replacement restates its route's required anchors", async () => {
-    // see packages/engine/src/workflow.ts (assertDeliveryRegistrationCoherence)
+    // see packages/engine/src/domains/workflow/workflow.ts (assertDeliveryRegistrationCoherence)
     const harnessDir = await harness();
     expect(await register(harnessDir, { base: "main", work: "feature/plan-anchor", target: "main" })).toMatchObject({ status: "ok" });
     await bind(harnessDir);
     const store = await openStore({ harnessDir }, "write");
     try {
-      // see packages/engine/src/execution-store.ts (readExecutionCleanupSnapshots serves the closed header)
+      // see packages/engine/src/domains/workflow/execution-store.ts (readExecutionCleanupSnapshots serves the closed header)
       store.db.prepare("update execution_workflows set state_json = json_set(state_json, '$.status', 'completed', '$.ended_at', '2026-10-01T01:00:00.000Z') where workflow_id = ?").run(WORKFLOW);
     } finally {
       store.close();
@@ -508,7 +508,7 @@ describe("workflow envelopes carry next", () => {
     // Reopening preserves the pre-existing coordinator binding: a different
     // operator's bind is refused against that live holder, so the next step is
     // the audited recovery naming it.
-    // see packages/engine/src/execution-workflow.ts (reopenExecutionWorkflow)
+    // see packages/engine/src/application/execution-workflow.ts (reopenExecutionWorkflow)
     const harnessDir = await harness();
     expect(await register(harnessDir, { base: "main", work: "feature/plan-anchor", target: "main" })).toMatchObject({ status: "ok" });
     await bind(harnessDir);
@@ -529,7 +529,7 @@ describe("workflow envelopes carry next", () => {
     // bind then refuses that revoked row (and the creator fence refuses every
     // other caller), leaving the recovery that names the recorded row as the one
     // step that installs this operator.
-    // see packages/engine/src/execution-store.ts (adoptTerminalWorkflow revokes the holder row)
+    // see packages/engine/src/domains/workflow/execution-store.ts (adoptTerminalWorkflow revokes the holder row)
     const harnessDir = await harness();
     const store = await openStore({ harnessDir }, "write");
     try {
@@ -573,7 +573,7 @@ describe("workflow envelopes carry next", () => {
     // holder's row stays revoked. A later reopen by that active coordinator is a
     // refused reopen of a running lifecycle whose LIVE seat is its own: the
     // revoked predecessor is history, not a replacement to advertise.
-    // see packages/engine/src/execution-store.ts (readInactiveCoordinatorSessions keeps revoked rows)
+    // see packages/engine/src/domains/workflow/execution-store.ts (readInactiveCoordinatorSessions keeps revoked rows)
     const harnessDir = await harness();
     const store = await openStore({ harnessDir }, "write");
     try {
@@ -603,7 +603,7 @@ describe("workflow envelopes carry next", () => {
       workflow: "wf-recovered", reason: "fixture repeat reopen", harness: harnessDir,
     }, { ...context(), sessionId: "recovered-holder" });
     expect(refused).toMatchObject({ status: "refused", code: "workflow.reopen-not-terminal", details: { status: "running" } });
-    // see packages/engine/src/execution-store.ts (readWorkflowView: the ACTIVE session row is the seat):
+    // see packages/engine/src/domains/workflow/execution-store.ts (readWorkflowView: the ACTIVE session row is the seat):
     // the live seat is this caller's, so the repair is the bind replay that
     // resolves the same root; no recovery names the revoked former holder.
     expect(refused.next?.[0]).toEqual(["mstar", "plan", "bind", "--workflow", "wf-recovered", "--harness", harnessDir]);
@@ -649,7 +649,7 @@ describe("workflow envelopes carry next", () => {
     expect(refused).toMatchObject({ status: "refused", code: "workflow.register.title-constraint" });
     // The retry restates this request with the document's own H1, so only the
     // title changes and no document edit is implied.
-    // see packages/engine/src/workflow.ts (derivePlanRegistration)
+    // see packages/engine/src/domains/workflow/workflow.ts (derivePlanRegistration)
     expect(refused.next?.[0]).toEqual([
       "mstar", "workflow", "register", "--workflow", "wf-title-next", "--plan-id", "plan-anchor",
       "--plan-title", "Anchor plan", "--plan-file", "plans/plan-anchor.md", "--delivery-kind", "development",
@@ -661,7 +661,7 @@ describe("workflow envelopes carry next", () => {
   });
 
   test("a title repair also supplies the delivery evidence its kind requires", async () => {
-    // see packages/engine/src/workflow.ts (assertDeliveryRegistrationCoherence)
+    // see packages/engine/src/domains/workflow/workflow.ts (assertDeliveryRegistrationCoherence)
     const harnessDir = await harness();
     const base = {
       workflow: "wf-title-next", planId: "plan-anchor", planTitle: "A title the document does not state",
@@ -684,7 +684,7 @@ describe("workflow envelopes carry next", () => {
   });
 
   test("a close before its rows are Done names the row read the refusal lists", async () => {
-    // see packages/engine/src/execution-workflow.ts (applyLifecycleTransition publishes not_done)
+    // see packages/engine/src/application/execution-workflow.ts (applyLifecycleTransition publishes not_done)
     const harnessDir = await harness();
     expect(await register(harnessDir, { base: "main", work: "feature/plan-anchor", target: "main" })).toMatchObject({ status: "ok" });
     await bind(harnessDir);
@@ -699,7 +699,7 @@ describe("workflow envelopes carry next", () => {
   });
 
   test("an adoption refusal keeps the supplied attestation, so its retry never generates the proof", async () => {
-    // see packages/engine/src/execution-store.ts (adoptTerminalWorkflow: omitted --attestation generates the settlement document)
+    // see packages/engine/src/domains/workflow/execution-store.ts (adoptTerminalWorkflow: omitted --attestation generates the settlement document)
     const harnessDir = await harness();
     const root = dirname(harnessDir);
     const store = await openStore({ harnessDir }, "write");
@@ -744,13 +744,13 @@ describe("workflow envelopes carry next", () => {
     // disposition is the missing report, and recording it as evidence is the
     // continuation. The row is completed through the public verbs so the gate,
     // not the not-Done guard, is the refusal under test.
-    // see packages/engine/src/workflow.ts (consultDeliveryEvidence)
+    // see packages/engine/src/domains/workflow/workflow.ts (consultDeliveryEvidence)
     const harnessDir = await harness();
     await activateCollaboration(harnessDir);
     const root = dirname(harnessDir);
     // The control checkout stays on its default branch; the delivery branch
     // gets its own worktree, which is the checkout plan.complete's Git proof
-    // reads. see packages/engine/src/execution-coordination.ts (assertWorkingBranchIsFeature)
+    // reads. see packages/engine/src/application/execution-coordination.ts (assertWorkingBranchIsFeature)
     const worktree = join(root, "delivery-checkout");
     execFileSync("git", ["worktree", "add", "-q", "-b", "feature/plan-anchor", worktree], { cwd: root });
     expect(await register(harnessDir, { base: "main", work: "feature/plan-anchor", target: "main" })).toMatchObject({ status: "ok" });
@@ -762,7 +762,7 @@ describe("workflow envelopes carry next", () => {
     await stepToReview(harnessDir, WORKFLOW);
     const reviewed = await executeCommand("plan.show", { workflow: WORKFLOW, plan: PLAN, harness: harnessDir }, sessionContext());
     if (reviewed.status !== "ok") throw new Error(`plan show failed: ${JSON.stringify(reviewed)}`);
-    // see packages/engine/src/execution-coordination.ts (deliveryRouteOf)
+    // see packages/engine/src/application/execution-coordination.ts (deliveryRouteOf)
     expect(reviewed.next?.[0]).toEqual(expect.arrayContaining(["mstar", "plan", "complete"]));
     expect(reviewed.next?.[0]).not.toContain("--delivery-base-sha");
     const files = writeEvidenceFiles(harnessDir);
@@ -791,7 +791,7 @@ describe("workflow envelopes carry next", () => {
     // replacement workflow. Registration enforces the policy today, so the
     // fixture registers one legally and then strips the header field to stand
     // for a workflow registered before that enforcement.
-    // see packages/engine/src/workflow.ts (consultDeliveryEvidence)
+    // see packages/engine/src/domains/workflow/workflow.ts (consultDeliveryEvidence)
     const harnessDir = await harness();
     await activateCollaboration(harnessDir);
     const registered = await executeCommand("workflow.register", {
@@ -833,7 +833,7 @@ describe("workflow envelopes carry next", () => {
   test("a refused reopen attestation names the same verb without --attestation", async () => {
     // The engine refuses a SUPPLIED document on its version before anything
     // else, and the verb's own generated document is the supported recovery.
-    // see packages/engine/src/store-activation.ts (attestationHeader)
+    // see packages/engine/src/application/store-activation.ts (attestationHeader)
     const harnessDir = await harness();
     expect(await register(harnessDir, { base: "main", work: "feature/plan-anchor", target: "main" })).toMatchObject({ status: "ok" });
     await bind(harnessDir);
@@ -858,7 +858,7 @@ describe("workflow envelopes carry next", () => {
       workflow: WORKFLOW, status: "failed", reason: "fixture terminal", harness: harnessDir,
     }, sessionContext());
     expect(closed).toMatchObject({ status: "ok" });
-    // see packages/engine/src/execution-store.ts (the terminal projection serves a closed header)
+    // see packages/engine/src/domains/workflow/execution-store.ts (the terminal projection serves a closed header)
     expect(closed.next?.[0]).toEqual(["mstar", "workflow", "reopen", "--workflow", WORKFLOW, "--reason", "<text>", "--harness", harnessDir]);
 
     const authority = await readExecutionAuthority({ harnessDir });
@@ -877,7 +877,7 @@ describe("workflow envelopes carry next", () => {
       workflow: WORKFLOW, reason: "fixture stale reopen", harness: harnessDir, expect: terminalToken, operation: "reopen-stale",
     }, sessionContext());
     expect(stale).toMatchObject({ status: "refused", code: "execution.stale-token" });
-    // see packages/engine/src/execution-store.ts (assertExecutionToken: a terminal header publishes no token)
+    // see packages/engine/src/domains/workflow/execution-store.ts (assertExecutionToken: a terminal header publishes no token)
     expect(stale.next?.[0]).toEqual(["mstar", "workflow", "reopen", "--workflow", WORKFLOW, "--reason", "<text>", "--harness", harnessDir]);
   });
 
@@ -903,7 +903,7 @@ describe("workflow envelopes carry next", () => {
     await bind(harnessDir);
     // The seat is held by SESSION; a bind from another identity is refused, so
     // the only step that installs this operator is the recovery naming the holder.
-    // see packages/engine/src/execution-store.ts (bindExecutionSession: a live holder is never replaced by a bind)
+    // see packages/engine/src/domains/workflow/execution-store.ts (bindExecutionSession: a live holder is never replaced by a bind)
     const refused = await executeCommand("workflow.reopen", {
       workflow: WORKFLOW, reason: "fixture reopen", harness: harnessDir,
     }, { ...context(), sessionId: "other-operator" });
@@ -921,7 +921,7 @@ describe("workflow envelopes carry next", () => {
     // One unrelated damaged registry row refuses the whole graph read, so the
     // seat is unprovable — not free — and only this workflow's own header row is
     // still readable by the reopen.
-    // see packages/engine/src/execution-store.ts (readExecutionGraph reads every registry row)
+    // see packages/engine/src/domains/workflow/execution-store.ts (readExecutionGraph reads every registry row)
     const store = await openStore({ harnessDir }, "write");
     try {
       const now = new Date().toISOString();
@@ -960,7 +960,7 @@ describe("workflow envelopes carry next", () => {
         acceptance: { gate: "pm-acceptance", decision: "pass", report: files.acceptance },
       },
     }, sessionContext())).toMatchObject({ status: "ok" });
-    // see packages/engine/src/workflow.ts (consultDeliveryEvidence: an anchor is repaired, never recorded as evidence)
+    // see packages/engine/src/domains/workflow/workflow.ts (consultDeliveryEvidence: an anchor is repaired, never recorded as evidence)
     const store = await openStore({ harnessDir }, "write");
     try {
       store.db.prepare("update execution_workflows set state_json = json_remove(state_json, '$.branch.target') where workflow_id = ?").run(WORKFLOW);
@@ -982,7 +982,7 @@ describe("workflow envelopes carry next", () => {
  * One row of the workflow-family navigation enumeration: the command and
  * scenario, the invocation, and either the top-level `next[]` it must carry or
  * the named reason no lawful argv step exists.
- * see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md
+ * see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md
  */
 type NavigationRow = {
   command: string;
@@ -1256,7 +1256,7 @@ describe("workflow navigation enumeration", () => {
         command: "workflow.lifecycle",
         scenario: "delivery kind unregistered",
         run: async () => {
-          // see packages/engine/src/workflow.ts (consultDeliveryEvidence reads the registered kind before any row route)
+          // see packages/engine/src/domains/workflow/workflow.ts (consultDeliveryEvidence reads the registered kind before any row route)
           const harnessDir = await harness();
           await insertWorkflow(harnessDir, { id: "wf-kind", status: "running" }, { sessionId: SESSION, state: "active" });
           const store = await openStore({ harnessDir }, "write");
@@ -1408,7 +1408,7 @@ describe("workflow navigation enumeration", () => {
             code: "workflow.evidence-terminal-refused",
             details: { cause: "already-recorded", members: ["compound"] },
           });
-          // see packages/engine/src/execution-discard.ts (promotionGapDisposition):
+          // see packages/engine/src/domains/workflow/execution-discard.ts (promotionGapDisposition):
           // no replacement document is admissible once compound is recorded; the
           // recorded evidence is consumed by the discard, never rewritten.
           expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "workflow", "discard"]);
@@ -1425,7 +1425,7 @@ describe("workflow navigation enumeration", () => {
           });
           return executeCommand("workflow.evidence", {
             ...terminalEvidence, workflow: "wf-merge-recorded",
-            // see packages/engine/src/execution-discard.ts (already-recorded members):
+            // see packages/engine/src/domains/workflow/execution-discard.ts (already-recorded members):
             // compound is the genuinely missing member, and the supplied merge is
             // the recorded one this payload would overwrite.
             file: writeJson(world.root, "nav-merge-overwrite.json", { compound: { outcome: "created" }, merge: { commit: "b".repeat(40) } }),
@@ -1436,7 +1436,7 @@ describe("workflow navigation enumeration", () => {
             code: "workflow.evidence-terminal-refused",
             details: { cause: "already-recorded", members: ["merge"] },
           });
-          // see packages/engine/src/execution-discard.ts (already-recorded members):
+          // see packages/engine/src/domains/workflow/execution-discard.ts (already-recorded members):
           // dropping the recorded optional merge and supplying the missing
           // compound leaves an admissible repair.
           expect(envelope.next?.[0]).toEqual(expect.arrayContaining(["mstar", "workflow", "evidence", "--reason"]));
@@ -1467,7 +1467,7 @@ describe("workflow navigation enumeration", () => {
               promotionGaps: expect.arrayContaining([expect.stringContaining("row-todo")]),
             },
           });
-          // see packages/engine/src/execution-discard.ts (already-recorded repairable):
+          // see packages/engine/src/domains/workflow/execution-discard.ts (already-recorded repairable):
           // the compound alone would not promote the header, so no payload retry
           // is advertised and the disposition is preserve-and-escalate.
           expect(envelope.next).toBeUndefined();
@@ -1879,7 +1879,7 @@ describe("workflow navigation enumeration", () => {
     // The guard owns the inventory: an owned command with no row, or a required
     // branch whose row was removed, fails here rather than only checking the
     // rows a change happened to supply.
-    // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md
+    // see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md
     const requiredBranches: ReadonlyArray<readonly [string, string]> = [
       ["workflow.register", "anonymous caller"],
       ["workflow.register", "identified caller"],
@@ -2086,13 +2086,13 @@ describe("workflow.evidence — the stale-revision status read is harness-scoped
 
 describe("workflow.evidence — terminal repair disposition", () => {
   test("a recorded compound suppresses the merge-only retry", () => {
-    // see packages/engine/src/execution-discard.ts (already-recorded recorded):
+    // see packages/engine/src/domains/workflow/execution-discard.ts (already-recorded recorded):
     // the stored block names compound, so the repair is spent and only the discard remains.
     expect(terminalRepairStep({ members: ["merge"], recorded: ["merge", "compound"], promotionGaps: [] })).toBe("discard");
-    // see packages/engine/src/execution-discard.ts (already-recorded members):
+    // see packages/engine/src/domains/workflow/execution-discard.ts (already-recorded members):
     // a recorded optional merge with no recorded compound still leaves an admissible repair.
     expect(terminalRepairStep({ members: ["merge"], recorded: ["merge"], promotionGaps: [] })).toBe("retry");
-    // see packages/engine/src/execution-discard.ts (already-recorded promotionGaps):
+    // see packages/engine/src/domains/workflow/execution-discard.ts (already-recorded promotionGaps):
     // a remaining non-delivery gap outranks the recorded facts.
     expect(terminalRepairStep({ members: ["merge"], recorded: ["merge", "compound"], promotionGaps: ["plans[row-a].status is 'Todo', not 'Done'"] })).toBe("escalate");
   });

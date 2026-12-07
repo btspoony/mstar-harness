@@ -66,7 +66,7 @@ const catalogWithoutSchema: CommandDefinition[] = [
   ...getDashboardCommandDefinitions(),
   ...getReportCommandDefinitions(),
 ];
-// Two-phase: the schema family publishes a command that selects over the SAME
+// see docs/specs/architecture/agent-navigation.md — Two-phase: the schema family publishes a command that selects over the SAME
 // canonical catalogue, so it receives the live array after the other families
 // are in place. Nothing here is async: discovery stays synchronous.
 catalogWithoutSchema.push(...getSchemaCommandDefinitions(catalogWithoutSchema));

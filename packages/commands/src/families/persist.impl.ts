@@ -52,6 +52,7 @@ function errorCode(error: unknown, fallback: string): string {
 }
 
 /** why: typed harness/store/coordination refusals keep their code at the envelope level;
+ * see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md
  * everything else stays the verb-level refusal, not an OS error code. */
 function refusalCodeOf(error: unknown, fallback: string): string {
   const code = errorCode(error, fallback);
@@ -65,6 +66,7 @@ function validatePayload(kind: PersistKind, payload: unknown): void {
 }
 
 /** why: Resolve the store for one persist verb. `root` is the call's validated
+ * see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md
  * harness (`input.harness`) when one is named, otherwise the invocation root:
  * the launcher pin on a pinned MCP connection, the CLI-derived fixed root
  * otherwise. A blank selector is absent, never a cwd-relative store, and the

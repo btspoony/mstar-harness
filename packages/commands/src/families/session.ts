@@ -32,20 +32,20 @@ function engineRefusal(id: string, error: unknown, harness?: string): CommandEnv
     : "Correct the workflow or recovery inputs, then rerun mstar session recover.";
   // A recovery refused because a DIFFERENT session holds the workflow continues at
   // that holder's own audited recovery; this call never reaches it.
-  // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
+  // see packages/engine/src/application/execution-workflow.ts (recoverExecutionCoordinator)
   const holder = typeof details?.holder === "string" && details.holder !== "" ? details.holder : undefined;
   const workflowId = typeof details?.workflow_id === "string" && details.workflow_id !== "" ? details.workflow_id : undefined;
   // The stop/reload proof is the operator's: naming the document keeps this
   // continuation from letting the engine generate one. The retry restates the
   // root this call resolved, so it reaches the same authority from any cwd.
-  // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
+  // see packages/engine/src/application/execution-workflow.ts (recoverExecutionCoordinator)
   const recoverTarget = id === "session.recover" && holder !== undefined && workflowId !== undefined
     ? { workflowId, holder }
     : undefined;
   // A recovery replaces an observed-dead holder: the stop and the operator's
   // authorization are callers' preconditions, not facts this route can produce,
   // and the named attestation file is where that authorization is recorded.
-  // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
+  // see packages/engine/src/application/execution-workflow.ts (recoverExecutionCoordinator)
   const gate = recoverTarget === undefined
     ? ""
     : "Precondition: the prior holder must already be stopped or reloaded, and the recovery must run under explicit operator authorization recorded in the --attestation document you supply — the engine validates that document and never generates the stop proof for you. ";
@@ -490,7 +490,7 @@ export function getSessionCommandDefinitions(): readonly CommandDefinition[] {
           });
         }
         // The retry a refusal emits must reach the authority this call resolved,
-        // so the root travels with the envelope - see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md
+        // so the root travels with the envelope - see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md
         let retryRoot: string | undefined;
         try {
           const { workflow, priorSessionId, reason, attestationPath, expect, operation, sessionId, harness } = resolved.inputs;

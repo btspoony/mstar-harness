@@ -22,10 +22,10 @@ export const transitions = [
  * The recorded coordinator row a reopen left unusable: adoption revokes the
  * former holder WITHOUT deleting its row, and neither the ordinary bind nor the
  * creator fence can install a later caller — only the recovery naming it can.
- * see packages/engine/src/execution-store.ts (bindExecutionSession, adoptTerminalWorkflow)
+ * see packages/engine/src/domains/workflow/execution-store.ts (bindExecutionSession, adoptTerminalWorkflow)
  */
 
-// see packages/engine/src/execution-workflow.ts (applyWorkflowOperation): the step is the one the resulting lifecycle reaches
+// see packages/engine/src/application/execution-workflow.ts (applyWorkflowOperation): the step is the one the resulting lifecycle reaches
 
 export const IDENTITY_RECOVERY =
   "launch `mstar session run --workflow <id> --role coordinator -- <argv>` for a minted identity, or pass an explicit acquired `--session-id`; a launch does not bind, so first establish the binding with `mstar plan bind --workflow <id>`";
@@ -288,7 +288,7 @@ export const deliveryEvidenceSchema: z.ZodType<WorkflowDeliveryEvidence> = z.uni
 
 export type WorkflowInput = z.infer<ReturnType<typeof schema>>;
 
-/** Delegates one verb to the execution half; the catalog itself stays engine-free. */
+/** see docs/specs/architecture/agent-navigation.md — Delegates one verb to the execution half; the catalog itself stays engine-free. */
 function run(id: string) {
   return (input: WorkflowInput, context: InvocationContext): Promise<CommandEnvelope> =>
     import("./workflow.impl.js").then((module) => module.executeWorkflow(id, input, context));

@@ -148,12 +148,14 @@ function inputConditionMatches(
  */
 export type AdmittedCommand = Readonly<{
   /**
+   * see docs/specs/architecture/agent-navigation.md
    * The session-selector value this admission validated, present only when the
    * definition declares a `sessionId` context selector and the input supplied
    * a non-empty string. An immutable primitive context fact, not handler data.
    */
   readonly sessionId?: string;
   /**
+   * see docs/specs/architecture/agent-navigation.md
    * The explicit per-call harness root this admission validated: a non-blank
    * `harness` field, present only when the definition's input declares such a
    * field and the call supplied one. An immutable primitive context fact —
@@ -162,12 +164,13 @@ export type AdmittedCommand = Readonly<{
    */
   readonly harness?: string;
   /**
+   * see docs/specs/architecture/agent-navigation.md
    * The caller-supplied `input` string: the content a command's `stdin` effect
    * reads (the MCP route sends it in the call's `input` field). A primitive
    * copy, never the parsed handler value.
    */
   readonly stdinText?: string;
-  /** Execute the admitted request once against the bound definition. */
+  /** see docs/specs/architecture/agent-navigation.md — Execute the admitted request once against the bound definition. */
   execute(context: InvocationContext): Promise<CommandEnvelope>;
 }>;
 
@@ -185,11 +188,11 @@ type AdmittedBindings = Readonly<{
   stdinText?: string;
 }>;
 
-/** Execute one admission-produced capability, retaining the definition's own execution outcome. */
+/** see docs/specs/architecture/agent-navigation.md — Execute one admission-produced capability, retaining the definition's own execution outcome. */
 async function runAdmitted(bindings: AdmittedBindings, context: InvocationContext): Promise<CommandEnvelope> {
   const { definition, contract, data, required, sessionId } = bindings;
   const id = definition.id;
-  // Overlay the admitted selector on a fresh frozen context: the caller's
+  // see docs/specs/architecture/agent-navigation.md — Overlay the admitted selector on a fresh frozen context: the caller's
   // object is never mutated, and the top-level context stays frozen.
   const request = sessionId === undefined ? context : Object.freeze({ ...context, sessionId });
   try {
@@ -215,7 +218,7 @@ async function runAdmitted(bindings: AdmittedBindings, context: InvocationContex
   } catch (error) {
     const cancelled = request.signal.aborted === true;
     const facts = classifyUnexpectedCommandError({ command: id, error, aborted: cancelled });
-    // see packages/engine/src/error-taxonomy.ts (classifyUnexpectedCommandError):
+    // see packages/engine/src/kernel/error-taxonomy.ts (classifyUnexpectedCommandError):
     // a signal alone does not place the write boundary, so the carried state (or
     // its own "unknown" default) is read without the abort flag's "none".
     const commitState = cancelled
@@ -232,6 +235,7 @@ async function runAdmitted(bindings: AdmittedBindings, context: InvocationContex
 }
 
 /**
+ * see docs/specs/architecture/agent-navigation.md
  * The one capability factory. The returned object's `execute` closes over the
  * bindings it was created from, so its behaviour is admission's, not the
  * caller's: nothing outside this module can produce an object the library
@@ -402,7 +406,7 @@ export function admitCommandInput(
   const parsedRecord = parsed.data !== null && typeof parsed.data === "object" ? parsed.data as Record<string, unknown> : {};
   const stdinText = definition.effects.includes("stdin") && typeof parsedRecord.input === "string"
     ? parsedRecord.input : undefined;
-  // The explicit per-call root selector: the schema-validated `harness`
+  // see docs/specs/architecture/agent-navigation.md — The explicit per-call root selector: the schema-validated `harness`
   // field BEFORE any transport shape (a shape may fill a launcher default —
   // only a value the CALLER supplied is the explicit selector).
   const callHarness = parsedRecord.harness;

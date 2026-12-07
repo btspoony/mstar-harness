@@ -16,7 +16,7 @@ import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../t
 
 import { ensurePrDefaults } from "./pr.impl.js";
 
-// First use of this family installs the built-in forge defaults exactly as
+// see skills/mstar-audit/references/pr-review.md — First use of this family installs the built-in forge defaults exactly as
 // `pr merge-gate` does, so `pr-review post` finds the GitHub publisher on a
 // fresh process. `ensure*` never overrides an existing registration.
 ensurePrDefaults();
@@ -24,6 +24,7 @@ import { contracts, inputSchema,idFor, type Input, type Verb } from "./pr-review
 
 
 /**
+ * see skills/mstar-audit/references/pr-review.md
  * The execution half of the PR-review family. Only `./pr-review.js` reaches it.
  * It installs the built-in forge defaults before any publisher lookup, so
  * `pr-review post` finds the GitHub publisher on a fresh process even when
@@ -49,13 +50,14 @@ export const failure = (id: string, error: unknown): CommandEnvelope<never> => {
   });
 };
 /** A caller-correctable input error; `diagnostics` carries one entry per
+ * see skills/mstar-audit/references/pr-review.md
  * invalid field so a refusal can report all of them at once, and `recovery`
  * keeps a class-specific way out (the launcher declaration) when the
  * aggregation includes that class. */
 class UsageError extends Error {
   constructor(message: string, readonly diagnostics?: readonly RefusalDiagnostic[], readonly recovery?: string) { super(message); }
 }
-/** A relative review input resolves from the invocation workspace's project root, like every other dev-command path argument. */
+/** see skills/mstar-audit/references/pr-review.md — A relative review input resolves from the invocation workspace's project root, like every other dev-command path argument. */
 const abs = (cwd: string, file: string) => resolveCliPath(file, cwd);
 const need = (value: string | undefined, name: string): string => { if (value === undefined || value === "") throw new UsageError(`${name} is required`); return value; };
 function parseTarget(raw: string): PrReportTarget {
@@ -80,7 +82,7 @@ function parseFinding(entry: unknown, index: number): ReviewPostPlan["inlineComm
   const row = entry as Record<string, unknown>;
   if (row.path === undefined && row.body === undefined && row.line === undefined && row.start_line === undefined && row.start_side === undefined) return null;
   if (typeof row.path !== "string" || !row.path.trim() || typeof row.body !== "string" || !row.body.trim() || typeof row.line !== "number" || !Number.isInteger(row.line) || row.line < 1) throw new UsageError(`findings[${index}] must be {path: string, line: number >= 1, body: string}`);
-  // why: GitHub's `start_side` requires `start_line`, so a lone field would
+  // see skills/mstar-audit/references/pr-review.md — why: GitHub's `start_side` requires `start_line`, so a lone field would
   // only earn a 422 fold — reject the pair mismatch as a usage error instead.
   const { start_line: startLine, start_side: startSide } = row;
   let range: { start_line: number; start_side: "RIGHT" } | undefined;
@@ -93,6 +95,7 @@ function parseFinding(entry: unknown, index: number): ReviewPostPlan["inlineComm
   return { path: row.path, line: row.line, side: "RIGHT", ...range, body: row.body };
 }
 /** why: a folded inline body loses its trailing suggestion block — the summary
+ * see skills/mstar-audit/references/pr-review.md
  * carries no line anchor, so a suggestion there would neither apply nor read
  * as an inline fix. The contract puts that block last (title / evidence /
  * impact / fix sketch, then the suggestion), so only a TRAILING block is
@@ -135,11 +138,12 @@ function foldComments(body: string, dropped: ReviewPostPlan["inlineComments"]): 
   ].join("\n");
 }
 /** why: the `diff --git` token is not a path source (spaces stay unquoted and a
+ * see skills/mstar-audit/references/pr-review.md
  * rename may mix bare/quoted sides), so the right-side path comes from `+++ `;
  * a quoted token decodes whole, a bare one keeps its spaces, minus any
  * trailing `\t<timestamp>`, and the accepted spelling is the finding's. */
 function rightSidePath(token: string): string | undefined {
-  // why: git appends a tab + timestamp to a `+++` label whose path has a space,
+  // see skills/mstar-audit/references/pr-review.md — why: git appends a tab + timestamp to a `+++` label whose path has a space,
   // quoted or not — strip it before deciding how the label is written.
   const label = token.replace(/\t.*$/, "");
   const quoted = /^"(.*)"$/.exec(label);
@@ -149,6 +153,7 @@ function rightSidePath(token: string): string | undefined {
 }
 
 /** why: git escapes non-ASCII paths as octal bytes, so the decode buffers the
+ * see skills/mstar-audit/references/pr-review.md
  * bytes first and reads the path back as UTF-8; an unknown escape is unparsable. */
 function decodeGitQuotedPath(quoted: string): string | undefined {
   const simple: Record<string, number> = { '"': 0x22, "\\": 0x5c, a: 0x07, b: 0x08, t: 0x09, n: 0x0a, v: 0x0b, f: 0x0c, r: 0x0d };
@@ -176,6 +181,7 @@ function decodeGitQuotedPath(quoted: string): string | undefined {
 }
 
 /** why: a content line always starts with `+`/`-`/space, so `+++ ` is a file
+ * see skills/mstar-audit/references/pr-review.md
  * header only before that file's first `@@`; afterwards it is hunk content and
  * must never reattribute the file. A boundary that parses no path leaves the
  * file unset rather than inheriting the previous one. */
@@ -222,7 +228,7 @@ async function execute(verb: Verb, input: Input, context: InvocationContext): Pr
   const id = idFor(verb);
   try {
     if (verb === "tally") {
-      // The findings payload is what the verdict is computed FROM, so a
+      // see skills/mstar-audit/references/pr-review.md — The findings payload is what the verdict is computed FROM, so a
       // relative path read out of the HOST's checkout would settle a review of
       // the wrong run: the same rule the sibling verbs apply. This fault joins
       // the collection phase below instead of returning early, so the same
@@ -242,7 +248,7 @@ async function execute(verb: Verb, input: Input, context: InvocationContext): Pr
       let findings: { mergeClass: MergeClass }[] = [];
       const file = input.findings === undefined || input.findings === "" ? undefined : abs(context.cwd, input.findings);
       if (file === undefined || unnamedFindings !== undefined) {
-        // An unnamed connection has no directory to read the payload from: its
+        // see skills/mstar-audit/references/pr-review.md — An unnamed connection has no directory to read the payload from: its
         // own diagnostic says why, and reading it would judge the HOST checkout.
         // `--findings` is required at admission, so a direct call gets the same
         // answer from this collection phase.
@@ -250,7 +256,7 @@ async function execute(verb: Verb, input: Input, context: InvocationContext): Pr
       } else if (!existsSync(file)) {
         diagnostics.push({ path: "findings", code: "invalid", message: `findings file not found: ${file}` });
       } else {
-        // An unparseable file is the same caller-correctable class as the
+        // see skills/mstar-audit/references/pr-review.md — An unparseable file is the same caller-correctable class as the
         // other findings faults (usage, exit 2), so it joins the collection
         // phase instead of aborting it: there is no payload to validate
         // further, but the flags and counts still report their own faults in
@@ -280,7 +286,7 @@ async function execute(verb: Verb, input: Input, context: InvocationContext): Pr
       if (input.stopped !== undefined && (input.stopped.trim() === "" || /[\r\n]/.test(input.stopped))) {
         diagnostics.push({ path: "stopped", code: "invalid", message: "--stopped must be a single line of non-blank text" });
       }
-      // The three coverage/basis facts are required: an omitted one is
+      // see skills/mstar-audit/references/pr-review.md — The three coverage/basis facts are required: an omitted one is
       // reported as `required`, never defaulted, so a run that does not state
       // its coverage cannot settle (the engine refuses the same omission).
       const missing = (flag: string, path: string) => {
@@ -291,7 +297,7 @@ async function execute(verb: Verb, input: Input, context: InvocationContext): Pr
           missing(flag, path);
           return [];
         }
-        // An explicitly empty value is the empty list (a legal "nothing
+        // see skills/mstar-audit/references/pr-review.md — An explicitly empty value is the empty list (a legal "nothing
         // opened"); a partly blank list stays a fault.
         if (raw.trim() === "") return [];
         const entries = raw.split(",").map((entry) => entry.trim());
@@ -302,7 +308,7 @@ async function execute(verb: Verb, input: Input, context: InvocationContext): Pr
         return entries;
       };
       const requiredDomains = domains(input.requiredDomains, "requiredDomains", "--required-domains");
-      // One field, one diagnostic: only an explicitly empty value (no parse
+      // see skills/mstar-audit/references/pr-review.md — One field, one diagnostic: only an explicitly empty value (no parse
       // fault reported) asks for the "at least one" repair; a malformed list
       // already reports its own fault and must not claim nothing was given.
       if (input.requiredDomains !== undefined && input.requiredDomains.trim() === "") {
@@ -321,7 +327,7 @@ async function execute(verb: Verb, input: Input, context: InvocationContext): Pr
         }
         return Number(raw);
       };
-      // A seat's declared truncated coverage widens the derived scope of a
+      // see skills/mstar-audit/references/pr-review.md — A seat's declared truncated coverage widens the derived scope of a
       // stopped/missing run; each entry must be reportable as one scope line.
       const partialScope = (input.partialScope ?? []).flatMap((entry) => {
         if (entry.trim() === "" || /[\r\n]/.test(entry)) {
@@ -332,13 +338,13 @@ async function execute(verb: Verb, input: Input, context: InvocationContext): Pr
       });
       const unmetAcUnsafe = count(input.unmetAcUnsafe, "--unmet-ac-unsafe", "unmetAcUnsafe");
       const unmetAcSafe = count(input.unmetAcSafe, "--unmet-ac-safe", "unmetAcSafe");
-      // A leftover AC's surface decides its bucket: tests/docs land in
+      // see skills/mstar-audit/references/pr-review.md — A leftover AC's surface decides its bucket: tests/docs land in
       // may_fix, which never selects a verdict (pr-review.md § Linked-issue
       // hygiene). Only implementation ACs carry the unsafe/safe split.
       const unmetAcTests = count(input.unmetAcTests, "--unmet-ac-tests", "unmetAcTests");
       const unmetAcDocs = count(input.unmetAcDocs, "--unmet-ac-docs", "unmetAcDocs");
       if (diagnostics.length > 0) throw new UsageError(diagnostics[0]!.message, diagnostics, unnamedFindings?.recovery);
-      // The trigger list lives in the engine (one implementation): the CLI
+      // see skills/mstar-audit/references/pr-review.md — The trigger list lives in the engine (one implementation): the CLI
       // only reports the run's facts, and the derived cause/scope travels in
       // the unchanged `incomplete` field of the tally envelope.
       const settlement = resolvePrReviewSettlement({
@@ -358,7 +364,7 @@ async function execute(verb: Verb, input: Input, context: InvocationContext): Pr
         ],
         ...(settlement.settled ? {} : { incomplete: settlement.incomplete }),
       });
-      // Echo declared truncated scope on a settled run so nothing is dropped.
+      // see skills/mstar-audit/references/pr-review.md — Echo declared truncated scope on a settled run so nothing is dropped.
       return ok(id, settlement.settled && partialScope.length > 0 ? { ...result, declaredScopes: [...new Set(partialScope)] } : result);
     }
     if (verb === "report-path") {
@@ -369,7 +375,7 @@ async function execute(verb: Verb, input: Input, context: InvocationContext): Pr
       return ok(id, { path: prReviewReportPath({ reviewsDir, target: parseTarget(need(input.target, "--target")), ...(stage ? { stage } : {}), ...(input.slug ? { slug: input.slug } : {}), ...(input.date ? { date: input.date } : {}) }) });
     }
     if (verb === "validate-report") {
-      // The report path is REQUIRED but may still be relative: on a connection
+      // see skills/mstar-audit/references/pr-review.md — The report path is REQUIRED but may still be relative: on a connection
       // that declared no workspace a relative one resolves against the host's
       // checkout, so the verdict would describe a file the caller never named.
       const unnamedReport = launchDirectoryRefusal(id, context, {
@@ -382,7 +388,7 @@ async function execute(verb: Verb, input: Input, context: InvocationContext): Pr
       return result.ok ? ok(id, result) : refusalEnvelope({ command: id, status: "refused", code: `${id}.invalid`, exitCode: 1, message: "PR-review report validation failed", details: { violations: result.violations } , recovery: "Correct each listed violation in the saved report. Run mstar pr-review validate-report <report-file>."});
     }
     if (verb === "post") {
-      // `gh` resolves the repository from the directory it runs in, so on a
+      // see skills/mstar-audit/references/pr-review.md — `gh` resolves the repository from the directory it runs in, so on a
       // connection that declared no workspace this call would resolve the HOST
       // checkout's repository and post a review to it. The subject is the
       // caller's repository, which only a declared workspace names.
@@ -481,7 +487,7 @@ async function execute(verb: Verb, input: Input, context: InvocationContext): Pr
       return ok(id, { posted: true, comments: "posted", review_url: response.value.reviewUrl || "(gh response)" });
     }
     if (verb === "worktree-cleanup") {
-      // This action DELETES the worktree and branch the setup sidecar records,
+      // see skills/mstar-audit/references/pr-review.md — This action DELETES the worktree and branch the setup sidecar records,
       // so a relative path taken from an undeclared workspace would aim it at
       // the HOST's checkout: the caller must name the directory.
       const unnamedWorktree = launchDirectoryRefusal(id, context, {
@@ -515,12 +521,12 @@ async function execute(verb: Verb, input: Input, context: InvocationContext): Pr
             else { linkSync(tmp, diffPath); unlinkSync(tmp); }
           }
         } finally { closeSync(fd); }
-      } catch { /* missing or unowned snapshots remain untouched */ }
+      } catch { /* see skills/mstar-audit/references/pr-review.md — missing or unowned snapshots remain untouched */ }
       unlinkSync(sidecarPath);
       return ok(id, { removed: worktreePath, branch: branch || null });
     }
     if (verb === "size") {
-      // The classified repository is the one `git` discovers from the invocation
+      // see skills/mstar-audit/references/pr-review.md — The classified repository is the one `git` discovers from the invocation
       // directory, and this action publishes no field that names it: on a
       // connection that declared no workspace that is the HOST's checkout.
       const unnamedRepository = launchDirectoryRefusal(id, context, { subject: "the repository this size classifies" });
@@ -546,7 +552,7 @@ async function execute(verb: Verb, input: Input, context: InvocationContext): Pr
       if (input.stage !== "1" && input.stage !== "2") throw new UsageError("--stage must be 1 or 2");
       if (input.tier !== undefined && !["quick", "default", "deep"].includes(input.tier)) throw new UsageError("--tier must be quick | default | deep");
       if (input.remainingMinutes !== undefined && !/^-?\d+(?:\.\d+)?$/.test(input.remainingMinutes)) throw new UsageError("--remaining-minutes must be a number of minutes");
-      // Both defaults are paths in the checkout: the worktree IS the invocation
+      // see skills/mstar-audit/references/pr-review.md — Both defaults are paths in the checkout: the worktree IS the invocation
       // directory, and the skill root is a repo-relative corpus. On a connection
       // that declared no workspace they would name the HOST's checkout in the
       // prompt, so they are required, absolute inputs instead. The folded-diff

@@ -8,6 +8,7 @@ import { resolveCliPath } from "../host-health.js";
 import type { CommandEnvelope, InvocationContext } from "../types.js";
 
 /**
+ * see docs/knowledge/architecture-patterns/active-authority-projection-capture.md
  * The engine-reading half of the coordination-check family. Only
  * `./coordination-checks.js` reaches it, inside the asynchronous `execute`
  * boundary, so publishing the catalog never initializes `workflow` or `lint`.
@@ -59,11 +60,11 @@ export async function executeCoordinationCheck(
     if (!phase6 && (!parsed.compass || parsed.compass.trim() === "")) return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "usage: iteration gate requires --compass <path> (or --phase 6 for the post-merge close form)" });
     const root = harnessDir(context, parsed.harness);
     assertWorkflowId(parsed.workflow);
-    // The ACTIVE execution authority is the only source (issue #428): a
+    // see docs/knowledge/architecture-patterns/active-authority-projection-capture.md — The ACTIVE execution authority is the only source (issue #428): a
     // control root without one refuses out of the engine read instead of
     // falling back to snapshot/status JSON.
     if (phase6) {
-      // Phase-6 close facts are evaluated by the authority-specific engine
+      // see docs/knowledge/architecture-patterns/active-authority-projection-capture.md — Phase-6 close facts are evaluated by the authority-specific engine
       // form; it reads the addressed workflow regardless of registration.
       const gate = await evaluatePostMergeCloseFromExecutionAuthority({ harnessDir: root }, parsed.workflow);
       return gate.ok

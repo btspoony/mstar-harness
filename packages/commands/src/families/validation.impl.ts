@@ -17,7 +17,7 @@ import { commandEnvelopeSchema } from "../envelope.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext, PayloadDescriptor } from "../types.js";
 import { verbs, type Input, type Violation } from "./validation.js";
 
-/** One contract for `worktree.check --tracks`: the typed input field drives publication and boundary validation, while the shared schema also serves the CLI's JSON decoding and the discovery descriptor. Error messages carry indexed `tracks[N].<field>` paths (the array index is the last numeric path segment, whether the schema runs wrapped in the input object or bare), so a refused request names the offending member. */
+/** see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — One contract for `worktree.check --tracks`: the typed input field drives publication and boundary validation, while the shared schema also serves the CLI's JSON decoding and the discovery descriptor. Error messages carry indexed `tracks[N].<field>` paths (the array index is the last numeric path segment, whether the schema runs wrapped in the input object or bare), so a refused request names the offending member. */
 
 /**
  * A deliberate expected-input condition (missing report/assignment/lint target/
@@ -132,6 +132,7 @@ function activeGraphLifecycleBranches(graph: ExecutionState): ActiveLifecycleBra
   return [...branches.values()];
 }
 /**
+ * see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md
  * The project root a path argument belongs to is discovered from the invocation
  * WORKSPACE (`cwd`), never from this process's own directory: on a shared MCP
  * connection the process directory is the HOST's launch checkout, so resolving
@@ -140,7 +141,7 @@ function activeGraphLifecycleBranches(graph: ExecutionState): ActiveLifecycleBra
  * walk-up behavior is unchanged.
  */
 function absolute(cwd: string, input: string): string { return resolveCliPath(input, cwd); }
-/** Physical path when the target exists, lexical `resolve` otherwise — a caller may name a directory that is not created yet, and a symlinked or `./`-spelled equal path must compare equal. */
+/** see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — Physical path when the target exists, lexical `resolve` otherwise — a caller may name a directory that is not created yet, and a symlinked or `./`-spelled equal path must compare equal. */
 function canonicalPath(target: string): string {
   try { return realpathSync(target); } catch { return path.resolve(target); }
 }
@@ -156,17 +157,18 @@ function containsPath(root: string, target: string): boolean {
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
 
-/** One input this family reads as a path, declared once for the whole family. */
+/** see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — One input this family reads as a path, declared once for the whole family. */
 type PathInput = Readonly<{
   field: keyof Input;
-  /** What the field names, for the refusal cause and the diagnostic. */
+  /** see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — What the field names, for the refusal cause and the diagnostic. */
   subject: string;
-  /** Omission is derived from another NAMED input, so only a relative value is refused. */
+  /** see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — Omission is derived from another NAMED input, so only a relative value is refused. */
   optional?: true;
-  /** The value is an ARRAY of paths: every entry is refused on its own. */
+  /** see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — The value is an ARRAY of paths: every entry is refused on its own. */
   each?: true;
 }>;
 /**
+ * see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md
  * Every path input the validation family reads, declared ONCE:
  * `launchDirectoryPaths` applies the same rule to all of them, before any
  * handler branch runs.
@@ -198,13 +200,14 @@ const pathInputs: Record<(typeof verbs)[number], readonly PathInput[]> = {
   "skill.lint": [{ field: "skillDir", subject: "the skill directory" }],
   "roles.validate": [
     { field: "rolesDir", subject: "the role corpus directory" },
-    // An omitted skillsDir is the roles dir's PARENT, i.e. derived from the
+    // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — An omitted skillsDir is the roles dir's PARENT, i.e. derived from the
     // directory the caller named above, so only a relative value is refused.
     { field: "skillsDir", subject: "the skills root", optional: true },
   ],
   "qc.validate-report": [{ field: "reportFile", subject: "the report file" }],
 };
 /**
+ * see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md
  * The family's ONE application of the launch-directory rule: with no declared
  * workspace, every path this validator reads must be absolute, and every
  * offending input is reported in one refusal. A named workspace keeps
@@ -231,7 +234,7 @@ function launchDirectoryPaths(command: (typeof verbs)[number], input: Input, con
   return fields.length === 0 ? undefined : launchDirectoryRefusal(command, context, { fields });
 }
 
-/** why: one extension source — the engine list the CI selector is asserted against, never a second literal. */
+/** see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — why: one extension source — the engine list the CI selector is asserted against, never a second literal. */
 const codeExtensions: Record<string, true> = Object.fromEntries(CODE_FILE_EXTENSIONS.map((ext) => [ext, true]));
 const provenanceExtensions: Record<string, true> = { ".md": true, ".ts": true };
 /** why: `iteration` names ONE document — the iteration's own compass — so its
@@ -277,6 +280,7 @@ function lintType(file: string): LintType | null {
   return null;
 }
 /** The ADR root a record file belongs to: walk `{bucket}/{class}/` upward.
+ * see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md
  * A file outside that shape has no root, so no record check applies. */
 function adrRootOf(file: string): string | null {
   let dir = path.dirname(file);
@@ -309,7 +313,7 @@ function resolveCorpusDir(context: InvocationContext, type: CorpusType): { ok: t
   if (root === null) throw new SddScriptError(`usage: lint --type ${type} without a target needs a git checkout - ${context.cwd} is not inside one; pass the directory`, 2);
   const harnessDir = path.join(root, ".mstar");
   const entry = corpusDirs[type];
-  // see packages/engine/src/path.ts trackedDirCandidates — ONE fact serves both
+  // see packages/engine/src/kernel/path.ts trackedDirCandidates — ONE fact serves both
   // the resolution and the refusal, so every path the resolver could have picked
   // is named whatever branch the run ends in.
   const fact = trackedDirCandidates(harnessDir, entry.key, root);
@@ -430,7 +434,7 @@ function lintDocLayer(
   ratchet?: { readonly root: string; readonly key: (file: string) => string; readonly keys: () => Iterable<string>; readonly file: (file: string) => boolean; readonly under: (dir: string) => boolean },
 ): DocRow[] | undefined {
   if (type === "specs" && isDir) {
-    // see packages/engine/src/lint.ts `lintSpecsTree` — each finding names its
+    // see packages/engine/src/domains/lint/lint.ts `lintSpecsTree` — each finding names its
     // document, so the tree's findings group into one row per document AND the
     // ratchet judges them per document: a document the diff does not touch
     // reports nothing even when another member of the same tree changed. A
@@ -458,7 +462,7 @@ function lintDocLayer(
   }
   if (isDir) {
     const failures = lintAdrTree(target, { profile }).failures;
-    // see packages/engine/src/lint.ts — a bucket/class failure names a DIRECTORY,
+    // see packages/engine/src/domains/lint/lint.ts — a bucket/class failure names a DIRECTORY,
     // so it is touched when any changed file lives under it; a record failure
     // names its own file and matches exactly. Directory arms keep trailing-slash
     // spellings (`docs/adr/<bucket>/`) so a sibling path never prefix-matches.
@@ -475,7 +479,7 @@ function lintDocLayer(
     // touched record under that directory for its row — that file is what
     // `--annotations` can point at; with none it carries no file and annotate
     // skips it, while the finding itself stays in the envelope.
-    // see packages/engine/src/lint.ts `AdrLintFailure.file`
+    // see packages/engine/src/domains/lint/lint.ts `AdrLintFailure.file`
     const isDirectoryFailure = (failure: AdrLintFailure): boolean =>
       failure.code === "lint.adr.bucket-unknown" || failure.code === "lint.adr.class-unknown";
     // see packages/commands/src/families/validation.ts `annotate` - a
@@ -503,7 +507,7 @@ function lintDocLayer(
   // harness's layout.
   // see skills/mstar-use-cli/references/checks-and-lints.md § `mstar lint` rule profiles
   if (profile === "generic") {
-    // see packages/engine/src/lint.ts `unclosedFenceFailure` — the message carries
+    // see packages/engine/src/domains/lint/lint.ts `unclosedFenceFailure` — the message carries
     // the name it is given, so the generic arm reports the checkout-relative
     // spelling the mstar arm's corpus-relative path already uses; the row's
     // `file` stays the absolute path the envelope has always carried.
@@ -646,7 +650,7 @@ function resolveAssignmentFile(file: string, context: InvocationContext): Assign
   const harnessDir = context.controlRoot ?? resolveProcessHarnessDir(context.cwd);
   return readAssignmentSource(readFileSync(file, "utf8"), { harnessDir });
 }
-/** why: the count line sums these markers, so the wording lives here once. */
+/** see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — why: the count line sums these markers, so the wording lives here once. */
 const UNCLASSIFIED_MARKER_PREFIX = "unclassified comment @";
 /** see skills/mstar-coding-behavior/references/comments.md § MUST — an
  * unresolved pointer is counted on its own line, never folded into the
@@ -683,7 +687,7 @@ function lintOne(file: string, cwd: string, pointerCache: Map<string, boolean>, 
   // see skills/mstar-use-cli/references/checks-and-lints.md § `mstar lint` rule profiles
   if (resolved !== null && profile === "generic" && (MSTAR_ONLY_TYPES as readonly string[]).includes(resolved)) return { violations: [], markers: [] };
   const text = readFileSync(file, "utf8");
-  // why: the comment rules are the language's, so the file name picks the
+  // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — why: the comment rules are the language's, so the file name picks the
   // dialect - a Python `//` is floor division and a `#` opens its comment.
   const dialect = sourceDialect(file);
   const violations: Violation[] = [];
@@ -716,7 +720,7 @@ function lintOne(file: string, cwd: string, pointerCache: Map<string, boolean>, 
         }
         markers.push(`${marker.label} marker @${marker.line}: ${marker.text}`);
       }
-      // why: this is the ratchet's whole point - without a diff base the same
+      // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — why: this is the ratchet's whole point - without a diff base the same
       // finding stays an advisory marker and the count line is its only
       // output; under `--diff-base` a comment the change added or modified
       // (any line of a block moving counts) becomes a violation instead.
@@ -780,7 +784,7 @@ function lintOne(file: string, cwd: string, pointerCache: Map<string, boolean>, 
       break;
     case "finding": violations.push(...validateFindingDoc(text, prVariant ? { prVariant: true } : {}).violations); break;
     case "iteration": violations.push(...lintIterationCompass(text).violations); break;
-    // see packages/engine/src/compound.ts validateSchemaYaml — the knowledge
+    // see packages/engine/src/domains/lint/compound.ts validateSchemaYaml — the knowledge
     // entry applies the document schema the `compound validate` verb already
     // owns; corpus discovery is a separate read and is not part of it.
     // Under `generic` only the frontmatter-presence rule holds: every other
@@ -798,7 +802,7 @@ function lintOne(file: string, cwd: string, pointerCache: Map<string, boolean>, 
 
 export async function executeValidation(id: string, input: Input, context: InvocationContext): Promise<CommandEnvelope> {
   try {
-    // One rule for the whole family, before any handler branch reads a path.
+    // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — One rule for the whole family, before any handler branch reads a path.
     const unnamedPaths = launchDirectoryPaths(id as (typeof verbs)[number], input, context);
     if (unnamedPaths !== undefined) return unnamedPaths;
     switch (id) {
@@ -888,14 +892,14 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             {
               ...(boundary.maxCommits === undefined ? {} : { maxCommits: boundary.maxCommits }),
               ...(boundary.timeoutMs === undefined ? {} : { timeoutMs: boundary.timeoutMs }),
-              // see packages/engine/src/worktree.ts commitBoundaryCheck - aborting this signal schedules no later boundary and attempts termination; cleanup leftovers surface as worktree.commit.cleanup-failed.
+              // see packages/engine/src/domains/workflow/worktree.ts commitBoundaryCheck - aborting this signal schedules no later boundary and attempts termination; cleanup leftovers surface as worktree.commit.cleanup-failed.
               signal: context.signal,
             },
           );
           return gate.ok ? ok(id, gateData(gate)) : rejected(id, gate, "worktree.commit.failed");
         }
         if (input.controlClean) {
-          // why: standalone control-clean mode decides one question, so every
+          // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — why: standalone control-clean mode decides one question, so every
           // other selector is mutually exclusive — accepting one silently would
           // answer the control-root question and skip the selected check.
           // --harness is the one combinable anchor: it names the harness the
@@ -912,12 +916,12 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           if (conflicting.length > 0) {
             throw new SddScriptError(`usage: worktree check --control-clean [--harness <path>] — pass --control-clean alone, not with ${conflicting.join(" / ")}; run the control-root check and ${conflicting.join(" / ")} as separate invocations`, 2);
           }
-          // why: a relative anchor resolves against the invocation workspace, never
+          // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — why: a relative anchor resolves against the invocation workspace, never
           // this process's own directory.
           const harnessAnchor = input.harness === undefined ? undefined : path.resolve(context.cwd, input.harness);
           const main = readMainWorktree(harnessAnchor ?? context.cwd);
           if (main === null) return rejected(id, assertControlClean({ controlRoot: null }), "worktree.main.invalid");
-          // invariant: a named anchor counts only when the {HARNESS_DIR} chain
+          // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — invariant: a named anchor counts only when the {HARNESS_DIR} chain
           // resolves that exact directory as its checkout's harness - existing is
           // not the same as being a harness. Otherwise the control root's own chain
           // decides, and no declared harness means no control-root contract: the
@@ -927,14 +931,14 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           const namedHarness = harnessAnchor !== undefined && typeof anchorHarness === "string" && canonicalPath(anchorHarness) === canonicalPath(harnessAnchor);
           if (!hasHarnessRoot(main.root) && !namedHarness) return ok(id, gateData({ ok: true, violations: [] }));
           const gate = assertControlClean({ controlRoot: main });
-          // why: the literal recovery is what the refusal-quality rule can prove; each
+          // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — why: the literal recovery is what the refusal-quality rule can prove; each
           // violation's own fix stays in the details.
           return gate.ok
             ? ok(id, gateData(gate))
             : refusal(id, gate.violations[0]?.code ?? "worktree.main.invalid", gate.violations[0]?.message ?? "control root tracked-change check failed", gateData(gate), "The control root carries only gitignored process state; move the edits to the checkout that carries the target branch (the delivery or feature worktree) and commit there. Run `mstar worktree check --control-clean`.");
         }
         if (input.l2) {
-          // `tracks` reaches here already validated: the typed input field is
+          // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — `tracks` reaches here already validated: the typed input field is
           // the boundary contract (published schema == enforced shape), and the
           // CLI adapter decodes the raw JSON string through the same shared
           // schema before executeCommand. Only the absent-field usage gate
@@ -949,7 +953,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         if (workflow === "." || workflow === ".." || workflow.includes("/") || workflow.includes("\\")) throw new ValidationInputError(`invalid workflow id ${JSON.stringify(workflow)}`);
         const harness = resolveProcessHarnessDir(context.cwd, input.harness) ?? context.controlRoot;
         if (!harness) throw new ValidationInputError("harness directory not found");
-        // The pre-activation snapshot arm is retired (issue #428): the ACTIVE
+        // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — The pre-activation snapshot arm is retired (issue #428): the ACTIVE
         // execution authority is the only source, so a control root without one
         // refuses out of `readExecutionState` instead of reading leftover JSON.
         const { readExecutionState } = await import("@mstar-harness/engine/workflow");
@@ -1087,7 +1091,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
       }
       case "review.seats": {
         const named = required(input.assignmentFile, "usage: review seats <assignment-file> [--mode sdd|inline|targeted] [--reviewers <role1,role2,...>]");
-        // The seat count is read FROM the caller's assignment, whose path the
+        // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — The seat count is read FROM the caller's assignment, whose path the
         // shared rule already required to be absolute on an unnamed workspace.
         const file = absolute(context.cwd, named);
         if (!existsSync(file)) throw new ValidationInputError(`assignment file not found: ${file}`);
@@ -1141,7 +1145,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         }
         if (!existsSync(abs)) throw new ValidationInputError(`lint target not found: ${abs}`);
         const isDir = statSync(abs).isDirectory();
-        // see packages/engine/src/compound.ts validateSchemaYaml — one document
+        // see packages/engine/src/domains/lint/compound.ts validateSchemaYaml — one document
         // per `compound validate`; the corpus type walks the resolved tree.
         if (forced === "knowledge" && !isDir) {
           throw new SddScriptError(`usage: lint --type knowledge <dir> - the knowledge type walks a directory; compound validate <doc> checks one document`, 2);
@@ -1176,19 +1180,19 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           ? context.cwd
           : probeCheckoutRoot(context.cwd) ?? (await gitTop(context)) ?? context.cwd;
         if (forced === "specs" || forced === "adr") {
-          // Document layers: a directory is the tree check, a file is one document.
+          // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — Document layers: a directory is the tree check, a file is one document.
           const rows = lintDocLayer(forced, abs, isDir, profile as LintProfile, annotationRoot, ratchet);
           const results = (rows ?? []).map((row) => ({ ...row, markers: [] as string[] }));
           return annotate(results.some((result) => result.violations.length) ? refusal(id, results.flatMap((r) => r.violations)[0]?.code ?? "lint.violations", "lint violations found", { results }, rerun) : ok(id, { results }), annotations, annotationRoot);
         }
         if (forced === "markdown") {
-          // see packages/engine/src/markdown-links.ts — a link resolves against
+          // see packages/engine/src/domains/lint/markdown-links.ts — a link resolves against
           // the CHECKOUT's tracked set, so the scan needs the checkout root and
           // the named directory only selects which sources are reported.
           const root = probeCheckoutRoot(context.cwd);
           if (root === null) throw new SddScriptError(`usage: lint <dir> --type markdown needs a git checkout - ${context.cwd} is not inside one; markdown links resolve against the checkout's tracked files`, 2);
           if (!isDir) throw new SddScriptError(`usage: lint <dir> --type markdown - the markdown type walks a directory; name the directory that holds ${abs}`, 2);
-          // see packages/engine/src/markdown-links.ts readTrackedMarkdown — the
+          // see packages/engine/src/domains/lint/markdown-links.ts readTrackedMarkdown — the
           // target index is every tracked path, so the TARGET named here must
           // itself be tracked: a path outside the checkout has no tracked key,
           // and reporting it `ok` would answer for a directory this type cannot see.
@@ -1239,7 +1243,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
               fix: "point the link at a tracked target that resolves inside the checkout, or correct the anchor to a heading it holds",
             });
           }
-          // see packages/engine/src/markdown-links.ts `readSources` — the wrap
+          // see packages/engine/src/domains/lint/markdown-links.ts `readSources` — the wrap
           // pass judges exactly the sources the link scan proved readable, in
           // row order: a path that scan rejected (an escaping symlink, a deleted
           // file) is never opened a second time.
@@ -1295,7 +1299,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             : (changed.ranges.get(ratchet.key(file)) ?? []);
           return { file, ...lintOne(file, repoRoot, pointerCache, forced as LintType | undefined, input.prVariant === true, touched, profile as LintProfile) };
         }).filter((result): result is { file: string; violations: Violation[]; markers: string[] } => result !== undefined);
-        // why: the count is a summary written beside the envelope, so it is
+        // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — why: the count is a summary written beside the envelope, so it is
         // stderr only; a run that linted no code file reports no count.
         if (needsCode) {
           const unclassified = results.reduce((total, result) => total + result.markers.filter((marker) => marker.startsWith(UNCLASSIFIED_MARKER_PREFIX)).length, 0);
@@ -1399,9 +1403,9 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           if (!entry.isDirectory() || !entry.name.startsWith("mstar-")) continue;
           const file = path.join(skillsRoot, entry.name, "SKILL.md");
           if (!existsSync(file)) continue;
-          try { skillTexts[entry.name] = readFileSync(file, "utf8"); } catch { /* preserve best-effort CLI behavior */ }
+          try { skillTexts[entry.name] = readFileSync(file, "utf8"); } catch { /* see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — preserve best-effort CLI behavior */ }
         }
-        // The engine-absent archive is linted over its whole text face; every
+        // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — The engine-absent archive is linted over its whole text face; every
         // other sibling stays SKILL.md-only. Missing/unreadable reference dirs
         // contribute nothing (the collector is best-effort).
         const loadOrder = lintLoadOrder(
@@ -1412,7 +1416,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         return gate.ok ? ok(id, { ...gateData(gate), siblingCount: Object.keys(skillTexts).length, loadOrderChecked: Object.keys(skillTexts).filter((name) => name !== "mstar-harness-core").length }) : rejected(id, gate, "roles.invalid");
       }
       case "qc.validate-report": {
-        // The report path is required but may still be relative: the shared rule
+        // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — The report path is required but may still be relative: the shared rule
         // already refused a relative one on an unnamed workspace.
         const file = absolute(context.cwd, required(input.reportFile, "report file is required"));
         if (!existsSync(file)) throw new ValidationInputError(`report file not found: ${file}`);
@@ -1450,10 +1454,12 @@ async function gitTop(context: InvocationContext): Promise<string | undefined> {
   }
 }
 /** why: the new side's count is 0 for a deletion-only hunk, which contributes
+ * see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md
  * no changed line, so the count is read separately from the start. */
 const HUNK_RE = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/;
 
 /** why: the C string git writes beside a header when a path holds a quote,
+ * see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md
  * a backslash or a control character — `core.quotePath=false` only turns off
  * octal escaping of non-ASCII bytes, not this quoting. */
 const C_ESCAPES: Readonly<Record<string, string>> = {
@@ -1461,6 +1467,7 @@ const C_ESCAPES: Readonly<Record<string, string>> = {
 };
 
 /** note: decode the C-quoted path git wrote into a header field, or return the field
+ * see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md
  * as-is when it is not quoted. A quoted path may be followed by a tab git adds
  * to separate the name from the hunk context; anything after the closing quote
  * is separator. A bare path gets that one trailing tab dropped, which is the
@@ -1555,7 +1562,7 @@ async function changedLineRanges(context: InvocationContext, ref: string): Promi
     if (count === 0) continue;
     ranges.get(file)!.push([start, start + count - 1]);
   }
-  // why: a symlinked checkout (`/tmp` -> `/private/tmp`) answers with its
+  // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — why: a symlinked checkout (`/tmp` -> `/private/tmp`) answers with its
   // physical path, so the root the caller's targets are spelled from is
   // canonicalized to match.
   return { root: canonicalPath(top.stdout), ranges };

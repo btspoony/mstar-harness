@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 /**
+ * see docs/specs/architecture/overview.md
  * The barrel must not pay for the dashboard loopback server: a caller that only
  * discovers or executes a command would otherwise evaluate the HTTP boundary
  * and the inlined web bundle on every load. The probe runs the import in a

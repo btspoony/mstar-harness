@@ -39,7 +39,7 @@ export type ReviewPostFailure =
   | { cause: "unknown-outcome"; detail: string; commitId: string };
 
 export interface ReviewPublisher {
-  // see packages/engine/src/prreview.ts
+  // see packages/engine/src/domains/review-qc/prreview.ts
   // `resolve` returns the raw pr-view fields — planReviewPost is the only URL
   // and head validator, so a malformed view keeps its plan error, and a
   // resolved URL pointing at another PR is the command's wrong-target.
@@ -119,7 +119,7 @@ const githubReviewPublisher: ReviewPublisher = {
     if (viewResult.exitCode !== 0 || viewResult.signal !== null) return { ok: false, refusal: unauthorized(viewResult.stderr || "GitHub authentication/target lookup failed") };
     const parsedView: unknown = JSON.parse(viewResult.stdout);
     const record: Record<string, unknown> = parsedView !== null && typeof parsedView === "object" && !Array.isArray(parsedView) ? Object.fromEntries(Object.entries(parsedView)) : {};
-    // see packages/engine/src/prreview.ts
+    // see packages/engine/src/domains/review-qc/prreview.ts
     // why: the raw view fields go back untouched — planReviewPost is the only URL
     // and head validator, so a malformed view reports its plan error, not an
     // auth refusal that misnames the cause.
@@ -163,7 +163,7 @@ const githubReviewPublisher: ReviewPublisher = {
 };
 ensureReviewPublisher("github", githubReviewPublisher);
 
-// The built-in publisher is registered with the registry itself, so importing
+// see skills/mstar-audit/references/pr-review.md — The built-in publisher is registered with the registry itself, so importing
 // the public `pr` catalogue makes `reviewPublisherFor("github")` and
 // `registeredReviewPublisherIds()` see it synchronously, without initializing
 // `review-qc`. `registerReviewPublisher` still overrides it, as before.
