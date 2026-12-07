@@ -217,7 +217,7 @@ async function reportOnlyWorld(status: "Todo" | "Done") {
 type NavigationRow = {
   command: string;
   scenario: string;
-  /** Named reason a branch has no lawful argv step; see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md. */
+  /** Named reason a branch has no lawful argv step; see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md. */
   noNextReason?: string;
   run: () => Promise<CommandEnvelope<unknown>>;
   assert?: (envelope: CommandEnvelope<unknown>) => void;
@@ -1368,7 +1368,7 @@ describe("plan command family", () => {
     } as never, world.ctx);
     expect(refused).toMatchObject({ code: "execution.token-kind" });
     const argv = refused.next?.[0] ?? [];
-    // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md:
+    // see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md:
     // both selectors were already resolved by the refused call, so no placeholder
     // remains for the operator to fill.
     expect(argv).toEqual(["mstar", "plan", "show", "--workflow", world.workflow, "--plan", row, "--harness", world.harness]);

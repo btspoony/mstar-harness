@@ -3162,7 +3162,7 @@ export async function bindExecutionSession(
 function sessionBindRefusal(input: {
   code: CoordinationErrorCode | "execution.session-unavailable";
   detail: string;
-  // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2: the message stays state plus next command; this ownership/attestation rule travels in details.
+  // see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2: the message stays state plus next command; this ownership/attestation rule travels in details.
   semantics: string;
   workflowId: string;
   sessionId: string;

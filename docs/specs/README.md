@@ -14,7 +14,7 @@ The repository separates long-lived writing into three layers by purpose:
 
 ## Current state
 
-The corpus currently carries four architecture pages and one tooling page:
+The corpus currently carries six architecture pages and one tooling page:
 
 - [`architecture/overview.md`](architecture/overview.md) — system layers and data flow: repo layout, engine, commands, CLI/MCP, host plugins, skills/agents; where authority lives.
 - [`architecture/store-authority.md`](architecture/store-authority.md) — `{HARNESS_DIR}/store.db` as the execution state authority: table domains, execution lifecycle, pre-activation state, read/write refusal surface.
@@ -37,7 +37,7 @@ Every page follows the same sections in order — `Scope`, `Current state`, `Inv
 
 ## Where it lives
 
-- Bodies: `docs/specs/` at the repository root, with one subdirectory per subject area (`architecture/` today).
+- Bodies: `docs/specs/` at the repository root, with one subdirectory per subject area (`architecture/` and `tooling/` today).
 - Resolution: `.mstarc` `[config] specs_dir=docs/specs` is authoritative and skips the candidate chain; `mstar path resolve` prints the resolved `specsDir`.
 - Discovery: `listDocuments` / `getDocument` in `packages/engine/src/documents.ts` read the resolved roots directly; a prepared plan freezes its inputs as a `GitInputPin` in `execution_inputs.input_pin_json`.
 

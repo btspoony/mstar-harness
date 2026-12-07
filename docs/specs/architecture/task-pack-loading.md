@@ -16,7 +16,11 @@ A task pack separates the model-visible entry from the procedure and variant det
 | Task card | Identity lock, method, decision rules, required report shape, and constraints needed before an action. | At most 3,072 bytes. |
 | Optional reference | Detail opened only by a declared closure trigger. | At most 4,096 bytes each. |
 
-The normal closure is at most four files and 12,288 bytes. The unconditional closure contains only the router and task card, at most two files and 4,096 bytes. Every pack file together remains within the aggregate bound.
+The pack's design targets are a normal closure of at most four files and 12,288 bytes, and an unconditional closure of only the router and task card, at most two files and 4,096 bytes. These are authoring and review targets, not aggregate guarantees produced by the mechanical budget gate.
+
+### Mechanical size guard
+
+`scripts/skill-budgets.manifest.json` is a mechanical **per-file line ceiling** for shipped skill Markdown. Guard 9 counts lines; it does not measure UTF-8 bytes, the command router, the number of files in a closure, or aggregate pack size. The task card and optional references have manifest entries; `commands/amazing-wish.md` does not. Consequently, the byte targets and four-file aggregate above require explicit review and closure evidence rather than being inferred from a green line-budget check.
 
 ### Closure contract
 
@@ -82,7 +86,7 @@ The task-pack direction and its rejected alternatives are recorded in [the zero-
 
 ## Change obligations
 
-- A changed router, task-card, reference, trigger, byte ceiling, or unconditional file set updates this page, the shipped closure declarations, the budget manifest, and closure checks in the same change.
+- A changed router, task-card, reference, trigger, byte target, or unconditional file set updates this page and the shipped closure declarations in the same change. A skill Markdown line-ceiling change also updates the budget manifest; passing that manifest does not prove the byte or aggregate targets.
 - A new standalone pack requires explicit registration in the entry inventory and load-order lint together with its spec and tests; copying `/amazing-wish` markup is not registration.
 - A changed excluded dependency or handoff order updates the router, task card, command-entry reference, and this page in the same change.
 - A changed optional-reference trigger updates the closure grammar and scenario coverage in the same change.

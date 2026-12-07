@@ -983,7 +983,7 @@ describe("workflow envelopes carry next", () => {
  * One row of the workflow-family navigation enumeration: the command and
  * scenario, the invocation, and either the top-level `next[]` it must carry or
  * the named reason no lawful argv step exists.
- * see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md
+ * see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md
  */
 type NavigationRow = {
   command: string;
@@ -1880,7 +1880,7 @@ describe("workflow navigation enumeration", () => {
     // The guard owns the inventory: an owned command with no row, or a required
     // branch whose row was removed, fails here rather than only checking the
     // rows a change happened to supply.
-    // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md
+    // see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md
     const requiredBranches: ReadonlyArray<readonly [string, string]> = [
       ["workflow.register", "anonymous caller"],
       ["workflow.register", "identified caller"],

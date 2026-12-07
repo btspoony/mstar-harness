@@ -180,7 +180,7 @@ function planRefusedNext(
     ? details.workflow_id
     : call.workflowId ?? call.input.workflow ?? "<workflow-id>";
   const plan = call.input.plan ?? "<plan-id>";
-  // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md:
+  // see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md:
   // both selectors are already resolved, so only a genuinely unknown fact stays
   // a placeholder the operator fills.
   // One recovery shape for every cause that replaces or installs a coordinator:
@@ -641,7 +641,7 @@ async function execute(id: string, input: PlanInput, context: InvocationContext)
       // The ACTIVE bind carries the workflow's coordinator seat only: every
       // per-plan bind arm existed for the removed scoped-PM seat, so `--workflow`
       // is the whole bind.
-      // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md (one intent is one command)
+      // see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md (one intent is one command)
       if (context.sessionId === undefined || input.workflow === undefined) {
         return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: `active bind requires runtime session identity and workflow (identity ${IDENTITY_SUPPLIES}).` });
       }
@@ -714,7 +714,7 @@ async function execute(id: string, input: PlanInput, context: InvocationContext)
     // default `show` applies), a minted launch identity, or a session
     // reference. No extra ceremony is required — the coordinator is the only
     // remaining seat.
-    // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md (one intent is one command)
+    // see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md (one intent is one command)
     const activeRoute = input.sessionRef !== undefined ||
       context.executionIdentity !== undefined ||
       input.workflow !== undefined;

@@ -650,7 +650,7 @@ async function adoptNativeExecutionBinding(
   // Every `plan.bind` arm adopts: the short form mints the ref, the resume arm
   // echoes the caller's reference. The bind is identified by its own command
   // id, never by an input flag, so every lawful spelling adopts.
-  // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md
+  // see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md
   if (envelope.command !== NATIVE_COMMAND_ID) return envelope
   // `exec.agent.id` is guaranteed by `invocationContextOf` (it throws before
   // any admission without one); every refusal below names the holder it is
