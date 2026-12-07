@@ -20,6 +20,7 @@ import os from "node:os";
 import path from "node:path";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import type { CommandEnvelope } from "@mstar-harness/commands";
+import { getCommandDefinitions } from "@mstar-harness/commands";
 import { createMcpServer } from "../src/mcp/server";
 import { createContextResolver, type McpStdioOptions } from "../src/mcp/stdio";
 import { KNOWLEDGE_GOOD } from "./support/cli-content-fixtures";
@@ -71,7 +72,7 @@ async function workspaceRoot(prefix: string): Promise<string> {
 
 /** Run one folded call against the production server assembly. */
 async function callFolded(options: McpStdioOptions, tool: string, args: Record<string, unknown>): Promise<CommandEnvelope> {
-  const server = createMcpServer(createContextResolver(options));
+  const server = createMcpServer(createContextResolver(options), getCommandDefinitions());
   const client = new Client({ name: "session-context-consumer", version: "1.0.0" });
   const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
   try {

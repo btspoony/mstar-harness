@@ -651,7 +651,7 @@ describe("MCP harness root", () => {
     } catch (error) {
       caught = error;
     }
-    const envelope = mapParserError(caught, argv);
+    const envelope = mapParserError(caught, argv, []);
     expect(envelope).toMatchObject({ command: "mcp", status: "usage", exitCode: 2 });
     // why: The launch pin is gone, not merely restricted: the flag is refused as
     // unrecognized, and only `mstar mcp --workspace` survives as a launcher

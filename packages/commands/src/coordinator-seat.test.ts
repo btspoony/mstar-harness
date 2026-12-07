@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { getCommandDefinitions } from "./definitions.js";
-import { coordinatorSeatCommandFor, foldedFamilyToolName, isCoordinatorSeatCommand } from "./coordinator-seat.js";
+import { foldedFamilyToolName } from "./coordinator-seat.js";
+import { coordinatorSeatCommandFor, isCoordinatorSeatCommand } from "./coordinator-seat-index.js";
 
 const seatIds = (): readonly string[] =>
   getCommandDefinitions().filter((definition) => isCoordinatorSeatCommand(definition.id)).map((definition) => definition.id);

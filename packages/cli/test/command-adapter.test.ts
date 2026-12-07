@@ -13,6 +13,12 @@ import { ensureCollaborationAuthority } from "@mstar-harness/engine/application"
 import { initializeStore, openStore, serializeExecutionValue, type ExecutionIdentity, type ExecutionSessionRef, type ExecutionToken } from "@mstar-harness/engine/kernel";
 import { registerMcpCommand } from "../src/mcp/command";
 import { decodePayloadInputs, mapParserError, registerCliCommands, renderCommandContract, resolveCliSessionIdentity } from "../src/command-adapter";
+
+/** see packages/cli/src/command-adapter.ts (mapParserError): the catalogue-backed mapping. */
+const catalogue = getCommandDefinitions();
+function parserError(error: unknown, argv: readonly string[]) {
+  return mapParserError(error, argv, catalogue);
+}
 import { clearIdentityChannels, IDENTITY_CHANNELS, restoreIdentityChannels, writeFixtureRepoId } from "./harness";
 import type { CommandDefinition, InvocationContext } from "@mstar-harness/commands";
 
@@ -82,7 +88,7 @@ async function run(
     await program.parseAsync(["node", "mstar", ...args], { from: "node" });
     status = process.exitCode ?? 0;
   } catch (caught) {
-    const usage = mapParserError(caught, ["node", "mstar", ...args]);
+    const usage = parserError(caught, ["node", "mstar", ...args]);
     if (usage !== null) {
       stdout.push(JSON.stringify(usage));
       status = usage.exitCode;
@@ -304,7 +310,7 @@ describe("generated CLI adapter", () => {
 
   test("issue show positional parse errors retain their structured attribution", () => {
     const error = new CommanderError(2, "commander.excessArguments", "too many arguments for 'show'. Expected 0 arguments but got 1");
-    const envelope = mapParserError(error, ["node", "mstar", "issue", "show", "BADPOS"]);
+    const envelope = parserError(error, ["node", "mstar", "issue", "show", "BADPOS"]);
     const details = envelope?.details;
     expect(details).toMatchObject({
       diagnostics: [{
@@ -322,7 +328,7 @@ describe("generated CLI adapter", () => {
   test("excess-argument attribution skips consumed option values and declared positionals", () => {
     const usageError = (args: string[]) => {
       const error = new CommanderError(2, "commander.excessArguments", "too many arguments");
-      return mapParserError(error, ["node", "mstar", ...args])?.details?.diagnostics;
+      return parserError(error, ["node", "mstar", ...args])?.details?.diagnostics;
     };
     // A consumed option value is not the excess token; the trailing unknown one is.
     expect(usageError(["issue", "show", "--id", "I-1", "BADPOS"])).toMatchObject([
@@ -339,7 +345,7 @@ describe("generated CLI adapter", () => {
   });
   test("excess attribution skips every variadic option value before later options", () => {
     const error = new CommanderError(2, "commander.excessArguments", "too many arguments");
-    const envelope = mapParserError(error, [
+    const envelope = parserError(error, [
       "node", "mstar", "worktree", "cleanup", "--worktree", "/a", "/b", "--apply", "BADPOS",
     ]);
     expect(envelope?.details?.diagnostics).toMatchObject([
@@ -348,7 +354,7 @@ describe("generated CLI adapter", () => {
   });
   test("excess attribution consumes a flag-looking first variadic value", () => {
     const error = new CommanderError(2, "commander.excessArguments", "too many arguments");
-    const envelope = mapParserError(error, [
+    const envelope = parserError(error, [
       "node", "mstar", "worktree", "cleanup", "--worktree", "-relative", "--apply", "BADPOS",
     ]);
     expect(envelope?.details?.diagnostics).toMatchObject([
@@ -363,7 +369,7 @@ describe("generated CLI adapter", () => {
       "commander.optionMissingArgument",
       "option '--id <id>' argument missing",
     );
-    const envelope = mapParserError(error, ["node", "mstar", "issue", "show", "BADPOS", "--id"]);
+    const envelope = parserError(error, ["node", "mstar", "issue", "show", "BADPOS", "--id"]);
     expect(envelope?.details?.diagnostics).toMatchObject([
       { argvIndex: 5, token: "--id", flag: "--id <id>", expected: "option value", received: "missing value" },
     ]);
@@ -376,8 +382,8 @@ describe("generated CLI adapter", () => {
     const argv = ["node", "mstar", "worktree", "cleanup", "--worktree", "/a", "/b", "--apply", "BADPOS"];
     const excess = new CommanderError(2, "commander.excessArguments", "too many arguments");
     const rejected = new CommanderError(2, "commander.unknownOption", "unknown option 'BADPOS'");
-    const excessIndex = (mapParserError(excess, argv)?.details?.diagnostics as Array<{ argvIndex?: number }>)[0]?.argvIndex;
-    const rejectedIndex = (mapParserError(rejected, argv)?.details?.diagnostics as Array<{ argvIndex?: number }>)[0]?.argvIndex;
+    const excessIndex = (parserError(excess, argv)?.details?.diagnostics as Array<{ argvIndex?: number }>)[0]?.argvIndex;
+    const rejectedIndex = (parserError(rejected, argv)?.details?.diagnostics as Array<{ argvIndex?: number }>)[0]?.argvIndex;
     expect(excessIndex).toBe(8);
     expect(rejectedIndex).toBe(excessIndex);
   });
@@ -386,8 +392,8 @@ describe("generated CLI adapter", () => {
     const argv = ["node", "mstar", "worktree", "cleanup", "--worktree", "/a", "--", "BADPOS", "EXTRA"];
     const excess = new CommanderError(2, "commander.excessArguments", "too many arguments");
     const rejected = new CommanderError(2, "commander.unknownOption", "unknown option 'BADPOS'");
-    const excessIndex = (mapParserError(excess, argv)?.details?.diagnostics as Array<{ argvIndex?: number }>)[0]?.argvIndex;
-    const rejectedIndex = (mapParserError(rejected, argv)?.details?.diagnostics as Array<{ argvIndex?: number }>)[0]?.argvIndex;
+    const excessIndex = (parserError(excess, argv)?.details?.diagnostics as Array<{ argvIndex?: number }>)[0]?.argvIndex;
+    const rejectedIndex = (parserError(rejected, argv)?.details?.diagnostics as Array<{ argvIndex?: number }>)[0]?.argvIndex;
     expect(excessIndex).toBe(7);
     expect(rejectedIndex).toBe(excessIndex);
   });

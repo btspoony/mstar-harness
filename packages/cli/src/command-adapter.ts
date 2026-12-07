@@ -1,9 +1,7 @@
 import { constants } from "node:os";
 import { Command, CommanderError } from "commander";
-import { refusalEnvelope, safeReceivedValue, admitCommandInput, owningSkillFor, PROGRESS_RECOVERY, type RefusalDiagnostic } from "@mstar-harness/commands";
+import { refusalEnvelope, safeReceivedValue, admitCommandInput, owningSkillFor, payloadComposedSchema, commandFamiliesFor, loadAllCommandDefinitions, loadCommandFamily, type RefusalDiagnostic } from "@mstar-harness/commands/lazy";
 import {
-  executeCommand,
-  getCommandDefinitions,
   getCommandSchemas,
   spawnProcess,
   startDashboard,
@@ -12,9 +10,8 @@ import {
   type CommandEnvelope,
   type CommandEffects,
   type InvocationContext,
-} from "@mstar-harness/commands";
+} from "@mstar-harness/commands/lazy";
 import { assertSafeSessionId, validateExecutionIdentity, type ExecutionIdentity } from "@mstar-harness/engine/kernel";
-import { decodeExecutionSessionRef } from "@mstar-harness/engine/workflow";
 import { unionBranchSchemas } from "./schema-branches.js";
 import { openBrowserBounded } from "./browser-opener.js";
 import { detectInstalledPluginVersion } from "./plugin-version-alignment";
@@ -66,28 +63,50 @@ export function writeEnvelope(envelope: CommandEnvelope, signal?: NodeJS.Signals
   process.exitCode = exitCode;
 }
 
-export function commandIdFromArgv(argv: readonly string[]): string {
+/**
+ * The definitions one invocation registers: only the families that claim its
+ * top-level token, so a read of one family does not initialize every other
+ * family's engine domains. Discovery (`--help`, `schema`, no token) and a token
+ * no family claims load the canonical catalogue, keeping help text and the
+ * unknown-command refusal as they were; `init` and `mcp` are registered here,
+ * not by a family, and need no catalogue.
+ */
+export async function cliDefinitionsFor(argv: readonly string[]): Promise<readonly CommandDefinition[]> {
+  const token = invokedCommandToken(argv);
+  if (token === "init" || token === "mcp") return [];
+  const families = token === undefined || token === "schema" ? [] : commandFamiliesFor(token);
+  if (token === undefined || token === "schema" || families.length === 0) return loadAllCommandDefinitions();
+  return (await Promise.all(families.map(loadCommandFamily))).flat();
+}
+
+function invokedCommandToken(argv: readonly string[]): string | undefined {
+  const tokens = argv.slice(2).filter((token) => token !== "--");
+  const firstFlag = tokens.findIndex((token) => token.startsWith("-"));
+  return (firstFlag < 0 ? tokens : tokens.slice(0, firstFlag))[0];
+}
+
+export function commandIdFromArgv(argv: readonly string[], definitions: readonly CommandDefinition[]): string {
   const tokens = argv.slice(2).filter((token) => token !== "--");
   const commandTokens = tokens.slice(0, tokens.findIndex((token) => token.startsWith("-")) < 0
     ? tokens.length
     : tokens.findIndex((token) => token.startsWith("-")));
-  const definition = getCommandDefinitions()
+  const definition = definitions
     .filter((candidate) => candidate.cli.path.every((part, index) => commandTokens[index] === part))
     .sort((left, right) => right.cli.path.length - left.cli.path.length)[0];
   if (definition !== undefined) return definition.cli.path.join(".");
   return commandTokens.length === 0 ? "mstar" : commandTokens.join(".");
 }
 
-export function mapParserError(error: unknown, argv: readonly string[]): CommandEnvelope | null {
+export function mapParserError(error: unknown, argv: readonly string[], definitions: readonly CommandDefinition[]): CommandEnvelope | null {
   if (!(error instanceof CommanderError) || error.exitCode === 0) return null;
-  const command = commandIdFromArgv(argv);
+  const command = commandIdFromArgv(argv, definitions);
   // why: a parse refusal carries the same `defaults` an executed refusal does,
   // so a caller reading only this envelope still sees the safe default.
   // see packages/commands/src/families/schema.ts `commandSchemaDescriptor`
-  const definition = getCommandDefinitions().find((entry) => entry.id === command);
+  const definition = definitions.find((entry) => entry.id === command);
   const defaults = definition === undefined ? undefined : getCommandSchemas([definition])[0]!.defaults;
   return usageEnvelope(command, error.message, {
-    diagnostics: [parserDiagnostic(error, argv)],
+    diagnostics: [parserDiagnostic(error, argv, definitions)],
     ...(defaults === undefined || Object.keys(defaults).length === 0 ? {} : { defaults }),
   });
 }
@@ -96,11 +115,11 @@ export function mapParserError(error: unknown, argv: readonly string[]): Command
  * Resolve fields from canonical option keys. Argv positions are reported only
  * for tokens not consumed as known option values, including repeated forms.
  */
-function parserDiagnostic(error: CommanderError, argv: readonly string[]): Record<string, unknown> {
-  const command = commandIdFromArgv(argv);
-  const definition = getCommandDefinitions().find((entry) => entry.id === command);
+function parserDiagnostic(error: CommanderError, argv: readonly string[], definitions: readonly CommandDefinition[]): Record<string, unknown> {
+  const command = commandIdFromArgv(argv, definitions);
+  const definition = definitions.find((entry) => entry.id === command);
   const field = parserField(error, definition);
-  const helpRoute = cliHelpRoute(argv);
+  const helpRoute = cliHelpRoute(argv, definitions);
   const usage = error.code === "commander.excessArguments" && definition !== undefined
     ? renderCliUsage(definition)
     : undefined;
@@ -225,10 +244,10 @@ function renderCliUsage(definition: CommandDefinition): string {
 }
 
 
-function cliHelpRoute(argv: readonly string[]): string | undefined {
-  const command = commandIdFromArgv(argv);
+function cliHelpRoute(argv: readonly string[], definitions: readonly CommandDefinition[]): string | undefined {
+  const command = commandIdFromArgv(argv, definitions);
   if (command === "mstar") return "mstar --help";
-  const definition = getCommandDefinitions().find((entry) => entry.id === command);
+  const definition = definitions.find((entry) => entry.id === command);
   return definition === undefined ? "mstar --help" : `mstar ${definition.cli.path.join(" ")} --help`;
 }
 
@@ -646,11 +665,11 @@ const COORDINATOR_SEAT_ROUTES: Record<string, true> = {
  * this proves the request is the one the launch declares, not that the caller
  * owns anything.
  */
-export function mintedIdentityScopeProblem(
+export async function mintedIdentityScopeProblem(
   identity: ExecutionIdentity | undefined,
   input: Record<string, unknown>,
   commandId: string,
-): string | undefined {
+): Promise<string | undefined> {
   if (identity === undefined) return undefined;
   const planSparseRoute = commandId.startsWith("plan.") &&
     commandId !== "plan.bind" && commandId !== "plan.show" &&
@@ -662,7 +681,7 @@ export function mintedIdentityScopeProblem(
     }
     return undefined;
   }
-  const addressed = addressedMintedScope(input, commandId, identity);
+  const addressed = await addressedMintedScope(input, commandId, identity);
   if (addressed === undefined) return undefined;
   const mismatched = addressed.workflowId !== identity.workflowId ||
     (addressed.role !== undefined && addressed.role !== identity.role);
@@ -671,17 +690,20 @@ export function mintedIdentityScopeProblem(
 }
 
 /** The scope one invocation addresses, derived exactly as its family would. */
-function addressedMintedScope(
+async function addressedMintedScope(
   input: Record<string, unknown>,
   commandId: string,
   identity?: ExecutionIdentity,
-): { workflowId: string; role?: "coordinator" } | undefined {
+): Promise<{ workflowId: string; role?: "coordinator" } | undefined> {
   // A canonical session reference is itself an ACTIVE transport and carries the
   // whole addressed scope.
   for (const key of ["sessionRef", "resumeRef"]) {
     const wire = input[key];
     if (typeof wire !== "string" || wire === "") continue;
     try {
+      // see packages/commands/src/lazy.ts (commandFamilyLoaders): workflow is not registered
+      // eagerly, so the decoder loads on the first canonical session reference.
+      const { decodeExecutionSessionRef } = await import("@mstar-harness/engine/workflow");
       const ref = decodeExecutionSessionRef(wire);
       return { workflowId: ref.workflowId };
     } catch {
@@ -867,13 +889,13 @@ async function waitForStop(): Promise<NodeJS.Signals> {
   return pending.promise;
 }
 
-function unknownCommandHelpRefusal(program: Command, argv: readonly string[]): CommandEnvelope | null {
+function unknownCommandHelpRefusal(program: Command, argv: readonly string[], definitions: readonly CommandDefinition[]): CommandEnvelope | null {
   const tokens = argv.slice(2).filter((token) => token !== "--");
   const named = tokens.find((token) => !token.startsWith("-"));
   if (named === undefined) return null;
   if (!tokens.some((token) => token === "-h" || token === "--help")) return null;
   if (program.commands.some((command) => command.name() === named)) return null;
-  return mapParserError(new CommanderError(2, "commander.unknownCommand", `error: unknown command '${named}'`), argv);
+  return mapParserError(new CommanderError(2, "commander.unknownCommand", `error: unknown command '${named}'`), argv, definitions);
 }
 
 export function registerCliCommands(
@@ -887,7 +909,7 @@ export function registerCliCommands(
   program.configureOutput({ writeErr: () => {} });
   const parse = program.parseAsync.bind(program);
   program.parseAsync = ((...args: Parameters<typeof parse>) => {
-    const refusal = unknownCommandHelpRefusal(program, args[0] ?? process.argv);
+    const refusal = unknownCommandHelpRefusal(program, args[0] ?? process.argv, definitions);
     if (refusal === null) return parse(...args);
     writeEnvelope(refusal);
     return Promise.resolve(program);
@@ -922,7 +944,7 @@ export function registerCliCommands(
               ));
           writeEnvelope(usageEnvelope(definition.id, "Invalid command payload.", {
             diagnostics: [...payload.diagnostics, ...admissionDiagnostics],
-          }, definition.id === "plan.progress" ? PROGRESS_RECOVERY : undefined));
+          }, definition.usageRecovery));
           return;
         }
         const input = definition.decodeCliInput?.(payload.input);
@@ -947,7 +969,7 @@ export function registerCliCommands(
             throw error;
           }
           const minted = sessionIdentity.executionIdentity;
-          const scopeProblem = mintedIdentityScopeProblem(minted, collected, definition.id);
+          const scopeProblem = await mintedIdentityScopeProblem(minted, collected, definition.id);
           if (scopeProblem !== undefined && minted !== undefined) {
             writeEnvelope(usageEnvelope(definition.id, scopeProblem, {
               identity: { code: "command.identity-scope-mismatch", workflow: minted.workflowId },
@@ -955,12 +977,24 @@ export function registerCliCommands(
             return;
           }
         }
-        const envelope = await executeCommand(definition.id, input ?? payload.input, {
+        // see packages/commands/src/admission.ts (admitCommandInput): the same
+        // composed-schema admission `executeCommand` performs, bound to the
+        // definition this invocation registered instead of the whole catalogue.
+        const context: InvocationContext = {
           ...baseContext,
           ...sessionIdentity,
           signal: controller.signal,
           effects: cliEffects(services, controller.signal),
-        });
+        };
+        const admitted = admitCommandInput(
+          definition,
+          input ?? payload.input,
+          getCommandSchemas([definition])[0]!,
+          payloadComposedSchema(definition),
+          undefined,
+          context,
+        );
+        const envelope = admitted.success ? await admitted.execute(context) : admitted.envelope;
         writeEnvelope(surfaceAssignmentRecovery(definition.id, envelope), received);
         if (definition.effects.includes("service") && envelope.status === "ok") {
           // The service runs until it is stopped: the signal that stopped it — not

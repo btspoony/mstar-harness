@@ -12,7 +12,7 @@ import {
  validateOpencodeConfig,
  validateOpencodeConfigV2,
  type OpencodeGeneration,
-} from "@mstar-harness/commands";
+} from "@mstar-harness/commands/lazy";
 import { ALL_ROLES } from "../constants";
 import type { AgentAdapter, MutateConfigForInitOptions, Scope } from "../types";
 import { ensureObject, resolveProjectRoot } from "../utils";

@@ -1,7 +1,7 @@
 import cliManifest from "../package.json" with { type: "json" };
 import engineManifest from "../../engine/package.json" with { type: "json" };
 
-export { joinWithinRoot, resolveCliPath, resolveProjectRoot } from "@mstar-harness/commands";
+export { joinWithinRoot, resolveCliPath, resolveProjectRoot } from "@mstar-harness/commands/lazy";
 
 // Moved to `@mstar-harness/engine` core (roadmap §8.2 / §8.5 C6) — re-exported
 // unchanged so existing adapter callers keep working:

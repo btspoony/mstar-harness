@@ -1,6 +1,7 @@
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, resolve } from "node:path";
 import { readMainWorktree } from "@mstar-harness/engine/kernel";
+import { loadAllCommandDefinitions } from "@mstar-harness/commands/lazy";
 import { serveStdio, StdioServerTransport, type StdioServerHandle } from "@modelcontextprotocol/server/stdio";
 import type { Transport } from "@modelcontextprotocol/server";
 import { reportSurfaceVersions } from "../utils.js";
@@ -283,7 +284,7 @@ export function createContextResolver(options: McpStdioOptions = {}): ResolveCon
 
 export const resolveContext: ResolveContext = createContextResolver();
 
-export function serveMcpStdio(options: McpStdioOptions = {}): StdioServerHandle {
+export async function serveMcpStdio(options: McpStdioOptions = {}): Promise<StdioServerHandle> {
   return serveMcpStdioOver(new StdioServerTransport(), options);
 }
 
@@ -294,10 +295,13 @@ export function serveMcpStdio(options: McpStdioOptions = {}): StdioServerHandle 
  * populated through the same `onNames` callback wiring the process entry uses;
  * a broken wiring shows up as a missing suggestion in end-to-end tests.
  */
-export function serveMcpStdioOver(transport: Transport, options: McpStdioOptions = {}): StdioServerHandle {
+export async function serveMcpStdioOver(transport: Transport, options: McpStdioOptions = {}): Promise<StdioServerHandle> {
   const catalog = new Set<string>();
   const corrected = withToolCorrection(transport, () => catalog);
-  return serveStdio(() => createMcpServer(createContextResolver(options), undefined, (names) => {
+  // see packages/commands/src/lazy.ts (loadAllCommandDefinitions): the connection
+  // publishes every command, so the canonical catalogue loads here
+  const definitions = await loadAllCommandDefinitions();
+  return serveStdio(() => createMcpServer(createContextResolver(options), definitions, (names) => {
     for (const name of names) catalog.add(name);
   }, options.seat), { legacy: "serve", transport: corrected });
 }

@@ -866,6 +866,10 @@ export function getPlanCommandDefinitions(): readonly CommandDefinition[] {
       ),
       output: commandEnvelopeSchema,
       effects: writeCommands[verb] === true ? ["write"] : ["read"],
+      // see packages/commands/src/admission.ts (admitCommandInput): the usage refusal
+      // states the family's own recovery for these two verbs.
+      ...(verb === "progress" ? { usageRecovery: PROGRESS_RECOVERY } : {}),
+      ...(verb === "bind" ? { usageRecovery: BIND_RECOVERY } : {}),
       description: verb === "complete"
         ? "Record Done after verified delivery proof"
         : verb === "prepare"
