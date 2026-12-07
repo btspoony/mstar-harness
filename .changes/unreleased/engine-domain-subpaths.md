@@ -1,6 +1,6 @@
 ---
 category: Changed
-packages: root, engine
+packages: root, engine, dsh
 ---
 
 - **Partitioned `@mstar-harness/engine` into five domain layers and an application layer** (`packages/engine/src/domains/{workflow,issue,collaboration,review-qc,lint}/` and `packages/engine/src/application/`), keeping top-level `packages/engine/src/` barrel compatibility shims.
