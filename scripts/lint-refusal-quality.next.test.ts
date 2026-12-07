@@ -184,6 +184,18 @@ describe("next[] prover", () => {
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [bindArgv("wf")] });
     `);
     expect(imported).toEqual([]);
+    const bareImported = failures(`
+      import { bindArgv } from "./navigation.js";
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: bindArgv });
+    `);
+    expect(bareImported).toEqual([]);
+    const shadowed = failures(`
+      import { bindArgv } from "./navigation.js";
+      function build(bindArgv: string[][]) {
+        return refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: bindArgv });
+      }
+    `);
+    expect(shadowed.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
   });
 
 
