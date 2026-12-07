@@ -9,7 +9,7 @@ applies_when:
   - "Choosing the build guard for a published artifact whose failure mode is 'does not start', not 'returns wrong data'"
   - "One package exposes multiple subpath bundles that must share singleton state"
 last_updated: 2026-12-07
-plan_id: <plan-id>
+plan_id: 20261206-transport-lazy-load-cutover
 tags:
   - engine
   - bundler
@@ -50,6 +50,10 @@ Two independent causes, either one sufficient:
 When one package exposes independent subpath bundles, build every entry in **one** `Bun.build({ splitting: true })` pass with a shared `chunks/` output. Separate builds can each embed their own `AsyncLocalStorage`, store singleton, or error constructor; imports then typecheck and load, but transaction context and `instanceof` checks diverge at runtime. The invariant is observable: import two subpaths in one fresh process and assert they share the same `UnitOfWork` / `AsyncLocalStorage` identity and error constructors.
 
 The non-Node probe must cover the **whole emitted tree**, not only entry files. Shared chunks can contain the CommonJS preamble or `import.meta.url` access even when every entry looks clean, so scan and import entries plus `chunks/*.js` with `import.meta.url` rewritten to `undefined`. A subpath isolation test should also trace a fresh subprocess and reject initialization of unrelated domains; a green root-barrel import does not prove lazy domain boundaries.
+
+### Single-file CLI isolation needs implementation-owner evidence
+
+A CLI bundled into one file hides domain module paths, and shared chunks can initialize a domain implementation without evaluating that domain's public `index.js` facade. Marking only facade files therefore under-reports initialization. Instrument emitted modules by the domain-owned declarations they contain, and pair the negative `issue list` trace with a positive control that reaches a forbidden domain indirectly through the full application entry. Keep the probe on the published Node runtime, with a test-owned temporary home for any collaboration database. Discovery and MCP may still load the complete canonical catalogue; the isolation claim belongs to the specific invoked command path that was measured.
 
 ## Where this bites again
 
