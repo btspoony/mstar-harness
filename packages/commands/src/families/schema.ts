@@ -3,7 +3,6 @@ import { ISSUE_PAYLOAD_SCHEMAS, payloadForms } from "@mstar-harness/engine/kerne
 import type { IssuePayloadName, IssuePayloadSpec, PayloadFieldSchema } from "@mstar-harness/engine/kernel";
 import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
-import { getCommandDefinitions } from "../definitions.js";
 import { isCliOnlyCommand } from "../cli-only.js";
 import type { CommandDefinition, CommandEffect, CommandEnvelope, CommandRequirement } from "../types.js";
 
@@ -287,7 +286,15 @@ export function selectCommandSchema(
 
 type SchemaCommandInput = { type?: string; command?: string; family?: string };
 
-export function getSchemaCommandDefinitions(): readonly CommandDefinition<SchemaCommandInput, unknown>[] {
+/**
+ * The schema command must read the SAME canonical catalogue discovery uses.
+ * The catalogue is injected (a live array reference) instead of imported back
+ * from `definitions.ts`, which would close a value cycle between the registry
+ * and this family.
+ */
+export function getSchemaCommandDefinitions(
+  definitions: readonly CommandDefinition[],
+): readonly CommandDefinition<SchemaCommandInput, unknown>[] {
   const id = "schema";
   // One branch per selector, each strict: the published JSON schema is an
   // anyOf with additionalProperties:false, so exactly-one is expressed in the
@@ -327,7 +334,7 @@ export function getSchemaCommandDefinitions(): readonly CommandDefinition<Schema
     ],
     async execute(input) {
       try {
-        const selection = selectCommandSchema(input, getCommandDefinitions());
+        const selection = selectCommandSchema(input, definitions);
         const data = selection.kind === "payload" ? selection.schema : selection;
         return { version: 1, command: id, status: "ok", code: "schema.ok", exitCode: 0, data };
       } catch (error) {

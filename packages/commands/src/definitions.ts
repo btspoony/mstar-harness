@@ -139,7 +139,7 @@ export function validateCommandDefinitions(definitions: readonly CommandDefiniti
   }
 }
 
-const canonicalDefinitions: readonly CommandDefinition[] = [
+const catalogWithoutSchema: CommandDefinition[] = [
   ...getStatusCommandDefinitions(),
   ...getPersistCommandDefinitions(),
   ...getCoordinationChecksCommandDefinitions(),
@@ -161,9 +161,13 @@ const canonicalDefinitions: readonly CommandDefinition[] = [
   ...getProcessCommandDefinitions(),
   ...getLocalCommandDefinitions(),
   ...getDashboardCommandDefinitions(),
-  ...getSchemaCommandDefinitions(),
   ...getReportCommandDefinitions(),
 ];
+// Two-phase: the schema family publishes a command that selects over the SAME
+// canonical catalogue, so it receives the live array after the other families
+// are in place. Nothing here is async: discovery stays synchronous.
+catalogWithoutSchema.push(...getSchemaCommandDefinitions(catalogWithoutSchema));
+const canonicalDefinitions: readonly CommandDefinition[] = catalogWithoutSchema;
 validateCommandDefinitions(canonicalDefinitions);
 /**
  * The continuation scope forwards a flag-supplied identity only to the verbs

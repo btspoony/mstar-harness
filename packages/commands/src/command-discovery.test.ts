@@ -186,7 +186,7 @@ describe("command discovery", () => {
     const familyData = (await okData(family)) as Extract<SchemaCommandData, { kind: "family" }>;
     expect(familyData.kind).toBe("family");
     expect(familyData.members).toEqual([
-      { id: "schema", description: getSchemaCommandDefinitions()[0]!.description },
+      { id: "schema", description: getSchemaCommandDefinitions(getCommandDefinitions())[0]!.description },
     ]);
 
     const leaf = await executeCommand("schema", { command: "schema" }, context());

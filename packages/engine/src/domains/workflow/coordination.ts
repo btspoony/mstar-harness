@@ -1145,15 +1145,13 @@ export function assertDetachedDeliveryCheckout(anchors: DeliveryAnchors, subject
  * ------------------------------------------------------------------------ */
 
 /**
- * The only `plan_parallelism` values the approved concurrency contract names.
- *
- * Exported because the ACTIVE DB route's `execution-policy` transition applies
- * the SAME closed set (E08): one rule, two authority routes, no second list to
- * drift (`execution-workflow.ts` no longer mirrors it). The command transport's
- * flag schema builds its `z.enum` from this tuple, so the values have exactly
- * one spelling in the repo.
+ * The `plan_parallelism` vocabulary is owned by the kernel contract
+ * (`kernel/workflow-policy.ts`): the ACTIVE DB route, the file route and the
+ * command transport's published enum all read that one tuple. Re-exported here
+ * so the workflow domain's public surface and the engine barrel keep resolving
+ * it.
  */
-export const PLAN_PARALLELISM_VALUES = ["serial", "parallel"] as const;
+export { PLAN_PARALLELISM_VALUES, type PlanParallelism } from "../../kernel/workflow-policy.js";
 
 /**
  * The stable identity of one amendment component, as BOTH authority routes

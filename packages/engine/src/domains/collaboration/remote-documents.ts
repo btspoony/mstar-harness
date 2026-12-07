@@ -6,12 +6,16 @@ import {
   ISSUE_SEVERITIES,
 } from "../../kernel/contracts.js";
 import { z } from "zod";
+import {
+  issueRef,
+  moveHandoffDocumentSchema,
+  providerId,
+  sha256Digest,
+} from "../../kernel/move-handoff-document.js";
+export { moveHandoffDocumentSchema };
 
 const gitObjectId = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, "a Git object id");
-const providerId = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a lowercase UUID");
 const rfc3339 = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/, "a UTC RFC 3339 instant");
-const sha256Digest = z.string().regex(/^[0-9a-f]{64}$/, "a canonical lowercase SHA-256 digest");
-const issueRef = z.string().regex(/^mstar:issue:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a portable mstar:issue:<uuid> reference");
 
 const providerScope = z.object({
   provider: z.literal("linear"),
@@ -436,47 +440,3 @@ export const remoteForkObservationDocumentSchema = z
   })
   .strict();
 
-/**
- * `issue move --input` (and the `--out` handoff): the exchange document one checkout hands the
- * other. `payloadJson`/`stagedCounts` travel as the frozen serialized strings the receiving side
- * re-hashes and re-parses, exactly as the runtime `moveDocumentOf` proves them; `route` is the
- * recorded topology that decides which half a discard may release. The runtime parser stays the
- * authority (it also proves the digest), so this descriptor publishes the shape, not a second gate.
- */
-export const moveHandoffDocumentSchema = z
-  .object({
-    version: z.literal(1),
-    phase: z.enum(["request", "staged", "switch", "admission"]),
-    route: z.enum(["local-local", "local-remote", "remote-local", "remote-unknown"]),
-    operationId: providerId,
-    issueRef,
-    sourceAuthority: z.string(),
-    destinationAuthority: z.string(),
-    destinationProject: z.string(),
-    actor: z.string(),
-    reason: z.string(),
-    payloadJson: z.string(),
-    payloadDigest: sha256Digest,
-    stagedCounts: z.string(),
-    sourceStoreId: z.string(),
-    sourceEpoch: z.number().int().positive(),
-    sourceIssueId: z.string().nullable(),
-    destinationIssueId: providerId.nullable(),
-    confirmation: z
-      .object({
-        operationId: providerId,
-        providerIssueId: providerId,
-        counts: z
-          .object({
-            occurrences: z.number().int().nonnegative(),
-            issueTransitions: z.number().int().nonnegative(),
-            provenance: z.number().int().nonnegative(),
-            relations: z.number().int().nonnegative(),
-            issueProjectMoves: z.number().int().nonnegative(),
-          })
-          .strict(),
-      })
-      .strict()
-      .nullable(),
-  })
-  .strict();
