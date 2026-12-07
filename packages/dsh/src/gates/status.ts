@@ -19,22 +19,17 @@
 import { basename, join, relative, resolve } from 'node:path'
 import { type Context } from '@deepseek-ai/cordis'
 import {
-  findingsCleanupGate,
   probeCollaborationAuthority,
   readJson,
   resolveProjectDir,
   resolveWorkflowDir,
   validateProjectRegister,
-  validateStatus,
-  validateWorkflowSnapshot,
   PROJECT_REGISTER_FILE,
   WORKFLOW_SNAPSHOT_FILE,
-} from '@mstar-harness/engine'
-import type {
-  GateResult,
-  StatusV2Doc,
-  ValidationResult,
-} from '@mstar-harness/engine'
+} from '@mstar-harness/engine/kernel'
+import { validateStatus, validateWorkflowSnapshot } from '@mstar-harness/engine/workflow'
+import { findingsCleanupGate } from '@mstar-harness/engine/collaboration'
+import type { GateResult, StatusV2Doc, ValidationResult } from '@mstar-harness/engine/kernel'
 import type { FsTarget, FsVersion, FsWriteIntent } from '@deepseek-ai/dsh-fs'
 import { STATUS_FILE, asRecord, formatViolation, runContentBlindIntentGate, HarnessResolver, actorAgentOf, resolveSeamHard } from './_shared.ts'
 import type { Config } from './_shared.ts'

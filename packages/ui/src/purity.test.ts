@@ -43,7 +43,7 @@ const TOKEN_GAP = String.raw`(?:\s|/\*[\s\S]*?\*/)`;
 const withoutTypeOnlyEngineImports = (source: string): string =>
   source.replace(
     new RegExp(
-      String.raw`^import${TOKEN_GAP}+type${TOKEN_GAP}+(?:[\w$]+(?:${TOKEN_GAP}*,${TOKEN_GAP}*(?:\{[^}]*\}|\*${TOKEN_GAP}+as${TOKEN_GAP}+[\w$]+))?|\*${TOKEN_GAP}+as${TOKEN_GAP}+[\w$]+|\{[^}]*\})${TOKEN_GAP}*from${TOKEN_GAP}*["']@mstar-harness\/engine["'];?[^\S\n]*\n?`,
+      String.raw`^import${TOKEN_GAP}+type${TOKEN_GAP}+(?:[\w$]+(?:${TOKEN_GAP}*,${TOKEN_GAP}*(?:\{[^}]*\}|\*${TOKEN_GAP}+as${TOKEN_GAP}+[\w$]+))?|\*${TOKEN_GAP}+as${TOKEN_GAP}+[\w$]+|\{[^}]*\})${TOKEN_GAP}*from${TOKEN_GAP}*["']@mstar-harness\/engine(?:\/[a-z0-9-]+)*["'];?[^\S\n]*\n?`,
       "gm",
     ),
     (match) => match.replace(/[^\n]/g, " "),
@@ -99,6 +99,8 @@ describe("the public surface is browser-safe", () => {
       "import type { EngineType } from '@mstar-harness/engine';\n",
       "import type EngineType from '@mstar-harness/engine';\n",
       'import /* why */ type /* still type-only */ { EngineType } /* gap */ from /* gap */ "@mstar-harness/engine";\n',
+      'import type { OverviewDTO } from "@mstar-harness/engine/application";\n',
+      'import type { IssueDetail } from "@mstar-harness/engine/application/issue";\n',
     ];
     for (const source of typeOnly) {
       expect(withoutTypeOnlyEngineImports(source)).not.toContain("@mstar-harness/engine");
@@ -108,6 +110,7 @@ describe("the public surface is browser-safe", () => {
       'import engineValue from "@mstar-harness/engine";\n',
       'import * as engine from "@mstar-harness/engine";\n',
       'import /* not type-only */ { engineValue } /* gap */ from /* gap */ "@mstar-harness/engine";\n',
+      'import { engineValue } from "@mstar-harness/engine/application";\n',
     ];
     for (const source of value) {
       expect(withoutTypeOnlyEngineImports(source)).toContain("@mstar-harness/engine");

@@ -5,12 +5,12 @@ import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  ensureCollaborationAuthority,
   initializeCollaborationStore,
   initializeStore,
   probeCollaborationAuthority,
   resolveCollaborationLocation,
-} from "@mstar-harness/engine";
+} from "@mstar-harness/engine/kernel";
+import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
 import {
   MorningStarHarnessPlugin,
   validateStatusWrite,

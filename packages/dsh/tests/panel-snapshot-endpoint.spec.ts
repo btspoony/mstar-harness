@@ -35,7 +35,7 @@ import { LEAF_SIGNAL_ABSENT_REASON, LEAF_SIGNAL_RECOVERY } from '../src/panel/pa
 import { MSTAR_PANEL_SNAPSHOT_METHOD, MSTAR_PANEL_SNAPSHOT_NAMESPACE } from '../src/engine-status-wire.ts'
 import type { PanelSnapshotRead } from '../src/panel/panel-snapshot.ts'
 import { readWorkflowSessionBinding } from '../src/engine-status-store.ts'
-import { registerProject } from '@mstar-harness/engine'
+import { registerProject } from '@mstar-harness/engine/collaboration'
 
 let booted: BootResult | undefined
 const extraRoots: string[] = []

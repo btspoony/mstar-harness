@@ -23,12 +23,12 @@ import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  ensureCollaborationAuthority,
   initializeCollaborationStore,
   initializeStore,
   probeCollaborationAuthority,
   resolveCollaborationLocation,
-} from "@mstar-harness/engine";
+} from "@mstar-harness/engine/kernel";
+import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
 import { HOOK_ENTRIES, HOOK_OUTFILE_REL, buildZcodeHooks } from "../../scripts/build-zcode-hooks.ts";
 
 const HOOK_SRC = join(import.meta.dir, "mstar-write-gate.ts");

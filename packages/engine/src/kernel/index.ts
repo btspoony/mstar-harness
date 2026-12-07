@@ -31,3 +31,17 @@ export * from "./store-backup.js";
 export * from "./collaboration-identity.js";
 export * from "./collaboration-store.js";
 export * from "./uow.js";
+export {
+  PLAN_OPERATION_SEMANTICS,
+  WORKFLOW_OPERATION_SEMANTICS,
+  selectSemanticFields,
+  unresolvedRecovery,
+  type IntentContext,
+  type RecoveryDetails,
+  type RecoveryProblem,
+  type ResolutionSource,
+  type ResolutionWarning,
+  type RootResolution,
+  type SemanticSelection,
+  type TargetResolution,
+} from "./recovery-intent.js";

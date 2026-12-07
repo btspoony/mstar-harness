@@ -34,7 +34,7 @@
  * process was started** — process-level loading evidence is handed to T4/QA.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { readDeclaredNodeFloor } from "@mstar-harness/engine";
+import { readDeclaredNodeFloor } from "@mstar-harness/engine/kernel";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -70,18 +70,24 @@ import modelHandoffFactory, {
 } from "../src/extensions/model-handoff";
 import type { HandoffRecord } from "../src/extensions/model-handoff";
 import { COORDINATOR_TOOL_NAME } from "../src/coordinator-identity";
+import { initializeStore } from "@mstar-harness/engine/kernel";
 import {
   bindExecutionSession,
   createExecutionWorkflow,
   createFsStore,
-  ensureCollaborationAuthority,
-  initializeStore,
-  mutateExecutionPlan,
   readExecutionAuthority,
   readExecutionState,
   setArtifactStore,
-} from "@mstar-harness/engine";
-import type { ExecutionCaller, ExecutionContext, ExecutionSessionRef } from "@mstar-harness/engine";
+} from "@mstar-harness/engine/workflow";
+import {
+  ensureCollaborationAuthority,
+  mutateExecutionPlan,
+} from "@mstar-harness/engine/application";
+import type {
+  ExecutionCaller,
+  ExecutionContext,
+  ExecutionSessionRef,
+} from "@mstar-harness/engine/kernel";
 import { planFrontMatter } from "./plan-frontmatter";
 
 /** Injected current runtime for a `node` consumer: at/above the declared floor. */

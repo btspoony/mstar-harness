@@ -36,7 +36,7 @@ import {
   validateDispatchAssignment,
   type StatusLogger,
 } from "../src/mstar.js";
-import type { GateResult } from "@mstar-harness/engine";
+import type { GateResult } from "@mstar-harness/engine/kernel";
 
 /**
  * Ambient harness isolation (repo-hard composition, issue #156 follow-up):

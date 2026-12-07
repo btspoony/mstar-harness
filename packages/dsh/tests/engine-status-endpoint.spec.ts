@@ -21,7 +21,7 @@ import { Context, Service, type Fiber } from '@deepseek-ai/cordis'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
 import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
 import type { PreStepDecision } from '@deepseek-ai/dsh-agent'
-import { initializeStore, openStore, storeDbPath } from '@mstar-harness/engine'
+import { initializeStore, openStore, storeDbPath } from '@mstar-harness/engine/kernel'
 import * as entry from '../src/index.ts'
 import { readWorkflowSessionBinding } from '../src/engine-status-store.ts'
 // Namespace imports of the two REAL modules the endpoint calls into: the

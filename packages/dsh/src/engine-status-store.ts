@@ -40,13 +40,13 @@
  * @module @mstar-harness/dsh/engine-status-store
  */
 
+import type { DshSelectedGeneration } from '@mstar-harness/engine/kernel'
 import {
   readDshSessionBinding,
   recordDshStatusEmission,
   writeDshSessionBinding,
-  type DshSelectedGeneration,
   type ExecutionBinding,
-} from '@mstar-harness/engine'
+} from '@mstar-harness/engine/workflow'
 
 export type EngineStatusSnapshotWrite =
   | { readonly kind: 'written' }

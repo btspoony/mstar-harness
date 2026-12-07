@@ -173,7 +173,7 @@
         "@deepseek-ai/dsh-util-workspace-path": "^0.2.2-rc.5",
         "@deepseek-ai/dsh-workspace": "^0.2.2-rc.5",
         "@deepseek-ai/schemastery": "^3.18.1",
-        "@mstar-harness/engine": "^4.0.3",
+        "@mstar-harness/engine": "^5.4.2",
       },
     },
     "packages/engine": {

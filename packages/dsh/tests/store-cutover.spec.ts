@@ -6,19 +6,18 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'bun:test'
 import {
-
   StoreError,
   assertStoreRuntimeSupported,
   detectStoreRuntime,
-  ensureCollaborationAuthority,
   initializeStore,
   openStore,
   probeCollaborationAuthority,
-  setArtifactStore,
-} from '@mstar-harness/engine'
+} from '@mstar-harness/engine/kernel'
+import { setArtifactStore } from '@mstar-harness/engine/workflow'
+import { ensureCollaborationAuthority } from '@mstar-harness/engine/application'
 import type { FsTarget } from '@deepseek-ai/dsh-fs'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import { readDshStatusEmission } from '@mstar-harness/engine'
+import { readDshStatusEmission } from '@mstar-harness/engine/workflow'
 import { buildCatalogPayload, buildCatalogPayloadWithStore } from '../src/gates/catalog.ts'
 import { StatusVetoError, validateStatusValue } from '../src/gates/status.ts'
 import { bootApp, collaborationDbPathAt, seedActiveWorkflow, seedHarness, seedKnowledgeDoc, seedOpenIssue, seedStagedCollaboration, seedStore, v2Register, v2ResidualEntry, v2Root, v2Snapshot, v2SnapshotWithPlans, v2WorkflowEntry, type BootResult } from './harness.ts'

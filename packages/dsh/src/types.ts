@@ -16,7 +16,7 @@
  */
 
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
-import type { EnforcementFlag } from '@mstar-harness/engine'
+import type { EnforcementFlag } from '@mstar-harness/engine/kernel'
 
 /**
  * `MessageSourceMap` is merge-extensible and each producer declares its own

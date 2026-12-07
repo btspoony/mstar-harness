@@ -9,36 +9,44 @@ import type { ToolHooks } from "@opencode/plugin/effect/tool";
 import { Tool } from "@opencode/schema/tool";
 import { Effect } from "effect";
 
-import * as Engine from "@mstar-harness/engine";
+import { applyEnforcement, probeCollaborationAuthority } from "@mstar-harness/engine/kernel";
+import {
+ caseFoldedDocKind,
+ harnessDocKindOfTarget,
+ isStoreAuthorityTarget,
+ landedPathOf,
+ resolveRepoEnforcement,
+ validateStatusWriteDoc,
+ type HarnessDocKind,
+} from "@mstar-harness/engine/workflow";
+import { resolveExecutionReadRoute } from "@mstar-harness/engine/application";
 
 import { defaultStatusLogger, type StatusLogger } from "../log";
 
 export type WriteBeforeEvent = ToolHooks["execute.before"];
 
-type EngineModule = typeof Engine;
 /** The engine exports this gate calls. The bundled build inlines the engine,
  * so the set is fixed at build time and nothing here models a degraded load. */
-export type WriteGateEngineApi = Pick<
- EngineModule,
- | "applyEnforcement"
- | "caseFoldedDocKind"
- | "harnessDocKindOfTarget"
- | "isStoreAuthorityTarget"
- | "landedPathOf"
- | "probeCollaborationAuthority"
- | "resolveExecutionReadRoute"
- | "resolveRepoEnforcement"
- | "validateStatusWriteDoc"
->;
+export const DEFAULT_WRITE_GATE_API = {
+ applyEnforcement,
+ caseFoldedDocKind,
+ harnessDocKindOfTarget,
+ isStoreAuthorityTarget,
+ landedPathOf,
+ probeCollaborationAuthority,
+ resolveExecutionReadRoute,
+ resolveRepoEnforcement,
+ validateStatusWriteDoc,
+};
+
+export type WriteGateEngineApi = typeof DEFAULT_WRITE_GATE_API;
 
 type WriteGateServices = {
- /** Test substitution: the real engine is the default, and a suite replaces
-  * one member by spreading it (`{ ...Engine, withStoreRead }`). */
  engine?: WriteGateEngineApi;
  logger?: StatusLogger;
 };
 
-type GatedDocument = { harnessDir: string; kind: Engine.HarnessDocKind };
+type GatedDocument = { harnessDir: string; kind: HarnessDocKind };
 type AuthorityRefusal = { code: string; message: string };
 
 const PRE_ACTIVATION_CODES = new Set(["store.not-initialized", "store.not-active"]);
@@ -172,7 +180,7 @@ async function executeBefore(event: WriteBeforeEvent, services: WriteGateService
  : undefined;
  if (filePath === undefined) throw malformedPath(input.filePath === undefined ? "path" : "filePath");
 
- const api: WriteGateEngineApi = services.engine ?? Engine;
+ const api: WriteGateEngineApi = services.engine ?? DEFAULT_WRITE_GATE_API;
 
  const requested = resolve(filePath);
  let landed: string;

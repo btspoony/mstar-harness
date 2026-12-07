@@ -9,7 +9,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { IssueDetail, IssuePage } from "@mstar-harness/engine";
+import type { IssueDetail, IssuePage } from "@mstar-harness/engine/kernel";
 
 import {
   DEFAULT_ISSUE_FILTERS,

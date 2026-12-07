@@ -34,8 +34,8 @@
  */
 import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
-import type { DshSelectedGeneration } from '@mstar-harness/engine'
-import { advanceDshScanBound, readDshScanBound } from '@mstar-harness/engine'
+import type { DshSelectedGeneration } from '@mstar-harness/engine/kernel'
+import { advanceDshScanBound, readDshScanBound } from '@mstar-harness/engine/workflow'
 import {
   recordWorkflowEvent,
   truncateLedgerField,

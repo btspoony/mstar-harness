@@ -61,7 +61,7 @@ function resolveHarnessDir(root: string): string | null {
 async function summarizeExecutionAuthority(harnessDir: string): Promise<string> {
   let authority;
   try {
-    const { readExecutionAuthority } = await import("@mstar-harness/engine");
+    const { readExecutionAuthority } = await import("@mstar-harness/engine/workflow");
     authority = await readExecutionAuthority({ harnessDir });
   } catch (error: unknown) {
     const code = typeof error === "object" && error !== null && "code" in error && typeof error.code === "string"

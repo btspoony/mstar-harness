@@ -22,7 +22,7 @@
  * explicit relative path, and this file re-exports nothing from a sibling.
  */
 
-import type { GateResult } from '@mstar-harness/engine'
+import type { GateResult } from '@mstar-harness/engine/kernel'
 
 /** Logger label for the dispatch gate (dsh logger naming: `<scope>/<subject>`). */
 export const DISPATCH_LOGGER = 'mstar/dispatch-gate'

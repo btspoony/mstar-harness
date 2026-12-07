@@ -1,4 +1,8 @@
-import type { WorkflowDTO, WorkflowListDTO, WorkflowPlanDTO } from "@mstar-harness/engine";
+import type {
+  WorkflowDTO,
+  WorkflowListDTO,
+  WorkflowPlanDTO,
+} from "@mstar-harness/engine/application";
 
 import type { Resolved } from "./state.ts";
 import { resolveRead, resolveRecord } from "./state.ts";

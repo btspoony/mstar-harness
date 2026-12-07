@@ -24,8 +24,9 @@ import { fileURLToPath } from 'node:url'
 // without a remount AND without applying it.
 import z from '@deepseek-ai/schemastery'
 import type { Context, Logger } from '@deepseek-ai/cordis'
-import { applyEnforcement, resolveHarnessDir, resolveRepoEnforcement } from '@mstar-harness/engine'
-import type { GateResult, ValidationResult } from '@mstar-harness/engine'
+import { applyEnforcement, resolveHarnessDir } from '@mstar-harness/engine/kernel'
+import { resolveRepoEnforcement } from '@mstar-harness/engine/workflow'
+import type { GateResult, ValidationResult } from '@mstar-harness/engine/kernel'
 import type { Config as SkillLocalConfig } from '@deepseek-ai/dsh-skill-filesystem'
 import type { IterationGateListView, IterationGateViolationView } from '../types.ts'
 // Type-only (erased at runtime — no cycle): the resolver's structural hint

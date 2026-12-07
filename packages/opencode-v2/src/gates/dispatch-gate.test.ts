@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Tool } from "@opencode/schema/tool";
 import { Effect } from "effect";
-import * as Engine from "@mstar-harness/engine";
+import { composeDispatchGate, parseAssignmentFields } from "@mstar-harness/engine/workflow";
 import type { Context } from "@opencode/plugin/effect/plugin";
 import type { ToolHooks } from "@opencode/plugin/effect/tool";
 
@@ -119,8 +119,8 @@ describe("OpenCode V2 subagent dispatch gate", () => {
     const logs: string[] = [];
     const warn = await fixture((_level, message) => logs.push(message));
     const missingBranch = validAssignment().replace("working_branch: feature/opencode-v2-dispatch-test", "");
-    expect(Engine.parseAssignmentFields(missingBranch).workingBranch).toBeUndefined();
-    expect(Engine.composeDispatchGate(missingBranch, { caller: "project-manager", callerRequired: true }).violations.map((violation) => violation.code)).toContain("assignment.field.branch-missing");
+    expect(parseAssignmentFields(missingBranch).workingBranch).toBeUndefined();
+    expect(composeDispatchGate(missingBranch, { caller: "project-manager", callerRequired: true }).violations.map((violation) => violation.code)).toContain("assignment.field.branch-missing");
     await warn.invoke(makeEvent("project-manager", "fullstack-dev", missingBranch));
     expect(warn.bodyCalls()).toBe(1);
     expect(logs.join("\n")).toContain("assignment.field.branch-missing");

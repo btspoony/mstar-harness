@@ -16,7 +16,7 @@ import {
   ADR_CLASSES as ENGINE_ADR_CLASSES,
   lintAdrTree,
   type AdrBucket,
-} from "../packages/engine/src/index.ts";
+} from "../packages/engine/src/domains/lint/index.ts";
 
 export const ADR_BUCKETS = ENGINE_ADR_BUCKETS;
 export const ADR_CLASSES = ENGINE_ADR_CLASSES;

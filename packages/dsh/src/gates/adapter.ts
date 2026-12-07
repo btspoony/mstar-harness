@@ -18,14 +18,9 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { Service, type Context } from '@deepseek-ai/cordis'
-import {
-  applyEnforcement,
-  assignmentFrontmatterParse,
-  readAssignmentSource,
-  validateIntegrationMergeLease,
-} from '@mstar-harness/engine'
+import { applyEnforcement, validateIntegrationMergeLease } from '@mstar-harness/engine/kernel'
+import { assignmentFrontmatterParse, readAssignmentSource } from '@mstar-harness/engine/workflow'
 import type {
-  AssignmentSourceResult,
   AssignmentFields,
   DocumentFrontmatterError,
   FrontmatterEntry,
@@ -33,7 +28,8 @@ import type {
   HostAdapter,
   IntegrationMergeLease,
   ValidationResult,
-} from '@mstar-harness/engine'
+} from '@mstar-harness/engine/kernel'
+import type { AssignmentSourceResult } from '@mstar-harness/engine/workflow'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import { sessionHintOf } from './_shared.ts'
 import type { HarnessResolver, Config, SessionHintRead } from './_shared.ts'

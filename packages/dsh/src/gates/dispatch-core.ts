@@ -12,13 +12,18 @@
  * No barrel: importers name this module by explicit relative path.
  */
 import { dirname } from 'node:path'
+import { isReadOnlyAssignmentRole } from '@mstar-harness/engine/kernel'
 import {
   assignmentFrontmatterEntries,
   composeDispatchGate,
-  isReadOnlyAssignmentRole,
   parseAssignmentFieldsFromFrontmatter,
-} from '@mstar-harness/engine'
-import type { AssignmentSourceResult, DocumentFrontmatterError, FrontmatterEntry, ValidationResult } from '@mstar-harness/engine'
+} from '@mstar-harness/engine/workflow'
+import type {
+  DocumentFrontmatterError,
+  FrontmatterEntry,
+  ValidationResult,
+} from '@mstar-harness/engine/kernel'
+import type { AssignmentSourceResult } from '@mstar-harness/engine/workflow'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import { asRecord, liveConfigValue, ROOT_SESSION_DISPATCH_BINDING, sessionCwdOf } from './_shared.ts'
 import type { Config } from './_shared.ts'

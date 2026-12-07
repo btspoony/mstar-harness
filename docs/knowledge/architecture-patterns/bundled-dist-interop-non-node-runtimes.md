@@ -7,6 +7,8 @@ severity: high
 applies_when:
   - "A bundled dist must load where import.meta.url is undefined (workerd/edge, or a browser-platform bundler that strips import.meta)"
   - "Choosing the build guard for a published artifact whose failure mode is 'does not start', not 'returns wrong data'"
+  - "One package exposes multiple subpath bundles that must share singleton state"
+last_updated: 2026-12-07
 plan_id: <plan-id>
 tags:
   - engine
@@ -15,6 +17,8 @@ tags:
   - workerd
   - build-guard
   - dist
+  - code-splitting
+  - singleton-identity
 ---
 
 # A bundled dist for Node still has to start on non-Node runtimes (bun CJS interop)
@@ -40,6 +44,12 @@ Two independent causes, either one sufficient:
 - Acquire Node-only drivers through a **function-scoped** `createRequire(import.meta.url)("node:sqlite")`, never a module-scope binding and never a literal dynamic import of the builtin. The lazy contract is observable: instrumenting `Module._load` during `import(dist/engine.js)` shows `node:sqlite` is not loaded at import.
 - Guard the **property**, not the call shape: after writing each artifact, the build copies it with every `import.meta.url` forced to `undefined` and `import()`s it. A throw is a violation; a missing artifact or an unrunnable probe is a failure, never a skip. That is what a non-Node bundler does to `import.meta`, and `createRequire(undefined)` throws identically under Node and Bun.
 - A text rule ("`createRequire(import.meta.url)` that is not immediately invoked") is **insufficient and measured false-positive**: bun hoists a module-scope binding into an indented `__esm(…)` init body (so a column-0 scan misses it), while a legitimate function-scoped bind-first form matches it. Property check, not regex.
+
+### Multiple subpaths must share one runtime graph
+
+When one package exposes independent subpath bundles, build every entry in **one** `Bun.build({ splitting: true })` pass with a shared `chunks/` output. Separate builds can each embed their own `AsyncLocalStorage`, store singleton, or error constructor; imports then typecheck and load, but transaction context and `instanceof` checks diverge at runtime. The invariant is observable: import two subpaths in one fresh process and assert they share the same `UnitOfWork` / `AsyncLocalStorage` identity and error constructors.
+
+The non-Node probe must cover the **whole emitted tree**, not only entry files. Shared chunks can contain the CommonJS preamble or `import.meta.url` access even when every entry looks clean, so scan and import entries plus `chunks/*.js` with `import.meta.url` rewritten to `undefined`. A subpath isolation test should also trace a fresh subprocess and reject initialization of unrelated domains; a green root-barrel import does not prove lazy domain boundaries.
 
 ## Where this bites again
 
