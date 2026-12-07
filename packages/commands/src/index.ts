@@ -37,8 +37,22 @@ export { getPrReviewCommandDefinitions } from "./families/pr-review.js";
 export { getPrCommandDefinitions } from "./families/pr.js";
 export { getDashboardCommandDefinitions } from "./families/dashboard.js";
 export { getExecutionLedgerCommandDefinitions } from "./families/execution-ledgers.js";
-export { DASHBOARD_CSP, startDashboard } from "./dashboard/index.js";
 export type { RunningDashboard, StartDashboardOptions } from "./dashboard/index.js";
+import type { RunningDashboard, StartDashboardOptions } from "./dashboard/index.js";
+
+/**
+ * The dashboard loopback server on demand. `startDashboard` stays a function
+ * (not a lazy binding of the whole `./dashboard/index.js` module) so its type
+ * is the module's own and callers keep one awaiting contract. Loading the
+ * barrel therefore no longer evaluates the HTTP server, its static read
+ * boundary, or the inlined web assets — they load on the first call that
+ * actually serves a dashboard.
+ */
+export async function startDashboard(
+  options: StartDashboardOptions,
+): Promise<RunningDashboard> {
+  return (await import("./dashboard/index.js")).startDashboard(options);
+}
 export { getProcessCommandDefinitions } from "./families/process.js";
 export { getLocalCommandDefinitions } from "./families/local.js";
 export { spawnFailure, spawnProcess } from "./effects/process.js";
