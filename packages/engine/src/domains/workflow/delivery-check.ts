@@ -46,7 +46,7 @@ function gate(violations: ValidationResult[]): GateResult {
   return { ok: violations.length === 0, violations };
 }
 
-function runProcess(file: string, args: readonly string[], cwd: string, timeoutMs: number, env: NodeJS.ProcessEnv, signal?: AbortSignal, shell = false, platform: NodeJS.Platform = process.platform): Promise<RunResult> {
+function runProcess(file: string, args: readonly string[], cwd: string, timeoutMs: number, env: NodeJS.ProcessEnv, signal?: AbortSignal, shell = false): Promise<RunResult> {
   const { promise, resolve } = Promise.withResolvers<RunResult>();
   if (signal?.aborted) {
     resolve({ status: null, signal: null, stdout: "", stderr: "", timedOut: false, overflowed: false, cancelled: true, cleanupUnknown: false });
@@ -250,7 +250,7 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
       outcome = [signal?.aborted ? cancelled() : violation("worktree.delivery.checkout-failed", `cannot check out final head ${headSha.slice(0, 12)}: ${added.stderr.trim() || added.error || "worktree add failed"}`, "Verify the final head can be checked out in a detached worktree, then rerun.")];
       return gate(outcome);
     }
-    const run = await runProcess(testCommand, [], checkout, timeoutMs, env, signal, true, platform);
+    const run = await runProcess(testCommand, [], checkout, timeoutMs, env, signal, true);
     const output = outputTail(run.stdout + run.stderr);
     const commandOutcome = (): ValidationResult[] => {
       const items: ValidationResult[] = [];
