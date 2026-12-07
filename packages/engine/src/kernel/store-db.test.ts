@@ -27,7 +27,6 @@ import {
   readStoreAuthority,
   withDshWriteTransaction,
   withExecutionReadGuard,
-  type StoreContext,
 } from "./store-db.js";
 import { backupStore } from "../application/store-activation.js";
 import { withRawRead } from "../domains/workflow/store-file-probe.js";
@@ -533,13 +532,6 @@ describe("store-db schema-unsupported reports store / build / first-unknown dist
  * ------------------------------------------------------------------------ */
 
 describe("store-db creation publishes atomically", () => {
-  const refusalCode = (error: unknown): string => {
-    if (error !== null && typeof error === "object" && "code" in error && typeof error.code === "string") {
-      return error.code;
-    }
-    return String(error);
-  };
-
   const parseChildOutcome = (
     output: string,
   ): { epoch?: number; schemaVersion?: number; refused?: string; observed?: boolean; verdict?: string } => {

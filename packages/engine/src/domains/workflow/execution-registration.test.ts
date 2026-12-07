@@ -43,9 +43,7 @@ import {
   type RegistrationRequest,
 } from "./execution-registration-request.js";
 import {
-  executionRootTokenOf,
   readExecutionState,
-  withExecutionTransaction,
   type ExecutionCaller,
   type ExecutionContext,
   type ExecutionToken,
@@ -209,15 +207,6 @@ async function one<T>(context: StoreContext, sql: string, ...params: Array<strin
   const handle = await openStore(context, "read");
   try {
     return handle.db.prepare(sql).get(...params) as T | undefined;
-  } finally {
-    handle.close();
-  }
-}
-
-async function all<T>(context: StoreContext, sql: string): Promise<T[]> {
-  const handle = await openStore(context, "read");
-  try {
-    return handle.db.prepare(sql).all() as T[];
   } finally {
     handle.close();
   }
