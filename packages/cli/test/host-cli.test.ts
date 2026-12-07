@@ -18,6 +18,8 @@ describe("mstar host detect — tool-shape host matrix", () => {
     { signals: "Agent,EnterPlanMode,TodoWrite", host: "zcode" },
     { signals: "qoder,Agent,subagent_type", host: "qoder" },
     { signals: "stepcode,subagent,goal", host: "stepcode" },
+    { signals: "cron_create,subagent,goal", host: "stepcode" },
+    { signals: "subagent,goal", host: "ambiguous" },
     { signals: "plan_slash,goal", host: "codex" },
     { signals: "invoke_subagent,ask_question,update_steps", host: "agy" },
   ];

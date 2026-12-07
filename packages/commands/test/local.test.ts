@@ -1187,6 +1187,12 @@ describe("trusted root, author.declared ignore, and host capability", () => {
     expect(await detect.execute({ signals: "stepcode,subagent,goal" }, context)).toMatchObject({
       status: "ok", data: { host: "stepcode" },
     });
+    expect(await detect.execute({ signals: "cron_create,subagent,goal" }, context)).toMatchObject({
+      status: "ok", data: { host: "stepcode" },
+    });
+    expect(await detect.execute({ signals: "subagent,goal" }, context)).toMatchObject({
+      status: "ok", data: { host: "ambiguous" },
+    });
     expect(await skillRoot.execute({ host: "stepcode", skill: "sample" }, context)).toMatchObject({
       status: "ok", data: { root: "./skills/sample" },
     });

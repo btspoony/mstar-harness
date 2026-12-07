@@ -11,8 +11,15 @@ import { describe, expect, test } from "bun:test";
 import { detectHost, resolveSkillRoot } from "./host.js";
 
 describe("explicit host identity", () => {
-  test("StepCode identity wins over shared delegation and planning tool shapes", () => {
+  test("StepCode identity and unique tool shapes win over shared delegation and planning tools", () => {
     expect(detectHost(["stepcode", "subagent", "goal"])).toBe("stepcode");
+    expect(detectHost(["cron_create", "subagent", "goal"])).toBe("stepcode");
+    expect(detectHost(["create_goal", "subagent"])).toBe("stepcode");
+  });
+
+  test("a shape-only subagent plus goal collision stays ambiguous", () => {
+    expect(detectHost(["subagent", "goal"])).toBe("ambiguous");
+    expect(detectHost(["subagent", "goal", "team_task_create"])).toBe("dsh");
   });
 
   test("Qoder identity wins over shared Agent and Task tool shapes", () => {

@@ -11,6 +11,8 @@ export type DetectResult = Exclude<HostId, "pi"> | "ambiguous";
 export type ToolSignal =
   | "qoder"
   | "stepcode"
+  | "cron_create"
+  | "create_goal"
   | "run_subagent"
   | "read_subagent"
   | "message_user"
@@ -43,13 +45,14 @@ export type ToolSignal =
  */
 export function detectHost(signals: readonly ToolSignal[]): DetectResult {
   const s = new Set(signals);
-  if (s.has("stepcode")) return "stepcode";
+  if (s.has("stepcode") || s.has("cron_create") || s.has("create_goal")) return "stepcode";
   if (s.has("qoder")) return "qoder";
   if (s.has("run_subagent") || s.has("read_subagent") || s.has("message_user") || s.has("devin_*")) return "devin";
   if (s.has("invoke_subagent") || s.has("define_subagent") || s.has("manage_subagents") || s.has("ask_question") || s.has("update_steps")) return "agy";
   if (s.has("subagent_type")) return "cursor";
   if (s.has("question") || s.has("task_subagent")) return "opencode";
   if (s.has("task_agent_batch") || s.has("ask") || s.has("hub")) return "omp";
+  if (s.has("subagent") && s.has("goal") && !s.has("team_task_create")) return "ambiguous";
   if (s.has("subagent") || s.has("team_task_create")) return "dsh";
   if (s.has("AgentSwarm")) return "kimi";
   if (s.has("Agent") || s.has("AskUserQuestion") || s.has("EnterPlanMode") || s.has("TodoWrite")) return "zcode";

@@ -34,6 +34,7 @@ describe("StepCode plugin manifest", () => {
     const plugins = marketplace.plugins as Array<Record<string, unknown>>;
 
     expect(marketplace.name).toBe("mstar-local");
+    expect(marketplace.owner).toEqual(readJson(".claude-plugin/marketplace.json").owner);
     expect(plugins).toHaveLength(1);
     expect(plugins[0]).toMatchObject({
       name: "morning-star-harness",

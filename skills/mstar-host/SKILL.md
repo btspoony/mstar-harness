@@ -19,7 +19,7 @@ Detect from **explicit session host identity, live tool schemas, and available c
 
 | Signal | Host | Quirks section |
 |---|---|---|
-| Explicit StepCode session identity (`stepcode`) | `stepcode` | `references/host-quirks.md` § stepcode |
+| Explicit StepCode identity (`stepcode`), or StepCode-only `cron_create` / `create_goal` tools | `stepcode` | `references/host-quirks.md` § stepcode |
 | Explicit Qoder session identity (`qoder`) | `qoder` | `references/host-quirks.md` § qoder |
 | `run_subagent`, `read_subagent`, `message_user`, or `devin_*` | `devin` | `references/host-quirks.md` § devin |
 | `invoke_subagent`, `define_subagent`, `manage_subagents`, `ask_question`, or `update_steps` | `agy` | `references/host-quirks.md` § agy |

@@ -1,6 +1,10 @@
 {
   "name": "mstar-local",
   "description": "Morning Star harness marketplace for Step Code.",
+  "owner": {
+    "name": "Bohao Tang",
+    "url": "https://github.com/btspoony"
+  },
   "plugins": [
     {
       "name": "morning-star-harness",
