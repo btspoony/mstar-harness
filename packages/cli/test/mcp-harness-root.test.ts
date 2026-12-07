@@ -1,7 +1,8 @@
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import * as nodeOs from "node:os";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { Command } from "commander";
@@ -1914,6 +1915,33 @@ function deliveryCheckFixture(root: string): { repo: string; harness: string } {
   return { repo, harness: path.join(repo, ".mstar") };
 }
 
+type WorktreeAddHold = { bin: string; started: string; release: string };
+
+// see packages/cli/src/mcp/register.ts (registerMcpCommands): the command's
+// signal is the MCP request signal, so holding the add keeps cancellation in flight.
+function holdWorktreeAdd(root: string): WorktreeAddHold {
+  const bin = path.join(root, "git-hold");
+  mkdirSync(bin, { recursive: true });
+  const started = path.join(root, "worktree-add.started");
+  const release = path.join(root, "worktree-add.release");
+  execFileSync("mkfifo", [started]);
+  const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  const wrapper = path.join(bin, "git");
+  writeFileSync(wrapper, [
+    "#!/bin/sh",
+    'if [ "$3" = "worktree" ] && [ "$4" = "add" ]; then',
+    `  "${realGit}" "$@" || exit $?`,
+    `  printf '%s' "$6" > "${started}"`,
+    `  while [ ! -e "${release}" ]; do sleep 0.1; done`,
+    "  exit 0",
+    "fi",
+    `exec "${realGit}" "$@"`,
+    "",
+  ].join("\n"));
+  chmodSync(wrapper, 0o755);
+  return { bin, started, release };
+}
+
 describe("MCP worktree check final PR tree", () => {
   test("an unpinned call executes the final-tree check with typed payload", async () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "mcp-delivery-check-unpinned-"));
@@ -1938,20 +1966,26 @@ describe("MCP worktree check final PR tree", () => {
     expect(envelope).toMatchObject({ status: "ok", code: "worktree.check.ok" });
   });
 
-  test("a cancelled request returns worktree.delivery.cancelled and leaves only the main worktree", async () => {
+  test("a cancelled MCP request stops an in-flight worktree add, returns worktree.delivery.cancelled and removes its checkout", async () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "mcp-delivery-check-cancel-"));
     roots.push(root);
     const fixture = deliveryCheckFixture(root);
+    const hold = holdWorktreeAdd(root);
     const definition = getCommandDefinitions().find((entry) => entry.id === "worktree.check");
     if (definition === undefined) throw new Error("missing command: worktree.check");
     const captured = Promise.withResolvers<CommandEnvelope>();
+    let requestSignal: AbortSignal | undefined;
+    let abortedAtEntry = false;
+    let finished = false;
+    // see packages/cli/src/mcp/register.ts (registerMcpCommands): no local
+    // controller exists here, so the MCP request signal is the only abort source.
     const instrumented: CommandDefinition = {
       ...definition,
       execute: async (input, context) => {
-        const cancellation = new AbortController();
-        const pending = definition.execute(input, { ...context, signal: cancellation.signal });
-        cancellation.abort();
-        const envelope = await pending;
+        requestSignal = context.signal;
+        abortedAtEntry = context.signal.aborted;
+        const envelope = await definition.execute(input, context);
+        finished = true;
         captured.resolve(envelope);
         return envelope;
       },
@@ -1959,6 +1993,9 @@ describe("MCP worktree check final PR tree", () => {
     const server = new McpServer({ name: "delivery-check-cancel-server", version: "1.0.0" });
     const client = new Client({ name: "delivery-check-cancel-client", version: "1.0.0" });
     const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
+    const cancellation = new AbortController();
+    const previousPath = process.env.PATH;
+    process.env.PATH = `${hold.bin}${path.delimiter}${previousPath ?? ""}`;
     try {
       registerMcpCommands(server, [instrumented], createContextResolver());
       await server.connect(serverEnd);
@@ -1967,15 +2004,28 @@ describe("MCP worktree check final PR tree", () => {
         name: "mstar_worktree",
         arguments: withAction("worktree.check", {
           harness: fixture.harness,
-          deliveryCheck: { repo: fixture.repo, head: "HEAD", testCommand: "sleep 30" },
+          deliveryCheck: { repo: fixture.repo, head: "HEAD", testCommand: "true" },
         }),
-      });
+      }, { signal: cancellation.signal });
+      const checkout = (await readFile(hold.started, "utf8")).trim();
+      expect(abortedAtEntry).toBe(false);
+      expect(finished).toBe(false);
+      cancellation.abort();
       await pending.catch(() => undefined);
-      expect(await captured.promise).toMatchObject({ status: "refused", code: "worktree.delivery.cancelled" });
+      writeFileSync(hold.release, "release\n");
+      const envelope = await captured.promise;
+      expect(requestSignal?.aborted).toBe(true);
+      expect(envelope).toMatchObject({ status: "refused", code: "worktree.delivery.cancelled" });
+      expect(existsSync(checkout)).toBe(false);
+      expect(existsSync(path.dirname(checkout))).toBe(false);
       const worktrees = execFileSync("git", ["worktree", "list", "--porcelain"], { cwd: fixture.repo, encoding: "utf8" })
         .split("\n").filter((line) => line.startsWith("worktree "));
       expect(worktrees).toHaveLength(1);
+      expect(realpathSync(worktrees[0]!.slice("worktree ".length))).toBe(fixture.repo);
     } finally {
+      if (previousPath === undefined) delete process.env.PATH;
+      else process.env.PATH = previousPath;
+      writeFileSync(hold.release, "release\n");
       await client.close();
       await server.close();
     }
