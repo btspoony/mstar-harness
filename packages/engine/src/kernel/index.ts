@@ -6,6 +6,7 @@ export * from "./redaction.js";
 export * from "./composite-identity.js";
 export * from "./coordination-primitives.js";
 export * from "./workflow-policy.js";
+export * from "./sdd-script-error.js";
 export * from "./move-handoff-document.js";
 export * from "./qcreview-schema.js";
 export * from "./contracts.js";

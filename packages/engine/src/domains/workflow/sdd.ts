@@ -80,15 +80,9 @@ const SDD_CONTEXT_SEMANTICS = [
  * Error carrying the ported script exit code so the CLI can map validation
  * failures to identical non-zero exits.
  */
-export class SddScriptError extends Error {
-  readonly exitCode: number;
-
-  constructor(message: string, exitCode: number) {
-    super(message);
-    this.name = "SddScriptError";
-    this.exitCode = exitCode;
-  }
-}
+/** Owned by the kernel (`kernel/sdd-script-error.ts`); re-exported here so the workflow domain's public surface keeps it. */
+import { SddScriptError } from "../../kernel/sdd-script-error.js";
+export { SddScriptError };
 
 /**
  * Options for `sddWorkspace` — `mstar sdd workspace PLAN_ID [CONTROL_ROOT]`

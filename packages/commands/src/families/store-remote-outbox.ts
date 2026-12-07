@@ -4,7 +4,7 @@ import { abandonRemoteIntent, dispatchRemoteIntent, prepareRemoteResolution, rea
 import type { RemoteResolution } from "@mstar-harness/engine/collaboration";
 import { classifyUnexpectedCommandError } from "@mstar-harness/engine/kernel";
 import type { StoreContext } from "@mstar-harness/engine/kernel";
-import { SddScriptError } from "@mstar-harness/engine/workflow";
+import { SddScriptError } from "@mstar-harness/engine/kernel";
 import { unexpectedThrowFailure } from "./family-refusal.js";
 import { z } from "zod";
 import { commandEnvelopeSchema, refusalEnvelope } from "../envelope.js";

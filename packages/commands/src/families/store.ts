@@ -10,7 +10,7 @@ import { activateCollaborationCutover, applyCollaborationCutover, planCollaborat
 import type { CutoverManifest } from "@mstar-harness/engine/collaboration";
 import { classifyUnexpectedCommandError, StoreError, assertCollaborationUpgradeReady, initializeStore, openStore, storeDbPath, resolveProcessHarnessDir, adoptCollaborationBinding, upgradeExistingCollaborationStore } from "@mstar-harness/engine/kernel";
 import type { ActivationAttestation, StoreContext } from "@mstar-harness/engine/kernel";
-import { SddScriptError } from "@mstar-harness/engine/workflow";
+import { SddScriptError } from "@mstar-harness/engine/kernel";
 import { z } from "zod";
 import { getStoreRemoteOutboxCommandDefinitions } from "./store-remote-outbox.js";
 import {
