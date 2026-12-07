@@ -7,6 +7,10 @@ import { join, relative, resolve, sep } from "node:path";
 const ENGINE_ROOT = resolve(import.meta.dir, "..");
 const ENGINE_DIST_DIR = join(ENGINE_ROOT, "dist");
 
+function getCanonicalEngineDistDir(): string {
+  return realpathSync(ENGINE_DIST_DIR);
+}
+
 function toPosix(path: string): string {
   return sep === "/" ? path : path.split(sep).join("/");
 }
@@ -57,12 +61,13 @@ function runNodeSubprocessWithTrace(script: string): TraceRunResult {
       .split("\n")
       .map((line) => line.trim())
       .filter((line) => line.length > 0);
+    const canonicalDistDir = getCanonicalEngineDistDir();
     const seen = new Set<string>();
     const loadedDistFiles: string[] = [];
     const loadedContents: Array<{ file: string; text: string }> = [];
     for (const absPath of rawLines) {
       const normalized = realpathSync(absPath);
-      const relToDist = toPosix(relative(ENGINE_DIST_DIR, normalized));
+      const relToDist = toPosix(relative(canonicalDistDir, normalized));
       if (relToDist === ".." || relToDist.startsWith("../")) continue;
       if (seen.has(relToDist)) continue;
       seen.add(relToDist);
@@ -81,15 +86,53 @@ function runNodeSubprocessWithTrace(script: string): TraceRunResult {
   }
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function collectExportedIdentifiers(text: string): Set<string> {
+  const exported = new Set<string>();
+  const exportBlockPattern = /(?:^|[;\n}])\s*export\s*\{([^}]*)\}/g;
+  for (const blockMatch of text.matchAll(exportBlockPattern)) {
+    const body = blockMatch[1];
+    if (!body) continue;
+    for (const rawSpec of body.split(",")) {
+      const spec = rawSpec.trim();
+      if (spec.length === 0) continue;
+      for (const part of spec.split(/\s+as\s+/)) {
+        const ident = part.trim();
+        if (ident.length > 0) {
+          exported.add(ident);
+        }
+      }
+    }
+  }
+  return exported;
+}
+
 function findForbiddenSymbolMatches(
   loadedContents: Array<{ file: string; text: string }>,
   forbiddenSymbols: readonly string[],
 ): string[] {
   const hits: string[] = [];
   for (const { file, text } of loadedContents) {
+    const exportedIdents = collectExportedIdentifiers(text);
     for (const symbol of forbiddenSymbols) {
-      const declPattern = new RegExp(`\\b(?:function|async\\s+function|class|const|let|var)\\s+${symbol}\\b`);
-      if (declPattern.test(text)) {
+      const escaped = escapeRegExp(symbol);
+      const declPattern = new RegExp(
+        `\\b(?:(?:async\\s+)?function(?:\\s*\\*\\s*|\\s+)|(?:class|const|let|var)\\s+)${escaped}(?:\\$\\d+|\\d+)?(?![A-Za-z0-9_$])`,
+      );
+      const bundlerNamePattern = new RegExp(`^${escaped}(?:\\$\\d+|\\d+)?$`);
+      let matched = declPattern.test(text);
+      if (!matched) {
+        for (const ident of exportedIdents) {
+          if (ident === symbol || bundlerNamePattern.test(ident)) {
+            matched = true;
+            break;
+          }
+        }
+      }
+      if (matched) {
         hits.push(`${file}: ${symbol}`);
       }
     }
@@ -144,7 +187,7 @@ describe("engine subpath domain isolation", () => {
       hasIssueError: boolean;
       hasAddMilestoneLocal: boolean;
     };
-    expect(toPosix(relative(ENGINE_DIST_DIR, realpathSync(payload.resolved)))).toBe("domains/issue/index.js");
+    expect(toPosix(relative(getCanonicalEngineDistDir(), realpathSync(payload.resolved)))).toBe("domains/issue/index.js");
     expect(payload.hasCaptureIssueOn).toBe(true);
     expect(payload.hasIssueError).toBe(true);
     expect(payload.hasAddMilestoneLocal).toBe(true);
@@ -190,7 +233,7 @@ describe("engine subpath domain isolation", () => {
       hasMoveAcrossAuthorities: boolean;
       hasRunCollaborationComposite: boolean;
     };
-    expect(toPosix(relative(ENGINE_DIST_DIR, realpathSync(payload.resolved)))).toBe("application/issue.js");
+    expect(toPosix(relative(getCanonicalEngineDistDir(), realpathSync(payload.resolved)))).toBe("application/issue.js");
     expect(payload.hasCaptureIssue).toBe(true);
     expect(payload.hasMoveAcrossAuthorities).toBe(true);
     expect(payload.hasRunCollaborationComposite).toBe(true);
@@ -286,5 +329,77 @@ describe("engine subpath domain isolation", () => {
     expect(payload.instanceOfWorkflow).toBe(true);
     expect(payload.hasVersion).toBe(true);
     expect(payload.hasNodeFloor).toBe(true);
+  });
+
+  test("findForbiddenSymbolMatches detects bundler-suffixed declarations and re-export aliases in split dist entries and chunks", () => {
+    const reviewQcResult = runNodeSubprocessWithTrace(
+      'await import("@mstar-harness/engine/review-qc");',
+    );
+    expect(reviewQcResult.exitCode, `stderr:\n${reviewQcResult.stderr}\nstdout:\n${reviewQcResult.stdout}`).toBe(0);
+    expect(reviewQcResult.loadedDistFiles).toContain("domains/review-qc/index.js");
+    expect(reviewQcResult.loadedDistFiles.some((file) => file.startsWith("chunks/"))).toBe(true);
+
+    const reviewQcHits = findForbiddenSymbolMatches(reviewQcResult.loadedContents, REVIEW_QC_ONLY_SYMBOLS);
+    for (const symbol of REVIEW_QC_ONLY_SYMBOLS) {
+      expect(reviewQcHits).toContain(`domains/review-qc/index.js: ${symbol}`);
+      expect(reviewQcHits.some((hit) => hit.startsWith("chunks/") && hit.endsWith(`: ${symbol}`))).toBe(true);
+    }
+
+    const workflowResult = runNodeSubprocessWithTrace(
+      'await import("@mstar-harness/engine/workflow");',
+    );
+    expect(workflowResult.exitCode, `stderr:\n${workflowResult.stderr}\nstdout:\n${workflowResult.stdout}`).toBe(0);
+    expect(workflowResult.loadedDistFiles).toContain("domains/workflow/index.js");
+    expect(workflowResult.loadedDistFiles.some((file) => file.startsWith("chunks/"))).toBe(true);
+
+    const workflowSymbols = [
+      "validateCompassFrontmatter",
+      "createExecutionWorkflow",
+      "validateWorkflowSnapshot",
+    ] as const;
+    const workflowHits = findForbiddenSymbolMatches(workflowResult.loadedContents, workflowSymbols);
+    for (const symbol of workflowSymbols) {
+      expect(workflowHits).toContain(`domains/workflow/index.js: ${symbol}`);
+      expect(workflowHits.some((hit) => hit.startsWith("chunks/") && hit.endsWith(`: ${symbol}`))).toBe(true);
+    }
+
+    const syntheticHits = findForbiddenSymbolMatches(
+      [
+        {
+          file: "synthetic/decl.js",
+          text: [
+            "function scoreBand2(x) { return x; }",
+            "const validateQcReport2 = () => true;",
+            "let scanSecrets$1 = () => [];",
+            "var validateWorkflowSnapshot$2 = () => ({});",
+            "class createExecutionWorkflow3 {}",
+            "async function* lintIterationCompass2() {}",
+            "function scoreBandHelper() { return 0; }",
+          ].join("\n"),
+        },
+        {
+          file: "synthetic/reexport.js",
+          text: "export { internalFn as scoreBand, helper as validateQcReport, scoreBandHelper as scoreBandAlias };",
+        },
+      ],
+      [
+        "scoreBand",
+        "validateQcReport",
+        "scanSecrets",
+        "validateWorkflowSnapshot",
+        "createExecutionWorkflow",
+        "lintIterationCompass",
+      ],
+    );
+    expect(syntheticHits).toEqual([
+      "synthetic/decl.js: scoreBand",
+      "synthetic/decl.js: validateQcReport",
+      "synthetic/decl.js: scanSecrets",
+      "synthetic/decl.js: validateWorkflowSnapshot",
+      "synthetic/decl.js: createExecutionWorkflow",
+      "synthetic/decl.js: lintIterationCompass",
+      "synthetic/reexport.js: scoreBand",
+      "synthetic/reexport.js: validateQcReport",
+    ]);
   });
 });
