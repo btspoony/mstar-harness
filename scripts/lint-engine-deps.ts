@@ -18,7 +18,8 @@ export type DepViolationKind =
   | "application-issue-forbidden-domain"
   | "self-package-import"
   | "legacy-flat-module"
-  | "root-barrel-import";
+  | "root-barrel-import"
+  | "unresolved-internal-import";
 
 export interface ExtractedImport {
   specifier: string;
@@ -83,6 +84,26 @@ const ROOT_BARREL_PACKAGE = "@mstar-harness/engine";
 const LEGACY_BARREL_SPECIFIERS = new Set([ROOT_BARREL_PACKAGE, `${ROOT_BARREL_PACKAGE}/src/audit`]);
 const STAGED_ALLOWED_ENTRYPOINTS = new Set(["index.ts", "recovery-intent.ts", "roles.ts"]);
 const STAGED_BRIDGE_CONSUMERS = new Set(["index.ts", "audit.ts", "recovery-intent.ts"]);
+const STAGED_RESERVED_BARREL_FILES = new Set([
+  "packages/dsh/src/gates/native-commands.ts",
+  "packages/dsh/tests/native-commands.spec.ts",
+  "packages/omp/src/coordinator-identity.ts",
+  "packages/omp/test/coordinator-identity.test.ts",
+  "scripts/rule-duplication.test.ts",
+]);
+const STAGED_RESERVED_BARREL_PREFIXES = [
+  "packages/commands/",
+  "packages/cli/",
+  "scripts/drift-lint",
+  "scripts/skill-eval/",
+  "scripts/lint-refusal-quality",
+  "scripts/lint-help-reachability",
+];
+
+function isStagedReservedBarrelFile(relFile: string): boolean {
+  if (STAGED_RESERVED_BARREL_FILES.has(relFile)) return true;
+  return STAGED_RESERVED_BARREL_PREFIXES.some((prefix) => relFile.startsWith(prefix));
+}
 
 function toPosix(p: string): string {
   return sep === "/" ? p : p.split(sep).join("/");
@@ -171,7 +192,8 @@ export function classifyEngineLayer(relPath: string): EngineLayer {
 
 type ResolvedEngineImport =
   | { kind: "internal"; target: string }
-  | { kind: "outward"; target: string };
+  | { kind: "outward"; target: string }
+  | { kind: "unresolved"; target: string };
 
 function resolveEngineImport(
   fromRelPath: string,
@@ -227,7 +249,7 @@ function resolveEngineImport(
   for (const candidate of candidates) {
     if (knownFiles.has(candidate)) return { kind: "internal", target: candidate };
   }
-  return null;
+  return { kind: "unresolved", target: joined };
 }
 
 /** Compute sorted multi-node strongly connected components via Tarjan's algorithm. */
@@ -468,6 +490,22 @@ function scanRootBarrelImports(repoRoot: string): RootBarrelFinding[] {
           specifier: imp.specifier,
           kind: imp.kind,
         });
+        continue;
+      }
+      if (
+        !relFile.startsWith("packages/engine/") &&
+        (imp.specifier === "." || imp.specifier === ".." || imp.specifier.startsWith("./") || imp.specifier.startsWith("../"))
+      ) {
+        const cleanSpec = imp.specifier.split(/[?#]/)[0];
+        const normalized = posix.normalize(posix.join(posix.dirname(relFile), cleanSpec));
+        if (/^packages\/engine\/src\/(?:index|audit)(?:\.[cm]?[jt]s)?$/.test(normalized)) {
+          findings.push({
+            file: relFile,
+            line: imp.line,
+            specifier: imp.specifier,
+            kind: imp.kind,
+          });
+        }
       }
     }
   }
@@ -510,6 +548,17 @@ export function analyzeEngineDeps(repoRoot: string, options: { strict?: boolean 
       }
       const resolved = resolveEngineImport(relFile, imp.specifier, knownFiles);
       if (!resolved) continue;
+      if (resolved.kind === "unresolved") {
+        violations.push({
+          kind: "unresolved-internal-import",
+          file: relFile,
+          line: imp.line,
+          target: resolved.target,
+          specifier: imp.specifier,
+          message: `${relFile}:${imp.line} imports unresolved or non-production internal target ${resolved.target} via "${imp.specifier}"`,
+        });
+        continue;
+      }
       if (resolved.kind === "outward") {
         violations.push({
           kind: layer === "kernel" ? "kernel-outward-import" : "engine-outward-import",
@@ -600,7 +649,7 @@ export function analyzeEngineDeps(repoRoot: string, options: { strict?: boolean 
       specifier: finding.specifier,
       message: `${finding.file}:${finding.line} imports root barrel "${finding.specifier}" (${finding.kind})`,
     };
-    if (strict) violations.push(barrelViolation);
+    if (strict || !isStagedReservedBarrelFile(finding.file)) violations.push(barrelViolation);
     else advisories.push(barrelViolation);
   }
 
@@ -626,7 +675,7 @@ export function formatReport(report: EngineDepsReport): string {
   const header = `lint:engine-deps [${report.mode}]: ${report.engineFileCount} modules (${report.layeredFileCount} layered, ${report.legacyFlatFiles.length} legacy-flat), ${report.edgeCount} internal edges`;
   lines.push(header);
   if (report.mode === "staged") {
-    lines.push(`  baseline advisories: ${report.rootBarrelImports.length} root/audit barrel import(s)`);
+    lines.push(`  baseline advisories: ${report.advisories.length} reserved root/audit barrel import(s)`);
   }
   if (report.violations.length === 0) {
     lines.push(`lint:engine-deps: OK (${report.mode})`);

@@ -313,6 +313,79 @@ describe("analyzeEngineDeps — layer rules and SCC detection", () => {
       },
     );
   });
+
+  test("emits unresolved-internal-import when relative engine/src import misses production modules", () => {
+    withTempRepo(
+      {
+        "packages/engine/src/kernel/core.ts": [
+          'import { missing } from "./missing.js";',
+          'import { helper } from "./helper.test.js";',
+          'import { fix } from "./sample.fixture.ts";',
+          'export const out = [missing, helper, fix];',
+        ].join("\n"),
+        "packages/engine/src/kernel/helper.test.ts": "export const helper = 1;\n",
+        "packages/engine/src/kernel/sample.fixture.ts": "export const fix = 2;\n",
+      },
+      (root) => {
+        const report = analyzeEngineDeps(root, { strict: false });
+        expect(report.ok).toBe(false);
+        const unresolved = report.violations.filter((v) => v.kind === "unresolved-internal-import");
+        expect(unresolved.map((v) => v.specifier)).toEqual([
+          "./missing.js",
+          "./helper.test.ts".replace(".ts", ".js"),
+          "./sample.fixture.ts",
+        ]);
+      },
+    );
+  });
+
+  test("staged mode fails on non-reserved root-barrel and relative src/index imports while preserving reserved advisories", () => {
+    withTempRepo(
+      {
+        "packages/engine/src/kernel/core.ts": "export const core = 1;\n",
+        "packages/commands/src/cmd.ts": 'import { core } from "@mstar-harness/engine"; export { core };\n',
+        "packages/cli/src/main.ts": 'import { core } from "@mstar-harness/engine"; export { core };\n',
+        "packages/dsh/src/gates/native-commands.ts": 'import { core } from "@mstar-harness/engine"; export { core };\n',
+        "packages/dsh/tests/native-commands.spec.ts": 'import { core } from "@mstar-harness/engine"; export { core };\n',
+        "packages/omp/src/coordinator-identity.ts": 'import { core } from "@mstar-harness/engine"; export { core };\n',
+        "packages/omp/test/coordinator-identity.test.ts": 'import { core } from "@mstar-harness/engine"; export { core };\n',
+        "scripts/drift-lint.ts": 'import { core } from "../packages/engine/src/index.ts"; export { core };\n',
+        "scripts/rule-duplication.test.ts": 'import { core } from "@mstar-harness/engine"; export { core };\n',
+        "scripts/skill-eval/closure.test.ts": 'import { core } from "@mstar-harness/engine"; export { core };\n',
+        "scripts/lint-refusal-quality.ts": 'import { core } from "@mstar-harness/engine"; export { core };\n',
+        "scripts/lint-help-reachability.ts": 'import { core } from "@mstar-harness/engine"; export { core };\n',
+      },
+      (root) => {
+        const reservedOnly = analyzeEngineDeps(root, { strict: false });
+        expect(reservedOnly.ok).toBe(true);
+        expect(reservedOnly.violations).toEqual([]);
+        expect(reservedOnly.advisories).toHaveLength(11);
+      },
+    );
+
+    withTempRepo(
+      {
+        "packages/engine/src/kernel/core.ts": "export const core = 1;\n",
+        "packages/ui/src/view.ts": 'import type { core } from "@mstar-harness/engine"; export type C = typeof core;\n',
+        "packages/dsh/src/gates/seams.ts": 'import { s } from "@mstar-harness/engine/src/audit"; export { s };\n',
+        "scripts/dsh-contract-lint.ts": 'import { core } from "../packages/engine/src/index.ts"; export { core };\n',
+      },
+      (root) => {
+        const report = analyzeEngineDeps(root, { strict: false });
+        expect(report.ok).toBe(false);
+        expect(
+          report.violations
+            .filter((v) => v.kind === "root-barrel-import")
+            .map((v) => v.file)
+            .sort(),
+        ).toEqual([
+          "packages/dsh/src/gates/seams.ts",
+          "packages/ui/src/view.ts",
+          "scripts/dsh-contract-lint.ts",
+        ]);
+      },
+    );
+  });
 });
 
 describe("lint-engine-deps CLI", () => {
