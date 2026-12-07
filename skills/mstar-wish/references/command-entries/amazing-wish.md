@@ -1,6 +1,6 @@
 # `amazing-wish` command entry
 
-Applies to `empty`, `constrained` or `past-read-only`. The method and report sections live in skill `mstar-wish` → `SKILL.md`.
+Applies to `empty`, `constrained` or `past-read-only`. The method and report sections live in skill `mstar-wish`, file `SKILL.md`.
 
 A read-only product-wish pass: no source edits, no issue capture, no workflow or plan row, no commit, no review-directory scaffold. The deliverable is one report in the conversation.
 

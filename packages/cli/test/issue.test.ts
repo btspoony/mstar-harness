@@ -357,7 +357,10 @@ describe("mstar issue CLI bundle", () => {
     expect(response.details).toMatchObject({ selectors: ["type"] });
   });
 
-  test("link creates a relation against an existing issue at the reviewed revision", async () => {
+  // The case spawns the built bundle seven times; the default 5s bound fails
+  // under loaded shard contention without an assertion or product failure.
+  // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
+  test("link creates a relation against an existing issue at the reviewed revision", { timeout: 30_000 }, async () => {
     const { root, harness } = await makeHarness();
     const firstFile = join(root, "issue.json");
     writeJson(firstFile, capturePayload());
