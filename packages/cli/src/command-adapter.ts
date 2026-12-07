@@ -1,6 +1,6 @@
 import { constants } from "node:os";
 import { Command, CommanderError } from "commander";
-import { refusalEnvelope, safeReceivedValue, admitCommandInput, owningSkillFor, payloadComposedSchema, commandFamiliesFor, loadAllCommandDefinitions, loadCommandFamily, type RefusalDiagnostic } from "@mstar-harness/commands/lazy";
+import { refusalEnvelope, safeReceivedValue, admitCommandInput, owningSkillFor, payloadComposedSchema, commandFamiliesFor, commandFamilyLoaders, loadAllCommandDefinitions, type RefusalDiagnostic } from "@mstar-harness/commands/lazy";
 import {
   getCommandSchemas,
   spawnProcess,
@@ -76,7 +76,7 @@ export async function cliDefinitionsFor(argv: readonly string[]): Promise<readon
   if (token === "init" || token === "mcp") return [];
   const families = token === undefined || token === "schema" ? [] : commandFamiliesFor(token);
   if (token === undefined || token === "schema" || families.length === 0) return loadAllCommandDefinitions();
-  return (await Promise.all(families.map(loadCommandFamily))).flat();
+  return (await Promise.all(families.map((family) => commandFamilyLoaders[family]()))).flat();
 }
 
 function invokedCommandToken(argv: readonly string[]): string | undefined {

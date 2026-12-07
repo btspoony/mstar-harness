@@ -23,7 +23,6 @@ export * from "./dashboard-start.js";
 export { getCommandSchemas, getPayloadSchema } from "./families/schema.js";
 export type { CommandSchemaDescriptor, PayloadSchemaQuery } from "./families/schema.js";
 
-import { getSchemaCommandDefinitions } from "./families/schema.js";
 import type { CommandDefinition } from "./types.js";
 
 export const commandFamilyLoaders = {
@@ -90,33 +89,14 @@ export function commandFamiliesFor(token: string): readonly CommandFamily[] {
     .filter((family) => commandFamilyTokens[family].includes(token));
 }
 
-export async function loadCommandFamily(family: CommandFamily): Promise<readonly CommandDefinition[]> {
-  return commandFamilyLoaders[family]();
-}
-
 /**
  * The canonical catalogue, for discovery, `--help`, `schema` and the MCP tool
- * list. `definitions.ts` already aggregates every family, so the loaders below
- * are module-cached; the check only compares the two aggregations, and a family
- * added to one without the other fails here instead of silently disappearing
- * from `--help` and from a token's registration.
+ * list. `definitions.ts` aggregates every family itself, so this is the one
+ * construction the process performs; `lazy.test.ts` checks the loaders and
+ * tokens above against that catalogue, never a second descriptor build here.
+ * see packages/commands/src/definitions.ts (getCommandDefinitions)
  */
 export async function loadAllCommandDefinitions(): Promise<readonly CommandDefinition[]> {
-  const definitions = (await import("./definitions.js")).getCommandDefinitions();
-  const fromFamilies: CommandDefinition[] = [];
-  for (const family of Object.keys(commandFamilyLoaders) as CommandFamily[]) {
-    const loaded = await loadCommandFamily(family);
-    for (const definition of loaded) {
-      const root = definition.cli.path[0] ?? "";
-      if (!commandFamilyTokens[family].includes(root)) {
-        throw new Error(`${definition.id}: family ${family} declares no CLI token ${root}`);
-      }
-    }
-    fromFamilies.push(...loaded);
-  }
-  const expected = fromFamilies.length + getSchemaCommandDefinitions(definitions).length;
-  if (definitions.length !== expected) {
-    throw new Error(`command catalogue disagrees with the family loaders: ${definitions.length} definitions, ${expected} aggregated`);
-  }
-  return definitions;
+  const { getCommandDefinitions } = await import("./definitions.js");
+  return getCommandDefinitions();
 }

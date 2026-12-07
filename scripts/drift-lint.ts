@@ -802,7 +802,9 @@ export type EngineCalloutResult = {
  * (`kernel`, `domains/*`, `application`). A named re-export contributes exactly
  * the names it names — its target module is NOT walked, so an internal helper
  * the target declares stays out of the inventory. Only `export *` recurses, as
- * TypeScript resolves it. Never the retired root barrel. */
+ * TypeScript resolves it. Never the retired root barrel. A local
+ * `export { localName }` block names exports too, and contributes the aliased
+ * name a caller imports. */
 export function buildEngineExportNames(root: string, entries: readonly string[] = ENGINE_MODULE_SOURCES): Set<string> {
   const engineExports = new Set<string>();
   const seen = new Set<string>();
@@ -825,6 +827,14 @@ export function buildEngineExportNames(root: string, entries: readonly string[] 
         if (exported) engineExports.add(exported);
       }
     }
+    // A local block re-exports this module's own declarations/imports; the
+    // exported name is what a citation may use.
+    for (const m of source.matchAll(/export\s+(?:type\s+)?\{([^}]*)\}(?!\s*from\b)/g)) {
+      for (const raw of m[1].split(",")) {
+        const exported = raw.trim().replace(/^type\s+/, "").split(/\s+as\s+/).pop()?.trim();
+        if (exported) engineExports.add(exported);
+      }
+    }
     for (const m of source.matchAll(/export\s+\*\s+from\s*["'](\.[^"']+)["']/g)) {
       pending.push(resolveEngineModule(file, m[1]));
     }
@@ -841,17 +851,78 @@ function resolveEngineModule(fromFile: string, specifier: string): string {
   return `${base}.ts`;
 }
 
+/** The published engine subpath → the source entry that publishes it. */
+export const ENGINE_SUBPATH_ENTRIES: Readonly<Record<string, string>> = {
+  kernel: "packages/engine/src/kernel/index.ts",
+  workflow: "packages/engine/src/domains/workflow/index.ts",
+  issue: "packages/engine/src/domains/issue/index.ts",
+  collaboration: "packages/engine/src/domains/collaboration/index.ts",
+  "review-qc": "packages/engine/src/domains/review-qc/index.ts",
+  lint: "packages/engine/src/domains/lint/index.ts",
+  application: "packages/engine/src/application/index.ts",
+  "application/issue": "packages/engine/src/application/issue.ts",
+};
+
 /** The engine source subpath entries whose exports skills may cite. */
-export const ENGINE_MODULE_SOURCES = [
-  "packages/engine/src/kernel/index.ts",
-  "packages/engine/src/domains/workflow/index.ts",
-  "packages/engine/src/domains/issue/index.ts",
-  "packages/engine/src/domains/collaboration/index.ts",
-  "packages/engine/src/domains/review-qc/index.ts",
-  "packages/engine/src/domains/lint/index.ts",
-  "packages/engine/src/application/index.ts",
-  "packages/engine/src/application/issue.ts",
-] as const;
+export const ENGINE_MODULE_SOURCES = Object.values(ENGINE_SUBPATH_ENTRIES) as readonly string[];
+
+/**
+ * Exported names the caller may resolve per package subpath. `union` is every
+ * subpath entry's exports (the collapsed-callout symbol check), and
+ * `forSubpath` answers one entry's own exports on first use — a subpath no
+ * citation selects costs no walk of its own.
+ */
+export type EngineExportIndex = Readonly<{
+  readonly union: ReadonlySet<string>;
+  forSubpath(subpath: string): ReadonlySet<string>;
+}>;
+
+const NO_ENGINE_EXPORTS: ReadonlySet<string> = new Set<string>();
+
+/** see packages/engine/package.json (exports) — an import is validated against
+ * the entry it names, not against the union of every entry. */
+export function buildEngineExportIndex(root: string): EngineExportIndex {
+  const cache = new Map<string, ReadonlySet<string>>();
+  return {
+    union: buildEngineExportNames(root),
+    forSubpath(subpath: string): ReadonlySet<string> {
+      const entry = ENGINE_SUBPATH_ENTRIES[subpath];
+      if (entry === undefined) return NO_ENGINE_EXPORTS;
+      let names = cache.get(subpath);
+      if (names === undefined) {
+        names = buildEngineExportNames(root, [entry]);
+        cache.set(subpath, names);
+      }
+      return names;
+    },
+  };
+}
+
+/** One named engine import a citation states, with the subpath it selects. */
+export type EngineNamedImport = Readonly<{ specifier: string; subpath: string; name: string }>;
+
+/** The ONE named-import reader both citation checks share: subpath-aware (the
+ * retired root specifier included), and tolerant of `type` modifiers and
+ * aliases (`Foo as Bar` names the imported `Foo`). */
+export function readEngineNamedImports(text: string): EngineNamedImport[] {
+  const rows: EngineNamedImport[] = [];
+  for (const match of text.matchAll(/import\s*\{([^}]*)\}\s*from\s*["']@mstar-harness\/engine(\/[^"']*)?["']/g)) {
+    const suffix = match[2] ?? "";
+    const subpath = suffix.replace(/^\//, "");
+    for (const raw of match[1].split(",")) {
+      const name = raw.trim().replace(/^type\s+/, "").split(/\s+as\s+/)[0]?.trim();
+      if (name !== undefined && name !== "") {
+        rows.push({ specifier: `@mstar-harness/engine${suffix}`, subpath, name });
+      }
+    }
+  }
+  return rows;
+}
+
+/** Every named import the text states whose name the selected subpath does not export. */
+export function unknownEngineImports(text: string, index: EngineExportIndex): EngineNamedImport[] {
+  return readEngineNamedImports(text).filter((row) => !index.forSubpath(row.subpath).has(row.name));
+}
 
 /** Build the CLI inventory from canonical definitions consumed by the CLI adapter. */
 export function buildCanonicalCommandInventory(repoRoot: string): { cliCommands: Set<string>; failures: string[] } {
@@ -1066,7 +1137,7 @@ export function readDeclaredBins(
  */
 export function checkEngineCallouts(
   files: Array<{ rel: string; text: string }>,
-  opts: { cliCommands: Set<string>; engineExports: Set<string>; binNames: string[] },
+  opts: { cliCommands: Set<string>; engineExports: EngineExportIndex; binNames: string[] },
 ): EngineCalloutResult {
   const failures: string[] = [];
   let calloutsChecked = 0;
@@ -1090,15 +1161,8 @@ export function checkEngineCallouts(
         failures.push(row.replace(" citation references ", " callout references "));
       }
 
-      for (const im of run.text.matchAll(/import\s*\{([^}]*)\}\s*from\s*"@mstar-harness\/engine"/g)) {
-        for (const raw of im[1].split(",")) {
- // Strip TS import modifiers so `import { type Foo }` / `import {
- // Foo as Bar }` resolve to the exported name `Foo`.
-          const name = raw.trim().replace(/^type\s+/, "").split(/\s+as\s+/)[0].trim();
-          if (name && !opts.engineExports.has(name)) {
-            failures.push(`${rel}:${run.start + 1} callout imports unknown engine export "${name}"`);
-          }
-        }
+      for (const unknown of unknownEngineImports(run.text, opts.engineExports)) {
+        failures.push(`${rel}:${run.start + 1} callout imports unknown engine export "${unknown.name}" from ${unknown.specifier}`);
       }
 
  // Collapsed callouts name the engine symbol instead of re-writing the
@@ -1106,7 +1170,7 @@ export function checkEngineCallouts(
  // too, so they get the same check as a spelled-out import.
       for (const named of run.text.matchAll(/\bengine ((?:`[A-Za-z_$][\w$]*`(?:, | \/ )?)+)/g)) {
         for (const name of named[1].matchAll(/`([^`]+)`/g)) {
-          if (!opts.engineExports.has(name[1])) {
+          if (!opts.engineExports.union.has(name[1]!)) {
             failures.push(`${rel}:${run.start + 1} callout names unknown engine export "${name[1]}"`);
           }
         }
@@ -2361,8 +2425,9 @@ if (import.meta.main) {
  /* Engine export inventory — see packages/engine/src/kernel/index.ts and sibling subpath entries */
  /* ------------------------------------------------------------------ */
 
-  const engineExports = buildEngineExportNames(root);
-  if (engineExports.size === 0) {
+  const engineExports = buildEngineExportIndex(root);
+  const unionExports = engineExports.union;
+  if (unionExports.size === 0) {
     console.error("drift: could not parse any exports from the engine source subpath entries");
     process.exit(1);
   }
@@ -2423,13 +2488,8 @@ if (import.meta.main) {
   for (const file of skillFiles) {
     const rel = relative(root, file);
     const text = readFileSync(file, "utf8");
-    for (const im of text.matchAll(/import\s*\{([^}]*)\}\s*from\s*"@mstar-harness\/engine"/g)) {
-      for (const raw of im[1].split(",")) {
-        const name = raw.trim().replace(/^type\s+/, "").split(/\s+as\s+/)[0].trim();
-        if (name && !engineExports.has(name)) {
-          fail(`${rel}: import of unknown engine export "${name}"`);
-        }
-      }
+    for (const unknown of unknownEngineImports(text, engineExports)) {
+      fail(`${rel}: import of unknown engine export "${unknown.name}" from ${unknown.specifier}`);
     }
   }
 
@@ -2896,12 +2956,12 @@ if (import.meta.main) {
     console.error(`drift-lint: ${failures.length} violation(s) found\n`);
     for (const f of failures) console.error(`  ✗ ${f}`);
     console.error(
-      `\nchecked ${calloutsChecked} Engine-check callouts (${cliCitationsChecked} CLI citations prefix-checked against ${binNames.length} declared bins; ${useCliScan.filesScanned} use-cli skill files with ${useCliScan.cliCitationsChecked} full-text citations) against ${engineExports.size} engine exports and ${cliCommands.size} CLI commands; ${categoryTokensChecked} audit category tokens; README bilingual pairing ${bilingualStatus}; ${ephemeralFilesScanned} skill files (${ephemeralCitationsFound} ephemeral citations); ${rolesSummary}; ${fiveQuestion.checked} runtime mstar-* skills pass five-question lint (${fiveQuestion.failures.length} violations); provenance scan ${provenance.filesScanned} repo text files (${provenance.citationsFound} provenance citations); ${markdownLinksSummary}; ${skillBudgetsSummary}; ${ruleDuplicationSummary}; ${paragraphAnchoringSummary}; ${adrSummary}; ${skillIndexSummary}; ${referenceSummary}; ${retiredStageSummary}; ${gateSurfaceSummary}`,
+      `\nchecked ${calloutsChecked} Engine-check callouts (${cliCitationsChecked} CLI citations prefix-checked against ${binNames.length} declared bins; ${useCliScan.filesScanned} use-cli skill files with ${useCliScan.cliCitationsChecked} full-text citations) against ${unionExports.size} engine exports and ${cliCommands.size} CLI commands; ${categoryTokensChecked} audit category tokens; README bilingual pairing ${bilingualStatus}; ${ephemeralFilesScanned} skill files (${ephemeralCitationsFound} ephemeral citations); ${rolesSummary}; ${fiveQuestion.checked} runtime mstar-* skills pass five-question lint (${fiveQuestion.failures.length} violations); provenance scan ${provenance.filesScanned} repo text files (${provenance.citationsFound} provenance citations); ${markdownLinksSummary}; ${skillBudgetsSummary}; ${ruleDuplicationSummary}; ${paragraphAnchoringSummary}; ${adrSummary}; ${skillIndexSummary}; ${referenceSummary}; ${retiredStageSummary}; ${gateSurfaceSummary}`,
     );
     process.exit(1);
   }
 
   console.log(
-    `drift-lint: OK — ${calloutsChecked} Engine-check callouts reference real exports (${engineExports.size}) and CLI commands (${cliCommands.size}); ${cliCitationsChecked} CLI citations prefix-checked against ${binNames.length} declared bins (${useCliScan.filesScanned} use-cli skill files, ${useCliScan.cliCitationsChecked} full-text citations); engine spec citations resolve; ${categoryTokensChecked} audit category tokens match AUDIT_CATEGORIES; README bilingual pairing ${bilingualStatus}; ${ephemeralFilesScanned} skill files clean of ephemeral citations; ${rolesSummary}; ${fiveQuestion.checked} runtime mstar-* skills pass five-question lint (${fiveQuestion.failures.length} violations); provenance scan ${provenance.filesScanned} repo text files (${provenance.citationsFound} provenance citations); ${markdownLinksSummary}; ${skillBudgetsSummary}; ${ruleDuplicationSummary}; ${paragraphAnchoringSummary}; ${adrSummary}; ${skillIndexSummary}; ${referenceSummary}; ${retiredStageSummary}; ${gateSurfaceSummary}`,
+    `drift-lint: OK — ${calloutsChecked} Engine-check callouts reference real exports (${unionExports.size}) and CLI commands (${cliCommands.size}); ${cliCitationsChecked} CLI citations prefix-checked against ${binNames.length} declared bins (${useCliScan.filesScanned} use-cli skill files, ${useCliScan.cliCitationsChecked} full-text citations); engine spec citations resolve; ${categoryTokensChecked} audit category tokens match AUDIT_CATEGORIES; README bilingual pairing ${bilingualStatus}; ${ephemeralFilesScanned} skill files clean of ephemeral citations; ${rolesSummary}; ${fiveQuestion.checked} runtime mstar-* skills pass five-question lint (${fiveQuestion.failures.length} violations); provenance scan ${provenance.filesScanned} repo text files (${provenance.citationsFound} provenance citations); ${markdownLinksSummary}; ${skillBudgetsSummary}; ${ruleDuplicationSummary}; ${paragraphAnchoringSummary}; ${adrSummary}; ${skillIndexSummary}; ${referenceSummary}; ${retiredStageSummary}; ${gateSurfaceSummary}`,
   );
 }

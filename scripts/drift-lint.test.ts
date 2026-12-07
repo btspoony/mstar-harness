@@ -52,7 +52,10 @@ import {
   AUDIT_CATEGORY_DOC,
   ENGINE_CHECK_MARKER,
   buildCanonicalCommandInventory,
+  buildEngineExportIndex,
   buildEngineExportNames,
+  readEngineNamedImports,
+  unknownEngineImports,
   checkBilingualContentParity,
   checkBilingualPairing,
   checkCalloutDuplication,
@@ -246,6 +249,12 @@ describe("checkEngineCallouts — Guard 1 CLI citation binary-prefix check", () 
   const callout = (body: string) =>
     `> ${ENGINE_CHECK_MARKER} ${body}`;
 
+ /** A subpath index; the entries a case does not name export nothing. */
+  const subpathIndex = (bySubpath: Record<string, string[]>) => ({
+    union: new Set(Object.values(bySubpath).flat()),
+    forSubpath: (subpath: string) => new Set(bySubpath[subpath] ?? []),
+  }) as const;
+
   test("both declared bin names pass — `mstar …` and `mstar-harness …` citations (load-bearing)", () => {
     const binNames = declaredBins();
     expect(binNames).toEqual(expect.arrayContaining(["mstar", "mstar-harness"]));
@@ -256,7 +265,7 @@ describe("checkEngineCallouts — Guard 1 CLI citation binary-prefix check", () 
       ],
       {
         cliCommands: new Set(["status validate", "dispatch validate"]),
-        engineExports: new Set(["validateStatus"]),
+        engineExports: subpathIndex({}),
         binNames,
       },
     );
@@ -269,7 +278,7 @@ describe("checkEngineCallouts — Guard 1 CLI citation binary-prefix check", () 
     const binNames = declaredBins();
     const { failures } = checkEngineCallouts(
       [{ rel: "skills/mstar-foo/SKILL.md", text: callout("run `mstarr status validate <path>`") }],
-      { cliCommands: new Set(["status validate"]), engineExports: new Set(), binNames },
+      { cliCommands: new Set(["status validate"]), engineExports: subpathIndex({}), binNames },
     );
     expect(failures).toEqual([
       `skills/mstar-foo/SKILL.md:1 citation binary "mstarr" is not a declared CLI bin (${binNames.join(" | ")})`,
@@ -281,7 +290,7 @@ describe("checkEngineCallouts — Guard 1 CLI citation binary-prefix check", () 
       [{ rel: "skills/mstar-foo/SKILL.md", text: callout("run `mstar bogus validate <path>`") }],
       {
         cliCommands: new Set(["status validate"]),
-        engineExports: new Set(),
+        engineExports: subpathIndex({}),
         binNames: declaredBins(),
       },
     );
@@ -295,7 +304,7 @@ describe("checkEngineCallouts — Guard 1 CLI citation binary-prefix check", () 
       [{ rel: "skills/mstar-foo/SKILL.md", text: "run `mstarr status validate` in prose" }],
       {
         cliCommands: new Set(["status validate"]),
-        engineExports: new Set(),
+        engineExports: subpathIndex({}),
         binNames: declaredBins(),
       },
     );
@@ -307,7 +316,7 @@ describe("checkEngineCallouts — Guard 1 CLI citation binary-prefix check", () 
     const body = "run `mstar status validate <path>`";
     const collapsed = checkEngineCallouts(
       [{ rel: "skills/mstar-foo/SKILL.md", text: callout(body) }],
-      { cliCommands: new Set(["status validate"]), engineExports: new Set(), binNames: declaredBins() },
+      { cliCommands: new Set(["status validate"]), engineExports: subpathIndex({}), binNames: declaredBins() },
     );
     expect(collapsed.calloutsChecked).toBe(1);
     expect(collapsed.cliCitationsChecked).toBe(1);
@@ -319,7 +328,7 @@ describe("checkEngineCallouts — Guard 1 CLI citation binary-prefix check", () 
           text: `> ${RETIRED_CALLOUT_MARKER} ${body}\n> On \`fail\` -> do not proceed.`,
         },
       ],
-      { cliCommands: new Set(["status validate"]), engineExports: new Set(), binNames: declaredBins() },
+      { cliCommands: new Set(["status validate"]), engineExports: subpathIndex({}), binNames: declaredBins() },
     );
     expect(legacy.calloutsChecked).toBe(0);
   });
@@ -327,7 +336,7 @@ describe("checkEngineCallouts — Guard 1 CLI citation binary-prefix check", () 
   test("named engine symbols in a collapsed callout are checked like imports", () => {
     const opts = {
       cliCommands: new Set(["status validate"]),
-      engineExports: new Set(["assertQcAlignment", "singleReviewSnapshot"]),
+      engineExports: subpathIndex({ kernel: ["assertQcAlignment", "singleReviewSnapshot"] }),
       binNames: declaredBins(),
     };
     const known = checkEngineCallouts(
@@ -343,6 +352,53 @@ describe("checkEngineCallouts — Guard 1 CLI citation binary-prefix check", () 
     expect(unknown.failures).toEqual([
       'skills/mstar-foo/SKILL.md:1 callout names unknown engine export "assertQcAlignmnt"',
     ]);
+  });
+});
+
+describe("engine named imports are validated against the entry they select", () => {
+  const index = {
+    union: new Set(["validateQcReport", "assertQcAlignment"]),
+    forSubpath: (subpath: string) => new Set(subpath === "review-qc" ? ["validateQcReport"] : ["assertQcAlignment"]),
+  };
+
+  test("a name the selected subpath does not export fails, even when another subpath exports it", () => {
+    expect(unknownEngineImports('import { validateQcReport } from "@mstar-harness/engine/lint";', index)).toEqual([
+      { specifier: "@mstar-harness/engine/lint", subpath: "lint", name: "validateQcReport" },
+    ]);
+    expect(unknownEngineImports('import { validateQcReport } from "@mstar-harness/engine/review-qc";', index)).toEqual([]);
+  });
+
+  test("the retired root specifier is checked against every subpath's exports", () => {
+    expect(unknownEngineImports('import { validateQcReport } from "@mstar-harness/engine";', index)).toEqual([
+      { specifier: "@mstar-harness/engine", subpath: "", name: "validateQcReport" },
+    ]);
+    expect(unknownEngineImports('import { absentFromEveryEntry } from "@mstar-harness/engine";', index)).toEqual([
+      { specifier: "@mstar-harness/engine", subpath: "", name: "absentFromEveryEntry" },
+    ]);
+  });
+
+  test("type modifiers and aliases resolve to the imported name", () => {
+    expect(readEngineNamedImports('import { type validateQcReport, assertQcAlignment as check } from "@mstar-harness/engine/review-qc";')).toEqual([
+      { specifier: "@mstar-harness/engine/review-qc", subpath: "review-qc", name: "validateQcReport" },
+      { specifier: "@mstar-harness/engine/review-qc", subpath: "review-qc", name: "assertQcAlignment" },
+    ]);
+  });
+
+  test("a local named export block publishes its names", () => {
+    const root = mkdtempSync(join(tmpdir(), "drift-local-export-"));
+    try {
+      mkdirSync(join(root, "src/application"), { recursive: true });
+      writeFileSync(
+        join(root, "src/application/dashboard-view.ts"),
+        "function refuse(message: string): never { throw new Error(message); }\nfunction requireSafeId(label: string, value: string): string { return value; }\nexport { refuse, requireSafeId };\n",
+      );
+      writeFileSync(join(root, "src/application/index.ts"), 'export * from "./dashboard-view.js";\n');
+      const names = buildEngineExportNames(root, ["src/application/index.ts"]);
+      expect(names.has("refuse")).toBe(true);
+      expect(names.has("requireSafeId")).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 
