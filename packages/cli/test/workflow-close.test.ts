@@ -33,8 +33,8 @@ import { dirname, join } from "node:path";
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
 import { encodeExecutionSessionRef, readExecutionAuthority } from "@mstar-harness/engine/workflow";
 import { initializeStore, openStore, readCollaborationAuthority, serializeExecutionValue, type ExecutionIdentity, type StoreContext } from "@mstar-harness/engine/kernel";
-import { semanticRequestHash } from "../../engine/src/execution-store.js";
-import { PLAN_OPERATION_SEMANTICS, selectSemanticFields } from "../../engine/src/recovery-intent.js";
+import { semanticRequestHash } from "../../engine/src/domains/workflow/execution-store.js";
+import { PLAN_OPERATION_SEMANTICS, selectSemanticFields } from "../../engine/src/kernel/recovery-intent.js";
 
 import { receiptStable, runCli, writeFixtureRepoId, type RunResult } from "./harness";
 import { planFrontMatter } from "./support/plan-frontmatter.mjs";

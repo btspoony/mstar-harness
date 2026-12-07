@@ -9,13 +9,7 @@
     "directory": "packages/engine"
   },
   "type": "module",
-  "main": "./dist/engine.js",
-  "types": "./dist/index.d.ts",
   "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "default": "./dist/engine.js"
-    },
     "./kernel": {
       "types": "./dist/kernel/index.d.ts",
       "default": "./dist/kernel/index.js"
@@ -47,10 +41,6 @@
     "./application/issue": {
       "types": "./dist/application/issue.d.ts",
       "default": "./dist/application/issue.js"
-    },
-    "./src/audit": {
-      "types": "./dist/audit.d.ts",
-      "default": "./dist/audit.js"
     },
     "./package.json": "./package.json"
   },

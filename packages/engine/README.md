@@ -11,7 +11,7 @@ npm install @mstar-harness/engine
 ## Usage
 
 ```ts
-import { readHarnessVersion } from "@mstar-harness/engine";
+import { readHarnessVersion } from "@mstar-harness/engine/kernel";
 
 const version = readHarnessVersion(); // "1.8.8" — monorepo root package.json
 ```

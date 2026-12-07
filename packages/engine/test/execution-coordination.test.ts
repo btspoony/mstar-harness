@@ -23,8 +23,8 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { initializeCollaborationStore, readCollaborationAuthority, writeCollaborationBinding } from "../src/collaboration-store.js";
-import { resolveCollaborationLocation } from "../src/collaboration-identity.js";
+import { initializeCollaborationStore, readCollaborationAuthority, writeCollaborationBinding } from "../src/kernel/collaboration-store.js";
+import { resolveCollaborationLocation } from "../src/kernel/collaboration-identity.js";
 import {
   mutateExecutionPlan,
   prepareExecutionPlan,
@@ -34,9 +34,9 @@ import {
   withExecutionPlanAuthority,
   deliveryRouteOf,
   type ExecutionPlanCall,
-} from "../src/execution-coordination.js";
-import { verifyGitInputPin } from "../src/git-input-pin.js";
-import { captureIssue, getIssue, type CaptureInput } from "../src/issue.js";
+} from "../src/application/execution-coordination.js";
+import { verifyGitInputPin } from "../src/domains/workflow/git-input-pin.js";
+import { captureIssue, getIssue, type CaptureInput } from "../src/application/issue-use-cases.js";
 import {
   bindExecutionSession,
   createExecutionWorkflow,
@@ -50,11 +50,11 @@ import {
   type ExecutionSessionRef,
   type ExecutionState,
   type ExecutionToken,
-} from "../src/execution-store.js";
-import type { CoordinationOperation } from "../src/index.js";
-import { initializeStore, openStore, storeDbPath, type StoreContext, type StoreDb } from "../src/store-db.js";
-import type { WorkflowEntry } from "../src/status.js";
-import type { WorkflowSnapshot } from "../src/workflow.js";
+} from "../src/domains/workflow/execution-store.js";
+import type { CoordinationOperation } from "../src/application/execution-coordination.js";
+import { initializeStore, openStore, storeDbPath, type StoreContext, type StoreDb } from "../src/kernel/store-db.js";
+import type { WorkflowEntry } from "../src/domains/workflow/status.js";
+import type { WorkflowSnapshot } from "../src/domains/workflow/workflow.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-execution-coordination-"));
 afterAll(() => {
@@ -357,7 +357,7 @@ function planCall(
   operationId: string,
   expected: ExecutionToken,
   operation: CoordinationOperation,
-): Promise<ExecutionReceipt<import("../src/execution-store.js").ExecutionPlanView>> {
+): Promise<ExecutionReceipt<import("../src/domains/workflow/execution-store.js").ExecutionPlanView>> {
   return mutateExecutionPlan(domainContext(fixture.context, fixture.coordinatorCaller), {
     operationId,
     session: fixture.coordinator,

@@ -26,9 +26,9 @@ import {
   readJson,
   resolveProjectRoot,
   writeJson,
-} from "../src/core.js";
+} from "../src/kernel/core.js";
 import { declaredNodeFloorFrom, harnessVersionOrNullFrom } from "../src/kernel/core.js";
-import type { GateResult } from "../src/core.js";
+import type { GateResult } from "../src/kernel/core.js";
 
 describe("Severity enum + total order", () => {
   test("SEVERITY_ORDER lists exactly the five allowed values, heavy → light", () => {

@@ -5,18 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import { getCommandDefinitions } from "../src/index.js";
 import type { InvocationContext } from "../src/types.js";
-import {
-  bindExecutionSession,
-  executionContextFor,
-  mutateExecutionWorkflow,
-  createExecutionWorkflow,
-  openStore,
-  readExecutionState,
-  initializeStore,
-  evaluatePostMergeCloseFromExecutionAuthority,
-  ensureCollaborationAuthority,
-  type WorkflowSnapshot,
-} from "../../engine/src/index.js";
+import { bindExecutionSession, executionContextFor, createExecutionWorkflow, readExecutionState, evaluatePostMergeCloseFromExecutionAuthority, type WorkflowSnapshot } from "@mstar-harness/engine/workflow";
+import { openStore, initializeStore } from "@mstar-harness/engine/kernel";
+import { ensureCollaborationAuthority, mutateExecutionWorkflow } from "@mstar-harness/engine/application";
 import { planFrontMatter } from "../../engine/src/plan-frontmatter.test-support.js";
 
 

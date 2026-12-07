@@ -3,14 +3,14 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { GateResult } from "../src/core.js";
+import type { GateResult } from "../src/kernel/core.js";
 import {
   PROJECT_REFERENCES_DIR,
   PROJECT_REGISTER_FILE,
   _DEFAULT_PROJECT,
   listProjectReferenceFiles,
   validateProjectRegister,
-} from "../src/project.js";
+} from "../src/domains/collaboration/project.js";
 
 function tmpRoot(prefix: string): string {
   return mkdtempSync(join(tmpdir(), prefix));

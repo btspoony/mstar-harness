@@ -21,8 +21,8 @@ import {
   parseDocumentFrontmatter,
   parseDocumentFrontmatterEntries,
   parseSimpleFrontmatter,
-} from "../src/document-frontmatter.js";
-import * as engineIndex from "../src/index.js";
+} from "../src/kernel/document-frontmatter.js";
+import * as engineIndex from "../src/kernel/index.js";
 
 function expectRefusal(frontmatter: string, line: number): DocumentFrontmatterError {
   try {
@@ -625,8 +625,8 @@ describe("shipped corpus — every bundled frontmatter parses", () => {
   });
 });
 
-describe("engine entry point — the strict reader and its error are package-root exports", () => {
-  test("parseDocumentFrontmatter and DocumentFrontmatterError resolve from src/index", () => {
+describe("engine entry point — the strict reader and its error are kernel exports", () => {
+  test("parseDocumentFrontmatter and DocumentFrontmatterError resolve from kernel", () => {
     expect(typeof engineIndex.parseDocumentFrontmatter).toBe("function");
     expect(engineIndex.DocumentFrontmatterError).toBe(DocumentFrontmatterError);
     expect(engineIndex.parseDocumentFrontmatter).toBe(parseDocumentFrontmatter);

@@ -66,10 +66,8 @@ import { DatabaseSync } from "node:sqlite";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-/* The BUILT engine generation, through the package's declared `exports` map
- * (`default: ./dist/engine.js`). Importing the package name — never a source
- * path — is what keeps this a package-level regression rather than a
- * source-level test. */
+/* Exercise the built engine through its declared package subpath exports,
+ * not source paths, so this remains a package-level regression. */
 import { bindExecutionSession, createExecutionWorkflow, encodeExecutionSessionRef, initializeExecutionAuthority, readExecutionAuthority } from "@mstar-harness/engine/workflow";
 import { ensureCollaborationAuthority, mutateExecutionPlan } from "@mstar-harness/engine/application";
 import { initializeStore, serializeExecutionValue } from "@mstar-harness/engine/kernel";

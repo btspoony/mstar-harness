@@ -9,8 +9,8 @@
  * member, so a root cannot be smuggled through the tuple.
  */
 import { describe, expect, test } from "bun:test";
-import { CoordinationError } from "../src/coordination-write.js";
-import { validateExecutionIdentity, type ExecutionIdentity } from "../src/session-identity.js";
+import { CoordinationError } from "../src/kernel/coordination-primitives.js";
+import { validateExecutionIdentity, type ExecutionIdentity } from "../src/kernel/session-identity.js";
 
 function identity(overrides: Partial<ExecutionIdentity> = {}): ExecutionIdentity {
   return {

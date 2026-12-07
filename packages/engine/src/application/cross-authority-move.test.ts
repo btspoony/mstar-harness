@@ -2146,7 +2146,7 @@ describe("cross-authority move phase engine", () => {
 
 describe("cross-authority move package surface", () => {
   test("the package publishes the move routes it documents and keeps the phase engine internal", async () => {
-    const surface = (await import("../index.js")) as unknown as Record<string, unknown>;
+    const surface = (await import("./issue.js")) as unknown as Record<string, unknown>;
     for (const name of [
       "discardAcrossAuthorities",
       "discardMove",

@@ -17,9 +17,9 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { initializeStore, openStore, type StoreContext } from "../../src/store-db.js";
-import { CoordinationError } from "../../src/coordination-write.js";
-import { createFsStore, setArtifactStore } from "../../src/store.js";
+import { initializeStore, openStore, type StoreContext } from "../../src/kernel/store-db.js";
+import { CoordinationError } from "../../src/kernel/coordination-primitives.js";
+import { createFsStore, setArtifactStore } from "../../src/domains/workflow/store.js";
 
 export const WORKFLOW_ID = "wf-plana";
 export const PLAN_ID = "plan-a";
