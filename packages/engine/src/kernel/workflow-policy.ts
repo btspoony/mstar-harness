@@ -5,8 +5,8 @@
  * Lives in the kernel because BOTH authority routes (ACTIVE DB
  * `execution-policy` transition and the file route) apply the SAME closed set,
  * and the command transport's published `z.enum` must build from it: one rule,
- * one list, no mirror to drift. The workflow domain and the engine barrel
- * re-export this tuple so its historical import sites keep resolving it.
+ * one list, no mirror to drift. The kernel surface publishes this tuple as
+ * `@mstar-harness/engine/kernel`.
  */
 export const PLAN_PARALLELISM_VALUES = ["serial", "parallel"] as const;
 

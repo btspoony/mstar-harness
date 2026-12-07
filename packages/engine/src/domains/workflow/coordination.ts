@@ -1148,8 +1148,7 @@ export function assertDetachedDeliveryCheckout(anchors: DeliveryAnchors, subject
  * The `plan_parallelism` vocabulary is owned by the kernel contract
  * (`kernel/workflow-policy.ts`): the ACTIVE DB route, the file route and the
  * command transport's published enum all read that one tuple. Re-exported here
- * so the workflow domain's public surface and the engine barrel keep resolving
- * it.
+ * so the workflow domain's public surface keeps resolving it.
  */
 export { PLAN_PARALLELISM_VALUES, type PlanParallelism } from "../../kernel/workflow-policy.js";
 
