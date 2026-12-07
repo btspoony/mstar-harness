@@ -1493,7 +1493,13 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
       return;
     }
     const fallback = call.arguments[1];
-    if (fallback === undefined) return;
+    // A caller that names no resolved root must still publish one argv, so a
+    // missing fallback would let statusRead emit an empty list the prover cannot
+    // call non-empty. see packages/commands/src/families/navigation.ts (statusRead)
+    if (fallback === undefined) {
+      proof.defects.push(`next[] statusRead call has no fallback argument (\`${call.getText(sf).slice(0, 80)}\`)`);
+      return;
+    }
     // see packages/commands/src/families/navigation.ts (statusRead returns the fallback read)
     if (!singleArgvPosition(fallback, inner, proof)) {
       proof.defects.push(`next[] status fallback is not one argv (\`${fallback.getText(sf).slice(0, 80)}\`)`);

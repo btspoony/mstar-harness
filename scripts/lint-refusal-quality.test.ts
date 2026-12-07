@@ -204,7 +204,7 @@ describe("recovery executability at the repository gate", () => {
     // see scripts/lint-refusal-quality.ts (directNonEmptyList)
     const builder = failures(`
       import { statusRead } from "./navigation.js";
-      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [...statusRead(scope)] });
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [...statusRead(scope, ["mstar", "status", "validate"])] });
     `);
     expect(builder.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
     expect(builder[0]?.reason).toMatch(/output can be empty/);
@@ -216,7 +216,7 @@ describe("recovery executability at the repository gate", () => {
     const findings = failures(`
       import { statusRead } from "./navigation.js";
       function build(scope: never): string[][] | undefined {
-        const read = statusRead(scope);
+        const read = statusRead(scope, ["mstar", "status", "validate"]);
         return read.length === 0 ? undefined : read;
       }
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: build(scope) });
@@ -242,7 +242,7 @@ describe("recovery executability at the repository gate", () => {
       const mutated = failures(`
         import { statusRead } from "./navigation.js";
         function build(scope: never): string[][] {
-          const read = statusRead(scope);
+          const read = statusRead(scope, ["mstar", "status", "validate"]);
           ${body}
           return read;
         }
@@ -256,7 +256,7 @@ describe("recovery executability at the repository gate", () => {
     const captured = failures(`
       import { statusRead } from "./navigation.js";
       function build(scope: never): string[][] {
-        const read = statusRead(scope);
+        const read = statusRead(scope, ["mstar", "status", "validate"]);
         function leak() { return read; }
         leak().push(["mstar", "status", "validate", "--bogus"]);
         return read;
@@ -271,7 +271,7 @@ describe("recovery executability at the repository gate", () => {
       import { statusRead } from "./navigation.js";
       function build(scope: never): string[][] {
         function leak() { return read; }
-        const read = statusRead(scope);
+        const read = statusRead(scope, ["mstar", "status", "validate"]);
         leak().push(["mstar", "status", "validate", "--bogus"]);
         return read;
       }
@@ -874,9 +874,17 @@ describe("recovery executability at the repository gate", () => {
     expect(builder).toEqual([]);
     const fixed = failures(`
       import { statusRead } from "./navigation.js";
-      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: statusRead(scope) });
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: statusRead(scope, ["mstar", "status", "validate"]) });
     `);
     expect(fixed).toEqual([]);
+    // see scripts/lint-refusal-quality.ts (validateBuilderArguments): the fallback is
+    // required, so a call that names no resolved root cannot publish an empty list.
+    const missingFallback = failures(`
+      import { statusRead } from "./navigation.js";
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: statusRead(scope) });
+    `);
+    expect(missingFallback.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(missingFallback[0]?.reason).toMatch(/no fallback argument|shape cannot be established/);
     // see scripts/lint-refusal-quality.ts (validateBuilderArguments): an omitted emitted
     // set that is a local argv binding must be reported, not silently skipped.
     const missing = failures(`

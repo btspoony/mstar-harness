@@ -1815,6 +1815,19 @@ describe("plan residual-add / residual-close composite commands", () => {
     expect(planIds).toEqual(expect.arrayContaining(NAVIGATION_STATUSES.map((status) => navigationRowId(status))));
   });
 
+  test("a named harness that holds no store publishes no rootless recovery", async () => {
+    // see packages/commands/src/families/plan.ts (planRefusedNext): the plan-not-found
+    // repair always names the addressed root through statusRead's required fallback, and a
+    // root that cannot be read at all publishes no continuation instead of another store's.
+    const world = await navigationWorld();
+    const refused = await definition("plan.show").execute(
+      { workflow: world.workflow, plan: "row-missing", harness: path.join(world.root, "missing-harness") } as never,
+      world.ctx,
+    );
+    expect(refused).toMatchObject({ status: "refused", code: "store.not-initialized" });
+    expect(refused.next).toBeUndefined();
+  });
+
   test("a retired mandatory gate names the resolved selectors in its prepare continuation", async () => {
     // A stored pre-rename row can still carry the mandatory gate; the completion refusal
     // repairs it through plan prepare, and the continuation names this workflow and row.
