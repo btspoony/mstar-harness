@@ -1016,12 +1016,15 @@ function deliveryMergeViolations(snapshot: WorkflowSnapshot): ValidationResult[]
  * one ancestry read answers "did the whole chain land" without the engine
  * authoring a per-layer inventory it cannot derive.
  *
- * Only a merge/fast-forward proves it. The plan branch's patch-equivalence and
- * recorded-commit proofs exist for provider squash/rebase, which no iteration
- * declares (`delivery` accepts `compound|merge`, §1); a chain top that is not
- * an ancestor is the honest answer that the chain is still open, so the close
- * refuses while the iteration stays `running` and a partially merged stack
- * discloses only what did land.
+ * Only a merge/fast-forward or an exact-tree squash proves it. The plan
+ * branch's patch-equivalence and recorded-commit proofs exist for provider
+ * squash/rebase, which no iteration declares (`delivery` accepts
+ * `compound|merge`, §1); an iteration instead accepts a target-side commit
+ * after the fork whose tree equals the delivery tip, without inventing a
+ * recorded merge member. A chain top with neither association is the honest
+ * answer that the chain is still open, so the close refuses while the
+ * iteration stays `running` and a partially merged stack discloses only what
+ * did land.
  */
 function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResult[] {
   const workflowId = isNonEmptyString(snapshot.id) ? snapshot.id : "<unknown>";
@@ -1076,9 +1079,19 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
     );
   }
   if (gitIsAncestor(checkout, tip, target)) return [];
+  const fork = gitRead(checkout, ["merge-base", target, tip]);
+  if (fork !== undefined) {
+    const tipTree = gitRead(checkout, ["rev-parse", `${tip}^{tree}`]);
+    const candidates = gitRead(checkout, ["rev-list", "--reverse", `${fork}..${target}`]);
+    if (tipTree !== undefined && candidates !== undefined && candidates !== "") {
+      for (const candidate of candidates.split("\n")) {
+        if (gitRead(checkout, ["rev-parse", `${candidate}^{tree}`]) === tipTree) return [];
+      }
+    }
+  }
   return mergeUnproven(
-    `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} tip ${tip} is not on ${targetBranch} (${target}), so the iteration's landed chain is unproven`,
-    `Land ${deliveryBranch} on ${targetBranch} through the provider and fetch the target into the recorded checkout (the proof reads refs/remotes/origin/${targetBranch} first, then refs/heads/${targetBranch}; a fetched remote ref outranks a stale local head, while a local merge still proves the close where no remote ref exists), then retry the close; if the chain genuinely cannot land, ${stopped}.`,
+    `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} tip ${tip} is not on ${targetBranch} (${target}), and no commit after its fork carries the same tree, so the iteration's landed chain is unproven`,
+    `Land ${deliveryBranch} on ${targetBranch} through the provider and fetch the target into the recorded checkout (a merge/fast-forward ancestor or a squash commit with the delivery tip's exact tree proves the close), then retry; if the chain genuinely cannot land, ${stopped}.`,
   );
 }
 

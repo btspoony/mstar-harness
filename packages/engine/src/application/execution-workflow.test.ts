@@ -1483,6 +1483,48 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     });
     expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
   });
+  test("an iteration close accepts a provider squash with the delivery tip's exact tree", async () => {
+    const fixture = await workflowFixture("iteration-squash", [], "iteration");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    seedDeliveryHeadRef(fixture);
+    writeText(join(fixture.integrationPath, "layer.txt"), "the squashed layer\n");
+    runGit(["add", "-A"], fixture.integrationPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    const tip = publishDeliveryRef(fixture);
+    runGit(["merge", "--squash", "-q", DELIVERY_REF], fixture.repoRoot);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "squash the stack"], fixture.repoRoot);
+    const squash = headOf(fixture.repoRoot);
+    expect(squash).not.toBe(tip);
+    expect(() => execFileSync("git", ["merge-base", "--is-ancestor", tip, "main"], { cwd: fixture.repoRoot, stdio: "ignore" })).toThrow();
+
+    const closed = await workflowMutation(fixture, "op-iteration-squash-close", {
+      kind: "lifecycle",
+      status: "completed",
+      reason: "the provider squash carries the delivery tree",
+    });
+    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+  });
+
+  test("an iteration close refuses a target commit with a different tree", async () => {
+    const fixture = await workflowFixture("iteration-squash-mismatch", [], "iteration");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    seedDeliveryHeadRef(fixture);
+    writeText(join(fixture.integrationPath, "layer.txt"), "the delivered layer\n");
+    runGit(["add", "-A"], fixture.integrationPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    publishDeliveryRef(fixture);
+    writeText(join(fixture.repoRoot, "unrelated.txt"), "different target content\n");
+    runGit(["add", "-A"], fixture.repoRoot);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "different content"], fixture.repoRoot);
+    const before = await workflowFootprint(fixture.context);
+    const refused = await refusalOf(() =>
+      workflowMutation(fixture, "op-iteration-mismatch-close", { kind: "lifecycle", status: "completed", reason: "done" }),
+    );
+    expect(refused.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
+    expect(JSON.stringify(refused.details)).toContain("no commit after its fork carries the same tree");
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+  });
+
   test("a qualified refs/heads/ target anchor still resolves for the close proof", async () => {
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
     // §4f — registration preserves the anchor string it is handed and the
