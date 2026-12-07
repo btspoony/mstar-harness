@@ -32,6 +32,12 @@ console.log(reviewPublisherFor("github") ? "present" : "missing", registeredRevi
     expect(out).toBe("present true");
   });
 
+  test("importing the public pr catalogue exposes the built-in publisher synchronously", () => {
+    const out = run(`const pr = await import(${JSON.stringify(join(FAMILIES, "pr.ts"))});
+console.log(pr.reviewPublisherFor("github") ? "present" : "missing", pr.registeredReviewPublisherIds().includes("github"));`);
+    expect(out).toBe("present true");
+  });
+
   test("a custom github provider registered before first merge-gate load is not overridden", () => {
     const out = run(`const registry = await import(${JSON.stringify(join(FAMILIES, "pr-providers.ts"))});
 const custom = { resolve: () => { throw new Error("custom"); }, threads: () => { throw new Error("custom"); } };

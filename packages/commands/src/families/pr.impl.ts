@@ -10,9 +10,9 @@ import type { CommandEnvelope, InvocationContext } from "../types.js";
 import { inputSchema, type Input } from "./pr.js";
 import {
   ensureMergeGateProvider,
-  ensureReviewPublisher,
   mergeGateProviders,
   reviewPublisherFor,
+  spawn,
   reviewPublishers,
   type MergeGateOutcome,
   type MergeGateProvider,
@@ -104,16 +104,6 @@ const need = (value: string | undefined, name: string): string => {
   return value;
 };
 
-async function spawn(context: InvocationContext, argv: string[], options: { stdin?: string; env?: Readonly<Record<string, string>> } = {}) {
-  return context.effects.spawn({
-    argv,
-    cwd: context.cwd,
-    env: { ...Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)), ...options.env },
-    ...(options.stdin !== undefined ? { stdin: options.stdin } : {}),
-    signal: context.signal,
-  });
-}
-
 const unavailable = (cause: string): CommandEnvelope => refusalEnvelope({
   command: id, status: "refused", code: `${id}.unavailable`, exitCode: 1, message: cause,
   recovery: "GitHub authentication and access to the requested pull request must be valid. Run mstar pr merge-gate --pr <n>.",
@@ -152,67 +142,6 @@ const githubProvider: MergeGateProvider = {
 };
 ensureMergeGateProvider("github", githubProvider);
 
-const reviewPostId = "pr-review.post";
-
-function rejectedStatus(stderr: string): number | undefined {
-  const match = /^(?:gh: )?HTTP (\d{3})\b/m.exec(stderr);
-  const status = match === null ? undefined : Number(match[1]);
-  return status !== undefined && status >= 400 && status <= 499 ? status : undefined;
-}
-
-const githubReviewPublisher: ReviewPublisher = {
-  async resolve({ pr }, context) {
-    const unauthorized = (cause: string): CommandEnvelope => refusalEnvelope({
-      command: reviewPostId, status: "refused", code: `${reviewPostId}.unauthorized`, exitCode: 1, message: cause,
-      recovery: "GitHub authentication and access to the requested pull request must be valid. Run mstar pr-review post --pr <number> --body-file <review-file>.",
-    });
-    const viewResult = await spawn(context, ["gh", "pr", "view", String(pr), "--json", "url,headRefOid,baseRefOid"]);
-    if (viewResult.exitCode !== 0 || viewResult.signal !== null) return { ok: false, refusal: unauthorized(viewResult.stderr || "GitHub authentication/target lookup failed") };
-    const parsedView: unknown = JSON.parse(viewResult.stdout);
-    const record: Record<string, unknown> = parsedView !== null && typeof parsedView === "object" && !Array.isArray(parsedView) ? Object.fromEntries(Object.entries(parsedView)) : {};
-    // see packages/engine/src/prreview.ts
-    // why: the raw view fields go back untouched — planReviewPost is the only URL
-    // and head validator, so a malformed view reports its plan error, not an
-    // auth refusal that misnames the cause.
-    return { ok: true, value: {
-      url: typeof record.url === "string" ? record.url : "",
-      head: typeof record.headRefOid === "string" ? record.headRefOid : "",
-      base: typeof record.baseRefOid === "string" ? record.baseRefOid : "",
-    } };
-  },
-  async diff({ host, owner, repo, base, head }, context) {
-    // see skills/mstar-audit/references/pr-review.md
-    // why: like the merge gate's thread scan, API calls must reach the host `gh pr view` resolved — GH_HOST carries it so a port-bearing Enterprise host works where --hostname's parser rejects the port.
-    const result = await spawn(context, ["gh", "api", "-H", "Accept: application/vnd.github.v3.diff", `repos/${owner}/${repo}/compare/${base}...${head}`], { env: { GH_HOST: host } });
-    if (result.exitCode !== 0 || result.signal !== null) {
-      return { ok: false, failure: { cause: "diff-unavailable", detail: result.stderr || "gh api compare failed" } };
-    }
-    return { ok: true, value: result.stdout };
-  },
-  async postReview({ host, owner, repo, pr, commitId, body, comments }, context) {
-    const apiPath = `repos/${owner}/${repo}/pulls/${pr}/reviews`;
-    const payload = JSON.stringify({
-      commit_id: commitId, event: "COMMENT" as const, body,
-      ...(comments.length ? { comments: comments.map(({ path: filePath, line, side, start_line, start_side, body: commentBody }) => ({ path: filePath, line, side, ...(start_line === undefined ? {} : { start_line, start_side }), body: commentBody })) } : {}),
-    });
-    const response = await spawn(context, ["gh", "api", "--method", "POST", apiPath, "--input", "-"], { stdin: payload, env: { GH_HOST: host } });
-    if (response.exitCode !== 0 || response.signal !== null) {
-      // see skills/mstar-audit/references/pr-review.md
-      // why: only a 4xx server status proves the request was refused without
-      // creating the review, so only that is safe to retry after correction; a
-      // 5xx, any other status, or a signalled/failed process leaves the outcome
-      // unknown and must never be retried, because a review may already exist.
-      // `detail` is the message fragment the command prints.
-      const detail = response.stderr || "gh api review post failed";
-      const status = response.signal === null ? rejectedStatus(response.stderr) : undefined;
-      return { ok: false, failure: status === undefined ? { cause: "unknown-outcome", detail, commitId } : { cause: "rejected", detail, status } };
-    }
-    let reviewUrl = response.stdout.trim();
-    try { const parsed = JSON.parse(response.stdout) as { html_url?: unknown }; if (typeof parsed.html_url === "string") reviewUrl = parsed.html_url; } catch { /* see skills/mstar-audit/references/pr-review.md — a non-JSON success body keeps its trimmed text as the review_url. */ }
-    return { ok: true, value: { reviewUrl } };
-  },
-};
-ensureReviewPublisher("github", githubReviewPublisher);
 /**
  * Register the built-in forge adapters if (and only if) their ids are free.
  * Both command families call it before touching the registries, so a lazy
@@ -221,7 +150,6 @@ ensureReviewPublisher("github", githubReviewPublisher);
  */
 export function ensurePrDefaults(): void {
   ensureMergeGateProvider("github", githubProvider);
-  ensureReviewPublisher("github", githubReviewPublisher);
 }
 ensurePrDefaults();
 
