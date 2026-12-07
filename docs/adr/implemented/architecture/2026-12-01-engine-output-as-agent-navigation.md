@@ -1,6 +1,6 @@
 # ADR: Engine output is the agent's only navigation source
 
-Status: proposed — the four rules below are not implemented; each lands as its own plan and this record is promoted when all four hold
+Status: implemented — all four self-navigation rules are delivered and the current envelope contract is specified in docs/specs/architecture/agent-navigation.md
 Date: 2026-12-01
 
 ## Problem
@@ -17,14 +17,14 @@ The guards that exist did not catch it, because none of them checks the contract
 - Each iteration adds a guarantee — identity, leaf seat, store epoch, recovery attestation — and none removes a flag. `--execution` marks the active route whose legacy file predecessor is gone; `--coordinator` marks the one seat left after the scoped-PM seat was removed. The arms were deleted; their flags stayed.
 - One command's shape is spelled three ways across four skill files, so route selection already depends on which file the agent happened to load.
 
-## Proposal
+## Decision
 
 Engine output is the agent's only navigation source. Four rules make that checkable:
 
 1. **An already-reached end state is a success.** A write whose target state already holds for the calling identity returns the recorded receipt with `replayed: true`, whichever route reached that state first — host tool or CLI. Refusal is reserved for a state the call cannot reach: a foreign holder, a suspended row, a wrong token. This generalizes the operation-id replay `bindExecutionSession` already performs to the identity itself.
-2. **Every envelope names the next lawful step.** `ok` and `refused` carry `next[]`: zero or more complete, copy-runnable commands in argv form, derived from the engine's state machine and the caller's resolved identity, never from the refuser's prose. A refusal whose cause is "already held" names the continuation, not another bind.
-3. **A recovery command is executable or the build fails.** Every `mstar …` command inside a `recovery` or `next[]` string is parsed against the CLI grammar `extractCliGrammar` already derives. A flag the grammar does not define, a value on a boolean flag or a missing required argument fails `lint-refusal-quality`. A unit test asserts a refusal's shape — code, cause, `next` — and never its prose.
-4. **One intent is one command.** A flag with a single legal value on the active route is not a flag. `mstar plan bind --workflow <id>` is the whole coordinator bind; `--execution` and `--coordinator` are accepted as no-ops for one minor release and then removed. Per-host route selection stays as it is — a managed host advertises one tool, a local operator uses the CLI — but the shape is stated once, in `mstar-use-cli`, and every other skill file points there.
+2. **Every envelope names the next lawful step.** `ok` and `refused` carry top-level `next[]`: zero or more complete, copy-runnable commands in argv form, derived from the engine's state machine and the caller's resolved identity, never from the refuser's prose. Omission means no lawful argv step exists; an emitted array is non-empty. A refusal whose cause is "already held" names the continuation, not another bind. The fixed `plan.*` and `workflow.*` cohort carries executable navigation on both statuses.
+3. **A recovery command is executable or the build fails.** Every `mstar …` command inside a `recovery` or `next[]` string is parsed against the CLI grammar `extractCliGrammar` derives. A flag the grammar does not define, a value on a boolean flag or a missing required argument fails `lint-refusal-quality`. Tests assert refusal shape and execute state-dependent recovery against fixture stores rather than pinning prose.
+4. **One intent is one command.** A flag with a single legal value on the active route is not a flag. `mstar plan bind --workflow <id>` is the whole coordinator bind; the no-op acceptance period for `--execution` and `--coordinator` has ended and both flags are removed. Per-host route selection stays as it is — a managed host advertises one tool, a local operator uses the CLI — but the shape is stated once, in `mstar-use-cli`, and every other skill file points there.
 
 This record does not decide how process weight scales with task risk at the PM entry, nor a friction budget in the skills layer. Both are skill-layer decisions tracked separately. The contract above is what makes a budget enforceable: a budget counts refusals, and the budget's exit is the `next[]` the engine already owes.
 
@@ -36,19 +36,12 @@ This record does not decide how process weight scales with task risk at the PM e
 - **Emit `next` as prose only, no structured field.** Prose recovery exists and is what failed. It loses because prose cannot be checked mechanically — the misspelling passed two lints — whereas argv can be dry-run against the parser and the fixture store.
 - **Fix the observed defects one by one and write no record.** Each is a few lines. It loses because they are five symptoms of one unstated contract. Without the record, the next guarantee-adding iteration produces the next batch, and the next test pins the next sentence.
 
-## Acceptance criteria
+## Consequences
 
-- Repeating `plan bind` as the session that already holds the seat returns `status: ok` with `replayed: true`, from the host tool and from the CLI.
-- No `recovery` or `next` string under `packages/` names a flag the CLI grammar does not define or a value on a boolean flag; `lint-refusal-quality` fails on a synthetic violation.
-- Every `plan.*` and `workflow.*` envelope, `ok` and `refused`, carries `next[]`; a refusal whose cause is an already-held state names the continuation command.
-- `mstar plan bind --workflow <id>` binds on the active route without `--execution` or `--coordinator`.
-- The discovery walkthrough gains two cases — a repeated bind by the holder, and executing each recovery text verbatim — and both reach `ok` without a usage refusal.
-- The skill files that state the bind shape carry one spelling.
-
-## Risks
-
-- **A wrong `next` is worse than none**, because the agent will run it. Mitigation: derive from the state machine, never from prose; the walkthrough executes every emitted `next` in CI.
-- **Removing the ceremony flags breaks every script and skill that spells them.** Mitigation: no-op acceptance for one minor release; `lint-refusal-quality` and `validation:drift` locate every spelling.
-- **An idempotent bind widens what a replayed receipt proves.** A replay says "this identity holds the seat", not "this call acquired it". Mitigation: the receipt already carries `replayed` for operation-id replay, and the host extension that notices a fresh bind reads it.
-- **The grammar lint passes commands that fail at runtime.** It checks shape, not state. Mitigation: it is a floor; state-dependent recovery stays covered by the walkthrough's fixture store.
-- **Four rules touch engine, commands, CLI lint, skills and tests.** Mitigation: each rule lands as its own plan under this record's pointer; promotion waits for all four.
+- Holder rebind returns `status: ok` with `replayed: true` from both the host tool and CLI. The receipt proves current ownership, not that the repeated call acquired it.
+- Recovery and navigation commands are checked against the CLI grammar, and the fixed `plan.*`/`workflow.*` navigation paths are executed against fixture stores. A grammar-valid command can still fail on state, so grammar checking remains a floor rather than a substitute for fixture execution.
+- The single-command bind shape removes the two ceremony flags from schemas, help, adapters, skills, and tests. Scripts that still spell them refuse and must migrate.
+- The four rules span engine, commands, CLI lint, skills, and tests. Their current behavior is specified together in [agent-navigation.md](../../../specs/architecture/agent-navigation.md), so future changes update one state contract rather than rediscovering the rules from separate plans.
+- **A wrong `next` is worse than none.** Navigation remains derived from the state machine and checked through executable fixture coverage; prose is never the source of a command.
+- **Replay can be overread.** It says the identity already holds the target state, not that this invocation acquired it; ownership and authorization checks still govern the operation.
+- **Grammar checks do not prove lawful execution.** State-dependent recovery remains covered by the fixture-store walkthrough, and refusal tests assert observable shape and behavior rather than prose.
