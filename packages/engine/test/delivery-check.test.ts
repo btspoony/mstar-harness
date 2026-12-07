@@ -1,9 +1,9 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, watch, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { deliveryTreeCheck, deliveryTreeCheckWithPlatform, type DeliveryTreeInput } from "../src/domains/workflow/delivery-check.js";
 import { runWithDeliveryCommandBoundary, type DeliveryCommandBoundary, type DeliveryCommandSpawn } from "../src/domains/workflow/delivery-command-boundary.js";
 import type { GateResult } from "../src/kernel/core.js";
@@ -88,13 +88,21 @@ function fakeCommandBoundary(): {
   return { boundary: { spawn, signal }, child, started: promise, checkout: () => checkout, signals };
 }
 
-function waitForFile(path: string): { reached: Promise<void>; close: () => void } {
-  const { promise, resolve } = Promise.withResolvers<void>();
-  const watcher = watch(dirname(path), (_event, filename) => {
-    if (String(filename) === basename(path) && existsSync(path)) resolve();
-  });
-  watcher.unref();
-  return { reached: promise, close: () => watcher.close() };
+function waitForFile(path: string, until: Promise<unknown>): Promise<boolean> {
+  let done = false;
+  until.then(() => { done = true; }, () => { done = true; });
+  const deadline = Date.now() + 10_000;
+  return (async () => {
+    while (!existsSync(path)) {
+      if (done) return false;
+      if (Date.now() > deadline) throw new Error(`fixture marker did not appear: ${path}`);
+      // see https://nodejs.org/api/fs.html#fs_fswatchfilename-eventtype-filename
+      const { promise, resolve } = Promise.withResolvers<void>();
+      setTimeout(resolve, 5);
+      await promise;
+    }
+    return true;
+  })();
 }
 
 
@@ -572,17 +580,17 @@ describe("deliveryTreeCheck", () => {
       const releaseProbe = join(root, "release-probe");
       const gitPath = fakeGit(root, `if [ "$3" = "worktree" ] && [ "$4" = "list" ]; then : > ${JSON.stringify(probeStarted)}; while [ ! -f ${JSON.stringify(releaseProbe)} ]; do sleep 0.01; done; echo "fatal: list unavailable" >&2; exit 1; fi`);
       const controller = new AbortController();
-      const marker = waitForFile(probeStarted);
       const pending = deliveryTreeCheck(input(repo, "true"), { gitPath, signal: controller.signal });
       let result: GateResult | undefined;
       try {
-        const early = await Promise.race([marker.reached.then(() => null), pending]);
-        expect(early).toBeNull();
+        if (!await waitForFile(probeStarted, pending)) {
+          const early = await pending;
+          expect(early).toBeNull();
+        }
         controller.abort();
         writeFileSync(releaseProbe, "");
         result = await pending;
       } finally {
-        marker.close();
         writeFileSync(releaseProbe, "");
         await pending.catch(() => undefined);
       }
