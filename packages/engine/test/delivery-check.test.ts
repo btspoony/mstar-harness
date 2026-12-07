@@ -381,7 +381,7 @@ describe("deliveryTreeCheck", () => {
       const { repo } = repoFixture(root);
       commit(repo, "ready.txt", "ready\n");
       const cleanupStarted = join(root, "cleanup-started");
-      const gitPath = fakeGit(root, `if [ "$3" = "worktree" ] && [ "$4" = "list" ]; then : > ${JSON.stringify(cleanupStarted)}; fi\nif [ "$3" = "worktree" ] && [ "$4" = "remove" ]; then echo "fatal: remove denied" >&2; exit 1; fi`);
+      const gitPath = fakeGit(root, `if [ "$3" = "worktree" ] && [ "$4" = "list" ]; then : > ${JSON.stringify(cleanupStarted)}; fi\nif [ "$3" = "worktree" ] && [ "$4" = "remove" ]; then sleep 0.5; echo "fatal: remove denied" >&2; exit 1; fi`);
       const controller = new AbortController();
       const watcher = setInterval(() => {
         if (existsSync(cleanupStarted)) controller.abort();
