@@ -21,7 +21,7 @@ import { unexpectedThrowFailure } from "./family-refusal.js";
 import { refusalEnvelope } from "../envelope.js";
 import { IDENTITY_SUPPLIES, SESSION_REF_SUPPLIES, TOKEN_SUPPLIES, withLeafSeat } from "../identity-supplies.js";
 import { closedReplacementFacts, registerArgv, replacementRegistrationArgv, type RegisterFacts, type ReplacementFacts } from "../replacement-registration.js";
-import { bindArgv, recoverArgv, scopedNext, statusRead, terminalRepairStep, type NavigationScope } from "./navigation.js";
+import { bindArgv, recoverArgv, scopedNext, statusRead, statusReadThen, terminalRepairStep, type NavigationScope } from "./navigation.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 
 const transitions = [
@@ -386,13 +386,10 @@ async function workflowRefusedNext(
     // terminal evidence repair; the retry is the verb that was attempted.
     // see packages/engine/src/execution-discard.ts
     if (id === "workflow.evidence") {
-      // The re-read addresses the store this call resolved, exactly like the
-      // stale-token arm below: a named root is read at its absolute path, and a
-      // root that cannot be resolved publishes no read instead of a bare one.
-      // The retry itself stays in the recovery prose, which already names it.
-      // see packages/commands/src/families/navigation.ts (statusRead)
-      const read = statusRead(scope);
-      return read.length === 0 ? undefined : scopedNext(read, scope);
+      // The re-read and the retry it makes runnable both address the store this
+      // call resolved; a root that cannot be resolved publishes no continuation.
+      // see packages/commands/src/families/navigation.ts (statusReadThen)
+      return statusReadThen(scope, ["mstar", "workflow", "evidence", "--workflow", workflow, "--reason", "<text>", "--file", "<absolute-json>"]);
     }
     return scopedNext([id === "workflow.discard"
       ? ["mstar", "workflow", "discard", "--workflow", workflow, "--reason", "<text>"]
@@ -407,7 +404,7 @@ async function workflowRefusedNext(
     // The current token is published by `status validate`, which now names the
     // addressed root; a foreign invocation reads that store through --harness.
     // see packages/commands/src/families/navigation.ts (statusRead)
-    const read = statusRead(scope);
+    const read = statusRead(scope, ["mstar", "status", "validate"]);
     return read.length === 0 ? undefined : scopedNext(read, scope);
   }
   return undefined;
@@ -1367,7 +1364,7 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
           // store read, and only when this invocation's root is the store's own.
           // see packages/commands/src/families/navigation.ts (statusRead)
           const scope = scopeOf({ context, harness: input.harness });
-          const rootRead = scopedNext(statusRead(scope), scope) ?? [];
+          const rootRead = scopedNext(statusRead(scope, ["mstar", "status", "validate"]), scope) ?? [];
           return ok(id, discarded, rootRead.length === 0 ? undefined : rootRead);
         } catch (error) {
           return await engineRefusal(id, error, { context, harness: input.harness }, input.workflow);

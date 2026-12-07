@@ -576,7 +576,7 @@ describe("process command family", () => {
     git(["checkout", "-q", "--detach", layerOid], delivery);
     git(["branch", branch], delivery);
     const result = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", harness: path.join(repo, ".mstar"), apply: true }, ctx);
-    expect(result.status, JSON.stringify(result)).toBe("error");
+    expect(result.status, JSON.stringify(result)).toBe("refused");
     expect(result.message).toContain("linked worktree");
     expect(git(["show-ref", "--verify", `refs/heads/${branch}`], repo)).toBeTruthy();
     expect(git(["show-ref", "--verify", `refs/heads/${layer}`], repo)).toBeTruthy();
@@ -599,7 +599,7 @@ describe("process command family", () => {
     };
     const result = await definition("worktree.cleanup").execute({ workflow: "wf-b", harness, allWorkflows: true, remote: true, apply: true }, { ...ctx, cwd: repo });
     expect(failed).toBe(true);
-    expect(result.status, JSON.stringify(result)).toBe("error");
+    expect(result.status, JSON.stringify(result)).toBe("refused");
     expect(result.message).toContain("live worktree inventory");
     expect(existsSync(attached)).toBe(true);
     expect(existsSync(delivery)).toBe(true);
@@ -623,7 +623,7 @@ describe("process command family", () => {
     };
     const result = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", harness: path.join(ctx.cwd, ".mstar"), apply: true }, ctx);
     expect(advanced).toBe(true);
-    expect(result.status, JSON.stringify(result)).toBe("error");
+    expect(result.status, JSON.stringify(result)).toBe("refused");
     expect(result.message).toContain("no longer reachable");
     expect(existsSync(delivery)).toBe(true);
     expect(git(["log", "-1", "--format=%s"], delivery)).toBe("advance");
@@ -644,7 +644,7 @@ describe("process command family", () => {
     };
     const result = await definition("worktree.cleanup").execute({ workflow: "wf-b", harness, allWorkflows: true, remote: true, apply: true }, { ...ctx, cwd: repo });
     expect(injected).toBe(true);
-    expect(result.status, JSON.stringify(result)).toBe("error");
+    expect(result.status, JSON.stringify(result)).toBe("refused");
     expect(result.message).toContain("origin/feature/late");
     expect(result.message).toContain("fresh facts");
     expect(git(["rev-parse", "--verify", "refs/remotes/origin/feature/late"], repo)).toBeTruthy();
@@ -739,6 +739,137 @@ describe("process command family", () => {
       category: "state", cause: "command.cancelled", commitState: "unknown", retryable: false, message: "cancelled",
     });
     expect((envelope as { diagnosticId?: string }).diagnosticId).toEqual(expect.any(String));
+  });
+
+  test("cannot resolve the main worktree — refused, not internal", async () => {
+    const ctx = context();
+    // see packages/commands/src/families/process.ts (cleanupWorktrees: an expected operator blocker)
+    const result = await definition("worktree.cleanup").execute({ workflow: "wf-smoke" }, ctx);
+    expect(result).toMatchObject({ status: "refused", code: "worktree.cleanup.refused", exitCode: 1 });
+    expect(result.message).toContain("main worktree");
+  });
+
+  test("a missing harness directory is an expected refusal, not an internal fault", async () => {
+    const { ctx } = await cleanupFixture();
+    // A named root that holds no store is the operator's to scaffold, so the engine's
+    // typed refusal answers instead of the internal classifier.
+    // see packages/commands/src/families/process.ts (cleanupWorktrees: an expected operator blocker)
+    const result = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", harness: path.join(ctx.cwd, "absent") }, ctx);
+    expect(result.status).toBe("refused");
+    expect(result.code).not.toBe("command.internal");
+    expect(result.message).toContain("No execution store exists");
+  });
+
+  test("an unexpected cleanup fault (a TypeError) is command.internal with the five failure facts", async () => {
+    const { ctx } = await cleanupFixture();
+    // A real programming fault is not an ownership or worktree blocker: the classifier owns it.
+    // see packages/commands/src/families/process.ts (failure)
+    ctx.effects.spawn = async (request) => {
+      if (request.argv[0] === "git" && request.argv[1] === "worktree" && request.argv[2] === "list") throw new TypeError("undefined is not a function");
+      return spawnProcess(request);
+    };
+    const result = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", harness: path.join(ctx.cwd, ".mstar") }, ctx);
+    expect(result).toMatchObject({
+      status: "error", code: "command.internal", exitCode: 1, message: "undefined is not a function",
+      category: "internal", cause: "command.internal", commitState: "unknown", retryable: false,
+    });
+    expect((result as { diagnosticId?: string }).diagnosticId).toEqual(expect.any(String));
+  });
+
+  test("an aborted cleanup whose throw carries no code is command.cancelled", () => {
+    const ctx = context({ signal: AbortSignal.abort() });
+    // see packages/commands/src/families/process.ts (failure)
+    expect(failure("worktree.cleanup", new Error("boom"), ctx)).toMatchObject({
+      status: "error", code: "command.cancelled",
+      category: "state", cause: "command.cancelled", commitState: "unknown", retryable: false, message: "cancelled",
+    });
+  });
+
+  test("a moved remote tip stays a worktree.cleanup.refused blocker, not an internal fault", async () => {
+    const { ctx, repo, harness } = await orderingFixture();
+    let moved = false;
+    ctx.effects.spawn = async (request) => {
+      if (!moved && request.argv[0] === "git" && request.argv[1] === "push" && request.argv.some((arg) => arg.startsWith("--force-with-lease="))) {
+        moved = true;
+        // A second clone advances the remote after this plan observed its tip.
+        // see packages/commands/src/families/process.ts (deleteRemoteRow)
+        const second = path.join(ctx.cwd, "second-clone");
+        git(["clone", "-q", path.join(ctx.cwd, "origin-repo"), second], ctx.cwd);
+        git(["config", "user.email", "process@example.invalid"], second);
+        git(["config", "user.name", "Process Test"], second);
+        git(["checkout", "-q", "feature/a"], second);
+        git(["commit", "-q", "--allow-empty", "-m", "late work"], second);
+        git(["push", "-q", "origin", "feature/a"], second);
+      }
+      return spawnProcess(request);
+    };
+    const result = await definition("worktree.cleanup").execute({ workflow: "wf-a", harness, allWorkflows: true, remote: true, apply: true }, { ...ctx, cwd: repo });
+    expect(moved).toBe(true);
+    expect(result).toMatchObject({ status: "refused", code: "worktree.cleanup.refused", exitCode: 1 });
+    expect(git(["rev-parse", "refs/remotes/origin/feature/a"], repo)).toBeTruthy();
+  });
+
+  test("a non-stale remote push failure is an unexpected fault, not a cleanup refusal", async () => {
+    const { ctx, repo, harness } = await orderingFixture();
+    let failed = false;
+    ctx.effects.spawn = async (request) => {
+      if (!failed && request.argv[0] === "git" && request.argv[1] === "push" && request.argv.some((arg) => arg.startsWith("--force-with-lease="))) {
+        failed = true;
+        // see packages/commands/src/families/process.ts (deleteRemoteRow: only a stale lease refuses)
+        return { exitCode: 128, signal: null, stdout: "", stderr: "fatal: unable to access 'https://github.com/acme/tools.git/': Could not resolve host: github.com\n" };
+      }
+      return spawnProcess(request);
+    };
+    const result = await definition("worktree.cleanup").execute({ workflow: "wf-a", harness, allWorkflows: true, remote: true, apply: true }, { ...ctx, cwd: repo });
+    expect(failed).toBe(true);
+    expect(result).toMatchObject({
+      status: "error", code: "command.internal", exitCode: 1,
+      category: "internal", cause: "command.internal", commitState: "unknown", retryable: false,
+    });
+    expect(result.message).toContain("Could not resolve host");
+  });
+
+  test("a SIGSEGV child on a live invocation is command.internal, not a cancellation", async () => {
+    const { ctx } = await cleanupFixture();
+    // Only an aborted invocation makes a killed child a cancellation.
+    // see packages/commands/src/families/process.ts (processReply)
+    ctx.effects.spawn = async () => ({ exitCode: null, signal: "SIGSEGV", stdout: "", stderr: "" });
+    const result = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", harness: path.join(ctx.cwd, ".mstar") }, ctx);
+    expect(result).toMatchObject({
+      status: "error", code: "command.internal", exitCode: 1, message: "process terminated by SIGSEGV",
+      category: "internal", cause: "command.internal", commitState: "unknown", retryable: false,
+    });
+    expect(result.code).not.toBe("command.cancelled");
+  });
+
+  test("an aborted invocation whose child was SIGTERM'd is command.cancelled", async () => {
+    const { ctx } = await cleanupFixture();
+    ctx.effects.spawn = async () => ({ exitCode: 143, signal: "SIGTERM", stdout: "", stderr: "terminated" });
+    const result = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", harness: path.join(ctx.cwd, ".mstar") }, { ...ctx, signal: AbortSignal.abort() });
+    expect(result).toMatchObject({ code: "command.cancelled", exitCode: 1 });
+    expect(result.code).not.toBe("worktree.cleanup.refused");
+  });
+
+  test("a TypeError from the inventory effect is command.internal, not a wrapped refusal", async () => {
+    const { ctx, repo, attached, delivery, harness } = await orderingFixture();
+    let lists = 0;
+    ctx.effects.spawn = async (request) => {
+      if (request.argv[0] === "git" && request.argv[1] === "worktree" && request.argv[2] === "list" && request.argv[3] === "--porcelain") {
+        lists += 1;
+        // Call 5 is the partition-phase probe, whose catch converts only its own git failure.
+        // see packages/commands/src/families/process.ts (probeWorktreeBranches)
+        if (lists === 5) throw new TypeError("cannot read properties of undefined");
+      }
+      return spawnProcess(request);
+    };
+    const result = await definition("worktree.cleanup").execute({ workflow: "wf-b", harness, allWorkflows: true, remote: true, apply: true }, { ...ctx, cwd: repo });
+    expect(lists).toBeGreaterThanOrEqual(5);
+    expect(result).toMatchObject({
+      status: "error", code: "command.internal", exitCode: 1, message: "cannot read properties of undefined",
+      category: "internal", cause: "command.internal", commitState: "unknown", retryable: false,
+    });
+    expect(existsSync(attached)).toBe(true);
+    expect(existsSync(delivery)).toBe(true);
   });
 
   test("the worktree and setup adapters classify uncoded throws with the abort fact", () => {

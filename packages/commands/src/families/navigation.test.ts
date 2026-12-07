@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { bindArgv, recoverArgv, scopedArgv, scopedNext, statusRead, terminalRepairStep } from "./navigation.js";
+import { bindArgv, recoverArgv, scopedArgv, scopedNext, statusRead, statusReadThen, terminalRepairStep } from "./navigation.js";
 
 const cwd = process.cwd();
 const flagSession = { cwd, sessionId: "flag-session", sessionIdSource: "flag" as const };
@@ -118,20 +118,15 @@ describe("scopedNext", () => {
 });
 
 describe("statusRead", () => {
-  test("reads the process root when the call names no harness", () => {
-    expect(statusRead({ cwd }, ["mstar", "plan", "show"])).toEqual([["mstar", "status", "validate"]]);
+  test("publishes the caller's fallback when the call names no harness", () => {
+    expect(statusRead({ cwd }, ["mstar", "plan", "show"]))
+      .toEqual([["mstar", "plan", "show"]]);
   });
 
   test("reads the resolved root the call names, including the process root", () => {
     const root = harnessRoot();
-    expect(statusRead({ cwd: root, harness: ".mstar" })).toEqual([["mstar", "status", "validate", "--harness", join(root, ".mstar")]]);
-  });
-
-  test("reads another named root at its resolved absolute path", () => {
-    const root = harnessRoot();
-    const other = tempRoot();
-    expect(statusRead({ cwd: root, harness: other }, ["mstar", "plan", "show"]))
-      .toEqual([["mstar", "status", "validate", "--harness", other]]);
+    expect(statusRead({ cwd: root, harness: ".mstar" }, ["mstar", "plan", "show"]))
+      .toEqual([["mstar", "status", "validate", "--harness", join(root, ".mstar")]]);
   });
 
   test("resolves a named harness lexically against the invocation cwd", () => {
@@ -141,6 +136,13 @@ describe("statusRead", () => {
       .toEqual([["mstar", "status", "validate", "--harness", named]]);
   });
 
+  test("reads another named root at its resolved absolute path", () => {
+    const root = harnessRoot();
+    const other = tempRoot();
+    expect(statusRead({ cwd: root, harness: other }, ["mstar", "plan", "show"]))
+      .toEqual([["mstar", "status", "validate", "--harness", other]]);
+  });
+
   test("classifies the named harness against the invocation cwd, not the process cwd", () => {
     const processRoot = harnessRoot();
     const invocation = tempRoot();
@@ -148,6 +150,24 @@ describe("statusRead", () => {
       expect(statusRead({ cwd: invocation, harness: ".mstar" }, ["mstar", "plan", "show"]))
         .toEqual([["mstar", "status", "validate", "--harness", join(invocation, ".mstar")]]);
     });
+  });
+});
+
+describe("statusReadThen", () => {
+  test("publishes the scoped re-read followed by the scoped retry", () => {
+    const root = harnessRoot();
+    expect(statusReadThen({ cwd: root, harness: ".mstar" }, ["mstar", "workflow", "evidence", "--workflow", "wf-1"]))
+      .toEqual([
+        ["mstar", "status", "validate", "--harness", join(root, ".mstar")],
+        ["mstar", "workflow", "evidence", "--workflow", "wf-1", "--harness", join(root, ".mstar")],
+      ]);
+  });
+
+  test("keeps the bare status read when the call names no root", () => {
+    expect(statusReadThen({ cwd }, ["mstar", "workflow", "evidence"])).toEqual([
+      ["mstar", "status", "validate"],
+      ["mstar", "workflow", "evidence"],
+    ]);
   });
 });
 

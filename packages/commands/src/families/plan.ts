@@ -269,14 +269,8 @@ function planRefusedNext(
   // root the refused call resolved, so an explicit --harness keeps addressing that store.
   // see packages/commands/src/families/status.ts (status.validate --harness)
   if (code === "coordination.plan-not-found") {
-    let root: string | null = null;
-    try {
-      root = resolveProcessHarnessDir(call.context.cwd, call.input.harness);
-    } catch {
-      root = null;
-    }
-    return scopedNext([["mstar", "status", "validate",
-      ...(root === null ? [] : ["--harness", root])]], scope);
+    const read = statusRead(scope, ["mstar", "plan", "show", "--workflow", workflow, "--plan", plan]);
+    return read.length === 0 ? undefined : scopedNext(read, scope);
   }
   // Every plan read/write resolves the caller's own live row first.
   // see packages/engine/src/execution-store.ts (liveSession)
@@ -313,7 +307,10 @@ function planRefusedNext(
       ? scopedNext([["mstar", "plan", "show", "--workflow", workflow, "--plan", plan]], scope)
       : scopedNext([["mstar", "plan", "progress", "--workflow", workflow, "--plan", plan, "--progress", "<json-progress-object>"]], scope);
   }
-  if (code === "coordination.prepare-status") return scopedNext(statusRead(scope, ["mstar", "plan", "show", "--workflow", workflow, "--plan", plan]), scope);
+  if (code === "coordination.prepare-status") {
+    const read = statusRead(scope, ["mstar", "plan", "show", "--workflow", workflow, "--plan", plan]);
+    return read.length === 0 ? undefined : scopedNext(read, scope);
+  }
   // see packages/engine/src/execution-coordination.ts (planScopeOf)
   if (code === "coordination.scope-mismatch") {
     return details !== undefined && "expected" in details && "actual" in details

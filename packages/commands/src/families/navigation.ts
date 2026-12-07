@@ -85,21 +85,56 @@ export function scopedNext(
   return next === undefined ? undefined : next.map((argv) => scopedArgv(argv, scope));
 }
 
-// see packages/commands/src/families/status.ts (status.validate --harness)
-export function statusRead(scope: NavigationScope, rootRead?: readonly string[]): string[][] {
-  const rootReadArgv = rootRead === undefined ? [] : [[...rootRead]];
-  if (scope.harness === undefined) return [["mstar", "status", "validate"]];
+/**
+ * The scope whose harness names the addressed store absolutely. A continuation
+ * runs in a fresh process, so a relative root would resolve against a different
+ * cwd; a root that does not resolve is left as the caller supplied it.
+ * see packages/engine/src/kernel/path.ts (resolveProcessHarnessDir)
+ */
+function resolvedScope(scope: NavigationScope): NavigationScope {
+  const named = namedHarness(scope);
+  return typeof named === "string" ? { ...scope, harness: named } : scope;
+}
+
+/** The absolute harness of a named root: undefined when the call names none, null when it does not resolve.
+ * see packages/engine/src/kernel/path.ts (resolveProcessHarnessDir) */
+function namedHarness(scope: NavigationScope): string | null | undefined {
+  if (scope.harness === undefined) return undefined;
   try {
-    // A named harness is read at its resolved absolute root, so a foreign invocation
-    // reads the addressed store instead of the process root.
-    // see scripts/lint-refusal-quality.ts (tokenAlternatives value-slot operand)
-    const named = resolveProcessHarnessDir(scope.cwd, scope.harness);
-    if (named !== null) return [["mstar", "status", "validate", "--harness", named]];
+    return resolveProcessHarnessDir(scope.cwd, scope.harness);
   } catch {
-    // an unresolvable named root keeps the caller's safe fallback
     // see packages/engine/src/coordination.ts (resolveProcessHarnessDir)
+    return null;
   }
-  return rootReadArgv;
+}
+
+/**
+ * The store re-read a refusal publishes, from the root the refused call addressed:
+ * no named root publishes the caller's own fallback argv, a resolved root is read
+ * at its absolute path, and a named root that does not resolve publishes nothing —
+ * a rootless read could address a different store, so the caller decides.
+ * The fallback is required so the no-root case is never an empty list.
+ * see packages/commands/src/families/status.ts (status.validate --harness)
+ */
+export function statusRead(scope: NavigationScope, fallback: readonly string[]): string[][] {
+  const named = namedHarness(scope);
+  if (named === undefined) return [[...fallback]];
+  // A named harness is read at its resolved absolute root, so a foreign invocation
+  // reads the addressed store instead of the process root.
+  // see scripts/lint-refusal-quality.ts (tokenAlternatives value-slot operand)
+  if (named === null) return [];
+  return [["mstar", "status", "validate", "--harness", named]];
+}
+
+/**
+ * The status re-read that publishes a current header revision, followed by the
+ * retry it makes runnable — both scoped to the store this call addressed. An
+ * unresolvable named root publishes no continuation at all.
+ * see packages/commands/src/families/navigation.ts (statusRead, resolvedScope)
+ */
+export function statusReadThen(scope: NavigationScope, retry: readonly string[]): string[][] | undefined {
+  const read = statusRead(scope, ["mstar", "status", "validate"]);
+  return read.length === 0 ? undefined : scopedNext([...read, [...retry]], resolvedScope(scope));
 }
 
 // see packages/commands/src/families/plan.ts (plan.bind requires an acquired identity; a recovery names the live holder it replaces)
