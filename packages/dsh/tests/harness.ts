@@ -720,8 +720,8 @@ export class FakeSettingsRegistry extends Service {
 
 let fakeChildSeq = 0
 
-/** One structural fake Session's stable read-only data view (projection-registry key). */
 const fakeSessionViews = new WeakMap<object, Record<string, unknown>>()
+/** One structural fake Session's stable read-only data view (projection-registry key). */
 export function sessionReadonlyView(session: { header: unknown; log: readonly unknown[] }): Record<string, unknown> {
   const cached = fakeSessionViews.get(session)
   if (cached !== undefined) return cached
@@ -764,9 +764,8 @@ export function seededSession(id: SessionId, prompt: string): Session {
     },
     surfaceOp: 'append',
   }
-  // `Session.create` is gone in dsh 0.2.3-alpha.4 (the session package is
-  // type-only); the persona channel reads this carrier structurally, while the
-  // projection registry keys on `readonlyView()`.
+  // Structural session carrier for the alpha.4 type-only session package,
+  // see docs/knowledge/architecture-patterns/dsh-corridor-upgrade-adaptation-seams.md.
   return withSessionView({
     id,
     header: { id, cwd: process.cwd() },
@@ -1427,6 +1426,7 @@ export async function bootApp(options: BootOptions = {}): Promise<BootResult> {
     // dsh-system-prompt injects `sessionProjections` since 0.2.3-alpha.4, so
     // the projection registry row mounts before it (the real dsh app composes
     // it in the base bundle).
+    // See docs/knowledge/architecture-patterns/dsh-corridor-upgrade-adaptation-seams.md.
     { name: '@deepseek-ai/dsh-session-projection' },
     // The real dsh-tools ToolRegistry service injects `systemPrompt`
     // (unlike the removed peer-stub), so the system-prompt row mounts
@@ -1441,6 +1441,7 @@ export async function bootApp(options: BootOptions = {}): Promise<BootResult> {
     // batch to the mounted root registry (`setRoot`), and the real dsh app
     // composes this row after the registry (without one, every execute throws
     // TOOL_REGISTRY_UNAVAILABLE).
+    // See docs/knowledge/architecture-patterns/dsh-corridor-upgrade-adaptation-seams.md.
     { name: '@deepseek-ai/dsh-tool-registry-native' },
     // The command registry row mounts before the plugin so `ctx.commands`
     // exists when the bundled mstar commands register (the real dsh app
@@ -1559,6 +1560,7 @@ export async function bootApp(options: BootOptions = {}): Promise<BootResult> {
     ['@deepseek-ai/dsh-skill', await import('@deepseek-ai/dsh-skill')],
     // The `ctx.sessionProjections` registry seam the real dsh-system-prompt
     // injects since 0.2.3-alpha.4 — the REAL package (npm registry).
+    // See docs/knowledge/architecture-patterns/dsh-corridor-upgrade-adaptation-seams.md.
     ['@deepseek-ai/dsh-session-projection', await import('@deepseek-ai/dsh-session-projection')],
     // The `ctx.systemPrompt` service seam the real dsh-tools ToolRegistry
     // injects — the REAL package (npm registry), optionally with the
@@ -1572,6 +1574,7 @@ export async function bootApp(options: BootOptions = {}): Promise<BootResult> {
     ['@deepseek-ai/dsh-tools', await import('@deepseek-ai/dsh-tools')],
     // The registry row: `apply` calls `ctx.tools.setRoot(new
     // NativeToolRegistry())`, the only thing that makes `execute` runnable.
+    // See docs/knowledge/architecture-patterns/dsh-corridor-upgrade-adaptation-seams.md.
     ['@deepseek-ai/dsh-tool-registry-native', await import('@deepseek-ai/dsh-tool-registry-native')],
     // The fake `subagents` service (only mounted when `subagents: 'fake'` is
     // set, see the row list) — a `{ default }` module so the seam unwrap

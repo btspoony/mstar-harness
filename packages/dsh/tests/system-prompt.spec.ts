@@ -451,6 +451,7 @@ describe('mstar:harness-rules global section + mstar:engine-status context ', ()
     const { default: SessionProjectionPlugin } = await import('@deepseek-ai/dsh-session-projection')
     const { default: SystemPromptPlugin } = await import('@deepseek-ai/dsh-system-prompt')
     // alpha.4's SystemPrompt injects `sessionProjections` (section admission).
+    // See docs/knowledge/architecture-patterns/dsh-corridor-upgrade-adaptation-seams.md.
     await ctx.plugin(SessionProjectionPlugin)
     await ctx.plugin(SystemPromptPlugin, {})
     try {
