@@ -562,6 +562,11 @@ const DECLARED_SAFE_INTERPOLATIONS: Readonly<Record<string, true>> = { workflow:
 const CONTINUATION_BUILDERS = { scopedNext: true, statusRead: true } as const;
 type ContinuationBuilderName = keyof typeof CONTINUATION_BUILDERS;
 const isContinuationBuilder = (name: string): name is ContinuationBuilderName => name in CONTINUATION_BUILDERS;
+// `statusRead` publishes [] when the named root does not resolve, and only the caller can
+// prove the read repaired the failure. The defect is ordered after argv grammar so an
+// invalid fallback still names its own malformed option.
+// see packages/commands/src/families/navigation.ts (statusRead, namedHarness)
+const STATUS_READ_EMPTY = "next[] statusRead output can be empty";
 // A proof enumerates alternatives as a Cartesian product, so its size is checked from the
 // factors before the rows are allocated: a long chain of independent arms must not build a
 // product the gate then discards.
@@ -947,7 +952,15 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
   // produced by an imported builder stays opaque: one file cannot see its returns.
   // see scripts/lint-refusal-quality.test.ts ("checks every alternative of a conditional next token")
   interface NextProof { entries: string[][]; defects: string[] }
-  interface ArgvEnv { depth: number; seen: ReadonlySet<ts.Node>; }
+  interface ArgvEnv {
+    depth: number;
+    seen: ReadonlySet<ts.Node>;
+    // A binding whose length was proven non-empty on this path, from a returned
+    // `read.length === 0 ? undefined : read` guard.
+    guarded?: ReadonlySet<string>;
+    // The statusRead value being proven has its empty arm eliminated by that guard.
+    nonEmptyStatusRead?: boolean;
+  }
   const nextProof = (): NextProof => ({ entries: [], defects: [] });
   // One file cannot see an imported builder's returns; its value is opaque to this
   // gate, exactly like the help gate's single-file bound.
@@ -1481,7 +1494,7 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
       proof.defects.push(`next[] builder nesting is too deep (\`${call.getText(sf).slice(0, 80)}\`)`);
       return;
     }
-    const inner: ArgvEnv = { depth: env.depth + 1, seen: env.seen };
+    const inner: ArgvEnv = { ...env, depth: env.depth + 1 };
     if (builder === "scopedNext") {
       const list = call.arguments[0];
       if (list === undefined) {
@@ -1503,6 +1516,12 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
     // see packages/commands/src/families/navigation.ts (statusRead returns the fallback read)
     if (!singleArgvPosition(fallback, inner, proof)) {
       proof.defects.push(`next[] status fallback is not one argv (\`${fallback.getText(sf).slice(0, 80)}\`)`);
+    }
+    // A named root that does not resolve makes statusRead publish [], so the value is
+    // non-empty only where the caller proved the length guard.
+    // see packages/commands/src/families/navigation.ts (statusRead, namedHarness)
+    if (env.nonEmptyStatusRead !== true) {
+      proof.defects.push(`${STATUS_READ_EMPTY} (an unresolvable named root publishes none) (\`${call.getText(sf).slice(0, 80)}\`)`);
     }
   };
   // A list is directly non-empty when every arm is an array literal with a non-spread
@@ -1566,6 +1585,32 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
     walk(declaration.getSourceFile());
     return safe;
   };
+  // The empty-eliminating guard a caller writes over a builder's list:
+  // `read.length === 0 ? undefined : read`. Only the non-nullish arm is protected.
+  // see scripts/lint-refusal-quality.test.ts ("accepts an immutable whole-next call binding")
+  const lengthGuard = (condition: ts.Expression): { name: string; emptyWhenTrue: boolean } | undefined => {
+    const current = unwrapExpression(condition);
+    if (!ts.isBinaryExpression(current)) return undefined;
+    const operator = current.operatorToken.kind;
+    if (operator !== ts.SyntaxKind.EqualsEqualsEqualsToken && operator !== ts.SyntaxKind.ExclamationEqualsEqualsToken) return undefined;
+    const isZero = (node: ts.Expression): boolean => {
+      const value = unwrapExpression(node);
+      return ts.isNumericLiteral(value) && value.text === "0";
+    };
+    const lengthOf = (node: ts.Expression): string | undefined => {
+      const value = unwrapExpression(node);
+      if (!ts.isPropertyAccessExpression(value) || value.name.text !== "length") return undefined;
+      const root = unwrapExpression(value.expression);
+      return ts.isIdentifier(root) ? root.text : undefined;
+    };
+    const left = lengthOf(current.left);
+    const right = lengthOf(current.right);
+    const name = left ?? right;
+    if (name === undefined || (left !== undefined ? !isZero(current.right) : !isZero(current.left))) return undefined;
+    return { name, emptyWhenTrue: operator === ts.SyntaxKind.EqualsEqualsEqualsToken };
+  };
+  const guardedArm = (env: ArgvEnv, name: string): ArgvEnv =>
+    ({ ...env, guarded: new Set([...(env.guarded ?? []), name]) });
   const nextValue = (node: ts.Expression, env: ArgvEnv, proof: NextProof): void => {
     const current = unwrapExpression(node);
     if (isNullish(current)) return;
@@ -1610,7 +1655,20 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
       }
       return;
     }
-    if (ts.isConditionalExpression(current)) { nextValue(current.whenTrue, env, proof); nextValue(current.whenFalse, env, proof); return; }
+    if (ts.isConditionalExpression(current)) {
+      const guard = lengthGuard(current.condition);
+      if (guard && guard.emptyWhenTrue && isNullish(current.whenTrue)) {
+        nextValue(current.whenFalse, guardedArm(env, guard.name), proof);
+        return;
+      }
+      if (guard && !guard.emptyWhenTrue && isNullish(current.whenFalse)) {
+        nextValue(current.whenTrue, guardedArm(env, guard.name), proof);
+        return;
+      }
+      nextValue(current.whenTrue, env, proof);
+      nextValue(current.whenFalse, env, proof);
+      return;
+    }
     if (ts.isBinaryExpression(current) && [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken].includes(current.operatorToken.kind)) {
       nextValue(current.left, env, proof); nextValue(current.right, env, proof);
       return;
@@ -1628,7 +1686,11 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
         && (writesByScope.get(resolved.owner)?.get(current.text) ?? []).length === 0
         && !env.seen.has(resolved.declaration)
         && bindingContentsUnchanged(current.text, resolved.declaration)) {
-        nextValue(initializer, { ...env, seen: new Set(env.seen).add(resolved.declaration) }, proof);
+        nextValue(initializer, {
+          ...env,
+          seen: new Set(env.seen).add(resolved.declaration),
+          nonEmptyStatusRead: env.guarded?.has(current.text) === true,
+        }, proof);
         return;
       }
     }
@@ -1964,9 +2026,12 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
       shapeFailures.push(...proof.defects);
       argvEntries.push(...proof.entries);
     }
-    const failure = shapeFailures[0]
+    // The statusRead empty arm is reported last: an argv the grammar rejects is the more
+    // specific defect, and a caller can still see the emptiness on the next fix.
+    const failure = shapeFailures.find((defect) => !defect.startsWith(STATUS_READ_EMPTY))
       ?? argvTexts.map((text) => argvViolation(recoveryFailure(text, getGrammar()))).find((value) => value !== undefined)
-      ?? argvEntries.map((argv) => argvViolation(argvFailure(argv, getGrammar()))).find((value) => value !== undefined);
+      ?? argvEntries.map((argv) => argvViolation(argvFailure(argv, getGrammar()))).find((value) => value !== undefined)
+      ?? shapeFailures[0];
     if (failure !== undefined) {
       addFinding(node, "unreachable-recovery", `Rule #341 class 4 (discoverability): advertised command is not executable — ${failure}.`);
     }

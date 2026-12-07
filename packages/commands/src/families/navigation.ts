@@ -1,3 +1,4 @@
+import { isAbsolute } from "node:path";
 import { resolveProcessHarnessDir } from "@mstar-harness/engine";
 import type { InvocationContext } from "../types.js";
 
@@ -44,9 +45,12 @@ export function scopedArgv(argv: readonly string[], scope: NavigationScope): str
     args.push("--session-id", scope.sessionId);
   }
   // Every continuation that addresses a store names it, including `status validate`,
-  // which accepts `--harness` like the rest of the surface.
+  // which accepts `--harness` like the rest of the surface. The root is resolved for
+  // the next process, and one that does not resolve is omitted rather than forwarded
+  // rootless.
   // see packages/commands/src/families/status.ts (status.validate --harness)
-  if (scope.harness !== undefined && !argv.includes("--harness")) args.push("--harness", scope.harness);
+  const harness = namedHarness(scope);
+  if (typeof harness === "string" && !argv.includes("--harness")) args.push("--harness", harness);
   return args;
 }
 
@@ -77,29 +81,23 @@ export function terminalRepairStep(details: Record<string, unknown> | undefined)
   return mergeOnly ? "retry" : "escalate";
 }
 
-/** An absent continuation stays absent; only emitted argv is ever scoped. */
+/** An absent continuation stays absent; only emitted argv is ever scoped. A named root
+ * that does not resolve publishes no continuation at all, because a rootless copy would
+ * address whatever store the next shell discovers. */
 export function scopedNext(
   next: readonly (readonly string[])[] | undefined,
   scope: NavigationScope,
 ): string[][] | undefined {
-  return next === undefined ? undefined : next.map((argv) => scopedArgv(argv, scope));
-}
-
-/**
- * The scope whose harness names the addressed store absolutely. A continuation
- * runs in a fresh process, so a relative root would resolve against a different
- * cwd; a root that does not resolve is left as the caller supplied it.
- * see packages/engine/src/kernel/path.ts (resolveProcessHarnessDir)
- */
-function resolvedScope(scope: NavigationScope): NavigationScope {
-  const named = namedHarness(scope);
-  return typeof named === "string" ? { ...scope, harness: named } : scope;
+  if (next === undefined || namedHarness(scope) === null) return undefined;
+  return next.map((argv) => scopedArgv(argv, scope));
 }
 
 /** The absolute harness of a named root: undefined when the call names none, null when it does not resolve.
+ * An already-absolute root is returned byte-identical.
  * see packages/engine/src/kernel/path.ts (resolveProcessHarnessDir) */
 function namedHarness(scope: NavigationScope): string | null | undefined {
   if (scope.harness === undefined) return undefined;
+  if (isAbsolute(scope.harness)) return scope.harness;
   try {
     return resolveProcessHarnessDir(scope.cwd, scope.harness);
   } catch {
@@ -130,11 +128,11 @@ export function statusRead(scope: NavigationScope, fallback: readonly string[]):
  * The status re-read that publishes a current header revision, followed by the
  * retry it makes runnable — both scoped to the store this call addressed. An
  * unresolvable named root publishes no continuation at all.
- * see packages/commands/src/families/navigation.ts (statusRead, resolvedScope)
+ * see packages/commands/src/families/navigation.ts (statusRead, scopedNext)
  */
 export function statusReadThen(scope: NavigationScope, retry: readonly string[]): string[][] | undefined {
   const read = statusRead(scope, ["mstar", "status", "validate"]);
-  return read.length === 0 ? undefined : scopedNext([...read, [...retry]], resolvedScope(scope));
+  return read.length === 0 ? undefined : scopedNext([...read, [...retry]], scope);
 }
 
 // see packages/commands/src/families/plan.ts (plan.bind requires an acquired identity; a recovery names the live holder it replaces)

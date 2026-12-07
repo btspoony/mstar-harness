@@ -75,6 +75,30 @@ describe("scopedArgv", () => {
     expect(scopedArgv(["mstar", "status", "show"], { cwd, harness: "/tmp/harness" }))
       .toEqual(["mstar", "status", "show", "--harness", "/tmp/harness"]);
   });
+
+  test("resolves a relative harness against the invocation cwd for the next process", () => {
+    const root = harnessRoot();
+    const foreign = tempRoot();
+    // A continuation runs in a fresh process: the relative root must not be re-resolved
+    // against whatever cwd that shell uses.
+    // see packages/commands/src/families/navigation.ts (scopedArgv)
+    withinRoot(foreign, () => {
+      expect(scopedArgv(["mstar", "plan", "show"], { cwd: root, harness: ".mstar" }))
+        .toEqual(["mstar", "plan", "show", "--harness", join(root, ".mstar")]);
+      expect(scopedNext([["mstar", "plan", "show"]], { cwd: root, harness: ".mstar" }))
+        .toEqual([["mstar", "plan", "show", "--harness", join(root, ".mstar")]]);
+    });
+  });
+
+  test("omits an unresolvable named root instead of publishing a rootless continuation", () => {
+    // An empty named root in a non-git cwd cannot resolve; a rootless copy would read
+    // whatever store the next shell discovers.
+    // see packages/commands/src/families/navigation.ts (namedHarness)
+    const foreign = tempRoot();
+    expect(scopedArgv(["mstar", "status", "validate"], { cwd: foreign, harness: "" }))
+      .toEqual(["mstar", "status", "validate"]);
+    expect(scopedNext([["mstar", "status", "validate"]], { cwd: foreign, harness: "" })).toBeUndefined();
+  });
 });
 
 describe("terminalRepairStep", () => {

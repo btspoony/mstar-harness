@@ -1488,7 +1488,7 @@ describe("workflow navigation enumeration", () => {
         assert: (envelope) => {
           expect(envelope).toMatchObject({ code: "execution.header-revision-conflict" });
           // The status re-read and the retry both name the addressed root.
-          // see packages/commands/src/families/navigation.ts (statusRead, resolvedScope)
+          // see packages/commands/src/families/navigation.ts (statusRead, scopedNext)
           expect(envelope.next).toEqual([
             ["mstar", "status", "validate", "--harness", world.harness],
             ["mstar", "workflow", "evidence", "--workflow", "wf-revision", "--reason", "<text>", "--file", "<absolute-json>", "--harness", world.harness],
@@ -2056,7 +2056,7 @@ describe("workflow.evidence — the stale-revision status read is harness-scoped
       harness: basename(world.harness), expect: "99",
     }, { ...world.ctx, cwd: world.root });
     expect(refused).toMatchObject({ code: "execution.header-revision-conflict" });
-    // see packages/commands/src/families/navigation.ts (resolvedScope): the read and retry carry the absolute root a fresh process resolves the relative --harness to.
+    // see packages/commands/src/families/navigation.ts (scopedNext): the read and retry carry the absolute root a fresh process resolves the relative --harness to.
     expect(refused.next).toEqual([
       ["mstar", "status", "validate", "--harness", world.harness],
       ["mstar", "workflow", "evidence", "--workflow", "wf-revision-relative", "--reason", "<text>", "--file", "<absolute-json>", "--harness", world.harness],

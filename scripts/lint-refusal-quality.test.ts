@@ -876,7 +876,11 @@ describe("recovery executability at the repository gate", () => {
       import { statusRead } from "./navigation.js";
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: statusRead(scope, ["mstar", "status", "validate"]) });
     `);
-    expect(fixed).toEqual([]);
+    // A named root that does not resolve makes statusRead publish []; publishing that
+    // list directly advertises an empty continuation.
+    // see scripts/lint-refusal-quality.ts (validateBuilderArguments, STATUS_READ_EMPTY)
+    expect(fixed.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(fixed[0]?.reason).toMatch(/statusRead output can be empty/);
     // see scripts/lint-refusal-quality.ts (validateBuilderArguments): the fallback is
     // required, so a call that names no resolved root cannot publish an empty list.
     const missingFallback = failures(`
@@ -1006,7 +1010,11 @@ describe("recovery executability at the repository gate", () => {
       import { scopedNext, statusRead } from "./navigation.js";
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: scopedNext(statusRead(scope, ["mstar", "plan", "show", "--workflow", "wf"]), scope) });
     `);
-    expect(nestedValid).toEqual([]);
+    // A nested statusRead is still possibly empty: an empty emitted set maps to an empty
+    // continuation. Only the caller's length guard eliminates that arm.
+    // see scripts/lint-refusal-quality.ts (validateBuilderArguments, STATUS_READ_EMPTY)
+    expect(nestedValid.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(nestedValid[0]?.reason).toMatch(/statusRead output can be empty/);
   });
 
   test("fails closed on an identifier token that is not a string constant", () => {
