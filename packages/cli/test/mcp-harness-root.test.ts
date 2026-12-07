@@ -1914,11 +1914,11 @@ function deliveryCheckFixture(root: string): { repo: string; harness: string } {
   return { repo, harness: path.join(repo, ".mstar") };
 }
 
-type WorktreeAddHold = { bin: string; ready: string; checkout: string; pid: string; pids: string; release: string; finished: string };
+type WorktreeAddHold = { bin: string; ready: string; checkout: string; pid: string; pids: string; release: string; finished: string; listRelease: string };
 
 // see packages/cli/src/mcp/register.ts (registerMcpCommands): the command's
 // signal is the MCP request signal, so holding the add keeps cancellation in flight.
-function holdWorktreeAdd(root: string, options: { delayWorktreeListMs?: number } = {}): WorktreeAddHold {
+function holdWorktreeAdd(root: string, options: { holdWorktreeList?: boolean } = {}): WorktreeAddHold {
   const bin = path.join(root, "git-hold");
   mkdirSync(bin, { recursive: true });
   const ready = path.join(root, "worktree-add.ready");
@@ -1927,19 +1927,20 @@ function holdWorktreeAdd(root: string, options: { delayWorktreeListMs?: number }
   const pids = path.join(root, "worktree-add.pids");
   const release = path.join(root, "worktree-add.release");
   const finished = path.join(root, "worktree-add.finished");
+  const listRelease = path.join(root, "worktree-list.release");
   const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
-  const delay = options.delayWorktreeListMs === undefined
-    ? []
-    : [
+  const listHold = options.holdWorktreeList === true
+    ? [
       'if [ "$3" = "worktree" ] && [ "$4" = "list" ]; then',
-      `  sleep ${options.delayWorktreeListMs / 1000}`,
+      `  while [ ! -e "${listRelease}" ]; do sleep 0.05; done`,
       "fi",
-    ];
+    ]
+    : [];
   const wrapper = path.join(bin, "git");
   writeFileSync(wrapper, [
     "#!/bin/sh",
     `printf '%s %s\\n' "$$" "$(ps -o pgid= -p $$ | tr -d ' ')" >> "${pids}"`,
-    ...delay,
+    ...listHold,
     'if [ "$3" = "worktree" ] && [ "$4" = "add" ]; then',
     `  "${realGit}" "$@" || exit $?`,
     `  printf '%s' "$6" > "${checkout}"`,
@@ -1953,7 +1954,7 @@ function holdWorktreeAdd(root: string, options: { delayWorktreeListMs?: number }
     "",
   ].join("\n"));
   chmodSync(wrapper, 0o755);
-  return { bin, ready, checkout, pid, pids, release, finished };
+  return { bin, ready, checkout, pid, pids, release, finished, listRelease };
 }
 
 type RecordedProcess = { pid: number; pgid: number };
@@ -2215,7 +2216,7 @@ describe("MCP worktree check final PR tree", () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "mcp-delivery-check-timeout-probe-"));
     roots.push(root);
     const repo = gitMainWorktree(root, "repo");
-    const hold = holdWorktreeAdd(root, { delayWorktreeListMs: 1_000 });
+    const hold = holdWorktreeAdd(root, { holdWorktreeList: true });
     const probe = spawn("git", ["-C", repo, "worktree", "list", "--porcelain"], {
       env: { ...process.env, PATH: `${hold.bin}${path.delimiter}${process.env.PATH ?? ""}` },
       detached: true,
@@ -2236,6 +2237,7 @@ describe("MCP worktree check final PR tree", () => {
       expect(probeExited).toBe(false);
       expect(processGroupAlive(probe.pid!)).toBe(true);
     } finally {
+      writeFileSync(hold.listRelease, "release\n");
       await settleWithin(exited.promise, 5_000, "the timed-out fixture probe");
     }
     expect(probeSignal).toBeNull();
@@ -2245,7 +2247,7 @@ describe("MCP worktree check final PR tree", () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "mcp-delivery-check-survivor-"));
     roots.push(root);
     const repo = gitMainWorktree(root, "repo");
-    const hold = holdWorktreeAdd(root, { delayWorktreeListMs: 1_000 });
+    const hold = holdWorktreeAdd(root, { holdWorktreeList: true });
     const probe = spawn("git", ["-C", repo, "worktree", "list", "--porcelain"], {
       env: { ...process.env, PATH: `${hold.bin}${path.delimiter}${process.env.PATH ?? ""}` },
       detached: true,
@@ -2265,6 +2267,7 @@ describe("MCP worktree check final PR tree", () => {
       expect(probeExited).toBe(false);
       expect(processGroupAlive(probe.pid!)).toBe(true);
     } finally {
+      writeFileSync(hold.listRelease, "release\n");
       await settleWithin(exited.promise, 5_000, "the surviving fixture probe");
     }
     expect(probeSignal).toBeNull();
@@ -2274,7 +2277,7 @@ describe("MCP worktree check final PR tree", () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "mcp-delivery-check-inherited-"));
     roots.push(root);
     const repo = gitMainWorktree(root, "repo");
-    const hold = holdWorktreeAdd(root, { delayWorktreeListMs: 1_000 });
+    const hold = holdWorktreeAdd(root, { holdWorktreeList: true });
     const probe = spawn("git", ["-C", repo, "worktree", "list", "--porcelain"], {
       env: { ...process.env, PATH: `${hold.bin}${path.delimiter}${process.env.PATH ?? ""}` },
       detached: false,
@@ -2294,10 +2297,10 @@ describe("MCP worktree check final PR tree", () => {
       expect(processAlive(recorded!.pid)).toBe(true);
       assertNoDetachedGroupsAlive(hold);
       expect(processAlive(recorded!.pid)).toBe(true);
-      await settleWithin(exited.promise, 5_000, "the non-detached probe");
-      expect(probe.signalCode).toBeNull();
     } finally {
+      writeFileSync(hold.listRelease, "release\n");
       await settleWithin(exited.promise, 5_000, "the non-detached probe");
     }
+    expect(probe.signalCode).toBeNull();
   }, 20_000);
 });
