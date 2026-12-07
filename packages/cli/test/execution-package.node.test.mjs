@@ -291,15 +291,23 @@ test("built CLI, built engine generation and committed ZCode hook are present no
   assert.equal(cliPkg.bin.mstar, "dist/mstar-harness.js");
 
   // see packages/engine/package.json — the engine resolves through its declared
-  // `exports` subpaths (`./kernel`, `./workflow`, `./application`, …), one built
-  // entry per domain; each specifier this regression imports must exist on disk.
+  // `exports` subpaths, one built entry per domain. This regression proves only
+  // that every subpath it imports through the package name resolves to a real
+  // artifact: the declared target exists on disk, and the imported readers and
+  // producers are callable. The dist layout itself is the build's business.
   const enginePkg = JSON.parse(readFileSync(join(REPO, "packages", "engine", "package.json"), "utf8"));
-  assert.equal(enginePkg.exports["./kernel"].default, "./dist/kernel/index.js");
-  assert.equal(enginePkg.exports["./workflow"].default, "./dist/domains/workflow/index.js");
-  assert.equal(enginePkg.exports["./application"].default, "./dist/application/index.js");
-  for (const specifier of ["kernel", "workflow", "application"]) {
-    const entry = resolve(REPO, "packages", "engine", "dist", enginePkg.exports[`./${specifier}`].default.replace(/^\.\/dist\//, ""));
-    assert.ok(existsSync(entry), `built engine subpath missing: ./${specifier}`);
+  for (const specifier of ["./kernel", "./workflow", "./application"]) {
+    const target = enginePkg.exports?.[specifier];
+    // see packages/engine/package.json — runtime target only, never the `types` entry.
+    const declared =
+      typeof target === "string"
+        ? target
+        : typeof target === "object" && target !== null
+          ? (target.default ?? target.import ?? target.require)
+          : undefined;
+    assert.equal(typeof declared, "string", `engine package.json declares no runtime target for ${specifier}`);
+    const entry = resolve(join(REPO, "packages", "engine"), declared);
+    assert.ok(existsSync(entry), `declared engine artifact for ${specifier} is missing: ${declared}`);
   }
   // The exported readers/producers this regression drives really exist on it.
   for (const exported of [

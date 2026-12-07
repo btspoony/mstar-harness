@@ -799,9 +799,10 @@ export type EngineCalloutResult = {
 };
 
 /** Engine export names reachable from the engine source subpath entries
- * (`kernel`, `domains/*`, `application`). Each entry is walked through its
- * `export *` and named re-exports to the declaring modules, so the inventory
- * reflects every name a skill may cite — never the retired root barrel. */
+ * (`kernel`, `domains/*`, `application`). A named re-export contributes exactly
+ * the names it names — its target module is NOT walked, so an internal helper
+ * the target declares stays out of the inventory. Only `export *` recurses, as
+ * TypeScript resolves it. Never the retired root barrel. */
 export function buildEngineExportNames(root: string, entries: readonly string[] = ENGINE_MODULE_SOURCES): Set<string> {
   const engineExports = new Set<string>();
   const seen = new Set<string>();
@@ -819,7 +820,6 @@ export function buildEngineExportNames(root: string, entries: readonly string[] 
     for (const m of source.matchAll(
       /export\s+(?:type\s+)?\{([^}]*)\}\s*from\s*["'](\.[^"']+)["']/g,
     )) {
-      pending.push(resolveEngineModule(file, m[2]));
       for (const raw of m[1].split(",")) {
         const exported = raw.trim().replace(/^type\s+/, "").split(/\s+as\s+/).pop()?.trim();
         if (exported) engineExports.add(exported);

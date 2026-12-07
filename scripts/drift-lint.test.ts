@@ -52,6 +52,7 @@ import {
   AUDIT_CATEGORY_DOC,
   ENGINE_CHECK_MARKER,
   buildCanonicalCommandInventory,
+  buildEngineExportNames,
   checkBilingualContentParity,
   checkBilingualPairing,
   checkCalloutDuplication,
@@ -342,6 +343,53 @@ describe("checkEngineCallouts — Guard 1 CLI citation binary-prefix check", () 
     expect(unknown.failures).toEqual([
       'skills/mstar-foo/SKILL.md:1 callout names unknown engine export "assertQcAlignmnt"',
     ]);
+  });
+});
+
+describe("buildEngineExportNames — export inventory scope", () => {
+  test("a named re-export contributes only its named exports; the target's internal helpers stay out", () => {
+    const root = mkdtempSync(join(tmpdir(), "drift-engine-exports-"));
+    try {
+      mkdirSync(join(root, "src/kernel"), { recursive: true });
+      // see packages/engine/src — the target declares one real export and one helper.
+      writeFileSync(
+        join(root, "src/kernel/impl.ts"),
+        "export function realExport() {}\nexport function internalHelper() {}\n",
+      );
+      // see packages/engine/src — a named re-export publishes only `realExport`.
+      writeFileSync(join(root, "src/kernel/index.ts"), 'export { realExport } from "./impl.js";\n');
+
+      const names = buildEngineExportNames(root, ["src/kernel/index.ts"]);
+
+      expect([...names].sort()).toEqual(["realExport"]);
+      expect(names.has("internalHelper")).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("`export *` still recurses, and a selective star re-export keeps only what it names", () => {
+    const root = mkdtempSync(join(tmpdir(), "drift-engine-exports-star-"));
+    try {
+      mkdirSync(join(root, "src/kernel"), { recursive: true });
+      writeFileSync(
+        join(root, "src/kernel/impl.ts"),
+        "export const starred = 1;\nexport const hidden = 2;\n",
+      );
+      writeFileSync(join(root, "src/kernel/index.ts"), 'export * from "./impl.js";\n');
+      expect([...buildEngineExportNames(root, ["src/kernel/index.ts"])].sort()).toEqual(["hidden", "starred"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("the shipped engine inventory is non-empty and names real exports only", () => {
+    const root = join(import.meta.dir, "..");
+    const names = buildEngineExportNames(root);
+    expect(names.size).toBeGreaterThan(0);
+    expect(names.has("readDeclaredNodeFloor")).toBe(true);
+    // see packages/engine/src/kernel — an internal helper is not a re-exported symbol.
+    expect(names.has("resolveEngineModule")).toBe(false);
   });
 });
 
