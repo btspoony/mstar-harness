@@ -252,9 +252,7 @@ test("T4: stdio MCP chain - identity-free shared connection, per-call injected i
     const coordinatorToken = await tokenOf(fixture.harness, { workflowId: WORKFLOW_ID });
     const bound = await callTool(server, "mstar_plan", {
       action: "bind",
-      execution: true,
       workflow: WORKFLOW_ID,
-      coordinator: true,
       expect: coordinatorToken,
       operation: "bind-coordinator",
       harness: fixture.harness,

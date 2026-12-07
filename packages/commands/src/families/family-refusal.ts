@@ -14,6 +14,9 @@
  * code whose cause and repair are identical in every family that can emit it.
  */
 
+import { classifyUnexpectedCommandError } from "@mstar-harness/engine";
+import type { CommandEnvelope, InvocationContext } from "../types.js";
+
 export type EngineErrorFacts = Readonly<{
   code: string | undefined;
   details: Record<string, unknown> | undefined;
@@ -60,4 +63,26 @@ export function engineErrorFacts(error: unknown): EngineErrorFacts {
           ? undefined
           : SHARED_RECOVERY[code];
   return { code, details, recovery };
+}
+
+/**
+ * The envelope for a thrown value that carries no string `code`. The family
+ * catch runs before `runAdmitted`, so it owns the classifier's contract: the
+ * five failure facts, `command.internal` normally, and `command.cancelled` when
+ * the invocation's signal is aborted. A signal alone does not place the write
+ * boundary, so the carried state (or its own "unknown" default) is read without
+ * the abort flag's "none".
+ * see packages/commands/src/definitions.ts (runAdmitted catch)
+ */
+export function unexpectedThrowFailure(id: string, error: unknown, context: InvocationContext): CommandEnvelope<never> {
+  const cancelled = context.signal?.aborted === true;
+  const facts = classifyUnexpectedCommandError({ command: id, error, aborted: cancelled });
+  const commitState = cancelled ? classifyUnexpectedCommandError({ command: id, error }).commitState : facts.commitState;
+  return {
+    version: 1, command: id, status: "error",
+    code: cancelled ? "command.cancelled" : "command.internal", exitCode: 1,
+    message: cancelled ? "cancelled" : error instanceof Error ? error.message : String(error),
+    ...facts,
+    commitState,
+  };
 }

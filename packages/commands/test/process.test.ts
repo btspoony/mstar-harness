@@ -576,7 +576,7 @@ describe("process command family", () => {
     git(["checkout", "-q", "--detach", layerOid], delivery);
     git(["branch", branch], delivery);
     const result = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", harness: path.join(repo, ".mstar"), apply: true }, ctx);
-    expect(result.status, JSON.stringify(result)).toBe("refused");
+    expect(result.status, JSON.stringify(result)).toBe("error");
     expect(result.message).toContain("linked worktree");
     expect(git(["show-ref", "--verify", `refs/heads/${branch}`], repo)).toBeTruthy();
     expect(git(["show-ref", "--verify", `refs/heads/${layer}`], repo)).toBeTruthy();
@@ -599,7 +599,7 @@ describe("process command family", () => {
     };
     const result = await definition("worktree.cleanup").execute({ workflow: "wf-b", harness, allWorkflows: true, remote: true, apply: true }, { ...ctx, cwd: repo });
     expect(failed).toBe(true);
-    expect(result.status, JSON.stringify(result)).toBe("refused");
+    expect(result.status, JSON.stringify(result)).toBe("error");
     expect(result.message).toContain("live worktree inventory");
     expect(existsSync(attached)).toBe(true);
     expect(existsSync(delivery)).toBe(true);
@@ -623,7 +623,7 @@ describe("process command family", () => {
     };
     const result = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", harness: path.join(ctx.cwd, ".mstar"), apply: true }, ctx);
     expect(advanced).toBe(true);
-    expect(result.status, JSON.stringify(result)).toBe("refused");
+    expect(result.status, JSON.stringify(result)).toBe("error");
     expect(result.message).toContain("no longer reachable");
     expect(existsSync(delivery)).toBe(true);
     expect(git(["log", "-1", "--format=%s"], delivery)).toBe("advance");
@@ -644,7 +644,7 @@ describe("process command family", () => {
     };
     const result = await definition("worktree.cleanup").execute({ workflow: "wf-b", harness, allWorkflows: true, remote: true, apply: true }, { ...ctx, cwd: repo });
     expect(injected).toBe(true);
-    expect(result.status, JSON.stringify(result)).toBe("refused");
+    expect(result.status, JSON.stringify(result)).toBe("error");
     expect(result.message).toContain("origin/feature/late");
     expect(result.message).toContain("fresh facts");
     expect(git(["rev-parse", "--verify", "refs/remotes/origin/feature/late"], repo)).toBeTruthy();
@@ -714,4 +714,46 @@ describe("process command family", () => {
       else process.env.PATH = previousPath;
     }
   });
+
+  test("an uncoded sdd.exec throw publishes the classifier failure facts", async () => {
+    const ctx = context();
+    const contextFile = path.join(ctx.cwd, "context.json");
+    writeFileSync(contextFile, "{ not json");
+    const envelope = await definition("sdd.exec").execute({ context: contextFile, argv: ["/bin/true"] }, ctx);
+    // see packages/commands/src/families/process.ts (failure)
+    expect(envelope).toMatchObject({
+      status: "error", code: "command.internal",
+      category: "internal", cause: "command.internal", commitState: "unknown", retryable: false,
+    });
+    expect((envelope as { diagnosticId?: string }).diagnosticId).toEqual(expect.any(String));
+  });
+
+  test("an aborted uncoded sdd.exec throw is command.cancelled with the carried commit state", async () => {
+    const ctx = context({ signal: AbortSignal.abort() });
+    const contextFile = path.join(ctx.cwd, "context.json");
+    writeFileSync(contextFile, "{ not json");
+    const envelope = await definition("sdd.exec").execute({ context: contextFile, argv: ["/bin/true"] }, ctx);
+    // see packages/commands/src/families/process.ts (failure)
+    expect(envelope).toMatchObject({
+      status: "error", code: "command.cancelled",
+      category: "state", cause: "command.cancelled", commitState: "unknown", retryable: false, message: "cancelled",
+    });
+    expect((envelope as { diagnosticId?: string }).diagnosticId).toEqual(expect.any(String));
+  });
+
+  test("the worktree and setup adapters classify uncoded throws with the abort fact", () => {
+    const ctx = context();
+    for (const id of ["worktree.cleanup", "pr-review.worktree-setup"] as const) {
+      // see packages/commands/src/families/process.ts (failure)
+      expect(failure(id, new Error("boom"), ctx)).toMatchObject({
+        status: "error", code: "command.internal",
+        category: "internal", cause: "command.internal", commitState: "unknown", retryable: false,
+      });
+      expect(failure(id, new Error("boom"), { ...ctx, signal: AbortSignal.abort() })).toMatchObject({
+        status: "error", code: "command.cancelled",
+        category: "state", cause: "command.cancelled", commitState: "unknown", message: "cancelled",
+      });
+    }
+  });
+
 });

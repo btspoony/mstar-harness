@@ -137,4 +137,35 @@ describe("audit command family", () => {
       expect.objectContaining({ kind: "lockfile-duplicate" }), expect.objectContaining({ kind: "action-unpinned", file: ".github/workflows/ci.yml" }), expect.objectContaining({ kind: "pull_request_target-head", file: ".github/workflows/ci.yml" }),
     ]) });
   });
+
+  test("an uncoded secret-scan throw publishes the classifier failure facts", async () => {
+    const ctx = context(tempRoot());
+    const throwing = { ...ctx, effects: { ...ctx.effects, async spawn(): Promise<never> { throw new Error("boom"); } } };
+    const envelope = await command("audit.secret-scan").execute({}, throwing);
+    // see packages/commands/src/families/audit.ts (failure): the shared classifier owns
+    // the failure facts for an uncoded throw.
+    expect(envelope).toMatchObject({
+      status: "error", code: "command.internal",
+      category: "internal", cause: "command.internal", commitState: "unknown", retryable: false,
+    });
+    expect((envelope as { diagnosticId?: string }).diagnosticId).toEqual(expect.any(String));
+  });
+
+  test("an aborted uncoded secret-scan throw is command.cancelled with the carried commit state", async () => {
+    const ctx = context(tempRoot());
+    const throwing = {
+      ...ctx,
+      signal: AbortSignal.abort(),
+      effects: { ...ctx.effects, async spawn(): Promise<never> { throw new Error("boom"); } },
+    };
+    const envelope = await command("audit.secret-scan").execute({}, throwing);
+    // see packages/commands/src/families/audit.ts (failure): a signal alone does not
+    // place the write boundary.
+    expect(envelope).toMatchObject({
+      status: "error", code: "command.cancelled",
+      category: "state", cause: "command.cancelled", commitState: "unknown", retryable: false, message: "cancelled",
+    });
+    expect((envelope as { diagnosticId?: string }).diagnosticId).toEqual(expect.any(String));
+  });
+
 });

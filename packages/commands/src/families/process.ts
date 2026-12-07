@@ -6,6 +6,7 @@ import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 import { refusalEnvelope } from "../envelope.js";
+import { unexpectedThrowFailure } from "./family-refusal.js";
 
 type Input = { context?: string; argv?: string[]; workflow?: string; harness?: string; apply?: boolean; remote?: boolean; allWorkflows?: boolean; worktree?: string[]; verbose?: boolean; pr?: string; branch?: string; diff?: boolean; workingTree?: boolean; commit?: string; targetPath?: string };
 const execArgvSchema = z.array(z.string()).min(1);
@@ -15,7 +16,7 @@ const cleanupInput = z.object({ workflow: z.string(), harness: z.string().option
 const setupInput = z.object({ pr: z.string().optional(), branch: z.string().optional(), diff: z.boolean().optional(), workingTree: z.boolean().optional(), commit: z.string().optional(), targetPath: z.string().optional() }) as z.ZodType<Input>;
 
 function ok(id: string, data: unknown): CommandEnvelope { return { version: 1, command: id, status: "ok", code: `${id}.ok`, exitCode: 0, data }; }
-export function failure(id: string, error: unknown): CommandEnvelope<never> {
+export function failure(id: string, error: unknown, context?: InvocationContext): CommandEnvelope<never> {
   const message = error instanceof Error ? error.message : String(error);
   const details = error !== null && typeof error === "object" && "details" in error
     && error.details !== null && typeof error.details === "object" && !Array.isArray(error.details)
@@ -26,8 +27,15 @@ export function failure(id: string, error: unknown): CommandEnvelope<never> {
   if (error !== null && typeof error === "object" && "exitCode" in error && typeof error.exitCode === "number") {
     return { version: 1, command: id, status: "error", code: "command.child-failed", exitCode: error.exitCode, message, ...(details === undefined ? {} : { details }) };
   }
-  const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : `${id}.refused`;
-  return refusalEnvelope({ command: id, status: "refused", code, exitCode: 1, message, ...(details === undefined ? {} : { details }) , recovery: id === "sdd.exec"
+  const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : undefined;
+  // A known SddScriptError/child-exit outcome above keeps its contract; only an
+  // uncoded throw with the invocation context is classified. Cleanup exceptions
+  // are its established refusal contract: every cleanup blocker is an expected
+  // ownership, merge-evidence, checkout or worktree-state state, repaired from
+  // the refusal's own recovery line.
+  // see packages/commands/src/families/family-refusal.ts (unexpectedThrowFailure)
+  if (code === undefined && context !== undefined && id !== "worktree.cleanup") return unexpectedThrowFailure(id, error, context);
+  return refusalEnvelope({ command: id, status: "refused", code: code ?? `${id}.refused`, exitCode: 1, message, ...(details === undefined ? {} : { details }) , recovery: id === "sdd.exec"
         ? "Verify the admitted executable, feature-worktree context, working directory, and child environment. Run mstar sdd exec <command> <args...>."
         : id === "worktree.cleanup" && code === "store.corrupt"
           // A malformed stored row is evidence, never something a live edit
@@ -69,21 +77,21 @@ function definitions(): readonly CommandDefinition[] {
         const child = await invocation.effects.spawn({ argv: input.argv, cwd: context.featureCwd, env: { ...process.env } as Record<string, string>, signal: invocation.signal });
         if (child.exitCode === 0) return ok("sdd.exec", { stdout: child.stdout, stderr: child.stderr, signal: child.signal });
         return { version: 1, command: "sdd.exec", status: "error", code: "sdd.exec.child-exit", exitCode: child.exitCode ?? 1, message: child.signal ? `child terminated by ${child.signal}` : `child exited with status ${child.exitCode}`, details: { stdout: child.stdout, stderr: child.stderr, signal: child.signal } };
-      } catch (error) { return failure("sdd.exec", error); }
+      } catch (error) { return failure("sdd.exec", error, invocation); }
     }),
     make("worktree.cleanup", cleanupInput, [], [{ key: "workflow", flags: "--workflow <id>", required: false }, { key: "harness", flags: "--harness <path>", required: false }, { key: "apply", flags: "--apply", required: false }, { key: "remote", flags: "--remote", required: false }, { key: "worktree", flags: "--worktree <path...>", required: false, variadic: true }, { key: "allWorkflows", flags: "--all-workflows", required: false }, { key: "verbose", flags: "--verbose", required: false }], ["read", "write", "process"], "Plan and optionally execute guarded worktree/branch cleanup. Dry-run by default; apply uses ownership, merge-evidence, active-lease, checked-out, foreign, dirty, locked, and non-terminal protections.", async (input, invocation) => {
       try {
         if (!input.workflow) throw new SddScriptError("usage: worktree cleanup --workflow <id>", 2);
         return await cleanupWorktrees(input, invocation);
       } catch (error) {
-        return failure("worktree.cleanup", error);
+        return failure("worktree.cleanup", error, invocation);
       }
     }),
     make("pr-review.worktree-setup", setupInput, [], [{ key: "pr", flags: "--pr <n>", required: false }, { key: "branch", flags: "--branch <name>", required: false }, { key: "diff", flags: "--diff", required: false }, { key: "workingTree", flags: "--working-tree", required: false }, { key: "commit", flags: "--commit <sha>", required: false }, { key: "targetPath", flags: "--path <dir>", required: false }], ["read", "write", "process"], "Create an isolated review worktree: resolve the base, fetch explicit refs, run one admitted input mode, compute its diff basis inside the worktree, and write an identity-bound sidecar and diff snapshot.", async (input, invocation) => {
       try {
         return await setupReviewWorktree(input, invocation);
       } catch (error) {
-        return failure("pr-review.worktree-setup", error);
+        return failure("pr-review.worktree-setup", error, invocation);
       }
     }),
   ];

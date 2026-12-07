@@ -91,4 +91,36 @@ describe("refusal envelope contract", () => {
     expect(envelope.details).not.toHaveProperty("skill");
     expect(envelope.details?.recovery).toBe("Run mstar dashboard --help and correct the flagged input.");
   });
+
+  test("flattens failure facts and publishes next only at the top level", () => {
+    const next = [["mstar", "plan", "show", "--plan", "plan-1"]];
+    const failure = { category: "state" as const, cause: "plan.stale", commitState: "none" as const, retryable: true, diagnosticId: "diag-1" };
+    const envelope = refusalEnvelope({
+      command: "plan.bind", status: "refused", code: "plan.stale", exitCode: 1,
+      message: "stale plan", failure, next,
+    });
+    expect(envelope).toMatchObject(failure);
+    expect(envelope.next).toEqual(next);
+    expect(envelope.details ?? {}).not.toHaveProperty("next");
+    expect(envelope.details ?? {}).not.toHaveProperty("category");
+  });
+
+  test("publishes a usage refusal's next only at the top level", () => {
+    const next = [["mstar", "plan", "bind", "--workflow", "workflow-1"]];
+    const envelope = refusalEnvelope({
+      command: "plan.bind", status: "usage", code: "command.invalid-input", exitCode: 2,
+      message: "invalid input", next,
+    });
+    expect(envelope.next).toEqual(next);
+    expect(envelope.details ?? {}).not.toHaveProperty("next");
+  });
+
+  test("drops a details.next a caller tried to carry", () => {
+    const envelope = refusalEnvelope({
+      command: "plan.bind", status: "refused", code: "plan.stale", exitCode: 1,
+      message: "stale plan", details: { next: [["mstar", "plan", "bind"]] },
+    });
+    expect(envelope).not.toHaveProperty("next");
+    expect(envelope.details ?? {}).not.toHaveProperty("next");
+  });
 });

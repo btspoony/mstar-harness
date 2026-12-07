@@ -261,7 +261,7 @@ describe("prerequisite identity — coordinator identity adapter input", () => {
 });
 
 describe("prerequisite identity — managed coordinator bind transport classifier", () => {
-  const bindCommand = "mstar plan bind --coordinator --workflow fixture-iteration";
+  const bindCommand = "mstar plan bind --workflow fixture-iteration";
 
   test("a bare or namespaced shell coordinator bind is refused before execution with a redirect to the tool", () => {
     for (const toolName of ["bash", "functions.bash"]) {
@@ -289,7 +289,7 @@ describe("prerequisite identity — managed coordinator bind transport classifie
   test("every plan bind without --resume-ref is the managed write, short form included", () => {
     for (const command of [
       "mstar plan bind --workflow wf-a --plan plan-a --session-id s",
-      "mstar plan bind --execution --workflow wf-a",
+      "mstar plan bind --workflow wf-a",
       "mstar plan bind",
     ]) {
       expect({ command, block: classifyCoordinatorShellCall({ toolName: "bash", input: { command } })?.block }).toEqual({ command, block: true });
@@ -307,7 +307,7 @@ describe("prerequisite identity — managed coordinator bind transport classifie
     ]) {
       expect({ command, block: classifyCoordinatorShellCall({ toolName: "bash", input: { command } })?.block }).toEqual({ command, block: true });
     }
-    for (const command of ["mstar plan bind --workflow wf-a --help", "mstar plan bind --execution --help", "mstar plan bind -h"]) {
+    for (const command of ["mstar plan bind --workflow wf-a --help", "mstar plan bind -h"]) {
       expect({ command, result: classifyCoordinatorShellCall({ toolName: "bash", input: { command } }) }).toEqual({ command, result: undefined });
     }
   });
@@ -321,10 +321,10 @@ describe("prerequisite identity — managed coordinator bind transport classifie
 
   test("a bind is recognized by the command it runs, through env prefixes and joined commands", () => {
     for (const command of [
-      "mstar plan bind --coordinator --workflow fixture-iteration",
-      "mstar-harness plan bind --workflow fixture-iteration --coordinator",
-      "MSTAR_QUIET=1 mstar plan bind --coordinator",
-      "cd /tmp && mstar plan bind --coordinator; echo done",
+      "mstar plan bind --workflow fixture-iteration",
+      "mstar-harness plan bind --workflow fixture-iteration",
+      "MSTAR_QUIET=1 mstar plan bind --workflow wf-a",
+      "cd /tmp && mstar plan bind --workflow wf-a; echo done",
     ]) {
       expect({ command, block: classifyCoordinatorShellCall({ toolName: "bash", input: { command } })?.block }).toEqual({
         command,
@@ -335,7 +335,7 @@ describe("prerequisite identity — managed coordinator bind transport classifie
 
   test("a managed bind on an observed `cd … &&` line is refused, and the reason names the already-bound case", () => {
     const command =
-      "cd /repo && mstar plan bind --workflow W --file F --worktree-path P --working-branch B --execution --coordinator";
+      "cd /repo && mstar plan bind --workflow W --file F --worktree-path P --working-branch B";
     const refusal = classifyCoordinatorShellCall({ toolName: "bash", input: { command } });
     expect(refusal?.block).toBe(true);
     expect(refusal?.reason).toContain("plan show");
@@ -343,12 +343,12 @@ describe("prerequisite identity — managed coordinator bind transport classifie
 
   test("the same words as data — a quoted argument, a comment, a doc line — are left untouched", () => {
     for (const command of [
-      'echo "plan bind --coordinator"',
-      `printf '%s\\n' 'mstar plan bind --coordinator'`,
-      "# mstar plan bind --coordinator --workflow fixture-iteration",
-      "git commit -m \"stop using plan bind --coordinator\"",
-      "grep -n 'plan bind --coordinator' docs/plan.md",
-      "echo mstar plan bind --coordinator",
+      'echo "plan bind --workflow"',
+      `printf '%s\\n' 'mstar plan bind --workflow'`,
+      "# mstar plan bind --workflow fixture-iteration",
+      "git commit -m \"stop using plan bind --workflow\"",
+      "grep -n 'plan bind --workflow' docs/plan.md",
+      "echo mstar plan bind --workflow",
     ]) {
       expect({
         command,

@@ -68,3 +68,52 @@ export function replacementRegistrationArgv(workflow: string, facts: Replacement
   }
   return argv;
 }
+
+/** The registration request a title repair restates, and the resolved root its document is read from.
+ * see packages/engine/src/workflow.ts (derivePlanRegistration) */
+export type RegisterFacts = Readonly<{
+  harnessDir: string;
+  planId?: string;
+  planFile?: string;
+  deliveryKind?: string;
+  project?: string;
+  branchBase?: string;
+  branchWork?: string;
+  branchTarget?: string;
+  completionPolicy?: string;
+  startedAt?: string;
+  expect?: string;
+  operation?: string;
+}>;
+
+/** The registration a title repair continues with, restating the caller's own delivery
+ * inputs so no placeholder but the title has to be substituted. It sits beside
+ * `replacementRegistrationArgv` so the single-file proof treats both registration
+ * builders through the same imported-builder boundary.
+ * see packages/engine/src/workflow.ts (derivePlanRegistration)
+ */
+export function registerArgv(workflow: string, facts: RegisterFacts | undefined, title: string): string[] {
+  const argv = ["mstar", "workflow", "register", "--workflow", workflow,
+    "--plan-id", facts?.planId ?? "<plan-id>",
+    "--plan-title", title,
+    "--plan-file", facts?.planFile ?? "<plan-file>",
+    "--delivery-kind", facts?.deliveryKind ?? "<delivery-kind>"];
+  const restated = [
+    ["--project", facts?.project], ["--branch-base", facts?.branchBase], ["--branch-work", facts?.branchWork],
+    ["--branch-target", facts?.branchTarget], ["--completion-policy", facts?.completionPolicy],
+  ] as const;
+  for (const [flag, value] of restated) if (value !== undefined) argv.push(flag, value);
+  // The kind's own required evidence is fixed at registration, so a repair that
+  // leaves it out cannot be admitted even with the title corrected.
+  // see packages/engine/src/workflow.ts (assertDeliveryRegistrationCoherence)
+  if (facts?.deliveryKind === "development") {
+    if (facts.branchWork === undefined) argv.push("--branch-work", "<branch>");
+    if (facts.branchTarget === undefined) argv.push("--branch-target", "<branch>");
+  } else if (facts?.deliveryKind === "verification/report-only" && facts.completionPolicy === undefined) {
+    argv.push("--completion-policy", "<completion-policy>");
+  }
+  if (facts?.startedAt !== undefined) argv.push("--started-at", facts.startedAt);
+  if (facts?.expect !== undefined) argv.push("--expect", facts.expect);
+  if (facts?.operation !== undefined) argv.push("--operation", facts.operation);
+  return argv;
+}

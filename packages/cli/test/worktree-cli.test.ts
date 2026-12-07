@@ -125,8 +125,7 @@ function writeSnapshot(dir: string, doc: Record<string, unknown>, workflowId: st
   const workflowToken = proc.stdout.toString().trim();
   if (workflowToken.length === 0) throw new Error("ACTIVE fixture registration returned no workflow token");
   const bound = runCli([
-    "plan", "bind", "--execution", "--workflow", workflowId, "--coordinator",
-    "--expect", workflowToken, "--operation", `bind-${workflowId}`,
+    "plan", "bind", "--workflow", workflowId, "--expect", workflowToken, "--operation", `bind-${workflowId}`,
     "--harness", dir, "--session-id", `fixture-creator-${workflowId}`,
   ], { cwd: dir });
   if (bound.exitCode !== 0) throw new Error(`ACTIVE coordinator bind failed: ${bound.stdout}${bound.stderr}`);

@@ -67,18 +67,17 @@ export function getCoordinationChecksCommandDefinitions(): readonly CommandDefin
         // and the recovery text stays statically provable for the help gate.
         // see packages/commands/src/envelope.ts
         const selectedRoot = input.path === undefined ? "<control-root>" : input.path;
-        const next: string[][] = [
-          ["mstar", "store", "migrate", "--harness", selectedRoot, "--out", "<path>"],
-          ["mstar", "store", "migrate", "--harness", selectedRoot, "--apply", "--manifest", "<path>"],
-          ["mstar", "store", "activate", "--harness", selectedRoot, "--manifest", "<path>", "--operator", "<name>"],
-          ["mstar", "store", "init", "--discard-legacy", "--harness", selectedRoot],
-        ];
         return refusalEnvelope({
           command: "migrate",
           status: "refused",
           code: "migrate.verb-retired",
           exitCode: 1,
-          next,
+          next: [
+            ["mstar", "store", "migrate", "--harness", selectedRoot, "--out", "<path>"],
+            ["mstar", "store", "migrate", "--harness", selectedRoot, "--apply", "--manifest", "<path>"],
+            ["mstar", "store", "activate", "--harness", selectedRoot, "--manifest", "<path>", "--operator", "<name>"],
+            ["mstar", "store", "init", "--discard-legacy", "--harness", selectedRoot],
+          ],
           message:
             "migrate: removed — the v1-to-v2 file-staging route is retired, and execution state is never imported. " +
             "Execution-only history is retired by the discard step below; inputs that also hold a project register or an " +
