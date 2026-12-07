@@ -16,6 +16,8 @@
  * Nothing here is a public surface: the package index publishes only
  * `mutateExecutionPlan`.
  */
+import type { DeliveryRoute } from "./kernel/contracts.js";
+export type { DeliveryRoute };
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { DocumentError, getDocument, type DocumentDetail, type DocumentRef, type DocumentRootKind } from "./documents.js";
@@ -153,7 +155,7 @@ import {
 import { parseWorkingBranchValue } from "./dispatch.js";
 import { assertPlanFindingsCurrent, findingsCleanupGate, type FindingsObservation } from "./project.js";
 import { resumeExecutionSession } from "./execution-session.js";
-import { resolveCurrentAuthority } from "./store-read.js";
+import { resolveCurrentAuthority } from "./kernel/uow.js";
 import {
   PLAN_OPERATION_SEMANTICS,
   selectSemanticFields,
@@ -1688,8 +1690,6 @@ export async function residualCloseExecutionPlan(
  * standalone shapes; everything else is an iteration row that delivers through
  * the workflow's own integration merge.
  */
-export type DeliveryRoute = "report-only" | "development" | "integration";
-
 export function deliveryRouteOf(snapshot: WorkflowSnapshot): DeliveryRoute {
   if (isStandaloneReportOnlyWorkflow(snapshot)) return "report-only";
   if (isStandaloneDevelopmentWorkflow(snapshot)) return "development";

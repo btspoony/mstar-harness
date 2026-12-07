@@ -14,7 +14,7 @@
  *
  * see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
  */
-import { provisionRecoveryDocument } from "./activation-provisioning.js";
+import { provisionRecoveryDocument } from "./kernel/activation-provisioning.js";
 import { rowCoordinationOf, rowStatusOf } from "./coordination-transitions.js";
 import { CoordinationError, isNonEmptyString, isPlainObject, storedAcceptanceOf } from "./coordination-write.js";
 import {
@@ -35,8 +35,8 @@ import {
   type ExecutionTransaction,
 } from "./execution-store.js";
 import type { PlanRow } from "./status.js";
-import { StoreError } from "./store-db.js";
-import { validateRecoveryAttestation } from "./store-activation.js";
+import { StoreError } from "./kernel/contracts.js";
+import { validateRecoveryAttestation } from "./kernel/attestation.js";
 import {
   consultDeliveryEvidence,
   deliveryEvidenceViolations,

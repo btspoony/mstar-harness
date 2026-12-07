@@ -3,9 +3,10 @@ import {
   collaborationLocationOfRepoKey,
   resolveCollaborationLocation,
   type CollaborationLocation,
-} from "./collaboration-identity.js";
+} from "./kernel/collaboration-identity.js";
 import {
   ISSUE_REF_PATTERN,
+  advanceCollaborationRevision,
   openCollaborationStore,
   openRemoteCache,
   readCollaborationAuthority,
@@ -15,307 +16,77 @@ import {
   withRemoteCacheWrite,
   writeCollaborationStage,
   type CollaborationStoreHandle,
-} from "./collaboration-store.js";
-import type { CompositeIntent } from "./collaboration-operations.js";
-import { IssueError, computeIdentityKey } from "./issue.js";
-import { StoreError, nowRfc3339, type StoreContext, type StoreDb } from "./store-db.js";
+} from "./kernel/collaboration-store.js";
+import {
+  ISSUE_MOVE_ROUTES,
+  IssueError,
+  MOVE_COLUMNS,
+  SWITCHED_NOT_PRESENTED_SQL,
+  StoreError,
+  advanceIssueMove,
+  assertMoveTransition,
+  assertPresented,
+  assertRecordWritable,
+  blockingMoveFor,
+  blockingMoveForRef,
+  computeIdentityKey,
+  corruptMove,
+  frozenMoveRefusal,
+  isForwardMoveTransition,
+  moveCount,
+  moveText,
+  nowRfc3339,
+  portableSubjectOfCopy,
+  readIssueMove,
+  recordIssueMove,
+  switchedMoveFor,
+  type CompositeIntent,
+  type IssueMoveConfirmation,
+  type IssueMoveDocumentPhase,
+  type IssueMovePhase,
+  type IssueMoveRecord,
+  type IssueMoveRole,
+  type IssueMoveRoute,
+  type MoveCopy,
+  type MoveCounts,
+  type MoveReceipt,
+  type MoveRequest,
+  type PortableSubjectPolicy,
+  type StoreContext,
+  type StoreDb,
+} from "./kernel/contracts.js";
+import { executionRootTokenOf, reserveCompositeIntent, runExecution as withExecutionTransaction } from "./kernel/uow.js";
 
-/** note: One row's role: the source holds the ledger, the destination holds the staged copy. */
-export type IssueMoveRole = "source" | "destination";
-
-export type IssueMovePhase = "staged" | "verified" | "switched" | "published" | "discarded";
-
-/**
- * invariant: The route one move was staged under, recorded on every ledger row and carried on every
- * handoff: `local-local` is the one-checkout topology, `local-remote` a local source's exchange, and
- * `remote-unknown` a remote source's exchange — a remote source stages before its destination
- * checkout ever answers, so it cannot know that lane's mode; the destination resolves `remote-local`
- * on its own row (a remote destination refuses `remote-remote` before writing one). A peer lane
- * probe can never decide this fact for a two-checkout exchange, so the row — not a lane lookup — is
- * what discard and the remote-destination guard read.
- */
-export type IssueMoveRoute = "local-local" | "local-remote" | "remote-local" | "remote-unknown";
-
-/** note: The closed route vocabulary, shared by the ledger CHECK, `moveDocumentOf` and the published schema. */
-export const ISSUE_MOVE_ROUTES: readonly IssueMoveRoute[] = [
-  "local-local",
-  "local-remote",
-  "remote-local",
-  "remote-unknown",
-];
-
-const routeIsRemoteSourced = (route: IssueMoveRoute): boolean => route.startsWith("remote-");
-
-const PROVIDER_ISSUE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-
-const MOVE_TRANSITIONS: Readonly<Record<IssueMovePhase, readonly IssueMovePhase[]>> = {
-  staged: ["verified", "discarded"],
-  verified: ["switched", "discarded"],
-  switched: ["published", "discarded"],
-  published: [],
-  discarded: [],
+export {
+  ISSUE_MOVE_ROUTES,
+  SWITCHED_NOT_PRESENTED_SQL,
+  advanceIssueMove,
+  assertMoveTransition,
+  assertPresented,
+  assertRecordWritable,
+  blockingMoveFor,
+  blockingMoveForRef,
+  frozenMoveRefusal,
+  isForwardMoveTransition,
+  portableSubjectOfCopy,
+  readIssueMove,
+  recordIssueMove,
+  switchedMoveFor,
+  type IssueMoveConfirmation,
+  type IssueMoveDocumentPhase,
+  type IssueMovePhase,
+  type IssueMoveRecord,
+  type IssueMoveRole,
+  type IssueMoveRoute,
+  type MoveCopy,
+  type MoveCounts,
+  type MoveReceipt,
+  type MoveRequest,
+  type PortableSubjectPolicy,
 };
 
-/** note: The one frozen copy the destination row carries until admission. */
-export type IssueMoveRecord = Readonly<{
-  route: IssueMoveRoute;
-  operationId: string;
-  role: IssueMoveRole;
-  requestHash: string;
-  issueRef: string;
-  sourceIssueId: string | null;
-  destinationIssueId: string | null;
-  sourceAuthority: string;
-  destinationAuthority: string;
-  destinationProject: string;
-  actor: string;
-  reason: string;
-  phase: IssueMovePhase;
-  payloadJson: string;
-  payloadDigest: string;
-  stagedCounts: string;
-  sourceStoreId: string;
-  sourceEpoch: number;
-  removedSyncRows: number;
-  createdAt: string;
-  updatedAt: string;
-}>;
-
-function corruptMove(detail: string): StoreError {
-  return new StoreError(
-    "store.corrupt",
-    `The move ledger is unreadable (${detail}); a move is never resumed or rewritten from a guess. Nothing was modified.`,
-  );
-}
-
-function moveText(value: unknown, what: string): string {
-  if (typeof value !== "string") throw corruptMove(`${what} is not text`);
-  return value;
-}
-
-function moveNullableText(value: unknown, what: string): string | null {
-  if (value === null) return null;
-  return moveText(value, what);
-}
-
-function moveCount(value: unknown, what: string): number {
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
-    throw corruptMove(`${what} is not a non-negative safe integer`);
-  }
-  return value;
-}
-
-function phaseOf(value: unknown): IssueMovePhase {
-  if (
-    value === "staged" ||
-    value === "verified" ||
-    value === "switched" ||
-    value === "published" ||
-    value === "discarded"
-  ) {
-    return value;
-  }
-  throw corruptMove(`phase is ${JSON.stringify(value)}`);
-}
-
-function roleOf(value: unknown): IssueMoveRole {
-  if (value === "source" || value === "destination") return value;
-  throw corruptMove(`role is ${JSON.stringify(value)}`);
-}
-
-function routeOf(value: unknown): IssueMoveRoute {
-  if (typeof value === "string" && (ISSUE_MOVE_ROUTES as readonly string[]).includes(value)) {
-    return value as IssueMoveRoute;
-  }
-  throw corruptMove(`route is ${JSON.stringify(value)}`);
-}
-
-const MOVE_COLUMNS =
-  "operation_id, role, route, request_hash, issue_ref, source_issue_id, destination_issue_id, source_authority, " +
-  "destination_authority, destination_project, actor, reason, phase, payload_json, payload_digest, staged_counts, " +
-  "source_store_id, source_epoch, removed_sync_rows, created_at, updated_at";
-
-function rowToRecord(row: Record<string, unknown>): IssueMoveRecord {
-  return {
-    operationId: moveText(row.operation_id, "operation_id"),
-    role: roleOf(row.role),
-    route: routeOf(row.route),
-    requestHash: moveText(row.request_hash, "request_hash"),
-    issueRef: moveText(row.issue_ref, "issue_ref"),
-    sourceIssueId: moveNullableText(row.source_issue_id, "source_issue_id"),
-    destinationIssueId: moveNullableText(row.destination_issue_id, "destination_issue_id"),
-    sourceAuthority: moveText(row.source_authority, "source_authority"),
-    destinationAuthority: moveText(row.destination_authority, "destination_authority"),
-    destinationProject: moveText(row.destination_project, "destination_project"),
-    actor: moveText(row.actor, "actor"),
-    reason: moveText(row.reason, "reason"),
-    phase: phaseOf(row.phase),
-    payloadJson: moveText(row.payload_json, "payload_json"),
-    payloadDigest: moveText(row.payload_digest, "payload_digest"),
-    stagedCounts: moveText(row.staged_counts, "staged_counts"),
-    sourceStoreId: moveText(row.source_store_id, "source_store_id"),
-    sourceEpoch: moveCount(row.source_epoch, "source_epoch"),
-    removedSyncRows: moveCount(row.removed_sync_rows, "removed_sync_rows"),
-    createdAt: moveText(row.created_at, "created_at"),
-    updatedAt: moveText(row.updated_at, "updated_at"),
-  };
-}
-
-/** note: Whether `to` is a legal next phase for `from`; the one place the state machine is read. */
-export function isForwardMoveTransition(from: IssueMovePhase, to: IssueMovePhase): boolean {
-  return MOVE_TRANSITIONS[from].includes(to);
-}
-
-/**
- * invariant: A move row advances only along the forward set. The refusal names the phase the row
- * actually holds and the legal destinations from it, so an operator learns which command resumes
- * the move instead of retrying a transition that can never succeed.
- */
-export function assertMoveTransition(from: IssueMovePhase, to: IssueMovePhase): void {
-  if (isForwardMoveTransition(from, to)) return;
-  const allowed = MOVE_TRANSITIONS[from];
-  throw new StoreError(
-    "collaboration.move-phase-invalid",
-    `A move in phase ${from} cannot become ${to}; ` +
-      (allowed.length === 0
-        ? `phase ${from} is terminal, so the move is finished.`
-        : `the only legal next phase${allowed.length === 1 ? " is" : "s are"} ${allowed.join(", ")}.`) +
-      ` Nothing was modified.`,
-    { from, to, allowed },
-  );
-}
-
-/** note: The row one lane holds for its role in a move, or `null` before this side committed one. */
-export function readIssueMove(db: StoreDb, operationId: string, role: IssueMoveRole): IssueMoveRecord | null {
-  const row = db
-    .prepare(`select ${MOVE_COLUMNS} from issue_moves where operation_id = ? and role = ?`)
-    .get(operationId, role) as Record<string, unknown> | undefined;
-  return row === undefined ? null : rowToRecord(row);
-}
-
-/** note: The source row in a blocking phase for one record: the fence this record's writes meet. */
-export function blockingMoveFor(
-  db: StoreDb,
-  sourceIssueId: string,
-): Readonly<{ operationId: string; phase: IssueMovePhase }> | null {
-  const row = db
-    .prepare(
-      "select operation_id, phase from issue_moves where role = 'source' and source_issue_id = ? " +
-        "and phase in ('staged','verified','switched')",
-    )
-    .get(sourceIssueId) as Record<string, unknown> | undefined;
-  if (row === undefined) return null;
-  return { operationId: moveText(row.operation_id, "operation_id"), phase: phaseOf(row.phase) };
-}
-
-/**
- * invariant: The same verdict the lane's triggers raise, stated for the caller that must explain
- * it. A source write meets `issue.move-in-progress` from the trigger; a caller that asks first
- * names the move's operation id and phase, which is what the recovery needs.
- */
-export function assertRecordWritable(db: StoreDb, sourceIssueId: string): void {
-  const blocked = blockingMoveFor(db, sourceIssueId);
-  if (blocked === null) return;
-  throw new StoreError(
-    "issue.move-in-progress",
-    `Issue ${sourceIssueId} is frozen by move ${blocked.operationId} in phase ${blocked.phase}, so it cannot be written ` +
-      `until that move publishes or is discarded. Resume the move with the same operation id and payload, or discard it ` +
-      `from ${blocked.phase} (a discard is admitted from staged, verified or switched) while its destination step has not ` +
-      `made the record a member. Nothing was modified.`,
-    { issue_id: sourceIssueId, operation_id: blocked.operationId, phase: blocked.phase },
-  );
-}
-
-/**
- * note: The same fence addressed the way a remote lane can: by the record's stable reference. A
- * `remote` source has no `issues` row, so its ledger row is the only place its display id would be,
- * and there is none; the reference is what both sides of a two-checkout move address.
- */
-export function blockingMoveForRef(
-  db: StoreDb,
-  issueRef: string,
-): Readonly<{ operationId: string; phase: IssueMovePhase }> | null {
-  const row = db
-    .prepare(
-      "select operation_id, phase from issue_moves where role = 'source' and issue_ref = ? " +
-        "and phase in ('staged','verified','switched')",
-    )
-    .get(issueRef) as Record<string, unknown> | undefined;
-  if (row === undefined) return null;
-  return { operationId: moveText(row.operation_id, "operation_id"), phase: phaseOf(row.phase) };
-}
-
-/** note: Record one side's first row. A duplicate `(operation_id, role)` is the caller's replay. */
-export function recordIssueMove(db: StoreDb, record: Omit<IssueMoveRecord, "createdAt" | "updatedAt">): IssueMoveRecord {
-  const at = nowRfc3339();
-  db.prepare(
-    `insert into issue_moves(${MOVE_COLUMNS}) values (${MOVE_COLUMNS.split(",").map(() => "?").join(", ")})`,
-  ).run(
-    record.operationId,
-    record.role,
-    record.route,
-    record.requestHash,
-    record.issueRef,
-    record.sourceIssueId,
-    record.destinationIssueId,
-    record.sourceAuthority,
-    record.destinationAuthority,
-    record.destinationProject,
-    record.actor,
-    record.reason,
-    record.phase,
-    record.payloadJson,
-    record.payloadDigest,
-    record.stagedCounts,
-    record.sourceStoreId,
-    record.sourceEpoch,
-    record.removedSyncRows,
-    at,
-    at,
-  );
-  return { ...record, createdAt: at, updatedAt: at };
-}
-
-/**
- * invariant: Advance one row by compare-and-set on the phase it was read at. A row that moved in
- * between (another attempt committed the destination step) is not overwritten: the update touches
- * nothing and the caller learns the current phase. The transition is validated BEFORE the write,
- * so an illegal target never reaches the table.
- */
-export function advanceIssueMove(
-  db: StoreDb,
-  input: Readonly<{
-    operationId: string;
-    role: IssueMoveRole;
-    from: IssueMovePhase;
-    to: IssueMovePhase;
-    destinationIssueId?: string | null;
-  }>,
-): IssueMoveRecord {
-  assertMoveTransition(input.from, input.to);
-  readIssueMove(db, input.operationId, input.role);
-  const result = db
-    .prepare(
-      "update issue_moves set phase = ?, destination_issue_id = coalesce(?, destination_issue_id), updated_at = ? " +
-        "where operation_id = ? and role = ? and phase = ?",
-    )
-    .run(input.to, input.destinationIssueId ?? null, nowRfc3339(), input.operationId, input.role, input.from);
-  const changed = typeof result === "object" && result !== null && "changes" in result ? Number(result.changes) : 0;
-  const current = readIssueMove(db, input.operationId, input.role);
-  if (current === null) {
-    throw corruptMove(`no ${input.role} row exists for move ${input.operationId}`);
-  }
-  if (changed === 0) {
-    throw new StoreError(
-      "collaboration.move-phase-invalid",
-      `Move ${input.operationId} was at phase ${current.phase}, not ${input.from}, so the ${input.from} -> ${input.to} ` +
-        `transition was not applied; another attempt already advanced this row. Re-read the move and continue from ` +
-        `the phase it now holds. Nothing was modified.`,
-      { operation_id: input.operationId, expected: input.from, found: current.phase },
-    );
-  }
-  return current;
-}
+const routeIsRemoteSourced = (route: IssueMoveRoute): boolean => route.startsWith("remote-");
+const PROVIDER_ISSUE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 let moveGapForTest: ((point: "stage" | "switch" | "discard") => void | Promise<void>) | undefined;
 export function setMoveGapForTest(
@@ -323,49 +94,6 @@ export function setMoveGapForTest(
 ): void {
   moveGapForTest = callback;
 }
-
-/** note: The move a caller asked for. `operationId` is the whole move's key: every phase derives its own composite id from it. */
-export type MoveRequest = Readonly<{
-  operationId: string;
-  actor: string;
-  sourceIssueId: string;
-  destinationAuthority: string;
-  destinationProject: string;
-  reason: string;
-  expectedRevision?: number;
-  expectedStoreRevision?: number;
-}>;
-
-/** note: The five carried row counts, plus the incoming edges that stay behind and are rewritten at publish. */
-export type MoveCounts = Readonly<{
-  occurrences: number;
-  issueTransitions: number;
-  provenance: number;
-  relations: number;
-  issueProjectMoves: number;
-  relationsLeftBehind: number;
-}>;
-
-/** note: What one run left behind, read back from the two persisted rows rather than remembered. */
-export type MoveReceipt = Readonly<{
-  operationId: string;
-  phase: IssueMovePhase;
-  issueRef: string;
-  sourceIssueId: string;
-  destinationIssueId: string | null;
-  destinationAuthority: string;
-  destinationProject: string;
-  resumedFrom: IssueMovePhase | null;
-}>;
-
-export type MoveCopy = Readonly<{
-  issue: Record<string, unknown>;
-  occurrences: Array<Record<string, unknown>>;
-  transitions: Array<Record<string, unknown>>;
-  provenance: Array<Record<string, unknown>>;
-  projectMoves: Array<Record<string, unknown>>;
-  relations: Array<{ relation: string; toRef: string }>;
-}>;
 
 function digestOf(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
@@ -577,10 +305,7 @@ async function runMoveTransition(
   phase: IssueMovePhase,
   effect: (handle: CollaborationStoreHandle) => void,
 ): Promise<void> {
-  const { advanceCollaborationRevision, reserveCompositeIntent, runCollaborationComposite } = await import(
-    "./collaboration-operations.js"
-  );
-  const { executionRootTokenOf, withExecutionTransaction } = await import("./execution-store.js");
+  const { runCollaborationComposite } = await import("./collaboration-operations.js");
   const source = await readCollaborationAuthority(context);
   const frozenPayload = JSON.stringify({
     move: request.operationId,
@@ -1858,86 +1583,7 @@ async function receiptOf(
   };
 }
 
-/**
- * note: The refusal an issue write meets when the lane's own trigger froze its record. The trigger is
- * the fence, so this reads the blocking rows it fired for and reports the abort as
- * `collaboration.operation-partial` naming the move -- the operator then resumes or discards it
- * instead of retrying a write that can never land.
- */
-export function frozenMoveRefusal(db: StoreDb, cause: unknown, recordId?: string): StoreError | null {
-  const message = cause instanceof Error ? cause.message : String(cause);
-  if (!message.includes("issue.move-in-progress")) return null;
-  const rows = db
-    .prepare(`select ${MOVE_COLUMNS} from issue_moves where role = 'source' and phase in ('staged','verified','switched') order by created_at`)
-    .all() as Array<Record<string, unknown>>;
-  if (rows.length === 0) return null;
-  const records = rows.map(rowToRecord);
-  const blocking = records.map((row) => ({
-    operation_id: row.operationId,
-    issue_ref: row.issueRef,
-    source_issue_id: row.sourceIssueId,
-    phase: row.phase,
-  }));
-  const own = recordId === undefined ? null : records.find((row) => row.sourceIssueId === recordId);
-  const named = own ?? (records.length === 1 ? records[0]! : null);
-  return new StoreError(
-    "collaboration.operation-partial",
-    `This write met \`issue.move-in-progress\`: ` +
-      (named === null
-        ? `${String(records.length)} cross-authority moves are in flight in this authority.`
-        : `issue ${String(named.sourceIssueId)} is frozen by move ${named.operationId} in phase ${named.phase}.`) +
-      ` A frozen record is read-only until its move publishes or is discarded, so the write was rolled back. Nothing was modified.`,
-    {
-      cause: "issue.move-in-progress",
-      blocking_moves: blocking,
-      recovery:
-        named === null
-          ? `Reissue each move named in blocking_moves (or discard it with its own --operation-id) and retry this write.`
-          : `Reissue the move to finish it: \`${moveResumeCommand(db, named)}\`. To abandon it instead, ` +
-            `run \`${moveDiscardCommand(db, named)}\` before the destination admits the record; then retry this write.`,
-    },
-  );
-}
-
-/** note: Whether `id` names a record this lane stopped presenting: a `switched` source row before its publication. */
-export function switchedMoveFor(db: StoreDb, issueId: string): { operationId: string } | null {
-  const blocked = blockingMoveFor(db, issueId);
-  return blocked !== null && blocked.phase === "switched" ? { operationId: blocked.operationId } : null;
-}
-
-/**
- * invariant: A switched record has left this authority and its destination copy is the member; the
- * source stops presenting it until publication deletes it. A read names that gap instead of serving
- * a record two authorities could both claim, and it names the command that closes it: the same move,
- * with the recorded destination, both required revisions and the actor.
- */
-export function assertPresented(db: StoreDb, issueId: string): void {
-  const switched = switchedMoveFor(db, issueId);
-  if (switched === null) return;
-  const row = readIssueMove(db, switched.operationId, "source");
-  if (row === null) throw corruptMove(`move ${switched.operationId} is blocking with no source row`);
-  throw new StoreError(
-    "collaboration.operation-partial",
-    `Issue ${issueId} already belongs to the destination authority of move ${row.operationId}; this authority keeps it ` +
-      `only until that move publishes, so it is not presented here. Reissue the move to publish it and release the display id.`,
-    {
-      issue_id: issueId,
-      operation_id: row.operationId,
-      phase: "switched",
-      destination_authority: row.destinationAuthority,
-      recovery:
-        `Reissue \`${moveResumeCommand(db, row)}\` to publish the move, then read the record from ${row.destinationAuthority}.`,
-    },
-  );
-}
-
-/**
- * invariant: The predicate every LIST and COUNT adds. A `switched` source record has left this
- * authority — its destination copy is the member — so it is neither listed nor counted here until
- * publication removes it; a detail read refuses the same record by name (`assertPresented`).
- */
-export const SWITCHED_NOT_PRESENTED_SQL =
-  "not exists (select 1 from issue_moves m where m.role = 'source' and m.phase = 'switched' and m.source_issue_id = issues.id)";
+// see packages/engine/src/kernel/contracts.ts — frozenMoveRefusal, switchedMoveFor, assertPresented, SWITCHED_NOT_PRESENTED_SQL re-exported above
 
 const DOCUMENT_PHASE = {
   request: "source",
@@ -1945,20 +1591,6 @@ const DOCUMENT_PHASE = {
   switch: "source",
   admission: "destination",
 } as const;
-
-export type IssueMoveDocumentPhase = keyof typeof DOCUMENT_PHASE;
-
-/**
- * invariant: The evidence a destination records for the provider create it confirmed, carried by the
- * `admission` document: the create step this move froze, the provider record it landed as, and the
- * carried counts that confirmation was verified against. A local source cannot read the provider, so
- * this is the one fact that ties its publish to a confirmed create instead of to a bare issue id.
- */
-export type IssueMoveConfirmation = Readonly<{
-  operationId: string;
-  providerIssueId: string;
-  counts: Omit<MoveCounts, "relationsLeftBehind">;
-}>;
 
 /**
  * invariant: The exchange document is a pure function of the ledger row that emitted it, so a
@@ -3345,107 +2977,6 @@ export function moveCopyOfRemoteSubject(observed: ObservedMoveSubject): MoveCopy
       relation: observedText(row.relation),
       toRef: observedText(row.target),
     })),
-  };
-}
-
-/**
- * note: How a carried copy becomes a portable subject. A move advances the revision, drops the
- * source milestone and appends its own project-move row; a migration preserves the source
- * revision and milestone and appends nothing, so the moved output stays byte-for-byte what it
- * always was.
- */
-export type PortableSubjectPolicy = Readonly<{
-  revision: "preserve" | "advance";
-  milestoneId: "source" | null;
-  appendProjectMove: false | Readonly<{ project: string; actor: string; reason: string; at: string }>;
-}>;
-
-export function portableSubjectOfCopy(copy: MoveCopy, policy: PortableSubjectPolicy): Record<string, unknown> {
-  const issue = copy.issue;
-  const sourceRevision = typeof issue.revision === "number" ? issue.revision : 1;
-  const revision = policy.revision === "advance" ? sourceRevision + 1 : sourceRevision;
-  return {
-    fields: {
-      title: issue.title,
-      kind: issue.kind,
-      severity: issue.severity,
-      disposition: issue.disposition,
-      impact: issue.impact,
-      acceptance: issue.acceptance,
-      owner: issue.owner ?? null,
-      registeredAt: issue.registered_at ?? null,
-      closedAt: issue.closed_at ?? null,
-      closureNote: issue.closure_note ?? null,
-      createdAt: issue.created_at,
-      updatedAt: issue.updated_at,
-      revision,
-      milestoneId: policy.milestoneId === "source" ? (issue.milestone_id ?? null) : null,
-    },
-    occurrences: copy.occurrences.map((row) => ({
-      eventId: randomUUID(),
-      occurrenceKey: row.occurrence_key,
-      sourceKind: row.source_kind,
-      sourceIdentity: row.source_identity,
-      rootCauseKey: row.root_cause_key,
-      acceptanceKey: row.acceptance_key,
-      location: row.location,
-      observedBehavior: row.observed_behavior,
-      evidence: JSON.parse(String(row.evidence_json ?? "[]")) as string[],
-      discoveredAt: row.discovered_at ?? null,
-      recordedAt: row.recorded_at,
-      imported: row.imported === 1,
-    })),
-    transitions: copy.transitions.map((row) => ({
-      eventId: randomUUID(),
-      fromDisposition: row.from_disposition,
-      toDisposition: row.to_disposition,
-      actor: row.actor ?? null,
-      occurredAt: row.occurred_at ?? null,
-      recordedAt: row.recorded_at,
-      reason: row.reason,
-      evidence: JSON.parse(String(row.evidence_json ?? "{}")),
-      issueRevision: row.issue_revision,
-      imported: row.imported === 1,
-    })),
-    relations: copy.relations.map((edge) => ({ relation: edge.relation, target: edge.toRef })),
-    provenance: copy.provenance.map((row) => ({
-      eventId: randomUUID(),
-      kind: row.kind,
-      target: row.target,
-      sourceHash: row.source_hash,
-      origin: row.origin,
-      legacyProject: row.legacy_project ?? null,
-      legacyBucket: row.legacy_bucket ?? null,
-      legacyEntryId: row.legacy_entry_id ?? null,
-      legacyRecord: row.legacy_json == null ? null : (JSON.parse(String(row.legacy_json)) as unknown),
-      importedAt: row.imported_at ?? null,
-    })),
-    projectMoves: [
-      ...copy.projectMoves.map((row) => ({
-        eventId: randomUUID(),
-        fromProject: row.from_project_id,
-        toProject: row.to_project_id,
-        actor: row.actor,
-        reason: row.reason,
-        occurredAt: row.occurred_at,
-        recordedAt: row.recorded_at ?? null,
-        issueRevision: row.issue_revision,
-      })),
-      ...(policy.appendProjectMove === false
-        ? []
-        : [
-            {
-              eventId: randomUUID(),
-              fromProject: issue.project_id,
-              toProject: policy.appendProjectMove.project,
-              actor: policy.appendProjectMove.actor,
-              reason: policy.appendProjectMove.reason,
-              occurredAt: policy.appendProjectMove.at,
-              recordedAt: policy.appendProjectMove.at,
-              issueRevision: revision,
-            },
-          ]),
-    ],
   };
 }
 

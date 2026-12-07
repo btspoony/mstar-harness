@@ -47,13 +47,40 @@
  */
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
-import { assignmentSourceHomes, canonicalizeNearestExisting } from "./path.js";
+import { assignmentSourceHomes, canonicalizeNearestExisting } from "./kernel/path.js";
 import { probePathOwnership } from "./path-check.js";
 import { assertControlClean, hasHarnessRoot, readMainWorktree } from "./worktree.js";
-import { applyEnforcement } from "./core.js";
-import type { GateResult, ValidationResult, Severity } from "./core.js";
-import { DocumentFrontmatterError, extractFrontmatterAndBody, fencedCodeTracker, parseDocumentFrontmatterEntries, type FrontmatterEntry, type FrontmatterProfile } from "./document-frontmatter.js";
-import { validateDocumentFrontmatterExtraction } from "./document-schema.js";
+import { applyEnforcement } from "./kernel/core.js";
+import type { GateResult, ValidationResult, Severity } from "./kernel/core.js";
+import { DocumentFrontmatterError, extractFrontmatterAndBody, fencedCodeTracker, parseDocumentFrontmatterEntries, type FrontmatterEntry, type FrontmatterProfile } from "./kernel/document-frontmatter.js";
+import { validateDocumentFrontmatterExtraction } from "./kernel/document-schema.js";
+import {
+  BUDGET_LABELS,
+  RETURN_SHAPE_LABELS,
+  REVIEW_SEAT_ROLES,
+  classifyReviewOrAuditRound,
+  isAuditTaskCategory,
+  isReadOnlyAssignmentRole,
+  normalizeAssignmentRole,
+  parseEnforcementFlagFromFrontmatter,
+  type AssignmentFields,
+  type EnforcementFlag,
+  type EnforcementSource,
+} from "./kernel/contracts.js";
+
+export {
+  BUDGET_LABELS,
+  RETURN_SHAPE_LABELS,
+  REVIEW_SEAT_ROLES,
+  classifyReviewOrAuditRound,
+  isAuditTaskCategory,
+  isReadOnlyAssignmentRole,
+  normalizeAssignmentRole,
+  parseEnforcementFlagFromFrontmatter,
+  type AssignmentFields,
+  type EnforcementFlag,
+  type EnforcementSource,
+};
 
 /**
  * The three accepted branch forms (mstar-branch-worktree § "Assignment 要求"):
@@ -64,59 +91,7 @@ import { validateDocumentFrontmatterExtraction } from "./document-schema.js";
 const BRANCH_FORMS_HINT =
   '"Working branch: <existing>" | "Working branch: create <new> from <base>" | "Branch policy: direct on <branch> \u2014 <reason>"';
 
-/** Parsed Assignment header fields relevant to dispatch validation. */
-export type AssignmentFields = {
-  executeAs?: string;
-  delegation?: string;
-  taskCategory?: string;
-  /**
-   * `execution_mode` — sdd / inline / targeted (presence captured here; the N mapping is {@link executionModeToN}).
-   * see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
-   */
-  /**
-   * Parallel `working_branch` declarations (dsh parallel tracks): a string
-   * list accepted alongside the scalar form. The scalar `workingBranch`
-   * keeps the single value; when the key is a list the scalar is undefined
-   * and every branch lives here. Never set for scalar input.
-   * see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
-   */
-  workingBranches?: string[];
-  /**
-   * Parallel `worktree_path` declarations — same shape rule as {@link AssignmentFields.workingBranches}.
-   * see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
-   */
-  worktreePaths?: string[];
-  executionMode?: string;
-  workingBranch?: string;
-  worktreePath?: string;
-  writeDomain?: string;
-  controlWritePaths?: string[];
-  branchPolicy?: string;
-  /**
-   * `Budget (review / QC seats)` round cap. Required (present, non-empty,
-   * not `N/A`) on review-seat and audit rounds — see
-   * {@link REVIEW_SEAT_ROLES}. The value is prose (file opens / wall clock);
-   * it is never parsed numerically.
-   */
-  budget?: string;
-  /**
-   * `Return shape (review / QC seats)` — what the seat returns and how it
-   * stops. Same presence-only rule as {@link AssignmentFields.budget}, one
-   * violation code per field so the PM sees exactly which label is missing.
-   */
-  returnShape?: string;
-  /**
-   * `Task budget (implement / ops rounds)` — the declared capacity of ONE
-   * implementer round closing the task's declared Files list and verification
-   * gates (capacity contract spec § A1/A2; the value cites the task's
-   * `Effort (agent-oriented)` band). Required, presence-only, on the exact
-   * complement of the review/audit rounds — implement/ops rounds including
-   * non-audit docs/Prepare specialists and orientation roles. The value is
-   * prose; it is never parsed numerically (adequacy stays in PM's Prepare
-   * check).
-   */
-  taskBudget?: string;
-};
+// see packages/engine/src/kernel/contracts.ts — AssignmentFields re-exported above
 export type ValidateAssignmentFieldsOptions = {
   /**
  * Whether the assignment produces repo diffs (default `true`). The
@@ -178,77 +153,7 @@ const REQUIRED_FIELDS: ReadonlyArray<{ key: "executeAs" | "delegation" | "taskCa
   { key: "taskCategory", label: "task_category", code: "task-category" },
 ];
 
-/**
- * Review seats whose dispatch must declare the round-bounding fields
- * (mstar-harness-core § "定向执行与验证边界" — "只读审查席位有界"; the cap may
- * only tighten the default). `code-reviewer` is the L2 task-review seat and
- * carries the same bounded-round rule as the three QC seats. An `audit`
- * `Task category` triggers the same fields independently. */
-export const REVIEW_SEAT_ROLES: readonly string[] = ["qc-specialist", "qc-specialist-2", "qc-specialist-3", "code-reviewer"];
-
-/**
- * Audit-category classification shared with the document schema: the raw
- * `Task category` token is read case-insensitively after stripping leading
- * markdown decoration, tolerating a suffix (`audit`, `audit (secondary)`,
- * `audit_secondary`) but not a longer word (`auditing`). `Task category:
- * audit` is an independent review-round trigger: mstar-harness-core maps
- * `audit` to `@code-reviewer`, but nothing forces the pairing, so an audit
- * round whose `Execute as` is outside the seat set would otherwise escape
- * the round-bounding gate.
- */
-export function isAuditTaskCategory(rawCategory: string): boolean {
-  const category = rawCategory.replace(/^[*_`"'\s]+/, "").toLowerCase();
-  return /^audit(?![A-Za-z0-9])/.test(category);
-}
-
-/**
- * Normalize one `Execute as` token the way the round-bounding rules read it:
- * strip a leading `@` mention, compare case-insensitively, take the first
- * whitespace token — `@QC-Specialist-2 (security lens)` resolves to the
- * seat. Shared by `validateAssignmentFields` and the document schema; no
- * second normalization copy lives in the schema.
- */
-export function normalizeAssignmentRole(rawRole: string): string {
-  return rawRole.trim().replace(/^@/, "").toLowerCase().split(/\s+/)[0] ?? "";
-}
-
-/**
- * The combined review/audit round classification, owned here and consumed
- * by both `validateAssignmentFields` and the document schema: the
- * normalized role, whether it names a review seat, whether the task
- * category independently triggers an audit round — and `roundBounded`,
- * the final shared decision of whether the round-bounding fields are
- * required. The schema keeps only its field table; every part of the
- * decision has exactly one copy.
- */
-export function classifyReviewOrAuditRound(rawRole: string, rawCategory: string): {
-  role: string;
-  reviewSeat: boolean;
-  auditRound: boolean;
-  roundBounded: boolean;
-} {
-  const role = normalizeAssignmentRole(rawRole);
-  const reviewSeat = REVIEW_SEAT_ROLES.includes(role);
-  const auditRound = isAuditTaskCategory(rawCategory);
-  return {
-    role,
-    reviewSeat,
-    auditRound,
-    roundBounded: reviewSeat || auditRound,
-  };
-}
-
-/**
- * Body-label spellings of the round-bounding keys. `parseAssignmentFields`
- * reads the snake_case front matter keys (`budget` / `return_shape` /
- * `task_budget`) only, so these constants do not feed that parse.
- * `scripts/dsh-contract-lint.ts` imports both arrays and names them in
- * bounding-refusal text. The exports stay.
- */
-export const BUDGET_LABELS: readonly string[] = ["Budget (review / QC seats)", "Budget"];
-
-/** Labels carrying the review-seat `Return shape` (same parenthesized + bare pair). */
-export const RETURN_SHAPE_LABELS: readonly string[] = ["Return shape (review / QC seats)", "Return shape"];
+// see packages/engine/src/kernel/contracts.ts — REVIEW_SEAT_ROLES, BUDGET_LABELS, RETURN_SHAPE_LABELS, isAuditTaskCategory, normalizeAssignmentRole, classifyReviewOrAuditRound re-exported above
 
 function violation(severity: Severity, code: string, message: string, fix?: string): ValidationResult {
   return { ok: false, severity, code, message, fix };
@@ -444,14 +349,7 @@ export function assignmentFrontmatterEntries(text: string): Map<string, Frontmat
   return assignmentFrontmatterParse(text).entries;
 }
 
-/** Where the `Enforcement` flag was declared (roadmap §8.5 C4/D2). */
-export type EnforcementSource = "assignment" | "compass" | "mstarc" | "none";
-
-/** Parsed hard-enforcement flag. `hard: false` + `source: none` = flag absent. */
-export type EnforcementFlag = {
-  hard: boolean;
-  source: EnforcementSource;
-};
+// see packages/engine/src/kernel/contracts.ts — EnforcementSource and EnforcementFlag re-exported above
 
 /**
  * The Assignment document's front matter as a SELF-CONTAINED fenced
@@ -490,31 +388,7 @@ export function parseEnforcementFlag(text: string): EnforcementFlag {
   return unterminated ? { hard: false, source: "none" } : parseEnforcementFlagFromFrontmatter(yaml);
 }
 
-/**
- * Parse the `enforcement: hard` flag from an ALREADY-EXTRACTED front matter
- * block (fences excluded) — the explicit form for callers that split the
- * fence themselves, e.g. the compass reader. The shared front matter reader
- * decides the key, so a YAML comment or a quoted value never hides the flag.
- * Source attribution is decided by the block's own content: a block carrying
- * an Assignment core key is `assignment`, anything else `compass`. The
- * caller passes the same profile it validated the block with — a compass
- * block read under the `flat` contract must not lose its flag to the
- * stricter `document` profile. Never throws.
- */
-export function parseEnforcementFlagFromFrontmatter(frontmatter: string | Map<string, FrontmatterEntry> | null, profile: FrontmatterProfile = "document"): EnforcementFlag {
-  const entries = typeof frontmatter === "string" ? safeEntries(frontmatter, profile) : frontmatter;
-  if (entries === null) return { hard: false, source: "none" };
-  const entry = entries.get("enforcement");
-  if (entry === undefined) return { hard: false, source: "none" };
-  const value = scalarOf(entry) ?? "";
-  // The parsed entries are the single source of the source attribution:
-  // invalid YAML already returned above, so a key presence check is exactly
-  // the `ASSIGNMENT_FIELD_RE` line match without a second regex pass.
-  // see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md
-  const source: EnforcementSource =
-    entries.has("execute_as") || entries.has("delegation") || entries.has("task_category") ? "assignment" : "compass";
-  return { hard: value.toLowerCase() === "hard", source };
-}
+// see packages/engine/src/kernel/contracts.ts — parseEnforcementFlagFromFrontmatter re-exported above
 
 /**
  * Presence-shape helper: absent → `missing-<code>`, empty → `invalid-<code>`.
@@ -680,16 +554,7 @@ export function parseBranchPolicyDirectOnBranch(assignmentText: string): string 
   return directOn !== undefined && directOn.reason !== "" ? directOn.branch : undefined;
 }
 
-/**
- * True when the Assignment's `Execute as` role is a read-only orientation
- * role (`scout` / `explore`, case-insensitive). Read-only assignments
- * legitimately omit branch forms (mstar-branch-worktree § "每个可写
- * Assignment…") — callers pass `validateAssignmentFields(text, { writable:
- * false })` and skip the default-branch gate for them. */
-export function isReadOnlyAssignmentRole(roleId: string): boolean {
-  const role = roleId.trim().toLowerCase();
-  return role === "scout" || role === "explore";
-}
+// see packages/engine/src/kernel/contracts.ts — isReadOnlyAssignmentRole re-exported above
 
 /**
  * Validate an Assignment's header fields (mstar-dispatch-gates Assignment

@@ -10,12 +10,11 @@ import {
   writeSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
-import { resolveCollaborationLocation } from "./collaboration-identity.js";
-import { openCollaborationStore, type IssueRef } from "./collaboration-store.js";
+import { resolveCollaborationLocation } from "./kernel/collaboration-identity.js";
+import { openCollaborationStore, type IssueRef } from "./kernel/collaboration-store.js";
 import type { RemoteMilestone } from "./collaboration-remote.js";
-import { portableSubjectOfCopy, type MoveCopy } from "./cross-authority-move.js";
+import { portableSubjectOfCopy, StoreError, type MoveCopy, type StoreContext, type StoreDb } from "./kernel/contracts.js";
 import { ProjectError, readProjectIdentity } from "./project.js";
-import { StoreError, type StoreContext, type StoreDb } from "./store-db.js";
 
 /**
  * note: One admission is one receipt document and one transaction, so the provider append window

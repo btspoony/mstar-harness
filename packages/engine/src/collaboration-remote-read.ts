@@ -5,8 +5,8 @@ import {
   type CollaborationObservation,
   type CollaborationProviderScope,
   type CollaborationScope,
-} from "./collaboration-store.js";
-import { resolveCollaborationLocation, assertSelectionUnchanged, type CollaborationLocation } from "./collaboration-identity.js";
+} from "./kernel/collaboration-store.js";
+import { resolveCollaborationLocation, assertSelectionUnchanged, type CollaborationLocation } from "./kernel/collaboration-identity.js";
 import {
   conflictMerged,
   REMOTE_SCOPE_TTL_MS,
@@ -14,20 +14,24 @@ import {
   type RemoteIssue,
   type RemoteSnapshot,
 } from "./collaboration-remote.js";
+import type { Severity } from "./kernel/core.js";
 import {
   IssueError,
+  MilestoneError,
+  StoreError,
   type Disposition,
   type IssueDetail,
   type IssueFilter,
   type IssueKind,
   type IssuePage,
   type IssueSummary,
+  type MilestoneNamesRead,
+  type MilestoneRead,
+  type ProjectMilestoneDTO,
   type ProviderOnlyIssue,
-  type Severity,
-} from "./issue.js";
-import { MilestoneError, type MilestoneNamesRead, type MilestoneRead, type ProjectMilestoneDTO } from "./milestone-store.js";
+  type StoreContext,
+} from "./kernel/contracts.js";
 import { remoteSnapshotSchema } from "./remote-documents.js";
-import { StoreError, type StoreContext } from "./store-db.js";
 
 const PROVIDER_ISSUE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SEVERITY_RANK: Record<Severity, number> = { critical: 5, high: 4, medium: 3, low: 2, nit: 1 };

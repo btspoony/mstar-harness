@@ -58,8 +58,8 @@ import {
 } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, dirname, join, resolve, sep } from "node:path";
-import { storeRootDir, type StoreRootKind } from "./store-roots.js";
-import { resolveCollaborationLocation, type CollaborationLocation, type CollaborationMode } from "./collaboration-identity.js";
+import { storeRootDir, type StoreRootKind } from "./kernel/store-roots.js";
+import { resolveCollaborationLocation, type CollaborationLocation, type CollaborationMode } from "./kernel/collaboration-identity.js";
 import {
   COLLABORATION_MIGRATIONS,
   admitCollaborationImage,
@@ -79,7 +79,7 @@ import {
   writeCollaborationBinding,
   writeCollaborationStage,
   type CollaborationAuthority,
-} from "./collaboration-store.js";
+} from "./kernel/collaboration-store.js";
 import {
   detectIndexFamily,
   indexRowIdentity,
@@ -87,8 +87,43 @@ import {
   type IndexFamily,
   type RawTable,
 } from "./legacy-index.js";
-import { ACTIVATION_PROTOCOL_VERSION, readDeclaredNodeFloor, writeJson } from "./core.js";
-import { provisionActivationDocument, type ProvisionProcessFacts } from "./activation-provisioning.js";
+import { writeJson } from "./kernel/core.js";
+import { provisionActivationDocument, type ProvisionProcessFacts } from "./kernel/activation-provisioning.js";
+import {
+  ACTIVATION_PROTOCOL_VERSION,
+  CONSUMER_KINDS,
+  CUTOVER_HANDLE_KINDS,
+  DISPOSITIONS,
+  SESSION_STATES,
+  StoreActivationError,
+  validateActivationAttestation,
+  validateRecoveryAttestation,
+  type ActivationAttestation,
+  type AttestationConsumerKind,
+  type AttestationDisposition,
+  type CutoverAttestation,
+  type CutoverStoppedHandle,
+  type InstalledConsumerAttestation,
+  type StoppedSessionAttestation,
+  type StoreActivationErrorCode,
+} from "./kernel/attestation.js";
+import {
+  BACKUP_RECEIPT_VERSION,
+  RecoveryPointInconsistentError,
+  RecoveryPointStructureError,
+  backupCountsOf as countsOf,
+  backupStore,
+  inspectBackupCopy,
+  readStoreMetaRow as readMetaRow,
+  sameBackupCounts as sameCounts,
+  sameBackupExecution as sameExecution,
+  scalarCount as scalar,
+  type BackupExecutionMeta,
+  type BackupInspection,
+  type BackupReceipt,
+  type LiveStoreMeta as LiveMeta,
+  type RecoveryPointForeignKeyViolation,
+} from "./kernel/store-backup.js";
 import {
   insertMigrationPhaseRow,
   migrationManifestHash,
@@ -100,17 +135,13 @@ import {
   type StoredApply,
 } from "./store-migrate.js";
 import {
-  MIGRATIONS,
   assertStoreRuntimeSupported,
   busyTimeoutMs,
-  compareVersions,
   connect,
   nowRfc3339,
   openStore,
   readCollaborationFence,
-  readStoreAuthority,
   heldCollaborationSourceTables,
-  missingBaseAuthorityTables,
   storeDbPath,
   syncDirectoryEntry,
   tableNamesOn,
@@ -119,221 +150,34 @@ import {
   type ExecutionMeta,
   type StoreContext,
   type StoreDb,
-} from "./store-db.js";
+} from "./kernel/store-db.js";
 
-/**
- * Protocol version of the attestation, the receipts and the retirement ledger.
- * Defined in the leaf `core.ts` (so `activation-provisioning.ts` can import it
- * without a value-cycle) and re-exported here for every existing importer.
- */
-export { ACTIVATION_PROTOCOL_VERSION };
-
-/**
- * §7: the backup RECEIPT generation. Version 2 is the whole-image receipt:
- * the store identity, schema version, execution identity and row counts are
- * read from the copy itself (§8 "read metadata from the backup itself"). The
- * file-native accepted-body inventory an earlier generation recorded beside
- * the copy is gone — notes, agent-flow ledgers, cursors, the launch journal
- * and the selection snapshot are ordinary retained files, not a second
- * transactionally frozen authority, and a SQLite image does not roll them
- * back. A version-1 receipt stays readable for the migration gate.
- */
-export const BACKUP_RECEIPT_VERSION = 2;
-
-/** Stable refusal codes of the activation/retirement transport (§5 + §7). */
-export type StoreActivationErrorCode =
-  | "store.attestation-invalid"
-  | "store.operator-required"
-  | "store.activation-blocked"
-  | "store.activation-stale"
-  | "store.not-active"
-  | "store.stale-epoch"
-  | "store.migration-source-changed"
-  | "store.legacy-write-detected"
-  | "store.activation-catalog-pending";
-
-export class StoreActivationError extends Error {
-  readonly code: StoreActivationErrorCode;
-
-  constructor(code: StoreActivationErrorCode, message: string) {
-    super(`[${code}] ${message}`);
-    this.name = "StoreActivationError";
-    this.code = code;
-  }
-}
-
-/**
- * One `pragma foreign_key_check` row: the child table and row that violates, and the parent table
- * it cannot resolve.
- */
-export type RecoveryPointForeignKeyViolation = Readonly<{
-  table: string;
-  rowid: number | string;
-  parent: string;
-}>;
-
-/**
- * A recovery point whose schema ledger is not this build's or which lacks a required base authority
- * table. That is a persistent property of the source that produced it, so a caller can separate it
- * from an unreadable file; the refusal code stays `store.activation-stale`.
- */
-export class RecoveryPointStructureError extends StoreActivationError {
-  constructor(message: string) {
-    super("store.activation-stale", message);
-    this.name = "RecoveryPointStructureError";
-  }
-}
-
-/**
- * A recovery point SQLite itself refuses. `check` names the pragma that failed, and a foreign-key
- * refusal carries the violating rows, so the caller can tell a faithful copy of a source whose
- * violation is confined to disposable execution data from collaboration or unknown corruption
- * without reading the message; the refusal code stays `store.activation-stale`.
- */
-export class RecoveryPointInconsistentError extends StoreActivationError {
-  readonly check: "integrity" | "foreign-key";
-  readonly violations: readonly RecoveryPointForeignKeyViolation[];
-
-  constructor(
-    check: "integrity" | "foreign-key",
-    message: string,
-    violations: readonly RecoveryPointForeignKeyViolation[] = [],
-  ) {
-    super("store.activation-stale", message);
-    this.name = "RecoveryPointInconsistentError";
-    this.check = check;
-    this.violations = violations;
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Attestation — installed consumers, quiesced sessions, approving operator
-// ---------------------------------------------------------------------------
-
-export type AttestationConsumerKind = "cli" | "host-plugin" | "hook" | "coordinator";
-
-/**
- * What happened to one installed consumer before the barrier: it was reloaded,
- * upgraded, or explicitly excluded from this control root. There is no
- * "pending"/"running" value — an un-attested old binary cannot be waved
- * through, because a marker or a warning is not a fence against it.
- *
- * A stateless per-invocation consumer (the CLI) is attested `reloaded` even
- * though no reload event occurs: nothing of it outlives an invocation, so its
- * next invocation under the current epoch is the whole reload, and the value
- * attests that no old process survived the barrier.
- */
-export type AttestationDisposition =
-  | "reloaded"
-  | "upgraded"
-  | "excluded:not-this-control-root"
-  | "excluded:no-store-access"
-  | "excluded:superseded-binary";
-
-/** One concrete installed consumer of this control root (§7 "not simply source code merged"). */
-export type InstalledConsumerAttestation = {
-  entryId: string;
-  kind: AttestationConsumerKind;
-  /** The actual installed entrypoint (absolute path or the resolution root used). */
-  entrypoint: string;
-  /** The supported runtime. Bun is the development toolchain, never a consumer. */
-  runtime: "node";
-  /** The version ACTUALLY reported by that runtime (checked against the floor). */
-  runtimeVersion: string;
-  /** The installed package/bundle version of that entry. */
-  version: string;
-  /** True for the single current coordinator driving this activation. */
-  current: boolean;
-  disposition: AttestationDisposition;
-};
-
-/** One session that had to be quiesced before the barrier (§7). */
-export type StoppedSessionAttestation = {
-  sessionId: string;
-  host: string;
-  state: "stopped" | "reloaded";
-};
-
-/** One handle an operator explicitly asserts must be gone before a fence. */
-export type CutoverStoppedHandle = {
-  kind: "process" | "session" | "host" | "consumer";
-  id: string;
-};
-
-/**
- * The cutover-scope block of an attestation: the exact control root, the exact
- * source generation and the operator's own stopped-handle assertion. A
- * queryable session table cannot prove that an old process holds no open
- * database handle, so the collaboration fence requires this independent
- * statement instead of inferring the absence of handles from empty rows.
- */
-export type CutoverAttestation = {
-  repoKey: string;
-  mode: "local" | "mirror";
-  controlRoot: string;
-  sourceStoreId: string;
-  sourceEpoch: number;
-  schemaVersion: number;
-  stoppedHandles: CutoverStoppedHandle[];
-  allHandlesStopped: true;
-};
-
-/**
- * The operator attestation of the barrier. Only these fields are ever
- * recorded: an undeclared field (a token, a credential, a session secret)
- * refuses the attestation instead of travelling into the receipt. `cutover` is
- * an optional, separately validated block that only a collaboration cutover
- * requires; every existing activation path keeps the document it already sends.
- */
-export type ActivationAttestation = {
-  version: number;
-  attestedAt: string;
-  operator: { actor: string; authorizationRef: string };
-  consumers: InstalledConsumerAttestation[];
-  stoppedSessions: StoppedSessionAttestation[];
-  cutover?: CutoverAttestation;
-};
-
-// ---------------------------------------------------------------------------
-// Receipts
-// ---------------------------------------------------------------------------
-
-/**
- * The execution half of a backup's recorded identity (primary spec §8): the
- * execution authority protocol/state/root revision/manifest identity read from
- * the COPY itself. `null` means the copied store predates migration 4, so the
- * copy carries no execution authority at all — an execution migration that
- * requires a recovery point refuses it rather than treating absence as legacy.
- */
-export type BackupExecutionMeta = {
-  protocolVersion: number;
-  authorityState: ExecutionAuthorityState;
-  revision: number;
-  rootUpdatedAt: string;
-  manifestId: string | null;
-  activatedAt: string | null;
-};
-
-/** A consistent `VACUUM INTO` copy of the store, with its recorded identity. */
-export type BackupReceipt = {
-  receiptVersion: number;
-  backupPath: string;
-  storeId: string;
-  epoch: number;
-  revision: number;
-  authorityState: "staged" | "active";
-  schemaVersion: number;
-  execution: BackupExecutionMeta | null;
-  counts: {
-    issues: number;
-    occurrences: number;
-    transitions: number;
-    migrationReceipts: number;
-  };
-  /** The source still held committed, not-yet-checkpointed WAL frames when copied. */
-  walPending: boolean;
-  bytes: number;
-  takenAt: string;
+export {
+  ACTIVATION_PROTOCOL_VERSION,
+  BACKUP_RECEIPT_VERSION,
+  CONSUMER_KINDS,
+  CUTOVER_HANDLE_KINDS,
+  DISPOSITIONS,
+  RecoveryPointInconsistentError,
+  RecoveryPointStructureError,
+  SESSION_STATES,
+  StoreActivationError,
+  backupStore,
+  inspectBackupCopy,
+  validateActivationAttestation,
+  validateRecoveryAttestation,
+  type ActivationAttestation,
+  type AttestationConsumerKind,
+  type AttestationDisposition,
+  type BackupExecutionMeta,
+  type BackupInspection,
+  type BackupReceipt,
+  type CutoverAttestation,
+  type CutoverStoppedHandle,
+  type InstalledConsumerAttestation,
+  type RecoveryPointForeignKeyViolation,
+  type StoppedSessionAttestation,
+  type StoreActivationErrorCode,
 };
 
 /**
@@ -442,11 +286,6 @@ function readIfExists(path: string): Buffer | undefined {
   }
 }
 
-function scalar(db: StoreDb, sql: string): number {
-  const row = db.prepare(sql).get() as { n?: unknown } | undefined;
-  return typeof row?.n === "number" ? row.n : 0;
-}
-
 /** Atomic text write: same-dir temp + rename, so a reader never sees a partial file. */
 function writeTextAtomic(path: string, text: string): void {
   mkdirSync(dirname(path), { recursive: true });
@@ -459,123 +298,9 @@ function writeTextAtomic(path: string, text: string): void {
   }
 }
 
-type LiveMeta = {
-  storeId: string;
-  authorityState: "staged" | "active";
-  epoch: number;
-  revision: number;
-};
-
-function readMetaRow(db: StoreDb): LiveMeta {
-  const row = readStoreAuthority(db);
-  if (
-    typeof row.storeId !== "string" ||
-    (row.authorityState !== "staged" && row.authorityState !== "active") ||
-    typeof row.epoch !== "number" ||
-    typeof row.revision !== "number"
-  ) {
-    throw new StoreError("store.corrupt", "store_meta is missing or malformed; the authority generation cannot be verified");
-  }
-  return {
-    storeId: row.storeId,
-    authorityState: row.authorityState,
-    epoch: row.epoch,
-    revision: row.revision,
-  };
-}
-
-/** Applied schema version, verified contiguous (a gap is corruption, §2). */
-function schemaVersionOf(db: StoreDb): number {
-  const max = scalar(db, "select max(version) as n from schema_version");
-  const applied = scalar(db, "select count(*) as n from schema_version");
-  if (max < 1 || applied !== max) {
-    throw new StoreError(
-      "store.schema-drift",
-      "applied schema versions are not contiguous; the store cannot be backed up or activated",
-    );
-  }
-  return max;
-}
-
-function countsOf(db: StoreDb): BackupReceipt["counts"] {
-  const tables = tableNamesOn(db);
-  const countOf = (table: string): number => (tables.has(table) ? scalar(db, `select count(*) as n from ${table}`) : 0);
-  const counts: BackupReceipt["counts"] = {
-    issues: countOf("issues"),
-    occurrences: countOf("occurrences"),
-    transitions: countOf("issue_transitions"),
-    migrationReceipts: countOf("migration_receipts"),
-  };
-  return counts;
-}
-
-function readExecutionMetaOfCopy(db: StoreDb): BackupExecutionMeta {
-  const row = db
-    .prepare(
-      "select protocol_version, authority_state, revision, root_updated_at, manifest_id, activated_at " +
-        "from execution_meta where id = 1",
-    )
-    .get() as Record<string, unknown> | undefined;
-  if (
-    !row ||
-    typeof row.protocol_version !== "number" ||
-    (row.authority_state !== "legacy" && row.authority_state !== "staged" && row.authority_state !== "active") ||
-    typeof row.revision !== "number" ||
-    typeof row.root_updated_at !== "string" ||
-    (row.manifest_id !== null && row.manifest_id !== undefined && typeof row.manifest_id !== "string") ||
-    (row.activated_at !== null && row.activated_at !== undefined && typeof row.activated_at !== "string")
-  ) {
-    throw new StoreActivationError(
-      "store.activation-stale",
-      `the copy records the base schema but its execution metadata is missing or malformed; the copy cannot be ` +
-        `verified as an execution-bearing recovery point.`,
-    );
-  }
-  return {
-    protocolVersion: row.protocol_version,
-    authorityState: row.authority_state,
-    revision: row.revision,
-    rootUpdatedAt: row.root_updated_at,
-    manifestId: (row.manifest_id as string | null | undefined) ?? null,
-    activatedAt: (row.activated_at as string | null | undefined) ?? null,
-  };
-}
-
-/** The execution identity a live store holds (the same six fields as the copy). */
-function liveExecutionMeta(meta: ExecutionMeta | null): BackupExecutionMeta | null {
-  if (meta === null) return null;
-  return {
-    protocolVersion: meta.protocolVersion,
-    authorityState: meta.authorityState,
-    revision: meta.revision,
-    rootUpdatedAt: meta.rootUpdatedAt,
-    manifestId: meta.manifestId,
-    activatedAt: meta.activatedAt,
-  };
-}
-
-/** Two execution identities describe the same authority state. */
-function sameExecution(a: BackupExecutionMeta | null, b: BackupExecutionMeta | null): boolean {
-  if (a === null || b === null) return a === b;
-  return (
-    a.protocolVersion === b.protocolVersion &&
-    a.authorityState === b.authorityState &&
-    a.revision === b.revision &&
-    a.rootUpdatedAt === b.rootUpdatedAt &&
-    a.manifestId === b.manifestId &&
-    a.activatedAt === b.activatedAt
-  );
-}
-
 /**
  * Canonicalize a path: the nearest EXISTING ancestor is resolved through
- * `realpathSync` and the remaining segments are re-joined. A symlinked
- * ancestor (macOS `/var` → `/private/var`, a linked workspace) must never turn
- * one authorized root into two spellings, and a candidate that itself resolves
- * outside through a link still refuses containment. Source/witness paths and
- * containment verdicts are recorded in this form, so a component that resolves
- * the same root by a different lexical route can never produce a false
- * mismatch.
+ * `realpathSync` and the remaining segments are re-joined.
  */
 export function canonicalPath(value: string): string {
   let current = resolve(value);
@@ -592,13 +317,7 @@ export function canonicalPath(value: string): string {
   }
 }
 
-/**
- * §4.3 root containment: is `candidate` inside the authorized `root`?
- * Canonical prefixes only, so `/root-evil` is never inside `/root` and a
- * symlinked ancestor is not a second root. Used by the migration/backup
- * destinations and by source discovery, which must both stay under the control
- * root.
- */
+/** Root containment check using canonical prefixes. */
 export function isPathWithin(root: string, candidate: string): boolean {
   const parent = canonicalPath(root);
   const child = canonicalPath(candidate);
@@ -606,15 +325,6 @@ export function isPathWithin(root: string, candidate: string): boolean {
   return child.startsWith(parent.endsWith(sep) ? parent : `${parent}${sep}`);
 }
 
-// ---------------------------------------------------------------------------
-// Authority generation guard — a resumed stale handle refuses (§5)
-// ---------------------------------------------------------------------------
-
-/**
- * The ONE generation rule, used by the consumer guard and by retirement: a
- * handle/receipt from an earlier authority generation can never act on the
- * live store.
- */
 function refuseUnlessSameGeneration(live: StoreAuthorityHandle, expected: StoreAuthorityHandle, what: string): void {
   if (live.storeId !== expected.storeId) {
     throw new StoreActivationError(
@@ -645,262 +355,10 @@ export async function currentAuthorityHandle(context: StoreContext): Promise<Sto
 
 /**
  * Guard a resume: a handle captured before a barrier must refuse once the
- * authority generation has advanced. A stale consumer can never write (or
- * retire) against the generation it was admitted under.
+ * authority generation has advanced.
  */
 export async function assertAuthorityCurrent(context: StoreContext, handle: StoreAuthorityHandle): Promise<void> {
   refuseUnlessSameGeneration(await currentAuthorityHandle(context), handle, "the handle");
-}
-
-/**
- * §7 — the recovery-point contract of this module.
- *
- * A whole-store SQLite copy IS the backup: `VACUUM INTO` produces one
- * independent, transactionally consistent image of every authority domain the
- * store owns. The file-native ledgers and documents beside the store (notes,
- * agent-flow history, cursors, the launch journal, the selection snapshot) are
- * ordinary retained files — process evidence, never a second transactionally
- * frozen authority — so a recovery point neither freezes, checkpoints nor
- * requires them, and a SQLite image does not roll their bytes back.
- */
-
-/** The verification view of a backup: what the copy says about itself (§8). */
-export type BackupInspection = {
-  storeId: string;
-  authorityState: "staged" | "active";
-  epoch: number;
-  revision: number;
-  schemaVersion: number;
-  execution: BackupExecutionMeta | null;
-  counts: BackupReceipt["counts"];
-};
-
-/**
- * §8 "re-open it for `integrity_check` + `foreign_key_check`": the copy has to
- * be self-consistent SQLite before it is evidence for anything. A copy whose
- * page structure SQLite itself rejects, or one that holds rows violating the
- * schema's own foreign keys, is refused whatever its metadata rows claim —
- * otherwise a truncated or hand-assembled file could present a plausible
- * `store_meta` and be treated as a recovery point.
- */
-function assertCopyIsConsistent(db: StoreDb, backupPath: string): void {
-  const integrity = (db.prepare("pragma integrity_check").all() as Array<Record<string, unknown>>).map((row) =>
-    String(Object.values(row)[0] ?? ""),
-  );
-  if (integrity.length !== 1 || integrity[0] !== "ok") {
-    throw new RecoveryPointInconsistentError(
-      "integrity",
-      `the copy at ${backupPath} fails SQLite integrity_check ` +
-        `(${integrity.slice(0, 3).join("; ") || "no result"}); it is not a verified recovery point.`,
-    );
-  }
-  const violations = db.prepare("pragma foreign_key_check").all() as Array<Record<string, unknown>>;
-  if (violations.length > 0) {
-    throw new RecoveryPointInconsistentError(
-      "foreign-key",
-      `the copy at ${backupPath} holds ${violations.length} row(s) violating the schema's foreign keys ` +
-        `(first: ${JSON.stringify(violations[0])}); it is not a verified recovery point.`,
-      violations.map((row) => ({
-        table: String(row.table),
-        rowid: typeof row.rowid === "number" || typeof row.rowid === "string" ? row.rowid : String(row.rowid),
-        parent: String(row.parent),
-      })),
-    );
-  }
-}
-
-function assertCopySchemaIsThisBuild(db: StoreDb, backupPath: string): void {
-  const rows = db
-    .prepare("select version, name from schema_version order by version")
-    .all() as Array<Record<string, unknown>>;
-  if (rows.length === 0) {
-    throw new RecoveryPointStructureError(
-      `the copy at ${backupPath} records no applied migration; it is not a store this build can verify.`,
-    );
-  }
-  if (rows.length > MIGRATIONS.length) {
-    throw new RecoveryPointStructureError(
-      `the copy at ${backupPath} records migration ${String(rows[rows.length - 1]?.version)}, which this build does not ` +
-        `have (it knows ${MIGRATIONS.length}); the copy was written by a newer build and is not a recovery point for this one.`,
-    );
-  }
-  for (const [index, row] of rows.entries()) {
-    const migration = MIGRATIONS[index]!;
-    if (row.version !== migration.version || row.name !== migration.name) {
-      throw new RecoveryPointStructureError(
-        `the copy at ${backupPath} records migration ${String(row.version)} "${String(row.name)}" at position ${index + 1}, ` +
-          `not this build's ${migration.version} "${migration.name}"; the copy is not this build's store.`,
-      );
-    }
-  }
-}
-
-/**
- * A `VACUUM INTO` copy is not at `<root>/store.db`, so the store-open boundary
- * (which resolves exactly that path) cannot read it. Open the copy directly,
- * read-only and capability-checked, exactly like every other store access.
- *
- * The driver is acquired through a function-scoped `createRequire`: contract §2
- * requires lazy, capability-checked SQLite acquisition at store access — a
- * top-level import would acquire the driver whenever the engine package is
- * imported, and a literal `import("node:…")` specifier would make a bundled
- * dist emit the CJS interop banner at module scope (issue #491).
- *
- * Exported as `inspectBackupCopy` because the restore protocol reads the same
- * verdict: §8's recovery point acceptance is ONE rule (identity, schema and
- * migration checksums, execution identity, row counts, `integrity_check` and
- * `foreign_key_check`), not a second copy of it in the recovery module.
- */
-export async function inspectBackupCopy(backupPath: string): Promise<BackupInspection> {
-  assertStoreRuntimeSupported();
-  const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as {
-    DatabaseSync: new (path: string, options?: { readOnly?: boolean }) => StoreDb;
-  };
-  const db = new DatabaseSync(backupPath, { readOnly: true });
-  try {
-    db.exec("pragma query_only=ON");
-    assertCopyIsConsistent(db, backupPath);
-    assertCopySchemaIsThisBuild(db, backupPath);
-    const missingTables = missingBaseAuthorityTables(db);
-    if (missingTables.length > 0) {
-      throw new RecoveryPointStructureError(
-        `the copy at ${backupPath} is missing the required authority table(s) ${missingTables.join(", ")}; ` +
-          `it cannot be a recovery point, because restoring it would delete live rows it cannot restore.`,
-      );
-    }
-    const schemaVersion = schemaVersionOf(db);
-    return {
-      ...readMetaRow(db),
-      schemaVersion,
-      // §8: the execution protocol/state/root revision/manifest identity is
-      // read from the COPY itself, so the receipt never claims execution
-      // readiness the copy does not carry.
-      execution: readExecutionMetaOfCopy(db),
-      counts: countsOf(db),
-    };
-  } finally {
-    db.close();
-  }
-}
-
-function sameCounts(a: BackupReceipt["counts"], b: BackupReceipt["counts"]): boolean {
-  const keys = Object.keys(a) as Array<keyof BackupReceipt["counts"]>;
-  return (
-    keys.length === Object.keys(b).length &&
-    keys.every((key) => Object.hasOwn(b, key) && a[key] === b[key])
-  );
-}
-
-/** Default backup path under the resolved control root (never a cwd-local path). */
-function defaultBackupPath(context: StoreContext, meta: LiveMeta, label?: string): string {
-  const name = label === undefined ? `${meta.storeId.slice(0, 8)}-e${meta.epoch}-r${meta.revision}.db` : `${label}.db`;
-  return join(dirname(storeDbPath(context)), "archived", "store-migration", "backups", name);
-}
-
-async function takeVerifiedBackup(
-  context: StoreContext,
-  options: { out?: string; label?: string; reuseMatchingIdentity: boolean },
-): Promise<BackupReceipt> {
-  const dbPath = storeDbPath(context);
-  const handle = await openStore(context, "write");
-  try {
-    const meta = readMetaRow(handle.db);
-    let walPending = false;
-    try {
-      walPending = statSync(`${dbPath}-wal`).size > 0;
-    } catch {
-      walPending = false;
-    }
-    const targetPath = options.out === undefined ? defaultBackupPath(context, meta, options.label) : resolve(options.out);
-    if (existsSync(targetPath)) {
-      if (!options.reuseMatchingIdentity) {
-        throw new StoreActivationError(
-          "store.activation-stale",
-          `a backup already exists at ${targetPath}; pass --out <path> for a different target instead of overwriting a ` +
-            `recorded recovery point.`,
-        );
-      }
-      // Activation resume: the point at the deterministic pre-activation path
-      // is re-verified as THIS staged authority generation's. Activation runs
-      // only on an attested QUIESCED store, so the staged identity the caller
-      // resumed is the one stable identity this comparison may read live.
-      const existing = await inspectBackupCopy(targetPath).catch((error: unknown) => {
-        throw new StoreActivationError(
-          "store.activation-stale",
-          `the existing backup at ${targetPath} cannot be verified (${(error as Error).message}). Refusing to overwrite a ` +
-            `recorded recovery point.`,
-        );
-      });
-      const execution = liveExecutionMeta(handle.execution);
-      if (
-        existing.storeId !== meta.storeId ||
-        existing.epoch !== meta.epoch ||
-        existing.revision !== meta.revision ||
-        existing.authorityState !== meta.authorityState ||
-        existing.schemaVersion !== schemaVersionOf(handle.db) ||
-        !sameExecution(existing.execution, execution)
-      ) {
-        throw new StoreActivationError(
-          "store.activation-stale",
-          `the existing backup at ${targetPath} does not describe this store (identity/epoch/revision/schema/execution mismatch). ` +
-            `Refusing to overwrite a recorded recovery point.`,
-        );
-      }
-      return {
-        receiptVersion: BACKUP_RECEIPT_VERSION,
-        backupPath: targetPath,
-        ...existing,
-        walPending,
-        bytes: statSync(targetPath).size,
-        takenAt: new Date().toISOString(),
-      };
-    }
-    mkdirSync(dirname(targetPath), { recursive: true });
-    handle.db.prepare("vacuum into ?").run(targetPath);
-    const verified = await inspectBackupCopy(targetPath).catch((error: unknown) => {
-      rmSync(targetPath, { force: true });
-      if (error instanceof RecoveryPointInconsistentError || error instanceof RecoveryPointStructureError) throw error;
-      throw new StoreActivationError(
-        "store.activation-stale",
-        `the backup written to ${targetPath} could not be reopened for verification (${(error as Error).message}); ` +
-          `the unverified copy was removed. Nothing was activated.`,
-      );
-    });
-    // Same-store: `store_id` is written once at store creation and no writer,
-    // upgrade or restore changes it, so it is the one live fact a fresh copy is
-    // checked against — never a mutable generation or row-count snapshot.
-    if (verified.storeId !== meta.storeId) {
-      rmSync(targetPath, { force: true });
-      throw new StoreActivationError(
-        "store.activation-stale",
-        `the backup written to ${targetPath} describes store ${verified.storeId}, not the live store ${meta.storeId}; ` +
-          `the unverified copy was removed. Nothing was activated.`,
-      );
-    }
-    return {
-      receiptVersion: BACKUP_RECEIPT_VERSION,
-      backupPath: targetPath,
-      ...verified,
-      walPending,
-      bytes: statSync(targetPath).size,
-      takenAt: new Date().toISOString(),
-    };
-  } finally {
-    handle.close();
-  }
-}
-
-/**
- * `backupStore` — the explicit recovery-point verb. A consistent `VACUUM INTO`
- * copy of the whole store that records, from the copy itself, the store
- * identity (store_id, epoch, revision, catalog revision, authority state,
- * schema version), the execution identity and the row counts it verified. It
- * takes no filesystem mutex and freezes no process log: SQLite's own snapshot
- * is the whole concurrency story, and the file-native ledgers beside the store
- * are ordinary retained files a database image does not roll back.
- */
-export async function backupStore(context: StoreContext, options: { out?: string } = {}): Promise<BackupReceipt> {
-  return takeVerifiedBackup(context, { out: options.out, reuseMatchingIdentity: false });
 }
 
 /**
@@ -2690,273 +2148,6 @@ export async function assertBackupDescribesStore(
     handle.close();
   }
 }
-
-export const CONSUMER_KINDS: Record<AttestationConsumerKind, true> = { cli: true, "host-plugin": true, hook: true, coordinator: true };
-export const DISPOSITIONS: Record<AttestationDisposition, true> = {
-  reloaded: true,
-  upgraded: true,
-  "excluded:not-this-control-root": true,
-  "excluded:no-store-access": true,
-  "excluded:superseded-binary": true,
-};
-export const SESSION_STATES: Record<"stopped" | "reloaded", true> = { stopped: true, reloaded: true };
-export const CUTOVER_HANDLE_KINDS: Record<CutoverStoppedHandle["kind"], true> = {
-  process: true,
-  session: true,
-  host: true,
-  consumer: true,
-};
-
-function attestationRefusal(message: string): never {
-  throw new StoreActivationError("store.attestation-invalid", message);
-}
-
-function activationBlocked(message: string): never {
-  throw new StoreActivationError("store.activation-blocked", message);
-}
-
-function attestationObject(value: unknown, what: string): Record<string, unknown> {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) attestationRefusal(`${what} must be an object`);
-  return value as Record<string, unknown>;
-}
-
-function attestationKeys(object: Record<string, unknown>, allowed: readonly string[], what: string): void {
-  for (const key of Object.keys(object)) {
-    if (!allowed.includes(key)) {
-      attestationRefusal(
-        `${what} declares an undeclared field "${key}"; the attestation records only installed entrypoints/versions, ` +
-          `quiesced sessions, the approving operator and (for a collaboration cutover) the cutover scope \u2014 never ` +
-          `session credentials or other data.`,
-      );
-    }
-  }
-}
-
-function attestationString(object: Record<string, unknown>, key: string, what: string): string {
-  const value = object[key];
-  if (typeof value !== "string" || value.trim() === "") attestationRefusal(`${what}.${key} must be a nonblank string`);
-  return value;
-}
-
-function cutoverAttestation(raw: unknown): CutoverAttestation {
-  const what = "the attestation.cutover";
-  const block = attestationObject(raw, what);
-  attestationKeys(
-    block,
-    ["repoKey", "mode", "controlRoot", "sourceStoreId", "sourceEpoch", "schemaVersion", "stoppedHandles", "allHandlesStopped"],
-    what,
-  );
-  const mode = block.mode;
-  if (mode !== "local" && mode !== "mirror") attestationRefusal(`${what}.mode must be "local" or "mirror"`);
-  const positive = (key: "sourceEpoch" | "schemaVersion"): number => {
-    const value = block[key];
-    if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
-      attestationRefusal(`${what}.${key} must be a positive integer`);
-    }
-    return value;
-  };
-  if (!Array.isArray(block.stoppedHandles) || block.stoppedHandles.length === 0) {
-    attestationRefusal(
-      `${what}.stoppedHandles must name at least one stopped handle; an empty list is not evidence that no old process ` +
-        `holds the store`,
-    );
-  }
-  const stoppedHandles = block.stoppedHandles.map((entry: unknown, index: number): CutoverStoppedHandle => {
-    const handleWhat = `${what}.stoppedHandles[${index}]`;
-    const handle = attestationObject(entry, handleWhat);
-    attestationKeys(handle, ["kind", "id"], handleWhat);
-    const kind = handle.kind;
-    if (typeof kind !== "string" || !Object.hasOwn(CUTOVER_HANDLE_KINDS, kind)) {
-      attestationRefusal(`${handleWhat}.kind must be one of ${Object.keys(CUTOVER_HANDLE_KINDS).join(", ")}`);
-    }
-    return { kind: kind as CutoverStoppedHandle["kind"], id: attestationString(handle, "id", handleWhat) };
-  });
-  if (block.allHandlesStopped !== true) {
-    attestationRefusal(
-      `${what}.allHandlesStopped must be the literal true: the operator asserts that EVERY process, host, CLI and ` +
-        `consumer that could hold the combined store is stopped, and the fence cannot be undone`,
-    );
-  }
-  return {
-    repoKey: attestationString(block, "repoKey", what),
-    mode,
-    controlRoot: attestationString(block, "controlRoot", what),
-    sourceStoreId: attestationString(block, "sourceStoreId", what),
-    sourceEpoch: positive("sourceEpoch"),
-    schemaVersion: positive("schemaVersion"),
-    stoppedHandles,
-    allHandlesStopped: true,
-  };
-}
-
-function attestationHeader(raw: Record<string, unknown>): {
-  attestedAt: string;
-  operator: { actor: string; authorizationRef: string };
-} {
-  if (raw.version !== ACTIVATION_PROTOCOL_VERSION) {
-    attestationRefusal(`the attestation version must be ${ACTIVATION_PROTOCOL_VERSION}`);
-  }
-  const attestedAt = attestationString(raw, "attestedAt", "the attestation");
-  if (!Number.isFinite(Date.parse(attestedAt))) attestationRefusal("the attestation.attestedAt must be an ISO/RFC3339 instant");
-
-  const operator = attestationObject(raw.operator, "the attestation.operator");
-  attestationKeys(operator, ["actor", "authorizationRef"], "the attestation.operator");
-  return {
-    attestedAt,
-    operator: {
-      actor: attestationString(operator, "actor", "the attestation.operator"),
-      authorizationRef: attestationString(operator, "authorizationRef", "the attestation.operator"),
-    },
-  };
-}
-
-function stoppedSessionsOf(raw: Record<string, unknown>): StoppedSessionAttestation[] {
-  if (!Array.isArray(raw.stoppedSessions)) attestationRefusal("the attestation.stoppedSessions must be an array (possibly empty)");
-  return raw.stoppedSessions.map((entry, index) => {
-    const what = `the attestation.stoppedSessions[${index}]`;
-    const session = attestationObject(entry, what);
-    attestationKeys(session, ["sessionId", "host", "state"], what);
-    const state = session.state;
-    if (typeof state !== "string" || !Object.hasOwn(SESSION_STATES, state)) {
-      activationBlocked(`${what}.state must be "stopped" or "reloaded"; a running or queued session is not quiesced and stops the barrier`);
-    }
-    return {
-      sessionId: attestationString(session, "sessionId", what),
-      host: attestationString(session, "host", what),
-      state: state as "stopped" | "reloaded",
-    };
-  });
-}
-
-/**
- * Validate one attestation and project it onto the declared shape. Missing
- * consumer or current-coordinator attestation, a below-floor consumer, a
- * session that was never stopped and any credential-bearing field all refuse
- * here — before a byte is written.
- */
-export function validateActivationAttestation(value: unknown): ActivationAttestation {
-  const raw = attestationObject(value, "the attestation");
-  attestationKeys(raw, ["version", "attestedAt", "operator", "consumers", "stoppedSessions", "cutover"], "the attestation");
-  const { attestedAt, operator } = attestationHeader(raw);
-
-  if (!Array.isArray(raw.consumers)) attestationRefusal("the attestation.consumers must be an array");
-  if (raw.consumers.length === 0) {
-    activationBlocked(
-      "the attestation must attest at least one installed consumer (entrypoint, version and disposition); a merely merged " +
-        "source tree is not installed-consumer readiness",
-    );
-  }
-  const consumers: InstalledConsumerAttestation[] = raw.consumers.map((entry, index) => {
-    const what = `the attestation.consumers[${index}]`;
-    const consumer = attestationObject(entry, what);
-    attestationKeys(
-      consumer,
-      ["entryId", "kind", "entrypoint", "runtime", "runtimeVersion", "version", "current", "disposition"],
-      what,
-    );
-    const kind = consumer.kind;
-    if (typeof kind !== "string" || !Object.hasOwn(CONSUMER_KINDS, kind)) {
-      attestationRefusal(`${what}.kind must be one of ${Object.keys(CONSUMER_KINDS).join(", ")}`);
-    }
-    const runtime = consumer.runtime;
-    if (runtime !== "node") {
-      attestationRefusal(
-        `${what}.runtime must be "node" (got ${JSON.stringify(runtime)}); a consumer is an installed entrypoint that opens the store, ` +
-          "and Bun is this project's development toolchain, not a runtime a consumer runs on. Attest the Node entrypoint that opens the store",
-      );
-    }
-    const entryId = attestationString(consumer, "entryId", what);
-    const runtimeVersion = attestationString(consumer, "runtimeVersion", what);
-    // `bun` consumers carry no version gate (Bun is a development toolchain);
-    // a Node consumer's floor is the declared one, read from the manifest.
-    // The floor is the whole point of this check, and every host that embeds this
-    // engine ships a manifest that declares it: an unresolvable floor is refused
-    // rather than passed, so no consumer can be attested without the comparison.
-    const floor = readDeclaredNodeFloor();
-    if (floor === null) {
-      attestationRefusal(
-        `${what} cannot be checked for runtime compatibility: no visible manifest declares engines.node (run this from an installed CLI or a full checkout, ` +
-          "not from a copied bundle), so the consumer's Node version cannot be compared against the floor",
-      );
-    }
-    if (compareVersions(runtimeVersion, floor) < 0) {
-      activationBlocked(
-        `${what} (${entryId}) reports ${runtime} ${runtimeVersion}, below the ${floor} floor; an old binary is not a ` +
-          `compatible consumer. Upgrade/reload it or exclude it explicitly.`,
-      );
-    }
-    const disposition = consumer.disposition;
-    if (typeof disposition !== "string" || !Object.hasOwn(DISPOSITIONS, disposition)) {
-      activationBlocked(
-        `${what}.disposition must be one of ${Object.keys(DISPOSITIONS).join(", ")}; a consumer left running/unattested ` +
-          `stops the barrier \u2014 if a host cannot reload safely, stop at the exact user-restart step instead`,
-      );
-    }
-    if (typeof consumer.current !== "boolean") attestationRefusal(`${what}.current must be a boolean`);
-    return {
-      entryId,
-      kind: kind as AttestationConsumerKind,
-      entrypoint: attestationString(consumer, "entrypoint", what),
-      runtime,
-      runtimeVersion,
-      version: attestationString(consumer, "version", what),
-      current: consumer.current,
-      disposition: disposition as AttestationDisposition,
-    };
-  });
-  const current = consumers.filter((consumer) => consumer.current);
-  if (current.length === 0) {
-    activationBlocked(
-      "the attestation does not mark a current coordinator; the coordinator driving this activation must attest its own " +
-        "reloaded/upgraded entry, including its queued/reused sessions",
-    );
-  }
-  if (current.length > 1) attestationRefusal(`${current.length} consumers are marked current; exactly one current coordinator is allowed`);
-  if (current[0]!.kind !== "coordinator") {
-    attestationRefusal(
-      `the current consumer is attested as "${current[0]!.kind}"; the current-coordinator attestation must be a coordinator entry`,
-    );
-  }
-
-  if (!Array.isArray(raw.stoppedSessions)) attestationRefusal("the attestation.stoppedSessions must be an array (possibly empty)");
-  const stoppedSessions = stoppedSessionsOf(raw);
-  const cutover = raw.cutover === undefined ? undefined : cutoverAttestation(raw.cutover);
-
-  return {
-    version: ACTIVATION_PROTOCOL_VERSION,
-    attestedAt,
-    operator,
-    consumers,
-    stoppedSessions,
-    ...(cutover === undefined ? {} : { cutover }),
-  };
-}
-
-/**
- * Validate one RECOVERY-scope attestation and project it onto the declared
- * shape. Recovery replaces a crashed coordinator in an ALREADY-active store, so
- * the installed-consumer obligation of the activation barrier does not apply:
- * `consumers` is accepted and ignored when present, and the operator
- * authorization plus the attested stops are the whole document.
- */
-export function validateRecoveryAttestation(value: unknown): ActivationAttestation {
-  const raw = attestationObject(value, "the attestation");
-  attestationKeys(raw, ["version", "attestedAt", "operator", "consumers", "stoppedSessions", "cutover"], "the attestation");
-  const { attestedAt, operator } = attestationHeader(raw);
-  const cutover = raw.cutover === undefined ? undefined : cutoverAttestation(raw.cutover);
-  return {
-    version: ACTIVATION_PROTOCOL_VERSION,
-    attestedAt,
-    operator,
-    consumers: [],
-    stoppedSessions: stoppedSessionsOf(raw),
-    ...(cutover === undefined ? {} : { cutover }),
-  };
-}
-
-// ---------------------------------------------------------------------------
-// Source revalidation — the final hash check at the barrier
-// ---------------------------------------------------------------------------
 
 type RegisterSource = { project: string; absolutePath: string; relativePath: string };
 
