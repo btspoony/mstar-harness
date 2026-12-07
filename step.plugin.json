@@ -1,0 +1,15 @@
+{
+  "id": "morning-star-harness",
+  "name": "Morning Star Harness",
+  "description": "Morning Star — declarative Step Code plugin for harness engineering workflows: mstar-* skills, commands, role agents, and the MCP-backed workflow engine.",
+  "version": "5.4.1",
+  "skills": ["./skills/"],
+  "agents": ["./agents/"],
+  "commands": ["./commands/"],
+  "mcpServers": {
+    "morning-star": {
+      "command": "npx",
+      "args": ["@mstar-harness/cli", "mcp"]
+    }
+  }
+}

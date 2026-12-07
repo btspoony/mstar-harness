@@ -17,6 +17,7 @@ describe("mstar host detect — tool-shape host matrix", () => {
     { signals: "Agent,AgentSwarm", host: "kimi" },
     { signals: "Agent,EnterPlanMode,TodoWrite", host: "zcode" },
     { signals: "qoder,Agent,subagent_type", host: "qoder" },
+    { signals: "stepcode,subagent,goal", host: "stepcode" },
     { signals: "plan_slash,goal", host: "codex" },
     { signals: "invoke_subagent,ask_question,update_steps", host: "agy" },
   ];
@@ -96,6 +97,12 @@ describe("mstar host skill-root — loaded skill-root resolution (audit-004)", (
     const result = runCli(["host", "skill-root", "--host", "dsh", "--skill", "mstar-roles"]);
     expect(result.exitCode).toBe(0);
     expect(cliEnvelope(result, "ok", "host.skill-root.ok").data?.root).toBe("$DSH_BUNDLED_SKILL_DIR/mstar-roles");
+  });
+
+  test("stepcode resolves through the installed plugin mount (exit 0)", () => {
+    const result = runCli(["host", "skill-root", "--host", "stepcode", "--skill", "mstar-roles", "--rel", "SKILL.md"]);
+    expect(result.exitCode).toBe(0);
+    expect(cliEnvelope(result, "ok", "host.skill-root.ok").data?.root).toBe("./skills/mstar-roles/SKILL.md");
   });
 
   test("agy resolves to the Antigravity plugin skill path (exit 0)", () => {

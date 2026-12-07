@@ -1,6 +1,6 @@
 ---
 name: mstar-host
-description: "Host capability and entry adapter for Qoder, Devin, Antigravity CLI (agy), OpenCode, Cursor, Codex, Kimi, ZCode, omp, and dsh. Use when resolving host entry, active host detection, live dispatch/clarify/hook/plan-mode capabilities, or skill-root paths."
+description: "Host capability and entry adapter for StepCode, Qoder, Devin, Antigravity CLI (agy), OpenCode, Cursor, Codex, Kimi, ZCode, omp, and dsh. Use when resolving host entry, active host detection, live dispatch/clarify/hook/plan-mode capabilities, or skill-root paths."
 ---
 
 # Morning Star Host Adapter
@@ -19,6 +19,7 @@ Detect from **explicit session host identity, live tool schemas, and available c
 
 | Signal | Host | Quirks section |
 |---|---|---|
+| Explicit StepCode session identity (`stepcode`) | `stepcode` | `references/host-quirks.md` § stepcode |
 | Explicit Qoder session identity (`qoder`) | `qoder` | `references/host-quirks.md` § qoder |
 | `run_subagent`, `read_subagent`, `message_user`, or `devin_*` | `devin` | `references/host-quirks.md` § devin |
 | `invoke_subagent`, `define_subagent`, `manage_subagents`, `ask_question`, or `update_steps` | `agy` | `references/host-quirks.md` § agy |
@@ -31,7 +32,7 @@ Detect from **explicit session host identity, live tool schemas, and available c
 | `/plan`, `/goal`, Goal tools, `functions.*` / `codex_app.*`, or `tool_search` | `codex` | `references/host-quirks.md` § codex |
 | Still ambiguous | — | Match live tools against `references/host-quirks.md` sections; `mstar-harness-core` wins on conflict |
 
-Order matters (`qoder` → `devin` → `agy` → `cursor` → `opencode` → `omp` → `dsh` → `kimi` → `zcode` → `codex`) because Devin and Antigravity signals precede generic namespaces and Task-shaped tokens split cleanly (`subagent_type` vs `task_subagent` vs `agent`/`tasks[]` vs `subagent`).
+Order matters (`stepcode` → `qoder` → `devin` → `agy` → `cursor` → `opencode` → `omp` → `dsh` → `kimi` → `zcode` → `codex`) because explicit host identity and the Devin/Antigravity signals precede generic namespaces, while Task-shaped tokens split cleanly (`subagent_type` vs `task_subagent` vs `agent`/`tasks[]` vs `subagent`).
 
 > **Engine check:** run `mstar host detect --signals <comma-list>` (engine `detectHost`) to resolve the detection table above from session tool shapes (prints the host id, or `ambiguous` to fall back on the table + judgment). On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 

@@ -2,7 +2,7 @@ import type { AssignmentFields, IntegrationMergeLease } from "./contracts.js";
 import type { GateResult, ValidationResult } from "./core.js";
 
 /** All hosts the engine knows about. */
-export type HostId = "opencode" | "omp" | "pi" | "dsh" | "cursor" | "codex" | "kimi" | "zcode" | "devin" | "agy" | "qoder";
+export type HostId = "opencode" | "omp" | "pi" | "dsh" | "cursor" | "codex" | "kimi" | "zcode" | "devin" | "agy" | "qoder" | "stepcode";
 
 /** Result of `detectHost`: a detectable host or `ambiguous`. */
 export type DetectResult = Exclude<HostId, "pi"> | "ambiguous";
@@ -10,6 +10,7 @@ export type DetectResult = Exclude<HostId, "pi"> | "ambiguous";
 /** Tool-shape and explicit identity tokens accepted by `detectHost`. */
 export type ToolSignal =
   | "qoder"
+  | "stepcode"
   | "run_subagent"
   | "read_subagent"
   | "message_user"
@@ -42,6 +43,7 @@ export type ToolSignal =
  */
 export function detectHost(signals: readonly ToolSignal[]): DetectResult {
   const s = new Set(signals);
+  if (s.has("stepcode")) return "stepcode";
   if (s.has("qoder")) return "qoder";
   if (s.has("run_subagent") || s.has("read_subagent") || s.has("message_user") || s.has("devin_*")) return "devin";
   if (s.has("invoke_subagent") || s.has("define_subagent") || s.has("manage_subagents") || s.has("ask_question") || s.has("update_steps")) return "agy";
@@ -78,6 +80,7 @@ export function resolveSkillRoot(host: HostId, paths: SkillRootPaths): string {
     case "kimi":
     case "devin":
     case "qoder":
+    case "stepcode":
     case "zcode":
       return `./skills/${skill}${suffix}`;
     case "dsh":

@@ -10,6 +10,7 @@
   - [Cursor](https://cursor.com)
   - [Codex](https://github.com/openai/codex) (with `codex` CLI for marketplace install)
   - [Kimi Code CLI](https://www.kimi.com/code/docs/kimi-code-cli/) (for `/plugins install`)
+  - [Step Code](https://platform.stepfun.com/docs/zh/step-code/quickstart) (for `/plugin marketplace add` and `/plugin install`)
   - [Devin](https://docs.devin.ai/cli/extensibility/plugins/overview) (web Customize > Plugins, or `devin plugins install`)
   - [ZCode](https://zcode.z.ai) (for Plugin Management install)
   - [omp (Oh My Pi)](https://omp.sh) (for `omp plugin install` / `omp plugin link`)
@@ -210,6 +211,22 @@ Install the plugin in Kimi TUI (user-scoped — all projects):
 - New sessions auto-load **`pm`** via `sessionStart.skill`; use `/skill:pm` anytime.
 - Project `.agents/skills/` symlinks are **not** required — skills and commands come from the plugin.
 
+### StepCode
+
+StepCode uses its native plugin market; there is no `mstar-harness init --target stepcode` or `doctor --target stepcode` target.
+
+```text
+/plugin marketplace add btspoony/mstar-harness
+/plugin install morning-star-harness
+```
+
+Restart StepCode after installation, then run `/mcp` and verify the `morning-star` server. The MCP launch uses `npx @mstar-harness/cli mcp`, so the [Node.js >=24.18.0 prerequisite](#prerequisites) still applies.
+
+- Enter with `/skill:mstar-harness-core`, then `/skill:pm` or `/skill:drt`.
+- `step.plugin.json` declares `skills/`, `agents/`, `commands/`, and the MCP server; `.step-plugin/marketplace.json` points at the repository root.
+- StepCode plugin `entry` is record-only and the host has no file-style hooks. This package provides declarative resources and MCP, not a runtime hard-gate extension.
+- Host adapter: **`mstar-host`** → `references/host-quirks.md` § `stepcode`.
+
 ### omp
 
 User scope (the only scope omp has):
@@ -348,6 +365,7 @@ All supported hosts launch the CLI with `npx @mstar-harness/cli mcp`: host-nativ
 | Cursor | Install the Morning Star plugin (see [Cursor](#cursor)). | `.cursor-plugin/mcp.json` runs `command: "npx"` with args `["@mstar-harness/cli", "mcp"]`. |
 | Codex | `codex plugin marketplace add btspoony/mstar-harness --ref main`, then `codex plugin add morning-star-harness@mstar-repo` (or use `init --target codex`). | `.codex-plugin/mcp.json` runs `command: "npx"` with args `["@mstar-harness/cli", "mcp"]`. |
 | Kimi | Kimi TUI: `/plugins install https://github.com/btspoony/mstar-harness`, then `/plugins reload`. | `.kimi-plugin/mcp.json` runs `command: "npx"` with args `["@mstar-harness/cli", "mcp"]`. |
+| StepCode | `/plugin marketplace add btspoony/mstar-harness`, then `/plugin install morning-star-harness`; restart StepCode. | `step.plugin.json` declares `mcpServers.morning-star` with `command: "npx"` and args `["@mstar-harness/cli", "mcp"]`; verify with `/mcp`. |
 | Devin | Web Customize > Plugins: add `btspoony/mstar-harness`, or `devin plugins install btspoony/mstar-harness`. | `.devin-plugin/plugin.json` inline `mcpServers` runs `npx @mstar-harness/cli mcp`. |
 | ZCode | Install **morning-star-harness** from the `mstar-local` marketplace (see [ZCode](#zcode)). | `.zcode-plugin/mcp.json` runs `command: "npx"` with args `["@mstar-harness/cli", "mcp"]`. |
 | Qoder | Install the ZIP as described in [Qoder](#qoder). | The packaged `.qoder-plugin/mcp.json` launches the CLI version matching the ZIP through `npx`. |
@@ -366,7 +384,7 @@ Development evidence is the targeted unit/component/integration evidence for the
 
 Use when you cannot run the CLI or need to mirror the same layout by hand.
 
-Supported targets: `opencode`, `cursor`, `codex`, `zcode`, `omp`, `dsh` (via the two `dsh plugin --profile web add` commands — see [dsh](#dsh) above), `agy`. Kimi uses Kimi TUI `/plugins install` (see [Kimi](#kimi) above). Devin and Qoder use native plugin installation only (see [Devin](#devin) and [Qoder](#qoder)); this CLI has no init or doctor target for either.
+Supported targets: `opencode`, `cursor`, `codex`, `zcode`, `omp`, `dsh` (via the two `dsh plugin --profile web add` commands — see [dsh](#dsh) above), `agy`. Kimi, StepCode, Devin and Qoder use native plugin installation only (see [Kimi](#kimi), [StepCode](#stepcode), [Devin](#devin) and [Qoder](#qoder)); this CLI has no init or doctor target for them.
 
 ### OpenCode
 
@@ -455,6 +473,17 @@ Kimi plugin source in this repository:
 - Runtime skills: `skills/`
 - Plugin commands: `commands/`
 - Host adapter: **`mstar-host`** → `references/host-quirks.md` § `kimi`
+
+### StepCode plugin assets
+
+Install through [StepCode native installation](#stepcode). StepCode plugin source in this repository:
+
+- Manifest: `step.plugin.json` (plugin root is repo root; path arrays for `./skills/`, `./agents/`, `./commands/`; inline MCP launch)
+- Marketplace: `.step-plugin/marketplace.json` (local source `.`)
+- Skills: `skills/` → `/skill:<name>`; PM entry `/skill:pm`
+- Commands: `commands/`
+- Role shells: `agents/` (verify live subagent discovery before binding a role)
+- Host adapter: **`mstar-host`** → `references/host-quirks.md` § `stepcode`
 
 ### Devin plugin assets
 

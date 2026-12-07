@@ -82,9 +82,9 @@ const hostSignals = [
   "invoke_subagent", "define_subagent", "manage_subagents", "ask_question", "update_steps",
   "subagent_type", "question", "task_subagent", "task_agent_batch", "ask", "hub", "subagent",
   "team_task_create", "Agent", "AgentSwarm", "AskUserQuestion", "EnterPlanMode", "TodoWrite", "plan_slash", "goal",
-  "functions.*", "tool_search", "qoder",
+  "functions.*", "tool_search", "qoder", "stepcode",
 ] as const;
-const hostIds = ["opencode", "omp", "pi", "dsh", "cursor", "codex", "kimi", "zcode", "devin", "agy", "qoder"] as const;
+const hostIds = ["opencode", "omp", "pi", "dsh", "cursor", "codex", "kimi", "zcode", "devin", "agy", "qoder", "stepcode"] as const;
 const harnessRepoPath = path.join(os.homedir(), ".mstar", "harness");
 const agentsTemplate = `# AGENTS.md — .agents/ (harness layer)
 

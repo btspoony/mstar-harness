@@ -10,8 +10,12 @@
 import { describe, expect, test } from "bun:test";
 import { detectHost, resolveSkillRoot } from "./host.js";
 
-describe("Qoder host capabilities", () => {
-  test("explicit session identity wins over shared Agent and Task tool shapes", () => {
+describe("explicit host identity", () => {
+  test("StepCode identity wins over shared delegation and planning tool shapes", () => {
+    expect(detectHost(["stepcode", "subagent", "goal"])).toBe("stepcode");
+  });
+
+  test("Qoder identity wins over shared Agent and Task tool shapes", () => {
     expect(detectHost(["qoder", "subagent_type", "Agent", "AskUserQuestion"])).toBe("qoder");
     expect(detectHost(["Agent"])).toBe("zcode");
   });
