@@ -1,9 +1,10 @@
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { GateResult, ValidationResult } from "../../kernel/core.js";
 import { gitProbeTimeoutMs } from "../../kernel/git-probe.js";
+import { shellQuote } from "./worktree.js";
 
 export type DeliveryTreeInput = {
   repo: string;
@@ -29,7 +30,7 @@ const LOCAL_GIT_ENV = [
 const LOCAL_GIT_PREFIXES = ["GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"] as const;
 const REQUIRED_GIT_ENV = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"] as const;
 
-type ProcessTermination = "process-group" | "windows-tree" | "direct-child" | "leader-exited" | "none";
+type ProcessTermination = "process-group" | "direct-child" | "leader-exited" | "none";
 
 type RunResult = {
   status: number | null; signal: string | null; stdout: string; stderr: string;
@@ -51,7 +52,7 @@ function runProcess(file: string, args: readonly string[], cwd: string, timeoutM
     resolve({ status: null, signal: null, stdout: "", stderr: "", timedOut: false, overflowed: false, cancelled: true, cleanupUnknown: false });
     return promise;
   }
-  const child = spawn(file, [...args], { cwd, env, shell, detached: platform !== "win32", stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(file, [...args], { cwd, env, shell, detached: true, stdio: ["ignore", "pipe", "pipe"] });
   let stdout = "";
   let stderr = "";
   let bytes = 0;
@@ -72,20 +73,10 @@ function runProcess(file: string, args: readonly string[], cwd: string, timeoutM
       cleanupUnknown = true;
       return;
     }
-    if (platform === "win32") {
-      try {
-        execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
-        termination = "windows-tree";
-      } catch {
-        termination = child.kill("SIGKILL") ? "direct-child" : "none";
-        cleanupUnknown = true;
-      }
-    } else {
-      try { process.kill(-child.pid, "SIGKILL"); termination = "process-group"; }
-      catch {
-        termination = child.kill("SIGKILL") ? "direct-child" : "none";
-        cleanupUnknown = true;
-      }
+    try { process.kill(-child.pid, "SIGKILL"); termination = "process-group"; }
+    catch {
+      termination = child.kill("SIGKILL") ? "direct-child" : "none";
+      cleanupUnknown = true;
     }
   };
   const finish = (status: number | null, sig: string | null, error?: string): void => {
@@ -96,7 +87,7 @@ function runProcess(file: string, args: readonly string[], cwd: string, timeoutM
     signal?.removeEventListener("abort", onAbort);
     child.stdout?.destroy();
     child.stderr?.destroy();
-    resolve({ status, signal: sig, stdout, stderr, timedOut, overflowed, cancelled, cleanupUnknown, ...(termination === undefined ? {} : { termination }), ...(error === undefined ? {} : { error }), ...(platform !== "win32" && child.pid !== undefined ? { processGroup: child.pid } : {}) });
+    resolve({ status, signal: sig, stdout, stderr, timedOut, overflowed, cancelled, cleanupUnknown, ...(termination === undefined ? {} : { termination }), ...(error === undefined ? {} : { error }), ...(child.pid !== undefined ? { processGroup: child.pid } : {}) });
   };
   const onAbort = (): void => {
     cancelled = true;
@@ -165,15 +156,6 @@ function outputTail(output: string): string {
   const trimmed = output.trim();
   return trimmed.length > OUTPUT_TAIL ? `...${trimmed.slice(-OUTPUT_TAIL)}` : trimmed;
 }
-
-/** Quote a path for a recovery command line; a shell metacharacter must not split it.
- * see packages/engine/src/domains/workflow/worktree.ts (shellQuote)
- */
-function shellQuote(value: string): string {
-  return /^[A-Za-z0-9_@%+,./:=-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
-}
-
-
 
 /** Validate only the delivered PR head tree; intermediate commits are not publication gates. */
 export async function deliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTreeOptions = {}): Promise<GateResult> {
