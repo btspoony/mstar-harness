@@ -100,7 +100,9 @@ function definitions(): readonly CommandDefinition[] {
 
 export function getProcessCommandDefinitions(): readonly CommandDefinition[] { return definitions(); }
 type ProcessReply = { exitCode: number | null; signal: string | null; stdout: string; stderr: string };
-/** A git child exited non-zero: expected setup blockers map this; uncoded faults still classify internal. */
+/** A git child exited non-zero: expected setup blockers map this; uncoded faults still classify internal.
+ * see packages/commands/src/families/process.ts (failure)
+ */
 class GitExitError extends Error {
   constructor(message: string) {
     super(message);

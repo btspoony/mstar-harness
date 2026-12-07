@@ -250,4 +250,3 @@ describe("owned entry closure (/amazing-wish task pack)", () => {
     expect(codesFor(escalationArrow, cardText)).toContain("wish.load.arrow");
   });
 });
-
