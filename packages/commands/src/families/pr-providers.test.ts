@@ -5,7 +5,8 @@ import { join, resolve } from "node:path";
 /**
  * The forge defaults are installed lazily, when a command family's execution
  * half first loads. These probes run each scenario in a fresh process because
- * the registry is a module singleton.
+ * the registry is a module singleton, and each one stays on the PUBLIC PR
+ * family surface: registration, then a command's own outcome.
  */
 const FAMILIES = resolve(import.meta.dir);
 
@@ -38,12 +39,39 @@ console.log(pr.reviewPublisherFor("github") ? "present" : "missing", pr.register
     expect(out).toBe("present true");
   });
 
-  test("a custom github provider registered before first merge-gate load is not overridden", () => {
-    const out = run(`const registry = await import(${JSON.stringify(join(FAMILIES, "pr-providers.ts"))});
-const custom = { resolve: () => { throw new Error("custom"); }, threads: () => { throw new Error("custom"); } };
-registry.registerMergeGateProvider("github", custom);
-await import(${JSON.stringify(join(FAMILIES, "pr.impl.ts"))});
-console.log(registry.mergeGateProviders.get("github") === custom ? "kept" : "overridden");`);
-    expect(out).toBe("kept");
+  test("a custom github provider registered before the first merge-gate load is the one the gate runs", () => {
+    // The override is observable through the command's own outcome: the custom
+    // adapter's head and empty thread set reach the gate's success envelope,
+    // while the built-in GitHub adapter would have called `spawn` (refused by
+    // this fixture) and could not produce that answer.
+    const out = run(`import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+const pr = await import(${JSON.stringify(join(FAMILIES, "pr.ts"))});
+const { registerMergeGateProvider } = await import(${JSON.stringify(join(FAMILIES, "pr-providers.ts"))});
+registerMergeGateProvider("github", {
+  async resolve() { return { ok: true, value: { head: "0123456789abcdef0123456789abcdef01234567", host: "forge.example", owner: "custom-owner", repo: "custom-repo" } }; },
+  async threads() { return { ok: true, value: { threads: [], hasNextPage: false, endCursor: null, readable: true, headRefOid: "0123456789abcdef0123456789abcdef01234567" } }; },
+});
+const cwd = mkdtempSync(join(tmpdir(), "provider-probe-cwd-"));
+const definition = pr.getPrCommandDefinitions().find((entry) => entry.id === "pr.merge-gate");
+const envelope = await definition.execute(
+  { pr: "7", provider: "github", maxPages: "1" },
+  {
+    cwd, controlRoot: join(cwd, ".mstar"),
+    versions: { engine: null, cli: null, plugin: null, host: null, platform: null },
+    signal: new AbortController().signal,
+    effects: {
+      async readInput() { return ""; },
+      async spawn() { throw new Error("the built-in adapter was selected"); },
+      async startDashboard() { throw new Error("unused"); },
+      async openBrowser() { throw new Error("unused"); },
+    },
+  },
+);
+console.log(JSON.stringify({ code: envelope.code, data: envelope.data ?? null }));`);
+    const envelope = JSON.parse(out) as { code: string; data: { mergeAllowed?: boolean; head?: string; total?: number } | null };
+    expect(envelope.code).toBe("pr.merge-gate.ok");
+    expect(envelope.data).toMatchObject({ mergeAllowed: true, head: "0123456789abcdef0123456789abcdef01234567", total: 0 });
   });
 });
