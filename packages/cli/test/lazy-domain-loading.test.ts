@@ -31,8 +31,45 @@ let scratch: string;
 let bundle: string;
 let preload: string;
 let fixtureRoot: string;
+let node: string;
 
-/** Prefix every domain entry with a marker the preload collects on load. */
+/**
+ * see packages/cli/package.json (engines.node) — the published CLI is a Node
+ * program, and `bun test`'s own `process.execPath` is Bun, so the runtime is
+ * resolved explicitly: `MSTAR_NODE_BINARY` when a lane pins one, else `node`
+ * from PATH. A runtime below the declared floor fails here by name instead of
+ * testing the bundle under a runtime the package does not support.
+ */
+function resolveNodeBinary(): string {
+  const manifest = JSON.parse(readFileSync(join(CLI_ROOT, "package.json"), "utf8")) as { engines?: { node?: string } };
+  const declared = manifest.engines?.node ?? "";
+  const floor = /^>=\s*(\d+)\.(\d+)\.(\d+)$/.exec(declared.trim());
+  if (floor === null) {
+    throw new Error(`packages/cli/package.json declares an unreadable engines.node (${JSON.stringify(declared)}); state the floor as ">=<major>.<minor>.<patch>"`);
+  }
+  const binary = process.env.MSTAR_NODE_BINARY ?? "node";
+  let reported: string;
+  try {
+    reported = execFileSync(binary, ["--version"], { encoding: "utf8" }).trim();
+  } catch {
+    throw new Error(`the CLI bundle runs on Node ${declared}; "${binary}" could not be executed — install Node ${declared}, or set MSTAR_NODE_BINARY to a Node executable`);
+  }
+  const actual = /^v(\d+)\.(\d+)\.(\d+)/.exec(reported);
+  if (actual === null || !meetsFloor(actual, floor)) {
+    throw new Error(`"${binary}" reports ${reported}, below the declared engines.node ${declared}; run this suite with Node ${declared}, or set MSTAR_NODE_BINARY to a Node ${declared} executable`);
+  }
+  return binary;
+}
+
+function meetsFloor(actual: RegExpExecArray, floor: RegExpExecArray): boolean {
+  for (let position = 1; position <= 3; position += 1) {
+    const seen = Number(actual[position]);
+    const required = Number(floor[position]);
+    if (seen !== required) return seen > required;
+  }
+  return true;
+}
+
 const domainMarks: Bun.BunPlugin = {
   name: "mstar-domain-marks",
   setup(build) {
@@ -59,7 +96,7 @@ async function buildInstrumentedCli(outDir: string): Promise<string> {
 }
 
 function runCli(args: readonly string[], cwd: string, trace: string): Run {
-  const proc = Bun.spawnSync([process.execPath, "--import", preload, bundle, ...args], {
+  const proc = Bun.spawnSync([node, "--import", preload, bundle, ...args], {
     cwd,
     env: cliEnv({ MSTAR_DOMAIN_TRACE: trace }),
     stdout: "pipe",
@@ -70,7 +107,6 @@ function runCli(args: readonly string[], cwd: string, trace: string): Run {
   return { exitCode: proc.exitCode, stdout: proc.stdout.toString(), stderr: proc.stderr.toString(), marks };
 }
 
-/** A real Git main worktree with an initialized, settled harness store. */
 async function makeFixtureHarness(): Promise<string> {
   const root = mkdtempSync(join(tmpdir(), "mstar-lazy-domains-"));
   execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root });
@@ -80,12 +116,14 @@ async function makeFixtureHarness(): Promise<string> {
   mkdirSync(harness, { recursive: true });
   (await initializeStore({ harnessDir: harness })).close();
   await ensureCollaborationAuthority({ harnessDir: harness });
-  // A registered CLI reads the store query-only: settle the just-closed writer first.
+  // see packages/cli/test/command-adapter.test.ts (cliHarness): a registered CLI reads
+  // the store query-only, so settle the just-closed writer first.
   (await openStore({ harnessDir: harness }, "read")).close();
   return root;
 }
 
 beforeAll(async () => {
+  node = resolveNodeBinary();
   scratch = mkdtempSync(join(tmpdir(), "mstar-lazy-cli-"));
   preload = join(scratch, "mark.mjs");
   writeFileSync(
@@ -129,9 +167,10 @@ describe("built CLI domain initialization", () => {
   });
 
   test("the probe records a real domain initialization for a family that needs one", () => {
-    // Positive controls: both runs must see the marker, so an uninitialized
-    // marker (or a filter that stopped matching) fails here instead of making
-    // the isolation assertion vacuous.
+    // see packages/commands/src/lazy.ts (commandFamilyLoaders): a family that
+    // executes must record its domain, so an uninitialized marker (or a filter
+    // that stopped matching) fails here instead of making the isolation
+    // assertion vacuous.
     const workflowTrace = tracePath();
     runCli(["plan", "--help"], fixtureRoot, workflowTrace);
     expect(readFileSync(workflowTrace, "utf8")).toContain("workflow\n");
