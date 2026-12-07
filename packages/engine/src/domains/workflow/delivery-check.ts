@@ -199,6 +199,7 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
   const timeoutMs = opts.timeoutMs ?? 600_000;
   const signal = opts.signal;
   const cancelled = (): ValidationResult => violation("worktree.delivery.cancelled", "the final-tree delivery check was cancelled", "Rerun the final-tree check when the invocation is not being cancelled.");
+  if (signal?.aborted) return gate([cancelled()]);
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_TIMER_MS) {
     return gate([violation("worktree.delivery.options-invalid", `timeoutMs ${JSON.stringify(opts.timeoutMs ?? null)} is outside 1..${MAX_TIMER_MS}`, `Pass timeoutMs as an integer from 1 to ${MAX_TIMER_MS}.`)]);
   }
@@ -213,7 +214,6 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
   if (testCommand.trim() === "" || testCommand.includes("\u0000")) {
     return gate([violation("worktree.delivery.test-command-invalid", "testCommand is empty or contains NUL", "Pass one shell command that installs dependencies, builds, and runs the scoped tests for the final PR tree.")]);
   }
-  if (signal?.aborted) return gate([cancelled()]);
   const gitPath = opts.gitPath ?? "git";
   const env = await resolveGitEnv(gitPath, repo, signal);
   if (env === null) return gate([signal?.aborted ? cancelled() : violation("worktree.delivery.env-unresolved", "cannot resolve a complete repository-local Git environment", "Use a supported Git that reports git rev-parse --local-env-vars completely, then rerun.")]);

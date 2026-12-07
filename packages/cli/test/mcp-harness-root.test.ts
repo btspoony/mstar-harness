@@ -1948,7 +1948,10 @@ describe("MCP worktree check final PR tree", () => {
     const instrumented: CommandDefinition = {
       ...definition,
       execute: async (input, context) => {
-        const envelope = await definition.execute(input, context);
+        const cancellation = new AbortController();
+        const pending = definition.execute(input, { ...context, signal: cancellation.signal });
+        cancellation.abort();
+        const envelope = await pending;
         captured.resolve(envelope);
         return envelope;
       },
@@ -1956,7 +1959,6 @@ describe("MCP worktree check final PR tree", () => {
     const server = new McpServer({ name: "delivery-check-cancel-server", version: "1.0.0" });
     const client = new Client({ name: "delivery-check-cancel-client", version: "1.0.0" });
     const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
-    const controller = new AbortController();
     try {
       registerMcpCommands(server, [instrumented], createContextResolver());
       await server.connect(serverEnd);
@@ -1967,8 +1969,7 @@ describe("MCP worktree check final PR tree", () => {
           harness: fixture.harness,
           deliveryCheck: { repo: fixture.repo, head: "HEAD", testCommand: "sleep 30" },
         }),
-      }, { signal: controller.signal });
-      controller.abort();
+      });
       await pending.catch(() => undefined);
       expect(await captured.promise).toMatchObject({ status: "refused", code: "worktree.delivery.cancelled" });
       const worktrees = execFileSync("git", ["worktree", "list", "--porcelain"], { cwd: fixture.repo, encoding: "utf8" })
