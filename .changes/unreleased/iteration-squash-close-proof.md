@@ -1,6 +1,6 @@
 ---
 category: Added
-packages: root
+packages: root, engine
 ---
 
 - Iteration terminal close now accepts a provider squash merge when a **non-merge commit on the target branch's first-parent line** after the delivery/target fork carries the delivery tip's exact Git tree. Side-branch snapshots and merge commit trees do not qualify; the proof stays local and read-only, and needs no new evidence member or layer-ref rewrite.
