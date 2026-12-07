@@ -48,10 +48,13 @@ The four self-navigation rules and the rejection of prose-derived recovery are r
 | Envelope and navigation types | `packages/commands/src/types.ts` |
 | Envelope construction and validation | `packages/commands/src/envelope.ts` |
 | Command definitions and unexpected-failure classification | `packages/commands/src/definitions.ts` |
-| Failure taxonomy | `packages/engine/src/kernel/error-taxonomy.ts`, re-exported by `packages/engine/src/error-taxonomy.ts` and the engine entry point |
-| Commit-state vocabulary | `packages/engine/src/recovery-intent.ts` |
+| Failure taxonomy | `packages/engine/src/kernel/error-taxonomy.ts`, exported through `@mstar-harness/engine/kernel` |
+| Commit-state vocabulary | `packages/engine/src/kernel/recovery-intent.ts` |
+| Command admission and execution | `packages/commands/src/admission.ts` |
+| Lazy family catalogue and loaders | `packages/commands/src/lazy.ts` |
 | CLI/MCP projections | `packages/cli/src/command-adapter.ts`, `packages/cli/src/mcp/outcome.ts` |
 | Plan/workflow navigation producers | `packages/commands/src/families/plan.ts`, `packages/commands/src/families/workflow.ts` |
+| Plan/workflow execution half | `packages/commands/src/families/workflow.impl.ts` |
 | Grammar and fixture execution evidence | `scripts/lint-refusal-quality.ts`, `packages/cli/src/discovery-walkthrough.test.ts` |
 
 ## Change obligations

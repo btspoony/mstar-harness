@@ -427,15 +427,10 @@ function findApplicationIssueTransitiveViolations(
 }
 
 function scanRootBarrelImports(repoRoot: string): RootBarrelFinding[] {
-  const roots = ["packages", "scripts", "hooks"];
+  const roots = ["packages", "scripts", "hooks", ".qoder-plugin"];
   const files: string[] = [];
   for (const dir of roots) {
-    collectFiles(
-      join(repoRoot, dir),
-      repoRoot,
-      (relPosix) => isCodeFile(relPosix) && !relPosix.startsWith("packages/engine/src/"),
-      files,
-    );
+    collectFiles(join(repoRoot, dir), repoRoot, isCodeFile, files);
   }
   const findings: RootBarrelFinding[] = [];
   for (const relFile of files) {
@@ -575,6 +570,11 @@ export function analyzeEngineDeps(repoRoot: string): EngineDepsReport {
 
   const rootBarrelImports = scanRootBarrelImports(repoRoot);
   for (const finding of rootBarrelImports) {
+    // see docs/specs/architecture/overview.md — the graph pass owns production
+    // engine files; this scan owns every file that pass skips.
+    if (finding.file.startsWith("packages/engine/src/") && knownFiles.has(finding.file.slice("packages/engine/src/".length))) {
+      continue;
+    }
     const barrelViolation: DepViolation = {
       kind: "root-barrel-import",
       file: finding.file,

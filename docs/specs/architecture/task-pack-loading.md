@@ -77,7 +77,7 @@ The task-pack direction and its rejected alternatives are recorded in [the zero-
 | Reusable prompt detail | `skills/mstar-wish/references/wish-prompt.md` |
 | Per-skill line budgets | `scripts/skill-budgets.manifest.json` |
 | Closure graph and scenario checks | `scripts/skill-eval/closure.test.ts` |
-| Standalone load-order registration and checks | `packages/engine/src/roles.ts`, `packages/engine/test/roles.test.ts` |
+| Standalone load-order registration and checks | `packages/engine/src/domains/lint/roles.ts`, `packages/engine/test/roles.test.ts` |
 | Authoritative entry/loading contract | `skills/mstar-harness-core/references/entry-contract.md`, `skills/mstar-harness-core/SKILL.md`, `skills/mstar-roles/SKILL.md` |
 
 ## Change obligations

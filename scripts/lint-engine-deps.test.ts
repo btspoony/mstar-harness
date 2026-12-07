@@ -220,7 +220,7 @@ describe("analyzeEngineDeps — layer rules and SCC detection", () => {
     );
   });
 
-  test("skips packages/engine/src in scanRootBarrelImports and tracks @mstar-harness/engine/src/audit", () => {
+  test("scans production engine files too while the graph pass owns their violation", () => {
     withTempRepo(
       {
         "packages/engine/src/kernel/bad.ts": 'import { x } from "@mstar-harness/engine"; export const y = x;\n',
@@ -234,6 +234,7 @@ describe("analyzeEngineDeps — layer rules and SCC detection", () => {
         expect(staged.rootBarrelImports.map((r) => [r.file, r.specifier]).sort()).toEqual([
           ["packages/cli/src/main.ts", "@mstar-harness/engine"],
           ["packages/commands/src/cmd.ts", "@mstar-harness/engine/src/audit"],
+          ["packages/engine/src/kernel/bad.ts", "@mstar-harness/engine"],
         ]);
 
         expect(staged.violations.filter((v) => v.kind === "root-barrel-import")).toHaveLength(2);
@@ -350,11 +351,12 @@ describe("analyzeEngineDeps — layer rules and SCC detection", () => {
         "scripts/skill-eval/closure.test.ts": 'import { core } from "@mstar-harness/engine"; export { core };\n',
         "scripts/lint-refusal-quality.ts": 'import { core } from "@mstar-harness/engine"; export { core };\n',
         "scripts/lint-help-reachability.ts": 'import { core } from "@mstar-harness/engine"; export { core };\n',
+        ".qoder-plugin/hooks/session-context.mjs": 'import { core } from "@mstar-harness/engine"; export { core };\n',
       },
       (root) => {
         const reservedOnly = analyzeEngineDeps(root);
         expect(reservedOnly.ok).toBe(false);
-        expect(reservedOnly.violations.filter((v) => v.kind === "root-barrel-import")).toHaveLength(11);
+        expect(reservedOnly.violations.filter((v) => v.kind === "root-barrel-import")).toHaveLength(12);
       },
     );
 
@@ -388,14 +390,37 @@ describe("analyzeEngineDeps — layer rules and SCC detection", () => {
         "packages/engine/src/kernel/core.ts": "export const core = 1;\n",
         "packages/engine/test/domain-isolation.test.ts":
           'import { core } from "../src/index.js"; export const c = core;\n',
+        "packages/engine/src/application/issue.test.ts":
+          'import { core } from "../index.js"; export const c = core;\n',
         "packages/ui/src/view.ts": 'import { core } from "../../engine/src/index.js"; export const v = core;\n',
       },
       (root) => {
         const report = analyzeEngineDeps(root);
-        expect(report.rootBarrelImports.map((r) => r.file)).toEqual(["packages/engine/test/domain-isolation.test.ts", "packages/ui/src/view.ts"]);
-        expect(report.violations.filter((v) => v.kind === "root-barrel-import").map((v) => v.file)).toEqual([
+        expect(report.rootBarrelImports.map((r) => r.file)).toEqual([
+          "packages/engine/src/application/issue.test.ts",
           "packages/engine/test/domain-isolation.test.ts",
           "packages/ui/src/view.ts",
+        ]);
+        expect(report.violations.filter((v) => v.kind === "root-barrel-import").map((v) => v.file)).toEqual([
+          "packages/engine/src/application/issue.test.ts",
+          "packages/engine/test/domain-isolation.test.ts",
+          "packages/ui/src/view.ts",
+        ]);
+        expect(report.engineFileCount).toBe(1);
+      },
+    );
+  });
+
+  test("rejects a retired audit import in a colocated engine test", () => {
+    withTempRepo(
+      {
+        "packages/engine/src/kernel/core.ts": "export const core = 1;\n",
+        "packages/engine/src/kernel/core.test.ts": 'import { core } from "@mstar-harness/engine/src/audit"; export const c = core;\n',
+      },
+      (root) => {
+        const report = analyzeEngineDeps(root);
+        expect(report.violations.filter((v) => v.kind === "root-barrel-import").map((v) => [v.file, v.specifier])).toEqual([
+          ["packages/engine/src/kernel/core.test.ts", "@mstar-harness/engine/src/audit"],
         ]);
       },
     );
