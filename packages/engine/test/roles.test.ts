@@ -616,6 +616,79 @@ describe("lintLoadOrder", () => {
     expect(result.violations).toHaveLength(1);
     expect(result.violations[0]?.message).toContain("mstar-bad");
   });
+
+ // --- bounded-boot exception: the registered standalone task pack ------
+ // see skills/mstar-harness-core/references/entry-contract.md
+
+  const STANDALONE_PACK =
+    "## Load Order\n\n" +
+    "- Standalone task pack: lifecycle or authorization needs are an escalation \u2014 stop and hand off to the lead entry.\n" +
+    "- Closure: `skill=mstar-wish; unconditional=SKILL.md; excluded=mstar-harness-core+mstar-roles+mstar-host`\n";
+
+  test("standalone task pack: the registered skill with a matching closure, excluded core and handoff passes", () => {
+    const result = lintLoadOrder({ "mstar-wish": STANDALONE_PACK });
+    expect(result.ok).toBe(true);
+    expect(result.violations).toEqual([]);
+  });
+
+  test("negative: an unregistered topic copying the marker and closure shape still needs core-first", () => {
+    const result = lintLoadOrder({ "mstar-other-pack": STANDALONE_PACK });
+    expect(result.ok).toBe(false);
+    expect(violationsOf(result)).toEqual(["roles.loadorder.standalone.unregistered"]);
+  });
+
+  test("negative: a standalone pack naming core as a prerequisite still fails core-first", () => {
+    const conditional = STANDALONE_PACK.replace(
+      "excluded=mstar-harness-core+mstar-roles+mstar-host",
+      "mstar-harness-core opens for lifecycle work",
+    );
+    expect(conditional).not.toBe(STANDALONE_PACK);
+    const result = lintLoadOrder({ "mstar-wish": conditional });
+    expect(result.ok).toBe(false);
+    expect(violationsOf(result)).toContain("roles.loadorder.standalone.missing");
+  });
+
+  test("negative: a closure target naming another skill fails the registered pack", () => {
+    const mismatched = STANDALONE_PACK.replace("skill=mstar-wish", "skill=mstar-other");
+    expect(mismatched).not.toBe(STANDALONE_PACK);
+    const result = lintLoadOrder({ "mstar-wish": mismatched });
+    expect(result.ok).toBe(false);
+    expect(violationsOf(result)).toEqual(["roles.loadorder.standalone.missing"]);
+  });
+
+  test("negative: a standalone pack without the explicit stop-and-handoff declaration fails", () => {
+    const noHandoff = STANDALONE_PACK.replace(" \u2014 stop and hand off to the lead entry", "");
+    expect(noHandoff).not.toBe(STANDALONE_PACK);
+    const result = lintLoadOrder({ "mstar-wish": noHandoff });
+    expect(result.ok).toBe(false);
+    expect(violationsOf(result)).toEqual(["roles.loadorder.standalone.missing"]);
+  });
+
+  test("negative: an in-pack escalation load contradicts the stop-and-handoff declaration", () => {
+    const contradictory = `${STANDALONE_PACK}- On escalation load \`mstar-harness-core\` for lifecycle work.\n`;
+    const result = lintLoadOrder({ "mstar-wish": contradictory });
+    expect(result.ok).toBe(false);
+    expect(violationsOf(result)).toEqual(["roles.loadorder.standalone.contradiction"]);
+  });
+
+  test("negative: a same-line escalation load after the closure backtick still contradicts", () => {
+    const sameLine = STANDALONE_PACK.replace(
+      "excluded=mstar-harness-core+mstar-roles+mstar-host`\n",
+      "excluded=mstar-harness-core+mstar-roles+mstar-host` On escalation load `mstar-harness-core`.\n",
+    );
+    expect(sameLine).not.toBe(STANDALONE_PACK);
+    const result = lintLoadOrder({ "mstar-wish": sameLine });
+    expect(result.ok).toBe(false);
+    expect(violationsOf(result)).toEqual(["roles.loadorder.standalone.contradiction"]);
+  });
+
+  test("negative: a pack-shaped closure without the explicit marker does not buy the exemption", () => {
+    const unmarked = STANDALONE_PACK.replace("Standalone task pack: ", "");
+    expect(unmarked).not.toBe(STANDALONE_PACK);
+    const result = lintLoadOrder({ "mstar-wish": unmarked });
+    expect(result.ok).toBe(false);
+    expect(violationsOf(result)).toEqual(["roles.loadorder.standalone.missing"]);
+  });
 });
 
 // ---------------------------------------------------------------------------
