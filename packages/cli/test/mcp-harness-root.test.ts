@@ -1977,11 +1977,11 @@ function processAlive(pid: number): boolean {
   }
 }
 
-async function settleWithin<T>(promise: Promise<T>, timeoutMs: number): Promise<T | undefined> {
-  const { promise: timeout, resolve } = Promise.withResolvers<undefined>();
-  const timer = setTimeout(resolve, timeoutMs);
+async function settleWithin<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  const timeout = Promise.withResolvers<never>();
+  const timer = setTimeout(() => timeout.reject(new Error(`${label} did not settle within ${timeoutMs}ms`)), timeoutMs);
   try {
-    return await Promise.race([promise, timeout]);
+    return await Promise.race([promise, timeout.promise]);
   } finally {
     clearTimeout(timer);
   }
@@ -2013,6 +2013,7 @@ describe("MCP worktree check final PR tree", () => {
 
   test("a cancelled MCP request stops an in-flight worktree add, returns worktree.delivery.cancelled and removes its checkout", async () => {
     const deadlineMs = 5_000;
+    const commandJoinMs = 30_000;
     const root = mkdtempSync(path.join(os.tmpdir(), "mcp-delivery-check-cancel-"));
     roots.push(root);
     const fixture = deliveryCheckFixture(root);
@@ -2021,6 +2022,7 @@ describe("MCP worktree check final PR tree", () => {
     if (definition === undefined) throw new Error("missing command: worktree.check");
     const captured = Promise.withResolvers<CommandEnvelope>();
     captured.promise.catch(() => undefined);
+    let commandStarted = false;
     let requestSignal: AbortSignal | undefined;
     let abortedAtEntry = false;
     let finished = false;
@@ -2029,6 +2031,7 @@ describe("MCP worktree check final PR tree", () => {
     const instrumented: CommandDefinition = {
       ...definition,
       execute: async (input, context) => {
+        commandStarted = true;
         requestSignal = context.signal;
         abortedAtEntry = context.signal.aborted;
         try {
@@ -2050,12 +2053,15 @@ describe("MCP worktree check final PR tree", () => {
     const previousPath = process.env.PATH;
     process.env.PATH = `${hold.bin}${path.delimiter}${previousPath ?? ""}`;
     let checkout: string | undefined;
+    let wrapperPid: number | undefined;
+    let requestSettled: Promise<string> | undefined;
+    let failure: unknown;
     try {
       registerMcpCommands(server, [instrumented], createContextResolver());
       await server.connect(serverEnd);
       await client.connect(clientEnd);
       let requestRejected = false;
-      const requestSettled = client.callTool({
+      requestSettled = client.callTool({
         name: "mstar_worktree",
         arguments: withAction("worktree.check", {
           harness: fixture.harness,
@@ -2070,7 +2076,7 @@ describe("MCP worktree check final PR tree", () => {
       );
       await waitForPath(hold.ready, requestSettled, deadlineMs);
       checkout = readFileSync(hold.checkout, "utf8").trim();
-      const wrapperPid = Number(readFileSync(hold.pid, "utf8"));
+      wrapperPid = Number(readFileSync(hold.pid, "utf8"));
       expect(abortedAtEntry).toBe(false);
       expect(finished).toBe(false);
       cancellation.abort();
@@ -2087,9 +2093,35 @@ describe("MCP worktree check final PR tree", () => {
         .split("\n").filter((line) => line.startsWith("worktree "));
       expect(worktrees).toHaveLength(1);
       expect(realpathSync(worktrees[0]!.slice("worktree ".length))).toBe(fixture.repo);
-    } finally {
+    } catch (error) {
+      failure = error;
+    }
+    let teardownFailure: unknown;
+    try {
+      if (!cancellation.signal.aborted) cancellation.abort();
       writeFileSync(hold.release, "release\n");
-      await settleWithin(captured.promise.catch(() => undefined), 2_000);
+      try {
+        if (commandStarted) {
+          await settleWithin(captured.promise.catch(() => undefined), commandJoinMs, "the cancellation command");
+        } else if (requestSettled !== undefined) {
+          await settleWithin(requestSettled, deadlineMs, "the MCP request before the command started");
+          if (commandStarted) await settleWithin(captured.promise.catch(() => undefined), commandJoinMs, "the cancellation command");
+        }
+      } catch (error) {
+        teardownFailure = error;
+      }
+      if (wrapperPid !== undefined && processAlive(wrapperPid)) {
+        // see packages/cli/src/mcp/register.ts (registerMcpCommands): the fixture-owned
+        // wrapper cannot outlive a teardown that already recorded an unsettled command.
+        try {
+          process.kill(-wrapperPid, "SIGKILL");
+        } catch {
+          try {
+            process.kill(wrapperPid, "SIGKILL");
+          } catch {}
+        }
+      }
+      if (checkout === undefined && existsSync(hold.checkout)) checkout = readFileSync(hold.checkout, "utf8").trim();
       // shortcut: best-effort teardown after the assertion phase; upgrade: make
       // fallback cleanup assertion-checked when the engine exposes a teardown receipt.
       if (checkout !== undefined) {
@@ -2104,6 +2136,15 @@ describe("MCP worktree check final PR tree", () => {
       else process.env.PATH = previousPath;
       await client.close();
       await server.close();
+    } catch (error) {
+      teardownFailure = teardownFailure === undefined
+        ? error
+        : new AggregateError([teardownFailure, error], "the cancellation fixture teardown failed");
     }
-  }, 20_000);
+    if (failure !== undefined && teardownFailure !== undefined) {
+      throw new AggregateError([failure, teardownFailure], "the cancellation fixture failed and its teardown did not settle");
+    }
+    if (failure !== undefined) throw failure;
+    if (teardownFailure !== undefined) throw teardownFailure;
+  }, 60_000);
 });
