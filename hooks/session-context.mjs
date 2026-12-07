@@ -12,47 +12,23 @@ var __esm = (fn, res, err) => () => {
   return res;
 };
 
-// packages/engine/dist/engine.js
+// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/chunks/index-skxge26q.js
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { execFileSync as execFileSync2 } from "node:child_process";
-import { realpathSync as realpathSync2 } from "node:fs";
-import { basename as basename2, dirname as dirname4, join as join5, resolve as resolve4 } from "node:path";
+import { execFileSync, spawnSync } from "node:child_process";
+import { closeSync, fstatSync, openSync, realpathSync as realpathSync2, unlinkSync as unlinkSync2 } from "node:fs";
+import { basename as basename3, dirname as dirname4, join as join4, resolve as resolve4 } from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { basename as basename3, dirname as dirname6, isAbsolute as isAbsolute3, join as join7, resolve as resolve6 } from "node:path";
-import { existsSync as existsSync3, mkdtempSync, realpathSync as realpathSync4, rmdirSync, statSync as statSync3 } from "node:fs";
-import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
-import { existsSync as existsSync9, readFileSync as readFileSync11, readdirSync as readdirSync4, realpathSync as realpathSync6 } from "node:fs";
-import { dirname as dirname15, join as join15, resolve as resolve13, sep as sep5 } from "node:path";
-import { existsSync as existsSync10, mkdirSync as mkdirSync5, readdirSync as readdirSync6, readFileSync as readFileSync12, realpathSync as realpathSync7, statSync as statSync6, writeFileSync as writeFileSync5 } from "node:fs";
-import { execFileSync as execFileSync5 } from "node:child_process";
-import { basename as basename8, dirname as dirname16, isAbsolute as isAbsolute8, join as join17, relative as relative5, resolve as resolve14 } from "node:path";
-import { basename as basename9, isAbsolute as isAbsolute10, join as join19, relative as relative6, resolve as resolve15, sep as sep7 } from "node:path";
-import { closeSync as closeSync4, existsSync as existsSync13, fstatSync as fstatSync2, openSync as openSync4, readFileSync as readFileSync15, readdirSync as readdirSync7, statSync as statSync9, unlinkSync as unlinkSync4 } from "node:fs";
-import { dirname as dirname17, isAbsolute as isAbsolute12, join as join21, resolve as resolve17, sep as sep9 } from "node:path";
-import { createRequire as createRequire2 } from "node:module";
-import { setTimeout as sleep } from "node:timers/promises";
-import { closeSync as closeSync5, existsSync as existsSync14, fstatSync as fstatSync3, fsyncSync as fsyncSync3, linkSync as linkSync3, lstatSync as lstatSync5, openSync as openSync5, readSync, statSync as statSync10, unlinkSync as unlinkSync5 } from "node:fs";
-import { basename as basename10, dirname as dirname18, join as join22, resolve as resolve18, sep as sep10 } from "node:path";
-function __exportSetter(name, newValue) {
-  this[name] = __returnValue.bind(null, newValue);
-}
-function readJson(filePath) {
-  if (!existsSync(filePath))
-    return {};
-  const content = readFileSync(filePath, "utf8").trim();
-  if (!content)
-    return {};
-  try {
-    return JSON.parse(content);
-  } catch (error) {
-    throw new Error(`Invalid JSON in ${filePath}: ${error.message}`);
-  }
-}
+import { basename as basename2, dirname as dirname3, isAbsolute as isAbsolute2, join as join3, resolve as resolve3 } from "node:path";
+import { execFileSync as execFileSync2 } from "node:child_process";
+import { existsSync as existsSync3, mkdirSync as mkdirSync2, readdirSync as readdirSync2, readFileSync as readFileSync4, realpathSync as realpathSync3, statSync as statSync2 } from "node:fs";
+import { basename as basename4, dirname as dirname5, isAbsolute as isAbsolute3, join as join6, relative as relative2, resolve as resolve5 } from "node:path";
 function findRootPackageJson(startDir) {
-  let dir = startDir;
+  let dir = resolve(startDir);
   for (;; ) {
+    if (basename(dir) === "node_modules")
+      return null;
     const candidate = resolve(dir, "package.json");
     try {
       const pkg = JSON.parse(readFileSync(candidate, "utf8"));
@@ -60,28 +36,30 @@ function findRootPackageJson(startDir) {
         return candidate;
     } catch {}
     const parent = dirname(dir);
-    if (parent === dir)
+    if (parent === dir || basename(parent) === "node_modules")
       return null;
     dir = parent;
   }
 }
-function warnUncheckableNodeFloor() {
+function warnUncheckableNodeFloor2() {
   process.stderr.write("mstar: the runtime version floor is uncheckable in this layout - no visible manifest declares `engines.node`, " + "so the Node version is not compared (the native node:sqlite capability check still applies). " + "Recovery: run this from an installed package or a full checkout so the manifest that declares the floor is reachable " + "(`npm i -g @mstar-harness/cli` for the CLI; the harness checkout, not a copied bundle, for a hook entrypoint).\n");
 }
-function readDeclaredNodeFloor() {
-  const moduleDir = dirname(fileURLToPath(import.meta.url));
-  const root = findRootPackageJson(moduleDir);
+function declaredNodeFloorFrom2(moduleDir) {
   const candidates = [];
-  let dir = moduleDir;
+  let dir = resolve(moduleDir);
   for (let depth = 0;depth < 6; depth += 1) {
-    candidates.push(join(dir, "..", "package.json"), join(dir, "package.json"));
+    if (basename(dir) === "node_modules")
+      break;
+    candidates.push(join(dir, "package.json"));
     if (depth === 1)
       candidates.push(join(dir, "packages", "engine", "package.json"));
     const parent = dirname(dir);
-    if (parent === dir)
+    if (parent === dir || basename(parent) === "node_modules")
       break;
+    candidates.push(join(parent, "package.json"));
     dir = parent;
   }
+  const root = findRootPackageJson(moduleDir);
   if (root !== null)
     candidates.push(root);
   for (const manifestPath of [...new Set(candidates)]) {
@@ -107,208 +85,196 @@ function readDeclaredNodeFloor() {
   }
   return null;
 }
-function gitProbeTimeoutMs() {
-  const raw = process.env.MSTAR_GIT_PROBE_TIMEOUT_MS;
-  if (raw === undefined || raw.trim() === "")
-    return DEFAULT_PROBE_TIMEOUT_MS;
-  const parsed = Number(raw);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_PROBE_TIMEOUT_MS;
+function readDeclaredNodeFloor2() {
+  return declaredNodeFloorFrom2(dirname(fileURLToPath(import.meta.url)));
 }
-function probeEnv() {
-  return { ...process.env, LC_ALL: "C", LANG: "C" };
-}
-function stderrOf(error) {
-  if (typeof error === "object" && error !== null && "stderr" in error) {
-    const stderr = error.stderr;
-    if (typeof stderr === "string")
-      return stderr;
-    if (stderr instanceof Uint8Array)
-      return Buffer.from(stderr).toString("utf8");
+function compareVersions2(a, b) {
+  const pa = a.split(".").map((s) => Number.parseInt(s, 10) || 0);
+  const pb = b.split(".").map((s) => Number.parseInt(s, 10) || 0);
+  for (let i = 0;i < Math.max(pa.length, pb.length); i++) {
+    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (diff !== 0)
+      return diff < 0 ? -1 : 1;
   }
-  return "";
+  return 0;
 }
-function exitStatusOf(error) {
-  if (typeof error === "object" && error !== null && "status" in error) {
-    const status = error.status;
-    return typeof status === "number" ? status : undefined;
-  }
-  return;
-}
-function realpathOrResolve(target) {
-  try {
-    return realpathSync2(target);
-  } catch {
-    return resolve4(target);
-  }
-}
-function parseWorktreeList(out) {
-  const tokens = out.split("\x00");
-  const first = tokens.findIndex((t) => t.startsWith("worktree "));
-  if (first === -1)
-    return null;
-  const rawPath = tokens[first].slice("worktree ".length);
-  if (rawPath.trim() === "")
-    return null;
-  let branch = null;
-  let detached = false;
-  for (let i = first + 1;i < tokens.length; i++) {
-    const token = tokens[i];
-    if (token.startsWith("worktree "))
-      break;
-    if (token === "bare")
-      return null;
-    if (token === "detached")
-      detached = true;
-    else if (token.startsWith("branch ")) {
-      const ref = token.slice("branch ".length).trim();
-      branch = ref === "" ? null : ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : ref;
+function parseMstarc2(text) {
+  let section = null;
+  const out = {};
+  const linear = {};
+  const linearMapping = {};
+  const collaboration = {};
+  let collaborationConfigured = false;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line === "" || line.startsWith("#") || line.startsWith(";"))
+      continue;
+    const header = /^\[([^\]]+)\]$/.exec(line);
+    if (header !== null) {
+      section = header[1].trim();
+      continue;
     }
-  }
-  if (detached)
-    branch = "";
-  return { root: realpathOrResolve(rawPath), branch };
-}
-function worktreeList(startDir, opts = {}) {
-  try {
-    const out = execFileSync2(opts.gitPath ?? "git", ["-C", startDir, "worktree", "list", "--porcelain", "-z"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: opts.timeoutMs ?? gitProbeTimeoutMs(),
-      env: probeEnv()
-    });
-    return parseWorktreeList(out);
-  } catch {
-    return null;
-  }
-}
-function mainWorktreeRoot(startDir, opts = {}) {
-  return worktreeList(startDir, opts)?.root ?? null;
-}
-function checkoutRootOrFailure(startDir, opts = {}) {
-  try {
-    const out = execFileSync2(opts.gitPath ?? "git", ["-C", startDir, "rev-parse", "--show-toplevel"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: opts.timeoutMs ?? gitProbeTimeoutMs(),
-      env: probeEnv()
-    }).trim();
-    if (out === "")
-      return { root: null, failed: false };
-    try {
-      return { root: realpathSync2(out), failed: false };
-    } catch {
-      return { root: null, failed: false };
+    if (section === LINEAR_SECTION2 || section === LINEAR_MAPPING_SECTION2) {
+      const eq = line.indexOf("=");
+      if (eq === -1)
+        continue;
+      const key = line.slice(0, eq).trim();
+      const value = line.slice(eq + 1).trim();
+      if (key === "" || value === "")
+        continue;
+      (section === LINEAR_SECTION2 ? linear : linearMapping)[key] = value;
+      continue;
     }
-  } catch (error) {
-    const notARepository = exitStatusOf(error) === 128 && /not a git repository/i.test(stderrOf(error));
-    return { root: null, failed: !notARepository };
+    if (section === COLLABORATION_SECTION2) {
+      const eq = line.indexOf("=");
+      if (eq === -1)
+        continue;
+      const key = line.slice(0, eq).trim();
+      const value = line.slice(eq + 1).trim();
+      if (key === "mode") {
+        collaboration.mode = value;
+        collaborationConfigured = true;
+      } else if (key === "repo_id") {
+        collaboration.repoId = value;
+        collaborationConfigured = true;
+      }
+      continue;
+    }
+    if (section !== MSTARC_SECTION2)
+      continue;
+    const eq = line.indexOf("=");
+    if (eq === -1)
+      continue;
+    const field = CONFIG_KEYS[line.slice(0, eq).trim()];
+    if (field === undefined)
+      continue;
+    const value = line.slice(eq + 1).trim();
+    if (value === "") {
+      if (field === "jevMode" || field === "jevTransport")
+        delete out[field];
+      continue;
+    }
+    if (field === "enforcement" && value !== "hard" && value !== "soft")
+      continue;
+    out[field] = value;
   }
+  if (Object.keys(linear).length > 0)
+    out.linear = linear;
+  if (Object.keys(linearMapping).length > 0)
+    out.linearMapping = linearMapping;
+  if (collaborationConfigured)
+    out.collaboration = collaboration;
+  return out;
 }
-function isPlainObject(value) {
+function isPlainObject2(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-function isNonEmptyString(value) {
+function isNonEmptyString2(value) {
   return typeof value === "string" && value.trim() !== "";
 }
 function invalid(code, message) {
   return { ok: false, severity: "high", code, message };
 }
 function validateBinding(value, what) {
-  if (!isPlainObject(value))
+  if (!isPlainObject2(value))
     return [invalid("coordination.row.binding-shape", `${what} must be an object`)];
   const violations = [];
   const extra = Object.keys(value).filter((key) => !["session_id", "session_file", "bound_at"].includes(key));
   if (extra.length > 0) {
     violations.push(invalid("coordination.row.binding-field", `${what} has unexpected key(s): ${extra.join(", ")}`));
   }
-  if (!isNonEmptyString(value.session_id)) {
+  if (!isNonEmptyString2(value.session_id)) {
     violations.push(invalid("coordination.row.binding-field", `${what}.session_id must be a non-empty string`));
   }
-  if (!isNonEmptyString(value.session_file) || !isAbsolute3(String(value.session_file))) {
+  if (!isNonEmptyString2(value.session_file) || !isAbsolute2(String(value.session_file))) {
     violations.push(invalid("coordination.row.binding-field", `${what}.session_file must be an absolute path`));
   }
-  if (!isNonEmptyString(value.bound_at)) {
+  if (!isNonEmptyString2(value.bound_at)) {
     violations.push(invalid("coordination.row.binding-field", `${what}.bound_at must be a timestamp`));
   }
   return violations;
 }
 function validateEvidenceRef(value, what) {
-  if (!isPlainObject(value))
+  if (!isPlainObject2(value))
     return [invalid("coordination.row.evidence-shape", `${what} must be a hash-pinned reference`)];
   const violations = [];
   const extra = Object.keys(value).filter((key) => !["path", "sha256"].includes(key));
   if (extra.length > 0) {
     violations.push(invalid("coordination.row.evidence-field", `${what} has unexpected key(s): ${extra.join(", ")}`));
   }
-  if (!isNonEmptyString(value.path) || !isAbsolute3(String(value.path))) {
+  if (!isNonEmptyString2(value.path) || !isAbsolute2(String(value.path))) {
     violations.push(invalid("coordination.row.evidence-field", `${what}.path must be an absolute path`));
   }
-  if (!isNonEmptyString(value.sha256) || !SHA256_HEX.test(String(value.sha256))) {
+  if (!isNonEmptyString2(value.sha256) || !SHA256_HEX.test(String(value.sha256))) {
     violations.push(invalid("coordination.row.evidence-field", `${what}.sha256 must be 64 lowercase hex`));
   }
   return violations;
 }
-function validatePlanProgress(value, what = "coordination.progress") {
-  if (!isPlainObject(value))
+function validatePlanProgress2(value, what = "coordination.progress") {
+  if (!isPlainObject2(value))
     return [invalid("coordination.row.progress-shape", `${what} must be an object`)];
   const violations = [];
   const extra = Object.keys(value).filter((key) => !["status", "summary", "evidence_paths", "track_branches"].includes(key));
   if (extra.length > 0) {
     violations.push(invalid("coordination.row.progress-field", `${what} has unexpected key(s): ${extra.join(", ")}`));
   }
-  if (!PLAN_PROGRESS_STATUSES.includes(value.status)) {
-    violations.push(invalid("coordination.row.progress-field", `${what}.status must be one of ${PLAN_PROGRESS_STATUSES.join(", ")}`));
+  if (!PLAN_PROGRESS_STATUSES2.includes(value.status)) {
+    violations.push(invalid("coordination.row.progress-field", `${what}.status must be one of ${PLAN_PROGRESS_STATUSES2.join(", ")}`));
   }
-  if (!isNonEmptyString(value.summary)) {
+  if (!isNonEmptyString2(value.summary)) {
     violations.push(invalid("coordination.row.progress-field", `${what}.summary must be a non-empty string`));
   }
-  if (!Array.isArray(value.evidence_paths) || !value.evidence_paths.every(isNonEmptyString)) {
+  if (!Array.isArray(value.evidence_paths) || !value.evidence_paths.every(isNonEmptyString2)) {
     violations.push(invalid("coordination.row.progress-field", `${what}.evidence_paths must be an array of paths`));
   }
   if (value.track_branches !== undefined) {
-    if (!Array.isArray(value.track_branches) || !value.track_branches.every(isNonEmptyString)) {
+    if (!Array.isArray(value.track_branches) || !value.track_branches.every(isNonEmptyString2)) {
       violations.push(invalid("coordination.row.progress-field", `${what}.track_branches must be an array of branch names`));
     }
   }
   return violations;
 }
-function validatePreparedCoordination(value, what = "coordination.prepared") {
-  if (!isPlainObject(value))
+function validatePreparedCoordination2(value, what = "coordination.prepared") {
+  if (!isPlainObject2(value))
     return [invalid("coordination.row.prepared-shape", `${what} must be an object`)];
   const allowed = ["qa_gate", "findings_cleanup", "prepared_by", "prepared_at"];
   const violations = Object.keys(value).filter((key) => !allowed.includes(key)).map((key) => invalid("coordination.row.prepared-field", `${what} has unexpected key: ${key}`));
-  if (value.qa_gate !== "mandatory" && value.qa_gate !== "pm-acceptance")
+  if (value.qa_gate !== "mandatory" && value.qa_gate !== "pm-acceptance") {
     violations.push(invalid("coordination.row.prepared-field", `${what}.qa_gate is invalid`));
-  if (value.findings_cleanup !== "zero-residual" && value.findings_cleanup !== "allow-residual")
+  }
+  if (value.findings_cleanup !== "zero-residual" && value.findings_cleanup !== "allow-residual") {
     violations.push(invalid("coordination.row.prepared-field", `${what}.findings_cleanup is invalid`));
-  for (const key of ["prepared_by", "prepared_at"])
-    if (!isNonEmptyString(value[key]))
+  }
+  for (const key of ["prepared_by", "prepared_at"]) {
+    if (!isNonEmptyString2(value[key])) {
       violations.push(invalid("coordination.row.prepared-field", `${what}.${key} is required`));
+    }
+  }
   return violations;
 }
-function storedAcceptanceOf(record) {
+function storedAcceptanceOf2(record) {
   if (record.acceptance !== undefined && record.qa !== undefined)
     return;
   const member = record.acceptance ?? record.qa;
-  return isPlainObject(member) ? member : undefined;
+  return isPlainObject2(member) ? member : undefined;
 }
 function storedDeliveryOf(record) {
   if (record.delivery !== undefined && record.integration !== undefined)
     return;
   const member = record.delivery ?? record.integration;
-  return isPlainObject(member) ? member : undefined;
+  return isPlainObject2(member) ? member : undefined;
 }
 function validateCompletionRecord(value, what, route) {
-  if (!isPlainObject(value))
+  if (!isPlainObject2(value))
     return [invalid("coordination.row.completion-shape", `${what} must be an object`)];
   const allowed = ["source_branch", "source_sha", "worktree_path", "review_base", "review_head", "qc", "acceptance", "qa", "delivery", "integration", "completed_by", "completed_at"];
   const violations = Object.keys(value).filter((key) => !allowed.includes(key)).map((key) => invalid("coordination.row.completion-field", `${what} has unexpected key: ${key}`));
   const reportOnly = route === "standalone-report-only";
-  if (!(reportOnly && value.source_branch === null) && !isNonEmptyString(value.source_branch)) {
+  if (!(reportOnly && value.source_branch === null) && !isNonEmptyString2(value.source_branch)) {
     violations.push(invalid("coordination.row.completion-field", `${what}.source_branch must identify the recorded source branch`));
   }
   for (const key of ["completed_by", "completed_at"]) {
-    if (!isNonEmptyString(value[key]))
+    if (!isNonEmptyString2(value[key]))
       violations.push(invalid("coordination.row.completion-field", `${what}.${key} is required`));
   }
   for (const key of ["source_sha", "review_head"]) {
@@ -320,26 +286,30 @@ function validateCompletionRecord(value, what, route) {
   if (value.review_base !== undefined && value.review_base !== null && (typeof value.review_base !== "string" || !GIT_SHA.test(value.review_base))) {
     violations.push(invalid("coordination.row.completion-field", `${what}.review_base must be a full Git object id or null`));
   }
-  if (!(reportOnly && value.worktree_path === null) && (!isNonEmptyString(value.worktree_path) || !isAbsolute3(value.worktree_path))) {
+  if (!(reportOnly && value.worktree_path === null) && (!isNonEmptyString2(value.worktree_path) || !isAbsolute2(value.worktree_path))) {
     violations.push(invalid("coordination.row.completion-field", `${what}.worktree_path must be an absolute source checkout${reportOnly ? " or null" : ""}`));
   }
-  if (!isPlainObject(value.qc) || value.qc.decision !== "Approve" && value.qc.decision !== "Approve with residuals" || !Array.isArray(value.qc.reports) || value.qc.reports.length === 0) {
+  if (!isPlainObject2(value.qc) || value.qc.decision !== "Approve" && value.qc.decision !== "Approve with residuals" || !Array.isArray(value.qc.reports) || value.qc.reports.length === 0) {
     violations.push(invalid("coordination.row.completion-field", `${what}.qc must record approved QC reports`));
   } else {
-    for (const key of Object.keys(value.qc))
-      if (!["decision", "reports", "consolidated"].includes(key))
+    for (const key of Object.keys(value.qc)) {
+      if (!["decision", "reports", "consolidated"].includes(key)) {
         violations.push(invalid("coordination.row.completion-field", `${what}.qc has unexpected key: ${key}`));
+      }
+    }
     for (const [index, report] of value.qc.reports.entries())
       violations.push(...validateEvidenceRef(report, `${what}.qc.reports[${index}]`));
     violations.push(...validateEvidenceRef(value.qc.consolidated, `${what}.qc.consolidated`));
   }
-  const acceptance = storedAcceptanceOf(value);
+  const acceptance = storedAcceptanceOf2(value);
   if (acceptance === undefined || acceptance.gate !== "mandatory" && acceptance.gate !== "pm-acceptance" || acceptance.decision !== "pass") {
     violations.push(invalid("coordination.row.completion-field", `${what}.acceptance must record passing acceptance evidence`));
   } else {
-    for (const key of Object.keys(acceptance))
-      if (!["gate", "decision", "report"].includes(key))
+    for (const key of Object.keys(acceptance)) {
+      if (!["gate", "decision", "report"].includes(key)) {
         violations.push(invalid("coordination.row.completion-field", `${what}.acceptance has unexpected key: ${key}`));
+      }
+    }
     violations.push(...validateEvidenceRef(acceptance.report, `${what}.acceptance.report`));
   }
   const delivery = storedDeliveryOf(value);
@@ -352,37 +322,43 @@ function validateCompletionRecord(value, what, route) {
   if (delivery !== undefined) {
     const key = value.delivery !== undefined ? "delivery" : "integration";
     const fields = key === "delivery" ? ["base_sha", "result_sha", "layer_ref"] : ["target_branch", "worktree_path", "base_sha", "result_sha", "verified_at"];
-    for (const member of Object.keys(delivery))
+    for (const member of Object.keys(delivery)) {
       if (!fields.includes(member))
         violations.push(invalid("coordination.row.completion-field", `${what}.${key} has unexpected key: ${member}`));
-    for (const member of fields)
-      if (!isNonEmptyString(delivery[member]))
+    }
+    for (const member of fields) {
+      if (!isNonEmptyString2(delivery[member]))
         violations.push(invalid("coordination.row.completion-field", `${what}.${key}.${member} is required`));
-    for (const member of ["base_sha", "result_sha"])
-      if (typeof delivery[member] !== "string" || !GIT_SHA.test(delivery[member]))
+    }
+    for (const member of ["base_sha", "result_sha"]) {
+      if (typeof delivery[member] !== "string" || !GIT_SHA.test(delivery[member])) {
         violations.push(invalid("coordination.row.completion-field", `${what}.${key}.${member} must be a full Git object id`));
-    if (key === "integration" && (typeof delivery.worktree_path !== "string" || !isAbsolute3(delivery.worktree_path)))
+      }
+    }
+    if (key === "integration" && (typeof delivery.worktree_path !== "string" || !isAbsolute2(delivery.worktree_path))) {
       violations.push(invalid("coordination.row.completion-field", `${what}.integration.worktree_path must be absolute`));
+    }
   }
   return violations;
 }
-function validateRowCoordination(value, what = "coordination", route = "integration") {
-  if (!isPlainObject(value))
+function validateRowCoordination2(value, what = "coordination", route = "integration") {
+  if (!isPlainObject2(value))
     return [invalid("coordination.row.shape", `${what} must be an object`)];
   const allowed = ["revision", "prepared", "progress", "completion"];
   const violations = Object.keys(value).filter((key) => !allowed.includes(key)).map((key) => invalid("coordination.row.field", `${what} has unexpected key: ${key}`));
-  if (!Number.isInteger(value.revision) || value.revision < 0)
+  if (!Number.isInteger(value.revision) || value.revision < 0) {
     violations.push(invalid("coordination.row.revision", `${what}.revision must be a non-negative integer`));
+  }
   if (value.prepared !== undefined)
-    violations.push(...validatePreparedCoordination(value.prepared, `${what}.prepared`));
+    violations.push(...validatePreparedCoordination2(value.prepared, `${what}.prepared`));
   if (value.progress !== undefined)
-    violations.push(...validatePlanProgress(value.progress, `${what}.progress`));
+    violations.push(...validatePlanProgress2(value.progress, `${what}.progress`));
   if (value.completion !== undefined)
     violations.push(...validateCompletionRecord(value.completion, `${what}.completion`, route));
   return violations;
 }
-function validateCoordinationIdentityRecovery(value, what = "coordination.identity_recoveries[]") {
-  if (!isPlainObject(value))
+function validateCoordinationIdentityRecovery2(value, what = "coordination.identity_recoveries[]") {
+  if (!isPlainObject2(value))
     return [invalid("coordination.recovery.shape", `${what} must be an object`)];
   const allowed = [
     "operation_id",
@@ -412,7 +388,7 @@ function validateCoordinationIdentityRecovery(value, what = "coordination.identi
     "reason",
     "recovered_at"
   ]) {
-    if (!isNonEmptyString(value[key])) {
+    if (!isNonEmptyString2(value[key])) {
       violations.push(invalid("coordination.recovery.field", `${what}.${key} must be a non-empty string`));
     }
   }
@@ -430,13 +406,13 @@ function validateCoordinationIdentityRecovery(value, what = "coordination.identi
   const stopped = value.stopped_session_ids;
   if (!Array.isArray(stopped) || stopped.length === 0) {
     violations.push(invalid("coordination.recovery.stopped", `${what}.stopped_session_ids must be a non-empty array`));
-  } else if (stopped.some((entry) => !isNonEmptyString(entry))) {
+  } else if (stopped.some((entry) => !isNonEmptyString2(entry))) {
     violations.push(invalid("coordination.recovery.stopped", `${what}.stopped_session_ids entries must be non-empty strings`));
   }
   return violations;
 }
-function validateSnapshotCoordination(value, what = "coordination") {
-  if (!isPlainObject(value))
+function validateSnapshotCoordination2(value, what = "coordination") {
+  if (!isPlainObject2(value))
     return [invalid("coordination.snapshot.shape", `${what} must be an object`)];
   const violations = [];
   const allowed = ["coordinator", "identity_recoveries"];
@@ -454,43 +430,119 @@ function validateSnapshotCoordination(value, what = "coordination") {
       violations.push(invalid("coordination.snapshot.field", `${what}.identity_recoveries must be an array`));
     } else {
       value.identity_recoveries.forEach((entry, index) => {
-        violations.push(...validateCoordinationIdentityRecovery(entry, `${what}.identity_recoveries[${String(index)}]`));
+        violations.push(...validateCoordinationIdentityRecovery2(entry, `${what}.identity_recoveries[${String(index)}]`));
       });
     }
   }
   return violations;
 }
-function readMainWorktree(cwd) {
-  const parsed = worktreeList(cwd ?? process.cwd());
+function gitProbeTimeoutMs2() {
+  const raw = process.env.MSTAR_GIT_PROBE_TIMEOUT_MS;
+  if (raw === undefined || raw.trim() === "")
+    return DEFAULT_PROBE_TIMEOUT_MS;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_PROBE_TIMEOUT_MS;
+}
+function probeEnv() {
+  return { ...process.env, LC_ALL: "C", LANG: "C" };
+}
+function stderrOf(error) {
+  if (typeof error === "object" && error !== null && "stderr" in error) {
+    const stderr = error.stderr;
+    if (typeof stderr === "string")
+      return stderr;
+    if (stderr instanceof Uint8Array)
+      return Buffer.from(stderr).toString("utf8");
+  }
+  return "";
+}
+function exitStatusOf2(error) {
+  if (typeof error === "object" && error !== null && "status" in error) {
+    const status = error.status;
+    return typeof status === "number" ? status : undefined;
+  }
+  return;
+}
+function realpathOrResolve(target) {
+  try {
+    return realpathSync2(target);
+  } catch {
+    return resolve4(target);
+  }
+}
+function parseWorktreeList2(out) {
+  const tokens = out.split("\x00");
+  const first = tokens.findIndex((t) => t.startsWith("worktree "));
+  if (first === -1)
+    return null;
+  const rawPath = tokens[first].slice("worktree ".length);
+  if (rawPath.trim() === "")
+    return null;
+  let branch = null;
+  let detached = false;
+  for (let i = first + 1;i < tokens.length; i++) {
+    const token = tokens[i];
+    if (token.startsWith("worktree "))
+      break;
+    if (token === "bare")
+      return null;
+    if (token === "detached")
+      detached = true;
+    else if (token.startsWith("branch ")) {
+      const ref = token.slice("branch ".length).trim();
+      branch = ref === "" ? null : ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : ref;
+    }
+  }
+  if (detached)
+    branch = "";
+  return { root: realpathOrResolve(rawPath), branch };
+}
+function worktreeList2(startDir, opts = {}) {
+  try {
+    const out = execFileSync(opts.gitPath ?? "git", ["-C", startDir, "worktree", "list", "--porcelain", "-z"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: opts.timeoutMs ?? gitProbeTimeoutMs2(),
+      env: probeEnv()
+    });
+    return parseWorktreeList2(out);
+  } catch {
+    return null;
+  }
+}
+function mainWorktreeRoot2(startDir, opts = {}) {
+  return worktreeList2(startDir, opts)?.root ?? null;
+}
+function readMainWorktree2(cwd) {
+  const parsed = worktreeList2(cwd ?? process.cwd());
   if (parsed === null || parsed.branch === null)
     return null;
   try {
-    realpathSync4(parsed.root);
+    realpathSync2(parsed.root);
   } catch {
     return null;
   }
   return { root: parsed.root, branch: parsed.branch };
 }
-function isReviewOrAuditRound(values) {
-  return classifyReviewOrAuditRound(typeof values.execute_as === "string" ? values.execute_as : "", typeof values.task_category === "string" ? values.task_category : "").roundBounded;
-}
-function isAuditTaskCategory(rawCategory) {
-  const category = rawCategory.replace(/^[*_`"'\s]+/, "").toLowerCase();
-  return /^audit(?![A-Za-z0-9])/.test(category);
-}
-function normalizeAssignmentRole(rawRole) {
-  return rawRole.trim().replace(/^@/, "").toLowerCase().split(/\s+/)[0] ?? "";
-}
-function classifyReviewOrAuditRound(rawRole, rawCategory) {
-  const role = normalizeAssignmentRole(rawRole);
-  const reviewSeat = REVIEW_SEAT_ROLES.includes(role);
-  const auditRound = isAuditTaskCategory(rawCategory);
-  return {
-    role,
-    reviewSeat,
-    auditRound,
-    roundBounded: reviewSeat || auditRound
-  };
+function checkoutRootOrFailure2(startDir, opts = {}) {
+  try {
+    const out = execFileSync(opts.gitPath ?? "git", ["-C", startDir, "rev-parse", "--show-toplevel"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: opts.timeoutMs ?? gitProbeTimeoutMs2(),
+      env: probeEnv()
+    }).trim();
+    if (out === "")
+      return { root: null, failed: false };
+    try {
+      return { root: realpathSync2(out), failed: false };
+    } catch {
+      return { root: null, failed: false };
+    }
+  } catch (error) {
+    const notARepository = exitStatusOf2(error) === 128 && /not a git repository/i.test(stderrOf(error));
+    return { root: null, failed: !notARepository };
+  }
 }
 function getEnumValues(entries) {
   const numericValues = Object.values(entries).filter((v) => typeof v === "number");
@@ -614,7 +666,7 @@ function slugify(input) {
 function isObject(data) {
   return typeof data === "object" && data !== null && !Array.isArray(data);
 }
-function isPlainObject2(o) {
+function isPlainObject(o) {
   if (isObject(o) === false)
     return false;
   const ctor = o.constructor;
@@ -631,7 +683,7 @@ function isPlainObject2(o) {
   return true;
 }
 function shallowClone(o) {
-  if (isPlainObject2(o))
+  if (isPlainObject(o))
     return { ...o };
   if (Array.isArray(o))
     return [...o];
@@ -714,7 +766,7 @@ function omit(schema, mask) {
   return clone(schema, mergeDefs(currDef, { shape: newShape, checks: [] }));
 }
 function extend(schema, shape) {
-  if (!isPlainObject2(shape)) {
+  if (!isPlainObject(shape)) {
     throw new Error("Invalid input to extend: expected a plain object");
   }
   const checks = schema._zod.def.checks;
@@ -736,12 +788,12 @@ function extended(schema, shape) {
   return newShape;
 }
 function safeExtend(schema, shape) {
-  if (!isPlainObject2(shape)) {
+  if (!isPlainObject(shape)) {
     throw new Error("Invalid input to safeExtend: expected a plain object");
   }
   return clone(schema, mergeDefs(schema._zod.def, { shape: extended(schema, shape) }));
 }
-function merge3(a, b) {
+function merge(a, b) {
   if (!b?._zod?.def) {
     throw new Error("Invalid input to merge: expected an object schema. To merge a plain shape, use `.extend()`.");
   }
@@ -913,12 +965,12 @@ function members(proto, table) {
       defineBound(proto, key, desc.value);
   }
 }
-function own5(inst, key, value, enumerable = true) {
+function own(inst, key, value, enumerable = true) {
   Object.defineProperty(inst, key, { configurable: true, writable: true, enumerable, value });
   return value;
 }
 function hide(inst, key, value) {
-  return own5(inst, key, value, false);
+  return own(inst, key, value, false);
 }
 function derived(computes, table) {
   for (const key in computes) {
@@ -927,10 +979,10 @@ function derived(computes, table) {
       configurable: true,
       enumerable: true,
       get() {
-        return own5(this, key, compute(this));
+        return own(this, key, compute(this));
       },
       set(value) {
-        own5(this, key, value);
+        own(this, key, value);
       }
     });
   }
@@ -940,10 +992,10 @@ function defineBound(proto, key, fn) {
   Object.defineProperty(proto, key, {
     configurable: true,
     get() {
-      return this == null ? fn : own5(this, key, fn.bind(this));
+      return this == null ? fn : own(this, key, fn.bind(this));
     },
     set(value) {
-      own5(this, key, value);
+      own(this, key, value);
     }
   });
 }
@@ -1114,7 +1166,7 @@ function _getMessage() {
 function _setMessage(value) {
   this._zod.message = value;
 }
-function node2(obj, key, make) {
+function node(obj, key, make) {
   if (!Object.prototype.hasOwnProperty.call(obj, key)) {
     if (key === "__proto__") {
       Object.defineProperty(obj, key, { value: make(), writable: true, enumerable: true, configurable: true });
@@ -1129,7 +1181,7 @@ function flattenError(error, mapper = (issue) => issue.message) {
   const formErrors = [];
   for (const sub of error.issues) {
     if (sub.path.length > 0) {
-      node2(fieldErrors, sub.path[0], () => []).push(mapper(sub));
+      node(fieldErrors, sub.path[0], () => []).push(mapper(sub));
     } else {
       formErrors.push(mapper(sub));
     }
@@ -1561,7 +1613,7 @@ function mergeValues(a, b) {
   if (a instanceof Date && b instanceof Date && +a === +b) {
     return { valid: true, data: a };
   }
-  if (isPlainObject2(a) && isPlainObject2(b)) {
+  if (isPlainObject(a) && isPlainObject(b)) {
     const bKeys = Object.keys(b);
     const sharedKeys = Object.keys(a).filter((key) => bKeys.indexOf(key) !== -1);
     const newObj = { ...a, ...b };
@@ -2174,12 +2226,6 @@ function _int(Class, params) {
     check: "number_format",
     abort: false,
     format: "safeint",
-    ...normalizeParams(params)
-  });
-}
-function _boolean(Class, params) {
-  return new Class({
-    type: "boolean",
     ...normalizeParams(params)
   });
 }
@@ -2947,17 +2993,14 @@ function _ensureDefaultMemoizer() {
   if (!globalConfig.memoizer)
     config({ memoizer: memoizer() });
 }
-function string5(params) {
+function string(params) {
   return _string(ZodString, params);
 }
-function number3(params) {
+function number(params) {
   return _number(ZodNumber, params);
 }
-function int3(params) {
+function int(params) {
   return _int(ZodNumberFormat, params);
-}
-function boolean3(params) {
-  return _boolean(ZodBoolean, params);
 }
 function unknown() {
   return _unknown(ZodUnknown);
@@ -3088,6 +3131,117 @@ function refine(fn, _params = {}) {
 function superRefine(fn, params) {
   return _superRefine(fn, params);
 }
+function contractViolation2(severity, code, message, fix) {
+  return { ok: false, severity, code, message, fix };
+}
+function validateContractNonEmptyString(violations, value, field, missingCode, invalidCode) {
+  if (value === undefined) {
+    violations.push(contractViolation2("high", missingCode, `missing required field: ${field}`));
+  } else if (typeof value !== "string" || value.trim() === "") {
+    violations.push(contractViolation2("medium", invalidCode, `${field} must be a non-empty string`));
+  }
+}
+function validateIntegrationMergeLease2(lease) {
+  const violations = [];
+  if (!isPlainObject2(lease)) {
+    return {
+      ok: false,
+      violations: [
+        contractViolation2("high", "lease.merge-lease.invalid", "integration_merge_lease must be an object — absent means unclaimed; null and tombstone objects are invalid; writers delete the key on release")
+      ]
+    };
+  }
+  validateContractNonEmptyString(violations, lease.holder, "holder", "lease.merge-lease.missing-holder", "lease.merge-lease.invalid-holder");
+  if (lease.claimed_at === undefined) {
+    violations.push(contractViolation2("high", "lease.merge-lease.missing-claimed-at", "missing required field: claimed_at"));
+  } else if (typeof lease.claimed_at !== "string" || !(LEASE_RFC3339_Z_RE.test(lease.claimed_at) || LEASE_DATE_ONLY_RE.test(lease.claimed_at))) {
+    violations.push(contractViolation2("medium", "lease.merge-lease.invalid-claimed-at", "claimed_at must be an RFC 3339 UTC timestamp with explicit Z (e.g. 2026-07-22T04:00:00Z) or a YYYY-MM-DD date"));
+  }
+  validateContractNonEmptyString(violations, lease.plan_id, "plan_id", "lease.merge-lease.missing-plan-id", "lease.merge-lease.invalid-plan-id");
+  validateContractNonEmptyString(violations, lease.source_branch, "source_branch", "lease.merge-lease.missing-source-branch", "lease.merge-lease.invalid-source-branch");
+  validateContractNonEmptyString(violations, lease.target_branch, "target_branch", "lease.merge-lease.missing-target-branch", "lease.merge-lease.invalid-target-branch");
+  if (lease.session_label !== undefined && typeof lease.session_label !== "string") {
+    violations.push(contractViolation2("medium", "lease.merge-lease.invalid-session-label", "session_label must be a string (display only — never used for ownership comparison)"));
+  }
+  return { ok: violations.length === 0, violations };
+}
+function isStandaloneDevelopmentWorkflow2(snapshot) {
+  return snapshot.type === "plan" && snapshot.delivery_kind === "development" && Array.isArray(snapshot.plans) && snapshot.plans.length === 1;
+}
+function isStandaloneReportOnlyWorkflow2(snapshot) {
+  return snapshot.type === "plan" && snapshot.delivery_kind === "verification/report-only" && Array.isArray(snapshot.plans) && snapshot.plans.length === 1;
+}
+function rowValidationRoute2(snapshot, row) {
+  if (isStandaloneDevelopmentWorkflow2(snapshot) && snapshot.plans[0]?.id === row.id) {
+    return "standalone-development";
+  }
+  if (isStandaloneReportOnlyWorkflow2(snapshot) && snapshot.plans[0]?.id === row.id) {
+    return "standalone-report-only";
+  }
+  return "integration";
+}
+function validatePlanRow2(row) {
+  const violations = [];
+  if (!isPlainObject2(row)) {
+    return { ok: false, violations: [contractViolation2("high", "status.plan-row.invalid", "plan row must be an object")] };
+  }
+  const { id, plan_id: planId, title, file, status, metadata } = row;
+  if (id === undefined && planId === undefined) {
+    violations.push(contractViolation2("high", "status.plan-row.missing-id", "missing required field: id (or legacy plan_id)"));
+  } else {
+    if (id !== undefined) {
+      validateContractNonEmptyString(violations, id, "id", "status.plan-row.missing-id", "status.plan-row.invalid-id");
+    }
+    if (planId !== undefined) {
+      validateContractNonEmptyString(violations, planId, "plan_id", "status.plan-row.missing-plan-id", "status.plan-row.invalid-plan-id");
+    }
+    if (id !== undefined && planId !== undefined && id !== planId) {
+      violations.push(contractViolation2("medium", "status.plan-row.dual-id", "row has both id and plan_id with different values — write one canonical key (prefer id)"));
+    }
+  }
+  validateContractNonEmptyString(violations, title, "title", "status.plan-row.missing-title", "status.plan-row.invalid-title");
+  validateContractNonEmptyString(violations, file, "file", "status.plan-row.missing-file", "status.plan-row.invalid-file");
+  if (status === undefined) {
+    violations.push(contractViolation2("high", "status.plan-row.missing-status", "missing required field: status"));
+  } else if (typeof status !== "string" || !PLAN_STATUSES.includes(status)) {
+    violations.push(contractViolation2("medium", "status.plan-row.invalid-status", `status must be one of ${PLAN_STATUSES.join(" | ")} — got ${JSON.stringify(status)}`));
+  }
+  if (metadata !== undefined && !isPlainObject2(metadata)) {
+    violations.push(contractViolation2("medium", "status.plan-row.invalid-metadata", "metadata must be an object"));
+  }
+  return { ok: violations.length === 0, violations };
+}
+function isHarnessRelativePath(dir) {
+  if (dir.startsWith("/") || dir.startsWith("\\"))
+    return false;
+  if (/^[A-Za-z]:[\\/]/.test(dir))
+    return false;
+  return !dir.split(/[\\/]+/).includes("..");
+}
+function validateWorkflowEntry2(entry) {
+  const violations = [];
+  if (!isPlainObject2(entry)) {
+    return {
+      ok: false,
+      violations: [contractViolation2("high", "status.workflow.invalid", "workflow entry must be an object")]
+    };
+  }
+  validateContractNonEmptyString(violations, entry.id, "id", "status.workflow.missing-id", "status.workflow.invalid-id");
+  if (entry.type === undefined) {
+    violations.push(contractViolation2("high", "status.workflow.missing-type", "missing required field: type"));
+  } else if (typeof entry.type !== "string" || !WORKFLOW_LIFECYCLE_TYPES2.includes(entry.type)) {
+    violations.push(contractViolation2("medium", "status.workflow.invalid-type", `type must be one of ${WORKFLOW_LIFECYCLE_TYPES2.join(" | ")} — got ${JSON.stringify(entry.type)}`));
+  }
+  validateContractNonEmptyString(violations, entry.started_at, "started_at", "status.workflow.missing-started-at", "status.workflow.invalid-started-at");
+  if (entry.dir === undefined) {
+    violations.push(contractViolation2("high", "status.workflow.missing-dir", "missing required field: dir"));
+  } else if (typeof entry.dir !== "string" || entry.dir.trim() === "") {
+    violations.push(contractViolation2("medium", "status.workflow.invalid-dir", "dir must be a non-empty string"));
+  } else if (!isHarnessRelativePath(entry.dir)) {
+    violations.push(contractViolation2("medium", "status.workflow.invalid-dir", `dir must be a harness-relative path (no absolute paths, no ".." segments) — got ${JSON.stringify(entry.dir)}`));
+  }
+  return { ok: violations.length === 0, violations };
+}
 function isPayloadUnion(spec) {
   return "oneOf" in spec && Array.isArray(spec.oneOf);
 }
@@ -3103,7 +3257,7 @@ function fieldSchema(field, admission) {
   } else if (field.type === "object") {
     schema = object(buildFields(field.properties ?? {}, admission));
   } else if (field.type === "string[]") {
-    const item = applies && field.itemsNonblank === true ? string5().regex(/\S/) : string5();
+    const item = applies && field.itemsNonblank === true ? string().regex(/\S/) : string();
     let array2 = applies && field.minItems !== undefined ? array(item).min(field.minItems) : array(item);
     if (applies && field.atLeastOneNonblank === true) {
       array2 = array2.refine((items) => items.some((entry) => entry.trim() !== ""), "at least one item must be nonblank");
@@ -3113,7 +3267,7 @@ function fieldSchema(field, admission) {
     if (field.values !== undefined) {
       schema = _enum(field.values);
     } else {
-      let text = string5();
+      let text = string();
       if (field.trim === true)
         text = text.trim();
       if (applies && field.nonblankWhenPresent === true)
@@ -3130,8 +3284,8 @@ function fieldSchema(field, admission) {
 function buildFields(form, admission) {
   return Object.fromEntries(Object.entries(form).map(([name, field]) => [name, fieldSchema(field, admission)]));
 }
-function issuePayloadSchema(name, admission) {
-  const spec = ISSUE_PAYLOAD_SCHEMAS[name];
+function issuePayloadSchema2(name, admission) {
+  const spec = ISSUE_PAYLOAD_SCHEMAS2[name];
   if (isPayloadUnion(spec)) {
     const forms = spec.oneOf.map((form) => strictObject(buildFields(form, admission)));
     return forms.length === 1 ? forms[0] : union(forms);
@@ -3155,7 +3309,7 @@ function publishReferenceContains(json) {
   }
 }
 function canonicalRefusal(detail) {
-  return new ExecutionError("execution.canonical-value", `${detail} is not a canonical execution value — canonical form is never normalized; supply a canonical value and retry`);
+  return new ExecutionError2("execution.canonical-value", `${detail} is not a canonical execution value — canonical form is never normalized; supply a canonical value and retry`);
 }
 function canonicalString(value) {
   for (let index = 0;index < value.length; index++) {
@@ -3220,7 +3374,7 @@ function canonical(value, ancestors) {
   }
   return canonicalObject(value, ancestors);
 }
-function serializeExecutionValue(value) {
+function serializeExecutionValue2(value) {
   return `${canonical(value, new Set)}
 `;
 }
@@ -3228,7 +3382,7 @@ function isExecutionKind(value) {
   return typeof value === "string" && Object.prototype.hasOwnProperty.call(KIND_KEY_LENGTHS, value);
 }
 function tokenRefusal(detail) {
-  return new ExecutionError("execution.token-invalid", detail);
+  return new ExecutionError2("execution.token-invalid", detail);
 }
 function canonicalIntegerText(value, what) {
   if (!Number.isInteger(value) || !Number.isSafeInteger(value) || value <= 0) {
@@ -3242,7 +3396,7 @@ function assertKeyShape(kind, key) {
     throw tokenRefusal(`a ${kind} token key carries ${expected} part(s) — got ${key.length}`);
   }
   for (const part of key) {
-    if (!isNonEmptyString(part))
+    if (!isNonEmptyString2(part))
       throw tokenRefusal(`every ${kind} token key part must be a non-empty string`);
   }
   if (kind === "session" && key[1] !== "coordinator") {
@@ -3250,9 +3404,9 @@ function assertKeyShape(kind, key) {
   }
 }
 function encodeTokenKey(key) {
-  return Buffer.from(serializeExecutionValue(key), "utf8").toString("base64url");
+  return Buffer.from(serializeExecutionValue2(key), "utf8").toString("base64url");
 }
-function executionToken(kind, storeId, epoch, key, revision) {
+function executionToken2(kind, storeId, epoch, key, revision) {
   if (!isExecutionKind(kind))
     throw tokenRefusal(`unknown execution kind ${JSON.stringify(kind)}`);
   if (!STORE_UUID_RE.test(storeId))
@@ -3262,551 +3416,50 @@ function executionToken(kind, storeId, epoch, key, revision) {
   const revisionText = canonicalIntegerText(revision, "the revision");
   return `${TOKEN_PREFIX}:${kind}:${storeId}:${epochText}:${encodeTokenKey(key)}:${revisionText}`;
 }
-function corrupt(detail) {
-  return new StoreError("store.corrupt", `${detail}; the execution authority cannot be verified`);
-}
-function readStoreIdentity(db) {
-  const row = db.prepare("select store_id, authority_epoch from store_meta where id = 1").get();
-  if (!row || typeof row.store_id !== "string" || typeof row.authority_epoch !== "number") {
-    throw corrupt("store_meta is missing or malformed");
-  }
-  return { storeId: row.store_id, epoch: row.authority_epoch };
-}
-function readExecutionMetaRow(db) {
-  const row = db.prepare("select protocol_version, authority_state, revision, root_updated_at, manifest_id, activated_at " + "from execution_meta where id = 1").get();
-  if (!row || typeof row.protocol_version !== "number" || row.authority_state !== "legacy" && row.authority_state !== "staged" && row.authority_state !== "active" || typeof row.revision !== "number" || typeof row.root_updated_at !== "string" || row.manifest_id !== null && row.manifest_id !== undefined && typeof row.manifest_id !== "string" || row.activated_at !== null && row.activated_at !== undefined && typeof row.activated_at !== "string") {
-    throw corrupt("execution_meta is missing or malformed");
-  }
-  return {
-    protocolVersion: row.protocol_version,
-    authorityState: row.authority_state,
-    revision: row.revision,
-    rootUpdatedAt: row.root_updated_at,
-    manifestId: row.manifest_id ?? null,
-    activatedAt: row.activated_at ?? null
-  };
-}
-function storedJsonObject(text, what) {
-  if (typeof text !== "string")
-    throw corrupt(`${what} is not a JSON string`);
-  let parsed;
-  try {
-    parsed = JSON.parse(text);
-  } catch (error) {
-    throw corrupt(`${what} is not valid JSON (${error.message})`);
-  }
-  if (!isPlainObject(parsed))
-    throw corrupt(`${what} is not a JSON object`);
-  return parsed;
-}
-function storedRevision(value, what) {
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
-    throw corrupt(`${what} is not a positive safe integer`);
-  }
-  return value;
-}
-function storedText(value, what) {
-  if (typeof value !== "string")
-    throw corrupt(`${what} is not a string`);
-  return value;
-}
-function validationRefusal(what, violations) {
-  return corrupt(`${what} does not validate (${violations.map((entry) => `${entry.code}: ${entry.message}`).join("; ")})`);
-}
-function readFrozenInput(json, what) {
-  if (json === null || json === undefined)
-    return null;
-  if (typeof json !== "string")
-    throw corrupt(`${what} is not a JSON string`);
-  try {
-    return readExecutionInputPin(json);
-  } catch (error) {
-    throw corrupt(`${what} is not a readable Git input pin (${error.message})`);
-  }
-}
-function sessionRef(store, workflowId, row) {
-  if (row.role !== "coordinator")
-    throw corrupt(`execution_sessions(${workflowId}) carries a non-coordinator role`);
-  if (!isNonEmptyString(row.session_id))
-    throw corrupt(`execution_sessions(${workflowId}) carries an empty session identity`);
-  if (typeof row.epoch !== "number" || !Number.isSafeInteger(row.epoch) || row.epoch < 0) {
-    throw corrupt(`execution_sessions(${workflowId},${row.session_id}) carries a non-integer epoch`);
-  }
-  return {
-    storeId: store.storeId,
-    epoch: row.epoch,
-    workflowId,
-    role: "coordinator",
-    sessionId: row.session_id
-  };
-}
-function readIntegrationLease(json, what) {
-  const lease = storedJsonObject(json, what);
-  const validation = validateIntegrationMergeLease(lease);
-  if (!validation.ok)
-    throw validationRefusal(what, validation.violations);
-  return lease;
-}
-function readIntegrationLeaseRow(db, workflowId) {
-  const row = db.prepare("select revision, owner_epoch, lease_json from execution_integration_leases where workflow_id = ?").get(workflowId);
-  if (row === undefined)
-    return null;
-  const what = `execution_integration_leases(${workflowId}).lease_json`;
-  const lease = readIntegrationLease(row.lease_json, what);
-  const status = lease.status;
-  if (status !== undefined && status !== "held" && status !== "released") {
-    throw corrupt(`${what} carries status ${JSON.stringify(status)}, which is neither held nor released`);
-  }
-  return {
-    lease,
-    status: status === "released" ? "released" : "held",
-    revision: storedRevision(row.revision, `execution_integration_leases(${workflowId}).revision`),
-    ownerEpoch: storedRevision(row.owner_epoch, `execution_integration_leases(${workflowId}).owner_epoch`)
-  };
-}
-function refuseWorkflowStateJson(state, workflowId) {
-  if (state.id !== workflowId) {
-    throw corrupt(`execution_workflows(${workflowId}).state_json carries id ${JSON.stringify(state.id)} and does not describe its own key`);
-  }
-  if (state.plans !== undefined || state.integration_merge_lease !== undefined || state.coordinator_session !== undefined) {
-    throw corrupt(`execution_workflows(${workflowId}).state_json carries plans/integration_merge_lease/coordinator_session, which are owned by ` + `execution_plans/execution_integration_leases/execution_sessions`);
-  }
-  const validation = validateWorkflowSnapshot({ ...state, plans: [] });
-  if (!validation.ok) {
-    throw validationRefusal(`execution_workflows(${workflowId}).state_json`, validation.violations);
-  }
-}
-function refusePlanStateJson(planState, workflowId, planId) {
-  if (planState.coordination !== undefined || planState.execution_lease !== undefined) {
-    throw corrupt(`execution_plans(${workflowId},${planId}).state_json carries coordination/execution_lease, which are owned ` + `by coordination_json, not by the row state`);
-  }
-  if (planState.id !== planId) {
-    throw corrupt(`execution_plans(${workflowId},${planId}).state_json carries id ${JSON.stringify(planState.id)} and does not describe its own key`);
-  }
-  const validation = validatePlanRow(planState);
-  if (!validation.ok) {
-    throw validationRefusal(`execution_plans(${workflowId},${planId}).state_json`, validation.violations);
-  }
-}
-function readWorkflowView(db, store, workflowId) {
-  const workflowRow = db.prepare("select revision, state_json from execution_workflows where workflow_id = ?").get(workflowId);
-  if (!workflowRow) {
-    throw corrupt(`execution_registry lists workflow ${workflowId} without an execution_workflows row`);
-  }
-  const revision = storedRevision(workflowRow.revision, `execution_workflows(${workflowId}).revision`);
-  const state = storedJsonObject(workflowRow.state_json, `execution_workflows(${workflowId}).state_json`);
-  refuseWorkflowStateJson(state, workflowId);
-  const sessions = db.prepare("select role, session_id, epoch, state from execution_sessions where workflow_id = ? and role = 'coordinator'").all(workflowId);
-  const activeSessions = sessions.filter((entry) => entry.state === "active");
-  const inputs = db.prepare("select plan_id, input_pin_json from execution_inputs where workflow_id = ?").all(workflowId);
-  const integrationRow = readIntegrationLeaseRow(db, workflowId);
-  const coordinatorRow = activeSessions.find((row) => row.role === "coordinator");
-  const integrationLease = integrationRow === null || integrationRow.status === "released" ? null : integrationRow.lease;
-  const planRows = db.prepare("select plan_id, revision, ordinal, state_json, coordination_json from execution_plans " + "where workflow_id = ? order by ordinal").all(workflowId);
-  const planTokens = {};
-  const plans = [];
-  const planIds = planRows.map((entry) => storedText(entry.plan_id, `execution_plans(${workflowId}).plan_id`));
-  const routeSnapshot = {
-    ...state,
-    plans: planIds.map((planId) => ({ id: planId }))
-  };
-  for (const row of planRows) {
-    const planId = storedText(row.plan_id, `execution_plans(${workflowId}).plan_id`);
-    const planRevision = storedRevision(row.revision, `execution_plans(${workflowId},${planId}).revision`);
-    const planState = storedJsonObject(row.state_json, `execution_plans(${workflowId},${planId}).state_json`);
-    const storedCoordination = storedJsonObject(row.coordination_json, `execution_plans(${workflowId},${planId}).coordination_json`);
-    refusePlanStateJson(planState, workflowId, planId);
-    if (storedCoordination.revision !== undefined || storedCoordination.session !== undefined) {
-      throw corrupt(`execution_plans(${workflowId},${planId}).coordination_json carries revision/session, which live in the ` + `revision column and in execution_sessions; the DB authority stores neither`);
-    }
-    const route = rowValidationRoute(routeSnapshot, planState);
-    const coordinationViolations = storedCoordinationViolations(storedCoordination, {
-      revision: planRevision,
-      route,
-      what: `execution_plans(${workflowId},${planId}).coordination_json`
-    });
-    if (coordinationViolations.length > 0) {
-      throw validationRefusal(`execution_plans(${workflowId},${planId}).coordination_json`, coordinationViolations);
-    }
-    const hasCoordination = Object.keys(storedCoordination).length > 0;
-    const inputRow = inputs.find((entry) => entry.plan_id === planId);
-    const projectedCoordination = { revision: planRevision, ...storedCoordination };
-    planTokens[planId] = executionToken("plan", store.storeId, store.epoch, [workflowId, planId], planRevision);
-    plans.push({
-      workflow: state,
-      plan: planState,
-      coordination: hasCoordination ? projectedCoordination : null,
-      integrationLease,
-      frozenInput: inputRow ? readFrozenInput(inputRow.input_pin_json, `execution_inputs(${workflowId},${planId}).input_pin_json`) : null,
-      deliveryRoute: route === "integration" ? "integration" : route === "standalone-development" ? "development" : "report-only"
-    });
-  }
-  return {
-    workflowToken: executionToken("workflow", store.storeId, store.epoch, [workflowId], revision),
-    planTokens,
-    state,
-    plans,
-    coordinator: coordinatorRow ? sessionRef(store, workflowId, coordinatorRow) : null,
-    integrationLease
-  };
-}
-function terminalProjection(db, store, workflowId) {
-  const facts = db.prepare("select result_json from execution_operations where workflow_id = ? and epoch = ? and plan_id is null order by rowid desc").all(workflowId, store.epoch).map((row) => storedReceiptFacts(storedJsonObject(row.result_json, `execution_operations(${workflowId}).result_json`))).find((candidate) => candidate.actor_session_id !== undefined) ?? {};
-  const warning = holderLiveWarningOf(facts.holder_live_warning);
-  const plans = db.prepare("select plan_id, state_json from execution_plans where workflow_id = ? order by ordinal").all(workflowId).map((row) => {
-    const planId = storedText(row.plan_id, `execution_plans(${workflowId}).plan_id`);
-    const state = storedJsonObject(row.state_json, `execution_plans(${workflowId},${planId}).state_json`);
-    const validation = validatePlanRow(state);
-    if (!validation.ok)
-      throw validationRefusal(`execution_plans(${workflowId},${planId}).state_json`, validation.violations);
-    return { id: planId, file: state.file, status: state.status };
-  });
-  return {
-    ...facts.actor_session_id === undefined ? {} : { actor_session_id: facts.actor_session_id },
-    ...facts.reason === undefined ? {} : { reason: facts.reason },
-    ...warning === undefined ? {} : { warnings: [warning] },
-    ...plans.length === 0 ? {} : { plans }
-  };
-}
-function readExecutionGraph(db, store, meta) {
-  const registry = db.prepare("select workflow_id, entry_json from execution_registry order by rowid").all();
-  const entries = [];
-  const workflows = [];
-  const registeredIds = new Set;
-  for (const row of registry) {
-    const workflowId = storedText(row.workflow_id, "execution_registry.workflow_id");
-    const entry = storedJsonObject(row.entry_json, `execution_registry(${workflowId}).entry_json`);
-    const validation = validateWorkflowEntry(entry);
-    if (!validation.ok)
-      throw validationRefusal(`execution_registry(${workflowId}).entry_json`, validation.violations);
-    if (entry.id !== workflowId) {
-      throw corrupt(`execution_registry(${workflowId}).entry_json carries id ${JSON.stringify(entry.id)}`);
-    }
-    registeredIds.add(workflowId);
-    entries.push(entry);
-    workflows.push(readWorkflowView(db, store, workflowId));
-  }
-  const terminalUnregistered = [];
-  const terminalAdoptions = [];
-  const headers = db.prepare("select workflow_id, revision, state_json from execution_workflows order by rowid").all();
-  for (const row of headers) {
-    const id = storedText(row.workflow_id, "execution_workflows.workflow_id");
-    if (registeredIds.has(id))
-      continue;
-    const state = storedJsonObject(row.state_json, `execution_workflows(${id}).state_json`);
-    if (state.status !== "completed" && state.status !== "stopped" && state.status !== "failed")
-      continue;
-    const revision = storedRevision(row.revision, `execution_workflows(${id}).revision`);
-    if (isNonEmptyString(state.lifecycle_adopted_at) && isNonEmptyString(state.adopt_reason) && isNonEmptyString(state.adoption_actor_session_id) && isNonEmptyString(state.adoption_operation_id)) {
-      terminalAdoptions.push({
-        id,
-        status: state.status,
-        revision,
-        token: executionToken("workflow", store.storeId, store.epoch, [id], revision),
-        lifecycle_adopted_at: state.lifecycle_adopted_at,
-        adopt_reason: state.adopt_reason,
-        actor_session_id: state.adoption_actor_session_id,
-        operation_id: state.adoption_operation_id
-      });
-    } else {
-      terminalUnregistered.push({
-        id,
-        status: state.status,
-        revision,
-        token: executionToken("workflow", store.storeId, store.epoch, [id], revision),
-        ...terminalProjection(db, store, id)
-      });
-    }
-  }
-  return {
-    root: { version: 2, updated_at: meta.rootUpdatedAt, workflows: entries },
-    workflows,
-    ...terminalUnregistered.length === 0 ? {} : { terminalUnregistered },
-    ...terminalAdoptions.length === 0 ? {} : { terminalAdoptions }
-  };
-}
-async function withExecutionReadTransaction(context, body, requires = "ordinary execution reads require an active authority") {
-  const handle = await openStore(context, "read");
-  try {
-    if (handle.execution === null) {
-      throw new ExecutionError("execution.not-active", "this store predates the execution schema, so it has no execution authority. Upgrade the store and " + "initialize the execution domain before reading execution state.");
-    }
-    const db = handle.db;
-    db.exec("begin");
-    try {
-      const meta = readExecutionMetaRow(db);
-      if (meta.authorityState !== "active") {
-        throw new ExecutionError("execution.not-active", `the execution authority is ${meta.authorityState}; ${requires}. ` + `A staged store is inspectable only through migration diagnostics.${authorityActivationPointer({ db }, meta.authorityState)}`);
-      }
-      const store = readStoreIdentity(db);
-      const result = body({ db, storeId: store.storeId, epoch: store.epoch, execution: meta });
-      db.exec("commit");
-      return result;
-    } catch (error) {
-      try {
-        db.exec("rollback");
-      } catch {}
-      throw error;
-    }
-  } finally {
-    handle.close();
-  }
-}
-function authorityActivationPointer(tx, authorityState) {
-  if (authorityState !== "staged") {
-    return " Execution state is never imported: recover work items from Git and collaboration, then initialize a fresh " + "execution store (`mstar harness scaffold` then `mstar store init`); a store written by another build is " + "refused, never upgraded.";
-  }
-  return legacyRetirementStarted(tx.db) ? " This staged store belongs to `mstar store init --discard-legacy`: finish or retry that discard with " + "`mstar store init --discard-legacy --harness <abs>`." : " Finish the reviewed activation with `mstar store activate --manifest <migration.json> --operator <name>`.";
-}
-async function readExecutionState(context) {
-  return withExecutionReadTransaction(context, (tx) => ({
-    data: readExecutionGraph(tx.db, { storeId: tx.storeId, epoch: tx.epoch }, tx.execution),
-    token: executionToken("root", tx.storeId, tx.epoch, [], tx.execution.revision),
-    storeId: tx.storeId,
-    epoch: tx.epoch
-  }));
-}
-function holderLiveWarningOf(value) {
-  return isPlainObject(value) && value.code === "recovery.holder-live" && isNonEmptyString(value.holder) && typeof value.epoch === "number" && value.observed_state === "active" && isNonEmptyString(value.attested_at) ? value : undefined;
-}
-function storedReceiptFacts(receipt) {
-  const recovery = isPlainObject(receipt.recovery) ? receipt.recovery : undefined;
-  const warning = holderLiveWarningOf(receipt.holder_live_warning) ?? holderLiveWarningOf(recovery?.holder_live_warning);
-  return {
-    ...typeof receipt.actor_session_id === "string" ? { actor_session_id: receipt.actor_session_id } : {},
-    ...typeof receipt.reason === "string" ? { reason: receipt.reason } : {},
-    ...warning === undefined ? {} : { holder_live_warning: warning }
-  };
-}
-function vocabularyMap(values) {
-  return Object.fromEntries(values.map((value) => [value, true]));
-}
-function violation4(severity, code, message, fix) {
-  return { ok: false, severity, code, message, fix };
-}
-function validateNonEmptyString(violations, value, field, missingCode, invalidCode) {
-  if (value === undefined) {
-    violations.push(violation4("high", missingCode, `missing required field: ${field}`));
-  } else if (typeof value !== "string" || value.trim() === "") {
-    violations.push(violation4("medium", invalidCode, `${field} must be a non-empty string`));
-  }
-}
-function validatePlanRow(row) {
-  const violations = [];
-  if (!isPlainObject(row)) {
-    return { ok: false, violations: [violation4("high", "status.plan-row.invalid", "plan row must be an object")] };
-  }
-  const { id, plan_id: planId, title, file, status, metadata } = row;
-  if (id === undefined && planId === undefined) {
-    violations.push(violation4("high", "status.plan-row.missing-id", "missing required field: id (or legacy plan_id)"));
-  } else {
-    if (id !== undefined) {
-      validateNonEmptyString(violations, id, "id", "status.plan-row.missing-id", "status.plan-row.invalid-id");
-    }
-    if (planId !== undefined) {
-      validateNonEmptyString(violations, planId, "plan_id", "status.plan-row.missing-plan-id", "status.plan-row.invalid-plan-id");
-    }
-    if (id !== undefined && planId !== undefined && id !== planId) {
-      violations.push(violation4("medium", "status.plan-row.dual-id", "row has both id and plan_id with different values — write one canonical key (prefer id)"));
-    }
-  }
-  validateNonEmptyString(violations, title, "title", "status.plan-row.missing-title", "status.plan-row.invalid-title");
-  validateNonEmptyString(violations, file, "file", "status.plan-row.missing-file", "status.plan-row.invalid-file");
-  if (status === undefined) {
-    violations.push(violation4("high", "status.plan-row.missing-status", "missing required field: status"));
-  } else if (typeof status !== "string" || !PLAN_STATUSES.includes(status)) {
-    violations.push(violation4("medium", "status.plan-row.invalid-status", `status must be one of ${PLAN_STATUSES.join(" | ")} — got ${JSON.stringify(status)}`));
-  }
-  if (metadata !== undefined && !isPlainObject(metadata)) {
-    violations.push(violation4("medium", "status.plan-row.invalid-metadata", "metadata must be an object"));
-  }
-  return { ok: violations.length === 0, violations };
-}
-function isHarnessRelativePath(dir) {
-  if (dir.startsWith("/") || dir.startsWith("\\"))
-    return false;
-  if (/^[A-Za-z]:[\\/]/.test(dir))
-    return false;
-  return !dir.split(/[\\/]+/).includes("..");
-}
-function validateWorkflowEntry(entry) {
-  const violations = [];
-  if (!isPlainObject(entry)) {
-    return {
-      ok: false,
-      violations: [violation4("high", "status.workflow.invalid", "workflow entry must be an object")]
-    };
-  }
-  validateNonEmptyString(violations, entry.id, "id", "status.workflow.missing-id", "status.workflow.invalid-id");
-  if (entry.type === undefined) {
-    violations.push(violation4("high", "status.workflow.missing-type", "missing required field: type"));
-  } else if (typeof entry.type !== "string" || !WORKFLOW_LIFECYCLE_TYPES.includes(entry.type)) {
-    violations.push(violation4("medium", "status.workflow.invalid-type", `type must be one of ${WORKFLOW_LIFECYCLE_TYPES.join(" | ")} — got ${JSON.stringify(entry.type)}`));
-  }
-  validateNonEmptyString(violations, entry.started_at, "started_at", "status.workflow.missing-started-at", "status.workflow.invalid-started-at");
-  if (entry.dir === undefined) {
-    violations.push(violation4("high", "status.workflow.missing-dir", "missing required field: dir"));
-  } else if (typeof entry.dir !== "string" || entry.dir.trim() === "") {
-    violations.push(violation4("medium", "status.workflow.invalid-dir", "dir must be a non-empty string"));
-  } else if (!isHarnessRelativePath(entry.dir)) {
-    violations.push(violation4("medium", "status.workflow.invalid-dir", `dir must be a harness-relative path (no absolute paths, no ".." segments) — got ${JSON.stringify(entry.dir)}`));
-  }
-  return { ok: violations.length === 0, violations };
-}
-function validateStatusV2(docOrPath, opts = {}) {
-  let doc;
-  let harnessDir = opts.harnessDir;
-  if (typeof docOrPath === "string") {
-    try {
-      doc = readJson(docOrPath);
-      harnessDir = dirname15(resolve13(docOrPath));
-    } catch (error) {
-      return {
-        ok: false,
-        violations: [violation4("high", "status.invalid-json", error.message)]
-      };
-    }
-  } else {
-    doc = docOrPath;
-  }
-  if (!isPlainObject(doc)) {
-    return { ok: false, violations: [violation4("high", "status.invalid-doc", "status document must be an object")] };
-  }
-  const harnessArg = harnessDir === undefined ? "<control-root>" : `'${harnessDir.replace(/'/g, "'\\''")}'`;
-  const discardLegacy = `mstar store init --discard-legacy --harness ${harnessArg}`;
-  const registerLadder = `the reviewed register migration (\`mstar store migrate --harness ${harnessArg} --out <path>\`, ` + `then \`mstar store migrate --harness ${harnessArg} --apply --manifest <path>\`, ` + `then \`mstar store activate --harness ${harnessArg} --manifest <path> --operator <name>\`), `;
-  if (doc.version !== 2) {
-    return {
-      ok: false,
-      violations: [
-        violation4("high", "status.migration-required", `status.json schema version 2 required — got ${JSON.stringify(doc.version)} (v1 or unknown version); retire execution-only history directly with \`${discardLegacy}\` (it publishes a fresh collaboration lane); inputs that also hold a project register or an iterations README are collaboration-bearing and need the reviewed register migration first: ` + registerLadder + `, then \`${discardLegacy}\``, `run ` + registerLadder + `then \`${discardLegacy}\` when a project register or an iterations README is present; execution-only history is retired directly by \`${discardLegacy}\` and needs no migration`)
-      ]
-    };
-  }
-  if (Array.isArray(doc.plans)) {
-    return {
-      ok: false,
-      violations: [
-        violation4("high", "status.migration-required", `v1-shaped status.json (root plans[]) is not a v2 document — retire execution-only history directly with \`${discardLegacy}\` (it publishes a fresh collaboration lane); inputs that also hold a project register or an iterations README are collaboration-bearing and need the reviewed register migration first: ` + registerLadder + `, then \`${discardLegacy}\``, `run ` + registerLadder + `then \`${discardLegacy}\` when a project register or an iterations README is present; execution-only history is retired directly by \`${discardLegacy}\` and needs no migration`)
-      ]
-    };
-  }
-  if (doc.residual_findings !== undefined) {
-    return {
-      ok: false,
-      violations: [
-        violation4("high", "status.migration-required", `v1-shaped status.json (root residual_findings) is not a v2 document — retire execution-only history directly with \`${discardLegacy}\` (it publishes a fresh collaboration lane); inputs that also hold a project register or an iterations README are collaboration-bearing and need the reviewed register migration first: ` + registerLadder + `, then \`${discardLegacy}\``, `run ` + registerLadder + `then \`${discardLegacy}\` when a project register or an iterations README is present; execution-only history is retired directly by \`${discardLegacy}\` and needs no migration`)
-      ]
-    };
-  }
-  const violations = [];
-  if (doc.updated_at === undefined) {
-    violations.push(violation4("high", "status.missing-updated-at", "missing required field: updated_at"));
-  } else if (typeof doc.updated_at !== "string" || !DATE_RE.test(doc.updated_at)) {
-    violations.push(violation4("medium", "status.invalid-updated-at", "updated_at must be YYYY-MM-DD"));
-  }
-  if (doc.workflows === undefined) {
-    violations.push(violation4("high", "status.missing-workflows", "missing required field: workflows"));
-  } else if (!Array.isArray(doc.workflows)) {
-    violations.push(violation4("high", "status.invalid-workflows", "workflows must be an array"));
-  } else {
-    const seen = new Set;
-    for (const entry of doc.workflows) {
-      violations.push(...validateWorkflowEntry(entry).violations);
-      if (isPlainObject(entry) && typeof entry.id === "string") {
-        if (seen.has(entry.id)) {
-          violations.push(violation4("medium", "status.workflow.duplicate-id", `duplicate workflow id in workflows[]: ${JSON.stringify(entry.id)}`));
-        }
-        seen.add(entry.id);
-      }
-    }
-  }
-  if (harnessDir !== undefined && Array.isArray(doc.workflows)) {
-    let realHarnessDir = null;
-    try {
-      realHarnessDir = realpathSync6(harnessDir);
-    } catch {}
-    for (const entry of doc.workflows) {
-      if (!isPlainObject(entry) || typeof entry.dir !== "string")
-        continue;
-      const relSnapshot = join15(entry.dir, WORKFLOW_SNAPSHOT_FILE);
-      const snapshotPath = join15(harnessDir, relSnapshot);
-      const label = typeof entry.id === "string" ? entry.id : relSnapshot;
-      let physical;
-      try {
-        physical = realpathSync6(snapshotPath);
-      } catch {
-        violations.push(violation4("high", "status.workflow.snapshot-missing", `workflows[] lists ${JSON.stringify(label)} but its snapshot does not exist at ${JSON.stringify(relSnapshot)} — the root holds active lifecycles only; unregister the id when its snapshot is removed`));
-        continue;
-      }
-      if (realHarnessDir !== null && physical !== realHarnessDir && !physical.startsWith(`${realHarnessDir}${sep5}`)) {
-        violations.push(violation4("high", "status.workflow.snapshot-outside-harness", `workflows[] lists ${JSON.stringify(label)} but its snapshot resolves outside the harness dir (${JSON.stringify(physical)}) — symlinked snapshot paths are rejected; the snapshot must physically live under ${JSON.stringify(harnessDir)}`));
-        continue;
-      }
-      let snapshot;
-      try {
-        snapshot = readJson(snapshotPath);
-      } catch (error) {
-        violations.push(violation4("high", "status.workflow.snapshot-invalid", `snapshot at ${JSON.stringify(relSnapshot)} is not valid JSON: ${error.message}`));
-        continue;
-      }
-      if (typeof snapshot.status === "string" && WORKFLOW_TERMINAL_STATUSES.includes(snapshot.status)) {
-        violations.push(violation4("high", "status.workflow.terminal-listed", `workflows[] lists ${JSON.stringify(label)} whose snapshot status is terminal (${snapshot.status}) — removal-at-terminal: terminal writers unregister AFTER the snapshot write`));
-      }
-      if (typeof entry.type === "string" && typeof snapshot.type === "string" && entry.type !== snapshot.type) {
-        violations.push(violation4("medium", "status.workflow.mismatched-type", `workflows[] entry ${JSON.stringify(label)} type ${JSON.stringify(entry.type)} does not match its snapshot type ${JSON.stringify(snapshot.type)} — the root entry mirrors the snapshot; align them`));
-      }
-      if (typeof entry.started_at === "string" && typeof snapshot.started_at === "string" && entry.started_at !== snapshot.started_at) {
-        violations.push(violation4("medium", "status.workflow.mismatched-started-at", `workflows[] entry ${JSON.stringify(label)} started_at ${JSON.stringify(entry.started_at)} does not match its snapshot started_at ${JSON.stringify(snapshot.started_at)} — workflow ${JSON.stringify(label)} collided with another writer (e.g. a concurrent/re-run \`mstar workflow register\` with the same workflow id rewrote the snapshot); the root entry mirrors the snapshot — align them or remove the colliding workflow`));
-      }
-    }
-  }
-  return { ok: violations.length === 0, violations };
-}
-function resolveHarnessDir(startDir = process.cwd(), opts = {}) {
-  const start = canonicalizeNearestExisting(resolve14(startDir));
+function resolveHarnessDir2(startDir = process.cwd(), opts = {}) {
+  const start = canonicalizeNearestExisting2(resolve5(startDir));
   if (opts.harnessDir !== undefined)
-    return resolve14(start, opts.harnessDir);
+    return resolve5(start, opts.harnessDir);
   if (opts.localProbe === true)
     return localHarnessProbe(start, opts.workspaceRoot);
   const gitStart = nearestExistingAncestor(start);
-  const probe = checkoutRootOrFailure(gitStart);
+  const probe = checkoutRootOrFailure2(gitStart);
   if (probe.failed)
     return null;
   if (probe.root === null)
     return null;
-  const main = mainWorktreeRoot(gitStart);
+  const main = mainWorktreeRoot2(gitStart);
   if (main === null)
     return null;
-  return resolveFixedHarnessDir(main);
+  return resolveFixedHarnessDir2(main);
 }
 function nearestExistingAncestor(target) {
-  let dir = resolve14(target);
+  let dir = resolve5(target);
   for (;; ) {
-    if (existsSync10(dir))
+    if (existsSync3(dir))
       return dir;
-    const parent = dirname16(dir);
+    const parent = dirname5(dir);
     if (parent === dir)
       return dir;
     dir = parent;
   }
 }
-function resolveFixedHarnessDir(checkout) {
-  const fixed = join17(checkout, ".mstar");
+function resolveFixedHarnessDir2(checkout) {
+  const fixed = join6(checkout, ".mstar");
   return isDirectory2(fixed) ? fixed : null;
 }
 function localHarnessProbe(start, workspaceRoot) {
-  const boundary = canonicalizeNearestExisting(resolve14(start, workspaceRoot ?? defaultWorkspaceRoot(start)));
+  const boundary = canonicalizeNearestExisting2(resolve5(start, workspaceRoot ?? defaultWorkspaceRoot(start)));
   let dir = start;
   for (;; ) {
-    if (!isAtOrBelow3(dir, boundary))
+    if (!isAtOrBelow2(dir, boundary))
       return null;
-    const fixed = join17(dir, ".mstar");
+    const fixed = join6(dir, ".mstar");
     if (isDirectory2(fixed))
       return fixed;
     if (dir === boundary)
       return null;
-    const parent = dirname16(dir);
+    const parent = dirname5(dir);
     if (parent === dir)
       return null;
     dir = parent;
@@ -3814,354 +3467,26 @@ function localHarnessProbe(start, workspaceRoot) {
 }
 function defaultWorkspaceRoot(startDir) {
   try {
-    const cdup = execFileSync5("git", ["rev-parse", "--show-cdup"], {
+    const cdup = execFileSync2("git", ["rev-parse", "--show-cdup"], {
       cwd: startDir,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
-      timeout: gitProbeTimeoutMs()
+      timeout: gitProbeTimeoutMs2()
     }).trim();
     if (!cdup)
       return startDir;
     let boundary = startDir;
     for (const segment of cdup.split(/[\\/]/)) {
       if (segment && segment !== ".")
-        boundary = dirname16(boundary);
+        boundary = dirname5(boundary);
     }
-    return resolve14(boundary);
+    return resolve5(boundary);
   } catch {}
   return startDir;
 }
-function isAtOrBelow3(dir, root) {
-  const rel = relative5(root, dir);
-  return rel === "" || !rel.startsWith("..") && !isAbsolute8(rel);
-}
-function canonicalizeNearestExisting(path) {
-  const abs = resolve14(path);
-  let dir = abs;
-  const tail = [];
-  for (;; ) {
-    if (existsSync10(dir)) {
-      try {
-        return join17(realpathSync7(dir), ...tail);
-      } catch {
-        return abs;
-      }
-    }
-    const parent = dirname16(dir);
-    if (parent === dir)
-      return abs;
-    tail.unshift(basename8(dir));
-    dir = parent;
-  }
-}
-function isDirectory2(dir) {
-  try {
-    return statSync6(dir).isDirectory();
-  } catch {
-    return false;
-  }
-}
-function validateIntegrationMergeLease(lease) {
-  const violations = [];
-  if (!isPlainObject(lease)) {
-    return {
-      ok: false,
-      violations: [
-        violation6("high", "lease.merge-lease.invalid", "integration_merge_lease must be an object — absent means unclaimed; null and tombstone objects are invalid; writers delete the key on release")
-      ]
-    };
-  }
-  validateNonEmptyString3(violations, lease.holder, "holder", "lease.merge-lease.missing-holder", "lease.merge-lease.invalid-holder");
-  if (lease.claimed_at === undefined) {
-    violations.push(violation6("high", "lease.merge-lease.missing-claimed-at", "missing required field: claimed_at"));
-  } else if (typeof lease.claimed_at !== "string" || !(RFC3339_Z_RE.test(lease.claimed_at) || DATE_ONLY_RE.test(lease.claimed_at))) {
-    violations.push(violation6("medium", "lease.merge-lease.invalid-claimed-at", "claimed_at must be an RFC 3339 UTC timestamp with explicit Z (e.g. 2026-07-22T04:00:00Z) or a YYYY-MM-DD date"));
-  }
-  validateNonEmptyString3(violations, lease.plan_id, "plan_id", "lease.merge-lease.missing-plan-id", "lease.merge-lease.invalid-plan-id");
-  validateNonEmptyString3(violations, lease.source_branch, "source_branch", "lease.merge-lease.missing-source-branch", "lease.merge-lease.invalid-source-branch");
-  validateNonEmptyString3(violations, lease.target_branch, "target_branch", "lease.merge-lease.missing-target-branch", "lease.merge-lease.invalid-target-branch");
-  if (lease.session_label !== undefined && typeof lease.session_label !== "string") {
-    violations.push(violation6("medium", "lease.merge-lease.invalid-session-label", "session_label must be a string (display only — never used for ownership comparison)"));
-  }
-  return { ok: violations.length === 0, violations };
-}
-function isStandaloneDevelopmentWorkflow(snapshot) {
-  return snapshot.type === "plan" && snapshot.delivery_kind === "development" && Array.isArray(snapshot.plans) && snapshot.plans.length === 1;
-}
-function isStandaloneReportOnlyWorkflow(snapshot) {
-  return snapshot.type === "plan" && snapshot.delivery_kind === "verification/report-only" && Array.isArray(snapshot.plans) && snapshot.plans.length === 1;
-}
-function rowValidationRoute(snapshot, row) {
-  if (isStandaloneDevelopmentWorkflow(snapshot) && snapshot.plans[0]?.id === row.id) {
-    return "standalone-development";
-  }
-  if (isStandaloneReportOnlyWorkflow(snapshot) && snapshot.plans[0]?.id === row.id) {
-    return "standalone-report-only";
-  }
-  return "integration";
-}
-function violation6(severity, code, message, fix) {
-  return { ok: false, severity, code, message, fix };
-}
-function validateNonEmptyString3(violations, value, field, missingCode, invalidCode) {
-  if (value === undefined) {
-    violations.push(violation6("high", missingCode, `missing required field: ${field}`));
-  } else if (typeof value !== "string" || value.trim() === "") {
-    violations.push(violation6("medium", invalidCode, `${field} must be a non-empty string`));
-  }
-}
-function validateWorktreePathValue(violations, value, field) {
-  if (typeof value !== "string" || value.trim() === "" || !isAbsolute10(value)) {
-    violations.push(violation6("high", "workflow.snapshot.invalid-delivery-worktree-path", `${field} must be a non-empty absolute path — got ${JSON.stringify(value)}`, "record the absolute delivery worktree path (delivery_worktree_path)"));
-  }
-}
-function deliveryEvidenceViolations(value, what) {
-  const violations = [];
-  const invalid = (message) => {
-    violations.push(violation6("medium", "workflow.snapshot.invalid-delivery-evidence", `${what}: ${message}`));
-  };
-  if (!isPlainObject(value)) {
-    invalid("must be an object");
-    return violations;
-  }
-  const members = ["compound", "merge", "head_ref", "base_sha", "head_sha", "delivery_close"];
-  const unknownMembers = Object.keys(value).filter((key) => !members.includes(key));
-  if (unknownMembers.length > 0)
-    invalid(`unknown member(s) ${unknownMembers.join(", ")} — expected ${members.join(" | ")}`);
-  const headRef = value.head_ref;
-  if (headRef !== undefined && (typeof headRef !== "string" || headRef.trim() === "")) {
-    invalid("head_ref must be a non-empty string naming the delivery head ref (an iteration's latest layer ref)");
-  }
-  for (const member of ["base_sha", "head_sha"]) {
-    const commit = value[member];
-    if (commit !== undefined && (typeof commit !== "string" || !DELIVERY_COMMIT_RE.test(commit))) {
-      invalid(`${member} must be a full lowercase 40- or 64-hex Git object id`);
-    }
-  }
-  const close = value.delivery_close;
-  if (close !== undefined) {
-    if (!isPlainObject(close))
-      invalid("delivery_close must be an object");
-    else {
-      const unknown = Object.keys(close).filter((key) => !["base_sha", "result_sha", "layer_ref"].includes(key));
-      if (unknown.length > 0)
-        invalid(`delivery_close has unknown key(s) ${unknown.join(", ")} — expected base_sha | result_sha | layer_ref`);
-      for (const member of ["base_sha", "result_sha"]) {
-        if (typeof close[member] !== "string" || !DELIVERY_COMMIT_RE.test(close[member]))
-          invalid(`delivery_close.${member} must be a full lowercase 40- or 64-hex Git object id`);
-      }
-      if (typeof close.layer_ref !== "string" || close.layer_ref.trim() === "")
-        invalid("delivery_close.layer_ref must be a non-empty string naming the workflow layer ref");
-    }
-  }
-  const compound = value.compound;
-  if (compound !== undefined) {
-    if (!isPlainObject(compound))
-      invalid("compound must be an object");
-    else {
-      const unknown = Object.keys(compound).filter((key) => key !== "outcome" && key !== "reason");
-      if (unknown.length > 0)
-        invalid(`compound has unknown key(s) ${unknown.join(", ")}`);
-      if (typeof compound.outcome !== "string" || !WORKFLOW_COMPOUND_OUTCOMES.includes(compound.outcome)) {
-        invalid(`compound.outcome must be one of ${WORKFLOW_COMPOUND_OUTCOMES.join(" | ")} — got ${JSON.stringify(compound.outcome)}`);
-      } else if (compound.outcome === "skipped" && (typeof compound.reason !== "string" || compound.reason.trim() === "")) {
-        invalid("compound reason is required when the disposition outcome is 'skipped' (contract §4c)");
-      } else if (compound.reason !== undefined && (typeof compound.reason !== "string" || compound.reason.trim() === "")) {
-        invalid("compound.reason must be a non-empty string when given");
-      }
-    }
-  }
-  const merge = value.merge;
-  if (merge !== undefined) {
-    if (!isPlainObject(merge))
-      invalid("merge must be an object");
-    else {
-      const unknown = Object.keys(merge).filter((key) => key !== "commit");
-      if (unknown.length > 0)
-        invalid(`merge has unknown key(s) ${unknown.join(", ")} — expected commit`);
-      else if (merge.commit === undefined) {
-        invalid("merge must record its commit — an empty merge carries no fact; record a full commit id, or omit the member when the delivery branch tip is contained in the registered target");
-      } else if (typeof merge.commit !== "string" || !DELIVERY_COMMIT_RE.test(merge.commit)) {
-        invalid(`merge.commit must be a full lowercase 40- or 64-hex Git object id — got ${JSON.stringify(merge.commit)}`);
-      }
-    }
-  }
-  return violations;
-}
-function storedDeliveryEvidence(value) {
-  if (!isPlainObject(value))
-    return value;
-  const { pr: _legacyPr, completion: _legacyCompletion, proof: _legacyProof, merge, ...members } = value;
-  if (!isPlainObject(merge))
-    return merge === undefined ? members : { ...members, merge };
-  return merge.commit === undefined ? members : { ...members, merge: { commit: merge.commit } };
-}
-function validateWorkflowSnapshot(doc) {
-  const violations = [];
-  if (!isPlainObject(doc)) {
-    return {
-      ok: false,
-      violations: [violation6("high", "workflow.snapshot.invalid", "workflow snapshot must be an object")]
-    };
-  }
-  if (doc.schema_version === undefined) {
-    violations.push(violation6("high", "workflow.snapshot.missing-schema-version", "missing required field: schema_version"));
-  } else if (doc.schema_version !== 1) {
-    violations.push(violation6("high", "workflow.snapshot.invalid-schema-version", `schema_version must be 1 — got ${JSON.stringify(doc.schema_version)} (version is reserved for the root file discriminator)`));
-  }
-  if (doc.version !== undefined) {
-    violations.push(violation6("medium", "workflow.snapshot.reserved-version", `top-level version is reserved for the root status.json discriminator — snapshots use schema_version; remove the version key (got ${JSON.stringify(doc.version)})`, "remove the version key from the snapshot"));
-  }
-  validateNonEmptyString3(violations, doc.id, "id", "workflow.snapshot.missing-id", "workflow.snapshot.invalid-id");
-  if (doc.type === undefined) {
-    violations.push(violation6("high", "workflow.snapshot.missing-type", "missing required field: type"));
-  } else if (typeof doc.type !== "string" || !WORKFLOW_LIFECYCLE_TYPES.includes(doc.type)) {
-    violations.push(violation6("medium", "workflow.snapshot.invalid-type", `type must be one of ${WORKFLOW_LIFECYCLE_TYPES.join(" | ")} — got ${JSON.stringify(doc.type)}`));
-  }
-  if (doc.status === undefined) {
-    violations.push(violation6("high", "workflow.snapshot.missing-status", "missing required field: status"));
-  } else if (typeof doc.status !== "string" || !WORKFLOW_LIFECYCLE_STATUSES.includes(doc.status)) {
-    violations.push(violation6("medium", "workflow.snapshot.invalid-status", `status must be one of ${WORKFLOW_LIFECYCLE_STATUSES.join(" | ")} — got ${JSON.stringify(doc.status)}`));
-  }
-  validateNonEmptyString3(violations, doc.started_at, "started_at", "workflow.snapshot.missing-started-at", "workflow.snapshot.invalid-started-at");
-  validateNonEmptyString3(violations, doc.updated_at, "updated_at", "workflow.snapshot.missing-updated-at", "workflow.snapshot.invalid-updated-at");
-  if (doc.ended_at !== undefined) {
-    validateNonEmptyString3(violations, doc.ended_at, "ended_at", "workflow.snapshot.missing-ended-at", "workflow.snapshot.invalid-ended-at");
-  }
-  if (doc.phase !== undefined && typeof doc.phase !== "string") {
-    violations.push(violation6("medium", "workflow.snapshot.invalid-phase", "phase must be a string (free-form phase machine label)"));
-  }
-  if (doc.plans === undefined) {
-    violations.push(violation6("high", "workflow.snapshot.missing-plans", "missing required field: plans"));
-  } else if (!Array.isArray(doc.plans)) {
-    violations.push(violation6("high", "workflow.snapshot.invalid-plans", "plans must be an array of legacy plan rows"));
-  } else {
-    const snapshotDoc = doc;
-    for (const row of doc.plans) {
-      violations.push(...validatePlanRow(row).violations);
-      if (isPlainObject(row) && row.coordination !== undefined) {
-        const planRow = row;
-        const route = rowValidationRoute(snapshotDoc, planRow);
-        violations.push(...validateRowCoordination(row.coordination, `plans[${String(row.id)}].coordination`, route));
-      }
-    }
-  }
-  if (doc.coordination !== undefined) {
-    violations.push(...validateSnapshotCoordination(doc.coordination));
-  }
-  if (doc.execution_policy !== undefined) {
-    if (!isPlainObject(doc.execution_policy)) {
-      violations.push(violation6("medium", "workflow.snapshot.invalid-execution-policy", "execution_policy must be an object"));
-    }
-  }
-  if (doc.integration_merge_lease !== undefined) {
-    violations.push(...validateIntegrationMergeLease(doc.integration_merge_lease).violations);
-  }
-  if (doc.branch !== undefined) {
-    if (!isPlainObject(doc.branch)) {
-      violations.push(violation6("medium", "workflow.snapshot.invalid-branch", "branch must be an object"));
-    } else {
-      for (const key of ["base", "work", "source", "target"]) {
-        if (doc.branch[key] !== undefined && (typeof doc.branch[key] !== "string" || doc.branch[key].trim() === "")) {
-          violations.push(violation6("medium", "workflow.snapshot.invalid-branch", `branch.${key} must be a non-empty string`));
-        }
-      }
-    }
-  }
-  const legacyWorktreePath = doc.control_worktree_path;
-  const canonicalWorktreePath = doc.delivery_worktree_path;
-  if (legacyWorktreePath !== undefined && canonicalWorktreePath !== undefined) {
-    violations.push(violation6("high", "workflow.snapshot.conflicting-worktree-paths", "both delivery_worktree_path and the legacy control_worktree_path key are present — the canonical snapshot carries only delivery_worktree_path (refused even when the values are equal)", "remove the legacy control_worktree_path key"));
-  } else {
-    if (canonicalWorktreePath !== undefined) {
-      validateWorktreePathValue(violations, canonicalWorktreePath, "delivery_worktree_path");
-    }
-    if (legacyWorktreePath !== undefined) {
-      violations.push(violation6("medium", "workflow.snapshot.legacy-control-worktree-path", "legacy control_worktree_path is present — the canonical reader normalizes it to delivery_worktree_path in memory; migrate on the next authorized write (writers emit only the canonical key)", "rename control_worktree_path to delivery_worktree_path on the next authorized write"));
-      validateWorktreePathValue(violations, legacyWorktreePath, "control_worktree_path (legacy alias)");
-    }
-  }
-  if (doc.legacy_metadata !== undefined && !isPlainObject(doc.legacy_metadata)) {
-    violations.push(violation6("medium", "workflow.snapshot.invalid-legacy-metadata", "legacy_metadata must be an object"));
-  }
-  if (doc.compass_ref !== undefined) {
-    validateNonEmptyString3(violations, doc.compass_ref, "compass_ref", "workflow.snapshot.missing-compass-ref", "workflow.snapshot.invalid-compass-ref");
-  }
-  const terminalHeader = typeof doc.status === "string" && WORKFLOW_TERMINAL_STATUSES.includes(doc.status);
-  if (!terminalHeader) {
-    const activeBranch = isPlainObject(doc.branch) ? doc.branch : {};
-    if (activeBranch.integration !== undefined) {
-      violations.push(violation6("high", "workflow.snapshot.retired-integration-anchor", `branch.integration is the retired integration anchor and is refused on an ACTIVE workflow — the delivery head ref advances through completion, never through a registered branch`, "register a replacement workflow under the new shape (branch base + target) instead; a terminal workflow keeps its stored anchor as inert history"));
-    }
-    if (doc.integration_worktree_path !== undefined) {
-      violations.push(violation6("high", "workflow.snapshot.retired-integration-worktree-path", "integration_worktree_path is the retired checkout member and is refused on an ACTIVE workflow — record delivery_worktree_path instead", "rename the recorded checkout to delivery_worktree_path (the migration and import routes already do)"));
-    }
-  }
-  if (doc.delivery_kind !== undefined) {
-    if (typeof doc.delivery_kind !== "string" || !WORKFLOW_DELIVERY_KINDS.includes(doc.delivery_kind)) {
-      violations.push(violation6("medium", "workflow.snapshot.invalid-delivery-kind", `delivery_kind must be one of ${WORKFLOW_DELIVERY_KINDS.join(" | ")} — got ${JSON.stringify(doc.delivery_kind)}`));
-    }
-  }
-  if (doc.project !== undefined) {
-    validateNonEmptyString3(violations, doc.project, "project", "workflow.snapshot.missing-project", "workflow.snapshot.invalid-project");
-  }
-  if (doc.projects !== undefined) {
-    if (!Array.isArray(doc.projects) || doc.projects.length === 0) {
-      violations.push(violation6("medium", "workflow.snapshot.invalid-projects", "projects must be a non-empty array of project register ids"));
-    } else {
-      for (const projectId of doc.projects) {
-        validateNonEmptyString3(violations, projectId, "projects[]", "workflow.snapshot.missing-project", "workflow.snapshot.invalid-project");
-      }
-    }
-  }
-  if (doc.completion_policy !== undefined) {
-    validateNonEmptyString3(violations, doc.completion_policy, "completion_policy", "workflow.snapshot.missing-completion-policy", "workflow.snapshot.invalid-completion-policy");
-  }
-  if (doc.delivery !== undefined) {
-    violations.push(...deliveryEvidenceViolations(storedDeliveryEvidence(doc.delivery), "delivery"));
-  }
-  const terminal = terminalHeader;
-  if (terminal) {
-    if (doc.ended_at === undefined) {
-      violations.push(violation6("high", "workflow.snapshot.missing-ended-at", `terminal status ${JSON.stringify(doc.status)} requires ended_at — a terminal snapshot must record when the lifecycle ended`));
-    }
-    if (doc.integration_merge_lease !== undefined) {
-      violations.push(violation6("high", "workflow.snapshot.terminal-dangling-merge-lease", "terminal snapshot must not carry integration_merge_lease (dangling lease) — release the merge lease before the lifecycle ends"));
-    }
-  }
-  return { ok: violations.length === 0, violations };
-}
-function storedCoordinationViolations(block, input) {
-  return validateRowCoordination({ ...block, revision: input.revision }, input.what, input.route);
-}
-function readGitInputPin(json) {
-  if (json === null || json === undefined || json.trim() === "")
-    return null;
-  let value;
-  try {
-    value = JSON.parse(json);
-  } catch {
-    throw new GitInputPinError("git-input-pin.malformed", "the stored input pin is not JSON");
-  }
-  if (typeof value !== "object" || value === null) {
-    throw new GitInputPinError("git-input-pin.malformed", "the stored input pin is not an object");
-  }
-  const { commit, inputs } = value;
-  if (typeof commit !== "string" || !COMMIT_PATTERN.test(commit) || !Array.isArray(inputs)) {
-    throw new GitInputPinError("git-input-pin.malformed", "the stored input pin needs a commit and an input list");
-  }
-  const read = [];
-  for (const entry of inputs) {
-    const input = entry;
-    if (typeof input?.path !== "string" || input.path === "" || typeof input.sha256 !== "string" || !SHA256_PATTERN.test(input.sha256)) {
-      throw new GitInputPinError("git-input-pin.malformed", "every pinned input needs a path and a sha256");
-    }
-    if (input.path.startsWith("/") || input.path.split("/").includes("..")) {
-      throw new GitInputPinError("git-input-pin.path-refused", `${input.path} is outside the checkout; pinned inputs are repository-relative`);
-    }
-    read.push({ path: input.path, sha256: input.sha256 });
-  }
-  return { commit, inputs: read };
+function isAtOrBelow2(dir, root) {
+  const rel = relative2(root, dir);
+  return rel === "" || !rel.startsWith("..") && !isAbsolute3(rel);
 }
 function errorCode(error) {
   if (error !== null && typeof error === "object" && "code" in error) {
@@ -4170,19 +3495,19 @@ function errorCode(error) {
   }
   return;
 }
-function resolveProcessHarnessDir(cwd = process.cwd(), harnessDir) {
-  if (isNonEmptyString(harnessDir))
-    return resolve17(cwd, harnessDir);
-  const start = resolve17(cwd);
-  const main = readMainWorktree(start);
+function resolveProcessHarnessDir2(cwd = process.cwd(), harnessDir) {
+  if (isNonEmptyString2(harnessDir))
+    return resolve5(cwd, harnessDir);
+  const start = resolve5(cwd);
+  const main = readMainWorktree2(start);
   if (main !== null)
-    return resolveHarnessDir(main.root);
+    return resolveHarnessDir2(main.root);
   for (let dir = start;; ) {
     let linked = false;
     try {
-      const marker = statSync9(join21(dir, ".git"));
+      const marker = statSync2(join6(dir, ".git"));
       if (marker.isDirectory())
-        return resolveHarnessDir(start, { localProbe: true, workspaceRoot: dir });
+        return resolveHarnessDir2(start, { localProbe: true, workspaceRoot: dir });
       linked = marker.isFile();
     } catch (error) {
       const code = errorCode(error);
@@ -4190,5311 +3515,48 @@ function resolveProcessHarnessDir(cwd = process.cwd(), harnessDir) {
         throw error;
     }
     if (linked) {
-      throw new CoordinationError("coordination.not-in-git", "`mstar path resolve`; pass its `controlHarnessDir` where the command takes a control root. The linked checkout's main worktree cannot be read.", { cwd: start, marker: join21(dir, ".git") });
+      throw new CoordinationError2("coordination.not-in-git", "`mstar path resolve`; pass its `controlHarnessDir` where the command takes a control root. The linked checkout's main worktree cannot be read.", { cwd: start, marker: join6(dir, ".git") });
     }
-    const parent = dirname17(dir);
+    const parent = dirname5(dir);
     if (parent === dir)
       break;
     dir = parent;
   }
-  return resolveHarnessDir(start);
+  return resolveHarnessDir2(start);
 }
-function readExecutionInputPin(json) {
-  return readGitInputPin(json);
-}
-function detectStoreRuntime() {
-  const bun = RUNTIME_GLOBAL.Bun;
-  if (bun)
-    return { isBun: true, version: bun.version };
-  return { isBun: false, version: process.versions.node ?? "0.0.0" };
-}
-function compareVersions(a, b) {
-  const pa = a.split(".").map((s) => Number.parseInt(s, 10) || 0);
-  const pb = b.split(".").map((s) => Number.parseInt(s, 10) || 0);
-  for (let i = 0;i < Math.max(pa.length, pb.length); i++) {
-    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
-    if (diff !== 0)
-      return diff < 0 ? -1 : 1;
-  }
-  return 0;
-}
-function assertStoreRuntimeSupported(info = detectStoreRuntime()) {
-  const kind = info.isBun ? "Bun" : "Node";
-  const floor = kind === "Node" ? readDeclaredNodeFloor() : null;
-  if (kind === "Node" && floor === null)
-    warnUncheckableNodeFloor();
-  const runtimeHome = info.isBun ? "https://bun.sh" : "https://nodejs.org";
-  if (info.hasSqlite === false) {
-    throw new StoreError("store.runtime-unsupported", `The native "node:sqlite" module is not available in this ${kind} ${info.version} runtime. ` + `The execution store requires ${kind}${floor === null ? "" : ` >=${floor}`} with native node:sqlite; upgrade the runtime ` + `(${runtimeHome}). No fallback runtime or driver is supported.`);
-  }
-  if (floor !== null && compareVersions(info.version, floor) < 0) {
-    throw new StoreError("store.runtime-unsupported", `${kind} ${info.version} is below the issue-store floor. The store requires the native ` + `"node:sqlite" module on ${kind}${floor === null ? "" : ` >=${floor}`}; found ${kind} ${info.version}. Upgrade the runtime ` + `for this entrypoint (${runtimeHome}). No older-runtime fallback exists` + `${info.isBun ? "" : ", and Node 18 compatibility is not a supported contract"}.`);
-  }
-}
-async function loadSqliteDriver() {
-  try {
-    const mod = createRequire2(import.meta.url)("node:sqlite");
-    if (typeof mod.DatabaseSync !== "function")
-      throw new Error("DatabaseSync is missing");
-    return mod;
-  } catch (error) {
-    assertStoreRuntimeSupported({ ...detectStoreRuntime(), hasSqlite: false });
-    throw new StoreError("store.runtime-unsupported", `Failed to load the native "node:sqlite" module: ${error.message}`);
-  }
-}
-function storeDbPath(context) {
+function storeDbPath2(context) {
   if (!context?.harnessDir)
-    throw new StoreError("store.corrupt", "StoreContext.harnessDir is required");
-  const root = resolve18(context.harnessDir);
-  return join22(resolveProcessHarnessDir(root, root) ?? root, "store.db");
+    throw new StoreError2("store.corrupt", "StoreContext.harnessDir is required");
+  const root = resolve5(context.harnessDir);
+  return join6(resolveProcessHarnessDir2(root, root) ?? root, "store.db");
 }
-function busyTimeoutMs(value = DEFAULT_BUSY_TIMEOUT_MS) {
-  const floored = Math.floor(value);
-  return Number.isInteger(floored) && floored > 0 && floored <= MAX_BUSY_TIMEOUT_MS ? floored : DEFAULT_BUSY_TIMEOUT_MS;
-}
-function refuseOpenFailure(error, dbPath, timeout = DEFAULT_BUSY_TIMEOUT_MS) {
-  if (error instanceof StoreError)
-    throw error;
-  if (isBusyError(error)) {
-    throw new StoreError("store.busy", `Another writer held the store past the bounded wait (${busyTimeoutMs(timeout)}ms). ` + `Retry when the competing writer is done; no write was accepted.`);
-  }
-  throw new StoreError("store.corrupt", `The store at ${dbPath} is unreadable or not a SQLite database: ${error.message}`);
-}
-function isBusyError(error) {
-  const err = error;
-  return err?.errcode === 5 || err?.errcode === "SQLITE_BUSY" || err?.code === "SQLITE_BUSY" || /database is locked|SQLITE_BUSY/.test(String(err?.message ?? ""));
-}
-function busyAware(db, path, timeout) {
-  const refuseBusy = (error) => {
-    if (isBusyError(error)) {
-      throw new StoreError("store.busy", `Another writer held ${path} past the bounded wait (${timeout}ms). ` + `The statement was refused — roll back the current transaction and retry when the ` + `competing writer is done; no write was accepted.`);
-    }
-    throw error;
-  };
-  return {
-    exec: (sql) => {
+function canonicalizeNearestExisting2(path) {
+  const abs = resolve5(path);
+  let dir = abs;
+  const tail = [];
+  for (;; ) {
+    if (existsSync3(dir)) {
       try {
-        db.exec(sql);
-      } catch (error) {
-        refuseBusy(error);
+        return join6(realpathSync3(dir), ...tail);
+      } catch {
+        return abs;
       }
-    },
-    prepare: (sql) => {
-      const statement = db.prepare(sql);
-      return {
-        run: (...params) => {
-          try {
-            return statement.run(...params);
-          } catch (error) {
-            refuseBusy(error);
-          }
-        },
-        get: statement.get.bind(statement),
-        all: statement.all.bind(statement)
-      };
-    },
-    close: () => db.close()
-  };
-}
-async function connect(dbPath, mode, timeout = DEFAULT_BUSY_TIMEOUT_MS, options = {}) {
-  const { DatabaseSync } = await loadSqliteDriver();
-  return openConnection(dbPath, mode, DatabaseSync, timeout, options);
-}
-function sqliteUriPath(dbPath) {
-  return resolve18(dbPath).split(sep10).map(encodeURIComponent).join("/");
-}
-function existingOnlyUri(dbPath) {
-  return `file:${sqliteUriPath(dbPath)}?mode=rw`;
-}
-function assertAbsentOrRegularStoreFile(dbPath) {
-  let stats;
-  let examineError;
-  try {
-    stats = lstatSync5(dbPath);
-  } catch (error) {
-    const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
-    if (code === "ENOENT")
-      return;
-    examineError = error;
-  }
-  if (stats?.isFile())
-    return;
-  const observed = stats === undefined ? `it could not be examined (${examineError instanceof Error ? examineError.message : String(examineError)})` : stats.isSymbolicLink() ? "it is a symbolic link" : "it is not a regular file";
-  throw new StoreError("store.corrupt", `The store path ${dbPath} is not a readable regular store file: ${observed}. A store is read and ` + `written only at its own canonical path inside the resolved control root; nothing was read or written.`);
-}
-function isWalFormatDatabase(header, bytes) {
-  if (bytes < DATABASE_HEADER_BYTES)
-    return false;
-  if (header.toString("latin1", 0, 16) !== SQLITE_FORMAT_MAGIC)
-    return false;
-  const pageSize = header.readUInt16BE(16);
-  const legalPageSize = pageSize === 1 ? 65536 : pageSize;
-  if (legalPageSize < 512 || legalPageSize > 65536 || (legalPageSize & legalPageSize - 1) !== 0)
-    return false;
-  if (header[18] !== WAL_FILE_FORMAT_VERSION || header[19] !== WAL_FILE_FORMAT_VERSION)
-    return false;
-  if (header[21] !== 64 || header[22] !== 32 || header[23] !== 32)
-    return false;
-  if (header.readUInt32BE(44) > 4)
-    return false;
-  if (header.readUInt32BE(56) > 3)
-    return false;
-  return bytes % legalPageSize === 0;
-}
-function ensureJournalForRead(dbPath) {
-  if (existsSync14(`${dbPath}-wal`))
-    return;
-  if (!walShapedStoreFile(dbPath))
-    return;
-  let journal;
-  try {
-    journal = openSync5(`${dbPath}-wal`, "wx");
-  } catch {
-    return;
-  }
-  closeSync5(journal);
-}
-function walShapedStoreFile(dbPath) {
-  const header = Buffer.alloc(DATABASE_HEADER_BYTES);
-  try {
-    const source = openSync5(dbPath, "r");
-    try {
-      const bytes = fstatSync3(source).size;
-      if (readSync(source, header, 0, header.length, 0) < header.length)
-        return false;
-      return isWalFormatDatabase(header, bytes);
-    } finally {
-      closeSync5(source);
     }
+    const parent = dirname5(dir);
+    if (parent === dir)
+      return abs;
+    tail.unshift(basename4(dir));
+    dir = parent;
+  }
+}
+function isDirectory2(dir) {
+  try {
+    return statSync2(dir).isDirectory();
   } catch {
     return false;
   }
 }
-function openConnection(dbPath, mode, DatabaseSync, timeout = DEFAULT_BUSY_TIMEOUT_MS, options = {}) {
-  let db;
-  try {
-    assertAbsentOrRegularStoreFile(dbPath);
-    if (mode === "read")
-      ensureJournalForRead(dbPath);
-    db = mode === "read" ? new DatabaseSync(dbPath, { readOnly: true }) : new DatabaseSync(options.noCreate === true ? existingOnlyUri(dbPath) : dbPath);
-  } catch (error) {
-    if (mode === "read" && isRawCantOpen(error))
-      throw error;
-    refuseOpenFailure(error, dbPath, timeout);
-  }
-  const fail = (message) => {
-    db.close();
-    throw new StoreError("store.corrupt", `${message} (opening ${dbPath})`);
-  };
-  try {
-    db.exec(`pragma busy_timeout=${timeout}`);
-    if (mode === "read") {
-      db.exec("pragma query_only=ON");
-      if (db.prepare("pragma query_only").get()?.query_only !== 1) {
-        fail("query_only pragma did not hold");
-      }
-    } else {
-      if (options.keepJournalMode !== true) {
-        assertRecordedGenerationBeforeWal(db);
-        const wal = db.prepare("pragma journal_mode=wal").get();
-        if (wal?.journal_mode !== "wal")
-          fail("WAL journal mode was not applied");
-      }
-      db.exec("pragma synchronous=FULL");
-      if (db.prepare("pragma synchronous").get()?.synchronous !== 2) {
-        fail("synchronous=FULL was not applied");
-      }
-    }
-    db.exec("pragma foreign_keys=ON");
-    if (db.prepare("pragma foreign_keys").get()?.foreign_keys !== 1) {
-      fail("foreign_keys enforcement was not applied");
-    }
-  } catch (error) {
-    try {
-      db.close();
-    } catch {}
-    if (mode === "read" && isRawCantOpen(error))
-      throw error;
-    refuseOpenFailure(error, dbPath, timeout);
-  }
-  return busyAware(db, dbPath, timeout);
-}
-function assertRecordedGenerationBeforeWal(db) {
-  const present = db.prepare("select count(*) as n from sqlite_master where type='table' and name='schema_version'").get();
-  if (!present?.n)
-    return;
-  const applied = readAppliedMigrations(db, true);
-  if (applied.length === 0)
-    return;
-  validateAppliedMigrations(applied, MIGRATIONS, db);
-}
-function readAppliedMigrations(db, tolerateMissingTable) {
-  const present = db.prepare("select count(*) as n from sqlite_master where type='table' and name='schema_version'").get();
-  if (!present?.n) {
-    if (tolerateMissingTable)
-      return [];
-    throw new StoreError("store.corrupt", "The store database has no schema_version table");
-  }
-  let rows;
-  try {
-    rows = db.prepare("select version, name, checksum from schema_version order by version").all();
-  } catch (error) {
-    throw new StoreError("store.corrupt", `schema_version is unreadable: ${error.message}`);
-  }
-  return rows.map((row) => {
-    if (typeof row.version !== "number" || !Number.isInteger(row.version) || typeof row.name !== "string" || typeof row.checksum !== "string") {
-      throw new StoreError("store.corrupt", "schema_version contains a malformed row");
-    }
-    return { version: row.version, name: row.name, checksum: row.checksum };
-  });
-}
-function retentionPrecondition(db) {
-  if (db === undefined)
-    return null;
-  let held;
-  try {
-    held = heldCollaborationTables(db);
-  } catch {
-    return "This store's collaboration rows could not be inspected: preserve this file and its -wal/-shm sidecars, " + "publish its collaboration rows through the published 5.1.0 bridge and verify that handoff before moving " + "them aside.";
-  }
-  if (held.length === 0)
-    return null;
-  return `This store still holds the collaboration rows ${held.join(", ")}, and the issues, milestones and projects they ` + `record exist only in this file: that handoff must be verified against the activated manifest before this file ` + `and its -wal/-shm sidecars are moved aside.`;
-}
-function validateAppliedMigrations(applied, migrations = MIGRATIONS, db) {
-  if (applied.length === 0) {
-    throw new StoreError("store.corrupt", "The store database exists but no migrations are recorded");
-  }
-  let max = 0;
-  for (let i = 0;i < applied.length; i++) {
-    const row = applied[i];
-    const compiled = migrations.find((m) => m.version === row.version);
-    if (compiled && row.name !== compiled.name) {
-      let highestApplied = 0;
-      for (const candidate of applied)
-        if (candidate.version > highestApplied)
-          highestApplied = candidate.version;
-      let supportedMax = 0;
-      for (const migration of migrations)
-        if (migration.version > supportedMax)
-          supportedMax = migration.version;
-      const recovery = OTHER_GENERATION_RECOVERY;
-      const retention = retentionPrecondition(db);
-      const recoveryText = retention === null ? recovery : `${recovery} ${retention}`;
-      throw new StoreError("store.schema-unsupported", `The store records schema version ${row.version} as "${row.name}", but this build's version ${row.version} is ` + `"${compiled.name}". ${recoveryText} ` + `(highest applied ${highestApplied}, supported 1..${supportedMax}; nothing was modified.)`, {
-        storeSchemaVersion: highestApplied,
-        supportedSchemaMax: supportedMax,
-        firstUnsupportedMigration: row.version,
-        recordedName: row.name,
-        compiledName: compiled.name,
-        recovery: recoveryText
-      });
-    }
-    if (!compiled) {
-      let highestApplied = 0;
-      for (const candidate of applied)
-        if (candidate.version > highestApplied)
-          highestApplied = candidate.version;
-      let supportedMax = 0;
-      for (const migration of migrations)
-        if (migration.version > supportedMax)
-          supportedMax = migration.version;
-      const recovery = row.version > supportedMax ? "Upgrade the harness to read this store." : OTHER_GENERATION_RECOVERY;
-      const retention = retentionPrecondition(db);
-      const recoveryText = retention === null ? recovery : `${recovery} ${retention}`;
-      throw new StoreError("store.schema-unsupported", `The store's highest applied schema version is ${highestApplied}, this build supports versions 1..${supportedMax}, ` + `and the first unsupported migration is ${row.version}. ${recoveryText} Nothing was modified.`, {
-        storeSchemaVersion: highestApplied,
-        supportedSchemaMax: supportedMax,
-        firstUnsupportedMigration: row.version,
-        recovery: recoveryText
-      });
-    }
-    if (row.version !== i + 1) {
-      throw new StoreError("store.schema-drift", `Applied schema versions are not contiguous from 1 (found version ${row.version} at position ${i + 1}). ` + `The store is refused rather than migrated; nothing was modified.`);
-    }
-    max = row.version;
-  }
-  return max;
-}
-function legacyRetirementStarted(db) {
-  try {
-    const row = db.prepare("select legacy_input_retirement from store_meta where id = 1").get();
-    return row?.legacy_input_retirement === "started";
-  } catch {
-    return false;
-  }
-}
-function heldCollaborationTables(db, onHeld) {
-  return heldTablesAmong(db, COLLABORATION_HELD_TABLES, onHeld);
-}
-function heldTablesAmong(db, tablesWanted, onHeld) {
-  const tables = tableNamesOn(db);
-  const held = [];
-  for (const table of tablesWanted) {
-    if (!tables.has(table))
-      continue;
-    const row = db.prepare(`select count(*) as n from ${table}`).get();
-    if (row !== null && typeof row === "object" && "n" in row && typeof row.n === "number" && row.n > 0) {
-      held.push(table);
-      onHeld?.(table);
-    }
-  }
-  if (tables.has("issue_counter")) {
-    const allocator = db.prepare("select next_value from issue_counter where id = 1").get();
-    if (allocator !== null && typeof allocator === "object" && "next_value" in allocator && typeof allocator.next_value === "number" && allocator.next_value > 1) {
-      held.push("issue_counter");
-      onHeld?.("issue_counter");
-    }
-  }
-  return held;
-}
-function readStoreMeta(db) {
-  const row = db.prepare("select store_id, authority_state, authority_epoch, revision from store_meta where id = 1").get();
-  if (!row || typeof row.store_id !== "string" || row.authority_state !== "staged" && row.authority_state !== "active" || typeof row.authority_epoch !== "number" || typeof row.revision !== "number") {
-    throw new StoreError("store.corrupt", "store_meta is missing or malformed; the store identity cannot be verified");
-  }
-  return {
-    storeId: row.store_id,
-    authorityState: row.authority_state,
-    epoch: row.authority_epoch,
-    revision: row.revision
-  };
-}
-function presentExecutionTables(db) {
-  const placeholders = EXECUTION_TABLE_NAMES.map(() => "?").join(", ");
-  const rows = db.prepare(`select name from sqlite_master where type = 'table' and name in (${placeholders})`).all(...EXECUTION_TABLE_NAMES);
-  return rows.map((row) => row.name).filter((name) => typeof name === "string");
-}
-function readExecutionMeta(db) {
-  const present = presentExecutionTables(db);
-  const missing = EXECUTION_TABLE_NAMES.filter((name) => !present.includes(name));
-  if (missing.length > 0) {
-    throw new StoreError("store.schema-drift", `The execution schema is incomplete: missing ${missing.join(", ")}. ` + `The store is refused rather than repaired; nothing was modified.`);
-  }
-  const row = db.prepare("select protocol_version, authority_state, revision, root_updated_at, manifest_id, activated_at " + "from execution_meta where id = 1").get();
-  if (!row || typeof row.protocol_version !== "number" || row.authority_state !== "legacy" && row.authority_state !== "staged" && row.authority_state !== "active" || typeof row.revision !== "number" || typeof row.root_updated_at !== "string" || row.manifest_id !== null && row.manifest_id !== undefined && typeof row.manifest_id !== "string" || row.activated_at !== null && row.activated_at !== undefined && typeof row.activated_at !== "string") {
-    throw new StoreError("store.corrupt", "execution_meta is missing or malformed; the execution authority state cannot be verified");
-  }
-  return {
-    protocolVersion: row.protocol_version,
-    authorityState: row.authority_state,
-    revision: row.revision,
-    rootUpdatedAt: row.root_updated_at,
-    manifestId: row.manifest_id ?? null,
-    activatedAt: row.activated_at ?? null
-  };
-}
-function isRawCantOpen(error) {
-  return error !== null && typeof error === "object" && "errcode" in error && error.errcode === 14;
-}
-function isTransientReadOpenFailure(error, dbPath) {
-  if (error instanceof StoreError)
-    return false;
-  if (!isRawCantOpen(error))
-    return false;
-  return existsSync14(dbPath);
-}
-async function openStore(context, mode, options = {}) {
-  assertStoreRuntimeSupported();
-  const dbPath = storeDbPath(context);
-  const timeout = busyTimeoutMs(options.busyTimeoutMs);
-  assertAbsentOrRegularStoreFile(dbPath);
-  if (!existsSync14(dbPath)) {
-    throw new StoreError("store.not-initialized", `No execution store exists at ${dbPath}, and the pre-activation file route is retired. For a genuinely ` + `empty workspace, run "mstar harness scaffold" then "mstar store init" to create and activate the store; ` + `for a workspace holding historical file state, run ` + `"mstar store init --discard-legacy --harness ${JSON.stringify(resolve18(context.harnessDir))}" to ` + `retire those inputs and create the store. Nothing was created.`);
-  }
-  const attempts = mode === "read" ? READ_OPEN_ATTEMPTS : 1;
-  for (let attempt = 1;; attempt++) {
-    try {
-      return await openStoreOnce(dbPath, mode, timeout);
-    } catch (error) {
-      if (attempt >= attempts || !isTransientReadOpenFailure(error, dbPath)) {
-        refuseOpenFailure(error, dbPath, timeout);
-      }
-      await sleep(READ_OPEN_BACKOFF_MS);
-    }
-  }
-}
-async function openStoreOnce(dbPath, mode, timeout) {
-  let db;
-  try {
-    db = await connect(dbPath, mode, timeout);
-  } catch (error) {
-    if (mode === "read" && isRawCantOpen(error))
-      throw error;
-    refuseOpenFailure(error, dbPath, timeout);
-  }
-  try {
-    const schemaVersion = validateAppliedMigrations(readAppliedMigrations(db, false), MIGRATIONS, db);
-    const meta = readStoreMeta(db);
-    return {
-      db,
-      storeId: meta.storeId,
-      epoch: meta.epoch,
-      schemaVersion,
-      execution: readExecutionMeta(db),
-      close() {
-        db.close();
-      }
-    };
-  } catch (error) {
-    db.close();
-    throw error;
-  }
-}
-function tableNamesOn(db) {
-  const rows = db.prepare("select name from sqlite_master where type = 'table'").all();
-  return new Set(rows.map((row) => String(row.name)));
-}
-function ok(value, message) {
-  assert(Boolean(value), false, true, "ok", "Expected value to be truthy", message);
-}
-function assert(bool, actual, expected, operator, defaultMessage, userMessage) {
-  if (!bool) {
-    throw userMessage instanceof Error ? userMessage : new AssertionError(userMessage || defaultMessage, actual, expected, operator, !userMessage);
-  }
-}
-
-class Schema {
-  constructor(property, normal, space) {
-    this.normal = normal;
-    this.property = property;
-    if (space) {
-      this.space = space;
-    }
-  }
-}
-function merge(definitions, space) {
-  const property = {};
-  const normal = {};
-  for (const definition of definitions) {
-    Object.assign(property, definition.property);
-    Object.assign(normal, definition.normal);
-  }
-  return new Schema(property, normal, space);
-}
-function normalize(value) {
-  return value.toLowerCase();
-}
-
-class Info {
-  constructor(property, attribute) {
-    this.attribute = attribute;
-    this.property = property;
-  }
-}
-function increment() {
-  return 2 ** ++powers;
-}
-function mark(values, key, value) {
-  if (value) {
-    values[key] = value;
-  }
-}
-function create(definition) {
-  const properties = {};
-  const normals = {};
-  for (const [property, value] of Object.entries(definition.properties)) {
-    const info = new DefinedInfo(property, definition.transform(definition.attributes || {}, property), value, definition.space);
-    if (definition.mustUseProperty && definition.mustUseProperty.includes(property)) {
-      info.mustUseProperty = true;
-    }
-    properties[property] = info;
-    normals[normalize(property)] = property;
-    normals[normalize(info.attribute)] = property;
-  }
-  return new Schema(properties, normals, definition.space);
-}
-function caseSensitiveTransform(attributes, attribute) {
-  return attribute in attributes ? attributes[attribute] : attribute;
-}
-function caseInsensitiveTransform(attributes, property) {
-  return caseSensitiveTransform(attributes, property.toLowerCase());
-}
-function find(schema, value) {
-  const normal = normalize(value);
-  let property = value;
-  let Type = Info;
-  if (normal in schema.normal) {
-    return schema.property[schema.normal[normal]];
-  }
-  if (normal.length > 4 && normal.slice(0, 4) === "data" && valid.test(value)) {
-    if (value.charAt(4) === "-") {
-      const rest = value.slice(5).replace(dash, camelcase);
-      property = "data" + rest.charAt(0).toUpperCase() + rest.slice(1);
-    } else {
-      const rest = value.slice(4);
-      if (!dash.test(rest)) {
-        let dashes = rest.replace(cap, kebab);
-        if (dashes.charAt(0) !== "-") {
-          dashes = "-" + dashes;
-        }
-        value = "data" + dashes;
-      }
-    }
-    Type = DefinedInfo;
-  }
-  return new Type(property, value);
-}
-function kebab($0) {
-  return "-" + $0.toLowerCase();
-}
-function camelcase($0) {
-  return $0.charAt(1).toUpperCase();
-}
-function parse(value) {
-  const tokens = [];
-  const input = String(value || "");
-  let index = input.indexOf(",");
-  let start = 0;
-  let end = false;
-  while (!end) {
-    if (index === -1) {
-      index = input.length;
-      end = true;
-    }
-    const token = input.slice(start, index).trim();
-    if (token || !end) {
-      tokens.push(token);
-    }
-    start = index + 1;
-    index = input.indexOf(",", start);
-  }
-  return tokens;
-}
-function parseSelector(selector, defaultTagName) {
-  const value = selector || "";
-  const props = {};
-  let start = 0;
-  let previous;
-  let tagName;
-  while (start < value.length) {
-    search.lastIndex = start;
-    const match = search.exec(value);
-    const subvalue = value.slice(start, match ? match.index : value.length);
-    if (subvalue) {
-      if (!previous) {
-        tagName = subvalue;
-      } else if (previous === "#") {
-        props.id = subvalue;
-      } else if (Array.isArray(props.className)) {
-        props.className.push(subvalue);
-      } else {
-        props.className = [subvalue];
-      }
-      start += subvalue.length;
-    }
-    if (match) {
-      previous = match[0];
-      start++;
-    }
-  }
-  return {
-    type: "element",
-    tagName: tagName || defaultTagName || "div",
-    properties: props,
-    children: []
-  };
-}
-function parse2(value) {
-  const input = String(value || "").trim();
-  return input ? input.split(/[ \t\n\r\f]+/g) : [];
-}
-function createH(schema, defaultTagName, caseSensitive) {
-  const adjust = caseSensitive ? createAdjustMap(caseSensitive) : undefined;
-  function h(selector, properties, ...children) {
-    let node;
-    if (selector === null || selector === undefined) {
-      node = { type: "root", children: [] };
-      const child = properties;
-      children.unshift(child);
-    } else {
-      node = parseSelector(selector, defaultTagName);
-      const lower = node.tagName.toLowerCase();
-      const adjusted = adjust ? adjust.get(lower) : undefined;
-      node.tagName = adjusted || lower;
-      if (isChild(properties)) {
-        children.unshift(properties);
-      } else {
-        for (const [key, value] of Object.entries(properties)) {
-          addProperty(schema, node.properties, key, value);
-        }
-      }
-    }
-    for (const child of children) {
-      addChild(node.children, child);
-    }
-    if (node.type === "element" && node.tagName === "template") {
-      node.content = { type: "root", children: node.children };
-      node.children = [];
-    }
-    return node;
-  }
-  return h;
-}
-function isChild(value) {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    return true;
-  }
-  if (typeof value.type !== "string")
-    return false;
-  const record = value;
-  const keys = Object.keys(value);
-  for (const key of keys) {
-    const value = record[key];
-    if (value && typeof value === "object") {
-      if (!Array.isArray(value))
-        return true;
-      const list = value;
-      for (const item of list) {
-        if (typeof item !== "number" && typeof item !== "string") {
-          return true;
-        }
-      }
-    }
-  }
-  if ("children" in value && Array.isArray(value.children)) {
-    return true;
-  }
-  return false;
-}
-function addProperty(schema, properties, key, value) {
-  const info = find(schema, key);
-  let result;
-  if (value === null || value === undefined)
-    return;
-  if (typeof value === "number") {
-    if (Number.isNaN(value))
-      return;
-    result = value;
-  } else if (typeof value === "boolean") {
-    result = value;
-  } else if (typeof value === "string") {
-    if (info.spaceSeparated) {
-      result = parse2(value);
-    } else if (info.commaSeparated) {
-      result = parse(value);
-    } else if (info.commaOrSpaceSeparated) {
-      result = parse2(parse(value).join(" "));
-    } else {
-      result = parsePrimitive(info, info.property, value);
-    }
-  } else if (Array.isArray(value)) {
-    result = [...value];
-  } else {
-    result = info.property === "style" ? style(value) : String(value);
-  }
-  if (Array.isArray(result)) {
-    const finalResult = [];
-    for (const item of result) {
-      finalResult.push(parsePrimitive(info, info.property, item));
-    }
-    result = finalResult;
-  }
-  if (info.property === "className" && Array.isArray(properties.className)) {
-    result = properties.className.concat(result);
-  }
-  properties[info.property] = result;
-}
-function addChild(nodes, value) {
-  if (value === null || value === undefined) {} else if (typeof value === "number" || typeof value === "string") {
-    nodes.push({ type: "text", value: String(value) });
-  } else if (Array.isArray(value)) {
-    for (const child of value) {
-      addChild(nodes, child);
-    }
-  } else if (typeof value === "object" && "type" in value) {
-    if (value.type === "root") {
-      addChild(nodes, value.children);
-    } else {
-      nodes.push(value);
-    }
-  } else {
-    throw new Error("Expected node, nodes, or string, got `" + value + "`");
-  }
-}
-function parsePrimitive(info, name, value) {
-  if (typeof value === "string") {
-    if (info.number && value && !Number.isNaN(Number(value))) {
-      return Number(value);
-    }
-    if ((info.boolean || info.overloadedBoolean) && (value === "" || normalize(value) === normalize(name))) {
-      return true;
-    }
-  }
-  return value;
-}
-function style(styles) {
-  const result = [];
-  for (const [key, value] of Object.entries(styles)) {
-    result.push([key, value].join(": "));
-  }
-  return result.join("; ");
-}
-function createAdjustMap(values) {
-  const result = new Map;
-  for (const value of values) {
-    result.set(value.toLowerCase(), value);
-  }
-  return result;
-}
-function stringifyPosition(value) {
-  if (!value || typeof value !== "object") {
-    return "";
-  }
-  if ("position" in value || "type" in value) {
-    return position2(value.position);
-  }
-  if ("start" in value || "end" in value) {
-    return position2(value);
-  }
-  if ("line" in value || "column" in value) {
-    return point2(value);
-  }
-  return "";
-}
-function point2(point) {
-  return index(point && point.line) + ":" + index(point && point.column);
-}
-function position2(pos) {
-  return point2(pos && pos.start) + "-" + point2(pos && pos.end);
-}
-function index(value) {
-  return value && typeof value === "number" ? value : 1;
-}
-function decodeNamedCharacterReference(value) {
-  return own3.call(characterEntities, value) ? characterEntities[value] : false;
-}
-function splice(list, start, remove, items) {
-  const end = list.length;
-  let chunkStart = 0;
-  let parameters;
-  if (start < 0) {
-    start = -start > end ? 0 : end + start;
-  } else {
-    start = start > end ? end : start;
-  }
-  remove = remove > 0 ? remove : 0;
-  if (items.length < constants.v8MaxSafeChunkSize) {
-    parameters = Array.from(items);
-    parameters.unshift(start, remove);
-    list.splice(...parameters);
-  } else {
-    if (remove)
-      list.splice(start, remove);
-    while (chunkStart < items.length) {
-      parameters = items.slice(chunkStart, chunkStart + constants.v8MaxSafeChunkSize);
-      parameters.unshift(start, 0);
-      list.splice(...parameters);
-      chunkStart += constants.v8MaxSafeChunkSize;
-      start += constants.v8MaxSafeChunkSize;
-    }
-  }
-}
-function push(list, items) {
-  if (list.length > 0) {
-    splice(list, list.length, 0, items);
-    return list;
-  }
-  return items;
-}
-function normalizeIdentifier(value) {
-  return value.replace(/[\t\n\r ]+/g, values.space).replace(/^ | $/g, "").toLowerCase().toUpperCase();
-}
-function asciiControl(code) {
-  return code !== null && (code < codes.space || code === codes.del);
-}
-function markdownLineEnding(code) {
-  return code !== null && code < codes.horizontalTab;
-}
-function markdownLineEndingOrSpace(code) {
-  return code !== null && (code < codes.nul || code === codes.space);
-}
-function markdownSpace(code) {
-  return code === codes.horizontalTab || code === codes.virtualSpace || code === codes.space;
-}
-function regexCheck(regex) {
-  return check;
-  function check(code) {
-    return code !== null && code > -1 && regex.test(String.fromCharCode(code));
-  }
-}
-function factorySpace(effects, ok, type, max) {
-  const limit = max ? max - 1 : Infinity;
-  let size = 0;
-  return start;
-  function start(code) {
-    if (markdownSpace(code)) {
-      effects.enter(type);
-      return prefix(code);
-    }
-    return ok(code);
-  }
-  function prefix(code) {
-    if (markdownSpace(code) && size++ < limit) {
-      effects.consume(code);
-      return prefix;
-    }
-    effects.exit(type);
-    return ok(code);
-  }
-}
-function factorySpaceMinMax(effects, ok, nok, type, min, max) {
-  let size = 0;
-  return start;
-  function start(code) {
-    if (max > 0 && markdownSpace(code)) {
-      effects.enter(type);
-      return prefix(code);
-    }
-    return after(code);
-  }
-  function prefix(code) {
-    if (markdownSpace(code) && size < max) {
-      effects.consume(code);
-      size++;
-      return prefix;
-    }
-    effects.exit(type);
-    return after(code);
-  }
-  function after(code) {
-    return size >= min ? ok(code) : nok(code);
-  }
-}
-
-class EditMap {
-  constructor() {
-    this.index = new Map;
-    this.map = [];
-  }
-  add(index, remove, add) {
-    addImplementation(this, index, remove, add, false);
-  }
-  addBefore(index, remove, add) {
-    addImplementation(this, index, remove, add, true);
-  }
-  consume(events) {
-    this.map.sort(function(a, b) {
-      return a[0] - b[0];
-    });
-    if (this.map.length === 0) {
-      return;
-    }
-    let index = this.map.length;
-    const vecs = [];
-    while (index > 0) {
-      index -= 1;
-      vecs.push(events.slice(this.map[index][0] + this.map[index][1]), this.map[index][2]);
-      events.length = this.map[index][0];
-    }
-    vecs.push(events.slice());
-    events.length = 0;
-    let slice = vecs.pop();
-    while (slice) {
-      for (const element of slice) {
-        events.push(element);
-      }
-      slice = vecs.pop();
-    }
-    this.map.length = 0;
-    this.index.clear();
-  }
-}
-function addImplementation(editMap, at, remove, add, before) {
-  if (remove === 0 && add.length === 0) {
-    return;
-  }
-  const existing = editMap.index.get(at);
-  if (existing) {
-    existing[1] += remove;
-    if (before) {
-      add.push(...existing[2]);
-      existing[2] = add;
-    } else {
-      existing[2].push(...add);
-    }
-    return;
-  }
-  const change = [at, remove, add];
-  editMap.map.push(change);
-  editMap.index.set(at, change);
-}
-function classifyCharacter(code) {
-  if (code === codes.eof || markdownLineEndingOrSpace(code) || unicodeWhitespace(code)) {
-    return constants.characterGroupWhitespace;
-  }
-  if (unicodePunctuation(code)) {
-    return constants.characterGroupPunctuation;
-  }
-}
-function resolveAll(constructs, events, context) {
-  const called = [];
-  let index = -1;
-  while (++index < constructs.length) {
-    const resolve = constructs[index].resolveAll;
-    if (resolve && !called.includes(resolve)) {
-      events = resolve(events, context);
-      called.push(resolve);
-    }
-  }
-  return events;
-}
-function resolveAllAttention(events, context) {
-  let index = -1;
-  let nextEvents;
-  while (++index < events.length) {
-    if (events[index][0] === "enter" && events[index][1].type === "attentionSequence" && events[index][1]._close) {
-      let open = index;
-      while (open--) {
-        if (events[open][0] === "exit" && events[open][1].type === "attentionSequence" && events[open][1]._open && context.sliceSerialize(events[open][1]).charCodeAt(0) === context.sliceSerialize(events[index][1]).charCodeAt(0)) {
-          if ((events[open][1]._close || events[index][1]._open) && (events[index][1].end.offset - events[index][1].start.offset) % 3 && !((events[open][1].end.offset - events[open][1].start.offset + events[index][1].end.offset - events[index][1].start.offset) % 3)) {
-            continue;
-          }
-          const use = events[open][1].end.offset - events[open][1].start.offset > 1 && events[index][1].end.offset - events[index][1].start.offset > 1 ? 2 : 1;
-          const start = { ...events[open][1].end };
-          const end = { ...events[index][1].start };
-          movePoint(start, -use);
-          movePoint(end, use);
-          const openingSequence = {
-            type: use > 1 ? types.strongSequence : types.emphasisSequence,
-            start,
-            end: { ...events[open][1].end }
-          };
-          const closingSequence = {
-            type: use > 1 ? types.strongSequence : types.emphasisSequence,
-            start: { ...events[index][1].start },
-            end
-          };
-          const text = {
-            type: use > 1 ? types.strongText : types.emphasisText,
-            start: { ...events[open][1].end },
-            end: { ...events[index][1].start }
-          };
-          const group = {
-            type: use > 1 ? types.strong : types.emphasis,
-            start: { ...openingSequence.start },
-            end: { ...closingSequence.end }
-          };
-          events[open][1].end = { ...openingSequence.start };
-          events[index][1].start = { ...closingSequence.end };
-          nextEvents = [];
-          if (events[open][1].end.offset - events[open][1].start.offset) {
-            nextEvents = push(nextEvents, [
-              ["enter", events[open][1], context],
-              ["exit", events[open][1], context]
-            ]);
-          }
-          nextEvents = push(nextEvents, [
-            ["enter", group, context],
-            ["enter", openingSequence, context],
-            ["exit", openingSequence, context],
-            ["enter", text, context]
-          ]);
-          ok(context.parser.constructs.insideSpan.null, "expected `insideSpan` to be populated");
-          nextEvents = push(nextEvents, resolveAll(context.parser.constructs.insideSpan.null, events.slice(open + 1, index), context));
-          nextEvents = push(nextEvents, [
-            ["exit", text, context],
-            ["enter", closingSequence, context],
-            ["exit", closingSequence, context],
-            ["exit", group, context]
-          ]);
-          let offset = 0;
-          if (events[index][1].end.offset - events[index][1].start.offset) {
-            offset = 2;
-            nextEvents = push(nextEvents, [
-              ["enter", events[index][1], context],
-              ["exit", events[index][1], context]
-            ]);
-          }
-          splice(events, open - 1, index - open + 3, nextEvents);
-          index = open + nextEvents.length - offset - 2;
-          break;
-        }
-      }
-    }
-  }
-  index = -1;
-  while (++index < events.length) {
-    if (events[index][1].type === "attentionSequence") {
-      events[index][1].type = "data";
-    }
-  }
-  return events;
-}
-function tokenizeAttention(effects, ok2) {
-  const attentionMarkers = this.parser.constructs.attentionMarkers.null;
-  const previous = this.previous;
-  const before = classifyCharacter(previous);
-  let marker;
-  return start;
-  function start(code) {
-    ok(code === codes.asterisk || code === codes.underscore, "expected asterisk or underscore");
-    marker = code;
-    effects.enter("attentionSequence");
-    return inside(code);
-  }
-  function inside(code) {
-    if (code === marker) {
-      effects.consume(code);
-      return inside;
-    }
-    const token = effects.exit("attentionSequence");
-    const after = classifyCharacter(code);
-    ok(attentionMarkers, "expected `attentionMarkers` to be populated");
-    const open = !after || after === constants.characterGroupPunctuation && before || attentionMarkers.includes(code) && code !== codes.asterisk && code !== codes.underscore;
-    const close = !before || before === constants.characterGroupPunctuation && after || attentionMarkers.includes(previous) && previous !== codes.asterisk && previous !== codes.underscore;
-    token._open = Boolean(marker === codes.asterisk ? open : open && (before || !close));
-    token._close = Boolean(marker === codes.asterisk ? close : close && (after || !open));
-    return ok2(code);
-  }
-}
-function movePoint(point, offset) {
-  point.column += offset;
-  point.offset += offset;
-  point._bufferIndex += offset;
-}
-function tokenizeAutolink(effects, ok2, nok) {
-  let size = 0;
-  return start;
-  function start(code) {
-    ok(code === codes.lessThan, "expected `<`");
-    effects.enter(types.autolink);
-    effects.enter(types.autolinkMarker);
-    effects.consume(code);
-    effects.exit(types.autolinkMarker);
-    effects.enter(types.autolinkProtocol);
-    return open;
-  }
-  function open(code) {
-    if (asciiAlpha(code)) {
-      effects.consume(code);
-      return schemeOrEmailAtext;
-    }
-    if (code === codes.atSign) {
-      return nok(code);
-    }
-    return emailAtext(code);
-  }
-  function schemeOrEmailAtext(code) {
-    if (code === codes.plusSign || code === codes.dash || code === codes.dot || asciiAlphanumeric(code)) {
-      size = 1;
-      return schemeInsideOrEmailAtext(code);
-    }
-    return emailAtext(code);
-  }
-  function schemeInsideOrEmailAtext(code) {
-    if (code === codes.colon) {
-      effects.consume(code);
-      size = 0;
-      return urlInside;
-    }
-    if ((code === codes.plusSign || code === codes.dash || code === codes.dot || asciiAlphanumeric(code)) && size++ < constants.autolinkSchemeSizeMax) {
-      effects.consume(code);
-      return schemeInsideOrEmailAtext;
-    }
-    size = 0;
-    return emailAtext(code);
-  }
-  function urlInside(code) {
-    if (code === codes.greaterThan) {
-      effects.exit(types.autolinkProtocol);
-      effects.enter(types.autolinkMarker);
-      effects.consume(code);
-      effects.exit(types.autolinkMarker);
-      effects.exit(types.autolink);
-      return ok2;
-    }
-    if (code === codes.eof || code === codes.space || code === codes.lessThan || asciiControl(code)) {
-      return nok(code);
-    }
-    effects.consume(code);
-    return urlInside;
-  }
-  function emailAtext(code) {
-    if (code === codes.atSign) {
-      effects.consume(code);
-      return emailAtSignOrDot;
-    }
-    if (asciiAtext(code)) {
-      effects.consume(code);
-      return emailAtext;
-    }
-    return nok(code);
-  }
-  function emailAtSignOrDot(code) {
-    return asciiAlphanumeric(code) ? emailLabel(code) : nok(code);
-  }
-  function emailLabel(code) {
-    if (code === codes.dot) {
-      effects.consume(code);
-      size = 0;
-      return emailAtSignOrDot;
-    }
-    if (code === codes.greaterThan) {
-      effects.exit(types.autolinkProtocol).type = types.autolinkEmail;
-      effects.enter(types.autolinkMarker);
-      effects.consume(code);
-      effects.exit(types.autolinkMarker);
-      effects.exit(types.autolink);
-      return ok2;
-    }
-    return emailValue(code);
-  }
-  function emailValue(code) {
-    if ((code === codes.dash || asciiAlphanumeric(code)) && size++ < constants.autolinkDomainSizeMax) {
-      const next = code === codes.dash ? emailValue : emailLabel;
-      effects.consume(code);
-      return next;
-    }
-    return nok(code);
-  }
-}
-function tokenizeBlankLine(effects, ok, nok) {
-  return start;
-  function start(code) {
-    return markdownSpace(code) ? factorySpace(effects, after, types.linePrefix)(code) : after(code);
-  }
-  function after(code) {
-    return code === codes.eof || markdownLineEnding(code) ? ok(code) : nok(code);
-  }
-}
-function tokenizeBlockQuoteStart(effects, ok2, nok) {
-  const self = this;
-  return start;
-  function start(code) {
-    if (code === codes.greaterThan) {
-      const state = self.containerState;
-      ok(state, "expected `containerState` to be defined in container");
-      if (!state.open) {
-        effects.enter(types.blockQuote, { _container: true });
-        state.open = true;
-      }
-      effects.enter(types.blockQuotePrefix);
-      effects.enter(types.blockQuoteMarker);
-      effects.consume(code);
-      effects.exit(types.blockQuoteMarker);
-      return after;
-    }
-    return nok(code);
-  }
-  function after(code) {
-    if (markdownSpace(code)) {
-      effects.enter(types.blockQuotePrefixWhitespace);
-      effects.consume(code);
-      effects.exit(types.blockQuotePrefixWhitespace);
-      effects.exit(types.blockQuotePrefix);
-      return ok2;
-    }
-    effects.exit(types.blockQuotePrefix);
-    return ok2(code);
-  }
-}
-function tokenizeBlockQuoteContinuation(effects, ok2, nok) {
-  const self = this;
-  return contStart;
-  function contStart(code) {
-    if (markdownSpace(code)) {
-      ok(self.parser.constructs.disable.null, "expected `disable.null` to be populated");
-      return factorySpace(effects, contBefore, types.linePrefix, self.parser.constructs.disable.null.includes("codeIndented") ? undefined : constants.tabSize)(code);
-    }
-    return contBefore(code);
-  }
-  function contBefore(code) {
-    return effects.attempt(blockQuote, ok2, nok)(code);
-  }
-}
-function exit(effects) {
-  effects.exit(types.blockQuote);
-}
-function tokenizeCharacterEscape(effects, ok2, nok) {
-  return start;
-  function start(code) {
-    ok(code === codes.backslash, "expected `\\`");
-    effects.enter(types.characterEscape);
-    effects.enter(types.escapeMarker);
-    effects.consume(code);
-    effects.exit(types.escapeMarker);
-    return inside;
-  }
-  function inside(code) {
-    if (asciiPunctuation(code)) {
-      effects.enter(types.characterEscapeValue);
-      effects.consume(code);
-      effects.exit(types.characterEscapeValue);
-      effects.exit(types.characterEscape);
-      return ok2;
-    }
-    return nok(code);
-  }
-}
-function tokenizeCharacterReference(effects, ok2, nok) {
-  const self = this;
-  let size = 0;
-  let max;
-  let test;
-  return start;
-  function start(code) {
-    ok(code === codes.ampersand, "expected `&`");
-    effects.enter(types.characterReference);
-    effects.enter(types.characterReferenceMarker);
-    effects.consume(code);
-    effects.exit(types.characterReferenceMarker);
-    return open;
-  }
-  function open(code) {
-    if (code === codes.numberSign) {
-      effects.enter(types.characterReferenceMarkerNumeric);
-      effects.consume(code);
-      effects.exit(types.characterReferenceMarkerNumeric);
-      return numeric;
-    }
-    effects.enter(types.characterReferenceValue);
-    max = constants.characterReferenceNamedSizeMax;
-    test = asciiAlphanumeric;
-    return value(code);
-  }
-  function numeric(code) {
-    if (code === codes.uppercaseX || code === codes.lowercaseX) {
-      effects.enter(types.characterReferenceMarkerHexadecimal);
-      effects.consume(code);
-      effects.exit(types.characterReferenceMarkerHexadecimal);
-      effects.enter(types.characterReferenceValue);
-      max = constants.characterReferenceHexadecimalSizeMax;
-      test = asciiHexDigit;
-      return value;
-    }
-    effects.enter(types.characterReferenceValue);
-    max = constants.characterReferenceDecimalSizeMax;
-    test = asciiDigit;
-    return value(code);
-  }
-  function value(code) {
-    if (code === codes.semicolon && size) {
-      const token = effects.exit(types.characterReferenceValue);
-      if (test === asciiAlphanumeric && !decodeNamedCharacterReference(self.sliceSerialize(token))) {
-        return nok(code);
-      }
-      effects.enter(types.characterReferenceMarker);
-      effects.consume(code);
-      effects.exit(types.characterReferenceMarker);
-      effects.exit(types.characterReference);
-      return ok2;
-    }
-    if (test(code) && size++ < max) {
-      effects.consume(code);
-      return value;
-    }
-    return nok(code);
-  }
-}
-function tokenizeNonLazyContinuation(effects, ok2, nok) {
-  const self = this;
-  return start;
-  function start(code) {
-    if (code === codes.eof) {
-      return nok(code);
-    }
-    ok(markdownLineEnding(code), "expected eol");
-    effects.enter(types.lineEnding);
-    effects.consume(code);
-    effects.exit(types.lineEnding);
-    return after;
-  }
-  function after(code) {
-    return self.parser.lazy[self.now().line] ? nok(code) : ok2(code);
-  }
-}
-function tokenizeCodeFenced(effects, ok2, nok) {
-  const self = this;
-  const closeStart = { partial: true, tokenize: tokenizeCloseStart };
-  let initialPrefix = 0;
-  let sizeOpen = 0;
-  let marker;
-  return start;
-  function start(code) {
-    return beforeSequenceOpen(code);
-  }
-  function beforeSequenceOpen(code) {
-    ok(code === codes.graveAccent || code === codes.tilde, "expected `` ` `` or `~`");
-    const tail = self.events[self.events.length - 1];
-    initialPrefix = tail && tail[1].type === types.linePrefix ? tail[2].sliceSerialize(tail[1], true).length : 0;
-    marker = code;
-    effects.enter(types.codeFenced);
-    effects.enter(types.codeFencedFence);
-    effects.enter(types.codeFencedFenceSequence);
-    return sequenceOpen(code);
-  }
-  function sequenceOpen(code) {
-    if (code === marker) {
-      sizeOpen++;
-      effects.consume(code);
-      return sequenceOpen;
-    }
-    if (sizeOpen < constants.codeFencedSequenceSizeMin) {
-      return nok(code);
-    }
-    effects.exit(types.codeFencedFenceSequence);
-    return markdownSpace(code) ? factorySpace(effects, infoBefore, types.whitespace)(code) : infoBefore(code);
-  }
-  function infoBefore(code) {
-    if (code === codes.eof || markdownLineEnding(code)) {
-      effects.exit(types.codeFencedFence);
-      return self.interrupt ? ok2(code) : effects.check(nonLazyContinuation, atNonLazyBreak, after)(code);
-    }
-    effects.enter(types.codeFencedFenceInfo);
-    effects.enter(types.chunkString, { contentType: constants.contentTypeString });
-    return info(code);
-  }
-  function info(code) {
-    if (code === codes.eof || markdownLineEnding(code)) {
-      effects.exit(types.chunkString);
-      effects.exit(types.codeFencedFenceInfo);
-      return infoBefore(code);
-    }
-    if (markdownSpace(code)) {
-      effects.exit(types.chunkString);
-      effects.exit(types.codeFencedFenceInfo);
-      return factorySpace(effects, metaBefore, types.whitespace)(code);
-    }
-    if (code === codes.graveAccent && code === marker) {
-      return nok(code);
-    }
-    effects.consume(code);
-    return info;
-  }
-  function metaBefore(code) {
-    if (code === codes.eof || markdownLineEnding(code)) {
-      return infoBefore(code);
-    }
-    effects.enter(types.codeFencedFenceMeta);
-    effects.enter(types.chunkString, { contentType: constants.contentTypeString });
-    return meta(code);
-  }
-  function meta(code) {
-    if (code === codes.eof || markdownLineEnding(code)) {
-      effects.exit(types.chunkString);
-      effects.exit(types.codeFencedFenceMeta);
-      return infoBefore(code);
-    }
-    if (code === codes.graveAccent && code === marker) {
-      return nok(code);
-    }
-    effects.consume(code);
-    return meta;
-  }
-  function atNonLazyBreak(code) {
-    ok(markdownLineEnding(code), "expected eol");
-    return effects.attempt(closeStart, after, contentBefore)(code);
-  }
-  function contentBefore(code) {
-    ok(markdownLineEnding(code), "expected eol");
-    effects.enter(types.lineEnding);
-    effects.consume(code);
-    effects.exit(types.lineEnding);
-    return contentStart;
-  }
-  function contentStart(code) {
-    return initialPrefix > 0 && markdownSpace(code) ? factorySpace(effects, beforeContentChunk, types.linePrefix, initialPrefix + 1)(code) : beforeContentChunk(code);
-  }
-  function beforeContentChunk(code) {
-    if (code === codes.eof || markdownLineEnding(code)) {
-      return effects.check(nonLazyContinuation, atNonLazyBreak, after)(code);
-    }
-    effects.enter(types.codeFlowValue);
-    return contentChunk(code);
-  }
-  function contentChunk(code) {
-    if (code === codes.eof || markdownLineEnding(code)) {
-      effects.exit(types.codeFlowValue);
-      return beforeContentChunk(code);
-    }
-    effects.consume(code);
-    return contentChunk;
-  }
-  function after(code) {
-    effects.exit(types.codeFenced);
-    return ok2(code);
-  }
-  function tokenizeCloseStart(effects, ok2, nok) {
-    let size = 0;
-    return startBefore;
-    function startBefore(code) {
-      ok(markdownLineEnding(code), "expected eol");
-      effects.enter(types.lineEnding);
-      effects.consume(code);
-      effects.exit(types.lineEnding);
-      return start;
-    }
-    function start(code) {
-      ok(self.parser.constructs.disable.null, "expected `disable.null` to be populated");
-      effects.enter(types.codeFencedFence);
-      return markdownSpace(code) ? factorySpace(effects, beforeSequenceClose, types.linePrefix, self.parser.constructs.disable.null.includes("codeIndented") ? undefined : constants.tabSize)(code) : beforeSequenceClose(code);
-    }
-    function beforeSequenceClose(code) {
-      if (code === marker) {
-        effects.enter(types.codeFencedFenceSequence);
-        return sequenceClose(code);
-      }
-      return nok(code);
-    }
-    function sequenceClose(code) {
-      if (code === marker) {
-        size++;
-        effects.consume(code);
-        return sequenceClose;
-      }
-      if (size >= sizeOpen) {
-        effects.exit(types.codeFencedFenceSequence);
-        return markdownSpace(code) ? factorySpace(effects, sequenceCloseAfter, types.whitespace)(code) : sequenceCloseAfter(code);
-      }
-      return nok(code);
-    }
-    function sequenceCloseAfter(code) {
-      if (code === codes.eof || markdownLineEnding(code)) {
-        effects.exit(types.codeFencedFence);
-        return ok2(code);
-      }
-      return nok(code);
-    }
-  }
-}
-function tokenizeCodeIndented(effects, ok2, nok) {
-  return start;
-  function start(code) {
-    ok(markdownSpace(code));
-    effects.enter(types.codeIndented);
-    return factorySpaceMinMax(effects, atBreak, nok, types.linePrefix, constants.tabSize, constants.tabSize)(code);
-  }
-  function atBreak(code) {
-    if (code === codes.eof) {
-      return after(code);
-    }
-    if (markdownLineEnding(code)) {
-      return effects.attempt(furtherStart, atBreak, after)(code);
-    }
-    effects.enter(types.codeFlowValue);
-    return inside(code);
-  }
-  function inside(code) {
-    if (code === codes.eof || markdownLineEnding(code)) {
-      effects.exit(types.codeFlowValue);
-      return atBreak(code);
-    }
-    effects.consume(code);
-    return inside;
-  }
-  function after(code) {
-    effects.exit(types.codeIndented);
-    return ok2(code);
-  }
-}
-function tokenizeFurtherStart(effects, ok, nok) {
-  const self = this;
-  return furtherStart;
-  function furtherStart(code) {
-    if (self.parser.lazy[self.now().line]) {
-      return nok(code);
-    }
-    if (markdownLineEnding(code)) {
-      effects.enter(types.lineEnding);
-      effects.consume(code);
-      effects.exit(types.lineEnding);
-      return furtherStart;
-    }
-    return factorySpaceMinMax(effects, ok, onNotEnoughPrefix, types.linePrefix, constants.tabSize, constants.tabSize)(code);
-  }
-  function onNotEnoughPrefix(code) {
-    return markdownLineEnding(code) ? furtherStart(code) : nok(code);
-  }
-}
-function resolveCodeText(events) {
-  let tailExitIndex = events.length - 4;
-  let headEnterIndex = 3;
-  let index;
-  let enter;
-  if ((events[headEnterIndex][1].type === types.lineEnding || events[headEnterIndex][1].type === "space") && (events[tailExitIndex][1].type === types.lineEnding || events[tailExitIndex][1].type === "space")) {
-    index = headEnterIndex;
-    while (++index < tailExitIndex) {
-      if (events[index][1].type === types.codeTextData) {
-        events[headEnterIndex][1].type = types.codeTextPadding;
-        events[tailExitIndex][1].type = types.codeTextPadding;
-        headEnterIndex += 2;
-        tailExitIndex -= 2;
-        break;
-      }
-    }
-  }
-  index = headEnterIndex - 1;
-  tailExitIndex++;
-  while (++index <= tailExitIndex) {
-    if (enter === undefined) {
-      if (index !== tailExitIndex && events[index][1].type !== types.lineEnding) {
-        enter = index;
-      }
-    } else if (index === tailExitIndex || events[index][1].type === types.lineEnding) {
-      events[enter][1].type = types.codeTextData;
-      if (index !== enter + 2) {
-        events[enter][1].end = events[index - 1][1].end;
-        events.splice(enter + 2, index - enter - 2);
-        tailExitIndex -= index - enter - 2;
-        index = enter + 2;
-      }
-      enter = undefined;
-    }
-  }
-  return events;
-}
-function previous(code) {
-  return code !== codes.graveAccent || this.events[this.events.length - 1][1].type === types.characterEscape;
-}
-function tokenizeCodeText(effects, ok2, nok) {
-  const self = this;
-  let sizeOpen = 0;
-  let size;
-  let token;
-  return start;
-  function start(code) {
-    ok(code === codes.graveAccent, "expected `` ` ``");
-    ok(previous.call(self, self.previous), "expected correct previous");
-    effects.enter(types.codeText);
-    effects.enter(types.codeTextSequence);
-    return sequenceOpen(code);
-  }
-  function sequenceOpen(code) {
-    if (code === codes.graveAccent) {
-      effects.consume(code);
-      sizeOpen++;
-      return sequenceOpen;
-    }
-    effects.exit(types.codeTextSequence);
-    return between(code);
-  }
-  function between(code) {
-    if (code === codes.eof) {
-      return nok(code);
-    }
-    if (code === codes.space) {
-      effects.enter("space");
-      effects.consume(code);
-      effects.exit("space");
-      return between;
-    }
-    if (code === codes.graveAccent) {
-      token = effects.enter(types.codeTextSequence);
-      size = 0;
-      return sequenceClose(code);
-    }
-    if (markdownLineEnding(code)) {
-      effects.enter(types.lineEnding);
-      effects.consume(code);
-      effects.exit(types.lineEnding);
-      return between;
-    }
-    effects.enter(types.codeTextData);
-    return data(code);
-  }
-  function data(code) {
-    if (code === codes.eof || code === codes.space || code === codes.graveAccent || markdownLineEnding(code)) {
-      effects.exit(types.codeTextData);
-      return between(code);
-    }
-    effects.consume(code);
-    return data;
-  }
-  function sequenceClose(code) {
-    if (code === codes.graveAccent) {
-      effects.consume(code);
-      size++;
-      return sequenceClose;
-    }
-    if (size === sizeOpen) {
-      effects.exit(types.codeTextSequence);
-      effects.exit(types.codeText);
-      return ok2(code);
-    }
-    token.type = types.codeTextData;
-    return data(code);
-  }
-}
-function factoryDestination(effects, ok, nok, type, literalType, literalMarkerType, rawType, stringType, max) {
-  const limit = max || Number.POSITIVE_INFINITY;
-  let balance = 0;
-  return start;
-  function start(code) {
-    if (code === codes.lessThan) {
-      effects.enter(type);
-      effects.enter(literalType);
-      effects.enter(literalMarkerType);
-      effects.consume(code);
-      effects.exit(literalMarkerType);
-      return enclosedBefore;
-    }
-    if (code === codes.eof || code === codes.space || code === codes.rightParenthesis || asciiControl(code)) {
-      return nok(code);
-    }
-    effects.enter(type);
-    effects.enter(rawType);
-    effects.enter(stringType);
-    effects.enter(types.chunkString, { contentType: constants.contentTypeString });
-    return raw(code);
-  }
-  function enclosedBefore(code) {
-    if (code === codes.greaterThan) {
-      effects.enter(literalMarkerType);
-      effects.consume(code);
-      effects.exit(literalMarkerType);
-      effects.exit(literalType);
-      effects.exit(type);
-      return ok;
-    }
-    effects.enter(stringType);
-    effects.enter(types.chunkString, { contentType: constants.contentTypeString });
-    return enclosed(code);
-  }
-  function enclosed(code) {
-    if (code === codes.greaterThan) {
-      effects.exit(types.chunkString);
-      effects.exit(stringType);
-      return enclosedBefore(code);
-    }
-    if (code === codes.eof || code === codes.lessThan || markdownLineEnding(code)) {
-      return nok(code);
-    }
-    effects.consume(code);
-    return code === codes.backslash ? enclosedEscape : enclosed;
-  }
-  function enclosedEscape(code) {
-    if (code === codes.lessThan || code === codes.greaterThan || code === codes.backslash) {
-      effects.consume(code);
-      return enclosed;
-    }
-    return enclosed(code);
-  }
-  function raw(code) {
-    if (!balance && (code === codes.eof || code === codes.rightParenthesis || markdownLineEndingOrSpace(code))) {
-      effects.exit(types.chunkString);
-      effects.exit(stringType);
-      effects.exit(rawType);
-      effects.exit(type);
-      return ok(code);
-    }
-    if (balance < limit && code === codes.leftParenthesis) {
-      effects.consume(code);
-      balance++;
-      return raw;
-    }
-    if (code === codes.rightParenthesis) {
-      effects.consume(code);
-      balance--;
-      return raw;
-    }
-    if (code === codes.eof || code === codes.space || code === codes.leftParenthesis || asciiControl(code)) {
-      return nok(code);
-    }
-    effects.consume(code);
-    return code === codes.backslash ? rawEscape : raw;
-  }
-  function rawEscape(code) {
-    if (code === codes.leftParenthesis || code === codes.rightParenthesis || code === codes.backslash) {
-      effects.consume(code);
-      return raw;
-    }
-    return raw(code);
-  }
-}
-function factoryLabel(effects, ok2, nok, type, markerType, stringType) {
-  const self = this;
-  let size = 0;
-  let seen;
-  return start;
-  function start(code) {
-    ok(code === codes.leftSquareBracket, "expected `[`");
-    effects.enter(type);
-    effects.enter(markerType);
-    effects.consume(code);
-    effects.exit(markerType);
-    effects.enter(stringType);
-    return atBreak;
-  }
-  function atBreak(code) {
-    if (size > constants.linkReferenceSizeMax || code === codes.eof || code === codes.leftSquareBracket || code === codes.rightSquareBracket && !seen || code === codes.caret && !size && "_hiddenFootnoteSupport" in self.parser.constructs) {
-      return nok(code);
-    }
-    if (code === codes.rightSquareBracket) {
-      effects.exit(stringType);
-      effects.enter(markerType);
-      effects.consume(code);
-      effects.exit(markerType);
-      effects.exit(type);
-      return ok2;
-    }
-    if (markdownLineEnding(code)) {
-      effects.enter(types.lineEnding);
-      effects.consume(code);
-      effects.exit(types.lineEnding);
-      return atBreak;
-    }
-    effects.enter(types.chunkString, { contentType: constants.contentTypeString });
-    return labelInside(code);
-  }
-  function labelInside(code) {
-    if (code === codes.eof || code === codes.leftSquareBracket || code === codes.rightSquareBracket || markdownLineEnding(code) || size++ > constants.linkReferenceSizeMax) {
-      effects.exit(types.chunkString);
-      return atBreak(code);
-    }
-    effects.consume(code);
-    if (!seen)
-      seen = !markdownSpace(code);
-    return code === codes.backslash ? labelEscape : labelInside;
-  }
-  function labelEscape(code) {
-    if (code === codes.leftSquareBracket || code === codes.backslash || code === codes.rightSquareBracket) {
-      effects.consume(code);
-      size++;
-      return labelInside;
-    }
-    return labelInside(code);
-  }
-}
-function factoryTitle(effects, ok, nok, type, markerType, stringType) {
-  let marker;
-  return start;
-  function start(code) {
-    if (code === codes.quotationMark || code === codes.apostrophe || code === codes.leftParenthesis) {
-      effects.enter(type);
-      effects.enter(markerType);
-      effects.consume(code);
-      effects.exit(markerType);
-      marker = code === codes.leftParenthesis ? codes.rightParenthesis : code;
-      return begin;
-    }
-    return nok(code);
-  }
-  function begin(code) {
-    if (code === marker) {
-      effects.enter(markerType);
-      effects.consume(code);
-      effects.exit(markerType);
-      effects.exit(type);
-      return ok;
-    }
-    effects.enter(stringType);
-    return atBreak(code);
-  }
-  function atBreak(code) {
-    if (code === marker) {
-      effects.exit(stringType);
-      return begin(marker);
-    }
-    if (code === codes.eof) {
-      return nok(code);
-    }
-    if (markdownLineEnding(code)) {
-      effects.enter(types.lineEnding);
-      effects.consume(code);
-      effects.exit(types.lineEnding);
-      return factorySpace(effects, atBreak, types.linePrefix);
-    }
-    effects.enter(types.chunkString, { contentType: constants.contentTypeString });
-    return inside(code);
-  }
-  function inside(code) {
-    if (code === marker || code === codes.eof || markdownLineEnding(code)) {
-      effects.exit(types.chunkString);
-      return atBreak(code);
-    }
-    effects.consume(code);
-    return code === codes.backslash ? escape : inside;
-  }
-  function escape(code) {
-    if (code === marker || code === codes.backslash) {
-      effects.consume(code);
-      return inside;
-    }
-    return inside(code);
-  }
-}
-function factoryWhitespace(effects, ok) {
-  let seen;
-  return start;
-  function start(code) {
-    if (markdownLineEnding(code)) {
-      effects.enter(types.lineEnding);
-      effects.consume(code);
-      effects.exit(types.lineEnding);
-      seen = true;
-      return start;
-    }
-    if (markdownSpace(code)) {
-      return factorySpace(effects, start, seen ? types.linePrefix : types.lineSuffix)(code);
-    }
-    return ok(code);
-  }
-}
-function tokenizeDefinition(effects, ok2, nok) {
-  const self = this;
-  let identifier;
-  return start;
-  function start(code) {
-    effects.enter(types.definition);
-    return before(code);
-  }
-  function before(code) {
-    ok(code === codes.leftSquareBracket, "expected `[`");
-    return factoryLabel.call(self, effects, labelAfter, nok, types.definitionLabel, types.definitionLabelMarker, types.definitionLabelString)(code);
-  }
-  function labelAfter(code) {
-    identifier = normalizeIdentifier(self.sliceSerialize(self.events[self.events.length - 1][1]).slice(1, -1));
-    if (code === codes.colon) {
-      effects.enter(types.definitionMarker);
-      effects.consume(code);
-      effects.exit(types.definitionMarker);
-      return markerAfter;
-    }
-    return nok(code);
-  }
-  function markerAfter(code) {
-    return markdownLineEndingOrSpace(code) ? factoryWhitespace(effects, destinationBefore)(code) : destinationBefore(code);
-  }
-  function destinationBefore(code) {
-    return factoryDestination(effects, destinationAfter, nok, types.definitionDestination, types.definitionDestinationLiteral, types.definitionDestinationLiteralMarker, types.definitionDestinationRaw, types.definitionDestinationString)(code);
-  }
-  function destinationAfter(code) {
-    return effects.attempt(titleBefore, after, after)(code);
-  }
-  function after(code) {
-    return markdownSpace(code) ? factorySpace(effects, afterWhitespace, types.whitespace)(code) : afterWhitespace(code);
-  }
-  function afterWhitespace(code) {
-    if (code === codes.eof || markdownLineEnding(code)) {
-      effects.exit(types.definition);
-      self.parser.defined.push(identifier);
-      return ok2(code);
-    }
-    return nok(code);
-  }
-}
-function tokenizeTitleBefore(effects, ok, nok) {
-  return titleBefore;
-  function titleBefore(code) {
-    return markdownLineEndingOrSpace(code) ? factoryWhitespace(effects, beforeMarker)(code) : nok(code);
-  }
-  function beforeMarker(code) {
-    return factoryTitle(effects, titleAfter, nok, types.definitionTitle, types.definitionTitleMarker, types.definitionTitleString)(code);
-  }
-  function titleAfter(code) {
-    return markdownSpace(code) ? factorySpace(effects, titleAfterOptionalWhitespace, types.whitespace)(code) : titleAfterOptionalWhitespace(code);
-  }
-  function titleAfterOptionalWhitespace(code) {
-    return code === codes.eof || markdownLineEnding(code) ? ok(code) : nok(code);
-  }
-}
-function tokenizeHardBreakEscape(effects, ok2, nok) {
-  return start;
-  function start(code) {
-    ok(code === codes.backslash, "expected `\\`");
-    effects.enter(types.hardBreakEscape);
-    effects.consume(code);
-    return after;
-  }
-  function after(code) {
-    if (markdownLineEnding(code)) {
-      effects.exit(types.hardBreakEscape);
-      return ok2(code);
-    }
-    return nok(code);
-  }
-}
-function resolveHeadingAtx(events, context) {
-  let contentEnd = events.length - 2;
-  let contentStart = 3;
-  if (events[contentStart][1].type === types.whitespace) {
-    contentStart += 2;
-  }
-  if (contentEnd - 2 > contentStart && events[contentEnd][1].type === types.whitespace) {
-    contentEnd -= 2;
-  }
-  if (events[contentEnd][1].type === types.atxHeadingSequence && (contentStart === contentEnd - 1 || contentEnd - 4 > contentStart && events[contentEnd - 2][1].type === types.whitespace)) {
-    contentEnd -= contentStart + 1 === contentEnd ? 2 : 4;
-  }
-  if (contentEnd > contentStart) {
-    const content = {
-      type: types.atxHeadingText,
-      start: events[contentStart][1].start,
-      end: events[contentEnd][1].end
-    };
-    const text = {
-      type: types.chunkText,
-      start: events[contentStart][1].start,
-      end: events[contentEnd][1].end,
-      contentType: constants.contentTypeText
-    };
-    splice(events, contentStart, contentEnd - contentStart + 1, [
-      ["enter", content, context],
-      ["enter", text, context],
-      ["exit", text, context],
-      ["exit", content, context]
-    ]);
-  }
-  return events;
-}
-function tokenizeHeadingAtx(effects, ok2, nok) {
-  let size = 0;
-  return start;
-  function start(code) {
-    effects.enter(types.atxHeading);
-    return before(code);
-  }
-  function before(code) {
-    ok(code === codes.numberSign, "expected `#`");
-    effects.enter(types.atxHeadingSequence);
-    return sequenceOpen(code);
-  }
-  function sequenceOpen(code) {
-    if (code === codes.numberSign && size++ < constants.atxHeadingOpeningFenceSizeMax) {
-      effects.consume(code);
-      return sequenceOpen;
-    }
-    if (code === codes.eof || markdownLineEndingOrSpace(code)) {
-      effects.exit(types.atxHeadingSequence);
-      return atBreak(code);
-    }
-    return nok(code);
-  }
-  function atBreak(code) {
-    if (code === codes.numberSign) {
-      effects.enter(types.atxHeadingSequence);
-      return sequenceFurther(code);
-    }
-    if (code === codes.eof || markdownLineEnding(code)) {
-      effects.exit(types.atxHeading);
-      return ok2(code);
-    }
-    if (markdownSpace(code)) {
-      return factorySpace(effects, atBreak, types.whitespace)(code);
-    }
-    effects.enter(types.atxHeadingText);
-    return data(code);
-  }
-  function sequenceFurther(code) {
-    if (code === codes.numberSign) {
-      effects.consume(code);
-      return sequenceFurther;
-    }
-    effects.exit(types.atxHeadingSequence);
-    return atBreak(code);
-  }
-  function data(code) {
-    if (code === codes.eof || code === codes.numberSign || markdownLineEndingOrSpace(code)) {
-      effects.exit(types.atxHeadingText);
-      return atBreak(code);
-    }
-    effects.consume(code);
-    return data;
-  }
-}
-function resolveToHtmlFlow(events) {
-  let index = events.length;
-  while (index--) {
-    if (events[index][0] === "enter" && events[index][1].type === types.htmlFlow) {
-      break;
-    }
-  }
-  if (index > 1 && events[index - 2][1].type === types.linePrefix) {
-    events[index][1].start = events[index - 2][1].start;
-    events[index + 1][1].start = events[index - 2][1].start;
-    events.splice(index - 2, 2);
-  }
-  return events;
-}
-function tokenizeHtmlFlow(effects, ok2, nok) {
-  const self = this;
-  let marker;
-  let closingTag;
-  let buffer;
-  let index;
-  let markerB;
-  return start;
-  function start(code) {
-    return before(code);
-  }
-  function before(code) {
-    ok(code === codes.lessThan, "expected `<`");
-    effects.enter(types.htmlFlow);
-    effects.enter(types.htmlFlowData);
-    effects.consume(code);
-    return open;
-  }
-  function open(code) {
-    if (code === codes.exclamationMark) {
-      effects.consume(code);
-      return declarationOpen;
-    }
-    if (code === codes.slash) {
-      effects.consume(code);
-      closingTag = true;
-      return tagCloseStart;
-    }
-    if (code === codes.questionMark) {
-      effects.consume(code);
-      marker = constants.htmlInstruction;
-      return self.interrupt ? ok2 : continuationDeclarationInside;
-    }
-    if (asciiAlpha(code)) {
-      ok(code !== null);
-      effects.consume(code);
-      buffer = String.fromCharCode(code);
-      return tagName;
-    }
-    return nok(code);
-  }
-  function declarationOpen(code) {
-    if (code === codes.dash) {
-      effects.consume(code);
-      marker = constants.htmlComment;
-      return commentOpenInside;
-    }
-    if (code === codes.leftSquareBracket) {
-      effects.consume(code);
-      marker = constants.htmlCdata;
-      index = 0;
-      return cdataOpenInside;
-    }
-    if (asciiAlpha(code)) {
-      effects.consume(code);
-      marker = constants.htmlDeclaration;
-      return self.interrupt ? ok2 : continuationDeclarationInside;
-    }
-    return nok(code);
-  }
-  function commentOpenInside(code) {
-    if (code === codes.dash) {
-      effects.consume(code);
-      return self.interrupt ? ok2 : continuationDeclarationInside;
-    }
-    return nok(code);
-  }
-  function cdataOpenInside(code) {
-    const value = constants.cdataOpeningString;
-    if (code === value.charCodeAt(index++)) {
-      effects.consume(code);
-      if (index === value.length) {
-        return self.interrupt ? ok2 : continuation;
-      }
-      return cdataOpenInside;
-    }
-    return nok(code);
-  }
-  function tagCloseStart(code) {
-    if (asciiAlpha(code)) {
-      ok(code !== null);
-      effects.consume(code);
-      buffer = String.fromCharCode(code);
-      return tagName;
-    }
-    return nok(code);
-  }
-  function tagName(code) {
-    if (code === codes.eof || code === codes.slash || code === codes.greaterThan || markdownLineEndingOrSpace(code)) {
-      const slash = code === codes.slash;
-      const name = buffer.toLowerCase();
-      if (!slash && !closingTag && htmlRawNames.includes(name)) {
-        marker = constants.htmlRaw;
-        return self.interrupt ? ok2(code) : continuation(code);
-      }
-      if (htmlBlockNames.includes(buffer.toLowerCase())) {
-        marker = constants.htmlBasic;
-        if (slash) {
-          effects.consume(code);
-          return basicSelfClosing;
-        }
-        return self.interrupt ? ok2(code) : continuation(code);
-      }
-      marker = constants.htmlComplete;
-      return self.interrupt && !self.parser.lazy[self.now().line] ? nok(code) : closingTag ? completeClosingTagAfter(code) : completeAttributeNameBefore(code);
-    }
-    if (code === codes.dash || asciiAlphanumeric(code)) {
-      effects.consume(code);
-      buffer += String.fromCharCode(code);
-      return tagName;
-    }
-    return nok(code);
-  }
-  function basicSelfClosing(code) {
-    if (code === codes.greaterThan) {
-      effects.consume(code);
-      return self.interrupt ? ok2 : continuation;
-    }
-    return nok(code);
-  }
-  function completeClosingTagAfter(code) {
-    if (markdownSpace(code)) {
-      effects.consume(code);
-      return completeClosingTagAfter;
-    }
-    return completeEnd(code);
-  }
-  function completeAttributeNameBefore(code) {
-    if (code === codes.slash) {
-      effects.consume(code);
-      return completeEnd;
-    }
-    if (code === codes.colon || code === codes.underscore || asciiAlpha(code)) {
-      effects.consume(code);
-      return completeAttributeName;
-    }
-    if (markdownSpace(code)) {
-      effects.consume(code);
-      return completeAttributeNameBefore;
-    }
-    return completeEnd(code);
-  }
-  function completeAttributeName(code) {
-    if (code === codes.dash || code === codes.dot || code === codes.colon || code === codes.underscore || asciiAlphanumeric(code)) {
-      effects.consume(code);
-      return completeAttributeName;
-    }
-    return completeAttributeNameAfter(code);
-  }
-  function completeAttributeNameAfter(code) {
-    if (code === codes.equalsTo) {
-      effects.consume(code);
-      return completeAttributeValueBefore;
-    }
-    if (markdownSpace(code)) {
-      effects.consume(code);
-      return completeAttributeNameAfter;
-    }
-    return completeAttributeNameBefore(code);
-  }
-  function completeAttributeValueBefore(code) {
-    if (code === codes.eof || code === codes.lessThan || code === codes.equalsTo || code === codes.greaterThan || code === codes.graveAccent) {
-      return nok(code);
-    }
-    if (code === codes.quotationMark || code === codes.apostrophe) {
-      effects.consume(code);
-      markerB = code;
-      return completeAttributeValueQuoted;
-    }
-    if (markdownSpace(code)) {
-      effects.consume(code);
-      return completeAttributeValueBefore;
-    }
-    return completeAttributeValueUnquoted(code);
-  }
-  function completeAttributeValueQuoted(code) {
-    if (code === markerB) {
-      effects.consume(code);
-      markerB = null;
-      return completeAttributeValueQuotedAfter;
-    }
-    if (code === codes.eof || markdownLineEnding(code)) {
-      return nok(code);
-    }
-    effects.consume(code);
-    return completeAttributeValueQuoted;
-  }
-  function completeAttributeValueUnquoted(code) {
-    if (code === codes.eof || code === codes.quotationMark || code === codes.apostrophe || code === codes.slash || code === codes.lessThan || code === codes.equalsTo || code === codes.greaterThan || code === codes.graveAccent || markdownLineEndingOrSpace(code)) {
-      return completeAttributeNameAfter(code);
-    }
-    effects.consume(code);
-    return completeAttributeValueUnquoted;
-  }
-  function completeAttributeValueQuotedAfter(code) {
-    if (code === codes.slash || code === codes.greaterThan || markdownSpace(code)) {
-      return completeAttributeNameBefore(code);
-    }
-    return nok(code);
-  }
-  function completeEnd(code) {
-    if (code === codes.greaterThan) {
-      effects.consume(code);
-      return completeAfter;
-    }
-    return nok(code);
-  }
-  function completeAfter(code) {
-    if (code === codes.eof || markdownLineEnding(code)) {
-      return continuation(code);
-    }
-    if (markdownSpace(code)) {
-      effects.consume(code);
-      return completeAfter;
-    }
-    return nok(code);
-  }
-  function continuation(code) {
-    if (code === codes.dash && marker === constants.htmlComment) {
-      effects.consume(code);
-      return continuationCommentInside;
-    }
-    if (code === codes.lessThan && marker === constants.htmlRaw) {
-      effects.consume(code);
-      return continuationRawTagOpen;
-    }
-    if (code === codes.greaterThan && marker === constants.htmlDeclaration) {
-      effects.consume(code);
-      return continuationClose;
-    }
-    if (code === codes.questionMark && marker === constants.htmlInstruction) {
-      effects.consume(code);
-      return continuationDeclarationInside;
-    }
-    if (code === codes.rightSquareBracket && marker === constants.htmlCdata) {
-      effects.consume(code);
-      return continuationCdataInside;
-    }
-    if (markdownLineEnding(code) && (marker === constants.htmlBasic || marker === constants.htmlComplete)) {
-      effects.exit(types.htmlFlowData);
-      return effects.check(blankLineBefore, continuationAfter, continuationStart)(code);
-    }
-    if (code === codes.eof || markdownLineEnding(code)) {
-      effects.exit(types.htmlFlowData);
-      return continuationStart(code);
-    }
-    effects.consume(code);
-    return continuation;
-  }
-  function continuationStart(code) {
-    return effects.check(nonLazyContinuation, continuationStartNonLazy, continuationAfter)(code);
-  }
-  function continuationStartNonLazy(code) {
-    ok(markdownLineEnding(code));
-    effects.enter(types.lineEnding);
-    effects.consume(code);
-    effects.exit(types.lineEnding);
-    return continuationBefore;
-  }
-  function continuationBefore(code) {
-    if (code === codes.eof || markdownLineEnding(code)) {
-      return continuationStart(code);
-    }
-    effects.enter(types.htmlFlowData);
-    return continuation(code);
-  }
-  function continuationCommentInside(code) {
-    if (code === codes.dash) {
-      effects.consume(code);
-      return continuationDeclarationInside;
-    }
-    return continuation(code);
-  }
-  function continuationRawTagOpen(code) {
-    if (code === codes.slash) {
-      effects.consume(code);
-      buffer = "";
-      return continuationRawEndTag;
-    }
-    return continuation(code);
-  }
-  function continuationRawEndTag(code) {
-    if (code === codes.greaterThan) {
-      const name = buffer.toLowerCase();
-      if (htmlRawNames.includes(name)) {
-        effects.consume(code);
-        return continuationClose;
-      }
-      return continuation(code);
-    }
-    if (asciiAlpha(code) && buffer.length < constants.htmlRawSizeMax) {
-      ok(code !== null);
-      effects.consume(code);
-      buffer += String.fromCharCode(code);
-      return continuationRawEndTag;
-    }
-    return continuation(code);
-  }
-  function continuationCdataInside(code) {
-    if (code === codes.rightSquareBracket) {
-      effects.consume(code);
-      return continuationDeclarationInside;
-    }
-    return continuation(code);
-  }
-  function continuationDeclarationInside(code) {
-    if (code === codes.greaterThan) {
-      effects.consume(code);
-      return continuationClose;
-    }
-    if (code === codes.dash && marker === constants.htmlComment) {
-      effects.consume(code);
-      return continuationDeclarationInside;
-    }
-    return continuation(code);
-  }
-  function continuationClose(code) {
-    if (code === codes.eof || markdownLineEnding(code)) {
-      effects.exit(types.htmlFlowData);
-      return continuationAfter(code);
-    }
-    effects.consume(code);
-    return continuationClose;
-  }
-  function continuationAfter(code) {
-    effects.exit(types.htmlFlow);
-    return ok2(code);
-  }
-}
-function tokenizeBlankLineBefore(effects, ok2, nok) {
-  return start;
-  function start(code) {
-    ok(markdownLineEnding(code), "expected a line ending");
-    effects.enter(types.lineEnding);
-    effects.consume(code);
-    effects.exit(types.lineEnding);
-    return effects.attempt(blankLine, ok2, nok);
-  }
-}
-function tokenizeHtmlText(effects, ok2, nok) {
-  const self = this;
-  let marker;
-  let index;
-  let returnState;
-  return start;
-  function start(code) {
-    ok(code === codes.lessThan, "expected `<`");
-    effects.enter(types.htmlText);
-    effects.enter(types.htmlTextData);
-    effects.consume(code);
-    return open;
-  }
-  function open(code) {
-    if (code === codes.exclamationMark) {
-      effects.consume(code);
-      return declarationOpen;
-    }
-    if (code === codes.slash) {
-      effects.consume(code);
-      return tagCloseStart;
-    }
-    if (code === codes.questionMark) {
-      effects.consume(code);
-      return instruction;
-    }
-    if (asciiAlpha(code)) {
-      effects.consume(code);
-      return tagOpen;
-    }
-    return nok(code);
-  }
-  function declarationOpen(code) {
-    if (code === codes.dash) {
-      effects.consume(code);
-      return commentOpenInside;
-    }
-    if (code === codes.leftSquareBracket) {
-      effects.consume(code);
-      index = 0;
-      return cdataOpenInside;
-    }
-    if (asciiAlpha(code)) {
-      effects.consume(code);
-      return declaration;
-    }
-    return nok(code);
-  }
-  function commentOpenInside(code) {
-    if (code === codes.dash) {
-      effects.consume(code);
-      return commentEnd;
-    }
-    return nok(code);
-  }
-  function comment(code) {
-    if (code === codes.eof) {
-      return nok(code);
-    }
-    if (code === codes.dash) {
-      effects.consume(code);
-      return commentClose;
-    }
-    if (markdownLineEnding(code)) {
-      returnState = comment;
-      return lineEndingBefore(code);
-    }
-    effects.consume(code);
-    return comment;
-  }
-  function commentClose(code) {
-    if (code === codes.dash) {
-      effects.consume(code);
-      return commentEnd;
-    }
-    return comment(code);
-  }
-  function commentEnd(code) {
-    return code === codes.greaterThan ? end(code) : code === codes.dash ? commentClose(code) : comment(code);
-  }
-  function cdataOpenInside(code) {
-    const value = constants.cdataOpeningString;
-    if (code === value.charCodeAt(index++)) {
-      effects.consume(code);
-      return index === value.length ? cdata : cdataOpenInside;
-    }
-    return nok(code);
-  }
-  function cdata(code) {
-    if (code === codes.eof) {
-      return nok(code);
-    }
-    if (code === codes.rightSquareBracket) {
-      effects.consume(code);
-      return cdataClose;
-    }
-    if (markdownLineEnding(code)) {
-      returnState = cdata;
-      return lineEndingBefore(code);
-    }
-    effects.consume(code);
-    return cdata;
-  }
-  function cdataClose(code) {
-    if (code === codes.rightSquareBracket) {
-      effects.consume(code);
-      return cdataEnd;
-    }
-    return cdata(code);
-  }
-  function cdataEnd(code) {
-    if (code === codes.greaterThan) {
-      return end(code);
-    }
-    if (code === codes.rightSquareBracket) {
-      effects.consume(code);
-      return cdataEnd;
-    }
-    return cdata(code);
-  }
-  function declaration(code) {
-    if (code === codes.eof || code === codes.greaterThan) {
-      return end(code);
-    }
-    if (markdownLineEnding(code)) {
-      returnState = declaration;
-      return lineEndingBefore(code);
-    }
-    effects.consume(code);
-    return declaration;
-  }
-  function instruction(code) {
-    if (code === codes.eof) {
-      return nok(code);
-    }
-    if (code === codes.questionMark) {
-      effects.consume(code);
-      return instructionClose;
-    }
-    if (markdownLineEnding(code)) {
-      returnState = instruction;
-      return lineEndingBefore(code);
-    }
-    effects.consume(code);
-    return instruction;
-  }
-  function instructionClose(code) {
-    return code === codes.greaterThan ? end(code) : instruction(code);
-  }
-  function tagCloseStart(code) {
-    if (asciiAlpha(code)) {
-      effects.consume(code);
-      return tagClose;
-    }
-    return nok(code);
-  }
-  function tagClose(code) {
-    if (code === codes.dash || asciiAlphanumeric(code)) {
-      effects.consume(code);
-      return tagClose;
-    }
-    return tagCloseBetween(code);
-  }
-  function tagCloseBetween(code) {
-    if (markdownLineEnding(code)) {
-      returnState = tagCloseBetween;
-      return lineEndingBefore(code);
-    }
-    if (markdownSpace(code)) {
-      effects.consume(code);
-      return tagCloseBetween;
-    }
-    return end(code);
-  }
-  function tagOpen(code) {
-    if (code === codes.dash || asciiAlphanumeric(code)) {
-      effects.consume(code);
-      return tagOpen;
-    }
-    if (code === codes.slash || code === codes.greaterThan || markdownLineEndingOrSpace(code)) {
-      return tagOpenBetween(code);
-    }
-    return nok(code);
-  }
-  function tagOpenBetween(code) {
-    if (code === codes.slash) {
-      effects.consume(code);
-      return end;
-    }
-    if (code === codes.colon || code === codes.underscore || asciiAlpha(code)) {
-      effects.consume(code);
-      return tagOpenAttributeName;
-    }
-    if (markdownLineEnding(code)) {
-      returnState = tagOpenBetween;
-      return lineEndingBefore(code);
-    }
-    if (markdownSpace(code)) {
-      effects.consume(code);
-      return tagOpenBetween;
-    }
-    return end(code);
-  }
-  function tagOpenAttributeName(code) {
-    if (code === codes.dash || code === codes.dot || code === codes.colon || code === codes.underscore || asciiAlphanumeric(code)) {
-      effects.consume(code);
-      return tagOpenAttributeName;
-    }
-    return tagOpenAttributeNameAfter(code);
-  }
-  function tagOpenAttributeNameAfter(code) {
-    if (code === codes.equalsTo) {
-      effects.consume(code);
-      return tagOpenAttributeValueBefore;
-    }
-    if (markdownLineEnding(code)) {
-      returnState = tagOpenAttributeNameAfter;
-      return lineEndingBefore(code);
-    }
-    if (markdownSpace(code)) {
-      effects.consume(code);
-      return tagOpenAttributeNameAfter;
-    }
-    return tagOpenBetween(code);
-  }
-  function tagOpenAttributeValueBefore(code) {
-    if (code === codes.eof || code === codes.lessThan || code === codes.equalsTo || code === codes.greaterThan || code === codes.graveAccent) {
-      return nok(code);
-    }
-    if (code === codes.quotationMark || code === codes.apostrophe) {
-      effects.consume(code);
-      marker = code;
-      return tagOpenAttributeValueQuoted;
-    }
-    if (markdownLineEnding(code)) {
-      returnState = tagOpenAttributeValueBefore;
-      return lineEndingBefore(code);
-    }
-    if (markdownSpace(code)) {
-      effects.consume(code);
-      return tagOpenAttributeValueBefore;
-    }
-    effects.consume(code);
-    return tagOpenAttributeValueUnquoted;
-  }
-  function tagOpenAttributeValueQuoted(code) {
-    if (code === marker) {
-      effects.consume(code);
-      marker = undefined;
-      return tagOpenAttributeValueQuotedAfter;
-    }
-    if (code === codes.eof) {
-      return nok(code);
-    }
-    if (markdownLineEnding(code)) {
-      returnState = tagOpenAttributeValueQuoted;
-      return lineEndingBefore(code);
-    }
-    effects.consume(code);
-    return tagOpenAttributeValueQuoted;
-  }
-  function tagOpenAttributeValueUnquoted(code) {
-    if (code === codes.eof || code === codes.quotationMark || code === codes.apostrophe || code === codes.lessThan || code === codes.equalsTo || code === codes.graveAccent) {
-      return nok(code);
-    }
-    if (code === codes.slash || code === codes.greaterThan || markdownLineEndingOrSpace(code)) {
-      return tagOpenBetween(code);
-    }
-    effects.consume(code);
-    return tagOpenAttributeValueUnquoted;
-  }
-  function tagOpenAttributeValueQuotedAfter(code) {
-    if (code === codes.slash || code === codes.greaterThan || markdownLineEndingOrSpace(code)) {
-      return tagOpenBetween(code);
-    }
-    return nok(code);
-  }
-  function end(code) {
-    if (code === codes.greaterThan) {
-      effects.consume(code);
-      effects.exit(types.htmlTextData);
-      effects.exit(types.htmlText);
-      return ok2;
-    }
-    return nok(code);
-  }
-  function lineEndingBefore(code) {
-    ok(returnState, "expected return state");
-    ok(markdownLineEnding(code), "expected eol");
-    effects.exit(types.htmlTextData);
-    effects.enter(types.lineEnding);
-    effects.consume(code);
-    effects.exit(types.lineEnding);
-    return lineEndingAfter;
-  }
-  function lineEndingAfter(code) {
-    ok(self.parser.constructs.disable.null, "expected `disable.null` to be populated");
-    return markdownSpace(code) ? factorySpace(effects, lineEndingAfterPrefix, types.linePrefix, self.parser.constructs.disable.null.includes("codeIndented") ? undefined : constants.tabSize)(code) : lineEndingAfterPrefix(code);
-  }
-  function lineEndingAfterPrefix(code) {
-    effects.enter(types.htmlTextData);
-    return returnState(code);
-  }
-}
-function resolveAllLabelEnd(events) {
-  let index = -1;
-  const newEvents = [];
-  while (++index < events.length) {
-    const token = events[index][1];
-    newEvents.push(events[index]);
-    if (token.type === types.labelImage || token.type === types.labelLink || token.type === types.labelEnd) {
-      const offset = token.type === types.labelImage ? 4 : 2;
-      token.type = types.data;
-      index += offset;
-    }
-  }
-  if (events.length !== newEvents.length) {
-    splice(events, 0, events.length, newEvents);
-  }
-  return events;
-}
-function resolveToLabelEnd(events, context) {
-  let index = events.length;
-  let offset = 0;
-  let open;
-  let close;
-  let media;
-  while (index--) {
-    const token = events[index][1];
-    if (open) {
-      if (token.type === types.link || token.type === types.labelLink && token._inactive) {
-        break;
-      }
-      if (events[index][0] === "enter" && token.type === types.labelLink) {
-        token._inactive = true;
-      }
-    } else if (close) {
-      if (events[index][0] === "enter" && (token.type === types.labelImage || token.type === types.labelLink) && !token._balanced) {
-        open = index;
-        if (token.type !== types.labelLink) {
-          offset = 2;
-          break;
-        }
-      }
-    } else if (token.type === types.labelEnd) {
-      close = index;
-    }
-  }
-  ok(open !== undefined, "`open` is supposed to be found");
-  ok(close !== undefined, "`close` is supposed to be found");
-  const group = {
-    type: events[open][1].type === types.labelLink ? types.link : types.image,
-    start: { ...events[open][1].start },
-    end: { ...events[events.length - 1][1].end }
-  };
-  const label = {
-    type: types.label,
-    start: { ...events[open][1].start },
-    end: { ...events[close][1].end }
-  };
-  const text = {
-    type: types.labelText,
-    start: { ...events[open + offset + 2][1].end },
-    end: { ...events[close - 2][1].start }
-  };
-  media = [
-    ["enter", group, context],
-    ["enter", label, context]
-  ];
-  media = push(media, events.slice(open + 1, open + offset + 3));
-  media = push(media, [["enter", text, context]]);
-  ok(context.parser.constructs.insideSpan.null, "expected `insideSpan.null` to be populated");
-  media = push(media, resolveAll(context.parser.constructs.insideSpan.null, events.slice(open + offset + 4, close - 3), context));
-  media = push(media, [
-    ["exit", text, context],
-    events[close - 2],
-    events[close - 1],
-    ["exit", label, context]
-  ]);
-  media = push(media, events.slice(close + 1));
-  media = push(media, [["exit", group, context]]);
-  splice(events, open, events.length, media);
-  return events;
-}
-function tokenizeLabelEnd(effects, ok2, nok) {
-  const self = this;
-  const labelStarts = self._labelStarts;
-  let labelStart;
-  let defined;
-  if (labelStarts) {
-    while (labelStarts.length > 0 && labelStarts[labelStarts.length - 1]._balanced) {
-      labelStarts.pop();
-    }
-    labelStart = labelStarts[labelStarts.length - 1];
-  }
-  return start;
-  function start(code) {
-    ok(code === codes.rightSquareBracket, "expected `]`");
-    if (!labelStart) {
-      return nok(code);
-    }
-    if (labelStart._inactive) {
-      return labelEndNok(code);
-    }
-    defined = self.parser.defined.includes(normalizeIdentifier(self.sliceSerialize({ start: labelStart.end, end: self.now() })));
-    effects.enter(types.labelEnd);
-    effects.enter(types.labelMarker);
-    effects.consume(code);
-    effects.exit(types.labelMarker);
-    effects.exit(types.labelEnd);
-    return after;
-  }
-  function after(code) {
-    if (code === codes.leftParenthesis) {
-      return effects.attempt(resourceConstruct, labelEndOk, defined ? labelEndOk : labelEndNok)(code);
-    }
-    if (code === codes.leftSquareBracket) {
-      return effects.attempt(referenceFullConstruct, labelEndOk, defined ? referenceNotFull : labelEndNok)(code);
-    }
-    return defined ? labelEndOk(code) : labelEndNok(code);
-  }
-  function referenceNotFull(code) {
-    return effects.attempt(referenceCollapsedConstruct, labelEndOk, labelEndNok)(code);
-  }
-  function labelEndOk(code) {
-    ok(labelStarts, "expected `labelStarts` to be populated");
-    labelStarts.pop();
-    return ok2(code);
-  }
-  function labelEndNok(code) {
-    labelStart._balanced = true;
-    return nok(code);
-  }
-}
-function tokenizeResource(effects, ok2, nok) {
-  return resourceStart;
-  function resourceStart(code) {
-    ok(code === codes.leftParenthesis, "expected left paren");
-    effects.enter(types.resource);
-    effects.enter(types.resourceMarker);
-    effects.consume(code);
-    effects.exit(types.resourceMarker);
-    return resourceBefore;
-  }
-  function resourceBefore(code) {
-    return markdownLineEndingOrSpace(code) ? factoryWhitespace(effects, resourceOpen)(code) : resourceOpen(code);
-  }
-  function resourceOpen(code) {
-    if (code === codes.rightParenthesis) {
-      return resourceEnd(code);
-    }
-    return factoryDestination(effects, resourceDestinationAfter, resourceDestinationMissing, types.resourceDestination, types.resourceDestinationLiteral, types.resourceDestinationLiteralMarker, types.resourceDestinationRaw, types.resourceDestinationString, constants.linkResourceDestinationBalanceMax)(code);
-  }
-  function resourceDestinationAfter(code) {
-    return markdownLineEndingOrSpace(code) ? factoryWhitespace(effects, resourceBetween)(code) : resourceEnd(code);
-  }
-  function resourceDestinationMissing(code) {
-    return nok(code);
-  }
-  function resourceBetween(code) {
-    if (code === codes.quotationMark || code === codes.apostrophe || code === codes.leftParenthesis) {
-      return factoryTitle(effects, resourceTitleAfter, nok, types.resourceTitle, types.resourceTitleMarker, types.resourceTitleString)(code);
-    }
-    return resourceEnd(code);
-  }
-  function resourceTitleAfter(code) {
-    return markdownLineEndingOrSpace(code) ? factoryWhitespace(effects, resourceEnd)(code) : resourceEnd(code);
-  }
-  function resourceEnd(code) {
-    if (code === codes.rightParenthesis) {
-      effects.enter(types.resourceMarker);
-      effects.consume(code);
-      effects.exit(types.resourceMarker);
-      effects.exit(types.resource);
-      return ok2;
-    }
-    return nok(code);
-  }
-}
-function tokenizeReferenceFull(effects, ok2, nok) {
-  const self = this;
-  return referenceFull;
-  function referenceFull(code) {
-    ok(code === codes.leftSquareBracket, "expected left bracket");
-    return factoryLabel.call(self, effects, referenceFullAfter, referenceFullMissing, types.reference, types.referenceMarker, types.referenceString)(code);
-  }
-  function referenceFullAfter(code) {
-    return self.parser.defined.includes(normalizeIdentifier(self.sliceSerialize(self.events[self.events.length - 1][1]).slice(1, -1))) ? ok2(code) : nok(code);
-  }
-  function referenceFullMissing(code) {
-    return nok(code);
-  }
-}
-function tokenizeReferenceCollapsed(effects, ok2, nok) {
-  return referenceCollapsedStart;
-  function referenceCollapsedStart(code) {
-    ok(code === codes.leftSquareBracket, "expected left bracket");
-    effects.enter(types.reference);
-    effects.enter(types.referenceMarker);
-    effects.consume(code);
-    effects.exit(types.referenceMarker);
-    return referenceCollapsedOpen;
-  }
-  function referenceCollapsedOpen(code) {
-    if (code === codes.rightSquareBracket) {
-      effects.enter(types.referenceMarker);
-      effects.consume(code);
-      effects.exit(types.referenceMarker);
-      effects.exit(types.reference);
-      return ok2;
-    }
-    return nok(code);
-  }
-}
-function tokenizeLabelStartImage(effects, ok2, nok) {
-  const self = this;
-  let labelImage;
-  return start;
-  function start(code) {
-    ok(code === codes.exclamationMark, "expected `!`");
-    effects.enter(types.labelImage);
-    effects.enter(types.labelImageMarker);
-    effects.consume(code);
-    effects.exit(types.labelImageMarker);
-    return open;
-  }
-  function open(code) {
-    if (code === codes.leftSquareBracket) {
-      effects.enter(types.labelMarker);
-      effects.consume(code);
-      effects.exit(types.labelMarker);
-      labelImage = effects.exit(types.labelImage);
-      return after;
-    }
-    return nok(code);
-  }
-  function after(code) {
-    if (code === codes.caret && "_hiddenFootnoteSupport" in self.parser.constructs) {
-      return nok(code);
-    }
-    self._labelStarts = self._labelStarts || [];
-    self._labelStarts.push(labelImage);
-    return ok2(code);
-  }
-}
-function tokenizeLabelStartLink(effects, ok2, nok) {
-  const self = this;
-  let labelLink;
-  return start;
-  function start(code) {
-    ok(code === codes.leftSquareBracket, "expected `[`");
-    effects.enter(types.labelLink);
-    effects.enter(types.labelMarker);
-    effects.consume(code);
-    effects.exit(types.labelMarker);
-    labelLink = effects.exit(types.labelLink);
-    return after;
-  }
-  function after(code) {
-    if (code === codes.caret && "_hiddenFootnoteSupport" in self.parser.constructs) {
-      return nok(code);
-    }
-    self._labelStarts = self._labelStarts || [];
-    self._labelStarts.push(labelLink);
-    return ok2(code);
-  }
-}
-function tokenizeLineEnding(effects, ok2) {
-  return start;
-  function start(code) {
-    ok(markdownLineEnding(code), "expected eol");
-    effects.enter(types.lineEnding);
-    effects.consume(code);
-    effects.exit(types.lineEnding);
-    return factorySpace(effects, ok2, types.linePrefix);
-  }
-}
-function tokenizeThematicBreak(effects, ok2, nok) {
-  let size = 0;
-  let marker;
-  return start;
-  function start(code) {
-    effects.enter(types.thematicBreak);
-    return before(code);
-  }
-  function before(code) {
-    ok(code === codes.asterisk || code === codes.dash || code === codes.underscore, "expected `*`, `-`, or `_`");
-    marker = code;
-    return atBreak(code);
-  }
-  function atBreak(code) {
-    if (code === marker) {
-      effects.enter(types.thematicBreakSequence);
-      return sequence(code);
-    }
-    if (size >= constants.thematicBreakMarkerCountMin && (code === codes.eof || markdownLineEnding(code))) {
-      effects.exit(types.thematicBreak);
-      return ok2(code);
-    }
-    return nok(code);
-  }
-  function sequence(code) {
-    if (code === marker) {
-      effects.consume(code);
-      size++;
-      return sequence;
-    }
-    effects.exit(types.thematicBreakSequence);
-    return markdownSpace(code) ? factorySpace(effects, atBreak, types.whitespace)(code) : atBreak(code);
-  }
-}
-function tokenizeListStart(effects, ok2, nok) {
-  const self = this;
-  const tail = self.events[self.events.length - 1];
-  let initialSize = tail && tail[1].type === types.linePrefix ? tail[2].sliceSerialize(tail[1], true).length : 0;
-  let size = 0;
-  return start;
-  function start(code) {
-    ok(self.containerState, "expected state");
-    const kind = self.containerState.type || (code === codes.asterisk || code === codes.plusSign || code === codes.dash ? types.listUnordered : types.listOrdered);
-    if (kind === types.listUnordered ? !self.containerState.marker || code === self.containerState.marker : asciiDigit(code)) {
-      if (!self.containerState.type) {
-        self.containerState.type = kind;
-        effects.enter(kind, { _container: true });
-      }
-      if (kind === types.listUnordered) {
-        effects.enter(types.listItemPrefix);
-        return code === codes.asterisk || code === codes.dash ? effects.check(thematicBreak, nok, atMarker)(code) : atMarker(code);
-      }
-      if (!self.interrupt || code === codes.digit1) {
-        effects.enter(types.listItemPrefix);
-        effects.enter(types.listItemValue);
-        return inside(code);
-      }
-    }
-    return nok(code);
-  }
-  function inside(code) {
-    ok(self.containerState, "expected state");
-    if (asciiDigit(code) && ++size < constants.listItemValueSizeMax) {
-      effects.consume(code);
-      return inside;
-    }
-    if ((!self.interrupt || size < 2) && (self.containerState.marker ? code === self.containerState.marker : code === codes.rightParenthesis || code === codes.dot)) {
-      effects.exit(types.listItemValue);
-      return atMarker(code);
-    }
-    return nok(code);
-  }
-  function atMarker(code) {
-    ok(self.containerState, "expected state");
-    ok(code !== codes.eof, "eof (`null`) is not a marker");
-    effects.enter(types.listItemMarker);
-    effects.consume(code);
-    effects.exit(types.listItemMarker);
-    self.containerState.marker = self.containerState.marker || code;
-    return effects.check(blankLine, self.interrupt ? nok : onBlank, effects.attempt(listItemPrefixWhitespaceConstruct, endOfPrefix, otherPrefix));
-  }
-  function onBlank(code) {
-    ok(self.containerState, "expected state");
-    self.containerState.initialBlankLine = true;
-    initialSize++;
-    return endOfPrefix(code);
-  }
-  function otherPrefix(code) {
-    if (markdownSpace(code)) {
-      effects.enter(types.listItemPrefixWhitespace);
-      effects.consume(code);
-      effects.exit(types.listItemPrefixWhitespace);
-      return endOfPrefix;
-    }
-    return nok(code);
-  }
-  function endOfPrefix(code) {
-    ok(self.containerState, "expected state");
-    self.containerState.size = initialSize + self.sliceSerialize(effects.exit(types.listItemPrefix), true).length;
-    return ok2(code);
-  }
-}
-function tokenizeListContinuation(effects, ok2, nok) {
-  const self = this;
-  ok(self.containerState, "expected state");
-  self.containerState._closeFlow = undefined;
-  return effects.check(blankLine, onBlank, notBlank);
-  function onBlank(code) {
-    ok(self.containerState, "expected state");
-    ok(typeof self.containerState.size === "number", "expected size");
-    self.containerState.furtherBlankLines = self.containerState.furtherBlankLines || self.containerState.initialBlankLine;
-    return factorySpace(effects, ok2, types.listItemIndent, self.containerState.size + 1)(code);
-  }
-  function notBlank(code) {
-    ok(self.containerState, "expected state");
-    if (self.containerState.furtherBlankLines || !markdownSpace(code)) {
-      self.containerState.furtherBlankLines = undefined;
-      self.containerState.initialBlankLine = undefined;
-      return notInCurrentItem(code);
-    }
-    self.containerState.furtherBlankLines = undefined;
-    self.containerState.initialBlankLine = undefined;
-    return effects.attempt(indentConstruct, ok2, notInCurrentItem)(code);
-  }
-  function notInCurrentItem(code) {
-    ok(self.containerState, "expected state");
-    self.containerState._closeFlow = true;
-    self.interrupt = undefined;
-    ok(self.parser.constructs.disable.null, "expected `disable.null` to be populated");
-    return factorySpace(effects, effects.attempt(list, ok2, nok), types.linePrefix, self.parser.constructs.disable.null.includes("codeIndented") ? undefined : constants.tabSize)(code);
-  }
-}
-function tokenizeIndent(effects, ok2, nok) {
-  const self = this;
-  ok(self.containerState, "expected state");
-  ok(typeof self.containerState.size === "number", "expected size");
-  return factorySpace(effects, afterPrefix, types.listItemIndent, self.containerState.size + 1);
-  function afterPrefix(code) {
-    ok(self.containerState, "expected state");
-    const tail = self.events[self.events.length - 1];
-    return tail && tail[1].type === types.listItemIndent && tail[2].sliceSerialize(tail[1], true).length === self.containerState.size ? ok2(code) : nok(code);
-  }
-}
-function tokenizeListEnd(effects) {
-  ok(this.containerState, "expected state");
-  ok(typeof this.containerState.type === "string", "expected type");
-  effects.exit(this.containerState.type);
-}
-function tokenizeListItemPrefixWhitespace(effects, ok2, nok) {
-  const self = this;
-  ok(self.parser.constructs.disable.null, "expected `disable.null` to be populated");
-  return factorySpace(effects, afterPrefix, types.listItemPrefixWhitespace, self.parser.constructs.disable.null.includes("codeIndented") ? undefined : constants.tabSize + 1);
-  function afterPrefix(code) {
-    const tail = self.events[self.events.length - 1];
-    return !markdownSpace(code) && tail && tail[1].type === types.listItemPrefixWhitespace ? ok2(code) : nok(code);
-  }
-}
-function resolveToSetextUnderline(events, context) {
-  const editMap = new EditMap;
-  let index = events.length;
-  let content;
-  let text;
-  let definition;
-  while (index--) {
-    if (events[index][0] === "enter") {
-      if (events[index][1].type === types.content) {
-        content = index;
-        break;
-      }
-      if (events[index][1].type === types.paragraph) {
-        text = index;
-      }
-    } else {
-      if (events[index][1].type === types.content) {
-        editMap.add(index, 1, []);
-      }
-      if (!definition && events[index][1].type === types.definition) {
-        definition = index;
-      }
-    }
-  }
-  ok(text !== undefined, "expected a `text` index to be found");
-  ok(content !== undefined, "expected a `text` index to be found");
-  ok(events[content][2] === context, "enter context should be same");
-  ok(events[events.length - 1][2] === context, "enter context should be same");
-  const heading = {
-    type: types.setextHeading,
-    start: { ...events[content][1].start },
-    end: { ...events[events.length - 1][1].end }
-  };
-  events[text][1].type = types.setextHeadingText;
-  if (definition) {
-    editMap.add(text, 0, [["enter", heading, context]]);
-    editMap.add(definition + 1, 0, [["exit", events[content][1], context]]);
-    events[content][1].end = { ...events[definition][1].end };
-  } else {
-    events[content][1] = heading;
-  }
-  editMap.add(events.length, 0, [["exit", heading, context]]);
-  editMap.consume(events);
-  return events;
-}
-function tokenizeSetextUnderline(effects, ok2, nok) {
-  const self = this;
-  let marker;
-  return start;
-  function start(code) {
-    let index = self.events.length;
-    let paragraph;
-    ok(code === codes.dash || code === codes.equalsTo, "expected `=` or `-`");
-    while (index--) {
-      if (self.events[index][1].type !== types.lineEnding && self.events[index][1].type !== types.linePrefix && self.events[index][1].type !== types.content) {
-        paragraph = self.events[index][1].type === types.paragraph;
-        break;
-      }
-    }
-    if (!self.parser.lazy[self.now().line] && (self.interrupt || paragraph)) {
-      effects.enter(types.setextHeadingLine);
-      marker = code;
-      return before(code);
-    }
-    return nok(code);
-  }
-  function before(code) {
-    effects.enter(types.setextHeadingLineSequence);
-    return inside(code);
-  }
-  function inside(code) {
-    if (code === marker) {
-      effects.consume(code);
-      return inside;
-    }
-    effects.exit(types.setextHeadingLineSequence);
-    return markdownSpace(code) ? factorySpace(effects, after, types.lineSuffix)(code) : after(code);
-  }
-  function after(code) {
-    if (code === codes.eof || markdownLineEnding(code)) {
-      effects.exit(types.setextHeadingLine);
-      return ok2(code);
-    }
-    return nok(code);
-  }
-}
-function initializeFactory(field) {
-  return {
-    resolveAll: createResolver(field === "text" ? resolveAllLineSuffixes : undefined),
-    tokenize: initializeText
-  };
-  function initializeText(effects) {
-    const self = this;
-    const constructs = this.parser.constructs[field];
-    const text = effects.attempt(constructs, start, notText);
-    return start;
-    function start(code) {
-      return atBreak(code) ? text(code) : notText(code);
-    }
-    function notText(code) {
-      if (code === codes.eof) {
-        effects.consume(code);
-        return;
-      }
-      effects.enter(types.data);
-      effects.consume(code);
-      return data;
-    }
-    function data(code) {
-      if (atBreak(code)) {
-        effects.exit(types.data);
-        return text(code);
-      }
-      effects.consume(code);
-      return data;
-    }
-    function atBreak(code) {
-      if (code === codes.eof) {
-        return true;
-      }
-      const list = constructs[code];
-      let index = -1;
-      if (list) {
-        ok(Array.isArray(list), "expected `disable.null` to be populated");
-        while (++index < list.length) {
-          const item = list[index];
-          if (!item.previous || item.previous.call(self, self.previous)) {
-            return true;
-          }
-        }
-      }
-      return false;
-    }
-  }
-}
-function createResolver(extraResolver) {
-  return resolveAllText;
-  function resolveAllText(events, context) {
-    let index = -1;
-    let enter;
-    while (++index <= events.length) {
-      if (enter === undefined) {
-        if (events[index] && events[index][1].type === types.data) {
-          enter = index;
-          index++;
-        }
-      } else if (!events[index] || events[index][1].type !== types.data) {
-        if (index !== enter + 2) {
-          events[enter][1].end = events[index - 1][1].end;
-          events.splice(enter + 2, index - enter - 2);
-          index = enter + 2;
-        }
-        enter = undefined;
-      }
-    }
-    return extraResolver ? extraResolver(events, context) : events;
-  }
-}
-function resolveAllLineSuffixes(events, context) {
-  const editMap = new EditMap;
-  let eventIndex = 0;
-  while (++eventIndex <= events.length) {
-    if ((eventIndex === events.length || events[eventIndex][1].type === types.lineEnding) && events[eventIndex - 1][1].type === types.data) {
-      const data = events[eventIndex - 1][1];
-      const chunks = context.sliceStream(data);
-      let index = chunks.length;
-      let bufferIndex = -1;
-      let size = 0;
-      let tabs;
-      while (index--) {
-        const chunk = chunks[index];
-        if (typeof chunk === "string") {
-          bufferIndex = chunk.length;
-          while (chunk.charCodeAt(bufferIndex - 1) === codes.space) {
-            size++;
-            bufferIndex--;
-          }
-          if (bufferIndex) {
-            break;
-          }
-          bufferIndex = -1;
-        } else if (chunk === codes.horizontalTab) {
-          tabs = true;
-          size++;
-        } else if (chunk === codes.virtualSpace) {} else {
-          index++;
-          break;
-        }
-      }
-      if (context._contentTypeTextTrailing && eventIndex === events.length) {
-        size = 0;
-      }
-      if (size) {
-        const token = {
-          type: eventIndex === events.length || tabs || size < constants.hardBreakPrefixSizeMin ? types.lineSuffix : types.hardBreakTrailing,
-          start: {
-            _bufferIndex: index ? bufferIndex : data.start._bufferIndex + bufferIndex,
-            _index: data.start._index + index,
-            line: data.end.line,
-            column: data.end.column - size,
-            offset: data.end.offset - size
-          },
-          end: { ...data.end }
-        };
-        data.end = { ...token.start };
-        if (data.start.offset === data.end.offset) {
-          Object.assign(data, token);
-        } else {
-          editMap.add(eventIndex, 0, [
-            ["enter", token, context],
-            ["exit", token, context]
-          ]);
-        }
-      }
-      eventIndex++;
-    }
-  }
-  editMap.consume(events);
-  return events;
-}
-function createDebug(namespace) {
-  const debug = () => {
-    return;
-  };
-  debug.enabled = false;
-  debug.namespace = namespace;
-  debug.extend = (child) => createDebug(`${namespace}:${child}`);
-  debug.destroy = () => true;
-  debug.diff = 0;
-  debug.color = undefined;
-  return debug;
-}
-function footnoteReferencePeek() {
-  return "[";
-}
-function footnoteReference(node, _, state, info) {
-  const tracker = state.createTracker(info);
-  let value = tracker.move("[^");
-  const exit = state.enter("footnoteReference");
-  const subexit = state.enter("reference");
-  value += tracker.move(state.safe(state.associationId(node), { after: "]", before: value }));
-  subexit();
-  exit();
-  value += tracker.move("]");
-  return value;
-}
-function handleDelete(node, _, state, info) {
-  const tracker = state.createTracker(info);
-  const sequence = state.stack.includes("strikethrough") ? "~" : "~~";
-  const exit = state.enter("strikethrough");
-  let value = tracker.move(sequence);
-  value += state.containerPhrasing(node, {
-    ...tracker.current(),
-    before: value,
-    after: "~"
-  });
-  value += tracker.move(sequence);
-  exit();
-  return value;
-}
-function attentionDelete() {
-  return { construct: "strikethrough", markers: ["~"], sizes: [2, 1] };
-}
-function peekDelete() {
-  return "~";
-}
-function tokenizeEmailAutolink(effects, ok, nok) {
-  const self = this;
-  let dot;
-  let data;
-  return start;
-  function start(code) {
-    if (!gfmAtext(code) || !previousEmail.call(self, self.previous) || previousUnbalanced(self.events)) {
-      return nok(code);
-    }
-    effects.enter("literalAutolink");
-    effects.enter("literalAutolinkEmail");
-    return atext(code);
-  }
-  function atext(code) {
-    if (gfmAtext(code)) {
-      effects.consume(code);
-      return atext;
-    }
-    if (code === codes.atSign) {
-      effects.consume(code);
-      return emailDomain;
-    }
-    return nok(code);
-  }
-  function emailDomain(code) {
-    if (code === codes.dot) {
-      return effects.check(emailDomainDotTrail, emailDomainAfter, emailDomainDot)(code);
-    }
-    if (code === codes.dash || code === codes.underscore || asciiAlphanumeric(code)) {
-      data = true;
-      effects.consume(code);
-      return emailDomain;
-    }
-    return emailDomainAfter(code);
-  }
-  function emailDomainDot(code) {
-    effects.consume(code);
-    dot = true;
-    return emailDomain;
-  }
-  function emailDomainAfter(code) {
-    if (data && dot && asciiAlpha(self.previous)) {
-      effects.exit("literalAutolinkEmail");
-      effects.exit("literalAutolink");
-      return ok(code);
-    }
-    return nok(code);
-  }
-}
-function tokenizeWwwAutolink(effects, ok, nok) {
-  const self = this;
-  return wwwStart;
-  function wwwStart(code) {
-    if (code !== codes.uppercaseW && code !== codes.lowercaseW || !previousWww.call(self, self.previous) || previousUnbalanced(self.events)) {
-      return nok(code);
-    }
-    effects.enter("literalAutolink");
-    effects.enter("literalAutolinkWww");
-    return effects.check(wwwPrefix, effects.attempt(domain, effects.attempt(path, wwwAfter), nok), nok)(code);
-  }
-  function wwwAfter(code) {
-    effects.exit("literalAutolinkWww");
-    effects.exit("literalAutolink");
-    return ok(code);
-  }
-}
-function tokenizeProtocolAutolink(effects, ok, nok) {
-  const self = this;
-  let buffer = "";
-  let seen = false;
-  return protocolStart;
-  function protocolStart(code) {
-    if ((code === codes.uppercaseH || code === codes.lowercaseH) && previousProtocol.call(self, self.previous) && !previousUnbalanced(self.events)) {
-      effects.enter("literalAutolink");
-      effects.enter("literalAutolinkHttp");
-      buffer += String.fromCodePoint(code);
-      effects.consume(code);
-      return protocolPrefixInside;
-    }
-    return nok(code);
-  }
-  function protocolPrefixInside(code) {
-    if (asciiAlpha(code) && buffer.length < 5) {
-      buffer += String.fromCodePoint(code);
-      effects.consume(code);
-      return protocolPrefixInside;
-    }
-    if (code === codes.colon) {
-      const protocol = buffer.toLowerCase();
-      if (protocol === "http" || protocol === "https") {
-        effects.consume(code);
-        return protocolSlashesInside;
-      }
-    }
-    return nok(code);
-  }
-  function protocolSlashesInside(code) {
-    if (code === codes.slash) {
-      effects.consume(code);
-      if (seen) {
-        return afterProtocol;
-      }
-      seen = true;
-      return protocolSlashesInside;
-    }
-    return nok(code);
-  }
-  function afterProtocol(code) {
-    return code === codes.eof || asciiControl(code) || markdownLineEndingOrSpace(code) || unicodeWhitespace(code) || unicodePunctuation(code) ? nok(code) : effects.attempt(domain, effects.attempt(path, protocolAfter), nok)(code);
-  }
-  function protocolAfter(code) {
-    effects.exit("literalAutolinkHttp");
-    effects.exit("literalAutolink");
-    return ok(code);
-  }
-}
-function tokenizeWwwPrefix(effects, ok, nok) {
-  let size = 0;
-  return wwwPrefixInside;
-  function wwwPrefixInside(code) {
-    if ((code === codes.uppercaseW || code === codes.lowercaseW) && size < 3) {
-      size++;
-      effects.consume(code);
-      return wwwPrefixInside;
-    }
-    if (code === codes.dot && size === 3) {
-      effects.consume(code);
-      return wwwPrefixAfter;
-    }
-    return nok(code);
-  }
-  function wwwPrefixAfter(code) {
-    return code === codes.eof ? nok(code) : ok(code);
-  }
-}
-function tokenizeDomain(effects, ok, nok) {
-  let underscoreInLastSegment;
-  let underscoreInLastLastSegment;
-  let seen;
-  return domainInside;
-  function domainInside(code) {
-    if (code === codes.dot || code === codes.underscore) {
-      return effects.check(trail, domainAfter, domainAtPunctuation)(code);
-    }
-    if (code === codes.eof || markdownLineEndingOrSpace(code) || unicodeWhitespace(code) || code !== codes.dash && unicodePunctuation(code)) {
-      return domainAfter(code);
-    }
-    seen = true;
-    effects.consume(code);
-    return domainInside;
-  }
-  function domainAtPunctuation(code) {
-    if (code === codes.underscore) {
-      underscoreInLastSegment = true;
-    } else {
-      underscoreInLastLastSegment = underscoreInLastSegment;
-      underscoreInLastSegment = undefined;
-    }
-    effects.consume(code);
-    return domainInside;
-  }
-  function domainAfter(code) {
-    if (underscoreInLastLastSegment || underscoreInLastSegment || !seen) {
-      return nok(code);
-    }
-    return ok(code);
-  }
-}
-function tokenizePath(effects, ok) {
-  let sizeOpen = 0;
-  let sizeClose = 0;
-  return pathInside;
-  function pathInside(code) {
-    if (code === codes.leftParenthesis) {
-      sizeOpen++;
-      effects.consume(code);
-      return pathInside;
-    }
-    if (code === codes.rightParenthesis && sizeClose < sizeOpen) {
-      return pathAtPunctuation(code);
-    }
-    if (code === codes.exclamationMark || code === codes.quotationMark || code === codes.ampersand || code === codes.apostrophe || code === codes.rightParenthesis || code === codes.asterisk || code === codes.comma || code === codes.dot || code === codes.colon || code === codes.semicolon || code === codes.lessThan || code === codes.questionMark || code === codes.rightSquareBracket || code === codes.underscore || code === codes.tilde) {
-      return effects.check(trail, ok, pathAtPunctuation)(code);
-    }
-    if (code === codes.eof || markdownLineEndingOrSpace(code) || unicodeWhitespace(code)) {
-      return ok(code);
-    }
-    effects.consume(code);
-    return pathInside;
-  }
-  function pathAtPunctuation(code) {
-    if (code === codes.rightParenthesis) {
-      sizeClose++;
-    }
-    effects.consume(code);
-    return pathInside;
-  }
-}
-function tokenizeTrail(effects, ok, nok) {
-  return trail;
-  function trail(code) {
-    if (code === codes.exclamationMark || code === codes.quotationMark || code === codes.apostrophe || code === codes.rightParenthesis || code === codes.asterisk || code === codes.comma || code === codes.dot || code === codes.colon || code === codes.semicolon || code === codes.questionMark || code === codes.underscore || code === codes.tilde) {
-      effects.consume(code);
-      return trail;
-    }
-    if (code === codes.ampersand) {
-      effects.consume(code);
-      return trailCharacterReferenceStart;
-    }
-    if (code === codes.rightSquareBracket) {
-      effects.consume(code);
-      return trailBracketAfter;
-    }
-    if (code === codes.lessThan || code === codes.eof || markdownLineEndingOrSpace(code) || unicodeWhitespace(code)) {
-      return ok(code);
-    }
-    return nok(code);
-  }
-  function trailBracketAfter(code) {
-    if (code === codes.eof || code === codes.leftParenthesis || code === codes.leftSquareBracket || markdownLineEndingOrSpace(code) || unicodeWhitespace(code)) {
-      return ok(code);
-    }
-    return trail(code);
-  }
-  function trailCharacterReferenceStart(code) {
-    return asciiAlpha(code) ? trailCharacterReferenceInside(code) : nok(code);
-  }
-  function trailCharacterReferenceInside(code) {
-    if (code === codes.semicolon) {
-      effects.consume(code);
-      return trail;
-    }
-    if (asciiAlpha(code)) {
-      effects.consume(code);
-      return trailCharacterReferenceInside;
-    }
-    return nok(code);
-  }
-}
-function tokenizeEmailDomainDotTrail(effects, ok, nok) {
-  return start;
-  function start(code) {
-    effects.consume(code);
-    return after;
-  }
-  function after(code) {
-    return asciiAlphanumeric(code) ? nok(code) : ok(code);
-  }
-}
-function previousWww(code) {
-  return code === codes.eof || code === codes.leftParenthesis || code === codes.asterisk || code === codes.underscore || code === codes.leftSquareBracket || code === codes.rightSquareBracket || code === codes.tilde || markdownLineEndingOrSpace(code);
-}
-function previousProtocol(code) {
-  return !asciiAlpha(code);
-}
-function previousEmail(code) {
-  return !(code === codes.slash || gfmAtext(code));
-}
-function gfmAtext(code) {
-  return code === codes.plusSign || code === codes.dash || code === codes.dot || code === codes.underscore || asciiAlphanumeric(code);
-}
-function previousUnbalanced(events) {
-  let index = events.length;
-  let result = false;
-  while (index--) {
-    const token = events[index][1];
-    if ((token.type === "labelLink" || token.type === "labelImage") && !token._balanced) {
-      result = true;
-      break;
-    }
-    if (token._gfmAutolinkLiteralWalkedInto) {
-      result = false;
-      break;
-    }
-  }
-  if (events.length > 0 && !result) {
-    events[events.length - 1][1]._gfmAutolinkLiteralWalkedInto = true;
-  }
-  return result;
-}
-function isCollection(node) {
-  if (node && typeof node === "object")
-    switch (node[NODE_TYPE]) {
-      case MAP:
-      case SEQ:
-        return true;
-    }
-  return false;
-}
-function isNode(node) {
-  if (node && typeof node === "object")
-    switch (node[NODE_TYPE]) {
-      case ALIAS:
-      case MAP:
-      case SCALAR:
-      case SEQ:
-        return true;
-    }
-  return false;
-}
-function visit(node, visitor) {
-  const visitor_ = initVisitor(visitor);
-  if (isDocument(node)) {
-    const cd = visit_(null, node.contents, visitor_, Object.freeze([node]));
-    if (cd === REMOVE)
-      node.contents = null;
-  } else
-    visit_(null, node, visitor_, Object.freeze([]));
-}
-function visit_(key, node, visitor, path) {
-  const ctrl = callVisitor(key, node, visitor, path);
-  if (isNode(ctrl) || isPair(ctrl)) {
-    replaceNode(key, path, ctrl);
-    return visit_(key, ctrl, visitor, path);
-  }
-  if (typeof ctrl !== "symbol") {
-    if (isCollection(node)) {
-      path = Object.freeze(path.concat(node));
-      for (let i = 0;i < node.items.length; ++i) {
-        const ci = visit_(i, node.items[i], visitor, path);
-        if (typeof ci === "number")
-          i = ci - 1;
-        else if (ci === BREAK)
-          return BREAK;
-        else if (ci === REMOVE) {
-          node.items.splice(i, 1);
-          i -= 1;
-        }
-      }
-    } else if (isPair(node)) {
-      path = Object.freeze(path.concat(node));
-      const ck = visit_("key", node.key, visitor, path);
-      if (ck === BREAK)
-        return BREAK;
-      else if (ck === REMOVE)
-        node.key = null;
-      const cv = visit_("value", node.value, visitor, path);
-      if (cv === BREAK)
-        return BREAK;
-      else if (cv === REMOVE)
-        node.value = null;
-    }
-  }
-  return ctrl;
-}
-async function visitAsync(node, visitor) {
-  const visitor_ = initVisitor(visitor);
-  if (isDocument(node)) {
-    const cd = await visitAsync_(null, node.contents, visitor_, Object.freeze([node]));
-    if (cd === REMOVE)
-      node.contents = null;
-  } else
-    await visitAsync_(null, node, visitor_, Object.freeze([]));
-}
-async function visitAsync_(key, node, visitor, path) {
-  const ctrl = await callVisitor(key, node, visitor, path);
-  if (isNode(ctrl) || isPair(ctrl)) {
-    replaceNode(key, path, ctrl);
-    return visitAsync_(key, ctrl, visitor, path);
-  }
-  if (typeof ctrl !== "symbol") {
-    if (isCollection(node)) {
-      path = Object.freeze(path.concat(node));
-      for (let i = 0;i < node.items.length; ++i) {
-        const ci = await visitAsync_(i, node.items[i], visitor, path);
-        if (typeof ci === "number")
-          i = ci - 1;
-        else if (ci === BREAK)
-          return BREAK;
-        else if (ci === REMOVE) {
-          node.items.splice(i, 1);
-          i -= 1;
-        }
-      }
-    } else if (isPair(node)) {
-      path = Object.freeze(path.concat(node));
-      const ck = await visitAsync_("key", node.key, visitor, path);
-      if (ck === BREAK)
-        return BREAK;
-      else if (ck === REMOVE)
-        node.key = null;
-      const cv = await visitAsync_("value", node.value, visitor, path);
-      if (cv === BREAK)
-        return BREAK;
-      else if (cv === REMOVE)
-        node.value = null;
-    }
-  }
-  return ctrl;
-}
-function initVisitor(visitor) {
-  if (typeof visitor === "object" && (visitor.Collection || visitor.Node || visitor.Value)) {
-    return Object.assign({
-      Alias: visitor.Node,
-      Map: visitor.Node,
-      Scalar: visitor.Node,
-      Seq: visitor.Node
-    }, visitor.Value && {
-      Map: visitor.Value,
-      Scalar: visitor.Value,
-      Seq: visitor.Value
-    }, visitor.Collection && {
-      Map: visitor.Collection,
-      Seq: visitor.Collection
-    }, visitor);
-  }
-  return visitor;
-}
-function callVisitor(key, node, visitor, path) {
-  if (typeof visitor === "function")
-    return visitor(key, node, path);
-  if (isMap(node))
-    return visitor.Map?.(key, node, path);
-  if (isSeq(node))
-    return visitor.Seq?.(key, node, path);
-  if (isPair(node))
-    return visitor.Pair?.(key, node, path);
-  if (isScalar(node))
-    return visitor.Scalar?.(key, node, path);
-  if (isAlias(node))
-    return visitor.Alias?.(key, node, path);
-  return;
-}
-function replaceNode(key, path, node) {
-  const parent = path[path.length - 1];
-  if (isCollection(parent)) {
-    parent.items[key] = node;
-  } else if (isPair(parent)) {
-    if (key === "key")
-      parent.key = node;
-    else
-      parent.value = node;
-  } else if (isDocument(parent)) {
-    parent.contents = node;
-  } else {
-    const pt = isAlias(parent) ? "alias" : "scalar";
-    throw new Error(`Cannot replace node with ${pt} parent`);
-  }
-}
-
-class Directives {
-  constructor(yaml, tags) {
-    this.docStart = null;
-    this.docEnd = false;
-    this.yaml = Object.assign({}, Directives.defaultYaml, yaml);
-    this.tags = Object.assign({}, Directives.defaultTags, tags);
-  }
-  clone() {
-    const copy = new Directives(this.yaml, this.tags);
-    copy.docStart = this.docStart;
-    return copy;
-  }
-  atDocument() {
-    const res = new Directives(this.yaml, this.tags);
-    switch (this.yaml.version) {
-      case "1.1":
-        this.atNextDocument = true;
-        break;
-      case "1.2":
-        this.atNextDocument = false;
-        this.yaml = {
-          explicit: Directives.defaultYaml.explicit,
-          version: "1.2"
-        };
-        this.tags = Object.assign({}, Directives.defaultTags);
-        break;
-    }
-    return res;
-  }
-  add(line, onError) {
-    if (this.atNextDocument) {
-      this.yaml = { explicit: Directives.defaultYaml.explicit, version: "1.1" };
-      this.tags = Object.assign({}, Directives.defaultTags);
-      this.atNextDocument = false;
-    }
-    const parts = line.trim().split(/[ \t]+/);
-    const name = parts.shift();
-    switch (name) {
-      case "%TAG": {
-        if (parts.length !== 2) {
-          onError(0, "%TAG directive should contain exactly two parts");
-          if (parts.length < 2)
-            return false;
-        }
-        const [handle, prefix] = parts;
-        this.tags[handle] = prefix;
-        return true;
-      }
-      case "%YAML": {
-        this.yaml.explicit = true;
-        if (parts.length !== 1) {
-          onError(0, "%YAML directive should contain exactly one part");
-          return false;
-        }
-        const [version] = parts;
-        if (version === "1.1" || version === "1.2") {
-          this.yaml.version = version;
-          return true;
-        } else {
-          const isValid = /^\d+\.\d+$/.test(version);
-          onError(6, `Unsupported YAML version ${version}`, isValid);
-          return false;
-        }
-      }
-      default:
-        onError(0, `Unknown directive ${name}`, true);
-        return false;
-    }
-  }
-  tagName(source, onError) {
-    if (source === "!")
-      return "!";
-    if (source[0] !== "!") {
-      onError(`Not a valid tag: ${source}`);
-      return null;
-    }
-    if (source[1] === "<") {
-      const verbatim = source.slice(2, -1);
-      if (verbatim === "!" || verbatim === "!!") {
-        onError(`Verbatim tags aren't resolved, so ${source} is invalid.`);
-        return null;
-      }
-      if (source[source.length - 1] !== ">")
-        onError("Verbatim tags must end with a >");
-      return verbatim;
-    }
-    const [, handle, suffix] = source.match(/^(.*!)([^!]*)$/s);
-    if (!suffix)
-      onError(`The ${source} tag has no suffix`);
-    const prefix = this.tags[handle];
-    if (prefix) {
-      try {
-        return prefix + decodeURIComponent(suffix);
-      } catch (error) {
-        onError(String(error));
-        return null;
-      }
-    }
-    if (handle === "!")
-      return source;
-    onError(`Could not resolve tag: ${source}`);
-    return null;
-  }
-  tagString(tag) {
-    for (const [handle, prefix] of Object.entries(this.tags)) {
-      if (tag.startsWith(prefix))
-        return handle + escapeTagName(tag.substring(prefix.length));
-    }
-    return tag[0] === "!" ? tag : `!<${tag}>`;
-  }
-  toString(doc) {
-    const lines = this.yaml.explicit ? [`%YAML ${this.yaml.version || "1.2"}`] : [];
-    const tagEntries = Object.entries(this.tags);
-    let tagNames;
-    if (doc && tagEntries.length > 0 && isNode(doc.contents)) {
-      const tags = {};
-      visit(doc.contents, (_key, node) => {
-        if (isNode(node) && node.tag)
-          tags[node.tag] = true;
-      });
-      tagNames = Object.keys(tags);
-    } else
-      tagNames = [];
-    for (const [handle, prefix] of tagEntries) {
-      if (handle === "!!" && prefix === "tag:yaml.org,2002:")
-        continue;
-      if (!doc || tagNames.some((tn) => tn.startsWith(prefix)))
-        lines.push(`%TAG ${handle} ${prefix}`);
-    }
-    return lines.join(`
-`);
-  }
-}
-function anchorIsValid(anchor) {
-  if (/[\x00-\x19\s,[\]{}]/.test(anchor)) {
-    const sa = JSON.stringify(anchor);
-    const msg = `Anchor must not contain whitespace or control characters: ${sa}`;
-    throw new Error(msg);
-  }
-  return true;
-}
-function applyReviver(reviver, obj, key, val) {
-  if (val && typeof val === "object") {
-    if (Array.isArray(val)) {
-      for (let i = 0, len = val.length;i < len; ++i) {
-        const v0 = val[i];
-        const v1 = applyReviver(reviver, val, String(i), v0);
-        if (v1 === undefined)
-          delete val[i];
-        else if (v1 !== v0)
-          val[i] = v1;
-      }
-    } else if (val instanceof Map) {
-      for (const k of Array.from(val.keys())) {
-        const v0 = val.get(k);
-        const v1 = applyReviver(reviver, val, k, v0);
-        if (v1 === undefined)
-          val.delete(k);
-        else if (v1 !== v0)
-          val.set(k, v1);
-      }
-    } else if (val instanceof Set) {
-      for (const v0 of Array.from(val)) {
-        const v1 = applyReviver(reviver, val, v0, v0);
-        if (v1 === undefined)
-          val.delete(v0);
-        else if (v1 !== v0) {
-          val.delete(v0);
-          val.add(v1);
-        }
-      }
-    } else {
-      for (const [k, v0] of Object.entries(val)) {
-        const v1 = applyReviver(reviver, val, k, v0);
-        if (v1 === undefined)
-          delete val[k];
-        else if (v1 !== v0)
-          val[k] = v1;
-      }
-    }
-  }
-  return reviver.call(obj, key, val);
-}
-function toJS(value, arg, ctx) {
-  if (Array.isArray(value))
-    return value.map((v, i) => toJS(v, String(i), ctx));
-  if (value && typeof value.toJSON === "function") {
-    if (!ctx || !hasAnchor(value))
-      return value.toJSON(arg, ctx);
-    const data = { aliasCount: 0, count: 1, res: undefined };
-    ctx.anchors.set(value, data);
-    ctx.onCreate = (res) => {
-      data.res = res;
-      delete ctx.onCreate;
-    };
-    const res = value.toJSON(arg, ctx);
-    if (ctx.onCreate)
-      ctx.onCreate(res);
-    return res;
-  }
-  if (typeof value === "bigint" && !ctx?.keep)
-    return Number(value);
-  return value;
-}
-
-class NodeBase {
-  constructor(type) {
-    Object.defineProperty(this, NODE_TYPE, { value: type });
-  }
-  clone() {
-    const copy = Object.create(Object.getPrototypeOf(this), Object.getOwnPropertyDescriptors(this));
-    if (this.range)
-      copy.range = this.range.slice();
-    return copy;
-  }
-  toJS(doc, { mapAsMap, maxAliasCount, onAnchor, reviver } = {}) {
-    if (!isDocument(doc))
-      throw new TypeError("A document argument is required");
-    const ctx = {
-      anchors: new Map,
-      doc,
-      keep: true,
-      mapAsMap: mapAsMap === true,
-      mapKeyWarned: false,
-      maxAliasCount: typeof maxAliasCount === "number" ? maxAliasCount : 100
-    };
-    const res = toJS(this, "", ctx);
-    if (typeof onAnchor === "function")
-      for (const { count, res } of ctx.anchors.values())
-        onAnchor(res, count);
-    return typeof reviver === "function" ? applyReviver(reviver, { "": res }, "", res) : res;
-  }
-}
-function getAliasCount(doc, node, anchors) {
-  if (isAlias(node)) {
-    const source = node.resolve(doc);
-    const anchor = anchors && source && anchors.get(source);
-    return anchor ? anchor.count * anchor.aliasCount : 0;
-  } else if (isCollection(node)) {
-    let count = 0;
-    for (const item of node.items) {
-      const c = getAliasCount(doc, item, anchors);
-      if (c > count)
-        count = c;
-    }
-    return count;
-  } else if (isPair(node)) {
-    const kc = getAliasCount(doc, node.key, anchors);
-    const vc = getAliasCount(doc, node.value, anchors);
-    return Math.max(kc, vc);
-  }
-  return 1;
-}
-function findTagObject(value, tagName, tags) {
-  if (tagName) {
-    const match = tags.filter((t) => t.tag === tagName);
-    const tagObj = match.find((t) => !t.format) ?? match[0];
-    if (!tagObj)
-      throw new Error(`Tag ${tagName} not found`);
-    return tagObj;
-  }
-  return tags.find((t) => t.identify?.(value) && !t.format);
-}
-function createNode(value, tagName, ctx) {
-  if (isDocument(value))
-    value = value.contents;
-  if (isNode(value))
-    return value;
-  if (isPair(value)) {
-    const map = ctx.schema[MAP].createNode?.(ctx.schema, null, ctx);
-    map.items.push(value);
-    return map;
-  }
-  if (value instanceof String || value instanceof Number || value instanceof Boolean || typeof BigInt !== "undefined" && value instanceof BigInt) {
-    value = value.valueOf();
-  }
-  const { aliasDuplicateObjects, onAnchor, onTagObj, schema, sourceObjects } = ctx;
-  let ref = undefined;
-  if (aliasDuplicateObjects && value && typeof value === "object") {
-    ref = sourceObjects.get(value);
-    if (ref) {
-      ref.anchor ?? (ref.anchor = onAnchor(value));
-      return new Alias(ref.anchor);
-    } else {
-      ref = { anchor: null, node: null };
-      sourceObjects.set(value, ref);
-    }
-  }
-  if (tagName?.startsWith("!!"))
-    tagName = defaultTagPrefix + tagName.slice(2);
-  let tagObj = findTagObject(value, tagName, schema.tags);
-  if (!tagObj) {
-    if (value && typeof value.toJSON === "function") {
-      value = value.toJSON();
-    }
-    if (!value || typeof value !== "object") {
-      const node = new Scalar(value);
-      if (ref)
-        ref.node = node;
-      return node;
-    }
-    tagObj = value instanceof Map ? schema[MAP] : (Symbol.iterator in Object(value)) ? schema[SEQ] : schema[MAP];
-  }
-  if (onTagObj) {
-    onTagObj(tagObj);
-    delete ctx.onTagObj;
-  }
-  const node = tagObj?.createNode ? tagObj.createNode(ctx.schema, value, ctx) : typeof tagObj?.nodeClass?.from === "function" ? tagObj.nodeClass.from(ctx.schema, value, ctx) : new Scalar(value);
-  if (tagName)
-    node.tag = tagName;
-  else if (!tagObj.default)
-    node.tag = tagObj.tag;
-  if (ref)
-    ref.node = node;
-  return node;
-}
-function collectionFromPath(schema, path, value) {
-  let v = value;
-  for (let i = path.length - 1;i >= 0; --i) {
-    const k = path[i];
-    if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
-      const a = [];
-      a[k] = v;
-      v = a;
-    } else {
-      v = new Map([[k, v]]);
-    }
-  }
-  return createNode(v, undefined, {
-    aliasDuplicateObjects: false,
-    keepUndefined: false,
-    onAnchor: () => {
-      throw new Error("This should not happen, please report a bug.");
-    },
-    schema,
-    sourceObjects: new Map
-  });
-}
-function indentComment(comment, indent) {
-  if (/^\n+$/.test(comment))
-    return comment.substring(1);
-  return indent ? comment.replace(/^(?! *$)/gm, indent) : comment;
-}
-function foldFlowLines(text, indent, mode = "flow", { indentAtStart, lineWidth = 80, minContentWidth = 20, onFold, onOverflow } = {}) {
-  if (!lineWidth || lineWidth < 0)
-    return text;
-  if (lineWidth < minContentWidth)
-    minContentWidth = 0;
-  const endStep = Math.max(1 + minContentWidth, 1 + lineWidth - indent.length);
-  if (text.length <= endStep)
-    return text;
-  const folds = [];
-  const escapedFolds = {};
-  let end = lineWidth - indent.length;
-  if (typeof indentAtStart === "number") {
-    if (indentAtStart > lineWidth - Math.max(2, minContentWidth))
-      folds.push(0);
-    else
-      end = lineWidth - indentAtStart;
-  }
-  let split = undefined;
-  let prev = undefined;
-  let overflow = false;
-  let i = -1;
-  let escStart = -1;
-  let escEnd = -1;
-  if (mode === FOLD_BLOCK) {
-    i = consumeMoreIndentedLines(text, i, indent.length);
-    if (i !== -1)
-      end = i + endStep;
-  }
-  for (let ch;ch = text[i += 1]; ) {
-    if (mode === FOLD_QUOTED && ch === "\\") {
-      escStart = i;
-      switch (text[i + 1]) {
-        case "x":
-          i += 3;
-          break;
-        case "u":
-          i += 5;
-          break;
-        case "U":
-          i += 9;
-          break;
-        default:
-          i += 1;
-      }
-      escEnd = i;
-    }
-    if (ch === `
-`) {
-      if (mode === FOLD_BLOCK)
-        i = consumeMoreIndentedLines(text, i, indent.length);
-      end = i + indent.length + endStep;
-      split = undefined;
-    } else {
-      if (ch === " " && prev && prev !== " " && prev !== `
-` && prev !== "\t") {
-        const next = text[i + 1];
-        if (next && next !== " " && next !== `
-` && next !== "\t")
-          split = i;
-      }
-      if (i >= end) {
-        if (split) {
-          folds.push(split);
-          end = split + endStep;
-          split = undefined;
-        } else if (mode === FOLD_QUOTED) {
-          while (prev === " " || prev === "\t") {
-            prev = ch;
-            ch = text[i += 1];
-            overflow = true;
-          }
-          const j = i > escEnd + 1 ? i - 2 : escStart - 1;
-          if (escapedFolds[j])
-            return text;
-          folds.push(j);
-          escapedFolds[j] = true;
-          end = j + endStep;
-          split = undefined;
-        } else {
-          overflow = true;
-        }
-      }
-    }
-    prev = ch;
-  }
-  if (overflow && onOverflow)
-    onOverflow();
-  if (folds.length === 0)
-    return text;
-  if (onFold)
-    onFold();
-  let res = text.slice(0, folds[0]);
-  for (let i = 0;i < folds.length; ++i) {
-    const fold = folds[i];
-    const end = folds[i + 1] || text.length;
-    if (fold === 0)
-      res = `
-${indent}${text.slice(0, end)}`;
-    else {
-      if (mode === FOLD_QUOTED && escapedFolds[fold])
-        res += `${text[fold]}\\`;
-      res += `
-${indent}${text.slice(fold + 1, end)}`;
-    }
-  }
-  return res;
-}
-function consumeMoreIndentedLines(text, i, indent) {
-  let end = i;
-  let start = i + 1;
-  let ch = text[start];
-  while (ch === " " || ch === "\t") {
-    if (i < start + indent) {
-      ch = text[++i];
-    } else {
-      do {
-        ch = text[++i];
-      } while (ch && ch !== `
-`);
-      end = i;
-      start = i + 1;
-      ch = text[start];
-    }
-  }
-  return end;
-}
-function lineLengthOverLimit(str, lineWidth, indentLength) {
-  if (!lineWidth || lineWidth < 0)
-    return false;
-  const limit = lineWidth - indentLength;
-  const strLen = str.length;
-  if (strLen <= limit)
-    return false;
-  for (let i = 0, start = 0;i < strLen; ++i) {
-    if (str[i] === `
-`) {
-      if (i - start > limit)
-        return true;
-      start = i + 1;
-      if (strLen - start <= limit)
-        return false;
-    }
-  }
-  return true;
-}
-function doubleQuotedString(value, ctx) {
-  const json = JSON.stringify(value);
-  if (ctx.options.doubleQuotedAsJSON)
-    return json;
-  const { implicitKey } = ctx;
-  const minMultiLineLength = ctx.options.doubleQuotedMinMultiLineLength;
-  const indent = ctx.indent || (containsDocumentMarker(value) ? "  " : "");
-  let str = "";
-  let start = 0;
-  for (let i = 0, ch = json[i];ch; ch = json[++i]) {
-    if (ch === " " && json[i + 1] === "\\" && json[i + 2] === "n") {
-      str += json.slice(start, i) + "\\ ";
-      i += 1;
-      start = i;
-      ch = "\\";
-    }
-    if (ch === "\\")
-      switch (json[i + 1]) {
-        case "u":
-          {
-            str += json.slice(start, i);
-            const code = json.substr(i + 2, 4);
-            switch (code) {
-              case "0000":
-                str += "\\0";
-                break;
-              case "0007":
-                str += "\\a";
-                break;
-              case "000b":
-                str += "\\v";
-                break;
-              case "001b":
-                str += "\\e";
-                break;
-              case "0085":
-                str += "\\N";
-                break;
-              case "00a0":
-                str += "\\_";
-                break;
-              case "2028":
-                str += "\\L";
-                break;
-              case "2029":
-                str += "\\P";
-                break;
-              default:
-                if (code.substr(0, 2) === "00")
-                  str += "\\x" + code.substr(2);
-                else
-                  str += json.substr(i, 6);
-            }
-            i += 5;
-            start = i + 1;
-          }
-          break;
-        case "n":
-          if (implicitKey || json[i + 2] === '"' || json.length < minMultiLineLength) {
-            i += 1;
-          } else {
-            str += json.slice(start, i) + `
-
-`;
-            while (json[i + 2] === "\\" && json[i + 3] === "n" && json[i + 4] !== '"') {
-              str += `
-`;
-              i += 2;
-            }
-            str += indent;
-            if (json[i + 2] === " ")
-              str += "\\";
-            i += 1;
-            start = i + 1;
-          }
-          break;
-        default:
-          i += 1;
-      }
-  }
-  str = start ? str + json.slice(start) : json;
-  return implicitKey ? str : foldFlowLines(str, indent, FOLD_QUOTED, getFoldOptions(ctx, false));
-}
-function singleQuotedString(value, ctx) {
-  if (ctx.options.singleQuote === false || ctx.implicitKey && value.includes(`
-`) || /[ \t]\n|\n[ \t]/.test(value))
-    return doubleQuotedString(value, ctx);
-  const indent = ctx.indent || (containsDocumentMarker(value) ? "  " : "");
-  const res = "'" + value.replace(/'/g, "''").replace(/\n+/g, `$&
-${indent}`) + "'";
-  return ctx.implicitKey ? res : foldFlowLines(res, indent, FOLD_FLOW, getFoldOptions(ctx, false));
-}
-function quotedString(value, ctx) {
-  const { singleQuote } = ctx.options;
-  let qs;
-  if (singleQuote === false)
-    qs = doubleQuotedString;
-  else {
-    const hasDouble = value.includes('"');
-    const hasSingle = value.includes("'");
-    if (hasDouble && !hasSingle)
-      qs = singleQuotedString;
-    else if (hasSingle && !hasDouble)
-      qs = doubleQuotedString;
-    else
-      qs = singleQuote ? singleQuotedString : doubleQuotedString;
-  }
-  return qs(value, ctx);
-}
-function blockString({ comment, type, value }, ctx, onComment, onChompKeep) {
-  const { blockQuote, commentString, lineWidth } = ctx.options;
-  if (!blockQuote || /\n[\t ]+$/.test(value)) {
-    return quotedString(value, ctx);
-  }
-  const indent = ctx.indent || (ctx.forceBlockIndent || containsDocumentMarker(value) ? "  " : "");
-  const literal = blockQuote === "literal" ? true : blockQuote === "folded" || type === Scalar.BLOCK_FOLDED ? false : type === Scalar.BLOCK_LITERAL ? true : !lineLengthOverLimit(value, lineWidth, indent.length);
-  if (!value)
-    return literal ? `|
-` : `>
-`;
-  let chomp;
-  let endStart;
-  for (endStart = value.length;endStart > 0; --endStart) {
-    const ch = value[endStart - 1];
-    if (ch !== `
-` && ch !== "\t" && ch !== " ")
-      break;
-  }
-  let end = value.substring(endStart);
-  const endNlPos = end.indexOf(`
-`);
-  if (endNlPos === -1) {
-    chomp = "-";
-  } else if (value === end || endNlPos !== end.length - 1) {
-    chomp = "+";
-    if (onChompKeep)
-      onChompKeep();
-  } else {
-    chomp = "";
-  }
-  if (end) {
-    value = value.slice(0, -end.length);
-    if (end[end.length - 1] === `
-`)
-      end = end.slice(0, -1);
-    end = end.replace(blockEndNewlines, `$&${indent}`);
-  }
-  let startWithSpace = false;
-  let startEnd;
-  let startNlPos = -1;
-  for (startEnd = 0;startEnd < value.length; ++startEnd) {
-    const ch = value[startEnd];
-    if (ch === " ")
-      startWithSpace = true;
-    else if (ch === `
-`)
-      startNlPos = startEnd;
-    else
-      break;
-  }
-  let start = value.substring(0, startNlPos < startEnd ? startNlPos + 1 : startEnd);
-  if (start) {
-    value = value.substring(start.length);
-    start = start.replace(/\n+/g, `$&${indent}`);
-  }
-  const indentSize = indent ? "2" : "1";
-  let header = (startWithSpace ? indentSize : "") + chomp;
-  if (comment) {
-    header += " " + commentString(comment.replace(/ ?[\r\n]+/g, " "));
-    if (onComment)
-      onComment();
-  }
-  if (!literal) {
-    const foldedValue = value.replace(/\n+/g, `
-$&`).replace(/(?:^|\n)([\t ].*)(?:([\n\t ]*)\n(?![\n\t ]))?/g, "$1$2").replace(/\n+/g, `$&${indent}`);
-    let literalFallback = false;
-    const foldOptions = getFoldOptions(ctx, true);
-    if (blockQuote !== "folded" && type !== Scalar.BLOCK_FOLDED) {
-      foldOptions.onOverflow = () => {
-        literalFallback = true;
-      };
-    }
-    const body = foldFlowLines(`${start}${foldedValue}${end}`, indent, FOLD_BLOCK, foldOptions);
-    if (!literalFallback)
-      return `>${header}
-${indent}${body}`;
-  }
-  value = value.replace(/\n+/g, `$&${indent}`);
-  return `|${header}
-${indent}${start}${value}${end}`;
-}
-function plainString(item, ctx, onComment, onChompKeep) {
-  const { type, value } = item;
-  const { actualString, implicitKey, indent, indentStep, inFlow } = ctx;
-  if (implicitKey && value.includes(`
-`) || inFlow && /[[\]{},]/.test(value)) {
-    return quotedString(value, ctx);
-  }
-  if (/^[\n\t ,[\]{}#&*!|>'"%@`]|^[?-]$|^[?-][ \t]|[\n:][ \t]|[ \t]\n|[\n\t ]#|[\n\t :]$/.test(value)) {
-    return implicitKey || inFlow || !value.includes(`
-`) ? quotedString(value, ctx) : blockString(item, ctx, onComment, onChompKeep);
-  }
-  if (!implicitKey && !inFlow && type !== Scalar.PLAIN && value.includes(`
-`)) {
-    return blockString(item, ctx, onComment, onChompKeep);
-  }
-  if (containsDocumentMarker(value)) {
-    if (indent === "") {
-      ctx.forceBlockIndent = true;
-      return blockString(item, ctx, onComment, onChompKeep);
-    } else if (implicitKey && indent === indentStep) {
-      return quotedString(value, ctx);
-    }
-  }
-  const str = value.replace(/\n+/g, `$&
-${indent}`);
-  if (actualString) {
-    const test = (tag) => tag.default && tag.tag !== "tag:yaml.org,2002:str" && tag.test?.test(str);
-    const { compat, tags } = ctx.doc.schema;
-    if (tags.some(test) || compat?.some(test))
-      return quotedString(value, ctx);
-  }
-  return implicitKey ? str : foldFlowLines(str, indent, FOLD_FLOW, getFoldOptions(ctx, false));
-}
-function stringifyString(item, ctx, onComment, onChompKeep) {
-  const { implicitKey, inFlow } = ctx;
-  const ss = typeof item.value === "string" ? item : Object.assign({}, item, { value: String(item.value) });
-  let { type } = item;
-  if (type !== Scalar.QUOTE_DOUBLE) {
-    if (/[\x00-\x08\x0b-\x1f\x7f-\x9f\u{D800}-\u{DFFF}]/u.test(ss.value))
-      type = Scalar.QUOTE_DOUBLE;
-  }
-  const _stringify = (_type) => {
-    switch (_type) {
-      case Scalar.BLOCK_FOLDED:
-      case Scalar.BLOCK_LITERAL:
-        return implicitKey || inFlow ? quotedString(ss.value, ctx) : blockString(ss, ctx, onComment, onChompKeep);
-      case Scalar.QUOTE_DOUBLE:
-        return doubleQuotedString(ss.value, ctx);
-      case Scalar.QUOTE_SINGLE:
-        return singleQuotedString(ss.value, ctx);
-      case Scalar.PLAIN:
-        return plainString(ss, ctx, onComment, onChompKeep);
-      default:
-        return null;
-    }
-  };
-  let res = _stringify(type);
-  if (res === null) {
-    const { defaultKeyType, defaultStringType } = ctx.options;
-    const t = implicitKey && defaultKeyType || defaultStringType;
-    res = _stringify(t);
-    if (res === null)
-      throw new Error(`Unsupported default string type ${t}`);
-  }
-  return res;
-}
-function createStringifyContext(doc, options) {
-  const opt = Object.assign({
-    blockQuote: true,
-    commentString: stringifyComment,
-    defaultKeyType: null,
-    defaultStringType: "PLAIN",
-    directives: null,
-    doubleQuotedAsJSON: false,
-    doubleQuotedMinMultiLineLength: 40,
-    falseStr: "false",
-    flowCollectionPadding: true,
-    indentSeq: true,
-    lineWidth: 80,
-    minContentWidth: 20,
-    nullStr: "null",
-    simpleKeys: false,
-    singleQuote: null,
-    trailingComma: false,
-    trueStr: "true",
-    verifyAliasOrder: true
-  }, doc.schema.toStringOptions, options);
-  let inFlow;
-  switch (opt.collectionStyle) {
-    case "block":
-      inFlow = false;
-      break;
-    case "flow":
-      inFlow = true;
-      break;
-    default:
-      inFlow = null;
-  }
-  return {
-    anchors: new Set,
-    doc,
-    flowCollectionPadding: opt.flowCollectionPadding ? " " : "",
-    indent: "",
-    indentStep: typeof opt.indent === "number" ? " ".repeat(opt.indent) : "  ",
-    inFlow,
-    options: opt
-  };
-}
-function getTagObject(tags, item) {
-  if (item.tag) {
-    const match = tags.filter((t) => t.tag === item.tag);
-    if (match.length > 0)
-      return match.find((t) => t.format === item.format) ?? match[0];
-  }
-  let tagObj = undefined;
-  let obj;
-  if (isScalar(item)) {
-    obj = item.value;
-    let match = tags.filter((t) => t.identify?.(obj));
-    if (match.length > 1) {
-      const testMatch = match.filter((t) => t.test);
-      if (testMatch.length > 0)
-        match = testMatch;
-    }
-    tagObj = match.find((t) => t.format === item.format) ?? match.find((t) => !t.format);
-  } else {
-    obj = item;
-    tagObj = tags.find((t) => t.nodeClass && obj instanceof t.nodeClass);
-  }
-  if (!tagObj) {
-    const name = obj?.constructor?.name ?? (obj === null ? "null" : typeof obj);
-    throw new Error(`Tag not resolved for ${name} value`);
-  }
-  return tagObj;
-}
-function stringifyProps(node, tagObj, { anchors, doc }) {
-  if (!doc.directives)
-    return "";
-  const props = [];
-  const anchor = (isScalar(node) || isCollection(node)) && node.anchor;
-  if (anchor && anchorIsValid(anchor)) {
-    anchors.add(anchor);
-    props.push(`&${anchor}`);
-  }
-  const tag = node.tag ?? (tagObj.default ? null : tagObj.tag);
-  if (tag)
-    props.push(doc.directives.tagString(tag));
-  return props.join(" ");
-}
-function stringify(item, ctx, onComment, onChompKeep) {
-  if (isPair(item))
-    return item.toString(ctx, onComment, onChompKeep);
-  if (isAlias(item)) {
-    if (ctx.doc.directives)
-      return item.toString(ctx);
-    if (ctx.resolvedAliases?.has(item)) {
-      throw new TypeError(`Cannot stringify circular structure without alias nodes`);
-    } else {
-      if (ctx.resolvedAliases)
-        ctx.resolvedAliases.add(item);
-      else
-        ctx.resolvedAliases = new Set([item]);
-      item = item.resolve(ctx.doc);
-    }
-  }
-  let tagObj = undefined;
-  const node = isNode(item) ? item : ctx.doc.createNode(item, { onTagObj: (o) => tagObj = o });
-  tagObj ?? (tagObj = getTagObject(ctx.doc.schema.tags, node));
-  const props = stringifyProps(node, tagObj, ctx);
-  if (props.length > 0)
-    ctx.indentAtStart = (ctx.indentAtStart ?? 0) + props.length + 1;
-  const str = typeof tagObj.stringify === "function" ? tagObj.stringify(node, ctx, onComment, onChompKeep) : isScalar(node) ? stringifyString(node, ctx, onComment, onChompKeep) : node.toString(ctx, onComment, onChompKeep);
-  if (!props)
-    return str;
-  return isScalar(node) || str[0] === "{" || str[0] === "[" ? `${props} ${str}` : `${props}
-${ctx.indent}${str}`;
-}
-function stringifyPair({ key, value }, ctx, onComment, onChompKeep) {
-  const { allNullValues, doc, indent, indentStep, options: { commentString, indentSeq, simpleKeys } } = ctx;
-  let keyComment = isNode(key) && key.comment || null;
-  if (simpleKeys) {
-    if (keyComment) {
-      throw new Error("With simple keys, key nodes cannot have comments");
-    }
-    if (isCollection(key) || !isNode(key) && typeof key === "object") {
-      const msg = "With simple keys, collection cannot be used as a key value";
-      throw new Error(msg);
-    }
-  }
-  let explicitKey = !simpleKeys && (!key || keyComment && value == null && !ctx.inFlow || isCollection(key) || (isScalar(key) ? key.type === Scalar.BLOCK_FOLDED || key.type === Scalar.BLOCK_LITERAL : typeof key === "object"));
-  ctx = Object.assign({}, ctx, {
-    allNullValues: false,
-    implicitKey: !explicitKey && (simpleKeys || !allNullValues),
-    indent: indent + indentStep
-  });
-  let keyCommentDone = false;
-  let chompKeep = false;
-  let str = stringify(key, ctx, () => keyCommentDone = true, () => chompKeep = true);
-  if (!explicitKey && !ctx.inFlow && str.length > 1024) {
-    if (simpleKeys)
-      throw new Error("With simple keys, single line scalar must not span more than 1024 characters");
-    explicitKey = true;
-  }
-  if (ctx.inFlow) {
-    if (allNullValues || value == null) {
-      if (keyCommentDone && onComment)
-        onComment();
-      return str === "" ? "?" : explicitKey ? `? ${str}` : str;
-    }
-  } else if (allNullValues && !simpleKeys || value == null && explicitKey) {
-    str = `? ${str}`;
-    if (keyComment && !keyCommentDone) {
-      str += lineComment(str, ctx.indent, commentString(keyComment));
-    } else if (chompKeep && onChompKeep)
-      onChompKeep();
-    return str;
-  }
-  if (keyCommentDone)
-    keyComment = null;
-  if (explicitKey) {
-    if (keyComment)
-      str += lineComment(str, ctx.indent, commentString(keyComment));
-    str = `? ${str}
-${indent}:`;
-  } else {
-    str = `${str}:`;
-    if (keyComment)
-      str += lineComment(str, ctx.indent, commentString(keyComment));
-  }
-  let vsb, vcb, valueComment;
-  if (isNode(value)) {
-    vsb = !!value.spaceBefore;
-    vcb = value.commentBefore;
-    valueComment = value.comment;
-  } else {
-    vsb = false;
-    vcb = null;
-    valueComment = null;
-    if (value && typeof value === "object")
-      value = doc.createNode(value);
-  }
-  ctx.implicitKey = false;
-  if (!explicitKey && !keyComment && isScalar(value))
-    ctx.indentAtStart = str.length + 1;
-  chompKeep = false;
-  if (!indentSeq && indentStep.length >= 2 && !ctx.inFlow && !explicitKey && isSeq(value) && !value.flow && !value.tag && !value.anchor) {
-    ctx.indent = ctx.indent.substring(2);
-  }
-  let valueCommentDone = false;
-  const valueStr = stringify(value, ctx, () => valueCommentDone = true, () => chompKeep = true);
-  let ws = " ";
-  if (keyComment || vsb || vcb) {
-    ws = vsb ? `
-` : "";
-    if (vcb) {
-      const cs = commentString(vcb);
-      ws += `
-${indentComment(cs, ctx.indent)}`;
-    }
-    if (valueStr === "" && !ctx.inFlow) {
-      if (ws === `
-` && valueComment)
-        ws = `
-
-`;
-    } else {
-      ws += `
-${ctx.indent}`;
-    }
-  } else if (!explicitKey && isCollection(value)) {
-    const vs0 = valueStr[0];
-    const nl0 = valueStr.indexOf(`
-`);
-    const hasNewline = nl0 !== -1;
-    const flow = ctx.inFlow ?? value.flow ?? value.items.length === 0;
-    if (hasNewline || !flow) {
-      let hasPropsLine = false;
-      if (hasNewline && (vs0 === "&" || vs0 === "!")) {
-        let sp0 = valueStr.indexOf(" ");
-        if (vs0 === "&" && sp0 !== -1 && sp0 < nl0 && valueStr[sp0 + 1] === "!") {
-          sp0 = valueStr.indexOf(" ", sp0 + 1);
-        }
-        if (sp0 === -1 || nl0 < sp0)
-          hasPropsLine = true;
-      }
-      if (!hasPropsLine)
-        ws = `
-${ctx.indent}`;
-    }
-  } else if (valueStr === "" || valueStr[0] === `
-`) {
-    ws = "";
-  }
-  str += ws + valueStr;
-  if (ctx.inFlow) {
-    if (valueCommentDone && onComment)
-      onComment();
-  } else if (valueComment && !valueCommentDone) {
-    str += lineComment(str, ctx.indent, commentString(valueComment));
-  } else if (chompKeep && onChompKeep) {
-    onChompKeep();
-  }
-  return str;
-}
-function warn(logLevel, warning) {
-  if (logLevel === "debug" || logLevel === "warn") {
-    console.warn(warning);
-  }
-}
-function addMergeToJSMap(ctx, map, value) {
-  const source = resolveAliasValue(ctx, value);
-  if (isSeq(source))
-    for (const it of source.items)
-      mergeValue(ctx, map, it);
-  else if (Array.isArray(source))
-    for (const it of source)
-      mergeValue(ctx, map, it);
-  else
-    mergeValue(ctx, map, source);
-}
-function mergeValue(ctx, map, value) {
-  const source = resolveAliasValue(ctx, value);
-  if (!isMap(source))
-    throw new Error("Merge sources must be maps or map aliases");
-  const srcMap = source.toJSON(null, ctx, Map);
-  for (const [key, value] of srcMap) {
-    if (map instanceof Map) {
-      if (!map.has(key))
-        map.set(key, value);
-    } else if (map instanceof Set) {
-      map.add(key);
-    } else if (!Object.prototype.hasOwnProperty.call(map, key)) {
-      Object.defineProperty(map, key, {
-        value,
-        writable: true,
-        enumerable: true,
-        configurable: true
-      });
-    }
-  }
-  return map;
-}
-function resolveAliasValue(ctx, value) {
-  return ctx && isAlias(value) ? value.resolve(ctx.doc, ctx) : value;
-}
-function addPairToJSMap(ctx, map, { key, value }) {
-  if (isNode(key) && key.addToJSMap)
-    key.addToJSMap(ctx, map, value);
-  else if (isMergeKey(ctx, key))
-    addMergeToJSMap(ctx, map, value);
-  else {
-    const jsKey = toJS(key, "", ctx);
-    if (map instanceof Map) {
-      map.set(jsKey, toJS(value, jsKey, ctx));
-    } else if (map instanceof Set) {
-      map.add(jsKey);
-    } else {
-      const stringKey = stringifyKey(key, jsKey, ctx);
-      const jsValue = toJS(value, stringKey, ctx);
-      if (stringKey in map)
-        Object.defineProperty(map, stringKey, {
-          value: jsValue,
-          writable: true,
-          enumerable: true,
-          configurable: true
-        });
-      else
-        map[stringKey] = jsValue;
-    }
-  }
-  return map;
-}
-function stringifyKey(key, jsKey, ctx) {
-  if (jsKey === null)
-    return "";
-  if (typeof jsKey !== "object")
-    return String(jsKey);
-  if (isNode(key) && ctx?.doc) {
-    const strCtx = createStringifyContext(ctx.doc, {});
-    strCtx.anchors = new Set;
-    for (const node of ctx.anchors.keys())
-      strCtx.anchors.add(node.anchor);
-    strCtx.inFlow = true;
-    strCtx.inStringifyKey = true;
-    const strKey = key.toString(strCtx);
-    if (!ctx.mapKeyWarned) {
-      let jsonStr = JSON.stringify(strKey);
-      if (jsonStr.length > 40)
-        jsonStr = jsonStr.substring(0, 36) + '..."';
-      warn(ctx.doc.options.logLevel, `Keys with collection values will be stringified due to JS Object restrictions: ${jsonStr}. Set mapAsMap: true to use object keys.`);
-      ctx.mapKeyWarned = true;
-    }
-    return strKey;
-  }
-  return JSON.stringify(jsKey);
-}
-function createPair(key, value, ctx) {
-  const k = createNode(key, undefined, ctx);
-  const v = createNode(value, undefined, ctx);
-  return new Pair(k, v);
-}
-
-class Pair {
-  constructor(key, value = null) {
-    Object.defineProperty(this, NODE_TYPE, { value: PAIR });
-    this.key = key;
-    this.value = value;
-  }
-  clone(schema) {
-    let { key, value } = this;
-    if (isNode(key))
-      key = key.clone(schema);
-    if (isNode(value))
-      value = value.clone(schema);
-    return new Pair(key, value);
-  }
-  toJSON(_, ctx) {
-    const pair = ctx?.mapAsMap ? new Map : {};
-    return addPairToJSMap(ctx, pair, this);
-  }
-  toString(ctx, onComment, onChompKeep) {
-    return ctx?.doc ? stringifyPair(this, ctx, onComment, onChompKeep) : JSON.stringify(this);
-  }
-}
-function stringifyCollection(collection, ctx, options) {
-  const flow = ctx.inFlow ?? collection.flow;
-  const stringify = flow ? stringifyFlowCollection : stringifyBlockCollection;
-  return stringify(collection, ctx, options);
-}
-function stringifyBlockCollection({ comment, items }, ctx, { blockItemPrefix, flowChars, itemIndent, onChompKeep, onComment }) {
-  const { indent, options: { commentString } } = ctx;
-  const itemCtx = Object.assign({}, ctx, { indent: itemIndent, type: null });
-  let chompKeep = false;
-  const lines = [];
-  for (let i = 0;i < items.length; ++i) {
-    const item = items[i];
-    let comment = null;
-    if (isNode(item)) {
-      if (!chompKeep && item.spaceBefore)
-        lines.push("");
-      addCommentBefore(ctx, lines, item.commentBefore, chompKeep);
-      if (item.comment)
-        comment = item.comment;
-    } else if (isPair(item)) {
-      const ik = isNode(item.key) ? item.key : null;
-      if (ik) {
-        if (!chompKeep && ik.spaceBefore)
-          lines.push("");
-        addCommentBefore(ctx, lines, ik.commentBefore, chompKeep);
-      }
-    }
-    chompKeep = false;
-    let str = stringify(item, itemCtx, () => comment = null, () => chompKeep = true);
-    if (comment)
-      str += lineComment(str, itemIndent, commentString(comment));
-    if (chompKeep && comment)
-      chompKeep = false;
-    lines.push(blockItemPrefix + str);
-  }
-  let str;
-  if (lines.length === 0) {
-    str = flowChars.start + flowChars.end;
-  } else {
-    str = lines[0];
-    for (let i = 1;i < lines.length; ++i) {
-      const line = lines[i];
-      str += line ? `
-${indent}${line}` : `
-`;
-    }
-  }
-  if (comment) {
-    str += `
-` + indentComment(commentString(comment), indent);
-    if (onComment)
-      onComment();
-  } else if (chompKeep && onChompKeep)
-    onChompKeep();
-  return str;
-}
-function stringifyFlowCollection({ items }, ctx, { flowChars, itemIndent }) {
-  const { indent, indentStep, flowCollectionPadding: fcPadding, options: { commentString } } = ctx;
-  itemIndent += indentStep;
-  const itemCtx = Object.assign({}, ctx, {
-    indent: itemIndent,
-    inFlow: true,
-    type: null
-  });
-  let reqNewline = false;
-  let linesAtValue = 0;
-  const lines = [];
-  for (let i = 0;i < items.length; ++i) {
-    const item = items[i];
-    let comment = null;
-    if (isNode(item)) {
-      if (item.spaceBefore)
-        lines.push("");
-      addCommentBefore(ctx, lines, item.commentBefore, false);
-      if (item.comment)
-        comment = item.comment;
-    } else if (isPair(item)) {
-      const ik = isNode(item.key) ? item.key : null;
-      if (ik) {
-        if (ik.spaceBefore)
-          lines.push("");
-        addCommentBefore(ctx, lines, ik.commentBefore, false);
-        if (ik.comment)
-          reqNewline = true;
-      }
-      const iv = isNode(item.value) ? item.value : null;
-      if (iv) {
-        if (iv.comment)
-          comment = iv.comment;
-        if (iv.commentBefore)
-          reqNewline = true;
-      } else if (item.value == null && ik?.comment) {
-        comment = ik.comment;
-      }
-    }
-    if (comment)
-      reqNewline = true;
-    let str = stringify(item, itemCtx, () => comment = null);
-    reqNewline || (reqNewline = lines.length > linesAtValue || str.includes(`
-`));
-    if (i < items.length - 1) {
-      str += ",";
-    } else if (ctx.options.trailingComma) {
-      if (ctx.options.lineWidth > 0) {
-        reqNewline || (reqNewline = lines.reduce((sum, line) => sum + line.length + 2, 2) + (str.length + 2) > ctx.options.lineWidth);
-      }
-      if (reqNewline) {
-        str += ",";
-      }
-    }
-    if (comment)
-      str += lineComment(str, itemIndent, commentString(comment));
-    lines.push(str);
-    linesAtValue = lines.length;
-  }
-  const { start, end } = flowChars;
-  if (lines.length === 0) {
-    return start + end;
-  } else {
-    if (!reqNewline) {
-      const len = lines.reduce((sum, line) => sum + line.length + 2, 2);
-      reqNewline = ctx.options.lineWidth > 0 && len > ctx.options.lineWidth;
-    }
-    if (reqNewline) {
-      let str = start;
-      for (const line of lines)
-        str += line ? `
-${indentStep}${indent}${line}` : `
-`;
-      return `${str}
-${indent}${end}`;
-    } else {
-      return `${start}${fcPadding}${lines.join(" ")}${fcPadding}${end}`;
-    }
-  }
-}
-function addCommentBefore({ indent, options: { commentString } }, lines, comment, chompKeep) {
-  if (comment && chompKeep)
-    comment = comment.replace(/^\n+/, "");
-  if (comment) {
-    const ic = indentComment(commentString(comment), indent);
-    lines.push(ic.trimStart());
-  }
-}
-function findPair(items, key) {
-  const k = isScalar(key) ? key.value : key;
-  for (const it of items) {
-    if (isPair(it)) {
-      if (it.key === key || it.key === k)
-        return it;
-      if (isScalar(it.key) && it.key.value === k)
-        return it;
-    }
-  }
-  return;
-}
-function asItemIndex(key) {
-  let idx = isScalar(key) ? key.value : key;
-  if (idx && typeof idx === "string")
-    idx = Number(idx);
-  return typeof idx === "number" && Number.isInteger(idx) && idx >= 0 ? idx : null;
-}
-function stringifyNumber({ format, minFractionDigits, tag, value }) {
-  if (typeof value === "bigint")
-    return String(value);
-  const num = typeof value === "number" ? value : Number(value);
-  if (!isFinite(num))
-    return isNaN(num) ? ".nan" : num < 0 ? "-.inf" : ".inf";
-  let n = Object.is(value, -0) ? "-0" : JSON.stringify(value);
-  if (!format && minFractionDigits && (!tag || tag === "tag:yaml.org,2002:float") && /^-?\d/.test(n) && !n.includes("e")) {
-    let i = n.indexOf(".");
-    if (i < 0) {
-      i = n.length;
-      n += ".";
-    }
-    let d = minFractionDigits - (n.length - i - 1);
-    while (d-- > 0)
-      n += "0";
-  }
-  return n;
-}
-function intStringify(node, radix, prefix) {
-  const { value } = node;
-  if (intIdentify(value) && value >= 0)
-    return prefix + value.toString(radix);
-  return stringifyNumber(node);
-}
-function intIdentify2(value) {
-  return typeof value === "bigint" || Number.isInteger(value);
-}
-function resolvePairs(seq, onError) {
-  if (isSeq(seq)) {
-    for (let i = 0;i < seq.items.length; ++i) {
-      let item = seq.items[i];
-      if (isPair(item))
-        continue;
-      else if (isMap(item)) {
-        if (item.items.length > 1)
-          onError("Each pair must have its own sequence indicator");
-        const pair = item.items[0] || new Pair(new Scalar(null));
-        if (item.commentBefore)
-          pair.key.commentBefore = pair.key.commentBefore ? `${item.commentBefore}
-${pair.key.commentBefore}` : item.commentBefore;
-        if (item.comment) {
-          const cn = pair.value ?? pair.key;
-          cn.comment = cn.comment ? `${item.comment}
-${cn.comment}` : item.comment;
-        }
-        item = pair;
-      }
-      seq.items[i] = isPair(item) ? item : new Pair(item);
-    }
-  } else
-    onError("Expected a sequence for this tag");
-  return seq;
-}
-function createPairs(schema, iterable, ctx) {
-  const { replacer } = ctx;
-  const pairs = new YAMLSeq(schema);
-  pairs.tag = "tag:yaml.org,2002:pairs";
-  let i = 0;
-  if (iterable && Symbol.iterator in Object(iterable))
-    for (let it of iterable) {
-      if (typeof replacer === "function")
-        it = replacer.call(iterable, String(i++), it);
-      let key, value;
-      if (Array.isArray(it)) {
-        if (it.length === 2) {
-          key = it[0];
-          value = it[1];
-        } else
-          throw new TypeError(`Expected [key, value] tuple: ${it}`);
-      } else if (it && it instanceof Object) {
-        const keys = Object.keys(it);
-        if (keys.length === 1) {
-          key = keys[0];
-          value = it[key];
-        } else {
-          throw new TypeError(`Expected tuple with one key, not ${keys.length} keys`);
-        }
-      } else {
-        key = it;
-      }
-      pairs.items.push(createPair(key, value, ctx));
-    }
-  return pairs;
-}
-function boolStringify({ value, source }, ctx) {
-  const boolObj = value ? trueTag : falseTag;
-  if (source && boolObj.test.test(source))
-    return source;
-  return value ? ctx.options.trueStr : ctx.options.falseStr;
-}
-function intResolve2(str, offset, radix, { intAsBigInt }) {
-  const sign = str[0];
-  if (sign === "-" || sign === "+")
-    offset += 1;
-  str = str.substring(offset).replace(/_/g, "");
-  if (intAsBigInt) {
-    switch (radix) {
-      case 2:
-        str = `0b${str}`;
-        break;
-      case 8:
-        str = `0o${str}`;
-        break;
-      case 16:
-        str = `0x${str}`;
-        break;
-    }
-    const n = BigInt(str);
-    return sign === "-" ? BigInt(-1) * n : n;
-  }
-  const n = parseInt(str, radix);
-  return sign === "-" ? -1 * n : n;
-}
-function intStringify2(node, radix, prefix) {
-  const { value } = node;
-  if (intIdentify3(value)) {
-    const str = value.toString(radix);
-    return value < 0 ? "-" + prefix + str.substr(1) : prefix + str;
-  }
-  return stringifyNumber(node);
-}
-function parseSexagesimal(str, asBigInt) {
-  const sign = str[0];
-  const parts = sign === "-" || sign === "+" ? str.substring(1) : str;
-  const num = (n) => asBigInt ? BigInt(n) : Number(n);
-  const res = parts.replace(/_/g, "").split(":").reduce((res, p) => res * num(60) + num(p), num(0));
-  return sign === "-" ? num(-1) * res : res;
-}
-function stringifySexagesimal(node) {
-  let { value } = node;
-  let num = (n) => n;
-  if (typeof value === "bigint")
-    num = (n) => BigInt(n);
-  else if (isNaN(value) || !isFinite(value))
-    return stringifyNumber(node);
-  let sign = "";
-  if (value < 0) {
-    sign = "-";
-    value *= num(-1);
-  }
-  const _60 = num(60);
-  const parts = [value % _60];
-  if (value < 60) {
-    parts.unshift(0);
-  } else {
-    value = (value - parts[0]) / _60;
-    parts.unshift(value % _60);
-    if (value >= 60) {
-      value = (value - parts[0]) / _60;
-      parts.unshift(value);
-    }
-  }
-  return sign + parts.map((n) => String(n).padStart(2, "0")).join(":").replace(/000000\d*$/, "");
-}
-function visit2(cst, visitor) {
-  if ("type" in cst && cst.type === "document")
-    cst = { start: cst.start, value: cst.value };
-  _visit(Object.freeze([]), cst, visitor);
-}
-function _visit(path, item, visitor) {
-  let ctrl = visitor(item, path);
-  if (typeof ctrl === "symbol")
-    return ctrl;
-  for (const field of ["key", "value"]) {
-    const token = item[field];
-    if (token && "items" in token) {
-      for (let i = 0;i < token.items.length; ++i) {
-        const ci = _visit(Object.freeze(path.concat([[field, i]])), token.items[i], visitor);
-        if (typeof ci === "number")
-          i = ci - 1;
-        else if (ci === BREAK2)
-          return BREAK2;
-        else if (ci === REMOVE2) {
-          token.items.splice(i, 1);
-          i -= 1;
-        }
-      }
-      if (typeof ctrl === "function" && field === "key")
-        ctrl = ctrl(item, path);
-    }
-  }
-  return typeof ctrl === "function" ? ctrl(item, path) : ctrl;
-}
-function invalidSelection(detail, details) {
-  return new CoordinationError("coordination.invalid-input", detail, details);
-}
-function assertExecutionSelection(selection) {
-  const candidate = selection ?? {};
-  const { workflowId, planId } = candidate;
-  if (workflowId !== undefined && !isNonEmptyString(workflowId)) {
-    throw invalidSelection("Invalid read selection: provide a non-empty workflow id. Inspect registered workflows with mstar status validate.", { workflow_id: workflowId });
-  }
-  if (planId !== undefined && !isNonEmptyString(planId)) {
-    throw invalidSelection("Invalid read selection: provide a non-empty plan id. Inspect plan rows with mstar status validate.", { plan_id: planId });
-  }
-  if (planId !== undefined && workflowId === undefined) {
-    throw invalidSelection("a plan read addresses (workflowId, planId): pass the workflow that owns the plan — a lone plan id would have " + "to be resolved by guessing its parent, which this authority never does.");
-  }
-  return workflowId === undefined ? {} : planId === undefined ? { workflowId } : { workflowId, planId };
-}
-async function readExecutionAuthority(context, selection = {}) {
-  const addressed = assertExecutionSelection(selection);
-  const state = await readExecutionState(context);
-  if (addressed.workflowId === undefined)
-    return state;
-  const workflow = state.data.workflows.find((candidate) => candidate.state.id === addressed.workflowId);
-  if (workflow === undefined) {
-    throw new CoordinationError("coordination.workflow-not-found", `the execution registry holds no ACTIVE lifecycle ${JSON.stringify(addressed.workflowId)}; the read names an exact workflow and never falls back to the newest/only entry. Read the registry with no selection to see the workflows this authority actually holds.`, { workflow_id: addressed.workflowId });
-  }
-  if (addressed.planId === undefined) {
-    return {
-      data: { root: state.data.root, workflows: [workflow] },
-      token: workflow.workflowToken,
-      storeId: state.storeId,
-      epoch: state.epoch
-    };
-  }
-  const view = workflow.plans.find((candidate) => candidate.plan.id === addressed.planId);
-  const token = workflow.planTokens[addressed.planId];
-  if (view === undefined || token === undefined) {
-    throw new CoordinationError("coordination.plan-not-found", `workflow ${JSON.stringify(addressed.workflowId)} holds no plan ${JSON.stringify(addressed.planId)}. Select an existing plan id from workflow ${addressed.workflowId}; retry this read with the explicit plan id.`, { workflow_id: addressed.workflowId, plan_id: addressed.planId });
-  }
-  return { data: view, token, storeId: state.storeId, epoch: state.epoch };
-}
-var __defProp, __returnValue = (v) => v, __export = (target, all) => {
-  for (var name in all)
-    __defProp(target, name, {
-      get: all[name],
-      enumerable: true,
-      configurable: true,
-      set: __exportSetter.bind(all, name)
-    });
-}, __esm2 = (fn, res, err) => () => {
-  if (fn)
-    try {
-      res = fn(fn = 0);
-    } catch (e) {
-      err = [e];
-    }
-  if (err)
-    throw err[0];
-  return res;
-}, SEVERITY_ORDER, init_core, MSTARC_PLAN_DIR_KEY = "plan_dir", MSTARC_SDD_DIR_KEY = "sdd_dir", MSTARC_ITERATION_DIR_KEY = "iteration_dir", MSTARC_KNOWLEDGE_DIR_KEY = "knowledge_dir", MSTARC_SPECS_DIR_KEY = "specs_dir", MSTARC_ADR_DIR_KEY = "adr_dir", MSTARC_WORKFLOW_DIR_KEY = "workflow_dir", MSTARC_PROJECT_DIR_KEY = "project_dir", MSTARC_REVIEW_DIR_KEY = "review_dir", MSTARC_ENFORCEMENT_KEY = "enforcement", CONFIG_KEYS, LINEAR_MAPPING_FACETS, BOOLEAN_TRUE, BOOLEAN_FALSE, init_mstarc, DEFAULT_PROBE_TIMEOUT_MS = 1e4, GIT_OUTPUT_MAX_BYTES, init_git_probe, AUTHORITY_REF = "refs/heads/mstar-collaboration-authority", CollaborationIdentityError, SAFE_SEGMENT, SAFE_REPO_ID, DEFAULT_PORT, SAFE_HOST, SELECTOR_OBSERVED_ABSENT_RECOVERY, SELECTOR_BINDING_ABSENT_RECOVERY, LINEAR_ID, CANONICAL_SHA256, GIT_OBJECT_ID, RESERVED_AUTHORITY_BASENAMES, init_collaboration_identity, CoordinationError, writeAuthorizations, PLAN_PROGRESS_STATUSES, SHA256_HEX, GIT_SHA, HASH_RE, init_coordination_write, DocumentFrontmatterError, BARE_KEY, init_document_frontmatter, deliveryAnchorFlags, COMMIT_BOUNDARY_MAX_MATRIX = 1500, COMMIT_BOUNDARY_MAX_BUFFER, COMMIT_ID_LINE_BYTES = 65, COMMIT_BOUNDARY_GIT_BUFFER, DISCOVERED_LOCAL_GIT_ENV, REPOSITORY_LOCAL_GIT_ENV, REQUIRED_LOCAL_GIT_ENV, REPOSITORY_LOCAL_GIT_ENV_PREFIXES, MINIMAL_GIT_ENV_KEYS, QC_ALIGNMENT_FIELDS, init_worktree, init_path_check, UI_VERIFICATION_MODES, ROUND_TEXT_FIELDS, ASSIGNMENT_SCHEMA, BRIEF_SCHEMA, ACCEPTANCE_SCHEMA, ISO_DATETIME_RE, init_document_schema, REQUIRED_FIELDS, REVIEW_SEAT_ROLES, BUDGET_LABELS, RETURN_SHAPE_LABELS, ASSIGNMENT_FIELD_RE, ASSIGNMENT_POINTER_RE, init_dispatch, init_composite_identity = () => {}, captureStackTrace, allowsEval, propertyKeyTypes, NUMBER_FORMAT_RANGES, BIGINT_FORMAT_RANGES, highSurrogate, installing, broke = false, breaker, CONSTANT_CATCH = "~constantCatch", init_util, _a, _zodDesc, _E, $ZodAsyncError, $ZodEncodeError, globalConfig, init_core2, _messageDesc, _issuesDesc, _installedToString, initializer = (inst, def) => {
+var MSTARC_FILE2 = ".mstarc", MSTARC_SECTION2 = "config", LINEAR_SECTION2 = "linear", LINEAR_MAPPING_SECTION2 = "linear.mapping", COLLABORATION_SECTION2 = "collaboration", MSTARC_PLAN_DIR_KEY2 = "plan_dir", MSTARC_SDD_DIR_KEY2 = "sdd_dir", MSTARC_ITERATION_DIR_KEY2 = "iteration_dir", MSTARC_KNOWLEDGE_DIR_KEY2 = "knowledge_dir", MSTARC_SPECS_DIR_KEY2 = "specs_dir", MSTARC_ADR_DIR_KEY2 = "adr_dir", MSTARC_WORKFLOW_DIR_KEY2 = "workflow_dir", MSTARC_PROJECT_DIR_KEY2 = "project_dir", MSTARC_REVIEW_DIR_KEY2 = "review_dir", MSTARC_ENFORCEMENT_KEY2 = "enforcement", CONFIG_KEYS, CoordinationError2, writeAuthorizations, PLAN_PROGRESS_STATUSES2, SHA256_HEX, GIT_SHA, HASH_RE, DEFAULT_PROBE_TIMEOUT_MS = 1e4, GIT_OUTPUT_MAX_BYTES, captureStackTrace, allowsEval, propertyKeyTypes, NUMBER_FORMAT_RANGES, BIGINT_FORMAT_RANGES, highSurrogate, installing, broke = false, breaker, CONSTANT_CATCH = "~constantCatch", _a, _zodDesc, _E, $ZodAsyncError, $ZodEncodeError, globalConfig, _messageDesc, _issuesDesc, _installedToString, initializer = (inst, def) => {
   inst.name = "$ZodError";
   _issuesDesc.value = def;
   Object.defineProperty(inst, "issues", _issuesDesc);
@@ -9516,7 +3578,7 @@ var __defProp, __returnValue = (v) => v, __export = (target, all) => {
       }
     });
   }
-}, $ZodError, $ZodRealError, init_errors, _parse = (_Err) => {
+}, $ZodError, $ZodRealError, _parse = (_Err) => {
   const fn = (schema, value, _ctx, _params) => {
     const ctx = _ctx ? { ..._ctx, async: false } : { async: false };
     const result = schema._zod.run({ value, issues: [] }, ctx);
@@ -9609,14 +3671,14 @@ var __defProp, __returnValue = (v) => v, __export = (target, all) => {
   return _safeParseAsync(_Err)(schema, value, ctx);
 }, _safeDecodeAsync = (_Err) => async (schema, value, _ctx) => {
   return _safeParseAsync(_Err)(schema, value, _ctx);
-}, init_parse, cuid, cuid2, ulid, xid, ksuid, nanoid, duration, guid, uuid = (version) => {
+}, cuid, cuid2, ulid, xid, ksuid, nanoid, duration, guid, uuid = (version) => {
   if (!version)
     return /^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/;
   return new RegExp(`^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-${version}[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$`);
-}, email, _emoji = `^(?=[\\s\\S]*[\\p{Extended_Pictographic}\\p{Regional_Indicator}\\u20E3])[\\p{Extended_Pictographic}\\p{Emoji_Component}]+$`, ipv4, ipv6, cidrv4, cidrv6, base64, base64url, httpProtocol, e164, dateSource = `(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))`, date, anyString, number2, boolean2, lowercase, uppercase, init_regexes, $ZodCheck, _whenHasLength = (payload) => {
+}, email, _emoji = `^(?=[\\s\\S]*[\\p{Extended_Pictographic}\\p{Regional_Indicator}\\u20E3])[\\p{Extended_Pictographic}\\p{Emoji_Component}]+$`, ipv4, ipv6, cidrv4, cidrv6, base64, base64url, httpProtocol, e164, dateSource = `(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))`, date, anyString, number2, lowercase, uppercase, $ZodCheck, _whenHasLength = (payload) => {
   const val = payload.value;
   return !nullish(val) && val.length !== undefined;
-}, numericOriginMap, $ZodCheckLessThan, $ZodCheckGreaterThan, $ZodCheckMultipleOf, $ZodCheckNumberFormat, $ZodCheckMaxLength, $ZodCheckMinLength, $ZodCheckLengthEquals, $ZodCheckStringFormat, $ZodCheckRegex, $ZodCheckLowerCase, $ZodCheckUpperCase, $ZodCheckIncludes, $ZodCheckStartsWith, $ZodCheckEndsWith, $ZodCheckOverwrite, init_checks, version, init_versions, $ZodType, toStandardResult = (r, ctx) => r.issues.length ? { issues: r.issues.map((iss) => finalizeIssue(iss, ctx, config())) } : { value: r.value }, $ZodString, $ZodStringFormat, $ZodGUID, $ZodUUID, $ZodEmail, URL_BAD_FORMAT = 1, URL_UNPARSEABLE = 2, asciiTabOrNewline, $ZodURL, $ZodEmoji, $ZodNanoID, $ZodCUID, $ZodCUID2, $ZodULID, $ZodXID, $ZodKSUID, $ZodISODateTime, $ZodISODate, $ZodISOTime, $ZodISODuration, $ZodIPv4, ipv6Alphabet, $ZodIPv6, $ZodCIDRv4, $ZodCIDRv6, base64Charset, $ZodBase64, base64urlCharset, $ZodBase64URL, $ZodE164, $ZodJWT, $ZodNumber, $ZodNumberFormat, $ZodBoolean, $ZodUnknown, $ZodNever, arraySize = (input) => Array.isArray(input) ? input.length : -1, $ZodArray, NO_SYMBOL_KEYS, $ZodObject, $ZodObjectJIT, $ZodUnion, $ZodIntersection, $ZodEnum, $ZodLiteral, $ZodTransform, $ZodOptional, $ZodExactOptional, $ZodNullable, $ZodDefault, $ZodPrefault, $ZodNonOptional, $ZodCatch, $ZodPipe, $ZodReadonly, $ZodCustom, init_schemas, $ZodCyclicError, STATE = "~memo", NO_ISSUES, recursive, NONE = 0, ASSUMED = 1, PROVEN = 2, handoff, open, memo, init_memoizer, error = () => {
+}, numericOriginMap, $ZodCheckLessThan, $ZodCheckGreaterThan, $ZodCheckMultipleOf, $ZodCheckNumberFormat, $ZodCheckMaxLength, $ZodCheckMinLength, $ZodCheckLengthEquals, $ZodCheckStringFormat, $ZodCheckRegex, $ZodCheckLowerCase, $ZodCheckUpperCase, $ZodCheckIncludes, $ZodCheckStartsWith, $ZodCheckEndsWith, $ZodCheckOverwrite, version, $ZodType, toStandardResult = (r, ctx) => r.issues.length ? { issues: r.issues.map((iss) => finalizeIssue(iss, ctx, config())) } : { value: r.value }, $ZodString, $ZodStringFormat, $ZodGUID, $ZodUUID, $ZodEmail, URL_BAD_FORMAT = 1, URL_UNPARSEABLE = 2, asciiTabOrNewline, $ZodURL, $ZodEmoji, $ZodNanoID, $ZodCUID, $ZodCUID2, $ZodULID, $ZodXID, $ZodKSUID, $ZodISODateTime, $ZodISODate, $ZodISOTime, $ZodISODuration, $ZodIPv4, ipv6Alphabet, $ZodIPv6, $ZodCIDRv4, $ZodCIDRv6, base64Charset, $ZodBase64, base64urlCharset, $ZodBase64URL, $ZodE164, $ZodJWT, $ZodNumber, $ZodNumberFormat, $ZodUnknown, $ZodNever, arraySize = (input) => Array.isArray(input) ? input.length : -1, $ZodArray, NO_SYMBOL_KEYS, $ZodObject, $ZodObjectJIT, $ZodUnion, $ZodIntersection, $ZodEnum, $ZodLiteral, $ZodTransform, $ZodOptional, $ZodExactOptional, $ZodNullable, $ZodDefault, $ZodPrefault, $ZodNonOptional, $ZodCatch, $ZodPipe, $ZodReadonly, $ZodCustom, $ZodCyclicError, STATE = "~memo", NO_ISSUES, recursive, NONE = 0, ASSUMED = 1, PROVEN = 2, handoff, open, memo, error = () => {
   const Sizable = {
     string: { unit: "characters", verb: "to have" },
     file: { unit: "bytes", verb: "to have" },
@@ -9731,7 +3793,7 @@ var __defProp, __returnValue = (v) => v, __export = (target, all) => {
         return `Invalid input`;
     }
   };
-}, init_en, init_locales = () => {}, _a2, globalRegistry, init_registries, INVALID, FALLBACK_FLAG, WHEN_DEFAULTED_CHECKS, PATTERN_IS_COMPLETE, init_compile, init_api, FOLDABLE_KEYS, UNION_KEYS, createToJSONSchemaMethod = (schema, processors = {}) => (params) => {
+}, _a2, globalRegistry, FOLDABLE_KEYS, UNION_KEYS, createToJSONSchemaMethod = (schema, processors = {}) => (params) => {
   const ctx = initializeContext({ ...params, processors });
   processSchema(schema, ctx);
   extractDefs(ctx, schema);
@@ -9742,7 +3804,7 @@ var __defProp, __returnValue = (v) => v, __export = (target, all) => {
   processSchema(schema, ctx);
   extractDefs(ctx, schema);
   return finalize(ctx, schema);
-}, init_to_json_schema, narrowMin = (agg, key, value) => {
+}, narrowMin = (agg, key, value) => {
   if (agg[key] === undefined || value > agg[key])
     agg[key] = value;
 }, narrowMax = (agg, key, value) => {
@@ -9841,8 +3903,6 @@ var __defProp, __returnValue = (v) => v, __export = (target, all) => {
     if (rest.length)
       json.allOf = [...json.allOf ?? [], ...rest.map((m) => ({ multipleOf: m }))];
   }
-}, booleanProcessor = (_schema, _ctx, json, _params) => {
-  json.type = "boolean";
 }, neverProcessor = (_schema, _ctx, json, _params) => {
   json.not = {};
 }, unknownProcessor = (_schema, _ctx, _json, _params) => {}, enumProcessor = (schema, _ctx, json, _params) => {
@@ -10042,7 +4102,7 @@ var __defProp, __returnValue = (v) => v, __export = (target, all) => {
   processSchema(def.innerType, ctx, params);
   const seen = ctx.seen.get(schema);
   seen.ref = def.innerType;
-}, init_json_schema_processors, init_json_schema = () => {}, init_core3, init_checks2, _installedErrorProtos, initializer2 = (inst, issues) => {
+}, _installedErrorProtos, initializer2 = (inst, issues) => {
   $ZodError.init(inst, issues);
   inst.name = "ZodError";
   const proto = Object.getPrototypeOf(inst);
@@ -10066,10 +4126,4259 @@ var __defProp, __returnValue = (v) => v, __export = (target, all) => {
       return this.issues.length === 0;
     }
   });
-}, ZodRealError, init_errors2, parse7, parseAsync, safeParse, safeParseAsync, encode, decode3, encodeAsync, decodeAsync, safeEncode, safeDecode, safeEncodeAsync, safeDecodeAsync, init_parse2, ZodType, _ZodString, ZodString, ZodStringFormat, ZodISODateTime, ZodISODate, ZodISOTime, ZodISODuration, ZodEmail, ZodGUID, ZodUUID, ZodURL, ZodEmoji, ZodNanoID, ZodCUID, ZodCUID2, ZodULID, ZodXID, ZodKSUID, ZodIPv4, ZodIPv6, ZodCIDRv4, ZodCIDRv6, ZodBase64, ZodBase64URL, ZodE164, ZodJWT, ZodNumber, ZodNumberFormat, ZodBoolean, ZodUnknown, ZodNever, ZodArray, ZodObject, ZodUnion, ZodIntersection, ZodEnum, ZodLiteral, ZodTransform, ZodOptional, ZodExactOptional, ZodNullable, ZodDefault, ZodPrefault, ZodNonOptional, ZodCatch, ZodPipe, ZodReadonly, ZodCustom, init_schemas2, ZodFirstPartyTypeKind, init_compat, init_iso = () => {}, init_coerce = () => {}, init_external, init_zod, IssueError, init_issue_error, ISSUE_KINDS, ISSUE_SEVERITIES, TERMINAL_DISPOSITIONS, ISSUE_DISPOSITIONS, ISSUE_RELATIONS, ISSUE_PROVENANCE_KINDS, ISSUE_PAYLOAD_SCHEMAS, SIMPLE_OP_NAMES, CLOSURE_FIELDS, OBSOLETE_RECOVERY, ISSUE_BATCH_LIMIT = 100, ISSUE_BATCH_OPS, revisionSchema, batchIdSchema, expectStoreSchema, addOperation, occurrenceOperation, triageOperation, reopenOperation, moveOperation, linkOperation, assignMilestoneOperation, closeOperations, operationSchemas, ISSUE_BATCH_SCHEMA, publishedBatchDocument, ISSUE_BATCH_JSON_SCHEMA, init_issue_payload_schema, STORE_ROOT_KINDS, init_store_roots, init_activation_provisioning, LEGACY_ISSUE_KIND = "review-obligation", StoreMigrationError, MIGRATION_VOCABULARY, LEGACY_REQUIRED_FIELDS, HISTORY_ONLY_ABSENT_FIELDS, init_store_migrate, StoreActivationError, RecoveryPointStructureError, RecoveryPointInconsistentError, DECLINE_KEYS, EFFECT_KEYS, CONSUMER_KINDS, DISPOSITIONS, SESSION_STATES, CUTOVER_HANDLE_KINDS, init_store_activation, SOURCE_SCHEMA_FLOOR, LIVE_SESSION_STATES, LEDGER_COLUMNS, BACKUP_ROWS_RECOVERY, BACKUP_GENERATION_RECOVERY, BACKUP_DISPOSABLE_ROW_RECOVERY, BACKUP_SOURCE_CORRUPT_RECOVERY, BACKUP_RETAINED_DISPOSABLE_ROW_RECOVERY, BACKUP_REPLACE_IMAGE_RECOVERY, BACKUP_FRESH_UNREADABLE_RECOVERY, BACKUP_RETAINED_UNREADABLE_RECOVERY, BACKUP_FRESH_STRUCTURE_RECOVERY, BACKUP_RETAINED_STRUCTURE_RECOVERY, SOURCE_PROJECT_COLUMNS, init_collaboration_cutover, PLAN_OPERATION_SEMANTICS, WORKFLOW_OPERATION_SEMANTICS, init_recovery_intent, ExecutionError, KIND_KEY_LENGTHS, TOKEN_PREFIX = "exec-v1", STORE_UUID_RE, DECIMAL_RE, BASE64URL_RE, TOKEN_KEY_DECODER, ownedTransactions, OPERATION_ID_RE, EXECUTION_SESSION_STATES, init_execution_store, UUID, ISSUE_COLUMNS, init_collaboration_migration, RCF3339, SHA256, GIT_OBJECT_ID2, LINEAR_ID2, UUID2, CAPABILITY_KEYS, URL_TOKEN, HOME_PATH, URL_CREDENTIAL_KEY, EMBEDDED_PATH, CREDENTIAL_SHAPE, AUTHORIZATION_HEADER, CREDENTIAL_ASSIGNMENT, NEGATIVE_OUTCOME_CODES, MSTAR_FIELD_KEYS, OCCURRENCE_KEYS, TRANSITION_KEYS, TRANSITION_EVIDENCE_KEYS, IMPORTED_RECORD_FIELDS, IMPORTED_RECORD_KEYS, RELATION_KEYS, PROVENANCE_KEYS, PROJECT_MOVE_KEYS, ADOPTION_CAPTURE_KEYS, ADOPTION_RETAIN_KEYS, REMOTE_UNSETTLED_STATES, REMOTE_CHANGE_KINDS, REMOTE_INTENT_STATES, INTENT_STATES, SETTLED_CLAIM_KEYS, RECEIPT_OUTCOME_KINDS, RECONCILE_OUTCOME_KINDS, ISSUE_HISTORY_KEYS, init_collaboration_remote, STORED_COMPOSITE_KINDS, RECOVERABLE_CODES, EMPTY_EVIDENCE, init_collaboration_operations, MilestoneError, OTHER_RETIRED_DISPOSITION_SQL, MILESTONE_TRANSITIONS, init_milestone_store, gitObjectId, providerId2, rfc3339, sha256Digest, issueRef, providerScope, providerIssueIdentity, scopeCapabilities, scopeOutcome2, scopeCheck2, mstarSubjectFields, occurrenceRecord, closureEvidence, importedRecordSpellings, importedRecord2, transitionRecord, relationRecord, provenanceKinds2, provenanceRecord2, projectMoveRecord, subjectHistory, issueSubject, portableSubject, remoteIssue2, milestoneDocument, projectIdentityDocument, projectDocument, snapshotProjectDocument, remoteSnapshotSchema, frozenEvent2, remoteBindDocumentSchema, remoteObserveDocumentSchema, remoteAdoptionDocumentSchema, confirmedOutcome, unconfirmedOutcome, conflictOutcome, notSentOutcome, receiptEnvelopeFields, remoteReceiptDocumentSchema, remoteReconcileDocumentSchema, migrationIssueDocument, remoteMigrationManifestSchema, remoteBatchReceiptDocumentSchema, remoteResolutionDocumentSchema, remoteForkObservationDocumentSchema, moveHandoffDocumentSchema, init_remote_documents, PROVIDER_ISSUE_ID, SEVERITY_RANK, TERMINAL, INSTANT_SECONDS_END, init_collaboration_remote_read, ISSUE_MOVE_ROUTES, PROVIDER_ISSUE_ID2, MOVE_TRANSITIONS, MOVE_COLUMNS, CARRIED_ISSUE_COLUMNS, DOCUMENT_PHASE, init_cross_authority_move, ISSUE_ACTIONS, ISSUE_ACTION_NAMES, DISPOSITIONS2, ISSUE_KIND_MAP, ISSUE_SEVERITY_MAP, TERMINAL2, init_issue, WORKFLOW_SNAPSHOT_PAYLOAD_SCHEMA, STATUS_V2_PAYLOAD_SCHEMA, init_persist_payload_schemas, DATE_RE, PLAN_STATUSES, RESIDUAL_DECISIONS, validateStatus, init_status, DATE_RE2, FindingsEvidenceError, BindingError, ProjectError, init_project, HarnessRootRetiredError, REVIEW_RUN_LEVELS, REVIEW_DATE_RE, SCAFFOLD_DIRS, ADR_BUCKETS, GITIGNORE_SNIPPET = `# Morning Star harness: the process root stays local.
+}, ZodRealError, parse2, parseAsync, safeParse, safeParseAsync, encode, decode, encodeAsync, decodeAsync, safeEncode, safeDecode, safeEncodeAsync, safeDecodeAsync, ZodType, _ZodString, ZodString, ZodStringFormat, ZodISODateTime, ZodISODate, ZodISOTime, ZodISODuration, ZodEmail, ZodGUID, ZodUUID, ZodURL, ZodEmoji, ZodNanoID, ZodCUID, ZodCUID2, ZodULID, ZodXID, ZodKSUID, ZodIPv4, ZodIPv6, ZodCIDRv4, ZodCIDRv6, ZodBase64, ZodBase64URL, ZodE164, ZodJWT, ZodNumber, ZodNumberFormat, ZodUnknown, ZodNever, ZodArray, ZodObject, ZodUnion, ZodIntersection, ZodEnum, ZodLiteral, ZodTransform, ZodOptional, ZodExactOptional, ZodNullable, ZodDefault, ZodPrefault, ZodNonOptional, ZodCatch, ZodPipe, ZodReadonly, ZodCustom, StoreError2, ExecutionError2, WORKFLOW_LIFECYCLE_STATUSES2, WORKFLOW_TERMINAL_STATUSES2, WORKFLOW_LIFECYCLE_TYPES2, WORKFLOW_DELIVERY_KINDS2, WORKFLOW_COMPOUND_OUTCOMES2, LEASE_DATE_PART, LEASE_RFC3339_Z_RE, LEASE_DATE_ONLY_RE, PLAN_STATUSES, ISSUE_KINDS2, ISSUE_SEVERITIES2, TERMINAL_DISPOSITIONS2, ISSUE_DISPOSITIONS2, ISSUE_RELATIONS2, ISSUE_PROVENANCE_KINDS2, ISSUE_PAYLOAD_SCHEMAS2, ISSUE_ACTIONS2, ISSUE_ACTION_NAMES2, OBSOLETE_RECOVERY, ISSUE_BATCH_LIMIT2 = 100, revisionSchema, batchIdSchema, expectStoreSchema, addOperation, occurrenceOperation, triageOperation, reopenOperation, moveOperation, linkOperation, assignMilestoneOperation, closeOperations, operationSchemas, ISSUE_BATCH_SCHEMA2, publishedBatchDocument, ISSUE_BATCH_JSON_SCHEMA2, MOVE_COLUMNS2, KIND_KEY_LENGTHS, TOKEN_PREFIX = "exec-v1", STORE_UUID_RE, TOKEN_KEY_DECODER, GITIGNORE_SNIPPET = `# Morning Star harness: the process root stays local.
 # Tracked results live under .agents/ and .mstarc declares the layout.
 .mstar/
-`, GITIGNORE_PROCESS_ENTRIES, HARNESS_ROOT_DECLARATION, init_path, PlanPathError, PLAN_CONSULTED_KEYS, init_plan_path, WORKFLOW_SNAPSHOT_FILE = "snapshot.json", WORKFLOW_LIFECYCLE_STATUSES, WORKFLOW_TERMINAL_STATUSES, WORKFLOW_LIFECYCLE_TYPES, WORKFLOW_DELIVERY_KINDS, WORKFLOW_COMPOUND_OUTCOMES, DATE_PART, RFC3339_Z_RE, DATE_ONLY_RE, DELIVERY_COMMIT_RE, WorkflowSnapshotValidationError, init_workflow, IMPLEMENTED_OPERATIONS, PROGRESS_TRANSITIONS, init_coordination_transitions, GitInputPinError, COMMIT_PATTERN, SHA256_PATTERN, init_git_input_pin, MSTAR_REVIEW_V1_PAYLOAD_SCHEMA, init_qcreview_schema, PERSIST_PAYLOAD_CONTRACTS, EXECUTION_PIN_CONFLICT_CODE = "execution.input-pin-conflict", ExecutionPinConflictError, FROZEN_ROW_FIELDS, FROZEN_METADATA_FIELDS, GIT_OBJECT_ID3, UNFINISHED_GIT_OPERATIONS, GIT_READ_MAX_BUFFER, PLAN_PARALLELISM_VALUES, init_coordination, DEFAULT_BUSY_TIMEOUT_MS = 5000, StoreError, RUNTIME_GLOBAL, MAX_BUSY_TIMEOUT_MS = 2147483647, DATABASE_HEADER_BYTES = 100, SQLITE_FORMAT_MAGIC = "SQLite format 3\x00", WAL_FILE_FORMAT_VERSION = 2, SCHEMA_VERSION_TABLE_SQL, EXECUTION_BASE_SCHEMA_SQL = `
+`, GITIGNORE_PROCESS_ENTRIES;
+var init_index_skxge26q = __esm(() => {
+  CONFIG_KEYS = {
+    [MSTARC_PLAN_DIR_KEY2]: "planDir",
+    [MSTARC_SDD_DIR_KEY2]: "sddDir",
+    [MSTARC_ITERATION_DIR_KEY2]: "iterationDir",
+    [MSTARC_KNOWLEDGE_DIR_KEY2]: "knowledgeDir",
+    [MSTARC_SPECS_DIR_KEY2]: "specsDir",
+    [MSTARC_ADR_DIR_KEY2]: "adrDir",
+    [MSTARC_WORKFLOW_DIR_KEY2]: "workflowDir",
+    [MSTARC_PROJECT_DIR_KEY2]: "projectDir",
+    [MSTARC_REVIEW_DIR_KEY2]: "reviewDir",
+    [MSTARC_ENFORCEMENT_KEY2]: "enforcement",
+    jev_mode: "jevMode",
+    jev_transport: "jevTransport"
+  };
+  CoordinationError2 = class CoordinationError2 extends Error {
+    code;
+    details;
+    constructor(code, message, details = {}) {
+      super(message);
+      this.name = "CoordinationError";
+      this.code = code;
+      this.details = details;
+    }
+  };
+  writeAuthorizations = new AsyncLocalStorage;
+  PLAN_PROGRESS_STATUSES2 = ["InProgress", "InReview", "Blocked"];
+  SHA256_HEX = /^[0-9a-f]{64}$/;
+  GIT_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+  HASH_RE = /^sha256:[0-9a-f]{64}$/;
+  GIT_OUTPUT_MAX_BYTES = 16 * 1024 * 1024;
+  captureStackTrace = "captureStackTrace" in Error ? Error.captureStackTrace : (..._args) => {};
+  allowsEval = /* @__PURE__ */ cached(() => {
+    if (globalConfig.jitless) {
+      return false;
+    }
+    if (typeof navigator !== "undefined" && navigator?.userAgent?.includes("Cloudflare")) {
+      return false;
+    }
+    try {
+      const F = Function;
+      new F("");
+      return true;
+    } catch (_) {
+      return false;
+    }
+  });
+  propertyKeyTypes = /* @__PURE__ */ new Set(["string", "number", "symbol"]);
+  NUMBER_FORMAT_RANGES = /* @__PURE__ */ (() => ({
+    safeint: [Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER],
+    int32: [-2147483648, 2147483647],
+    uint32: [0, 4294967295],
+    float32: [-340282346638528860000000000000000000000, 340282346638528860000000000000000000000],
+    float64: [-Number.MAX_VALUE, Number.MAX_VALUE]
+  }))();
+  BIGINT_FORMAT_RANGES = {
+    int64: [/* @__PURE__ */ BigInt("-9223372036854775808"), /* @__PURE__ */ BigInt("9223372036854775807")],
+    uint64: [/* @__PURE__ */ BigInt(0), /* @__PURE__ */ BigInt("18446744073709551615")]
+  };
+  highSurrogate = /[\uD800-\uDBFF]/;
+  breaker = {
+    configurable: true,
+    get() {
+      broke = true;
+      return;
+    }
+  };
+  _zodDesc = { value: undefined, enumerable: false };
+  _E = "captureStackTrace" in Error ? Error : null;
+  $ZodAsyncError = class $ZodAsyncError extends Error {
+    constructor() {
+      super(`Encountered Promise during synchronous parse. Use .parseAsync() instead.`);
+    }
+  };
+  $ZodEncodeError = class $ZodEncodeError extends Error {
+    constructor(name) {
+      super(`Encountered unidirectional transform during encode: ${name}`);
+      this.name = "ZodEncodeError";
+    }
+  };
+  (_a = globalThis).__zod_globalConfig ?? (_a.__zod_globalConfig = {});
+  globalConfig = globalThis.__zod_globalConfig;
+  _messageDesc = {
+    get: _getMessage,
+    set: _setMessage,
+    enumerable: true,
+    configurable: true
+  };
+  _issuesDesc = { value: undefined, enumerable: false };
+  _installedToString = /* @__PURE__ */ new WeakSet([Object.prototype, Error.prototype]);
+  $ZodError = $constructor("$ZodError", initializer);
+  $ZodRealError = $constructor("$ZodError", initializer, undefined, {
+    Parent: Error
+  });
+  COMPILE_INVALID = /* @__PURE__ */ Symbol.for("zod.compile.invalid");
+  COMPILE_FALLBACK = /* @__PURE__ */ Symbol.for("zod.compile.fallback");
+  cuid = /^[cC][0-9a-z]{6,}$/;
+  cuid2 = /^[0-9a-z]+$/;
+  ulid = /^[0-7][0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{25}$/;
+  xid = /^[0-9a-vA-V]{20}$/;
+  ksuid = /^[A-Za-z0-9]{27}$/;
+  nanoid = /^[a-zA-Z0-9_-]{21}$/;
+  duration = /^P(?:(\d+W)|(?!.*W)(?=\d|T\d)(\d+Y)?(\d+M)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+([.,]\d+)?S)?)?)$/;
+  guid = /^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$/;
+  email = /^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$/;
+  ipv4 = /^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])$/;
+  ipv6 = /^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:))$/;
+  cidrv4 = /^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\/([0-9]|[1-2][0-9]|3[0-2])$/;
+  cidrv6 = /^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:))\/(12[0-8]|1[01][0-9]|[1-9]?[0-9])$/;
+  base64 = /^$|^(?:[0-9a-zA-Z+/]{4})*(?:(?:[0-9a-zA-Z+/]{2}==)|(?:[0-9a-zA-Z+/]{3}=))?$/;
+  base64url = /^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-]{2,3})?$/;
+  httpProtocol = /^https?$/;
+  e164 = /^\+[1-9]\d{6,14}$/;
+  date = /* @__PURE__ */ anchor(dateSource);
+  anyString = /^[\s\S]{0,}$/;
+  number2 = /^-?\d+(?:\.\d+)?$/;
+  lowercase = /^[^A-Z]*$/;
+  uppercase = /^[^a-z]*$/;
+  $ZodCheck = /* @__PURE__ */ $constructor("$ZodCheck", (inst, def) => {
+    var _a;
+    inst._zod ?? (inst._zod = {});
+    inst._zod.def = def;
+    (_a = inst._zod).onattach ?? (_a.onattach = []);
+  });
+  numericOriginMap = {
+    number: "number",
+    bigint: "bigint",
+    object: "date"
+  };
+  $ZodCheckLessThan = /* @__PURE__ */ $constructor("$ZodCheckLessThan", (inst, def) => {
+    $ZodCheck.init(inst, def);
+    const origin = numericOriginMap[typeof def.value];
+    inst._zod.check = (payload) => {
+      if (def.inclusive ? payload.value <= def.value : payload.value < def.value) {
+        return;
+      }
+      payload.issues.push({
+        origin: numericOriginMap[typeof payload.value] ?? origin,
+        code: "too_big",
+        maximum: typeof def.value === "object" ? def.value.getTime() : def.value,
+        input: payload.value,
+        inclusive: def.inclusive,
+        inst,
+        continue: !def.abort
+      });
+    };
+  });
+  $ZodCheckGreaterThan = /* @__PURE__ */ $constructor("$ZodCheckGreaterThan", (inst, def) => {
+    $ZodCheck.init(inst, def);
+    const origin = numericOriginMap[typeof def.value];
+    inst._zod.check = (payload) => {
+      if (def.inclusive ? payload.value >= def.value : payload.value > def.value) {
+        return;
+      }
+      payload.issues.push({
+        origin: numericOriginMap[typeof payload.value] ?? origin,
+        code: "too_small",
+        minimum: typeof def.value === "object" ? def.value.getTime() : def.value,
+        input: payload.value,
+        inclusive: def.inclusive,
+        inst,
+        continue: !def.abort
+      });
+    };
+  });
+  $ZodCheckMultipleOf = /* @__PURE__ */ $constructor("$ZodCheckMultipleOf", (inst, def) => {
+    $ZodCheck.init(inst, def);
+    inst._zod.check = (payload) => {
+      if (typeof payload.value !== typeof def.value)
+        throw new Error("Cannot mix number and bigint in multiple_of check.");
+      const isMultiple = typeof payload.value === "bigint" ? def.value !== BigInt(0) && payload.value % def.value === BigInt(0) : floatSafeRemainder(payload.value, def.value) === 0;
+      if (isMultiple)
+        return;
+      payload.issues.push({
+        origin: typeof payload.value,
+        code: "not_multiple_of",
+        divisor: def.value,
+        input: payload.value,
+        inst,
+        continue: !def.abort
+      });
+    };
+  });
+  $ZodCheckNumberFormat = /* @__PURE__ */ $constructor("$ZodCheckNumberFormat", (inst, def) => {
+    $ZodCheck.init(inst, def);
+    def.format = def.format || "float64";
+    const isInt = def.format?.includes("int");
+    const origin = isInt ? "int" : "number";
+    const [minimum, maximum] = NUMBER_FORMAT_RANGES[def.format];
+    inst._zod.check = (payload) => {
+      const input = payload.value;
+      if (isInt) {
+        if (!Number.isInteger(input)) {
+          payload.issues.push({
+            expected: origin,
+            format: def.format,
+            code: "invalid_type",
+            continue: false,
+            input,
+            inst
+          });
+          return;
+        }
+        if (!Number.isSafeInteger(input)) {
+          if (input > 0) {
+            payload.issues.push({
+              input,
+              code: "too_big",
+              maximum: Number.MAX_SAFE_INTEGER,
+              note: "Integers must be within the safe integer range.",
+              inst,
+              origin,
+              inclusive: true,
+              continue: !def.abort
+            });
+          } else {
+            payload.issues.push({
+              input,
+              code: "too_small",
+              minimum: Number.MIN_SAFE_INTEGER,
+              note: "Integers must be within the safe integer range.",
+              inst,
+              origin,
+              inclusive: true,
+              continue: !def.abort
+            });
+          }
+          return;
+        }
+      }
+      if (input < minimum) {
+        payload.issues.push({
+          origin: "number",
+          input,
+          code: "too_small",
+          minimum,
+          inclusive: true,
+          inst,
+          continue: !def.abort
+        });
+      }
+      if (input > maximum) {
+        payload.issues.push({
+          origin: "number",
+          input,
+          code: "too_big",
+          maximum,
+          inclusive: true,
+          inst,
+          continue: !def.abort
+        });
+      }
+    };
+  });
+  $ZodCheckMaxLength = /* @__PURE__ */ $constructor("$ZodCheckMaxLength", (inst, def) => {
+    var _a;
+    $ZodCheck.init(inst, def);
+    (_a = inst._zod.def).when ?? (_a.when = _whenHasLength);
+    inst._zod.check = (payload) => {
+      const input = payload.value;
+      const units = input.length;
+      const length = typeof input === "string" && units > def.maximum ? codePointLength(input) : units;
+      if (length <= def.maximum)
+        return;
+      const origin = getLengthableOrigin(input);
+      payload.issues.push({
+        origin,
+        code: "too_big",
+        maximum: def.maximum,
+        inclusive: true,
+        input,
+        inst,
+        continue: !def.abort
+      });
+    };
+  });
+  $ZodCheckMinLength = /* @__PURE__ */ $constructor("$ZodCheckMinLength", (inst, def) => {
+    var _a;
+    $ZodCheck.init(inst, def);
+    (_a = inst._zod.def).when ?? (_a.when = _whenHasLength);
+    inst._zod.check = (payload) => {
+      const input = payload.value;
+      const units = input.length;
+      const length = typeof input === "string" && units >= def.minimum && units < def.minimum * 2 ? codePointLength(input) : units;
+      if (length >= def.minimum)
+        return;
+      const origin = getLengthableOrigin(input);
+      payload.issues.push({
+        origin,
+        code: "too_small",
+        minimum: def.minimum,
+        inclusive: true,
+        input,
+        inst,
+        continue: !def.abort
+      });
+    };
+  });
+  $ZodCheckLengthEquals = /* @__PURE__ */ $constructor("$ZodCheckLengthEquals", (inst, def) => {
+    var _a;
+    $ZodCheck.init(inst, def);
+    (_a = inst._zod.def).when ?? (_a.when = _whenHasLength);
+    inst._zod.check = (payload) => {
+      const input = payload.value;
+      const units = input.length;
+      const length = typeof input === "string" && units >= def.length && units <= def.length * 2 ? codePointLength(input) : units;
+      if (length === def.length)
+        return;
+      const origin = getLengthableOrigin(input);
+      const tooBig = length > def.length;
+      payload.issues.push({
+        origin,
+        ...tooBig ? { code: "too_big", maximum: def.length } : { code: "too_small", minimum: def.length },
+        inclusive: true,
+        exact: true,
+        input: payload.value,
+        inst,
+        continue: !def.abort
+      });
+    };
+  });
+  $ZodCheckStringFormat = /* @__PURE__ */ $constructor("$ZodCheckStringFormat", (inst, def) => {
+    var _a, _b;
+    $ZodCheck.init(inst, def);
+    if (def.pattern)
+      (_a = inst._zod).check ?? (_a.check = (payload) => {
+        def.pattern.lastIndex = 0;
+        if (def.pattern.test(payload.value))
+          return;
+        payload.issues.push({
+          origin: "string",
+          code: "invalid_format",
+          format: def.format,
+          input: payload.value,
+          ...def.pattern ? { pattern: def.pattern.toString() } : {},
+          inst,
+          continue: !def.abort
+        });
+      });
+    else
+      (_b = inst._zod).check ?? (_b.check = () => {});
+  });
+  $ZodCheckRegex = /* @__PURE__ */ $constructor("$ZodCheckRegex", (inst, def) => {
+    $ZodCheckStringFormat.init(inst, def);
+    inst._zod.check = (payload) => {
+      def.pattern.lastIndex = 0;
+      if (def.pattern.test(payload.value))
+        return;
+      payload.issues.push({
+        origin: "string",
+        code: "invalid_format",
+        format: "regex",
+        input: payload.value,
+        pattern: def.pattern.toString(),
+        inst,
+        continue: !def.abort
+      });
+    };
+  });
+  $ZodCheckLowerCase = /* @__PURE__ */ $constructor("$ZodCheckLowerCase", (inst, def) => {
+    def.pattern ?? (def.pattern = lowercase);
+    $ZodCheckStringFormat.init(inst, def);
+  });
+  $ZodCheckUpperCase = /* @__PURE__ */ $constructor("$ZodCheckUpperCase", (inst, def) => {
+    def.pattern ?? (def.pattern = uppercase);
+    $ZodCheckStringFormat.init(inst, def);
+  });
+  $ZodCheckIncludes = /* @__PURE__ */ $constructor("$ZodCheckIncludes", (inst, def) => {
+    $ZodCheck.init(inst, def);
+    const escapedRegex = escapeRegex(def.includes);
+    const pattern = new RegExp(typeof def.position === "number" ? `^.{${def.position},}${escapedRegex}` : escapedRegex);
+    def.pattern = pattern;
+    inst._zod.check = (payload) => {
+      if (payload.value.includes(def.includes, def.position))
+        return;
+      payload.issues.push({
+        origin: "string",
+        code: "invalid_format",
+        format: "includes",
+        includes: def.includes,
+        input: payload.value,
+        inst,
+        continue: !def.abort
+      });
+    };
+  });
+  $ZodCheckStartsWith = /* @__PURE__ */ $constructor("$ZodCheckStartsWith", (inst, def) => {
+    $ZodCheck.init(inst, def);
+    const pattern = new RegExp(`^${escapeRegex(def.prefix)}.*`);
+    def.pattern ?? (def.pattern = pattern);
+    inst._zod.check = (payload) => {
+      if (payload.value.startsWith(def.prefix))
+        return;
+      payload.issues.push({
+        origin: "string",
+        code: "invalid_format",
+        format: "starts_with",
+        prefix: def.prefix,
+        input: payload.value,
+        inst,
+        continue: !def.abort
+      });
+    };
+  });
+  $ZodCheckEndsWith = /* @__PURE__ */ $constructor("$ZodCheckEndsWith", (inst, def) => {
+    $ZodCheck.init(inst, def);
+    const pattern = new RegExp(`.*${escapeRegex(def.suffix)}$`);
+    def.pattern ?? (def.pattern = pattern);
+    inst._zod.check = (payload) => {
+      if (payload.value.endsWith(def.suffix))
+        return;
+      payload.issues.push({
+        origin: "string",
+        code: "invalid_format",
+        format: "ends_with",
+        suffix: def.suffix,
+        input: payload.value,
+        inst,
+        continue: !def.abort
+      });
+    };
+  });
+  $ZodCheckOverwrite = /* @__PURE__ */ $constructor("$ZodCheckOverwrite", (inst, def) => {
+    $ZodCheck.init(inst, def);
+    inst._zod.check = (payload) => {
+      payload.value = def.tx(payload.value);
+    };
+  });
+  version = {
+    major: 4,
+    minor: 6,
+    patch: 7
+  };
+  $ZodType = /* @__PURE__ */ $constructor("$ZodType", (inst, def) => {
+    var _a;
+    inst ?? (inst = {});
+    inst._zod.def = def;
+    inst._zod.bag = inst._zod.bag || {};
+    inst._zod.version = version;
+    const defChecks = inst._zod.def.checks;
+    const checks = inst._zod.traits.has("$ZodCheck") ? [inst, ...defChecks ?? []] : defChecks?.length ? [...defChecks] : [];
+    for (const ch of checks) {
+      for (const fn of ch._zod.onattach) {
+        fn(inst);
+      }
+    }
+    if (checks.length === 0) {
+      (_a = inst._zod).deferred ?? (_a.deferred = []);
+      inst._zod.deferred?.push(() => {
+        inst._zod.run = inst._zod.parse;
+      });
+    } else {
+      const runChecks = (payload, checks, ctx) => {
+        if (payload.memo)
+          return payload;
+        let isAborted = aborted(payload);
+        let asyncResult;
+        for (const ch of checks) {
+          if (ch._zod.def.when) {
+            if (explicitlyAborted(payload))
+              continue;
+            const shouldRun = ch._zod.def.when(payload);
+            if (!shouldRun)
+              continue;
+          } else if (isAborted) {
+            continue;
+          }
+          const currLen = payload.issues.length;
+          const _ = ch._zod.check(payload);
+          if (_ instanceof Promise && ctx?.async === false) {
+            throw new $ZodAsyncError;
+          }
+          if (asyncResult || _ instanceof Promise) {
+            asyncResult = (asyncResult ?? Promise.resolve()).then(async () => {
+              await _;
+              const nextLen = payload.issues.length;
+              if (nextLen === currLen)
+                return;
+              attachSchema(payload.issues, currLen, inst);
+              if (!isAborted)
+                isAborted = aborted(payload, currLen);
+            });
+          } else {
+            const nextLen = payload.issues.length;
+            if (nextLen === currLen)
+              continue;
+            attachSchema(payload.issues, currLen, inst);
+            if (!isAborted)
+              isAborted = aborted(payload, currLen);
+          }
+        }
+        if (asyncResult) {
+          return asyncResult.then(() => {
+            return payload;
+          });
+        }
+        return payload;
+      };
+      const handleCanaryResult = (canary, payload, ctx) => {
+        if (aborted(canary)) {
+          canary.aborted = true;
+          return canary;
+        }
+        const checkResult = runChecks(payload, checks, ctx);
+        if (checkResult instanceof Promise) {
+          if (ctx.async === false)
+            throw new $ZodAsyncError;
+          return checkResult.then((checkResult) => inst._zod.parse(checkResult, ctx));
+        }
+        return inst._zod.parse(checkResult, ctx);
+      };
+      inst._zod.run = (payload, ctx) => {
+        if (ctx.skipChecks) {
+          return inst._zod.parse(payload, ctx);
+        }
+        if (ctx.direction === "backward") {
+          const canary = inst._zod.parse({ value: payload.value, issues: [] }, { ...ctx, skipChecks: true });
+          if (canary instanceof Promise) {
+            return canary.then((canary) => {
+              return handleCanaryResult(canary, payload, ctx);
+            });
+          }
+          return handleCanaryResult(canary, payload, ctx);
+        }
+        const result = inst._zod.parse(payload, ctx);
+        if (result instanceof Promise) {
+          if (ctx.async === false)
+            throw new $ZodAsyncError;
+          return result.then((result) => runChecks(result, checks, ctx));
+        }
+        return runChecks(result, checks, ctx);
+      };
+    }
+  }, {
+    get "~standard"() {
+      return hide(this, "~standard", standardProps(this));
+    },
+    set "~standard"(value) {
+      own(this, "~standard", value);
+    }
+  });
+  $ZodString = /* @__PURE__ */ $constructor("$ZodString", (inst, def) => {
+    $ZodType.init(inst, def);
+    inst._zod.pattern = def.pattern ?? anyString;
+    inst._zod.parse = (payload, _) => {
+      if (def.coerce)
+        try {
+          payload.value = String(payload.value);
+        } catch (_) {}
+      if (typeof payload.value === "string")
+        return payload;
+      payload.issues.push({
+        expected: "string",
+        code: "invalid_type",
+        input: payload.value,
+        inst
+      });
+      return payload;
+    };
+  });
+  $ZodStringFormat = /* @__PURE__ */ $constructor("$ZodStringFormat", (inst, def) => {
+    $ZodCheckStringFormat.init(inst, def);
+    $ZodString.init(inst, def);
+  });
+  $ZodGUID = /* @__PURE__ */ $constructor("$ZodGUID", (inst, def) => {
+    def.pattern ?? (def.pattern = guid);
+    $ZodStringFormat.init(inst, def);
+  });
+  $ZodUUID = /* @__PURE__ */ $constructor("$ZodUUID", (inst, def) => {
+    if (def.version) {
+      const versionMap = {
+        v1: 1,
+        v2: 2,
+        v3: 3,
+        v4: 4,
+        v5: 5,
+        v6: 6,
+        v7: 7,
+        v8: 8
+      };
+      const v = versionMap[def.version];
+      if (v === undefined)
+        throw new Error(`Invalid UUID version: "${def.version}"`);
+      def.pattern ?? (def.pattern = uuid(v));
+    } else
+      def.pattern ?? (def.pattern = uuid());
+    $ZodStringFormat.init(inst, def);
+  });
+  $ZodEmail = /* @__PURE__ */ $constructor("$ZodEmail", (inst, def) => {
+    def.pattern ?? (def.pattern = email);
+    $ZodStringFormat.init(inst, def);
+  });
+  asciiTabOrNewline = /[\t\n\r]/g;
+  $ZodURL = /* @__PURE__ */ $constructor("$ZodURL", (inst, def) => {
+    $ZodStringFormat.init(inst, def);
+    inst._zod.check = (payload) => {
+      try {
+        const trimmed = payload.value.trim();
+        const url = validateURL(trimmed, def);
+        if (url === URL_BAD_FORMAT) {
+          payload.issues.push({
+            code: "invalid_format",
+            format: "url",
+            note: "Invalid URL format",
+            input: payload.value,
+            inst,
+            continue: !def.abort
+          });
+          return;
+        }
+        if (url === URL_UNPARSEABLE) {
+          payload.issues.push({
+            code: "invalid_format",
+            format: "url",
+            input: payload.value,
+            inst,
+            continue: !def.abort
+          });
+          return;
+        }
+        if (url === true) {
+          payload.value = stripTabAndNewline(trimmed);
+          return;
+        }
+        if (def.hostname && !urlHostnameOk(url, def.hostname)) {
+          payload.issues.push({
+            code: "invalid_format",
+            format: "url",
+            note: "Invalid hostname",
+            pattern: def.hostname.source,
+            input: payload.value,
+            inst,
+            continue: !def.abort
+          });
+        }
+        if (def.protocol && !urlProtocolOk(url, def.protocol)) {
+          payload.issues.push({
+            code: "invalid_format",
+            format: "url",
+            note: "Invalid protocol",
+            pattern: def.protocol.source,
+            input: payload.value,
+            inst,
+            continue: !def.abort
+          });
+        }
+        payload.value = def.normalize ? url.href : stripTabAndNewline(trimmed);
+        return;
+      } catch (_) {
+        payload.issues.push({
+          code: "invalid_format",
+          format: "url",
+          input: payload.value,
+          inst,
+          continue: !def.abort
+        });
+      }
+    };
+  });
+  $ZodEmoji = /* @__PURE__ */ $constructor("$ZodEmoji", (inst, def) => {
+    def.pattern ?? (def.pattern = emoji());
+    $ZodStringFormat.init(inst, def);
+  });
+  $ZodNanoID = /* @__PURE__ */ $constructor("$ZodNanoID", (inst, def) => {
+    if (def.length !== undefined && (!Number.isInteger(def.length) || def.length < 1))
+      throw new Error(`Invalid nanoid length: ${def.length}`);
+    def.pattern ?? (def.pattern = def.length === undefined ? nanoid : nanoidOfLength(def.length));
+    $ZodStringFormat.init(inst, def);
+  });
+  $ZodCUID = /* @__PURE__ */ $constructor("$ZodCUID", (inst, def) => {
+    def.pattern ?? (def.pattern = cuid);
+    $ZodStringFormat.init(inst, def);
+  });
+  $ZodCUID2 = /* @__PURE__ */ $constructor("$ZodCUID2", (inst, def) => {
+    def.pattern ?? (def.pattern = cuid2);
+    $ZodStringFormat.init(inst, def);
+  });
+  $ZodULID = /* @__PURE__ */ $constructor("$ZodULID", (inst, def) => {
+    def.pattern ?? (def.pattern = ulid);
+    $ZodStringFormat.init(inst, def);
+  });
+  $ZodXID = /* @__PURE__ */ $constructor("$ZodXID", (inst, def) => {
+    def.pattern ?? (def.pattern = xid);
+    $ZodStringFormat.init(inst, def);
+  });
+  $ZodKSUID = /* @__PURE__ */ $constructor("$ZodKSUID", (inst, def) => {
+    def.pattern ?? (def.pattern = ksuid);
+    $ZodStringFormat.init(inst, def);
+  });
+  $ZodISODateTime = /* @__PURE__ */ $constructor("$ZodISODateTime", (inst, def) => {
+    def.pattern ?? (def.pattern = datetime(def));
+    $ZodStringFormat.init(inst, def);
+  });
+  $ZodISODate = /* @__PURE__ */ $constructor("$ZodISODate", (inst, def) => {
+    def.pattern ?? (def.pattern = date);
+    $ZodStringFormat.init(inst, def);
+  });
+  $ZodISOTime = /* @__PURE__ */ $constructor("$ZodISOTime", (inst, def) => {
+    def.pattern ?? (def.pattern = time(def));
+    $ZodStringFormat.init(inst, def);
+  });
+  $ZodISODuration = /* @__PURE__ */ $constructor("$ZodISODuration", (inst, def) => {
+    def.pattern ?? (def.pattern = duration);
+    $ZodStringFormat.init(inst, def);
+  });
+  $ZodIPv4 = /* @__PURE__ */ $constructor("$ZodIPv4", (inst, def) => {
+    def.pattern ?? (def.pattern = ipv4);
+    $ZodStringFormat.init(inst, def);
+  });
+  ipv6Alphabet = /^[0-9a-fA-F:.]+$/;
+  $ZodIPv6 = /* @__PURE__ */ $constructor("$ZodIPv6", (inst, def) => {
+    def.pattern ?? (def.pattern = ipv6);
+    $ZodStringFormat.init(inst, def);
+    inst._zod.check = (payload) => {
+      if (!isValidIPv6(payload.value)) {
+        payload.issues.push({
+          code: "invalid_format",
+          format: "ipv6",
+          input: payload.value,
+          inst,
+          continue: !def.abort
+        });
+      }
+    };
+  });
+  $ZodCIDRv4 = /* @__PURE__ */ $constructor("$ZodCIDRv4", (inst, def) => {
+    def.pattern ?? (def.pattern = cidrv4);
+    $ZodStringFormat.init(inst, def);
+  });
+  $ZodCIDRv6 = /* @__PURE__ */ $constructor("$ZodCIDRv6", (inst, def) => {
+    def.pattern ?? (def.pattern = cidrv6);
+    $ZodStringFormat.init(inst, def);
+    inst._zod.check = (payload) => {
+      if (!isValidCIDRv6(payload.value)) {
+        payload.issues.push({
+          code: "invalid_format",
+          format: "cidrv6",
+          input: payload.value,
+          inst,
+          continue: !def.abort
+        });
+      }
+    };
+  });
+  base64Charset = /^[0-9a-zA-Z+/]*={0,2}$/;
+  $ZodBase64 = /* @__PURE__ */ $constructor("$ZodBase64", (inst, def) => {
+    def.pattern ?? (def.pattern = base64Charset);
+    $ZodStringFormat.init(inst, def);
+    inst._zod.check = (payload) => {
+      if (isValidBase64(payload.value))
+        return;
+      payload.issues.push({
+        code: "invalid_format",
+        format: "base64",
+        input: payload.value,
+        inst,
+        continue: !def.abort
+      });
+    };
+  });
+  base64urlCharset = /^[A-Za-z0-9_-]*$/;
+  $ZodBase64URL = /* @__PURE__ */ $constructor("$ZodBase64URL", (inst, def) => {
+    def.pattern ?? (def.pattern = base64urlCharset);
+    $ZodStringFormat.init(inst, def);
+    inst._zod.check = (payload) => {
+      if (isValidBase64URL(payload.value))
+        return;
+      payload.issues.push({
+        code: "invalid_format",
+        format: "base64url",
+        input: payload.value,
+        inst,
+        continue: !def.abort
+      });
+    };
+  });
+  $ZodE164 = /* @__PURE__ */ $constructor("$ZodE164", (inst, def) => {
+    def.pattern ?? (def.pattern = e164);
+    $ZodStringFormat.init(inst, def);
+  });
+  $ZodJWT = /* @__PURE__ */ $constructor("$ZodJWT", (inst, def) => {
+    $ZodStringFormat.init(inst, def);
+    inst._zod.check = (payload) => {
+      if (isValidJWT(payload.value, def.alg))
+        return;
+      payload.issues.push({
+        code: "invalid_format",
+        format: "jwt",
+        input: payload.value,
+        inst,
+        continue: !def.abort
+      });
+    };
+  });
+  $ZodNumber = /* @__PURE__ */ $constructor("$ZodNumber", (inst, def) => {
+    $ZodType.init(inst, def);
+    inst._zod.pattern = number2;
+    inst._zod.parse = (payload, _ctx) => {
+      if (def.coerce)
+        try {
+          payload.value = Number(payload.value);
+        } catch (_) {}
+      const input = payload.value;
+      if (typeof input === "number" && !Number.isNaN(input) && Number.isFinite(input)) {
+        return payload;
+      }
+      const received = typeof input === "number" ? Number.isNaN(input) ? "NaN" : !Number.isFinite(input) ? String(input) : undefined : undefined;
+      payload.issues.push({
+        expected: "number",
+        code: "invalid_type",
+        input,
+        inst,
+        ...received ? { received } : {}
+      });
+      return payload;
+    };
+  });
+  $ZodNumberFormat = /* @__PURE__ */ $constructor("$ZodNumberFormat", (inst, def) => {
+    $ZodCheckNumberFormat.init(inst, def);
+    $ZodNumber.init(inst, def);
+  });
+  $ZodUnknown = /* @__PURE__ */ $constructor("$ZodUnknown", (inst, def) => {
+    $ZodType.init(inst, def);
+    inst._zod.parse = (payload) => payload;
+  });
+  $ZodNever = /* @__PURE__ */ $constructor("$ZodNever", (inst, def) => {
+    $ZodType.init(inst, def);
+    inst._zod.parse = (payload, _ctx) => {
+      payload.issues.push({
+        expected: "never",
+        code: "invalid_type",
+        input: payload.value,
+        inst
+      });
+      return payload;
+    };
+  });
+  $ZodArray = /* @__PURE__ */ $constructor("$ZodArray", (inst, def) => {
+    $ZodType.init(inst, def);
+    const memo = globalConfig.memoizer;
+    memo?.attach(inst);
+    inst._zod.parse = (payload, ctx) => {
+      const input = payload.value;
+      if (!Array.isArray(input)) {
+        payload.issues.push({
+          expected: "array",
+          code: "invalid_type",
+          input,
+          inst
+        });
+        return payload;
+      }
+      payload.value = memo ? memo.alloc(inst, payload, Array(input.length), ctx) : Array(input.length);
+      const proms = [];
+      const abortEarly = ctx?.abortEarly;
+      for (let i = 0;i < input.length; i++) {
+        const item = input[i];
+        const result = def.element._zod.run({
+          value: item,
+          issues: []
+        }, ctx);
+        if (result instanceof Promise) {
+          proms.push(result.then((result) => handleArrayResult(result, payload, i)));
+        } else {
+          handleArrayResult(result, payload, i);
+          if (abortEarly && result.issues.length !== 0 && aborted(result))
+            break;
+        }
+      }
+      if (proms.length) {
+        return Promise.all(proms).then(() => payload);
+      }
+      return payload;
+    };
+    capSize(inst, arraySize);
+  });
+  NO_SYMBOL_KEYS = [];
+  $ZodObject = /* @__PURE__ */ $constructor("$ZodObject", (inst, def) => {
+    $ZodType.init(inst, def);
+    const desc = Object.getOwnPropertyDescriptor(def, "shape");
+    const sh = desc?.get ? desc.get.raw : def.shape ?? {};
+    if (sh) {
+      const get = () => {
+        const newSh = { ...sh };
+        Object.defineProperty(def, "shape", { value: newSh });
+        get.raw = newSh;
+        return newSh;
+      };
+      get.raw = sh;
+      Object.defineProperty(def, "shape", { get });
+    }
+    const _normalized = cached(() => normalizeDef(def));
+    defineLazyInternal(inst, "propValues", (zod) => {
+      const shape = zod.def.shape;
+      const propValues = {};
+      for (const key in shape) {
+        const field = shape[key]._zod;
+        if (field.values) {
+          if (!Object.prototype.hasOwnProperty.call(propValues, key)) {
+            assignProp(propValues, key, new Set);
+          }
+          for (const v of field.values)
+            propValues[key].add(v);
+          if (field.optin !== undefined)
+            propValues[key].add(undefined);
+        }
+      }
+      return propValues;
+    });
+    const isObject2 = isObject;
+    const catchall = def.catchall;
+    let value;
+    const memo = globalConfig.memoizer;
+    memo?.attach(inst);
+    inst._zod.parse = (payload, ctx) => {
+      value ?? (value = _normalized.value);
+      const input = payload.value;
+      if (!isObject2(input)) {
+        payload.issues.push({
+          expected: "object",
+          code: "invalid_type",
+          input,
+          inst
+        });
+        return payload;
+      }
+      payload.value = memo ? memo.alloc(inst, payload, {}, ctx) : {};
+      const proms = [];
+      const shape = value.shape;
+      const abortEarly = ctx?.abortEarly;
+      let seen = payload.issues.length;
+      for (const key of value.allKeys) {
+        if (abortEarly && payload.issues.length !== seen) {
+          if (aborted(payload, seen))
+            break;
+          seen = payload.issues.length;
+        }
+        if (key === "__proto__")
+          continue;
+        const el = shape[key];
+        const optin = el._zod.optin;
+        const optout = el._zod.optout;
+        const r = el._zod.run({ value: input[key], issues: [] }, ctx);
+        if (r instanceof Promise) {
+          proms.push(r.then((r) => handlePropertyResult(r, payload, key, input, optin, optout)));
+        } else {
+          handlePropertyResult(r, payload, key, input, optin, optout);
+        }
+      }
+      if (!catchall) {
+        return proms.length ? Promise.all(proms).then(() => payload) : payload;
+      }
+      return handleCatchall(proms, input, payload, ctx, _normalized.value, inst, abortEarly === true);
+    };
+  });
+  $ZodObjectJIT = /* @__PURE__ */ $constructor("$ZodObjectJIT", (inst, def) => {
+    $ZodObject.init(inst, def);
+    const superParse = inst._zod.parse;
+    const _normalized = cached(() => normalizeDef(def));
+    const memo = globalConfig.memoizer;
+    const generateFastpass = (shape) => {
+      const normalized = _normalized.value;
+      const syms = normalized.symbolKeys;
+      const doc = new Doc(["payload", "ctx"], { shape, inst, memo, syms });
+      const parseStr = (k) => `shape[${k}]._zod.run({ value: input[${k}], issues: [] }, ctx)`;
+      const prefixStr = (id, k) => `
+          let ${id}_ab = false;
+          for (let i = 0; i < ${id}.issues.length; i++) {
+            const iss = ${id}.issues[i];
+            iss.path = iss.path ? [${k}, ...iss.path] : [${k}];
+            payload.issues.push(iss);
+            if (iss.continue !== true) ${id}_ab = true;
+          }
+          if (${id}_ab && ctx && ctx.abortEarly) {
+            payload.value = newResult;
+            return payload;
+          }`;
+      doc.write(`const input = payload.value;`);
+      const ids = Object.create(null);
+      let counter = 0;
+      for (const key of normalized.allKeys) {
+        ids[key] = `key_${counter++}`;
+      }
+      doc.write(memo ? `const newResult = memo.alloc(inst, payload, {}, ctx);` : `const newResult = {};`);
+      for (const key of normalized.allKeys) {
+        if (key === "__proto__")
+          continue;
+        const id = ids[key];
+        const k = typeof key === "symbol" ? `syms[${syms.indexOf(key)}]` : esc(key);
+        const isPresent = `${k} in input`;
+        const schema = shape[key];
+        const optin = schema?._zod?.optin;
+        const isOptionalIn = optin !== undefined;
+        const isOptionalOut = schema?._zod?.optout === "optional";
+        doc.write(`const ${id} = ${parseStr(k)};`);
+        if (isOptionalIn && isOptionalOut) {
+          const assign = optin === "optional" ? `${id}_present` : `${id}.value !== undefined || ${id}_present`;
+          doc.write(`
+        const ${id}_present = ${isPresent};
+        if (!${id}.issues.length || ${id}_present) {
+          if (${id}.issues.length) {${prefixStr(id, k)}
+          }
+
+          if (${assign}) {
+            newResult[${k}] = ${id}.value;
+          }
+        }
+
+      `);
+        } else if (!isOptionalIn) {
+          doc.write(`
+        const ${id}_present = ${isPresent};
+        if (${id}.issues.length) {${prefixStr(id, k)}
+        }
+        if (!${id}_present && !${id}.issues.length) {
+          payload.issues.push({
+            code: "invalid_type",
+            expected: "nonoptional",
+            input: undefined,
+            path: [${k}]
+          });
+          if (ctx && ctx.abortEarly) {
+            payload.value = newResult;
+            return payload;
+          }
+        }
+
+        if (${id}_present) {
+          newResult[${k}] = ${id}.value;
+        }
+
+      `);
+        } else {
+          doc.write(`
+        if (${id}.issues.length) {${prefixStr(id, k)}
+        }
+      `);
+          if (optin === "defaulted") {
+            doc.write(`newResult[${k}] = ${id}.value;`);
+          } else {
+            doc.write(`
+        if (${id}.value !== undefined || ${isPresent}) {
+          newResult[${k}] = ${id}.value;
+        }
+      `);
+          }
+        }
+      }
+      doc.write(`payload.value = newResult;`);
+      doc.write(`return payload;`);
+      return doc.compile();
+    };
+    let fastpass;
+    const isObject2 = isObject;
+    const jit = !globalConfig.jitless;
+    const allowsEval2 = allowsEval;
+    const fastEnabled = jit && allowsEval2.value;
+    const catchall = def.catchall;
+    let value;
+    inst._zod.parse = (payload, ctx) => {
+      value ?? (value = _normalized.value);
+      const input = payload.value;
+      if (!isObject2(input)) {
+        payload.issues.push({
+          expected: "object",
+          code: "invalid_type",
+          input,
+          inst
+        });
+        return payload;
+      }
+      if (jit && fastEnabled && ctx?.async === false && ctx.jitless !== true) {
+        if (!fastpass)
+          fastpass = generateFastpass(def.shape);
+        payload = fastpass(payload, ctx);
+        if (!catchall)
+          return payload;
+        return handleCatchall([], input, payload, ctx, value, inst, ctx?.abortEarly === true);
+      }
+      return superParse(payload, ctx);
+    };
+  });
+  $ZodUnion = /* @__PURE__ */ $constructor("$ZodUnion", (inst, def) => {
+    $ZodType.init(inst, def);
+    defineLazyInternal(inst, "optin", (zod) => zod.def.options.some((o) => o._zod.optin === "defaulted") ? "defaulted" : zod.def.options.some((o) => o._zod.optin !== undefined) ? "optional" : undefined);
+    defineLazyInternal(inst, "optout", (zod) => zod.def.options.some((o) => o._zod.optout === "optional") ? "optional" : undefined);
+    defineLazyInternal(inst, "values", (zod) => {
+      if (zod.def.options.every((o) => o._zod.values)) {
+        return new Set(zod.def.options.flatMap((option) => Array.from(option._zod.values)));
+      }
+      return;
+    });
+    defineLazyInternal(inst, "pattern", (zod) => {
+      if (zod.def.options.every((o) => o._zod.pattern)) {
+        const patterns = zod.def.options.map((o) => o._zod.pattern);
+        return new RegExp(`^(${patterns.map((p) => cleanRegex(p.source)).join("|")})$`);
+      }
+      return;
+    });
+    const first = def.options.length === 1 ? def.options[0]._zod.run : null;
+    inst._zod.parse = (payload, ctx) => {
+      if (first) {
+        return first(payload, ctx);
+      }
+      let async = false;
+      const results = [];
+      for (const option of def.options) {
+        const result = option._zod.run({
+          value: payload.value,
+          issues: []
+        }, ctx);
+        if (result instanceof Promise) {
+          results.push(result);
+          async = true;
+        } else {
+          if (result.issues.length === 0)
+            return result;
+          results.push(result);
+        }
+      }
+      if (!async)
+        return handleUnionResults(results, payload, inst, ctx);
+      return Promise.all(results).then((results) => {
+        return handleUnionResults(results, payload, inst, ctx);
+      });
+    };
+  });
+  $ZodIntersection = /* @__PURE__ */ $constructor("$ZodIntersection", (inst, def) => {
+    $ZodType.init(inst, def);
+    inst._zod.parse = (payload, ctx) => {
+      const input = payload.value;
+      const left = def.left._zod.run({ value: input, issues: [] }, ctx);
+      const right = def.right._zod.run({ value: input, issues: [] }, ctx);
+      const async = left instanceof Promise || right instanceof Promise;
+      if (async) {
+        return Promise.all([left, right]).then(([left, right]) => {
+          return handleIntersectionResults(payload, left, right);
+        });
+      }
+      return handleIntersectionResults(payload, left, right);
+    };
+  });
+  $ZodEnum = /* @__PURE__ */ $constructor("$ZodEnum", (inst, def) => {
+    $ZodType.init(inst, def);
+    const values = getEnumValues(def.entries);
+    const valuesSet = new Set(values);
+    inst._zod.values = valuesSet;
+    defineLazyInternal(inst, "pattern", (zod) => {
+      const patternValues = getEnumValues(zod.def.entries).filter((k) => propertyKeyTypes.has(typeof k));
+      return new RegExp(patternValues.length ? `^(${patternValues.map((o) => escapeRegex(o.toString())).join("|")})$` : "^[^\\s\\S]$");
+    });
+    inst._zod.parse = (payload, _ctx) => {
+      const input = payload.value;
+      if (valuesSet.has(input)) {
+        return payload;
+      }
+      payload.issues.push({
+        code: "invalid_value",
+        values,
+        input,
+        inst
+      });
+      return payload;
+    };
+  });
+  $ZodLiteral = /* @__PURE__ */ $constructor("$ZodLiteral", (inst, def) => {
+    $ZodType.init(inst, def);
+    const values = new Set(def.values);
+    inst._zod.values = values;
+    defineLazyInternal(inst, "pattern", (zod) => {
+      const vals = zod.def.values;
+      return new RegExp(vals.length ? `^(${vals.map((o) => typeof o === "string" ? escapeRegex(o) : o ? escapeRegex(o.toString()) : String(o)).join("|")})$` : "^[^\\s\\S]$");
+    });
+    inst._zod.parse = (payload, _ctx) => {
+      const input = payload.value;
+      if (values.has(input)) {
+        return payload;
+      }
+      payload.issues.push({
+        code: "invalid_value",
+        values: def.values,
+        input,
+        inst
+      });
+      return payload;
+    };
+  });
+  $ZodTransform = /* @__PURE__ */ $constructor("$ZodTransform", (inst, def) => {
+    $ZodType.init(inst, def);
+    inst._zod.optin = "optional";
+    globalConfig.memoizer?.guard(inst);
+    inst._zod.parse = (payload, ctx) => {
+      if (ctx.direction === "backward") {
+        throw new $ZodEncodeError(inst.constructor.name);
+      }
+      const _out = def.transform(payload.value, payload);
+      if (ctx.async) {
+        const output = _out instanceof Promise ? _out : Promise.resolve(_out);
+        return output.then((output) => {
+          payload.value = output;
+          return payload;
+        });
+      }
+      if (_out instanceof Promise) {
+        throw new $ZodAsyncError;
+      }
+      payload.value = _out;
+      return payload;
+    };
+  });
+  $ZodOptional = /* @__PURE__ */ $constructor("$ZodOptional", (inst, def) => {
+    $ZodType.init(inst, def);
+    defineLazyInternal(inst, "optin", (zod) => zod.def.innerType._zod.optin === "defaulted" ? "defaulted" : "optional");
+    inst._zod.optout = "optional";
+    defineLazyInternal(inst, "values", (zod) => {
+      const values = zod.def.innerType._zod.values;
+      return values ? new Set([...values, undefined]) : undefined;
+    });
+    defineLazyInternal(inst, "pattern", (zod) => {
+      const pattern = zod.def.innerType._zod.pattern;
+      return pattern ? new RegExp(`^(${cleanRegex(pattern.source)})?$`) : undefined;
+    });
+    inst._zod.parse = (payload, ctx) => {
+      if (payload.value === undefined) {
+        if (def.innerType._zod.optin !== "defaulted")
+          return payload;
+        const result = def.innerType._zod.run({ value: payload.value, issues: [] }, ctx);
+        if (result instanceof Promise)
+          return result.then((result) => handleOptionalResult(payload, result));
+        return handleOptionalResult(payload, result);
+      }
+      return def.innerType._zod.run(payload, ctx);
+    };
+  });
+  $ZodExactOptional = /* @__PURE__ */ $constructor("$ZodExactOptional", (inst, def) => {
+    $ZodOptional.init(inst, def);
+    defineLazyInternal(inst, "values", (zod) => zod.def.innerType._zod.values);
+    defineLazyInternal(inst, "pattern", (zod) => zod.def.innerType._zod.pattern);
+    inst._zod.parse = (payload, ctx) => {
+      return def.innerType._zod.run(payload, ctx);
+    };
+  });
+  $ZodNullable = /* @__PURE__ */ $constructor("$ZodNullable", (inst, def) => {
+    $ZodType.init(inst, def);
+    defineLazyInternal(inst, "optin", (zod) => zod.def.innerType._zod.optin);
+    defineLazyInternal(inst, "optout", (zod) => zod.def.innerType._zod.optout);
+    defineLazyInternal(inst, "pattern", (zod) => {
+      const pattern = zod.def.innerType._zod.pattern;
+      return pattern ? new RegExp(`^(${cleanRegex(pattern.source)}|null)$`) : undefined;
+    });
+    defineLazyInternal(inst, "values", (zod) => {
+      return zod.def.innerType._zod.values ? new Set([...zod.def.innerType._zod.values, null]) : undefined;
+    });
+    inst._zod.parse = (payload, ctx) => {
+      if (payload.value === null)
+        return payload;
+      return def.innerType._zod.run(payload, ctx);
+    };
+  });
+  $ZodDefault = /* @__PURE__ */ $constructor("$ZodDefault", (inst, def) => {
+    $ZodType.init(inst, def);
+    inst._zod.optin = "defaulted";
+    defineLazyInternal(inst, "values", (zod) => zod.def.innerType._zod.values);
+    inst._zod.parse = (payload, ctx) => {
+      if (ctx.direction === "backward") {
+        return def.innerType._zod.run(payload, ctx);
+      }
+      if (payload.value === undefined) {
+        payload.value = def.defaultValue;
+        return payload;
+      }
+      const result = def.innerType._zod.run(payload, ctx);
+      if (result instanceof Promise) {
+        return result.then((result) => handleDefaultResult(result, def));
+      }
+      return handleDefaultResult(result, def);
+    };
+  });
+  $ZodPrefault = /* @__PURE__ */ $constructor("$ZodPrefault", (inst, def) => {
+    $ZodType.init(inst, def);
+    inst._zod.optin = "defaulted";
+    defineLazyInternal(inst, "values", (zod) => zod.def.innerType._zod.values);
+    inst._zod.parse = (payload, ctx) => {
+      if (ctx.direction === "backward") {
+        return def.innerType._zod.run(payload, ctx);
+      }
+      if (payload.value === undefined) {
+        payload.value = def.defaultValue;
+      }
+      return def.innerType._zod.run(payload, ctx);
+    };
+  });
+  $ZodNonOptional = /* @__PURE__ */ $constructor("$ZodNonOptional", (inst, def) => {
+    $ZodType.init(inst, def);
+    defineLazyInternal(inst, "values", (zod) => {
+      const v = zod.def.innerType._zod.values;
+      return v ? new Set([...v].filter((x) => x !== undefined)) : undefined;
+    });
+    inst._zod.parse = (payload, ctx) => {
+      const result = def.innerType._zod.run(payload, ctx);
+      if (result instanceof Promise) {
+        return result.then((result) => handleNonOptionalResult(result, inst));
+      }
+      return handleNonOptionalResult(result, inst);
+    };
+  });
+  $ZodCatch = /* @__PURE__ */ $constructor("$ZodCatch", (inst, def) => {
+    $ZodType.init(inst, def);
+    defineLazyInternal(inst, "optin", (zod) => zod.def.innerType._zod.optin === "defaulted" ? "defaulted" : "optional");
+    defineLazyInternal(inst, "optout", (zod) => zod.def.innerType._zod.optout);
+    defineLazyInternal(inst, "values", (zod) => zod.def.innerType._zod.values);
+    inst._zod.parse = (payload, ctx) => {
+      if (ctx.direction === "backward") {
+        return def.innerType._zod.run(payload, ctx);
+      }
+      const result = def.innerType._zod.run({ value: payload.value, issues: [] }, ctx);
+      if (result instanceof Promise) {
+        return result.then((result) => handleCatchResult(payload, result, def, ctx));
+      }
+      return handleCatchResult(payload, result, def, ctx);
+    };
+  });
+  $ZodPipe = /* @__PURE__ */ $constructor("$ZodPipe", (inst, def) => {
+    $ZodType.init(inst, def);
+    defineLazyInternal(inst, "values", (zod) => zod.def.in._zod.values);
+    defineLazyInternal(inst, "optin", (zod) => zod.def.in._zod.optin);
+    defineLazyInternal(inst, "optout", (zod) => zod.def.out._zod.optout);
+    defineLazyInternal(inst, "propValues", (zod) => zod.def.in._zod.propValues);
+    inst._zod.parse = (payload, ctx) => {
+      if (ctx.direction === "backward") {
+        const right = def.out._zod.run(payload, ctx);
+        if (right instanceof Promise) {
+          return right.then((right) => handlePipeResult(right, def.in, ctx));
+        }
+        return handlePipeResult(right, def.in, ctx);
+      }
+      const left = def.in._zod.run(payload, ctx);
+      if (left instanceof Promise) {
+        return left.then((left) => handlePipeResult(left, def.out, ctx));
+      }
+      return handlePipeResult(left, def.out, ctx);
+    };
+  });
+  $ZodReadonly = /* @__PURE__ */ $constructor("$ZodReadonly", (inst, def) => {
+    $ZodType.init(inst, def);
+    defineLazyInternal(inst, "propValues", (zod) => zod.def.innerType._zod.propValues);
+    defineLazyInternal(inst, "values", (zod) => zod.def.innerType._zod.values);
+    defineLazyInternal(inst, "optin", (zod) => zod.def.innerType?._zod?.optin);
+    defineLazyInternal(inst, "optout", (zod) => zod.def.innerType?._zod?.optout);
+    inst._zod.parse = (payload, ctx) => {
+      if (ctx.direction === "backward") {
+        return def.innerType._zod.run(payload, ctx);
+      }
+      const result = def.innerType._zod.run(payload, ctx);
+      if (result instanceof Promise) {
+        return result.then(handleReadonlyResult);
+      }
+      return handleReadonlyResult(result);
+    };
+  });
+  $ZodCustom = /* @__PURE__ */ $constructor("$ZodCustom", (inst, def) => {
+    $ZodCheck.init(inst, def);
+    $ZodType.init(inst, def);
+    inst._zod.parse = (payload, _) => {
+      return payload;
+    };
+    inst._zod.check = (payload) => {
+      const input = payload.value;
+      const r = def.fn(input);
+      if (r instanceof Promise) {
+        return r.then((r) => handleRefineResult(r, payload, input, inst));
+      }
+      handleRefineResult(r, payload, input, inst);
+      return;
+    };
+  });
+  $ZodCyclicError = class $ZodCyclicError extends Error {
+    constructor() {
+      super(`Cannot parse a reference cycle that closes through a transform`);
+      this.name = "ZodCyclicError";
+    }
+  };
+  NO_ISSUES = [];
+  recursive = /* @__PURE__ */ new WeakMap;
+  open = [];
+  memo = {
+    alloc(_inst, payload, empty) {
+      const bucket = handoff;
+      if (!bucket)
+        return empty;
+      handoff = undefined;
+      const entry = { value: empty, issues: null };
+      bucket.set(payload.value, entry);
+      open.push(entry);
+      return empty;
+    },
+    guard(inst) {
+      var _a;
+      (_a = inst._zod).deferred ?? (_a.deferred = []);
+      inst._zod.deferred.push(() => {
+        const base = inst._zod.parse;
+        const wrapped = (payload, ctx) => {
+          if (ctx.direction !== "backward" && isBackEdge(ctx, payload.value))
+            throw new $ZodCyclicError;
+          return base(payload, ctx);
+        };
+        inst._zod.parse = wrapped;
+        if (inst._zod.run === base)
+          inst._zod.run = wrapped;
+      });
+    },
+    attach(inst) {
+      var _a;
+      let isRecursiveInst;
+      let rechecked = false;
+      let lastCtx;
+      let lastBucket;
+      (_a = inst._zod).deferred ?? (_a.deferred = []);
+      inst._zod.deferred.push(() => {
+        const base = inst._zod.parse;
+        const wrapped = (payload, ctx) => {
+          if (isRecursiveInst === undefined) {
+            const walked = isRecursive(inst, new Set, false);
+            if (walked === NONE) {
+              inst._zod.parse = base;
+              if (inst._zod.run === wrapped)
+                inst._zod.run = base;
+              return base(payload, ctx);
+            }
+            if (walked === PROVEN || rechecked)
+              isRecursiveInst = true;
+            else
+              rechecked = true;
+          }
+          const input = payload.value;
+          if (!isRef(input))
+            return base(payload, ctx);
+          let state = ctx[STATE];
+          if (!state) {
+            state = { buckets: new WeakMap, backEdges: undefined };
+            ctx[STATE] = state;
+          }
+          let bucket;
+          if (lastCtx === ctx) {
+            bucket = lastBucket;
+          } else {
+            bucket = bucketFor(state, inst);
+            lastCtx = ctx;
+            lastBucket = bucket;
+          }
+          const hit = bucket.get(input);
+          if (hit) {
+            payload.value = hit.value;
+            if (hit.issues) {
+              if (hit.issues.length)
+                payload.issues.push(...cloneIssues(hit.issues));
+            } else {
+              payload.memo = true;
+              state.backEdges ?? (state.backEdges = new WeakSet);
+              state.backEdges.add(hit.value);
+            }
+            return payload;
+          }
+          handoff = bucket;
+          const depth = open.length;
+          const result = base(payload, ctx);
+          handoff = undefined;
+          const entry = open.length > depth ? open.pop() : undefined;
+          if (result instanceof Promise) {
+            return result.then((r) => {
+              if (entry)
+                entry.issues = r.issues.length ? cloneIssues(r.issues) : NO_ISSUES;
+              return r;
+            });
+          }
+          if (entry)
+            entry.issues = result.issues.length ? cloneIssues(result.issues) : NO_ISSUES;
+          return result;
+        };
+        inst._zod.parse = wrapped;
+        if (inst._zod.run === base)
+          inst._zod.run = wrapped;
+      });
+    }
+  };
+  (_a2 = globalThis).__zod_globalRegistry ?? (_a2.__zod_globalRegistry = registry());
+  globalRegistry = globalThis.__zod_globalRegistry;
+  FOLDABLE_KEYS = new Set(["type", "properties", "required", "additionalProperties"]);
+  UNION_KEYS = ["oneOf", "anyOf"];
+  contributors = {
+    greater_than: (agg, def) => narrowMin(agg, def.inclusive ? "minimum" : "exclusiveMinimum", def.value),
+    less_than: (agg, def) => narrowMax(agg, def.inclusive ? "maximum" : "exclusiveMaximum", def.value),
+    multiple_of: (agg, def) => addDivisor(agg, def.value),
+    number_format: formatContributor(NUMBER_FORMAT_RANGES),
+    bigint_format: formatContributor(BIGINT_FORMAT_RANGES),
+    min_length: minContributor,
+    max_length: maxContributor,
+    length_equals: (agg, def) => narrowBoth(agg, def.length),
+    min_size: minContributor,
+    max_size: maxContributor,
+    size_equals: (agg, def) => narrowBoth(agg, def.size),
+    string_format: (agg, def) => {
+      setFormat(agg, def.format);
+      if (def.pattern)
+        addPattern(agg, def.pattern);
+      if (def.format === "base64" || def.format === "base64url")
+        agg.contentEncoding = def.format;
+      if (def.local || def.precision === -1)
+        agg.laxFormat = true;
+    },
+    mime_type: (agg, def) => intersectMime(agg, def.mime)
+  };
+  formatMap = {
+    guid: "uuid",
+    url: "uri",
+    datetime: "date-time",
+    json_string: "json-string",
+    regex: ""
+  };
+  exactPatterns = new Map([
+    [base64Charset, base64],
+    [base64urlCharset, base64url]
+  ]);
+  pendingRecords = new WeakMap;
+  UNREPRESENTABLE_DEFAULT = Symbol();
+  _installedErrorProtos = /* @__PURE__ */ new WeakSet([Object.prototype, Error.prototype]);
+  ZodRealError = /* @__PURE__ */ $constructor("ZodError", initializer2, undefined, {
+    Parent: Error
+  });
+  parse2 = /* @__PURE__ */ _parse(ZodRealError);
+  parseAsync = /* @__PURE__ */ _parseAsync(ZodRealError);
+  safeParse = /* @__PURE__ */ _safeParse(ZodRealError);
+  safeParseAsync = /* @__PURE__ */ _safeParseAsync(ZodRealError);
+  encode = /* @__PURE__ */ _encode(ZodRealError);
+  decode = /* @__PURE__ */ _decode(ZodRealError);
+  encodeAsync = /* @__PURE__ */ _encodeAsync(ZodRealError);
+  decodeAsync = /* @__PURE__ */ _decodeAsync(ZodRealError);
+  safeEncode = /* @__PURE__ */ _safeEncode(ZodRealError);
+  safeDecode = /* @__PURE__ */ _safeDecode(ZodRealError);
+  safeEncodeAsync = /* @__PURE__ */ _safeEncodeAsync(ZodRealError);
+  safeDecodeAsync = /* @__PURE__ */ _safeDecodeAsync(ZodRealError);
+  ZodType = /* @__PURE__ */ $constructor("ZodType", (inst, def) => {
+    _ensureDefaultLocale();
+    $ZodType.init(inst, def);
+    inst.def = def;
+    inst.type = def.type;
+    return inst;
+  }, {
+    check(...chks) {
+      const def = this.def;
+      return this.clone(mergeDefs(def, {
+        checks: [
+          ...def.checks ?? [],
+          ...chks.map((ch) => typeof ch === "function" ? { _zod: { check: ch, def: { check: "custom" }, onattach: [] } } : ch)
+        ]
+      }), { parent: true });
+    },
+    with(...chks) {
+      return this.check(...chks);
+    },
+    clone(def, params) {
+      return clone(this, def, params);
+    },
+    brand() {
+      return this;
+    },
+    register(reg, meta) {
+      reg.add(this, meta);
+      return this;
+    },
+    refine(check, params) {
+      return this.check(refine(check, params));
+    },
+    superRefine(refinement, params) {
+      return this.check(superRefine(refinement, params));
+    },
+    overwrite(fn) {
+      return this.check(_overwrite(fn));
+    },
+    optional() {
+      return optional(this);
+    },
+    exactOptional() {
+      return exactOptional(this);
+    },
+    nullable() {
+      return nullable(this);
+    },
+    nullish() {
+      return optional(nullable(this));
+    },
+    nonoptional(params) {
+      return nonoptional(this, params);
+    },
+    array() {
+      return array(this);
+    },
+    or(arg) {
+      return union([this, arg]);
+    },
+    and(arg) {
+      return intersection(this, arg);
+    },
+    transform(tx) {
+      return pipe(this, transform(tx));
+    },
+    default(d) {
+      return _default(this, d);
+    },
+    prefault(d) {
+      return prefault(this, d);
+    },
+    catch(params) {
+      return _catch(this, params);
+    },
+    pipe(target) {
+      return pipe(this, target);
+    },
+    readonly() {
+      return readonly(this);
+    },
+    describe(description) {
+      const cl = this.clone();
+      globalRegistry.add(cl, { description });
+      return cl;
+    },
+    meta(...args) {
+      if (args.length === 0)
+        return globalRegistry.get(this);
+      const cl = this.clone();
+      globalRegistry.add(cl, args[0]);
+      return cl;
+    },
+    isOptional() {
+      return this.safeParse(undefined).success;
+    },
+    isNullable() {
+      return this.safeParse(null).success;
+    },
+    apply(fn, ...args) {
+      return args.length === 0 ? fn(this) : fn(this, ...args);
+    },
+    get "~standard"() {
+      return hide(this, "~standard", {
+        ...standardProps(this),
+        jsonSchema: {
+          input: createStandardJSONSchemaMethod(this, "input"),
+          output: createStandardJSONSchemaMethod(this, "output")
+        }
+      });
+    },
+    set "~standard"(value) {
+      own(this, "~standard", value);
+    },
+    parse: function _parse(data, params) {
+      return parse2(this, data, params, { callee: _parse });
+    },
+    parseAsync: async function _parseAsync(data, params) {
+      return await parseAsync(this, data, params, { callee: _parseAsync });
+    },
+    safeParse(data, params) {
+      return safeParse(this, data, params);
+    },
+    async safeParseAsync(data, params) {
+      return safeParseAsync(this, data, params);
+    },
+    get spa() {
+      return this?.safeParseAsync;
+    },
+    set spa(value) {
+      own(this, "spa", value);
+    },
+    validate(data, params) {
+      return validate(this, data, params);
+    },
+    validateAsync(data, params) {
+      return validateAsync(this, data, params);
+    },
+    encode: function _encode(data, params) {
+      return encode(this, data, params, { callee: _encode });
+    },
+    decode: function _decode(data, params) {
+      return decode(this, data, params, { callee: _decode });
+    },
+    encodeAsync: async function _encodeAsync(data, params) {
+      return await encodeAsync(this, data, params, { callee: _encodeAsync });
+    },
+    decodeAsync: async function _decodeAsync(data, params) {
+      return await decodeAsync(this, data, params, { callee: _decodeAsync });
+    },
+    safeEncode(data, params) {
+      return safeEncode(this, data, params);
+    },
+    safeDecode(data, params) {
+      return safeDecode(this, data, params);
+    },
+    async safeEncodeAsync(data, params) {
+      return safeEncodeAsync(this, data, params);
+    },
+    async safeDecodeAsync(data, params) {
+      return safeDecodeAsync(this, data, params);
+    },
+    toJSONSchema(params) {
+      return createToJSONSchemaMethod(this, {})(params);
+    },
+    get description() {
+      return globalRegistry.get(this)?.description;
+    },
+    get _def() {
+      return this._zod.def;
+    }
+  });
+  _ZodString = /* @__PURE__ */ $constructor("_ZodString", (inst, def) => {
+    $ZodString.init(inst, def);
+    ZodType.init(inst, def);
+    inst._zod.processJSONSchema = (ctx, json, params) => stringProcessor(inst, ctx, json, params);
+  }, /* @__PURE__ */ derived({
+    format: (inst) => aggregateChecks(inst).format ?? null,
+    minLength: (inst) => aggregateChecks(inst).minimum ?? null,
+    maxLength: (inst) => aggregateChecks(inst).maximum ?? null
+  }, {
+    regex(...args) {
+      return this.check(_regex(...args));
+    },
+    includes(...args) {
+      return this.check(_includes(...args));
+    },
+    startsWith(...args) {
+      return this.check(_startsWith(...args));
+    },
+    endsWith(...args) {
+      return this.check(_endsWith(...args));
+    },
+    min(...args) {
+      return this.check(_minLength(...args));
+    },
+    max(...args) {
+      return this.check(_maxLength(...args));
+    },
+    length(...args) {
+      return this.check(_length(...args));
+    },
+    nonempty(...args) {
+      return this.check(_minLength(1, ...args));
+    },
+    lowercase(params) {
+      return this.check(_lowercase(params));
+    },
+    uppercase(params) {
+      return this.check(_uppercase(params));
+    },
+    trim() {
+      return this.check(_trim());
+    },
+    normalize(...args) {
+      return this.check(_normalize(...args));
+    },
+    toLowerCase() {
+      return this.check(_toLowerCase());
+    },
+    toUpperCase() {
+      return this.check(_toUpperCase());
+    },
+    slugify() {
+      return this.check(_slugify());
+    }
+  }));
+  ZodString = /* @__PURE__ */ $constructor("ZodString", (inst, def) => {
+    $ZodString.init(inst, def);
+    _ZodString.init(inst, def);
+  }, {
+    email(params) {
+      return this.check(_email(ZodEmail, params));
+    },
+    url(params) {
+      return this.check(_url(ZodURL, params));
+    },
+    jwt(params) {
+      return this.check(_jwt(ZodJWT, params));
+    },
+    emoji(params) {
+      return this.check(_emoji2(ZodEmoji, params));
+    },
+    guid(params) {
+      return this.check(_guid(ZodGUID, params));
+    },
+    uuid(params) {
+      return this.check(_uuid(ZodUUID, params));
+    },
+    uuidv4(params) {
+      return this.check(_uuidv4(ZodUUID, params));
+    },
+    uuidv6(params) {
+      return this.check(_uuidv6(ZodUUID, params));
+    },
+    uuidv7(params) {
+      return this.check(_uuidv7(ZodUUID, params));
+    },
+    nanoid(params) {
+      return this.check(_nanoid(ZodNanoID, params));
+    },
+    cuid(params) {
+      return this.check(_cuid(ZodCUID, params));
+    },
+    cuid2(params) {
+      return this.check(_cuid2(ZodCUID2, params));
+    },
+    ulid(params) {
+      return this.check(_ulid(ZodULID, params));
+    },
+    base64(params) {
+      return this.check(_base64(ZodBase64, params));
+    },
+    base64url(params) {
+      return this.check(_base64url(ZodBase64URL, params));
+    },
+    xid(params) {
+      return this.check(_xid(ZodXID, params));
+    },
+    ksuid(params) {
+      return this.check(_ksuid(ZodKSUID, params));
+    },
+    ipv4(params) {
+      return this.check(_ipv4(ZodIPv4, params));
+    },
+    ipv6(params) {
+      return this.check(_ipv6(ZodIPv6, params));
+    },
+    cidrv4(params) {
+      return this.check(_cidrv4(ZodCIDRv4, params));
+    },
+    cidrv6(params) {
+      return this.check(_cidrv6(ZodCIDRv6, params));
+    },
+    e164(params) {
+      return this.check(_e164(ZodE164, params));
+    },
+    datetime(params) {
+      return this.check(_isoDateTime(ZodISODateTime, params));
+    },
+    date(params) {
+      return this.check(_isoDate(ZodISODate, params));
+    },
+    time(params) {
+      return this.check(_isoTime(ZodISOTime, params));
+    },
+    duration(params) {
+      return this.check(_isoDuration(ZodISODuration, params));
+    }
+  });
+  ZodStringFormat = /* @__PURE__ */ $constructor("ZodStringFormat", (inst, def) => {
+    $ZodStringFormat.init(inst, def);
+    _ZodString.init(inst, def);
+  });
+  ZodISODateTime = /* @__PURE__ */ $constructor("ZodISODateTime", (inst, def) => {
+    $ZodISODateTime.init(inst, def);
+    ZodStringFormat.init(inst, def);
+  });
+  ZodISODate = /* @__PURE__ */ $constructor("ZodISODate", (inst, def) => {
+    $ZodISODate.init(inst, def);
+    ZodStringFormat.init(inst, def);
+  });
+  ZodISOTime = /* @__PURE__ */ $constructor("ZodISOTime", (inst, def) => {
+    $ZodISOTime.init(inst, def);
+    ZodStringFormat.init(inst, def);
+  });
+  ZodISODuration = /* @__PURE__ */ $constructor("ZodISODuration", (inst, def) => {
+    $ZodISODuration.init(inst, def);
+    ZodStringFormat.init(inst, def);
+  });
+  ZodEmail = /* @__PURE__ */ $constructor("ZodEmail", (inst, def) => {
+    $ZodEmail.init(inst, def);
+    ZodStringFormat.init(inst, def);
+  });
+  ZodGUID = /* @__PURE__ */ $constructor("ZodGUID", (inst, def) => {
+    $ZodGUID.init(inst, def);
+    ZodStringFormat.init(inst, def);
+  });
+  ZodUUID = /* @__PURE__ */ $constructor("ZodUUID", (inst, def) => {
+    $ZodUUID.init(inst, def);
+    ZodStringFormat.init(inst, def);
+  });
+  ZodURL = /* @__PURE__ */ $constructor("ZodURL", (inst, def) => {
+    $ZodURL.init(inst, def);
+    ZodStringFormat.init(inst, def);
+  });
+  ZodEmoji = /* @__PURE__ */ $constructor("ZodEmoji", (inst, def) => {
+    $ZodEmoji.init(inst, def);
+    ZodStringFormat.init(inst, def);
+  });
+  ZodNanoID = /* @__PURE__ */ $constructor("ZodNanoID", (inst, def) => {
+    $ZodNanoID.init(inst, def);
+    ZodStringFormat.init(inst, def);
+  });
+  ZodCUID = /* @__PURE__ */ $constructor("ZodCUID", (inst, def) => {
+    $ZodCUID.init(inst, def);
+    ZodStringFormat.init(inst, def);
+  });
+  ZodCUID2 = /* @__PURE__ */ $constructor("ZodCUID2", (inst, def) => {
+    $ZodCUID2.init(inst, def);
+    ZodStringFormat.init(inst, def);
+  });
+  ZodULID = /* @__PURE__ */ $constructor("ZodULID", (inst, def) => {
+    $ZodULID.init(inst, def);
+    ZodStringFormat.init(inst, def);
+  });
+  ZodXID = /* @__PURE__ */ $constructor("ZodXID", (inst, def) => {
+    $ZodXID.init(inst, def);
+    ZodStringFormat.init(inst, def);
+  });
+  ZodKSUID = /* @__PURE__ */ $constructor("ZodKSUID", (inst, def) => {
+    $ZodKSUID.init(inst, def);
+    ZodStringFormat.init(inst, def);
+  });
+  ZodIPv4 = /* @__PURE__ */ $constructor("ZodIPv4", (inst, def) => {
+    $ZodIPv4.init(inst, def);
+    ZodStringFormat.init(inst, def);
+  });
+  ZodIPv6 = /* @__PURE__ */ $constructor("ZodIPv6", (inst, def) => {
+    $ZodIPv6.init(inst, def);
+    ZodStringFormat.init(inst, def);
+  });
+  ZodCIDRv4 = /* @__PURE__ */ $constructor("ZodCIDRv4", (inst, def) => {
+    $ZodCIDRv4.init(inst, def);
+    ZodStringFormat.init(inst, def);
+  });
+  ZodCIDRv6 = /* @__PURE__ */ $constructor("ZodCIDRv6", (inst, def) => {
+    $ZodCIDRv6.init(inst, def);
+    ZodStringFormat.init(inst, def);
+  });
+  ZodBase64 = /* @__PURE__ */ $constructor("ZodBase64", (inst, def) => {
+    $ZodBase64.init(inst, def);
+    ZodStringFormat.init(inst, def);
+  });
+  ZodBase64URL = /* @__PURE__ */ $constructor("ZodBase64URL", (inst, def) => {
+    $ZodBase64URL.init(inst, def);
+    ZodStringFormat.init(inst, def);
+  });
+  ZodE164 = /* @__PURE__ */ $constructor("ZodE164", (inst, def) => {
+    $ZodE164.init(inst, def);
+    ZodStringFormat.init(inst, def);
+  });
+  ZodJWT = /* @__PURE__ */ $constructor("ZodJWT", (inst, def) => {
+    $ZodJWT.init(inst, def);
+    ZodStringFormat.init(inst, def);
+  });
+  ZodNumber = /* @__PURE__ */ $constructor("ZodNumber", (inst, def) => {
+    $ZodNumber.init(inst, def);
+    ZodType.init(inst, def);
+    inst._zod.processJSONSchema = (ctx, json, params) => numberProcessor(inst, ctx, json, params);
+    inst.isFinite = true;
+  }, /* @__PURE__ */ derived({
+    minValue: (inst) => {
+      const { minimum, exclusiveMinimum } = aggregateChecks(inst);
+      return Math.max(minimum ?? Number.NEGATIVE_INFINITY, exclusiveMinimum ?? Number.NEGATIVE_INFINITY);
+    },
+    maxValue: (inst) => {
+      const { maximum, exclusiveMaximum } = aggregateChecks(inst);
+      return Math.min(maximum ?? Number.POSITIVE_INFINITY, exclusiveMaximum ?? Number.POSITIVE_INFINITY);
+    },
+    isInt: (inst) => {
+      const { isInt, multipleOf } = aggregateChecks(inst);
+      return !!isInt || !!multipleOf?.some(Number.isSafeInteger);
+    },
+    format: (inst) => aggregateChecks(inst).format ?? null
+  }, {
+    gt(value, params) {
+      return this.check(_gt(value, params));
+    },
+    gte(value, params) {
+      return this.check(_gte(value, params));
+    },
+    min(value, params) {
+      return this.check(_gte(value, params));
+    },
+    lt(value, params) {
+      return this.check(_lt(value, params));
+    },
+    lte(value, params) {
+      return this.check(_lte(value, params));
+    },
+    max(value, params) {
+      return this.check(_lte(value, params));
+    },
+    int(params) {
+      return this.check(int(params));
+    },
+    safe(params) {
+      return this.check(int(params));
+    },
+    positive(params) {
+      return this.check(_gt(0, params));
+    },
+    nonnegative(params) {
+      return this.check(_gte(0, params));
+    },
+    negative(params) {
+      return this.check(_lt(0, params));
+    },
+    nonpositive(params) {
+      return this.check(_lte(0, params));
+    },
+    multipleOf(value, params) {
+      return this.check(_multipleOf(value, params));
+    },
+    step(value, params) {
+      return this.check(_multipleOf(value, params));
+    },
+    finite() {
+      return this;
+    }
+  }));
+  ZodNumberFormat = /* @__PURE__ */ $constructor("ZodNumberFormat", (inst, def) => {
+    $ZodNumberFormat.init(inst, def);
+    ZodNumber.init(inst, def);
+  });
+  ZodUnknown = /* @__PURE__ */ $constructor("ZodUnknown", (inst, def) => {
+    $ZodUnknown.init(inst, def);
+    ZodType.init(inst, def);
+    inst._zod.processJSONSchema = (ctx, json, params) => unknownProcessor(inst, ctx, json, params);
+  });
+  ZodNever = /* @__PURE__ */ $constructor("ZodNever", (inst, def) => {
+    $ZodNever.init(inst, def);
+    ZodType.init(inst, def);
+    inst._zod.processJSONSchema = (ctx, json, params) => neverProcessor(inst, ctx, json, params);
+  });
+  ZodArray = /* @__PURE__ */ $constructor("ZodArray", (inst, def) => {
+    _ensureDefaultMemoizer();
+    $ZodArray.init(inst, def);
+    ZodType.init(inst, def);
+    inst._zod.processJSONSchema = (ctx, json, params) => arrayProcessor(inst, ctx, json, params);
+    inst.element = def.element;
+  }, {
+    min(n, params) {
+      return this.check(_minLength(n, params));
+    },
+    nonempty(params) {
+      return this.check(_minLength(1, params));
+    },
+    max(n, params) {
+      return this.check(_maxLength(n, params));
+    },
+    length(n, params) {
+      return this.check(_length(n, params));
+    },
+    unwrap() {
+      return this.element;
+    }
+  });
+  ZodObject = /* @__PURE__ */ $constructor("ZodObject", (inst, def) => {
+    _ensureDefaultMemoizer();
+    $ZodObjectJIT.init(inst, def);
+    ZodType.init(inst, def);
+    inst._zod.processJSONSchema = (ctx, json, params) => objectProcessor(inst, ctx, json, params);
+    installLazyProp(inst, "shape", (self) => self._zod.def.shape, false);
+  }, {
+    keyof() {
+      return _enum(Object.keys(this._zod.def.shape));
+    },
+    catchall(catchall) {
+      return this.clone(mergeDefs(this._zod.def, { catchall }));
+    },
+    passthrough() {
+      return this.clone(mergeDefs(this._zod.def, { catchall: unknown() }));
+    },
+    loose() {
+      return this.clone(mergeDefs(this._zod.def, { catchall: unknown() }));
+    },
+    strict() {
+      return this.clone(mergeDefs(this._zod.def, { catchall: never() }));
+    },
+    strip() {
+      return this.clone(mergeDefs(this._zod.def, { catchall: undefined }));
+    },
+    extend(incoming) {
+      return extend(this, incoming);
+    },
+    safeExtend(incoming) {
+      return safeExtend(this, incoming);
+    },
+    merge(other) {
+      return merge(this, other);
+    },
+    pick(mask) {
+      return pick(this, mask);
+    },
+    omit(mask) {
+      return omit(this, mask);
+    },
+    partial(...args) {
+      return partial(ZodOptional, this, args[0]);
+    },
+    exactPartial(...args) {
+      return partial(ZodExactOptional, this, args[0], "exactPartial");
+    },
+    required(...args) {
+      return required(ZodNonOptional, this, args[0]);
+    }
+  });
+  ZodUnion = /* @__PURE__ */ $constructor("ZodUnion", (inst, def) => {
+    $ZodUnion.init(inst, def);
+    ZodType.init(inst, def);
+    inst._zod.processJSONSchema = (ctx, json, params) => unionProcessor(inst, ctx, json, params);
+    inst.options = def.options;
+  });
+  ZodIntersection = /* @__PURE__ */ $constructor("ZodIntersection", (inst, def) => {
+    $ZodIntersection.init(inst, def);
+    ZodType.init(inst, def);
+    inst._zod.processJSONSchema = (ctx, json, params) => intersectionProcessor(inst, ctx, json, params);
+  });
+  ZodEnum = /* @__PURE__ */ $constructor("ZodEnum", (inst, def) => {
+    $ZodEnum.init(inst, def);
+    ZodType.init(inst, def);
+    inst._zod.processJSONSchema = (ctx, json, params) => enumProcessor(inst, ctx, json, params);
+    inst.enum = def.entries;
+    inst.options = [...inst._zod.values];
+    const keys = new Set(Object.keys(def.entries));
+    inst.extract = (values, params) => {
+      const newEntries = {};
+      for (const value of values) {
+        if (keys.has(value)) {
+          newEntries[value] = def.entries[value];
+        } else
+          throw new Error(`Key ${value} not found in enum`);
+      }
+      return new ZodEnum({
+        ...def,
+        checks: [],
+        ...normalizeParams(params),
+        entries: newEntries
+      });
+    };
+    inst.exclude = (values, params) => {
+      const newEntries = { ...def.entries };
+      for (const value of values) {
+        if (keys.has(value)) {
+          delete newEntries[value];
+        } else
+          throw new Error(`Key ${value} not found in enum`);
+      }
+      return new ZodEnum({
+        ...def,
+        checks: [],
+        ...normalizeParams(params),
+        entries: newEntries
+      });
+    };
+  });
+  ZodLiteral = /* @__PURE__ */ $constructor("ZodLiteral", (inst, def) => {
+    $ZodLiteral.init(inst, def);
+    ZodType.init(inst, def);
+    inst._zod.processJSONSchema = (ctx, json, params) => literalProcessor(inst, ctx, json, params);
+    inst.values = new Set(def.values);
+    Object.defineProperty(inst, "value", {
+      get() {
+        if (def.values.length > 1) {
+          throw new Error("This schema contains multiple valid literal values. Use `.values` instead.");
+        }
+        return def.values[0];
+      }
+    });
+  });
+  ZodTransform = /* @__PURE__ */ $constructor("ZodTransform", (inst, def) => {
+    _ensureDefaultMemoizer();
+    $ZodTransform.init(inst, def);
+    ZodType.init(inst, def);
+    inst._zod.processJSONSchema = (ctx, json, params) => transformProcessor(inst, ctx, json, params);
+    inst._zod.parse = (payload, _ctx) => {
+      if (_ctx.direction === "backward") {
+        throw new $ZodEncodeError(inst.constructor.name);
+      }
+      payload.addIssue = (issue2) => {
+        if (typeof issue2 === "string") {
+          payload.issues.push(issue(issue2, payload.value, def));
+        } else {
+          const _issue = issue2;
+          if (_issue.fatal)
+            _issue.continue = false;
+          _issue.code ?? (_issue.code = "custom");
+          if (!("input" in _issue))
+            _issue.input = payload.value;
+          _issue.inst ?? (_issue.inst = inst);
+          payload.issues.push(issue(_issue));
+        }
+      };
+      const output = def.transform(payload.value, payload);
+      if (output instanceof Promise) {
+        return output.then((output) => {
+          payload.value = output;
+          return payload;
+        });
+      }
+      payload.value = output;
+      return payload;
+    };
+  });
+  ZodOptional = /* @__PURE__ */ $constructor("ZodOptional", (inst, def) => {
+    $ZodOptional.init(inst, def);
+    ZodType.init(inst, def);
+    inst._zod.processJSONSchema = (ctx, json, params) => optionalProcessor(inst, ctx, json, params);
+    inst.unwrap = () => inst._zod.def.innerType;
+  });
+  ZodExactOptional = /* @__PURE__ */ $constructor("ZodExactOptional", (inst, def) => {
+    $ZodExactOptional.init(inst, def);
+    ZodType.init(inst, def);
+    inst._zod.processJSONSchema = (ctx, json, params) => optionalProcessor(inst, ctx, json, params);
+    inst.unwrap = () => inst._zod.def.innerType;
+  });
+  ZodNullable = /* @__PURE__ */ $constructor("ZodNullable", (inst, def) => {
+    $ZodNullable.init(inst, def);
+    ZodType.init(inst, def);
+    inst._zod.processJSONSchema = (ctx, json, params) => nullableProcessor(inst, ctx, json, params);
+    inst.unwrap = () => inst._zod.def.innerType;
+  });
+  ZodDefault = /* @__PURE__ */ $constructor("ZodDefault", (inst, def) => {
+    $ZodDefault.init(inst, def);
+    ZodType.init(inst, def);
+    inst._zod.processJSONSchema = (ctx, json, params) => defaultProcessor(inst, ctx, json, params);
+    inst.unwrap = () => inst._zod.def.innerType;
+    inst.removeDefault = inst.unwrap;
+  });
+  ZodPrefault = /* @__PURE__ */ $constructor("ZodPrefault", (inst, def) => {
+    $ZodPrefault.init(inst, def);
+    ZodType.init(inst, def);
+    inst._zod.processJSONSchema = (ctx, json, params) => prefaultProcessor(inst, ctx, json, params);
+    inst.unwrap = () => inst._zod.def.innerType;
+  });
+  ZodNonOptional = /* @__PURE__ */ $constructor("ZodNonOptional", (inst, def) => {
+    $ZodNonOptional.init(inst, def);
+    ZodType.init(inst, def);
+    inst._zod.processJSONSchema = (ctx, json, params) => nonoptionalProcessor(inst, ctx, json, params);
+    inst.unwrap = () => inst._zod.def.innerType;
+  });
+  ZodCatch = /* @__PURE__ */ $constructor("ZodCatch", (inst, def) => {
+    $ZodCatch.init(inst, def);
+    ZodType.init(inst, def);
+    inst._zod.processJSONSchema = (ctx, json, params) => catchProcessor(inst, ctx, json, params);
+    inst.unwrap = () => inst._zod.def.innerType;
+    inst.removeCatch = inst.unwrap;
+  });
+  ZodPipe = /* @__PURE__ */ $constructor("ZodPipe", (inst, def) => {
+    $ZodPipe.init(inst, def);
+    ZodType.init(inst, def);
+    inst._zod.processJSONSchema = (ctx, json, params) => pipeProcessor(inst, ctx, json, params);
+    inst.in = def.in;
+    inst.out = def.out;
+  });
+  ZodReadonly = /* @__PURE__ */ $constructor("ZodReadonly", (inst, def) => {
+    $ZodReadonly.init(inst, def);
+    ZodType.init(inst, def);
+    inst._zod.processJSONSchema = (ctx, json, params) => readonlyProcessor(inst, ctx, json, params);
+    inst.unwrap = () => inst._zod.def.innerType;
+  });
+  ZodCustom = /* @__PURE__ */ $constructor("ZodCustom", (inst, def) => {
+    $ZodCustom.init(inst, def);
+    ZodType.init(inst, def);
+    inst._zod.processJSONSchema = (ctx, json, params) => customProcessor(inst, ctx, json, params);
+  });
+  StoreError2 = class StoreError2 extends Error {
+    code;
+    details;
+    constructor(code, message, details) {
+      super(`[${code}] ${message}`);
+      this.name = "StoreError";
+      this.code = code;
+      if (details !== undefined)
+        this.details = details;
+    }
+  };
+  ExecutionError2 = class ExecutionError2 extends Error {
+    code;
+    details;
+    constructor(code, message, details) {
+      super(`[${code}] ${message}`);
+      this.name = "ExecutionError";
+      this.code = code;
+      this.details = details;
+    }
+  };
+  WORKFLOW_LIFECYCLE_STATUSES2 = ["running", "paused", "completed", "failed", "stopped"];
+  WORKFLOW_TERMINAL_STATUSES2 = ["completed", "failed", "stopped"];
+  WORKFLOW_LIFECYCLE_TYPES2 = ["plan", "iteration"];
+  WORKFLOW_DELIVERY_KINDS2 = ["development", "verification/report-only"];
+  WORKFLOW_COMPOUND_OUTCOMES2 = ["created", "updated", "skipped"];
+  LEASE_DATE_PART = String.raw`\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])`;
+  LEASE_RFC3339_Z_RE = new RegExp(String.raw`^${LEASE_DATE_PART}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$`);
+  LEASE_DATE_ONLY_RE = new RegExp(String.raw`^${LEASE_DATE_PART}$`);
+  PLAN_STATUSES = ["Todo", "InProgress", "InReview", "Blocked", "Done"];
+  ISSUE_KINDS2 = ["bug", "risk", "improvement", "request", "decision", "review-obligation"];
+  ISSUE_SEVERITIES2 = ["critical", "high", "medium", "low", "nit"];
+  TERMINAL_DISPOSITIONS2 = ["resolved", "waived", "duplicate", "superseded", "obsolete"];
+  ISSUE_DISPOSITIONS2 = ["open", ...TERMINAL_DISPOSITIONS2];
+  ISSUE_RELATIONS2 = ["related", "blocks", "duplicate-of", "superseded-by"];
+  ISSUE_PROVENANCE_KINDS2 = ["plan", "iteration", "pr", "report"];
+  ISSUE_PAYLOAD_SCHEMAS2 = {
+    CaptureInput: {
+      projectId: { required: true, type: "string", description: "Project identifier", nonblankWhenPresent: true },
+      title: { required: true, type: "string", description: "Finding title", nonblankWhenPresent: true },
+      kind: { required: true, type: "string", description: "Issue kind", values: ISSUE_KINDS2 },
+      severity: { required: true, type: "string", description: "Severity", values: ISSUE_SEVERITIES2 },
+      impact: { required: true, type: "string", description: "User or system impact", nonblankWhenPresent: true },
+      acceptance: { required: true, type: "string", description: "Acceptance condition", nonblankWhenPresent: true },
+      owner: { required: false, type: "string", description: "Optional owner" },
+      sourceIdentity: { required: true, type: "string", description: "Stable source identity", nonblankWhenPresent: true },
+      rootCauseKey: { required: true, type: "string", description: "Semantic root-cause key; not unknown or ?", nonblankWhenPresent: true },
+      acceptanceKey: { required: true, type: "string", description: "Semantic acceptance key; not unknown or ?", nonblankWhenPresent: true },
+      occurrenceKey: { required: true, type: "string", description: "Unique observation key", nonblankWhenPresent: true },
+      sourceKind: { required: true, type: "string", description: "Source category", nonblankWhenPresent: true },
+      location: { required: true, type: "string", description: "Source location", nonblankWhenPresent: true },
+      observedBehavior: { required: true, type: "string", description: "Observed behavior", nonblankWhenPresent: true },
+      evidence: { required: true, type: "string[]", description: "Evidence strings" },
+      discoveredAt: { required: true, type: "string", description: "Observation timestamp", nonblankWhenPresent: true }
+    },
+    OccurrenceInput: {
+      sourceIdentity: { required: true, type: "string", description: "Stable source identity", nonblankWhenPresent: true },
+      rootCauseKey: { required: true, type: "string", description: "Semantic root-cause key; not unknown or ?", nonblankWhenPresent: true },
+      acceptanceKey: { required: true, type: "string", description: "Semantic acceptance key; not unknown or ?", nonblankWhenPresent: true },
+      occurrenceKey: { required: true, type: "string", description: "Unique observation key", nonblankWhenPresent: true },
+      sourceKind: { required: true, type: "string", description: "Source category", nonblankWhenPresent: true },
+      location: { required: true, type: "string", description: "Source location", nonblankWhenPresent: true },
+      observedBehavior: { required: true, type: "string", description: "Observed behavior", nonblankWhenPresent: true },
+      evidence: { required: true, type: "string[]", description: "Evidence strings" },
+      discoveredAt: { required: true, type: "string", description: "Observation timestamp", nonblankWhenPresent: true }
+    },
+    IssueTriage: {
+      reason: { required: true, type: "string", description: "Reason for triage change", nonblankWhenPresent: true },
+      kind: { required: false, type: "string", description: "Replacement issue kind", values: ISSUE_KINDS2 },
+      severity: { required: false, type: "string", description: "Replacement severity", values: ISSUE_SEVERITIES2 },
+      title: { required: false, type: "string", description: "Corrected finding title; nonblank when supplied", nonblankWhenPresent: true },
+      impact: { required: false, type: "string", description: "Updated impact; nonblank when supplied", nonblankWhenPresent: true },
+      acceptance: { required: false, type: "string", description: "Updated acceptance condition; nonblank when supplied", nonblankWhenPresent: true },
+      owner: { required: false, type: "string | null", description: "Updated owner, or null to clear", nullable: true }
+    },
+    ClosureEvidence: {
+      reason: { required: true, type: "string", description: "Reason for closure", nonblankWhenPresent: true },
+      references: {
+        required: false,
+        requiredWhen: ["resolved", "obsolete"],
+        type: "string[]",
+        description: "Acceptance (resolved) or removal (obsolete) evidence references; at least one nonblank when required",
+        minItems: 1,
+        atLeastOneNonblank: true
+      },
+      scope: { required: false, requiredWhen: ["waived"], type: "string", description: "Named closure scope; required for waived closure", nonblankWhenPresent: true },
+      canonicalIssueId: {
+        required: false,
+        requiredWhen: ["duplicate", "superseded"],
+        forbiddenWhen: ["obsolete"],
+        type: "string",
+        description: "Canonical issue for duplicate/superseded; required and nonblank there, refused for obsolete",
+        nonblankWhenPresent: true,
+        nullable: true
+      },
+      alignmentRef: {
+        required: false,
+        requiredWhen: ["resolved", "waived"],
+        type: "string",
+        description: "Authority alignment reference; required for resolved/waived closure",
+        nonblankWhenPresent: true
+      }
+    },
+    IssueReopen: {
+      reason: { required: true, type: "string", description: "Reason for reopening; nonblank", nonblankWhenPresent: true }
+    },
+    IssueMove: {
+      projectId: {
+        required: true,
+        type: "string",
+        description: "Target project; must be a registered collaboration project",
+        nonblankWhenPresent: true
+      },
+      reason: { required: true, type: "string", description: "Reason for moving the issue; nonblank", nonblankWhenPresent: true }
+    },
+    MilestoneAssignment: {
+      projectId: { required: true, type: "string", description: "Project that holds the issue", nonblankWhenPresent: true },
+      milestoneId: { required: true, type: "string | null", description: "Milestone to assign, or null to clear", nullable: true, nonblankWhenPresent: true },
+      reason: { required: true, type: "string", description: "Reason for the assignment or clearing", nonblankWhenPresent: true }
+    },
+    IssueLink: {
+      oneOf: [
+        {
+          relation: { required: true, type: "string", description: "Issue relation", values: ISSUE_RELATIONS2 },
+          issueId: { required: true, type: "string", description: "Target issue id", nonblankWhenPresent: true, trim: true }
+        },
+        {
+          kind: { required: true, type: "string", description: "Provenance kind", values: ISSUE_PROVENANCE_KINDS2 },
+          target: { required: true, type: "string", description: "Provenance target", nonblankWhenPresent: true, trim: true }
+        }
+      ]
+    },
+    PlanProgress: {
+      status: { required: true, type: "string", description: "Progress state", values: ["InProgress", "InReview", "Blocked"] },
+      summary: { required: true, type: "string", description: "Current progress or blocker summary" },
+      evidence_paths: {
+        required: true,
+        type: "string[]",
+        description: "Canonical absolute artifact paths for this plan",
+        itemsNonblank: true
+      },
+      track_branches: {
+        required: false,
+        type: "string[]",
+        description: "Reported L2 track branches",
+        itemsNonblank: true
+      }
+    }
+  };
+  ISSUE_ACTIONS2 = {
+    add: { payload: "CaptureInput", read: false, cas: false, disposition: null },
+    list: { payload: null, read: true, cas: false, disposition: null },
+    show: { payload: null, read: true, cas: false, disposition: null },
+    occurrence: { payload: "OccurrenceInput", read: false, cas: false, disposition: null },
+    triage: { payload: "IssueTriage", read: false, cas: true, disposition: null },
+    close: { payload: "ClosureEvidence", read: false, cas: true, disposition: "resolved" },
+    reopen: { payload: "IssueReopen", read: false, cas: true, disposition: null },
+    move: { payload: "IssueMove", read: false, cas: true, disposition: null },
+    waive: { payload: "ClosureEvidence", read: false, cas: true, disposition: "waived" },
+    duplicate: { payload: "ClosureEvidence", read: false, cas: true, disposition: "duplicate" },
+    supersede: { payload: "ClosureEvidence", read: false, cas: true, disposition: "superseded" },
+    link: { payload: "IssueLink", read: false, cas: true, disposition: null },
+    export: { payload: null, read: true, cas: false, disposition: null }
+  };
+  ISSUE_ACTION_NAMES2 = Object.keys(ISSUE_ACTIONS2);
+  OBSOLETE_RECOVERY = "Run `mstar issue close --id <id> --disposition obsolete --file <closure-evidence.json> --actor project-manager " + "--expect <revision>` with a nonblank reason and at least one removal reference in references: the traceable " + "removal commit for the named subject plus the check that its symbol/path has no replacement caller at the " + "execution HEAD.";
+  revisionSchema = number().int().nonnegative();
+  batchIdSchema = string().min(1);
+  expectStoreSchema = revisionSchema.optional().describe("The collaboration store revision the batch was planned against. Required when the manifest contains a move or assign-milestone operation, and CAS-checked whenever supplied.");
+  addOperation = object({ op: literal("add"), capture: issuePayloadSchema2("CaptureInput") });
+  occurrenceOperation = object({
+    op: literal("occurrence"),
+    id: batchIdSchema,
+    occurrence: issuePayloadSchema2("OccurrenceInput"),
+    expect: revisionSchema.optional()
+  });
+  triageOperation = object({
+    op: literal("triage"),
+    id: batchIdSchema,
+    triage: issuePayloadSchema2("IssueTriage"),
+    expect: revisionSchema
+  });
+  reopenOperation = issuePayloadSchema2("IssueReopen").extend({
+    op: literal("reopen"),
+    id: batchIdSchema,
+    expect: revisionSchema
+  });
+  moveOperation = issuePayloadSchema2("IssueMove").extend({
+    op: literal("move"),
+    id: batchIdSchema,
+    expect: revisionSchema
+  });
+  linkOperation = object({
+    op: literal("link"),
+    id: batchIdSchema,
+    link: issuePayloadSchema2("IssueLink"),
+    expect: revisionSchema
+  });
+  assignMilestoneOperation = issuePayloadSchema2("MilestoneAssignment").extend({
+    op: literal("assign-milestone"),
+    id: batchIdSchema,
+    expect: revisionSchema
+  });
+  closeOperations = TERMINAL_DISPOSITIONS2.map((disposition) => strictObject({
+    op: literal("close"),
+    id: batchIdSchema,
+    disposition: literal(disposition),
+    evidence: issuePayloadSchema2("ClosureEvidence", disposition),
+    expect: revisionSchema
+  }));
+  operationSchemas = [
+    addOperation,
+    occurrenceOperation,
+    triageOperation,
+    reopenOperation,
+    moveOperation,
+    linkOperation,
+    assignMilestoneOperation,
+    ...closeOperations
+  ];
+  ISSUE_BATCH_SCHEMA2 = object({
+    version: literal(1),
+    expectStore: expectStoreSchema,
+    operations: array(union(operationSchemas)).min(1).max(ISSUE_BATCH_LIMIT2)
+  }).superRefine((manifest, ctx) => {
+    if (manifest.expectStore !== undefined)
+      return;
+    const requiresStore = manifest.operations.some((operation) => operation.op === "move" || operation.op === "assign-milestone");
+    if (requiresStore) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["expectStore"],
+        message: "expectStore is required when the manifest moves an issue or assigns a milestone"
+      });
+    }
+  });
+  publishedBatchDocument = ISSUE_BATCH_SCHEMA2.toJSONSchema();
+  publishReferenceContains(publishedBatchDocument);
+  ISSUE_BATCH_JSON_SCHEMA2 = {
+    ...publishedBatchDocument,
+    allOf: [
+      {
+        if: {
+          required: ["operations"],
+          properties: {
+            operations: {
+              type: "array",
+              contains: {
+                type: "object",
+                required: ["op"],
+                properties: { op: { enum: ["move", "assign-milestone"] } }
+              }
+            }
+          }
+        },
+        then: { required: ["expectStore"] }
+      }
+    ]
+  };
+  MOVE_COLUMNS2 = "operation_id, role, route, request_hash, issue_ref, source_issue_id, destination_issue_id, source_authority, " + "destination_authority, destination_project, actor, reason, phase, payload_json, payload_digest, staged_counts, " + "source_store_id, source_epoch, removed_sync_rows, created_at, updated_at";
+  KIND_KEY_LENGTHS = {
+    root: 0,
+    workflow: 1,
+    plan: 2,
+    session: 3,
+    "integration-lease": 1,
+    input: 2
+  };
+  STORE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  TOKEN_KEY_DECODER = new TextDecoder("utf-8", { fatal: true });
+  GITIGNORE_PROCESS_ENTRIES = GITIGNORE_SNIPPET.split(`
+`).filter((line) => line.startsWith(".mstar/") || line.startsWith("!.mstar/")).map((line) => line.trim());
+});
+
+// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/chunks/index-vqke2236.js
+import { execFileSync as execFileSync3 } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { lstatSync, mkdirSync as mkdirSync3, readFileSync as readFileSync2, renameSync as renameSync2, rmSync, writeFileSync as writeFileSync2 } from "node:fs";
+import { homedir } from "node:os";
+import { dirname as dirname2, join as join2, resolve as resolve2 } from "node:path";
+import {
+  accessSync,
+  closeSync as closeSync2,
+  constants,
+  existsSync as existsSync2,
+  linkSync as linkSync2,
+  lstatSync as lstatSync3,
+  mkdirSync as mkdirSync22,
+  openSync as openSync2,
+  readFileSync as readFileSync22,
+  renameSync as renameSync22,
+  rmdirSync,
+  rmSync as rmSync2,
+  statSync as statSync22,
+  unlinkSync as unlinkSync22,
+  writeFileSync as writeFileSync22
+} from "node:fs";
+import { homedir as homedir2, hostname } from "node:os";
+import { basename as basename22, dirname as dirname32, join as join32, relative, resolve as resolve32, sep as sep2 } from "node:path";
+import { setTimeout as sleep2 } from "node:timers/promises";
+import { createRequire } from "node:module";
+import { createHash, randomUUID as randomUUID2 } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
+import { closeSync as closeSync3, existsSync as existsSync4, fstatSync as fstatSync2, fsyncSync, linkSync, lstatSync as lstatSync2, openSync as openSync3, readSync, statSync, unlinkSync as unlinkSync3 } from "node:fs";
+import { basename as basename5, dirname as dirname22, join as join22, resolve as resolve22, sep } from "node:path";
+function unresolved(cause) {
+  throw new CollaborationIdentityError2("collaboration.repo-identity-unresolved", `${cause}. Correct the origin or the Git probe, or add a valid [${COLLABORATION_SECTION2}] repo_id to ${MSTARC_FILE2} for a genuinely origin-less repository, then re-run`);
+}
+function assertNoDotSegments(rawPath) {
+  for (const segment of rawPath.split("/")) {
+    if (segment === "")
+      continue;
+    const decoded = segment.replace(/%2e/gi, ".");
+    if (decoded === "." || decoded === "..")
+      unresolved("The origin path contains a dot segment");
+  }
+}
+function canonicalHost(raw) {
+  const host = raw.replace(/\.$/, "").toLowerCase();
+  if (host === "")
+    unresolved("The origin names no host");
+  if (host.includes("~"))
+    unresolved("The origin host uses the reserved '~' port delimiter");
+  if (!SAFE_HOST.test(host))
+    unresolved("The origin host is not a safe DNS name");
+  return host;
+}
+function splitOrigin(raw) {
+  const value = raw.trim();
+  if (value === "")
+    unresolved("The origin remote is empty");
+  if (/[\u0000-\u001f\u007f]/.test(value))
+    unresolved("The origin contains an ASCII control character");
+  if (value.includes("\\"))
+    unresolved("The origin contains a backslash path separator");
+  const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(value);
+  if (scheme !== null) {
+    const protocol = `${scheme[1].toLowerCase()}:`;
+    if (protocol !== "https:" && protocol !== "http:" && protocol !== "ssh:") {
+      unresolved(`The origin transport ${protocol} is not a portable Git remote`);
+    }
+    if (value.includes("?") || value.includes("#"))
+      unresolved("The origin carries a query or fragment");
+    const rawPath = /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*(\/[^?#]*)?/i.exec(value)?.[1] ?? "";
+    assertNoDotSegments(rawPath);
+    let parsed;
+    try {
+      parsed = new URL(value);
+    } catch {
+      unresolved("The origin is not a well-formed URL");
+    }
+    const hostname = canonicalHost(parsed.hostname);
+    const port = parsed.port;
+    const host = port === "" || port === DEFAULT_PORT[protocol] ? hostname : `${hostname}~${port}`;
+    return { host, path: parsed.pathname };
+  }
+  const scp = /^(?:[^@/]+@)?([^:/]+):(.+)$/.exec(value);
+  if (scp === null)
+    unresolved("The origin is not a portable https, http, ssh or SCP SSH remote");
+  return { host: canonicalHost(scp[1]), path: scp[2] };
+}
+function originPathSegments(path, host) {
+  const segments = path.split("/").filter((segment) => segment !== "");
+  if (segments.length === 0)
+    unresolved("The origin names no repository path");
+  const last = segments[segments.length - 1];
+  if (last.endsWith(".git"))
+    segments[segments.length - 1] = last.slice(0, -".git".length);
+  if (segments[segments.length - 1] === "")
+    unresolved("The origin names no repository");
+  if (segments.length < 2)
+    unresolved("The origin does not name both an owner and a repository");
+  for (const segment of segments) {
+    if (segment === "." || segment === "..")
+      unresolved("The origin path contains a dot segment");
+    if (!SAFE_SEGMENT.test(segment))
+      unresolved("The origin path contains an unsafe segment");
+  }
+  return host === "github.com" ? segments.map((segment) => segment.toLowerCase()) : segments;
+}
+function readOrigin(mainRoot) {
+  let out;
+  try {
+    out = execFileSync3("git", ["-C", mainRoot, "config", "--get-all", "remote.origin.url"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: gitProbeTimeoutMs2(),
+      env: { ...process.env, LC_ALL: "C", LANG: "C" }
+    });
+  } catch (error) {
+    if (exitStatusOf2(error) === 1)
+      return null;
+    unresolved("Git could not be read to determine the origin remote");
+  }
+  const lines = out.split(`
+`);
+  if (lines.length > 0 && lines[lines.length - 1] === "")
+    lines.pop();
+  const values = lines.map((line) => line.trim());
+  if (values.length === 0)
+    unresolved("The origin remote is configured with no URL value");
+  if (values.includes(""))
+    unresolved("The origin remote is configured with an empty URL value");
+  if (new Set(values).size > 1)
+    unresolved("The origin remote has ambiguous multiple fetch origins");
+  return values[0];
+}
+function configUnreadable(file, cause) {
+  throw new CollaborationIdentityError2("collaboration.config-unreadable", `${file} cannot be read because ${cause}; make it a readable regular file or remove it, then re-run`);
+}
+function readConfig(mainRoot) {
+  const file = join2(resolve2(mainRoot), MSTARC_FILE2);
+  let stats;
+  try {
+    stats = lstatSync(file);
+  } catch (error) {
+    const reason = error.code;
+    if (reason === "ENOENT")
+      return {};
+    configUnreadable(file, reason === "ENOTDIR" ? "a parent path component is not a directory" : `it could not be inspected (${reason ?? "unknown error"})`);
+  }
+  if (stats.isSymbolicLink())
+    configUnreadable(file, "it is a symbolic link");
+  if (!stats.isFile())
+    configUnreadable(file, stats.isDirectory() ? "it is a directory" : "it is not a regular file");
+  let text;
+  try {
+    text = readFileSync2(file, "utf8");
+  } catch (error) {
+    const reason = error.code;
+    configUnreadable(file, reason === "EACCES" || reason === "EPERM" ? "it is not readable by this process" : `it could not be read (${reason ?? "unknown error"})`);
+  }
+  return parseMstarc2(text).collaboration ?? {};
+}
+function gitProbe(mainRoot, args) {
+  return execFileSync3("git", ["-C", mainRoot, ...args], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: gitProbeTimeoutMs2(),
+    env: { ...process.env, LC_ALL: "C", LANG: "C", GIT_TERMINAL_PROMPT: "0" }
+  });
+}
+function selectorUnavailable(cause) {
+  throw new CollaborationIdentityError2("remote.selector-unavailable", `${cause}. A remote selection is proven only by a live lookup of ${AUTHORITY_REF2} at the canonical origin, so no ` + `authority was selected: restore access to that remote (publishing the reviewed selector when it is genuinely ` + `missing), then re-run`);
+}
+function selectorStale(cause, recovery) {
+  throw new CollaborationIdentityError2("collaboration.stale-binding", `${cause}. ${recovery ?? "Inspect the published selector and this checkout's binding with mstar path resolve, then " + "complete the reviewed remote bind for this checkout; nothing was read as collaboration authority"}`);
+}
+function lookupSelector(mainRoot) {
+  let out;
+  try {
+    out = gitProbe(mainRoot, ["ls-remote", "origin", AUTHORITY_REF2]);
+  } catch {
+    selectorUnavailable("Git could not check the collaboration selector at the origin remote");
+  }
+  const rows = out.split(`
+`).map((line) => line.trim()).filter((line) => line !== "");
+  if (rows.length === 0)
+    return null;
+  const [sha, ref] = (rows[0] ?? "").split("\t");
+  if (rows.length !== 1 || ref !== AUTHORITY_REF2 || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(sha ?? "")) {
+    selectorUnavailable("The origin answered the selector lookup with an unreadable ref");
+  }
+  return sha;
+}
+function selectorPayload(mainRoot, commit) {
+  try {
+    gitProbe(mainRoot, ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin", commit]);
+  } catch {
+    selectorUnavailable(`Git could not fetch selector commit ${commit} from the origin remote`);
+  }
+  let text;
+  try {
+    text = gitProbe(mainRoot, ["cat-file", "blob", `${commit}:${AUTHORITY_FILE2}`]);
+  } catch {
+    selectorUnavailable(`Selector commit ${commit} has no readable root ${AUTHORITY_FILE2}`);
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    selectorUnavailable(`The selector ${AUTHORITY_FILE2} in commit ${commit} is not JSON`);
+  }
+}
+function nonEmpty(value) {
+  return typeof value === "string" && value.trim() !== "";
+}
+function providerId(value) {
+  return typeof value === "string" && LINEAR_ID.test(value);
+}
+function positiveInteger(value, name) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
+    selectorUnavailable(`The selector's ${name} is not a positive safe integer`);
+  }
+  return value;
+}
+function parseSelectorProjects(raw, mode) {
+  if (!Array.isArray(raw))
+    selectorUnavailable("The selector's projects is not a list");
+  if (mode !== "remote") {
+    if (raw.length !== 0)
+      selectorUnavailable(`The selector's ${mode} mode lists provider projects`);
+    return [];
+  }
+  if (raw.length === 0)
+    selectorUnavailable("The selector's remote mode selects no project");
+  const localKeys = new Set;
+  const providerKeys = new Set;
+  return raw.map((entry) => {
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+      selectorUnavailable("A selected project is not an object");
+    }
+    const project = entry;
+    if (!nonEmpty(project.localProjectId))
+      selectorUnavailable("A selected project has no local project id");
+    if (project.provider !== "linear")
+      selectorUnavailable("A selected project's provider is not linear");
+    for (const key of ["workspaceId", "teamId", "projectId", "journalIssueId", "writerId"]) {
+      if (!providerId(project[key]))
+        selectorUnavailable(`A selected project's ${key} is not an immutable provider id`);
+    }
+    if (localKeys.has(project.localProjectId))
+      selectorUnavailable("The selector lists one local project twice");
+    localKeys.add(project.localProjectId);
+    const providerKey = [project.workspaceId, project.teamId, project.projectId].join("\x00");
+    if (providerKeys.has(providerKey))
+      selectorUnavailable("The selector binds one provider project twice");
+    providerKeys.add(providerKey);
+    return {
+      localProjectId: project.localProjectId,
+      provider: "linear",
+      workspaceId: project.workspaceId,
+      teamId: project.teamId,
+      projectId: project.projectId,
+      journalIssueId: project.journalIssueId,
+      writerId: project.writerId
+    };
+  });
+}
+function parseSelectorPrevious(raw, generation) {
+  if (raw === null)
+    return null;
+  if (typeof raw !== "object" || Array.isArray(raw))
+    selectorUnavailable("The selector's previous is not an object");
+  const previous = raw;
+  if (typeof previous.selectorCommit !== "string" || !GIT_OBJECT_ID.test(previous.selectorCommit)) {
+    selectorUnavailable("The selector's previous selectorCommit is not a Git object ID");
+  }
+  const prior = positiveInteger(previous.generation, "previous generation");
+  if (prior >= generation)
+    selectorUnavailable("The selector's generation does not advance its previous generation");
+  if (previous.mode !== "local" && previous.mode !== "mirror" && previous.mode !== "remote") {
+    selectorUnavailable("The selector's previous mode is not supported");
+  }
+  return { selectorCommit: previous.selectorCommit, generation: prior, mode: previous.mode };
+}
+function parseSelectorCutover(raw, previous, phase) {
+  if (raw === null) {
+    if (previous !== null)
+      selectorUnavailable("The selector advances a generation without its cutover record");
+    return null;
+  }
+  if (typeof raw !== "object" || Array.isArray(raw))
+    selectorUnavailable("The selector's cutover is not an object");
+  const cutover = raw;
+  if (previous === null)
+    selectorUnavailable("The selector carries a cutover for an initial generation");
+  if (!nonEmpty(cutover.operator))
+    selectorUnavailable("The selector's cutover names no operator");
+  if (!nonEmpty(cutover.reviewedAt))
+    selectorUnavailable("The selector's cutover has no review time");
+  if (typeof cutover.sourceFenced !== "boolean")
+    selectorUnavailable("The selector's cutover sourceFenced is not a boolean");
+  if (!Array.isArray(cutover.pendingOperationIds) || !cutover.pendingOperationIds.every(nonEmpty)) {
+    selectorUnavailable("The selector's cutover pendingOperationIds is not a list of operation ids");
+  }
+  if (typeof cutover.verifiedTargetDigest !== "string" || !CANONICAL_SHA256.test(cutover.verifiedTargetDigest)) {
+    selectorUnavailable("The selector's cutover verified target digest is not a canonical SHA-256");
+  }
+  if (phase === "active" && cutover.sourceFenced !== true) {
+    selectorStale("The selector is active but its cutover is not source-fenced");
+  }
+  if (phase === "active" && cutover.pendingOperationIds.length !== 0) {
+    selectorStale("The selector is active while its cutover still lists pending operations");
+  }
+  return {
+    operator: cutover.operator,
+    reviewedAt: cutover.reviewedAt,
+    sourceFenced: cutover.sourceFenced,
+    pendingOperationIds: cutover.pendingOperationIds,
+    verifiedTargetDigest: cutover.verifiedTargetDigest
+  };
+}
+function parseSelector(raw, repoKey, mode, declaredMode) {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw))
+    selectorUnavailable("The selector payload is not an object");
+  const body = raw;
+  if (body.version !== 1)
+    selectorUnavailable("The selector payload's version is not supported");
+  if (body.repoKey !== repoKey) {
+    selectorStale(`The published selector belongs to repository ${String(body.repoKey)}, not this checkout's ${repoKey}`);
+  }
+  const generation = positiveInteger(body.generation, "generation");
+  const selectorMode = body.mode;
+  if (selectorMode !== "local" && selectorMode !== "mirror" && selectorMode !== "remote") {
+    selectorUnavailable("The selector's mode is not supported");
+  }
+  if (selectorMode !== mode) {
+    selectorStale(`The published selector selects ${selectorMode} while ${MSTARC_FILE2} ` + (declaredMode === undefined ? `declares no mode, which defaults to ${mode}` : `selects ${mode}`) + `; declare 'mode=${selectorMode}' in [${COLLABORATION_SECTION2}] to follow the published selector`);
+  }
+  if (body.phase !== "active" && body.phase !== "draining") {
+    selectorUnavailable("The selector's phase is not active or draining");
+  }
+  const projects = parseSelectorProjects(body.projects, selectorMode);
+  const previous = parseSelectorPrevious(body.previous, generation);
+  const cutover = parseSelectorCutover(body.cutover, previous, body.phase);
+  return {
+    version: 1,
+    repoKey,
+    generation,
+    mode: selectorMode,
+    phase: body.phase,
+    projects,
+    previous,
+    cutover
+  };
+}
+function observedSelector(context) {
+  const path = join2(context.harnessDir, SELECTOR_OBSERVATION_FILE);
+  let text;
+  try {
+    text = readFileSync2(path, "utf8");
+  } catch (error) {
+    const code = error !== null && typeof error === "object" && "code" in error ? String(error.code) : "";
+    if (code === "ENOENT")
+      return null;
+    selectorStale(`The selector observation at ${path} exists but cannot be read (${code || "unknown"})`);
+  }
+  let raw;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    raw = null;
+  }
+  const body = raw !== null && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  const generation = body.generation;
+  const valid = typeof body.repoKey === "string" && body.repoKey !== "" && typeof body.selectorCommit === "string" && GIT_OBJECT_ID.test(body.selectorCommit) && (generation === undefined || typeof generation === "number" && Number.isSafeInteger(generation) && generation > 0);
+  if (!valid)
+    selectorStale(`The selector observation at ${path} is malformed`);
+  return {
+    repoKey: body.repoKey,
+    selectorCommit: body.selectorCommit,
+    ...generation === undefined ? {} : { generation }
+  };
+}
+function recordObservedSelector(context, seen) {
+  const path = join2(context.harnessDir, SELECTOR_OBSERVATION_FILE);
+  const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    mkdirSync3(dirname2(path), { recursive: true });
+    writeFileSync2(tmp, `${JSON.stringify({ version: 1, ...seen }, null, 2)}
+`, { mode: 384 });
+    renameSync2(tmp, path);
+  } catch {
+    selectorUnavailable(`Git read selector commit ${seen.selectorCommit}, but this checkout could not record that observation beside its harness`);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
+function remoteBindingRecorded(context) {
+  try {
+    const raw = JSON.parse(readFileSync2(join2(context.harnessDir, COLLABORATION_BINDING_FILE2), "utf8"));
+    return typeof raw === "object" && raw !== null && "version" in raw && raw.version === 3;
+  } catch {
+    return false;
+  }
+}
+function resolvePublishedSelector(context, mainRoot, repoKey, mode, declaredMode) {
+  const commit = lookupSelector(mainRoot);
+  if (commit === null) {
+    const seen = observedSelector(context);
+    if (seen !== null && seen.repoKey === repoKey) {
+      selectorStale(`This checkout observed selector ${seen.selectorCommit}` + `${seen.generation === undefined ? "" : ` (generation ${seen.generation})`}, but the origin now publishes no ${AUTHORITY_REF2}`, SELECTOR_OBSERVED_ABSENT_RECOVERY);
+    }
+    if (remoteBindingRecorded(context)) {
+      selectorStale(`This checkout is recorded as bound to a remote selector, but the origin publishes no ${AUTHORITY_REF2}`, SELECTOR_BINDING_ABSENT_RECOVERY);
+    }
+    return null;
+  }
+  let payload;
+  try {
+    payload = selectorPayload(mainRoot, commit);
+  } catch (error) {
+    recordObservedSelector(context, { repoKey, selectorCommit: commit });
+    throw error;
+  }
+  const confirmed = lookupSelector(mainRoot);
+  if (confirmed !== commit)
+    selectorUnavailable(`The origin's ${AUTHORITY_REF2} changed while it was being read`);
+  let selector;
+  try {
+    selector = parseSelector(payload, repoKey, mode, declaredMode);
+  } catch (error) {
+    recordObservedSelector(context, { repoKey, selectorCommit: commit });
+    throw error;
+  }
+  recordObservedSelector(context, {
+    repoKey,
+    selectorCommit: commit,
+    generation: selector.generation
+  });
+  return {
+    commit,
+    generation: selector.generation,
+    phase: selector.phase,
+    projects: selector.projects,
+    previous: selector.previous,
+    cutover: selector.cutover
+  };
+}
+function resolveMode(raw) {
+  if (raw === undefined)
+    return "local";
+  if (raw === "") {
+    throw new CollaborationIdentityError2("collaboration.mode-required", `An empty [${COLLABORATION_SECTION2}] mode is configured in ${MSTARC_FILE2}; ` + "remove the line to keep the local default, or write 'mode=local', 'mode=mirror' or 'mode=remote' and re-run");
+  }
+  if (raw === "local" || raw === "mirror" || raw === "remote")
+    return raw;
+  throw new CollaborationIdentityError2("collaboration.mode-invalid", `The [${COLLABORATION_SECTION2}] mode setting in ${MSTARC_FILE2} is not supported; use 'mode=local', 'mode=mirror' ` + `or 'mode=remote' and re-run`);
+}
+function canonicalIdentity(mainRoot, repoId) {
+  const origin = readOrigin(mainRoot);
+  if (origin === null) {
+    if (repoId === undefined) {
+      unresolved("This repository has no origin remote and no explicit [collaboration] repo_id");
+    }
+    if (!SAFE_REPO_ID.test(repoId)) {
+      unresolved("The [collaboration] repo_id is not a safe lower-case identifier");
+    }
+    return { repoKey: `id:${repoId}`, dirs: ["_id", repoId], origin };
+  }
+  const { host, path } = splitOrigin(origin);
+  const segments = originPathSegments(path, host);
+  return { repoKey: [host, ...segments].join("/"), dirs: [host, ...segments], origin };
+}
+function encodeSegment(segment) {
+  const escaped = RESERVED_AUTHORITY_BASENAMES[segment.toLowerCase()] === true ? `%${segment.charCodeAt(0).toString(16).toUpperCase()}${segment.slice(1)}` : segment;
+  return escaped.replace(/[A-Z]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`);
+}
+function laneDbPath(home, dirs) {
+  return join2(home, ".mstar", "repos", ...dirs.map(encodeSegment), "collaboration.db");
+}
+function assertSelectionUnchanged2(context, location) {
+  const mainRoot = mainWorktreeRoot2(context.checkoutRoot ?? context.harnessDir);
+  if (mainRoot === null)
+    unresolved("Git could not name the main checkout that owns this harness");
+  if (resolveMode(readConfig(mainRoot).mode) !== location.mode) {
+    selectorStale(`The ${MSTARC_FILE2} collaboration mode changed while this mutation was being prepared (resolved ${location.mode})`);
+  }
+  if (readOrigin(mainRoot) === null) {
+    if (location.selection !== undefined)
+      selectorStale("an origin-less scope cannot hold a checked selector");
+    return;
+  }
+  const live = lookupSelector(mainRoot);
+  if (location.selection !== undefined) {
+    if (live !== location.selection.commit) {
+      selectorStale(`The origin's ${AUTHORITY_REF2} no longer names the checked commit ${location.selection.commit} ` + `(${live === null ? "the ref was deleted" : `it now names ${live}`})`);
+    }
+    return;
+  }
+  if (live === null) {
+    const seen = observedSelector(context);
+    if (seen !== null && seen.repoKey === location.repoKey) {
+      selectorStale(`This checkout observed selector ${seen.selectorCommit}` + `${seen.generation === undefined ? "" : ` (generation ${seen.generation})`}, but the origin now publishes no ${AUTHORITY_REF2}`, SELECTOR_OBSERVED_ABSENT_RECOVERY);
+    }
+    if (remoteBindingRecorded(context)) {
+      selectorStale(`This checkout is recorded as bound to a remote selector, but the origin publishes no ${AUTHORITY_REF2}`, SELECTOR_BINDING_ABSENT_RECOVERY);
+    }
+    return;
+  }
+  selectorStale(`The origin's ${AUTHORITY_REF2} now names ${live}, but this mutation was admitted under a confirmed absence of it`);
+}
+function resolveCollaborationLocation2(context, options = {}) {
+  const mainRoot = mainWorktreeRoot2(context.checkoutRoot ?? context.harnessDir);
+  if (mainRoot === null)
+    unresolved("Git could not name the main checkout that owns this harness");
+  const config = readConfig(mainRoot);
+  const identity = canonicalIdentity(mainRoot, config.repoId);
+  const mode = resolveMode(config.mode);
+  let selection;
+  if (identity.origin === null) {
+    if (mode === "remote") {
+      selectorUnavailable("This repository has no origin remote, so it cannot enroll in remote collaboration");
+    }
+  } else {
+    const published = resolvePublishedSelector(context, mainRoot, identity.repoKey, mode, config.mode);
+    if (mode === "remote") {
+      if (published === null)
+        selectorUnavailable(`The origin remote publishes no ${AUTHORITY_REF2}`);
+      selection = published;
+    } else if (published !== null) {
+      if (published.phase === "draining") {
+        selectorStale(`The origin publishes a draining ${AUTHORITY_REF2} for this repository, so no local or mirror authority is selected`);
+      }
+      selection = published;
+    }
+  }
+  const home = options.userHome ?? homedir();
+  return {
+    repoKey: identity.repoKey,
+    mode,
+    dbPath: laneDbPath(home, identity.dirs),
+    ...selection === undefined ? {} : { selection }
+  };
+}
+function detectStoreRuntime2() {
+  const bun = RUNTIME_GLOBAL.Bun;
+  if (bun)
+    return { isBun: true, version: bun.version };
+  return { isBun: false, version: process.versions.node ?? "0.0.0" };
+}
+function assertStoreRuntimeSupported2(info = detectStoreRuntime2()) {
+  const kind = info.isBun ? "Bun" : "Node";
+  const floor = kind === "Node" ? readDeclaredNodeFloor2() : null;
+  if (kind === "Node" && floor === null)
+    warnUncheckableNodeFloor2();
+  const runtimeHome = info.isBun ? "https://bun.sh" : "https://nodejs.org";
+  if (info.hasSqlite === false) {
+    throw new StoreError2("store.runtime-unsupported", `The native "node:sqlite" module is not available in this ${kind} ${info.version} runtime. ` + `The execution store requires ${kind}${floor === null ? "" : ` >=${floor}`} with native node:sqlite; upgrade the runtime ` + `(${runtimeHome}). No fallback runtime or driver is supported.`);
+  }
+  if (floor !== null && compareVersions2(info.version, floor) < 0) {
+    throw new StoreError2("store.runtime-unsupported", `${kind} ${info.version} is below the issue-store floor. The store requires the native ` + `"node:sqlite" module on ${kind}${floor === null ? "" : ` >=${floor}`}; found ${kind} ${info.version}. Upgrade the runtime ` + `for this entrypoint (${runtimeHome}). No older-runtime fallback exists` + `${info.isBun ? "" : ", and Node 18 compatibility is not a supported contract"}.`);
+  }
+}
+async function loadSqliteDriver() {
+  try {
+    const mod = createRequire(import.meta.url)("node:sqlite");
+    if (typeof mod.DatabaseSync !== "function")
+      throw new Error("DatabaseSync is missing");
+    return mod;
+  } catch (error) {
+    assertStoreRuntimeSupported2({ ...detectStoreRuntime2(), hasSqlite: false });
+    throw new StoreError2("store.runtime-unsupported", `Failed to load the native "node:sqlite" module: ${error.message}`);
+  }
+}
+function busyTimeoutMs2(value = DEFAULT_BUSY_TIMEOUT_MS) {
+  const floored = Math.floor(value);
+  return Number.isInteger(floored) && floored > 0 && floored <= MAX_BUSY_TIMEOUT_MS ? floored : DEFAULT_BUSY_TIMEOUT_MS;
+}
+function refuseOpenFailure(error, dbPath, timeout = DEFAULT_BUSY_TIMEOUT_MS) {
+  if (error instanceof StoreError2)
+    throw error;
+  if (isBusyError2(error)) {
+    throw new StoreError2("store.busy", `Another writer held the store past the bounded wait (${busyTimeoutMs2(timeout)}ms). ` + `Retry when the competing writer is done; no write was accepted.`);
+  }
+  throw new StoreError2("store.corrupt", `The store at ${dbPath} is unreadable or not a SQLite database: ${error.message}`);
+}
+function isBusyError2(error) {
+  const err = error;
+  return err?.errcode === 5 || err?.errcode === "SQLITE_BUSY" || err?.code === "SQLITE_BUSY" || /database is locked|SQLITE_BUSY/.test(String(err?.message ?? ""));
+}
+function busyAware(db, path, timeout) {
+  const refuseBusy = (error) => {
+    if (isBusyError2(error)) {
+      throw new StoreError2("store.busy", `Another writer held ${path} past the bounded wait (${timeout}ms). ` + `The statement was refused — roll back the current transaction and retry when the ` + `competing writer is done; no write was accepted.`);
+    }
+    throw error;
+  };
+  return {
+    exec: (sql) => {
+      try {
+        db.exec(sql);
+      } catch (error) {
+        refuseBusy(error);
+      }
+    },
+    prepare: (sql) => {
+      const statement = db.prepare(sql);
+      return {
+        run: (...params) => {
+          try {
+            return statement.run(...params);
+          } catch (error) {
+            refuseBusy(error);
+          }
+        },
+        get: statement.get.bind(statement),
+        all: statement.all.bind(statement)
+      };
+    },
+    close: () => db.close()
+  };
+}
+async function connect2(dbPath, mode, timeout = DEFAULT_BUSY_TIMEOUT_MS, options = {}) {
+  const { DatabaseSync } = await loadSqliteDriver();
+  return openConnection(dbPath, mode, DatabaseSync, timeout, options);
+}
+function sqliteUriPath(dbPath) {
+  return resolve22(dbPath).split(sep).map(encodeURIComponent).join("/");
+}
+function existingOnlyUri(dbPath) {
+  return `file:${sqliteUriPath(dbPath)}?mode=rw`;
+}
+function assertAbsentOrRegularStoreFile2(dbPath) {
+  let stats;
+  let examineError;
+  try {
+    stats = lstatSync2(dbPath);
+  } catch (error) {
+    const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
+    if (code === "ENOENT")
+      return;
+    examineError = error;
+  }
+  if (stats?.isFile())
+    return;
+  const observed = stats === undefined ? `it could not be examined (${examineError instanceof Error ? examineError.message : String(examineError)})` : stats.isSymbolicLink() ? "it is a symbolic link" : "it is not a regular file";
+  throw new StoreError2("store.corrupt", `The store path ${dbPath} is not a readable regular store file: ${observed}. A store is read and ` + `written only at its own canonical path inside the resolved control root; nothing was read or written.`);
+}
+function isWalFormatDatabase(header, bytes) {
+  if (bytes < DATABASE_HEADER_BYTES)
+    return false;
+  if (header.toString("latin1", 0, 16) !== SQLITE_FORMAT_MAGIC)
+    return false;
+  const pageSize = header.readUInt16BE(16);
+  const legalPageSize = pageSize === 1 ? 65536 : pageSize;
+  if (legalPageSize < 512 || legalPageSize > 65536 || (legalPageSize & legalPageSize - 1) !== 0)
+    return false;
+  if (header[18] !== WAL_FILE_FORMAT_VERSION || header[19] !== WAL_FILE_FORMAT_VERSION)
+    return false;
+  if (header[21] !== 64 || header[22] !== 32 || header[23] !== 32)
+    return false;
+  if (header.readUInt32BE(44) > 4)
+    return false;
+  if (header.readUInt32BE(56) > 3)
+    return false;
+  return bytes % legalPageSize === 0;
+}
+function ensureJournalForRead(dbPath) {
+  if (existsSync4(`${dbPath}-wal`))
+    return;
+  if (!walShapedStoreFile2(dbPath))
+    return;
+  let journal;
+  try {
+    journal = openSync3(`${dbPath}-wal`, "wx");
+  } catch {
+    return;
+  }
+  closeSync3(journal);
+}
+function walShapedStoreFile2(dbPath) {
+  const header = Buffer.alloc(DATABASE_HEADER_BYTES);
+  try {
+    const source = openSync3(dbPath, "r");
+    try {
+      const bytes = fstatSync2(source).size;
+      if (readSync(source, header, 0, header.length, 0) < header.length)
+        return false;
+      return isWalFormatDatabase(header, bytes);
+    } finally {
+      closeSync3(source);
+    }
+  } catch {
+    return false;
+  }
+}
+function openConnection(dbPath, mode, DatabaseSync, timeout = DEFAULT_BUSY_TIMEOUT_MS, options = {}) {
+  let db;
+  try {
+    assertAbsentOrRegularStoreFile2(dbPath);
+    if (mode === "read")
+      ensureJournalForRead(dbPath);
+    db = mode === "read" ? new DatabaseSync(dbPath, { readOnly: true }) : new DatabaseSync(options.noCreate === true ? existingOnlyUri(dbPath) : dbPath);
+  } catch (error) {
+    if (mode === "read" && isRawCantOpen(error))
+      throw error;
+    refuseOpenFailure(error, dbPath, timeout);
+  }
+  const fail = (message) => {
+    db.close();
+    throw new StoreError2("store.corrupt", `${message} (opening ${dbPath})`);
+  };
+  try {
+    db.exec(`pragma busy_timeout=${timeout}`);
+    if (mode === "read") {
+      db.exec("pragma query_only=ON");
+      if (db.prepare("pragma query_only").get()?.query_only !== 1) {
+        fail("query_only pragma did not hold");
+      }
+    } else {
+      if (options.keepJournalMode !== true) {
+        assertRecordedGenerationBeforeWal(db);
+        const wal = db.prepare("pragma journal_mode=wal").get();
+        if (wal?.journal_mode !== "wal")
+          fail("WAL journal mode was not applied");
+      }
+      db.exec("pragma synchronous=FULL");
+      if (db.prepare("pragma synchronous").get()?.synchronous !== 2) {
+        fail("synchronous=FULL was not applied");
+      }
+    }
+    db.exec("pragma foreign_keys=ON");
+    if (db.prepare("pragma foreign_keys").get()?.foreign_keys !== 1) {
+      fail("foreign_keys enforcement was not applied");
+    }
+  } catch (error) {
+    try {
+      db.close();
+    } catch {}
+    if (mode === "read" && isRawCantOpen(error))
+      throw error;
+    refuseOpenFailure(error, dbPath, timeout);
+  }
+  return busyAware(db, dbPath, timeout);
+}
+function assertRecordedGenerationBeforeWal(db) {
+  const present = db.prepare("select count(*) as n from sqlite_master where type='table' and name='schema_version'").get();
+  if (!present?.n)
+    return;
+  const applied = readAppliedMigrations2(db, true);
+  if (applied.length === 0)
+    return;
+  validateAppliedMigrations2(applied, MIGRATIONS2, db);
+}
+function migrationChecksum2(migration) {
+  return createHash("sha256").update(migration.sql, "utf8").digest("hex");
+}
+function readAppliedMigrations2(db, tolerateMissingTable) {
+  const present = db.prepare("select count(*) as n from sqlite_master where type='table' and name='schema_version'").get();
+  if (!present?.n) {
+    if (tolerateMissingTable)
+      return [];
+    throw new StoreError2("store.corrupt", "The store database has no schema_version table");
+  }
+  let rows;
+  try {
+    rows = db.prepare("select version, name, checksum from schema_version order by version").all();
+  } catch (error) {
+    throw new StoreError2("store.corrupt", `schema_version is unreadable: ${error.message}`);
+  }
+  return rows.map((row) => {
+    if (typeof row.version !== "number" || !Number.isInteger(row.version) || typeof row.name !== "string" || typeof row.checksum !== "string") {
+      throw new StoreError2("store.corrupt", "schema_version contains a malformed row");
+    }
+    return { version: row.version, name: row.name, checksum: row.checksum };
+  });
+}
+function retentionPrecondition(db) {
+  if (db === undefined)
+    return null;
+  let held;
+  try {
+    held = heldCollaborationTables2(db);
+  } catch {
+    return "This store's collaboration rows could not be inspected: preserve this file and its -wal/-shm sidecars, " + "publish its collaboration rows through the published 5.1.0 bridge and verify that handoff before moving " + "them aside.";
+  }
+  if (held.length === 0)
+    return null;
+  return `This store still holds the collaboration rows ${held.join(", ")}, and the issues, milestones and projects they ` + `record exist only in this file: that handoff must be verified against the activated manifest before this file ` + `and its -wal/-shm sidecars are moved aside.`;
+}
+function validateAppliedMigrations2(applied, migrations = MIGRATIONS2, db) {
+  if (applied.length === 0) {
+    throw new StoreError2("store.corrupt", "The store database exists but no migrations are recorded");
+  }
+  let max = 0;
+  for (let i = 0;i < applied.length; i++) {
+    const row = applied[i];
+    const compiled = migrations.find((m) => m.version === row.version);
+    if (compiled && row.name !== compiled.name) {
+      let highestApplied = 0;
+      for (const candidate of applied)
+        if (candidate.version > highestApplied)
+          highestApplied = candidate.version;
+      let supportedMax = 0;
+      for (const migration of migrations)
+        if (migration.version > supportedMax)
+          supportedMax = migration.version;
+      const recovery = OTHER_GENERATION_RECOVERY;
+      const retention = retentionPrecondition(db);
+      const recoveryText = retention === null ? recovery : `${recovery} ${retention}`;
+      throw new StoreError2("store.schema-unsupported", `The store records schema version ${row.version} as "${row.name}", but this build's version ${row.version} is ` + `"${compiled.name}". ${recoveryText} ` + `(highest applied ${highestApplied}, supported 1..${supportedMax}; nothing was modified.)`, {
+        storeSchemaVersion: highestApplied,
+        supportedSchemaMax: supportedMax,
+        firstUnsupportedMigration: row.version,
+        recordedName: row.name,
+        compiledName: compiled.name,
+        recovery: recoveryText
+      });
+    }
+    if (!compiled) {
+      let highestApplied = 0;
+      for (const candidate of applied)
+        if (candidate.version > highestApplied)
+          highestApplied = candidate.version;
+      let supportedMax = 0;
+      for (const migration of migrations)
+        if (migration.version > supportedMax)
+          supportedMax = migration.version;
+      const recovery = row.version > supportedMax ? "Upgrade the harness to read this store." : OTHER_GENERATION_RECOVERY;
+      const retention = retentionPrecondition(db);
+      const recoveryText = retention === null ? recovery : `${recovery} ${retention}`;
+      throw new StoreError2("store.schema-unsupported", `The store's highest applied schema version is ${highestApplied}, this build supports versions 1..${supportedMax}, ` + `and the first unsupported migration is ${row.version}. ${recoveryText} Nothing was modified.`, {
+        storeSchemaVersion: highestApplied,
+        supportedSchemaMax: supportedMax,
+        firstUnsupportedMigration: row.version,
+        recovery: recoveryText
+      });
+    }
+    if (row.version !== i + 1) {
+      throw new StoreError2("store.schema-drift", `Applied schema versions are not contiguous from 1 (found version ${row.version} at position ${i + 1}). ` + `The store is refused rather than migrated; nothing was modified.`);
+    }
+    max = row.version;
+  }
+  return max;
+}
+function legacyRetirementStarted2(db) {
+  try {
+    const row = db.prepare("select legacy_input_retirement from store_meta where id = 1").get();
+    return row?.legacy_input_retirement === "started";
+  } catch {
+    return false;
+  }
+}
+function heldCollaborationTables2(db, onHeld) {
+  return heldTablesAmong(db, COLLABORATION_HELD_TABLES, onHeld);
+}
+function heldTablesAmong(db, tablesWanted, onHeld) {
+  const tables = tableNamesOn2(db);
+  const held = [];
+  for (const table of tablesWanted) {
+    if (!tables.has(table))
+      continue;
+    const row = db.prepare(`select count(*) as n from ${table}`).get();
+    if (row !== null && typeof row === "object" && "n" in row && typeof row.n === "number" && row.n > 0) {
+      held.push(table);
+      onHeld?.(table);
+    }
+  }
+  if (tables.has("issue_counter")) {
+    const allocator = db.prepare("select next_value from issue_counter where id = 1").get();
+    if (allocator !== null && typeof allocator === "object" && "next_value" in allocator && typeof allocator.next_value === "number" && allocator.next_value > 1) {
+      held.push("issue_counter");
+      onHeld?.("issue_counter");
+    }
+  }
+  return held;
+}
+function readCollaborationFence2(db) {
+  const present = db.prepare("select count(*) as n from sqlite_master where type='table' and name='collaboration_cutover'").get();
+  if (!present?.n)
+    return null;
+  const row = db.prepare("select manifest_id, manifest_digest, source_store_id, source_epoch, source_schema_version, " + "source_revision, target_store_id, target_epoch, backup_path, fenced_at " + "from collaboration_cutover where id = 1").get();
+  if (row === undefined)
+    return null;
+  const text = (value) => typeof value === "string" && value !== "";
+  const count = (value) => typeof value === "number" && Number.isInteger(value);
+  if (!text(row.manifest_id) || !text(row.manifest_digest) || !text(row.source_store_id) || !count(row.source_epoch) || !count(row.source_schema_version) || !count(row.source_revision) || !text(row.target_store_id) || !count(row.target_epoch) || !text(row.backup_path) || !text(row.fenced_at)) {
+    throw new StoreError2("store.corrupt", "collaboration_cutover holds a malformed fence record; the cutover evidence cannot be verified. Nothing was " + "modified; recover the store from its verified pre-fence backup.");
+  }
+  return {
+    manifestId: row.manifest_id,
+    manifestDigest: row.manifest_digest,
+    sourceStoreId: row.source_store_id,
+    sourceEpoch: row.source_epoch,
+    sourceSchemaVersion: row.source_schema_version,
+    sourceRevision: row.source_revision,
+    targetStoreId: row.target_store_id,
+    targetEpoch: row.target_epoch,
+    backupPath: row.backup_path,
+    fencedAt: row.fenced_at
+  };
+}
+function readStoreMeta(db) {
+  const row = db.prepare("select store_id, authority_state, authority_epoch, revision from store_meta where id = 1").get();
+  if (!row || typeof row.store_id !== "string" || row.authority_state !== "staged" && row.authority_state !== "active" || typeof row.authority_epoch !== "number" || typeof row.revision !== "number") {
+    throw new StoreError2("store.corrupt", "store_meta is missing or malformed; the store identity cannot be verified");
+  }
+  return {
+    storeId: row.store_id,
+    authorityState: row.authority_state,
+    epoch: row.authority_epoch,
+    revision: row.revision
+  };
+}
+function presentExecutionTables(db) {
+  const placeholders = EXECUTION_TABLE_NAMES.map(() => "?").join(", ");
+  const rows = db.prepare(`select name from sqlite_master where type = 'table' and name in (${placeholders})`).all(...EXECUTION_TABLE_NAMES);
+  return rows.map((row) => row.name).filter((name) => typeof name === "string");
+}
+function readExecutionMeta(db) {
+  const present = presentExecutionTables(db);
+  const missing = EXECUTION_TABLE_NAMES.filter((name) => !present.includes(name));
+  if (missing.length > 0) {
+    throw new StoreError2("store.schema-drift", `The execution schema is incomplete: missing ${missing.join(", ")}. ` + `The store is refused rather than repaired; nothing was modified.`);
+  }
+  const row = db.prepare("select protocol_version, authority_state, revision, root_updated_at, manifest_id, activated_at " + "from execution_meta where id = 1").get();
+  if (!row || typeof row.protocol_version !== "number" || row.authority_state !== "legacy" && row.authority_state !== "staged" && row.authority_state !== "active" || typeof row.revision !== "number" || typeof row.root_updated_at !== "string" || row.manifest_id !== null && row.manifest_id !== undefined && typeof row.manifest_id !== "string" || row.activated_at !== null && row.activated_at !== undefined && typeof row.activated_at !== "string") {
+    throw new StoreError2("store.corrupt", "execution_meta is missing or malformed; the execution authority state cannot be verified");
+  }
+  return {
+    protocolVersion: row.protocol_version,
+    authorityState: row.authority_state,
+    revision: row.revision,
+    rootUpdatedAt: row.root_updated_at,
+    manifestId: row.manifest_id ?? null,
+    activatedAt: row.activated_at ?? null
+  };
+}
+function isRawCantOpen(error) {
+  return error !== null && typeof error === "object" && "errcode" in error && error.errcode === 14;
+}
+function isTransientReadOpenFailure2(error, dbPath) {
+  if (error instanceof StoreError2)
+    return false;
+  if (!isRawCantOpen(error))
+    return false;
+  return existsSync4(dbPath);
+}
+async function openStore2(context, mode, options = {}) {
+  assertStoreRuntimeSupported2();
+  const dbPath = storeDbPath2(context);
+  const timeout = busyTimeoutMs2(options.busyTimeoutMs);
+  assertAbsentOrRegularStoreFile2(dbPath);
+  if (!existsSync4(dbPath)) {
+    throw new StoreError2("store.not-initialized", `No execution store exists at ${dbPath}, and the pre-activation file route is retired. For a genuinely ` + `empty workspace, run "mstar harness scaffold" then "mstar store init" to create and activate the store; ` + `for a workspace holding historical file state, run ` + `"mstar store init --discard-legacy --harness ${JSON.stringify(resolve22(context.harnessDir))}" to ` + `retire those inputs and create the store. Nothing was created.`);
+  }
+  const attempts = mode === "read" ? READ_OPEN_ATTEMPTS2 : 1;
+  for (let attempt = 1;; attempt++) {
+    try {
+      return await openStoreOnce(dbPath, mode, timeout);
+    } catch (error) {
+      if (attempt >= attempts || !isTransientReadOpenFailure2(error, dbPath)) {
+        refuseOpenFailure(error, dbPath, timeout);
+      }
+      await sleep(READ_OPEN_BACKOFF_MS2);
+    }
+  }
+}
+async function openStoreOnce(dbPath, mode, timeout) {
+  let db;
+  try {
+    db = await connect2(dbPath, mode, timeout);
+  } catch (error) {
+    if (mode === "read" && isRawCantOpen(error))
+      throw error;
+    refuseOpenFailure(error, dbPath, timeout);
+  }
+  try {
+    const schemaVersion = validateAppliedMigrations2(readAppliedMigrations2(db, false), MIGRATIONS2, db);
+    const meta = readStoreMeta(db);
+    return {
+      db,
+      storeId: meta.storeId,
+      epoch: meta.epoch,
+      schemaVersion,
+      execution: readExecutionMeta(db),
+      close() {
+        db.close();
+      }
+    };
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+function tableNamesOn2(db) {
+  const rows = db.prepare("select name from sqlite_master where type = 'table'").all();
+  return new Set(rows.map((row) => String(row.name)));
+}
+function publicationCause2(error) {
+  const causeCode = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : "";
+  const message = error instanceof Error ? error.message : String(error);
+  return causeCode === "" || message.includes(causeCode) ? message : `${causeCode}: ${message}`;
+}
+function messageOf(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+function unreadable(dbPath, detail, cause) {
+  return new StoreError2("collaboration.unreadable", `The collaboration store at ${dbPath} is not readable: ${detail}. Nothing was modified; a missing or broken ` + `store is created by the fresh initializer, and lost data is recovered from a verified backup pair.`, cause === undefined ? undefined : { cause });
+}
+function busyRefusal(dbPath) {
+  return new StoreError2("store.busy", `Another writer held the collaboration store at ${dbPath} past the bounded wait (${busyTimeoutMs2()}ms). ` + `Retry when the competing writer is done; no write was accepted.`);
+}
+function asRefusal(dbPath, error) {
+  if (error instanceof StoreError2) {
+    if (error.code.startsWith("collaboration.") || PASS_THROUGH_STORE_CODES[error.code] === true)
+      return error;
+    return unreadable(dbPath, error.message, error.code);
+  }
+  if (isBusyError2(error))
+    return busyRefusal(dbPath);
+  return unreadable(dbPath, messageOf(error));
+}
+function notInitialized(dbPath) {
+  return new StoreError2("collaboration.not-initialized", `No collaboration store exists at ${dbPath}. Create this scope with the fresh initializer ` + `("mstar store init") or the reviewed collaboration apply/activate sequence; nothing was created.`);
+}
+function notActive(dbPath, state) {
+  return new StoreError2("collaboration.not-active", `The collaboration store at ${dbPath} is ${state}, not active. Only an active authority admits reads or ` + `writes; complete the reviewed collaboration apply/activate sequence for this scope, then retry. ` + `Nothing was created or modified.`);
+}
+function upgradeRequired(location, found) {
+  const current = COLLABORATION_MIGRATIONS2[COLLABORATION_MIGRATIONS2.length - 1].version;
+  const recovery = location.mode === "remote" ? `A remote cache is derived observation state and is never upgraded in place: run ` + `"mstar store collaboration remote bind --harness <abs> --input <file|->" with a verified batch that ` + `proves the current provider scope (its document shape is published by ` + `"mstar schema --command store.collaboration.remote.bind"), which replaces a pre-v${String(current)} cache ` + `under the checked selector` : `run "mstar store upgrade --operator <name>" once for this scope`;
+  return new StoreError2("collaboration.upgrade-required", `The collaboration store at ${location.dbPath} records schema version ${String(found)}, and this build reads ` + `version ${String(current)}. Ordinary reads never migrate a lane: ${recovery}, then retry the same verb. ` + `Nothing was read or modified.`);
+}
+function staleBinding(dbPath, recorded, expected) {
+  return new StoreError2("collaboration.stale-binding", `The collaboration store at ${dbPath} records repository ${recorded.repoKey} mode ${recorded.mode}` + `${recorded.storeId === undefined ? "" : ` store ${recorded.storeId} epoch ${String(recorded.epoch)}`}, ` + `which does not match ${expected}. Re-resolve this scope with "mstar path resolve"; a store is never ` + `re-bound by editing its selection, and an old write is never retried against a new authority.`);
+}
+function assertRegularTarget(dbPath) {
+  try {
+    assertAbsentOrRegularStoreFile2(dbPath);
+  } catch (error) {
+    throw asRefusal(dbPath, error);
+  }
+}
+function privateStoreAnchor() {
+  return join32(homedir2(), ".mstar", "repos");
+}
+function assertPrivateStorePath(dbPath) {
+  const target = resolve32(dbPath);
+  const home = resolve32(homedir2());
+  const anchor = privateStoreAnchor();
+  if (target !== anchor && !target.startsWith(`${anchor}${sep2}`)) {
+    throw unreadable(target, `it is not inside the private user storage root ${anchor}`);
+  }
+  const segments = relative(home, dirname32(target)).split(sep2).filter((segment) => segment.length > 0);
+  let current = home;
+  for (let index = 0;index < segments.length; index++) {
+    current = join32(current, segments[index]);
+    let stats;
+    try {
+      stats = lstatSync3(current);
+    } catch (error) {
+      if (error.code === "ENOENT")
+        return;
+      throw unreadable(current, `a storage component could not be examined (${publicationCause2(error)})`);
+    }
+    const storageComponent = index >= 1;
+    if (stats.isSymbolicLink())
+      throw unreadable(current, "a storage component is a symbolic link");
+    if (!stats.isDirectory())
+      throw unreadable(current, "a storage component is not a directory");
+    if (storageComponent && (stats.mode & 63) !== 0) {
+      throw unreadable(current, `a storage directory is not private (mode ${(stats.mode & 511).toString(8)})`);
+    }
+  }
+}
+function assertPrivateStoreFile(dbPath) {
+  let stats;
+  try {
+    stats = lstatSync3(dbPath);
+  } catch (error) {
+    throw unreadable(dbPath, `the store file could not be examined (${publicationCause2(error)})`);
+  }
+  if (!stats.isFile())
+    throw unreadable(dbPath, "the store path is not a regular file");
+  if ((stats.mode & 63) !== 0) {
+    throw unreadable(dbPath, `the store file is not private (mode ${(stats.mode & 511).toString(8)})`);
+  }
+}
+function assertAdmittedTarget(dbPath) {
+  assertPrivateStorePath(dbPath);
+  assertRegularTarget(dbPath);
+  if (!existsSync2(dbPath))
+    return;
+  assertPrivateStoreFile(dbPath);
+  const walSidecar = existsSync2(`${dbPath}-wal`);
+  if (walSidecar || walShapedStoreFile2(dbPath)) {
+    throw unreadable(dbPath, `it is a WAL-journal store (${walSidecar ? "a -wal sidecar is present" : "its header records WAL"}); the ` + `collaboration lane admits only a completed DELETE-journal store. Stop every writer and checkpoint or ` + `convert the database back to a rollback journal, or recover from a verified backup pair; no journal was ` + `repaired or created`);
+  }
+}
+function assertCurrentSchema(db, dbPath) {
+  assertInventory(db, dbPath, COLLABORATION_TABLES, COLLABORATION_CURRENT_COLUMNS2, true);
+  assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH);
+}
+function assertRemoteBatchSchema(db, dbPath) {
+  assertInventory(db, dbPath, COLLABORATION_TABLES, COLLABORATION_V9_COLUMNS, true);
+  assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH);
+}
+function assertBatchStateSchema(db, dbPath) {
+  assertInventory(db, dbPath, COLLABORATION_TABLES, COLLABORATION_V10_COLUMNS, true);
+  assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH);
+}
+function assertRemoteCacheSchema(db, dbPath) {
+  assertInventory(db, dbPath, COLLABORATION_V2_TABLES, COLLABORATION_V2_COLUMNS, true);
+  assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_V2);
+}
+function assertOutboxSchema(db, dbPath) {
+  assertInventory(db, dbPath, COLLABORATION_V3_TABLES, COLLABORATION_V3_COLUMNS, true);
+  assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT);
+}
+function assertMoveSchema(db, dbPath) {
+  assertInventory(db, dbPath, COLLABORATION_V6_TABLES, COLLABORATION_V4_COLUMNS, true);
+  assertKeyLayout(db, dbPath, [...COLLABORATION_KEY_LAYOUT, ...COLLABORATION_KEY_LAYOUT_MOVE]);
+}
+function assertLegacySchema(db, dbPath) {
+  assertInventory(db, dbPath, COLLABORATION_V1_TABLES, COLLABORATION_V1_COLUMNS2, false);
+}
+function assertMoveRouteSchema(db, dbPath) {
+  assertInventory(db, dbPath, COLLABORATION_V6_TABLES, COLLABORATION_V5_ROUTE_COLUMNS, true);
+  assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_CURRENT);
+}
+function assertMilestoneEffortSchema(db, dbPath) {
+  assertInventory(db, dbPath, COLLABORATION_V6_TABLES, COLLABORATION_V6_COLUMNS, true);
+  assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_CURRENT);
+}
+function assertCatalogSourceSchema(db, dbPath) {
+  assertInventory(db, dbPath, COLLABORATION_V7_TABLES, COLLABORATION_V7_COLUMNS, true);
+  assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_CURRENT);
+}
+function assertCatalogHomeSchema(db, dbPath) {
+  assertInventory(db, dbPath, COLLABORATION_V8_TABLES, COLLABORATION_V8_COLUMNS, true);
+  assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_CATALOG_HOME);
+}
+function assertVersionInventory(db, dbPath, version) {
+  const inventory = collaborationInventoryOf2(version);
+  if (inventory === COLLABORATION_CURRENT_COLUMNS2)
+    assertCurrentSchema(db, dbPath);
+  else if (inventory === COLLABORATION_V10_COLUMNS)
+    assertBatchStateSchema(db, dbPath);
+  else if (inventory === COLLABORATION_V9_COLUMNS)
+    assertRemoteBatchSchema(db, dbPath);
+  else if (inventory === COLLABORATION_V8_COLUMNS)
+    assertCatalogHomeSchema(db, dbPath);
+  else if (inventory === COLLABORATION_V7_COLUMNS)
+    assertCatalogSourceSchema(db, dbPath);
+  else if (inventory === COLLABORATION_V6_COLUMNS)
+    assertMilestoneEffortSchema(db, dbPath);
+  else if (inventory === COLLABORATION_V5_ROUTE_COLUMNS)
+    assertMoveRouteSchema(db, dbPath);
+  else if (inventory === COLLABORATION_V4_COLUMNS)
+    assertMoveSchema(db, dbPath);
+  else if (inventory === COLLABORATION_V3_COLUMNS)
+    assertOutboxSchema(db, dbPath);
+  else if (inventory === COLLABORATION_V2_COLUMNS)
+    assertRemoteCacheSchema(db, dbPath);
+  else
+    assertLegacySchema(db, dbPath);
+}
+function assertInventory(db, dbPath, tablesWanted, columnsWanted, exactColumns) {
+  const rows = db.prepare("select name from sqlite_master where type = 'table'").all();
+  const present = new Set;
+  for (const row of rows) {
+    if (row === null || typeof row !== "object" || !("name" in row))
+      continue;
+    const name = row.name;
+    if (typeof name === "string" && !name.startsWith("sqlite_"))
+      present.add(name);
+  }
+  const missing = tablesWanted.filter((name) => !present.has(name));
+  const unexpected = [...present].filter((name) => !tablesWanted.includes(name));
+  if (missing.length > 0 || unexpected.length > 0) {
+    throw unreadable(dbPath, `its schema is not the current collaboration inventory (missing: ${missing.join(", ") || "none"}; ` + `unexpected: ${unexpected.join(", ") || "none"})`);
+  }
+  const damaged = columnDrift(db, columnsWanted, exactColumns);
+  if (damaged.length > 0) {
+    throw unreadable(dbPath, `its schema does not carry the required columns: ${damaged.join("; ")}`);
+  }
+}
+function columnDrift(db, required, exact) {
+  const damaged = [];
+  for (const [table, columnsWanted] of Object.entries(required)) {
+    const columns = db.prepare(`pragma table_info(${table})`).all().map((column) => String(column.name));
+    const lost = columnsWanted.filter((column) => !columns.includes(column));
+    const added = exact ? columns.filter((column) => !columnsWanted.includes(column)) : [];
+    if (lost.length > 0 || added.length > 0) {
+      damaged.push(`${table}(missing: ${lost.join(", ") || "none"}; unexpected: ${added.join(", ") || "none"})`);
+    }
+  }
+  return damaged;
+}
+function foreignKeyGroups(db, table) {
+  const rows = db.prepare(`pragma foreign_key_list(${table})`).all();
+  const groups = new Map;
+  for (const row of rows) {
+    if (typeof row.id !== "number" || typeof row.seq !== "number")
+      continue;
+    const entry = `${String(row.from)}->${String(row.table)}.${String(row.to)}`;
+    const group = groups.get(row.id) ?? [];
+    group.push({ seq: row.seq, entry });
+    groups.set(row.id, group);
+  }
+  return [...groups.values()].map((group) => group.sort((left, right) => left.seq - right.seq).map((item) => item.entry).join(",")).sort();
+}
+function indexPredicate(sql) {
+  if (sql === null)
+    return null;
+  const match = /\bon\s+\S+\s*\([^)]*\)\s*(.*)$/i.exec(sql.replace(/\s+/g, " ").trim());
+  const predicate = match === null ? "" : (match[1] ?? "").trim().toLowerCase();
+  return predicate === "" ? null : predicate;
+}
+function uniqueIndexLayouts(db, table) {
+  const rows = db.prepare(`pragma index_list(${table})`).all().filter((index) => index.unique === 1 && typeof index.name === "string");
+  return rows.map((index) => {
+    const name = String(index.name);
+    const columns = db.prepare(`pragma index_info(${name})`).all().map((column) => String(column.name));
+    const declared = db.prepare("select sql from sqlite_master where type = 'index' and name = ?").get(name);
+    return {
+      columns,
+      where: indexPredicate(declared !== undefined && typeof declared.sql === "string" ? declared.sql : null)
+    };
+  });
+}
+function assertKeyLayout(db, dbPath, layouts = COLLABORATION_KEY_LAYOUT) {
+  const refusal = (table, detail) => {
+    throw unreadable(dbPath, `its ${table} ${detail}`);
+  };
+  for (const layout of layouts) {
+    const columns = db.prepare(`pragma table_info(${layout.table})`).all();
+    const byName = new Map(columns.map((column) => [String(column.name), column]));
+    const nullable = layout.notNull.filter((column) => byName.get(column)?.notnull !== 1);
+    if (nullable.length > 0)
+      refusal(layout.table, `accepts null in ${nullable.join(", ")}`);
+    if (layout.primaryKey !== undefined) {
+      const actual = columns.filter((column) => typeof column.pk === "number" && column.pk > 0).sort((left, right) => Number(left.pk) - Number(right.pk)).map((column) => String(column.name)).join(",");
+      const wanted = layout.primaryKey.join(",");
+      if (actual !== wanted)
+        refusal(layout.table, `primary key is (${actual}) instead of (${wanted})`);
+    }
+    const foreignKeys = foreignKeyGroups(db, layout.table);
+    const wantedKeys = layout.foreignKeys.map((group) => group.map(([column, table, target]) => `${column}->${table}.${target}`).join(",")).sort();
+    if (foreignKeys.join("|") !== wantedKeys.join("|")) {
+      refusal(layout.table, `foreign keys are (${foreignKeys.join(" | ") || "none"})`);
+    }
+    const uniqueIndexes = uniqueIndexLayouts(db, layout.table);
+    for (const wanted of layout.uniqueIndexes) {
+      const columns = wanted.columns.join(",");
+      if (!uniqueIndexes.some((index) => index.columns.join(",") === columns && index.where === wanted.where)) {
+        refusal(layout.table, `lacks a unique index on (${wanted.columns.join(", ")})${wanted.where === null ? "" : ` ${wanted.where}`}`);
+      }
+    }
+    const declared = db.prepare("select sql from sqlite_master where type = 'table' and name = ?").get(layout.table);
+    const definition = declared !== undefined && typeof declared.sql === "string" ? declared.sql.replace(/\s+/g, " ").toLowerCase() : "";
+    for (const check of layout.checks) {
+      if (!definition.includes(check))
+        refusal(layout.table, `lacks the CHECK ${check}`);
+    }
+  }
+}
+function readMeta(db) {
+  const record = db.prepare("select repository_key, mode, store_id, authority_state, authority_epoch, revision from collaboration_meta where id = 1").get();
+  if (record === undefined || typeof record.repository_key !== "string" || record.mode !== "local" && record.mode !== "mirror" && record.mode !== "remote" || typeof record.store_id !== "string" || record.authority_state !== "staged" && record.authority_state !== "active" || typeof record.authority_epoch !== "number" || typeof record.revision !== "number") {
+    throw new StoreError2("collaboration.unreadable", "collaboration_meta is missing or malformed; the repository binding cannot be verified. Nothing was modified.");
+  }
+  return {
+    repoKey: record.repository_key,
+    mode: record.mode,
+    storeId: record.store_id,
+    state: record.authority_state,
+    epoch: record.authority_epoch,
+    revision: record.revision
+  };
+}
+function validateCollaborationMigrations(applied) {
+  for (const row of applied) {
+    const compiled = COLLABORATION_MIGRATIONS2.find((migration) => migration.version === row.version);
+    if (compiled === undefined)
+      continue;
+    if (row.name !== compiled.name || row.checksum !== migrationChecksum2(compiled)) {
+      throw new StoreError2("store.corrupt", `The collaboration store records a v${String(row.version)} "${row.name}" migration that is not this build's ` + `compiled "${compiled.name}" migration; the lane is refused rather than trusted on unknown bytes. ` + `Nothing was modified.`, { migration: row.version, recordedChecksum: row.checksum, compiledChecksum: migrationChecksum2(compiled) });
+    }
+  }
+  return validateAppliedMigrations2(applied, COLLABORATION_MIGRATIONS2);
+}
+function admit(db, location, expected, requirement, options = {}) {
+  try {
+    const schemaVersion = validateCollaborationMigrations(readAppliedMigrations2(db, false));
+    const current = COLLABORATION_MIGRATIONS2[COLLABORATION_MIGRATIONS2.length - 1].version;
+    const settlesOutbox = options.settleOutbox === true && location.mode === "remote" && schemaVersion >= COLLABORATION_OUTBOX_SCHEMA.version && schemaVersion < current;
+    if (schemaVersion < current && !settlesOutbox)
+      throw upgradeRequired(location, schemaVersion);
+    if (settlesOutbox)
+      assertVersionInventory(db, location.dbPath, schemaVersion);
+    else
+      assertCurrentSchema(db, location.dbPath);
+    const meta = readMeta(db);
+    if (meta.repoKey !== location.repoKey || meta.mode !== location.mode) {
+      throw staleBinding(location.dbPath, meta, `this checkout's ${location.repoKey} (${location.mode})`);
+    }
+    const authority = {
+      repoKey: meta.repoKey,
+      mode: meta.mode,
+      storeId: meta.storeId,
+      epoch: meta.epoch,
+      state: meta.state,
+      schemaVersion,
+      revision: meta.revision
+    };
+    if (requirement === "active" && authority.state !== "active")
+      throw notActive(location.dbPath, authority.state);
+    const matches = expected !== undefined && expected.repoKey === location.repoKey && expected.mode === location.mode && expected.storeId === authority.storeId && expected.epoch === authority.epoch;
+    if (expected !== undefined && !matches) {
+      throw staleBinding(location.dbPath, authority, `${expected.repoKey} (${expected.mode}) store ${expected.storeId} epoch ${String(expected.epoch)}`);
+    }
+    return authority;
+  } catch (error) {
+    throw asRefusal(location.dbPath, error);
+  }
+}
+function isThenable(value) {
+  if (value === null || typeof value !== "object" && typeof value !== "function")
+    return false;
+  return typeof value.then === "function";
+}
+function leadingKeyword(sql) {
+  let rest = sql;
+  for (;; ) {
+    const trimmed = rest.replace(/^\s+/, "");
+    if (trimmed.startsWith("--")) {
+      const lineEnd = trimmed.indexOf(`
+`);
+      rest = lineEnd === -1 ? "" : trimmed.slice(lineEnd + 1);
+      continue;
+    }
+    if (trimmed.startsWith("/*")) {
+      const commentEnd = trimmed.indexOf("*/");
+      rest = commentEnd === -1 ? "" : trimmed.slice(commentEnd + 2);
+      continue;
+    }
+    if (trimmed.startsWith(";")) {
+      rest = trimmed.slice(1);
+      continue;
+    }
+    const word = /^[A-Za-z]+/.exec(trimmed);
+    return word === null ? "" : word[0].toUpperCase();
+  }
+}
+function transactionOwnershipRefusal() {
+  return new StoreError2("store.corrupt", "The collaboration write transaction is owned by withCollaborationWrite; the effect cannot begin, commit, " + "roll back, release or close it, and nothing was written.");
+}
+function batchRefusal() {
+  return new StoreError2("store.corrupt", "The collaboration write transaction is owned by withCollaborationWrite: the effect may not run `exec` " + "batches (a later statement could end the transaction). Use `prepare(...)` and run one statement at a " + "time; nothing was written.");
+}
+function guardedWriteDb(db) {
+  return {
+    exec() {
+      throw batchRefusal();
+    },
+    prepare(sql) {
+      if (TRANSACTION_CONTROL_KEYWORDS[leadingKeyword(sql)] === true)
+        throw transactionOwnershipRefusal();
+      return db.prepare(sql);
+    },
+    close() {
+      throw transactionOwnershipRefusal();
+    }
+  };
+}
+async function connectAt(dbPath, mode, timeout, options = {}) {
+  const attempts = mode === "read" ? READ_OPEN_ATTEMPTS2 : 1;
+  for (let attempt = 1;; attempt++) {
+    try {
+      return await connect2(dbPath, mode, timeout, options);
+    } catch (error) {
+      if (attempt < attempts && isTransientReadOpenFailure2(error, dbPath)) {
+        await sleep2(READ_OPEN_BACKOFF_MS2);
+        continue;
+      }
+      throw asRefusal(dbPath, error);
+    }
+  }
+}
+function laneInodeOf(dbPath) {
+  try {
+    return statSync22(dbPath).ino;
+  } catch {
+    return null;
+  }
+}
+function collaborationInventoryOf2(version) {
+  if (version <= 1)
+    return COLLABORATION_V1_COLUMNS2;
+  if (version < COLLABORATION_OUTBOX_SCHEMA.version)
+    return COLLABORATION_V2_COLUMNS;
+  if (version < COLLABORATION_MOVE_SCHEMA.version)
+    return COLLABORATION_V3_COLUMNS;
+  if (version < COLLABORATION_MOVE_ROUTE_SCHEMA.version)
+    return COLLABORATION_V4_COLUMNS;
+  if (version < COLLABORATION_MILESTONE_EFFORT_SCHEMA.version)
+    return COLLABORATION_V5_ROUTE_COLUMNS;
+  if (version < COLLABORATION_ROADMAP_REMOVAL_SCHEMA.version)
+    return COLLABORATION_V6_COLUMNS;
+  if (version < COLLABORATION_CATALOG_HOME_SCHEMA.version)
+    return COLLABORATION_V7_COLUMNS;
+  if (version < COLLABORATION_REMOTE_BATCH_SCHEMA.version)
+    return COLLABORATION_V8_COLUMNS;
+  if (version < COLLABORATION_BATCH_STATE_SCHEMA.version)
+    return COLLABORATION_V9_COLUMNS;
+  if (version < COLLABORATION_CATALOG_FREE_SCHEMA.version)
+    return COLLABORATION_V10_COLUMNS;
+  return COLLABORATION_CURRENT_COLUMNS2;
+}
+function bindingPath(context) {
+  return join32(context.harnessDir, COLLABORATION_BINDING_FILE2);
+}
+function malformedBinding(context) {
+  throw new StoreError2("collaboration.stale-binding", `The collaboration binding at ${bindingPath(context)} is malformed, so this checkout cannot be proven to belong to the ` + `authority it would use. Re-record it deliberately with the supported authority verb (store init / store activate) ` + `or restore the recorded binding; nothing was read or modified.`);
+}
+function readCollaborationBinding2(context) {
+  let text;
+  try {
+    text = readFileSync22(bindingPath(context), "utf8");
+  } catch (error) {
+    const code = error !== null && typeof error === "object" && "code" in error ? String(error.code) : "";
+    if (code === "ENOENT")
+      return null;
+    throw new StoreError2("collaboration.stale-binding", `The collaboration binding at ${bindingPath(context)} exists but cannot be read (${code || "unknown"}); this checkout ` + `cannot be proven to belong to the authority it would use, so it is never treated as fresh. Repair the file or ` + `re-record the binding with the supported authority verb. Nothing was modified.`);
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new StoreError2("collaboration.stale-binding", `The collaboration binding at ${bindingPath(context)} is not readable JSON; this checkout cannot be proven to belong ` + `to the authority it would use, so it is never treated as a fresh clone. Repair the file or re-record the binding ` + `with the supported authority verb. Nothing was modified.`);
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed))
+    malformedBinding(context);
+  const body = parsed;
+  const common = typeof body.repoKey === "string" && typeof body.storeId === "string" && typeof body.epoch === "number" && Number.isSafeInteger(body.epoch) && body.epoch > 0;
+  const validV2 = body.version === 2 && (body.state === "claimed" || body.state === "active") && (body.mode === "local" || body.mode === "mirror") && common;
+  const validV3 = body.version === 3 && body.state === "active" && body.mode === "remote" && typeof body.selectorCommit === "string" && SELECTOR_COMMIT.test(body.selectorCommit) && typeof body.generation === "number" && Number.isSafeInteger(body.generation) && body.generation > 0 && common;
+  if (!validV2 && !validV3)
+    malformedBinding(context);
+  return { ...body, boundAt: typeof body.boundAt === "string" ? body.boundAt : "" };
+}
+function executionProbeRefusal(dbPath, error) {
+  return new StoreError2("collaboration.unreadable", `The execution store at ${dbPath} exists but cannot be inspected, so it cannot be proven to hold no legacy ` + `collaboration rows: ${error instanceof Error ? error.message : String(error)} Repair that store ` + `(mstar store upgrade) or move its authority with the reviewed cutover before using the repository lane. ` + `Nothing was read or modified.`);
+}
+function executionStorePresence(dbPath) {
+  try {
+    return lstatSync3(dbPath).isFile() ? "regular" : "unusable";
+  } catch (error) {
+    if (error !== null && typeof error === "object" && "code" in error && error.code === "ENOENT")
+      return "absent";
+    return "unusable";
+  }
+}
+function legacyOwnerRefusal(held, cause) {
+  return new StoreError2("collaboration.cutover-required", `This checkout still owns a combined store with collaboration rows (${held.join(", ")}), so it is not the ` + `authority's owner: move that authority with the reviewed cutover (mstar store collaboration plan, apply, then ` + `activate) before using the repository lane.` + (cause === undefined ? " Nothing was read or modified." : ` The remaining inspection then failed (${cause}); nothing was modified.`));
+}
+async function assertNoLegacyCollaborationOwner(context, ownershipProven) {
+  const dbPath = storeDbPath2(context);
+  const presence = executionStorePresence(dbPath);
+  if (presence === "absent")
+    return;
+  if (presence === "unusable") {
+    if (ownershipProven)
+      return;
+    throw executionProbeRefusal(dbPath, "the store path is not a readable regular store file");
+  }
+  let probe;
+  try {
+    probe = await connectAt(dbPath, "read", busyTimeoutMs2());
+  } catch (error) {
+    if (executionStorePresence(dbPath) === "absent")
+      return;
+    if (error instanceof StoreError2 && error.code === "store.busy")
+      throw error;
+    if (ownershipProven)
+      return;
+    throw executionProbeRefusal(dbPath, error);
+  }
+  const observed = [];
+  try {
+    try {
+      validateAppliedMigrations2(readAppliedMigrations2(probe, false));
+    } catch (error) {
+      if (error instanceof StoreError2 && (error.code === "store.schema-unsupported" || error.code === "store.schema-drift")) {
+        if (ownershipProven)
+          return;
+        throw error;
+      }
+    }
+    if (readCollaborationFence2(probe) !== null)
+      return;
+    const held = heldCollaborationTables2(probe, (table) => observed.push(table));
+    if (held.length === 0)
+      return;
+    throw legacyOwnerRefusal(held);
+  } catch (error) {
+    if (error instanceof StoreError2)
+      throw error;
+    if (observed.length > 0)
+      throw legacyOwnerRefusal(observed, `${error instanceof Error ? error.message : String(error)}`);
+    if (ownershipProven)
+      return;
+    throw executionProbeRefusal(dbPath, error);
+  } finally {
+    probe.close();
+  }
+}
+function remoteLaneRefusal() {
+  throw new StoreError2("collaboration.mode-unavailable", `This repository selects remote collaboration from the checked selector, where the provider is the authority and ` + `this checkout's database is only a verified cache. Local issue and ledger rows never stand in for it, ` + `so this local domain entry refuses; remote reads and observations use the remote boundary ` + `("mstar store collaboration remote status|bind|observe"). Nothing was read or created.`);
+}
+function drainingPreviousBinding(location, binding, admission) {
+  if (admission.previousDuringDraining !== true || binding.version !== 3)
+    return false;
+  const selection = location.selection;
+  const previous = selection?.previous ?? null;
+  return selection?.phase === "draining" && previous !== null && previous.mode === "remote" && binding.repoKey === location.repoKey && binding.mode === location.mode && binding.selectorCommit === previous.selectorCommit && binding.generation === previous.generation;
+}
+function remoteCacheScope(context, resolved, options = {}) {
+  const location = resolved?.location ?? resolveCollaborationLocation2(context);
+  if (location.mode !== "remote") {
+    throw new StoreError2("collaboration.stale-binding", `This checkout resolves ${location.mode} collaboration, not remote, so it has no remote cache lane to read. ` + `Use the local domain verbs for this scope; nothing was modified.`);
+  }
+  const binding = resolved?.binding ?? readCollaborationBinding2(context);
+  if (binding === null || binding.state !== "active") {
+    throw new StoreError2("collaboration.stale-binding", `This control checkout resolves remote collaboration from ${AUTHORITY_REF2} but holds no finalized remote binding, ` + `so it cannot be proven to belong to that selector generation. Record it with the reviewed remote bind ` + `("mstar store collaboration remote bind --input <file|->"); nothing was read or created.`);
+  }
+  if (!drainingPreviousBinding(location, binding, options))
+    assertBindingMatches(binding, location);
+  return { location, binding };
+}
+function assertRemoteCacheIdentity2(authority, binding) {
+  if (binding.version !== 3 || binding.storeId !== authority.storeId || binding.epoch !== authority.epoch) {
+    throw new StoreError2("collaboration.stale-binding", `This checkout is bound to remote cache store ${binding.version === 3 ? binding.storeId : "?"} epoch ` + `${binding.version === 3 ? String(binding.epoch) : "?"}, but the lane resolved to store ${authority.storeId} ` + `epoch ${String(authority.epoch)}. Re-establish the cache with the reviewed remote bind; nothing was modified.`);
+  }
+}
+function assertBindingMatches(binding, location) {
+  if (binding.repoKey !== location.repoKey || binding.mode !== location.mode) {
+    throw new StoreError2("collaboration.stale-binding", `This control checkout is bound to repository ${binding.repoKey} (${binding.mode}), but now resolves to ` + `${location.repoKey} (${location.mode}); an origin or .mstarc retarget never re-points a bound checkout. Re-resolve ` + `the scope deliberately (mstar path resolve) and start a new checkout for the other repository. Nothing was modified.`);
+  }
+  if (binding.version !== 3)
+    return;
+  const selection = location.selection;
+  if (selection === undefined || binding.selectorCommit !== selection.commit || binding.generation !== selection.generation) {
+    throw new StoreError2("collaboration.stale-binding", `This control checkout is bound to the remote selector commit ${binding.selectorCommit} generation ` + `${String(binding.generation)}, but the origin's checked selector is ` + `${selection === undefined ? "not part of this resolution" : `${selection.commit} generation ${String(selection.generation)}`}. ` + `A moved or replaced selector is adopted only by the reviewed remote bind; inspect it with mstar path resolve. ` + `Nothing was modified.`);
+  }
+}
+function assertSelectedLane(context, location) {
+  const binding = readCollaborationBinding2(context);
+  if (location.mode === "remote") {
+    if (binding === null || binding.state !== "active") {
+      throw new StoreError2("collaboration.stale-binding", `This control checkout resolves remote collaboration from ${AUTHORITY_REF2} but holds no finalized remote binding, ` + `so it cannot be proven to belong to that selector generation. Record it with the reviewed remote bind; nothing ` + `was read or created.`);
+    }
+    assertBindingMatches(binding, location);
+    remoteLaneRefusal();
+  }
+  if (binding !== null && binding.version === 3) {
+    throw new StoreError2("collaboration.stale-binding", `This checkout is recorded as bound to the remote selector commit ${binding.selectorCommit} generation ` + `${String(binding.generation)}, but it resolves ${location.mode} collaboration. A remote-bound checkout never falls ` + `back to local rows; complete the reviewed remote bind or start a fresh local/mirror checkout. Nothing was read or modified.`);
+  }
+}
+function assertBoundScope(context, location) {
+  const binding = readCollaborationBinding2(context);
+  if (binding === null || binding.state !== "active")
+    return null;
+  assertBindingMatches(binding, location);
+  return binding;
+}
+async function checkoutScopeBinding(context, location) {
+  const binding = assertBoundScope(context, location);
+  await assertNoLegacyCollaborationOwner(context, binding !== null);
+  return binding;
+}
+async function assertControlBinding(context, location, authority, requirement) {
+  const binding = await checkoutScopeBinding(context, location);
+  if (binding === null) {
+    if (requirement === "read")
+      return;
+    throw new StoreError2("collaboration.stale-binding", `This checkout holds no collaboration binding for the ACTIVE authority store ${authority.storeId} at ` + `${location.dbPath}, so it cannot be proven to own it. Acquire it with the supported adoption verb: ` + `mstar store collaboration adopt --harness ${context.harnessDir} --expect-store ${authority.storeId} ` + `(or re-run the activation/restore that published this generation). store init never adopts an active authority, ` + `so it is not the recovery. Nothing was modified.`);
+  }
+  if (binding.repoKey !== location.repoKey || binding.mode !== location.mode || binding.storeId !== authority.storeId || binding.epoch !== authority.epoch) {
+    throw new StoreError2("collaboration.stale-binding", `This control checkout was bound to repository ${binding.repoKey} (${binding.mode}) store ${binding.storeId} epoch ` + `${String(binding.epoch)}, but the lane at ${location.dbPath} is repository ${authority.repoKey} (${authority.mode}) ` + `store ${authority.storeId} epoch ${String(authority.epoch)}. A replaced authority is adopted deliberately by its own ` + `activation, restore or "store collaboration adopt", never by drift; inspect it with mstar path resolve. Nothing was modified.`);
+  }
+}
+async function withCollaborationWrite2(context, apply, expected) {
+  return withWriteLane(context, apply, expected, "domain");
+}
+async function withCollaborationWriteHeld2(context, apply, expected) {
+  return withWriteLane(context, apply, expected, "domain", {}, true);
+}
+async function withRemoteCacheWrite2(context, apply, admission = {}) {
+  return withWriteLane(context, apply, undefined, "remote-cache", admission);
+}
+async function withRemoteCacheWriteHeld2(context, apply, admission = {}) {
+  return withWriteLane(context, apply, undefined, "remote-cache", admission, true);
+}
+async function withWriteLane(context, apply, expected, lane, admission = {}, holdAsync = false, recovery = false) {
+  assertStoreRuntimeSupported2();
+  let location;
+  let remoteBinding;
+  if (lane === "remote-cache") {
+    const scope = remoteCacheScope(context, undefined, admission);
+    location = scope.location;
+    remoteBinding = scope.binding;
+  } else {
+    location = resolveCollaborationLocation2(context);
+    assertSelectedLane(context, location);
+  }
+  const dbPath = location.dbPath;
+  const timeout = busyTimeoutMs2();
+  assertAdmittedTarget(dbPath);
+  if (!existsSync2(dbPath))
+    throw notInitialized(dbPath);
+  const probe = await connectAt(dbPath, "read", timeout);
+  try {
+    const admitted = admit(probe, location, expected, "active", recovery ? { ...admission, settleOutbox: true } : admission);
+    if (lane === "remote-cache")
+      assertRemoteCacheIdentity2(admitted, remoteBinding);
+    else
+      await assertControlBinding(context, location, admitted, "write");
+  } finally {
+    probe.close();
+  }
+  const openedInode = lane === "remote-cache" ? laneInodeOf(dbPath) : null;
+  const db = await connectAt(dbPath, "write", timeout, { noCreate: true, keepJournalMode: true }).catch((error) => {
+    if (!existsSync2(dbPath))
+      throw notInitialized(dbPath);
+    throw error;
+  });
+  try {
+    db.exec("begin immediate");
+    try {
+      const authority = admit(db, location, expected, "active", recovery ? { ...admission, settleOutbox: true } : admission);
+      if (lane === "remote-cache")
+        assertRemoteCacheIdentity2(authority, remoteBinding);
+      const effect = apply({
+        db: guardedWriteDb(recovery ? recoverySurfaceDb(db) : db),
+        authority,
+        close() {
+          throw transactionOwnershipRefusal();
+        }
+      });
+      let result;
+      if (isThenable(effect)) {
+        if (!holdAsync) {
+          Promise.resolve(effect).catch(() => {
+            return;
+          });
+          throw new StoreError2("store.corrupt", "A collaboration write effect must be synchronous. The returned thenable was rejected before commit and " + "nothing was written.");
+        }
+        result = await effect;
+      } else {
+        result = effect;
+      }
+      assertSelectionUnchanged2(context, location);
+      if (lane === "remote-cache")
+        assertRemoteCacheIdentity2(authority, remoteBinding);
+      if (openedInode !== null && laneInodeOf(dbPath) !== openedInode) {
+        throw new StoreError2("collaboration.stale-binding", `The remote cache at ${dbPath} was replaced by another generation while this write held its transaction, so the ` + `bytes it wrote are not the cache this checkout now serves. Re-read the lane and retry; nothing was committed.`);
+      }
+      db.exec("commit");
+      return result;
+    } catch (error) {
+      try {
+        db.exec("rollback");
+      } catch {}
+      throw error;
+    }
+  } finally {
+    try {
+      db.close();
+    } catch {}
+  }
+}
+function recoverySurfaceRefusal(reason) {
+  return new StoreError2("collaboration.upgrade-required", `The recovery open of a below-current remote cache serves only the outbox surface; ${reason} is outside this admission. Settle every unsettled outbox intent, rerun the reviewed remote bind to replace the cache, and retry the domain verb against the current cache. Nothing was read or modified.`);
+}
+function recoverySurfaceGuard(sql) {
+  const text = sql.toLowerCase();
+  for (const table of COLLABORATION_TABLES) {
+    if (REMOTE_CACHE_RECOVERY_TABLES.has(table))
+      continue;
+    if (new RegExp(`\\b${table}\\b`).test(text))
+      throw recoverySurfaceRefusal(`the domain table "${table}"`);
+  }
+  if (RECOVERY_FORBIDDEN_REPLACE.test(text))
+    throw recoverySurfaceRefusal("a replace statement form");
+  const forbidden = RECOVERY_FORBIDDEN_FORM.exec(text);
+  if (forbidden !== null)
+    throw recoverySurfaceRefusal(`a ${forbidden[1]} statement form`);
+  if (![...REMOTE_CACHE_RECOVERY_TABLES].some((table) => new RegExp(`\\b${table}\\b`).test(text))) {
+    throw recoverySurfaceRefusal("a statement over no recovery-surface table");
+  }
+}
+function recoverySurfaceDb(db) {
+  return {
+    exec(sql) {
+      recoverySurfaceGuard(sql);
+      db.exec(sql);
+    },
+    prepare(sql) {
+      recoverySurfaceGuard(sql);
+      return db.prepare(sql);
+    },
+    close() {
+      db.close();
+    }
+  };
+}
+var AUTHORITY_REF2 = "refs/heads/mstar-collaboration-authority", AUTHORITY_FILE2 = "authority.json", COLLABORATION_BINDING_FILE2 = "collaboration-binding.json", SELECTOR_OBSERVATION_FILE = "collaboration-selector-observation.json", CollaborationIdentityError2, SAFE_SEGMENT, SAFE_REPO_ID, DEFAULT_PORT, SAFE_HOST, SELECTOR_OBSERVED_ABSENT_RECOVERY, SELECTOR_BINDING_ABSENT_RECOVERY, LINEAR_ID, CANONICAL_SHA256, GIT_OBJECT_ID, RESERVED_AUTHORITY_BASENAMES, DEFAULT_BUSY_TIMEOUT_MS = 5000, RUNTIME_GLOBAL, MAX_BUSY_TIMEOUT_MS = 2147483647, DATABASE_HEADER_BYTES = 100, SQLITE_FORMAT_MAGIC = "SQLite format 3\x00", WAL_FILE_FORMAT_VERSION = 2, SCHEMA_VERSION_TABLE_SQL2, EXECUTION_BASE_SCHEMA_SQL2 = `
 create table store_meta(
   id integer primary key check (id = 1),
   store_id text not null,
@@ -10312,7 +8621,7 @@ insert into execution_meta(id, protocol_version, authority_state, revision, root
 values (1, 1, 'legacy', 1, strftime('%Y-%m-%dT%H:%M:%fZ','now'));
 insert into projection_meta(id, generation, format_version, source_set_hash, built_at, checked_at, freshness, last_error_json)
 values (1, null, 1, null, null, strftime('%Y-%m-%dT%H:%M:%fZ','now'), 'unavailable', null);
-`, MIGRATIONS, BASE_AUTHORITY_TABLE_NAMES, EXECUTION_TABLE_NAMES, OTHER_GENERATION_RECOVERY, COLLABORATION_HELD_TABLES, READ_OPEN_ATTEMPTS = 5, READ_OPEN_BACKOFF_MS = 5, dshTransactions, init_store_db, COLLABORATION_SCHEMA_SQL = `
+`, MIGRATIONS2, EXECUTION_TABLE_NAMES, OTHER_GENERATION_RECOVERY, COLLABORATION_HELD_TABLES, READ_OPEN_ATTEMPTS2 = 5, READ_OPEN_BACKOFF_MS2 = 5, dshTransactions, COLLABORATION_SCHEMA_SQL = `
 create table collaboration_meta(
   id integer primary key check (id = 1),
   repository_key text not null,
@@ -10603,7 +8912,7 @@ create table cutover_publications(
   fenced_at text,
   activated_at text
 );
-`, COLLABORATION_SCHEMA, ISSUE_REF_PATTERN, COLLABORATION_META_V2_SQL = `
+`, COLLABORATION_SCHEMA, COLLABORATION_META_V2_SQL = `
 create table collaboration_meta_remote_cache(
   id integer primary key check (id = 1),
   repository_key text not null,
@@ -11116,3702 +9425,279 @@ update remote_observations
   set revision = revision + 1, as_of = null, completeness = 'unavailable',
       code = 'remote.reobserve-required', snapshot_json = null
   where snapshot_json is not null;
-`, COLLABORATION_CATALOG_FREE_SCHEMA, COLLABORATION_MIGRATIONS, COLLABORATION_REMOTE_TABLES, COLLABORATION_OUTBOX_TABLES, COLLABORATION_V7_TABLES, COLLABORATION_CATALOG_TABLES, COLLABORATION_V8_TABLES, COLLABORATION_TABLES, COLLABORATION_V1_COLUMNS, COLLABORATION_COLUMNS, COLLABORATION_V2_COLUMNS, COLLABORATION_OUTBOX_COLUMNS, COLLABORATION_MOVE_COLUMNS, COLLABORATION_ROUTE_COLUMNS, COLLABORATION_V3_COLUMNS, COLLABORATION_V4_COLUMNS, COLLABORATION_V5_ROUTE_COLUMNS, COLLABORATION_V6_COLUMNS, COLLABORATION_V7_COLUMNS, COLLABORATION_V8_COLUMNS, COLLABORATION_V9_COLUMNS, COLLABORATION_V10_COLUMNS, COLLABORATION_CURRENT_COLUMNS, COLLABORATION_KEY_LAYOUT_V2, COLLABORATION_KEY_LAYOUT_OUTBOX, COLLABORATION_KEY_LAYOUT, COLLABORATION_KEY_LAYOUT_MOVE, COLLABORATION_KEY_LAYOUT_ROUTE, COLLABORATION_KEY_LAYOUT_CURRENT, COLLABORATION_KEY_LAYOUT_PROJECTS, COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS, COLLABORATION_KEY_LAYOUT_CATALOG_HOME, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH, COLLABORATION_MOVE_TABLES, COLLABORATION_V6_TABLES, COLLABORATION_V3_TABLES, COLLABORATION_V2_TABLES, COLLABORATION_V1_TABLES, COLLABORATION_CUTOVER_TABLES, COLLABORATION_SOURCE_DROP_TABLES, PASS_THROUGH_STORE_CODES, TRANSACTION_CONTROL_KEYWORDS, CARRIED_BINDING_COLUMNS, CARRIED_INTENT_COLUMNS, REMOTE_CACHE_REBUILD_ROUTE, SELECTOR_COMMIT, REMOTE_CACHE_RECOVERY_TABLES, RECOVERY_FORBIDDEN_FORM, RECOVERY_FORBIDDEN_REPLACE, init_collaboration_store, exports_types, exports_constructs, own, codesWarned, AssertionError, powers = 0, boolean, booleanish, overloadedBoolean, number, spaceSeparated, commaSeparated, commaOrSpaceSeparated, checks, DefinedInfo, aria, html, svg, xlink, xmlns, xml, cap, dash, valid, html2, svg2, search, svgCaseSensitiveTagNames, h, s, own2, proto, UNDEFINED_CODE_POINTS, CODE_POINTS, ERR, DEFAULT_BUFFER_WATERLINE, TokenType, CHAR_REMAP, DecodingMode, NS, ATTRS, DOCUMENT_MODE, TAG_NAMES, TAG_ID, TAG_NAME_TO_ID, $, SPECIAL_ELEMENTS, NUMBERED_HEADERS, UNESCAPED_TEXT, State, TokenizerMode, IMPLICIT_END_TAG_REQUIRED, IMPLICIT_END_TAG_REQUIRED_THOROUGHLY, SVG_KEYS = 256, MATHML_KEYS = 512, NAME_KEYS = 768, NUMBERED_HEADERS2, TABLE_BODIES, TABLE_ROW_CONTEXT, TABLE_BODY_CONTEXT, TABLE_CONTEXT, TABLE_CELLS, SPECIAL = 1, LIST_ITEM_BOUNDARY = 2, SCOPE = 4, LIST_ITEM_SCOPE = 8, BUTTON_SCOPE = 16, TABLE_SCOPE = 32, KEY_CLASSES, FORMATTING_TAGS, EntryType, attrListIndexes, QUIRKS_MODE_PUBLIC_ID_PREFIXES, QUIRKS_MODE_NO_SYSTEM_ID_PUBLIC_ID_PREFIXES, QUIRKS_MODE_PUBLIC_IDS, LIMITED_QUIRKS_PUBLIC_ID_PREFIXES, LIMITED_QUIRKS_WITH_SYSTEM_ID_PUBLIC_ID_PREFIXES, SVG_ATTRS_ADJUSTMENT_MAP, XML_ATTRS_ADJUSTMENT_MAP, SVG_TAG_NAMES_ADJUSTMENT_MAP, EXITS_FOREIGN_CONTENT, INSERTION_MODE_TAGS, InsertionMode, TABLE_STRUCTURE_TAGS, TABLE_VOID_ELEMENTS, VOID_ELEMENTS, VFileMessage, characterEntities, own3, codes, constants, types, values, hasOwnProperty, asciiAlpha, asciiAlphanumeric, asciiAtext, asciiDigit, asciiHexDigit, asciiPunctuation, unicodePunctuation, unicodeWhitespace, attention, autolink, blankLine, blockQuote, characterEscape, characterReference, nonLazyContinuation, codeFenced, codeIndented, furtherStart, codeText, definition, titleBefore, hardBreakEscape, headingAtx, htmlBlockNames, htmlRawNames, htmlFlow, blankLineBefore, htmlText, labelEnd, resourceConstruct, referenceFullConstruct, referenceCollapsedConstruct, labelStartImage, labelStartLink, lineEnding, thematicBreak, list, listItemPrefixWhitespaceConstruct, indentConstruct, setextUnderline, resolver, string, text, document2, contentInitial, flowInitial, flow2, string2, text2, insideSpan, attentionMarkers, disable, debug, own4, wwwPrefix, domain, path, trail, emailDomainDotTrail, wwwAutolink, protocolAutolink, emailAutolink, text3, code, ALIAS, DOC, MAP, PAIR, SCALAR, SEQ, NODE_TYPE, isAlias = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === ALIAS, isDocument = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === DOC, isMap = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === MAP, isPair = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === PAIR, isScalar = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === SCALAR, isSeq = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === SEQ, hasAnchor = (node) => (isScalar(node) || isCollection(node)) && !!node.anchor, BREAK, SKIP2, REMOVE, escapeChars, escapeTagName = (tn) => tn.replace(/[!,[\]{}]/g, (ch) => escapeChars[ch]), Alias, isScalarValue = (value) => !value || typeof value !== "function" && typeof value !== "object", Scalar, defaultTagPrefix = "tag:yaml.org,2002:", isEmptyPath = (path) => path == null || typeof path === "object" && !!path[Symbol.iterator]().next().done, Collection, stringifyComment = (str) => str.replace(/^(?!$)(?: $)?/gm, "#"), lineComment = (str, indent, comment) => str.endsWith(`
-`) ? indentComment(comment, indent) : comment.includes(`
-`) ? `
-` + indentComment(comment, indent) : (str.endsWith(" ") ? "" : " ") + comment, FOLD_FLOW = "flow", FOLD_BLOCK = "block", FOLD_QUOTED = "quoted", getFoldOptions = (ctx, isBlock) => ({
-  indentAtStart: isBlock ? ctx.indent.length : ctx.indentAtStart,
-  lineWidth: ctx.options.lineWidth,
-  minContentWidth: ctx.options.minContentWidth
-}), containsDocumentMarker = (str) => /^(%|---|\.\.\.)/m.test(str), blockEndNewlines, MERGE_KEY = "<<", merge2, isMergeKey = (ctx, key) => (merge2.identify(key) || isScalar(key) && (!key.type || key.type === Scalar.PLAIN) && merge2.identify(key.value)) && ctx?.doc.schema.tags.some((tag) => tag.tag === merge2.tag && tag.default), YAMLMap, map, YAMLSeq, seq, string3, nullTag, boolTag, floatNaN, floatExp, float, intIdentify = (value) => typeof value === "bigint" || Number.isInteger(value), intResolve = (str, offset, radix, { intAsBigInt }) => intAsBigInt ? BigInt(str) : parseInt(str.substring(offset), radix), intOct, int, intHex, schema, stringifyJSON = ({ value }) => JSON.stringify(value), jsonScalars, jsonError, schema2, binary, pairs, YAMLOMap, omap, trueTag, falseTag, floatNaN2, floatExp2, float2, intIdentify3 = (value) => typeof value === "bigint" || Number.isInteger(value), intBin, intOct2, int2, intHex2, YAMLSet, set, intTime, floatTime, timestamp, schema3, schemas, BREAK2, SKIP3, REMOVE2, hexDigits, tagChars, flowIndicatorChars, invalidAnchorChars, GIT_CAPTURE_MAX_BYTES, MAX_STATUS_CONTENT_LENGTH, MAX_DOCUMENT_BYTES, NO_PATHS, STORE_AUTHORITY_FILES, STORE_AUTHORITY_NAMES, AUDIT_EFFORTS, AUDIT_RISKS, AUDIT_CONFIDENCES, KNOWLEDGE_BUG_PROBLEM_TYPES, KNOWLEDGE_KNOWLEDGE_PROBLEM_TYPES, KNOWLEDGE_PROBLEM_TYPES, WALK_SKIP_DIRS, REMOVAL_PATH_PATTERNS, TODO_TRACKING_PATTERNS, TODO_NON_OWNER_WORDS, POINTER_PATH_SOURCE = "(?:\\.\\/)?(?:docs|skills|packages|scripts)\\/[\\w./-]*[\\w/-]", POINTER_URL_SOURCE = "https?:\\/\\/[^\\s)]+", COMMENT_SHAPES, POINTER_PATH_RE, URL_SPAN_RE, DATED_SLUG_TOKEN_SOURCE = "\\b20\\d{6}-[a-z0-9][a-z0-9-]*\\b(?!\\.\\d)", DATED_SLUG_TOKEN_RE, MERGE_CLASSES, MUST_FIX_FIRST = 45, MUST_FIX_EACH_ADDITIONAL = 15, SHOULD_FIX_FIRST = 12, SHOULD_FIX_STEP = 3, SHOULD_FIX_MIN = 2, MAY_FIX_FIRST = 6, MAY_FIX_STEP = 2, MAY_FIX_MIN = 1, MAY_FIX_CAP = 15, NIT_FIRST = 2, NIT_EACH_ADDITIONAL = 1, NIT_CAP = 8, PR_SCORE_SCHEDULE_HINT, TALLY_COUNT_KEYS, ENVELOPE_TALLY_COUNT_KEYS, PR_REVIEW_TIER_BUDGETS, PR_REVIEW_NUDGE_CADENCE, EFFORT_ENUM_RE, RISK_ENUM_RE, CONFIDENCE_ENUM_RE, MERGE_CLASS_ENUM_RE, fsStoreInstances, SESSION_DECODER, ISSUE_KIND_MAP2, ISSUE_SEVERITY_MAP2, ISSUE_DISPOSITION_MAP, ISSUE_LAST_ACTIVITY_SQL = `(select max(ts) from (
-  select issues.registered_at as ts
-  union all select o.discovered_at from occurrences o where o.issue_id = issues.id
-  union all select t.occurred_at from issue_transitions t where t.issue_id = issues.id
-))`, ISSUE_ORDER_SQL, TERMINAL_DISPOSITION_SQL, POINTER = "mstar:issue:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", ISSUE_LINE, ISSUE_POINTER, HAS_ISSUE_POINTER, ISSUE_REF, LANE_REFUSAL_CODES, DISPOSITIONS3, KINDS, SEVERITIES, AUTH_SCHEME = "(?:Bearer|Basic|Token|Digest)", CREDENTIAL, AUTH_VALUE, DIGEST_PARAM = `[A-Za-z][\\w-]*\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s,]+)`, DIGEST_VALUE, DIGEST_BARE, NOTE_KEYS, NOTE_KEY_ORDER, MARKER_KEYS, MARKER_KEY_ORDER, DROPPED_KEYS, DROPPED_KEY_ORDER;
-var init_engine = __esm(() => {
-  __defProp = Object.defineProperty;
-  init_core = __esm2(() => {
-    SEVERITY_ORDER = ["critical", "high", "medium", "low", "nit"];
-  });
-  init_mstarc = __esm2(() => {
-    CONFIG_KEYS = {
-      [MSTARC_PLAN_DIR_KEY]: "planDir",
-      [MSTARC_SDD_DIR_KEY]: "sddDir",
-      [MSTARC_ITERATION_DIR_KEY]: "iterationDir",
-      [MSTARC_KNOWLEDGE_DIR_KEY]: "knowledgeDir",
-      [MSTARC_SPECS_DIR_KEY]: "specsDir",
-      [MSTARC_ADR_DIR_KEY]: "adrDir",
-      [MSTARC_WORKFLOW_DIR_KEY]: "workflowDir",
-      [MSTARC_PROJECT_DIR_KEY]: "projectDir",
-      [MSTARC_REVIEW_DIR_KEY]: "reviewDir",
-      [MSTARC_ENFORCEMENT_KEY]: "enforcement",
-      jev_mode: "jevMode",
-      jev_transport: "jevTransport"
-    };
-    LINEAR_MAPPING_FACETS = ["disposition", "kind", "severity"];
-    BOOLEAN_TRUE = ["true", "1", "yes", "on"];
-    BOOLEAN_FALSE = ["false", "0", "no", "off"];
-  });
-  init_git_probe = __esm2(() => {
-    GIT_OUTPUT_MAX_BYTES = 16 * 1024 * 1024;
-  });
-  init_collaboration_identity = __esm2(() => {
-    init_git_probe();
-    init_mstarc();
-    CollaborationIdentityError = class CollaborationIdentityError extends Error {
-      code;
-      constructor(code, message) {
-        super(`[${code}] ${message}`);
-        this.name = "CollaborationIdentityError";
-        this.code = code;
-      }
-    };
-    SAFE_SEGMENT = /^[A-Za-z0-9._+-]+$/;
-    SAFE_REPO_ID = /^[a-z0-9][a-z0-9._-]{0,127}$/;
-    DEFAULT_PORT = { "https:": "443", "http:": "80", "ssh:": "22" };
-    SAFE_HOST = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?))*$/;
-    SELECTOR_OBSERVED_ABSENT_RECOVERY = `Re-publish the reviewed ${AUTHORITY_REF} at the canonical origin, then re-run; this checkout keeps the observation ` + `it recorded, so a mode change alone does not clear the fence and the reviewed and observe verbs cannot bind a ref ` + `the origin does not publish`;
-    SELECTOR_BINDING_ABSENT_RECOVERY = `Re-publish the reviewed ${AUTHORITY_REF} at the canonical origin, then re-run; this checkout's recorded remote ` + `binding keeps the fence, so a mode change alone does not clear it and the reviewed and observe verbs cannot bind ` + `a ref the origin does not publish`;
-    LINEAR_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-    CANONICAL_SHA256 = /^[0-9a-f]{64}$/;
-    GIT_OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-    RESERVED_AUTHORITY_BASENAMES = {
-      "collaboration.db": true,
-      "collaboration.db-wal": true,
-      "collaboration.db-shm": true,
-      "collaboration.db-journal": true
-    };
-  });
-  init_coordination_write = __esm2(() => {
-    CoordinationError = class CoordinationError extends Error {
-      code;
-      details;
-      constructor(code, message, details = {}) {
-        super(message);
-        this.name = "CoordinationError";
-        this.code = code;
-        this.details = details;
-      }
-    };
-    writeAuthorizations = new AsyncLocalStorage;
-    PLAN_PROGRESS_STATUSES = ["InProgress", "InReview", "Blocked"];
-    SHA256_HEX = /^[0-9a-f]{64}$/;
-    GIT_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-    HASH_RE = /^sha256:[0-9a-f]{64}$/;
-  });
-  init_document_frontmatter = __esm2(() => {
-    DocumentFrontmatterError = class DocumentFrontmatterError extends Error {
-      source;
-      line;
-      lineText;
-      fix;
-      constructor(source, line, lineText, reason, fix) {
-        super(`${source}:${line}: ${reason}: ${JSON.stringify(lineText)} (fix: ${fix})`);
-        this.name = "DocumentFrontmatterError";
-        this.source = source;
-        this.line = line;
-        this.lineText = lineText;
-        this.fix = fix;
-      }
-    };
-    BARE_KEY = /^[A-Za-z_][A-Za-z0-9_-]*$/;
-  });
-  init_worktree = __esm2(() => {
-    init_git_probe();
-    init_path();
-    init_workflow();
-    deliveryAnchorFlags = {
-      base: "--branch-base",
-      work: "--branch-work",
-      target: "--branch-target"
-    };
-    COMMIT_BOUNDARY_MAX_BUFFER = 64 * 1024;
-    COMMIT_BOUNDARY_GIT_BUFFER = (COMMIT_BOUNDARY_MAX_MATRIX + 1) * COMMIT_ID_LINE_BYTES + 1024;
-    DISCOVERED_LOCAL_GIT_ENV = [
-      "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-      "GIT_CONFIG",
-      "GIT_CONFIG_PARAMETERS",
-      "GIT_CONFIG_COUNT",
-      "GIT_OBJECT_DIRECTORY",
-      "GIT_DIR",
-      "GIT_WORK_TREE",
-      "GIT_IMPLICIT_WORK_TREE",
-      "GIT_GRAFT_FILE",
-      "GIT_INDEX_FILE",
-      "GIT_NO_REPLACE_OBJECTS",
-      "GIT_REPLACE_REF_BASE",
-      "GIT_PREFIX",
-      "GIT_SHALLOW_FILE",
-      "GIT_COMMON_DIR"
-    ];
-    REPOSITORY_LOCAL_GIT_ENV = [...DISCOVERED_LOCAL_GIT_ENV, "GIT_NAMESPACE"];
-    REQUIRED_LOCAL_GIT_ENV = [
-      "GIT_DIR",
-      "GIT_WORK_TREE",
-      "GIT_INDEX_FILE",
-      "GIT_OBJECT_DIRECTORY",
-      "GIT_ALTERNATE_OBJECT_DIRECTORIES"
-    ];
-    REPOSITORY_LOCAL_GIT_ENV_PREFIXES = ["GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"];
-    MINIMAL_GIT_ENV_KEYS = ["PATH", "HOME", "SystemRoot"];
-    QC_ALIGNMENT_FIELDS = [
-      { key: "planId", label: "plan_id" },
-      { key: "reviewRange", label: "Review range" },
-      { key: "diffBasis", label: "Diff basis" }
-    ];
-  });
-  init_path_check = __esm2(() => {
-    init_git_probe();
-    init_worktree();
-  });
-  init_document_schema = __esm2(() => {
-    init_document_frontmatter();
-    init_dispatch();
-    init_workflow();
-    UI_VERIFICATION_MODES = ["visual-e2e", "unit-lint", "N/A"];
-    ROUND_TEXT_FIELDS = { task_budget: true, budget: true, return_shape: true };
-    ASSIGNMENT_SCHEMA = {
-      kind: "assignment",
-      required: [
-        { name: "execute_as" },
-        { name: "delegation" },
-        { name: "task_category" },
-        { name: "budget", requiredWhen: isReviewOrAuditRound },
-        { name: "return_shape", requiredWhen: isReviewOrAuditRound },
-        { name: "task_budget", requiredWhen: (values) => !isReviewOrAuditRound(values) }
-      ],
-      optional: [
-        { name: "execution_mode" },
-        { name: "sdd_implementer_session" },
-        { name: "sdd_dir" },
-        { name: "sdd_context_file" },
-        { name: "skill_presets" },
-        { name: "qc_mode" },
-        { name: "review_package_path" },
-        { name: "qc_report_path" },
-        { name: "who_runs_this_turn" },
-        { name: "primary" },
-        { name: "dev_routing" },
-        { name: "parallelism" },
-        { name: "additional_gates" },
-        { name: "phase_gate_checklist" },
-        { name: "working_branch" },
-        { name: "branch_policy" },
-        { name: "control_harness_root" },
-        { name: "review_cwd" },
-        { name: "review_range" },
-        { name: "diff_basis" },
-        { name: "worktree_path" },
-        { name: "write_domain", enum: ["control", "work"] },
-        { name: "control_write_paths", type: "list" },
-        { name: "main_worktree_branch" },
-        { name: "acceptance_gate" },
-        { name: "acceptance_gate_reason" },
-        { name: "findings_cleanup" },
-        { name: "why_this_agent" },
-        { name: "pm_task_board_coverage" },
-        { name: "roadmap_deferred_scope" },
-        { name: "task" },
-        { name: "inputs" },
-        { name: "severity_bar" },
-        { name: "input_provenance" },
-        { name: "deliverables" },
-        { name: "acceptance_criteria" },
-        { name: "evidence_required" },
-        { name: "constraints" },
-        { name: "effort" },
-        { name: "plan_scope" },
-        { name: "checkpoint_comment_rule" },
-        { name: "why_batching_is_safe" },
-        { name: "scope" },
-        { name: "orchestration_guard" },
-        { name: "plan_path" },
-        { name: "report_format" },
-        { name: "execution_evidence" },
-        { name: "enforcement", enum: ["hard"] },
-        { name: "plan_id" },
-        { name: "iteration_id" },
-        { name: "workflow_id" }
-      ]
-    };
-    BRIEF_SCHEMA = {
-      kind: "sdd-brief",
-      required: [{ name: "plan_id" }, { name: "task", type: "integer" }],
-      optional: [{ name: "files", type: "list" }]
-    };
-    ACCEPTANCE_SCHEMA = {
-      kind: "pm-acceptance",
-      required: [
-        { name: "plan_id" },
-        { name: "gate", enum: ["pm-acceptance"] },
-        { name: "verdict", enum: ["Approve", "Approve with residuals", "Request Changes", "Needs Discussion"] },
-        { name: "generated_at", type: "iso-datetime" }
-      ],
-      optional: []
-    };
-    ISO_DATETIME_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
-  });
-  init_dispatch = __esm2(() => {
-    init_path();
-    init_path_check();
-    init_worktree();
-    init_core();
-    init_document_frontmatter();
-    init_document_schema();
-    REQUIRED_FIELDS = [
-      { key: "executeAs", label: "execute_as", code: "execute-as" },
-      { key: "delegation", label: "delegation", code: "delegation" },
-      { key: "taskCategory", label: "task_category", code: "task-category" }
-    ];
-    REVIEW_SEAT_ROLES = ["qc-specialist", "qc-specialist-2", "qc-specialist-3", "code-reviewer"];
-    BUDGET_LABELS = ["Budget (review / QC seats)", "Budget"];
-    RETURN_SHAPE_LABELS = ["Return shape (review / QC seats)", "Return shape"];
-    ASSIGNMENT_FIELD_RE = /^[ \t]*["']?(?:execute_as|delegation|task_category)["']?\s*:/m;
-    ASSIGNMENT_POINTER_RE = /^[ \t]*Assignment file:[ \t]*(\S[^\r\n]*?)[ \t]*$/;
-  });
-  init_util = __esm2(() => {
-    init_core2();
-    captureStackTrace = "captureStackTrace" in Error ? Error.captureStackTrace : (..._args) => {};
-    allowsEval = /* @__PURE__ */ cached(() => {
-      if (globalConfig.jitless) {
-        return false;
-      }
-      if (typeof navigator !== "undefined" && navigator?.userAgent?.includes("Cloudflare")) {
-        return false;
-      }
-      try {
-        const F = Function;
-        new F("");
-        return true;
-      } catch (_) {
-        return false;
-      }
-    });
-    propertyKeyTypes = /* @__PURE__ */ new Set(["string", "number", "symbol"]);
-    NUMBER_FORMAT_RANGES = /* @__PURE__ */ (() => ({
-      safeint: [Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER],
-      int32: [-2147483648, 2147483647],
-      uint32: [0, 4294967295],
-      float32: [-340282346638528860000000000000000000000, 340282346638528860000000000000000000000],
-      float64: [-Number.MAX_VALUE, Number.MAX_VALUE]
-    }))();
-    BIGINT_FORMAT_RANGES = {
-      int64: [/* @__PURE__ */ BigInt("-9223372036854775808"), /* @__PURE__ */ BigInt("9223372036854775807")],
-      uint64: [/* @__PURE__ */ BigInt(0), /* @__PURE__ */ BigInt("18446744073709551615")]
-    };
-    highSurrogate = /[\uD800-\uDBFF]/;
-    breaker = {
-      configurable: true,
-      get() {
-        broke = true;
-        return;
-      }
-    };
-  });
-  init_core2 = __esm2(() => {
-    init_util();
-    _zodDesc = { value: undefined, enumerable: false };
-    _E = "captureStackTrace" in Error ? Error : null;
-    $ZodAsyncError = class $ZodAsyncError extends Error {
-      constructor() {
-        super(`Encountered Promise during synchronous parse. Use .parseAsync() instead.`);
-      }
-    };
-    $ZodEncodeError = class $ZodEncodeError extends Error {
-      constructor(name) {
-        super(`Encountered unidirectional transform during encode: ${name}`);
-        this.name = "ZodEncodeError";
-      }
-    };
-    (_a = globalThis).__zod_globalConfig ?? (_a.__zod_globalConfig = {});
-    globalConfig = globalThis.__zod_globalConfig;
-  });
-  init_errors = __esm2(() => {
-    init_core2();
-    init_util();
-    _messageDesc = {
-      get: _getMessage,
-      set: _setMessage,
-      enumerable: true,
-      configurable: true
-    };
-    _issuesDesc = { value: undefined, enumerable: false };
-    _installedToString = /* @__PURE__ */ new WeakSet([Object.prototype, Error.prototype]);
-    $ZodError = $constructor("$ZodError", initializer);
-    $ZodRealError = $constructor("$ZodError", initializer, undefined, {
-      Parent: Error
-    });
-  });
-  init_parse = __esm2(() => {
-    init_core2();
-    init_util();
-    COMPILE_INVALID = /* @__PURE__ */ Symbol.for("zod.compile.invalid");
-    COMPILE_FALLBACK = /* @__PURE__ */ Symbol.for("zod.compile.fallback");
-  });
-  init_regexes = __esm2(() => {
-    cuid = /^[cC][0-9a-z]{6,}$/;
-    cuid2 = /^[0-9a-z]+$/;
-    ulid = /^[0-7][0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{25}$/;
-    xid = /^[0-9a-vA-V]{20}$/;
-    ksuid = /^[A-Za-z0-9]{27}$/;
-    nanoid = /^[a-zA-Z0-9_-]{21}$/;
-    duration = /^P(?:(\d+W)|(?!.*W)(?=\d|T\d)(\d+Y)?(\d+M)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+([.,]\d+)?S)?)?)$/;
-    guid = /^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$/;
-    email = /^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$/;
-    ipv4 = /^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])$/;
-    ipv6 = /^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:))$/;
-    cidrv4 = /^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\/([0-9]|[1-2][0-9]|3[0-2])$/;
-    cidrv6 = /^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:))\/(12[0-8]|1[01][0-9]|[1-9]?[0-9])$/;
-    base64 = /^$|^(?:[0-9a-zA-Z+/]{4})*(?:(?:[0-9a-zA-Z+/]{2}==)|(?:[0-9a-zA-Z+/]{3}=))?$/;
-    base64url = /^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-]{2,3})?$/;
-    httpProtocol = /^https?$/;
-    e164 = /^\+[1-9]\d{6,14}$/;
-    date = /* @__PURE__ */ anchor(dateSource);
-    anyString = /^[\s\S]{0,}$/;
-    number2 = /^-?\d+(?:\.\d+)?$/;
-    boolean2 = /^(?:true|false)$/i;
-    lowercase = /^[^A-Z]*$/;
-    uppercase = /^[^a-z]*$/;
-  });
-  init_checks = __esm2(() => {
-    init_core2();
-    init_regexes();
-    init_util();
-    $ZodCheck = /* @__PURE__ */ $constructor("$ZodCheck", (inst, def) => {
-      var _a;
-      inst._zod ?? (inst._zod = {});
-      inst._zod.def = def;
-      (_a = inst._zod).onattach ?? (_a.onattach = []);
-    });
-    numericOriginMap = {
-      number: "number",
-      bigint: "bigint",
-      object: "date"
-    };
-    $ZodCheckLessThan = /* @__PURE__ */ $constructor("$ZodCheckLessThan", (inst, def) => {
-      $ZodCheck.init(inst, def);
-      const origin = numericOriginMap[typeof def.value];
-      inst._zod.check = (payload) => {
-        if (def.inclusive ? payload.value <= def.value : payload.value < def.value) {
-          return;
-        }
-        payload.issues.push({
-          origin: numericOriginMap[typeof payload.value] ?? origin,
-          code: "too_big",
-          maximum: typeof def.value === "object" ? def.value.getTime() : def.value,
-          input: payload.value,
-          inclusive: def.inclusive,
-          inst,
-          continue: !def.abort
-        });
-      };
-    });
-    $ZodCheckGreaterThan = /* @__PURE__ */ $constructor("$ZodCheckGreaterThan", (inst, def) => {
-      $ZodCheck.init(inst, def);
-      const origin = numericOriginMap[typeof def.value];
-      inst._zod.check = (payload) => {
-        if (def.inclusive ? payload.value >= def.value : payload.value > def.value) {
-          return;
-        }
-        payload.issues.push({
-          origin: numericOriginMap[typeof payload.value] ?? origin,
-          code: "too_small",
-          minimum: typeof def.value === "object" ? def.value.getTime() : def.value,
-          input: payload.value,
-          inclusive: def.inclusive,
-          inst,
-          continue: !def.abort
-        });
-      };
-    });
-    $ZodCheckMultipleOf = /* @__PURE__ */ $constructor("$ZodCheckMultipleOf", (inst, def) => {
-      $ZodCheck.init(inst, def);
-      inst._zod.check = (payload) => {
-        if (typeof payload.value !== typeof def.value)
-          throw new Error("Cannot mix number and bigint in multiple_of check.");
-        const isMultiple = typeof payload.value === "bigint" ? def.value !== BigInt(0) && payload.value % def.value === BigInt(0) : floatSafeRemainder(payload.value, def.value) === 0;
-        if (isMultiple)
-          return;
-        payload.issues.push({
-          origin: typeof payload.value,
-          code: "not_multiple_of",
-          divisor: def.value,
-          input: payload.value,
-          inst,
-          continue: !def.abort
-        });
-      };
-    });
-    $ZodCheckNumberFormat = /* @__PURE__ */ $constructor("$ZodCheckNumberFormat", (inst, def) => {
-      $ZodCheck.init(inst, def);
-      def.format = def.format || "float64";
-      const isInt = def.format?.includes("int");
-      const origin = isInt ? "int" : "number";
-      const [minimum, maximum] = NUMBER_FORMAT_RANGES[def.format];
-      inst._zod.check = (payload) => {
-        const input = payload.value;
-        if (isInt) {
-          if (!Number.isInteger(input)) {
-            payload.issues.push({
-              expected: origin,
-              format: def.format,
-              code: "invalid_type",
-              continue: false,
-              input,
-              inst
-            });
-            return;
-          }
-          if (!Number.isSafeInteger(input)) {
-            if (input > 0) {
-              payload.issues.push({
-                input,
-                code: "too_big",
-                maximum: Number.MAX_SAFE_INTEGER,
-                note: "Integers must be within the safe integer range.",
-                inst,
-                origin,
-                inclusive: true,
-                continue: !def.abort
-              });
-            } else {
-              payload.issues.push({
-                input,
-                code: "too_small",
-                minimum: Number.MIN_SAFE_INTEGER,
-                note: "Integers must be within the safe integer range.",
-                inst,
-                origin,
-                inclusive: true,
-                continue: !def.abort
-              });
-            }
-            return;
-          }
-        }
-        if (input < minimum) {
-          payload.issues.push({
-            origin: "number",
-            input,
-            code: "too_small",
-            minimum,
-            inclusive: true,
-            inst,
-            continue: !def.abort
-          });
-        }
-        if (input > maximum) {
-          payload.issues.push({
-            origin: "number",
-            input,
-            code: "too_big",
-            maximum,
-            inclusive: true,
-            inst,
-            continue: !def.abort
-          });
-        }
-      };
-    });
-    $ZodCheckMaxLength = /* @__PURE__ */ $constructor("$ZodCheckMaxLength", (inst, def) => {
-      var _a;
-      $ZodCheck.init(inst, def);
-      (_a = inst._zod.def).when ?? (_a.when = _whenHasLength);
-      inst._zod.check = (payload) => {
-        const input = payload.value;
-        const units = input.length;
-        const length = typeof input === "string" && units > def.maximum ? codePointLength(input) : units;
-        if (length <= def.maximum)
-          return;
-        const origin = getLengthableOrigin(input);
-        payload.issues.push({
-          origin,
-          code: "too_big",
-          maximum: def.maximum,
-          inclusive: true,
-          input,
-          inst,
-          continue: !def.abort
-        });
-      };
-    });
-    $ZodCheckMinLength = /* @__PURE__ */ $constructor("$ZodCheckMinLength", (inst, def) => {
-      var _a;
-      $ZodCheck.init(inst, def);
-      (_a = inst._zod.def).when ?? (_a.when = _whenHasLength);
-      inst._zod.check = (payload) => {
-        const input = payload.value;
-        const units = input.length;
-        const length = typeof input === "string" && units >= def.minimum && units < def.minimum * 2 ? codePointLength(input) : units;
-        if (length >= def.minimum)
-          return;
-        const origin = getLengthableOrigin(input);
-        payload.issues.push({
-          origin,
-          code: "too_small",
-          minimum: def.minimum,
-          inclusive: true,
-          input,
-          inst,
-          continue: !def.abort
-        });
-      };
-    });
-    $ZodCheckLengthEquals = /* @__PURE__ */ $constructor("$ZodCheckLengthEquals", (inst, def) => {
-      var _a;
-      $ZodCheck.init(inst, def);
-      (_a = inst._zod.def).when ?? (_a.when = _whenHasLength);
-      inst._zod.check = (payload) => {
-        const input = payload.value;
-        const units = input.length;
-        const length = typeof input === "string" && units >= def.length && units <= def.length * 2 ? codePointLength(input) : units;
-        if (length === def.length)
-          return;
-        const origin = getLengthableOrigin(input);
-        const tooBig = length > def.length;
-        payload.issues.push({
-          origin,
-          ...tooBig ? { code: "too_big", maximum: def.length } : { code: "too_small", minimum: def.length },
-          inclusive: true,
-          exact: true,
-          input: payload.value,
-          inst,
-          continue: !def.abort
-        });
-      };
-    });
-    $ZodCheckStringFormat = /* @__PURE__ */ $constructor("$ZodCheckStringFormat", (inst, def) => {
-      var _a, _b;
-      $ZodCheck.init(inst, def);
-      if (def.pattern)
-        (_a = inst._zod).check ?? (_a.check = (payload) => {
-          def.pattern.lastIndex = 0;
-          if (def.pattern.test(payload.value))
-            return;
-          payload.issues.push({
-            origin: "string",
-            code: "invalid_format",
-            format: def.format,
-            input: payload.value,
-            ...def.pattern ? { pattern: def.pattern.toString() } : {},
-            inst,
-            continue: !def.abort
-          });
-        });
-      else
-        (_b = inst._zod).check ?? (_b.check = () => {});
-    });
-    $ZodCheckRegex = /* @__PURE__ */ $constructor("$ZodCheckRegex", (inst, def) => {
-      $ZodCheckStringFormat.init(inst, def);
-      inst._zod.check = (payload) => {
-        def.pattern.lastIndex = 0;
-        if (def.pattern.test(payload.value))
-          return;
-        payload.issues.push({
-          origin: "string",
-          code: "invalid_format",
-          format: "regex",
-          input: payload.value,
-          pattern: def.pattern.toString(),
-          inst,
-          continue: !def.abort
-        });
-      };
-    });
-    $ZodCheckLowerCase = /* @__PURE__ */ $constructor("$ZodCheckLowerCase", (inst, def) => {
-      def.pattern ?? (def.pattern = lowercase);
-      $ZodCheckStringFormat.init(inst, def);
-    });
-    $ZodCheckUpperCase = /* @__PURE__ */ $constructor("$ZodCheckUpperCase", (inst, def) => {
-      def.pattern ?? (def.pattern = uppercase);
-      $ZodCheckStringFormat.init(inst, def);
-    });
-    $ZodCheckIncludes = /* @__PURE__ */ $constructor("$ZodCheckIncludes", (inst, def) => {
-      $ZodCheck.init(inst, def);
-      const escapedRegex = escapeRegex(def.includes);
-      const pattern = new RegExp(typeof def.position === "number" ? `^.{${def.position},}${escapedRegex}` : escapedRegex);
-      def.pattern = pattern;
-      inst._zod.check = (payload) => {
-        if (payload.value.includes(def.includes, def.position))
-          return;
-        payload.issues.push({
-          origin: "string",
-          code: "invalid_format",
-          format: "includes",
-          includes: def.includes,
-          input: payload.value,
-          inst,
-          continue: !def.abort
-        });
-      };
-    });
-    $ZodCheckStartsWith = /* @__PURE__ */ $constructor("$ZodCheckStartsWith", (inst, def) => {
-      $ZodCheck.init(inst, def);
-      const pattern = new RegExp(`^${escapeRegex(def.prefix)}.*`);
-      def.pattern ?? (def.pattern = pattern);
-      inst._zod.check = (payload) => {
-        if (payload.value.startsWith(def.prefix))
-          return;
-        payload.issues.push({
-          origin: "string",
-          code: "invalid_format",
-          format: "starts_with",
-          prefix: def.prefix,
-          input: payload.value,
-          inst,
-          continue: !def.abort
-        });
-      };
-    });
-    $ZodCheckEndsWith = /* @__PURE__ */ $constructor("$ZodCheckEndsWith", (inst, def) => {
-      $ZodCheck.init(inst, def);
-      const pattern = new RegExp(`.*${escapeRegex(def.suffix)}$`);
-      def.pattern ?? (def.pattern = pattern);
-      inst._zod.check = (payload) => {
-        if (payload.value.endsWith(def.suffix))
-          return;
-        payload.issues.push({
-          origin: "string",
-          code: "invalid_format",
-          format: "ends_with",
-          suffix: def.suffix,
-          input: payload.value,
-          inst,
-          continue: !def.abort
-        });
-      };
-    });
-    $ZodCheckOverwrite = /* @__PURE__ */ $constructor("$ZodCheckOverwrite", (inst, def) => {
-      $ZodCheck.init(inst, def);
-      inst._zod.check = (payload) => {
-        payload.value = def.tx(payload.value);
-      };
-    });
-  });
-  init_versions = __esm2(() => {
-    version = {
-      major: 4,
-      minor: 6,
-      patch: 7
-    };
-  });
-  init_schemas = __esm2(() => {
-    init_checks();
-    init_core2();
-    init_regexes();
-    init_util();
-    init_versions();
-    init_util();
-    $ZodType = /* @__PURE__ */ $constructor("$ZodType", (inst, def) => {
-      var _a;
-      inst ?? (inst = {});
-      inst._zod.def = def;
-      inst._zod.bag = inst._zod.bag || {};
-      inst._zod.version = version;
-      const defChecks = inst._zod.def.checks;
-      const checks = inst._zod.traits.has("$ZodCheck") ? [inst, ...defChecks ?? []] : defChecks?.length ? [...defChecks] : [];
-      for (const ch of checks) {
-        for (const fn of ch._zod.onattach) {
-          fn(inst);
-        }
-      }
-      if (checks.length === 0) {
-        (_a = inst._zod).deferred ?? (_a.deferred = []);
-        inst._zod.deferred?.push(() => {
-          inst._zod.run = inst._zod.parse;
-        });
-      } else {
-        const runChecks = (payload, checks, ctx) => {
-          if (payload.memo)
-            return payload;
-          let isAborted = aborted(payload);
-          let asyncResult;
-          for (const ch of checks) {
-            if (ch._zod.def.when) {
-              if (explicitlyAborted(payload))
-                continue;
-              const shouldRun = ch._zod.def.when(payload);
-              if (!shouldRun)
-                continue;
-            } else if (isAborted) {
-              continue;
-            }
-            const currLen = payload.issues.length;
-            const _ = ch._zod.check(payload);
-            if (_ instanceof Promise && ctx?.async === false) {
-              throw new $ZodAsyncError;
-            }
-            if (asyncResult || _ instanceof Promise) {
-              asyncResult = (asyncResult ?? Promise.resolve()).then(async () => {
-                await _;
-                const nextLen = payload.issues.length;
-                if (nextLen === currLen)
-                  return;
-                attachSchema(payload.issues, currLen, inst);
-                if (!isAborted)
-                  isAborted = aborted(payload, currLen);
-              });
-            } else {
-              const nextLen = payload.issues.length;
-              if (nextLen === currLen)
-                continue;
-              attachSchema(payload.issues, currLen, inst);
-              if (!isAborted)
-                isAborted = aborted(payload, currLen);
-            }
-          }
-          if (asyncResult) {
-            return asyncResult.then(() => {
-              return payload;
-            });
-          }
-          return payload;
-        };
-        const handleCanaryResult = (canary, payload, ctx) => {
-          if (aborted(canary)) {
-            canary.aborted = true;
-            return canary;
-          }
-          const checkResult = runChecks(payload, checks, ctx);
-          if (checkResult instanceof Promise) {
-            if (ctx.async === false)
-              throw new $ZodAsyncError;
-            return checkResult.then((checkResult) => inst._zod.parse(checkResult, ctx));
-          }
-          return inst._zod.parse(checkResult, ctx);
-        };
-        inst._zod.run = (payload, ctx) => {
-          if (ctx.skipChecks) {
-            return inst._zod.parse(payload, ctx);
-          }
-          if (ctx.direction === "backward") {
-            const canary = inst._zod.parse({ value: payload.value, issues: [] }, { ...ctx, skipChecks: true });
-            if (canary instanceof Promise) {
-              return canary.then((canary) => {
-                return handleCanaryResult(canary, payload, ctx);
-              });
-            }
-            return handleCanaryResult(canary, payload, ctx);
-          }
-          const result = inst._zod.parse(payload, ctx);
-          if (result instanceof Promise) {
-            if (ctx.async === false)
-              throw new $ZodAsyncError;
-            return result.then((result) => runChecks(result, checks, ctx));
-          }
-          return runChecks(result, checks, ctx);
-        };
-      }
-    }, {
-      get "~standard"() {
-        return hide(this, "~standard", standardProps(this));
-      },
-      set "~standard"(value) {
-        own5(this, "~standard", value);
-      }
-    });
-    $ZodString = /* @__PURE__ */ $constructor("$ZodString", (inst, def) => {
-      $ZodType.init(inst, def);
-      inst._zod.pattern = def.pattern ?? anyString;
-      inst._zod.parse = (payload, _) => {
-        if (def.coerce)
-          try {
-            payload.value = String(payload.value);
-          } catch (_) {}
-        if (typeof payload.value === "string")
-          return payload;
-        payload.issues.push({
-          expected: "string",
-          code: "invalid_type",
-          input: payload.value,
-          inst
-        });
-        return payload;
-      };
-    });
-    $ZodStringFormat = /* @__PURE__ */ $constructor("$ZodStringFormat", (inst, def) => {
-      $ZodCheckStringFormat.init(inst, def);
-      $ZodString.init(inst, def);
-    });
-    $ZodGUID = /* @__PURE__ */ $constructor("$ZodGUID", (inst, def) => {
-      def.pattern ?? (def.pattern = guid);
-      $ZodStringFormat.init(inst, def);
-    });
-    $ZodUUID = /* @__PURE__ */ $constructor("$ZodUUID", (inst, def) => {
-      if (def.version) {
-        const versionMap = {
-          v1: 1,
-          v2: 2,
-          v3: 3,
-          v4: 4,
-          v5: 5,
-          v6: 6,
-          v7: 7,
-          v8: 8
-        };
-        const v = versionMap[def.version];
-        if (v === undefined)
-          throw new Error(`Invalid UUID version: "${def.version}"`);
-        def.pattern ?? (def.pattern = uuid(v));
-      } else
-        def.pattern ?? (def.pattern = uuid());
-      $ZodStringFormat.init(inst, def);
-    });
-    $ZodEmail = /* @__PURE__ */ $constructor("$ZodEmail", (inst, def) => {
-      def.pattern ?? (def.pattern = email);
-      $ZodStringFormat.init(inst, def);
-    });
-    asciiTabOrNewline = /[\t\n\r]/g;
-    $ZodURL = /* @__PURE__ */ $constructor("$ZodURL", (inst, def) => {
-      $ZodStringFormat.init(inst, def);
-      inst._zod.check = (payload) => {
-        try {
-          const trimmed = payload.value.trim();
-          const url = validateURL(trimmed, def);
-          if (url === URL_BAD_FORMAT) {
-            payload.issues.push({
-              code: "invalid_format",
-              format: "url",
-              note: "Invalid URL format",
-              input: payload.value,
-              inst,
-              continue: !def.abort
-            });
-            return;
-          }
-          if (url === URL_UNPARSEABLE) {
-            payload.issues.push({
-              code: "invalid_format",
-              format: "url",
-              input: payload.value,
-              inst,
-              continue: !def.abort
-            });
-            return;
-          }
-          if (url === true) {
-            payload.value = stripTabAndNewline(trimmed);
-            return;
-          }
-          if (def.hostname && !urlHostnameOk(url, def.hostname)) {
-            payload.issues.push({
-              code: "invalid_format",
-              format: "url",
-              note: "Invalid hostname",
-              pattern: def.hostname.source,
-              input: payload.value,
-              inst,
-              continue: !def.abort
-            });
-          }
-          if (def.protocol && !urlProtocolOk(url, def.protocol)) {
-            payload.issues.push({
-              code: "invalid_format",
-              format: "url",
-              note: "Invalid protocol",
-              pattern: def.protocol.source,
-              input: payload.value,
-              inst,
-              continue: !def.abort
-            });
-          }
-          payload.value = def.normalize ? url.href : stripTabAndNewline(trimmed);
-          return;
-        } catch (_) {
-          payload.issues.push({
-            code: "invalid_format",
-            format: "url",
-            input: payload.value,
-            inst,
-            continue: !def.abort
-          });
-        }
-      };
-    });
-    $ZodEmoji = /* @__PURE__ */ $constructor("$ZodEmoji", (inst, def) => {
-      def.pattern ?? (def.pattern = emoji());
-      $ZodStringFormat.init(inst, def);
-    });
-    $ZodNanoID = /* @__PURE__ */ $constructor("$ZodNanoID", (inst, def) => {
-      if (def.length !== undefined && (!Number.isInteger(def.length) || def.length < 1))
-        throw new Error(`Invalid nanoid length: ${def.length}`);
-      def.pattern ?? (def.pattern = def.length === undefined ? nanoid : nanoidOfLength(def.length));
-      $ZodStringFormat.init(inst, def);
-    });
-    $ZodCUID = /* @__PURE__ */ $constructor("$ZodCUID", (inst, def) => {
-      def.pattern ?? (def.pattern = cuid);
-      $ZodStringFormat.init(inst, def);
-    });
-    $ZodCUID2 = /* @__PURE__ */ $constructor("$ZodCUID2", (inst, def) => {
-      def.pattern ?? (def.pattern = cuid2);
-      $ZodStringFormat.init(inst, def);
-    });
-    $ZodULID = /* @__PURE__ */ $constructor("$ZodULID", (inst, def) => {
-      def.pattern ?? (def.pattern = ulid);
-      $ZodStringFormat.init(inst, def);
-    });
-    $ZodXID = /* @__PURE__ */ $constructor("$ZodXID", (inst, def) => {
-      def.pattern ?? (def.pattern = xid);
-      $ZodStringFormat.init(inst, def);
-    });
-    $ZodKSUID = /* @__PURE__ */ $constructor("$ZodKSUID", (inst, def) => {
-      def.pattern ?? (def.pattern = ksuid);
-      $ZodStringFormat.init(inst, def);
-    });
-    $ZodISODateTime = /* @__PURE__ */ $constructor("$ZodISODateTime", (inst, def) => {
-      def.pattern ?? (def.pattern = datetime(def));
-      $ZodStringFormat.init(inst, def);
-    });
-    $ZodISODate = /* @__PURE__ */ $constructor("$ZodISODate", (inst, def) => {
-      def.pattern ?? (def.pattern = date);
-      $ZodStringFormat.init(inst, def);
-    });
-    $ZodISOTime = /* @__PURE__ */ $constructor("$ZodISOTime", (inst, def) => {
-      def.pattern ?? (def.pattern = time(def));
-      $ZodStringFormat.init(inst, def);
-    });
-    $ZodISODuration = /* @__PURE__ */ $constructor("$ZodISODuration", (inst, def) => {
-      def.pattern ?? (def.pattern = duration);
-      $ZodStringFormat.init(inst, def);
-    });
-    $ZodIPv4 = /* @__PURE__ */ $constructor("$ZodIPv4", (inst, def) => {
-      def.pattern ?? (def.pattern = ipv4);
-      $ZodStringFormat.init(inst, def);
-    });
-    ipv6Alphabet = /^[0-9a-fA-F:.]+$/;
-    $ZodIPv6 = /* @__PURE__ */ $constructor("$ZodIPv6", (inst, def) => {
-      def.pattern ?? (def.pattern = ipv6);
-      $ZodStringFormat.init(inst, def);
-      inst._zod.check = (payload) => {
-        if (!isValidIPv6(payload.value)) {
-          payload.issues.push({
-            code: "invalid_format",
-            format: "ipv6",
-            input: payload.value,
-            inst,
-            continue: !def.abort
-          });
-        }
-      };
-    });
-    $ZodCIDRv4 = /* @__PURE__ */ $constructor("$ZodCIDRv4", (inst, def) => {
-      def.pattern ?? (def.pattern = cidrv4);
-      $ZodStringFormat.init(inst, def);
-    });
-    $ZodCIDRv6 = /* @__PURE__ */ $constructor("$ZodCIDRv6", (inst, def) => {
-      def.pattern ?? (def.pattern = cidrv6);
-      $ZodStringFormat.init(inst, def);
-      inst._zod.check = (payload) => {
-        if (!isValidCIDRv6(payload.value)) {
-          payload.issues.push({
-            code: "invalid_format",
-            format: "cidrv6",
-            input: payload.value,
-            inst,
-            continue: !def.abort
-          });
-        }
-      };
-    });
-    base64Charset = /^[0-9a-zA-Z+/]*={0,2}$/;
-    $ZodBase64 = /* @__PURE__ */ $constructor("$ZodBase64", (inst, def) => {
-      def.pattern ?? (def.pattern = base64Charset);
-      $ZodStringFormat.init(inst, def);
-      inst._zod.check = (payload) => {
-        if (isValidBase64(payload.value))
-          return;
-        payload.issues.push({
-          code: "invalid_format",
-          format: "base64",
-          input: payload.value,
-          inst,
-          continue: !def.abort
-        });
-      };
-    });
-    base64urlCharset = /^[A-Za-z0-9_-]*$/;
-    $ZodBase64URL = /* @__PURE__ */ $constructor("$ZodBase64URL", (inst, def) => {
-      def.pattern ?? (def.pattern = base64urlCharset);
-      $ZodStringFormat.init(inst, def);
-      inst._zod.check = (payload) => {
-        if (isValidBase64URL(payload.value))
-          return;
-        payload.issues.push({
-          code: "invalid_format",
-          format: "base64url",
-          input: payload.value,
-          inst,
-          continue: !def.abort
-        });
-      };
-    });
-    $ZodE164 = /* @__PURE__ */ $constructor("$ZodE164", (inst, def) => {
-      def.pattern ?? (def.pattern = e164);
-      $ZodStringFormat.init(inst, def);
-    });
-    $ZodJWT = /* @__PURE__ */ $constructor("$ZodJWT", (inst, def) => {
-      $ZodStringFormat.init(inst, def);
-      inst._zod.check = (payload) => {
-        if (isValidJWT(payload.value, def.alg))
-          return;
-        payload.issues.push({
-          code: "invalid_format",
-          format: "jwt",
-          input: payload.value,
-          inst,
-          continue: !def.abort
-        });
-      };
-    });
-    $ZodNumber = /* @__PURE__ */ $constructor("$ZodNumber", (inst, def) => {
-      $ZodType.init(inst, def);
-      inst._zod.pattern = number2;
-      inst._zod.parse = (payload, _ctx) => {
-        if (def.coerce)
-          try {
-            payload.value = Number(payload.value);
-          } catch (_) {}
-        const input = payload.value;
-        if (typeof input === "number" && !Number.isNaN(input) && Number.isFinite(input)) {
-          return payload;
-        }
-        const received = typeof input === "number" ? Number.isNaN(input) ? "NaN" : !Number.isFinite(input) ? String(input) : undefined : undefined;
-        payload.issues.push({
-          expected: "number",
-          code: "invalid_type",
-          input,
-          inst,
-          ...received ? { received } : {}
-        });
-        return payload;
-      };
-    });
-    $ZodNumberFormat = /* @__PURE__ */ $constructor("$ZodNumberFormat", (inst, def) => {
-      $ZodCheckNumberFormat.init(inst, def);
-      $ZodNumber.init(inst, def);
-    });
-    $ZodBoolean = /* @__PURE__ */ $constructor("$ZodBoolean", (inst, def) => {
-      $ZodType.init(inst, def);
-      inst._zod.pattern = boolean2;
-      inst._zod.parse = (payload, _ctx) => {
-        if (def.coerce)
-          try {
-            payload.value = Boolean(payload.value);
-          } catch (_) {}
-        const input = payload.value;
-        if (typeof input === "boolean")
-          return payload;
-        payload.issues.push({
-          expected: "boolean",
-          code: "invalid_type",
-          input,
-          inst
-        });
-        return payload;
-      };
-    });
-    $ZodUnknown = /* @__PURE__ */ $constructor("$ZodUnknown", (inst, def) => {
-      $ZodType.init(inst, def);
-      inst._zod.parse = (payload) => payload;
-    });
-    $ZodNever = /* @__PURE__ */ $constructor("$ZodNever", (inst, def) => {
-      $ZodType.init(inst, def);
-      inst._zod.parse = (payload, _ctx) => {
-        payload.issues.push({
-          expected: "never",
-          code: "invalid_type",
-          input: payload.value,
-          inst
-        });
-        return payload;
-      };
-    });
-    $ZodArray = /* @__PURE__ */ $constructor("$ZodArray", (inst, def) => {
-      $ZodType.init(inst, def);
-      const memo = globalConfig.memoizer;
-      memo?.attach(inst);
-      inst._zod.parse = (payload, ctx) => {
-        const input = payload.value;
-        if (!Array.isArray(input)) {
-          payload.issues.push({
-            expected: "array",
-            code: "invalid_type",
-            input,
-            inst
-          });
-          return payload;
-        }
-        payload.value = memo ? memo.alloc(inst, payload, Array(input.length), ctx) : Array(input.length);
-        const proms = [];
-        const abortEarly = ctx?.abortEarly;
-        for (let i = 0;i < input.length; i++) {
-          const item = input[i];
-          const result = def.element._zod.run({
-            value: item,
-            issues: []
-          }, ctx);
-          if (result instanceof Promise) {
-            proms.push(result.then((result) => handleArrayResult(result, payload, i)));
-          } else {
-            handleArrayResult(result, payload, i);
-            if (abortEarly && result.issues.length !== 0 && aborted(result))
-              break;
-          }
-        }
-        if (proms.length) {
-          return Promise.all(proms).then(() => payload);
-        }
-        return payload;
-      };
-      capSize(inst, arraySize);
-    });
-    NO_SYMBOL_KEYS = [];
-    $ZodObject = /* @__PURE__ */ $constructor("$ZodObject", (inst, def) => {
-      $ZodType.init(inst, def);
-      const desc = Object.getOwnPropertyDescriptor(def, "shape");
-      const sh = desc?.get ? desc.get.raw : def.shape ?? {};
-      if (sh) {
-        const get = () => {
-          const newSh = { ...sh };
-          Object.defineProperty(def, "shape", { value: newSh });
-          get.raw = newSh;
-          return newSh;
-        };
-        get.raw = sh;
-        Object.defineProperty(def, "shape", { get });
-      }
-      const _normalized = cached(() => normalizeDef(def));
-      defineLazyInternal(inst, "propValues", (zod) => {
-        const shape = zod.def.shape;
-        const propValues = {};
-        for (const key in shape) {
-          const field = shape[key]._zod;
-          if (field.values) {
-            if (!Object.prototype.hasOwnProperty.call(propValues, key)) {
-              assignProp(propValues, key, new Set);
-            }
-            for (const v of field.values)
-              propValues[key].add(v);
-            if (field.optin !== undefined)
-              propValues[key].add(undefined);
-          }
-        }
-        return propValues;
-      });
-      const isObject2 = isObject;
-      const catchall = def.catchall;
-      let value;
-      const memo = globalConfig.memoizer;
-      memo?.attach(inst);
-      inst._zod.parse = (payload, ctx) => {
-        value ?? (value = _normalized.value);
-        const input = payload.value;
-        if (!isObject2(input)) {
-          payload.issues.push({
-            expected: "object",
-            code: "invalid_type",
-            input,
-            inst
-          });
-          return payload;
-        }
-        payload.value = memo ? memo.alloc(inst, payload, {}, ctx) : {};
-        const proms = [];
-        const shape = value.shape;
-        const abortEarly = ctx?.abortEarly;
-        let seen = payload.issues.length;
-        for (const key of value.allKeys) {
-          if (abortEarly && payload.issues.length !== seen) {
-            if (aborted(payload, seen))
-              break;
-            seen = payload.issues.length;
-          }
-          if (key === "__proto__")
-            continue;
-          const el = shape[key];
-          const optin = el._zod.optin;
-          const optout = el._zod.optout;
-          const r = el._zod.run({ value: input[key], issues: [] }, ctx);
-          if (r instanceof Promise) {
-            proms.push(r.then((r) => handlePropertyResult(r, payload, key, input, optin, optout)));
-          } else {
-            handlePropertyResult(r, payload, key, input, optin, optout);
-          }
-        }
-        if (!catchall) {
-          return proms.length ? Promise.all(proms).then(() => payload) : payload;
-        }
-        return handleCatchall(proms, input, payload, ctx, _normalized.value, inst, abortEarly === true);
-      };
-    });
-    $ZodObjectJIT = /* @__PURE__ */ $constructor("$ZodObjectJIT", (inst, def) => {
-      $ZodObject.init(inst, def);
-      const superParse = inst._zod.parse;
-      const _normalized = cached(() => normalizeDef(def));
-      const memo = globalConfig.memoizer;
-      const generateFastpass = (shape) => {
-        const normalized = _normalized.value;
-        const syms = normalized.symbolKeys;
-        const doc = new Doc(["payload", "ctx"], { shape, inst, memo, syms });
-        const parseStr = (k) => `shape[${k}]._zod.run({ value: input[${k}], issues: [] }, ctx)`;
-        const prefixStr = (id, k) => `
-          let ${id}_ab = false;
-          for (let i = 0; i < ${id}.issues.length; i++) {
-            const iss = ${id}.issues[i];
-            iss.path = iss.path ? [${k}, ...iss.path] : [${k}];
-            payload.issues.push(iss);
-            if (iss.continue !== true) ${id}_ab = true;
-          }
-          if (${id}_ab && ctx && ctx.abortEarly) {
-            payload.value = newResult;
-            return payload;
-          }`;
-        doc.write(`const input = payload.value;`);
-        const ids = Object.create(null);
-        let counter = 0;
-        for (const key of normalized.allKeys) {
-          ids[key] = `key_${counter++}`;
-        }
-        doc.write(memo ? `const newResult = memo.alloc(inst, payload, {}, ctx);` : `const newResult = {};`);
-        for (const key of normalized.allKeys) {
-          if (key === "__proto__")
-            continue;
-          const id = ids[key];
-          const k = typeof key === "symbol" ? `syms[${syms.indexOf(key)}]` : esc(key);
-          const isPresent = `${k} in input`;
-          const schema = shape[key];
-          const optin = schema?._zod?.optin;
-          const isOptionalIn = optin !== undefined;
-          const isOptionalOut = schema?._zod?.optout === "optional";
-          doc.write(`const ${id} = ${parseStr(k)};`);
-          if (isOptionalIn && isOptionalOut) {
-            const assign = optin === "optional" ? `${id}_present` : `${id}.value !== undefined || ${id}_present`;
-            doc.write(`
-        const ${id}_present = ${isPresent};
-        if (!${id}.issues.length || ${id}_present) {
-          if (${id}.issues.length) {${prefixStr(id, k)}
-          }
-
-          if (${assign}) {
-            newResult[${k}] = ${id}.value;
-          }
-        }
-
-      `);
-          } else if (!isOptionalIn) {
-            doc.write(`
-        const ${id}_present = ${isPresent};
-        if (${id}.issues.length) {${prefixStr(id, k)}
-        }
-        if (!${id}_present && !${id}.issues.length) {
-          payload.issues.push({
-            code: "invalid_type",
-            expected: "nonoptional",
-            input: undefined,
-            path: [${k}]
-          });
-          if (ctx && ctx.abortEarly) {
-            payload.value = newResult;
-            return payload;
-          }
-        }
-
-        if (${id}_present) {
-          newResult[${k}] = ${id}.value;
-        }
-
-      `);
-          } else {
-            doc.write(`
-        if (${id}.issues.length) {${prefixStr(id, k)}
-        }
-      `);
-            if (optin === "defaulted") {
-              doc.write(`newResult[${k}] = ${id}.value;`);
-            } else {
-              doc.write(`
-        if (${id}.value !== undefined || ${isPresent}) {
-          newResult[${k}] = ${id}.value;
-        }
-      `);
-            }
-          }
-        }
-        doc.write(`payload.value = newResult;`);
-        doc.write(`return payload;`);
-        return doc.compile();
-      };
-      let fastpass;
-      const isObject2 = isObject;
-      const jit = !globalConfig.jitless;
-      const allowsEval2 = allowsEval;
-      const fastEnabled = jit && allowsEval2.value;
-      const catchall = def.catchall;
-      let value;
-      inst._zod.parse = (payload, ctx) => {
-        value ?? (value = _normalized.value);
-        const input = payload.value;
-        if (!isObject2(input)) {
-          payload.issues.push({
-            expected: "object",
-            code: "invalid_type",
-            input,
-            inst
-          });
-          return payload;
-        }
-        if (jit && fastEnabled && ctx?.async === false && ctx.jitless !== true) {
-          if (!fastpass)
-            fastpass = generateFastpass(def.shape);
-          payload = fastpass(payload, ctx);
-          if (!catchall)
-            return payload;
-          return handleCatchall([], input, payload, ctx, value, inst, ctx?.abortEarly === true);
-        }
-        return superParse(payload, ctx);
-      };
-    });
-    $ZodUnion = /* @__PURE__ */ $constructor("$ZodUnion", (inst, def) => {
-      $ZodType.init(inst, def);
-      defineLazyInternal(inst, "optin", (zod) => zod.def.options.some((o) => o._zod.optin === "defaulted") ? "defaulted" : zod.def.options.some((o) => o._zod.optin !== undefined) ? "optional" : undefined);
-      defineLazyInternal(inst, "optout", (zod) => zod.def.options.some((o) => o._zod.optout === "optional") ? "optional" : undefined);
-      defineLazyInternal(inst, "values", (zod) => {
-        if (zod.def.options.every((o) => o._zod.values)) {
-          return new Set(zod.def.options.flatMap((option) => Array.from(option._zod.values)));
-        }
-        return;
-      });
-      defineLazyInternal(inst, "pattern", (zod) => {
-        if (zod.def.options.every((o) => o._zod.pattern)) {
-          const patterns = zod.def.options.map((o) => o._zod.pattern);
-          return new RegExp(`^(${patterns.map((p) => cleanRegex(p.source)).join("|")})$`);
-        }
-        return;
-      });
-      const first = def.options.length === 1 ? def.options[0]._zod.run : null;
-      inst._zod.parse = (payload, ctx) => {
-        if (first) {
-          return first(payload, ctx);
-        }
-        let async = false;
-        const results = [];
-        for (const option of def.options) {
-          const result = option._zod.run({
-            value: payload.value,
-            issues: []
-          }, ctx);
-          if (result instanceof Promise) {
-            results.push(result);
-            async = true;
-          } else {
-            if (result.issues.length === 0)
-              return result;
-            results.push(result);
-          }
-        }
-        if (!async)
-          return handleUnionResults(results, payload, inst, ctx);
-        return Promise.all(results).then((results) => {
-          return handleUnionResults(results, payload, inst, ctx);
-        });
-      };
-    });
-    $ZodIntersection = /* @__PURE__ */ $constructor("$ZodIntersection", (inst, def) => {
-      $ZodType.init(inst, def);
-      inst._zod.parse = (payload, ctx) => {
-        const input = payload.value;
-        const left = def.left._zod.run({ value: input, issues: [] }, ctx);
-        const right = def.right._zod.run({ value: input, issues: [] }, ctx);
-        const async = left instanceof Promise || right instanceof Promise;
-        if (async) {
-          return Promise.all([left, right]).then(([left, right]) => {
-            return handleIntersectionResults(payload, left, right);
-          });
-        }
-        return handleIntersectionResults(payload, left, right);
-      };
-    });
-    $ZodEnum = /* @__PURE__ */ $constructor("$ZodEnum", (inst, def) => {
-      $ZodType.init(inst, def);
-      const values = getEnumValues(def.entries);
-      const valuesSet = new Set(values);
-      inst._zod.values = valuesSet;
-      defineLazyInternal(inst, "pattern", (zod) => {
-        const patternValues = getEnumValues(zod.def.entries).filter((k) => propertyKeyTypes.has(typeof k));
-        return new RegExp(patternValues.length ? `^(${patternValues.map((o) => escapeRegex(o.toString())).join("|")})$` : "^[^\\s\\S]$");
-      });
-      inst._zod.parse = (payload, _ctx) => {
-        const input = payload.value;
-        if (valuesSet.has(input)) {
-          return payload;
-        }
-        payload.issues.push({
-          code: "invalid_value",
-          values,
-          input,
-          inst
-        });
-        return payload;
-      };
-    });
-    $ZodLiteral = /* @__PURE__ */ $constructor("$ZodLiteral", (inst, def) => {
-      $ZodType.init(inst, def);
-      const values = new Set(def.values);
-      inst._zod.values = values;
-      defineLazyInternal(inst, "pattern", (zod) => {
-        const vals = zod.def.values;
-        return new RegExp(vals.length ? `^(${vals.map((o) => typeof o === "string" ? escapeRegex(o) : o ? escapeRegex(o.toString()) : String(o)).join("|")})$` : "^[^\\s\\S]$");
-      });
-      inst._zod.parse = (payload, _ctx) => {
-        const input = payload.value;
-        if (values.has(input)) {
-          return payload;
-        }
-        payload.issues.push({
-          code: "invalid_value",
-          values: def.values,
-          input,
-          inst
-        });
-        return payload;
-      };
-    });
-    $ZodTransform = /* @__PURE__ */ $constructor("$ZodTransform", (inst, def) => {
-      $ZodType.init(inst, def);
-      inst._zod.optin = "optional";
-      globalConfig.memoizer?.guard(inst);
-      inst._zod.parse = (payload, ctx) => {
-        if (ctx.direction === "backward") {
-          throw new $ZodEncodeError(inst.constructor.name);
-        }
-        const _out = def.transform(payload.value, payload);
-        if (ctx.async) {
-          const output = _out instanceof Promise ? _out : Promise.resolve(_out);
-          return output.then((output) => {
-            payload.value = output;
-            return payload;
-          });
-        }
-        if (_out instanceof Promise) {
-          throw new $ZodAsyncError;
-        }
-        payload.value = _out;
-        return payload;
-      };
-    });
-    $ZodOptional = /* @__PURE__ */ $constructor("$ZodOptional", (inst, def) => {
-      $ZodType.init(inst, def);
-      defineLazyInternal(inst, "optin", (zod) => zod.def.innerType._zod.optin === "defaulted" ? "defaulted" : "optional");
-      inst._zod.optout = "optional";
-      defineLazyInternal(inst, "values", (zod) => {
-        const values = zod.def.innerType._zod.values;
-        return values ? new Set([...values, undefined]) : undefined;
-      });
-      defineLazyInternal(inst, "pattern", (zod) => {
-        const pattern = zod.def.innerType._zod.pattern;
-        return pattern ? new RegExp(`^(${cleanRegex(pattern.source)})?$`) : undefined;
-      });
-      inst._zod.parse = (payload, ctx) => {
-        if (payload.value === undefined) {
-          if (def.innerType._zod.optin !== "defaulted")
-            return payload;
-          const result = def.innerType._zod.run({ value: payload.value, issues: [] }, ctx);
-          if (result instanceof Promise)
-            return result.then((result) => handleOptionalResult(payload, result));
-          return handleOptionalResult(payload, result);
-        }
-        return def.innerType._zod.run(payload, ctx);
-      };
-    });
-    $ZodExactOptional = /* @__PURE__ */ $constructor("$ZodExactOptional", (inst, def) => {
-      $ZodOptional.init(inst, def);
-      defineLazyInternal(inst, "values", (zod) => zod.def.innerType._zod.values);
-      defineLazyInternal(inst, "pattern", (zod) => zod.def.innerType._zod.pattern);
-      inst._zod.parse = (payload, ctx) => {
-        return def.innerType._zod.run(payload, ctx);
-      };
-    });
-    $ZodNullable = /* @__PURE__ */ $constructor("$ZodNullable", (inst, def) => {
-      $ZodType.init(inst, def);
-      defineLazyInternal(inst, "optin", (zod) => zod.def.innerType._zod.optin);
-      defineLazyInternal(inst, "optout", (zod) => zod.def.innerType._zod.optout);
-      defineLazyInternal(inst, "pattern", (zod) => {
-        const pattern = zod.def.innerType._zod.pattern;
-        return pattern ? new RegExp(`^(${cleanRegex(pattern.source)}|null)$`) : undefined;
-      });
-      defineLazyInternal(inst, "values", (zod) => {
-        return zod.def.innerType._zod.values ? new Set([...zod.def.innerType._zod.values, null]) : undefined;
-      });
-      inst._zod.parse = (payload, ctx) => {
-        if (payload.value === null)
-          return payload;
-        return def.innerType._zod.run(payload, ctx);
-      };
-    });
-    $ZodDefault = /* @__PURE__ */ $constructor("$ZodDefault", (inst, def) => {
-      $ZodType.init(inst, def);
-      inst._zod.optin = "defaulted";
-      defineLazyInternal(inst, "values", (zod) => zod.def.innerType._zod.values);
-      inst._zod.parse = (payload, ctx) => {
-        if (ctx.direction === "backward") {
-          return def.innerType._zod.run(payload, ctx);
-        }
-        if (payload.value === undefined) {
-          payload.value = def.defaultValue;
-          return payload;
-        }
-        const result = def.innerType._zod.run(payload, ctx);
-        if (result instanceof Promise) {
-          return result.then((result) => handleDefaultResult(result, def));
-        }
-        return handleDefaultResult(result, def);
-      };
-    });
-    $ZodPrefault = /* @__PURE__ */ $constructor("$ZodPrefault", (inst, def) => {
-      $ZodType.init(inst, def);
-      inst._zod.optin = "defaulted";
-      defineLazyInternal(inst, "values", (zod) => zod.def.innerType._zod.values);
-      inst._zod.parse = (payload, ctx) => {
-        if (ctx.direction === "backward") {
-          return def.innerType._zod.run(payload, ctx);
-        }
-        if (payload.value === undefined) {
-          payload.value = def.defaultValue;
-        }
-        return def.innerType._zod.run(payload, ctx);
-      };
-    });
-    $ZodNonOptional = /* @__PURE__ */ $constructor("$ZodNonOptional", (inst, def) => {
-      $ZodType.init(inst, def);
-      defineLazyInternal(inst, "values", (zod) => {
-        const v = zod.def.innerType._zod.values;
-        return v ? new Set([...v].filter((x) => x !== undefined)) : undefined;
-      });
-      inst._zod.parse = (payload, ctx) => {
-        const result = def.innerType._zod.run(payload, ctx);
-        if (result instanceof Promise) {
-          return result.then((result) => handleNonOptionalResult(result, inst));
-        }
-        return handleNonOptionalResult(result, inst);
-      };
-    });
-    $ZodCatch = /* @__PURE__ */ $constructor("$ZodCatch", (inst, def) => {
-      $ZodType.init(inst, def);
-      defineLazyInternal(inst, "optin", (zod) => zod.def.innerType._zod.optin === "defaulted" ? "defaulted" : "optional");
-      defineLazyInternal(inst, "optout", (zod) => zod.def.innerType._zod.optout);
-      defineLazyInternal(inst, "values", (zod) => zod.def.innerType._zod.values);
-      inst._zod.parse = (payload, ctx) => {
-        if (ctx.direction === "backward") {
-          return def.innerType._zod.run(payload, ctx);
-        }
-        const result = def.innerType._zod.run({ value: payload.value, issues: [] }, ctx);
-        if (result instanceof Promise) {
-          return result.then((result) => handleCatchResult(payload, result, def, ctx));
-        }
-        return handleCatchResult(payload, result, def, ctx);
-      };
-    });
-    $ZodPipe = /* @__PURE__ */ $constructor("$ZodPipe", (inst, def) => {
-      $ZodType.init(inst, def);
-      defineLazyInternal(inst, "values", (zod) => zod.def.in._zod.values);
-      defineLazyInternal(inst, "optin", (zod) => zod.def.in._zod.optin);
-      defineLazyInternal(inst, "optout", (zod) => zod.def.out._zod.optout);
-      defineLazyInternal(inst, "propValues", (zod) => zod.def.in._zod.propValues);
-      inst._zod.parse = (payload, ctx) => {
-        if (ctx.direction === "backward") {
-          const right = def.out._zod.run(payload, ctx);
-          if (right instanceof Promise) {
-            return right.then((right) => handlePipeResult(right, def.in, ctx));
-          }
-          return handlePipeResult(right, def.in, ctx);
-        }
-        const left = def.in._zod.run(payload, ctx);
-        if (left instanceof Promise) {
-          return left.then((left) => handlePipeResult(left, def.out, ctx));
-        }
-        return handlePipeResult(left, def.out, ctx);
-      };
-    });
-    $ZodReadonly = /* @__PURE__ */ $constructor("$ZodReadonly", (inst, def) => {
-      $ZodType.init(inst, def);
-      defineLazyInternal(inst, "propValues", (zod) => zod.def.innerType._zod.propValues);
-      defineLazyInternal(inst, "values", (zod) => zod.def.innerType._zod.values);
-      defineLazyInternal(inst, "optin", (zod) => zod.def.innerType?._zod?.optin);
-      defineLazyInternal(inst, "optout", (zod) => zod.def.innerType?._zod?.optout);
-      inst._zod.parse = (payload, ctx) => {
-        if (ctx.direction === "backward") {
-          return def.innerType._zod.run(payload, ctx);
-        }
-        const result = def.innerType._zod.run(payload, ctx);
-        if (result instanceof Promise) {
-          return result.then(handleReadonlyResult);
-        }
-        return handleReadonlyResult(result);
-      };
-    });
-    $ZodCustom = /* @__PURE__ */ $constructor("$ZodCustom", (inst, def) => {
-      $ZodCheck.init(inst, def);
-      $ZodType.init(inst, def);
-      inst._zod.parse = (payload, _) => {
-        return payload;
-      };
-      inst._zod.check = (payload) => {
-        const input = payload.value;
-        const r = def.fn(input);
-        if (r instanceof Promise) {
-          return r.then((r) => handleRefineResult(r, payload, input, inst));
-        }
-        handleRefineResult(r, payload, input, inst);
-        return;
-      };
-    });
-  });
-  init_memoizer = __esm2(() => {
-    init_util();
-    $ZodCyclicError = class $ZodCyclicError extends Error {
-      constructor() {
-        super(`Cannot parse a reference cycle that closes through a transform`);
-        this.name = "ZodCyclicError";
-      }
-    };
-    NO_ISSUES = [];
-    recursive = /* @__PURE__ */ new WeakMap;
-    open = [];
-    memo = {
-      alloc(_inst, payload, empty) {
-        const bucket = handoff;
-        if (!bucket)
-          return empty;
-        handoff = undefined;
-        const entry = { value: empty, issues: null };
-        bucket.set(payload.value, entry);
-        open.push(entry);
-        return empty;
-      },
-      guard(inst) {
-        var _a;
-        (_a = inst._zod).deferred ?? (_a.deferred = []);
-        inst._zod.deferred.push(() => {
-          const base = inst._zod.parse;
-          const wrapped = (payload, ctx) => {
-            if (ctx.direction !== "backward" && isBackEdge(ctx, payload.value))
-              throw new $ZodCyclicError;
-            return base(payload, ctx);
-          };
-          inst._zod.parse = wrapped;
-          if (inst._zod.run === base)
-            inst._zod.run = wrapped;
-        });
-      },
-      attach(inst) {
-        var _a;
-        let isRecursiveInst;
-        let rechecked = false;
-        let lastCtx;
-        let lastBucket;
-        (_a = inst._zod).deferred ?? (_a.deferred = []);
-        inst._zod.deferred.push(() => {
-          const base = inst._zod.parse;
-          const wrapped = (payload, ctx) => {
-            if (isRecursiveInst === undefined) {
-              const walked = isRecursive(inst, new Set, false);
-              if (walked === NONE) {
-                inst._zod.parse = base;
-                if (inst._zod.run === wrapped)
-                  inst._zod.run = base;
-                return base(payload, ctx);
-              }
-              if (walked === PROVEN || rechecked)
-                isRecursiveInst = true;
-              else
-                rechecked = true;
-            }
-            const input = payload.value;
-            if (!isRef(input))
-              return base(payload, ctx);
-            let state = ctx[STATE];
-            if (!state) {
-              state = { buckets: new WeakMap, backEdges: undefined };
-              ctx[STATE] = state;
-            }
-            let bucket;
-            if (lastCtx === ctx) {
-              bucket = lastBucket;
-            } else {
-              bucket = bucketFor(state, inst);
-              lastCtx = ctx;
-              lastBucket = bucket;
-            }
-            const hit = bucket.get(input);
-            if (hit) {
-              payload.value = hit.value;
-              if (hit.issues) {
-                if (hit.issues.length)
-                  payload.issues.push(...cloneIssues(hit.issues));
-              } else {
-                payload.memo = true;
-                state.backEdges ?? (state.backEdges = new WeakSet);
-                state.backEdges.add(hit.value);
-              }
-              return payload;
-            }
-            handoff = bucket;
-            const depth = open.length;
-            const result = base(payload, ctx);
-            handoff = undefined;
-            const entry = open.length > depth ? open.pop() : undefined;
-            if (result instanceof Promise) {
-              return result.then((r) => {
-                if (entry)
-                  entry.issues = r.issues.length ? cloneIssues(r.issues) : NO_ISSUES;
-                return r;
-              });
-            }
-            if (entry)
-              entry.issues = result.issues.length ? cloneIssues(result.issues) : NO_ISSUES;
-            return result;
-          };
-          inst._zod.parse = wrapped;
-          if (inst._zod.run === base)
-            inst._zod.run = wrapped;
-        });
-      }
-    };
-  });
-  init_en = __esm2(() => {
-    init_util();
-  });
-  init_registries = __esm2(() => {
-    (_a2 = globalThis).__zod_globalRegistry ?? (_a2.__zod_globalRegistry = registry());
-    globalRegistry = globalThis.__zod_globalRegistry;
-  });
-  init_compile = __esm2(() => {
-    INVALID = Symbol.for("zod.compile.invalid");
-    FALLBACK_FLAG = Symbol.for("zod.compile.fallback");
-    WHEN_DEFAULTED_CHECKS = new Set([
-      "max_size",
-      "min_size",
-      "size_equals",
-      "max_length",
-      "min_length",
-      "length_equals"
-    ]);
-    PATTERN_IS_COMPLETE = new Set([
-      "cidrv4",
-      "cuid",
-      "cuid2",
-      "date",
-      "datetime",
-      "duration",
-      "e164",
-      "email",
-      "emoji",
-      "ends_with",
-      "guid",
-      "includes",
-      "ipv4",
-      "ksuid",
-      "lowercase",
-      "mac",
-      "nanoid",
-      "regex",
-      "starts_with",
-      "time",
-      "ulid",
-      "uppercase",
-      "uuid",
-      "xid"
-    ]);
-  });
-  init_api = __esm2(() => {
-    init_checks();
-    init_util();
-  });
-  init_to_json_schema = __esm2(() => {
-    init_registries();
-    init_util();
-    FOLDABLE_KEYS = new Set(["type", "properties", "required", "additionalProperties"]);
-    UNION_KEYS = ["oneOf", "anyOf"];
-  });
-  init_json_schema_processors = __esm2(() => {
-    init_regexes();
-    init_schemas();
-    init_to_json_schema();
-    init_util();
-    contributors = {
-      greater_than: (agg, def) => narrowMin(agg, def.inclusive ? "minimum" : "exclusiveMinimum", def.value),
-      less_than: (agg, def) => narrowMax(agg, def.inclusive ? "maximum" : "exclusiveMaximum", def.value),
-      multiple_of: (agg, def) => addDivisor(agg, def.value),
-      number_format: formatContributor(NUMBER_FORMAT_RANGES),
-      bigint_format: formatContributor(BIGINT_FORMAT_RANGES),
-      min_length: minContributor,
-      max_length: maxContributor,
-      length_equals: (agg, def) => narrowBoth(agg, def.length),
-      min_size: minContributor,
-      max_size: maxContributor,
-      size_equals: (agg, def) => narrowBoth(agg, def.size),
-      string_format: (agg, def) => {
-        setFormat(agg, def.format);
-        if (def.pattern)
-          addPattern(agg, def.pattern);
-        if (def.format === "base64" || def.format === "base64url")
-          agg.contentEncoding = def.format;
-        if (def.local || def.precision === -1)
-          agg.laxFormat = true;
-      },
-      mime_type: (agg, def) => intersectMime(agg, def.mime)
-    };
-    formatMap = {
-      guid: "uuid",
-      url: "uri",
-      datetime: "date-time",
-      json_string: "json-string",
-      regex: ""
-    };
-    exactPatterns = new Map([
-      [base64Charset, base64],
-      [base64urlCharset, base64url]
-    ]);
-    pendingRecords = new WeakMap;
-    UNREPRESENTABLE_DEFAULT = Symbol();
-  });
-  init_core3 = __esm2(() => {
-    init_util();
-    init_regexes();
-    init_locales();
-    init_json_schema();
-    init_core2();
-    init_parse();
-    init_errors();
-    init_schemas();
-    init_memoizer();
-    init_checks();
-    init_versions();
-    init_registries();
-    init_compile();
-    init_api();
-    init_to_json_schema();
-  });
-  init_checks2 = __esm2(() => {
-    init_core3();
-  });
-  init_errors2 = __esm2(() => {
-    init_core3();
-    init_core3();
-    init_util();
-    _installedErrorProtos = /* @__PURE__ */ new WeakSet([Object.prototype, Error.prototype]);
-    ZodRealError = /* @__PURE__ */ $constructor("ZodError", initializer2, undefined, {
-      Parent: Error
-    });
-  });
-  init_parse2 = __esm2(() => {
-    init_core3();
-    init_errors2();
-    init_core3();
-    parse7 = /* @__PURE__ */ _parse(ZodRealError);
-    parseAsync = /* @__PURE__ */ _parseAsync(ZodRealError);
-    safeParse = /* @__PURE__ */ _safeParse(ZodRealError);
-    safeParseAsync = /* @__PURE__ */ _safeParseAsync(ZodRealError);
-    encode = /* @__PURE__ */ _encode(ZodRealError);
-    decode3 = /* @__PURE__ */ _decode(ZodRealError);
-    encodeAsync = /* @__PURE__ */ _encodeAsync(ZodRealError);
-    decodeAsync = /* @__PURE__ */ _decodeAsync(ZodRealError);
-    safeEncode = /* @__PURE__ */ _safeEncode(ZodRealError);
-    safeDecode = /* @__PURE__ */ _safeDecode(ZodRealError);
-    safeEncodeAsync = /* @__PURE__ */ _safeEncodeAsync(ZodRealError);
-    safeDecodeAsync = /* @__PURE__ */ _safeDecodeAsync(ZodRealError);
-  });
-  init_schemas2 = __esm2(() => {
-    init_core3();
-    init_core3();
-    init_json_schema_processors();
-    init_to_json_schema();
-    init_en();
-    init_checks2();
-    init_parse2();
-    ZodType = /* @__PURE__ */ $constructor("ZodType", (inst, def) => {
-      _ensureDefaultLocale();
-      $ZodType.init(inst, def);
-      inst.def = def;
-      inst.type = def.type;
-      return inst;
-    }, {
-      check(...chks) {
-        const def = this.def;
-        return this.clone(mergeDefs(def, {
-          checks: [
-            ...def.checks ?? [],
-            ...chks.map((ch) => typeof ch === "function" ? { _zod: { check: ch, def: { check: "custom" }, onattach: [] } } : ch)
-          ]
-        }), { parent: true });
-      },
-      with(...chks) {
-        return this.check(...chks);
-      },
-      clone(def, params) {
-        return clone(this, def, params);
-      },
-      brand() {
-        return this;
-      },
-      register(reg, meta) {
-        reg.add(this, meta);
-        return this;
-      },
-      refine(check, params) {
-        return this.check(refine(check, params));
-      },
-      superRefine(refinement, params) {
-        return this.check(superRefine(refinement, params));
-      },
-      overwrite(fn) {
-        return this.check(_overwrite(fn));
-      },
-      optional() {
-        return optional(this);
-      },
-      exactOptional() {
-        return exactOptional(this);
-      },
-      nullable() {
-        return nullable(this);
-      },
-      nullish() {
-        return optional(nullable(this));
-      },
-      nonoptional(params) {
-        return nonoptional(this, params);
-      },
-      array() {
-        return array(this);
-      },
-      or(arg) {
-        return union([this, arg]);
-      },
-      and(arg) {
-        return intersection(this, arg);
-      },
-      transform(tx) {
-        return pipe(this, transform(tx));
-      },
-      default(d) {
-        return _default(this, d);
-      },
-      prefault(d) {
-        return prefault(this, d);
-      },
-      catch(params) {
-        return _catch(this, params);
-      },
-      pipe(target) {
-        return pipe(this, target);
-      },
-      readonly() {
-        return readonly(this);
-      },
-      describe(description) {
-        const cl = this.clone();
-        globalRegistry.add(cl, { description });
-        return cl;
-      },
-      meta(...args) {
-        if (args.length === 0)
-          return globalRegistry.get(this);
-        const cl = this.clone();
-        globalRegistry.add(cl, args[0]);
-        return cl;
-      },
-      isOptional() {
-        return this.safeParse(undefined).success;
-      },
-      isNullable() {
-        return this.safeParse(null).success;
-      },
-      apply(fn, ...args) {
-        return args.length === 0 ? fn(this) : fn(this, ...args);
-      },
-      get "~standard"() {
-        return hide(this, "~standard", {
-          ...standardProps(this),
-          jsonSchema: {
-            input: createStandardJSONSchemaMethod(this, "input"),
-            output: createStandardJSONSchemaMethod(this, "output")
-          }
-        });
-      },
-      set "~standard"(value) {
-        own5(this, "~standard", value);
-      },
-      parse: function _parse(data, params) {
-        return parse7(this, data, params, { callee: _parse });
-      },
-      parseAsync: async function _parseAsync(data, params) {
-        return await parseAsync(this, data, params, { callee: _parseAsync });
-      },
-      safeParse(data, params) {
-        return safeParse(this, data, params);
-      },
-      async safeParseAsync(data, params) {
-        return safeParseAsync(this, data, params);
-      },
-      get spa() {
-        return this?.safeParseAsync;
-      },
-      set spa(value) {
-        own5(this, "spa", value);
-      },
-      validate(data, params) {
-        return validate(this, data, params);
-      },
-      validateAsync(data, params) {
-        return validateAsync(this, data, params);
-      },
-      encode: function _encode(data, params) {
-        return encode(this, data, params, { callee: _encode });
-      },
-      decode: function _decode(data, params) {
-        return decode3(this, data, params, { callee: _decode });
-      },
-      encodeAsync: async function _encodeAsync(data, params) {
-        return await encodeAsync(this, data, params, { callee: _encodeAsync });
-      },
-      decodeAsync: async function _decodeAsync(data, params) {
-        return await decodeAsync(this, data, params, { callee: _decodeAsync });
-      },
-      safeEncode(data, params) {
-        return safeEncode(this, data, params);
-      },
-      safeDecode(data, params) {
-        return safeDecode(this, data, params);
-      },
-      async safeEncodeAsync(data, params) {
-        return safeEncodeAsync(this, data, params);
-      },
-      async safeDecodeAsync(data, params) {
-        return safeDecodeAsync(this, data, params);
-      },
-      toJSONSchema(params) {
-        return createToJSONSchemaMethod(this, {})(params);
-      },
-      get description() {
-        return globalRegistry.get(this)?.description;
-      },
-      get _def() {
-        return this._zod.def;
-      }
-    });
-    _ZodString = /* @__PURE__ */ $constructor("_ZodString", (inst, def) => {
-      $ZodString.init(inst, def);
-      ZodType.init(inst, def);
-      inst._zod.processJSONSchema = (ctx, json, params) => stringProcessor(inst, ctx, json, params);
-    }, /* @__PURE__ */ derived({
-      format: (inst) => aggregateChecks(inst).format ?? null,
-      minLength: (inst) => aggregateChecks(inst).minimum ?? null,
-      maxLength: (inst) => aggregateChecks(inst).maximum ?? null
-    }, {
-      regex(...args) {
-        return this.check(_regex(...args));
-      },
-      includes(...args) {
-        return this.check(_includes(...args));
-      },
-      startsWith(...args) {
-        return this.check(_startsWith(...args));
-      },
-      endsWith(...args) {
-        return this.check(_endsWith(...args));
-      },
-      min(...args) {
-        return this.check(_minLength(...args));
-      },
-      max(...args) {
-        return this.check(_maxLength(...args));
-      },
-      length(...args) {
-        return this.check(_length(...args));
-      },
-      nonempty(...args) {
-        return this.check(_minLength(1, ...args));
-      },
-      lowercase(params) {
-        return this.check(_lowercase(params));
-      },
-      uppercase(params) {
-        return this.check(_uppercase(params));
-      },
-      trim() {
-        return this.check(_trim());
-      },
-      normalize(...args) {
-        return this.check(_normalize(...args));
-      },
-      toLowerCase() {
-        return this.check(_toLowerCase());
-      },
-      toUpperCase() {
-        return this.check(_toUpperCase());
-      },
-      slugify() {
-        return this.check(_slugify());
-      }
-    }));
-    ZodString = /* @__PURE__ */ $constructor("ZodString", (inst, def) => {
-      $ZodString.init(inst, def);
-      _ZodString.init(inst, def);
-    }, {
-      email(params) {
-        return this.check(_email(ZodEmail, params));
-      },
-      url(params) {
-        return this.check(_url(ZodURL, params));
-      },
-      jwt(params) {
-        return this.check(_jwt(ZodJWT, params));
-      },
-      emoji(params) {
-        return this.check(_emoji2(ZodEmoji, params));
-      },
-      guid(params) {
-        return this.check(_guid(ZodGUID, params));
-      },
-      uuid(params) {
-        return this.check(_uuid(ZodUUID, params));
-      },
-      uuidv4(params) {
-        return this.check(_uuidv4(ZodUUID, params));
-      },
-      uuidv6(params) {
-        return this.check(_uuidv6(ZodUUID, params));
-      },
-      uuidv7(params) {
-        return this.check(_uuidv7(ZodUUID, params));
-      },
-      nanoid(params) {
-        return this.check(_nanoid(ZodNanoID, params));
-      },
-      cuid(params) {
-        return this.check(_cuid(ZodCUID, params));
-      },
-      cuid2(params) {
-        return this.check(_cuid2(ZodCUID2, params));
-      },
-      ulid(params) {
-        return this.check(_ulid(ZodULID, params));
-      },
-      base64(params) {
-        return this.check(_base64(ZodBase64, params));
-      },
-      base64url(params) {
-        return this.check(_base64url(ZodBase64URL, params));
-      },
-      xid(params) {
-        return this.check(_xid(ZodXID, params));
-      },
-      ksuid(params) {
-        return this.check(_ksuid(ZodKSUID, params));
-      },
-      ipv4(params) {
-        return this.check(_ipv4(ZodIPv4, params));
-      },
-      ipv6(params) {
-        return this.check(_ipv6(ZodIPv6, params));
-      },
-      cidrv4(params) {
-        return this.check(_cidrv4(ZodCIDRv4, params));
-      },
-      cidrv6(params) {
-        return this.check(_cidrv6(ZodCIDRv6, params));
-      },
-      e164(params) {
-        return this.check(_e164(ZodE164, params));
-      },
-      datetime(params) {
-        return this.check(_isoDateTime(ZodISODateTime, params));
-      },
-      date(params) {
-        return this.check(_isoDate(ZodISODate, params));
-      },
-      time(params) {
-        return this.check(_isoTime(ZodISOTime, params));
-      },
-      duration(params) {
-        return this.check(_isoDuration(ZodISODuration, params));
-      }
-    });
-    ZodStringFormat = /* @__PURE__ */ $constructor("ZodStringFormat", (inst, def) => {
-      $ZodStringFormat.init(inst, def);
-      _ZodString.init(inst, def);
-    });
-    ZodISODateTime = /* @__PURE__ */ $constructor("ZodISODateTime", (inst, def) => {
-      $ZodISODateTime.init(inst, def);
-      ZodStringFormat.init(inst, def);
-    });
-    ZodISODate = /* @__PURE__ */ $constructor("ZodISODate", (inst, def) => {
-      $ZodISODate.init(inst, def);
-      ZodStringFormat.init(inst, def);
-    });
-    ZodISOTime = /* @__PURE__ */ $constructor("ZodISOTime", (inst, def) => {
-      $ZodISOTime.init(inst, def);
-      ZodStringFormat.init(inst, def);
-    });
-    ZodISODuration = /* @__PURE__ */ $constructor("ZodISODuration", (inst, def) => {
-      $ZodISODuration.init(inst, def);
-      ZodStringFormat.init(inst, def);
-    });
-    ZodEmail = /* @__PURE__ */ $constructor("ZodEmail", (inst, def) => {
-      $ZodEmail.init(inst, def);
-      ZodStringFormat.init(inst, def);
-    });
-    ZodGUID = /* @__PURE__ */ $constructor("ZodGUID", (inst, def) => {
-      $ZodGUID.init(inst, def);
-      ZodStringFormat.init(inst, def);
-    });
-    ZodUUID = /* @__PURE__ */ $constructor("ZodUUID", (inst, def) => {
-      $ZodUUID.init(inst, def);
-      ZodStringFormat.init(inst, def);
-    });
-    ZodURL = /* @__PURE__ */ $constructor("ZodURL", (inst, def) => {
-      $ZodURL.init(inst, def);
-      ZodStringFormat.init(inst, def);
-    });
-    ZodEmoji = /* @__PURE__ */ $constructor("ZodEmoji", (inst, def) => {
-      $ZodEmoji.init(inst, def);
-      ZodStringFormat.init(inst, def);
-    });
-    ZodNanoID = /* @__PURE__ */ $constructor("ZodNanoID", (inst, def) => {
-      $ZodNanoID.init(inst, def);
-      ZodStringFormat.init(inst, def);
-    });
-    ZodCUID = /* @__PURE__ */ $constructor("ZodCUID", (inst, def) => {
-      $ZodCUID.init(inst, def);
-      ZodStringFormat.init(inst, def);
-    });
-    ZodCUID2 = /* @__PURE__ */ $constructor("ZodCUID2", (inst, def) => {
-      $ZodCUID2.init(inst, def);
-      ZodStringFormat.init(inst, def);
-    });
-    ZodULID = /* @__PURE__ */ $constructor("ZodULID", (inst, def) => {
-      $ZodULID.init(inst, def);
-      ZodStringFormat.init(inst, def);
-    });
-    ZodXID = /* @__PURE__ */ $constructor("ZodXID", (inst, def) => {
-      $ZodXID.init(inst, def);
-      ZodStringFormat.init(inst, def);
-    });
-    ZodKSUID = /* @__PURE__ */ $constructor("ZodKSUID", (inst, def) => {
-      $ZodKSUID.init(inst, def);
-      ZodStringFormat.init(inst, def);
-    });
-    ZodIPv4 = /* @__PURE__ */ $constructor("ZodIPv4", (inst, def) => {
-      $ZodIPv4.init(inst, def);
-      ZodStringFormat.init(inst, def);
-    });
-    ZodIPv6 = /* @__PURE__ */ $constructor("ZodIPv6", (inst, def) => {
-      $ZodIPv6.init(inst, def);
-      ZodStringFormat.init(inst, def);
-    });
-    ZodCIDRv4 = /* @__PURE__ */ $constructor("ZodCIDRv4", (inst, def) => {
-      $ZodCIDRv4.init(inst, def);
-      ZodStringFormat.init(inst, def);
-    });
-    ZodCIDRv6 = /* @__PURE__ */ $constructor("ZodCIDRv6", (inst, def) => {
-      $ZodCIDRv6.init(inst, def);
-      ZodStringFormat.init(inst, def);
-    });
-    ZodBase64 = /* @__PURE__ */ $constructor("ZodBase64", (inst, def) => {
-      $ZodBase64.init(inst, def);
-      ZodStringFormat.init(inst, def);
-    });
-    ZodBase64URL = /* @__PURE__ */ $constructor("ZodBase64URL", (inst, def) => {
-      $ZodBase64URL.init(inst, def);
-      ZodStringFormat.init(inst, def);
-    });
-    ZodE164 = /* @__PURE__ */ $constructor("ZodE164", (inst, def) => {
-      $ZodE164.init(inst, def);
-      ZodStringFormat.init(inst, def);
-    });
-    ZodJWT = /* @__PURE__ */ $constructor("ZodJWT", (inst, def) => {
-      $ZodJWT.init(inst, def);
-      ZodStringFormat.init(inst, def);
-    });
-    ZodNumber = /* @__PURE__ */ $constructor("ZodNumber", (inst, def) => {
-      $ZodNumber.init(inst, def);
-      ZodType.init(inst, def);
-      inst._zod.processJSONSchema = (ctx, json, params) => numberProcessor(inst, ctx, json, params);
-      inst.isFinite = true;
-    }, /* @__PURE__ */ derived({
-      minValue: (inst) => {
-        const { minimum, exclusiveMinimum } = aggregateChecks(inst);
-        return Math.max(minimum ?? Number.NEGATIVE_INFINITY, exclusiveMinimum ?? Number.NEGATIVE_INFINITY);
-      },
-      maxValue: (inst) => {
-        const { maximum, exclusiveMaximum } = aggregateChecks(inst);
-        return Math.min(maximum ?? Number.POSITIVE_INFINITY, exclusiveMaximum ?? Number.POSITIVE_INFINITY);
-      },
-      isInt: (inst) => {
-        const { isInt, multipleOf } = aggregateChecks(inst);
-        return !!isInt || !!multipleOf?.some(Number.isSafeInteger);
-      },
-      format: (inst) => aggregateChecks(inst).format ?? null
-    }, {
-      gt(value, params) {
-        return this.check(_gt(value, params));
-      },
-      gte(value, params) {
-        return this.check(_gte(value, params));
-      },
-      min(value, params) {
-        return this.check(_gte(value, params));
-      },
-      lt(value, params) {
-        return this.check(_lt(value, params));
-      },
-      lte(value, params) {
-        return this.check(_lte(value, params));
-      },
-      max(value, params) {
-        return this.check(_lte(value, params));
-      },
-      int(params) {
-        return this.check(int3(params));
-      },
-      safe(params) {
-        return this.check(int3(params));
-      },
-      positive(params) {
-        return this.check(_gt(0, params));
-      },
-      nonnegative(params) {
-        return this.check(_gte(0, params));
-      },
-      negative(params) {
-        return this.check(_lt(0, params));
-      },
-      nonpositive(params) {
-        return this.check(_lte(0, params));
-      },
-      multipleOf(value, params) {
-        return this.check(_multipleOf(value, params));
-      },
-      step(value, params) {
-        return this.check(_multipleOf(value, params));
-      },
-      finite() {
-        return this;
-      }
-    }));
-    ZodNumberFormat = /* @__PURE__ */ $constructor("ZodNumberFormat", (inst, def) => {
-      $ZodNumberFormat.init(inst, def);
-      ZodNumber.init(inst, def);
-    });
-    ZodBoolean = /* @__PURE__ */ $constructor("ZodBoolean", (inst, def) => {
-      $ZodBoolean.init(inst, def);
-      ZodType.init(inst, def);
-      inst._zod.processJSONSchema = (ctx, json, params) => booleanProcessor(inst, ctx, json, params);
-    });
-    ZodUnknown = /* @__PURE__ */ $constructor("ZodUnknown", (inst, def) => {
-      $ZodUnknown.init(inst, def);
-      ZodType.init(inst, def);
-      inst._zod.processJSONSchema = (ctx, json, params) => unknownProcessor(inst, ctx, json, params);
-    });
-    ZodNever = /* @__PURE__ */ $constructor("ZodNever", (inst, def) => {
-      $ZodNever.init(inst, def);
-      ZodType.init(inst, def);
-      inst._zod.processJSONSchema = (ctx, json, params) => neverProcessor(inst, ctx, json, params);
-    });
-    ZodArray = /* @__PURE__ */ $constructor("ZodArray", (inst, def) => {
-      _ensureDefaultMemoizer();
-      $ZodArray.init(inst, def);
-      ZodType.init(inst, def);
-      inst._zod.processJSONSchema = (ctx, json, params) => arrayProcessor(inst, ctx, json, params);
-      inst.element = def.element;
-    }, {
-      min(n, params) {
-        return this.check(_minLength(n, params));
-      },
-      nonempty(params) {
-        return this.check(_minLength(1, params));
-      },
-      max(n, params) {
-        return this.check(_maxLength(n, params));
-      },
-      length(n, params) {
-        return this.check(_length(n, params));
-      },
-      unwrap() {
-        return this.element;
-      }
-    });
-    ZodObject = /* @__PURE__ */ $constructor("ZodObject", (inst, def) => {
-      _ensureDefaultMemoizer();
-      $ZodObjectJIT.init(inst, def);
-      ZodType.init(inst, def);
-      inst._zod.processJSONSchema = (ctx, json, params) => objectProcessor(inst, ctx, json, params);
-      installLazyProp(inst, "shape", (self) => self._zod.def.shape, false);
-    }, {
-      keyof() {
-        return _enum(Object.keys(this._zod.def.shape));
-      },
-      catchall(catchall) {
-        return this.clone(mergeDefs(this._zod.def, { catchall }));
-      },
-      passthrough() {
-        return this.clone(mergeDefs(this._zod.def, { catchall: unknown() }));
-      },
-      loose() {
-        return this.clone(mergeDefs(this._zod.def, { catchall: unknown() }));
-      },
-      strict() {
-        return this.clone(mergeDefs(this._zod.def, { catchall: never() }));
-      },
-      strip() {
-        return this.clone(mergeDefs(this._zod.def, { catchall: undefined }));
-      },
-      extend(incoming) {
-        return extend(this, incoming);
-      },
-      safeExtend(incoming) {
-        return safeExtend(this, incoming);
-      },
-      merge(other) {
-        return merge3(this, other);
-      },
-      pick(mask) {
-        return pick(this, mask);
-      },
-      omit(mask) {
-        return omit(this, mask);
-      },
-      partial(...args) {
-        return partial(ZodOptional, this, args[0]);
-      },
-      exactPartial(...args) {
-        return partial(ZodExactOptional, this, args[0], "exactPartial");
-      },
-      required(...args) {
-        return required(ZodNonOptional, this, args[0]);
-      }
-    });
-    ZodUnion = /* @__PURE__ */ $constructor("ZodUnion", (inst, def) => {
-      $ZodUnion.init(inst, def);
-      ZodType.init(inst, def);
-      inst._zod.processJSONSchema = (ctx, json, params) => unionProcessor(inst, ctx, json, params);
-      inst.options = def.options;
-    });
-    ZodIntersection = /* @__PURE__ */ $constructor("ZodIntersection", (inst, def) => {
-      $ZodIntersection.init(inst, def);
-      ZodType.init(inst, def);
-      inst._zod.processJSONSchema = (ctx, json, params) => intersectionProcessor(inst, ctx, json, params);
-    });
-    ZodEnum = /* @__PURE__ */ $constructor("ZodEnum", (inst, def) => {
-      $ZodEnum.init(inst, def);
-      ZodType.init(inst, def);
-      inst._zod.processJSONSchema = (ctx, json, params) => enumProcessor(inst, ctx, json, params);
-      inst.enum = def.entries;
-      inst.options = [...inst._zod.values];
-      const keys = new Set(Object.keys(def.entries));
-      inst.extract = (values, params) => {
-        const newEntries = {};
-        for (const value of values) {
-          if (keys.has(value)) {
-            newEntries[value] = def.entries[value];
-          } else
-            throw new Error(`Key ${value} not found in enum`);
-        }
-        return new ZodEnum({
-          ...def,
-          checks: [],
-          ...normalizeParams(params),
-          entries: newEntries
-        });
-      };
-      inst.exclude = (values, params) => {
-        const newEntries = { ...def.entries };
-        for (const value of values) {
-          if (keys.has(value)) {
-            delete newEntries[value];
-          } else
-            throw new Error(`Key ${value} not found in enum`);
-        }
-        return new ZodEnum({
-          ...def,
-          checks: [],
-          ...normalizeParams(params),
-          entries: newEntries
-        });
-      };
-    });
-    ZodLiteral = /* @__PURE__ */ $constructor("ZodLiteral", (inst, def) => {
-      $ZodLiteral.init(inst, def);
-      ZodType.init(inst, def);
-      inst._zod.processJSONSchema = (ctx, json, params) => literalProcessor(inst, ctx, json, params);
-      inst.values = new Set(def.values);
-      Object.defineProperty(inst, "value", {
-        get() {
-          if (def.values.length > 1) {
-            throw new Error("This schema contains multiple valid literal values. Use `.values` instead.");
-          }
-          return def.values[0];
-        }
-      });
-    });
-    ZodTransform = /* @__PURE__ */ $constructor("ZodTransform", (inst, def) => {
-      _ensureDefaultMemoizer();
-      $ZodTransform.init(inst, def);
-      ZodType.init(inst, def);
-      inst._zod.processJSONSchema = (ctx, json, params) => transformProcessor(inst, ctx, json, params);
-      inst._zod.parse = (payload, _ctx) => {
-        if (_ctx.direction === "backward") {
-          throw new $ZodEncodeError(inst.constructor.name);
-        }
-        payload.addIssue = (issue2) => {
-          if (typeof issue2 === "string") {
-            payload.issues.push(issue(issue2, payload.value, def));
-          } else {
-            const _issue = issue2;
-            if (_issue.fatal)
-              _issue.continue = false;
-            _issue.code ?? (_issue.code = "custom");
-            if (!("input" in _issue))
-              _issue.input = payload.value;
-            _issue.inst ?? (_issue.inst = inst);
-            payload.issues.push(issue(_issue));
-          }
-        };
-        const output = def.transform(payload.value, payload);
-        if (output instanceof Promise) {
-          return output.then((output) => {
-            payload.value = output;
-            return payload;
-          });
-        }
-        payload.value = output;
-        return payload;
-      };
-    });
-    ZodOptional = /* @__PURE__ */ $constructor("ZodOptional", (inst, def) => {
-      $ZodOptional.init(inst, def);
-      ZodType.init(inst, def);
-      inst._zod.processJSONSchema = (ctx, json, params) => optionalProcessor(inst, ctx, json, params);
-      inst.unwrap = () => inst._zod.def.innerType;
-    });
-    ZodExactOptional = /* @__PURE__ */ $constructor("ZodExactOptional", (inst, def) => {
-      $ZodExactOptional.init(inst, def);
-      ZodType.init(inst, def);
-      inst._zod.processJSONSchema = (ctx, json, params) => optionalProcessor(inst, ctx, json, params);
-      inst.unwrap = () => inst._zod.def.innerType;
-    });
-    ZodNullable = /* @__PURE__ */ $constructor("ZodNullable", (inst, def) => {
-      $ZodNullable.init(inst, def);
-      ZodType.init(inst, def);
-      inst._zod.processJSONSchema = (ctx, json, params) => nullableProcessor(inst, ctx, json, params);
-      inst.unwrap = () => inst._zod.def.innerType;
-    });
-    ZodDefault = /* @__PURE__ */ $constructor("ZodDefault", (inst, def) => {
-      $ZodDefault.init(inst, def);
-      ZodType.init(inst, def);
-      inst._zod.processJSONSchema = (ctx, json, params) => defaultProcessor(inst, ctx, json, params);
-      inst.unwrap = () => inst._zod.def.innerType;
-      inst.removeDefault = inst.unwrap;
-    });
-    ZodPrefault = /* @__PURE__ */ $constructor("ZodPrefault", (inst, def) => {
-      $ZodPrefault.init(inst, def);
-      ZodType.init(inst, def);
-      inst._zod.processJSONSchema = (ctx, json, params) => prefaultProcessor(inst, ctx, json, params);
-      inst.unwrap = () => inst._zod.def.innerType;
-    });
-    ZodNonOptional = /* @__PURE__ */ $constructor("ZodNonOptional", (inst, def) => {
-      $ZodNonOptional.init(inst, def);
-      ZodType.init(inst, def);
-      inst._zod.processJSONSchema = (ctx, json, params) => nonoptionalProcessor(inst, ctx, json, params);
-      inst.unwrap = () => inst._zod.def.innerType;
-    });
-    ZodCatch = /* @__PURE__ */ $constructor("ZodCatch", (inst, def) => {
-      $ZodCatch.init(inst, def);
-      ZodType.init(inst, def);
-      inst._zod.processJSONSchema = (ctx, json, params) => catchProcessor(inst, ctx, json, params);
-      inst.unwrap = () => inst._zod.def.innerType;
-      inst.removeCatch = inst.unwrap;
-    });
-    ZodPipe = /* @__PURE__ */ $constructor("ZodPipe", (inst, def) => {
-      $ZodPipe.init(inst, def);
-      ZodType.init(inst, def);
-      inst._zod.processJSONSchema = (ctx, json, params) => pipeProcessor(inst, ctx, json, params);
-      inst.in = def.in;
-      inst.out = def.out;
-    });
-    ZodReadonly = /* @__PURE__ */ $constructor("ZodReadonly", (inst, def) => {
-      $ZodReadonly.init(inst, def);
-      ZodType.init(inst, def);
-      inst._zod.processJSONSchema = (ctx, json, params) => readonlyProcessor(inst, ctx, json, params);
-      inst.unwrap = () => inst._zod.def.innerType;
-    });
-    ZodCustom = /* @__PURE__ */ $constructor("ZodCustom", (inst, def) => {
-      $ZodCustom.init(inst, def);
-      ZodType.init(inst, def);
-      inst._zod.processJSONSchema = (ctx, json, params) => customProcessor(inst, ctx, json, params);
-    });
-  });
-  init_compat = __esm2(() => {
-    (function(ZodFirstPartyTypeKind) {})(ZodFirstPartyTypeKind || (ZodFirstPartyTypeKind = {}));
-  });
-  init_external = __esm2(() => {
-    init_core3();
-    init_locales();
-    init_iso();
-    init_coerce();
-    init_schemas2();
-    init_checks2();
-    init_errors2();
-    init_parse2();
-    init_compat();
-  });
-  init_zod = __esm2(() => {
-    init_external();
-    init_external();
-  });
-  init_issue_error = __esm2(() => {
-    IssueError = class IssueError extends Error {
-      code;
-      details = {};
-      constructor(code, message) {
-        super(`[${code}] ${message}`);
-        this.name = "IssueError";
-        this.code = code;
-      }
-    };
-  });
-  init_issue_payload_schema = __esm2(() => {
-    init_zod();
-    init_issue_error();
-    ISSUE_KINDS = ["bug", "risk", "improvement", "request", "decision", "review-obligation"];
-    ISSUE_SEVERITIES = ["critical", "high", "medium", "low", "nit"];
-    TERMINAL_DISPOSITIONS = ["resolved", "waived", "duplicate", "superseded", "obsolete"];
-    ISSUE_DISPOSITIONS = ["open", ...TERMINAL_DISPOSITIONS];
-    ISSUE_RELATIONS = ["related", "blocks", "duplicate-of", "superseded-by"];
-    ISSUE_PROVENANCE_KINDS = ["plan", "iteration", "pr", "report"];
-    ISSUE_PAYLOAD_SCHEMAS = {
-      CaptureInput: {
-        projectId: { required: true, type: "string", description: "Project identifier", nonblankWhenPresent: true },
-        title: { required: true, type: "string", description: "Finding title", nonblankWhenPresent: true },
-        kind: { required: true, type: "string", description: "Issue kind", values: ISSUE_KINDS },
-        severity: { required: true, type: "string", description: "Severity", values: ISSUE_SEVERITIES },
-        impact: { required: true, type: "string", description: "User or system impact", nonblankWhenPresent: true },
-        acceptance: { required: true, type: "string", description: "Acceptance condition", nonblankWhenPresent: true },
-        owner: { required: false, type: "string", description: "Optional owner" },
-        sourceIdentity: { required: true, type: "string", description: "Stable source identity", nonblankWhenPresent: true },
-        rootCauseKey: { required: true, type: "string", description: "Semantic root-cause key; not unknown or ?", nonblankWhenPresent: true },
-        acceptanceKey: { required: true, type: "string", description: "Semantic acceptance key; not unknown or ?", nonblankWhenPresent: true },
-        occurrenceKey: { required: true, type: "string", description: "Unique observation key", nonblankWhenPresent: true },
-        sourceKind: { required: true, type: "string", description: "Source category", nonblankWhenPresent: true },
-        location: { required: true, type: "string", description: "Source location", nonblankWhenPresent: true },
-        observedBehavior: { required: true, type: "string", description: "Observed behavior", nonblankWhenPresent: true },
-        evidence: { required: true, type: "string[]", description: "Evidence strings" },
-        discoveredAt: { required: true, type: "string", description: "Observation timestamp", nonblankWhenPresent: true }
-      },
-      OccurrenceInput: {
-        sourceIdentity: { required: true, type: "string", description: "Stable source identity", nonblankWhenPresent: true },
-        rootCauseKey: { required: true, type: "string", description: "Semantic root-cause key; not unknown or ?", nonblankWhenPresent: true },
-        acceptanceKey: { required: true, type: "string", description: "Semantic acceptance key; not unknown or ?", nonblankWhenPresent: true },
-        occurrenceKey: { required: true, type: "string", description: "Unique observation key", nonblankWhenPresent: true },
-        sourceKind: { required: true, type: "string", description: "Source category", nonblankWhenPresent: true },
-        location: { required: true, type: "string", description: "Source location", nonblankWhenPresent: true },
-        observedBehavior: { required: true, type: "string", description: "Observed behavior", nonblankWhenPresent: true },
-        evidence: { required: true, type: "string[]", description: "Evidence strings" },
-        discoveredAt: { required: true, type: "string", description: "Observation timestamp", nonblankWhenPresent: true }
-      },
-      IssueTriage: {
-        reason: { required: true, type: "string", description: "Reason for triage change", nonblankWhenPresent: true },
-        kind: { required: false, type: "string", description: "Replacement issue kind", values: ISSUE_KINDS },
-        severity: { required: false, type: "string", description: "Replacement severity", values: ISSUE_SEVERITIES },
-        title: { required: false, type: "string", description: "Corrected finding title; nonblank when supplied", nonblankWhenPresent: true },
-        impact: { required: false, type: "string", description: "Updated impact; nonblank when supplied", nonblankWhenPresent: true },
-        acceptance: { required: false, type: "string", description: "Updated acceptance condition; nonblank when supplied", nonblankWhenPresent: true },
-        owner: { required: false, type: "string | null", description: "Updated owner, or null to clear", nullable: true }
-      },
-      ClosureEvidence: {
-        reason: { required: true, type: "string", description: "Reason for closure", nonblankWhenPresent: true },
-        references: {
-          required: false,
-          requiredWhen: ["resolved", "obsolete"],
-          type: "string[]",
-          description: "Acceptance (resolved) or removal (obsolete) evidence references; at least one nonblank when required",
-          minItems: 1,
-          atLeastOneNonblank: true
-        },
-        scope: { required: false, requiredWhen: ["waived"], type: "string", description: "Named closure scope; required for waived closure", nonblankWhenPresent: true },
-        canonicalIssueId: {
-          required: false,
-          requiredWhen: ["duplicate", "superseded"],
-          forbiddenWhen: ["obsolete"],
-          type: "string",
-          description: "Canonical issue for duplicate/superseded; required and nonblank there, refused for obsolete",
-          nonblankWhenPresent: true,
-          nullable: true
-        },
-        alignmentRef: {
-          required: false,
-          requiredWhen: ["resolved", "waived"],
-          type: "string",
-          description: "Authority alignment reference; required for resolved/waived closure",
-          nonblankWhenPresent: true
-        }
-      },
-      IssueReopen: {
-        reason: { required: true, type: "string", description: "Reason for reopening; nonblank", nonblankWhenPresent: true }
-      },
-      IssueMove: {
-        projectId: {
-          required: true,
-          type: "string",
-          description: "Target project; must be a registered collaboration project",
-          nonblankWhenPresent: true
-        },
-        reason: { required: true, type: "string", description: "Reason for moving the issue; nonblank", nonblankWhenPresent: true }
-      },
-      MilestoneAssignment: {
-        projectId: { required: true, type: "string", description: "Project that holds the issue", nonblankWhenPresent: true },
-        milestoneId: { required: true, type: "string | null", description: "Milestone to assign, or null to clear", nullable: true, nonblankWhenPresent: true },
-        reason: { required: true, type: "string", description: "Reason for the assignment or clearing", nonblankWhenPresent: true }
-      },
-      IssueLink: {
-        oneOf: [
-          {
-            relation: { required: true, type: "string", description: "Issue relation", values: ISSUE_RELATIONS },
-            issueId: { required: true, type: "string", description: "Target issue id", nonblankWhenPresent: true, trim: true }
-          },
-          {
-            kind: { required: true, type: "string", description: "Provenance kind", values: ISSUE_PROVENANCE_KINDS },
-            target: { required: true, type: "string", description: "Provenance target", nonblankWhenPresent: true, trim: true }
-          }
-        ]
-      },
-      PlanProgress: {
-        status: { required: true, type: "string", description: "Progress state", values: ["InProgress", "InReview", "Blocked"] },
-        summary: { required: true, type: "string", description: "Current progress or blocker summary" },
-        evidence_paths: {
-          required: true,
-          type: "string[]",
-          description: "Canonical absolute artifact paths for this plan",
-          itemsNonblank: true
-        },
-        track_branches: {
-          required: false,
-          type: "string[]",
-          description: "Reported L2 track branches",
-          itemsNonblank: true
-        }
-      }
-    };
-    SIMPLE_OP_NAMES = ["add", "occurrence", "triage", "reopen", "move", "link", "assign-milestone"];
-    CLOSURE_FIELDS = { references: true, alignmentRef: true, scope: true, canonicalIssueId: true };
-    OBSOLETE_RECOVERY = "Run `mstar issue close --id <id> --disposition obsolete --file <closure-evidence.json> --actor project-manager " + "--expect <revision>` with a nonblank reason and at least one removal reference in references: the traceable " + "removal commit for the named subject plus the check that its symbol/path has no replacement caller at the " + "execution HEAD.";
-    ISSUE_BATCH_OPS = [
-      "add",
-      "occurrence",
-      "triage",
-      "close",
-      "reopen",
-      "move",
-      "link",
-      "assign-milestone"
-    ];
-    revisionSchema = number3().int().nonnegative();
-    batchIdSchema = string5().min(1);
-    expectStoreSchema = revisionSchema.optional().describe("The collaboration store revision the batch was planned against. Required when the manifest contains a move or assign-milestone operation, and CAS-checked whenever supplied. Adding, changing or dropping it under one operation id is a different request, never a replay.");
-    addOperation = object({ op: literal("add"), capture: issuePayloadSchema("CaptureInput") });
-    occurrenceOperation = object({
-      op: literal("occurrence"),
-      id: batchIdSchema,
-      occurrence: issuePayloadSchema("OccurrenceInput"),
-      expect: revisionSchema.optional()
-    });
-    triageOperation = object({
-      op: literal("triage"),
-      id: batchIdSchema,
-      triage: issuePayloadSchema("IssueTriage"),
-      expect: revisionSchema
-    });
-    reopenOperation = issuePayloadSchema("IssueReopen").extend({
-      op: literal("reopen"),
-      id: batchIdSchema,
-      expect: revisionSchema
-    });
-    moveOperation = issuePayloadSchema("IssueMove").extend({
-      op: literal("move"),
-      id: batchIdSchema,
-      expect: revisionSchema
-    });
-    linkOperation = object({
-      op: literal("link"),
-      id: batchIdSchema,
-      link: issuePayloadSchema("IssueLink"),
-      expect: revisionSchema
-    });
-    assignMilestoneOperation = issuePayloadSchema("MilestoneAssignment").extend({
-      op: literal("assign-milestone"),
-      id: batchIdSchema,
-      expect: revisionSchema
-    });
-    closeOperations = TERMINAL_DISPOSITIONS.map((disposition) => strictObject({
-      op: literal("close"),
-      id: batchIdSchema,
-      disposition: literal(disposition),
-      evidence: issuePayloadSchema("ClosureEvidence", disposition),
-      expect: revisionSchema
-    }));
-    operationSchemas = [
-      addOperation,
-      occurrenceOperation,
-      triageOperation,
-      reopenOperation,
-      moveOperation,
-      linkOperation,
-      assignMilestoneOperation,
-      ...closeOperations
-    ];
-    ISSUE_BATCH_SCHEMA = object({
-      version: literal(1),
-      expectStore: expectStoreSchema,
-      operations: array(union(operationSchemas)).min(1).max(ISSUE_BATCH_LIMIT)
-    }).superRefine((manifest, ctx) => {
-      if (manifest.expectStore !== undefined)
-        return;
-      const requiresStore = manifest.operations.some((operation) => operation.op === "move" || operation.op === "assign-milestone");
-      if (requiresStore) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["expectStore"],
-          message: "expectStore is required when the manifest moves an issue or assigns a milestone"
-        });
-      }
-    });
-    publishedBatchDocument = ISSUE_BATCH_SCHEMA.toJSONSchema();
-    publishReferenceContains(publishedBatchDocument);
-    ISSUE_BATCH_JSON_SCHEMA = {
-      ...publishedBatchDocument,
-      allOf: [
-        {
-          if: {
-            required: ["operations"],
-            properties: {
-              operations: {
-                type: "array",
-                contains: {
-                  type: "object",
-                  required: ["op"],
-                  properties: { op: { enum: ["move", "assign-milestone"] } }
-                }
-              }
-            }
-          },
-          then: { required: ["expectStore"] }
-        }
-      ]
-    };
-  });
-  init_store_roots = __esm2(() => {
-    init_git_probe();
-    init_path();
-    init_store_db();
-    STORE_ROOT_KINDS = {
-      repository: true,
-      harness: true,
-      plans: true,
-      iterations: true,
-      specs: true,
-      knowledge: true,
-      projects: true
-    };
-  });
-  init_activation_provisioning = __esm2(() => {
-    init_core();
-  });
-  init_store_migrate = __esm2(() => {
-    init_collaboration_identity();
-    init_collaboration_store();
-    init_path();
-    init_store_db();
-    init_issue();
-    init_status();
-    StoreMigrationError = class StoreMigrationError extends Error {
-      code;
-      constructor(code, message) {
-        super(`[${code}] ${message}`);
-        this.name = "StoreMigrationError";
-        this.code = code;
-      }
-    };
-    MIGRATION_VOCABULARY = {
-      lifecycle: {
-        open: "open",
-        resolved: "resolved",
-        waived: "waived",
-        "wont-fix": "waived",
-        superseded: "superseded",
-        duplicate: "duplicate"
-      },
-      severity: {
-        critical: "critical",
-        high: "high",
-        medium: "medium",
-        low: "low",
-        warning: "low",
-        nit: "nit"
-      },
-      kind: LEGACY_ISSUE_KIND
-    };
-    LEGACY_REQUIRED_FIELDS = [
-      "id",
-      "title",
-      "severity",
-      "source",
-      "scope",
-      "decision",
-      "owner",
-      "target",
-      "tracking"
-    ];
-    HISTORY_ONLY_ABSENT_FIELDS = ["tracking", "target"];
-  });
-  init_store_activation = __esm2(() => {
-    init_store_roots();
-    init_collaboration_identity();
-    init_collaboration_store();
-    init_core();
-    init_activation_provisioning();
-    init_store_migrate();
-    init_store_db();
-    StoreActivationError = class StoreActivationError extends Error {
-      code;
-      constructor(code, message) {
-        super(`[${code}] ${message}`);
-        this.name = "StoreActivationError";
-        this.code = code;
-      }
-    };
-    RecoveryPointStructureError = class RecoveryPointStructureError extends StoreActivationError {
-      constructor(message) {
-        super("store.activation-stale", message);
-        this.name = "RecoveryPointStructureError";
-      }
-    };
-    RecoveryPointInconsistentError = class RecoveryPointInconsistentError extends StoreActivationError {
-      check;
-      violations;
-      constructor(check, message, violations = []) {
-        super("store.activation-stale", message);
-        this.name = "RecoveryPointInconsistentError";
-        this.check = check;
-        this.violations = violations;
-      }
-    };
-    DECLINE_KEYS = ["at", "code", "details", "message"];
-    EFFECT_KEYS = ["acknowledgedAt", "receipt"];
-    CONSUMER_KINDS = { cli: true, "host-plugin": true, hook: true, coordinator: true };
-    DISPOSITIONS = {
-      reloaded: true,
-      upgraded: true,
-      "excluded:not-this-control-root": true,
-      "excluded:no-store-access": true,
-      "excluded:superseded-binary": true
-    };
-    SESSION_STATES = { stopped: true, reloaded: true };
-    CUTOVER_HANDLE_KINDS = {
-      process: true,
-      session: true,
-      host: true,
-      consumer: true
-    };
-  });
-  init_collaboration_cutover = __esm2(() => {
-    init_collaboration_identity();
-    init_collaboration_store();
-    init_store_db();
-    init_core();
-    init_store_activation();
-    SOURCE_SCHEMA_FLOOR = MIGRATIONS[MIGRATIONS.length - 1].version;
-    LIVE_SESSION_STATES = { active: true, suspended: true };
-    LEDGER_COLUMNS = ["operation_id", "request_hash", "result_json", "committed_at"];
-    BACKUP_ROWS_RECOVERY = "Replace the retained image with one that holds the reviewed counts and digest, then resume the same activate; " + "the reviewed source and manifest must stay unchanged. If the source itself moved since review, the image cannot " + "be rebuilt from it: preserve the retained claim and every artifact and reconcile the claim through the schema-18 " + "bridge section of docs/migration-5.0.md; do not plan, apply or activate a new manifest while the claim exists.";
-    BACKUP_GENERATION_RECOVERY = "Replace that image, or move it aside so the same activate takes a fresh pre-fence point, from the SAME unchanged " + "reviewed source; a combined source has no other image to offer.";
-    BACKUP_DISPOSABLE_ROW_RECOVERY = "The unverified snapshot was removed; clean exactly the execution row this diagnostic names on the reviewed source " + "itself, with the guarded procedure in the schema-18 bridge section of docs/migration-5.0.md: prove the violation " + "is confined to that disposable row, delete it, and require foreign_key_check to return no rows. Then rerun the " + "SAME manifest activate; the retained claim is reused and the manifest stays valid because execution rows are " + "outside the collaboration projection and digest. Never change a collaboration row or build a new manifest for " + "this cause.";
-    BACKUP_SOURCE_CORRUPT_RECOVERY = "The unverified snapshot taken for this attempt was removed and SQLite refused it, so the source itself fails " + "consistency. Preserve the retained claim and every artifact and stop: escalate with the schema-18 bridge section " + "of docs/migration-5.0.md. Do not take another snapshot, clean source rows, or build a new manifest while the " + "claim exists.";
-    BACKUP_RETAINED_DISPOSABLE_ROW_RECOVERY = "Do not delete a source row from image evidence alone: the image diagnostic only selects this recovery, while " + "eligibility and the row's identity come from the read-only preflight on the isolated source in the schema-18 " + "bridge section of docs/migration-5.0.md. Follow exactly the outcome that preflight reports: (1) source clean - " + "move the failed image aside only if it still exists, then rerun the SAME manifest activate; (2) exactly one " + "disposable execution violation - clean exactly the row the preflight names with the guarded procedure, move the " + "failed image aside only if it still exists, then rerun the SAME manifest activate (execution rows are outside the " + "collaboration projection and digest, so the manifest stays valid); (3) anything else - preserve the image, the " + "retained claim and every artifact and stop: escalate with that section, and do not move the image, retry the " + "snapshot, clean source rows or build a new manifest while the claim exists.";
-    BACKUP_REPLACE_IMAGE_RECOVERY = "Replace the retained image with a fresh snapshot of the SAME unchanged reviewed source and manifest, then resume " + "the same activate; this cause never authorizes cleaning source rows. If a fresh snapshot of the unchanged source " + "fails the same check, the source itself is corrupt: preserve the retained claim and every artifact and escalate " + "with the schema-18 bridge section of docs/migration-5.0.md; do not plan, apply or activate a new manifest while " + "the claim exists.";
-    BACKUP_FRESH_UNREADABLE_RECOVERY = "The refusal does not conclude the source is corrupt: fix the access or identity cause named above and rerun the " + "same activate so a fresh snapshot is taken from the SAME unchanged reviewed source. Do not clean source rows or " + "build a new manifest while the retained claim exists.";
-    BACKUP_RETAINED_UNREADABLE_RECOVERY = "The refusal does not conclude the source is corrupt: replace the retained image only with a fresh snapshot of the " + "SAME unchanged reviewed source and resume the same activate. Do not clean source rows or build a new manifest " + "while the retained claim exists.";
-    BACKUP_FRESH_STRUCTURE_RECOVERY = "The source itself fails the schema or authority-table check, so a new snapshot of the same source cannot succeed. " + "Preserve the retained claim and every artifact and stop: escalate with the bridge and schema evidence named by " + "the schema-18 bridge section of docs/migration-5.0.md. Do not rerun the activate, clean rows, or build a new " + "manifest while the claim exists.";
-    BACKUP_RETAINED_STRUCTURE_RECOVERY = "The image does not carry this build's schema ledger or a required authority table. Inspect the same source with " + "the read-only preflight in the schema-18 bridge section of docs/migration-5.0.md: replace the image only when " + "the source is structurally valid; otherwise preserve the retained claim and every artifact and escalate. The " + "image alone does not prove the source corrupt, and do not clean rows or build a new manifest while the claim " + "exists.";
-    SOURCE_PROJECT_COLUMNS = [
+`, COLLABORATION_CATALOG_FREE_SCHEMA, COLLABORATION_MIGRATIONS2, COLLABORATION_REMOTE_TABLES, COLLABORATION_OUTBOX_TABLES, COLLABORATION_V7_TABLES, COLLABORATION_CATALOG_TABLES, COLLABORATION_V8_TABLES, COLLABORATION_TABLES, COLLABORATION_V1_COLUMNS2, COLLABORATION_COLUMNS2, COLLABORATION_V2_COLUMNS, COLLABORATION_OUTBOX_COLUMNS, COLLABORATION_MOVE_COLUMNS, COLLABORATION_ROUTE_COLUMNS, COLLABORATION_V3_COLUMNS, COLLABORATION_V4_COLUMNS, COLLABORATION_V5_ROUTE_COLUMNS, COLLABORATION_V6_COLUMNS, COLLABORATION_V7_COLUMNS, COLLABORATION_V8_COLUMNS, COLLABORATION_V9_COLUMNS, COLLABORATION_V10_COLUMNS, COLLABORATION_CURRENT_COLUMNS2, COLLABORATION_KEY_LAYOUT_V2, COLLABORATION_KEY_LAYOUT_OUTBOX, COLLABORATION_KEY_LAYOUT, COLLABORATION_KEY_LAYOUT_MOVE, COLLABORATION_KEY_LAYOUT_ROUTE, COLLABORATION_KEY_LAYOUT_CURRENT, COLLABORATION_KEY_LAYOUT_PROJECTS, COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS, COLLABORATION_KEY_LAYOUT_CATALOG_HOME, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH, COLLABORATION_MOVE_TABLES, COLLABORATION_V6_TABLES, COLLABORATION_V3_TABLES, COLLABORATION_V2_TABLES, COLLABORATION_V1_TABLES, COLLABORATION_CUTOVER_TABLES2, COLLABORATION_SOURCE_DROP_TABLES2, PASS_THROUGH_STORE_CODES, TRANSACTION_CONTROL_KEYWORDS, CARRIED_BINDING_COLUMNS, CARRIED_INTENT_COLUMNS, REMOTE_CACHE_REBUILD_ROUTE2, SELECTOR_COMMIT, REMOTE_CACHE_RECOVERY_TABLES, RECOVERY_FORBIDDEN_FORM, RECOVERY_FORBIDDEN_REPLACE;
+var init_index_vqke2236 = __esm(() => {
+  init_index_skxge26q();
+  CollaborationIdentityError2 = class CollaborationIdentityError2 extends Error {
+    code;
+    constructor(code, message) {
+      super(`[${code}] ${message}`);
+      this.name = "CollaborationIdentityError";
+      this.code = code;
+    }
+  };
+  SAFE_SEGMENT = /^[A-Za-z0-9._+-]+$/;
+  SAFE_REPO_ID = /^[a-z0-9][a-z0-9._-]{0,127}$/;
+  DEFAULT_PORT = { "https:": "443", "http:": "80", "ssh:": "22" };
+  SAFE_HOST = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?))*$/;
+  SELECTOR_OBSERVED_ABSENT_RECOVERY = `Re-publish the reviewed ${AUTHORITY_REF2} at the canonical origin, then re-run; this checkout keeps the observation ` + `it recorded, so a mode change alone does not clear the fence and the reviewed and observe verbs cannot bind a ref ` + `the origin does not publish`;
+  SELECTOR_BINDING_ABSENT_RECOVERY = `Re-publish the reviewed ${AUTHORITY_REF2} at the canonical origin, then re-run; this checkout's recorded remote ` + `binding keeps the fence, so a mode change alone does not clear it and the reviewed and observe verbs cannot bind ` + `a ref the origin does not publish`;
+  LINEAR_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  CANONICAL_SHA256 = /^[0-9a-f]{64}$/;
+  GIT_OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+  RESERVED_AUTHORITY_BASENAMES = {
+    "collaboration.db": true,
+    "collaboration.db-wal": true,
+    "collaboration.db-shm": true,
+    "collaboration.db-journal": true
+  };
+  RUNTIME_GLOBAL = globalThis;
+  SCHEMA_VERSION_TABLE_SQL2 = "create table schema_version(" + "version integer primary key," + "name text not null unique," + "checksum text not null," + "applied_at text not null)";
+  MIGRATIONS2 = [
+    { version: 1, name: "execution-base-active-only", sql: EXECUTION_BASE_SCHEMA_SQL2 }
+  ];
+  EXECUTION_TABLE_NAMES = [
+    "execution_meta",
+    "execution_workflows",
+    "execution_registry",
+    "execution_plans",
+    "execution_sessions",
+    "execution_integration_leases",
+    "execution_inputs",
+    "execution_operations"
+  ];
+  OTHER_GENERATION_RECOVERY = "Execution schema is disposable and the catalog was removed, so this generation is not upgraded in place. " + "When it still holds collaboration rows, publish them through the published 5.1.0 bridge as the schema-18 " + "bridge section of docs/migration-5.0.md describes, and verify the activated manifest. Then move this store.db " + "and its -wal/-shm sidecars aside without deleting them, and initialize the fresh execution store with " + "mstar store init --harness <abs>.";
+  COLLABORATION_HELD_TABLES = [
+    "issues",
+    "occurrences",
+    "relations",
+    "provenance",
+    "issue_transitions",
+    "issue_project_moves",
+    "issue_sync_state",
+    "sync_cursor",
+    "sync_runs",
+    "project_bindings",
+    "project_milestones"
+  ];
+  dshTransactions = new Set;
+  COLLABORATION_SCHEMA = { version: 1, name: "collaboration-core", sql: COLLABORATION_SCHEMA_SQL };
+  ISSUE_COLUMN_LIST = "id, project_id, title, kind, severity, disposition, impact, acceptance, owner, registered_at, closed_at, " + "closure_note, created_at, updated_at, revision, provider, external_id, url, identity_key, milestone_id";
+  COLLABORATION_REMOTE_SCHEMA = {
+    version: 2,
+    name: "collaboration-remote-cache",
+    sql: `${COLLABORATION_META_V2_SQL}
+${COLLABORATION_ISSUES_V2_STAGE_SQL}
+${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
+  };
+  COLLABORATION_OUTBOX_SCHEMA = {
+    version: 3,
+    name: "collaboration-remote-outbox",
+    sql: COLLABORATION_OUTBOX_V3_SQL
+  };
+  COLLABORATION_MOVE_SCHEMA = {
+    version: 4,
+    name: "collaboration-cross-authority",
+    sql: COLLABORATION_MOVE_V4_SQL
+  };
+  COLLABORATION_MOVE_ROUTE_SCHEMA = {
+    version: 5,
+    name: "collaboration-move-route",
+    sql: COLLABORATION_MOVE_ROUTE_SQL
+  };
+  COLLABORATION_MILESTONE_EFFORT_SCHEMA = {
+    version: 6,
+    name: "collaboration-milestone-effort",
+    sql: COLLABORATION_MILESTONE_EFFORT_V6_SQL
+  };
+  COLLABORATION_ROADMAP_REMOVAL_SCHEMA = {
+    version: 7,
+    name: "collaboration-roadmap-removal",
+    sql: COLLABORATION_ROADMAP_REMOVAL_SQL
+  };
+  COLLABORATION_CATALOG_HOME_SCHEMA = {
+    version: 8,
+    name: "collaboration-catalog-home",
+    sql: COLLABORATION_CATALOG_HOME_V8_SQL
+  };
+  COLLABORATION_BATCH_STATE_SCHEMA = {
+    version: 10,
+    name: "collaboration-batch-state",
+    sql: COLLABORATION_BATCH_STATE_V10_SQL
+  };
+  COLLABORATION_REMOTE_BATCH_SCHEMA = {
+    version: 9,
+    name: "collaboration-remote-batch",
+    sql: COLLABORATION_REMOTE_BATCH_V9_SQL
+  };
+  COLLABORATION_CATALOG_FREE_SCHEMA = {
+    version: 11,
+    name: "collaboration-catalog-free",
+    sql: COLLABORATION_CATALOG_FREE_V11_SQL
+  };
+  COLLABORATION_MIGRATIONS2 = [
+    COLLABORATION_SCHEMA,
+    COLLABORATION_REMOTE_SCHEMA,
+    COLLABORATION_OUTBOX_SCHEMA,
+    COLLABORATION_MOVE_SCHEMA,
+    COLLABORATION_MOVE_ROUTE_SCHEMA,
+    COLLABORATION_MILESTONE_EFFORT_SCHEMA,
+    COLLABORATION_ROADMAP_REMOVAL_SCHEMA,
+    COLLABORATION_CATALOG_HOME_SCHEMA,
+    COLLABORATION_REMOTE_BATCH_SCHEMA,
+    COLLABORATION_BATCH_STATE_SCHEMA,
+    COLLABORATION_CATALOG_FREE_SCHEMA
+  ];
+  COLLABORATION_REMOTE_TABLES = [
+    "remote_bindings",
+    "remote_issue_identities",
+    "remote_observations"
+  ];
+  COLLABORATION_OUTBOX_TABLES = [
+    "remote_outbox",
+    "remote_outbox_receipts",
+    "remote_outbox_batches"
+  ];
+  COLLABORATION_V7_TABLES = [
+    "catalog_entities",
+    "catalog_links",
+    "catalog_operations",
+    "collaboration_meta",
+    "collaboration_operations",
+    "cutover_publications",
+    "issue_counter",
+    "issue_moves",
+    "issue_project_moves",
+    "issue_sync_state",
+    "issue_transitions",
+    "issues",
+    "occurrences",
+    "project_bindings",
+    "project_milestones",
+    "provenance",
+    "relations",
+    "remote_bindings",
+    "remote_issue_identities",
+    "remote_observations",
+    "remote_outbox",
+    "remote_outbox_receipts",
+    "schema_version",
+    "sync_cursor",
+    "sync_runs"
+  ];
+  COLLABORATION_CATALOG_TABLES = ["catalog_entities", "catalog_links", "catalog_operations"];
+  COLLABORATION_V8_TABLES = [
+    ...COLLABORATION_V7_TABLES.filter((table) => !COLLABORATION_CATALOG_TABLES.includes(table)),
+    "projects"
+  ];
+  COLLABORATION_TABLES = [...COLLABORATION_V8_TABLES, "remote_outbox_batches"];
+  COLLABORATION_V1_COLUMNS2 = {
+    catalog_entities: [
+      "kind",
       "id",
       "title",
       "description",
+      "root_kind",
       "relative_path",
+      "document_kind",
       "lifecycle",
       "revision",
       "registered_at",
       "updated_at",
       "source_hash"
-    ];
-  });
-  init_recovery_intent = __esm2(() => {
-    init_coordination_write();
-    PLAN_OPERATION_SEMANTICS = {
-      prepare: ["planId", "operation.kind", "operation.config"],
-      progress: ["planId", "operation.kind", "operation.progress"],
-      "residual-add": ["planId", "operation.kind", "operation.entries"],
-      "residual-close": [
-        "planId",
-        "operation.kind",
-        "operation.issueId",
-        "operation.disposition",
-        "operation.evidence",
-        "operation.expectedIssueRevision"
-      ],
-      complete: ["planId", "operation.kind", "operation.evidence", "operation.delivery"]
-    };
-    WORKFLOW_OPERATION_SEMANTICS = {
-      phase: ["workflowId", "operation.kind", "operation.phase", "operation.compassPath"],
-      lifecycle: ["workflowId", "operation.kind", "operation.status", "operation.reason"],
-      "execution-policy": ["workflowId", "operation.kind", "operation.policy"],
-      "delivery-worktree": ["workflowId", "operation.kind", "operation.path"],
-      delivery: ["workflowId", "operation.kind", "operation.delivery"],
-      "delivery-anchors": ["workflowId", "operation.kind", "operation.branch", "operation.reason"],
-      "compass-ref": ["workflowId", "operation.kind", "operation.compassPath", "operation.reason"]
-    };
-  });
-  init_execution_store = __esm2(() => {
-    init_coordination();
-    init_coordination_write();
-    init_coordination_transitions();
-    init_path();
-    init_recovery_intent();
-    init_status();
-    init_store_activation();
-    init_activation_provisioning();
-    init_store_db();
-    init_workflow();
-    ExecutionError = class ExecutionError extends Error {
-      code;
-      details;
-      constructor(code, message, details) {
-        super(`[${code}] ${message}`);
-        this.name = "ExecutionError";
-        this.code = code;
-        this.details = details;
-      }
-    };
-    KIND_KEY_LENGTHS = {
-      root: 0,
-      workflow: 1,
-      plan: 2,
-      session: 3,
-      "integration-lease": 1,
-      input: 2
-    };
-    STORE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-    DECIMAL_RE = /^(0|[1-9][0-9]*)$/;
-    BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
-    TOKEN_KEY_DECODER = new TextDecoder("utf-8", { fatal: true });
-    ownedTransactions = new AsyncLocalStorage2;
-    OPERATION_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
-    EXECUTION_SESSION_STATES = ["active", "suspended", "revoked"];
-  });
-  init_collaboration_migration = __esm2(() => {
-    init_collaboration_identity();
-    init_collaboration_store();
-    init_cross_authority_move();
-    init_project();
-    init_store_db();
-    UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-    ISSUE_COLUMNS = "id, project_id, title, kind, severity, disposition, impact, acceptance, owner, registered_at, closed_at, " + "closure_note, created_at, updated_at, revision, milestone_id, issue_ref";
-  });
-  init_collaboration_remote = __esm2(() => {
-    init_collaboration_store();
-    init_issue();
-    init_issue_payload_schema();
-    init_collaboration_identity();
-    init_collaboration_cutover();
-    init_execution_store();
-    init_store_db();
-    init_composite_identity();
-    init_collaboration_migration();
-    RCF3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
-    SHA256 = /^[0-9a-f]{64}$/;
-    GIT_OBJECT_ID2 = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-    LINEAR_ID2 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-    UUID2 = LINEAR_ID2;
-    CAPABILITY_KEYS = ["fullRead", "appendOnly", "exactLookup", "fieldFidelity", "privateAudience"];
-    URL_TOKEN = /https?:\/\/[^\s"'`<>()[\]{}]+/gi;
-    HOME_PATH = /\/(?:Users|home|root|Volumes)\//i;
-    URL_CREDENTIAL_KEY = /(?:^|[_-])(?:authorization|token|secret|password|passwd|passphrase|credential|api[_-]?key|apikey|access[_-]?token|client[_-]?secret|secret[_-]?key|private[_-]?key)$/i;
-    EMBEDDED_PATH = /(?:^|[^\w])\/(?!\/)\S|\b[A-Za-z]:[\\/]|\\\\|~\/|file:\/\//i;
-    CREDENTIAL_SHAPE = /\bBearer\s+[A-Za-z0-9._~+\/=-]{4,}|\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|AKIA[0-9A-Z]{12,})/i;
-    AUTHORIZATION_HEADER = /\bauthorization\b\s*[:=]\s*\S/i;
-    CREDENTIAL_ASSIGNMENT = /\b(?:token|secret|password|passwd|passphrase|credential|api[_\s-]?key|access[_\s-]?token|client[_\s-]?secret|secret[_\s-]?key|private[_\s-]?key)\b\s*[:=]\s*/gi;
-    NEGATIVE_OUTCOME_CODES = {
-      unavailable: "remote.unavailable",
-      "scope-mismatch": "remote.scope-mismatch",
-      denied: "remote.denied",
-      revoked: "remote.revoked",
-      "unsafe-fidelity": "remote.unsafe-fidelity"
-    };
-    MSTAR_FIELD_KEYS = [
-      "title",
-      "kind",
-      "severity",
-      "disposition",
-      "impact",
-      "acceptance",
-      "owner",
-      "registeredAt",
-      "closedAt",
-      "closureNote",
-      "createdAt",
-      "updatedAt",
-      "revision",
-      "milestoneId"
-    ];
-    OCCURRENCE_KEYS = [
-      "eventId",
-      "occurrenceKey",
-      "sourceKind",
-      "sourceIdentity",
-      "rootCauseKey",
-      "acceptanceKey",
-      "location",
-      "observedBehavior",
-      "evidence",
-      "discoveredAt",
-      "recordedAt",
-      "imported"
-    ];
-    TRANSITION_KEYS = [
-      "eventId",
-      "fromDisposition",
-      "toDisposition",
-      "actor",
-      "occurredAt",
-      "recordedAt",
-      "reason",
-      "evidence",
-      "issueRevision",
-      "imported"
-    ];
-    TRANSITION_EVIDENCE_KEYS = ["reason", "scope", "references", "canonicalIssueId", "alignmentRef"];
-    IMPORTED_RECORD_FIELDS = [
-      ["legacyId", "id"],
-      ["title", "title"],
-      ["severity", "severity"],
-      ["source", "source"],
-      ["scope", "scope"],
-      ["decision", "decision"],
-      ["owner", "owner"],
-      ["target", "target"],
-      ["tracking", "tracking"],
-      ["detailDoc", "detail_doc"],
-      ["lifecycle", "lifecycle"],
-      ["closedAt", "closed_at"],
-      ["closureNote", "closure_note"],
-      ["closureEvidence", "closure_evidence"],
-      ["supersededBy", "superseded_by"],
-      ["sourcePlan", "source_plan"],
-      ["registeredAt", "registered_at"]
-    ];
-    IMPORTED_RECORD_KEYS = new Set(IMPORTED_RECORD_FIELDS.flatMap(([portable, legacy]) => [portable, legacy]));
-    RELATION_KEYS = ["relation", "target"];
-    PROVENANCE_KEYS = [
-      "eventId",
-      "kind",
-      "target",
-      "sourceHash",
-      "origin",
-      "legacyProject",
-      "legacyBucket",
-      "legacyEntryId",
-      "legacyRecord",
-      "legacyJson",
-      "importedAt"
-    ];
-    PROJECT_MOVE_KEYS = [
-      "eventId",
-      "fromProject",
-      "toProject",
-      "actor",
-      "reason",
-      "occurredAt",
-      "recordedAt",
-      "issueRevision"
-    ];
-    ADOPTION_CAPTURE_KEYS = [
-      "kind",
-      "severity",
-      "impact",
-      "acceptance",
-      "owner",
-      "sourceIdentity",
-      "rootCauseKey",
-      "acceptanceKey",
-      "occurrenceKey",
-      "sourceKind",
-      "location",
-      "observedBehavior",
-      "evidence",
-      "discoveredAt"
-    ];
-    ADOPTION_RETAIN_KEYS = ["issueRef", "fields", "occurrences", "transitions", "relations", "provenance", "projectMoves"];
-    REMOTE_UNSETTLED_STATES = ["enqueued", "unconfirmed", "conflict"];
-    REMOTE_CHANGE_KINDS = ["issue-create", "issue-adopt", "issue-replace", "project-replace"];
-    REMOTE_INTENT_STATES = [
-      "enqueued",
-      "unconfirmed",
-      "confirmed",
-      "conflict",
-      "abandoned"
-    ];
-    INTENT_STATES = ["enqueued", "unconfirmed", "confirmed", "conflict", "abandoned"];
-    SETTLED_CLAIM_KEYS = ["settled", "binding", "kind", "issueRef", "target", "origin", "result"];
-    RECEIPT_OUTCOME_KINDS = ["confirmed", "unconfirmed", "conflict", "not-sent"];
-    RECONCILE_OUTCOME_KINDS = ["confirmed", "unconfirmed", "conflict"];
-    ISSUE_HISTORY_KEYS = ["occurrences", "transitions", "relations", "provenance", "projectMoves"];
-  });
-  init_collaboration_operations = __esm2(() => {
-    init_composite_identity();
-    init_collaboration_store();
-    init_collaboration_remote();
-    init_collaboration_identity();
-    init_coordination_write();
-    init_execution_store();
-    init_store_db();
-    init_issue();
-    init_composite_identity();
-    STORED_COMPOSITE_KINDS = new Set([
-      "residual-add",
-      "residual-close",
-      "issue-move",
-      "execution-register",
-      "execution-import"
-    ]);
-    RECOVERABLE_CODES = {
-      "store.busy": true,
-      "store.corrupt": true,
-      "store.runtime-unsupported": true,
-      "store.schema-unsupported": true,
-      "store.not-active": true,
-      "store.stale-epoch": true,
-      "collaboration.not-initialized": true,
-      "collaboration.not-active": true,
-      "collaboration.unreadable": true,
-      "collaboration.stale-binding": true,
-      "collaboration.observation-stale": true,
-      "remote.unavailable": true,
-      "execution.not-active": true,
-      "execution.reentrant": true
-    };
-    EMPTY_EVIDENCE = {
-      confirmedComponents: [],
-      confirmedRecords: [],
-      abandonedComponents: [],
-      resolvedConflicts: []
-    };
-  });
-  init_milestone_store = __esm2(() => {
-    init_collaboration_identity();
-    init_collaboration_store();
-    init_collaboration_remote_read();
-    init_issue();
-    MilestoneError = class MilestoneError extends Error {
-      code;
-      constructor(code, message) {
-        super(`[${code}] ${message}`);
-        this.name = "MilestoneError";
-        this.code = code;
-      }
-    };
-    OTHER_RETIRED_DISPOSITION_SQL = TERMINAL_DISPOSITIONS.filter((value) => value !== "resolved").map((value) => `'${value}'`).join(",");
-    MILESTONE_TRANSITIONS = { planned: ["planned", "active", "dropped"], active: ["active", "planned", "delivered", "dropped"], delivered: ["delivered", "active"], dropped: ["dropped", "active"] };
-  });
-  init_remote_documents = __esm2(() => {
-    init_issue();
-    init_zod();
-    gitObjectId = string5().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, "a Git object id");
-    providerId2 = string5().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a lowercase UUID");
-    rfc3339 = string5().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/, "a UTC RFC 3339 instant");
-    sha256Digest = string5().regex(/^[0-9a-f]{64}$/, "a canonical lowercase SHA-256 digest");
-    issueRef = string5().regex(/^mstar:issue:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a portable mstar:issue:<uuid> reference");
-    providerScope = object({
-      provider: literal("linear"),
-      workspaceId: providerId2,
-      teamId: providerId2,
-      projectId: providerId2
-    }).strict();
-    providerIssueIdentity = providerScope.extend({ issueId: providerId2 });
-    scopeCapabilities = object({
-      fullRead: boolean3(),
-      appendOnly: boolean3(),
-      exactLookup: boolean3(),
-      fieldFidelity: boolean3(),
-      privateAudience: boolean3()
-    }).strict();
-    scopeOutcome2 = union([
-      object({
-        kind: literal("verified"),
-        readerId: string5(),
-        writerId: string5().nullable(),
-        capabilities: scopeCapabilities
-      }).strict(),
-      object({ kind: _enum(["unavailable", "scope-mismatch", "denied", "revoked", "unsafe-fidelity"]) }).strict()
-    ]);
-    scopeCheck2 = object({
-      projectId: string5(),
-      scope: providerScope,
-      journalIssueId: providerId2,
-      checkedAt: rfc3339,
-      outcome: scopeOutcome2
-    }).strict();
-    mstarSubjectFields = object({
-      title: string5(),
-      kind: _enum(ISSUE_KINDS),
-      severity: _enum(ISSUE_SEVERITIES),
-      disposition: _enum(ISSUE_DISPOSITIONS),
-      impact: string5(),
-      acceptance: string5(),
-      owner: string5().nullish(),
-      registeredAt: rfc3339.nullish(),
-      closedAt: rfc3339.nullish(),
-      closureNote: string5().nullish(),
-      createdAt: rfc3339,
-      updatedAt: rfc3339,
-      revision: number3().int().positive(),
-      milestoneId: string5().nullish()
-    }).strict();
-    occurrenceRecord = object({
-      eventId: providerId2.describe("the history row's stable event UUID"),
-      occurrenceKey: string5(),
-      sourceKind: string5(),
-      sourceIdentity: string5(),
-      rootCauseKey: string5(),
-      acceptanceKey: string5(),
-      location: string5(),
-      observedBehavior: string5(),
-      evidence: array(string5()),
-      discoveredAt: rfc3339.nullish(),
-      recordedAt: rfc3339,
-      imported: boolean3()
-    }).strict();
-    closureEvidence = object({
-      reason: string5().nullish(),
-      scope: string5().nullish(),
-      references: array(string5()).optional(),
-      canonicalIssueId: string5().nullish(),
-      alignmentRef: string5().nullish()
-    }).strict();
-    importedRecordSpellings = [
-      "legacyId",
+    ],
+    catalog_links: ["from_kind", "from_id", "relation", "to_kind", "to_id", "ordinal"],
+    catalog_operations: [
+      "operation_id",
+      "request_hash",
+      "phase",
+      "catalog_delta_json",
+      "before_versions_json",
+      "after_versions_json",
+      "result_json",
+      "created_at",
+      "updated_at"
+    ],
+    collaboration_meta: [
       "id",
-      "title",
-      "severity",
-      "source",
-      "scope",
-      "decision",
-      "owner",
-      "target",
-      "tracking",
-      "detailDoc",
-      "detail_doc",
-      "lifecycle",
-      "closedAt",
-      "closed_at",
-      "closureNote",
-      "closure_note",
-      "closureEvidence",
-      "closure_evidence",
-      "supersededBy",
-      "superseded_by",
-      "sourcePlan",
-      "source_plan",
-      "registeredAt",
-      "registered_at"
-    ];
-    importedRecord2 = object(Object.fromEntries(importedRecordSpellings.map((key) => [key, string5().nullish()]))).strict().refine((record) => Object.keys(record).length > 0, "must carry the imported record's business fields").describe("the reviewed portable legacy register row: one spelling per field, and at least one field");
-    transitionRecord = object({
-      eventId: providerId2.describe("the history row's stable event UUID"),
-      fromDisposition: _enum(ISSUE_DISPOSITIONS),
-      toDisposition: _enum(ISSUE_DISPOSITIONS),
-      actor: string5().nullish(),
-      occurredAt: rfc3339.nullish(),
-      recordedAt: rfc3339,
-      reason: string5(),
-      evidence: union([closureEvidence, importedRecord2]).describe("the closure document normally; the reviewed legacy register row when imported is true"),
-      issueRevision: number3().int().nonnegative(),
-      imported: boolean3()
-    }).strict().refine((row) => (row.imported ? importedRecord2 : closureEvidence).safeParse(row.evidence).success, {
-      path: ["evidence"],
-      message: "must be the closure document, or the reviewed legacy register row with at least one business field when imported is true"
-    });
-    relationRecord = object({
-      relation: _enum(ISSUE_RELATIONS),
-      target: issueRef
-    }).strict();
-    provenanceKinds2 = [...ISSUE_PROVENANCE_KINDS, "capture", "migration"];
-    provenanceRecord2 = object({
-      eventId: providerId2.describe("the history row's stable event UUID"),
-      kind: _enum(provenanceKinds2),
-      target: string5(),
-      sourceHash: sha256Digest,
-      origin: _enum(["scoped", "unscoped"]),
-      legacyProject: string5().nullish(),
-      legacyBucket: string5().nullish(),
-      legacyEntryId: string5().nullish(),
-      legacyJson: string5().nullish().describe("the legacy row's JSON text; mutually exclusive with legacyRecord"),
-      legacyRecord: importedRecord2.nullish(),
-      importedAt: rfc3339.nullish()
-    }).strict();
-    projectMoveRecord = object({
-      eventId: providerId2.describe("the history row's stable event UUID"),
-      fromProject: string5(),
-      toProject: string5(),
-      actor: string5(),
-      reason: string5(),
-      occurredAt: rfc3339,
-      recordedAt: rfc3339.nullish().describe("null only for a row a 5.0.1 build froze without it"),
-      issueRevision: number3().int().nonnegative()
-    }).strict();
-    subjectHistory = {
-      occurrences: array(occurrenceRecord),
-      transitions: array(transitionRecord),
-      relations: array(relationRecord),
-      provenance: array(provenanceRecord2),
-      projectMoves: array(projectMoveRecord)
-    };
-    issueSubject = object({ fields: mstarSubjectFields, ...subjectHistory }).strict();
-    portableSubject = object({ issueRef, head: array(sha256Digest), fields: mstarSubjectFields, ...subjectHistory }).strict().describe("the complete portable subject the snapshot carries");
-    remoteIssue2 = object({
-      identity: providerIssueIdentity,
-      nativeTitle: string5(),
-      nativeStatus: string5(),
-      providerUpdatedAt: rfc3339,
-      mstar: portableSubject.nullable()
-    }).strict();
-    milestoneDocument = object({
-      milestoneId: string5(),
-      name: string5(),
-      effortSessions: number3().int().min(1).nullable().describe("null or an integer of at least 1 (a count of standard sessions)"),
-      status: _enum(["planned", "active", "delivered", "dropped"]),
-      ordinal: number3().int().nonnegative(),
-      revision: number3().int().positive(),
-      createdAt: rfc3339,
-      updatedAt: rfc3339
-    }).strict();
-    projectIdentityDocument = object({
-      title: string5(),
-      description: string5().nullable(),
-      lifecycle: _enum(["active", "archived", "superseded"])
-    }).strict();
-    projectDocument = object({
-      projectId: string5(),
-      milestones: array(milestoneDocument)
-    }).strict();
-    snapshotProjectDocument = projectDocument.extend({ identity: projectIdentityDocument }).strict();
-    remoteSnapshotSchema = object({
-      asOf: rfc3339,
-      coverage: union([
-        object({ kind: literal("complete") }).strict(),
-        object({
-          kind: literal("partial"),
-          stream: _enum(["issues", "comments", "journal"]),
-          nextCursor: string5().nullable(),
-          code: string5()
-        }).strict()
-      ]),
-      project: snapshotProjectDocument.extend({ head: array(sha256Digest).nullable(), binding: providerScope }).strict(),
-      issues: array(remoteIssue2)
-    }).strict();
-    frozenEvent2 = object({
-      version: literal(1),
-      repoKey: string5(),
-      projectId: string5(),
-      operationId: providerId2,
-      parents: array(sha256Digest).describe("sorted unique content digests of the heads this event replaces"),
-      change: union([
-        object({ kind: literal("project-replace"), project: projectDocument }).strict(),
-        object({
-          kind: _enum(["issue-create", "issue-adopt", "issue-replace"]),
-          issueRef,
-          mstar: issueSubject
-        }).strict()
-      ])
-    }).strict();
-    remoteBindDocumentSchema = object({
-      version: literal(1),
-      selectorCommit: gitObjectId,
-      generation: number3().int().positive(),
-      checks: array(scopeCheck2)
-    }).strict();
-    remoteObserveDocumentSchema = object({
-      version: literal(1),
-      selectorCommit: gitObjectId,
-      generation: number3().int().positive(),
-      check: scopeCheck2,
-      expectRevision: number3().int().nonnegative(),
-      snapshot: remoteSnapshotSchema.nullable()
-    }).strict();
-    remoteAdoptionDocumentSchema = union([
-      object({
-        version: literal(1),
-        kind: literal("new"),
-        capture: object({
-          kind: _enum(ISSUE_KINDS),
-          severity: _enum(ISSUE_SEVERITIES),
-          impact: string5(),
-          acceptance: string5(),
-          owner: string5().optional(),
-          sourceIdentity: string5(),
-          rootCauseKey: string5(),
-          acceptanceKey: string5(),
-          occurrenceKey: string5(),
-          sourceKind: string5(),
-          location: string5(),
-          observedBehavior: string5(),
-          evidence: array(string5()),
-          discoveredAt: string5()
-        }).strict()
-      }).strict(),
-      object({
-        version: literal(1),
-        kind: literal("retain"),
-        sourceIssue: object({ issueRef, fields: mstarSubjectFields, ...subjectHistory }).strict().describe("the reviewed complete MStar subject (no head: that is an event-chain fact)")
-      }).strict()
-    ]);
-    confirmedOutcome = object({ kind: literal("confirmed"), identity: providerIssueIdentity, recordId: providerId2, event: frozenEvent2 }).strict();
-    unconfirmedOutcome = object({ kind: literal("unconfirmed"), reason: _enum(["no-response", "not-found", "ambiguous", "provider-unavailable"]) }).strict();
-    conflictOutcome = object({
-      kind: literal("conflict"),
-      expectedHeads: array(sha256Digest),
-      observedHeads: array(sha256Digest),
-      observedRecords: array(object({ identity: providerIssueIdentity, recordId: providerId2, event: frozenEvent2 }).strict())
-    }).strict();
-    notSentOutcome = object({ kind: literal("not-sent"), code: string5() }).strict();
-    receiptEnvelopeFields = {
-      version: literal(1),
-      selectorCommit: gitObjectId,
-      generation: number3().int().positive(),
-      projectId: string5(),
-      operationId: providerId2,
-      attemptId: providerId2,
-      requestHash: sha256Digest,
-      observedAt: rfc3339
-    };
-    remoteReceiptDocumentSchema = object({
-      ...receiptEnvelopeFields,
-      outcome: union([confirmedOutcome, unconfirmedOutcome, conflictOutcome, notSentOutcome])
-    }).strict();
-    remoteReconcileDocumentSchema = object({
-      ...receiptEnvelopeFields,
-      outcome: union([confirmedOutcome, unconfirmedOutcome, conflictOutcome])
-    }).strict();
-    migrationIssueDocument = object({ issueRef, fields: mstarSubjectFields, ...subjectHistory }).strict().describe("one issue as the provider journal carries it: identity, preserved fields and all five history members");
-    remoteMigrationManifestSchema = object({
-      version: literal(1),
-      migrationId: providerId2,
-      projectId: string5(),
-      source: object({
-        repoKey: string5(),
-        storeId: string5(),
-        epoch: number3().int().positive(),
-        revision: number3().int().nonnegative().describe("the lane revision this one snapshot read")
-      }).strict(),
-      milestones: array(milestoneDocument),
-      issues: array(migrationIssueDocument)
-    }).strict();
-    remoteBatchReceiptDocumentSchema = object({
-      version: literal(1),
-      batchId: providerId2,
-      attemptId: providerId2,
-      receipts: array(remoteReceiptDocumentSchema).min(1)
-    }).strict();
-    remoteResolutionDocumentSchema = object({
-      operationId: providerId2,
-      operator: string5(),
-      reason: string5(),
-      event: frozenEvent2.describe("the replacement event in the frozen event's own shape, with a NEW operation id and parents citing every fork head")
-    }).strict();
-    remoteForkObservationDocumentSchema = object({
-      version: literal(1),
-      selectorCommit: gitObjectId,
-      generation: number3().int().positive(),
-      projectId: string5(),
-      conflictOperationId: providerId2,
-      asOf: rfc3339,
-      coverage: literal("complete"),
-      heads: array(object({ recordId: providerId2, issueRef, head: sha256Digest }).strict()).min(1)
-    }).strict();
-    moveHandoffDocumentSchema = object({
-      version: literal(1),
-      phase: _enum(["request", "staged", "switch", "admission"]),
-      route: _enum(["local-local", "local-remote", "remote-local", "remote-unknown"]),
-      operationId: providerId2,
-      issueRef,
-      sourceAuthority: string5(),
-      destinationAuthority: string5(),
-      destinationProject: string5(),
-      actor: string5(),
-      reason: string5(),
-      payloadJson: string5(),
-      payloadDigest: sha256Digest,
-      stagedCounts: string5(),
-      sourceStoreId: string5(),
-      sourceEpoch: number3().int().positive(),
-      sourceIssueId: string5().nullable(),
-      destinationIssueId: providerId2.nullable(),
-      confirmation: object({
-        operationId: providerId2,
-        providerIssueId: providerId2,
-        counts: object({
-          occurrences: number3().int().nonnegative(),
-          issueTransitions: number3().int().nonnegative(),
-          provenance: number3().int().nonnegative(),
-          relations: number3().int().nonnegative(),
-          issueProjectMoves: number3().int().nonnegative()
-        }).strict()
-      }).strict().nullable()
-    }).strict();
-  });
-  init_collaboration_remote_read = __esm2(() => {
-    init_collaboration_store();
-    init_collaboration_identity();
-    init_collaboration_remote();
-    init_issue();
-    init_milestone_store();
-    init_remote_documents();
-    init_store_db();
-    PROVIDER_ISSUE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-    SEVERITY_RANK = { critical: 5, high: 4, medium: 3, low: 2, nit: 1 };
-    TERMINAL = new Set(["resolved", "waived", "duplicate", "superseded", "obsolete"]);
-    INSTANT_SECONDS_END = "YYYY-MM-DDTHH:MM:SS".length;
-  });
-  init_cross_authority_move = __esm2(() => {
-    init_collaboration_identity();
-    init_collaboration_store();
-    init_issue();
-    init_store_db();
-    ISSUE_MOVE_ROUTES = [
-      "local-local",
-      "local-remote",
-      "remote-local",
-      "remote-unknown"
-    ];
-    PROVIDER_ISSUE_ID2 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-    MOVE_TRANSITIONS = {
-      staged: ["verified", "discarded"],
-      verified: ["switched", "discarded"],
-      switched: ["published", "discarded"],
-      published: [],
-      discarded: []
-    };
-    MOVE_COLUMNS = "operation_id, role, route, request_hash, issue_ref, source_issue_id, destination_issue_id, source_authority, " + "destination_authority, destination_project, actor, reason, phase, payload_json, payload_digest, staged_counts, " + "source_store_id, source_epoch, removed_sync_rows, created_at, updated_at";
-    CARRIED_ISSUE_COLUMNS = [
+      "repository_key",
+      "mode",
+      "store_id",
+      "authority_state",
+      "authority_epoch",
+      "revision",
+      "catalog_revision",
+      "created_at",
+      "activated_at"
+    ],
+    collaboration_operations: [
+      "key_space",
+      "operation_id",
+      "execution_store_id",
+      "execution_epoch",
+      "request_hash",
+      "result_json",
+      "collaboration_revision",
+      "catalog_revision",
+      "committed_at"
+    ],
+    cutover_publications: [
+      "manifest_id",
+      "phase",
+      "source_store_id",
+      "source_epoch",
+      "source_schema_version",
+      "source_revision",
+      "source_catalog_revision",
+      "manifest_digest",
+      "target_store_id",
+      "target_epoch",
+      "verified_at",
+      "fenced_at",
+      "activated_at"
+    ],
+    issue_counter: ["id", "next_value"],
+    issue_project_moves: [
+      "id",
+      "issue_id",
+      "from_project_id",
+      "to_project_id",
+      "actor",
+      "reason",
+      "occurred_at",
+      "recorded_at",
+      "issue_revision"
+    ],
+    issue_sync_state: [
+      "binding_id",
+      "direction",
+      "local_id",
+      "external_id",
+      "item_state",
+      "last_remote_updated_at",
+      "last_error",
+      "last_skip_reason",
+      "revision",
+      "updated_at",
+      "pending_target",
+      "last_request_hash",
+      "last_kind_label"
+    ],
+    issue_transitions: [
+      "id",
+      "issue_id",
+      "from_disposition",
+      "to_disposition",
+      "actor",
+      "occurred_at",
+      "recorded_at",
+      "reason",
+      "evidence_json",
+      "imported",
+      "issue_revision"
+    ],
+    issues: [
+      "id",
       "project_id",
       "title",
       "kind",
@@ -14824,643 +9710,259 @@ var init_engine = __esm(() => {
       "closed_at",
       "closure_note",
       "created_at",
-      "issue_ref"
-    ];
-    DOCUMENT_PHASE = {
-      request: "source",
-      staged: "destination",
-      switch: "source",
-      admission: "destination"
-    };
-  });
-  init_issue = __esm2(() => {
-    init_collaboration_store();
-    init_collaboration_identity();
-    init_cross_authority_move();
-    init_store_db();
-    init_issue_error();
-    init_issue_payload_schema();
-    init_issue_payload_schema();
-    init_issue_payload_schema();
-    ISSUE_ACTIONS = {
-      add: { payload: "CaptureInput", read: false, cas: false, disposition: null },
-      list: { payload: null, read: true, cas: false, disposition: null },
-      show: { payload: null, read: true, cas: false, disposition: null },
-      occurrence: { payload: "OccurrenceInput", read: false, cas: false, disposition: null },
-      triage: { payload: "IssueTriage", read: false, cas: true, disposition: null },
-      close: { payload: "ClosureEvidence", read: false, cas: true, disposition: "resolved" },
-      reopen: { payload: "IssueReopen", read: false, cas: true, disposition: null },
-      move: { payload: "IssueMove", read: false, cas: true, disposition: null },
-      waive: { payload: "ClosureEvidence", read: false, cas: true, disposition: "waived" },
-      duplicate: { payload: "ClosureEvidence", read: false, cas: true, disposition: "duplicate" },
-      supersede: { payload: "ClosureEvidence", read: false, cas: true, disposition: "superseded" },
-      link: { payload: "IssueLink", read: false, cas: true, disposition: null },
-      export: { payload: null, read: true, cas: false, disposition: null }
-    };
-    ISSUE_ACTION_NAMES = Object.keys(ISSUE_ACTIONS);
-    DISPOSITIONS2 = vocabularyMap(ISSUE_DISPOSITIONS);
-    ISSUE_KIND_MAP = vocabularyMap(ISSUE_KINDS);
-    ISSUE_SEVERITY_MAP = vocabularyMap(ISSUE_SEVERITIES);
-    TERMINAL2 = vocabularyMap(TERMINAL_DISPOSITIONS);
-  });
-  init_persist_payload_schemas = __esm2(() => {
-    WORKFLOW_SNAPSHOT_PAYLOAD_SCHEMA = {
-      version: { required: true, type: "number", description: "Root artifact version." },
-      schema_version: { required: true, type: "number", description: "Snapshot schema version; currently 1." },
-      id: { required: true, type: "string", description: "Workflow id, equal to the persist key." },
-      type: { required: true, type: "string", description: "Workflow lifecycle type: plan or iteration." },
-      status: { required: true, type: "string", description: "Current lifecycle status." },
-      started_at: { required: true, type: "string", description: "Workflow start timestamp." },
-      updated_at: { required: true, type: "string", description: "Last snapshot update timestamp." },
-      plans: { required: false, type: "array", description: "Plan rows, validated by the workflow engine." }
-    };
-    STATUS_V2_PAYLOAD_SCHEMA = {
-      version: { required: true, type: "number", description: "Root schema version; must be 2." },
-      updated_at: { required: true, type: "string", description: "Last status-register update date." },
-      workflows: { required: true, type: "array", description: "Active workflow entries." }
-    };
-  });
-  init_status = __esm2(() => {
-    init_core();
-    init_path();
-    init_coordination_write();
-    init_document_frontmatter();
-    init_dispatch();
-    init_issue();
-    init_mstarc();
-    init_workflow();
-    init_persist_payload_schemas();
-    DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-    PLAN_STATUSES = ["Todo", "InProgress", "InReview", "Blocked", "Done"];
-    RESIDUAL_DECISIONS = ["defer", "accept", "risk-accepted"];
-    validateStatus = validateStatusV2;
-  });
-  init_project = __esm2(() => {
-    init_coordination_write();
-    init_store_db();
-    init_path();
-    init_collaboration_identity();
-    init_collaboration_store();
-    init_status();
-    DATE_RE2 = /^\d{4}-\d{2}-\d{2}$/;
-    FindingsEvidenceError = class FindingsEvidenceError extends Error {
-      code;
-      details;
-      constructor(code, message, details = {}) {
-        super(`[${code}] ${message}`);
-        this.name = "FindingsEvidenceError";
-        this.code = code;
-        this.details = details;
-      }
-    };
-    BindingError = class BindingError extends Error {
-      code;
-      constructor(code, message) {
-        super(`[${code}] ${message}`);
-        this.name = "BindingError";
-        this.code = code;
-      }
-    };
-    ProjectError = class ProjectError extends Error {
-      code;
-      constructor(code, message) {
-        super(`[${code}] ${message}`);
-        this.name = "ProjectError";
-        this.code = code;
-      }
-    };
-  });
-  init_path = __esm2(() => {
-    init_git_probe();
-    init_mstarc();
-    init_project();
-    init_collaboration_identity();
-    HarnessRootRetiredError = class HarnessRootRetiredError extends Error {
-      details;
-      code = "harness.root-retired";
-      constructor(message, details) {
-        super(message);
-        this.details = details;
-        this.name = "HarnessRootRetiredError";
-      }
-    };
-    REVIEW_RUN_LEVELS = ["quick", "standard", "deep"];
-    REVIEW_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-    SCAFFOLD_DIRS = ["plans", "iterations", "sdd", "reviews"];
-    ADR_BUCKETS = ["proposed", "implemented", "rejected", "archived"];
-    GITIGNORE_PROCESS_ENTRIES = GITIGNORE_SNIPPET.split(`
-`).filter((line) => line.startsWith(".mstar/") || line.startsWith("!.mstar/")).map((line) => line.trim());
-    HARNESS_ROOT_DECLARATION = /^!?\/?\.mstar(?:\/|$)/;
-  });
-  init_plan_path = __esm2(() => {
-    init_coordination_write();
-    init_document_frontmatter();
-    init_path();
-    PlanPathError = class PlanPathError extends Error {
-      code;
-      details;
-      constructor(code, message, details = {}) {
-        super(message);
-        this.name = "PlanPathError";
-        this.code = code;
-        this.details = details;
-      }
-    };
-    PLAN_CONSULTED_KEYS = {
-      "main worktree branch": "main_worktree_branch",
-      plan_id: "plan_id",
-      "working branch": "working_branch"
-    };
-  });
-  init_workflow = __esm2(() => {
-    init_coordination_write();
-    init_path();
-    init_plan_path();
-    init_status();
-    init_persist_payload_schemas();
-    WORKFLOW_LIFECYCLE_STATUSES = ["running", "paused", "completed", "failed", "stopped"];
-    WORKFLOW_TERMINAL_STATUSES = ["completed", "failed", "stopped"];
-    WORKFLOW_LIFECYCLE_TYPES = ["plan", "iteration"];
-    WORKFLOW_DELIVERY_KINDS = ["development", "verification/report-only"];
-    WORKFLOW_COMPOUND_OUTCOMES = ["created", "updated", "skipped"];
-    DATE_PART = String.raw`\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])`;
-    RFC3339_Z_RE = new RegExp(String.raw`^${DATE_PART}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$`);
-    DATE_ONLY_RE = new RegExp(String.raw`^${DATE_PART}$`);
-    DELIVERY_COMMIT_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
-    WorkflowSnapshotValidationError = class WorkflowSnapshotValidationError extends Error {
-      violations;
-      constructor(message, violations) {
-        super(message);
-        this.violations = violations;
-      }
-    };
-  });
-  init_coordination_transitions = __esm2(() => {
-    init_coordination_write();
-    init_workflow();
-    init_project();
-    init_path();
-    IMPLEMENTED_OPERATIONS = {
-      prepare: true,
-      progress: true,
-      "residual-add": true,
-      "residual-close": true,
-      complete: true
-    };
-    PROGRESS_TRANSITIONS = {
-      Todo: ["InProgress", "Blocked"],
-      InProgress: ["InProgress", "Blocked", "InReview"],
-      Blocked: ["Blocked", "InProgress"],
-      InReview: ["InReview", "InProgress", "Blocked"]
-    };
-  });
-  init_git_input_pin = __esm2(() => {
-    init_coordination_write();
-    init_git_probe();
-    GitInputPinError = class GitInputPinError extends Error {
-      code;
-      constructor(code, message) {
-        super(message);
-        this.name = "GitInputPinError";
-        this.code = code;
-      }
-    };
-    COMMIT_PATTERN = /^[0-9a-f]{40,64}$/;
-    SHA256_PATTERN = /^[0-9a-f]{64}$/;
-  });
-  init_qcreview_schema = __esm2(() => {
-    MSTAR_REVIEW_V1_PAYLOAD_SCHEMA = {
-      schema: { required: true, type: "string", description: "Must be mstar.review/v1." },
-      verdict: { required: true, type: "string", description: "Harness PR verdict." },
-      summary_md: { required: false, type: "string", description: "Seat's review narrative in Markdown; optional — the engine no longer fabricates a summary." },
-      findings: { required: true, type: "array", description: "Review findings with harness merge-class vocabulary." },
-      tally: { required: false, type: "object", description: "Optional computed tally; when present, full shape and verdict consistency are validated; optional band: mergeable | good | pass | fail (absent = legacy-valid)." },
-      target: { required: false, type: "object", description: "Optional target identity." },
-      incomplete: { required: false, type: "object", description: 'Declared cause + unscanned scope of a bounded/stopped run — { reason: string; unscanned: string[] }; required exactly when verdict is "incomplete" and rejected for every other verdict.' }
-    };
-  });
-  init_coordination = __esm2(() => {
-    init_coordination_write();
-    init_coordination_transitions();
-    init_path();
-    init_worktree();
-    init_status();
-    init_store_db();
-    init_git_input_pin();
-    init_workflow();
-    init_qcreview_schema();
-    PERSIST_PAYLOAD_CONTRACTS = {
-      review: { schema: MSTAR_REVIEW_V1_PAYLOAD_SCHEMA, validation: "mstar.review/v1" },
-      json: {
-        schema: null,
-        validation: "parse-only",
-        reason: "Arbitrary JSON has no declared domain shape.",
-        alternative: "Use review for governed artifacts."
-      }
-    };
-    ExecutionPinConflictError = class ExecutionPinConflictError extends Error {
-      code = EXECUTION_PIN_CONFLICT_CODE;
-      details;
-      constructor(message, details = {}) {
-        super(`[${EXECUTION_PIN_CONFLICT_CODE}] ${message}`);
-        this.name = "ExecutionPinConflictError";
-        this.details = details;
-      }
-    };
-    FROZEN_ROW_FIELDS = ["id", "plan_id", "title", "file"];
-    FROZEN_METADATA_FIELDS = ["primary_spec", "spec_refs", "iteration_compass", "iteration_refs"];
-    GIT_OBJECT_ID3 = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-    UNFINISHED_GIT_OPERATIONS = [
-      ["MERGE_HEAD", "merge"],
-      ["CHERRY_PICK_HEAD", "cherry-pick"],
-      ["REVERT_HEAD", "revert"],
-      ["rebase-merge", "rebase"],
-      ["rebase-apply", "rebase"]
-    ];
-    GIT_READ_MAX_BUFFER = 16 * 1024 * 1024;
-    PLAN_PARALLELISM_VALUES = ["serial", "parallel"];
-  });
-  init_store_db = __esm2(() => {
-    init_coordination();
-    init_core();
-    StoreError = class StoreError extends Error {
-      code;
-      details;
-      constructor(code, message, details) {
-        super(`[${code}] ${message}`);
-        this.name = "StoreError";
-        this.code = code;
-        if (details !== undefined)
-          this.details = details;
-      }
-    };
-    RUNTIME_GLOBAL = globalThis;
-    SCHEMA_VERSION_TABLE_SQL = "create table schema_version(" + "version integer primary key," + "name text not null unique," + "checksum text not null," + "applied_at text not null)";
-    MIGRATIONS = [
-      { version: 1, name: "execution-base-active-only", sql: EXECUTION_BASE_SCHEMA_SQL }
-    ];
-    BASE_AUTHORITY_TABLE_NAMES = [
-      "store_meta",
-      "legacy_input_retirement",
-      "execution_meta",
-      "execution_workflows",
-      "execution_registry",
-      "execution_plans",
-      "execution_sessions",
-      "execution_integration_leases",
-      "execution_inputs",
-      "execution_operations",
-      "execution_collaboration_intents",
-      "dsh_ledger_events",
-      "dsh_accepted_identities",
-      "dsh_scan_bounds",
-      "dsh_session_bindings",
-      "dsh_status_emissions"
-    ];
-    EXECUTION_TABLE_NAMES = [
-      "execution_meta",
-      "execution_workflows",
-      "execution_registry",
-      "execution_plans",
-      "execution_sessions",
-      "execution_integration_leases",
-      "execution_inputs",
-      "execution_operations"
-    ];
-    OTHER_GENERATION_RECOVERY = "Execution schema is disposable and the catalog was removed, so this generation is not upgraded in place. " + "When it still holds collaboration rows, publish them through the published 5.1.0 bridge as the schema-18 " + "bridge section of docs/migration-5.0.md describes, and verify the activated manifest. Then move this store.db " + "and its -wal/-shm sidecars aside without deleting them, and initialize the fresh execution store with " + "mstar store init --harness <abs>.";
-    COLLABORATION_HELD_TABLES = [
-      "issues",
-      "occurrences",
-      "relations",
-      "provenance",
-      "issue_transitions",
-      "issue_project_moves",
-      "issue_sync_state",
-      "sync_cursor",
-      "sync_runs",
-      "project_bindings",
-      "project_milestones"
-    ];
-    dshTransactions = new Set;
-  });
-  init_collaboration_store = __esm2(() => {
-    init_collaboration_identity();
-    init_store_db();
-    COLLABORATION_SCHEMA = { version: 1, name: "collaboration-core", sql: COLLABORATION_SCHEMA_SQL };
-    ISSUE_REF_PATTERN = /^mstar:issue:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-    ISSUE_COLUMN_LIST = "id, project_id, title, kind, severity, disposition, impact, acceptance, owner, registered_at, closed_at, " + "closure_note, created_at, updated_at, revision, provider, external_id, url, identity_key, milestone_id";
-    COLLABORATION_REMOTE_SCHEMA = {
-      version: 2,
-      name: "collaboration-remote-cache",
-      sql: `${COLLABORATION_META_V2_SQL}
-${COLLABORATION_ISSUES_V2_STAGE_SQL}
-${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
-    };
-    COLLABORATION_OUTBOX_SCHEMA = {
-      version: 3,
-      name: "collaboration-remote-outbox",
-      sql: COLLABORATION_OUTBOX_V3_SQL
-    };
-    COLLABORATION_MOVE_SCHEMA = {
-      version: 4,
-      name: "collaboration-cross-authority",
-      sql: COLLABORATION_MOVE_V4_SQL
-    };
-    COLLABORATION_MOVE_ROUTE_SCHEMA = {
-      version: 5,
-      name: "collaboration-move-route",
-      sql: COLLABORATION_MOVE_ROUTE_SQL
-    };
-    COLLABORATION_MILESTONE_EFFORT_SCHEMA = {
-      version: 6,
-      name: "collaboration-milestone-effort",
-      sql: COLLABORATION_MILESTONE_EFFORT_V6_SQL
-    };
-    COLLABORATION_ROADMAP_REMOVAL_SCHEMA = {
-      version: 7,
-      name: "collaboration-roadmap-removal",
-      sql: COLLABORATION_ROADMAP_REMOVAL_SQL
-    };
-    COLLABORATION_CATALOG_HOME_SCHEMA = {
-      version: 8,
-      name: "collaboration-catalog-home",
-      sql: COLLABORATION_CATALOG_HOME_V8_SQL
-    };
-    COLLABORATION_BATCH_STATE_SCHEMA = {
-      version: 10,
-      name: "collaboration-batch-state",
-      sql: COLLABORATION_BATCH_STATE_V10_SQL
-    };
-    COLLABORATION_REMOTE_BATCH_SCHEMA = {
-      version: 9,
-      name: "collaboration-remote-batch",
-      sql: COLLABORATION_REMOTE_BATCH_V9_SQL
-    };
-    COLLABORATION_CATALOG_FREE_SCHEMA = {
-      version: 11,
-      name: "collaboration-catalog-free",
-      sql: COLLABORATION_CATALOG_FREE_V11_SQL
-    };
-    COLLABORATION_MIGRATIONS = [
-      COLLABORATION_SCHEMA,
-      COLLABORATION_REMOTE_SCHEMA,
-      COLLABORATION_OUTBOX_SCHEMA,
-      COLLABORATION_MOVE_SCHEMA,
-      COLLABORATION_MOVE_ROUTE_SCHEMA,
-      COLLABORATION_MILESTONE_EFFORT_SCHEMA,
-      COLLABORATION_ROADMAP_REMOVAL_SCHEMA,
-      COLLABORATION_CATALOG_HOME_SCHEMA,
-      COLLABORATION_REMOTE_BATCH_SCHEMA,
-      COLLABORATION_BATCH_STATE_SCHEMA,
-      COLLABORATION_CATALOG_FREE_SCHEMA
-    ];
-    COLLABORATION_REMOTE_TABLES = [
-      "remote_bindings",
-      "remote_issue_identities",
-      "remote_observations"
-    ];
-    COLLABORATION_OUTBOX_TABLES = [
-      "remote_outbox",
-      "remote_outbox_receipts",
-      "remote_outbox_batches"
-    ];
-    COLLABORATION_V7_TABLES = [
-      "catalog_entities",
-      "catalog_links",
-      "catalog_operations",
-      "collaboration_meta",
-      "collaboration_operations",
-      "cutover_publications",
-      "issue_counter",
-      "issue_moves",
-      "issue_project_moves",
-      "issue_sync_state",
-      "issue_transitions",
-      "issues",
-      "occurrences",
-      "project_bindings",
-      "project_milestones",
-      "provenance",
-      "relations",
-      "remote_bindings",
-      "remote_issue_identities",
-      "remote_observations",
-      "remote_outbox",
-      "remote_outbox_receipts",
-      "schema_version",
-      "sync_cursor",
-      "sync_runs"
-    ];
-    COLLABORATION_CATALOG_TABLES = ["catalog_entities", "catalog_links", "catalog_operations"];
-    COLLABORATION_V8_TABLES = [
-      ...COLLABORATION_V7_TABLES.filter((table) => !COLLABORATION_CATALOG_TABLES.includes(table)),
-      "projects"
-    ];
-    COLLABORATION_TABLES = [...COLLABORATION_V8_TABLES, "remote_outbox_batches"];
-    COLLABORATION_V1_COLUMNS = {
-      catalog_entities: [
-        "kind",
-        "id",
-        "title",
-        "description",
-        "root_kind",
-        "relative_path",
-        "document_kind",
-        "lifecycle",
-        "revision",
-        "registered_at",
-        "updated_at",
-        "source_hash"
-      ],
-      catalog_links: ["from_kind", "from_id", "relation", "to_kind", "to_id", "ordinal"],
-      catalog_operations: [
-        "operation_id",
-        "request_hash",
-        "phase",
-        "catalog_delta_json",
-        "before_versions_json",
-        "after_versions_json",
-        "result_json",
-        "created_at",
-        "updated_at"
-      ],
-      collaboration_meta: [
-        "id",
-        "repository_key",
-        "mode",
-        "store_id",
-        "authority_state",
-        "authority_epoch",
-        "revision",
-        "catalog_revision",
-        "created_at",
-        "activated_at"
-      ],
-      collaboration_operations: [
-        "key_space",
-        "operation_id",
-        "execution_store_id",
-        "execution_epoch",
-        "request_hash",
-        "result_json",
-        "collaboration_revision",
-        "catalog_revision",
-        "committed_at"
-      ],
-      cutover_publications: [
-        "manifest_id",
-        "phase",
-        "source_store_id",
-        "source_epoch",
-        "source_schema_version",
-        "source_revision",
-        "source_catalog_revision",
-        "manifest_digest",
-        "target_store_id",
-        "target_epoch",
-        "verified_at",
-        "fenced_at",
-        "activated_at"
-      ],
-      issue_counter: ["id", "next_value"],
-      issue_project_moves: [
-        "id",
-        "issue_id",
-        "from_project_id",
-        "to_project_id",
-        "actor",
-        "reason",
-        "occurred_at",
-        "recorded_at",
-        "issue_revision"
-      ],
-      issue_sync_state: [
-        "binding_id",
-        "direction",
-        "local_id",
-        "external_id",
-        "item_state",
-        "last_remote_updated_at",
-        "last_error",
-        "last_skip_reason",
-        "revision",
-        "updated_at",
-        "pending_target",
-        "last_request_hash",
-        "last_kind_label"
-      ],
-      issue_transitions: [
-        "id",
-        "issue_id",
-        "from_disposition",
-        "to_disposition",
-        "actor",
-        "occurred_at",
-        "recorded_at",
-        "reason",
-        "evidence_json",
-        "imported",
-        "issue_revision"
-      ],
-      issues: [
-        "id",
-        "project_id",
-        "title",
-        "kind",
-        "severity",
-        "disposition",
-        "impact",
-        "acceptance",
-        "owner",
-        "registered_at",
-        "closed_at",
-        "closure_note",
-        "created_at",
-        "updated_at",
-        "revision",
-        "provider",
-        "external_id",
-        "url",
-        "identity_key",
-        "milestone_id"
-      ],
-      occurrences: [
-        "id",
-        "issue_id",
-        "occurrence_key",
-        "source_kind",
-        "source_identity",
-        "root_cause_key",
-        "acceptance_key",
-        "location",
-        "observed_behavior",
-        "evidence_json",
-        "discovered_at",
-        "recorded_at",
-        "imported"
-      ],
-      project_bindings: ["project_id", "provider", "workspace", "team", "remote_project", "revision", "updated_at"],
-      project_milestones: [
-        "milestone_id",
-        "project_id",
-        "project_kind",
-        "name",
-        "target",
-        "status",
-        "ordinal",
-        "revision",
-        "created_at",
-        "updated_at"
-      ],
-      project_roadmaps: ["project_id", "project_kind", "content_markdown", "content_hash", "revision", "updated_at"],
-      provenance: [
-        "id",
-        "issue_id",
-        "kind",
-        "target",
-        "source_hash",
-        "legacy_project",
-        "legacy_bucket",
-        "legacy_entry_id",
-        "legacy_json",
-        "imported_at",
-        "origin"
-      ],
-      relations: ["from_issue", "relation", "to_issue"],
-      schema_version: ["version", "name", "checksum", "applied_at"],
-      sync_cursor: ["binding_id", "direction", "cursor", "updated_at"],
-      sync_runs: ["binding_id", "direction", "run_id", "holder_pid", "holder_host", "started_at", "reason"]
-    };
-    COLLABORATION_COLUMNS = {
-      ...COLLABORATION_V1_COLUMNS,
-      project_milestones: [
-        "milestone_id",
-        "project_id",
-        "project_kind",
-        "name",
-        "effort_sessions",
-        "status",
-        "ordinal",
-        "revision",
-        "created_at",
-        "updated_at"
-      ],
-      projects: [
-        "project_id",
-        "title",
-        "description",
-        "relative_path",
-        "lifecycle",
-        "revision",
-        "registered_at",
-        "updated_at",
-        "source_hash"
-      ]
-    };
-    COLLABORATION_V2_COLUMNS = {
-      ...COLLABORATION_V1_COLUMNS,
-      issues: [...COLLABORATION_V1_COLUMNS.issues, "issue_ref"],
-      remote_bindings: [
+      "updated_at",
+      "revision",
+      "provider",
+      "external_id",
+      "url",
+      "identity_key",
+      "milestone_id"
+    ],
+    occurrences: [
+      "id",
+      "issue_id",
+      "occurrence_key",
+      "source_kind",
+      "source_identity",
+      "root_cause_key",
+      "acceptance_key",
+      "location",
+      "observed_behavior",
+      "evidence_json",
+      "discovered_at",
+      "recorded_at",
+      "imported"
+    ],
+    project_bindings: ["project_id", "provider", "workspace", "team", "remote_project", "revision", "updated_at"],
+    project_milestones: [
+      "milestone_id",
+      "project_id",
+      "project_kind",
+      "name",
+      "target",
+      "status",
+      "ordinal",
+      "revision",
+      "created_at",
+      "updated_at"
+    ],
+    project_roadmaps: ["project_id", "project_kind", "content_markdown", "content_hash", "revision", "updated_at"],
+    provenance: [
+      "id",
+      "issue_id",
+      "kind",
+      "target",
+      "source_hash",
+      "legacy_project",
+      "legacy_bucket",
+      "legacy_entry_id",
+      "legacy_json",
+      "imported_at",
+      "origin"
+    ],
+    relations: ["from_issue", "relation", "to_issue"],
+    schema_version: ["version", "name", "checksum", "applied_at"],
+    sync_cursor: ["binding_id", "direction", "cursor", "updated_at"],
+    sync_runs: ["binding_id", "direction", "run_id", "holder_pid", "holder_host", "started_at", "reason"]
+  };
+  COLLABORATION_COLUMNS2 = {
+    ...COLLABORATION_V1_COLUMNS2,
+    project_milestones: [
+      "milestone_id",
+      "project_id",
+      "project_kind",
+      "name",
+      "effort_sessions",
+      "status",
+      "ordinal",
+      "revision",
+      "created_at",
+      "updated_at"
+    ],
+    projects: [
+      "project_id",
+      "title",
+      "description",
+      "relative_path",
+      "lifecycle",
+      "revision",
+      "registered_at",
+      "updated_at",
+      "source_hash"
+    ]
+  };
+  COLLABORATION_V2_COLUMNS = {
+    ...COLLABORATION_V1_COLUMNS2,
+    issues: [...COLLABORATION_V1_COLUMNS2.issues, "issue_ref"],
+    remote_bindings: [
+      "generation",
+      "project_key",
+      "selector_commit",
+      "provider",
+      "workspace_id",
+      "team_id",
+      "provider_project_id",
+      "journal_issue_id",
+      "writer_id",
+      "verified_at",
+      "verification_json"
+    ],
+    remote_issue_identities: ["generation", "project_key", "provider_issue_id", "issue_ref"],
+    remote_observations: [
+      "generation",
+      "project_key",
+      "revision",
+      "as_of",
+      "completeness",
+      "code",
+      "snapshot_json",
+      "received_at"
+    ]
+  };
+  COLLABORATION_OUTBOX_COLUMNS = {
+    remote_outbox: [
+      "operation_id",
+      "generation",
+      "project_key",
+      "request_hash",
+      "request_json",
+      "execution_key_json",
+      "state",
+      "attempt_id",
+      "created_at",
+      "updated_at",
+      "abandon_reason",
+      "resolves",
+      "resolved_by"
+    ],
+    remote_outbox_receipts: ["operation_id", "receipt_hash", "source", "outcome", "evidence_json", "recorded_at"]
+  };
+  COLLABORATION_MOVE_COLUMNS = {
+    relations: ["from_issue", "relation", "to_issue", "to_ref"],
+    issue_moves: [
+      "operation_id",
+      "role",
+      "request_hash",
+      "issue_ref",
+      "source_issue_id",
+      "destination_issue_id",
+      "source_authority",
+      "destination_authority",
+      "destination_project",
+      "actor",
+      "reason",
+      "phase",
+      "payload_json",
+      "payload_digest",
+      "staged_counts",
+      "source_store_id",
+      "source_epoch",
+      "removed_sync_rows",
+      "created_at",
+      "updated_at"
+    ]
+  };
+  COLLABORATION_ROUTE_COLUMNS = {
+    issue_moves: [...COLLABORATION_MOVE_COLUMNS.issue_moves, "route"]
+  };
+  COLLABORATION_V3_COLUMNS = {
+    ...COLLABORATION_V2_COLUMNS,
+    ...COLLABORATION_OUTBOX_COLUMNS
+  };
+  COLLABORATION_V4_COLUMNS = {
+    ...COLLABORATION_V3_COLUMNS,
+    ...COLLABORATION_MOVE_COLUMNS
+  };
+  COLLABORATION_V5_ROUTE_COLUMNS = {
+    ...COLLABORATION_V4_COLUMNS,
+    ...COLLABORATION_ROUTE_COLUMNS
+  };
+  COLLABORATION_V6_COLUMNS = {
+    ...COLLABORATION_V5_ROUTE_COLUMNS,
+    project_milestones: [
+      "milestone_id",
+      "project_id",
+      "project_kind",
+      "name",
+      "effort_sessions",
+      "status",
+      "ordinal",
+      "revision",
+      "created_at",
+      "updated_at"
+    ],
+    project_roadmaps: ["project_id", "project_kind", "content_markdown", "content_hash", "revision", "updated_at"]
+  };
+  COLLABORATION_V7_COLUMNS = Object.fromEntries(Object.entries(COLLABORATION_V6_COLUMNS).filter(([table]) => table !== COLLABORATION_ROADMAP_TABLE));
+  COLLABORATION_V8_COLUMNS = {
+    ...Object.fromEntries(Object.entries(COLLABORATION_V7_COLUMNS).filter(([table]) => !COLLABORATION_CATALOG_TABLES.includes(table))),
+    collaboration_meta: [
+      "id",
+      "repository_key",
+      "mode",
+      "store_id",
+      "authority_state",
+      "authority_epoch",
+      "revision",
+      "created_at",
+      "activated_at"
+    ],
+    projects: [
+      "project_id",
+      "title",
+      "description",
+      "relative_path",
+      "lifecycle",
+      "revision",
+      "registered_at",
+      "updated_at",
+      "source_hash"
+    ]
+  };
+  COLLABORATION_V9_COLUMNS = {
+    ...COLLABORATION_V8_COLUMNS,
+    remote_outbox: [...COLLABORATION_V8_COLUMNS.remote_outbox, "batch_id", "migration_key"],
+    remote_outbox_batches: [
+      "batch_id",
+      "attempt_id",
+      "kind",
+      "generation",
+      "project_key",
+      "origin_json",
+      "observation_revision",
+      "as_of",
+      "item_count",
+      "from_index",
+      "admitted_at"
+    ]
+  };
+  COLLABORATION_V10_COLUMNS = {
+    ...COLLABORATION_V9_COLUMNS,
+    remote_outbox_batches: [...COLLABORATION_V9_COLUMNS.remote_outbox_batches, "state"]
+  };
+  COLLABORATION_CURRENT_COLUMNS2 = {
+    ...COLLABORATION_V10_COLUMNS,
+    collaboration_operations: COLLABORATION_V1_COLUMNS2.collaboration_operations.filter((column) => column !== "catalog_revision"),
+    cutover_publications: COLLABORATION_V1_COLUMNS2.cutover_publications.filter((column) => column !== "source_catalog_revision")
+  };
+  COLLABORATION_KEY_LAYOUT_V2 = [
+    {
+      table: "collaboration_meta",
+      notNull: [],
+      foreignKeys: [],
+      uniqueIndexes: [],
+      checks: ["check (mode in ('local','mirror','remote'))"]
+    },
+    {
+      table: "issues",
+      notNull: ["issue_ref"],
+      foreignKeys: [[["milestone_id", "project_milestones", "milestone_id"]]],
+      uniqueIndexes: [{ columns: ["issue_ref"], where: null }],
+      checks: []
+    },
+    {
+      table: "remote_bindings",
+      notNull: [
         "generation",
         "project_key",
         "selector_commit",
@@ -15469,49 +9971,113 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
         "team_id",
         "provider_project_id",
         "journal_issue_id",
-        "writer_id",
         "verified_at",
         "verification_json"
       ],
-      remote_issue_identities: ["generation", "project_key", "provider_issue_id", "issue_ref"],
-      remote_observations: [
-        "generation",
-        "project_key",
-        "revision",
-        "as_of",
-        "completeness",
-        "code",
-        "snapshot_json",
-        "received_at"
+      primaryKey: ["generation", "project_key"],
+      foreignKeys: [],
+      uniqueIndexes: [{ columns: ["generation", "provider", "workspace_id", "provider_project_id"], where: null }],
+      checks: ["check (typeof(generation) = 'integer' and generation > 0)", "check (provider = 'linear')"]
+    },
+    {
+      table: "remote_observations",
+      notNull: ["generation", "project_key", "revision", "completeness", "received_at"],
+      primaryKey: ["generation", "project_key"],
+      foreignKeys: [
+        [
+          ["generation", "remote_bindings", "generation"],
+          ["project_key", "remote_bindings", "project_key"]
+        ]
+      ],
+      uniqueIndexes: [],
+      checks: [
+        "check (revision >= 0)",
+        "check (completeness in ('complete','partial','unavailable'))",
+        "check ( (completeness = 'unavailable' and snapshot_json is null and as_of is null) or " + "(completeness in ('complete','partial') and snapshot_json is not null and as_of is not null) )"
       ]
-    };
-    COLLABORATION_OUTBOX_COLUMNS = {
-      remote_outbox: [
+    },
+    {
+      table: "remote_issue_identities",
+      notNull: ["generation", "project_key", "provider_issue_id"],
+      primaryKey: ["generation", "project_key", "provider_issue_id"],
+      foreignKeys: [
+        [
+          ["generation", "remote_observations", "generation"],
+          ["project_key", "remote_observations", "project_key"]
+        ]
+      ],
+      uniqueIndexes: [
+        { columns: ["generation", "issue_ref"], where: "where issue_ref is not null" },
+        { columns: ["generation", "provider_issue_id"], where: null }
+      ],
+      checks: []
+    }
+  ];
+  COLLABORATION_KEY_LAYOUT_OUTBOX = [
+    {
+      table: "remote_outbox",
+      notNull: [
         "operation_id",
         "generation",
         "project_key",
         "request_hash",
         "request_json",
-        "execution_key_json",
         "state",
-        "attempt_id",
         "created_at",
-        "updated_at",
-        "abandon_reason",
-        "resolves",
-        "resolved_by"
+        "updated_at"
       ],
-      remote_outbox_receipts: ["operation_id", "receipt_hash", "source", "outcome", "evidence_json", "recorded_at"]
-    };
-    COLLABORATION_MOVE_COLUMNS = {
-      relations: ["from_issue", "relation", "to_issue", "to_ref"],
-      issue_moves: [
+      primaryKey: ["operation_id"],
+      foreignKeys: [
+        [
+          ["generation", "remote_bindings", "generation"],
+          ["project_key", "remote_bindings", "project_key"]
+        ],
+        [["resolved_by", "remote_outbox", "operation_id"]],
+        [["resolves", "remote_outbox", "operation_id"]]
+      ],
+      uniqueIndexes: [{ columns: ["attempt_id"], where: null }],
+      checks: [
+        "check (typeof(generation) = 'integer' and generation > 0)",
+        "check (state in ('enqueued','unconfirmed','confirmed','conflict','abandoned'))"
+      ]
+    },
+    {
+      table: "remote_outbox_receipts",
+      notNull: ["operation_id", "receipt_hash", "source", "outcome", "evidence_json", "recorded_at"],
+      primaryKey: ["operation_id", "receipt_hash"],
+      foreignKeys: [[["operation_id", "remote_outbox", "operation_id"]]],
+      uniqueIndexes: [],
+      checks: [
+        "check (source in ('receipt','reconcile'))",
+        "check (outcome in ('confirmed','unconfirmed','conflict','not-sent'))"
+      ]
+    }
+  ];
+  COLLABORATION_KEY_LAYOUT = [
+    ...COLLABORATION_KEY_LAYOUT_V2,
+    ...COLLABORATION_KEY_LAYOUT_OUTBOX
+  ];
+  COLLABORATION_KEY_LAYOUT_MOVE = [
+    {
+      table: "relations",
+      notNull: ["from_issue", "relation"],
+      primaryKey: ["from_issue", "relation", "to_issue"],
+      foreignKeys: [
+        [["from_issue", "issues", "id"]],
+        [["to_issue", "issues", "id"]]
+      ],
+      uniqueIndexes: [
+        { columns: ["from_issue", "relation", "to_ref"], where: "where to_ref is not null" }
+      ],
+      checks: ["check ((to_issue is null) <> (to_ref is null))"]
+    },
+    {
+      table: "issue_moves",
+      notNull: [
         "operation_id",
         "role",
         "request_hash",
         "issue_ref",
-        "source_issue_id",
-        "destination_issue_id",
         "source_authority",
         "destination_authority",
         "destination_project",
@@ -15526,69 +10092,74 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
         "removed_sync_rows",
         "created_at",
         "updated_at"
-      ]
-    };
-    COLLABORATION_ROUTE_COLUMNS = {
-      issue_moves: [...COLLABORATION_MOVE_COLUMNS.issue_moves, "route"]
-    };
-    COLLABORATION_V3_COLUMNS = {
-      ...COLLABORATION_V2_COLUMNS,
-      ...COLLABORATION_OUTBOX_COLUMNS
-    };
-    COLLABORATION_V4_COLUMNS = {
-      ...COLLABORATION_V3_COLUMNS,
-      ...COLLABORATION_MOVE_COLUMNS
-    };
-    COLLABORATION_V5_ROUTE_COLUMNS = {
-      ...COLLABORATION_V4_COLUMNS,
-      ...COLLABORATION_ROUTE_COLUMNS
-    };
-    COLLABORATION_V6_COLUMNS = {
-      ...COLLABORATION_V5_ROUTE_COLUMNS,
-      project_milestones: [
-        "milestone_id",
-        "project_id",
-        "project_kind",
-        "name",
-        "effort_sessions",
-        "status",
-        "ordinal",
-        "revision",
-        "created_at",
-        "updated_at"
       ],
-      project_roadmaps: ["project_id", "project_kind", "content_markdown", "content_hash", "revision", "updated_at"]
-    };
-    COLLABORATION_V7_COLUMNS = Object.fromEntries(Object.entries(COLLABORATION_V6_COLUMNS).filter(([table]) => table !== COLLABORATION_ROADMAP_TABLE));
-    COLLABORATION_V8_COLUMNS = {
-      ...Object.fromEntries(Object.entries(COLLABORATION_V7_COLUMNS).filter(([table]) => !COLLABORATION_CATALOG_TABLES.includes(table))),
-      collaboration_meta: [
-        "id",
-        "repository_key",
-        "mode",
-        "store_id",
-        "authority_state",
-        "authority_epoch",
-        "revision",
-        "created_at",
-        "activated_at"
+      primaryKey: ["operation_id"],
+      foreignKeys: [],
+      uniqueIndexes: [
+        {
+          columns: ["issue_ref"],
+          where: "where role = 'source' and phase in ('staged','verified','switched')"
+        }
       ],
-      projects: [
-        "project_id",
-        "title",
-        "description",
-        "relative_path",
-        "lifecycle",
-        "revision",
-        "registered_at",
-        "updated_at",
-        "source_hash"
+      checks: [
+        "check (role in ('source','destination'))",
+        "check (phase in ('staged','verified','switched','published','discarded'))"
       ]
-    };
-    COLLABORATION_V9_COLUMNS = {
-      ...COLLABORATION_V8_COLUMNS,
-      remote_outbox: [...COLLABORATION_V8_COLUMNS.remote_outbox, "batch_id", "migration_key"],
-      remote_outbox_batches: [
+    }
+  ];
+  COLLABORATION_KEY_LAYOUT_ROUTE = [
+    COLLABORATION_KEY_LAYOUT_MOVE[0],
+    {
+      ...COLLABORATION_KEY_LAYOUT_MOVE[1],
+      notNull: [...COLLABORATION_KEY_LAYOUT_MOVE[1].notNull, "route"],
+      checks: [
+        ...COLLABORATION_KEY_LAYOUT_MOVE[1].checks,
+        "check (route in ('local-local', 'local-remote', 'remote-local', 'remote-unknown'))"
+      ]
+    }
+  ];
+  COLLABORATION_KEY_LAYOUT_CURRENT = [
+    ...COLLABORATION_KEY_LAYOUT,
+    ...COLLABORATION_KEY_LAYOUT_ROUTE
+  ];
+  COLLABORATION_KEY_LAYOUT_PROJECTS = {
+    table: "projects",
+    notNull: ["project_id", "title", "relative_path", "lifecycle", "revision", "registered_at", "updated_at"],
+    primaryKey: ["project_id"],
+    foreignKeys: [],
+    uniqueIndexes: [],
+    checks: ["check (lifecycle in ('active','archived','superseded'))", "check (revision > 0)"]
+  };
+  COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS = {
+    table: "project_bindings",
+    notNull: ["project_id", "provider", "workspace", "team", "remote_project", "revision", "updated_at"],
+    primaryKey: ["project_id"],
+    foreignKeys: [[["project_id", "projects", "project_id"]]],
+    uniqueIndexes: [{ columns: ["provider", "workspace", "remote_project"], where: null }],
+    checks: []
+  };
+  COLLABORATION_KEY_LAYOUT_CATALOG_HOME = [
+    ...COLLABORATION_KEY_LAYOUT_CURRENT,
+    COLLABORATION_KEY_LAYOUT_PROJECTS,
+    COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS
+  ];
+  COLLABORATION_KEY_LAYOUT_REMOTE_BATCH = [
+    ...COLLABORATION_KEY_LAYOUT_V2,
+    {
+      ...COLLABORATION_KEY_LAYOUT_OUTBOX[0],
+      foreignKeys: [
+        ...COLLABORATION_KEY_LAYOUT_OUTBOX[0].foreignKeys,
+        [["batch_id", "remote_outbox_batches", "batch_id"]]
+      ]
+    },
+    COLLABORATION_KEY_LAYOUT_OUTBOX[1],
+    COLLABORATION_KEY_LAYOUT_MOVE[0],
+    COLLABORATION_KEY_LAYOUT_ROUTE[1],
+    COLLABORATION_KEY_LAYOUT_PROJECTS,
+    COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS,
+    {
+      table: "remote_outbox_batches",
+      notNull: [
         "batch_id",
         "attempt_id",
         "kind",
@@ -15600,6618 +10171,861 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
         "item_count",
         "from_index",
         "admitted_at"
-      ]
-    };
-    COLLABORATION_V10_COLUMNS = {
-      ...COLLABORATION_V9_COLUMNS,
-      remote_outbox_batches: [...COLLABORATION_V9_COLUMNS.remote_outbox_batches, "state"]
-    };
-    COLLABORATION_CURRENT_COLUMNS = {
-      ...COLLABORATION_V10_COLUMNS,
-      collaboration_operations: COLLABORATION_V1_COLUMNS.collaboration_operations.filter((column) => column !== "catalog_revision"),
-      cutover_publications: COLLABORATION_V1_COLUMNS.cutover_publications.filter((column) => column !== "source_catalog_revision")
-    };
-    COLLABORATION_KEY_LAYOUT_V2 = [
-      {
-        table: "collaboration_meta",
-        notNull: [],
-        foreignKeys: [],
-        uniqueIndexes: [],
-        checks: ["check (mode in ('local','mirror','remote'))"]
-      },
-      {
-        table: "issues",
-        notNull: ["issue_ref"],
-        foreignKeys: [[["milestone_id", "project_milestones", "milestone_id"]]],
-        uniqueIndexes: [{ columns: ["issue_ref"], where: null }],
-        checks: []
-      },
-      {
-        table: "remote_bindings",
-        notNull: [
-          "generation",
-          "project_key",
-          "selector_commit",
-          "provider",
-          "workspace_id",
-          "team_id",
-          "provider_project_id",
-          "journal_issue_id",
-          "verified_at",
-          "verification_json"
-        ],
-        primaryKey: ["generation", "project_key"],
-        foreignKeys: [],
-        uniqueIndexes: [{ columns: ["generation", "provider", "workspace_id", "provider_project_id"], where: null }],
-        checks: ["check (typeof(generation) = 'integer' and generation > 0)", "check (provider = 'linear')"]
-      },
-      {
-        table: "remote_observations",
-        notNull: ["generation", "project_key", "revision", "completeness", "received_at"],
-        primaryKey: ["generation", "project_key"],
-        foreignKeys: [
-          [
-            ["generation", "remote_bindings", "generation"],
-            ["project_key", "remote_bindings", "project_key"]
-          ]
-        ],
-        uniqueIndexes: [],
-        checks: [
-          "check (revision >= 0)",
-          "check (completeness in ('complete','partial','unavailable'))",
-          "check ( (completeness = 'unavailable' and snapshot_json is null and as_of is null) or " + "(completeness in ('complete','partial') and snapshot_json is not null and as_of is not null) )"
+      ],
+      primaryKey: ["batch_id"],
+      foreignKeys: [
+        [
+          ["generation", "remote_bindings", "generation"],
+          ["project_key", "remote_bindings", "project_key"]
         ]
-      },
-      {
-        table: "remote_issue_identities",
-        notNull: ["generation", "project_key", "provider_issue_id"],
-        primaryKey: ["generation", "project_key", "provider_issue_id"],
-        foreignKeys: [
-          [
-            ["generation", "remote_observations", "generation"],
-            ["project_key", "remote_observations", "project_key"]
-          ]
-        ],
-        uniqueIndexes: [
-          { columns: ["generation", "issue_ref"], where: "where issue_ref is not null" },
-          { columns: ["generation", "provider_issue_id"], where: null }
-        ],
-        checks: []
-      }
-    ];
-    COLLABORATION_KEY_LAYOUT_OUTBOX = [
-      {
-        table: "remote_outbox",
-        notNull: [
-          "operation_id",
-          "generation",
-          "project_key",
-          "request_hash",
-          "request_json",
-          "state",
-          "created_at",
-          "updated_at"
-        ],
-        primaryKey: ["operation_id"],
-        foreignKeys: [
-          [
-            ["generation", "remote_bindings", "generation"],
-            ["project_key", "remote_bindings", "project_key"]
-          ],
-          [["resolved_by", "remote_outbox", "operation_id"]],
-          [["resolves", "remote_outbox", "operation_id"]]
-        ],
-        uniqueIndexes: [{ columns: ["attempt_id"], where: null }],
-        checks: [
-          "check (typeof(generation) = 'integer' and generation > 0)",
-          "check (state in ('enqueued','unconfirmed','confirmed','conflict','abandoned'))"
-        ]
-      },
-      {
-        table: "remote_outbox_receipts",
-        notNull: ["operation_id", "receipt_hash", "source", "outcome", "evidence_json", "recorded_at"],
-        primaryKey: ["operation_id", "receipt_hash"],
-        foreignKeys: [[["operation_id", "remote_outbox", "operation_id"]]],
-        uniqueIndexes: [],
-        checks: [
-          "check (source in ('receipt','reconcile'))",
-          "check (outcome in ('confirmed','unconfirmed','conflict','not-sent'))"
-        ]
-      }
-    ];
-    COLLABORATION_KEY_LAYOUT = [
-      ...COLLABORATION_KEY_LAYOUT_V2,
-      ...COLLABORATION_KEY_LAYOUT_OUTBOX
-    ];
-    COLLABORATION_KEY_LAYOUT_MOVE = [
-      {
-        table: "relations",
-        notNull: ["from_issue", "relation"],
-        primaryKey: ["from_issue", "relation", "to_issue"],
-        foreignKeys: [
-          [["from_issue", "issues", "id"]],
-          [["to_issue", "issues", "id"]]
-        ],
-        uniqueIndexes: [
-          { columns: ["from_issue", "relation", "to_ref"], where: "where to_ref is not null" }
-        ],
-        checks: ["check ((to_issue is null) <> (to_ref is null))"]
-      },
-      {
-        table: "issue_moves",
-        notNull: [
-          "operation_id",
-          "role",
-          "request_hash",
-          "issue_ref",
-          "source_authority",
-          "destination_authority",
-          "destination_project",
-          "actor",
-          "reason",
-          "phase",
-          "payload_json",
-          "payload_digest",
-          "staged_counts",
-          "source_store_id",
-          "source_epoch",
-          "removed_sync_rows",
-          "created_at",
-          "updated_at"
-        ],
-        primaryKey: ["operation_id"],
-        foreignKeys: [],
-        uniqueIndexes: [
-          {
-            columns: ["issue_ref"],
-            where: "where role = 'source' and phase in ('staged','verified','switched')"
-          }
-        ],
-        checks: [
-          "check (role in ('source','destination'))",
-          "check (phase in ('staged','verified','switched','published','discarded'))"
-        ]
-      }
-    ];
-    COLLABORATION_KEY_LAYOUT_ROUTE = [
-      COLLABORATION_KEY_LAYOUT_MOVE[0],
-      {
-        ...COLLABORATION_KEY_LAYOUT_MOVE[1],
-        notNull: [...COLLABORATION_KEY_LAYOUT_MOVE[1].notNull, "route"],
-        checks: [
-          ...COLLABORATION_KEY_LAYOUT_MOVE[1].checks,
-          "check (route in ('local-local', 'local-remote', 'remote-local', 'remote-unknown'))"
-        ]
-      }
-    ];
-    COLLABORATION_KEY_LAYOUT_CURRENT = [
-      ...COLLABORATION_KEY_LAYOUT,
-      ...COLLABORATION_KEY_LAYOUT_ROUTE
-    ];
-    COLLABORATION_KEY_LAYOUT_PROJECTS = {
-      table: "projects",
-      notNull: ["project_id", "title", "relative_path", "lifecycle", "revision", "registered_at", "updated_at"],
-      primaryKey: ["project_id"],
-      foreignKeys: [],
-      uniqueIndexes: [],
-      checks: ["check (lifecycle in ('active','archived','superseded'))", "check (revision > 0)"]
-    };
-    COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS = {
-      table: "project_bindings",
-      notNull: ["project_id", "provider", "workspace", "team", "remote_project", "revision", "updated_at"],
-      primaryKey: ["project_id"],
-      foreignKeys: [[["project_id", "projects", "project_id"]]],
-      uniqueIndexes: [{ columns: ["provider", "workspace", "remote_project"], where: null }],
-      checks: []
-    };
-    COLLABORATION_KEY_LAYOUT_CATALOG_HOME = [
-      ...COLLABORATION_KEY_LAYOUT_CURRENT,
-      COLLABORATION_KEY_LAYOUT_PROJECTS,
-      COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS
-    ];
-    COLLABORATION_KEY_LAYOUT_REMOTE_BATCH = [
-      ...COLLABORATION_KEY_LAYOUT_V2,
-      {
-        ...COLLABORATION_KEY_LAYOUT_OUTBOX[0],
-        foreignKeys: [
-          ...COLLABORATION_KEY_LAYOUT_OUTBOX[0].foreignKeys,
-          [["batch_id", "remote_outbox_batches", "batch_id"]]
-        ]
-      },
-      COLLABORATION_KEY_LAYOUT_OUTBOX[1],
-      COLLABORATION_KEY_LAYOUT_MOVE[0],
-      COLLABORATION_KEY_LAYOUT_ROUTE[1],
-      COLLABORATION_KEY_LAYOUT_PROJECTS,
-      COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS,
-      {
-        table: "remote_outbox_batches",
-        notNull: [
-          "batch_id",
-          "attempt_id",
-          "kind",
-          "generation",
-          "project_key",
-          "origin_json",
-          "observation_revision",
-          "as_of",
-          "item_count",
-          "from_index",
-          "admitted_at"
-        ],
-        primaryKey: ["batch_id"],
-        foreignKeys: [
-          [
-            ["generation", "remote_bindings", "generation"],
-            ["project_key", "remote_bindings", "project_key"]
-          ]
-        ],
-        uniqueIndexes: [{ columns: ["attempt_id"], where: null }],
-        checks: ["check (kind in ('migration'))", "check (item_count > 0)", "check (from_index >= 0)"]
-      }
-    ];
-    COLLABORATION_MOVE_TABLES = ["issue_moves"];
-    COLLABORATION_V6_TABLES = [...COLLABORATION_V7_TABLES, COLLABORATION_ROADMAP_TABLE];
-    COLLABORATION_V3_TABLES = COLLABORATION_V6_TABLES.filter((table) => !COLLABORATION_MOVE_TABLES.includes(table));
-    COLLABORATION_V2_TABLES = COLLABORATION_V3_TABLES.filter((table) => !COLLABORATION_OUTBOX_TABLES.includes(table));
-    COLLABORATION_V1_TABLES = COLLABORATION_V6_TABLES.filter((table) => !COLLABORATION_REMOTE_TABLES.includes(table) && !COLLABORATION_OUTBOX_TABLES.includes(table) && !COLLABORATION_MOVE_TABLES.includes(table));
-    COLLABORATION_CUTOVER_TABLES = [
-      "projects",
-      "project_milestones",
-      "issues",
-      "occurrences",
-      "relations",
-      "provenance",
-      "issue_transitions",
-      "issue_project_moves",
-      "issue_sync_state",
-      "sync_cursor",
-      "sync_runs",
-      "project_bindings",
-      "issue_counter"
-    ];
-    COLLABORATION_SOURCE_DROP_TABLES = [
-      ...COLLABORATION_CUTOVER_TABLES.slice(1, 2),
-      COLLABORATION_ROADMAP_TABLE,
-      ...COLLABORATION_CUTOVER_TABLES.slice(2)
-    ];
-    PASS_THROUGH_STORE_CODES = {
-      "store.busy": true,
-      "store.schema-unsupported": true,
-      "store.runtime-unsupported": true
-    };
-    TRANSACTION_CONTROL_KEYWORDS = {
-      BEGIN: true,
-      COMMIT: true,
-      END: true,
-      ROLLBACK: true,
-      SAVEPOINT: true,
-      RELEASE: true
-    };
-    CARRIED_BINDING_COLUMNS = "generation, project_key, selector_commit, provider, workspace_id, team_id, provider_project_id, " + "journal_issue_id, writer_id, verified_at, verification_json";
-    CARRIED_INTENT_COLUMNS = "operation_id, generation, project_key, request_hash, request_json, execution_key_json, state, attempt_id, " + "created_at, updated_at, abandon_reason, resolves, resolved_by";
-    REMOTE_CACHE_REBUILD_ROUTE = "rebuild the derived cache through the ordinary bootstrap - stop every checkout of this repository that has " + "the cache bound (the cache is user-level, not per checkout); settle every other unsettled intent that cache " + "holds through the outbox verbs its own state line names, before anything is removed, because stopping a " + "checkout proves nothing about a permitted send whose outcome is unknown at the provider, and the file holds " + "the only attempt ids, frozen requests and receipts that settling such an intent needs; for anything still " + "unsettled or unreadable, keep the cache file as evidence - move it aside under a retained name instead of " + "deleting it, since it is the only record of an effect that may already have happened at the provider and a " + "fresh bind never restores it; then confirm the checked selector and this checkout's binding satisfy a fresh " + "reviewed bind, and if they do not, correct the selector and keep the retained copy until they do, deleting " + "nothing; only then remove the name the checkout " + "reads (or confirm it is gone), run `mstar store collaboration remote status`, and perform a fresh reviewed " + "remote bind - and the pending intent's record is not preserved by the rebuild itself: the retained copy " + "preserves it, and an operator can inspect it later.";
-    SELECTOR_COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-    REMOTE_CACHE_RECOVERY_TABLES = new Set([
-      ...COLLABORATION_REMOTE_TABLES,
-      ...COLLABORATION_OUTBOX_TABLES
-    ]);
-    RECOVERY_FORBIDDEN_FORM = /\b(pragma|attach|detach|vacuum|create|drop|alter|temp)\b/;
-    RECOVERY_FORBIDDEN_REPLACE = /(?:^|;)\s*replace\s+into\b/;
-  });
-  exports_types = {};
-  __export(exports_types, {
-    boolean: () => boolean,
-    booleanish: () => booleanish,
-    commaOrSpaceSeparated: () => commaOrSpaceSeparated,
-    commaSeparated: () => commaSeparated,
-    number: () => number,
-    overloadedBoolean: () => overloadedBoolean,
-    spaceSeparated: () => spaceSeparated
-  });
-  exports_constructs = {};
-  __export(exports_constructs, {
-    attentionMarkers: () => attentionMarkers,
-    contentInitial: () => contentInitial,
-    disable: () => disable,
-    document: () => document2,
-    flow: () => flow2,
-    flowInitial: () => flowInitial,
-    insideSpan: () => insideSpan,
-    string: () => string2,
-    text: () => text2
-  });
-  init_core();
-  init_mstarc();
-  own = Object.hasOwnProperty;
-  codesWarned = new Set;
-  AssertionError = class AssertionError extends Error {
-    name = "Assertion";
-    code = "ERR_ASSERTION";
-    constructor(message, actual, expected, operator, generated) {
-      super(message);
-      if (Error.captureStackTrace) {
-        Error.captureStackTrace(this, this.constructor);
-      }
-      this.actual = actual;
-      this.expected = expected;
-      this.generated = generated;
-      this.operator = operator;
+      ],
+      uniqueIndexes: [{ columns: ["attempt_id"], where: null }],
+      checks: ["check (kind in ('migration'))", "check (item_count > 0)", "check (from_index >= 0)"]
     }
-  };
-  Schema.prototype.normal = {};
-  Schema.prototype.property = {};
-  Schema.prototype.space = undefined;
-  Info.prototype.attribute = "";
-  Info.prototype.booleanish = false;
-  Info.prototype.boolean = false;
-  Info.prototype.commaOrSpaceSeparated = false;
-  Info.prototype.commaSeparated = false;
-  Info.prototype.defined = false;
-  Info.prototype.mustUseProperty = false;
-  Info.prototype.number = false;
-  Info.prototype.overloadedBoolean = false;
-  Info.prototype.property = "";
-  Info.prototype.spaceSeparated = false;
-  Info.prototype.space = undefined;
-  boolean = increment();
-  booleanish = increment();
-  overloadedBoolean = increment();
-  number = increment();
-  spaceSeparated = increment();
-  commaSeparated = increment();
-  commaOrSpaceSeparated = increment();
-  checks = Object.keys(exports_types);
-  DefinedInfo = class DefinedInfo extends Info {
-    constructor(property, attribute, mask, space) {
-      let index = -1;
-      super(property, attribute);
-      mark(this, "space", space);
-      if (typeof mask === "number") {
-        while (++index < checks.length) {
-          const check = checks[index];
-          mark(this, checks[index], (mask & exports_types[check]) === exports_types[check]);
-        }
-      }
-    }
-  };
-  DefinedInfo.prototype.defined = true;
-  aria = create({
-    properties: {
-      ariaActiveDescendant: null,
-      ariaAtomic: booleanish,
-      ariaAutoComplete: null,
-      ariaBusy: booleanish,
-      ariaChecked: booleanish,
-      ariaColCount: number,
-      ariaColIndex: number,
-      ariaColSpan: number,
-      ariaControls: spaceSeparated,
-      ariaCurrent: null,
-      ariaDescribedBy: spaceSeparated,
-      ariaDetails: null,
-      ariaDisabled: booleanish,
-      ariaDropEffect: spaceSeparated,
-      ariaErrorMessage: null,
-      ariaExpanded: booleanish,
-      ariaFlowTo: spaceSeparated,
-      ariaGrabbed: booleanish,
-      ariaHasPopup: null,
-      ariaHidden: booleanish,
-      ariaInvalid: null,
-      ariaKeyShortcuts: null,
-      ariaLabel: null,
-      ariaLabelledBy: spaceSeparated,
-      ariaLevel: number,
-      ariaLive: null,
-      ariaModal: booleanish,
-      ariaMultiLine: booleanish,
-      ariaMultiSelectable: booleanish,
-      ariaOrientation: null,
-      ariaOwns: spaceSeparated,
-      ariaPlaceholder: null,
-      ariaPosInSet: number,
-      ariaPressed: booleanish,
-      ariaReadOnly: booleanish,
-      ariaRelevant: null,
-      ariaRequired: booleanish,
-      ariaRoleDescription: spaceSeparated,
-      ariaRowCount: number,
-      ariaRowIndex: number,
-      ariaRowSpan: number,
-      ariaSelected: booleanish,
-      ariaSetSize: number,
-      ariaSort: null,
-      ariaValueMax: number,
-      ariaValueMin: number,
-      ariaValueNow: number,
-      ariaValueText: null,
-      role: null
-    },
-    transform(_, property) {
-      return property === "role" ? property : "aria-" + property.slice(4).toLowerCase();
-    }
-  });
-  html = create({
-    attributes: {
-      acceptcharset: "accept-charset",
-      classname: "class",
-      htmlfor: "for",
-      httpequiv: "http-equiv"
-    },
-    mustUseProperty: ["checked", "multiple", "muted", "selected"],
-    properties: {
-      abbr: null,
-      accept: commaSeparated,
-      acceptCharset: spaceSeparated,
-      accessKey: spaceSeparated,
-      action: null,
-      allow: null,
-      allowFullScreen: boolean,
-      allowPaymentRequest: boolean,
-      allowUserMedia: boolean,
-      alpha: boolean,
-      alt: null,
-      as: null,
-      async: boolean,
-      autoCapitalize: null,
-      autoComplete: spaceSeparated,
-      autoFocus: boolean,
-      autoPlay: boolean,
-      blocking: spaceSeparated,
-      capture: null,
-      charSet: null,
-      checked: boolean,
-      cite: null,
-      className: spaceSeparated,
-      closedBy: null,
-      colorSpace: null,
-      cols: number,
-      colSpan: number,
-      command: null,
-      commandFor: null,
-      content: null,
-      contentEditable: booleanish,
-      controls: boolean,
-      controlsList: spaceSeparated,
-      coords: number | commaSeparated,
-      crossOrigin: null,
-      data: null,
-      dateTime: null,
-      decoding: null,
-      default: boolean,
-      defer: boolean,
-      dir: null,
-      dirName: null,
-      disabled: boolean,
-      download: overloadedBoolean,
-      draggable: booleanish,
-      encType: null,
-      enterKeyHint: null,
-      fetchPriority: null,
-      form: null,
-      formAction: null,
-      formEncType: null,
-      formMethod: null,
-      formNoValidate: boolean,
-      formTarget: null,
-      headers: spaceSeparated,
-      height: number,
-      hidden: overloadedBoolean,
-      high: number,
-      href: null,
-      hrefLang: null,
-      htmlFor: spaceSeparated,
-      httpEquiv: spaceSeparated,
-      id: null,
-      imageSizes: null,
-      imageSrcSet: null,
-      inert: boolean,
-      inputMode: null,
-      integrity: null,
-      is: null,
-      isMap: boolean,
-      itemId: null,
-      itemProp: spaceSeparated,
-      itemRef: spaceSeparated,
-      itemScope: boolean,
-      itemType: spaceSeparated,
-      kind: null,
-      label: null,
-      lang: null,
-      language: null,
-      list: null,
-      loading: null,
-      loop: boolean,
-      low: number,
-      manifest: null,
-      max: null,
-      maxLength: number,
-      media: null,
-      method: null,
-      min: null,
-      minLength: number,
-      multiple: boolean,
-      muted: boolean,
-      name: null,
-      nonce: null,
-      noModule: boolean,
-      noValidate: boolean,
-      onAbort: null,
-      onAfterPrint: null,
-      onAuxClick: null,
-      onBeforeMatch: null,
-      onBeforePrint: null,
-      onBeforeToggle: null,
-      onBeforeUnload: null,
-      onBlur: null,
-      onCancel: null,
-      onCanPlay: null,
-      onCanPlayThrough: null,
-      onChange: null,
-      onClick: null,
-      onClose: null,
-      onContextLost: null,
-      onContextMenu: null,
-      onContextRestored: null,
-      onCopy: null,
-      onCueChange: null,
-      onCut: null,
-      onDblClick: null,
-      onDrag: null,
-      onDragEnd: null,
-      onDragEnter: null,
-      onDragExit: null,
-      onDragLeave: null,
-      onDragOver: null,
-      onDragStart: null,
-      onDrop: null,
-      onDurationChange: null,
-      onEmptied: null,
-      onEnded: null,
-      onError: null,
-      onFocus: null,
-      onFormData: null,
-      onHashChange: null,
-      onInput: null,
-      onInvalid: null,
-      onKeyDown: null,
-      onKeyPress: null,
-      onKeyUp: null,
-      onLanguageChange: null,
-      onLoad: null,
-      onLoadedData: null,
-      onLoadedMetadata: null,
-      onLoadEnd: null,
-      onLoadStart: null,
-      onMessage: null,
-      onMessageError: null,
-      onMouseDown: null,
-      onMouseEnter: null,
-      onMouseLeave: null,
-      onMouseMove: null,
-      onMouseOut: null,
-      onMouseOver: null,
-      onMouseUp: null,
-      onOffline: null,
-      onOnline: null,
-      onPageHide: null,
-      onPageShow: null,
-      onPaste: null,
-      onPause: null,
-      onPlay: null,
-      onPlaying: null,
-      onPopState: null,
-      onProgress: null,
-      onRateChange: null,
-      onRejectionHandled: null,
-      onReset: null,
-      onResize: null,
-      onScroll: null,
-      onScrollEnd: null,
-      onSecurityPolicyViolation: null,
-      onSeeked: null,
-      onSeeking: null,
-      onSelect: null,
-      onSlotChange: null,
-      onStalled: null,
-      onStorage: null,
-      onSubmit: null,
-      onSuspend: null,
-      onTimeUpdate: null,
-      onToggle: null,
-      onUnhandledRejection: null,
-      onUnload: null,
-      onVolumeChange: null,
-      onWaiting: null,
-      onWheel: null,
-      open: boolean,
-      optimum: number,
-      pattern: null,
-      ping: spaceSeparated,
-      placeholder: null,
-      playsInline: boolean,
-      popover: null,
-      popoverTarget: null,
-      popoverTargetAction: null,
-      poster: null,
-      preload: null,
-      readOnly: boolean,
-      referrerPolicy: null,
-      rel: spaceSeparated,
-      required: boolean,
-      reversed: boolean,
-      rows: number,
-      rowSpan: number,
-      sandbox: spaceSeparated,
-      scope: null,
-      scoped: boolean,
-      seamless: boolean,
-      selected: boolean,
-      shadowRootClonable: boolean,
-      shadowRootCustomElementRegistry: boolean,
-      shadowRootDelegatesFocus: boolean,
-      shadowRootMode: null,
-      shadowRootSerializable: boolean,
-      shape: null,
-      size: number,
-      sizes: null,
-      slot: null,
-      span: number,
-      spellCheck: booleanish,
-      src: null,
-      srcDoc: null,
-      srcLang: null,
-      srcSet: null,
-      start: number,
-      step: null,
-      style: null,
-      tabIndex: number,
-      target: null,
-      title: null,
-      translate: null,
-      type: null,
-      typeMustMatch: boolean,
-      useMap: null,
-      value: booleanish,
-      width: number,
-      wrap: null,
-      writingSuggestions: null,
-      align: null,
-      aLink: null,
-      archive: spaceSeparated,
-      axis: null,
-      background: null,
-      bgColor: null,
-      border: number,
-      borderColor: null,
-      bottomMargin: number,
-      cellPadding: null,
-      cellSpacing: null,
-      char: null,
-      charOff: null,
-      classId: null,
-      clear: null,
-      code: null,
-      codeBase: null,
-      codeType: null,
-      color: null,
-      compact: boolean,
-      declare: boolean,
-      event: null,
-      face: null,
-      frame: null,
-      frameBorder: null,
-      hSpace: number,
-      leftMargin: number,
-      link: null,
-      longDesc: null,
-      lowSrc: null,
-      marginHeight: number,
-      marginWidth: number,
-      noResize: boolean,
-      noHref: boolean,
-      noShade: boolean,
-      noWrap: boolean,
-      object: null,
-      profile: null,
-      prompt: null,
-      rev: null,
-      rightMargin: number,
-      rules: null,
-      scheme: null,
-      scrolling: booleanish,
-      standby: null,
-      summary: null,
-      text: null,
-      topMargin: number,
-      valueType: null,
-      version: null,
-      vAlign: null,
-      vLink: null,
-      vSpace: number,
-      allowTransparency: null,
-      autoCorrect: null,
-      autoSave: null,
-      credentialless: boolean,
-      disablePictureInPicture: boolean,
-      disableRemotePlayback: boolean,
-      exportParts: commaSeparated,
-      part: spaceSeparated,
-      prefix: null,
-      property: null,
-      results: number,
-      security: null,
-      unselectable: null
-    },
-    space: "html",
-    transform: caseInsensitiveTransform
-  });
-  svg = create({
-    attributes: {
-      accentHeight: "accent-height",
-      alignmentBaseline: "alignment-baseline",
-      arabicForm: "arabic-form",
-      baselineShift: "baseline-shift",
-      capHeight: "cap-height",
-      className: "class",
-      clipPath: "clip-path",
-      clipRule: "clip-rule",
-      colorInterpolation: "color-interpolation",
-      colorInterpolationFilters: "color-interpolation-filters",
-      colorProfile: "color-profile",
-      colorRendering: "color-rendering",
-      crossOrigin: "crossorigin",
-      dataType: "datatype",
-      dominantBaseline: "dominant-baseline",
-      enableBackground: "enable-background",
-      fillOpacity: "fill-opacity",
-      fillRule: "fill-rule",
-      floodColor: "flood-color",
-      floodOpacity: "flood-opacity",
-      fontFamily: "font-family",
-      fontSize: "font-size",
-      fontSizeAdjust: "font-size-adjust",
-      fontStretch: "font-stretch",
-      fontStyle: "font-style",
-      fontVariant: "font-variant",
-      fontWeight: "font-weight",
-      glyphName: "glyph-name",
-      glyphOrientationHorizontal: "glyph-orientation-horizontal",
-      glyphOrientationVertical: "glyph-orientation-vertical",
-      hrefLang: "hreflang",
-      horizAdvX: "horiz-adv-x",
-      horizOriginX: "horiz-origin-x",
-      horizOriginY: "horiz-origin-y",
-      imageRendering: "image-rendering",
-      letterSpacing: "letter-spacing",
-      lightingColor: "lighting-color",
-      markerEnd: "marker-end",
-      markerMid: "marker-mid",
-      markerStart: "marker-start",
-      maskType: "mask-type",
-      navDown: "nav-down",
-      navDownLeft: "nav-down-left",
-      navDownRight: "nav-down-right",
-      navLeft: "nav-left",
-      navNext: "nav-next",
-      navPrev: "nav-prev",
-      navRight: "nav-right",
-      navUp: "nav-up",
-      navUpLeft: "nav-up-left",
-      navUpRight: "nav-up-right",
-      onAbort: "onabort",
-      onActivate: "onactivate",
-      onAfterPrint: "onafterprint",
-      onBeforePrint: "onbeforeprint",
-      onBegin: "onbegin",
-      onCancel: "oncancel",
-      onCanPlay: "oncanplay",
-      onCanPlayThrough: "oncanplaythrough",
-      onChange: "onchange",
-      onClick: "onclick",
-      onClose: "onclose",
-      onCopy: "oncopy",
-      onCueChange: "oncuechange",
-      onCut: "oncut",
-      onDblClick: "ondblclick",
-      onDrag: "ondrag",
-      onDragEnd: "ondragend",
-      onDragEnter: "ondragenter",
-      onDragExit: "ondragexit",
-      onDragLeave: "ondragleave",
-      onDragOver: "ondragover",
-      onDragStart: "ondragstart",
-      onDrop: "ondrop",
-      onDurationChange: "ondurationchange",
-      onEmptied: "onemptied",
-      onEnd: "onend",
-      onEnded: "onended",
-      onError: "onerror",
-      onFocus: "onfocus",
-      onFocusIn: "onfocusin",
-      onFocusOut: "onfocusout",
-      onHashChange: "onhashchange",
-      onInput: "oninput",
-      onInvalid: "oninvalid",
-      onKeyDown: "onkeydown",
-      onKeyPress: "onkeypress",
-      onKeyUp: "onkeyup",
-      onLoad: "onload",
-      onLoadedData: "onloadeddata",
-      onLoadedMetadata: "onloadedmetadata",
-      onLoadStart: "onloadstart",
-      onMessage: "onmessage",
-      onMouseDown: "onmousedown",
-      onMouseEnter: "onmouseenter",
-      onMouseLeave: "onmouseleave",
-      onMouseMove: "onmousemove",
-      onMouseOut: "onmouseout",
-      onMouseOver: "onmouseover",
-      onMouseUp: "onmouseup",
-      onMouseWheel: "onmousewheel",
-      onOffline: "onoffline",
-      onOnline: "ononline",
-      onPageHide: "onpagehide",
-      onPageShow: "onpageshow",
-      onPaste: "onpaste",
-      onPause: "onpause",
-      onPlay: "onplay",
-      onPlaying: "onplaying",
-      onPopState: "onpopstate",
-      onProgress: "onprogress",
-      onRateChange: "onratechange",
-      onRepeat: "onrepeat",
-      onReset: "onreset",
-      onResize: "onresize",
-      onScroll: "onscroll",
-      onSeeked: "onseeked",
-      onSeeking: "onseeking",
-      onSelect: "onselect",
-      onShow: "onshow",
-      onStalled: "onstalled",
-      onStorage: "onstorage",
-      onSubmit: "onsubmit",
-      onSuspend: "onsuspend",
-      onTimeUpdate: "ontimeupdate",
-      onToggle: "ontoggle",
-      onUnload: "onunload",
-      onVolumeChange: "onvolumechange",
-      onWaiting: "onwaiting",
-      onZoom: "onzoom",
-      overlinePosition: "overline-position",
-      overlineThickness: "overline-thickness",
-      paintOrder: "paint-order",
-      panose1: "panose-1",
-      pointerEvents: "pointer-events",
-      referrerPolicy: "referrerpolicy",
-      renderingIntent: "rendering-intent",
-      shapeRendering: "shape-rendering",
-      stopColor: "stop-color",
-      stopOpacity: "stop-opacity",
-      strikethroughPosition: "strikethrough-position",
-      strikethroughThickness: "strikethrough-thickness",
-      strokeDashArray: "stroke-dasharray",
-      strokeDashOffset: "stroke-dashoffset",
-      strokeLineCap: "stroke-linecap",
-      strokeLineJoin: "stroke-linejoin",
-      strokeMiterLimit: "stroke-miterlimit",
-      strokeOpacity: "stroke-opacity",
-      strokeWidth: "stroke-width",
-      tabIndex: "tabindex",
-      textAnchor: "text-anchor",
-      textDecoration: "text-decoration",
-      textRendering: "text-rendering",
-      transformOrigin: "transform-origin",
-      typeOf: "typeof",
-      underlinePosition: "underline-position",
-      underlineThickness: "underline-thickness",
-      unicodeBidi: "unicode-bidi",
-      unicodeRange: "unicode-range",
-      unitsPerEm: "units-per-em",
-      vAlphabetic: "v-alphabetic",
-      vHanging: "v-hanging",
-      vIdeographic: "v-ideographic",
-      vMathematical: "v-mathematical",
-      vectorEffect: "vector-effect",
-      vertAdvY: "vert-adv-y",
-      vertOriginX: "vert-origin-x",
-      vertOriginY: "vert-origin-y",
-      wordSpacing: "word-spacing",
-      writingMode: "writing-mode",
-      xHeight: "x-height",
-      playbackOrder: "playbackorder",
-      timelineBegin: "timelinebegin"
-    },
-    properties: {
-      about: commaOrSpaceSeparated,
-      accentHeight: number,
-      accumulate: null,
-      additive: null,
-      alignmentBaseline: null,
-      alphabetic: number,
-      amplitude: number,
-      arabicForm: null,
-      ascent: number,
-      attributeName: null,
-      attributeType: null,
-      azimuth: number,
-      bandwidth: null,
-      baselineShift: null,
-      baseFrequency: null,
-      baseProfile: null,
-      bbox: null,
-      begin: null,
-      bias: number,
-      by: null,
-      calcMode: null,
-      capHeight: number,
-      className: spaceSeparated,
-      clip: null,
-      clipPath: null,
-      clipPathUnits: null,
-      clipRule: null,
-      color: null,
-      colorInterpolation: null,
-      colorInterpolationFilters: null,
-      colorProfile: null,
-      colorRendering: null,
-      content: null,
-      contentScriptType: null,
-      contentStyleType: null,
-      crossOrigin: null,
-      cursor: null,
-      cx: null,
-      cy: null,
-      d: null,
-      dataType: null,
-      defaultAction: null,
-      descent: number,
-      diffuseConstant: number,
-      direction: null,
-      display: null,
-      dur: null,
-      divisor: number,
-      dominantBaseline: null,
-      download: boolean,
-      dx: null,
-      dy: null,
-      edgeMode: null,
-      editable: null,
-      elevation: number,
-      enableBackground: null,
-      end: null,
-      event: null,
-      exponent: number,
-      externalResourcesRequired: null,
-      fill: null,
-      fillOpacity: number,
-      fillRule: null,
-      filter: null,
-      filterRes: null,
-      filterUnits: null,
-      floodColor: null,
-      floodOpacity: null,
-      focusable: null,
-      focusHighlight: null,
-      fontFamily: null,
-      fontSize: null,
-      fontSizeAdjust: null,
-      fontStretch: null,
-      fontStyle: null,
-      fontVariant: null,
-      fontWeight: null,
-      format: null,
-      fr: null,
-      from: null,
-      fx: null,
-      fy: null,
-      g1: commaSeparated,
-      g2: commaSeparated,
-      glyphName: commaSeparated,
-      glyphOrientationHorizontal: null,
-      glyphOrientationVertical: null,
-      glyphRef: null,
-      gradientTransform: null,
-      gradientUnits: null,
-      handler: null,
-      hanging: number,
-      hatchContentUnits: null,
-      hatchUnits: null,
-      height: null,
-      href: null,
-      hrefLang: null,
-      horizAdvX: number,
-      horizOriginX: number,
-      horizOriginY: number,
-      id: null,
-      ideographic: number,
-      imageRendering: null,
-      initialVisibility: null,
-      in: null,
-      in2: null,
-      intercept: number,
-      k: number,
-      k1: number,
-      k2: number,
-      k3: number,
-      k4: number,
-      kernelMatrix: commaOrSpaceSeparated,
-      kernelUnitLength: null,
-      keyPoints: null,
-      keySplines: null,
-      keyTimes: null,
-      kerning: null,
-      lang: null,
-      lengthAdjust: null,
-      letterSpacing: null,
-      lightingColor: null,
-      limitingConeAngle: number,
-      local: null,
-      markerEnd: null,
-      markerMid: null,
-      markerStart: null,
-      markerHeight: null,
-      markerUnits: null,
-      markerWidth: null,
-      mask: null,
-      maskContentUnits: null,
-      maskType: null,
-      maskUnits: null,
-      mathematical: null,
-      max: null,
-      media: null,
-      mediaCharacterEncoding: null,
-      mediaContentEncodings: null,
-      mediaSize: number,
-      mediaTime: null,
-      method: null,
-      min: null,
-      mode: null,
-      name: null,
-      navDown: null,
-      navDownLeft: null,
-      navDownRight: null,
-      navLeft: null,
-      navNext: null,
-      navPrev: null,
-      navRight: null,
-      navUp: null,
-      navUpLeft: null,
-      navUpRight: null,
-      numOctaves: null,
-      observer: null,
-      offset: null,
-      onAbort: null,
-      onActivate: null,
-      onAfterPrint: null,
-      onBeforePrint: null,
-      onBegin: null,
-      onCancel: null,
-      onCanPlay: null,
-      onCanPlayThrough: null,
-      onChange: null,
-      onClick: null,
-      onClose: null,
-      onCopy: null,
-      onCueChange: null,
-      onCut: null,
-      onDblClick: null,
-      onDrag: null,
-      onDragEnd: null,
-      onDragEnter: null,
-      onDragExit: null,
-      onDragLeave: null,
-      onDragOver: null,
-      onDragStart: null,
-      onDrop: null,
-      onDurationChange: null,
-      onEmptied: null,
-      onEnd: null,
-      onEnded: null,
-      onError: null,
-      onFocus: null,
-      onFocusIn: null,
-      onFocusOut: null,
-      onHashChange: null,
-      onInput: null,
-      onInvalid: null,
-      onKeyDown: null,
-      onKeyPress: null,
-      onKeyUp: null,
-      onLoad: null,
-      onLoadedData: null,
-      onLoadedMetadata: null,
-      onLoadStart: null,
-      onMessage: null,
-      onMouseDown: null,
-      onMouseEnter: null,
-      onMouseLeave: null,
-      onMouseMove: null,
-      onMouseOut: null,
-      onMouseOver: null,
-      onMouseUp: null,
-      onMouseWheel: null,
-      onOffline: null,
-      onOnline: null,
-      onPageHide: null,
-      onPageShow: null,
-      onPaste: null,
-      onPause: null,
-      onPlay: null,
-      onPlaying: null,
-      onPopState: null,
-      onProgress: null,
-      onRateChange: null,
-      onRepeat: null,
-      onReset: null,
-      onResize: null,
-      onScroll: null,
-      onSeeked: null,
-      onSeeking: null,
-      onSelect: null,
-      onShow: null,
-      onStalled: null,
-      onStorage: null,
-      onSubmit: null,
-      onSuspend: null,
-      onTimeUpdate: null,
-      onToggle: null,
-      onUnload: null,
-      onVolumeChange: null,
-      onWaiting: null,
-      onZoom: null,
-      opacity: null,
-      operator: null,
-      order: null,
-      orient: null,
-      orientation: null,
-      origin: null,
-      overflow: null,
-      overlay: null,
-      overlinePosition: number,
-      overlineThickness: number,
-      paintOrder: null,
-      panose1: null,
-      path: null,
-      pathLength: number,
-      patternContentUnits: null,
-      patternTransform: null,
-      patternUnits: null,
-      phase: null,
-      ping: spaceSeparated,
-      pitch: null,
-      playbackOrder: null,
-      pointerEvents: null,
-      points: null,
-      pointsAtX: number,
-      pointsAtY: number,
-      pointsAtZ: number,
-      preserveAlpha: null,
-      preserveAspectRatio: null,
-      primitiveUnits: null,
-      propagate: null,
-      property: commaOrSpaceSeparated,
-      r: null,
-      radius: null,
-      referrerPolicy: null,
-      refX: null,
-      refY: null,
-      rel: commaOrSpaceSeparated,
-      rev: commaOrSpaceSeparated,
-      renderingIntent: null,
-      repeatCount: null,
-      repeatDur: null,
-      requiredExtensions: commaOrSpaceSeparated,
-      requiredFeatures: commaOrSpaceSeparated,
-      requiredFonts: commaOrSpaceSeparated,
-      requiredFormats: commaOrSpaceSeparated,
-      resource: null,
-      restart: null,
-      result: null,
-      rotate: null,
-      rx: null,
-      ry: null,
-      scale: null,
-      seed: null,
-      shapeRendering: null,
-      side: null,
-      slope: null,
-      snapshotTime: null,
-      specularConstant: number,
-      specularExponent: number,
-      spreadMethod: null,
-      spacing: null,
-      startOffset: null,
-      stdDeviation: null,
-      stemh: null,
-      stemv: null,
-      stitchTiles: null,
-      stopColor: null,
-      stopOpacity: null,
-      strikethroughPosition: number,
-      strikethroughThickness: number,
-      string: null,
-      stroke: null,
-      strokeDashArray: commaOrSpaceSeparated,
-      strokeDashOffset: null,
-      strokeLineCap: null,
-      strokeLineJoin: null,
-      strokeMiterLimit: number,
-      strokeOpacity: number,
-      strokeWidth: null,
-      style: null,
-      surfaceScale: number,
-      syncBehavior: null,
-      syncBehaviorDefault: null,
-      syncMaster: null,
-      syncTolerance: null,
-      syncToleranceDefault: null,
-      systemLanguage: commaOrSpaceSeparated,
-      tabIndex: number,
-      tableValues: null,
-      target: null,
-      targetX: number,
-      targetY: number,
-      textAnchor: null,
-      textDecoration: null,
-      textRendering: null,
-      textLength: null,
-      timelineBegin: null,
-      title: null,
-      transformBehavior: null,
-      type: null,
-      typeOf: commaOrSpaceSeparated,
-      to: null,
-      transform: null,
-      transformOrigin: null,
-      u1: null,
-      u2: null,
-      underlinePosition: number,
-      underlineThickness: number,
-      unicode: null,
-      unicodeBidi: null,
-      unicodeRange: null,
-      unitsPerEm: number,
-      values: null,
-      vAlphabetic: number,
-      vMathematical: number,
-      vectorEffect: null,
-      vHanging: number,
-      vIdeographic: number,
-      version: null,
-      vertAdvY: number,
-      vertOriginX: number,
-      vertOriginY: number,
-      viewBox: null,
-      viewTarget: null,
-      visibility: null,
-      width: null,
-      widths: null,
-      wordSpacing: null,
-      writingMode: null,
-      x: null,
-      x1: null,
-      x2: null,
-      xChannelSelector: null,
-      xHeight: number,
-      y: null,
-      y1: null,
-      y2: null,
-      yChannelSelector: null,
-      z: null,
-      zoomAndPan: null
-    },
-    space: "svg",
-    transform: caseSensitiveTransform
-  });
-  xlink = create({
-    properties: {
-      xLinkActuate: null,
-      xLinkArcRole: null,
-      xLinkHref: null,
-      xLinkRole: null,
-      xLinkShow: null,
-      xLinkTitle: null,
-      xLinkType: null
-    },
-    space: "xlink",
-    transform(_, property) {
-      return "xlink:" + property.slice(5).toLowerCase();
-    }
-  });
-  xmlns = create({
-    attributes: { xmlnsxlink: "xmlns:xlink" },
-    properties: { xmlnsXLink: null, xmlns: null },
-    space: "xmlns",
-    transform: caseInsensitiveTransform
-  });
-  xml = create({
-    properties: { xmlBase: null, xmlLang: null, xmlSpace: null },
-    space: "xml",
-    transform(_, property) {
-      return "xml:" + property.slice(3).toLowerCase();
-    }
-  });
-  cap = /[A-Z]/g;
-  dash = /-[a-z]/g;
-  valid = /^data[-\w.:]+$/i;
-  html2 = merge([aria, html, xlink, xmlns, xml], "html");
-  svg2 = merge([aria, svg, xlink, xmlns, xml], "svg");
-  search = /[#.]/g;
-  svgCaseSensitiveTagNames = [
-    "altGlyph",
-    "altGlyphDef",
-    "altGlyphItem",
-    "animateColor",
-    "animateMotion",
-    "animateTransform",
-    "clipPath",
-    "feBlend",
-    "feColorMatrix",
-    "feComponentTransfer",
-    "feComposite",
-    "feConvolveMatrix",
-    "feDiffuseLighting",
-    "feDisplacementMap",
-    "feDistantLight",
-    "feDropShadow",
-    "feFlood",
-    "feFuncA",
-    "feFuncB",
-    "feFuncG",
-    "feFuncR",
-    "feGaussianBlur",
-    "feImage",
-    "feMerge",
-    "feMergeNode",
-    "feMorphology",
-    "feOffset",
-    "fePointLight",
-    "feSpecularLighting",
-    "feSpotLight",
-    "feTile",
-    "feTurbulence",
-    "foreignObject",
-    "glyphRef",
-    "linearGradient",
-    "radialGradient",
-    "solidColor",
-    "textArea",
-    "textPath"
   ];
-  h = createH(html2, "div");
-  s = createH(svg2, "g", svgCaseSensitiveTagNames);
-  own2 = {}.hasOwnProperty;
-  proto = Object.prototype;
-  UNDEFINED_CODE_POINTS = new Set([
-    65534,
-    65535,
-    131070,
-    131071,
-    196606,
-    196607,
-    262142,
-    262143,
-    327678,
-    327679,
-    393214,
-    393215,
-    458750,
-    458751,
-    524286,
-    524287,
-    589822,
-    589823,
-    655358,
-    655359,
-    720894,
-    720895,
-    786430,
-    786431,
-    851966,
-    851967,
-    917502,
-    917503,
-    983038,
-    983039,
-    1048574,
-    1048575,
-    1114110,
-    1114111
-  ]);
-  (function(CODE_POINTS) {
-    CODE_POINTS[CODE_POINTS["EOF"] = -1] = "EOF";
-    CODE_POINTS[CODE_POINTS["NULL"] = 0] = "NULL";
-    CODE_POINTS[CODE_POINTS["TABULATION"] = 9] = "TABULATION";
-    CODE_POINTS[CODE_POINTS["CARRIAGE_RETURN"] = 13] = "CARRIAGE_RETURN";
-    CODE_POINTS[CODE_POINTS["LINE_FEED"] = 10] = "LINE_FEED";
-    CODE_POINTS[CODE_POINTS["FORM_FEED"] = 12] = "FORM_FEED";
-    CODE_POINTS[CODE_POINTS["SPACE"] = 32] = "SPACE";
-    CODE_POINTS[CODE_POINTS["EXCLAMATION_MARK"] = 33] = "EXCLAMATION_MARK";
-    CODE_POINTS[CODE_POINTS["QUOTATION_MARK"] = 34] = "QUOTATION_MARK";
-    CODE_POINTS[CODE_POINTS["AMPERSAND"] = 38] = "AMPERSAND";
-    CODE_POINTS[CODE_POINTS["APOSTROPHE"] = 39] = "APOSTROPHE";
-    CODE_POINTS[CODE_POINTS["HYPHEN_MINUS"] = 45] = "HYPHEN_MINUS";
-    CODE_POINTS[CODE_POINTS["SOLIDUS"] = 47] = "SOLIDUS";
-    CODE_POINTS[CODE_POINTS["DIGIT_0"] = 48] = "DIGIT_0";
-    CODE_POINTS[CODE_POINTS["DIGIT_9"] = 57] = "DIGIT_9";
-    CODE_POINTS[CODE_POINTS["SEMICOLON"] = 59] = "SEMICOLON";
-    CODE_POINTS[CODE_POINTS["LESS_THAN_SIGN"] = 60] = "LESS_THAN_SIGN";
-    CODE_POINTS[CODE_POINTS["EQUALS_SIGN"] = 61] = "EQUALS_SIGN";
-    CODE_POINTS[CODE_POINTS["GREATER_THAN_SIGN"] = 62] = "GREATER_THAN_SIGN";
-    CODE_POINTS[CODE_POINTS["QUESTION_MARK"] = 63] = "QUESTION_MARK";
-    CODE_POINTS[CODE_POINTS["LATIN_CAPITAL_A"] = 65] = "LATIN_CAPITAL_A";
-    CODE_POINTS[CODE_POINTS["LATIN_CAPITAL_Z"] = 90] = "LATIN_CAPITAL_Z";
-    CODE_POINTS[CODE_POINTS["RIGHT_SQUARE_BRACKET"] = 93] = "RIGHT_SQUARE_BRACKET";
-    CODE_POINTS[CODE_POINTS["GRAVE_ACCENT"] = 96] = "GRAVE_ACCENT";
-    CODE_POINTS[CODE_POINTS["LATIN_SMALL_A"] = 97] = "LATIN_SMALL_A";
-    CODE_POINTS[CODE_POINTS["LATIN_SMALL_Z"] = 122] = "LATIN_SMALL_Z";
-  })(CODE_POINTS || (CODE_POINTS = {}));
-  (function(ERR) {
-    ERR["controlCharacterInInputStream"] = "control-character-in-input-stream";
-    ERR["noncharacterInInputStream"] = "noncharacter-in-input-stream";
-    ERR["surrogateInInputStream"] = "surrogate-in-input-stream";
-    ERR["nonVoidHtmlElementStartTagWithTrailingSolidus"] = "non-void-html-element-start-tag-with-trailing-solidus";
-    ERR["endTagWithAttributes"] = "end-tag-with-attributes";
-    ERR["endTagWithTrailingSolidus"] = "end-tag-with-trailing-solidus";
-    ERR["unexpectedSolidusInTag"] = "unexpected-solidus-in-tag";
-    ERR["unexpectedNullCharacter"] = "unexpected-null-character";
-    ERR["unexpectedQuestionMarkInsteadOfTagName"] = "unexpected-question-mark-instead-of-tag-name";
-    ERR["invalidFirstCharacterOfTagName"] = "invalid-first-character-of-tag-name";
-    ERR["unexpectedEqualsSignBeforeAttributeName"] = "unexpected-equals-sign-before-attribute-name";
-    ERR["missingEndTagName"] = "missing-end-tag-name";
-    ERR["unexpectedCharacterInAttributeName"] = "unexpected-character-in-attribute-name";
-    ERR["unknownNamedCharacterReference"] = "unknown-named-character-reference";
-    ERR["missingSemicolonAfterCharacterReference"] = "missing-semicolon-after-character-reference";
-    ERR["unexpectedCharacterAfterDoctypeSystemIdentifier"] = "unexpected-character-after-doctype-system-identifier";
-    ERR["unexpectedCharacterInUnquotedAttributeValue"] = "unexpected-character-in-unquoted-attribute-value";
-    ERR["eofBeforeTagName"] = "eof-before-tag-name";
-    ERR["eofInTag"] = "eof-in-tag";
-    ERR["missingAttributeValue"] = "missing-attribute-value";
-    ERR["missingWhitespaceBetweenAttributes"] = "missing-whitespace-between-attributes";
-    ERR["missingWhitespaceAfterDoctypePublicKeyword"] = "missing-whitespace-after-doctype-public-keyword";
-    ERR["missingWhitespaceBetweenDoctypePublicAndSystemIdentifiers"] = "missing-whitespace-between-doctype-public-and-system-identifiers";
-    ERR["missingWhitespaceAfterDoctypeSystemKeyword"] = "missing-whitespace-after-doctype-system-keyword";
-    ERR["missingQuoteBeforeDoctypePublicIdentifier"] = "missing-quote-before-doctype-public-identifier";
-    ERR["missingQuoteBeforeDoctypeSystemIdentifier"] = "missing-quote-before-doctype-system-identifier";
-    ERR["missingDoctypePublicIdentifier"] = "missing-doctype-public-identifier";
-    ERR["missingDoctypeSystemIdentifier"] = "missing-doctype-system-identifier";
-    ERR["abruptDoctypePublicIdentifier"] = "abrupt-doctype-public-identifier";
-    ERR["abruptDoctypeSystemIdentifier"] = "abrupt-doctype-system-identifier";
-    ERR["cdataInHtmlContent"] = "cdata-in-html-content";
-    ERR["incorrectlyOpenedComment"] = "incorrectly-opened-comment";
-    ERR["eofInScriptHtmlCommentLikeText"] = "eof-in-script-html-comment-like-text";
-    ERR["eofInDoctype"] = "eof-in-doctype";
-    ERR["nestedComment"] = "nested-comment";
-    ERR["abruptClosingOfEmptyComment"] = "abrupt-closing-of-empty-comment";
-    ERR["eofInComment"] = "eof-in-comment";
-    ERR["incorrectlyClosedComment"] = "incorrectly-closed-comment";
-    ERR["eofInCdata"] = "eof-in-cdata";
-    ERR["absenceOfDigitsInNumericCharacterReference"] = "absence-of-digits-in-numeric-character-reference";
-    ERR["nullCharacterReference"] = "null-character-reference";
-    ERR["surrogateCharacterReference"] = "surrogate-character-reference";
-    ERR["characterReferenceOutsideUnicodeRange"] = "character-reference-outside-unicode-range";
-    ERR["controlCharacterReference"] = "control-character-reference";
-    ERR["noncharacterCharacterReference"] = "noncharacter-character-reference";
-    ERR["missingWhitespaceBeforeDoctypeName"] = "missing-whitespace-before-doctype-name";
-    ERR["missingDoctypeName"] = "missing-doctype-name";
-    ERR["invalidCharacterSequenceAfterDoctypeName"] = "invalid-character-sequence-after-doctype-name";
-    ERR["duplicateAttribute"] = "duplicate-attribute";
-    ERR["nonConformingDoctype"] = "non-conforming-doctype";
-    ERR["missingDoctype"] = "missing-doctype";
-    ERR["misplacedDoctype"] = "misplaced-doctype";
-    ERR["endTagWithoutMatchingOpenElement"] = "end-tag-without-matching-open-element";
-    ERR["closingOfElementWithOpenChildElements"] = "closing-of-element-with-open-child-elements";
-    ERR["disallowedContentInNoscriptInHead"] = "disallowed-content-in-noscript-in-head";
-    ERR["openElementsLeftAfterEof"] = "open-elements-left-after-eof";
-    ERR["abandonedHeadElementChild"] = "abandoned-head-element-child";
-    ERR["misplacedStartTagForHeadElement"] = "misplaced-start-tag-for-head-element";
-    ERR["nestedNoscriptInHead"] = "nested-noscript-in-head";
-    ERR["eofInElementThatCanContainOnlyText"] = "eof-in-element-that-can-contain-only-text";
-  })(ERR || (ERR = {}));
-  DEFAULT_BUFFER_WATERLINE = 1 << 16;
-  (function(TokenType) {
-    TokenType[TokenType["CHARACTER"] = 0] = "CHARACTER";
-    TokenType[TokenType["NULL_CHARACTER"] = 1] = "NULL_CHARACTER";
-    TokenType[TokenType["WHITESPACE_CHARACTER"] = 2] = "WHITESPACE_CHARACTER";
-    TokenType[TokenType["START_TAG"] = 3] = "START_TAG";
-    TokenType[TokenType["END_TAG"] = 4] = "END_TAG";
-    TokenType[TokenType["COMMENT"] = 5] = "COMMENT";
-    TokenType[TokenType["DOCTYPE"] = 6] = "DOCTYPE";
-    TokenType[TokenType["EOF"] = 7] = "EOF";
-    TokenType[TokenType["HIBERNATION"] = 8] = "HIBERNATION";
-  })(TokenType || (TokenType = {}));
-  CHAR_REMAP = (() => {
-    const remap = new Uint8Array(128);
-    for (let code = 48;code <= 57; code++)
-      remap[code] = code - 47;
-    for (let code = 65;code <= 90; code++)
-      remap[code] = code - 54;
-    for (let code = 97;code <= 122; code++)
-      remap[code] = code - 60;
-    return remap;
-  })();
-  (function(DecodingMode) {
-    DecodingMode[DecodingMode["Legacy"] = 0] = "Legacy";
-    DecodingMode[DecodingMode["Strict"] = 1] = "Strict";
-    DecodingMode[DecodingMode["Attribute"] = 2] = "Attribute";
-  })(DecodingMode || (DecodingMode = {}));
-  (function(NS) {
-    NS["HTML"] = "http://www.w3.org/1999/xhtml";
-    NS["MATHML"] = "http://www.w3.org/1998/Math/MathML";
-    NS["SVG"] = "http://www.w3.org/2000/svg";
-    NS["XLINK"] = "http://www.w3.org/1999/xlink";
-    NS["XML"] = "http://www.w3.org/XML/1998/namespace";
-    NS["XMLNS"] = "http://www.w3.org/2000/xmlns/";
-  })(NS || (NS = {}));
-  (function(ATTRS) {
-    ATTRS["TYPE"] = "type";
-    ATTRS["ACTION"] = "action";
-    ATTRS["ENCODING"] = "encoding";
-    ATTRS["PROMPT"] = "prompt";
-    ATTRS["NAME"] = "name";
-    ATTRS["COLOR"] = "color";
-    ATTRS["FACE"] = "face";
-    ATTRS["SIZE"] = "size";
-  })(ATTRS || (ATTRS = {}));
-  (function(DOCUMENT_MODE) {
-    DOCUMENT_MODE["NO_QUIRKS"] = "no-quirks";
-    DOCUMENT_MODE["QUIRKS"] = "quirks";
-    DOCUMENT_MODE["LIMITED_QUIRKS"] = "limited-quirks";
-  })(DOCUMENT_MODE || (DOCUMENT_MODE = {}));
-  (function(TAG_NAMES) {
-    TAG_NAMES["A"] = "a";
-    TAG_NAMES["ADDRESS"] = "address";
-    TAG_NAMES["ANNOTATION_XML"] = "annotation-xml";
-    TAG_NAMES["APPLET"] = "applet";
-    TAG_NAMES["AREA"] = "area";
-    TAG_NAMES["ARTICLE"] = "article";
-    TAG_NAMES["ASIDE"] = "aside";
-    TAG_NAMES["B"] = "b";
-    TAG_NAMES["BASE"] = "base";
-    TAG_NAMES["BASEFONT"] = "basefont";
-    TAG_NAMES["BGSOUND"] = "bgsound";
-    TAG_NAMES["BIG"] = "big";
-    TAG_NAMES["BLOCKQUOTE"] = "blockquote";
-    TAG_NAMES["BODY"] = "body";
-    TAG_NAMES["BR"] = "br";
-    TAG_NAMES["BUTTON"] = "button";
-    TAG_NAMES["CAPTION"] = "caption";
-    TAG_NAMES["CENTER"] = "center";
-    TAG_NAMES["CODE"] = "code";
-    TAG_NAMES["COL"] = "col";
-    TAG_NAMES["COLGROUP"] = "colgroup";
-    TAG_NAMES["DD"] = "dd";
-    TAG_NAMES["DESC"] = "desc";
-    TAG_NAMES["DETAILS"] = "details";
-    TAG_NAMES["DIALOG"] = "dialog";
-    TAG_NAMES["DIR"] = "dir";
-    TAG_NAMES["DIV"] = "div";
-    TAG_NAMES["DL"] = "dl";
-    TAG_NAMES["DT"] = "dt";
-    TAG_NAMES["EM"] = "em";
-    TAG_NAMES["EMBED"] = "embed";
-    TAG_NAMES["FIELDSET"] = "fieldset";
-    TAG_NAMES["FIGCAPTION"] = "figcaption";
-    TAG_NAMES["FIGURE"] = "figure";
-    TAG_NAMES["FONT"] = "font";
-    TAG_NAMES["FOOTER"] = "footer";
-    TAG_NAMES["FOREIGN_OBJECT"] = "foreignObject";
-    TAG_NAMES["FORM"] = "form";
-    TAG_NAMES["FRAME"] = "frame";
-    TAG_NAMES["FRAMESET"] = "frameset";
-    TAG_NAMES["H1"] = "h1";
-    TAG_NAMES["H2"] = "h2";
-    TAG_NAMES["H3"] = "h3";
-    TAG_NAMES["H4"] = "h4";
-    TAG_NAMES["H5"] = "h5";
-    TAG_NAMES["H6"] = "h6";
-    TAG_NAMES["HEAD"] = "head";
-    TAG_NAMES["HEADER"] = "header";
-    TAG_NAMES["HGROUP"] = "hgroup";
-    TAG_NAMES["HR"] = "hr";
-    TAG_NAMES["HTML"] = "html";
-    TAG_NAMES["I"] = "i";
-    TAG_NAMES["IMG"] = "img";
-    TAG_NAMES["IMAGE"] = "image";
-    TAG_NAMES["INPUT"] = "input";
-    TAG_NAMES["IFRAME"] = "iframe";
-    TAG_NAMES["KEYGEN"] = "keygen";
-    TAG_NAMES["LABEL"] = "label";
-    TAG_NAMES["LI"] = "li";
-    TAG_NAMES["LINK"] = "link";
-    TAG_NAMES["LISTING"] = "listing";
-    TAG_NAMES["MAIN"] = "main";
-    TAG_NAMES["MALIGNMARK"] = "malignmark";
-    TAG_NAMES["MARQUEE"] = "marquee";
-    TAG_NAMES["MATH"] = "math";
-    TAG_NAMES["MENU"] = "menu";
-    TAG_NAMES["META"] = "meta";
-    TAG_NAMES["MGLYPH"] = "mglyph";
-    TAG_NAMES["MI"] = "mi";
-    TAG_NAMES["MO"] = "mo";
-    TAG_NAMES["MN"] = "mn";
-    TAG_NAMES["MS"] = "ms";
-    TAG_NAMES["MTEXT"] = "mtext";
-    TAG_NAMES["NAV"] = "nav";
-    TAG_NAMES["NOBR"] = "nobr";
-    TAG_NAMES["NOFRAMES"] = "noframes";
-    TAG_NAMES["NOEMBED"] = "noembed";
-    TAG_NAMES["NOSCRIPT"] = "noscript";
-    TAG_NAMES["OBJECT"] = "object";
-    TAG_NAMES["OL"] = "ol";
-    TAG_NAMES["OPTGROUP"] = "optgroup";
-    TAG_NAMES["OPTION"] = "option";
-    TAG_NAMES["P"] = "p";
-    TAG_NAMES["PARAM"] = "param";
-    TAG_NAMES["PLAINTEXT"] = "plaintext";
-    TAG_NAMES["PRE"] = "pre";
-    TAG_NAMES["RB"] = "rb";
-    TAG_NAMES["RP"] = "rp";
-    TAG_NAMES["RT"] = "rt";
-    TAG_NAMES["RTC"] = "rtc";
-    TAG_NAMES["RUBY"] = "ruby";
-    TAG_NAMES["S"] = "s";
-    TAG_NAMES["SCRIPT"] = "script";
-    TAG_NAMES["SEARCH"] = "search";
-    TAG_NAMES["SECTION"] = "section";
-    TAG_NAMES["SELECT"] = "select";
-    TAG_NAMES["SOURCE"] = "source";
-    TAG_NAMES["SMALL"] = "small";
-    TAG_NAMES["SPAN"] = "span";
-    TAG_NAMES["STRIKE"] = "strike";
-    TAG_NAMES["STRONG"] = "strong";
-    TAG_NAMES["STYLE"] = "style";
-    TAG_NAMES["SUB"] = "sub";
-    TAG_NAMES["SUMMARY"] = "summary";
-    TAG_NAMES["SUP"] = "sup";
-    TAG_NAMES["TABLE"] = "table";
-    TAG_NAMES["TBODY"] = "tbody";
-    TAG_NAMES["TEMPLATE"] = "template";
-    TAG_NAMES["TEXTAREA"] = "textarea";
-    TAG_NAMES["TFOOT"] = "tfoot";
-    TAG_NAMES["TD"] = "td";
-    TAG_NAMES["TH"] = "th";
-    TAG_NAMES["THEAD"] = "thead";
-    TAG_NAMES["TITLE"] = "title";
-    TAG_NAMES["TR"] = "tr";
-    TAG_NAMES["TRACK"] = "track";
-    TAG_NAMES["TT"] = "tt";
-    TAG_NAMES["U"] = "u";
-    TAG_NAMES["UL"] = "ul";
-    TAG_NAMES["SVG"] = "svg";
-    TAG_NAMES["VAR"] = "var";
-    TAG_NAMES["WBR"] = "wbr";
-    TAG_NAMES["XMP"] = "xmp";
-  })(TAG_NAMES || (TAG_NAMES = {}));
-  (function(TAG_ID) {
-    TAG_ID[TAG_ID["UNKNOWN"] = 0] = "UNKNOWN";
-    TAG_ID[TAG_ID["A"] = 1] = "A";
-    TAG_ID[TAG_ID["ADDRESS"] = 2] = "ADDRESS";
-    TAG_ID[TAG_ID["ANNOTATION_XML"] = 3] = "ANNOTATION_XML";
-    TAG_ID[TAG_ID["APPLET"] = 4] = "APPLET";
-    TAG_ID[TAG_ID["AREA"] = 5] = "AREA";
-    TAG_ID[TAG_ID["ARTICLE"] = 6] = "ARTICLE";
-    TAG_ID[TAG_ID["ASIDE"] = 7] = "ASIDE";
-    TAG_ID[TAG_ID["B"] = 8] = "B";
-    TAG_ID[TAG_ID["BASE"] = 9] = "BASE";
-    TAG_ID[TAG_ID["BASEFONT"] = 10] = "BASEFONT";
-    TAG_ID[TAG_ID["BGSOUND"] = 11] = "BGSOUND";
-    TAG_ID[TAG_ID["BIG"] = 12] = "BIG";
-    TAG_ID[TAG_ID["BLOCKQUOTE"] = 13] = "BLOCKQUOTE";
-    TAG_ID[TAG_ID["BODY"] = 14] = "BODY";
-    TAG_ID[TAG_ID["BR"] = 15] = "BR";
-    TAG_ID[TAG_ID["BUTTON"] = 16] = "BUTTON";
-    TAG_ID[TAG_ID["CAPTION"] = 17] = "CAPTION";
-    TAG_ID[TAG_ID["CENTER"] = 18] = "CENTER";
-    TAG_ID[TAG_ID["CODE"] = 19] = "CODE";
-    TAG_ID[TAG_ID["COL"] = 20] = "COL";
-    TAG_ID[TAG_ID["COLGROUP"] = 21] = "COLGROUP";
-    TAG_ID[TAG_ID["DD"] = 22] = "DD";
-    TAG_ID[TAG_ID["DESC"] = 23] = "DESC";
-    TAG_ID[TAG_ID["DETAILS"] = 24] = "DETAILS";
-    TAG_ID[TAG_ID["DIALOG"] = 25] = "DIALOG";
-    TAG_ID[TAG_ID["DIR"] = 26] = "DIR";
-    TAG_ID[TAG_ID["DIV"] = 27] = "DIV";
-    TAG_ID[TAG_ID["DL"] = 28] = "DL";
-    TAG_ID[TAG_ID["DT"] = 29] = "DT";
-    TAG_ID[TAG_ID["EM"] = 30] = "EM";
-    TAG_ID[TAG_ID["EMBED"] = 31] = "EMBED";
-    TAG_ID[TAG_ID["FIELDSET"] = 32] = "FIELDSET";
-    TAG_ID[TAG_ID["FIGCAPTION"] = 33] = "FIGCAPTION";
-    TAG_ID[TAG_ID["FIGURE"] = 34] = "FIGURE";
-    TAG_ID[TAG_ID["FONT"] = 35] = "FONT";
-    TAG_ID[TAG_ID["FOOTER"] = 36] = "FOOTER";
-    TAG_ID[TAG_ID["FOREIGN_OBJECT"] = 37] = "FOREIGN_OBJECT";
-    TAG_ID[TAG_ID["FORM"] = 38] = "FORM";
-    TAG_ID[TAG_ID["FRAME"] = 39] = "FRAME";
-    TAG_ID[TAG_ID["FRAMESET"] = 40] = "FRAMESET";
-    TAG_ID[TAG_ID["H1"] = 41] = "H1";
-    TAG_ID[TAG_ID["H2"] = 42] = "H2";
-    TAG_ID[TAG_ID["H3"] = 43] = "H3";
-    TAG_ID[TAG_ID["H4"] = 44] = "H4";
-    TAG_ID[TAG_ID["H5"] = 45] = "H5";
-    TAG_ID[TAG_ID["H6"] = 46] = "H6";
-    TAG_ID[TAG_ID["HEAD"] = 47] = "HEAD";
-    TAG_ID[TAG_ID["HEADER"] = 48] = "HEADER";
-    TAG_ID[TAG_ID["HGROUP"] = 49] = "HGROUP";
-    TAG_ID[TAG_ID["HR"] = 50] = "HR";
-    TAG_ID[TAG_ID["HTML"] = 51] = "HTML";
-    TAG_ID[TAG_ID["I"] = 52] = "I";
-    TAG_ID[TAG_ID["IMG"] = 53] = "IMG";
-    TAG_ID[TAG_ID["IMAGE"] = 54] = "IMAGE";
-    TAG_ID[TAG_ID["INPUT"] = 55] = "INPUT";
-    TAG_ID[TAG_ID["IFRAME"] = 56] = "IFRAME";
-    TAG_ID[TAG_ID["KEYGEN"] = 57] = "KEYGEN";
-    TAG_ID[TAG_ID["LABEL"] = 58] = "LABEL";
-    TAG_ID[TAG_ID["LI"] = 59] = "LI";
-    TAG_ID[TAG_ID["LINK"] = 60] = "LINK";
-    TAG_ID[TAG_ID["LISTING"] = 61] = "LISTING";
-    TAG_ID[TAG_ID["MAIN"] = 62] = "MAIN";
-    TAG_ID[TAG_ID["MALIGNMARK"] = 63] = "MALIGNMARK";
-    TAG_ID[TAG_ID["MARQUEE"] = 64] = "MARQUEE";
-    TAG_ID[TAG_ID["MATH"] = 65] = "MATH";
-    TAG_ID[TAG_ID["MENU"] = 66] = "MENU";
-    TAG_ID[TAG_ID["META"] = 67] = "META";
-    TAG_ID[TAG_ID["MGLYPH"] = 68] = "MGLYPH";
-    TAG_ID[TAG_ID["MI"] = 69] = "MI";
-    TAG_ID[TAG_ID["MO"] = 70] = "MO";
-    TAG_ID[TAG_ID["MN"] = 71] = "MN";
-    TAG_ID[TAG_ID["MS"] = 72] = "MS";
-    TAG_ID[TAG_ID["MTEXT"] = 73] = "MTEXT";
-    TAG_ID[TAG_ID["NAV"] = 74] = "NAV";
-    TAG_ID[TAG_ID["NOBR"] = 75] = "NOBR";
-    TAG_ID[TAG_ID["NOFRAMES"] = 76] = "NOFRAMES";
-    TAG_ID[TAG_ID["NOEMBED"] = 77] = "NOEMBED";
-    TAG_ID[TAG_ID["NOSCRIPT"] = 78] = "NOSCRIPT";
-    TAG_ID[TAG_ID["OBJECT"] = 79] = "OBJECT";
-    TAG_ID[TAG_ID["OL"] = 80] = "OL";
-    TAG_ID[TAG_ID["OPTGROUP"] = 81] = "OPTGROUP";
-    TAG_ID[TAG_ID["OPTION"] = 82] = "OPTION";
-    TAG_ID[TAG_ID["P"] = 83] = "P";
-    TAG_ID[TAG_ID["PARAM"] = 84] = "PARAM";
-    TAG_ID[TAG_ID["PLAINTEXT"] = 85] = "PLAINTEXT";
-    TAG_ID[TAG_ID["PRE"] = 86] = "PRE";
-    TAG_ID[TAG_ID["RB"] = 87] = "RB";
-    TAG_ID[TAG_ID["RP"] = 88] = "RP";
-    TAG_ID[TAG_ID["RT"] = 89] = "RT";
-    TAG_ID[TAG_ID["RTC"] = 90] = "RTC";
-    TAG_ID[TAG_ID["RUBY"] = 91] = "RUBY";
-    TAG_ID[TAG_ID["S"] = 92] = "S";
-    TAG_ID[TAG_ID["SCRIPT"] = 93] = "SCRIPT";
-    TAG_ID[TAG_ID["SEARCH"] = 94] = "SEARCH";
-    TAG_ID[TAG_ID["SECTION"] = 95] = "SECTION";
-    TAG_ID[TAG_ID["SELECT"] = 96] = "SELECT";
-    TAG_ID[TAG_ID["SOURCE"] = 97] = "SOURCE";
-    TAG_ID[TAG_ID["SMALL"] = 98] = "SMALL";
-    TAG_ID[TAG_ID["SPAN"] = 99] = "SPAN";
-    TAG_ID[TAG_ID["STRIKE"] = 100] = "STRIKE";
-    TAG_ID[TAG_ID["STRONG"] = 101] = "STRONG";
-    TAG_ID[TAG_ID["STYLE"] = 102] = "STYLE";
-    TAG_ID[TAG_ID["SUB"] = 103] = "SUB";
-    TAG_ID[TAG_ID["SUMMARY"] = 104] = "SUMMARY";
-    TAG_ID[TAG_ID["SUP"] = 105] = "SUP";
-    TAG_ID[TAG_ID["TABLE"] = 106] = "TABLE";
-    TAG_ID[TAG_ID["TBODY"] = 107] = "TBODY";
-    TAG_ID[TAG_ID["TEMPLATE"] = 108] = "TEMPLATE";
-    TAG_ID[TAG_ID["TEXTAREA"] = 109] = "TEXTAREA";
-    TAG_ID[TAG_ID["TFOOT"] = 110] = "TFOOT";
-    TAG_ID[TAG_ID["TD"] = 111] = "TD";
-    TAG_ID[TAG_ID["TH"] = 112] = "TH";
-    TAG_ID[TAG_ID["THEAD"] = 113] = "THEAD";
-    TAG_ID[TAG_ID["TITLE"] = 114] = "TITLE";
-    TAG_ID[TAG_ID["TR"] = 115] = "TR";
-    TAG_ID[TAG_ID["TRACK"] = 116] = "TRACK";
-    TAG_ID[TAG_ID["TT"] = 117] = "TT";
-    TAG_ID[TAG_ID["U"] = 118] = "U";
-    TAG_ID[TAG_ID["UL"] = 119] = "UL";
-    TAG_ID[TAG_ID["SVG"] = 120] = "SVG";
-    TAG_ID[TAG_ID["VAR"] = 121] = "VAR";
-    TAG_ID[TAG_ID["WBR"] = 122] = "WBR";
-    TAG_ID[TAG_ID["XMP"] = 123] = "XMP";
-  })(TAG_ID || (TAG_ID = {}));
-  TAG_NAME_TO_ID = new Map([
-    [TAG_NAMES.A, TAG_ID.A],
-    [TAG_NAMES.ADDRESS, TAG_ID.ADDRESS],
-    [TAG_NAMES.ANNOTATION_XML, TAG_ID.ANNOTATION_XML],
-    [TAG_NAMES.APPLET, TAG_ID.APPLET],
-    [TAG_NAMES.AREA, TAG_ID.AREA],
-    [TAG_NAMES.ARTICLE, TAG_ID.ARTICLE],
-    [TAG_NAMES.ASIDE, TAG_ID.ASIDE],
-    [TAG_NAMES.B, TAG_ID.B],
-    [TAG_NAMES.BASE, TAG_ID.BASE],
-    [TAG_NAMES.BASEFONT, TAG_ID.BASEFONT],
-    [TAG_NAMES.BGSOUND, TAG_ID.BGSOUND],
-    [TAG_NAMES.BIG, TAG_ID.BIG],
-    [TAG_NAMES.BLOCKQUOTE, TAG_ID.BLOCKQUOTE],
-    [TAG_NAMES.BODY, TAG_ID.BODY],
-    [TAG_NAMES.BR, TAG_ID.BR],
-    [TAG_NAMES.BUTTON, TAG_ID.BUTTON],
-    [TAG_NAMES.CAPTION, TAG_ID.CAPTION],
-    [TAG_NAMES.CENTER, TAG_ID.CENTER],
-    [TAG_NAMES.CODE, TAG_ID.CODE],
-    [TAG_NAMES.COL, TAG_ID.COL],
-    [TAG_NAMES.COLGROUP, TAG_ID.COLGROUP],
-    [TAG_NAMES.DD, TAG_ID.DD],
-    [TAG_NAMES.DESC, TAG_ID.DESC],
-    [TAG_NAMES.DETAILS, TAG_ID.DETAILS],
-    [TAG_NAMES.DIALOG, TAG_ID.DIALOG],
-    [TAG_NAMES.DIR, TAG_ID.DIR],
-    [TAG_NAMES.DIV, TAG_ID.DIV],
-    [TAG_NAMES.DL, TAG_ID.DL],
-    [TAG_NAMES.DT, TAG_ID.DT],
-    [TAG_NAMES.EM, TAG_ID.EM],
-    [TAG_NAMES.EMBED, TAG_ID.EMBED],
-    [TAG_NAMES.FIELDSET, TAG_ID.FIELDSET],
-    [TAG_NAMES.FIGCAPTION, TAG_ID.FIGCAPTION],
-    [TAG_NAMES.FIGURE, TAG_ID.FIGURE],
-    [TAG_NAMES.FONT, TAG_ID.FONT],
-    [TAG_NAMES.FOOTER, TAG_ID.FOOTER],
-    [TAG_NAMES.FOREIGN_OBJECT, TAG_ID.FOREIGN_OBJECT],
-    [TAG_NAMES.FORM, TAG_ID.FORM],
-    [TAG_NAMES.FRAME, TAG_ID.FRAME],
-    [TAG_NAMES.FRAMESET, TAG_ID.FRAMESET],
-    [TAG_NAMES.H1, TAG_ID.H1],
-    [TAG_NAMES.H2, TAG_ID.H2],
-    [TAG_NAMES.H3, TAG_ID.H3],
-    [TAG_NAMES.H4, TAG_ID.H4],
-    [TAG_NAMES.H5, TAG_ID.H5],
-    [TAG_NAMES.H6, TAG_ID.H6],
-    [TAG_NAMES.HEAD, TAG_ID.HEAD],
-    [TAG_NAMES.HEADER, TAG_ID.HEADER],
-    [TAG_NAMES.HGROUP, TAG_ID.HGROUP],
-    [TAG_NAMES.HR, TAG_ID.HR],
-    [TAG_NAMES.HTML, TAG_ID.HTML],
-    [TAG_NAMES.I, TAG_ID.I],
-    [TAG_NAMES.IMG, TAG_ID.IMG],
-    [TAG_NAMES.IMAGE, TAG_ID.IMAGE],
-    [TAG_NAMES.INPUT, TAG_ID.INPUT],
-    [TAG_NAMES.IFRAME, TAG_ID.IFRAME],
-    [TAG_NAMES.KEYGEN, TAG_ID.KEYGEN],
-    [TAG_NAMES.LABEL, TAG_ID.LABEL],
-    [TAG_NAMES.LI, TAG_ID.LI],
-    [TAG_NAMES.LINK, TAG_ID.LINK],
-    [TAG_NAMES.LISTING, TAG_ID.LISTING],
-    [TAG_NAMES.MAIN, TAG_ID.MAIN],
-    [TAG_NAMES.MALIGNMARK, TAG_ID.MALIGNMARK],
-    [TAG_NAMES.MARQUEE, TAG_ID.MARQUEE],
-    [TAG_NAMES.MATH, TAG_ID.MATH],
-    [TAG_NAMES.MENU, TAG_ID.MENU],
-    [TAG_NAMES.META, TAG_ID.META],
-    [TAG_NAMES.MGLYPH, TAG_ID.MGLYPH],
-    [TAG_NAMES.MI, TAG_ID.MI],
-    [TAG_NAMES.MO, TAG_ID.MO],
-    [TAG_NAMES.MN, TAG_ID.MN],
-    [TAG_NAMES.MS, TAG_ID.MS],
-    [TAG_NAMES.MTEXT, TAG_ID.MTEXT],
-    [TAG_NAMES.NAV, TAG_ID.NAV],
-    [TAG_NAMES.NOBR, TAG_ID.NOBR],
-    [TAG_NAMES.NOFRAMES, TAG_ID.NOFRAMES],
-    [TAG_NAMES.NOEMBED, TAG_ID.NOEMBED],
-    [TAG_NAMES.NOSCRIPT, TAG_ID.NOSCRIPT],
-    [TAG_NAMES.OBJECT, TAG_ID.OBJECT],
-    [TAG_NAMES.OL, TAG_ID.OL],
-    [TAG_NAMES.OPTGROUP, TAG_ID.OPTGROUP],
-    [TAG_NAMES.OPTION, TAG_ID.OPTION],
-    [TAG_NAMES.P, TAG_ID.P],
-    [TAG_NAMES.PARAM, TAG_ID.PARAM],
-    [TAG_NAMES.PLAINTEXT, TAG_ID.PLAINTEXT],
-    [TAG_NAMES.PRE, TAG_ID.PRE],
-    [TAG_NAMES.RB, TAG_ID.RB],
-    [TAG_NAMES.RP, TAG_ID.RP],
-    [TAG_NAMES.RT, TAG_ID.RT],
-    [TAG_NAMES.RTC, TAG_ID.RTC],
-    [TAG_NAMES.RUBY, TAG_ID.RUBY],
-    [TAG_NAMES.S, TAG_ID.S],
-    [TAG_NAMES.SCRIPT, TAG_ID.SCRIPT],
-    [TAG_NAMES.SEARCH, TAG_ID.SEARCH],
-    [TAG_NAMES.SECTION, TAG_ID.SECTION],
-    [TAG_NAMES.SELECT, TAG_ID.SELECT],
-    [TAG_NAMES.SOURCE, TAG_ID.SOURCE],
-    [TAG_NAMES.SMALL, TAG_ID.SMALL],
-    [TAG_NAMES.SPAN, TAG_ID.SPAN],
-    [TAG_NAMES.STRIKE, TAG_ID.STRIKE],
-    [TAG_NAMES.STRONG, TAG_ID.STRONG],
-    [TAG_NAMES.STYLE, TAG_ID.STYLE],
-    [TAG_NAMES.SUB, TAG_ID.SUB],
-    [TAG_NAMES.SUMMARY, TAG_ID.SUMMARY],
-    [TAG_NAMES.SUP, TAG_ID.SUP],
-    [TAG_NAMES.TABLE, TAG_ID.TABLE],
-    [TAG_NAMES.TBODY, TAG_ID.TBODY],
-    [TAG_NAMES.TEMPLATE, TAG_ID.TEMPLATE],
-    [TAG_NAMES.TEXTAREA, TAG_ID.TEXTAREA],
-    [TAG_NAMES.TFOOT, TAG_ID.TFOOT],
-    [TAG_NAMES.TD, TAG_ID.TD],
-    [TAG_NAMES.TH, TAG_ID.TH],
-    [TAG_NAMES.THEAD, TAG_ID.THEAD],
-    [TAG_NAMES.TITLE, TAG_ID.TITLE],
-    [TAG_NAMES.TR, TAG_ID.TR],
-    [TAG_NAMES.TRACK, TAG_ID.TRACK],
-    [TAG_NAMES.TT, TAG_ID.TT],
-    [TAG_NAMES.U, TAG_ID.U],
-    [TAG_NAMES.UL, TAG_ID.UL],
-    [TAG_NAMES.SVG, TAG_ID.SVG],
-    [TAG_NAMES.VAR, TAG_ID.VAR],
-    [TAG_NAMES.WBR, TAG_ID.WBR],
-    [TAG_NAMES.XMP, TAG_ID.XMP]
-  ]);
-  $ = TAG_ID;
-  SPECIAL_ELEMENTS = {
-    [NS.HTML]: new Set([
-      $.ADDRESS,
-      $.APPLET,
-      $.AREA,
-      $.ARTICLE,
-      $.ASIDE,
-      $.BASE,
-      $.BASEFONT,
-      $.BGSOUND,
-      $.BLOCKQUOTE,
-      $.BODY,
-      $.BR,
-      $.BUTTON,
-      $.CAPTION,
-      $.CENTER,
-      $.COL,
-      $.COLGROUP,
-      $.DD,
-      $.DETAILS,
-      $.DIR,
-      $.DIV,
-      $.DL,
-      $.DT,
-      $.EMBED,
-      $.FIELDSET,
-      $.FIGCAPTION,
-      $.FIGURE,
-      $.FOOTER,
-      $.FORM,
-      $.FRAME,
-      $.FRAMESET,
-      $.H1,
-      $.H2,
-      $.H3,
-      $.H4,
-      $.H5,
-      $.H6,
-      $.HEAD,
-      $.HEADER,
-      $.HGROUP,
-      $.HR,
-      $.HTML,
-      $.IFRAME,
-      $.IMG,
-      $.INPUT,
-      $.LI,
-      $.LINK,
-      $.LISTING,
-      $.MAIN,
-      $.MARQUEE,
-      $.MENU,
-      $.META,
-      $.NAV,
-      $.NOEMBED,
-      $.NOFRAMES,
-      $.NOSCRIPT,
-      $.OBJECT,
-      $.OL,
-      $.P,
-      $.PARAM,
-      $.PLAINTEXT,
-      $.PRE,
-      $.SCRIPT,
-      $.SECTION,
-      $.SELECT,
-      $.SOURCE,
-      $.STYLE,
-      $.SUMMARY,
-      $.TABLE,
-      $.TBODY,
-      $.TD,
-      $.TEMPLATE,
-      $.TEXTAREA,
-      $.TFOOT,
-      $.TH,
-      $.THEAD,
-      $.TITLE,
-      $.TR,
-      $.TRACK,
-      $.UL,
-      $.WBR,
-      $.XMP
-    ]),
-    [NS.MATHML]: new Set([$.MI, $.MO, $.MN, $.MS, $.MTEXT, $.ANNOTATION_XML]),
-    [NS.SVG]: new Set([$.TITLE, $.FOREIGN_OBJECT, $.DESC]),
-    [NS.XLINK]: new Set,
-    [NS.XML]: new Set,
-    [NS.XMLNS]: new Set
+  COLLABORATION_MOVE_TABLES = ["issue_moves"];
+  COLLABORATION_V6_TABLES = [...COLLABORATION_V7_TABLES, COLLABORATION_ROADMAP_TABLE];
+  COLLABORATION_V3_TABLES = COLLABORATION_V6_TABLES.filter((table) => !COLLABORATION_MOVE_TABLES.includes(table));
+  COLLABORATION_V2_TABLES = COLLABORATION_V3_TABLES.filter((table) => !COLLABORATION_OUTBOX_TABLES.includes(table));
+  COLLABORATION_V1_TABLES = COLLABORATION_V6_TABLES.filter((table) => !COLLABORATION_REMOTE_TABLES.includes(table) && !COLLABORATION_OUTBOX_TABLES.includes(table) && !COLLABORATION_MOVE_TABLES.includes(table));
+  COLLABORATION_CUTOVER_TABLES2 = [
+    "projects",
+    "project_milestones",
+    "issues",
+    "occurrences",
+    "relations",
+    "provenance",
+    "issue_transitions",
+    "issue_project_moves",
+    "issue_sync_state",
+    "sync_cursor",
+    "sync_runs",
+    "project_bindings",
+    "issue_counter"
+  ];
+  COLLABORATION_SOURCE_DROP_TABLES2 = [
+    ...COLLABORATION_CUTOVER_TABLES2.slice(1, 2),
+    COLLABORATION_ROADMAP_TABLE,
+    ...COLLABORATION_CUTOVER_TABLES2.slice(2)
+  ];
+  PASS_THROUGH_STORE_CODES = {
+    "store.busy": true,
+    "store.schema-unsupported": true,
+    "store.runtime-unsupported": true
   };
-  NUMBERED_HEADERS = new Set([$.H1, $.H2, $.H3, $.H4, $.H5, $.H6]);
-  UNESCAPED_TEXT = new Set([
-    TAG_NAMES.STYLE,
-    TAG_NAMES.SCRIPT,
-    TAG_NAMES.XMP,
-    TAG_NAMES.IFRAME,
-    TAG_NAMES.NOEMBED,
-    TAG_NAMES.NOFRAMES,
-    TAG_NAMES.PLAINTEXT
-  ]);
-  (function(State) {
-    State[State["DATA"] = 0] = "DATA";
-    State[State["RCDATA"] = 1] = "RCDATA";
-    State[State["RAWTEXT"] = 2] = "RAWTEXT";
-    State[State["SCRIPT_DATA"] = 3] = "SCRIPT_DATA";
-    State[State["PLAINTEXT"] = 4] = "PLAINTEXT";
-    State[State["TAG_OPEN"] = 5] = "TAG_OPEN";
-    State[State["END_TAG_OPEN"] = 6] = "END_TAG_OPEN";
-    State[State["TAG_NAME"] = 7] = "TAG_NAME";
-    State[State["RCDATA_LESS_THAN_SIGN"] = 8] = "RCDATA_LESS_THAN_SIGN";
-    State[State["RCDATA_END_TAG_OPEN"] = 9] = "RCDATA_END_TAG_OPEN";
-    State[State["RCDATA_END_TAG_NAME"] = 10] = "RCDATA_END_TAG_NAME";
-    State[State["RAWTEXT_LESS_THAN_SIGN"] = 11] = "RAWTEXT_LESS_THAN_SIGN";
-    State[State["RAWTEXT_END_TAG_OPEN"] = 12] = "RAWTEXT_END_TAG_OPEN";
-    State[State["RAWTEXT_END_TAG_NAME"] = 13] = "RAWTEXT_END_TAG_NAME";
-    State[State["SCRIPT_DATA_LESS_THAN_SIGN"] = 14] = "SCRIPT_DATA_LESS_THAN_SIGN";
-    State[State["SCRIPT_DATA_END_TAG_OPEN"] = 15] = "SCRIPT_DATA_END_TAG_OPEN";
-    State[State["SCRIPT_DATA_END_TAG_NAME"] = 16] = "SCRIPT_DATA_END_TAG_NAME";
-    State[State["SCRIPT_DATA_ESCAPE_START"] = 17] = "SCRIPT_DATA_ESCAPE_START";
-    State[State["SCRIPT_DATA_ESCAPE_START_DASH"] = 18] = "SCRIPT_DATA_ESCAPE_START_DASH";
-    State[State["SCRIPT_DATA_ESCAPED"] = 19] = "SCRIPT_DATA_ESCAPED";
-    State[State["SCRIPT_DATA_ESCAPED_DASH"] = 20] = "SCRIPT_DATA_ESCAPED_DASH";
-    State[State["SCRIPT_DATA_ESCAPED_DASH_DASH"] = 21] = "SCRIPT_DATA_ESCAPED_DASH_DASH";
-    State[State["SCRIPT_DATA_ESCAPED_LESS_THAN_SIGN"] = 22] = "SCRIPT_DATA_ESCAPED_LESS_THAN_SIGN";
-    State[State["SCRIPT_DATA_ESCAPED_END_TAG_OPEN"] = 23] = "SCRIPT_DATA_ESCAPED_END_TAG_OPEN";
-    State[State["SCRIPT_DATA_ESCAPED_END_TAG_NAME"] = 24] = "SCRIPT_DATA_ESCAPED_END_TAG_NAME";
-    State[State["SCRIPT_DATA_DOUBLE_ESCAPE_START"] = 25] = "SCRIPT_DATA_DOUBLE_ESCAPE_START";
-    State[State["SCRIPT_DATA_DOUBLE_ESCAPED"] = 26] = "SCRIPT_DATA_DOUBLE_ESCAPED";
-    State[State["SCRIPT_DATA_DOUBLE_ESCAPED_DASH"] = 27] = "SCRIPT_DATA_DOUBLE_ESCAPED_DASH";
-    State[State["SCRIPT_DATA_DOUBLE_ESCAPED_DASH_DASH"] = 28] = "SCRIPT_DATA_DOUBLE_ESCAPED_DASH_DASH";
-    State[State["SCRIPT_DATA_DOUBLE_ESCAPED_LESS_THAN_SIGN"] = 29] = "SCRIPT_DATA_DOUBLE_ESCAPED_LESS_THAN_SIGN";
-    State[State["SCRIPT_DATA_DOUBLE_ESCAPE_END"] = 30] = "SCRIPT_DATA_DOUBLE_ESCAPE_END";
-    State[State["BEFORE_ATTRIBUTE_NAME"] = 31] = "BEFORE_ATTRIBUTE_NAME";
-    State[State["ATTRIBUTE_NAME"] = 32] = "ATTRIBUTE_NAME";
-    State[State["AFTER_ATTRIBUTE_NAME"] = 33] = "AFTER_ATTRIBUTE_NAME";
-    State[State["BEFORE_ATTRIBUTE_VALUE"] = 34] = "BEFORE_ATTRIBUTE_VALUE";
-    State[State["ATTRIBUTE_VALUE_DOUBLE_QUOTED"] = 35] = "ATTRIBUTE_VALUE_DOUBLE_QUOTED";
-    State[State["ATTRIBUTE_VALUE_SINGLE_QUOTED"] = 36] = "ATTRIBUTE_VALUE_SINGLE_QUOTED";
-    State[State["ATTRIBUTE_VALUE_UNQUOTED"] = 37] = "ATTRIBUTE_VALUE_UNQUOTED";
-    State[State["AFTER_ATTRIBUTE_VALUE_QUOTED"] = 38] = "AFTER_ATTRIBUTE_VALUE_QUOTED";
-    State[State["SELF_CLOSING_START_TAG"] = 39] = "SELF_CLOSING_START_TAG";
-    State[State["BOGUS_COMMENT"] = 40] = "BOGUS_COMMENT";
-    State[State["MARKUP_DECLARATION_OPEN"] = 41] = "MARKUP_DECLARATION_OPEN";
-    State[State["COMMENT_START"] = 42] = "COMMENT_START";
-    State[State["COMMENT_START_DASH"] = 43] = "COMMENT_START_DASH";
-    State[State["COMMENT"] = 44] = "COMMENT";
-    State[State["COMMENT_LESS_THAN_SIGN"] = 45] = "COMMENT_LESS_THAN_SIGN";
-    State[State["COMMENT_LESS_THAN_SIGN_BANG"] = 46] = "COMMENT_LESS_THAN_SIGN_BANG";
-    State[State["COMMENT_LESS_THAN_SIGN_BANG_DASH"] = 47] = "COMMENT_LESS_THAN_SIGN_BANG_DASH";
-    State[State["COMMENT_LESS_THAN_SIGN_BANG_DASH_DASH"] = 48] = "COMMENT_LESS_THAN_SIGN_BANG_DASH_DASH";
-    State[State["COMMENT_END_DASH"] = 49] = "COMMENT_END_DASH";
-    State[State["COMMENT_END"] = 50] = "COMMENT_END";
-    State[State["COMMENT_END_BANG"] = 51] = "COMMENT_END_BANG";
-    State[State["DOCTYPE"] = 52] = "DOCTYPE";
-    State[State["BEFORE_DOCTYPE_NAME"] = 53] = "BEFORE_DOCTYPE_NAME";
-    State[State["DOCTYPE_NAME"] = 54] = "DOCTYPE_NAME";
-    State[State["AFTER_DOCTYPE_NAME"] = 55] = "AFTER_DOCTYPE_NAME";
-    State[State["AFTER_DOCTYPE_PUBLIC_KEYWORD"] = 56] = "AFTER_DOCTYPE_PUBLIC_KEYWORD";
-    State[State["BEFORE_DOCTYPE_PUBLIC_IDENTIFIER"] = 57] = "BEFORE_DOCTYPE_PUBLIC_IDENTIFIER";
-    State[State["DOCTYPE_PUBLIC_IDENTIFIER_DOUBLE_QUOTED"] = 58] = "DOCTYPE_PUBLIC_IDENTIFIER_DOUBLE_QUOTED";
-    State[State["DOCTYPE_PUBLIC_IDENTIFIER_SINGLE_QUOTED"] = 59] = "DOCTYPE_PUBLIC_IDENTIFIER_SINGLE_QUOTED";
-    State[State["AFTER_DOCTYPE_PUBLIC_IDENTIFIER"] = 60] = "AFTER_DOCTYPE_PUBLIC_IDENTIFIER";
-    State[State["BETWEEN_DOCTYPE_PUBLIC_AND_SYSTEM_IDENTIFIERS"] = 61] = "BETWEEN_DOCTYPE_PUBLIC_AND_SYSTEM_IDENTIFIERS";
-    State[State["AFTER_DOCTYPE_SYSTEM_KEYWORD"] = 62] = "AFTER_DOCTYPE_SYSTEM_KEYWORD";
-    State[State["BEFORE_DOCTYPE_SYSTEM_IDENTIFIER"] = 63] = "BEFORE_DOCTYPE_SYSTEM_IDENTIFIER";
-    State[State["DOCTYPE_SYSTEM_IDENTIFIER_DOUBLE_QUOTED"] = 64] = "DOCTYPE_SYSTEM_IDENTIFIER_DOUBLE_QUOTED";
-    State[State["DOCTYPE_SYSTEM_IDENTIFIER_SINGLE_QUOTED"] = 65] = "DOCTYPE_SYSTEM_IDENTIFIER_SINGLE_QUOTED";
-    State[State["AFTER_DOCTYPE_SYSTEM_IDENTIFIER"] = 66] = "AFTER_DOCTYPE_SYSTEM_IDENTIFIER";
-    State[State["BOGUS_DOCTYPE"] = 67] = "BOGUS_DOCTYPE";
-    State[State["CDATA_SECTION"] = 68] = "CDATA_SECTION";
-    State[State["CDATA_SECTION_BRACKET"] = 69] = "CDATA_SECTION_BRACKET";
-    State[State["CDATA_SECTION_END"] = 70] = "CDATA_SECTION_END";
-    State[State["CHARACTER_REFERENCE"] = 71] = "CHARACTER_REFERENCE";
-    State[State["AMBIGUOUS_AMPERSAND"] = 72] = "AMBIGUOUS_AMPERSAND";
-  })(State || (State = {}));
-  TokenizerMode = {
-    DATA: State.DATA,
-    RCDATA: State.RCDATA,
-    RAWTEXT: State.RAWTEXT,
-    SCRIPT_DATA: State.SCRIPT_DATA,
-    PLAINTEXT: State.PLAINTEXT,
-    CDATA_SECTION: State.CDATA_SECTION
+  TRANSACTION_CONTROL_KEYWORDS = {
+    BEGIN: true,
+    COMMIT: true,
+    END: true,
+    ROLLBACK: true,
+    SAVEPOINT: true,
+    RELEASE: true
   };
-  IMPLICIT_END_TAG_REQUIRED = new Set([TAG_ID.DD, TAG_ID.DT, TAG_ID.LI, TAG_ID.OPTGROUP, TAG_ID.OPTION, TAG_ID.P, TAG_ID.RB, TAG_ID.RP, TAG_ID.RT, TAG_ID.RTC]);
-  IMPLICIT_END_TAG_REQUIRED_THOROUGHLY = new Set([
-    ...IMPLICIT_END_TAG_REQUIRED,
-    TAG_ID.CAPTION,
-    TAG_ID.COLGROUP,
-    TAG_ID.TBODY,
-    TAG_ID.TD,
-    TAG_ID.TFOOT,
-    TAG_ID.TH,
-    TAG_ID.THEAD,
-    TAG_ID.TR
+  CARRIED_BINDING_COLUMNS = "generation, project_key, selector_commit, provider, workspace_id, team_id, provider_project_id, " + "journal_issue_id, writer_id, verified_at, verification_json";
+  CARRIED_INTENT_COLUMNS = "operation_id, generation, project_key, request_hash, request_json, execution_key_json, state, attempt_id, " + "created_at, updated_at, abandon_reason, resolves, resolved_by";
+  REMOTE_CACHE_REBUILD_ROUTE2 = "rebuild the derived cache through the ordinary bootstrap - stop every checkout of this repository that has " + "the cache bound (the cache is user-level, not per checkout); settle every other unsettled intent that cache " + "holds through the outbox verbs its own state line names, before anything is removed, because stopping a " + "checkout proves nothing about a permitted send whose outcome is unknown at the provider, and the file holds " + "the only attempt ids, frozen requests and receipts that settling such an intent needs; for anything still " + "unsettled or unreadable, keep the cache file as evidence - move it aside under a retained name instead of " + "deleting it, since it is the only record of an effect that may already have happened at the provider and a " + "fresh bind never restores it; then confirm the checked selector and this checkout's binding satisfy a fresh " + "reviewed bind, and if they do not, correct the selector and keep the retained copy until they do, deleting " + "nothing; only then remove the name the checkout " + "reads (or confirm it is gone), run `mstar store collaboration remote status`, and perform a fresh reviewed " + "remote bind - and the pending intent's record is not preserved by the rebuild itself: the retained copy " + "preserves it, and an operator can inspect it later.";
+  SELECTOR_COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+  REMOTE_CACHE_RECOVERY_TABLES = new Set([
+    ...COLLABORATION_REMOTE_TABLES,
+    ...COLLABORATION_OUTBOX_TABLES
   ]);
-  NUMBERED_HEADERS2 = [TAG_ID.H1, TAG_ID.H2, TAG_ID.H3, TAG_ID.H4, TAG_ID.H5, TAG_ID.H6];
-  TABLE_BODIES = [TAG_ID.TBODY, TAG_ID.TFOOT, TAG_ID.THEAD];
-  TABLE_ROW_CONTEXT = [TAG_ID.TR, TAG_ID.TEMPLATE, TAG_ID.HTML];
-  TABLE_BODY_CONTEXT = [...TABLE_BODIES, TAG_ID.TEMPLATE, TAG_ID.HTML];
-  TABLE_CONTEXT = [TAG_ID.TABLE, TAG_ID.TEMPLATE, TAG_ID.HTML];
-  TABLE_CELLS = [TAG_ID.TD, TAG_ID.TH];
-  KEY_CLASSES = new Uint8Array(NAME_KEYS);
-  for (const [ns, offset] of [
-    [NS.HTML, 0],
-    [NS.SVG, SVG_KEYS],
-    [NS.MATHML, MATHML_KEYS]
-  ]) {
-    for (const tn of SPECIAL_ELEMENTS[ns]) {
-      KEY_CLASSES[offset + tn] = ns === NS.HTML && (tn === TAG_ID.ADDRESS || tn === TAG_ID.DIV || tn === TAG_ID.P) ? SPECIAL : SPECIAL | LIST_ITEM_BOUNDARY;
-    }
+  RECOVERY_FORBIDDEN_FORM = /\b(pragma|attach|detach|vacuum|create|drop|alter|temp)\b/;
+  RECOVERY_FORBIDDEN_REPLACE = /(?:^|;)\s*replace\s+into\b/;
+});
+
+// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/chunks/index-26gcm4bq.js
+import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
+function corruptExecution(detail) {
+  return new StoreError2("store.corrupt", `${detail}; the execution authority cannot be verified`);
+}
+function readStoreIdentity2(db) {
+  const row = db.prepare("select store_id, authority_epoch from store_meta where id = 1").get();
+  if (!row || typeof row.store_id !== "string" || typeof row.authority_epoch !== "number") {
+    throw corruptExecution("store_meta is missing or malformed");
   }
-  for (const key of [
-    TAG_ID.APPLET,
-    TAG_ID.CAPTION,
-    TAG_ID.HTML,
-    TAG_ID.MARQUEE,
-    TAG_ID.OBJECT,
-    TAG_ID.TABLE,
-    TAG_ID.TD,
-    TAG_ID.TEMPLATE,
-    TAG_ID.TH,
-    SVG_KEYS + TAG_ID.DESC,
-    SVG_KEYS + TAG_ID.FOREIGN_OBJECT,
-    SVG_KEYS + TAG_ID.TITLE,
-    MATHML_KEYS + TAG_ID.ANNOTATION_XML,
-    MATHML_KEYS + TAG_ID.MI,
-    MATHML_KEYS + TAG_ID.MN,
-    MATHML_KEYS + TAG_ID.MO,
-    MATHML_KEYS + TAG_ID.MS,
-    MATHML_KEYS + TAG_ID.MTEXT
-  ]) {
-    KEY_CLASSES[key] |= SCOPE | LIST_ITEM_SCOPE | BUTTON_SCOPE;
+  return { storeId: row.store_id, epoch: row.authority_epoch };
+}
+function readExecutionMetaRow2(db) {
+  const row = db.prepare("select protocol_version, authority_state, revision, root_updated_at, manifest_id, activated_at " + "from execution_meta where id = 1").get();
+  if (!row || typeof row.protocol_version !== "number" || row.authority_state !== "legacy" && row.authority_state !== "staged" && row.authority_state !== "active" || typeof row.revision !== "number" || typeof row.root_updated_at !== "string" || row.manifest_id !== null && row.manifest_id !== undefined && typeof row.manifest_id !== "string" || row.activated_at !== null && row.activated_at !== undefined && typeof row.activated_at !== "string") {
+    throw corruptExecution("execution_meta is missing or malformed");
   }
-  KEY_CLASSES[TAG_ID.OL] |= LIST_ITEM_SCOPE;
-  KEY_CLASSES[TAG_ID.UL] |= LIST_ITEM_SCOPE;
-  KEY_CLASSES[TAG_ID.BUTTON] |= BUTTON_SCOPE;
-  KEY_CLASSES[TAG_ID.TABLE] |= TABLE_SCOPE;
-  KEY_CLASSES[TAG_ID.HTML] |= TABLE_SCOPE;
-  FORMATTING_TAGS = new Uint8Array(NAME_KEYS);
-  for (const tn of [TAG_ID.A, TAG_ID.B, TAG_ID.BIG, TAG_ID.CODE, TAG_ID.EM, TAG_ID.FONT, TAG_ID.I, TAG_ID.NOBR, TAG_ID.S, TAG_ID.SMALL, TAG_ID.STRIKE, TAG_ID.STRONG, TAG_ID.TT, TAG_ID.U]) {
-    FORMATTING_TAGS[tn] = 1;
+  return {
+    protocolVersion: row.protocol_version,
+    authorityState: row.authority_state,
+    revision: row.revision,
+    rootUpdatedAt: row.root_updated_at,
+    manifestId: row.manifest_id ?? null,
+    activatedAt: row.activated_at ?? null
+  };
+}
+function authorityActivationPointer(db, authorityState) {
+  if (authorityState !== "staged") {
+    return " Execution state is never imported: recover work items from Git and collaboration, then initialize a fresh " + "execution store (`mstar harness scaffold` then `mstar store init`); a store written by another build is " + "refused, never upgraded.";
   }
-  (function(EntryType) {
-    EntryType[EntryType["Marker"] = 0] = "Marker";
-    EntryType[EntryType["Element"] = 1] = "Element";
-  })(EntryType || (EntryType = {}));
-  attrListIndexes = new WeakMap;
-  QUIRKS_MODE_PUBLIC_ID_PREFIXES = [
-    "+//silmaril//dtd html pro v0r11 19970101//",
-    "-//as//dtd html 3.0 aswedit + extensions//",
-    "-//advasoft ltd//dtd html 3.0 aswedit + extensions//",
-    "-//ietf//dtd html 2.0 level 1//",
-    "-//ietf//dtd html 2.0 level 2//",
-    "-//ietf//dtd html 2.0 strict level 1//",
-    "-//ietf//dtd html 2.0 strict level 2//",
-    "-//ietf//dtd html 2.0 strict//",
-    "-//ietf//dtd html 2.0//",
-    "-//ietf//dtd html 2.1e//",
-    "-//ietf//dtd html 3.0//",
-    "-//ietf//dtd html 3.2 final//",
-    "-//ietf//dtd html 3.2//",
-    "-//ietf//dtd html 3//",
-    "-//ietf//dtd html level 0//",
-    "-//ietf//dtd html level 1//",
-    "-//ietf//dtd html level 2//",
-    "-//ietf//dtd html level 3//",
-    "-//ietf//dtd html strict level 0//",
-    "-//ietf//dtd html strict level 1//",
-    "-//ietf//dtd html strict level 2//",
-    "-//ietf//dtd html strict level 3//",
-    "-//ietf//dtd html strict//",
-    "-//ietf//dtd html//",
-    "-//metrius//dtd metrius presentational//",
-    "-//microsoft//dtd internet explorer 2.0 html strict//",
-    "-//microsoft//dtd internet explorer 2.0 html//",
-    "-//microsoft//dtd internet explorer 2.0 tables//",
-    "-//microsoft//dtd internet explorer 3.0 html strict//",
-    "-//microsoft//dtd internet explorer 3.0 html//",
-    "-//microsoft//dtd internet explorer 3.0 tables//",
-    "-//netscape comm. corp.//dtd html//",
-    "-//netscape comm. corp.//dtd strict html//",
-    "-//o'reilly and associates//dtd html 2.0//",
-    "-//o'reilly and associates//dtd html extended 1.0//",
-    "-//o'reilly and associates//dtd html extended relaxed 1.0//",
-    "-//sq//dtd html 2.0 hotmetal + extensions//",
-    "-//softquad software//dtd hotmetal pro 6.0::19990601::extensions to html 4.0//",
-    "-//softquad//dtd hotmetal pro 4.0::19971010::extensions to html 4.0//",
-    "-//spyglass//dtd html 2.0 extended//",
-    "-//sun microsystems corp.//dtd hotjava html//",
-    "-//sun microsystems corp.//dtd hotjava strict html//",
-    "-//w3c//dtd html 3 1995-03-24//",
-    "-//w3c//dtd html 3.2 draft//",
-    "-//w3c//dtd html 3.2 final//",
-    "-//w3c//dtd html 3.2//",
-    "-//w3c//dtd html 3.2s draft//",
-    "-//w3c//dtd html 4.0 frameset//",
-    "-//w3c//dtd html 4.0 transitional//",
-    "-//w3c//dtd html experimental 19960712//",
-    "-//w3c//dtd html experimental 970421//",
-    "-//w3c//dtd w3 html//",
-    "-//w3o//dtd w3 html 3.0//",
-    "-//webtechs//dtd mozilla html 2.0//",
-    "-//webtechs//dtd mozilla html//"
-  ];
-  QUIRKS_MODE_NO_SYSTEM_ID_PUBLIC_ID_PREFIXES = [
-    ...QUIRKS_MODE_PUBLIC_ID_PREFIXES,
-    "-//w3c//dtd html 4.01 frameset//",
-    "-//w3c//dtd html 4.01 transitional//"
-  ];
-  QUIRKS_MODE_PUBLIC_IDS = new Set([
-    "-//w3o//dtd w3 html strict 3.0//en//",
-    "-/w3c/dtd html 4.0 transitional/en",
-    "html"
-  ]);
-  LIMITED_QUIRKS_PUBLIC_ID_PREFIXES = ["-//w3c//dtd xhtml 1.0 frameset//", "-//w3c//dtd xhtml 1.0 transitional//"];
-  LIMITED_QUIRKS_WITH_SYSTEM_ID_PUBLIC_ID_PREFIXES = [
-    ...LIMITED_QUIRKS_PUBLIC_ID_PREFIXES,
-    "-//w3c//dtd html 4.01 frameset//",
-    "-//w3c//dtd html 4.01 transitional//"
-  ];
-  SVG_ATTRS_ADJUSTMENT_MAP = new Map([
-    "attributeName",
-    "attributeType",
-    "baseFrequency",
-    "baseProfile",
-    "calcMode",
-    "clipPathUnits",
-    "diffuseConstant",
-    "edgeMode",
-    "filterUnits",
-    "glyphRef",
-    "gradientTransform",
-    "gradientUnits",
-    "kernelMatrix",
-    "kernelUnitLength",
-    "keyPoints",
-    "keySplines",
-    "keyTimes",
-    "lengthAdjust",
-    "limitingConeAngle",
-    "markerHeight",
-    "markerUnits",
-    "markerWidth",
-    "maskContentUnits",
-    "maskUnits",
-    "numOctaves",
-    "pathLength",
-    "patternContentUnits",
-    "patternTransform",
-    "patternUnits",
-    "pointsAtX",
-    "pointsAtY",
-    "pointsAtZ",
-    "preserveAlpha",
-    "preserveAspectRatio",
-    "primitiveUnits",
-    "refX",
-    "refY",
-    "repeatCount",
-    "repeatDur",
-    "requiredExtensions",
-    "requiredFeatures",
-    "specularConstant",
-    "specularExponent",
-    "spreadMethod",
-    "startOffset",
-    "stdDeviation",
-    "stitchTiles",
-    "surfaceScale",
-    "systemLanguage",
-    "tableValues",
-    "targetX",
-    "targetY",
-    "textLength",
-    "viewBox",
-    "viewTarget",
-    "xChannelSelector",
-    "yChannelSelector",
-    "zoomAndPan"
-  ].map((attr) => [attr.toLowerCase(), attr]));
-  XML_ATTRS_ADJUSTMENT_MAP = new Map([
-    ["xlink:actuate", { prefix: "xlink", name: "actuate", namespace: NS.XLINK }],
-    ["xlink:arcrole", { prefix: "xlink", name: "arcrole", namespace: NS.XLINK }],
-    ["xlink:href", { prefix: "xlink", name: "href", namespace: NS.XLINK }],
-    ["xlink:role", { prefix: "xlink", name: "role", namespace: NS.XLINK }],
-    ["xlink:show", { prefix: "xlink", name: "show", namespace: NS.XLINK }],
-    ["xlink:title", { prefix: "xlink", name: "title", namespace: NS.XLINK }],
-    ["xlink:type", { prefix: "xlink", name: "type", namespace: NS.XLINK }],
-    ["xml:lang", { prefix: "xml", name: "lang", namespace: NS.XML }],
-    ["xml:space", { prefix: "xml", name: "space", namespace: NS.XML }],
-    ["xmlns", { prefix: "", name: "xmlns", namespace: NS.XMLNS }],
-    ["xmlns:xlink", { prefix: "xmlns", name: "xlink", namespace: NS.XMLNS }]
-  ]);
-  SVG_TAG_NAMES_ADJUSTMENT_MAP = new Map([
-    "altGlyph",
-    "altGlyphDef",
-    "altGlyphItem",
-    "animateColor",
-    "animateMotion",
-    "animateTransform",
-    "clipPath",
-    "feBlend",
-    "feColorMatrix",
-    "feComponentTransfer",
-    "feComposite",
-    "feConvolveMatrix",
-    "feDiffuseLighting",
-    "feDisplacementMap",
-    "feDistantLight",
-    "feFlood",
-    "feFuncA",
-    "feFuncB",
-    "feFuncG",
-    "feFuncR",
-    "feGaussianBlur",
-    "feImage",
-    "feMerge",
-    "feMergeNode",
-    "feMorphology",
-    "feOffset",
-    "fePointLight",
-    "feSpecularLighting",
-    "feSpotLight",
-    "feTile",
-    "feTurbulence",
-    "foreignObject",
-    "glyphRef",
-    "linearGradient",
-    "radialGradient",
-    "textPath"
-  ].map((tn) => [tn.toLowerCase(), tn]));
-  EXITS_FOREIGN_CONTENT = new Set([
-    TAG_ID.B,
-    TAG_ID.BIG,
-    TAG_ID.BLOCKQUOTE,
-    TAG_ID.BODY,
-    TAG_ID.BR,
-    TAG_ID.CENTER,
-    TAG_ID.CODE,
-    TAG_ID.DD,
-    TAG_ID.DIV,
-    TAG_ID.DL,
-    TAG_ID.DT,
-    TAG_ID.EM,
-    TAG_ID.EMBED,
-    TAG_ID.H1,
-    TAG_ID.H2,
-    TAG_ID.H3,
-    TAG_ID.H4,
-    TAG_ID.H5,
-    TAG_ID.H6,
-    TAG_ID.HEAD,
-    TAG_ID.HR,
-    TAG_ID.I,
-    TAG_ID.IMG,
-    TAG_ID.LI,
-    TAG_ID.LISTING,
-    TAG_ID.MENU,
-    TAG_ID.META,
-    TAG_ID.NOBR,
-    TAG_ID.OL,
-    TAG_ID.P,
-    TAG_ID.PRE,
-    TAG_ID.RUBY,
-    TAG_ID.S,
-    TAG_ID.SMALL,
-    TAG_ID.SPAN,
-    TAG_ID.STRONG,
-    TAG_ID.STRIKE,
-    TAG_ID.SUB,
-    TAG_ID.SUP,
-    TAG_ID.TABLE,
-    TAG_ID.TT,
-    TAG_ID.U,
-    TAG_ID.UL,
-    TAG_ID.VAR
-  ]);
-  INSERTION_MODE_TAGS = [
-    TAG_ID.TR,
-    TAG_ID.TBODY,
-    TAG_ID.THEAD,
-    TAG_ID.TFOOT,
-    TAG_ID.CAPTION,
-    TAG_ID.COLGROUP,
-    TAG_ID.TABLE,
-    TAG_ID.FRAMESET,
-    TAG_ID.SELECT,
-    TAG_ID.TEMPLATE,
-    TAG_ID.TD,
-    TAG_ID.TH,
-    TAG_ID.HEAD,
-    TAG_ID.BODY,
-    TAG_ID.HTML
-  ];
-  (function(InsertionMode) {
-    InsertionMode[InsertionMode["INITIAL"] = 0] = "INITIAL";
-    InsertionMode[InsertionMode["BEFORE_HTML"] = 1] = "BEFORE_HTML";
-    InsertionMode[InsertionMode["BEFORE_HEAD"] = 2] = "BEFORE_HEAD";
-    InsertionMode[InsertionMode["IN_HEAD"] = 3] = "IN_HEAD";
-    InsertionMode[InsertionMode["IN_HEAD_NO_SCRIPT"] = 4] = "IN_HEAD_NO_SCRIPT";
-    InsertionMode[InsertionMode["AFTER_HEAD"] = 5] = "AFTER_HEAD";
-    InsertionMode[InsertionMode["IN_BODY"] = 6] = "IN_BODY";
-    InsertionMode[InsertionMode["TEXT"] = 7] = "TEXT";
-    InsertionMode[InsertionMode["IN_TABLE"] = 8] = "IN_TABLE";
-    InsertionMode[InsertionMode["IN_TABLE_TEXT"] = 9] = "IN_TABLE_TEXT";
-    InsertionMode[InsertionMode["IN_CAPTION"] = 10] = "IN_CAPTION";
-    InsertionMode[InsertionMode["IN_COLUMN_GROUP"] = 11] = "IN_COLUMN_GROUP";
-    InsertionMode[InsertionMode["IN_TABLE_BODY"] = 12] = "IN_TABLE_BODY";
-    InsertionMode[InsertionMode["IN_ROW"] = 13] = "IN_ROW";
-    InsertionMode[InsertionMode["IN_CELL"] = 14] = "IN_CELL";
-    InsertionMode[InsertionMode["IN_SELECT"] = 15] = "IN_SELECT";
-    InsertionMode[InsertionMode["IN_SELECT_IN_TABLE"] = 16] = "IN_SELECT_IN_TABLE";
-    InsertionMode[InsertionMode["IN_TEMPLATE"] = 17] = "IN_TEMPLATE";
-    InsertionMode[InsertionMode["AFTER_BODY"] = 18] = "AFTER_BODY";
-    InsertionMode[InsertionMode["IN_FRAMESET"] = 19] = "IN_FRAMESET";
-    InsertionMode[InsertionMode["AFTER_FRAMESET"] = 20] = "AFTER_FRAMESET";
-    InsertionMode[InsertionMode["AFTER_AFTER_BODY"] = 21] = "AFTER_AFTER_BODY";
-    InsertionMode[InsertionMode["AFTER_AFTER_FRAMESET"] = 22] = "AFTER_AFTER_FRAMESET";
-  })(InsertionMode || (InsertionMode = {}));
-  TABLE_STRUCTURE_TAGS = new Set([TAG_ID.TABLE, TAG_ID.TBODY, TAG_ID.TFOOT, TAG_ID.THEAD, TAG_ID.TR]);
-  TABLE_VOID_ELEMENTS = new Set([TAG_ID.CAPTION, TAG_ID.COL, TAG_ID.COLGROUP, TAG_ID.TBODY, TAG_ID.TD, TAG_ID.TFOOT, TAG_ID.TH, TAG_ID.THEAD, TAG_ID.TR]);
-  VOID_ELEMENTS = new Set([
-    TAG_NAMES.AREA,
-    TAG_NAMES.BASE,
-    TAG_NAMES.BASEFONT,
-    TAG_NAMES.BGSOUND,
-    TAG_NAMES.BR,
-    TAG_NAMES.COL,
-    TAG_NAMES.EMBED,
-    TAG_NAMES.FRAME,
-    TAG_NAMES.HR,
-    TAG_NAMES.IMG,
-    TAG_NAMES.INPUT,
-    TAG_NAMES.KEYGEN,
-    TAG_NAMES.LINK,
-    TAG_NAMES.META,
-    TAG_NAMES.PARAM,
-    TAG_NAMES.SOURCE,
-    TAG_NAMES.TRACK,
-    TAG_NAMES.WBR
-  ]);
-  VFileMessage = class VFileMessage extends Error {
-    constructor(causeOrReason, optionsOrParentOrPlace, origin) {
-      super();
-      if (typeof optionsOrParentOrPlace === "string") {
-        origin = optionsOrParentOrPlace;
-        optionsOrParentOrPlace = undefined;
-      }
-      let reason = "";
-      let options = {};
-      let legacyCause = false;
-      if (optionsOrParentOrPlace) {
-        if ("line" in optionsOrParentOrPlace && "column" in optionsOrParentOrPlace) {
-          options = { place: optionsOrParentOrPlace };
-        } else if ("start" in optionsOrParentOrPlace && "end" in optionsOrParentOrPlace) {
-          options = { place: optionsOrParentOrPlace };
-        } else if ("type" in optionsOrParentOrPlace) {
-          options = {
-            ancestors: [optionsOrParentOrPlace],
-            place: optionsOrParentOrPlace.position
-          };
-        } else {
-          options = { ...optionsOrParentOrPlace };
-        }
-      }
-      if (typeof causeOrReason === "string") {
-        reason = causeOrReason;
-      } else if (!options.cause && causeOrReason) {
-        legacyCause = true;
-        reason = causeOrReason.message;
-        options.cause = causeOrReason;
-      }
-      if (!options.ruleId && !options.source && typeof origin === "string") {
-        const index = origin.indexOf(":");
-        if (index === -1) {
-          options.ruleId = origin;
-        } else {
-          options.source = origin.slice(0, index);
-          options.ruleId = origin.slice(index + 1);
-        }
-      }
-      if (!options.place && options.ancestors && options.ancestors) {
-        const parent = options.ancestors[options.ancestors.length - 1];
-        if (parent) {
-          options.place = parent.position;
-        }
-      }
-      const start = options.place && "start" in options.place ? options.place.start : options.place;
-      this.ancestors = options.ancestors || undefined;
-      this.cause = options.cause || undefined;
-      this.column = start ? start.column : undefined;
-      this.fatal = undefined;
-      this.file = "";
-      this.message = reason;
-      this.line = start ? start.line : undefined;
-      this.name = stringifyPosition(options.place) || "1:1";
-      this.place = options.place || undefined;
-      this.reason = this.message;
-      this.ruleId = options.ruleId || undefined;
-      this.source = options.source || undefined;
-      this.stack = legacyCause && options.cause && typeof options.cause.stack === "string" ? options.cause.stack : "";
-      this.actual = undefined;
-      this.expected = undefined;
-      this.note = undefined;
-      this.url = undefined;
-    }
-  };
-  VFileMessage.prototype.file = "";
-  VFileMessage.prototype.name = "";
-  VFileMessage.prototype.reason = "";
-  VFileMessage.prototype.message = "";
-  VFileMessage.prototype.stack = "";
-  VFileMessage.prototype.column = undefined;
-  VFileMessage.prototype.line = undefined;
-  VFileMessage.prototype.ancestors = undefined;
-  VFileMessage.prototype.cause = undefined;
-  VFileMessage.prototype.fatal = undefined;
-  VFileMessage.prototype.place = undefined;
-  VFileMessage.prototype.ruleId = undefined;
-  VFileMessage.prototype.source = undefined;
-  characterEntities = {
-    AElig: "Æ",
-    AMP: "&",
-    Aacute: "Á",
-    Abreve: "Ă",
-    Acirc: "Â",
-    Acy: "А",
-    Afr: "\uD835\uDD04",
-    Agrave: "À",
-    Alpha: "Α",
-    Amacr: "Ā",
-    And: "⩓",
-    Aogon: "Ą",
-    Aopf: "\uD835\uDD38",
-    ApplyFunction: "⁡",
-    Aring: "Å",
-    Ascr: "\uD835\uDC9C",
-    Assign: "≔",
-    Atilde: "Ã",
-    Auml: "Ä",
-    Backslash: "∖",
-    Barv: "⫧",
-    Barwed: "⌆",
-    Bcy: "Б",
-    Because: "∵",
-    Bernoullis: "ℬ",
-    Beta: "Β",
-    Bfr: "\uD835\uDD05",
-    Bopf: "\uD835\uDD39",
-    Breve: "˘",
-    Bscr: "ℬ",
-    Bumpeq: "≎",
-    CHcy: "Ч",
-    COPY: "©",
-    Cacute: "Ć",
-    Cap: "⋒",
-    CapitalDifferentialD: "ⅅ",
-    Cayleys: "ℭ",
-    Ccaron: "Č",
-    Ccedil: "Ç",
-    Ccirc: "Ĉ",
-    Cconint: "∰",
-    Cdot: "Ċ",
-    Cedilla: "¸",
-    CenterDot: "·",
-    Cfr: "ℭ",
-    Chi: "Χ",
-    CircleDot: "⊙",
-    CircleMinus: "⊖",
-    CirclePlus: "⊕",
-    CircleTimes: "⊗",
-    ClockwiseContourIntegral: "∲",
-    CloseCurlyDoubleQuote: "”",
-    CloseCurlyQuote: "’",
-    Colon: "∷",
-    Colone: "⩴",
-    Congruent: "≡",
-    Conint: "∯",
-    ContourIntegral: "∮",
-    Copf: "ℂ",
-    Coproduct: "∐",
-    CounterClockwiseContourIntegral: "∳",
-    Cross: "⨯",
-    Cscr: "\uD835\uDC9E",
-    Cup: "⋓",
-    CupCap: "≍",
-    DD: "ⅅ",
-    DDotrahd: "⤑",
-    DJcy: "Ђ",
-    DScy: "Ѕ",
-    DZcy: "Џ",
-    Dagger: "‡",
-    Darr: "↡",
-    Dashv: "⫤",
-    Dcaron: "Ď",
-    Dcy: "Д",
-    Del: "∇",
-    Delta: "Δ",
-    Dfr: "\uD835\uDD07",
-    DiacriticalAcute: "´",
-    DiacriticalDot: "˙",
-    DiacriticalDoubleAcute: "˝",
-    DiacriticalGrave: "`",
-    DiacriticalTilde: "˜",
-    Diamond: "⋄",
-    DifferentialD: "ⅆ",
-    Dopf: "\uD835\uDD3B",
-    Dot: "¨",
-    DotDot: "⃜",
-    DotEqual: "≐",
-    DoubleContourIntegral: "∯",
-    DoubleDot: "¨",
-    DoubleDownArrow: "⇓",
-    DoubleLeftArrow: "⇐",
-    DoubleLeftRightArrow: "⇔",
-    DoubleLeftTee: "⫤",
-    DoubleLongLeftArrow: "⟸",
-    DoubleLongLeftRightArrow: "⟺",
-    DoubleLongRightArrow: "⟹",
-    DoubleRightArrow: "⇒",
-    DoubleRightTee: "⊨",
-    DoubleUpArrow: "⇑",
-    DoubleUpDownArrow: "⇕",
-    DoubleVerticalBar: "∥",
-    DownArrow: "↓",
-    DownArrowBar: "⤓",
-    DownArrowUpArrow: "⇵",
-    DownBreve: "̑",
-    DownLeftRightVector: "⥐",
-    DownLeftTeeVector: "⥞",
-    DownLeftVector: "↽",
-    DownLeftVectorBar: "⥖",
-    DownRightTeeVector: "⥟",
-    DownRightVector: "⇁",
-    DownRightVectorBar: "⥗",
-    DownTee: "⊤",
-    DownTeeArrow: "↧",
-    Downarrow: "⇓",
-    Dscr: "\uD835\uDC9F",
-    Dstrok: "Đ",
-    ENG: "Ŋ",
-    ETH: "Ð",
-    Eacute: "É",
-    Ecaron: "Ě",
-    Ecirc: "Ê",
-    Ecy: "Э",
-    Edot: "Ė",
-    Efr: "\uD835\uDD08",
-    Egrave: "È",
-    Element: "∈",
-    Emacr: "Ē",
-    EmptySmallSquare: "◻",
-    EmptyVerySmallSquare: "▫",
-    Eogon: "Ę",
-    Eopf: "\uD835\uDD3C",
-    Epsilon: "Ε",
-    Equal: "⩵",
-    EqualTilde: "≂",
-    Equilibrium: "⇌",
-    Escr: "ℰ",
-    Esim: "⩳",
-    Eta: "Η",
-    Euml: "Ë",
-    Exists: "∃",
-    ExponentialE: "ⅇ",
-    Fcy: "Ф",
-    Ffr: "\uD835\uDD09",
-    FilledSmallSquare: "◼",
-    FilledVerySmallSquare: "▪",
-    Fopf: "\uD835\uDD3D",
-    ForAll: "∀",
-    Fouriertrf: "ℱ",
-    Fscr: "ℱ",
-    GJcy: "Ѓ",
-    GT: ">",
-    Gamma: "Γ",
-    Gammad: "Ϝ",
-    Gbreve: "Ğ",
-    Gcedil: "Ģ",
-    Gcirc: "Ĝ",
-    Gcy: "Г",
-    Gdot: "Ġ",
-    Gfr: "\uD835\uDD0A",
-    Gg: "⋙",
-    Gopf: "\uD835\uDD3E",
-    GreaterEqual: "≥",
-    GreaterEqualLess: "⋛",
-    GreaterFullEqual: "≧",
-    GreaterGreater: "⪢",
-    GreaterLess: "≷",
-    GreaterSlantEqual: "⩾",
-    GreaterTilde: "≳",
-    Gscr: "\uD835\uDCA2",
-    Gt: "≫",
-    HARDcy: "Ъ",
-    Hacek: "ˇ",
-    Hat: "^",
-    Hcirc: "Ĥ",
-    Hfr: "ℌ",
-    HilbertSpace: "ℋ",
-    Hopf: "ℍ",
-    HorizontalLine: "─",
-    Hscr: "ℋ",
-    Hstrok: "Ħ",
-    HumpDownHump: "≎",
-    HumpEqual: "≏",
-    IEcy: "Е",
-    IJlig: "Ĳ",
-    IOcy: "Ё",
-    Iacute: "Í",
-    Icirc: "Î",
-    Icy: "И",
-    Idot: "İ",
-    Ifr: "ℑ",
-    Igrave: "Ì",
-    Im: "ℑ",
-    Imacr: "Ī",
-    ImaginaryI: "ⅈ",
-    Implies: "⇒",
-    Int: "∬",
-    Integral: "∫",
-    Intersection: "⋂",
-    InvisibleComma: "⁣",
-    InvisibleTimes: "⁢",
-    Iogon: "Į",
-    Iopf: "\uD835\uDD40",
-    Iota: "Ι",
-    Iscr: "ℐ",
-    Itilde: "Ĩ",
-    Iukcy: "І",
-    Iuml: "Ï",
-    Jcirc: "Ĵ",
-    Jcy: "Й",
-    Jfr: "\uD835\uDD0D",
-    Jopf: "\uD835\uDD41",
-    Jscr: "\uD835\uDCA5",
-    Jsercy: "Ј",
-    Jukcy: "Є",
-    KHcy: "Х",
-    KJcy: "Ќ",
-    Kappa: "Κ",
-    Kcedil: "Ķ",
-    Kcy: "К",
-    Kfr: "\uD835\uDD0E",
-    Kopf: "\uD835\uDD42",
-    Kscr: "\uD835\uDCA6",
-    LJcy: "Љ",
-    LT: "<",
-    Lacute: "Ĺ",
-    Lambda: "Λ",
-    Lang: "⟪",
-    Laplacetrf: "ℒ",
-    Larr: "↞",
-    Lcaron: "Ľ",
-    Lcedil: "Ļ",
-    Lcy: "Л",
-    LeftAngleBracket: "⟨",
-    LeftArrow: "←",
-    LeftArrowBar: "⇤",
-    LeftArrowRightArrow: "⇆",
-    LeftCeiling: "⌈",
-    LeftDoubleBracket: "⟦",
-    LeftDownTeeVector: "⥡",
-    LeftDownVector: "⇃",
-    LeftDownVectorBar: "⥙",
-    LeftFloor: "⌊",
-    LeftRightArrow: "↔",
-    LeftRightVector: "⥎",
-    LeftTee: "⊣",
-    LeftTeeArrow: "↤",
-    LeftTeeVector: "⥚",
-    LeftTriangle: "⊲",
-    LeftTriangleBar: "⧏",
-    LeftTriangleEqual: "⊴",
-    LeftUpDownVector: "⥑",
-    LeftUpTeeVector: "⥠",
-    LeftUpVector: "↿",
-    LeftUpVectorBar: "⥘",
-    LeftVector: "↼",
-    LeftVectorBar: "⥒",
-    Leftarrow: "⇐",
-    Leftrightarrow: "⇔",
-    LessEqualGreater: "⋚",
-    LessFullEqual: "≦",
-    LessGreater: "≶",
-    LessLess: "⪡",
-    LessSlantEqual: "⩽",
-    LessTilde: "≲",
-    Lfr: "\uD835\uDD0F",
-    Ll: "⋘",
-    Lleftarrow: "⇚",
-    Lmidot: "Ŀ",
-    LongLeftArrow: "⟵",
-    LongLeftRightArrow: "⟷",
-    LongRightArrow: "⟶",
-    Longleftarrow: "⟸",
-    Longleftrightarrow: "⟺",
-    Longrightarrow: "⟹",
-    Lopf: "\uD835\uDD43",
-    LowerLeftArrow: "↙",
-    LowerRightArrow: "↘",
-    Lscr: "ℒ",
-    Lsh: "↰",
-    Lstrok: "Ł",
-    Lt: "≪",
-    Map: "⤅",
-    Mcy: "М",
-    MediumSpace: " ",
-    Mellintrf: "ℳ",
-    Mfr: "\uD835\uDD10",
-    MinusPlus: "∓",
-    Mopf: "\uD835\uDD44",
-    Mscr: "ℳ",
-    Mu: "Μ",
-    NJcy: "Њ",
-    Nacute: "Ń",
-    Ncaron: "Ň",
-    Ncedil: "Ņ",
-    Ncy: "Н",
-    NegativeMediumSpace: "​",
-    NegativeThickSpace: "​",
-    NegativeThinSpace: "​",
-    NegativeVeryThinSpace: "​",
-    NestedGreaterGreater: "≫",
-    NestedLessLess: "≪",
-    NewLine: `
-`,
-    Nfr: "\uD835\uDD11",
-    NoBreak: "⁠",
-    NonBreakingSpace: " ",
-    Nopf: "ℕ",
-    Not: "⫬",
-    NotCongruent: "≢",
-    NotCupCap: "≭",
-    NotDoubleVerticalBar: "∦",
-    NotElement: "∉",
-    NotEqual: "≠",
-    NotEqualTilde: "≂̸",
-    NotExists: "∄",
-    NotGreater: "≯",
-    NotGreaterEqual: "≱",
-    NotGreaterFullEqual: "≧̸",
-    NotGreaterGreater: "≫̸",
-    NotGreaterLess: "≹",
-    NotGreaterSlantEqual: "⩾̸",
-    NotGreaterTilde: "≵",
-    NotHumpDownHump: "≎̸",
-    NotHumpEqual: "≏̸",
-    NotLeftTriangle: "⋪",
-    NotLeftTriangleBar: "⧏̸",
-    NotLeftTriangleEqual: "⋬",
-    NotLess: "≮",
-    NotLessEqual: "≰",
-    NotLessGreater: "≸",
-    NotLessLess: "≪̸",
-    NotLessSlantEqual: "⩽̸",
-    NotLessTilde: "≴",
-    NotNestedGreaterGreater: "⪢̸",
-    NotNestedLessLess: "⪡̸",
-    NotPrecedes: "⊀",
-    NotPrecedesEqual: "⪯̸",
-    NotPrecedesSlantEqual: "⋠",
-    NotReverseElement: "∌",
-    NotRightTriangle: "⋫",
-    NotRightTriangleBar: "⧐̸",
-    NotRightTriangleEqual: "⋭",
-    NotSquareSubset: "⊏̸",
-    NotSquareSubsetEqual: "⋢",
-    NotSquareSuperset: "⊐̸",
-    NotSquareSupersetEqual: "⋣",
-    NotSubset: "⊂⃒",
-    NotSubsetEqual: "⊈",
-    NotSucceeds: "⊁",
-    NotSucceedsEqual: "⪰̸",
-    NotSucceedsSlantEqual: "⋡",
-    NotSucceedsTilde: "≿̸",
-    NotSuperset: "⊃⃒",
-    NotSupersetEqual: "⊉",
-    NotTilde: "≁",
-    NotTildeEqual: "≄",
-    NotTildeFullEqual: "≇",
-    NotTildeTilde: "≉",
-    NotVerticalBar: "∤",
-    Nscr: "\uD835\uDCA9",
-    Ntilde: "Ñ",
-    Nu: "Ν",
-    OElig: "Œ",
-    Oacute: "Ó",
-    Ocirc: "Ô",
-    Ocy: "О",
-    Odblac: "Ő",
-    Ofr: "\uD835\uDD12",
-    Ograve: "Ò",
-    Omacr: "Ō",
-    Omega: "Ω",
-    Omicron: "Ο",
-    Oopf: "\uD835\uDD46",
-    OpenCurlyDoubleQuote: "“",
-    OpenCurlyQuote: "‘",
-    Or: "⩔",
-    Oscr: "\uD835\uDCAA",
-    Oslash: "Ø",
-    Otilde: "Õ",
-    Otimes: "⨷",
-    Ouml: "Ö",
-    OverBar: "‾",
-    OverBrace: "⏞",
-    OverBracket: "⎴",
-    OverParenthesis: "⏜",
-    PartialD: "∂",
-    Pcy: "П",
-    Pfr: "\uD835\uDD13",
-    Phi: "Φ",
-    Pi: "Π",
-    PlusMinus: "±",
-    Poincareplane: "ℌ",
-    Popf: "ℙ",
-    Pr: "⪻",
-    Precedes: "≺",
-    PrecedesEqual: "⪯",
-    PrecedesSlantEqual: "≼",
-    PrecedesTilde: "≾",
-    Prime: "″",
-    Product: "∏",
-    Proportion: "∷",
-    Proportional: "∝",
-    Pscr: "\uD835\uDCAB",
-    Psi: "Ψ",
-    QUOT: '"',
-    Qfr: "\uD835\uDD14",
-    Qopf: "ℚ",
-    Qscr: "\uD835\uDCAC",
-    RBarr: "⤐",
-    REG: "®",
-    Racute: "Ŕ",
-    Rang: "⟫",
-    Rarr: "↠",
-    Rarrtl: "⤖",
-    Rcaron: "Ř",
-    Rcedil: "Ŗ",
-    Rcy: "Р",
-    Re: "ℜ",
-    ReverseElement: "∋",
-    ReverseEquilibrium: "⇋",
-    ReverseUpEquilibrium: "⥯",
-    Rfr: "ℜ",
-    Rho: "Ρ",
-    RightAngleBracket: "⟩",
-    RightArrow: "→",
-    RightArrowBar: "⇥",
-    RightArrowLeftArrow: "⇄",
-    RightCeiling: "⌉",
-    RightDoubleBracket: "⟧",
-    RightDownTeeVector: "⥝",
-    RightDownVector: "⇂",
-    RightDownVectorBar: "⥕",
-    RightFloor: "⌋",
-    RightTee: "⊢",
-    RightTeeArrow: "↦",
-    RightTeeVector: "⥛",
-    RightTriangle: "⊳",
-    RightTriangleBar: "⧐",
-    RightTriangleEqual: "⊵",
-    RightUpDownVector: "⥏",
-    RightUpTeeVector: "⥜",
-    RightUpVector: "↾",
-    RightUpVectorBar: "⥔",
-    RightVector: "⇀",
-    RightVectorBar: "⥓",
-    Rightarrow: "⇒",
-    Ropf: "ℝ",
-    RoundImplies: "⥰",
-    Rrightarrow: "⇛",
-    Rscr: "ℛ",
-    Rsh: "↱",
-    RuleDelayed: "⧴",
-    SHCHcy: "Щ",
-    SHcy: "Ш",
-    SOFTcy: "Ь",
-    Sacute: "Ś",
-    Sc: "⪼",
-    Scaron: "Š",
-    Scedil: "Ş",
-    Scirc: "Ŝ",
-    Scy: "С",
-    Sfr: "\uD835\uDD16",
-    ShortDownArrow: "↓",
-    ShortLeftArrow: "←",
-    ShortRightArrow: "→",
-    ShortUpArrow: "↑",
-    Sigma: "Σ",
-    SmallCircle: "∘",
-    Sopf: "\uD835\uDD4A",
-    Sqrt: "√",
-    Square: "□",
-    SquareIntersection: "⊓",
-    SquareSubset: "⊏",
-    SquareSubsetEqual: "⊑",
-    SquareSuperset: "⊐",
-    SquareSupersetEqual: "⊒",
-    SquareUnion: "⊔",
-    Sscr: "\uD835\uDCAE",
-    Star: "⋆",
-    Sub: "⋐",
-    Subset: "⋐",
-    SubsetEqual: "⊆",
-    Succeeds: "≻",
-    SucceedsEqual: "⪰",
-    SucceedsSlantEqual: "≽",
-    SucceedsTilde: "≿",
-    SuchThat: "∋",
-    Sum: "∑",
-    Sup: "⋑",
-    Superset: "⊃",
-    SupersetEqual: "⊇",
-    Supset: "⋑",
-    THORN: "Þ",
-    TRADE: "™",
-    TSHcy: "Ћ",
-    TScy: "Ц",
-    Tab: "\t",
-    Tau: "Τ",
-    Tcaron: "Ť",
-    Tcedil: "Ţ",
-    Tcy: "Т",
-    Tfr: "\uD835\uDD17",
-    Therefore: "∴",
-    Theta: "Θ",
-    ThickSpace: "  ",
-    ThinSpace: " ",
-    Tilde: "∼",
-    TildeEqual: "≃",
-    TildeFullEqual: "≅",
-    TildeTilde: "≈",
-    Topf: "\uD835\uDD4B",
-    TripleDot: "⃛",
-    Tscr: "\uD835\uDCAF",
-    Tstrok: "Ŧ",
-    Uacute: "Ú",
-    Uarr: "↟",
-    Uarrocir: "⥉",
-    Ubrcy: "Ў",
-    Ubreve: "Ŭ",
-    Ucirc: "Û",
-    Ucy: "У",
-    Udblac: "Ű",
-    Ufr: "\uD835\uDD18",
-    Ugrave: "Ù",
-    Umacr: "Ū",
-    UnderBar: "_",
-    UnderBrace: "⏟",
-    UnderBracket: "⎵",
-    UnderParenthesis: "⏝",
-    Union: "⋃",
-    UnionPlus: "⊎",
-    Uogon: "Ų",
-    Uopf: "\uD835\uDD4C",
-    UpArrow: "↑",
-    UpArrowBar: "⤒",
-    UpArrowDownArrow: "⇅",
-    UpDownArrow: "↕",
-    UpEquilibrium: "⥮",
-    UpTee: "⊥",
-    UpTeeArrow: "↥",
-    Uparrow: "⇑",
-    Updownarrow: "⇕",
-    UpperLeftArrow: "↖",
-    UpperRightArrow: "↗",
-    Upsi: "ϒ",
-    Upsilon: "Υ",
-    Uring: "Ů",
-    Uscr: "\uD835\uDCB0",
-    Utilde: "Ũ",
-    Uuml: "Ü",
-    VDash: "⊫",
-    Vbar: "⫫",
-    Vcy: "В",
-    Vdash: "⊩",
-    Vdashl: "⫦",
-    Vee: "⋁",
-    Verbar: "‖",
-    Vert: "‖",
-    VerticalBar: "∣",
-    VerticalLine: "|",
-    VerticalSeparator: "❘",
-    VerticalTilde: "≀",
-    VeryThinSpace: " ",
-    Vfr: "\uD835\uDD19",
-    Vopf: "\uD835\uDD4D",
-    Vscr: "\uD835\uDCB1",
-    Vvdash: "⊪",
-    Wcirc: "Ŵ",
-    Wedge: "⋀",
-    Wfr: "\uD835\uDD1A",
-    Wopf: "\uD835\uDD4E",
-    Wscr: "\uD835\uDCB2",
-    Xfr: "\uD835\uDD1B",
-    Xi: "Ξ",
-    Xopf: "\uD835\uDD4F",
-    Xscr: "\uD835\uDCB3",
-    YAcy: "Я",
-    YIcy: "Ї",
-    YUcy: "Ю",
-    Yacute: "Ý",
-    Ycirc: "Ŷ",
-    Ycy: "Ы",
-    Yfr: "\uD835\uDD1C",
-    Yopf: "\uD835\uDD50",
-    Yscr: "\uD835\uDCB4",
-    Yuml: "Ÿ",
-    ZHcy: "Ж",
-    Zacute: "Ź",
-    Zcaron: "Ž",
-    Zcy: "З",
-    Zdot: "Ż",
-    ZeroWidthSpace: "​",
-    Zeta: "Ζ",
-    Zfr: "ℨ",
-    Zopf: "ℤ",
-    Zscr: "\uD835\uDCB5",
-    aacute: "á",
-    abreve: "ă",
-    ac: "∾",
-    acE: "∾̳",
-    acd: "∿",
-    acirc: "â",
-    acute: "´",
-    acy: "а",
-    aelig: "æ",
-    af: "⁡",
-    afr: "\uD835\uDD1E",
-    agrave: "à",
-    alefsym: "ℵ",
-    aleph: "ℵ",
-    alpha: "α",
-    amacr: "ā",
-    amalg: "⨿",
-    amp: "&",
-    and: "∧",
-    andand: "⩕",
-    andd: "⩜",
-    andslope: "⩘",
-    andv: "⩚",
-    ang: "∠",
-    ange: "⦤",
-    angle: "∠",
-    angmsd: "∡",
-    angmsdaa: "⦨",
-    angmsdab: "⦩",
-    angmsdac: "⦪",
-    angmsdad: "⦫",
-    angmsdae: "⦬",
-    angmsdaf: "⦭",
-    angmsdag: "⦮",
-    angmsdah: "⦯",
-    angrt: "∟",
-    angrtvb: "⊾",
-    angrtvbd: "⦝",
-    angsph: "∢",
-    angst: "Å",
-    angzarr: "⍼",
-    aogon: "ą",
-    aopf: "\uD835\uDD52",
-    ap: "≈",
-    apE: "⩰",
-    apacir: "⩯",
-    ape: "≊",
-    apid: "≋",
-    apos: "'",
-    approx: "≈",
-    approxeq: "≊",
-    aring: "å",
-    ascr: "\uD835\uDCB6",
-    ast: "*",
-    asymp: "≈",
-    asympeq: "≍",
-    atilde: "ã",
-    auml: "ä",
-    awconint: "∳",
-    awint: "⨑",
-    bNot: "⫭",
-    backcong: "≌",
-    backepsilon: "϶",
-    backprime: "‵",
-    backsim: "∽",
-    backsimeq: "⋍",
-    barvee: "⊽",
-    barwed: "⌅",
-    barwedge: "⌅",
-    bbrk: "⎵",
-    bbrktbrk: "⎶",
-    bcong: "≌",
-    bcy: "б",
-    bdquo: "„",
-    becaus: "∵",
-    because: "∵",
-    bemptyv: "⦰",
-    bepsi: "϶",
-    bernou: "ℬ",
-    beta: "β",
-    beth: "ℶ",
-    between: "≬",
-    bfr: "\uD835\uDD1F",
-    bigcap: "⋂",
-    bigcirc: "◯",
-    bigcup: "⋃",
-    bigodot: "⨀",
-    bigoplus: "⨁",
-    bigotimes: "⨂",
-    bigsqcup: "⨆",
-    bigstar: "★",
-    bigtriangledown: "▽",
-    bigtriangleup: "△",
-    biguplus: "⨄",
-    bigvee: "⋁",
-    bigwedge: "⋀",
-    bkarow: "⤍",
-    blacklozenge: "⧫",
-    blacksquare: "▪",
-    blacktriangle: "▴",
-    blacktriangledown: "▾",
-    blacktriangleleft: "◂",
-    blacktriangleright: "▸",
-    blank: "␣",
-    blk12: "▒",
-    blk14: "░",
-    blk34: "▓",
-    block: "█",
-    bne: "=⃥",
-    bnequiv: "≡⃥",
-    bnot: "⌐",
-    bopf: "\uD835\uDD53",
-    bot: "⊥",
-    bottom: "⊥",
-    bowtie: "⋈",
-    boxDL: "╗",
-    boxDR: "╔",
-    boxDl: "╖",
-    boxDr: "╓",
-    boxH: "═",
-    boxHD: "╦",
-    boxHU: "╩",
-    boxHd: "╤",
-    boxHu: "╧",
-    boxUL: "╝",
-    boxUR: "╚",
-    boxUl: "╜",
-    boxUr: "╙",
-    boxV: "║",
-    boxVH: "╬",
-    boxVL: "╣",
-    boxVR: "╠",
-    boxVh: "╫",
-    boxVl: "╢",
-    boxVr: "╟",
-    boxbox: "⧉",
-    boxdL: "╕",
-    boxdR: "╒",
-    boxdl: "┐",
-    boxdr: "┌",
-    boxh: "─",
-    boxhD: "╥",
-    boxhU: "╨",
-    boxhd: "┬",
-    boxhu: "┴",
-    boxminus: "⊟",
-    boxplus: "⊞",
-    boxtimes: "⊠",
-    boxuL: "╛",
-    boxuR: "╘",
-    boxul: "┘",
-    boxur: "└",
-    boxv: "│",
-    boxvH: "╪",
-    boxvL: "╡",
-    boxvR: "╞",
-    boxvh: "┼",
-    boxvl: "┤",
-    boxvr: "├",
-    bprime: "‵",
-    breve: "˘",
-    brvbar: "¦",
-    bscr: "\uD835\uDCB7",
-    bsemi: "⁏",
-    bsim: "∽",
-    bsime: "⋍",
-    bsol: "\\",
-    bsolb: "⧅",
-    bsolhsub: "⟈",
-    bull: "•",
-    bullet: "•",
-    bump: "≎",
-    bumpE: "⪮",
-    bumpe: "≏",
-    bumpeq: "≏",
-    cacute: "ć",
-    cap: "∩",
-    capand: "⩄",
-    capbrcup: "⩉",
-    capcap: "⩋",
-    capcup: "⩇",
-    capdot: "⩀",
-    caps: "∩︀",
-    caret: "⁁",
-    caron: "ˇ",
-    ccaps: "⩍",
-    ccaron: "č",
-    ccedil: "ç",
-    ccirc: "ĉ",
-    ccups: "⩌",
-    ccupssm: "⩐",
-    cdot: "ċ",
-    cedil: "¸",
-    cemptyv: "⦲",
-    cent: "¢",
-    centerdot: "·",
-    cfr: "\uD835\uDD20",
-    chcy: "ч",
-    check: "✓",
-    checkmark: "✓",
-    chi: "χ",
-    cir: "○",
-    cirE: "⧃",
-    circ: "ˆ",
-    circeq: "≗",
-    circlearrowleft: "↺",
-    circlearrowright: "↻",
-    circledR: "®",
-    circledS: "Ⓢ",
-    circledast: "⊛",
-    circledcirc: "⊚",
-    circleddash: "⊝",
-    cire: "≗",
-    cirfnint: "⨐",
-    cirmid: "⫯",
-    cirscir: "⧂",
-    clubs: "♣",
-    clubsuit: "♣",
-    colon: ":",
-    colone: "≔",
-    coloneq: "≔",
-    comma: ",",
-    commat: "@",
-    comp: "∁",
-    compfn: "∘",
-    complement: "∁",
-    complexes: "ℂ",
-    cong: "≅",
-    congdot: "⩭",
-    conint: "∮",
-    copf: "\uD835\uDD54",
-    coprod: "∐",
-    copy: "©",
-    copysr: "℗",
-    crarr: "↵",
-    cross: "✗",
-    cscr: "\uD835\uDCB8",
-    csub: "⫏",
-    csube: "⫑",
-    csup: "⫐",
-    csupe: "⫒",
-    ctdot: "⋯",
-    cudarrl: "⤸",
-    cudarrr: "⤵",
-    cuepr: "⋞",
-    cuesc: "⋟",
-    cularr: "↶",
-    cularrp: "⤽",
-    cup: "∪",
-    cupbrcap: "⩈",
-    cupcap: "⩆",
-    cupcup: "⩊",
-    cupdot: "⊍",
-    cupor: "⩅",
-    cups: "∪︀",
-    curarr: "↷",
-    curarrm: "⤼",
-    curlyeqprec: "⋞",
-    curlyeqsucc: "⋟",
-    curlyvee: "⋎",
-    curlywedge: "⋏",
-    curren: "¤",
-    curvearrowleft: "↶",
-    curvearrowright: "↷",
-    cuvee: "⋎",
-    cuwed: "⋏",
-    cwconint: "∲",
-    cwint: "∱",
-    cylcty: "⌭",
-    dArr: "⇓",
-    dHar: "⥥",
-    dagger: "†",
-    daleth: "ℸ",
-    darr: "↓",
-    dash: "‐",
-    dashv: "⊣",
-    dbkarow: "⤏",
-    dblac: "˝",
-    dcaron: "ď",
-    dcy: "д",
-    dd: "ⅆ",
-    ddagger: "‡",
-    ddarr: "⇊",
-    ddotseq: "⩷",
-    deg: "°",
-    delta: "δ",
-    demptyv: "⦱",
-    dfisht: "⥿",
-    dfr: "\uD835\uDD21",
-    dharl: "⇃",
-    dharr: "⇂",
-    diam: "⋄",
-    diamond: "⋄",
-    diamondsuit: "♦",
-    diams: "♦",
-    die: "¨",
-    digamma: "ϝ",
-    disin: "⋲",
-    div: "÷",
-    divide: "÷",
-    divideontimes: "⋇",
-    divonx: "⋇",
-    djcy: "ђ",
-    dlcorn: "⌞",
-    dlcrop: "⌍",
-    dollar: "$",
-    dopf: "\uD835\uDD55",
-    dot: "˙",
-    doteq: "≐",
-    doteqdot: "≑",
-    dotminus: "∸",
-    dotplus: "∔",
-    dotsquare: "⊡",
-    doublebarwedge: "⌆",
-    downarrow: "↓",
-    downdownarrows: "⇊",
-    downharpoonleft: "⇃",
-    downharpoonright: "⇂",
-    drbkarow: "⤐",
-    drcorn: "⌟",
-    drcrop: "⌌",
-    dscr: "\uD835\uDCB9",
-    dscy: "ѕ",
-    dsol: "⧶",
-    dstrok: "đ",
-    dtdot: "⋱",
-    dtri: "▿",
-    dtrif: "▾",
-    duarr: "⇵",
-    duhar: "⥯",
-    dwangle: "⦦",
-    dzcy: "џ",
-    dzigrarr: "⟿",
-    eDDot: "⩷",
-    eDot: "≑",
-    eacute: "é",
-    easter: "⩮",
-    ecaron: "ě",
-    ecir: "≖",
-    ecirc: "ê",
-    ecolon: "≕",
-    ecy: "э",
-    edot: "ė",
-    ee: "ⅇ",
-    efDot: "≒",
-    efr: "\uD835\uDD22",
-    eg: "⪚",
-    egrave: "è",
-    egs: "⪖",
-    egsdot: "⪘",
-    el: "⪙",
-    elinters: "⏧",
-    ell: "ℓ",
-    els: "⪕",
-    elsdot: "⪗",
-    emacr: "ē",
-    empty: "∅",
-    emptyset: "∅",
-    emptyv: "∅",
-    emsp13: " ",
-    emsp14: " ",
-    emsp: " ",
-    eng: "ŋ",
-    ensp: " ",
-    eogon: "ę",
-    eopf: "\uD835\uDD56",
-    epar: "⋕",
-    eparsl: "⧣",
-    eplus: "⩱",
-    epsi: "ε",
-    epsilon: "ε",
-    epsiv: "ϵ",
-    eqcirc: "≖",
-    eqcolon: "≕",
-    eqsim: "≂",
-    eqslantgtr: "⪖",
-    eqslantless: "⪕",
-    equals: "=",
-    equest: "≟",
-    equiv: "≡",
-    equivDD: "⩸",
-    eqvparsl: "⧥",
-    erDot: "≓",
-    erarr: "⥱",
-    escr: "ℯ",
-    esdot: "≐",
-    esim: "≂",
-    eta: "η",
-    eth: "ð",
-    euml: "ë",
-    euro: "€",
-    excl: "!",
-    exist: "∃",
-    expectation: "ℰ",
-    exponentiale: "ⅇ",
-    fallingdotseq: "≒",
-    fcy: "ф",
-    female: "♀",
-    ffilig: "ﬃ",
-    fflig: "ﬀ",
-    ffllig: "ﬄ",
-    ffr: "\uD835\uDD23",
-    filig: "ﬁ",
-    fjlig: "fj",
-    flat: "♭",
-    fllig: "ﬂ",
-    fltns: "▱",
-    fnof: "ƒ",
-    fopf: "\uD835\uDD57",
-    forall: "∀",
-    fork: "⋔",
-    forkv: "⫙",
-    fpartint: "⨍",
-    frac12: "½",
-    frac13: "⅓",
-    frac14: "¼",
-    frac15: "⅕",
-    frac16: "⅙",
-    frac18: "⅛",
-    frac23: "⅔",
-    frac25: "⅖",
-    frac34: "¾",
-    frac35: "⅗",
-    frac38: "⅜",
-    frac45: "⅘",
-    frac56: "⅚",
-    frac58: "⅝",
-    frac78: "⅞",
-    frasl: "⁄",
-    frown: "⌢",
-    fscr: "\uD835\uDCBB",
-    gE: "≧",
-    gEl: "⪌",
-    gacute: "ǵ",
-    gamma: "γ",
-    gammad: "ϝ",
-    gap: "⪆",
-    gbreve: "ğ",
-    gcirc: "ĝ",
-    gcy: "г",
-    gdot: "ġ",
-    ge: "≥",
-    gel: "⋛",
-    geq: "≥",
-    geqq: "≧",
-    geqslant: "⩾",
-    ges: "⩾",
-    gescc: "⪩",
-    gesdot: "⪀",
-    gesdoto: "⪂",
-    gesdotol: "⪄",
-    gesl: "⋛︀",
-    gesles: "⪔",
-    gfr: "\uD835\uDD24",
-    gg: "≫",
-    ggg: "⋙",
-    gimel: "ℷ",
-    gjcy: "ѓ",
-    gl: "≷",
-    glE: "⪒",
-    gla: "⪥",
-    glj: "⪤",
-    gnE: "≩",
-    gnap: "⪊",
-    gnapprox: "⪊",
-    gne: "⪈",
-    gneq: "⪈",
-    gneqq: "≩",
-    gnsim: "⋧",
-    gopf: "\uD835\uDD58",
-    grave: "`",
-    gscr: "ℊ",
-    gsim: "≳",
-    gsime: "⪎",
-    gsiml: "⪐",
-    gt: ">",
-    gtcc: "⪧",
-    gtcir: "⩺",
-    gtdot: "⋗",
-    gtlPar: "⦕",
-    gtquest: "⩼",
-    gtrapprox: "⪆",
-    gtrarr: "⥸",
-    gtrdot: "⋗",
-    gtreqless: "⋛",
-    gtreqqless: "⪌",
-    gtrless: "≷",
-    gtrsim: "≳",
-    gvertneqq: "≩︀",
-    gvnE: "≩︀",
-    hArr: "⇔",
-    hairsp: " ",
-    half: "½",
-    hamilt: "ℋ",
-    hardcy: "ъ",
-    harr: "↔",
-    harrcir: "⥈",
-    harrw: "↭",
-    hbar: "ℏ",
-    hcirc: "ĥ",
-    hearts: "♥",
-    heartsuit: "♥",
-    hellip: "…",
-    hercon: "⊹",
-    hfr: "\uD835\uDD25",
-    hksearow: "⤥",
-    hkswarow: "⤦",
-    hoarr: "⇿",
-    homtht: "∻",
-    hookleftarrow: "↩",
-    hookrightarrow: "↪",
-    hopf: "\uD835\uDD59",
-    horbar: "―",
-    hscr: "\uD835\uDCBD",
-    hslash: "ℏ",
-    hstrok: "ħ",
-    hybull: "⁃",
-    hyphen: "‐",
-    iacute: "í",
-    ic: "⁣",
-    icirc: "î",
-    icy: "и",
-    iecy: "е",
-    iexcl: "¡",
-    iff: "⇔",
-    ifr: "\uD835\uDD26",
-    igrave: "ì",
-    ii: "ⅈ",
-    iiiint: "⨌",
-    iiint: "∭",
-    iinfin: "⧜",
-    iiota: "℩",
-    ijlig: "ĳ",
-    imacr: "ī",
-    image: "ℑ",
-    imagline: "ℐ",
-    imagpart: "ℑ",
-    imath: "ı",
-    imof: "⊷",
-    imped: "Ƶ",
-    in: "∈",
-    incare: "℅",
-    infin: "∞",
-    infintie: "⧝",
-    inodot: "ı",
-    int: "∫",
-    intcal: "⊺",
-    integers: "ℤ",
-    intercal: "⊺",
-    intlarhk: "⨗",
-    intprod: "⨼",
-    iocy: "ё",
-    iogon: "į",
-    iopf: "\uD835\uDD5A",
-    iota: "ι",
-    iprod: "⨼",
-    iquest: "¿",
-    iscr: "\uD835\uDCBE",
-    isin: "∈",
-    isinE: "⋹",
-    isindot: "⋵",
-    isins: "⋴",
-    isinsv: "⋳",
-    isinv: "∈",
-    it: "⁢",
-    itilde: "ĩ",
-    iukcy: "і",
-    iuml: "ï",
-    jcirc: "ĵ",
-    jcy: "й",
-    jfr: "\uD835\uDD27",
-    jmath: "ȷ",
-    jopf: "\uD835\uDD5B",
-    jscr: "\uD835\uDCBF",
-    jsercy: "ј",
-    jukcy: "є",
-    kappa: "κ",
-    kappav: "ϰ",
-    kcedil: "ķ",
-    kcy: "к",
-    kfr: "\uD835\uDD28",
-    kgreen: "ĸ",
-    khcy: "х",
-    kjcy: "ќ",
-    kopf: "\uD835\uDD5C",
-    kscr: "\uD835\uDCC0",
-    lAarr: "⇚",
-    lArr: "⇐",
-    lAtail: "⤛",
-    lBarr: "⤎",
-    lE: "≦",
-    lEg: "⪋",
-    lHar: "⥢",
-    lacute: "ĺ",
-    laemptyv: "⦴",
-    lagran: "ℒ",
-    lambda: "λ",
-    lang: "⟨",
-    langd: "⦑",
-    langle: "⟨",
-    lap: "⪅",
-    laquo: "«",
-    larr: "←",
-    larrb: "⇤",
-    larrbfs: "⤟",
-    larrfs: "⤝",
-    larrhk: "↩",
-    larrlp: "↫",
-    larrpl: "⤹",
-    larrsim: "⥳",
-    larrtl: "↢",
-    lat: "⪫",
-    latail: "⤙",
-    late: "⪭",
-    lates: "⪭︀",
-    lbarr: "⤌",
-    lbbrk: "❲",
-    lbrace: "{",
-    lbrack: "[",
-    lbrke: "⦋",
-    lbrksld: "⦏",
-    lbrkslu: "⦍",
-    lcaron: "ľ",
-    lcedil: "ļ",
-    lceil: "⌈",
-    lcub: "{",
-    lcy: "л",
-    ldca: "⤶",
-    ldquo: "“",
-    ldquor: "„",
-    ldrdhar: "⥧",
-    ldrushar: "⥋",
-    ldsh: "↲",
-    le: "≤",
-    leftarrow: "←",
-    leftarrowtail: "↢",
-    leftharpoondown: "↽",
-    leftharpoonup: "↼",
-    leftleftarrows: "⇇",
-    leftrightarrow: "↔",
-    leftrightarrows: "⇆",
-    leftrightharpoons: "⇋",
-    leftrightsquigarrow: "↭",
-    leftthreetimes: "⋋",
-    leg: "⋚",
-    leq: "≤",
-    leqq: "≦",
-    leqslant: "⩽",
-    les: "⩽",
-    lescc: "⪨",
-    lesdot: "⩿",
-    lesdoto: "⪁",
-    lesdotor: "⪃",
-    lesg: "⋚︀",
-    lesges: "⪓",
-    lessapprox: "⪅",
-    lessdot: "⋖",
-    lesseqgtr: "⋚",
-    lesseqqgtr: "⪋",
-    lessgtr: "≶",
-    lesssim: "≲",
-    lfisht: "⥼",
-    lfloor: "⌊",
-    lfr: "\uD835\uDD29",
-    lg: "≶",
-    lgE: "⪑",
-    lhard: "↽",
-    lharu: "↼",
-    lharul: "⥪",
-    lhblk: "▄",
-    ljcy: "љ",
-    ll: "≪",
-    llarr: "⇇",
-    llcorner: "⌞",
-    llhard: "⥫",
-    lltri: "◺",
-    lmidot: "ŀ",
-    lmoust: "⎰",
-    lmoustache: "⎰",
-    lnE: "≨",
-    lnap: "⪉",
-    lnapprox: "⪉",
-    lne: "⪇",
-    lneq: "⪇",
-    lneqq: "≨",
-    lnsim: "⋦",
-    loang: "⟬",
-    loarr: "⇽",
-    lobrk: "⟦",
-    longleftarrow: "⟵",
-    longleftrightarrow: "⟷",
-    longmapsto: "⟼",
-    longrightarrow: "⟶",
-    looparrowleft: "↫",
-    looparrowright: "↬",
-    lopar: "⦅",
-    lopf: "\uD835\uDD5D",
-    loplus: "⨭",
-    lotimes: "⨴",
-    lowast: "∗",
-    lowbar: "_",
-    loz: "◊",
-    lozenge: "◊",
-    lozf: "⧫",
-    lpar: "(",
-    lparlt: "⦓",
-    lrarr: "⇆",
-    lrcorner: "⌟",
-    lrhar: "⇋",
-    lrhard: "⥭",
-    lrm: "‎",
-    lrtri: "⊿",
-    lsaquo: "‹",
-    lscr: "\uD835\uDCC1",
-    lsh: "↰",
-    lsim: "≲",
-    lsime: "⪍",
-    lsimg: "⪏",
-    lsqb: "[",
-    lsquo: "‘",
-    lsquor: "‚",
-    lstrok: "ł",
-    lt: "<",
-    ltcc: "⪦",
-    ltcir: "⩹",
-    ltdot: "⋖",
-    lthree: "⋋",
-    ltimes: "⋉",
-    ltlarr: "⥶",
-    ltquest: "⩻",
-    ltrPar: "⦖",
-    ltri: "◃",
-    ltrie: "⊴",
-    ltrif: "◂",
-    lurdshar: "⥊",
-    luruhar: "⥦",
-    lvertneqq: "≨︀",
-    lvnE: "≨︀",
-    mDDot: "∺",
-    macr: "¯",
-    male: "♂",
-    malt: "✠",
-    maltese: "✠",
-    map: "↦",
-    mapsto: "↦",
-    mapstodown: "↧",
-    mapstoleft: "↤",
-    mapstoup: "↥",
-    marker: "▮",
-    mcomma: "⨩",
-    mcy: "м",
-    mdash: "—",
-    measuredangle: "∡",
-    mfr: "\uD835\uDD2A",
-    mho: "℧",
-    micro: "µ",
-    mid: "∣",
-    midast: "*",
-    midcir: "⫰",
-    middot: "·",
-    minus: "−",
-    minusb: "⊟",
-    minusd: "∸",
-    minusdu: "⨪",
-    mlcp: "⫛",
-    mldr: "…",
-    mnplus: "∓",
-    models: "⊧",
-    mopf: "\uD835\uDD5E",
-    mp: "∓",
-    mscr: "\uD835\uDCC2",
-    mstpos: "∾",
-    mu: "μ",
-    multimap: "⊸",
-    mumap: "⊸",
-    nGg: "⋙̸",
-    nGt: "≫⃒",
-    nGtv: "≫̸",
-    nLeftarrow: "⇍",
-    nLeftrightarrow: "⇎",
-    nLl: "⋘̸",
-    nLt: "≪⃒",
-    nLtv: "≪̸",
-    nRightarrow: "⇏",
-    nVDash: "⊯",
-    nVdash: "⊮",
-    nabla: "∇",
-    nacute: "ń",
-    nang: "∠⃒",
-    nap: "≉",
-    napE: "⩰̸",
-    napid: "≋̸",
-    napos: "ŉ",
-    napprox: "≉",
-    natur: "♮",
-    natural: "♮",
-    naturals: "ℕ",
-    nbsp: " ",
-    nbump: "≎̸",
-    nbumpe: "≏̸",
-    ncap: "⩃",
-    ncaron: "ň",
-    ncedil: "ņ",
-    ncong: "≇",
-    ncongdot: "⩭̸",
-    ncup: "⩂",
-    ncy: "н",
-    ndash: "–",
-    ne: "≠",
-    neArr: "⇗",
-    nearhk: "⤤",
-    nearr: "↗",
-    nearrow: "↗",
-    nedot: "≐̸",
-    nequiv: "≢",
-    nesear: "⤨",
-    nesim: "≂̸",
-    nexist: "∄",
-    nexists: "∄",
-    nfr: "\uD835\uDD2B",
-    ngE: "≧̸",
-    nge: "≱",
-    ngeq: "≱",
-    ngeqq: "≧̸",
-    ngeqslant: "⩾̸",
-    nges: "⩾̸",
-    ngsim: "≵",
-    ngt: "≯",
-    ngtr: "≯",
-    nhArr: "⇎",
-    nharr: "↮",
-    nhpar: "⫲",
-    ni: "∋",
-    nis: "⋼",
-    nisd: "⋺",
-    niv: "∋",
-    njcy: "њ",
-    nlArr: "⇍",
-    nlE: "≦̸",
-    nlarr: "↚",
-    nldr: "‥",
-    nle: "≰",
-    nleftarrow: "↚",
-    nleftrightarrow: "↮",
-    nleq: "≰",
-    nleqq: "≦̸",
-    nleqslant: "⩽̸",
-    nles: "⩽̸",
-    nless: "≮",
-    nlsim: "≴",
-    nlt: "≮",
-    nltri: "⋪",
-    nltrie: "⋬",
-    nmid: "∤",
-    nopf: "\uD835\uDD5F",
-    not: "¬",
-    notin: "∉",
-    notinE: "⋹̸",
-    notindot: "⋵̸",
-    notinva: "∉",
-    notinvb: "⋷",
-    notinvc: "⋶",
-    notni: "∌",
-    notniva: "∌",
-    notnivb: "⋾",
-    notnivc: "⋽",
-    npar: "∦",
-    nparallel: "∦",
-    nparsl: "⫽⃥",
-    npart: "∂̸",
-    npolint: "⨔",
-    npr: "⊀",
-    nprcue: "⋠",
-    npre: "⪯̸",
-    nprec: "⊀",
-    npreceq: "⪯̸",
-    nrArr: "⇏",
-    nrarr: "↛",
-    nrarrc: "⤳̸",
-    nrarrw: "↝̸",
-    nrightarrow: "↛",
-    nrtri: "⋫",
-    nrtrie: "⋭",
-    nsc: "⊁",
-    nsccue: "⋡",
-    nsce: "⪰̸",
-    nscr: "\uD835\uDCC3",
-    nshortmid: "∤",
-    nshortparallel: "∦",
-    nsim: "≁",
-    nsime: "≄",
-    nsimeq: "≄",
-    nsmid: "∤",
-    nspar: "∦",
-    nsqsube: "⋢",
-    nsqsupe: "⋣",
-    nsub: "⊄",
-    nsubE: "⫅̸",
-    nsube: "⊈",
-    nsubset: "⊂⃒",
-    nsubseteq: "⊈",
-    nsubseteqq: "⫅̸",
-    nsucc: "⊁",
-    nsucceq: "⪰̸",
-    nsup: "⊅",
-    nsupE: "⫆̸",
-    nsupe: "⊉",
-    nsupset: "⊃⃒",
-    nsupseteq: "⊉",
-    nsupseteqq: "⫆̸",
-    ntgl: "≹",
-    ntilde: "ñ",
-    ntlg: "≸",
-    ntriangleleft: "⋪",
-    ntrianglelefteq: "⋬",
-    ntriangleright: "⋫",
-    ntrianglerighteq: "⋭",
-    nu: "ν",
-    num: "#",
-    numero: "№",
-    numsp: " ",
-    nvDash: "⊭",
-    nvHarr: "⤄",
-    nvap: "≍⃒",
-    nvdash: "⊬",
-    nvge: "≥⃒",
-    nvgt: ">⃒",
-    nvinfin: "⧞",
-    nvlArr: "⤂",
-    nvle: "≤⃒",
-    nvlt: "<⃒",
-    nvltrie: "⊴⃒",
-    nvrArr: "⤃",
-    nvrtrie: "⊵⃒",
-    nvsim: "∼⃒",
-    nwArr: "⇖",
-    nwarhk: "⤣",
-    nwarr: "↖",
-    nwarrow: "↖",
-    nwnear: "⤧",
-    oS: "Ⓢ",
-    oacute: "ó",
-    oast: "⊛",
-    ocir: "⊚",
-    ocirc: "ô",
-    ocy: "о",
-    odash: "⊝",
-    odblac: "ő",
-    odiv: "⨸",
-    odot: "⊙",
-    odsold: "⦼",
-    oelig: "œ",
-    ofcir: "⦿",
-    ofr: "\uD835\uDD2C",
-    ogon: "˛",
-    ograve: "ò",
-    ogt: "⧁",
-    ohbar: "⦵",
-    ohm: "Ω",
-    oint: "∮",
-    olarr: "↺",
-    olcir: "⦾",
-    olcross: "⦻",
-    oline: "‾",
-    olt: "⧀",
-    omacr: "ō",
-    omega: "ω",
-    omicron: "ο",
-    omid: "⦶",
-    ominus: "⊖",
-    oopf: "\uD835\uDD60",
-    opar: "⦷",
-    operp: "⦹",
-    oplus: "⊕",
-    or: "∨",
-    orarr: "↻",
-    ord: "⩝",
-    order: "ℴ",
-    orderof: "ℴ",
-    ordf: "ª",
-    ordm: "º",
-    origof: "⊶",
-    oror: "⩖",
-    orslope: "⩗",
-    orv: "⩛",
-    oscr: "ℴ",
-    oslash: "ø",
-    osol: "⊘",
-    otilde: "õ",
-    otimes: "⊗",
-    otimesas: "⨶",
-    ouml: "ö",
-    ovbar: "⌽",
-    par: "∥",
-    para: "¶",
-    parallel: "∥",
-    parsim: "⫳",
-    parsl: "⫽",
-    part: "∂",
-    pcy: "п",
-    percnt: "%",
-    period: ".",
-    permil: "‰",
-    perp: "⊥",
-    pertenk: "‱",
-    pfr: "\uD835\uDD2D",
-    phi: "φ",
-    phiv: "ϕ",
-    phmmat: "ℳ",
-    phone: "☎",
-    pi: "π",
-    pitchfork: "⋔",
-    piv: "ϖ",
-    planck: "ℏ",
-    planckh: "ℎ",
-    plankv: "ℏ",
-    plus: "+",
-    plusacir: "⨣",
-    plusb: "⊞",
-    pluscir: "⨢",
-    plusdo: "∔",
-    plusdu: "⨥",
-    pluse: "⩲",
-    plusmn: "±",
-    plussim: "⨦",
-    plustwo: "⨧",
-    pm: "±",
-    pointint: "⨕",
-    popf: "\uD835\uDD61",
-    pound: "£",
-    pr: "≺",
-    prE: "⪳",
-    prap: "⪷",
-    prcue: "≼",
-    pre: "⪯",
-    prec: "≺",
-    precapprox: "⪷",
-    preccurlyeq: "≼",
-    preceq: "⪯",
-    precnapprox: "⪹",
-    precneqq: "⪵",
-    precnsim: "⋨",
-    precsim: "≾",
-    prime: "′",
-    primes: "ℙ",
-    prnE: "⪵",
-    prnap: "⪹",
-    prnsim: "⋨",
-    prod: "∏",
-    profalar: "⌮",
-    profline: "⌒",
-    profsurf: "⌓",
-    prop: "∝",
-    propto: "∝",
-    prsim: "≾",
-    prurel: "⊰",
-    pscr: "\uD835\uDCC5",
-    psi: "ψ",
-    puncsp: " ",
-    qfr: "\uD835\uDD2E",
-    qint: "⨌",
-    qopf: "\uD835\uDD62",
-    qprime: "⁗",
-    qscr: "\uD835\uDCC6",
-    quaternions: "ℍ",
-    quatint: "⨖",
-    quest: "?",
-    questeq: "≟",
-    quot: '"',
-    rAarr: "⇛",
-    rArr: "⇒",
-    rAtail: "⤜",
-    rBarr: "⤏",
-    rHar: "⥤",
-    race: "∽̱",
-    racute: "ŕ",
-    radic: "√",
-    raemptyv: "⦳",
-    rang: "⟩",
-    rangd: "⦒",
-    range: "⦥",
-    rangle: "⟩",
-    raquo: "»",
-    rarr: "→",
-    rarrap: "⥵",
-    rarrb: "⇥",
-    rarrbfs: "⤠",
-    rarrc: "⤳",
-    rarrfs: "⤞",
-    rarrhk: "↪",
-    rarrlp: "↬",
-    rarrpl: "⥅",
-    rarrsim: "⥴",
-    rarrtl: "↣",
-    rarrw: "↝",
-    ratail: "⤚",
-    ratio: "∶",
-    rationals: "ℚ",
-    rbarr: "⤍",
-    rbbrk: "❳",
-    rbrace: "}",
-    rbrack: "]",
-    rbrke: "⦌",
-    rbrksld: "⦎",
-    rbrkslu: "⦐",
-    rcaron: "ř",
-    rcedil: "ŗ",
-    rceil: "⌉",
-    rcub: "}",
-    rcy: "р",
-    rdca: "⤷",
-    rdldhar: "⥩",
-    rdquo: "”",
-    rdquor: "”",
-    rdsh: "↳",
-    real: "ℜ",
-    realine: "ℛ",
-    realpart: "ℜ",
-    reals: "ℝ",
-    rect: "▭",
-    reg: "®",
-    rfisht: "⥽",
-    rfloor: "⌋",
-    rfr: "\uD835\uDD2F",
-    rhard: "⇁",
-    rharu: "⇀",
-    rharul: "⥬",
-    rho: "ρ",
-    rhov: "ϱ",
-    rightarrow: "→",
-    rightarrowtail: "↣",
-    rightharpoondown: "⇁",
-    rightharpoonup: "⇀",
-    rightleftarrows: "⇄",
-    rightleftharpoons: "⇌",
-    rightrightarrows: "⇉",
-    rightsquigarrow: "↝",
-    rightthreetimes: "⋌",
-    ring: "˚",
-    risingdotseq: "≓",
-    rlarr: "⇄",
-    rlhar: "⇌",
-    rlm: "‏",
-    rmoust: "⎱",
-    rmoustache: "⎱",
-    rnmid: "⫮",
-    roang: "⟭",
-    roarr: "⇾",
-    robrk: "⟧",
-    ropar: "⦆",
-    ropf: "\uD835\uDD63",
-    roplus: "⨮",
-    rotimes: "⨵",
-    rpar: ")",
-    rpargt: "⦔",
-    rppolint: "⨒",
-    rrarr: "⇉",
-    rsaquo: "›",
-    rscr: "\uD835\uDCC7",
-    rsh: "↱",
-    rsqb: "]",
-    rsquo: "’",
-    rsquor: "’",
-    rthree: "⋌",
-    rtimes: "⋊",
-    rtri: "▹",
-    rtrie: "⊵",
-    rtrif: "▸",
-    rtriltri: "⧎",
-    ruluhar: "⥨",
-    rx: "℞",
-    sacute: "ś",
-    sbquo: "‚",
-    sc: "≻",
-    scE: "⪴",
-    scap: "⪸",
-    scaron: "š",
-    sccue: "≽",
-    sce: "⪰",
-    scedil: "ş",
-    scirc: "ŝ",
-    scnE: "⪶",
-    scnap: "⪺",
-    scnsim: "⋩",
-    scpolint: "⨓",
-    scsim: "≿",
-    scy: "с",
-    sdot: "⋅",
-    sdotb: "⊡",
-    sdote: "⩦",
-    seArr: "⇘",
-    searhk: "⤥",
-    searr: "↘",
-    searrow: "↘",
-    sect: "§",
-    semi: ";",
-    seswar: "⤩",
-    setminus: "∖",
-    setmn: "∖",
-    sext: "✶",
-    sfr: "\uD835\uDD30",
-    sfrown: "⌢",
-    sharp: "♯",
-    shchcy: "щ",
-    shcy: "ш",
-    shortmid: "∣",
-    shortparallel: "∥",
-    shy: "­",
-    sigma: "σ",
-    sigmaf: "ς",
-    sigmav: "ς",
-    sim: "∼",
-    simdot: "⩪",
-    sime: "≃",
-    simeq: "≃",
-    simg: "⪞",
-    simgE: "⪠",
-    siml: "⪝",
-    simlE: "⪟",
-    simne: "≆",
-    simplus: "⨤",
-    simrarr: "⥲",
-    slarr: "←",
-    smallsetminus: "∖",
-    smashp: "⨳",
-    smeparsl: "⧤",
-    smid: "∣",
-    smile: "⌣",
-    smt: "⪪",
-    smte: "⪬",
-    smtes: "⪬︀",
-    softcy: "ь",
-    sol: "/",
-    solb: "⧄",
-    solbar: "⌿",
-    sopf: "\uD835\uDD64",
-    spades: "♠",
-    spadesuit: "♠",
-    spar: "∥",
-    sqcap: "⊓",
-    sqcaps: "⊓︀",
-    sqcup: "⊔",
-    sqcups: "⊔︀",
-    sqsub: "⊏",
-    sqsube: "⊑",
-    sqsubset: "⊏",
-    sqsubseteq: "⊑",
-    sqsup: "⊐",
-    sqsupe: "⊒",
-    sqsupset: "⊐",
-    sqsupseteq: "⊒",
-    squ: "□",
-    square: "□",
-    squarf: "▪",
-    squf: "▪",
-    srarr: "→",
-    sscr: "\uD835\uDCC8",
-    ssetmn: "∖",
-    ssmile: "⌣",
-    sstarf: "⋆",
-    star: "☆",
-    starf: "★",
-    straightepsilon: "ϵ",
-    straightphi: "ϕ",
-    strns: "¯",
-    sub: "⊂",
-    subE: "⫅",
-    subdot: "⪽",
-    sube: "⊆",
-    subedot: "⫃",
-    submult: "⫁",
-    subnE: "⫋",
-    subne: "⊊",
-    subplus: "⪿",
-    subrarr: "⥹",
-    subset: "⊂",
-    subseteq: "⊆",
-    subseteqq: "⫅",
-    subsetneq: "⊊",
-    subsetneqq: "⫋",
-    subsim: "⫇",
-    subsub: "⫕",
-    subsup: "⫓",
-    succ: "≻",
-    succapprox: "⪸",
-    succcurlyeq: "≽",
-    succeq: "⪰",
-    succnapprox: "⪺",
-    succneqq: "⪶",
-    succnsim: "⋩",
-    succsim: "≿",
-    sum: "∑",
-    sung: "♪",
-    sup1: "¹",
-    sup2: "²",
-    sup3: "³",
-    sup: "⊃",
-    supE: "⫆",
-    supdot: "⪾",
-    supdsub: "⫘",
-    supe: "⊇",
-    supedot: "⫄",
-    suphsol: "⟉",
-    suphsub: "⫗",
-    suplarr: "⥻",
-    supmult: "⫂",
-    supnE: "⫌",
-    supne: "⊋",
-    supplus: "⫀",
-    supset: "⊃",
-    supseteq: "⊇",
-    supseteqq: "⫆",
-    supsetneq: "⊋",
-    supsetneqq: "⫌",
-    supsim: "⫈",
-    supsub: "⫔",
-    supsup: "⫖",
-    swArr: "⇙",
-    swarhk: "⤦",
-    swarr: "↙",
-    swarrow: "↙",
-    swnwar: "⤪",
-    szlig: "ß",
-    target: "⌖",
-    tau: "τ",
-    tbrk: "⎴",
-    tcaron: "ť",
-    tcedil: "ţ",
-    tcy: "т",
-    tdot: "⃛",
-    telrec: "⌕",
-    tfr: "\uD835\uDD31",
-    there4: "∴",
-    therefore: "∴",
-    theta: "θ",
-    thetasym: "ϑ",
-    thetav: "ϑ",
-    thickapprox: "≈",
-    thicksim: "∼",
-    thinsp: " ",
-    thkap: "≈",
-    thksim: "∼",
-    thorn: "þ",
-    tilde: "˜",
-    times: "×",
-    timesb: "⊠",
-    timesbar: "⨱",
-    timesd: "⨰",
-    tint: "∭",
-    toea: "⤨",
-    top: "⊤",
-    topbot: "⌶",
-    topcir: "⫱",
-    topf: "\uD835\uDD65",
-    topfork: "⫚",
-    tosa: "⤩",
-    tprime: "‴",
-    trade: "™",
-    triangle: "▵",
-    triangledown: "▿",
-    triangleleft: "◃",
-    trianglelefteq: "⊴",
-    triangleq: "≜",
-    triangleright: "▹",
-    trianglerighteq: "⊵",
-    tridot: "◬",
-    trie: "≜",
-    triminus: "⨺",
-    triplus: "⨹",
-    trisb: "⧍",
-    tritime: "⨻",
-    trpezium: "⏢",
-    tscr: "\uD835\uDCC9",
-    tscy: "ц",
-    tshcy: "ћ",
-    tstrok: "ŧ",
-    twixt: "≬",
-    twoheadleftarrow: "↞",
-    twoheadrightarrow: "↠",
-    uArr: "⇑",
-    uHar: "⥣",
-    uacute: "ú",
-    uarr: "↑",
-    ubrcy: "ў",
-    ubreve: "ŭ",
-    ucirc: "û",
-    ucy: "у",
-    udarr: "⇅",
-    udblac: "ű",
-    udhar: "⥮",
-    ufisht: "⥾",
-    ufr: "\uD835\uDD32",
-    ugrave: "ù",
-    uharl: "↿",
-    uharr: "↾",
-    uhblk: "▀",
-    ulcorn: "⌜",
-    ulcorner: "⌜",
-    ulcrop: "⌏",
-    ultri: "◸",
-    umacr: "ū",
-    uml: "¨",
-    uogon: "ų",
-    uopf: "\uD835\uDD66",
-    uparrow: "↑",
-    updownarrow: "↕",
-    upharpoonleft: "↿",
-    upharpoonright: "↾",
-    uplus: "⊎",
-    upsi: "υ",
-    upsih: "ϒ",
-    upsilon: "υ",
-    upuparrows: "⇈",
-    urcorn: "⌝",
-    urcorner: "⌝",
-    urcrop: "⌎",
-    uring: "ů",
-    urtri: "◹",
-    uscr: "\uD835\uDCCA",
-    utdot: "⋰",
-    utilde: "ũ",
-    utri: "▵",
-    utrif: "▴",
-    uuarr: "⇈",
-    uuml: "ü",
-    uwangle: "⦧",
-    vArr: "⇕",
-    vBar: "⫨",
-    vBarv: "⫩",
-    vDash: "⊨",
-    vangrt: "⦜",
-    varepsilon: "ϵ",
-    varkappa: "ϰ",
-    varnothing: "∅",
-    varphi: "ϕ",
-    varpi: "ϖ",
-    varpropto: "∝",
-    varr: "↕",
-    varrho: "ϱ",
-    varsigma: "ς",
-    varsubsetneq: "⊊︀",
-    varsubsetneqq: "⫋︀",
-    varsupsetneq: "⊋︀",
-    varsupsetneqq: "⫌︀",
-    vartheta: "ϑ",
-    vartriangleleft: "⊲",
-    vartriangleright: "⊳",
-    vcy: "в",
-    vdash: "⊢",
-    vee: "∨",
-    veebar: "⊻",
-    veeeq: "≚",
-    vellip: "⋮",
-    verbar: "|",
-    vert: "|",
-    vfr: "\uD835\uDD33",
-    vltri: "⊲",
-    vnsub: "⊂⃒",
-    vnsup: "⊃⃒",
-    vopf: "\uD835\uDD67",
-    vprop: "∝",
-    vrtri: "⊳",
-    vscr: "\uD835\uDCCB",
-    vsubnE: "⫋︀",
-    vsubne: "⊊︀",
-    vsupnE: "⫌︀",
-    vsupne: "⊋︀",
-    vzigzag: "⦚",
-    wcirc: "ŵ",
-    wedbar: "⩟",
-    wedge: "∧",
-    wedgeq: "≙",
-    weierp: "℘",
-    wfr: "\uD835\uDD34",
-    wopf: "\uD835\uDD68",
-    wp: "℘",
-    wr: "≀",
-    wreath: "≀",
-    wscr: "\uD835\uDCCC",
-    xcap: "⋂",
-    xcirc: "◯",
-    xcup: "⋃",
-    xdtri: "▽",
-    xfr: "\uD835\uDD35",
-    xhArr: "⟺",
-    xharr: "⟷",
-    xi: "ξ",
-    xlArr: "⟸",
-    xlarr: "⟵",
-    xmap: "⟼",
-    xnis: "⋻",
-    xodot: "⨀",
-    xopf: "\uD835\uDD69",
-    xoplus: "⨁",
-    xotime: "⨂",
-    xrArr: "⟹",
-    xrarr: "⟶",
-    xscr: "\uD835\uDCCD",
-    xsqcup: "⨆",
-    xuplus: "⨄",
-    xutri: "△",
-    xvee: "⋁",
-    xwedge: "⋀",
-    yacute: "ý",
-    yacy: "я",
-    ycirc: "ŷ",
-    ycy: "ы",
-    yen: "¥",
-    yfr: "\uD835\uDD36",
-    yicy: "ї",
-    yopf: "\uD835\uDD6A",
-    yscr: "\uD835\uDCCE",
-    yucy: "ю",
-    yuml: "ÿ",
-    zacute: "ź",
-    zcaron: "ž",
-    zcy: "з",
-    zdot: "ż",
-    zeetrf: "ℨ",
-    zeta: "ζ",
-    zfr: "\uD835\uDD37",
-    zhcy: "ж",
-    zigrarr: "⇝",
-    zopf: "\uD835\uDD6B",
-    zscr: "\uD835\uDCCF",
-    zwj: "‍",
-    zwnj: "‌"
-  };
-  own3 = {}.hasOwnProperty;
-  codes = {
-    carriageReturn: -5,
-    lineFeed: -4,
-    carriageReturnLineFeed: -3,
-    horizontalTab: -2,
-    virtualSpace: -1,
-    eof: null,
-    nul: 0,
-    soh: 1,
-    stx: 2,
-    etx: 3,
-    eot: 4,
-    enq: 5,
-    ack: 6,
-    bel: 7,
-    bs: 8,
-    ht: 9,
-    lf: 10,
-    vt: 11,
-    ff: 12,
-    cr: 13,
-    so: 14,
-    si: 15,
-    dle: 16,
-    dc1: 17,
-    dc2: 18,
-    dc3: 19,
-    dc4: 20,
-    nak: 21,
-    syn: 22,
-    etb: 23,
-    can: 24,
-    em: 25,
-    sub: 26,
-    esc: 27,
-    fs: 28,
-    gs: 29,
-    rs: 30,
-    us: 31,
-    space: 32,
-    exclamationMark: 33,
-    quotationMark: 34,
-    numberSign: 35,
-    dollarSign: 36,
-    percentSign: 37,
-    ampersand: 38,
-    apostrophe: 39,
-    leftParenthesis: 40,
-    rightParenthesis: 41,
-    asterisk: 42,
-    plusSign: 43,
-    comma: 44,
-    dash: 45,
-    dot: 46,
-    slash: 47,
-    digit0: 48,
-    digit1: 49,
-    digit2: 50,
-    digit3: 51,
-    digit4: 52,
-    digit5: 53,
-    digit6: 54,
-    digit7: 55,
-    digit8: 56,
-    digit9: 57,
-    colon: 58,
-    semicolon: 59,
-    lessThan: 60,
-    equalsTo: 61,
-    greaterThan: 62,
-    questionMark: 63,
-    atSign: 64,
-    uppercaseA: 65,
-    uppercaseB: 66,
-    uppercaseC: 67,
-    uppercaseD: 68,
-    uppercaseE: 69,
-    uppercaseF: 70,
-    uppercaseG: 71,
-    uppercaseH: 72,
-    uppercaseI: 73,
-    uppercaseJ: 74,
-    uppercaseK: 75,
-    uppercaseL: 76,
-    uppercaseM: 77,
-    uppercaseN: 78,
-    uppercaseO: 79,
-    uppercaseP: 80,
-    uppercaseQ: 81,
-    uppercaseR: 82,
-    uppercaseS: 83,
-    uppercaseT: 84,
-    uppercaseU: 85,
-    uppercaseV: 86,
-    uppercaseW: 87,
-    uppercaseX: 88,
-    uppercaseY: 89,
-    uppercaseZ: 90,
-    leftSquareBracket: 91,
-    backslash: 92,
-    rightSquareBracket: 93,
-    caret: 94,
-    underscore: 95,
-    graveAccent: 96,
-    lowercaseA: 97,
-    lowercaseB: 98,
-    lowercaseC: 99,
-    lowercaseD: 100,
-    lowercaseE: 101,
-    lowercaseF: 102,
-    lowercaseG: 103,
-    lowercaseH: 104,
-    lowercaseI: 105,
-    lowercaseJ: 106,
-    lowercaseK: 107,
-    lowercaseL: 108,
-    lowercaseM: 109,
-    lowercaseN: 110,
-    lowercaseO: 111,
-    lowercaseP: 112,
-    lowercaseQ: 113,
-    lowercaseR: 114,
-    lowercaseS: 115,
-    lowercaseT: 116,
-    lowercaseU: 117,
-    lowercaseV: 118,
-    lowercaseW: 119,
-    lowercaseX: 120,
-    lowercaseY: 121,
-    lowercaseZ: 122,
-    leftCurlyBrace: 123,
-    verticalBar: 124,
-    rightCurlyBrace: 125,
-    tilde: 126,
-    del: 127,
-    byteOrderMarker: 65279,
-    replacementCharacter: 65533
-  };
-  constants = {
-    attentionSideAfter: 2,
-    attentionSideBefore: 1,
-    atxHeadingOpeningFenceSizeMax: 6,
-    autolinkDomainSizeMax: 63,
-    autolinkSchemeSizeMax: 32,
-    cdataOpeningString: "CDATA[",
-    characterGroupPunctuation: 2,
-    characterGroupWhitespace: 1,
-    characterReferenceDecimalSizeMax: 7,
-    characterReferenceHexadecimalSizeMax: 6,
-    characterReferenceNamedSizeMax: 31,
-    codeFencedSequenceSizeMin: 3,
-    contentTypeContent: "content",
-    contentTypeDocument: "document",
-    contentTypeFlow: "flow",
-    contentTypeString: "string",
-    contentTypeText: "text",
-    hardBreakPrefixSizeMin: 2,
-    htmlBasic: 6,
-    htmlCdata: 5,
-    htmlComment: 2,
-    htmlComplete: 7,
-    htmlDeclaration: 4,
-    htmlInstruction: 3,
-    htmlRawSizeMax: 8,
-    htmlRaw: 1,
-    linkResourceDestinationBalanceMax: 32,
-    linkReferenceSizeMax: 999,
-    listItemValueSizeMax: 10,
-    numericBaseDecimal: 10,
-    numericBaseHexadecimal: 16,
-    tabSize: 4,
-    thematicBreakMarkerCountMin: 3,
-    v8MaxSafeChunkSize: 1e4
-  };
-  types = {
-    data: "data",
-    whitespace: "whitespace",
-    lineEnding: "lineEnding",
-    lineEndingBlank: "lineEndingBlank",
-    linePrefix: "linePrefix",
-    lineSuffix: "lineSuffix",
-    atxHeading: "atxHeading",
-    atxHeadingSequence: "atxHeadingSequence",
-    atxHeadingText: "atxHeadingText",
-    autolink: "autolink",
-    autolinkEmail: "autolinkEmail",
-    autolinkMarker: "autolinkMarker",
-    autolinkProtocol: "autolinkProtocol",
-    characterEscape: "characterEscape",
-    characterEscapeValue: "characterEscapeValue",
-    characterReference: "characterReference",
-    characterReferenceMarker: "characterReferenceMarker",
-    characterReferenceMarkerNumeric: "characterReferenceMarkerNumeric",
-    characterReferenceMarkerHexadecimal: "characterReferenceMarkerHexadecimal",
-    characterReferenceValue: "characterReferenceValue",
-    codeFenced: "codeFenced",
-    codeFencedFence: "codeFencedFence",
-    codeFencedFenceSequence: "codeFencedFenceSequence",
-    codeFencedFenceInfo: "codeFencedFenceInfo",
-    codeFencedFenceMeta: "codeFencedFenceMeta",
-    codeFlowValue: "codeFlowValue",
-    codeIndented: "codeIndented",
-    codeText: "codeText",
-    codeTextData: "codeTextData",
-    codeTextPadding: "codeTextPadding",
-    codeTextSequence: "codeTextSequence",
-    content: "content",
-    definition: "definition",
-    definitionDestination: "definitionDestination",
-    definitionDestinationLiteral: "definitionDestinationLiteral",
-    definitionDestinationLiteralMarker: "definitionDestinationLiteralMarker",
-    definitionDestinationRaw: "definitionDestinationRaw",
-    definitionDestinationString: "definitionDestinationString",
-    definitionLabel: "definitionLabel",
-    definitionLabelMarker: "definitionLabelMarker",
-    definitionLabelString: "definitionLabelString",
-    definitionMarker: "definitionMarker",
-    definitionTitle: "definitionTitle",
-    definitionTitleMarker: "definitionTitleMarker",
-    definitionTitleString: "definitionTitleString",
-    emphasis: "emphasis",
-    emphasisSequence: "emphasisSequence",
-    emphasisText: "emphasisText",
-    escapeMarker: "escapeMarker",
-    hardBreakEscape: "hardBreakEscape",
-    hardBreakTrailing: "hardBreakTrailing",
-    htmlFlow: "htmlFlow",
-    htmlFlowData: "htmlFlowData",
-    htmlText: "htmlText",
-    htmlTextData: "htmlTextData",
-    image: "image",
-    label: "label",
-    labelText: "labelText",
-    labelLink: "labelLink",
-    labelImage: "labelImage",
-    labelMarker: "labelMarker",
-    labelImageMarker: "labelImageMarker",
-    labelEnd: "labelEnd",
-    link: "link",
-    paragraph: "paragraph",
-    reference: "reference",
-    referenceMarker: "referenceMarker",
-    referenceString: "referenceString",
-    resource: "resource",
-    resourceDestination: "resourceDestination",
-    resourceDestinationLiteral: "resourceDestinationLiteral",
-    resourceDestinationLiteralMarker: "resourceDestinationLiteralMarker",
-    resourceDestinationRaw: "resourceDestinationRaw",
-    resourceDestinationString: "resourceDestinationString",
-    resourceMarker: "resourceMarker",
-    resourceTitle: "resourceTitle",
-    resourceTitleMarker: "resourceTitleMarker",
-    resourceTitleString: "resourceTitleString",
-    setextHeading: "setextHeading",
-    setextHeadingText: "setextHeadingText",
-    setextHeadingLine: "setextHeadingLine",
-    setextHeadingLineSequence: "setextHeadingLineSequence",
-    strong: "strong",
-    strongSequence: "strongSequence",
-    strongText: "strongText",
-    thematicBreak: "thematicBreak",
-    thematicBreakSequence: "thematicBreakSequence",
-    blockQuote: "blockQuote",
-    blockQuotePrefix: "blockQuotePrefix",
-    blockQuoteMarker: "blockQuoteMarker",
-    blockQuotePrefixWhitespace: "blockQuotePrefixWhitespace",
-    listOrdered: "listOrdered",
-    listUnordered: "listUnordered",
-    listItemIndent: "listItemIndent",
-    listItemMarker: "listItemMarker",
-    listItemPrefix: "listItemPrefix",
-    listItemPrefixWhitespace: "listItemPrefixWhitespace",
-    listItemValue: "listItemValue",
-    chunkDocument: "chunkDocument",
-    chunkContent: "chunkContent",
-    chunkFlow: "chunkFlow",
-    chunkText: "chunkText",
-    chunkString: "chunkString"
-  };
-  values = {
-    ht: "\t",
-    lf: `
-`,
-    cr: "\r",
-    space: " ",
-    exclamationMark: "!",
-    quotationMark: '"',
-    numberSign: "#",
-    dollarSign: "$",
-    percentSign: "%",
-    ampersand: "&",
-    apostrophe: "'",
-    leftParenthesis: "(",
-    rightParenthesis: ")",
-    asterisk: "*",
-    plusSign: "+",
-    comma: ",",
-    dash: "-",
-    dot: ".",
-    slash: "/",
-    digit0: "0",
-    digit1: "1",
-    digit2: "2",
-    digit3: "3",
-    digit4: "4",
-    digit5: "5",
-    digit6: "6",
-    digit7: "7",
-    digit8: "8",
-    digit9: "9",
-    colon: ":",
-    semicolon: ";",
-    lessThan: "<",
-    equalsTo: "=",
-    greaterThan: ">",
-    questionMark: "?",
-    atSign: "@",
-    uppercaseA: "A",
-    uppercaseB: "B",
-    uppercaseC: "C",
-    uppercaseD: "D",
-    uppercaseE: "E",
-    uppercaseF: "F",
-    uppercaseG: "G",
-    uppercaseH: "H",
-    uppercaseI: "I",
-    uppercaseJ: "J",
-    uppercaseK: "K",
-    uppercaseL: "L",
-    uppercaseM: "M",
-    uppercaseN: "N",
-    uppercaseO: "O",
-    uppercaseP: "P",
-    uppercaseQ: "Q",
-    uppercaseR: "R",
-    uppercaseS: "S",
-    uppercaseT: "T",
-    uppercaseU: "U",
-    uppercaseV: "V",
-    uppercaseW: "W",
-    uppercaseX: "X",
-    uppercaseY: "Y",
-    uppercaseZ: "Z",
-    leftSquareBracket: "[",
-    backslash: "\\",
-    rightSquareBracket: "]",
-    caret: "^",
-    underscore: "_",
-    graveAccent: "`",
-    lowercaseA: "a",
-    lowercaseB: "b",
-    lowercaseC: "c",
-    lowercaseD: "d",
-    lowercaseE: "e",
-    lowercaseF: "f",
-    lowercaseG: "g",
-    lowercaseH: "h",
-    lowercaseI: "i",
-    lowercaseJ: "j",
-    lowercaseK: "k",
-    lowercaseL: "l",
-    lowercaseM: "m",
-    lowercaseN: "n",
-    lowercaseO: "o",
-    lowercaseP: "p",
-    lowercaseQ: "q",
-    lowercaseR: "r",
-    lowercaseS: "s",
-    lowercaseT: "t",
-    lowercaseU: "u",
-    lowercaseV: "v",
-    lowercaseW: "w",
-    lowercaseX: "x",
-    lowercaseY: "y",
-    lowercaseZ: "z",
-    leftCurlyBrace: "{",
-    verticalBar: "|",
-    rightCurlyBrace: "}",
-    tilde: "~",
-    replacementCharacter: "�"
-  };
-  hasOwnProperty = {}.hasOwnProperty;
-  asciiAlpha = regexCheck(/[A-Za-z]/);
-  asciiAlphanumeric = regexCheck(/[\dA-Za-z]/);
-  asciiAtext = regexCheck(/[#-'*+\--9=?A-Z^-~]/);
-  asciiDigit = regexCheck(/\d/);
-  asciiHexDigit = regexCheck(/[\dA-Fa-f]/);
-  asciiPunctuation = regexCheck(/[!-/:-@[-`{-~]/);
-  unicodePunctuation = regexCheck(/\p{P}|\p{S}/u);
-  unicodeWhitespace = regexCheck(/\s/);
-  attention = {
-    name: "attention",
-    resolveAll: resolveAllAttention,
-    tokenize: tokenizeAttention
-  };
-  autolink = { name: "autolink", tokenize: tokenizeAutolink };
-  blankLine = { partial: true, tokenize: tokenizeBlankLine };
-  blockQuote = {
-    continuation: { tokenize: tokenizeBlockQuoteContinuation },
-    exit,
-    name: "blockQuote",
-    tokenize: tokenizeBlockQuoteStart
-  };
-  characterEscape = {
-    name: "characterEscape",
-    tokenize: tokenizeCharacterEscape
-  };
-  characterReference = {
-    name: "characterReference",
-    tokenize: tokenizeCharacterReference
-  };
-  nonLazyContinuation = {
-    partial: true,
-    tokenize: tokenizeNonLazyContinuation
-  };
-  codeFenced = {
-    concrete: true,
-    name: "codeFenced",
-    tokenize: tokenizeCodeFenced
-  };
-  codeIndented = {
-    name: "codeIndented",
-    tokenize: tokenizeCodeIndented
-  };
-  furtherStart = { partial: true, tokenize: tokenizeFurtherStart };
-  codeText = {
-    name: "codeText",
-    previous,
-    resolve: resolveCodeText,
-    tokenize: tokenizeCodeText
-  };
-  definition = { name: "definition", tokenize: tokenizeDefinition };
-  titleBefore = { partial: true, tokenize: tokenizeTitleBefore };
-  hardBreakEscape = {
-    name: "hardBreakEscape",
-    tokenize: tokenizeHardBreakEscape
-  };
-  headingAtx = {
-    name: "headingAtx",
-    resolve: resolveHeadingAtx,
-    tokenize: tokenizeHeadingAtx
-  };
-  htmlBlockNames = [
-    "address",
-    "article",
-    "aside",
-    "base",
-    "basefont",
-    "blockquote",
-    "body",
-    "caption",
-    "center",
-    "col",
-    "colgroup",
-    "dd",
-    "details",
-    "dialog",
-    "dir",
-    "div",
-    "dl",
-    "dt",
-    "fieldset",
-    "figcaption",
-    "figure",
-    "footer",
-    "form",
-    "frame",
-    "frameset",
-    "h1",
-    "h2",
-    "h3",
-    "h4",
-    "h5",
-    "h6",
-    "head",
-    "header",
-    "hr",
-    "html",
-    "iframe",
-    "legend",
-    "li",
-    "link",
-    "main",
-    "menu",
-    "menuitem",
-    "nav",
-    "noframes",
-    "ol",
-    "optgroup",
-    "option",
-    "p",
-    "param",
-    "search",
-    "section",
-    "summary",
-    "table",
-    "tbody",
-    "td",
-    "tfoot",
-    "th",
-    "thead",
-    "title",
-    "tr",
-    "track",
-    "ul"
-  ];
-  htmlRawNames = ["pre", "script", "style", "textarea"];
-  htmlFlow = {
-    concrete: true,
-    name: "htmlFlow",
-    resolveTo: resolveToHtmlFlow,
-    tokenize: tokenizeHtmlFlow
-  };
-  blankLineBefore = { partial: true, tokenize: tokenizeBlankLineBefore };
-  htmlText = { name: "htmlText", tokenize: tokenizeHtmlText };
-  labelEnd = {
-    name: "labelEnd",
-    resolveAll: resolveAllLabelEnd,
-    resolveTo: resolveToLabelEnd,
-    tokenize: tokenizeLabelEnd
-  };
-  resourceConstruct = { tokenize: tokenizeResource };
-  referenceFullConstruct = { tokenize: tokenizeReferenceFull };
-  referenceCollapsedConstruct = { tokenize: tokenizeReferenceCollapsed };
-  labelStartImage = {
-    name: "labelStartImage",
-    resolveAll: labelEnd.resolveAll,
-    tokenize: tokenizeLabelStartImage
-  };
-  labelStartLink = {
-    name: "labelStartLink",
-    resolveAll: labelEnd.resolveAll,
-    tokenize: tokenizeLabelStartLink
-  };
-  lineEnding = { name: "lineEnding", tokenize: tokenizeLineEnding };
-  thematicBreak = {
-    name: "thematicBreak",
-    tokenize: tokenizeThematicBreak
-  };
-  list = {
-    continuation: { tokenize: tokenizeListContinuation },
-    exit: tokenizeListEnd,
-    name: "list",
-    tokenize: tokenizeListStart
-  };
-  listItemPrefixWhitespaceConstruct = {
-    partial: true,
-    tokenize: tokenizeListItemPrefixWhitespace
-  };
-  indentConstruct = { partial: true, tokenize: tokenizeIndent };
-  setextUnderline = {
-    name: "setextUnderline",
-    resolveTo: resolveToSetextUnderline,
-    tokenize: tokenizeSetextUnderline
-  };
-  resolver = { resolveAll: createResolver() };
-  string = initializeFactory("string");
-  text = initializeFactory("text");
-  document2 = {
-    [codes.asterisk]: list,
-    [codes.plusSign]: list,
-    [codes.dash]: list,
-    [codes.digit0]: list,
-    [codes.digit1]: list,
-    [codes.digit2]: list,
-    [codes.digit3]: list,
-    [codes.digit4]: list,
-    [codes.digit5]: list,
-    [codes.digit6]: list,
-    [codes.digit7]: list,
-    [codes.digit8]: list,
-    [codes.digit9]: list,
-    [codes.greaterThan]: blockQuote
-  };
-  contentInitial = {
-    [codes.leftSquareBracket]: definition
-  };
-  flowInitial = {
-    [codes.horizontalTab]: codeIndented,
-    [codes.virtualSpace]: codeIndented,
-    [codes.space]: codeIndented
-  };
-  flow2 = {
-    [codes.numberSign]: headingAtx,
-    [codes.asterisk]: thematicBreak,
-    [codes.dash]: [setextUnderline, thematicBreak],
-    [codes.lessThan]: htmlFlow,
-    [codes.equalsTo]: setextUnderline,
-    [codes.underscore]: thematicBreak,
-    [codes.graveAccent]: codeFenced,
-    [codes.tilde]: codeFenced
-  };
-  string2 = {
-    [codes.ampersand]: characterReference,
-    [codes.backslash]: characterEscape
-  };
-  text2 = {
-    [codes.carriageReturn]: lineEnding,
-    [codes.lineFeed]: lineEnding,
-    [codes.carriageReturnLineFeed]: lineEnding,
-    [codes.exclamationMark]: labelStartImage,
-    [codes.ampersand]: characterReference,
-    [codes.asterisk]: attention,
-    [codes.lessThan]: [autolink, htmlText],
-    [codes.leftSquareBracket]: labelStartLink,
-    [codes.backslash]: [hardBreakEscape, characterEscape],
-    [codes.rightSquareBracket]: labelEnd,
-    [codes.underscore]: attention,
-    [codes.graveAccent]: codeText
-  };
-  insideSpan = { null: [attention, resolver] };
-  attentionMarkers = { null: [codes.asterisk, codes.underscore] };
-  disable = { null: [] };
-  debug = createDebug("micromark");
-  own4 = {}.hasOwnProperty;
-  footnoteReference.peek = footnoteReferencePeek;
-  handleDelete.attention = attentionDelete;
-  handleDelete.peek = peekDelete;
-  wwwPrefix = { tokenize: tokenizeWwwPrefix, partial: true };
-  domain = { tokenize: tokenizeDomain, partial: true };
-  path = { tokenize: tokenizePath, partial: true };
-  trail = { tokenize: tokenizeTrail, partial: true };
-  emailDomainDotTrail = {
-    tokenize: tokenizeEmailDomainDotTrail,
-    partial: true
-  };
-  wwwAutolink = {
-    name: "wwwAutolink",
-    tokenize: tokenizeWwwAutolink,
-    previous: previousWww
-  };
-  protocolAutolink = {
-    name: "protocolAutolink",
-    tokenize: tokenizeProtocolAutolink,
-    previous: previousProtocol
-  };
-  emailAutolink = {
-    name: "emailAutolink",
-    tokenize: tokenizeEmailAutolink,
-    previous: previousEmail
-  };
-  text3 = {};
-  code = codes.digit0;
-  while (code < codes.leftCurlyBrace) {
-    text3[code] = emailAutolink;
-    code++;
-    if (code === codes.colon)
-      code = codes.uppercaseA;
-    else if (code === codes.leftSquareBracket)
-      code = codes.lowercaseA;
+  return legacyRetirementStarted2(db) ? " This staged store belongs to `mstar store init --discard-legacy`: finish or retry that discard with " + "`mstar store init --discard-legacy --harness <abs>`." : " Finish the reviewed activation with `mstar store activate --manifest <migration.json> --operator <name>`.";
+}
+function runExecution2(context, transition) {
+  const dbPath = storeDbPath2(context);
+  const held = ownedTransactions.getStore();
+  if (held?.has(dbPath)) {
+    throw new ExecutionError2("execution.reentrant", `this async context already owns a transaction on ${dbPath}. A domain operation opens exactly one ` + `transaction; a nested call would commit or roll back the outer one's work and is refused before anything runs — ` + `finish the outer operation first, or express the nested work inside the outer transition body.`);
   }
-  text3[codes.plusSign] = emailAutolink;
-  text3[codes.dash] = emailAutolink;
-  text3[codes.dot] = emailAutolink;
-  text3[codes.underscore] = emailAutolink;
-  text3[codes.uppercaseH] = [emailAutolink, protocolAutolink];
-  text3[codes.lowercaseH] = [emailAutolink, protocolAutolink];
-  text3[codes.uppercaseW] = [emailAutolink, wwwAutolink];
-  text3[codes.lowercaseW] = [emailAutolink, wwwAutolink];
-  ALIAS = Symbol.for("yaml.alias");
-  DOC = Symbol.for("yaml.document");
-  MAP = Symbol.for("yaml.map");
-  PAIR = Symbol.for("yaml.pair");
-  SCALAR = Symbol.for("yaml.scalar");
-  SEQ = Symbol.for("yaml.seq");
-  NODE_TYPE = Symbol.for("yaml.node.type");
-  BREAK = Symbol("break visit");
-  SKIP2 = Symbol("skip children");
-  REMOVE = Symbol("remove node");
-  visit.BREAK = BREAK;
-  visit.SKIP = SKIP2;
-  visit.REMOVE = REMOVE;
-  visitAsync.BREAK = BREAK;
-  visitAsync.SKIP = SKIP2;
-  visitAsync.REMOVE = REMOVE;
-  escapeChars = {
-    "!": "%21",
-    ",": "%2C",
-    "[": "%5B",
-    "]": "%5D",
-    "{": "%7B",
-    "}": "%7D"
-  };
-  Directives.defaultYaml = { explicit: false, version: "1.2" };
-  Directives.defaultTags = { "!!": "tag:yaml.org,2002:" };
-  Alias = class Alias extends NodeBase {
-    constructor(source) {
-      super(ALIAS);
-      this.source = source;
-      Object.defineProperty(this, "tag", {
-        set() {
-          throw new Error("Alias nodes cannot have tags");
-        }
-      });
-    }
-    resolve(doc, ctx) {
-      if (ctx?.maxAliasCount === 0)
-        throw new ReferenceError("Alias resolution is disabled");
-      let nodes;
-      if (ctx?.aliasResolveCache) {
-        nodes = ctx.aliasResolveCache;
-      } else {
-        nodes = [];
-        visit(doc, {
-          Node: (_key, node) => {
-            if (isAlias(node) || hasAnchor(node))
-              nodes.push(node);
-          }
+  return ownedTransactions.run(new Set([...held ?? [], dbPath]), async () => {
+    const handle = await openStore2(context, "write");
+    try {
+      if (handle.execution === null) {
+        throw new ExecutionError2("execution.not-active", `the store at ${dbPath} predates the execution schema (migration ${handle.schemaVersion} applied). ` + `There is no execution authority to transact against — a store written by another build is never upgraded: ` + `recover work items from Git and collaboration and initialize a fresh execution store before writing ` + `execution state; nothing was written.`);
+      }
+      handle.db.exec("begin immediate");
+      const execution = readExecutionMetaRow2(handle.db);
+      const identity = readStoreIdentity2(handle.db);
+      try {
+        const result = transition({
+          db: handle.db,
+          storeId: identity.storeId,
+          epoch: identity.epoch,
+          execution
         });
-        if (ctx)
-          ctx.aliasResolveCache = nodes;
-      }
-      let found = undefined;
-      for (const node of nodes) {
-        if (node === this)
-          break;
-        if (node.anchor === this.source)
-          found = node;
-      }
-      if (found && ctx) {
-        const { anchors, doc, maxAliasCount } = ctx;
-        let data = anchors.get(found);
-        if (!data) {
-          toJS(found, null, ctx);
-          data = anchors.get(found);
+        if (typeof result?.then === "function") {
+          throw new ExecutionError2("execution.reentrant", "the transition body returned a promise. An execution transaction body is synchronous: nothing " + "awaits, launches or reads outside the transaction between BEGIN and COMMIT — move the awaited or async work " + "outside the body, before it opens or after it commits.");
         }
-        if (data?.res === undefined) {
-          const msg = "This should not happen: Alias anchor was not resolved?";
-          throw new ReferenceError(msg);
-        }
-        if (maxAliasCount >= 0) {
-          data.count += 1;
-          if (data.aliasCount === 0)
-            data.aliasCount = getAliasCount(doc, found, anchors);
-          if (data.count * data.aliasCount > maxAliasCount) {
-            const msg = "Excessive alias count indicates a resource exhaustion attack";
-            throw new ReferenceError(msg);
-          }
-        }
+        handle.db.exec("commit");
+        return result;
+      } catch (error) {
+        try {
+          handle.db.exec("rollback");
+        } catch {}
+        throw error;
       }
-      return found;
+    } finally {
+      handle.close();
     }
-    toJSON(_arg, ctx) {
-      if (!ctx)
-        return { source: this.source };
-      const source = this.resolve(ctx.doc, ctx);
-      if (!source) {
-        const msg = `Unresolved alias (the anchor must be set before the alias): ${this.source}`;
-        throw new ReferenceError(msg);
-      }
-      return ctx.anchors.get(source).res;
-    }
-    toString(ctx, _onComment, _onChompKeep) {
-      const src = `*${this.source}`;
-      if (ctx) {
-        anchorIsValid(this.source);
-        if (ctx.options.verifyAliasOrder && !ctx.anchors.has(this.source)) {
-          const msg = `Unresolved alias (the anchor must be set before the alias): ${this.source}`;
-          throw new Error(msg);
-        }
-        if (ctx.implicitKey)
-          return `${src} `;
-      }
-      return src;
-    }
-  };
-  Scalar = class Scalar extends NodeBase {
-    constructor(value) {
-      super(SCALAR);
-      this.value = value;
-    }
-    toJSON(arg, ctx) {
-      return ctx?.keep ? this.value : toJS(this.value, arg, ctx);
-    }
-    toString() {
-      return String(this.value);
-    }
-  };
-  Scalar.BLOCK_FOLDED = "BLOCK_FOLDED";
-  Scalar.BLOCK_LITERAL = "BLOCK_LITERAL";
-  Scalar.PLAIN = "PLAIN";
-  Scalar.QUOTE_DOUBLE = "QUOTE_DOUBLE";
-  Scalar.QUOTE_SINGLE = "QUOTE_SINGLE";
-  Collection = class Collection extends NodeBase {
-    constructor(type, schema) {
-      super(type);
-      Object.defineProperty(this, "schema", {
-        value: schema,
-        configurable: true,
-        enumerable: false,
-        writable: true
-      });
-    }
-    clone(schema) {
-      const copy = Object.create(Object.getPrototypeOf(this), Object.getOwnPropertyDescriptors(this));
-      if (schema)
-        copy.schema = schema;
-      copy.items = copy.items.map((it) => isNode(it) || isPair(it) ? it.clone(schema) : it);
-      if (this.range)
-        copy.range = this.range.slice();
-      return copy;
-    }
-    addIn(path, value) {
-      if (isEmptyPath(path))
-        this.add(value);
-      else {
-        const [key, ...rest] = path;
-        const node = this.get(key, true);
-        if (isCollection(node))
-          node.addIn(rest, value);
-        else if (node === undefined && this.schema)
-          this.set(key, collectionFromPath(this.schema, rest, value));
-        else
-          throw new Error(`Expected YAML collection at ${key}. Remaining path: ${rest}`);
-      }
-    }
-    deleteIn(path) {
-      const [key, ...rest] = path;
-      if (rest.length === 0)
-        return this.delete(key);
-      const node = this.get(key, true);
-      if (isCollection(node))
-        return node.deleteIn(rest);
-      else
-        throw new Error(`Expected YAML collection at ${key}. Remaining path: ${rest}`);
-    }
-    getIn(path, keepScalar) {
-      const [key, ...rest] = path;
-      const node = this.get(key, true);
-      if (rest.length === 0)
-        return !keepScalar && isScalar(node) ? node.value : node;
-      else
-        return isCollection(node) ? node.getIn(rest, keepScalar) : undefined;
-    }
-    hasAllNullValues(allowScalar) {
-      return this.items.every((node) => {
-        if (!isPair(node))
-          return false;
-        const n = node.value;
-        return n == null || allowScalar && isScalar(n) && n.value == null && !n.commentBefore && !n.comment && !n.tag;
-      });
-    }
-    hasIn(path) {
-      const [key, ...rest] = path;
-      if (rest.length === 0)
-        return this.has(key);
-      const node = this.get(key, true);
-      return isCollection(node) ? node.hasIn(rest) : false;
-    }
-    setIn(path, value) {
-      const [key, ...rest] = path;
-      if (rest.length === 0) {
-        this.set(key, value);
-      } else {
-        const node = this.get(key, true);
-        if (isCollection(node))
-          node.setIn(rest, value);
-        else if (node === undefined && this.schema)
-          this.set(key, collectionFromPath(this.schema, rest, value));
-        else
-          throw new Error(`Expected YAML collection at ${key}. Remaining path: ${rest}`);
-      }
-    }
-  };
+  });
+}
+async function readExecution2(context, body, requires = "ordinary execution reads require an active authority") {
+  const handle = await openStore2(context, "read");
   try {
-    blockEndNewlines = new RegExp(`(^|(?<!
-))
-+(?!
-|$)`, "g");
-  } catch {
-    blockEndNewlines = /\n+(?!\n|$)/g;
+    if (handle.execution === null) {
+      throw new ExecutionError2("execution.not-active", "this store predates the execution schema, so it has no execution authority. Upgrade the store and " + "initialize the execution domain before reading execution state.");
+    }
+    const db = handle.db;
+    db.exec("begin");
+    try {
+      const meta = readExecutionMetaRow2(db);
+      if (meta.authorityState !== "active") {
+        throw new ExecutionError2("execution.not-active", `the execution authority is ${meta.authorityState}; ${requires}. ` + `A staged store is inspectable only through migration diagnostics.${authorityActivationPointer(db, meta.authorityState)}`);
+      }
+      const store = readStoreIdentity2(db);
+      const result = body({ db, storeId: store.storeId, epoch: store.epoch, execution: meta });
+      db.exec("commit");
+      return result;
+    } catch (error) {
+      try {
+        db.exec("rollback");
+      } catch {}
+      throw error;
+    }
+  } finally {
+    handle.close();
   }
-  merge2 = {
-    identify: (value) => value === MERGE_KEY || typeof value === "symbol" && value.description === MERGE_KEY,
-    default: "key",
-    tag: "tag:yaml.org,2002:merge",
-    test: /^<<$/,
-    resolve: () => Object.assign(new Scalar(Symbol(MERGE_KEY)), {
-      addToJSMap: addMergeToJSMap
-    }),
-    stringify: () => MERGE_KEY
+}
+function createUnitOfWork2() {
+  return {
+    runExecution: runExecution2,
+    readExecution: readExecution2,
+    runCollaboration: withCollaborationWrite2,
+    runCollaborationHeld: withCollaborationWriteHeld2,
+    runRemoteCache: withRemoteCacheWrite2,
+    runRemoteCacheHeld: withRemoteCacheWriteHeld2
   };
-  YAMLMap = class YAMLMap extends Collection {
-    static get tagName() {
-      return "tag:yaml.org,2002:map";
-    }
-    constructor(schema) {
-      super(MAP, schema);
-      this.items = [];
-    }
-    static from(schema, obj, ctx) {
-      const { keepUndefined, replacer } = ctx;
-      const map = new this(schema);
-      const add = (key, value) => {
-        if (typeof replacer === "function")
-          value = replacer.call(obj, key, value);
-        else if (Array.isArray(replacer) && !replacer.includes(key))
-          return;
-        if (value !== undefined || keepUndefined)
-          map.items.push(createPair(key, value, ctx));
-      };
-      if (obj instanceof Map) {
-        for (const [key, value] of obj)
-          add(key, value);
-      } else if (obj && typeof obj === "object") {
-        for (const key of Object.keys(obj))
-          add(key, obj[key]);
-      }
-      if (typeof schema.sortMapEntries === "function") {
-        map.items.sort(schema.sortMapEntries);
-      }
-      return map;
-    }
-    add(pair, overwrite) {
-      let _pair;
-      if (isPair(pair))
-        _pair = pair;
-      else if (!pair || typeof pair !== "object" || !("key" in pair)) {
-        _pair = new Pair(pair, pair?.value);
-      } else
-        _pair = new Pair(pair.key, pair.value);
-      const prev = findPair(this.items, _pair.key);
-      const sortEntries = this.schema?.sortMapEntries;
-      if (prev) {
-        if (!overwrite)
-          throw new Error(`Key ${_pair.key} already set`);
-        if (isScalar(prev.value) && isScalarValue(_pair.value))
-          prev.value.value = _pair.value;
-        else
-          prev.value = _pair.value;
-      } else if (sortEntries) {
-        const i = this.items.findIndex((item) => sortEntries(_pair, item) < 0);
-        if (i === -1)
-          this.items.push(_pair);
-        else
-          this.items.splice(i, 0, _pair);
-      } else {
-        this.items.push(_pair);
-      }
-    }
-    delete(key) {
-      const it = findPair(this.items, key);
-      if (!it)
-        return false;
-      const del = this.items.splice(this.items.indexOf(it), 1);
-      return del.length > 0;
-    }
-    get(key, keepScalar) {
-      const it = findPair(this.items, key);
-      const node = it?.value;
-      return (!keepScalar && isScalar(node) ? node.value : node) ?? undefined;
-    }
-    has(key) {
-      return !!findPair(this.items, key);
-    }
-    set(key, value) {
-      this.add(new Pair(key, value), true);
-    }
-    toJSON(_, ctx, Type) {
-      const map = Type ? new Type : ctx?.mapAsMap ? new Map : {};
-      if (ctx?.onCreate)
-        ctx.onCreate(map);
-      for (const item of this.items)
-        addPairToJSMap(ctx, map, item);
-      return map;
-    }
-    toString(ctx, onComment, onChompKeep) {
-      if (!ctx)
-        return JSON.stringify(this);
-      for (const item of this.items) {
-        if (!isPair(item))
-          throw new Error(`Map items must all be pairs; found ${JSON.stringify(item)} instead`);
-      }
-      if (!ctx.allNullValues && this.hasAllNullValues(false))
-        ctx = Object.assign({}, ctx, { allNullValues: true });
-      return stringifyCollection(this, ctx, {
-        blockItemPrefix: "",
-        flowChars: { start: "{", end: "}" },
-        itemIndent: ctx.indent || "",
-        onChompKeep,
-        onComment
-      });
-    }
-  };
-  map = {
-    collection: "map",
-    default: true,
-    nodeClass: YAMLMap,
-    tag: "tag:yaml.org,2002:map",
-    resolve(map, onError) {
-      if (!isMap(map))
-        onError("Expected a mapping for this tag");
-      return map;
-    },
-    createNode: (schema, obj, ctx) => YAMLMap.from(schema, obj, ctx)
-  };
-  YAMLSeq = class YAMLSeq extends Collection {
-    static get tagName() {
-      return "tag:yaml.org,2002:seq";
-    }
-    constructor(schema) {
-      super(SEQ, schema);
-      this.items = [];
-    }
-    add(value) {
-      this.items.push(value);
-    }
-    delete(key) {
-      const idx = asItemIndex(key);
-      if (typeof idx !== "number")
-        return false;
-      const del = this.items.splice(idx, 1);
-      return del.length > 0;
-    }
-    get(key, keepScalar) {
-      const idx = asItemIndex(key);
-      if (typeof idx !== "number")
-        return;
-      const it = this.items[idx];
-      return !keepScalar && isScalar(it) ? it.value : it;
-    }
-    has(key) {
-      const idx = asItemIndex(key);
-      return typeof idx === "number" && idx < this.items.length;
-    }
-    set(key, value) {
-      const idx = asItemIndex(key);
-      if (typeof idx !== "number")
-        throw new Error(`Expected a valid index, not ${key}.`);
-      const prev = this.items[idx];
-      if (isScalar(prev) && isScalarValue(value))
-        prev.value = value;
-      else
-        this.items[idx] = value;
-    }
-    toJSON(_, ctx) {
-      const seq = [];
-      if (ctx?.onCreate)
-        ctx.onCreate(seq);
-      let i = 0;
-      for (const item of this.items)
-        seq.push(toJS(item, String(i++), ctx));
-      return seq;
-    }
-    toString(ctx, onComment, onChompKeep) {
-      if (!ctx)
-        return JSON.stringify(this);
-      return stringifyCollection(this, ctx, {
-        blockItemPrefix: "- ",
-        flowChars: { start: "[", end: "]" },
-        itemIndent: (ctx.indent || "") + "  ",
-        onChompKeep,
-        onComment
-      });
-    }
-    static from(schema, obj, ctx) {
-      const { replacer } = ctx;
-      const seq = new this(schema);
-      if (obj && Symbol.iterator in Object(obj)) {
-        let i = 0;
-        for (let it of obj) {
-          if (typeof replacer === "function") {
-            const key = obj instanceof Set ? it : String(i++);
-            it = replacer.call(obj, key, it);
-          }
-          seq.items.push(createNode(it, undefined, ctx));
-        }
-      }
-      return seq;
-    }
-  };
-  seq = {
-    collection: "seq",
-    default: true,
-    nodeClass: YAMLSeq,
-    tag: "tag:yaml.org,2002:seq",
-    resolve(seq, onError) {
-      if (!isSeq(seq))
-        onError("Expected a sequence for this tag");
-      return seq;
-    },
-    createNode: (schema, obj, ctx) => YAMLSeq.from(schema, obj, ctx)
-  };
-  string3 = {
-    identify: (value) => typeof value === "string",
-    default: true,
-    tag: "tag:yaml.org,2002:str",
-    resolve: (str) => str,
-    stringify(item, ctx, onComment, onChompKeep) {
-      ctx = Object.assign({ actualString: true }, ctx);
-      return stringifyString(item, ctx, onComment, onChompKeep);
-    }
-  };
-  nullTag = {
-    identify: (value) => value == null,
-    createNode: () => new Scalar(null),
-    default: true,
-    tag: "tag:yaml.org,2002:null",
-    test: /^(?:~|[Nn]ull|NULL)?$/,
-    resolve: () => new Scalar(null),
-    stringify: ({ source }, ctx) => typeof source === "string" && nullTag.test.test(source) ? source : ctx.options.nullStr
-  };
-  boolTag = {
-    identify: (value) => typeof value === "boolean",
-    default: true,
-    tag: "tag:yaml.org,2002:bool",
-    test: /^(?:[Tt]rue|TRUE|[Ff]alse|FALSE)$/,
-    resolve: (str) => new Scalar(str[0] === "t" || str[0] === "T"),
-    stringify({ source, value }, ctx) {
-      if (source && boolTag.test.test(source)) {
-        const sv = source[0] === "t" || source[0] === "T";
-        if (value === sv)
-          return source;
-      }
-      return value ? ctx.options.trueStr : ctx.options.falseStr;
-    }
-  };
-  floatNaN = {
-    identify: (value) => typeof value === "number",
-    default: true,
-    tag: "tag:yaml.org,2002:float",
-    test: /^(?:[-+]?\.(?:inf|Inf|INF)|\.nan|\.NaN|\.NAN)$/,
-    resolve: (str) => str.slice(-3).toLowerCase() === "nan" ? NaN : str[0] === "-" ? Number.NEGATIVE_INFINITY : Number.POSITIVE_INFINITY,
-    stringify: stringifyNumber
-  };
-  floatExp = {
-    identify: (value) => typeof value === "number",
-    default: true,
-    tag: "tag:yaml.org,2002:float",
-    format: "EXP",
-    test: /^[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)[eE][-+]?[0-9]+$/,
-    resolve: (str) => parseFloat(str),
-    stringify(node) {
-      const num = Number(node.value);
-      return isFinite(num) ? num.toExponential() : stringifyNumber(node);
-    }
-  };
-  float = {
-    identify: (value) => typeof value === "number",
-    default: true,
-    tag: "tag:yaml.org,2002:float",
-    test: /^[-+]?(?:\.[0-9]+|[0-9]+\.[0-9]*)$/,
-    resolve(str) {
-      const node = new Scalar(parseFloat(str));
-      const dot = str.indexOf(".");
-      if (dot !== -1 && str[str.length - 1] === "0")
-        node.minFractionDigits = str.length - dot - 1;
-      return node;
-    },
-    stringify: stringifyNumber
-  };
-  intOct = {
-    identify: (value) => intIdentify(value) && value >= 0,
-    default: true,
-    tag: "tag:yaml.org,2002:int",
-    format: "OCT",
-    test: /^0o[0-7]+$/,
-    resolve: (str, _onError, opt) => intResolve(str, 2, 8, opt),
-    stringify: (node) => intStringify(node, 8, "0o")
-  };
-  int = {
-    identify: intIdentify,
-    default: true,
-    tag: "tag:yaml.org,2002:int",
-    test: /^[-+]?[0-9]+$/,
-    resolve: (str, _onError, opt) => intResolve(str, 0, 10, opt),
-    stringify: stringifyNumber
-  };
-  intHex = {
-    identify: (value) => intIdentify(value) && value >= 0,
-    default: true,
-    tag: "tag:yaml.org,2002:int",
-    format: "HEX",
-    test: /^0x[0-9a-fA-F]+$/,
-    resolve: (str, _onError, opt) => intResolve(str, 2, 16, opt),
-    stringify: (node) => intStringify(node, 16, "0x")
-  };
-  schema = [
-    map,
-    seq,
-    string3,
-    nullTag,
-    boolTag,
-    intOct,
-    int,
-    intHex,
-    floatNaN,
-    floatExp,
-    float
-  ];
-  jsonScalars = [
-    {
-      identify: (value) => typeof value === "string",
-      default: true,
-      tag: "tag:yaml.org,2002:str",
-      resolve: (str) => str,
-      stringify: stringifyJSON
-    },
-    {
-      identify: (value) => value == null,
-      createNode: () => new Scalar(null),
-      default: true,
-      tag: "tag:yaml.org,2002:null",
-      test: /^null$/,
-      resolve: () => null,
-      stringify: stringifyJSON
-    },
-    {
-      identify: (value) => typeof value === "boolean",
-      default: true,
-      tag: "tag:yaml.org,2002:bool",
-      test: /^true$|^false$/,
-      resolve: (str) => str === "true",
-      stringify: stringifyJSON
-    },
-    {
-      identify: intIdentify2,
-      default: true,
-      tag: "tag:yaml.org,2002:int",
-      test: /^-?(?:0|[1-9][0-9]*)$/,
-      resolve: (str, _onError, { intAsBigInt }) => intAsBigInt ? BigInt(str) : parseInt(str, 10),
-      stringify: ({ value }) => intIdentify2(value) ? value.toString() : JSON.stringify(value)
-    },
-    {
-      identify: (value) => typeof value === "number",
-      default: true,
-      tag: "tag:yaml.org,2002:float",
-      test: /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]*)?(?:[eE][-+]?[0-9]+)?$/,
-      resolve: (str) => parseFloat(str),
-      stringify: stringifyJSON
-    }
-  ];
-  jsonError = {
-    default: true,
-    tag: "",
-    test: /^/,
-    resolve(str, onError) {
-      onError(`Unresolved plain scalar ${JSON.stringify(str)}`);
-      return str;
-    }
-  };
-  schema2 = [map, seq].concat(jsonScalars, jsonError);
-  binary = {
-    identify: (value) => value instanceof Uint8Array,
-    default: false,
-    tag: "tag:yaml.org,2002:binary",
-    resolve(src, onError) {
-      if (typeof atob === "function") {
-        const str = atob(src.replace(/[\n\r]/g, ""));
-        const buffer = new Uint8Array(str.length);
-        for (let i = 0;i < str.length; ++i)
-          buffer[i] = str.charCodeAt(i);
-        return buffer;
-      } else {
-        onError("This environment does not support reading binary tags; either Buffer or atob is required");
-        return src;
-      }
-    },
-    stringify({ comment, type, value }, ctx, onComment, onChompKeep) {
-      if (!value)
-        return "";
-      const buf = value;
-      let str;
-      if (typeof btoa === "function") {
-        let s = "";
-        for (let i = 0;i < buf.length; ++i)
-          s += String.fromCharCode(buf[i]);
-        str = btoa(s);
-      } else {
-        throw new Error("This environment does not support writing binary tags; either Buffer or btoa is required");
-      }
-      type ?? (type = Scalar.BLOCK_LITERAL);
-      if (type !== Scalar.QUOTE_DOUBLE) {
-        const lineWidth = Math.max(ctx.options.lineWidth - ctx.indent.length, ctx.options.minContentWidth);
-        const n = Math.ceil(str.length / lineWidth);
-        const lines = new Array(n);
-        for (let i = 0, o = 0;i < n; ++i, o += lineWidth) {
-          lines[i] = str.substr(o, lineWidth);
-        }
-        str = lines.join(type === Scalar.BLOCK_LITERAL ? `
-` : " ");
-      }
-      return stringifyString({ comment, type, value: str }, ctx, onComment, onChompKeep);
-    }
-  };
-  pairs = {
-    collection: "seq",
-    default: false,
-    tag: "tag:yaml.org,2002:pairs",
-    resolve: resolvePairs,
-    createNode: createPairs
-  };
-  YAMLOMap = class YAMLOMap extends YAMLSeq {
-    constructor() {
-      super();
-      this.add = YAMLMap.prototype.add.bind(this);
-      this.delete = YAMLMap.prototype.delete.bind(this);
-      this.get = YAMLMap.prototype.get.bind(this);
-      this.has = YAMLMap.prototype.has.bind(this);
-      this.set = YAMLMap.prototype.set.bind(this);
-      this.tag = YAMLOMap.tag;
-    }
-    toJSON(_, ctx) {
-      if (!ctx)
-        return super.toJSON(_);
-      const map = new Map;
-      if (ctx?.onCreate)
-        ctx.onCreate(map);
-      for (const pair of this.items) {
-        let key, value;
-        if (isPair(pair)) {
-          key = toJS(pair.key, "", ctx);
-          value = toJS(pair.value, key, ctx);
-        } else {
-          key = toJS(pair, "", ctx);
-        }
-        if (map.has(key))
-          throw new Error("Ordered maps must not include duplicate keys");
-        map.set(key, value);
-      }
-      return map;
-    }
-    static from(schema, iterable, ctx) {
-      const pairs = createPairs(schema, iterable, ctx);
-      const omap = new this;
-      omap.items = pairs.items;
-      return omap;
-    }
-  };
-  YAMLOMap.tag = "tag:yaml.org,2002:omap";
-  omap = {
-    collection: "seq",
-    identify: (value) => value instanceof Map,
-    nodeClass: YAMLOMap,
-    default: false,
-    tag: "tag:yaml.org,2002:omap",
-    resolve(seq, onError) {
-      const pairs = resolvePairs(seq, onError);
-      const seenKeys = [];
-      for (const { key } of pairs.items) {
-        if (isScalar(key)) {
-          if (seenKeys.includes(key.value)) {
-            onError(`Ordered maps must not include duplicate keys: ${key.value}`);
-          } else {
-            seenKeys.push(key.value);
-          }
-        }
-      }
-      return Object.assign(new YAMLOMap, pairs);
-    },
-    createNode: (schema, iterable, ctx) => YAMLOMap.from(schema, iterable, ctx)
-  };
-  trueTag = {
-    identify: (value) => value === true,
-    default: true,
-    tag: "tag:yaml.org,2002:bool",
-    test: /^(?:Y|y|[Yy]es|YES|[Tt]rue|TRUE|[Oo]n|ON)$/,
-    resolve: () => new Scalar(true),
-    stringify: boolStringify
-  };
-  falseTag = {
-    identify: (value) => value === false,
-    default: true,
-    tag: "tag:yaml.org,2002:bool",
-    test: /^(?:N|n|[Nn]o|NO|[Ff]alse|FALSE|[Oo]ff|OFF)$/,
-    resolve: () => new Scalar(false),
-    stringify: boolStringify
-  };
-  floatNaN2 = {
-    identify: (value) => typeof value === "number",
-    default: true,
-    tag: "tag:yaml.org,2002:float",
-    test: /^(?:[-+]?\.(?:inf|Inf|INF)|\.nan|\.NaN|\.NAN)$/,
-    resolve: (str) => str.slice(-3).toLowerCase() === "nan" ? NaN : str[0] === "-" ? Number.NEGATIVE_INFINITY : Number.POSITIVE_INFINITY,
-    stringify: stringifyNumber
-  };
-  floatExp2 = {
-    identify: (value) => typeof value === "number",
-    default: true,
-    tag: "tag:yaml.org,2002:float",
-    format: "EXP",
-    test: /^[-+]?(?:[0-9][0-9_]*)?(?:\.[0-9_]*)?[eE][-+]?[0-9]+$/,
-    resolve: (str) => parseFloat(str.replace(/_/g, "")),
-    stringify(node) {
-      const num = Number(node.value);
-      return isFinite(num) ? num.toExponential() : stringifyNumber(node);
-    }
-  };
-  float2 = {
-    identify: (value) => typeof value === "number",
-    default: true,
-    tag: "tag:yaml.org,2002:float",
-    test: /^[-+]?(?:[0-9][0-9_]*)?\.[0-9_]*$/,
-    resolve(str) {
-      const node = new Scalar(parseFloat(str.replace(/_/g, "")));
-      const dot = str.indexOf(".");
-      if (dot !== -1) {
-        const f = str.substring(dot + 1).replace(/_/g, "");
-        if (f[f.length - 1] === "0")
-          node.minFractionDigits = f.length;
-      }
-      return node;
-    },
-    stringify: stringifyNumber
-  };
-  intBin = {
-    identify: intIdentify3,
-    default: true,
-    tag: "tag:yaml.org,2002:int",
-    format: "BIN",
-    test: /^[-+]?0b[0-1_]+$/,
-    resolve: (str, _onError, opt) => intResolve2(str, 2, 2, opt),
-    stringify: (node) => intStringify2(node, 2, "0b")
-  };
-  intOct2 = {
-    identify: intIdentify3,
-    default: true,
-    tag: "tag:yaml.org,2002:int",
-    format: "OCT",
-    test: /^[-+]?0[0-7_]+$/,
-    resolve: (str, _onError, opt) => intResolve2(str, 1, 8, opt),
-    stringify: (node) => intStringify2(node, 8, "0")
-  };
-  int2 = {
-    identify: intIdentify3,
-    default: true,
-    tag: "tag:yaml.org,2002:int",
-    test: /^[-+]?[0-9][0-9_]*$/,
-    resolve: (str, _onError, opt) => intResolve2(str, 0, 10, opt),
-    stringify: stringifyNumber
-  };
-  intHex2 = {
-    identify: intIdentify3,
-    default: true,
-    tag: "tag:yaml.org,2002:int",
-    format: "HEX",
-    test: /^[-+]?0x[0-9a-fA-F_]+$/,
-    resolve: (str, _onError, opt) => intResolve2(str, 2, 16, opt),
-    stringify: (node) => intStringify2(node, 16, "0x")
-  };
-  YAMLSet = class YAMLSet extends YAMLMap {
-    constructor(schema) {
-      super(schema);
-      this.tag = YAMLSet.tag;
-    }
-    add(key) {
-      let pair;
-      if (isPair(key))
-        pair = key;
-      else if (key && typeof key === "object" && "key" in key && "value" in key && key.value === null)
-        pair = new Pair(key.key, null);
-      else
-        pair = new Pair(key, null);
-      const prev = findPair(this.items, pair.key);
-      if (!prev)
-        this.items.push(pair);
-    }
-    get(key, keepPair) {
-      const pair = findPair(this.items, key);
-      return !keepPair && isPair(pair) ? isScalar(pair.key) ? pair.key.value : pair.key : pair;
-    }
-    set(key, value) {
-      if (typeof value !== "boolean")
-        throw new Error(`Expected boolean value for set(key, value) in a YAML set, not ${typeof value}`);
-      const prev = findPair(this.items, key);
-      if (prev && !value) {
-        this.items.splice(this.items.indexOf(prev), 1);
-      } else if (!prev && value) {
-        this.items.push(new Pair(key));
-      }
-    }
-    toJSON(_, ctx) {
-      return super.toJSON(_, ctx, Set);
-    }
-    toString(ctx, onComment, onChompKeep) {
-      if (!ctx)
-        return JSON.stringify(this);
-      if (this.hasAllNullValues(true))
-        return super.toString(Object.assign({}, ctx, { allNullValues: true }), onComment, onChompKeep);
-      else
-        throw new Error("Set items must all have null values");
-    }
-    static from(schema, iterable, ctx) {
-      const { replacer } = ctx;
-      const set = new this(schema);
-      if (iterable && Symbol.iterator in Object(iterable))
-        for (let value of iterable) {
-          if (typeof replacer === "function")
-            value = replacer.call(iterable, value, value);
-          set.items.push(createPair(value, null, ctx));
-        }
-      return set;
-    }
-  };
-  YAMLSet.tag = "tag:yaml.org,2002:set";
-  set = {
-    collection: "map",
-    identify: (value) => value instanceof Set,
-    nodeClass: YAMLSet,
-    default: false,
-    tag: "tag:yaml.org,2002:set",
-    createNode: (schema, iterable, ctx) => YAMLSet.from(schema, iterable, ctx),
-    resolve(map, onError) {
-      if (isMap(map)) {
-        if (map.hasAllNullValues(true))
-          return Object.assign(new YAMLSet, map);
-        else
-          onError("Set items must all have null values");
-      } else
-        onError("Expected a mapping for this tag");
-      return map;
-    }
-  };
-  intTime = {
-    identify: (value) => typeof value === "bigint" || Number.isInteger(value),
-    default: true,
-    tag: "tag:yaml.org,2002:int",
-    format: "TIME",
-    test: /^[-+]?[0-9][0-9_]*(?::[0-5]?[0-9])+$/,
-    resolve: (str, _onError, { intAsBigInt }) => parseSexagesimal(str, intAsBigInt),
-    stringify: stringifySexagesimal
-  };
-  floatTime = {
-    identify: (value) => typeof value === "number",
-    default: true,
-    tag: "tag:yaml.org,2002:float",
-    format: "TIME",
-    test: /^[-+]?[0-9][0-9_]*(?::[0-5]?[0-9])+\.[0-9_]*$/,
-    resolve: (str) => parseSexagesimal(str, false),
-    stringify: stringifySexagesimal
-  };
-  timestamp = {
-    identify: (value) => value instanceof Date,
-    default: true,
-    tag: "tag:yaml.org,2002:timestamp",
-    test: RegExp("^([0-9]{4})-([0-9]{1,2})-([0-9]{1,2})" + "(?:" + "(?:t|T|[ \\t]+)" + "([0-9]{1,2}):([0-9]{1,2}):([0-9]{1,2}(\\.[0-9]+)?)" + "(?:[ \\t]*(Z|[-+][012]?[0-9](?::[0-9]{2})?))?" + ")?$"),
-    resolve(str) {
-      const match = str.match(timestamp.test);
-      if (!match)
-        throw new Error("!!timestamp expects a date, starting with yyyy-mm-dd");
-      const [, year, month, day, hour, minute, second] = match.map(Number);
-      const millisec = match[7] ? Number((match[7] + "00").substr(1, 3)) : 0;
-      let date = Date.UTC(year, month - 1, day, hour || 0, minute || 0, second || 0, millisec);
-      const tz = match[8];
-      if (tz && tz !== "Z") {
-        let d = parseSexagesimal(tz, false);
-        if (Math.abs(d) < 30)
-          d *= 60;
-        date -= 60000 * d;
-      }
-      return new Date(date);
-    },
-    stringify: ({ value }) => value?.toISOString().replace(/(T00:00:00)?\.000Z$/, "") ?? ""
-  };
-  schema3 = [
-    map,
-    seq,
-    string3,
-    nullTag,
-    trueTag,
-    falseTag,
-    intBin,
-    intOct2,
-    int2,
-    intHex2,
-    floatNaN2,
-    floatExp2,
-    float2,
-    binary,
-    merge2,
-    omap,
-    pairs,
-    set,
-    intTime,
-    floatTime,
-    timestamp
-  ];
-  schemas = new Map([
-    ["core", schema],
-    ["failsafe", [map, seq, string3]],
-    ["json", schema2],
-    ["yaml11", schema3],
-    ["yaml-1.1", schema3]
+}
+var ownedTransactions, unitOfWork2, STORED_COMPOSITE_KINDS;
+var init_index_26gcm4bq = __esm(() => {
+  init_index_skxge26q();
+  init_index_vqke2236();
+  ownedTransactions = new AsyncLocalStorage2;
+  unitOfWork2 = createUnitOfWork2();
+  STORED_COMPOSITE_KINDS = new Set([
+    "residual-add",
+    "residual-close",
+    "issue-move",
+    "execution-register",
+    "execution-import"
   ]);
-  BREAK2 = Symbol("break visit");
-  SKIP3 = Symbol("skip children");
-  REMOVE2 = Symbol("remove item");
-  visit2.BREAK = BREAK2;
-  visit2.SKIP = SKIP3;
-  visit2.REMOVE = REMOVE2;
-  visit2.itemAtPath = (cst, path) => {
-    let item = cst;
-    for (const [field, index] of path) {
-      const tok = item?.[field];
-      if (tok && "items" in tok) {
-        item = tok.items[index];
-      } else
-        return;
+});
+
+// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/chunks/index-0ksn6vzk.js
+var init_index_0ksn6vzk = __esm(() => {
+  init_index_skxge26q();
+});
+
+// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/chunks/index-d5kzpjep.js
+var init_index_d5kzpjep = __esm(() => {
+  init_index_skxge26q();
+});
+
+// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/chunks/index-ewphyzzz.js
+var init_index_ewphyzzz = __esm(() => {
+  init_index_skxge26q();
+});
+
+// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/chunks/index-fr6mh2q7.js
+import { basename as basename23, isAbsolute as isAbsolute4, join as join42, relative as relative22, resolve as resolve42, sep as sep4 } from "node:path";
+function violation3(severity, code, message, fix) {
+  return { ok: false, severity, code, message, fix };
+}
+function validateNonEmptyString(violations, value, field, missingCode, invalidCode) {
+  if (value === undefined) {
+    violations.push(violation3("high", missingCode, `missing required field: ${field}`));
+  } else if (typeof value !== "string" || value.trim() === "") {
+    violations.push(violation3("medium", invalidCode, `${field} must be a non-empty string`));
+  }
+}
+function validateWorktreePathValue(violations, value, field) {
+  if (typeof value !== "string" || value.trim() === "" || !isAbsolute4(value)) {
+    violations.push(violation3("high", "workflow.snapshot.invalid-delivery-worktree-path", `${field} must be a non-empty absolute path — got ${JSON.stringify(value)}`, "record the absolute delivery worktree path (delivery_worktree_path)"));
+  }
+}
+function deliveryEvidenceViolations2(value, what) {
+  const violations = [];
+  const invalid = (message) => {
+    violations.push(violation3("medium", "workflow.snapshot.invalid-delivery-evidence", `${what}: ${message}`));
+  };
+  if (!isPlainObject2(value)) {
+    invalid("must be an object");
+    return violations;
+  }
+  const members = ["compound", "merge", "head_ref", "base_sha", "head_sha", "delivery_close"];
+  const unknownMembers = Object.keys(value).filter((key) => !members.includes(key));
+  if (unknownMembers.length > 0)
+    invalid(`unknown member(s) ${unknownMembers.join(", ")} — expected ${members.join(" | ")}`);
+  const headRef = value.head_ref;
+  if (headRef !== undefined && (typeof headRef !== "string" || headRef.trim() === "")) {
+    invalid("head_ref must be a non-empty string naming the delivery head ref (an iteration's latest layer ref)");
+  }
+  for (const member of ["base_sha", "head_sha"]) {
+    const commit = value[member];
+    if (commit !== undefined && (typeof commit !== "string" || !DELIVERY_COMMIT_RE.test(commit))) {
+      invalid(`${member} must be a full lowercase 40- or 64-hex Git object id`);
     }
-    return item;
+  }
+  const close = value.delivery_close;
+  if (close !== undefined) {
+    if (!isPlainObject2(close))
+      invalid("delivery_close must be an object");
+    else {
+      const unknown = Object.keys(close).filter((key) => !["base_sha", "result_sha", "layer_ref"].includes(key));
+      if (unknown.length > 0)
+        invalid(`delivery_close has unknown key(s) ${unknown.join(", ")} — expected base_sha | result_sha | layer_ref`);
+      for (const member of ["base_sha", "result_sha"]) {
+        if (typeof close[member] !== "string" || !DELIVERY_COMMIT_RE.test(close[member]))
+          invalid(`delivery_close.${member} must be a full lowercase 40- or 64-hex Git object id`);
+      }
+      if (typeof close.layer_ref !== "string" || close.layer_ref.trim() === "")
+        invalid("delivery_close.layer_ref must be a non-empty string naming the workflow layer ref");
+    }
+  }
+  const compound = value.compound;
+  if (compound !== undefined) {
+    if (!isPlainObject2(compound))
+      invalid("compound must be an object");
+    else {
+      const unknown = Object.keys(compound).filter((key) => key !== "outcome" && key !== "reason");
+      if (unknown.length > 0)
+        invalid(`compound has unknown key(s) ${unknown.join(", ")}`);
+      if (typeof compound.outcome !== "string" || !WORKFLOW_COMPOUND_OUTCOMES2.includes(compound.outcome)) {
+        invalid(`compound.outcome must be one of ${WORKFLOW_COMPOUND_OUTCOMES2.join(" | ")} — got ${JSON.stringify(compound.outcome)}`);
+      } else if (compound.outcome === "skipped" && (typeof compound.reason !== "string" || compound.reason.trim() === "")) {
+        invalid("compound reason is required when the disposition outcome is 'skipped' (contract §4c)");
+      } else if (compound.reason !== undefined && (typeof compound.reason !== "string" || compound.reason.trim() === "")) {
+        invalid("compound.reason must be a non-empty string when given");
+      }
+    }
+  }
+  const merge = value.merge;
+  if (merge !== undefined) {
+    if (!isPlainObject2(merge))
+      invalid("merge must be an object");
+    else {
+      const unknown = Object.keys(merge).filter((key) => key !== "commit");
+      if (unknown.length > 0)
+        invalid(`merge has unknown key(s) ${unknown.join(", ")} — expected commit`);
+      else if (merge.commit === undefined) {
+        invalid("merge must record its commit — an empty merge carries no fact; record a full commit id, or omit the member when the delivery branch tip is contained in the registered target");
+      } else if (typeof merge.commit !== "string" || !DELIVERY_COMMIT_RE.test(merge.commit)) {
+        invalid(`merge.commit must be a full lowercase 40- or 64-hex Git object id — got ${JSON.stringify(merge.commit)}`);
+      }
+    }
+  }
+  return violations;
+}
+function storedDeliveryEvidence2(value) {
+  if (!isPlainObject2(value))
+    return value;
+  const { pr: _legacyPr, completion: _legacyCompletion, proof: _legacyProof, merge, ...members } = value;
+  if (!isPlainObject2(merge))
+    return merge === undefined ? members : { ...members, merge };
+  return merge.commit === undefined ? members : { ...members, merge: { commit: merge.commit } };
+}
+function validateWorkflowSnapshot2(doc) {
+  const violations = [];
+  if (!isPlainObject2(doc)) {
+    return {
+      ok: false,
+      violations: [violation3("high", "workflow.snapshot.invalid", "workflow snapshot must be an object")]
+    };
+  }
+  if (doc.schema_version === undefined) {
+    violations.push(violation3("high", "workflow.snapshot.missing-schema-version", "missing required field: schema_version"));
+  } else if (doc.schema_version !== 1) {
+    violations.push(violation3("high", "workflow.snapshot.invalid-schema-version", `schema_version must be 1 — got ${JSON.stringify(doc.schema_version)} (version is reserved for the root file discriminator)`));
+  }
+  if (doc.version !== undefined) {
+    violations.push(violation3("medium", "workflow.snapshot.reserved-version", `top-level version is reserved for the root status.json discriminator — snapshots use schema_version; remove the version key (got ${JSON.stringify(doc.version)})`, "remove the version key from the snapshot"));
+  }
+  validateNonEmptyString(violations, doc.id, "id", "workflow.snapshot.missing-id", "workflow.snapshot.invalid-id");
+  if (doc.type === undefined) {
+    violations.push(violation3("high", "workflow.snapshot.missing-type", "missing required field: type"));
+  } else if (typeof doc.type !== "string" || !WORKFLOW_LIFECYCLE_TYPES2.includes(doc.type)) {
+    violations.push(violation3("medium", "workflow.snapshot.invalid-type", `type must be one of ${WORKFLOW_LIFECYCLE_TYPES2.join(" | ")} — got ${JSON.stringify(doc.type)}`));
+  }
+  if (doc.status === undefined) {
+    violations.push(violation3("high", "workflow.snapshot.missing-status", "missing required field: status"));
+  } else if (typeof doc.status !== "string" || !WORKFLOW_LIFECYCLE_STATUSES2.includes(doc.status)) {
+    violations.push(violation3("medium", "workflow.snapshot.invalid-status", `status must be one of ${WORKFLOW_LIFECYCLE_STATUSES2.join(" | ")} — got ${JSON.stringify(doc.status)}`));
+  }
+  validateNonEmptyString(violations, doc.started_at, "started_at", "workflow.snapshot.missing-started-at", "workflow.snapshot.invalid-started-at");
+  validateNonEmptyString(violations, doc.updated_at, "updated_at", "workflow.snapshot.missing-updated-at", "workflow.snapshot.invalid-updated-at");
+  if (doc.ended_at !== undefined) {
+    validateNonEmptyString(violations, doc.ended_at, "ended_at", "workflow.snapshot.missing-ended-at", "workflow.snapshot.invalid-ended-at");
+  }
+  if (doc.phase !== undefined && typeof doc.phase !== "string") {
+    violations.push(violation3("medium", "workflow.snapshot.invalid-phase", "phase must be a string (free-form phase machine label)"));
+  }
+  if (doc.plans === undefined) {
+    violations.push(violation3("high", "workflow.snapshot.missing-plans", "missing required field: plans"));
+  } else if (!Array.isArray(doc.plans)) {
+    violations.push(violation3("high", "workflow.snapshot.invalid-plans", "plans must be an array of legacy plan rows"));
+  } else {
+    const snapshotDoc = doc;
+    for (const row of doc.plans) {
+      violations.push(...validatePlanRow2(row).violations);
+      if (isPlainObject2(row) && row.coordination !== undefined) {
+        const planRow = row;
+        const route = rowValidationRoute2(snapshotDoc, planRow);
+        violations.push(...validateRowCoordination2(row.coordination, `plans[${String(row.id)}].coordination`, route));
+      }
+    }
+  }
+  if (doc.coordination !== undefined) {
+    violations.push(...validateSnapshotCoordination2(doc.coordination));
+  }
+  if (doc.execution_policy !== undefined) {
+    if (!isPlainObject2(doc.execution_policy)) {
+      violations.push(violation3("medium", "workflow.snapshot.invalid-execution-policy", "execution_policy must be an object"));
+    }
+  }
+  if (doc.integration_merge_lease !== undefined) {
+    violations.push(...validateIntegrationMergeLease2(doc.integration_merge_lease).violations);
+  }
+  if (doc.branch !== undefined) {
+    if (!isPlainObject2(doc.branch)) {
+      violations.push(violation3("medium", "workflow.snapshot.invalid-branch", "branch must be an object"));
+    } else {
+      for (const key of ["base", "work", "source", "target"]) {
+        if (doc.branch[key] !== undefined && (typeof doc.branch[key] !== "string" || doc.branch[key].trim() === "")) {
+          violations.push(violation3("medium", "workflow.snapshot.invalid-branch", `branch.${key} must be a non-empty string`));
+        }
+      }
+    }
+  }
+  const legacyWorktreePath = doc.control_worktree_path;
+  const canonicalWorktreePath = doc.delivery_worktree_path;
+  if (legacyWorktreePath !== undefined && canonicalWorktreePath !== undefined) {
+    violations.push(violation3("high", "workflow.snapshot.conflicting-worktree-paths", "both delivery_worktree_path and the legacy control_worktree_path key are present — the canonical snapshot carries only delivery_worktree_path (refused even when the values are equal)", "remove the legacy control_worktree_path key"));
+  } else {
+    if (canonicalWorktreePath !== undefined) {
+      validateWorktreePathValue(violations, canonicalWorktreePath, "delivery_worktree_path");
+    }
+    if (legacyWorktreePath !== undefined) {
+      violations.push(violation3("medium", "workflow.snapshot.legacy-control-worktree-path", "legacy control_worktree_path is present — the canonical reader normalizes it to delivery_worktree_path in memory; migrate on the next authorized write (writers emit only the canonical key)", "rename control_worktree_path to delivery_worktree_path on the next authorized write"));
+      validateWorktreePathValue(violations, legacyWorktreePath, "control_worktree_path (legacy alias)");
+    }
+  }
+  if (doc.legacy_metadata !== undefined && !isPlainObject2(doc.legacy_metadata)) {
+    violations.push(violation3("medium", "workflow.snapshot.invalid-legacy-metadata", "legacy_metadata must be an object"));
+  }
+  if (doc.compass_ref !== undefined) {
+    validateNonEmptyString(violations, doc.compass_ref, "compass_ref", "workflow.snapshot.missing-compass-ref", "workflow.snapshot.invalid-compass-ref");
+  }
+  const terminalHeader = typeof doc.status === "string" && WORKFLOW_TERMINAL_STATUSES2.includes(doc.status);
+  if (!terminalHeader) {
+    const activeBranch = isPlainObject2(doc.branch) ? doc.branch : {};
+    if (activeBranch.integration !== undefined) {
+      violations.push(violation3("high", "workflow.snapshot.retired-integration-anchor", `branch.integration is the retired integration anchor and is refused on an ACTIVE workflow — the delivery head ref advances through completion, never through a registered branch`, "register a replacement workflow under the new shape (branch base + target) instead; a terminal workflow keeps its stored anchor as inert history"));
+    }
+    if (doc.integration_worktree_path !== undefined) {
+      violations.push(violation3("high", "workflow.snapshot.retired-integration-worktree-path", "integration_worktree_path is the retired checkout member and is refused on an ACTIVE workflow — record delivery_worktree_path instead", "rename the recorded checkout to delivery_worktree_path (the migration and import routes already do)"));
+    }
+  }
+  if (doc.delivery_kind !== undefined) {
+    if (typeof doc.delivery_kind !== "string" || !WORKFLOW_DELIVERY_KINDS2.includes(doc.delivery_kind)) {
+      violations.push(violation3("medium", "workflow.snapshot.invalid-delivery-kind", `delivery_kind must be one of ${WORKFLOW_DELIVERY_KINDS2.join(" | ")} — got ${JSON.stringify(doc.delivery_kind)}`));
+    }
+  }
+  if (doc.project !== undefined) {
+    validateNonEmptyString(violations, doc.project, "project", "workflow.snapshot.missing-project", "workflow.snapshot.invalid-project");
+  }
+  if (doc.projects !== undefined) {
+    if (!Array.isArray(doc.projects) || doc.projects.length === 0) {
+      violations.push(violation3("medium", "workflow.snapshot.invalid-projects", "projects must be a non-empty array of project register ids"));
+    } else {
+      for (const projectId of doc.projects) {
+        validateNonEmptyString(violations, projectId, "projects[]", "workflow.snapshot.missing-project", "workflow.snapshot.invalid-project");
+      }
+    }
+  }
+  if (doc.completion_policy !== undefined) {
+    validateNonEmptyString(violations, doc.completion_policy, "completion_policy", "workflow.snapshot.missing-completion-policy", "workflow.snapshot.invalid-completion-policy");
+  }
+  if (doc.delivery !== undefined) {
+    violations.push(...deliveryEvidenceViolations2(storedDeliveryEvidence2(doc.delivery), "delivery"));
+  }
+  const terminal = terminalHeader;
+  if (terminal) {
+    if (doc.ended_at === undefined) {
+      violations.push(violation3("high", "workflow.snapshot.missing-ended-at", `terminal status ${JSON.stringify(doc.status)} requires ended_at — a terminal snapshot must record when the lifecycle ended`));
+    }
+    if (doc.integration_merge_lease !== undefined) {
+      violations.push(violation3("high", "workflow.snapshot.terminal-dangling-merge-lease", "terminal snapshot must not carry integration_merge_lease (dangling lease) — release the merge lease before the lifecycle ends"));
+    }
+  }
+  return { ok: violations.length === 0, violations };
+}
+function storedCoordinationViolations2(block, input) {
+  return validateRowCoordination2({ ...block, revision: input.revision }, input.what, input.route);
+}
+function readGitInputPin2(json) {
+  if (json === null || json === undefined || json.trim() === "")
+    return null;
+  let value;
+  try {
+    value = JSON.parse(json);
+  } catch {
+    throw new GitInputPinError2("git-input-pin.malformed", "the stored input pin is not JSON");
+  }
+  if (typeof value !== "object" || value === null) {
+    throw new GitInputPinError2("git-input-pin.malformed", "the stored input pin is not an object");
+  }
+  const { commit, inputs } = value;
+  if (typeof commit !== "string" || !COMMIT_PATTERN.test(commit) || !Array.isArray(inputs)) {
+    throw new GitInputPinError2("git-input-pin.malformed", "the stored input pin needs a commit and an input list");
+  }
+  const read = [];
+  for (const entry of inputs) {
+    const input = entry;
+    if (typeof input?.path !== "string" || input.path === "" || typeof input.sha256 !== "string" || !SHA256_PATTERN.test(input.sha256)) {
+      throw new GitInputPinError2("git-input-pin.malformed", "every pinned input needs a path and a sha256");
+    }
+    if (input.path.startsWith("/") || input.path.split("/").includes("..")) {
+      throw new GitInputPinError2("git-input-pin.path-refused", `${input.path} is outside the checkout; pinned inputs are repository-relative`);
+    }
+    read.push({ path: input.path, sha256: input.sha256 });
+  }
+  return { commit, inputs: read };
+}
+function readExecutionInputPin2(json) {
+  return readGitInputPin2(json);
+}
+function corrupt(detail) {
+  return new StoreError2("store.corrupt", `${detail}; the execution authority cannot be verified`);
+}
+function storedJsonObject(text, what) {
+  if (typeof text !== "string")
+    throw corrupt(`${what} is not a JSON string`);
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    throw corrupt(`${what} is not valid JSON (${error.message})`);
+  }
+  if (!isPlainObject2(parsed))
+    throw corrupt(`${what} is not a JSON object`);
+  return parsed;
+}
+function storedRevision(value, what) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
+    throw corrupt(`${what} is not a positive safe integer`);
+  }
+  return value;
+}
+function storedText(value, what) {
+  if (typeof value !== "string")
+    throw corrupt(`${what} is not a string`);
+  return value;
+}
+function validationRefusal(what, violations) {
+  return corrupt(`${what} does not validate (${violations.map((entry) => `${entry.code}: ${entry.message}`).join("; ")})`);
+}
+function readFrozenInput(json, what) {
+  if (json === null || json === undefined)
+    return null;
+  if (typeof json !== "string")
+    throw corrupt(`${what} is not a JSON string`);
+  try {
+    return readExecutionInputPin2(json);
+  } catch (error) {
+    throw corrupt(`${what} is not a readable Git input pin (${error.message})`);
+  }
+}
+function sessionRef(store, workflowId, row) {
+  if (row.role !== "coordinator")
+    throw corrupt(`execution_sessions(${workflowId}) carries a non-coordinator role`);
+  if (!isNonEmptyString2(row.session_id))
+    throw corrupt(`execution_sessions(${workflowId}) carries an empty session identity`);
+  if (typeof row.epoch !== "number" || !Number.isSafeInteger(row.epoch) || row.epoch < 0) {
+    throw corrupt(`execution_sessions(${workflowId},${row.session_id}) carries a non-integer epoch`);
+  }
+  return {
+    storeId: store.storeId,
+    epoch: row.epoch,
+    workflowId,
+    role: "coordinator",
+    sessionId: row.session_id
   };
-  visit2.parentCollection = (cst, path) => {
-    const parent = visit2.itemAtPath(cst, path.slice(0, -1));
-    const field = path[path.length - 1][0];
-    const coll = parent?.[field];
-    if (coll && "items" in coll)
-      return coll;
-    throw new Error("Parent collection not found");
+}
+function readIntegrationLease(json, what) {
+  const lease = storedJsonObject(json, what);
+  const validation = validateIntegrationMergeLease2(lease);
+  if (!validation.ok)
+    throw validationRefusal(what, validation.violations);
+  return lease;
+}
+function readIntegrationLeaseRow(db, workflowId) {
+  const row = db.prepare("select revision, owner_epoch, lease_json from execution_integration_leases where workflow_id = ?").get(workflowId);
+  if (row === undefined)
+    return null;
+  const what = `execution_integration_leases(${workflowId}).lease_json`;
+  const lease = readIntegrationLease(row.lease_json, what);
+  const status = lease.status;
+  if (status !== undefined && status !== "held" && status !== "released") {
+    throw corrupt(`${what} carries status ${JSON.stringify(status)}, which is neither held nor released`);
+  }
+  return {
+    lease,
+    status: status === "released" ? "released" : "held",
+    revision: storedRevision(row.revision, `execution_integration_leases(${workflowId}).revision`),
+    ownerEpoch: storedRevision(row.owner_epoch, `execution_integration_leases(${workflowId}).owner_epoch`)
   };
-  hexDigits = new Set("0123456789ABCDEFabcdef");
-  tagChars = new Set("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-#;/?:@&=+$_.!~*'()");
-  flowIndicatorChars = new Set(",[]{}");
-  invalidAnchorChars = new Set(` ,[]{}
-\r	`);
-  init_collaboration_identity();
-  init_collaboration_store();
-  init_collaboration_remote();
-  init_collaboration_migration();
-  init_collaboration_remote_read();
-  init_collaboration_cutover();
-  init_cross_authority_move();
-  init_path();
-  init_path_check();
-  init_plan_path();
-  init_status();
-  init_status();
-  init_workflow();
-  init_workflow();
-  init_workflow();
-  init_workflow();
-  init_dispatch();
-  init_worktree();
-  init_path();
-  init_plan_path();
-  init_document_frontmatter();
-  init_document_schema();
-  init_workflow();
-  init_execution_store();
-  init_worktree();
-  init_recovery_intent();
-  GIT_CAPTURE_MAX_BYTES = 64 * 1024 * 1024;
-  init_document_frontmatter();
-  init_store_db();
-  init_status();
-  init_workflow();
-  init_project();
-  init_git_probe();
-  init_path();
-  init_status();
-  init_core();
-  init_workflow();
-  init_project();
-  MAX_STATUS_CONTENT_LENGTH = 2 * 1024 * 1024;
-  init_document_frontmatter();
-  init_document_schema();
-  init_coordination();
-  init_coordination_write();
-  init_document_frontmatter();
-  init_git_probe();
-  init_path();
-  MAX_DOCUMENT_BYTES = 1024 * 1024;
-  NO_PATHS = new Set;
-  init_git_input_pin();
-  init_path();
-  STORE_AUTHORITY_FILES = [
+}
+function refuseWorkflowStateJson(state, workflowId) {
+  if (state.id !== workflowId) {
+    throw corrupt(`execution_workflows(${workflowId}).state_json carries id ${JSON.stringify(state.id)} and does not describe its own key`);
+  }
+  if (state.plans !== undefined || state.integration_merge_lease !== undefined || state.coordinator_session !== undefined) {
+    throw corrupt(`execution_workflows(${workflowId}).state_json carries plans/integration_merge_lease/coordinator_session, which are owned by ` + `execution_plans/execution_integration_leases/execution_sessions`);
+  }
+  const validation = validateWorkflowSnapshot2({ ...state, plans: [] });
+  if (!validation.ok) {
+    throw validationRefusal(`execution_workflows(${workflowId}).state_json`, validation.violations);
+  }
+}
+function refusePlanStateJson(planState, workflowId, planId) {
+  if (planState.coordination !== undefined || planState.execution_lease !== undefined) {
+    throw corrupt(`execution_plans(${workflowId},${planId}).state_json carries coordination/execution_lease, which are owned ` + `by coordination_json, not by the row state`);
+  }
+  if (planState.id !== planId) {
+    throw corrupt(`execution_plans(${workflowId},${planId}).state_json carries id ${JSON.stringify(planState.id)} and does not describe its own key`);
+  }
+  const validation = validatePlanRow2(planState);
+  if (!validation.ok) {
+    throw validationRefusal(`execution_plans(${workflowId},${planId}).state_json`, validation.violations);
+  }
+}
+function readWorkflowView(db, store, workflowId) {
+  const workflowRow = db.prepare("select revision, state_json from execution_workflows where workflow_id = ?").get(workflowId);
+  if (!workflowRow) {
+    throw corrupt(`execution_registry lists workflow ${workflowId} without an execution_workflows row`);
+  }
+  const revision = storedRevision(workflowRow.revision, `execution_workflows(${workflowId}).revision`);
+  const state = storedJsonObject(workflowRow.state_json, `execution_workflows(${workflowId}).state_json`);
+  refuseWorkflowStateJson(state, workflowId);
+  const sessions = db.prepare("select role, session_id, epoch, state from execution_sessions where workflow_id = ? and role = 'coordinator'").all(workflowId);
+  const activeSessions = sessions.filter((entry) => entry.state === "active");
+  const inputs = db.prepare("select plan_id, input_pin_json from execution_inputs where workflow_id = ?").all(workflowId);
+  const integrationRow = readIntegrationLeaseRow(db, workflowId);
+  const coordinatorRow = activeSessions.find((row) => row.role === "coordinator");
+  const integrationLease = integrationRow === null || integrationRow.status === "released" ? null : integrationRow.lease;
+  const planRows = db.prepare("select plan_id, revision, ordinal, state_json, coordination_json from execution_plans " + "where workflow_id = ? order by ordinal").all(workflowId);
+  const planTokens = {};
+  const plans = [];
+  const planIds = planRows.map((entry) => storedText(entry.plan_id, `execution_plans(${workflowId}).plan_id`));
+  const routeSnapshot = {
+    ...state,
+    plans: planIds.map((planId) => ({ id: planId }))
+  };
+  for (const row of planRows) {
+    const planId = storedText(row.plan_id, `execution_plans(${workflowId}).plan_id`);
+    const planRevision = storedRevision(row.revision, `execution_plans(${workflowId},${planId}).revision`);
+    const planState = storedJsonObject(row.state_json, `execution_plans(${workflowId},${planId}).state_json`);
+    const storedCoordination = storedJsonObject(row.coordination_json, `execution_plans(${workflowId},${planId}).coordination_json`);
+    refusePlanStateJson(planState, workflowId, planId);
+    if (storedCoordination.revision !== undefined || storedCoordination.session !== undefined) {
+      throw corrupt(`execution_plans(${workflowId},${planId}).coordination_json carries revision/session, which live in the ` + `revision column and in execution_sessions; the DB authority stores neither`);
+    }
+    const route = rowValidationRoute2(routeSnapshot, planState);
+    const coordinationViolations = storedCoordinationViolations2(storedCoordination, {
+      revision: planRevision,
+      route,
+      what: `execution_plans(${workflowId},${planId}).coordination_json`
+    });
+    if (coordinationViolations.length > 0) {
+      throw validationRefusal(`execution_plans(${workflowId},${planId}).coordination_json`, coordinationViolations);
+    }
+    const hasCoordination = Object.keys(storedCoordination).length > 0;
+    const inputRow = inputs.find((entry) => entry.plan_id === planId);
+    const projectedCoordination = { revision: planRevision, ...storedCoordination };
+    planTokens[planId] = executionToken2("plan", store.storeId, store.epoch, [workflowId, planId], planRevision);
+    plans.push({
+      workflow: state,
+      plan: planState,
+      coordination: hasCoordination ? projectedCoordination : null,
+      integrationLease,
+      frozenInput: inputRow ? readFrozenInput(inputRow.input_pin_json, `execution_inputs(${workflowId},${planId}).input_pin_json`) : null,
+      deliveryRoute: route === "integration" ? "integration" : route === "standalone-development" ? "development" : "report-only"
+    });
+  }
+  return {
+    workflowToken: executionToken2("workflow", store.storeId, store.epoch, [workflowId], revision),
+    planTokens,
+    state,
+    plans,
+    coordinator: coordinatorRow ? sessionRef(store, workflowId, coordinatorRow) : null,
+    integrationLease
+  };
+}
+function terminalProjection(db, store, workflowId) {
+  const facts = db.prepare("select result_json from execution_operations where workflow_id = ? and epoch = ? and plan_id is null order by rowid desc").all(workflowId, store.epoch).map((row) => storedReceiptFacts(storedJsonObject(row.result_json, `execution_operations(${workflowId}).result_json`))).find((candidate) => candidate.actor_session_id !== undefined) ?? {};
+  const warning = holderLiveWarningOf(facts.holder_live_warning);
+  const plans = db.prepare("select plan_id, state_json from execution_plans where workflow_id = ? order by ordinal").all(workflowId).map((row) => {
+    const planId = storedText(row.plan_id, `execution_plans(${workflowId}).plan_id`);
+    const state = storedJsonObject(row.state_json, `execution_plans(${workflowId},${planId}).state_json`);
+    const validation = validatePlanRow2(state);
+    if (!validation.ok)
+      throw validationRefusal(`execution_plans(${workflowId},${planId}).state_json`, validation.violations);
+    return { id: planId, file: state.file, status: state.status };
+  });
+  return {
+    ...facts.actor_session_id === undefined ? {} : { actor_session_id: facts.actor_session_id },
+    ...facts.reason === undefined ? {} : { reason: facts.reason },
+    ...warning === undefined ? {} : { warnings: [warning] },
+    ...plans.length === 0 ? {} : { plans }
+  };
+}
+function readExecutionGraph(db, store, meta) {
+  const registry = db.prepare("select workflow_id, entry_json from execution_registry order by rowid").all();
+  const entries = [];
+  const workflows = [];
+  const registeredIds = new Set;
+  for (const row of registry) {
+    const workflowId = storedText(row.workflow_id, "execution_registry.workflow_id");
+    const entry = storedJsonObject(row.entry_json, `execution_registry(${workflowId}).entry_json`);
+    const validation = validateWorkflowEntry2(entry);
+    if (!validation.ok)
+      throw validationRefusal(`execution_registry(${workflowId}).entry_json`, validation.violations);
+    if (entry.id !== workflowId) {
+      throw corrupt(`execution_registry(${workflowId}).entry_json carries id ${JSON.stringify(entry.id)}`);
+    }
+    registeredIds.add(workflowId);
+    entries.push(entry);
+    workflows.push(readWorkflowView(db, store, workflowId));
+  }
+  const terminalUnregistered = [];
+  const terminalAdoptions = [];
+  const headers = db.prepare("select workflow_id, revision, state_json from execution_workflows order by rowid").all();
+  for (const row of headers) {
+    const id = storedText(row.workflow_id, "execution_workflows.workflow_id");
+    if (registeredIds.has(id))
+      continue;
+    const state = storedJsonObject(row.state_json, `execution_workflows(${id}).state_json`);
+    if (state.status !== "completed" && state.status !== "stopped" && state.status !== "failed")
+      continue;
+    const revision = storedRevision(row.revision, `execution_workflows(${id}).revision`);
+    if (isNonEmptyString2(state.lifecycle_adopted_at) && isNonEmptyString2(state.adopt_reason) && isNonEmptyString2(state.adoption_actor_session_id) && isNonEmptyString2(state.adoption_operation_id)) {
+      terminalAdoptions.push({
+        id,
+        status: state.status,
+        revision,
+        token: executionToken2("workflow", store.storeId, store.epoch, [id], revision),
+        lifecycle_adopted_at: state.lifecycle_adopted_at,
+        adopt_reason: state.adopt_reason,
+        actor_session_id: state.adoption_actor_session_id,
+        operation_id: state.adoption_operation_id
+      });
+    } else {
+      terminalUnregistered.push({
+        id,
+        status: state.status,
+        revision,
+        token: executionToken2("workflow", store.storeId, store.epoch, [id], revision),
+        ...terminalProjection(db, store, id)
+      });
+    }
+  }
+  return {
+    root: { version: 2, updated_at: meta.rootUpdatedAt, workflows: entries },
+    workflows,
+    ...terminalUnregistered.length === 0 ? {} : { terminalUnregistered },
+    ...terminalAdoptions.length === 0 ? {} : { terminalAdoptions }
+  };
+}
+async function readExecutionState2(context) {
+  return readExecution2(context, (tx) => ({
+    data: readExecutionGraph(tx.db, { storeId: tx.storeId, epoch: tx.epoch }, tx.execution),
+    token: executionToken2("root", tx.storeId, tx.epoch, [], tx.execution.revision),
+    storeId: tx.storeId,
+    epoch: tx.epoch
+  }));
+}
+function holderLiveWarningOf(value) {
+  return isPlainObject2(value) && value.code === "recovery.holder-live" && isNonEmptyString2(value.holder) && typeof value.epoch === "number" && value.observed_state === "active" && isNonEmptyString2(value.attested_at) ? value : undefined;
+}
+function storedReceiptFacts(receipt) {
+  const recovery = isPlainObject2(receipt.recovery) ? receipt.recovery : undefined;
+  const warning = holderLiveWarningOf(receipt.holder_live_warning) ?? holderLiveWarningOf(recovery?.holder_live_warning);
+  return {
+    ...typeof receipt.actor_session_id === "string" ? { actor_session_id: receipt.actor_session_id } : {},
+    ...typeof receipt.reason === "string" ? { reason: receipt.reason } : {},
+    ...warning === undefined ? {} : { holder_live_warning: warning }
+  };
+}
+function invalidSelection(detail, details) {
+  return new CoordinationError2("coordination.invalid-input", detail, details);
+}
+function assertExecutionSelection2(selection) {
+  const candidate = selection ?? {};
+  const { workflowId, planId } = candidate;
+  if (workflowId !== undefined && !isNonEmptyString2(workflowId)) {
+    throw invalidSelection("Invalid read selection: provide a non-empty workflow id. Inspect registered workflows with mstar status validate.", { workflow_id: workflowId });
+  }
+  if (planId !== undefined && !isNonEmptyString2(planId)) {
+    throw invalidSelection("Invalid read selection: provide a non-empty plan id. Inspect plan rows with mstar status validate.", { plan_id: planId });
+  }
+  if (planId !== undefined && workflowId === undefined) {
+    throw invalidSelection("a plan read addresses (workflowId, planId): pass the workflow that owns the plan — a lone plan id would have " + "to be resolved by guessing its parent, which this authority never does.");
+  }
+  return workflowId === undefined ? {} : planId === undefined ? { workflowId } : { workflowId, planId };
+}
+async function readExecutionAuthority2(context, selection = {}) {
+  const addressed = assertExecutionSelection2(selection);
+  const state = await readExecutionState2(context);
+  if (addressed.workflowId === undefined)
+    return state;
+  const workflow = state.data.workflows.find((candidate) => candidate.state.id === addressed.workflowId);
+  if (workflow === undefined) {
+    throw new CoordinationError2("coordination.workflow-not-found", `the execution registry holds no ACTIVE lifecycle ${JSON.stringify(addressed.workflowId)}; the read names an ` + `exact workflow and never falls back to the newest/only entry. Read the registry with no selection to see ` + `the workflows this authority actually holds.`, { workflow_id: addressed.workflowId });
+  }
+  if (addressed.planId === undefined) {
+    return {
+      data: { root: state.data.root, workflows: [workflow] },
+      token: workflow.workflowToken,
+      storeId: state.storeId,
+      epoch: state.epoch
+    };
+  }
+  const view = workflow.plans.find((candidate) => candidate.plan.id === addressed.planId);
+  const token = workflow.planTokens[addressed.planId];
+  if (view === undefined || token === undefined) {
+    throw new CoordinationError2("coordination.plan-not-found", `workflow ${JSON.stringify(addressed.workflowId)} holds no plan ${JSON.stringify(addressed.planId)}. ` + `Select an existing plan id from workflow ${addressed.workflowId}; retry this read with the explicit plan id.`, { workflow_id: addressed.workflowId, plan_id: addressed.planId });
+  }
+  return { data: view, token, storeId: state.storeId, epoch: state.epoch };
+}
+var COMMIT_BOUNDARY_MAX_MATRIX = 1500, COMMIT_BOUNDARY_MAX_BUFFER, COMMIT_ID_LINE_BYTES = 65, COMMIT_BOUNDARY_GIT_BUFFER, DISCOVERED_LOCAL_GIT_ENV, REPOSITORY_LOCAL_GIT_ENV, DELIVERY_COMMIT_RE, GitInputPinError2, COMMIT_PATTERN, SHA256_PATTERN, GIT_CAPTURE_MAX_BYTES2, SESSION_DECODER;
+var init_index_fr6mh2q7 = __esm(() => {
+  init_index_skxge26q();
+  init_index_vqke2236();
+  init_index_26gcm4bq();
+  init_index_0ksn6vzk();
+  init_index_d5kzpjep();
+  init_index_ewphyzzz();
+  COMMIT_BOUNDARY_MAX_BUFFER = 64 * 1024;
+  COMMIT_BOUNDARY_GIT_BUFFER = (COMMIT_BOUNDARY_MAX_MATRIX + 1) * COMMIT_ID_LINE_BYTES + 1024;
+  DISCOVERED_LOCAL_GIT_ENV = [
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_CONFIG",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_GRAFT_FILE",
+    "GIT_INDEX_FILE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_PREFIX",
+    "GIT_SHALLOW_FILE",
+    "GIT_COMMON_DIR"
+  ];
+  REPOSITORY_LOCAL_GIT_ENV = [...DISCOVERED_LOCAL_GIT_ENV, "GIT_NAMESPACE"];
+  DELIVERY_COMMIT_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+  GitInputPinError2 = class GitInputPinError2 extends Error {
+    code;
+    constructor(code, message) {
+      super(message);
+      this.name = "GitInputPinError";
+      this.code = code;
+    }
+  };
+  COMMIT_PATTERN = /^[0-9a-f]{40,64}$/;
+  SHA256_PATTERN = /^[0-9a-f]{64}$/;
+  GIT_CAPTURE_MAX_BYTES2 = 64 * 1024 * 1024;
+  SESSION_DECODER = new TextDecoder("utf-8", { fatal: true });
+});
+
+// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/chunks/index-ack8b5x0.js
+var MAX_STATUS_CONTENT_LENGTH2, STORE_AUTHORITY_FILES2, STORE_AUTHORITY_NAMES2, fsStoreInstances, NOTE_KEYS, NOTE_KEY_ORDER, MARKER_KEYS, MARKER_KEY_ORDER, DROPPED_KEYS, DROPPED_KEY_ORDER;
+var init_index_ack8b5x0 = __esm(() => {
+  init_index_skxge26q();
+  init_index_vqke2236();
+  init_index_26gcm4bq();
+  init_index_fr6mh2q7();
+  init_index_0ksn6vzk();
+  init_index_d5kzpjep();
+  MAX_STATUS_CONTENT_LENGTH2 = 2 * 1024 * 1024;
+  STORE_AUTHORITY_FILES2 = [
     "store.db",
     "store.db-wal",
     "store.db-shm",
     "store.db-journal"
   ];
-  STORE_AUTHORITY_NAMES = STORE_AUTHORITY_FILES.map((name) => name.toLowerCase());
-  init_coordination_write();
-  init_path();
-  init_workflow();
-  init_path();
-  AUDIT_EFFORTS = ["XS", "S", "M", "L", "XL"];
-  AUDIT_RISKS = ["LOW", "MED", "HIGH"];
-  AUDIT_CONFIDENCES = ["HIGH", "MED", "LOW"];
-  KNOWLEDGE_BUG_PROBLEM_TYPES = [
-    "build_error",
-    "test_failure",
-    "runtime_error",
-    "performance_issue",
-    "database_issue",
-    "security_issue",
-    "ui_bug",
-    "integration_issue",
-    "logic_error",
-    "config_error"
-  ];
-  KNOWLEDGE_KNOWLEDGE_PROBLEM_TYPES = [
-    "developer_experience",
-    "workflow_issue",
-    "best_practice",
-    "documentation_gap",
-    "architecture_pattern",
-    "design_pattern",
-    "tooling_decision",
-    "convention",
-    "api_design",
-    "testing_pattern"
-  ];
-  KNOWLEDGE_PROBLEM_TYPES = [
-    ...KNOWLEDGE_BUG_PROBLEM_TYPES,
-    ...KNOWLEDGE_KNOWLEDGE_PROBLEM_TYPES
-  ];
-  WALK_SKIP_DIRS = new Set(["node_modules", ".git", "dist"]);
-  init_document_frontmatter();
-  init_document_schema();
-  REMOVAL_PATH_PATTERNS = [
-    /status\.json/i,
-    /R#\d+/i,
-    /\bresiduals?\s+R[#-]?\w*\d+/i,
-    /#\d+/,
-    /plans?\/[\w./-]+/i,
-    /\bplans?\s+20\d{6}[-.\w]*/i,
-    /\b(?:tracked|recorded|logged|scheduled|listed|noted)\s+in\s+[\w./-]+/i,
-    /removal\s+path\s*[:=]\s*["'`]?[\w./-]+/i
-  ];
-  TODO_TRACKING_PATTERNS = [
-    /\b(?:TODO|FIXME)\s+@[A-Za-z][\w.-]*/,
-    /#\d+/,
-    /\b(?:issue|ticket)\s+#?\d+\b/i,
-    /\bADR[-\s]\d+\b/,
-    ...REMOVAL_PATH_PATTERNS
-  ];
-  TODO_NON_OWNER_WORDS = new Set([
-    "later",
-    "see",
-    "note",
-    "none",
-    "fix",
-    "todo",
-    "tbd",
-    "soon"
-  ]);
-  COMMENT_SHAPES = [
-    /\b(?:simplify|shortcut)\s*:/i,
-    /\btemporary\s*(?::|[\u2013\u2014-]\s)/i,
-    new RegExp(`\\bsee\\s+${POINTER_URL_SOURCE}`, "i"),
-    new RegExp(POINTER_URL_SOURCE, "i"),
-    new RegExp(`(?<![\\w./-])${POINTER_PATH_SOURCE}`),
-    /@generated\b/i
-  ];
-  POINTER_PATH_RE = new RegExp(`(?<![\\w./-])${POINTER_PATH_SOURCE}`, "g");
-  URL_SPAN_RE = new RegExp(POINTER_URL_SOURCE, "gi");
-  DATED_SLUG_TOKEN_RE = new RegExp(DATED_SLUG_TOKEN_SOURCE, "g");
-  init_path();
-  MERGE_CLASSES = ["must-fix", "should-fix", "may-fix", "nit"];
-  PR_SCORE_SCHEDULE_HINT = `the locked diminishing schedule (must-fix ${MUST_FIX_FIRST} then ${MUST_FIX_EACH_ADDITIONAL} each; ` + `should-fix max(${SHOULD_FIX_FIRST}-${SHOULD_FIX_STEP}*(n-1), ${SHOULD_FIX_MIN}); ` + `may-fix max(${MAY_FIX_FIRST}-${MAY_FIX_STEP}*(n-1), ${MAY_FIX_MIN}), cap ${MAY_FIX_CAP}; ` + `nit ${NIT_FIRST} then ${NIT_EACH_ADDITIONAL} each, cap ${NIT_CAP}; floor 0)`;
-  TALLY_COUNT_KEYS = ["mustFix", "shouldFix", "nit"];
-  ENVELOPE_TALLY_COUNT_KEYS = [...TALLY_COUNT_KEYS, "mayFix"];
-  PR_REVIEW_TIER_BUDGETS = Object.freeze({
-    quick: Object.freeze({ wallClockMinutes: 5, maxSeats: 1, perSeatFindingsCap: 5, evidenceTokensCap: 600, fileOpenCap: 12 }),
-    default: Object.freeze({ wallClockMinutes: 10, maxSeats: 2, perSeatFindingsCap: 6, evidenceTokensCap: 900, fileOpenCap: 20 }),
-    deep: Object.freeze({ wallClockMinutes: 15, maxSeats: 4, perSeatFindingsCap: 8, evidenceTokensCap: 1200, fileOpenCap: 30 })
-  });
-  PR_REVIEW_NUDGE_CADENCE = Object.freeze({
-    normalSeconds: 120,
-    overrunSeconds: 60
-  });
-  EFFORT_ENUM_RE = new RegExp(`^(?:${AUDIT_EFFORTS.join("|")})(?:\\s*\\(|$)`);
-  RISK_ENUM_RE = new RegExp(`^(?:${AUDIT_RISKS.join("|")})(?:\\b|$)`);
-  CONFIDENCE_ENUM_RE = new RegExp(`^(${[...AUDIT_CONFIDENCES, "MEDIUM"].join("|")})\\b`, "i");
-  MERGE_CLASS_ENUM_RE = new RegExp(`^(${MERGE_CLASSES.join("|")})$`);
-  init_qcreview_schema();
-  init_coordination();
-  init_core();
-  init_git_probe();
-  init_coordination_write();
-  init_coordination();
-  init_path();
+  STORE_AUTHORITY_NAMES2 = STORE_AUTHORITY_FILES2.map((name) => name.toLowerCase());
   fsStoreInstances = new WeakSet;
-  init_workflow();
-  init_coordination_write();
-  init_path();
-  init_coordination();
-  init_coordination_write();
-  init_coordination();
-  init_store_db();
-  init_store_db();
-  init_workflow();
-  init_execution_store();
-  init_coordination_write();
-  init_execution_store();
-  init_store_db();
-  SESSION_DECODER = new TextDecoder("utf-8", { fatal: true });
-  init_coordination_write();
-  init_coordination();
-  init_git_input_pin();
-  init_git_probe();
-  init_coordination_transitions();
-  init_execution_store();
-  init_issue();
-  init_path();
-  init_collaboration_store();
-  init_collaboration_identity();
-  init_collaboration_remote();
-  init_collaboration_operations();
-  init_dispatch();
-  init_project();
-  init_coordination_write();
-  init_execution_store();
-  init_issue();
-  init_milestone_store();
-  init_collaboration_store();
-  init_collaboration_remote_read();
-  init_collaboration_identity();
-  init_store_db();
-  init_coordination_write();
-  init_document_frontmatter();
-  init_execution_store();
-  init_status();
-  init_workflow();
-  init_store_db();
-  init_execution_store();
-  init_cross_authority_move();
-  init_coordination_write();
-  init_path();
-  init_workflow();
-  ISSUE_KIND_MAP2 = vocabularyMap(ISSUE_KINDS);
-  ISSUE_SEVERITY_MAP2 = vocabularyMap(ISSUE_SEVERITIES);
-  ISSUE_DISPOSITION_MAP = vocabularyMap(ISSUE_DISPOSITIONS);
-  ISSUE_ORDER_SQL = `order by case issues.severity
-    when 'critical' then 5 when 'high' then 4 when 'medium' then 3 when 'low' then 2 when 'nit' then 1 else 0 end desc,
-  case when (${ISSUE_LAST_ACTIVITY_SQL}) is null then 1 else 0 end asc,
-  (${ISSUE_LAST_ACTIVITY_SQL}) desc,
-  issues.id asc`;
-  TERMINAL_DISPOSITION_SQL = TERMINAL_DISPOSITIONS.map((value) => `'${value}'`).join(", ");
-  init_recovery_intent();
-  init_store_db();
-  init_issue_payload_schema();
-  init_workflow();
-  init_collaboration_operations();
-  init_coordination_write();
-  init_coordination();
-  init_coordination_transitions();
-  init_execution_store();
-  init_path();
-  init_collaboration_operations();
-  init_recovery_intent();
-  init_store_activation();
-  init_activation_provisioning();
-  init_store_db();
-  init_workflow();
-  init_worktree();
-  init_status();
-  init_activation_provisioning();
-  init_coordination_transitions();
-  init_coordination_write();
-  init_execution_store();
-  init_store_db();
-  init_store_activation();
-  init_workflow();
-  init_issue();
-  init_issue_payload_schema();
-  init_collaboration_store();
-  init_cross_authority_move();
-  init_collaboration_operations();
-  init_collaboration_identity();
-  init_collaboration_store();
-  init_composite_identity();
-  init_issue_payload_schema();
-  init_issue();
-  init_store_db();
-  init_remote_documents();
-  init_collaboration_store();
-  init_issue();
-  init_git_probe();
-  init_issue();
-  init_store_roots();
-  init_collaboration_identity();
-  init_collaboration_store();
-  init_cross_authority_move();
-  ISSUE_LINE = new RegExp(`^- ((?:I-[0-9]{6})|(?:${POINTER})) — (.+)$`);
-  ISSUE_POINTER = new RegExp(`(?:I-[0-9]{6})|(?:${POINTER})`, "g");
-  HAS_ISSUE_POINTER = new RegExp(`(?:I-[0-9]{6})|(?:${POINTER})`);
-  ISSUE_REF = new RegExp(`^${POINTER}$`);
-  LANE_REFUSAL_CODES = new Set([
-    "collaboration.not-initialized",
-    "collaboration.stale-binding",
-    "collaboration.unreadable",
-    "collaboration.cutover-required",
-    "collaboration.not-active",
-    "store.busy",
-    "store.corrupt",
-    "store.schema-unsupported",
-    "store.unreadable",
-    "remote.unavailable"
-  ]);
-  init_coordination_write();
-  init_path();
-  init_plan_path();
-  init_status();
-  init_workflow();
-  init_coordination_write();
-  init_execution_store();
-  init_recovery_intent();
-  init_workflow();
-  init_issue();
-  DISPOSITIONS3 = vocabularyMap(ISSUE_DISPOSITIONS);
-  KINDS = vocabularyMap(ISSUE_KINDS);
-  SEVERITIES = vocabularyMap(ISSUE_SEVERITIES);
-  CREDENTIAL = new RegExp(`\\b(token|secret|credential|password|passphrase|api[-_]?key|authorization)\\b(\\s*[=:]\\s*)(?:${AUTH_SCHEME}\\s+)?(?:"[^"]*"|'[^']*'|\\S+)`, "gi");
-  AUTH_VALUE = new RegExp(`\\b(${AUTH_SCHEME})\\s+(?:"[^"]*"|'[^']*'|[A-Za-z0-9._~+/=-]+)`, "gi");
-  DIGEST_VALUE = new RegExp(`\\b(authorization)\\b(\\s*[=:]\\s*)Digest\\b(?:\\s+${DIGEST_PARAM}(?:\\s*,\\s*${DIGEST_PARAM})*)?`, "gi");
-  DIGEST_BARE = new RegExp(`\\b(Digest)\\b(?:\\s+${DIGEST_PARAM}(?:\\s*,\\s*${DIGEST_PARAM})*)?`, "gi");
-  init_store_migrate();
-  init_store_activation();
-  init_coordination_write();
-  init_execution_store();
-  init_path();
-  init_store_db();
   NOTE_KEYS = ["version", "id", "workflowId", "sessionId", "kind", "ts", "text"];
   NOTE_KEY_ORDER = [...NOTE_KEYS].sort();
   MARKER_KEYS = ["version", "kind", "ts", "workflowId", "dropped", "prefixSha256"];
   MARKER_KEY_ORDER = [...MARKER_KEYS].sort();
   DROPPED_KEYS = ["bytes", "lines", "records", "historical", "unrecognized"];
   DROPPED_KEY_ORDER = [...DROPPED_KEYS].sort();
-  init_milestone_store();
-  init_recovery_intent();
 });
 
-// hooks/src/session-context.ts
+// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/domains/workflow/index.js
+var init_workflow = __esm(() => {
+  init_index_skxge26q();
+  init_index_fr6mh2q7();
+  init_index_vqke2236();
+  init_index_ack8b5x0();
+  init_index_26gcm4bq();
+  init_index_0ksn6vzk();
+  init_index_d5kzpjep();
+  init_index_ewphyzzz();
+});
+
+// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/hooks/src/session-context.ts
 import fs from "node:fs";
-import path2 from "node:path";
-import { execFileSync } from "node:child_process";
+import path from "node:path";
+import { execFileSync as execFileSync4 } from "node:child_process";
 function readStdinJson() {
   try {
     const raw = fs.readFileSync(0, "utf8");
@@ -22223,7 +11037,7 @@ function readStdinJson() {
   }
 }
 function git(args, cwd) {
-  return execFileSync("git", args, {
+  return execFileSync4("git", args, {
     cwd,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "ignore"]
@@ -22237,7 +11051,7 @@ function workspaceRoot(cwd) {
   } catch {}
   return cwd;
 }
-function resolveHarnessDir2(root) {
+function resolveHarnessDir(root) {
   let main = root;
   try {
     const list = git(["worktree", "list", "--porcelain"], root);
@@ -22246,7 +11060,7 @@ function resolveHarnessDir2(root) {
     if (first)
       main = first.slice("worktree ".length).trim();
   } catch {}
-  const fixed = path2.join(main, ".mstar");
+  const fixed = path.join(main, ".mstar");
   try {
     return fs.statSync(fixed).isDirectory() ? fixed : null;
   } catch {
@@ -22256,8 +11070,8 @@ function resolveHarnessDir2(root) {
 async function summarizeExecutionAuthority(harnessDir) {
   let authority;
   try {
-    await Promise.resolve().then(() => init_engine());
-    authority = await readExecutionAuthority({ harnessDir });
+    await Promise.resolve().then(() => init_workflow());
+    authority = await readExecutionAuthority2({ harnessDir });
   } catch (error) {
     const code = typeof error === "object" && error !== null && "code" in error && typeof error.code === "string" ? error.code : "engine-unavailable";
     const message = typeof error === "object" && error !== null && "message" in error && typeof error.message === "string" ? error.message : "the authority read failed without a diagnostic";
@@ -22289,7 +11103,7 @@ var input = readStdinJson();
 try {
   const cwd = typeof input.cwd === "string" && input.cwd ? input.cwd : process.cwd();
   const root = workspaceRoot(cwd);
-  const harnessDir = resolveHarnessDir2(root);
+  const harnessDir = resolveHarnessDir(root);
   if (!harnessDir)
     process.exit(0);
   const loadPointer = host === "qoder" ? "- Before PM/role/dispatch work, load the `mstar-harness-core` skill; branch, worktree, and QC checkout gates -> `mstar-branch-worktree`." : "- Before PM/role/dispatch work, load `mstar-harness-core` (ZCode: `/skill:mstar-harness-core`); branch, worktree, and QC checkout gates -> `mstar-branch-worktree`.";

@@ -1,4 +1,4 @@
-import type { IssueFlow, OverviewDTO, ResidualCounts } from "@mstar-harness/engine";
+import type { IssueFlow, OverviewDTO, ResidualCounts } from "@mstar-harness/engine/application";
 import type { Resolved } from "./state.ts";
 import { resolveMember } from "./state.ts";
 import { SEVERITIES, severityTone, type Tone, milestoneStatusTone } from "./status.ts";

@@ -18,7 +18,7 @@ import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { en as uiEn } from '@mstar-harness/ui'
-import type { IterationListDTO } from '@mstar-harness/engine'
+import type { IterationListDTO } from '@mstar-harness/engine/application'
 import { bootApp, seedStore, type BootResult } from './harness.ts'
 import { gatewayOk, settleRender, stubGateway } from './gateway-stub.ts'
 import {

@@ -41,17 +41,15 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { Context } from '@deepseek-ai/cordis'
+import { initializeStore, openStore, resolveKnowledgeDir } from '@mstar-harness/engine/kernel'
 import {
-  addMilestone,
   appendDshLedgerRow,
   createExecutionWorkflow,
-  initializeStore,
-  openStore,
   readExecutionState,
-  registerProject,
-  resolveKnowledgeDir,
-} from '@mstar-harness/engine'
-import type { ExecutionCaller, ExecutionContext } from '@mstar-harness/engine'
+} from '@mstar-harness/engine/workflow'
+import { registerProject } from '@mstar-harness/engine/collaboration'
+import { addMilestone } from '@mstar-harness/engine/application/issue'
+import type { ExecutionCaller, ExecutionContext } from '@mstar-harness/engine/kernel'
 import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
 import type { PreStepDecision } from '@deepseek-ai/dsh-agent'
 import * as plugin from '../src/index.ts'
@@ -64,7 +62,7 @@ import {
   renderEngineStatusCatalog,
 } from '../src/gates/catalog.ts'
 import * as catalog from '../src/gates/catalog.ts'
-import { readDshStatusEmission } from '@mstar-harness/engine'
+import { readDshStatusEmission } from '@mstar-harness/engine/workflow'
 import { updateWorkflowSessionBinding } from '../src/engine-status-store.ts'
 import { bootApp, collaborationDbPathAt, FakeLoaderRegistry, seedActiveWorkflow, seedHarness, seedKnowledgeDoc, seedOpenIssue, seedStore, selectedGenerationFor, type BootResult } from './harness.ts'
 

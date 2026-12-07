@@ -57,16 +57,18 @@
 import { resolve } from 'node:path'
 import {
   assertStoreRuntimeSupported,
-  caseFoldedRegisterRoot,
   detectStoreRuntime,
+  probeCollaborationAuthority,
+} from '@mstar-harness/engine/kernel'
+import {
+  caseFoldedRegisterRoot,
   harnessDocKindOfTarget,
   isStoreAuthorityTarget,
   landedPathOf,
-  probeCollaborationAuthority,
-  resolveExecutionReadRoute,
   SymlinkResolutionError,
-} from '@mstar-harness/engine'
-import type { StoreRuntimeInfo, ValidationResult } from '@mstar-harness/engine'
+} from '@mstar-harness/engine/workflow'
+import { resolveExecutionReadRoute } from '@mstar-harness/engine/application'
+import type { StoreRuntimeInfo, ValidationResult } from '@mstar-harness/engine/kernel'
 
 /** Refusal codes (G4b), in the frozen store / `project.register.*` vocabulary. */
 export const STORE_DIRECT_WRITE_CODE = 'store.direct-write-refused'

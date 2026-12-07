@@ -2,9 +2,19 @@
 import { createHash } from 'node:crypto'
 import { dirname } from 'node:path'
 import { type Context } from '@deepseek-ai/cordis'
-import { assignmentFrontmatterEntries, assignmentHeaderRegion, parseAssignmentFieldsFromFrontmatter, readAssignmentSource } from '@mstar-harness/engine'
-import { appendDshLedgerRow, appendDshWorkflowEvent, readDshLedgerWindow } from '@mstar-harness/engine'
-import type { AssignmentSourceResult, DshSelectedGeneration, FrontmatterEntry } from '@mstar-harness/engine'
+import {
+  assignmentFrontmatterEntries,
+  assignmentHeaderRegion,
+  parseAssignmentFieldsFromFrontmatter,
+  readAssignmentSource,
+} from '@mstar-harness/engine/workflow'
+import {
+  appendDshLedgerRow,
+  appendDshWorkflowEvent,
+  readDshLedgerWindow,
+} from '@mstar-harness/engine/workflow'
+import type { DshSelectedGeneration, FrontmatterEntry } from '@mstar-harness/engine/kernel'
+import type { AssignmentSourceResult } from '@mstar-harness/engine/workflow'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import type { AgentFlowContinuationEventView, AgentFlowEventView, AgentFlowSummaryRow, AgentFlowView } from '../types.ts'
 

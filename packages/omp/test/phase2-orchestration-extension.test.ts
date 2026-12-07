@@ -4,16 +4,22 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { zod } from "@oh-my-pi/pi-coding-agent";
 import type { ExtensionAPI, ExtensionContext, SessionEntry } from "@oh-my-pi/pi-coding-agent";
+import { initializeStore } from "@mstar-harness/engine/kernel";
 import {
   bindExecutionSession,
   createExecutionWorkflow,
-  ensureCollaborationAuthority,
-  mutateExecutionWorkflow,
   readExecutionAuthority,
   readExecutionState,
-  initializeStore,
-} from "@mstar-harness/engine";
-import type { ExecutionCaller, ExecutionContext, WorkflowSnapshot } from "@mstar-harness/engine";
+} from "@mstar-harness/engine/workflow";
+import {
+  ensureCollaborationAuthority,
+  mutateExecutionWorkflow,
+} from "@mstar-harness/engine/application";
+import type {
+  ExecutionCaller,
+  ExecutionContext,
+  WorkflowSnapshot,
+} from "@mstar-harness/engine/kernel";
 import { afterEachCleanup, makeFixture, WORKFLOW_ID, PLAN_ID } from "../../engine/test/support/coordination-fixtures.js";
 import { PHASE2_CUSTOM_TYPE, PHASE2_PHASE, default as phase2Orchestration, derivePhase2State } from "../src/extensions/phase2-orchestration";
 

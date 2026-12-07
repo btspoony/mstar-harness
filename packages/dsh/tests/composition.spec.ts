@@ -13,7 +13,7 @@
 import { describe, expect, it, afterEach } from 'bun:test'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { readHarnessVersion } from '@mstar-harness/engine'
+import { readHarnessVersion } from '@mstar-harness/engine/kernel'
 import { bootApp, INVALID_STATUS_V2, VALID_STATUS_V2, seedOpenIssue, seedStore, type BootResult } from './harness.ts'
 import { ENGINE_VERSION } from './engine-version.ts'
 

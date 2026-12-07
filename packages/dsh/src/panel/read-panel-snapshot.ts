@@ -21,17 +21,16 @@
  * @module @mstar-harness/dsh/panel/read-panel-snapshot
  */
 
+import type { EnforcementFlag, StoreContext } from '@mstar-harness/engine/kernel'
+import { resolveRepoEnforcement } from '@mstar-harness/engine/workflow'
 import {
   readDashboardView,
-  resolveRepoEnforcement,
   type DashboardView,
   type DashboardViewData,
-  type EnforcementFlag,
   type IterationDTO,
   type IterationListDTO,
   type ReadEnvelope,
-  type StoreContext,
-} from '@mstar-harness/engine'
+} from '@mstar-harness/engine/application'
 import { readExecutionWorkflowSource, type SessionHint } from '../gates/workflow-selection.ts'
 import { readWorkflowSessionBinding } from '../engine-status-store.ts'
 import type { MstarEngineStatusPayload } from '../types.ts'

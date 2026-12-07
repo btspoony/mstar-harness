@@ -16,8 +16,9 @@ import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { ensureCollaborationAuthority, initializeStore } from '@mstar-harness/engine'
-import * as engine from '@mstar-harness/engine'
+import { initializeStore } from '@mstar-harness/engine/kernel'
+import { ensureCollaborationAuthority } from '@mstar-harness/engine/application'
+import * as engineApp from '@mstar-harness/engine/application'
 import { readPanelSnapshot, type PanelRetainedRead } from '../src/panel/read-panel-snapshot.ts'
 import type { PanelSnapshot, PanelSnapshotRead } from '../src/panel/panel-snapshot.ts'
 import type { MstarEngineStatusPayload } from '../src/types.ts'
@@ -111,8 +112,8 @@ describe('readPanelSnapshot — the shrunken contract', () => {
     // Degraded: the store refuses the ITERATION MEMBER's read while the digest
     // itself answers — the member carries the store's own message, and an
     // asserted id means no list read is needed to reach it.
-    const original = engine.readDashboardView
-    const spy = spyOn(engine, 'readDashboardView').mockImplementation((async (input: never) => {
+    const original = engineApp.readDashboardView
+    const spy = spyOn(engineApp, 'readDashboardView').mockImplementation((async (input: never) => {
       const view = (input as { view?: string }).view
       if (view === 'iteration-detail') throw new Error('projection unavailable')
       return original(input)
@@ -130,7 +131,7 @@ describe('readPanelSnapshot — the shrunken contract', () => {
 
   it('answers the whole read unavailable when the only read the digest needs refuses', async () => {
     const harnessDir = await activeHarness()
-    const spy = spyOn(engine, 'readDashboardView').mockImplementation(async () => {
+    const spy = spyOn(engineApp, 'readDashboardView').mockImplementation(async () => {
       throw new Error('store.not-active: staged')
     })
     try {

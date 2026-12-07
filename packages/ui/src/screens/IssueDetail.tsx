@@ -25,7 +25,7 @@ import { StatusDot } from "../components/StatusDot.tsx";
 import { TruncatedText } from "../components/TruncatedText.tsx";
 import { resolveRecord } from "../view-model/state.ts";
 import type { IssueDetailModel } from "../view-model/issues.ts";
-import type { ReadProjection } from "@mstar-harness/engine";
+import type { ReadProjection } from "@mstar-harness/engine/application";
 
 /** Every visible string this screen needs. Task 5 supplies them. */
 export type IssueDetailCopy = {

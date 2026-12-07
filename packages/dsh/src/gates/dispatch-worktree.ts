@@ -10,6 +10,7 @@
  *
  * No barrel: importers name this module by explicit relative path.
  */
+import { readMainWorktree } from '@mstar-harness/engine/kernel'
 import {
   collectActiveLifecycleBranches,
   l1PreDispatchCheck,
@@ -17,9 +18,13 @@ import {
   parseAssignmentFieldsFromFrontmatter,
   probeCheckoutRoot,
   readActiveLifecycleBranchDocs,
-  readMainWorktree,
-} from '@mstar-harness/engine'
-import type { FrontmatterEntry, ValidationResult, WorkflowSnapshot, WorktreeTrack } from '@mstar-harness/engine'
+} from '@mstar-harness/engine/workflow'
+import type {
+  FrontmatterEntry,
+  ValidationResult,
+  WorkflowSnapshot,
+} from '@mstar-harness/engine/kernel'
+import type { WorktreeTrack } from '@mstar-harness/engine/workflow'
 import { asRecord } from './_shared.ts'
 import { activeRowsOf, readExecutionWorkflowSource, refusalOf } from './workflow-selection.ts'
 import type { ExecutionWorkflowSourceRead, SessionHint } from './workflow-selection.ts'

@@ -50,18 +50,18 @@ import {
   MSTAR_PANEL_SNAPSHOT_METHOD,
   MSTAR_PANEL_SNAPSHOT_NAMESPACE,
 } from '../engine-status-wire.ts'
+import type { IssueReceipt, MilestonePatch, MilestoneReceipt } from '@mstar-harness/engine/kernel'
 import {
   addMilestone,
   assignIssueMilestone,
-  readDashboardView,
   removeMilestone,
   updateMilestone,
+} from '@mstar-harness/engine/application/issue'
+import {
+  readDashboardView,
   type DashboardView,
-  type IssueReceipt,
-  type MilestonePatch,
-  type MilestoneReceipt,
   type ReadEnvelope,
-} from '@mstar-harness/engine'
+} from '@mstar-harness/engine/application'
 import {
   isRefusedPath,
   nonEmptyString,

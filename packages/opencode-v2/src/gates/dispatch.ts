@@ -3,7 +3,15 @@ import { Effect } from "effect";
 import type { ToolHooks } from "@opencode/plugin/effect/tool";
 import { dirname } from "node:path";
 
-import * as Engine from "@mstar-harness/engine";
+import { applyEnforcement, resolveHarnessDir } from "@mstar-harness/engine/kernel";
+import {
+ assignmentFrontmatterEntries,
+ composeDispatchGate,
+ isReadOnlyAssignmentRole,
+ parseAssignmentFieldsFromFrontmatter,
+ readAssignmentSource,
+ resolveRepoEnforcement,
+} from "@mstar-harness/engine/workflow";
 
 import { defaultStatusLogger, type StatusLogger } from "../log";
 
@@ -14,19 +22,18 @@ import { defaultStatusLogger, type StatusLogger } from "../log";
  * `event.agent` as the caller and leaves tool arguments in `input: unknown`.
  */
 export type DispatchBeforeEvent = ToolHooks["execute.before"];
-type EngineModule = typeof Engine;
 /** The engine exports this gate calls; the bundled build inlines them. */
-export type DispatchGateApi = Pick<
- EngineModule,
- | "applyEnforcement"
- | "assignmentFrontmatterEntries"
- | "composeDispatchGate"
- | "isReadOnlyAssignmentRole"
- | "parseAssignmentFieldsFromFrontmatter"
- | "readAssignmentSource"
- | "resolveHarnessDir"
- | "resolveRepoEnforcement"
->;
+export const DEFAULT_DISPATCH_GATE_API = {
+ applyEnforcement,
+ assignmentFrontmatterEntries,
+ composeDispatchGate,
+ isReadOnlyAssignmentRole,
+ parseAssignmentFieldsFromFrontmatter,
+ readAssignmentSource,
+ resolveHarnessDir,
+ resolveRepoEnforcement,
+};
+export type DispatchGateApi = typeof DEFAULT_DISPATCH_GATE_API;
 export type DispatchGateServices = {
  /** Test substitution: the real engine is the default. */
  engine?: DispatchGateApi;
@@ -164,5 +171,5 @@ function dispatchEffect(event: DispatchBeforeEvent, api: DispatchGateApi, logger
 export function dispatchBefore(event: DispatchBeforeEvent, services: DispatchGateServices = {}): Effect.Effect<void, Tool.Error> {
  if (event.tool !== "subagent") return Effect.void;
 
- return dispatchEffect(event, services.engine ?? Engine, services.logger ?? defaultStatusLogger);
+ return dispatchEffect(event, services.engine ?? DEFAULT_DISPATCH_GATE_API, services.logger ?? defaultStatusLogger);
 }

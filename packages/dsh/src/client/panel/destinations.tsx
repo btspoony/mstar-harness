@@ -39,7 +39,12 @@ import {
   type IssueQuery,
   type Locale,
 } from '@mstar-harness/ui'
-import type { IssuePage, IterationListDTO, ProjectListDTO, WorkflowListDTO } from '@mstar-harness/engine'
+import type { IssuePage } from '@mstar-harness/engine/kernel'
+import type {
+  IterationListDTO,
+  ProjectListDTO,
+  WorkflowListDTO,
+} from '@mstar-harness/engine/application'
 import type { MstarDashboardViewState } from './use-mstar-dashboard-view.ts'
 import css from './panel.module.css'
 
@@ -249,7 +254,8 @@ import {
   type ProjectFeature,
   type ProjectIdentity,
 } from '@mstar-harness/ui'
-import type { IssueDetail as IssueDetailDTO, MilestoneRead, WorkflowDTO, IterationDTO } from '@mstar-harness/engine'
+import type { IssueDetail as IssueDetailDTO, MilestoneRead } from '@mstar-harness/engine/kernel'
+import type { WorkflowDTO, IterationDTO } from '@mstar-harness/engine/application'
 
 /** The four detail views a destination can open. */
 export type DetailView = 'issue-detail' | 'workflow-detail' | 'iteration-detail' | 'project-detail'

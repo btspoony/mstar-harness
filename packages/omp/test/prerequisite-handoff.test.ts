@@ -1,8 +1,18 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { ensureCollaborationAuthority, initializeStore, readExecutionState, createExecutionWorkflow, bindExecutionSession } from "@mstar-harness/engine";
-import type { ExecutionCaller, ExecutionContext, WorkflowSnapshot } from "@mstar-harness/engine";
+import { initializeStore } from "@mstar-harness/engine/kernel";
+import {
+  readExecutionState,
+  createExecutionWorkflow,
+  bindExecutionSession,
+} from "@mstar-harness/engine/workflow";
+import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
+import type {
+  ExecutionCaller,
+  ExecutionContext,
+  WorkflowSnapshot,
+} from "@mstar-harness/engine/kernel";
 import { afterEachCleanup, makeFixture, WORKFLOW_ID, PLAN_ID } from "../../engine/test/support/coordination-fixtures.js";
 import { executionBindingOf } from "../src/coordinator-identity";
 import { inspectPhase1Readiness, reserveHandoffBinding } from "../src/model-handoff-readiness";

@@ -1,23 +1,25 @@
 import { dirname, resolve } from "node:path";
 import {
   assertStoreRuntimeSupported,
-  caseFoldedRegisterRoot,
   detectStoreRuntime,
+  isReadOnlyAssignmentRole,
+  probeCollaborationAuthority,
+  resolveHarnessDir,
+} from "@mstar-harness/engine/kernel";
+import {
+  caseFoldedRegisterRoot,
   eventTargetPaths,
   harnessDocKindOfTarget,
   assignmentFrontmatterEntries,
-  isReadOnlyAssignmentRole,
   isStoreAuthorityTarget,
   landedPathOf,
   parseAssignmentFieldsFromFrontmatter,
-  probeCollaborationAuthority,
-  resolveExecutionReadRoute,
-  resolveHarnessDir,
   resolveRepoEnforcement,
   SymlinkResolutionError,
   violationLine,
-} from "@mstar-harness/engine";
-import type { StoreRuntimeInfo, ValidationResult } from "@mstar-harness/engine";
+} from "@mstar-harness/engine/workflow";
+import { resolveExecutionReadRoute } from "@mstar-harness/engine/application";
+import type { StoreRuntimeInfo, ValidationResult } from "@mstar-harness/engine/kernel";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 
 const STATUS_SKILL_POINTER = "skill: mstar-artifacts/references/status-and-residuals.md";
@@ -318,7 +320,7 @@ type ComposeDispatchGateLoad =
 let cachedDispatchGate: Promise<ComposeDispatchGateLoad> | null = null;
 
 export function loadComposeDispatchGate(): Promise<ComposeDispatchGateLoad> {
-  cachedDispatchGate ??= import("@mstar-harness/engine")
+  cachedDispatchGate ??= import("@mstar-harness/engine/workflow")
     .then((mod) =>
       typeof mod.composeDispatchGate === "function" &&
       typeof mod.readAssignmentSource === "function" &&

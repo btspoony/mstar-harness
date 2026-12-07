@@ -2,19 +2,17 @@
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { type Context } from '@deepseek-ai/cordis'
+import { listDocuments, resolveKnowledgeDir, resolveRepoRoot } from '@mstar-harness/engine/kernel'
 import {
   evaluatePhaseGate,
-  listDocuments,
   parseCompassFrontmatter,
-  queryMilestoneNames,
-  queryOpenIssueRollup,
-  resolveKnowledgeDir,
   resolveRepoEnforcement,
-  resolveRepoRoot,
-  withStoreRead,
-} from '@mstar-harness/engine'
-import type { DshSelectedGeneration } from '@mstar-harness/engine'
-import type { ReadProjection, StoreContext } from '@mstar-harness/engine'
+} from '@mstar-harness/engine/workflow'
+import { queryMilestoneNames } from '@mstar-harness/engine/application/issue'
+import { queryOpenIssueRollup, withStoreRead } from '@mstar-harness/engine/application'
+import type { DshSelectedGeneration } from '@mstar-harness/engine/kernel'
+import type { StoreContext } from '@mstar-harness/engine/kernel'
+import type { ReadProjection } from '@mstar-harness/engine/application'
 import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
 import type { PreStepDecision } from '@deepseek-ai/dsh-agent'
 import type {

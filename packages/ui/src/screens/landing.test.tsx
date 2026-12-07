@@ -10,9 +10,9 @@
  */
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { IterationDTO, WorkflowDTO, WorkflowListDTO } from "@mstar-harness/engine";
+import type { IterationDTO, WorkflowDTO, WorkflowListDTO } from "@mstar-harness/engine/application";
 
-import type { OverviewDTO } from "@mstar-harness/engine";
+import type { OverviewDTO } from "@mstar-harness/engine/application";
 import { copyFor } from "../locale/index.ts";
 import { overviewModel } from "../view-model/overview.ts";
 import { focusModel } from "../view-model/focus.ts";

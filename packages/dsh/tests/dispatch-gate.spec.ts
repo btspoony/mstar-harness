@@ -23,7 +23,10 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import type { PreToolDecision, ToolExecution, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
-import { assignmentFrontmatterEntries, assignmentHeaderRegion } from '@mstar-harness/engine'
+import {
+  assignmentFrontmatterEntries,
+  assignmentHeaderRegion,
+} from '@mstar-harness/engine/workflow'
 import { foldedFamilyToolName, getCommandDefinitions, isCoordinatorSeatCommand } from '@mstar-harness/commands'
 import { useCleanControlRoot, bootApp, seedActiveWorkflow, seedHarness, type BootResult } from './harness.ts'
 

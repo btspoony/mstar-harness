@@ -12,8 +12,13 @@
  * No barrel: importers name this module by explicit relative path.
  */
 import { type Context } from '@deepseek-ai/cordis'
-import { applyEnforcement, assignmentFrontmatterParse, parseAssignmentFieldsFromFrontmatter, readAssignmentSource } from '@mstar-harness/engine'
-import type { GateResult } from '@mstar-harness/engine'
+import { applyEnforcement } from '@mstar-harness/engine/kernel'
+import {
+  assignmentFrontmatterParse,
+  parseAssignmentFieldsFromFrontmatter,
+  readAssignmentSource,
+} from '@mstar-harness/engine/workflow'
+import type { GateResult } from '@mstar-harness/engine/kernel'
 import type { PreToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
 import { asRecord, formatViolation } from './_shared.ts'
 import type { Config, HarnessResolver, SessionHintRead } from './_shared.ts'
