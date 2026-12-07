@@ -87,9 +87,10 @@ Global engineering invariants apply to all harness roles; implementation and rev
 
 ## Loading conventions
 
-只有一套加载顺序，逐字写在 **`references/entry-contract.md`** 的 `### Boot chain`——lead 与 direct 两条链只在那里出现，本 skill 不复述；各角色的追加读物就是 **`mstar-roles`** 的 preset 菜单（§ Load Order），本 skill 不再维护第二张表：
+加载顺序只由 **`references/entry-contract.md`** 的 `### Boot chain` 定义——lead、direct 与 standalone task-pack 三种形状都只在那里出现，本 skill 不复述；各角色的追加读物就是 **`mstar-roles`** 的 preset 菜单（§ Load Order），本 skill 不再维护第二张表：
 
 - **Entry 解析**：Mode / View / Boot 由 entry contract 决定，任何 skill 正文都不复述这条链。
-- **专题 skill**：各自 Load order 只声明 core-first 加自身前置，从不重述全局链。
+- **Standalone task pack**：注册为 standalone 的 direct entry（当前 `/amazing-wish`）使用 entry contract 的 bounded boot：entry → 方法 skill 的 task card（Closure 行以 `skill=<name>` 指明该 skill，其余 Closure 路径相对其根），不预载 lifecycle core、role hub 与 host reference；需要 lifecycle、授权、role 或 host 语义时停下并交接 lead entry，其 task card 的 Load Order 用 `excluded=` 排除 core，不复述全局链。
+- **专题 skill**：各自 Load order 只声明 core-first 加自身前置，从不重述全局链；standalone task-pack 的 task card 先声明 bounded boot，再用 `excluded=` 排除 core。
 - **`mstar-roles`**：只负责已解析 View 的角色身份与 preset 选择，不解析 Mode / View / Boot；其 preset 表就是角色追加读物的唯一清单。
 - **主题按需**：每任务 **1–3** 个专题 skill（`mstar-skill-authoring` 原则 3），从专题索引取；宿主只适配调用方式。
