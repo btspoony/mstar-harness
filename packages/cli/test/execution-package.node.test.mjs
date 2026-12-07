@@ -70,17 +70,9 @@ import { fileURLToPath } from "node:url";
  * (`default: ./dist/engine.js`). Importing the package name — never a source
  * path — is what keeps this a package-level regression rather than a
  * source-level test. */
-import {
-  bindExecutionSession,
-  createExecutionWorkflow,
-  encodeExecutionSessionRef,
-  ensureCollaborationAuthority,
-  initializeExecutionAuthority,
-  initializeStore,
-  mutateExecutionPlan,
-  readExecutionAuthority,
-  serializeExecutionValue,
-} from "@mstar-harness/engine";
+import { bindExecutionSession, createExecutionWorkflow, encodeExecutionSessionRef, initializeExecutionAuthority, readExecutionAuthority } from "@mstar-harness/engine/workflow";
+import { ensureCollaborationAuthority, mutateExecutionPlan } from "@mstar-harness/engine/application";
+import { initializeStore, serializeExecutionValue } from "@mstar-harness/engine/kernel";
 
 // `packages/cli/test` -> `packages/cli` -> `packages` -> the repository root.
 const TEST_DIR = dirname(fileURLToPath(import.meta.url));
@@ -298,11 +290,17 @@ test("built CLI, built engine generation and committed ZCode hook are present no
   assert.equal(cliPkg.bin["mstar-harness"], "dist/mstar-harness.js");
   assert.equal(cliPkg.bin.mstar, "dist/mstar-harness.js");
 
-  // The engine generation resolves through the declared `exports` map.
+  // see packages/engine/package.json — the engine resolves through its declared
+  // `exports` subpaths (`./kernel`, `./workflow`, `./application`, …), one built
+  // entry per domain; each specifier this regression imports must exist on disk.
   const enginePkg = JSON.parse(readFileSync(join(REPO, "packages", "engine", "package.json"), "utf8"));
-  assert.equal(enginePkg.exports["."].default, "./dist/engine.js");
-  const engineEntry = resolve(REPO, "packages/engine/dist/engine.js");
-  assert.ok(existsSync(engineEntry), "built engine generation missing");
+  assert.equal(enginePkg.exports["./kernel"].default, "./dist/kernel/index.js");
+  assert.equal(enginePkg.exports["./workflow"].default, "./dist/domains/workflow/index.js");
+  assert.equal(enginePkg.exports["./application"].default, "./dist/application/index.js");
+  for (const specifier of ["kernel", "workflow", "application"]) {
+    const entry = resolve(REPO, "packages", "engine", "dist", enginePkg.exports[`./${specifier}`].default.replace(/^\.\/dist\//, ""));
+    assert.ok(existsSync(entry), `built engine subpath missing: ./${specifier}`);
+  }
   // The exported readers/producers this regression drives really exist on it.
   for (const exported of [
     readExecutionAuthority,

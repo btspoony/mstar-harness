@@ -24,7 +24,8 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import { devNull, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, expect, test } from "bun:test";
-import { getDocument, listDocuments, readExecutionAuthority, serializeExecutionValue } from "@mstar-harness/engine";
+import { getDocument, listDocuments, serializeExecutionValue } from "@mstar-harness/engine/kernel";
+import { readExecutionAuthority } from "@mstar-harness/engine/workflow";
 import { planFrontMatter } from "./support/plan-frontmatter.mjs";
 import { runCli, type RunResult } from "./harness";
 

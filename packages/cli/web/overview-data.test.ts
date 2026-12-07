@@ -15,7 +15,7 @@
 import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { IterationDTO, OverviewDTO, ReadEnvelope, WorkflowListDTO } from "@mstar-harness/engine";
+import type { IterationDTO, OverviewDTO, ReadEnvelope, WorkflowListDTO } from "@mstar-harness/engine/application";
 import { Overview, copyFor } from "@mstar-harness/ui";
 
 import { asEnvelope, refusalMessage } from "./read-envelope";

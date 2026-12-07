@@ -1,4 +1,5 @@
-import { encodeExecutionSessionRef, serializeExecutionValue, type ExecutionIdentity } from "@mstar-harness/engine";
+import { encodeExecutionSessionRef } from "@mstar-harness/engine/workflow";
+import { serializeExecutionValue, type ExecutionIdentity } from "@mstar-harness/engine/kernel";
 import { executeCommand, getCommandDefinitions, getCommandSchemas, type InvocationContext } from "@mstar-harness/commands";
 import { mapParserError, mintedIdentityScopeProblem, readStdinPayload, registerCliCommands, renderCommandContract, resolveCliSessionIdentity } from "./command-adapter";
 import { PassThrough } from "node:stream";

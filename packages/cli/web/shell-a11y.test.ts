@@ -13,7 +13,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { WorkflowDTO, WorkflowListDTO } from "@mstar-harness/engine";
+import type { WorkflowDTO, WorkflowListDTO } from "@mstar-harness/engine/application";
 import { Workflows, copyFor, workflowListModel, type WorkflowsCopy } from "@mstar-harness/ui";
 
 const webDir = path.dirname(fileURLToPath(import.meta.url));

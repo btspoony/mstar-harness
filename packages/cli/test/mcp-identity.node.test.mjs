@@ -34,7 +34,9 @@ import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { ensureCollaborationAuthority, initializeStore, readExecutionAuthority } from "@mstar-harness/engine";
+import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
+import { initializeStore } from "@mstar-harness/engine/kernel";
+import { readExecutionAuthority } from "@mstar-harness/engine/workflow";
 
 const TEST_DIR = dirname(fileURLToPath(import.meta.url));
 const CLI_ROOT = resolve(TEST_DIR, "..");

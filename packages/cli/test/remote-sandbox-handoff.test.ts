@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import type { RemoteSnapshot } from "@mstar-harness/engine";
+import type { RemoteSnapshot } from "@mstar-harness/engine/collaboration";
 import type { RunResult } from "./harness";
 import {
   FIXTURE_ISSUE_ID,

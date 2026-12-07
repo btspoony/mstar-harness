@@ -46,7 +46,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
-import { AUDIT_CATEGORIES } from "../packages/engine/src/index.ts";
+import { AUDIT_CATEGORIES } from "../packages/engine/src/domains/review-qc/index.ts";
 import { checkAdrTree, summarizeAdrCheck } from "./adr-check.ts";
 import {
   AUDIT_CATEGORY_DOC,
@@ -553,7 +553,14 @@ describe("drift-lint executable — use-cli scan wiring (Task 3 fix round)", () 
     const dir = mkdtempSync(join(tmpdir(), "drift-use-cli-fixture-"));
     try {
       for (const rel of [
-        "packages/engine/src/index.ts",
+        "packages/engine/src/kernel/index.ts",
+        "packages/engine/src/domains/workflow/index.ts",
+        "packages/engine/src/domains/issue/index.ts",
+        "packages/engine/src/domains/collaboration/index.ts",
+        "packages/engine/src/domains/review-qc/index.ts",
+        "packages/engine/src/domains/lint/index.ts",
+        "packages/engine/src/application/index.ts",
+        "packages/engine/src/application/issue.ts",
         "packages/cli/package.json",
         "packages/cli/src/command-adapter.ts",
         "skills/mstar-use-cli/SKILL.md",

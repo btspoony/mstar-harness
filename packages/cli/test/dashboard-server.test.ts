@@ -16,7 +16,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import { addMilestone, captureIssue, closeIssue, createExecutionWorkflow, initializeCollaborationStore, initializeStore, listIssues, openStore, readExecutionAuthority, refreshProjections, registerProject, resolveCollaborationLocation, updateMilestone, withStoreRead, writeCollaborationBinding, type CaptureInput, type StoreContext } from "@mstar-harness/engine";
+import { addMilestone, captureIssue, closeIssue, listIssues, updateMilestone } from "@mstar-harness/engine/application/issue";
+import { createExecutionWorkflow, readExecutionAuthority } from "@mstar-harness/engine/workflow";
+import { initializeCollaborationStore, initializeStore, openStore, resolveCollaborationLocation, writeCollaborationBinding, type CaptureInput, type StoreContext } from "@mstar-harness/engine/kernel";
+import { refreshProjections, withStoreRead } from "@mstar-harness/engine/application";
+import { registerProject } from "@mstar-harness/engine/collaboration";
 import { startDashboard, type RunningDashboard } from "@mstar-harness/commands/dashboard";
 import { dashboardCss, dashboardHtml, dashboardJs } from "../../commands/src/dashboard/assets.generated";
 

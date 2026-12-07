@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { extractFrontmatterAndBody, parseDocumentFrontmatter } from "@mstar-harness/engine";
+import { extractFrontmatterAndBody, parseDocumentFrontmatter } from "@mstar-harness/engine/kernel";
 
 function statIfPresent(target: string) {
   try {

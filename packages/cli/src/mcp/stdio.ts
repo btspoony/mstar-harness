@@ -1,6 +1,6 @@
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, resolve } from "node:path";
-import { readMainWorktree } from "@mstar-harness/engine";
+import { readMainWorktree } from "@mstar-harness/engine/kernel";
 import { serveStdio, StdioServerTransport, type StdioServerHandle } from "@modelcontextprotocol/server/stdio";
 import type { Transport } from "@modelcontextprotocol/server";
 import { reportSurfaceVersions } from "../utils.js";

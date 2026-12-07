@@ -13,12 +13,8 @@ import {
   type CommandEffects,
   type InvocationContext,
 } from "@mstar-harness/commands";
-import {
-  assertSafeSessionId,
-  decodeExecutionSessionRef,
-  validateExecutionIdentity,
-  type ExecutionIdentity,
-} from "@mstar-harness/engine";
+import { assertSafeSessionId, validateExecutionIdentity, type ExecutionIdentity } from "@mstar-harness/engine/kernel";
+import { decodeExecutionSessionRef } from "@mstar-harness/engine/workflow";
 import { unionBranchSchemas } from "./schema-branches.js";
 import { openBrowserBounded } from "./browser-opener.js";
 import { detectInstalledPluginVersion } from "./plugin-version-alignment";

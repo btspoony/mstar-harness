@@ -52,7 +52,7 @@ import {
 
 import "./shell.css";
 
-import type { IssuePage } from "@mstar-harness/engine";
+import type { IssuePage } from "@mstar-harness/engine/kernel";
 
 import { ABSENT_PROJECTION } from "./absent-projection";
 import { browserStore, resolveLocale, resolveTheme, storeLocale, storeTheme, type Theme } from "./prefs";

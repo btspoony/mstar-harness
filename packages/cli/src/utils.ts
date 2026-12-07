@@ -9,7 +9,7 @@ export { joinWithinRoot, resolveCliPath, resolveProjectRoot } from "@mstar-harne
 //   package.json); zcode.ts marketplace entry generation depends on it.
 // - readJson / writeJson: same contract as the previous local helpers; writeJson
 //   now writes atomically (temp + rename).
-export { readHarnessVersion, readJson, writeJson } from "@mstar-harness/engine";
+export { readHarnessVersion, readJson, writeJson } from "@mstar-harness/engine/kernel";
 
 export function parseCsv(raw?: string) {
   if (!raw) return undefined;

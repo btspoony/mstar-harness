@@ -301,10 +301,10 @@ describe("provider isolation: the shipped remote path", () => {
 
   test("the walk crosses a workspace package boundary and would reject a provider import behind it", () => {
     const files = walkRemoteImports();
-    expect([...files.keys()]).toContain(join(REPO_ROOT, "packages/engine/src/index.ts"));
+    expect([...files.keys()]).toContain(join(REPO_ROOT, "packages/engine/src/kernel/index.ts"));
     expect(
-      resolveProductionFile("@mstar-harness/engine/src/audit", join(REPO_ROOT, "packages/cli/src/index.ts"), workspacePackages()),
-    ).toEqual([join(REPO_ROOT, "packages/engine/src/audit.ts")]);
+      resolveProductionFile("@mstar-harness/engine/kernel", join(REPO_ROOT, "packages/cli/src/index.ts"), workspacePackages()),
+    ).toEqual([join(REPO_ROOT, "packages/engine/src/kernel/index.ts")]);
 
     const root = mkdtempSync(join(tmpdir(), "mstar-static-boundary-"));
     try {

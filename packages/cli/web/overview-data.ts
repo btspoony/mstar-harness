@@ -19,7 +19,7 @@
  * trend was removed from the product (D30), the shared model ignores it, and this
  * module does not even name it in the model it builds.
  */
-import type { OverviewDTO, OverviewMember, ReadEnvelope, ReadProjection } from "@mstar-harness/engine";
+import type { OverviewDTO, OverviewMember, ReadEnvelope, ReadProjection } from "@mstar-harness/engine/application";
 
 import { asEnvelope, collaborationGap, refusalMessage } from "./read-envelope";
 import {

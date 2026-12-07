@@ -151,18 +151,19 @@
  * list — closing the blind spot where prose could cite a nonexistent
  * executable while every subcommand path still validated.
  *
- * Engine symbols are imported from the source entry (../packages/engine/
- * src/index.ts), NOT the "@mstar-harness/engine" package specifier:
- * its package export resolves to the gitignored dist build, which is not
- * available in a fresh checkout until dependencies are installed and
- * built. The engine source is loaded directly.
+ * Engine symbols are imported from the engine source subpath entries
+ * (../packages/engine/src/{kernel,domains/*,application}/index.ts), NOT the
+ * "@mstar-harness/engine" package specifier: its package export resolves to
+ * the gitignored dist build, which is not available in a fresh checkout
+ * until dependencies are installed and built. The engine source is loaded
+ * directly.
  *
  * Usage: bun run scripts/drift-lint.ts
  * Exit 0 = no drift; exit 1 = drift found (one line per violation).
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync, type Dirent } from "node:fs";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { getCommandDefinitions } from "../packages/commands/src/definitions.ts";
 import { checkAdrTree, summarizeAdrCheck, type AdrCheckResult } from "./adr-check.ts";
 import { commentMask } from "./ascii-literal-utils.ts";
@@ -180,7 +181,6 @@ import {
   type SkillBudgetResult,
 } from "./skill-budgets.ts";
 import {
-  AUDIT_CATEGORIES,
   LEGACY_ARCHIVE_SKILL,
   classifySkillLint,
   findEphemeralCitations,
@@ -192,8 +192,9 @@ import {
   validateRoleMapping,
   checkMarkdownLinks,
   checkParagraphAnchoring,
-} from "../packages/engine/src/index.ts";
-import type { ParagraphAnchoringResult } from "../packages/engine/src/index.ts";
+} from "../packages/engine/src/domains/lint/index.ts";
+import type { ParagraphAnchoringResult } from "../packages/engine/src/domains/lint/index.ts";
+import { AUDIT_CATEGORIES } from "../packages/engine/src/domains/review-qc/index.ts";
 
 /** see packages/engine/src/markdown-links.ts `checkMarkdownLinks` — this
  * repository's own generated mirrors and assembled changelogs are not
@@ -797,20 +798,60 @@ export type EngineCalloutResult = {
   failures: string[];
 };
 
-/** Engine export names from `packages/engine/src/index.ts` — every
- * `export { … } from "…"` re-export name (strip `type` / `as` modifiers). */
-export function buildEngineExportNames(engineIndex: string): Set<string> {
+/** Engine export names reachable from the engine source subpath entries
+ * (`kernel`, `domains/*`, `application`). Each entry is walked through its
+ * `export *` and named re-exports to the declaring modules, so the inventory
+ * reflects every name a skill may cite — never the retired root barrel. */
+export function buildEngineExportNames(root: string, entries: readonly string[] = ENGINE_MODULE_SOURCES): Set<string> {
   const engineExports = new Set<string>();
-  const exportRe = /export\s+(?:type\s+)?\{([^}]*)\}\s*from\s*["'][^"']+["']/g;
-  let m: RegExpExecArray | null;
-  while ((m = exportRe.exec(engineIndex))) {
-    for (let name of m[1].split(",")) {
-      name = name.trim().split(/\s+as\s+/)[0].trim();
-      if (name) engineExports.add(name);
+  const seen = new Set<string>();
+  const pending = entries.map((rel) => join(root, rel));
+  while (pending.length > 0) {
+    const file = pending.pop()!;
+    if (seen.has(file) || !existsSync(file)) continue;
+    seen.add(file);
+    const source = readFileSync(file, "utf8");
+    for (const m of source.matchAll(
+      /export\s+(?:declare\s+)?(?:abstract\s+|async\s+|default\s+)*(?:type|interface|const|function|class|enum|let|var)\s+(\w+)/g,
+    )) {
+      engineExports.add(m[1]);
+    }
+    for (const m of source.matchAll(
+      /export\s+(?:type\s+)?\{([^}]*)\}\s*from\s*["'](\.[^"']+)["']/g,
+    )) {
+      pending.push(resolveEngineModule(file, m[2]));
+      for (const raw of m[1].split(",")) {
+        const exported = raw.trim().replace(/^type\s+/, "").split(/\s+as\s+/).pop()?.trim();
+        if (exported) engineExports.add(exported);
+      }
+    }
+    for (const m of source.matchAll(/export\s+\*\s+from\s*["'](\.[^"']+)["']/g)) {
+      pending.push(resolveEngineModule(file, m[1]));
     }
   }
   return engineExports;
 }
+
+/** Resolve an engine source-relative specifier to its `.ts` file (see packages/engine/src). */
+function resolveEngineModule(fromFile: string, specifier: string): string {
+  const base = join(dirname(fromFile), specifier.replace(/\.js$/, ""));
+  for (const candidate of [`${base}.ts`, join(base, "index.ts")]) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return `${base}.ts`;
+}
+
+/** The engine source subpath entries whose exports skills may cite. */
+export const ENGINE_MODULE_SOURCES = [
+  "packages/engine/src/kernel/index.ts",
+  "packages/engine/src/domains/workflow/index.ts",
+  "packages/engine/src/domains/issue/index.ts",
+  "packages/engine/src/domains/collaboration/index.ts",
+  "packages/engine/src/domains/review-qc/index.ts",
+  "packages/engine/src/domains/lint/index.ts",
+  "packages/engine/src/application/index.ts",
+  "packages/engine/src/application/issue.ts",
+] as const;
 
 /** Build the CLI inventory from canonical definitions consumed by the CLI adapter. */
 export function buildCanonicalCommandInventory(repoRoot: string): { cliCommands: Set<string>; failures: string[] } {
@@ -2317,13 +2358,12 @@ function reportParagraphAnchoring(result: ParagraphAnchoringResult): void {
 
 if (import.meta.main) {
  /* ------------------------------------------------------------------ */
- /* Engine export inventory (packages/engine/src/index.ts) */
+ /* Engine export inventory — see packages/engine/src/kernel/index.ts and sibling subpath entries */
  /* ------------------------------------------------------------------ */
 
-  const engineIndex = readFileSync(join(root, "packages/engine/src/index.ts"), "utf8");
-  const engineExports = buildEngineExportNames(engineIndex);
+  const engineExports = buildEngineExportNames(root);
   if (engineExports.size === 0) {
-    console.error("drift: could not parse any exports from packages/engine/src/index.ts");
+    console.error("drift: could not parse any exports from the engine source subpath entries");
     process.exit(1);
   }
 

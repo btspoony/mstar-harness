@@ -7,17 +7,8 @@ import path from "node:path";
 import { Command } from "commander";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { McpServer } from "@modelcontextprotocol/server";
-import {
-  ACTIVATION_PROTOCOL_VERSION,
-  createExecutionWorkflow,
-  encodeExecutionSessionRef,
-  executionContextFor,
-  initializeStore,
-  openStore,
-  readExecutionAuthority,
-  type ActivationAttestation,
-  type ExecutionToken,
-} from "@mstar-harness/engine";
+import { ACTIVATION_PROTOCOL_VERSION, initializeStore, openStore, type ActivationAttestation, type ExecutionToken } from "@mstar-harness/engine/kernel";
+import { createExecutionWorkflow, encodeExecutionSessionRef, executionContextFor, readExecutionAuthority } from "@mstar-harness/engine/workflow";
 import { getCommandDefinitions, type CommandEnvelope, type InvocationContext } from "@mstar-harness/commands";
 import { registerMcpCommands, type ResolveContext } from "../src/mcp/register";
 import { actionOf, familyOf, familyToolName } from "../src/mcp/fold";

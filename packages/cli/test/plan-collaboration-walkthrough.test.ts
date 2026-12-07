@@ -10,16 +10,8 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import {
-  bindExecutionSession,
-  createExecutionWorkflow,
-  executionContextFor,
-  initializeStore,
-  readCollaborationAuthority,
-  readExecutionAuthority,
-  serializeExecutionValue,
-  type ExecutionIdentity,
-} from "@mstar-harness/engine";
+import { bindExecutionSession, createExecutionWorkflow, executionContextFor, readExecutionAuthority } from "@mstar-harness/engine/workflow";
+import { initializeStore, readCollaborationAuthority, serializeExecutionValue, type ExecutionIdentity } from "@mstar-harness/engine/kernel";
 import { runCli, writeFixtureRepoId } from "./harness";
 import { planFrontMatter } from "./support/plan-frontmatter.mjs";
 

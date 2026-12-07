@@ -8,12 +8,9 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Command, CommanderError } from "commander";
 import { executeCommand, getCommandDefinitions } from "@mstar-harness/commands";
-import {
-
-  bindExecutionSession, createExecutionWorkflow, encodeExecutionSessionRef, ensureCollaborationAuthority, executionContextFor,
-  initializeStore, openStore, readExecutionAuthority, serializeExecutionValue,
-  type ExecutionIdentity, type ExecutionSessionRef, type ExecutionToken,
-} from "@mstar-harness/engine";
+import { bindExecutionSession, createExecutionWorkflow, encodeExecutionSessionRef, executionContextFor, readExecutionAuthority } from "@mstar-harness/engine/workflow";
+import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
+import { initializeStore, openStore, serializeExecutionValue, type ExecutionIdentity, type ExecutionSessionRef, type ExecutionToken } from "@mstar-harness/engine/kernel";
 import { registerMcpCommand } from "../src/mcp/command";
 import { decodePayloadInputs, mapParserError, registerCliCommands, renderCommandContract, resolveCliSessionIdentity } from "../src/command-adapter";
 import { clearIdentityChannels, IDENTITY_CHANNELS, restoreIdentityChannels, writeFixtureRepoId } from "./harness";

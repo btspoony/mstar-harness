@@ -20,23 +20,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { cliEnv as cliEnvBase, runCli as runCliBase, writeFixtureRepoId, type RunResult } from "./harness";
-import {
-  bindExecutionSession,
-  createExecutionWorkflow,
-  ensureCollaborationAuthority,
-  initializeExecutionAuthority,
-  initializeStore,
-  mutateExecutionWorkflow,
-  readCollaborationAuthority,
-  readExecutionState,
-  serializeExecutionValue,
-  storeDbPath,
-  type CompletionRecord,
-  type ExecutionToken,
-  type StoreContext,
-  type WorkflowEntry,
-  type WorkflowSnapshot,
-} from "@mstar-harness/engine";
+import { bindExecutionSession, createExecutionWorkflow, initializeExecutionAuthority, readExecutionState } from "@mstar-harness/engine/workflow";
+import { ensureCollaborationAuthority, mutateExecutionWorkflow } from "@mstar-harness/engine/application";
+import { initializeStore, readCollaborationAuthority, serializeExecutionValue, storeDbPath, type CompletionRecord, type ExecutionToken, type StoreContext, type WorkflowEntry, type WorkflowSnapshot } from "@mstar-harness/engine/kernel";
 
 /**
  * Fixture git env: commit signing is disabled in-process via

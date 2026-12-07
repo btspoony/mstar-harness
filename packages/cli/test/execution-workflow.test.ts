@@ -25,19 +25,9 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
-import {
-  ACTIVATION_PROTOCOL_VERSION,
-  encodeExecutionSessionRef,
-  ensureCollaborationAuthority,
-  initializeStore,
-  openStore,
-  readExecutionAuthority,
-  serializeExecutionValue,
-  type ExecutionIdentity,
-  type ExecutionSessionRef,
-  type ExecutionState,
-  type StoreContext,
-} from "@mstar-harness/engine";
+import { ACTIVATION_PROTOCOL_VERSION, initializeStore, openStore, serializeExecutionValue, type ExecutionIdentity, type ExecutionSessionRef, type StoreContext } from "@mstar-harness/engine/kernel";
+import { encodeExecutionSessionRef, readExecutionAuthority, type ExecutionState } from "@mstar-harness/engine/workflow";
+import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
 import { CLI_ROOT, receiptStable, runCli as spawnCli, writeFixtureRepoId, type RunResult } from "./harness";
 import { planFrontMatter } from "./support/plan-frontmatter.mjs";
 

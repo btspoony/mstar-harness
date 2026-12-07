@@ -9,7 +9,7 @@
 import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { IterationDTO, IterationListDTO, ReadEnvelope } from "@mstar-harness/engine";
+import type { IterationDTO, IterationListDTO, ReadEnvelope } from "@mstar-harness/engine/application";
 import { IterationDetail, Iterations, copyFor, iterationDetailModel, iterationListModel } from "@mstar-harness/ui";
 
 import { ABSENT_PROJECTION } from "./absent-projection";

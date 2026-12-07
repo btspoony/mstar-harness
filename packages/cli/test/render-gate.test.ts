@@ -25,7 +25,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { captureIssue, createExecutionWorkflow, ensureCollaborationAuthority, initializeStore, openCollaborationStore, openStore, readExecutionAuthority, registerProject, withCollaborationWrite } from "@mstar-harness/engine";
+import { captureIssue } from "@mstar-harness/engine/application/issue";
+import { createExecutionWorkflow, readExecutionAuthority } from "@mstar-harness/engine/workflow";
+import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
+import { initializeStore, openCollaborationStore, openStore, withCollaborationWrite } from "@mstar-harness/engine/kernel";
+import { registerProject } from "@mstar-harness/engine/collaboration";
 import { startDashboard, type RunningDashboard } from "../../commands/src/dashboard/index.ts";
 
 const RECORDED_AT = "2026-10-24T09:06:22.870Z";

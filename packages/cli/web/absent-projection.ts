@@ -11,7 +11,7 @@
  * One constant, shared by every detail pair, so a second shape cannot appear and
  * disagree about what a missing record means.
  */
-import type { ReadProjection } from "@mstar-harness/engine";
+import type { ReadProjection } from "@mstar-harness/engine/application";
 export const ABSENT_PROJECTION = {
   observed: true,
   generation: 1,

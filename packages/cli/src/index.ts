@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import { getCommandDefinitions } from "@mstar-harness/commands";
-import { resolveProcessHarnessDir } from "@mstar-harness/engine";
+import { resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import { Command, CommanderError, Option } from "commander";
 import path from "node:path";
 import pc from "picocolors";

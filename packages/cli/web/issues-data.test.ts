@@ -10,7 +10,8 @@
 import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { IssueDetail, IssuePage, ReadEnvelope } from "@mstar-harness/engine";
+import type { IssueDetail, IssuePage } from "@mstar-harness/engine/kernel";
+import type { ReadEnvelope } from "@mstar-harness/engine/application";
 import { IssueDetail as IssueDetailScreen, Issues, copyFor } from "@mstar-harness/ui";
 
 import {
