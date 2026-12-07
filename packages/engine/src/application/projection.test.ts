@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -1162,9 +1162,6 @@ describe("projection publication and last-good handling", () => {
     const f = await fixture("corrupt-value-");
     await seedStandard(f);
     const first = await refreshProjections(f.context);
-    const registry = (await projections(f)).sources.find((row) => row.source_key === "root:harness:execution/registry");
-    const recordedSha = registry?.sha256;
-
     // Same row count, same fingerprint: only a stored VALUE is wrong, so an
     // adoption would serve the tampered byte until some source moved.
     const tamper = await openStore(f.context, "write");
@@ -1196,7 +1193,6 @@ describe("projection publication and last-good handling", () => {
       generation: rebuilt.generation! + 1,
       changedKeys: ["root:harness:execution/registry"],
     });
-    const restoredSources = (await projections(f)).sources;
   });
 
   test("a deleted compass publishes a new generation without its row", async () => {

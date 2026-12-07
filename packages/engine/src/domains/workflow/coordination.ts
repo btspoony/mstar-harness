@@ -23,23 +23,16 @@ import {
   isNonEmptyString,
   isPlainObject,
   persistPayloadContracts,
-  type PlanProgress,
-  type PlanPrepareConfig,
-  type CompletionEvidence,
-  type DeliveryResultInput,
 } from "../../kernel/coordination-primitives.js";
 import {
   gitIsAncestor,
   gitObjectExists,
   gitPatchId,
   gitRead,
-  readMainWorktree,
-  type MainWorktreeInfo,
 } from "../../kernel/git-probe.js";
 import {
   assertSafePathComponent,
   canonicalizeNearestExisting,
-  resolveHarnessDir,
   resolvePlanDir,
   resolveProcessHarnessDir,
   resolveSddDir,
@@ -97,14 +90,6 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** see docs/specs/architecture/store-authority.md - `error.code` when the thrown value carries a POSIX errno string. */
-function errorCode(error: unknown): string | undefined {
-  if (error !== null && typeof error === "object" && "code" in error) {
-    const code = error.code;
-    return typeof code === "string" ? code : undefined;
-  }
-  return undefined;
-}
 
 function invalidInput(message: string, details: Record<string, unknown> = {}): CoordinationError {
   return new CoordinationError("coordination.invalid-input", message, details);

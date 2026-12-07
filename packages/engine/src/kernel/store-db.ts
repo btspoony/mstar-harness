@@ -29,7 +29,7 @@ import {
   type StoreErrorCode,
 } from "./contracts.js";
 import { compareVersions, readDeclaredNodeFloor, warnUncheckableNodeFloor } from "./core.js";
-import { resolveProcessHarnessDir, storeDbPath } from "./path.js";
+import { storeDbPath } from "./path.js";
 
 const DEFAULT_BUSY_TIMEOUT_MS = 5000;
 
