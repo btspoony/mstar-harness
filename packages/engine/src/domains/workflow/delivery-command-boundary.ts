@@ -19,7 +19,7 @@ export function currentDeliveryCommandBoundary(): DeliveryCommandBoundary {
   return invocation.getStore() ?? defaultBoundary;
 }
 
-/** Scope a command boundary to one invocation; every other call resolves the production defaults. */
+/** Scope the final-command process boundary to one invocation; Git probes and other runProcess callers keep their production defaults. */
 export function runWithDeliveryCommandBoundary<T>(boundary: DeliveryCommandBoundary, operation: () => T): T {
   return invocation.run(boundary, operation);
 }

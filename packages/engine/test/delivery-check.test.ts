@@ -96,7 +96,9 @@ function waitForFile(path: string, until: Promise<unknown>): Promise<boolean> {
     while (!existsSync(path)) {
       if (done) return false;
       if (Date.now() > deadline) throw new Error(`fixture marker did not appear: ${path}`);
-      // see https://nodejs.org/api/fs.html#fs_fswatchfilename-eventtype-filename
+      // The test-owned marker has no reliable event source, so poll it in bounded
+      // steps and stop once the check settles. shortcut: 5ms poll; upgrade: a
+      // readiness event emitted by the delivery check.
       const { promise, resolve } = Promise.withResolvers<void>();
       setTimeout(resolve, 5);
       await promise;
