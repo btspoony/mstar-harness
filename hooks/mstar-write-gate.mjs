@@ -12,7 +12,7 @@ var __esm = (fn, res, err) => () => {
   return res;
 };
 
-// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/chunks/index-skxge26q.js
+// packages/engine/dist/chunks/index-skxge26q.js
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7111,7 +7111,7 @@ var init_index_skxge26q = __esm(() => {
 `).filter((line) => line.startsWith(".mstar/") || line.startsWith("!.mstar/")).map((line) => line.trim());
 });
 
-// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/chunks/index-vqke2236.js
+// packages/engine/dist/chunks/index-vqke2236.js
 import { execFileSync as execFileSync3 } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync as mkdirSync3, readFileSync as readFileSync3, renameSync as renameSync2, rmSync, writeFileSync as writeFileSync2 } from "node:fs";
@@ -10752,7 +10752,7 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
   RECOVERY_FORBIDDEN_REPLACE = /(?:^|;)\s*replace\s+into\b/;
 });
 
-// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/chunks/index-26gcm4bq.js
+// packages/engine/dist/chunks/index-26gcm4bq.js
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 function corruptExecution(detail) {
   return new StoreError2("store.corrupt", `${detail}; the execution authority cannot be verified`);
@@ -10885,10 +10885,10 @@ var init_index_26gcm4bq = __esm(() => {
   ]);
 });
 
-// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/chunks/index-z69hq3wn.js
+// packages/engine/dist/chunks/index-z69hq3wn.js
 var init_index_z69hq3wn = () => {};
 
-// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/chunks/index-256pct20.js
+// packages/engine/dist/chunks/index-256pct20.js
 var IMPORTED_RECORD_FIELDS, IMPORTED_RECORD_KEYS, gitObjectId, providerId2, rfc3339, sha256Digest, issueRef, providerScope, providerIssueIdentity, scopeCapabilities, scopeOutcome2, scopeCheck2, mstarSubjectFields, occurrenceRecord, closureEvidence, importedRecordSpellings, importedRecord2, transitionRecord, relationRecord, provenanceKinds2, provenanceRecord2, projectMoveRecord, subjectHistory, issueSubject, portableSubject, remoteIssue2, milestoneDocument, projectIdentityDocument, projectDocument, snapshotProjectDocument, remoteSnapshotSchema2, frozenEvent2, remoteBindDocumentSchema2, remoteObserveDocumentSchema2, remoteAdoptionDocumentSchema2, confirmedOutcome, unconfirmedOutcome, conflictOutcome, notSentOutcome, receiptEnvelopeFields, remoteReceiptDocumentSchema2, remoteReconcileDocumentSchema2, migrationIssueDocument, remoteMigrationManifestSchema2, remoteBatchReceiptDocumentSchema2, remoteResolutionDocumentSchema2, remoteForkObservationDocumentSchema2, moveHandoffDocumentSchema2, TERMINAL, INSTANT_SECONDS_END;
 var init_index_256pct20 = __esm(() => {
   init_index_skxge26q();
@@ -11261,7 +11261,7 @@ var init_index_256pct20 = __esm(() => {
   INSTANT_SECONDS_END = "YYYY-MM-DDTHH:MM:SS".length;
 });
 
-// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/chunks/index-vm1b6a20.js
+// packages/engine/dist/chunks/index-vm1b6a20.js
 var DISPOSITIONS, ISSUE_KIND_MAP, ISSUE_SEVERITY_MAP, TERMINAL2, OTHER_RETIRED_DISPOSITION_SQL;
 var init_index_vm1b6a20 = __esm(() => {
   init_index_skxge26q();
@@ -11274,7 +11274,7 @@ var init_index_vm1b6a20 = __esm(() => {
   OTHER_RETIRED_DISPOSITION_SQL = TERMINAL_DISPOSITIONS2.filter((value) => value !== "resolved").map((value) => `'${value}'`).join(",");
 });
 
-// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/chunks/index-r960srrj.js
+// packages/engine/dist/chunks/index-r960srrj.js
 var init_index_r960srrj = __esm(() => {
   init_index_skxge26q();
   init_index_vqke2236();
@@ -11284,45 +11284,45 @@ var init_index_r960srrj = __esm(() => {
   init_index_z69hq3wn();
 });
 
-// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/hooks/src/mstar-write-gate.ts
+// hooks/src/mstar-write-gate.ts
 import { readFileSync as readFileSync5, statSync as statSync5, writeSync } from "node:fs";
 import { dirname as dirname8, isAbsolute as isAbsolute5, join as join8, relative as relative5, resolve as resolve8 } from "node:path";
 
-// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/kernel/index.js
+// packages/engine/dist/kernel/index.js
 init_index_skxge26q();
 
-// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/chunks/index-jrvx9w83.js
+// packages/engine/dist/chunks/index-jrvx9w83.js
 init_index_skxge26q();
 var MAX_DOCUMENT_BYTES2 = 1024 * 1024;
 var NO_PATHS = new Set;
 
-// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/kernel/index.js
+// packages/engine/dist/kernel/index.js
 init_index_vqke2236();
 init_index_26gcm4bq();
 
-// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/chunks/index-he4vbqrp.js
+// packages/engine/dist/chunks/index-he4vbqrp.js
 init_index_skxge26q();
 
-// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/chunks/index-0ksn6vzk.js
+// packages/engine/dist/chunks/index-0ksn6vzk.js
 init_index_skxge26q();
 
-// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/chunks/index-5d76jp9q.js
+// packages/engine/dist/chunks/index-5d76jp9q.js
 init_index_skxge26q();
 init_index_vqke2236();
 
-// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/chunks/index-d5kzpjep.js
+// packages/engine/dist/chunks/index-d5kzpjep.js
 init_index_skxge26q();
 
-// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/kernel/index.js
+// packages/engine/dist/kernel/index.js
 init_index_z69hq3wn();
 
-// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/chunks/index-ewphyzzz.js
+// packages/engine/dist/chunks/index-ewphyzzz.js
 init_index_skxge26q();
 
-// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/domains/workflow/index.js
+// packages/engine/dist/domains/workflow/index.js
 init_index_skxge26q();
 
-// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/chunks/index-fr6mh2q7.js
+// packages/engine/dist/chunks/index-fr6mh2q7.js
 init_index_skxge26q();
 init_index_vqke2236();
 init_index_26gcm4bq();
@@ -11756,10 +11756,10 @@ function validateWorkflowSnapshot2(doc) {
 var GIT_CAPTURE_MAX_BYTES2 = 64 * 1024 * 1024;
 var SESSION_DECODER = new TextDecoder("utf-8", { fatal: true });
 
-// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/domains/workflow/index.js
+// packages/engine/dist/domains/workflow/index.js
 init_index_vqke2236();
 
-// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/chunks/index-ack8b5x0.js
+// packages/engine/dist/chunks/index-ack8b5x0.js
 init_index_skxge26q();
 init_index_vqke2236();
 init_index_26gcm4bq();
@@ -12042,17 +12042,17 @@ var MARKER_KEY_ORDER = [...MARKER_KEYS].sort();
 var DROPPED_KEYS = ["bytes", "lines", "records", "historical", "unrecognized"];
 var DROPPED_KEY_ORDER = [...DROPPED_KEYS].sort();
 
-// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/domains/workflow/index.js
+// packages/engine/dist/domains/workflow/index.js
 init_index_26gcm4bq();
 
-// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/application/index.js
+// packages/engine/dist/application/index.js
 init_index_skxge26q();
 init_index_vqke2236();
 init_index_26gcm4bq();
 init_index_256pct20();
 init_index_vm1b6a20();
 init_index_r960srrj();
-// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/chunks/index-vkfq6tk5.js
+// packages/engine/dist/chunks/index-vkfq6tk5.js
 init_index_skxge26q();
 var REMOVAL_PATH_PATTERNS = [
   /status\.json/i,
@@ -12096,7 +12096,7 @@ var URL_SPAN_RE = new RegExp(POINTER_URL_SOURCE, "gi");
 var DATED_SLUG_TOKEN_SOURCE = "\\b20\\d{6}-[a-z0-9][a-z0-9-]*\\b(?!\\.\\d)";
 var DATED_SLUG_TOKEN_RE = new RegExp(DATED_SLUG_TOKEN_SOURCE, "g");
 
-// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/chunks/index-j887zr02.js
+// packages/engine/dist/chunks/index-j887zr02.js
 init_index_skxge26q();
 init_index_vqke2236();
 init_index_26gcm4bq();
@@ -12104,11 +12104,11 @@ init_index_256pct20();
 init_index_vm1b6a20();
 init_index_r960srrj();
 
-// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/chunks/index-nvr6xp4n.js
+// packages/engine/dist/chunks/index-nvr6xp4n.js
 init_index_skxge26q();
 init_index_vqke2236();
 
-// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/chunks/index-j887zr02.js
+// packages/engine/dist/chunks/index-j887zr02.js
 init_index_z69hq3wn();
 var COMPASS_READ_LIMIT_BYTES = 1 << 20;
 var POINTER = "mstar:issue:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
@@ -12155,10 +12155,10 @@ var DIGEST_PARAM = `[A-Za-z][\\w-]*\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s,]+)`;
 var DIGEST_VALUE = new RegExp(`\\b(authorization)\\b(\\s*[=:]\\s*)Digest\\b(?:\\s+${DIGEST_PARAM}(?:\\s*,\\s*${DIGEST_PARAM})*)?`, "gi");
 var DIGEST_BARE = new RegExp(`\\b(Digest)\\b(?:\\s+${DIGEST_PARAM}(?:\\s*,\\s*${DIGEST_PARAM})*)?`, "gi");
 
-// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/application/index.js
+// packages/engine/dist/application/index.js
 init_index_z69hq3wn();
 
-// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/hooks/src/mstar-write-gate.ts
+// hooks/src/mstar-write-gate.ts
 var SKILL_POINTER = "skill: mstar-artifacts/references/status-and-residuals.md";
 var ENFORCEMENT_LINE = "Enforcement: hard — this repo opts in via .mstarc/compass; disable for this session with MSTAR_WRITE_GATE=off.";
 var AUTHORITY_LINE = "Authority invariant (not the enforcement flag) — harness authority state is not hand-writable; disable for this session with MSTAR_WRITE_GATE=off.";

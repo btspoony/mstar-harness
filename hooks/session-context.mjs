@@ -12,7 +12,7 @@ var __esm = (fn, res, err) => () => {
   return res;
 };
 
-// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/chunks/index-skxge26q.js
+// packages/engine/dist/chunks/index-skxge26q.js
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -6662,7 +6662,7 @@ var init_index_skxge26q = __esm(() => {
 `).filter((line) => line.startsWith(".mstar/") || line.startsWith("!.mstar/")).map((line) => line.trim());
 });
 
-// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/chunks/index-vqke2236.js
+// packages/engine/dist/chunks/index-vqke2236.js
 import { execFileSync as execFileSync3 } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync as mkdirSync3, readFileSync as readFileSync2, renameSync as renameSync2, rmSync, writeFileSync as writeFileSync2 } from "node:fs";
@@ -10233,7 +10233,7 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
   RECOVERY_FORBIDDEN_REPLACE = /(?:^|;)\s*replace\s+into\b/;
 });
 
-// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/chunks/index-26gcm4bq.js
+// packages/engine/dist/chunks/index-26gcm4bq.js
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 function corruptExecution(detail) {
   return new StoreError2("store.corrupt", `${detail}; the execution authority cannot be verified`);
@@ -10355,22 +10355,22 @@ var init_index_26gcm4bq = __esm(() => {
   ]);
 });
 
-// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/chunks/index-0ksn6vzk.js
+// packages/engine/dist/chunks/index-0ksn6vzk.js
 var init_index_0ksn6vzk = __esm(() => {
   init_index_skxge26q();
 });
 
-// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/chunks/index-d5kzpjep.js
+// packages/engine/dist/chunks/index-d5kzpjep.js
 var init_index_d5kzpjep = __esm(() => {
   init_index_skxge26q();
 });
 
-// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/chunks/index-ewphyzzz.js
+// packages/engine/dist/chunks/index-ewphyzzz.js
 var init_index_ewphyzzz = __esm(() => {
   init_index_skxge26q();
 });
 
-// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/chunks/index-fr6mh2q7.js
+// packages/engine/dist/chunks/index-fr6mh2q7.js
 import { basename as basename23, isAbsolute as isAbsolute4, join as join42, relative as relative22, resolve as resolve42, sep as sep4 } from "node:path";
 function violation3(severity, code, message, fix) {
   return { ok: false, severity, code, message, fix };
@@ -10984,7 +10984,7 @@ var init_index_fr6mh2q7 = __esm(() => {
   SESSION_DECODER = new TextDecoder("utf-8", { fatal: true });
 });
 
-// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/chunks/index-ack8b5x0.js
+// packages/engine/dist/chunks/index-ack8b5x0.js
 var MAX_STATUS_CONTENT_LENGTH2, STORE_AUTHORITY_FILES2, STORE_AUTHORITY_NAMES2, fsStoreInstances, NOTE_KEYS, NOTE_KEY_ORDER, MARKER_KEYS, MARKER_KEY_ORDER, DROPPED_KEYS, DROPPED_KEY_ORDER;
 var init_index_ack8b5x0 = __esm(() => {
   init_index_skxge26q();
@@ -11010,7 +11010,7 @@ var init_index_ack8b5x0 = __esm(() => {
   DROPPED_KEY_ORDER = [...DROPPED_KEYS].sort();
 });
 
-// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/packages/engine/dist/domains/workflow/index.js
+// packages/engine/dist/domains/workflow/index.js
 var init_workflow = __esm(() => {
   init_index_skxge26q();
   init_index_fr6mh2q7();
@@ -11022,7 +11022,7 @@ var init_workflow = __esm(() => {
   init_index_ewphyzzz();
 });
 
-// ../mstar-harness.worktrees/20261206-engine-domain-subpaths/hooks/src/session-context.ts
+// hooks/src/session-context.ts
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync as execFileSync4 } from "node:child_process";
