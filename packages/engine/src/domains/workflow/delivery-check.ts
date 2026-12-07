@@ -132,15 +132,16 @@ async function resolveGitEnv(gitPath: string, repo: string, signal?: AbortSignal
   }
   const discovered = await runProcess(gitPath, ["rev-parse", "--local-env-vars"], repo, gitProbeTimeoutMs(), minimal, signal);
   if (discovered.cancelled || discovered.error !== undefined || discovered.timedOut || discovered.overflowed || discovered.status !== 0) return null;
-  const names = new Set<string>(LOCAL_GIT_ENV);
+  const discoveredNames = new Set<string>();
   const prefixes = new Set<string>(LOCAL_GIT_PREFIXES);
   for (const raw of discovered.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)) {
     const template = raw.indexOf("<");
     if (template > 0 && /^GIT_[A-Z0-9_]+<n>$/.test(raw)) prefixes.add(raw.slice(0, template));
-    else if (/^GIT_[A-Z0-9_]+$/.test(raw)) names.add(raw);
+    else if (/^GIT_[A-Z0-9_]+$/.test(raw)) discoveredNames.add(raw);
     else return null;
   }
-  if (REQUIRED_GIT_ENV.some((name) => !names.has(name))) return null;
+  if (REQUIRED_GIT_ENV.some((name) => !discoveredNames.has(name))) return null;
+  const names = new Set<string>([...LOCAL_GIT_ENV, ...discoveredNames]);
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (value === undefined) continue;
@@ -171,25 +172,27 @@ export async function deliveryTreeCheckWithPlatform(input: DeliveryTreeInput, op
     return await runDeliveryTreeCheck(input, opts, platform);
   } catch (error) {
     if (error instanceof DeliveryCleanupUnknownCancelled) {
-      return gate([
-        violation("worktree.delivery.cancelled", "the final-tree delivery check was cancelled", "Rerun the final-tree check when the invocation is not being cancelled."),
-        violation("worktree.delivery.cleanup-failed", error.message, error.recovery),
-      ]);
+      const base = error.outcome.some((item) => item.code === "worktree.delivery.cancelled")
+        ? error.outcome
+        : [...error.outcome, violation("worktree.delivery.cancelled", "the final-tree delivery check was cancelled", "Rerun the final-tree check when the invocation is not being cancelled.")];
+      return gate([...base, violation("worktree.delivery.cleanup-failed", error.message, error.recovery)]);
     }
     if (error instanceof DeliveryCleanupCancelled) {
-      return gate([violation("worktree.delivery.cancelled", "the final-tree delivery check was cancelled", "Rerun the final-tree check when the invocation is not being cancelled.")]);
+      return gate(error.outcome.length > 0
+        ? error.outcome
+        : [violation("worktree.delivery.cancelled", "the final-tree delivery check was cancelled", "Rerun the final-tree check when the invocation is not being cancelled.")]);
     }
     if (error instanceof DeliveryCleanupError) {
-      return gate([violation("worktree.delivery.cleanup-failed", error.message, error.recovery)]);
+      return gate([...error.outcome, violation("worktree.delivery.cleanup-failed", error.message, error.recovery)]);
     }
     throw error;
   }
 }
 
 async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTreeOptions, platform: NodeJS.Platform): Promise<GateResult> {
-  const repo = input.repo?.trim() ?? "";
-  const head = input.head?.trim() ?? "";
-  const testCommand = input.testCommand?.trim() ?? "";
+  const repo = input.repo ?? "";
+  const head = input.head ?? "";
+  const testCommand = input.testCommand ?? "";
   const timeoutMs = opts.timeoutMs ?? 600_000;
   const signal = opts.signal;
   const cancelled = (): ValidationResult => violation("worktree.delivery.cancelled", "the final-tree delivery check was cancelled", "Rerun the final-tree check when the invocation is not being cancelled.");
@@ -216,24 +219,38 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
   if (head === "" || head.includes("\u0000")) return gate([violation("worktree.delivery.head-invalid", "head is empty or contains NUL", "Pass the final PR head commit or ref.")]);
   const resolved = await git(gitPath, repo, env, ["rev-parse", "--verify", `${head}^{commit}`], signal);
   if (resolved.status !== 0 || resolved.timedOut || resolved.overflowed) return gate([signal?.aborted ? cancelled() : violation("worktree.delivery.head-invalid", `head ${JSON.stringify(head)} does not resolve to a commit: ${resolved.stderr.trim() || resolved.error || "rev-parse failed"}`, "Pass an existing final PR head commit or ref, then rerun.")]);
-  const headSha = resolved.stdout.trim().split(/\r?\n/)[0]!;
-  const root = realpathSync(top.stdout.trim());
+  const headSha = resolved.stdout.split(/\r?\n/)[0] ?? "";
+  const root = realpathSync(top.stdout.replace(/[\r\n]+$/, ""));
   const temp = mkdtempSync(join(tmpdir(), "mstar-delivery-tree-"));
   const checkout = realpathSync(temp).replaceAll("\\", "/") + "/wt";
   let addAttempted = false;
   let preserveCheckout = false;
+  let outcome: ValidationResult[] = [];
   try {
     addAttempted = true;
     const added = await git(gitPath, repo, env, ["worktree", "add", "--detach", checkout, headSha], signal);
     if (added.status !== 0 || added.timedOut || added.overflowed) {
-      return gate([signal?.aborted ? cancelled() : violation("worktree.delivery.checkout-failed", `cannot check out final head ${headSha.slice(0, 12)}: ${added.stderr.trim() || added.error || "worktree add failed"}`, "Verify the final head can be checked out in a detached worktree, then rerun.")]);
+      outcome = [signal?.aborted ? cancelled() : violation("worktree.delivery.checkout-failed", `cannot check out final head ${headSha.slice(0, 12)}: ${added.stderr.trim() || added.error || "worktree add failed"}`, "Verify the final head can be checked out in a detached worktree, then rerun.")];
+      return gate(outcome);
     }
     const run = await runProcess(testCommand, [], checkout, timeoutMs, env, signal, true, platform);
     const output = outputTail(run.stdout + run.stderr);
+    const commandOutcome = (): ValidationResult[] => {
+      const items: ValidationResult[] = [];
+      if (run.cancelled) items.push(cancelled());
+      if (run.timedOut) items.push(violation("worktree.delivery.timeout", `final head ${headSha.slice(0, 12)} timed out after ${timeoutMs}ms${output === "" ? "" : `; output tail: ${output}`}`, "Raise timeoutMs or narrow the scoped command, then rerun the final-tree check."));
+      if (run.overflowed) items.push(violation("worktree.delivery.failed", `final-tree command exceeded the ${MAX_OUTPUT_BYTES}-byte output bound${output === "" ? "" : `; output tail: ${output}`}`, "Make the command quieter or narrow its output, then rerun."));
+      if (!run.cancelled && !run.timedOut && !run.overflowed && (run.error !== undefined || run.status !== 0)) {
+        const result = run.error ?? (run.status === null ? `was killed by ${run.signal ?? "a signal"}` : `exited ${run.status}`);
+        items.push(violation("worktree.delivery.failed", `final head ${headSha.slice(0, 12)} is red: testCommand ${JSON.stringify(testCommand)} ${result}${output === "" ? " with no output" : `; output tail: ${output}`}`, "Fix the final PR tree or its install/build/test command, then rerun; intermediate commits do not block publication."));
+      }
+      return items;
+    };
+    outcome = commandOutcome();
     if (run.cleanupUnknown) {
       preserveCheckout = true;
       return gate([
-        ...(run.cancelled ? [cancelled()] : []),
+        ...outcome,
         violation(
           "worktree.delivery.cleanup-failed",
           `final command ended after its leader exited, so process-group cleanup is unproven; temporary checkout ${checkout} was preserved`,
@@ -260,22 +277,18 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
         await promise;
         if (groupAlive()) {
           preserveCheckout = true;
-          return gate([violation(
-            "worktree.delivery.cleanup-failed",
-            `final command ended but process group ${run.processGroup} still has live members; temporary checkout ${checkout} was preserved`,
-            `Inspect processes in group ${run.processGroup} and terminate them manually, then run git -C ${repo} worktree remove --force ${checkout} and delete ${temp}. This check never signals a possibly recycled process group.`,
-          )]);
+          return gate([
+            ...outcome,
+            violation(
+              "worktree.delivery.cleanup-failed",
+              `final command ended but process group ${run.processGroup} still has live members; temporary checkout ${checkout} was preserved`,
+              `Inspect processes in group ${run.processGroup} and terminate them manually, then run git -C ${repo} worktree remove --force ${checkout} and delete ${temp}. This check never signals a possibly recycled process group.`,
+            ),
+          ]);
         }
       }
     }
-    if (run.cancelled) return gate([cancelled()]);
-    if (run.timedOut) return gate([violation("worktree.delivery.timeout", `final head ${headSha.slice(0, 12)} timed out after ${timeoutMs}ms${output === "" ? "" : `; output tail: ${output}`}`, "Raise timeoutMs or narrow the scoped command, then rerun the final-tree check.")]);
-    if (run.overflowed) return gate([violation("worktree.delivery.failed", `final-tree command exceeded the ${MAX_OUTPUT_BYTES}-byte output bound${output === "" ? "" : `; output tail: ${output}`}`, "Make the command quieter or narrow its output, then rerun.")]);
-    if (run.error !== undefined || run.status !== 0) {
-      const outcome = run.error ?? (run.status === null ? `was killed by ${run.signal ?? "a signal"}` : `exited ${run.status}`);
-      return gate([violation("worktree.delivery.failed", `final head ${headSha.slice(0, 12)} is red: testCommand ${JSON.stringify(testCommand)} ${outcome}${output === "" ? " with no output" : `; output tail: ${output}`}`, "Fix the final PR tree or its install/build/test command, then rerun; intermediate commits do not block publication.")]);
-    }
-    return gate([]);
+    return gate(outcome);
   } finally {
     if (!preserveCheckout) {
     let registered = false;
@@ -295,10 +308,16 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
       const checkoutExists = existsSync(checkout);
       if (removed.status !== 0 || removed.timedOut || removed.overflowed || removed.error !== undefined || checkoutExists) {
         const detail = removed.stderr.trim() || removed.error || (removed.timedOut ? "worktree remove timed out" : "worktree remove failed");
-        rmSync(temp, { recursive: true, force: true });
+        const state = checkoutExists
+          ? `temporary checkout ${checkout} still exists`
+          : `temporary checkout ${checkout} is no longer on disk but Git may still register it`;
+        const preserved = checkoutExists
+          ? `The directory ${checkout} and ${temp} were preserved.`
+          : `Delete ${temp} if it remains.`;
         throw new DeliveryCleanupError(
-          `temporary checkout ${checkout} under ${root} was not fully removed${checkoutExists ? " and still exists" : ""}: ${detail}`,
-          `Run git -C ${repo} worktree remove --force ${checkout}; if its directory is already gone or locked, run git -C ${repo} worktree unlock ${checkout} followed by git -C ${repo} worktree prune. Delete ${temp} if it remains, then rerun.`,
+          `${state} under ${root}; remove did not complete: ${detail}`,
+          `Run git -C ${repo} worktree remove --force ${checkout}; if the directory is already gone or locked, run git -C ${repo} worktree unlock ${checkout} followed by git -C ${repo} worktree prune. ${preserved} Then rerun.`,
+          outcome,
         );
       }
     }
@@ -308,14 +327,16 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
         throw new DeliveryCleanupUnknownCancelled(
           `The final-tree check was cancelled and temporary checkout ${checkout} under ${root} may still be registered because the registration probe failed${registrationDetail === "" ? "" : `: ${registrationDetail}`}.`,
           `Inspect git -C ${repo} worktree list --porcelain. If ${checkout} is registered, remove it with git -C ${repo} worktree remove --force ${checkout}; otherwise run git -C ${repo} worktree prune. Delete ${temp} if it remains, then rerun.`,
+          outcome,
         );
       }
-      throw new DeliveryCleanupCancelled();
+      throw new DeliveryCleanupCancelled(outcome);
     }
     if (addAttempted && !registrationKnown) {
       throw new DeliveryCleanupError(
         `cannot determine whether temporary checkout ${checkout} under ${root} is still registered${registrationDetail === "" ? "" : `: ${registrationDetail}`}`,
         `Inspect git -C ${repo} worktree list --porcelain. If ${checkout} is registered, remove it with git -C ${repo} worktree remove --force ${checkout}; otherwise run git -C ${repo} worktree prune. Delete ${temp} if it remains, then rerun.`,
+        outcome,
       );
     }
     }
@@ -323,15 +344,19 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
 }
 
 class DeliveryCleanupError extends Error {
-  constructor(message: string, readonly recovery: string) {
+  constructor(message: string, readonly recovery: string, readonly outcome: ValidationResult[] = []) {
     super(message);
   }
 }
 
 class DeliveryCleanupUnknownCancelled extends DeliveryCleanupError {
-  constructor(message: string, recovery: string) {
-    super(message, recovery);
+  constructor(message: string, recovery: string, outcome: ValidationResult[] = []) {
+    super(message, recovery, outcome);
   }
 }
 
-class DeliveryCleanupCancelled extends Error {}
+class DeliveryCleanupCancelled extends DeliveryCleanupError {
+  constructor(outcome: ValidationResult[] = []) {
+    super("the final-tree delivery check was cancelled", "Rerun the final-tree check when the invocation is not being cancelled.", outcome);
+  }
+}

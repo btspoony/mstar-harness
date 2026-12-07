@@ -1,6 +1,6 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { deliveryTreeCheck, deliveryTreeCheckWithPlatform, type DeliveryTreeInput } from "../src/domains/workflow/delivery-check.js";
@@ -152,8 +152,9 @@ describe("deliveryTreeCheck", () => {
         kill.mockRestore();
       }
       expect(result.ok).toBe(false);
-      expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cleanup-failed"]);
-      const checkout = /temporary checkout (\S+) was preserved/.exec(result.violations[0]?.message ?? "")?.[1];
+      expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.failed", "worktree.delivery.cleanup-failed"]);
+      const cleanup = result.violations.find((entry) => entry.code === "worktree.delivery.cleanup-failed");
+      const checkout = /temporary checkout (\S+) was preserved/.exec(cleanup?.message ?? "")?.[1];
       expect(checkout).toBeDefined();
       expect(existsSync(checkout!)).toBe(true);
       const pid = Number(readFileSync(join(checkout!, "bg.pid"), "utf8").trim());
@@ -186,9 +187,10 @@ describe("deliveryTreeCheck", () => {
         kill.mockRestore();
       }
       expect(result.ok).toBe(false);
-      expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cleanup-failed"]);
+      expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.timeout", "worktree.delivery.cleanup-failed"]);
       expect(signaled).toEqual([]);
-      const checkout = /temporary checkout (\S+) was preserved/.exec(result.violations[0]?.message ?? "")?.[1];
+      const cleanup = result.violations.find((entry) => entry.code === "worktree.delivery.cleanup-failed");
+      const checkout = /temporary checkout (\S+) was preserved/.exec(cleanup?.message ?? "")?.[1];
       expect(checkout).toBeDefined();
       expect(existsSync(checkout!)).toBe(true);
       const pid = Number(readFileSync(join(checkout!, "bg.pid"), "utf8").trim());
@@ -259,7 +261,7 @@ describe("deliveryTreeCheck", () => {
       commit(repo, "ready.txt", "ready\n");
       expect((await deliveryTreeCheck({ repo: "relative", head: "HEAD", testCommand: "true" })).violations[0]?.code).toBe("worktree.delivery.repo-invalid");
       expect((await deliveryTreeCheck({ repo, head: "missing", testCommand: "true" })).violations[0]?.code).toBe("worktree.delivery.head-invalid");
-      expect((await deliveryTreeCheck(input(repo, "  "))).violations[0]?.code).toBe("worktree.delivery.test-command-invalid");
+      expect((await deliveryTreeCheck(input(repo, ""))).violations[0]?.code).toBe("worktree.delivery.test-command-invalid");
       expect((await deliveryTreeCheck(input(repo, "true"), { timeoutMs: 0 })).violations[0]?.code).toBe("worktree.delivery.options-invalid");
       expect(worktreeCount(repo)).toBe(1);
     } finally {
@@ -325,6 +327,66 @@ describe("deliveryTreeCheck", () => {
     } finally {
       if (previousPath === undefined) delete process.env.PATH;
       else process.env.PATH = previousPath;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a repository path with a trailing space is not trimmed", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-space-"));
+    try {
+      const { repo } = repoFixture(root);
+      const spaced = `${repo} `;
+      renameSync(repo, spaced);
+      const result = await deliveryTreeCheck(input(spaced, "true "));
+      expect(result).toEqual({ ok: true, violations: [] });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("empty or incomplete local-env discovery is env-unresolved", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-env-discovery-"));
+    try {
+      const { repo } = repoFixture(root);
+      const empty = fakeGit(root, `if [ "$1" = "rev-parse" ] && [ "$2" = "--local-env-vars" ]; then exit 0; fi`);
+      expect((await deliveryTreeCheck(input(repo, "true"), { gitPath: empty })).violations[0]?.code).toBe("worktree.delivery.env-unresolved");
+      const partial = fakeGit(root, `if [ "$1" = "rev-parse" ] && [ "$2" = "--local-env-vars" ]; then printf 'GIT_DIR\\n'; exit 0; fi`);
+      expect((await deliveryTreeCheck(input(repo, "true"), { gitPath: partial })).violations[0]?.code).toBe("worktree.delivery.env-unresolved");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a failed worktree remove preserves the checkout and reports disk-consistent recovery", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-remove-preserve-"));
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      const gitPath = fakeGit(root, `if [ "$3" = "worktree" ] && [ "$4" = "remove" ]; then echo "fatal: remove denied" >&2; exit 1; fi`);
+      const result = await deliveryTreeCheck(input(repo, "true"), { gitPath });
+      expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cleanup-failed"]);
+      const message = result.violations[0]?.message ?? "";
+      expect(message).toContain("still exists");
+      expect(result.violations[0]?.fix).toContain("worktree unlock");
+      expect(result.violations[0]?.fix).toContain("were preserved");
+      const checkout = /temporary checkout (\S+) still exists/.exec(message)?.[1];
+      expect(checkout).toBeDefined();
+      expect(existsSync(checkout!)).toBe(true);
+      expect(existsSync(dirname(checkout!))).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a timeout with a failed cleanup discloses timeout and cleanup-failed", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-timeout-cleanup-"));
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      const gitPath = fakeGit(root, `if [ "$3" = "worktree" ] && [ "$4" = "remove" ]; then echo "fatal: remove denied" >&2; exit 1; fi`);
+      const result = await deliveryTreeCheck(input(repo, "sleep 2"), { gitPath, timeoutMs: 200 });
+      expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.timeout", "worktree.delivery.cleanup-failed"]);
+    } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });
