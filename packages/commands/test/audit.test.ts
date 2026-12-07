@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { setArtifactStore } from "@mstar-harness/engine";
+import { setArtifactStore } from "@mstar-harness/engine/workflow";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { getAuditCommandDefinitions } from "../src/index.js";

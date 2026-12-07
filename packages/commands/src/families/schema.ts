@@ -1,6 +1,6 @@
 import { refusalEnvelope } from "../envelope.js";
-import { ISSUE_PAYLOAD_SCHEMAS, payloadForms } from "@mstar-harness/engine";
-import type { IssuePayloadName, IssuePayloadSpec, PayloadFieldSchema } from "@mstar-harness/engine";
+import { ISSUE_PAYLOAD_SCHEMAS, payloadForms } from "@mstar-harness/engine/kernel";
+import type { IssuePayloadName, IssuePayloadSpec, PayloadFieldSchema } from "@mstar-harness/engine/kernel";
 import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
 import { getCommandDefinitions } from "../definitions.js";

@@ -1,13 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
-import {
-  evaluatePhaseGate,
-  evaluatePostMergeCloseFromExecutionAuthority,
-  lintIterationCompass,
-  parseCompassFrontmatterText,
-  pushCadenceProbe,
-  readRegisteredWorkflowFromExecutionAuthority,
-  resolveProcessHarnessDir,
-} from "@mstar-harness/engine";
+import { resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
+import { lintIterationCompass } from "@mstar-harness/engine/lint";
+import { evaluatePhaseGate, evaluatePostMergeCloseFromExecutionAuthority, parseCompassFrontmatterText, pushCadenceProbe, readRegisteredWorkflowFromExecutionAuthority } from "@mstar-harness/engine/workflow";
 import { z } from "zod";
 import { resolveCliPath } from "../host-health.js";
 import { refusalEnvelope } from "../envelope.js";

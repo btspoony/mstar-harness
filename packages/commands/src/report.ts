@@ -1,6 +1,6 @@
 import { refusalEnvelope } from "./envelope.js";
 import { z } from "zod";
-import { redactSecrets } from "@mstar-harness/engine/src/audit";
+import { redactSecrets } from "@mstar-harness/engine/kernel";
 import type { SurfaceVersions } from "./types.js";
 
 

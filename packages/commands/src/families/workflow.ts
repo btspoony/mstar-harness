@@ -2,19 +2,11 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
-import {
-  PLAN_PARALLELISM_VALUES,
-  WORKFLOW_COMPOUND_OUTCOMES, WORKFLOW_DELIVERY_KINDS, WORKFLOW_LIFECYCLE_STATUSES,
-  adoptTerminalWorkflow, createFsStore, decodeExecutionSessionRef, derivePlanRegistration,
-  discardExecutionWorkflow, executionContextFor, mutateExecutionWorkflow, readExecutionAuthority, readInactiveCoordinatorSessions,
-  promotionGapDisposition, registerShippedExecution,
-  repairTerminalDeliveryEvidence,
-  reopenExecutionWorkflow, resolveProcessHarnessDir, setArtifactStore,
-  type ActivationAttestation,
-  type ExecutionIdentity, type ExecutionToken, type RegistrationWorkflow, type WorkflowCompoundOutcome,
-  type WorkflowDeliveryEvidence, type WorkflowExecutionOperation, type WorkflowExecutionPolicy,
-} from "@mstar-harness/engine";
-import { redactSecrets } from "@mstar-harness/engine/src/audit";
+import { mutateExecutionWorkflow, reopenExecutionWorkflow } from "@mstar-harness/engine/application";
+import { WORKFLOW_COMPOUND_OUTCOMES, WORKFLOW_DELIVERY_KINDS, WORKFLOW_LIFECYCLE_STATUSES, resolveProcessHarnessDir, redactSecrets } from "@mstar-harness/engine/kernel";
+import type { ActivationAttestation, ExecutionIdentity, ExecutionToken, WorkflowCompoundOutcome, WorkflowDeliveryEvidence, WorkflowExecutionOperation, WorkflowExecutionPolicy } from "@mstar-harness/engine/kernel";
+import { PLAN_PARALLELISM_VALUES, adoptTerminalWorkflow, createFsStore, decodeExecutionSessionRef, derivePlanRegistration, discardExecutionWorkflow, executionContextFor, readExecutionAuthority, readInactiveCoordinatorSessions, promotionGapDisposition, registerShippedExecution, repairTerminalDeliveryEvidence, setArtifactStore } from "@mstar-harness/engine/workflow";
+import type { RegistrationWorkflow } from "@mstar-harness/engine/workflow";
 import { activationAttestationDocumentConstraints, activationAttestationDocumentSchema } from "../activation-attestation.js";
 import { commandEnvelopeSchema } from "../envelope.js";
 import { unexpectedThrowFailure } from "./family-refusal.js";

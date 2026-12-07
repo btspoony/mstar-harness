@@ -1,8 +1,7 @@
 import { afterAll, describe, expect, mock, test } from "bun:test";
-import {
-  ensureCollaborationAuthority, initializeCollaborationStore, initializeStore, openStore, readCollaborationAuthority,
-  readExecutionAuthority, resolveCollaborationLocation, writeCollaborationBinding,
-} from "@mstar-harness/engine";
+import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
+import { initializeCollaborationStore, initializeStore, openStore, readCollaborationAuthority, resolveCollaborationLocation, writeCollaborationBinding } from "@mstar-harness/engine/kernel";
+import { readExecutionAuthority } from "@mstar-harness/engine/workflow";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1970,9 +1969,9 @@ let uncodedThrowFlag = false;
 let uncodedProbeInstalled = false;
 async function installUncodedThrowProbe(): Promise<void> {
   if (uncodedProbeInstalled) return;
-  const engine = await import("@mstar-harness/engine");
+  const engine = await import("@mstar-harness/engine/workflow");
   const realRead = engine.readExecutionAuthority;
-  mock.module("@mstar-harness/engine", () => ({
+  mock.module("@mstar-harness/engine/workflow", () => ({
     ...engine,
     readExecutionAuthority: (...args: Parameters<typeof realRead>) => {
       // see packages/commands/src/families/workflow.ts (engineRefusal)

@@ -1,7 +1,7 @@
 export * from "./types.js";
 export { refusalEnvelope, refusalMessageBody, shellWord } from "./envelope.js";
 export type { RefusalDiagnostic, RefusalInput } from "./envelope.js";
-export type { CommandCommitState, CommandErrorCategory, CommandFailureFacts } from "@mstar-harness/engine";
+export type { CommandCommitState, CommandErrorCategory, CommandFailureFacts } from "@mstar-harness/engine/kernel";
 export { owningSkillFor } from "./owning-skills.js";
 export { decodeInputDiagnostics, safeReceivedValue, sanitizeInputScalar } from "./input-diagnostics.js";
 export {

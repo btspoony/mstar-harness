@@ -1,19 +1,10 @@
 /** see docs/specs/architecture/collaboration-authority.md for the project↔provider bind contract. */
 import { refusalEnvelope } from "../envelope.js";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
-import { SddScriptError, classifyUnexpectedCommandError } from "@mstar-harness/engine";
-import {
-  bindProject,
-  readProjectBinding,
-  readProjectIdentity,
-  readRepoLinearBinding,
-  registerProject,
-  resolveRepoRoot,
-  resolveProcessHarnessDir,
-  updateProject,
-  type ProjectBindingTarget,
-  type ProjectPatch,
-} from "@mstar-harness/engine";
+import { bindProject, readProjectBinding, readProjectIdentity, registerProject, updateProject } from "@mstar-harness/engine/collaboration";
+import { classifyUnexpectedCommandError, readRepoLinearBinding, resolveRepoRoot, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
+import type { ProjectBindingTarget, ProjectPatch } from "@mstar-harness/engine/kernel";
+import { SddScriptError } from "@mstar-harness/engine/workflow";
 import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
 import type { CommandDefinition, CommandEnvelope, CommandRequirement, InvocationContext } from "../types.js";

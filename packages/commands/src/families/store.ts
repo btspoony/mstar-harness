@@ -3,49 +3,14 @@ import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, sta
 import { createHash } from "node:crypto";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import {
-  SddScriptError,
-  classifyUnexpectedCommandError,
-  StoreError,
-  activateCollaborationCutover,
-  activateStore,
-  activationReceiptFor,
-  abandonCompositeReservation,
-  appliedReceiptFor,
-  applyCollaborationCutover,
-  applyStoreMigration,
-  assertCollaborationUpgradeReady,
-  backupRepositoryStores,
-  ensureCollaborationAuthority,
-  assertDiscardLegacyApplicable,
-  initializeStore,
-  openStore,
-  planLegacyRetirement,
-  readLegacyRetirement,
-  retireLegacyInputs,
-  storeDbPath,
-  type LegacyRetirementRow,
-  planCollaborationCutover,
-  planStoreMigration,
-  resolveProcessHarnessDir,
-  adoptCollaborationBinding,
-  admitRemoteBatch,
-  dispatchRemoteBatch,
-  exportRemoteMigration,
-  recordRemoteBatchReceipt,
-  restoreCollaborationBackup,
-  retireStoreSources,
-  upgradeExistingCollaborationStore,
-  bindRemoteAuthority,
-  ingestRemoteObservation,
-  prepareRemoteAdoption,
-  readRemoteStatus,
-  type ActivationAttestation,
-  type CutoverManifest,
-  type MigrationManifest,
-  type RepositoryBackupReceipt,
-  type StoreContext,
-} from "@mstar-harness/engine";
+import { activateStore, activationReceiptFor, appliedReceiptFor, applyStoreMigration, backupRepositoryStores, ensureCollaborationAuthority, assertDiscardLegacyApplicable, planLegacyRetirement, readLegacyRetirement, retireLegacyInputs, planStoreMigration, restoreCollaborationBackup, retireStoreSources } from "@mstar-harness/engine/application";
+import type { LegacyRetirementRow, MigrationManifest, RepositoryBackupReceipt } from "@mstar-harness/engine/application";
+import { abandonCompositeReservation } from "@mstar-harness/engine/application/issue";
+import { activateCollaborationCutover, applyCollaborationCutover, planCollaborationCutover, admitRemoteBatch, dispatchRemoteBatch, exportRemoteMigration, recordRemoteBatchReceipt, bindRemoteAuthority, ingestRemoteObservation, prepareRemoteAdoption, readRemoteStatus } from "@mstar-harness/engine/collaboration";
+import type { CutoverManifest } from "@mstar-harness/engine/collaboration";
+import { classifyUnexpectedCommandError, StoreError, assertCollaborationUpgradeReady, initializeStore, openStore, storeDbPath, resolveProcessHarnessDir, adoptCollaborationBinding, upgradeExistingCollaborationStore } from "@mstar-harness/engine/kernel";
+import type { ActivationAttestation, StoreContext } from "@mstar-harness/engine/kernel";
+import { SddScriptError } from "@mstar-harness/engine/workflow";
 import { z } from "zod";
 import { getStoreRemoteOutboxCommandDefinitions } from "./store-remote-outbox.js";
 import {

@@ -1,8 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
-import {
-  decideThreadGate, parseReviewThreads, threadGateDigest,
-  type ReviewInlineComment, type ReviewThreadFacts, type ThreadGateConfirmation,
-} from "@mstar-harness/engine";
+import { decideThreadGate, parseReviewThreads, threadGateDigest } from "@mstar-harness/engine/review-qc";
+import type { ReviewInlineComment, ReviewThreadFacts, ThreadGateConfirmation } from "@mstar-harness/engine/review-qc";
 import { z } from "zod";
 import { resolveCliPath } from "../host-health.js";
 import { commandEnvelopeSchema, refusalEnvelope, type RefusalDiagnostic } from "../envelope.js";

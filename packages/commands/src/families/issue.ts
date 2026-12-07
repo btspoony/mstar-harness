@@ -1,49 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import {
-  appendOccurrence,
-  assertIssueWriteSeat,
-  batchIssues,
-  captureIssue,
-  closeIssue,
-  discardAcrossAuthorities,
-  getIssue,
-  moveAcrossByDocument,
-  moveDocumentOf,
-  moveHandoffDocumentSchema,
-  showIssue,
-  ISSUE_ACTION_NAMES,
-  ISSUE_ACTIONS,
-  ISSUE_BATCH_JSON_SCHEMA,
-  ISSUE_BATCH_LIMIT,
-  ISSUE_BATCH_SCHEMA,
-  issuePayloadSchema,
-  parseIssuePayload,
-  ISSUE_DISPOSITIONS,
-  ISSUE_PAYLOAD_SCHEMAS,
-  TERMINAL_DISPOSITIONS,
-  linkIssue,
-  listIssues,
-  moveIssue,
-  reopenIssue,
-  resolveProcessHarnessDir,
-  triageIssue,
-  type CaptureInput,
-  type ClosureEvidence,
-  type IssueActionSpec,
-  type ExchangeReceipt,
-  type IssueFilter,
-  type IssueLink,
-  type IssueMove,
-  type IssuePayloadName,
-  type IssueReopen,
-  type IssueTriage,
-  type MutationContext,
-  type OccurrenceInput,
-  type StoreContext,
-  type TerminalDisposition,
-} from "@mstar-harness/engine";
+import { appendOccurrence, assertIssueWriteSeat, batchIssues, captureIssue, closeIssue, discardAcrossAuthorities, getIssue, moveAcrossByDocument, moveDocumentOf, showIssue, linkIssue, listIssues, moveIssue, reopenIssue, triageIssue } from "@mstar-harness/engine/application/issue";
+import type { ExchangeReceipt } from "@mstar-harness/engine/application/issue";
+import { moveHandoffDocumentSchema } from "@mstar-harness/engine/collaboration";
+import { ISSUE_ACTION_NAMES, ISSUE_ACTIONS, ISSUE_BATCH_JSON_SCHEMA, ISSUE_BATCH_LIMIT, ISSUE_BATCH_SCHEMA, issuePayloadSchema, parseIssuePayload, ISSUE_DISPOSITIONS, ISSUE_PAYLOAD_SCHEMAS, TERMINAL_DISPOSITIONS, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
+import type { CaptureInput, ClosureEvidence, IssueActionSpec, IssueFilter, IssueLink, IssueMove, IssuePayloadName, IssueReopen, IssueTriage, MutationContext, OccurrenceInput, StoreContext, TerminalDisposition } from "@mstar-harness/engine/kernel";
 import { z } from "zod";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 import { refusalEnvelope, type RefusalDiagnostic } from "../envelope.js";

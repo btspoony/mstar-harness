@@ -1,21 +1,8 @@
 import { randomUUID } from "node:crypto";
-import {
-  bindExecutionSession,
-  createFsStore,
-  readExecutionAuthority,
-  decodeExecutionSessionRef,
-  executionContextFor,
-  mutateExecutionPlan,
-  readExecutionPlan,
-  resolveProcessHarnessDir,
-  resumeExecutionSession,
-  setArtifactStore,
-  type ExecutionIdentity,
-  type ExecutionToken,
-  TERMINAL_DISPOSITIONS,
-  issuePayloadSchema,
-  type PlanCoordinationOperation,
-} from "@mstar-harness/engine";
+import { mutateExecutionPlan } from "@mstar-harness/engine/application";
+import { resolveProcessHarnessDir, TERMINAL_DISPOSITIONS, issuePayloadSchema } from "@mstar-harness/engine/kernel";
+import type { ExecutionIdentity, ExecutionToken, PlanCoordinationOperation } from "@mstar-harness/engine/kernel";
+import { bindExecutionSession, createFsStore, readExecutionAuthority, decodeExecutionSessionRef, executionContextFor, readExecutionPlan, resumeExecutionSession, setArtifactStore } from "@mstar-harness/engine/workflow";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";

@@ -1,16 +1,10 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import {
-  persistPayloadContracts,
-  createFsStore,
-  getArtifactStore,
-  guardInjectedStore,
-  loadStoreModule,
-  resolveArtifactPath,
-  validateMstarReviewV1,
-  type ArtifactStore,
-} from "@mstar-harness/engine";
+import { persistPayloadContracts } from "@mstar-harness/engine/kernel";
+import { validateMstarReviewV1 } from "@mstar-harness/engine/review-qc";
+import { createFsStore, getArtifactStore, guardInjectedStore, loadStoreModule, resolveArtifactPath } from "@mstar-harness/engine/workflow";
+import type { ArtifactStore } from "@mstar-harness/engine/workflow";
 import { z } from "zod";
 import { resolveCliPath } from "../host-health.js";
 import { refusalEnvelope } from "../envelope.js";

@@ -1,20 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import {
-  AUDIT_CATEGORIES,
-  AUDIT_CONFIDENCES,
-  AUDIT_EFFORTS,
-  AUDIT_PRIORITIES,
-  AUDIT_RISKS,
-  REVIEW_RUN_LEVELS,
-  SddScriptError,
-  resolveReviewDir,
-  scanSecrets,
-  scaffoldAuditReport,
-  supplyChainChecks,
-  type AuditFinding,
-} from "@mstar-harness/engine";
+import { REVIEW_RUN_LEVELS, resolveReviewDir } from "@mstar-harness/engine/kernel";
+import { AUDIT_CATEGORIES, AUDIT_CONFIDENCES, AUDIT_EFFORTS, AUDIT_PRIORITIES, AUDIT_RISKS, scanSecrets, scaffoldAuditReport, supplyChainChecks } from "@mstar-harness/engine/review-qc";
+import type { AuditFinding } from "@mstar-harness/engine/review-qc";
+import { SddScriptError } from "@mstar-harness/engine/workflow";
 import { z } from "zod";
 import { resolveCliPath } from "../host-health.js";
 import { commandEnvelopeSchema } from "../envelope.js";

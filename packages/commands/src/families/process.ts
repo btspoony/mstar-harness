@@ -1,7 +1,11 @@
 import fs, { realpathSync } from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
-import { SddScriptError, checkSddAction, isTerminalSnapshot, pickReviewBranchName, preflightChangeset, resolveProcessHarnessDir, resolveSddExecutionContext, readExecutionCleanupState, readMainWorktree, planWorktreeCleanup, type CleanupDecision, type CleanupFacts, type CleanupTarget, type SddExecutionContext, type WorkflowSnapshot } from "@mstar-harness/engine";
+import { resolveProcessHarnessDir, readMainWorktree } from "@mstar-harness/engine/kernel";
+import type { WorkflowSnapshot } from "@mstar-harness/engine/kernel";
+import { pickReviewBranchName, preflightChangeset } from "@mstar-harness/engine/review-qc";
+import { SddScriptError, checkSddAction, isTerminalSnapshot, resolveSddExecutionContext, readExecutionCleanupState, planWorktreeCleanup } from "@mstar-harness/engine/workflow";
+import type { CleanupDecision, CleanupFacts, CleanupTarget, SddExecutionContext } from "@mstar-harness/engine/workflow";
 import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";

@@ -5,22 +5,10 @@ import os from "node:os";
 import * as nodeOs from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import {
-  createExecutionWorkflow,
-  encodeExecutionSessionRef,
-  executionContextFor,
-  getIssue,
-  initializeCollaborationStore,
-  initializeStore,
-  listIssues,
-  mutateExecutionWorkflow,
-  openStore,
-  readCollaborationAuthority,
-  readExecutionAuthority,
-  resolveCollaborationLocation,
-  storeDbPath,
-  writeCollaborationBinding,
-} from "@mstar-harness/engine";
+import { mutateExecutionWorkflow } from "@mstar-harness/engine/application";
+import { getIssue, listIssues } from "@mstar-harness/engine/application/issue";
+import { initializeCollaborationStore, initializeStore, openStore, readCollaborationAuthority, resolveCollaborationLocation, storeDbPath, writeCollaborationBinding } from "@mstar-harness/engine/kernel";
+import { createExecutionWorkflow, encodeExecutionSessionRef, executionContextFor, readExecutionAuthority } from "@mstar-harness/engine/workflow";
 import { executeCommand, getCommandDefinitions, getCommandSchemas } from "../src/index.js";
 import { getPlanCommandDefinitions } from "../src/families/plan.js";
 import { IDENTITY_SUPPLIES } from "../src/identity-supplies.js";
@@ -1484,17 +1472,21 @@ let uncodedThrowFlag = false;
  */
 async function installContinuationResolverProbe(): Promise<void> {
   if (continuationProbeInstalled) return;
-  const engine = await import("@mstar-harness/engine");
-  const realResolve = engine.resolveProcessHarnessDir;
-  const realReadPlan = engine.readExecutionPlan;
-  mock.module("@mstar-harness/engine", () => ({
-    ...engine,
+  const planEngine = await import("@mstar-harness/engine/workflow");
+  const kernelEngine = await import("@mstar-harness/engine/kernel");
+  const realResolve = kernelEngine.resolveProcessHarnessDir;
+  const realReadPlan = planEngine.readExecutionPlan;
+  mock.module("@mstar-harness/engine/workflow", () => ({
+    ...planEngine,
     readExecutionPlan: (...args: Parameters<typeof realReadPlan>) => {
       // An engine read that throws an uncoded Error exercises the family's own catch.
       // see packages/commands/src/families/plan.ts (failure)
       if (uncodedThrowFlag) throw new Error("boom");
       return realReadPlan(...args);
     },
+  }));
+  mock.module("@mstar-harness/engine/kernel", () => ({
+    ...kernelEngine,
     resolveProcessHarnessDir: (cwd?: string, harness?: string) => {
       if (continuationResolverThrows && (new Error().stack ?? "").includes("planRefusedNext")) {
         continuationThrowCount += 1;

@@ -30,6 +30,7 @@ export * from "./store-db.js";
 export * from "./store-backup.js";
 export * from "./collaboration-identity.js";
 export * from "./collaboration-store.js";
+export * from "./error-taxonomy.js";
 export * from "./uow.js";
 export {
   PLAN_OPERATION_SEMANTICS,

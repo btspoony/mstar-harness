@@ -3,14 +3,9 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  createExecutionWorkflow,
-  ensureCollaborationAuthority,
-  initializeStore,
-  readExecutionState,
-  resolveSddExecutionContext,
-  SddScriptError,
-} from "@mstar-harness/engine";
+import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
+import { initializeStore } from "@mstar-harness/engine/kernel";
+import { createExecutionWorkflow, readExecutionState, resolveSddExecutionContext, SddScriptError } from "@mstar-harness/engine/workflow";
 import { executeCommand, getCommandSchemas, getSddCommandDefinitions } from "../src/index.js";
 import { failed } from "../src/families/sdd.js";
 import { planFrontMatter } from "../../engine/src/plan-frontmatter.test-support.js";

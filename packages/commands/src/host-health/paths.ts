@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { resolveProjectRoot as engineResolveProjectRoot } from "@mstar-harness/engine";
+import { resolveProjectRoot as engineResolveProjectRoot } from "@mstar-harness/engine/kernel";
 
 /** Relative plugin manifests any one of which marks a directory as a harness checkout. */
 export const HARNESS_MARKERS = [

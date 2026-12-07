@@ -2,91 +2,13 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
-import type { AdrLintFailure } from "@mstar-harness/engine";
-import {
-  assertDefaultBranchProtected,
-  assertKnowledgeDocumentCompleteness,
-  assertLightDarkParity,
-  assertQcAlignment,
-  assertSddTddTriple,
-  assertTriIdentity,
-  ADR_BUCKETS,
-  ADR_CLASSES,
-  storeRootDir,
-  classifySkillLint,
-  trackedDirCandidates,
-  resolveAdrDir,
-  resolveKnowledgeDir,
-  resolveSpecsDir,
-  activeLifecyclePlanId,
-  completenessLevel,
-  declaredAssignmentBranches,
-  DocumentFrontmatterError,
-  executionModeToN,
-  extractFrontmatterAndBody,
-  parseDocumentFrontmatterEntries,
-  validateIntegrationMergeLease,
-  workflowEntryPreDispatchCheck,
-  findSimplifyMarkers,
-  findTemporaryMarkers,
-  findCommentedCode,
-  findCommentPointers,
-  findUnclassifiedComments,
-  findUntrackedTodos,
-  sourceDialect,
-  findEphemeralCitations,
-  findProvenanceCitations,
-  isReadOnlyAssignmentRole,
-  assertControlClean,
-  CODE_FILE_EXTENSIONS,
-  commitBoundaryCheck,
-  hasHarnessRoot,
-  l1PreDispatchCheck,
-  l2PreDispatchCheck,
-  legacyAssignmentShape,
-  legacyFormatViolation,
-  readMainWorktree,
-  probeCheckoutRoot,
-  resolveHarnessDir,
-  lintAdrDoc,
-  lintAdrTree,
-  lintIterationCompass,
-  lintFiveQuestion,
-  lintFrontmatter,
-  lintLoadOrder,
-  collectLegacyArchiveReferenceTexts,
-  mergeLegacyArchiveReferences,
-  lintSpecsDoc,
-  lintSpecsTree,
-  lintStrategySections,
-  parseAssignmentBranchForms,
-  parseAssignmentFields,
-  parseBranchPolicyDirectOnBranch,
-  planQualityBar,
-  scopeGuard,
-  SddScriptError,
-  stripFrontmatter,
-  readAssignmentSource,
-  validateAssignmentFields,
-  validateControlWriteAssignment,
-  validateDesignTokenFrontmatter,
-  validateDocumentFrontmatter,
-  validateFindingDoc,
-  validateQcReport,
-  validateRoleMapping,
-  validateSchemaYaml,
-  checkMarkdownLinks,
-  checkParagraphAnchoring,
-  readTrackedMarkdown,
-  type MarkdownLinkDiagnostic,
-  type LintProfile,
-  type AssignmentSourceResult,
-  type GateResult,
-  type ActiveLifecycleBranch,
-  type QcAlignmentAssignment,
-  resolveProcessHarnessDir,
-  type ExecutionState,
-} from "@mstar-harness/engine";
+import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveKnowledgeDir, resolveSpecsDir, DocumentFrontmatterError, extractFrontmatterAndBody, parseDocumentFrontmatterEntries, validateIntegrationMergeLease, isReadOnlyAssignmentRole, readMainWorktree, resolveHarnessDir, validateDocumentFrontmatter, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
+import type { GateResult } from "@mstar-harness/engine/kernel";
+import { assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, classifySkillLint, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, collectLegacyArchiveReferenceTexts, mergeLegacyArchiveReferences, lintSpecsDoc, lintSpecsTree, lintStrategySections, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateRoleMapping, validateSchemaYaml, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
+import type { AdrLintFailure, MarkdownLinkDiagnostic, LintProfile } from "@mstar-harness/engine/lint";
+import { validateFindingDoc, validateQcReport } from "@mstar-harness/engine/review-qc";
+import { assertDefaultBranchProtected, assertQcAlignment, assertTriIdentity, activeLifecyclePlanId, declaredAssignmentBranches, executionModeToN, workflowEntryPreDispatchCheck, assertControlClean, commitBoundaryCheck, hasHarnessRoot, l1PreDispatchCheck, l2PreDispatchCheck, legacyAssignmentShape, legacyFormatViolation, probeCheckoutRoot, parseAssignmentBranchForms, parseAssignmentFields, parseBranchPolicyDirectOnBranch, SddScriptError, readAssignmentSource, validateAssignmentFields, validateControlWriteAssignment } from "@mstar-harness/engine/workflow";
+import type { AssignmentSourceResult, ActiveLifecycleBranch, QcAlignmentAssignment, ExecutionState } from "@mstar-harness/engine/workflow";
 import { refusalEnvelope } from "../envelope.js";
 import { z } from "zod";
 import { resolveCliPath } from "../host-health.js";
@@ -1092,7 +1014,7 @@ async function execute(id: string, input: Input, context: InvocationContext): Pr
         // The pre-activation snapshot arm is retired (issue #428): the ACTIVE
         // execution authority is the only source, so a control root without one
         // refuses out of `readExecutionState` instead of reading leftover JSON.
-        const { readExecutionState } = await import("@mstar-harness/engine");
+        const { readExecutionState } = await import("@mstar-harness/engine/workflow");
         const graph = (await readExecutionState({ harnessDir: harness })).data;
         const registered = graph.workflows.find(({ state }) => state.id === workflow);
         if (!registered) return refusal(id, "worktree.l1.workflow-not-found", `workflow "${workflow}" not found in the active execution authority graph`, { workflowId: workflow, authorityGraph: harness }, "Rerun mstar worktree check --workflow <id> --plan <plan-id> with a workflow id registered in the execution authority.");

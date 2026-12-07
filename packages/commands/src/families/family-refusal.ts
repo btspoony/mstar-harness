@@ -14,7 +14,7 @@
  * code whose cause and repair are identical in every family that can emit it.
  */
 
-import { classifyUnexpectedCommandError } from "@mstar-harness/engine";
+import { classifyUnexpectedCommandError } from "@mstar-harness/engine/kernel";
 import type { CommandEnvelope, InvocationContext } from "../types.js";
 
 export type EngineErrorFacts = Readonly<{

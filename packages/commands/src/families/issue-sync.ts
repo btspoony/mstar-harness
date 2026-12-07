@@ -3,41 +3,10 @@ import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { refusalEnvelope } from "../envelope.js";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
-import {
-  acquireRun,
-  adoptItem,
-  assertReleaseTargets,
-  externalIdOf,
-  identityConflict,
-  ingestRecords,
-  isOlderInstant,
-  classifyUnexpectedCommandError,
-  openCollaborationStore,
-  PUSH_DIRECTION,
-  planPushItem,
-  readItem,
-  readRepoIdentity,
-  readRepoLinearBinding,
-  readRun,
-  reconcileWith,
-  recordResults,
-  releaseRun,
-  resolveProcessHarnessDir,
-  resolveRepoRoot,
-  selectPushCandidates,
-  SyncError,
-  type CollaborationAuthority,
-  type IngestReport,
-  type LinearBinding,
-  type PlanOutcome,
-  type PushContext,
-  type PushPlan,
-  type StoreDb,
-  type ProjectBinding,
-  type PushResult,
-  type RunLease,
-  withSyncWrite,
-} from "@mstar-harness/engine";
+import { acquireRun, adoptItem, assertReleaseTargets, externalIdOf, identityConflict, ingestRecords, isOlderInstant, PUSH_DIRECTION, planPushItem, readItem, readRepoIdentity, readRun, reconcileWith, recordResults, releaseRun, selectPushCandidates, SyncError, withSyncWrite } from "@mstar-harness/engine/issue";
+import type { IngestReport, PlanOutcome, PushContext, PushPlan, PushResult, RunLease } from "@mstar-harness/engine/issue";
+import { classifyUnexpectedCommandError, openCollaborationStore, readRepoLinearBinding, resolveProcessHarnessDir, resolveRepoRoot } from "@mstar-harness/engine/kernel";
+import type { CollaborationAuthority, LinearBinding, StoreDb, ProjectBinding } from "@mstar-harness/engine/kernel";
 import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
 import type { CommandDefinition, CommandEnvelope, CommandRequirement, InvocationContext } from "../types.js";

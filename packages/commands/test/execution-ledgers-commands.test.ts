@@ -3,17 +3,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
-import {
-  bindExecutionSession,
-  createExecutionWorkflow,
-  encodeExecutionSessionRef,
-  executionContextFor,
-  initializeStore,
-  readExecutionState,
-  type ExecutionSessionRef,
-  type ExecutionToken,
-  type ExecutionIdentity,
-} from "@mstar-harness/engine";
+import { initializeStore } from "@mstar-harness/engine/kernel";
+import type { ExecutionSessionRef, ExecutionToken, ExecutionIdentity } from "@mstar-harness/engine/kernel";
+import { bindExecutionSession, createExecutionWorkflow, encodeExecutionSessionRef, executionContextFor, readExecutionState } from "@mstar-harness/engine/workflow";
 import { executeCommand } from "../src/definitions.js";
 import type { InvocationContext } from "../src/types.js";
 
@@ -107,9 +99,9 @@ let uncodedAppendFlag = false;
 let uncodedAppendProbeInstalled = false;
 async function installUncodedAppendProbe(): Promise<void> {
   if (uncodedAppendProbeInstalled) return;
-  const engine = await import("@mstar-harness/engine");
+  const engine = await import("@mstar-harness/engine/workflow");
   const realAppend = engine.appendWorkflowNote;
-  mock.module("@mstar-harness/engine", () => ({
+  mock.module("@mstar-harness/engine/workflow", () => ({
     ...engine,
     appendWorkflowNote: (...args: Parameters<typeof realAppend>) => {
       // see packages/commands/src/families/execution-ledgers.ts (engineRefusal)

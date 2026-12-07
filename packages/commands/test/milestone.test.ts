@@ -4,13 +4,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as nodeOs from "node:os";
 import { join } from "node:path";
-import {
-  ensureCollaborationAuthority,
-  initializeStore,
-  openCollaborationStore,
-  registerProject,
-  withCollaborationWrite,
-} from "@mstar-harness/engine";
+import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
+import { registerProject } from "@mstar-harness/engine/collaboration";
+import { initializeStore, openCollaborationStore, withCollaborationWrite } from "@mstar-harness/engine/kernel";
 import { executeCommand } from "../src/index.js";
 import { getMilestoneCommandDefinitions } from "../src/families/milestone.js";
 import type { InvocationContext } from "../src/types.js";

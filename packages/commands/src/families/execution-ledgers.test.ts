@@ -12,9 +12,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { WORKFLOW_NOTES_LEDGER_READ_BYTES } from "@mstar-harness/engine";
+import { WORKFLOW_NOTES_LEDGER_READ_BYTES, normalizeWorkflowNotesCoverage } from "@mstar-harness/engine/workflow";
 import { readLedgerBytes } from "./execution-ledgers.js";
-import { normalizeWorkflowNotesCoverage } from "@mstar-harness/engine";
 
 const roots: string[] = [];
 afterEach(() => {

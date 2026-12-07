@@ -5,17 +5,10 @@ import os from "node:os";
 import path from "node:path";
 import { getCommandDefinitions, spawnProcess } from "../src/index.js";
 import { failure } from "../src/families/process.js";
-import {
-  bindExecutionSession,
-  createExecutionWorkflow,
-  executionContextFor,
-  initializeStore,
-  mutateExecutionWorkflow,
-  openStore,
-  readExecutionState,
-  type ExecutionToken,
-  type StoreContext,
-} from "@mstar-harness/engine";
+import { mutateExecutionWorkflow } from "@mstar-harness/engine/application";
+import { initializeStore, openStore } from "@mstar-harness/engine/kernel";
+import type { ExecutionToken, StoreContext } from "@mstar-harness/engine/kernel";
+import { bindExecutionSession, createExecutionWorkflow, executionContextFor, readExecutionState } from "@mstar-harness/engine/workflow";
 import type { CommandEffects, InvocationContext } from "../src/types.js";
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });

@@ -2,17 +2,10 @@ import { readFileSync } from "node:fs";
 import { constants } from "node:os";
 import { dirname, isAbsolute } from "node:path";
 import { z } from "zod";
-import {
-  executionContextFor,
-  readExecutionState,
-  recoverExecutionCoordinator,
-  resolveProcessHarnessDir,
-  serializeExecutionValue,
-  type ActivationAttestation,
-  type ExecutionIdentity,
-  type ExecutionSessionRef,
-} from "@mstar-harness/engine";
-import { redactSecrets } from "@mstar-harness/engine/src/audit";
+import { recoverExecutionCoordinator } from "@mstar-harness/engine/application";
+import { resolveProcessHarnessDir, serializeExecutionValue, redactSecrets } from "@mstar-harness/engine/kernel";
+import type { ActivationAttestation, ExecutionIdentity, ExecutionSessionRef } from "@mstar-harness/engine/kernel";
+import { executionContextFor, readExecutionState } from "@mstar-harness/engine/workflow";
 import { refusalEnvelope, type RefusalDiagnostic } from "../envelope.js";
 import { withLeafSeat } from "../identity-supplies.js";
 import { commandEnvelopeSchema } from "../envelope.js";

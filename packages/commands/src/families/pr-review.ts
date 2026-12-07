@@ -1,10 +1,8 @@
 import { existsSync, readFileSync, renameSync, unlinkSync, openSync, fstatSync, lstatSync, closeSync, linkSync } from "node:fs";
 import path from "node:path";
-import {
-  computePrTally, planReviewPost, prReviewReportPath, prReviewSeatPrompt, prReviewSizing,
-  resolvePrReviewSettlement, resolvePrReviewTier, resolveReviewDir, PR_REVIEW_NUDGE_CADENCE, PR_REVIEW_TIER_BUDGETS, validatePrReviewReport,
-  MERGE_CLASSES, type MergeClass, type PrReportTarget, type ReviewPostPlan,
-} from "@mstar-harness/engine";
+import { resolveReviewDir } from "@mstar-harness/engine/kernel";
+import { computePrTally, planReviewPost, prReviewReportPath, prReviewSeatPrompt, prReviewSizing, resolvePrReviewSettlement, resolvePrReviewTier, PR_REVIEW_NUDGE_CADENCE, PR_REVIEW_TIER_BUDGETS, validatePrReviewReport, MERGE_CLASSES } from "@mstar-harness/engine/review-qc";
+import type { MergeClass, PrReportTarget, ReviewPostPlan } from "@mstar-harness/engine/review-qc";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { resolveCliPath } from "../host-health.js";

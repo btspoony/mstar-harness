@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { CommandCommitState, CommandErrorCategory, CommandFailureFacts } from "@mstar-harness/engine";
+import type { CommandCommitState, CommandErrorCategory, CommandFailureFacts } from "@mstar-harness/engine/kernel";
 import type { CommandEnvelope } from "./types.js";
 import { owningSkillFor } from "./owning-skills.js";
 

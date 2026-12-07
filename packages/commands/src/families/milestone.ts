@@ -1,6 +1,9 @@
 import { engineErrorFacts } from "./family-refusal.js";
 import { refusalEnvelope } from "../envelope.js";
-import { addMilestone, assignIssueMilestone, classifyUnexpectedCommandError, queryMilestones, resolveProcessHarnessDir, updateMilestone, withStoreRead, type MilestonePatch, type MutationContext, type StoreContext } from "@mstar-harness/engine";
+import { withStoreRead } from "@mstar-harness/engine/application";
+import { addMilestone, assignIssueMilestone, queryMilestones, updateMilestone } from "@mstar-harness/engine/application/issue";
+import { classifyUnexpectedCommandError, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
+import type { MilestonePatch, MutationContext, StoreContext } from "@mstar-harness/engine/kernel";
 import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";

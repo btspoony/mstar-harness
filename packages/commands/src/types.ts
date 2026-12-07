@@ -1,5 +1,5 @@
 import type { z, ZodType } from "zod";
-import type { CommandFailureFacts, ExecutionIdentity, RecoveryProblem } from "@mstar-harness/engine";
+import type { CommandFailureFacts, ExecutionIdentity, RecoveryProblem } from "@mstar-harness/engine/kernel";
 
 export type CommandStatus = "ok" | "refused" | "usage" | "error";
 

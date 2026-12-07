@@ -3,19 +3,10 @@ import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import {
-  adoptTerminalWorkflow,
-  bindExecutionSession,
-  createExecutionWorkflow,
-  encodeExecutionSessionRef,
-  executionContextFor,
-  initializeStore,
-  mutateExecutionWorkflow,
-  openStore,
-  readExecutionState,
-  type ExecutionIdentity,
-  type ExecutionToken,
-} from "@mstar-harness/engine";
+import { mutateExecutionWorkflow } from "@mstar-harness/engine/application";
+import { initializeStore, openStore } from "@mstar-harness/engine/kernel";
+import type { ExecutionIdentity, ExecutionToken } from "@mstar-harness/engine/kernel";
+import { adoptTerminalWorkflow, bindExecutionSession, createExecutionWorkflow, encodeExecutionSessionRef, executionContextFor, readExecutionState } from "@mstar-harness/engine/workflow";
 import { getCommandDefinitions } from "../src/index.js";
 import type { CommandEffects, InvocationContext } from "../src/types.js";
 import { executeCommand } from "../src/definitions.js";

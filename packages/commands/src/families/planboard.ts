@@ -1,4 +1,5 @@
-import { checkPlanboard, PLANBOARD_FINDING_CODES, resolveProcessHarnessDir } from "@mstar-harness/engine";
+import { checkPlanboard, PLANBOARD_FINDING_CODES } from "@mstar-harness/engine/application";
+import { resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import { z } from "zod";
 import { commandEnvelopeSchema, refusalEnvelope } from "../envelope.js";
 import type { CommandDefinition, CommandEnvelope } from "../types.js";

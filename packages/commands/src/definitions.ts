@@ -1,5 +1,5 @@
 import { commandEnvelopeSchema, refusalEnvelope } from "./envelope.js";
-import { classifyUnexpectedCommandError } from "@mstar-harness/engine";
+import { classifyUnexpectedCommandError } from "@mstar-harness/engine/kernel";
 import { decodeInputDiagnostics, safeReceivedValue } from "./input-diagnostics.js";
 import { z } from "zod";
 import type { CommandDefinition, CommandEnvelope, CommandRequirement, InvocationContext } from "./types.js";

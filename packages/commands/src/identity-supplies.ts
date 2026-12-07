@@ -1,4 +1,4 @@
-import type { ExecutionIdentity } from "@mstar-harness/engine";
+import type { ExecutionIdentity } from "@mstar-harness/engine/kernel";
 
 /**
  * The one supply-naming sentence every identity-missing refusal states: how a

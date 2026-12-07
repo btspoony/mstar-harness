@@ -3,15 +3,8 @@ import { unexpectedThrowFailure } from "./family-refusal.js";
 import { decodeInputDiagnostics } from "../input-diagnostics.js";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import {
-  SddScriptError,
-  checkSddAction,
-  resolveSddExecutionContext,
-  reviewPackage,
-  sddWorkspace,
-  taskBrief,
-  type SddExecutionContext,
-} from "@mstar-harness/engine";
+import { SddScriptError, checkSddAction, resolveSddExecutionContext, reviewPackage, sddWorkspace, taskBrief } from "@mstar-harness/engine/workflow";
+import type { SddExecutionContext } from "@mstar-harness/engine/workflow";
 import { z } from "zod";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 import { commandEnvelopeSchema } from "../envelope.js";

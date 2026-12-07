@@ -3,30 +3,11 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import {
-  bindExecutionSession,
-  createExecutionWorkflow,
-  encodeExecutionSessionRef,
-  executionContextFor,
-  initializeCollaborationStore,
-  initializeStore,
-  mutateExecutionPlan,
-  readCollaborationAuthority,
-  readExecutionPlan,
-  readExecutionState,
-  resolveCollaborationLocation,
-  storeDbPath,
-  writeCollaborationBinding,
-  type ExecutionCaller,
-  type ExecutionIdentity,
-  type ExecutionPlanView,
-  type ExecutionRead,
-  type ExecutionSessionRef,
-  type ExecutionToken,
-  type StoreContext,
-  type WorkflowEntry,
-  type WorkflowSnapshot,
-} from "@mstar-harness/engine";
+import { mutateExecutionPlan } from "@mstar-harness/engine/application";
+import { initializeCollaborationStore, initializeStore, readCollaborationAuthority, resolveCollaborationLocation, storeDbPath, writeCollaborationBinding } from "@mstar-harness/engine/kernel";
+import type { ExecutionCaller, ExecutionIdentity, ExecutionSessionRef, ExecutionToken, StoreContext, WorkflowEntry, WorkflowSnapshot } from "@mstar-harness/engine/kernel";
+import { bindExecutionSession, createExecutionWorkflow, encodeExecutionSessionRef, executionContextFor, readExecutionPlan, readExecutionState } from "@mstar-harness/engine/workflow";
+import type { ExecutionPlanView, ExecutionRead } from "@mstar-harness/engine/workflow";
 import { DatabaseSync } from "node:sqlite";
 import { executeCommand } from "../src/definitions.js";
 import { planFrontMatter } from "../../engine/src/plan-frontmatter.test-support.js";
