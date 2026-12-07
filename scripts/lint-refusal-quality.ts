@@ -1384,9 +1384,8 @@ export function proveNext(context: NextProofContext, node: ts.Expression): NextP
   // see scripts/lint-refusal-quality.next.test.ts ("fails closed on a callable parameter spread")
   // An entry built by an imported helper is a real argv this file cannot enumerate.
   // see packages/commands/src/families/navigation.ts (bindArgv, recoverArgv, statusRead)
-  // Imports sit in the source scope's shadow set, so an import is told apart from a local
-  // shadow by asking whether a variable, function, parameter or other nearer binding of the
-  // name exists; only the source scope's own import is not a local binding.
+  // Imports sit in the source scope's shadow set, so `locallyBound` distinguishes
+  // the source-scope import from any local variable, function or parameter shadow.
   // see scripts/lint-refusal-quality.next.test.ts ("fails closed on a parameter shadowing an imported builder")
   const locallyBound = (node: ts.Node, name: string): boolean => {
     for (let current = scopeByNode.get(node); current; current = current.parent) {
@@ -1405,7 +1404,7 @@ export function proveNext(context: NextProofContext, node: ts.Expression): NextP
     if (ts.isBinaryExpression(current) && [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken].includes(current.operatorToken.kind)) {
       return opaqueProducer(current.left) || opaqueProducer(current.right);
     }
-    return ts.isIdentifier(current) && importedNames.has(current.text) && !hasNearerBinding(scopeByNode.get(current), current.text);
+    return ts.isIdentifier(current) && importedNames.has(current.text) && !locallyBound(current, current.text);
   };
   // see scripts/lint-refusal-quality.next.test.ts ("fails closed on an identifier token that is not a string constant"):
   // a runtime value is an operand only in a value slot; a bare identifier in a flag or
@@ -2019,7 +2018,7 @@ export function proveNext(context: NextProofContext, node: ts.Expression): NextP
       nextValue(current.left, env, proof); nextValue(current.right, env, proof);
       return;
     }
-    if (ts.isIdentifier(current) && importedNames.has(current.text) && !hasNearerBinding(scopeByNode.get(current), current.text)) return;
+    if (ts.isIdentifier(current) && importedNames.has(current.text) && !locallyBound(current, current.text)) return;
     // A `const` binding of a recognized builder's list keeps that builder's proof when the
     // binding cannot have changed: `statusRead` is computed once and passed on. A local array
     // binding, any other call, or a mutated/aliased binding stays unprovable.
