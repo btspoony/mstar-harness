@@ -21,7 +21,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { persistPayloadContracts, synthesizeReview } from "@mstar-harness/engine";
+import { persistPayloadContracts } from "@mstar-harness/engine/kernel";
+import { synthesizeReview } from "@mstar-harness/engine/review-qc";
 import { expectUsageDiagnostic } from "./support/cli-assertions";
 import { runCli as spawnCli, type RunResult } from "./harness";
 

@@ -6,14 +6,10 @@
  * `dashboard-view` layer, which every transport shares (contract §6), so this
  * module re-exports it rather than restating a single rule.
  */
-import { refuse, requireSafeId, type DashboardView } from "@mstar-harness/engine";
+import { refuse, requireSafeId } from "@mstar-harness/engine/application";
+import type { DashboardView } from "@mstar-harness/engine/application";
 
-export {
-  MAX_DASHBOARD_SEARCH_LENGTH,
-  dashboardFailure,
-  dashboardFilters,
-  readDashboardView,
-} from "@mstar-harness/engine";
+export { MAX_DASHBOARD_SEARCH_LENGTH, dashboardFailure, dashboardFilters, readDashboardView } from "@mstar-harness/engine/application";
 
 /** The fixed list routes; `/api/<resource>/<id>` selects the detail view. */
 export const DASHBOARD_API_VIEWS = {

@@ -4,18 +4,18 @@ describe("recovery executability", () => {
   const grammar: CliGrammar = {
     verbs: new Set(["plan bind", "status findings-cleanup"]),
     flagsByVerb: new Map([
-      ["plan bind", new Set(["--execution", "--workflow"])],
+      ["plan bind", new Set(["--force", "--workflow"])],
       ["status findings-cleanup", new Set<string>()],
     ]),
     positionalsByVerb: new Map([["status findings-cleanup", [{ key: "planId", required: true, variadic: false }]]]),
     optionsByVerb: new Map([
       ["plan bind", [
-        { flags: ["--execution"], required: false, takesValue: false },
+        { flags: ["--force"], required: false, takesValue: false },
         { flags: ["--workflow"], required: false, takesValue: true },
       ]],
       ["status findings-cleanup", []],
     ]),
-    booleanFlagsByVerb: new Map([["plan bind", new Set(["--execution"])]]),
+    booleanFlagsByVerb: new Map([["plan bind", new Set(["--force"])]]),
   };
 
   test("reports an unknown flag", () => {
@@ -54,16 +54,16 @@ describe("recovery executability", () => {
 
   test("rejects a value supplied to a boolean flag", () => {
     for (const recovery of [
-      "Run mstar plan bind --execution true --workflow plan-1",
-      "Run mstar plan bind --execution=true --workflow plan-1",
-      "Run mstar plan bind --execution= --workflow plan-1",
+      "Run mstar plan bind --force true --workflow plan-1",
+      "Run mstar plan bind --force=true --workflow plan-1",
+      "Run mstar plan bind --force= --workflow plan-1",
     ]) {
-      expect(recoveryFailure(recovery, grammar)).toMatch(/boolean flag --execution/);
+      expect(recoveryFailure(recovery, grammar)).toMatch(/boolean flag --force/);
     }
   });
 
   test("accepts the boolean flag spelled without a value", () => {
-    expect(recoveryFailure("Run mstar plan bind --execution --workflow plan-1", grammar)).toBeUndefined();
+    expect(recoveryFailure("Run mstar plan bind --force --workflow plan-1", grammar)).toBeUndefined();
   });
 
   test("does not read a command's own trailing action-word verb as a second command's lead-in", () => {
@@ -98,9 +98,225 @@ describe("recovery executability at the repository gate", () => {
   });
 
   test("rejects a value supplied to a boolean flag in envelope recovery text", () => {
-    const findings = failures(envelope('recovery: "Run mstar plan bind --execution true --workflow plan-1"'));
+    const findings = failures(envelope('recovery: "Run mstar issue add --discard true --file <capture.json> --actor project-manager"'));
     expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
-    expect(findings[0]?.reason).toMatch(/boolean flag --execution/);
+    expect(findings[0]?.reason).toMatch(/boolean flag --discard/);
+  });
+
+  test("rejects every malformed arm of a helper-produced recovery command", () => {
+    // see scripts/lint-refusal-quality.ts (stringHelperReturns): every return is an alternative, so each arm is validated.
+    const source = `
+      function repair(state: string): string {
+        if (state === "read") return "Run mstar status validate.";
+        return "Run mstar issue add --discard true --file <capture.json> --actor project-manager";
+      }
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: repair(state) });
+    `;
+    const findings = failures(source);
+    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(findings[0]?.reason).toMatch(/boolean flag --discard/);
+    const unknown = failures(`
+      function repair(state: string): string {
+        if (state === "read") return "Run mstar status validate.";
+        return "Run mstar status validate --bogus";
+      }
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: repair(state) });
+    `);
+    expect(unknown.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(unknown[0]?.reason).toMatch(/unsupported option --bogus/);
+  });
+
+  test("fails closed on a string helper that can return without a value", () => {
+    // see scripts/lint-refusal-quality.ts (stringHelperReturns): a bare return or a body
+    // that can fall out publishes no recovery text, so the literal arm alone cannot prove it.
+    const bare = failures(`
+      function repair(state: string): string {
+        if (state === "read") return "Run mstar status validate.";
+        return;
+      }
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: repair(state) });
+    `);
+    expect(bare.map(({ classification }) => classification)).toEqual(["missing-recovery"]);
+    const fallthrough = failures(`
+      function repair(state: string): string {
+        if (state === "read") return "Run mstar status validate.";
+      }
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: repair(state) });
+    `);
+    expect(fallthrough.map(({ classification }) => classification)).toEqual(["missing-recovery"]);
+    // A closed if/else still returns on every path.
+    // see scripts/lint-refusal-quality.ts (stringHelperReturns)
+    const closed = failures(`
+      function repair(state: string): string {
+        if (state === "read") return "Run mstar status validate.";
+        return "Run mstar issue add --discard --actor project-manager.";
+      }
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: repair(state) });
+    `);
+    expect(closed).toEqual([]);
+  });
+
+  test("fails closed on a bare return in finally", () => {
+    // see scripts/lint-refusal-quality.ts (reachesValueLessReturn): a finally that reaches
+    // `return;` overrides the try arm with `undefined`, so the literal arm is not proven.
+    for (const finallyBody of ["return;", "{ return; }", "if (condition) { return; }"]) {
+      const findings = failures(`
+        function repair(state: string): string {
+          try { return "Run mstar status validate."; } finally { ${finallyBody} }
+        }
+        refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: repair(state) });
+      `);
+      expect({ finallyBody, classification: findings.map(({ classification }) => classification) })
+        .toEqual({ finallyBody, classification: ["missing-recovery"] });
+    }
+    // A finally without a bare return keeps the try arm.
+    // see scripts/lint-refusal-quality.ts (reachesValueLessReturn)
+    const cleanup = failures(`
+      function repair(state: string): string {
+        try { return "Run mstar status validate."; } finally { cleanup(); }
+      }
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: repair(state) });
+    `);
+    expect(cleanup).toEqual([]);
+  });
+
+  test("accepts a helper whose every recovery arm names an executable command", () => {
+    const findings = failures(`
+      function repair(state: string): string {
+        return state === "read" ? "Run mstar status validate." : "Run mstar issue add --discard --actor project-manager.";
+      }
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: repair(state) });
+    `);
+    expect(findings).toEqual([]);
+  });
+
+  test("rejects a malformed empty-suffix concatenation arm", () => {
+    // see scripts/lint-refusal-quality.ts (RECOVERY_EMPTY): the empty suffix is a real
+    // command (`--workflow` with no value), not an unreachable representative.
+    const findings = failures(envelope('recovery: "Run mstar plan bind --workflow" + (condition ? "" : " wf")'));
+    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(findings[0]?.reason).toMatch(/option value for --workflow/);
+  });
+
+  test("rejects a malformed empty/nullish concatenation arm", () => {
+    // see scripts/lint-refusal-quality.ts (coalescing texts): `??` keeps an empty left operand while the sibling outcome is nullish.
+    const findings = failures(envelope('recovery: "Run mstar plan bind --workflow" + ((condition ? "" : undefined) ?? " wf")'));
+    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(findings[0]?.reason).toMatch(/option value for --workflow/);
+  });
+
+  test("accounts for switch fallthrough and try/finally", () => {
+    // see scripts/lint-refusal-quality.ts (clauseReturnsValue): a grouped case inherits the
+    // next clause's return; a try/finally without a catch keeps its try arm's value.
+    const grouped = failures(`
+      function retry(kind: string) {
+        switch (kind) {
+          case "a":
+          case "b":
+            return [["mstar", "plan", "show", "--workflow", "wf"]];
+          default:
+            return [["mstar", "plan", "show", "--workflow", "wf"]];
+        }
+      }
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: retry("a") });
+    `);
+    expect(grouped).toEqual([]);
+    const tryFinally = failures(`
+      function build() { try { return [["mstar", "status", "validate"]]; } finally { cleanup(); } }
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: build() });
+    `);
+    expect(tryFinally).toEqual([]);
+    const breaking = failures(`
+      function build(kind: string) {
+        switch (kind) {
+          case "a": return ["mstar", "status", "validate"];
+          default: break;
+        }
+      }
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [build("a")] });
+    `);
+    expect(breaking.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(breaking[0]?.reason).toMatch(/entry may be absent/);
+    // see scripts/lint-refusal-quality.ts (containsBreakOrContinue): a reachable break
+    // before a later return leaves the clause possibly value-less.
+    const conditionalBreak = failures(`
+      function build(kind: string) {
+        switch (kind) {
+          case "a":
+            if (kind === "a") break;
+            return ["mstar", "status", "validate"];
+          default: return ["mstar", "status", "validate"];
+        }
+      }
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [build("a")] });
+    `);
+    expect(conditionalBreak.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(conditionalBreak[0]?.reason).toMatch(/entry may be absent/);
+    // see scripts/lint-refusal-quality.ts (containsBreakOrContinue): a `continue` inside a
+    // nested loop targets that loop, not the switch clause, so the clause still returns.
+    const nestedLoopContinue = failures(`
+      function build(kind: string) {
+        switch (kind) {
+          case "a":
+            for (const step of ["a", "b"]) if (step === "a") continue;
+            return ["mstar", "status", "validate"];
+          default: return ["mstar", "status", "validate"];
+        }
+      }
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [build("a")] });
+    `);
+    expect(nestedLoopContinue).toEqual([]);
+    // see scripts/lint-refusal-quality.ts (containsBreakOrContinue): a `break` inside a
+    // nested loop targets that loop, so the clause keeps its later return.
+    const nestedLoopBreak = failures(`
+      function build(kind: string) {
+        switch (kind) {
+          case "a":
+            for (const step of ["a", "b"]) if (step === "a") break;
+            return ["mstar", "status", "validate"];
+          default: return ["mstar", "status", "validate"];
+        }
+      }
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [build("a")] });
+    `);
+    expect(nestedLoopBreak).toEqual([]);
+    // see scripts/lint-refusal-quality.ts (containsBreakOrContinue): a `break` inside a
+    // nested switch targets that switch, so the clause keeps its later return.
+    const nestedSwitchBreak = failures(`
+      function build(kind: string) {
+        switch (kind) {
+          case "a":
+            switch (kind) { case "a": break; default: break; }
+            return ["mstar", "status", "validate"];
+          default: return ["mstar", "status", "validate"];
+        }
+      }
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [build("a")] });
+    `);
+    expect(nestedSwitchBreak).toEqual([]);
+    // see scripts/lint-refusal-quality.ts (containsBreakOrContinue): the same clause
+    // without any nested jump stays value-returning, so the cases above are sensitive to
+    // target tracking rather than to the loop's presence.
+    const noContinue = failures(`
+      function build(kind: string) {
+        switch (kind) {
+          case "a":
+            for (const step of ["a", "b"]) if (step === "a") log(step);
+            return ["mstar", "status", "validate"];
+          default: return ["mstar", "status", "validate"];
+        }
+      }
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [build("a")] });
+    `);
+    expect(noContinue).toEqual([]);
+  });
+
+  test("bounds an oversized recovery-text expansion", () => {
+    // see scripts/lint-refusal-quality.ts (concatenation texts): 2^5 arms are proven, 2^6 fail closed.
+    const prefix = (count: number) => Array.from({ length: count }, () => '(condition ? "Run " : "Run ") + ').join("");
+    expect(failures(envelope(`recovery: ${prefix(5)}"mstar status validate"`))).toEqual([]);
+    const over = failures(envelope(`recovery: ${prefix(6)}"mstar status validate"`));
+    expect(over.map(({ classification }) => classification)).toEqual(["missing-recovery"]);
   });
 
   test("rejects a recovery missing a required positional argument", () => {
@@ -118,9 +334,9 @@ describe("recovery executability at the repository gate", () => {
   });
 
   test("rejects an empty attached value on a boolean flag", () => {
-    const findings = failures(envelope('recovery: "Run mstar plan bind --execution= --workflow plan-1"'));
+    const findings = failures(envelope('recovery: "Run mstar issue add --discard= --file <capture.json> --actor project-manager"'));
     expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
-    expect(findings[0]?.reason).toMatch(/boolean flag --execution/);
+    expect(findings[0]?.reason).toMatch(/boolean flag --discard/);
   });
 
   test("rejects an unknown flag after a dotted path value", () => {
@@ -129,22 +345,6 @@ describe("recovery executability at the repository gate", () => {
     expect(findings[0]?.reason).toMatch(/unsupported option --bogus/);
   });
 
-  test("rejects an unknown flag in a next argv entry beside a valid recovery", () => {
-    const findings = failures(envelope('recovery: "Run mstar status validate", next: [["mstar", "plan", "show", "--workflow", "wf", "--bogus"]]'));
-    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
-    expect(findings[0]?.reason).toMatch(/unsupported option --bogus/);
-  });
-
-  test("checks a next argv value that is a prose connector without truncating it", () => {
-    // see scripts/lint-refusal-quality.ts (argvFailure): rejoining prose would stop at `for` and hide --bogus.
-    const findings = failures(envelope('recovery: "Run mstar status validate", next: [["mstar", "status", "findings-cleanup", "for", "--bogus"]]'));
-    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
-    expect(findings[0]?.reason).toMatch(/unsupported option --bogus/);
-  });
-
-  test("accepts a valid recovery and a valid next argv entry", () => {
-    expect(failures(envelope('recovery: "Run mstar status validate", next: [["mstar", "status", "validate"]]'))).toEqual([]);
-  });
 });
 
 describe("refusal quality scanner", () => {
@@ -441,6 +641,8 @@ describe("refusal quality scanner", () => {
             return \`Resume the lifecycle first with mstar workflow lifecycle --workflow \${workflow} --status running, then retry mstar session run --workflow \${workflow} --role coordinator <argv>.\`;
           case "unregistered":
             return "Register the workflow first with mstar workflow register.";
+          default:
+            return "Inspect the binding state with mstar status validate.";
         }
       }
       refusalEnvelope({ command: "session.run", status: "refused", code: "session.run-unbound", message: "Unbound",

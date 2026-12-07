@@ -12,17 +12,17 @@ var __esm = (fn, res, err) => () => {
   return res;
 };
 
-// packages/engine/dist/chunks/index-skxge26q.js
+// packages/engine/dist/chunks/index-0fx38hf8.js
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readFileSync as readFileSync2, statSync } from "node:fs";
-import { dirname as dirname2, isAbsolute, join as join2, relative, resolve as resolve2 } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { closeSync, fstatSync, openSync, realpathSync as realpathSync2, unlinkSync as unlinkSync2 } from "node:fs";
-import { basename as basename3, dirname as dirname4, join as join4, resolve as resolve4 } from "node:path";
+import { basename as basename3, dirname as dirname3, join as join3, resolve as resolve3 } from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { basename as basename2, dirname as dirname3, isAbsolute as isAbsolute2, join as join3, resolve as resolve3 } from "node:path";
+import { basename as basename2, dirname as dirname2, isAbsolute, join as join2, resolve as resolve2 } from "node:path";
+import { readFileSync as readFileSync3, statSync } from "node:fs";
+import { dirname as dirname4, isAbsolute as isAbsolute2, join as join4, relative, resolve as resolve4 } from "node:path";
 import { execFileSync as execFileSync2 } from "node:child_process";
 import { existsSync as existsSync3, mkdirSync as mkdirSync2, readdirSync as readdirSync2, readFileSync as readFileSync4, realpathSync as realpathSync3, statSync as statSync2 } from "node:fs";
 import { basename as basename4, dirname as dirname5, isAbsolute as isAbsolute3, join as join6, relative as relative2, resolve as resolve5 } from "node:path";
@@ -112,108 +112,6 @@ function compareVersions2(a, b) {
   }
   return 0;
 }
-function parseMstarc2(text) {
-  let section = null;
-  const out = {};
-  const linear = {};
-  const linearMapping = {};
-  const collaboration = {};
-  let collaborationConfigured = false;
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (line === "" || line.startsWith("#") || line.startsWith(";"))
-      continue;
-    const header = /^\[([^\]]+)\]$/.exec(line);
-    if (header !== null) {
-      section = header[1].trim();
-      continue;
-    }
-    if (section === LINEAR_SECTION2 || section === LINEAR_MAPPING_SECTION2) {
-      const eq = line.indexOf("=");
-      if (eq === -1)
-        continue;
-      const key = line.slice(0, eq).trim();
-      const value = line.slice(eq + 1).trim();
-      if (key === "" || value === "")
-        continue;
-      (section === LINEAR_SECTION2 ? linear : linearMapping)[key] = value;
-      continue;
-    }
-    if (section === COLLABORATION_SECTION2) {
-      const eq = line.indexOf("=");
-      if (eq === -1)
-        continue;
-      const key = line.slice(0, eq).trim();
-      const value = line.slice(eq + 1).trim();
-      if (key === "mode") {
-        collaboration.mode = value;
-        collaborationConfigured = true;
-      } else if (key === "repo_id") {
-        collaboration.repoId = value;
-        collaborationConfigured = true;
-      }
-      continue;
-    }
-    if (section !== MSTARC_SECTION2)
-      continue;
-    const eq = line.indexOf("=");
-    if (eq === -1)
-      continue;
-    const field = CONFIG_KEYS[line.slice(0, eq).trim()];
-    if (field === undefined)
-      continue;
-    const value = line.slice(eq + 1).trim();
-    if (value === "") {
-      if (field === "jevMode" || field === "jevTransport")
-        delete out[field];
-      continue;
-    }
-    if (field === "enforcement" && value !== "hard" && value !== "soft")
-      continue;
-    out[field] = value;
-  }
-  if (Object.keys(linear).length > 0)
-    out.linear = linear;
-  if (Object.keys(linearMapping).length > 0)
-    out.linearMapping = linearMapping;
-  if (collaborationConfigured)
-    out.collaboration = collaboration;
-  return out;
-}
-function isFile(file) {
-  try {
-    return statSync(file).isFile();
-  } catch {
-    return false;
-  }
-}
-function findMstarc2(startDir, boundary) {
-  let dir = resolve2(startDir);
-  const bound = resolve2(boundary);
-  for (;; ) {
-    if (!isAtOrBelow(dir, bound))
-      return null;
-    const candidate = join2(dir, MSTARC_FILE2);
-    if (isFile(candidate))
-      return candidate;
-    if (dir === bound)
-      return null;
-    const parent = dirname2(dir);
-    if (parent === dir)
-      return null;
-    dir = parent;
-  }
-}
-function loadMstarc2(startDir, boundary) {
-  const file = findMstarc2(startDir, boundary);
-  if (file === null)
-    return null;
-  return { file, dir: dirname2(file), config: parseMstarc2(readFileSync2(file, "utf8")) };
-}
-function isAtOrBelow(dir, root) {
-  const rel = relative(root, dir);
-  return rel === "" || !rel.startsWith("..") && !isAbsolute(rel);
-}
 function isPlainObject2(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -234,7 +132,7 @@ function validateBinding(value, what) {
   if (!isNonEmptyString2(value.session_id)) {
     violations.push(invalid("coordination.row.binding-field", `${what}.session_id must be a non-empty string`));
   }
-  if (!isNonEmptyString2(value.session_file) || !isAbsolute2(String(value.session_file))) {
+  if (!isNonEmptyString2(value.session_file) || !isAbsolute(String(value.session_file))) {
     violations.push(invalid("coordination.row.binding-field", `${what}.session_file must be an absolute path`));
   }
   if (!isNonEmptyString2(value.bound_at)) {
@@ -250,7 +148,7 @@ function validateEvidenceRef(value, what) {
   if (extra.length > 0) {
     violations.push(invalid("coordination.row.evidence-field", `${what} has unexpected key(s): ${extra.join(", ")}`));
   }
-  if (!isNonEmptyString2(value.path) || !isAbsolute2(String(value.path))) {
+  if (!isNonEmptyString2(value.path) || !isAbsolute(String(value.path))) {
     violations.push(invalid("coordination.row.evidence-field", `${what}.path must be an absolute path`));
   }
   if (!isNonEmptyString2(value.sha256) || !SHA256_HEX.test(String(value.sha256))) {
@@ -334,7 +232,7 @@ function validateCompletionRecord(value, what, route) {
   if (value.review_base !== undefined && value.review_base !== null && (typeof value.review_base !== "string" || !GIT_SHA.test(value.review_base))) {
     violations.push(invalid("coordination.row.completion-field", `${what}.review_base must be a full Git object id or null`));
   }
-  if (!(reportOnly && value.worktree_path === null) && (!isNonEmptyString2(value.worktree_path) || !isAbsolute2(value.worktree_path))) {
+  if (!(reportOnly && value.worktree_path === null) && (!isNonEmptyString2(value.worktree_path) || !isAbsolute(value.worktree_path))) {
     violations.push(invalid("coordination.row.completion-field", `${what}.worktree_path must be an absolute source checkout${reportOnly ? " or null" : ""}`));
   }
   if (!isPlainObject2(value.qc) || value.qc.decision !== "Approve" && value.qc.decision !== "Approve with residuals" || !Array.isArray(value.qc.reports) || value.qc.reports.length === 0) {
@@ -383,7 +281,7 @@ function validateCompletionRecord(value, what, route) {
         violations.push(invalid("coordination.row.completion-field", `${what}.${key}.${member} must be a full Git object id`));
       }
     }
-    if (key === "integration" && (typeof delivery.worktree_path !== "string" || !isAbsolute2(delivery.worktree_path))) {
+    if (key === "integration" && (typeof delivery.worktree_path !== "string" || !isAbsolute(delivery.worktree_path))) {
       violations.push(invalid("coordination.row.completion-field", `${what}.integration.worktree_path must be absolute`));
     }
   }
@@ -515,19 +413,19 @@ function realpathOrResolve(target) {
   try {
     return realpathSync2(target);
   } catch {
-    return resolve4(target);
+    return resolve3(target);
   }
 }
 function realpathNearest2(target) {
-  let dir = resolve4(target);
+  let dir = resolve3(target);
   const rest = [];
   for (;; ) {
     try {
-      return join4(realpathSync2(dir), ...rest.reverse());
+      return join3(realpathSync2(dir), ...rest.reverse());
     } catch {
-      const parent = dirname4(dir);
+      const parent = dirname3(dir);
       if (parent === dir)
-        return resolve4(target);
+        return resolve3(target);
       rest.push(basename3(dir));
       dir = parent;
     }
@@ -606,6 +504,404 @@ function checkoutRootOrFailure2(startDir, opts = {}) {
     const notARepository = exitStatusOf2(error) === 128 && /not a git repository/i.test(stderrOf(error));
     return { root: null, failed: !notARepository };
   }
+}
+function parseMstarc2(text) {
+  let section = null;
+  const out = {};
+  const linear = {};
+  const linearMapping = {};
+  const collaboration = {};
+  let collaborationConfigured = false;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line === "" || line.startsWith("#") || line.startsWith(";"))
+      continue;
+    const header = /^\[([^\]]+)\]$/.exec(line);
+    if (header !== null) {
+      section = header[1].trim();
+      continue;
+    }
+    if (section === LINEAR_SECTION2 || section === LINEAR_MAPPING_SECTION2) {
+      const eq = line.indexOf("=");
+      if (eq === -1)
+        continue;
+      const key = line.slice(0, eq).trim();
+      const value = line.slice(eq + 1).trim();
+      if (key === "" || value === "")
+        continue;
+      (section === LINEAR_SECTION2 ? linear : linearMapping)[key] = value;
+      continue;
+    }
+    if (section === COLLABORATION_SECTION2) {
+      const eq = line.indexOf("=");
+      if (eq === -1)
+        continue;
+      const key = line.slice(0, eq).trim();
+      const value = line.slice(eq + 1).trim();
+      if (key === "mode") {
+        collaboration.mode = value;
+        collaborationConfigured = true;
+      } else if (key === "repo_id") {
+        collaboration.repoId = value;
+        collaborationConfigured = true;
+      }
+      continue;
+    }
+    if (section !== MSTARC_SECTION2)
+      continue;
+    const eq = line.indexOf("=");
+    if (eq === -1)
+      continue;
+    const field = CONFIG_KEYS[line.slice(0, eq).trim()];
+    if (field === undefined)
+      continue;
+    const value = line.slice(eq + 1).trim();
+    if (value === "") {
+      if (field === "jevMode" || field === "jevTransport")
+        delete out[field];
+      continue;
+    }
+    if (field === "enforcement" && value !== "hard" && value !== "soft")
+      continue;
+    out[field] = value;
+  }
+  if (Object.keys(linear).length > 0)
+    out.linear = linear;
+  if (Object.keys(linearMapping).length > 0)
+    out.linearMapping = linearMapping;
+  if (collaborationConfigured)
+    out.collaboration = collaboration;
+  return out;
+}
+function isFile(file) {
+  try {
+    return statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+function findMstarc2(startDir, boundary) {
+  let dir = resolve4(startDir);
+  const bound = resolve4(boundary);
+  for (;; ) {
+    if (!isAtOrBelow(dir, bound))
+      return null;
+    const candidate = join4(dir, MSTARC_FILE2);
+    if (isFile(candidate))
+      return candidate;
+    if (dir === bound)
+      return null;
+    const parent = dirname4(dir);
+    if (parent === dir)
+      return null;
+    dir = parent;
+  }
+}
+function loadMstarc2(startDir, boundary) {
+  const file = findMstarc2(startDir, boundary);
+  if (file === null)
+    return null;
+  return { file, dir: dirname4(file), config: parseMstarc2(readFileSync3(file, "utf8")) };
+}
+function isAtOrBelow(dir, root) {
+  const rel = relative(root, dir);
+  return rel === "" || !rel.startsWith("..") && !isAbsolute2(rel);
+}
+function extractFrontmatterAndBody2(content) {
+  const notFenced = { frontmatter: "", body: content, fenced: false };
+  if (!content.startsWith(`---
+`) && !content.startsWith(`---\r
+`)) {
+    return notFenced;
+  }
+  const contentStart = content.indexOf(`
+`) + 1;
+  let lineStart = contentStart;
+  while (lineStart < content.length) {
+    const newlineAt = content.indexOf(`
+`, lineStart);
+    const lineEnd = newlineAt === -1 ? content.length : newlineAt;
+    const textEnd = newlineAt !== -1 && content[lineEnd - 1] === "\r" ? lineEnd - 1 : lineEnd;
+    if (content.slice(lineStart, textEnd) === "---") {
+      let frontmatterEnd = lineStart;
+      if (content[frontmatterEnd - 1] === `
+`) {
+        frontmatterEnd -= 1;
+        if (content[frontmatterEnd - 1] === "\r")
+          frontmatterEnd -= 1;
+      }
+      const frontmatter = content.slice(contentStart, frontmatterEnd);
+      const body = newlineAt === -1 ? "" : content.slice(newlineAt + 1);
+      return { frontmatter, body, fenced: true };
+    }
+    if (newlineAt === -1)
+      break;
+    lineStart = newlineAt + 1;
+  }
+  return notFenced;
+}
+function parseScalar(raw) {
+  const value = raw.trim();
+  if (value === "true")
+    return true;
+  if (value === "false")
+    return false;
+  if (value === "null")
+    return null;
+  if (/^-?\d+(\.\d+)?$/.test(value))
+    return Number(value);
+  return unquote(value);
+}
+function decodeFlatScalar(raw) {
+  if (raw.length >= 2 && raw[0] === '"' && raw[raw.length - 1] === '"') {
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return raw.slice(1, -1);
+    }
+  }
+  return unquote(raw);
+}
+function unquote(value) {
+  if (value.length >= 2) {
+    const first = value[0];
+    if ((first === '"' || first === "'") && value[value.length - 1] === first) {
+      return value.slice(1, -1);
+    }
+  }
+  return value;
+}
+function setOwn2(target, key, value) {
+  Object.defineProperty(target, key, {
+    value,
+    writable: true,
+    enumerable: true,
+    configurable: true
+  });
+}
+function parseFlowArray(raw, profile, fail) {
+  if (!raw.endsWith("]")) {
+    fail();
+  }
+  const inner = raw.slice(1, -1);
+  if (inner.trim() === "")
+    return [];
+  let quote = null;
+  for (const ch of inner) {
+    if (ch === '"' || ch === "'") {
+      if (quote === null)
+        quote = ch;
+      else if (quote === ch)
+        quote = null;
+    } else if (ch === "," && quote !== null) {
+      fail();
+    }
+  }
+  if (quote !== null) {
+    fail();
+  }
+  const items = [];
+  for (const part of inner.split(",")) {
+    const item = part.trim();
+    if (item === "") {
+      if (profile === "flat")
+        continue;
+      fail();
+    }
+    if (profile === "flat") {
+      const stripped = item.replace(/^["']|["']$/g, "");
+      if (stripped.includes("[") || stripped.includes("]")) {
+        fail();
+      }
+      if (stripped === "")
+        continue;
+      items.push(stripped);
+      continue;
+    }
+    if (item.startsWith("[") || item.startsWith("]") || item.startsWith("{") || item.startsWith("&") || item.startsWith("*") || item.startsWith("!")) {
+      fail();
+    }
+    const first = item[0];
+    if (first === '"' || first === "'") {
+      if (item.length < 2 || item[item.length - 1] !== first) {
+        fail();
+      }
+      items.push(item.slice(1, -1));
+      continue;
+    }
+    if (item.includes('"') || item.includes("'")) {
+      fail();
+    }
+    items.push(item);
+  }
+  return items;
+}
+function parseFrontmatterStructure(frontmatter, source, profile, collectEntries) {
+  const lines = frontmatter.split(/\r?\n/);
+  const fail = (lineIndex, lineText, reason, fix) => {
+    throw new DocumentFrontmatterError2(source, lineIndex + 2, lineText, reason, fix ?? "rewrite the line as a supported key: scalar, list or nested-map form");
+  };
+  const root = {};
+  const entries = collectEntries ? new Map : null;
+  const rootLevel = { indent: -1, kind: "map", target: root, childIndent: null };
+  const stack = [rootLevel];
+  const assign = (target, key, value, lineIndex, rawText, kind) => {
+    setOwn2(target, key, value);
+    if (target !== root || entries === null)
+      return;
+    const entry = { value, rawText, line: lineIndex + 2, kind };
+    entries.set(key, entry);
+    return entry;
+  };
+  for (let i = 0;i < lines.length; i += 1) {
+    const raw = lines[i];
+    if (!raw.trim() || raw.trim().startsWith("#"))
+      continue;
+    const leadingWhitespace = raw.match(/^[ \t]*/)?.[0] ?? "";
+    if (leadingWhitespace.includes("\t")) {
+      fail(i, raw, "tab in indentation", "replace the tab indentation with spaces");
+    }
+    const indent = leadingWhitespace.length;
+    const trimmed = raw.trim();
+    if (/^-\s+/.test(trimmed) || trimmed === "-") {
+      while (stack.length > 1 && indent < stack[stack.length - 1].indent) {
+        stack.pop();
+      }
+      const top = stack[stack.length - 1];
+      if (top.kind === "pending") {
+        const list = [];
+        setOwn2(top.parent, top.key, list);
+        top.kind = "list";
+        top.target = list;
+        if (top.entry) {
+          top.entry.value = list;
+          top.entry.kind = "list";
+        }
+      }
+      if (top.kind !== "list") {
+        fail(i, raw, "list item outside a list key");
+      }
+      if (top.childIndent === null) {
+        top.childIndent = indent;
+      } else if (indent !== top.childIndent) {
+        fail(i, raw, "list item indent does not match the first item of its list", "align the item's dash with the dash of the first item of its list");
+      }
+      const item = trimmed.replace(/^-\s*/, "").trim();
+      if (item === "" || profile === "document" && (item.startsWith("[") || item.startsWith("{") || item.startsWith("&") || item.startsWith("*") || item.startsWith("!"))) {
+        fail(i, raw, "unsupported list item", "quote the item when it is literal text, or replace the alias, anchor, tag or flow construct with a supported scalar value");
+      }
+      top.target.push(unquote(item));
+      continue;
+    }
+    while (stack.length > 1 && indent <= stack[stack.length - 1].indent) {
+      stack.pop();
+    }
+    const container = stack[stack.length - 1];
+    if (container.kind === "leaf") {
+      fail(i, raw, "indented child under a scalar, flow-array or block-scalar key", "move the line out to its own key: line, or write the parent as a nested map with indented key: children");
+    }
+    if (container.kind === "list") {
+      fail(i, raw, "key line inside a list", "close the list first: a key line cannot sit inside `- item` entries; move it out to its own key: line");
+    }
+    if (container.kind === "pending") {
+      if (profile === "flat") {
+        fail(i, raw, "nested map in flat frontmatter", "flat frontmatter accepts only flat root shapes: write the parent as a scalar or flow array on the key line, or as indented `- item` list children — nested key: children are not accepted");
+      }
+      container.kind = "map";
+    }
+    if (container.childIndent === null) {
+      if (indent <= container.indent) {
+        fail(i, raw, "indent is not deeper than the parent key");
+      }
+      container.childIndent = indent;
+    } else if (indent !== container.childIndent) {
+      fail(i, raw, "indent is not the child indent of the open map level");
+    }
+    let separator;
+    const firstChar = trimmed[0];
+    if (firstChar === '"' || firstChar === "'") {
+      const closingQuote = trimmed.indexOf(firstChar, 1);
+      if (closingQuote < 0) {
+        fail(i, raw, "unsupported key");
+      }
+      separator = closingQuote + 1;
+      while (separator < trimmed.length && trimmed[separator] === " ") {
+        separator += 1;
+      }
+      if (separator >= trimmed.length || trimmed[separator] !== ":") {
+        fail(i, raw, "line is not a key: line");
+      }
+    } else {
+      separator = trimmed.indexOf(":");
+    }
+    if (separator <= 0) {
+      fail(i, raw, "line is not a key: line");
+    }
+    const keyRaw = trimmed.slice(0, separator).trim();
+    const key = BARE_KEY.test(keyRaw) ? keyRaw : keyRaw.length >= 2 && (keyRaw[0] === '"' || keyRaw[0] === "'") && keyRaw[keyRaw.length - 1] === keyRaw[0] ? keyRaw.slice(1, -1) : fail(i, raw, "unsupported key");
+    const rawValue = trimmed.slice(separator + 1).trim();
+    const target = container.target;
+    if (Object.prototype.hasOwnProperty.call(target, key)) {
+      fail(i, raw, `duplicate key ${JSON.stringify(key)}`, `remove this repeated ${JSON.stringify(key)} line, or rename one of the two keys when both fields are intended`);
+    }
+    if (rawValue === "") {
+      const child = {};
+      const entry = assign(target, key, child, i, rawValue, "map");
+      stack.push({ indent, kind: "pending", target: child, key, parent: target, childIndent: null, entry });
+      continue;
+    }
+    if (rawValue === "{}" && profile === "document") {
+      assign(target, key, {}, i, rawValue, "map");
+      stack.push({ indent, kind: "leaf", target: {}, childIndent: null });
+      continue;
+    }
+    if ((rawValue === "|" || rawValue === "|-") && profile === "flat") {
+      fail(i, raw, "block scalar in flat frontmatter");
+    }
+    if (rawValue === "|" || rawValue === "|-") {
+      const keyLineIndex = i;
+      const blockLines = [];
+      for (let j = i + 1;j < lines.length; j += 1) {
+        const blockLine = lines[j];
+        const blockLeading = blockLine.match(/^[ \t]*/)?.[0] ?? "";
+        if (blockLeading.includes("\t")) {
+          fail(j, blockLine, "tab in indentation", "replace the tab indentation with spaces");
+        }
+        const blockIndent = blockLeading.length;
+        if (blockLine.trim() && blockIndent <= indent)
+          break;
+        const normalized = blockIndent >= indent + 2 ? blockLine.slice(indent + 2) : blockLine.trim() ? blockLine.trim() : "";
+        blockLines.push(normalized);
+        i = j;
+      }
+      assign(target, key, blockLines.join(`
+`), keyLineIndex, rawValue, "block-scalar");
+      stack.push({ indent, kind: "leaf", target: {}, childIndent: null });
+      continue;
+    }
+    if (profile === "document") {
+      if (rawValue.startsWith("|") || rawValue.startsWith(">")) {
+        fail(i, raw, "unsupported block indicator");
+      }
+      if (rawValue.startsWith("&") || rawValue.startsWith("*") || rawValue.startsWith("!")) {
+        fail(i, raw, "anchor, alias or tag value", "quote the value when it is literal text, or replace the anchor, alias or tag with the supported scalar value");
+      }
+      if (rawValue.startsWith("{")) {
+        fail(i, raw, "inline flow map", "write the map as indented key: lines under the key, or quote the value when it is literal text");
+      }
+    }
+    if (rawValue.startsWith("[") && (profile === "document" || /^\[.*\]$/.test(rawValue))) {
+      assign(target, key, parseFlowArray(rawValue, profile, () => fail(i, raw, "unsupported flow array", "write the list as indented `- item` lines, or rewrite it as a flat array of plain scalar items: [a, b]")), i, rawValue, "list");
+      stack.push({ indent, kind: "leaf", target: {}, childIndent: null });
+      continue;
+    }
+    assign(target, key, profile === "flat" ? decodeFlatScalar(rawValue) : parseScalar(rawValue), i, rawValue, "scalar");
+    stack.push({ indent, kind: "leaf", target: {}, childIndent: null });
+  }
+  return { root, entries };
+}
+function parseDocumentFrontmatterEntries2(frontmatter, source, profile = "document") {
+  return parseFrontmatterStructure(frontmatter, source, profile, true).entries;
 }
 function getEnumValues(entries) {
   const numericValues = Object.values(entries).filter((v) => typeof v === "number");
@@ -3203,302 +3499,6 @@ function refine(fn, _params = {}) {
 function superRefine(fn, params) {
   return _superRefine(fn, params);
 }
-function extractFrontmatterAndBody2(content) {
-  const notFenced = { frontmatter: "", body: content, fenced: false };
-  if (!content.startsWith(`---
-`) && !content.startsWith(`---\r
-`)) {
-    return notFenced;
-  }
-  const contentStart = content.indexOf(`
-`) + 1;
-  let lineStart = contentStart;
-  while (lineStart < content.length) {
-    const newlineAt = content.indexOf(`
-`, lineStart);
-    const lineEnd = newlineAt === -1 ? content.length : newlineAt;
-    const textEnd = newlineAt !== -1 && content[lineEnd - 1] === "\r" ? lineEnd - 1 : lineEnd;
-    if (content.slice(lineStart, textEnd) === "---") {
-      let frontmatterEnd = lineStart;
-      if (content[frontmatterEnd - 1] === `
-`) {
-        frontmatterEnd -= 1;
-        if (content[frontmatterEnd - 1] === "\r")
-          frontmatterEnd -= 1;
-      }
-      const frontmatter = content.slice(contentStart, frontmatterEnd);
-      const body = newlineAt === -1 ? "" : content.slice(newlineAt + 1);
-      return { frontmatter, body, fenced: true };
-    }
-    if (newlineAt === -1)
-      break;
-    lineStart = newlineAt + 1;
-  }
-  return notFenced;
-}
-function parseScalar(raw) {
-  const value = raw.trim();
-  if (value === "true")
-    return true;
-  if (value === "false")
-    return false;
-  if (value === "null")
-    return null;
-  if (/^-?\d+(\.\d+)?$/.test(value))
-    return Number(value);
-  return unquote(value);
-}
-function decodeFlatScalar(raw) {
-  if (raw.length >= 2 && raw[0] === '"' && raw[raw.length - 1] === '"') {
-    try {
-      return JSON.parse(raw);
-    } catch {
-      return raw.slice(1, -1);
-    }
-  }
-  return unquote(raw);
-}
-function unquote(value) {
-  if (value.length >= 2) {
-    const first = value[0];
-    if ((first === '"' || first === "'") && value[value.length - 1] === first) {
-      return value.slice(1, -1);
-    }
-  }
-  return value;
-}
-function setOwn2(target, key, value) {
-  Object.defineProperty(target, key, {
-    value,
-    writable: true,
-    enumerable: true,
-    configurable: true
-  });
-}
-function parseFlowArray(raw, profile, fail) {
-  if (!raw.endsWith("]")) {
-    fail();
-  }
-  const inner = raw.slice(1, -1);
-  if (inner.trim() === "")
-    return [];
-  let quote = null;
-  for (const ch of inner) {
-    if (ch === '"' || ch === "'") {
-      if (quote === null)
-        quote = ch;
-      else if (quote === ch)
-        quote = null;
-    } else if (ch === "," && quote !== null) {
-      fail();
-    }
-  }
-  if (quote !== null) {
-    fail();
-  }
-  const items = [];
-  for (const part of inner.split(",")) {
-    const item = part.trim();
-    if (item === "") {
-      if (profile === "flat")
-        continue;
-      fail();
-    }
-    if (profile === "flat") {
-      const stripped = item.replace(/^["']|["']$/g, "");
-      if (stripped.includes("[") || stripped.includes("]")) {
-        fail();
-      }
-      if (stripped === "")
-        continue;
-      items.push(stripped);
-      continue;
-    }
-    if (item.startsWith("[") || item.startsWith("]") || item.startsWith("{") || item.startsWith("&") || item.startsWith("*") || item.startsWith("!")) {
-      fail();
-    }
-    const first = item[0];
-    if (first === '"' || first === "'") {
-      if (item.length < 2 || item[item.length - 1] !== first) {
-        fail();
-      }
-      items.push(item.slice(1, -1));
-      continue;
-    }
-    if (item.includes('"') || item.includes("'")) {
-      fail();
-    }
-    items.push(item);
-  }
-  return items;
-}
-function parseFrontmatterStructure(frontmatter, source, profile, collectEntries) {
-  const lines = frontmatter.split(/\r?\n/);
-  const fail = (lineIndex, lineText, reason, fix) => {
-    throw new DocumentFrontmatterError2(source, lineIndex + 2, lineText, reason, fix ?? "rewrite the line as a supported key: scalar, list or nested-map form");
-  };
-  const root = {};
-  const entries = collectEntries ? new Map : null;
-  const rootLevel = { indent: -1, kind: "map", target: root, childIndent: null };
-  const stack = [rootLevel];
-  const assign = (target, key, value, lineIndex, rawText, kind) => {
-    setOwn2(target, key, value);
-    if (target !== root || entries === null)
-      return;
-    const entry = { value, rawText, line: lineIndex + 2, kind };
-    entries.set(key, entry);
-    return entry;
-  };
-  for (let i = 0;i < lines.length; i += 1) {
-    const raw = lines[i];
-    if (!raw.trim() || raw.trim().startsWith("#"))
-      continue;
-    const leadingWhitespace = raw.match(/^[ \t]*/)?.[0] ?? "";
-    if (leadingWhitespace.includes("\t")) {
-      fail(i, raw, "tab in indentation", "replace the tab indentation with spaces");
-    }
-    const indent = leadingWhitespace.length;
-    const trimmed = raw.trim();
-    if (/^-\s+/.test(trimmed) || trimmed === "-") {
-      while (stack.length > 1 && indent < stack[stack.length - 1].indent) {
-        stack.pop();
-      }
-      const top = stack[stack.length - 1];
-      if (top.kind === "pending") {
-        const list = [];
-        setOwn2(top.parent, top.key, list);
-        top.kind = "list";
-        top.target = list;
-        if (top.entry) {
-          top.entry.value = list;
-          top.entry.kind = "list";
-        }
-      }
-      if (top.kind !== "list") {
-        fail(i, raw, "list item outside a list key");
-      }
-      if (top.childIndent === null) {
-        top.childIndent = indent;
-      } else if (indent !== top.childIndent) {
-        fail(i, raw, "list item indent does not match the first item of its list", "align the item's dash with the dash of the first item of its list");
-      }
-      const item = trimmed.replace(/^-\s*/, "").trim();
-      if (item === "" || profile === "document" && (item.startsWith("[") || item.startsWith("{") || item.startsWith("&") || item.startsWith("*") || item.startsWith("!"))) {
-        fail(i, raw, "unsupported list item", "quote the item when it is literal text, or replace the alias, anchor, tag or flow construct with a supported scalar value");
-      }
-      top.target.push(unquote(item));
-      continue;
-    }
-    while (stack.length > 1 && indent <= stack[stack.length - 1].indent) {
-      stack.pop();
-    }
-    const container = stack[stack.length - 1];
-    if (container.kind === "leaf") {
-      fail(i, raw, "indented child under a scalar, flow-array or block-scalar key", "move the line out to its own key: line, or write the parent as a nested map with indented key: children");
-    }
-    if (container.kind === "list") {
-      fail(i, raw, "key line inside a list", "close the list first: a key line cannot sit inside `- item` entries; move it out to its own key: line");
-    }
-    if (container.kind === "pending") {
-      if (profile === "flat") {
-        fail(i, raw, "nested map in flat frontmatter", "flat frontmatter accepts only flat root shapes: write the parent as a scalar or flow array on the key line, or as indented `- item` list children — nested key: children are not accepted");
-      }
-      container.kind = "map";
-    }
-    if (container.childIndent === null) {
-      if (indent <= container.indent) {
-        fail(i, raw, "indent is not deeper than the parent key");
-      }
-      container.childIndent = indent;
-    } else if (indent !== container.childIndent) {
-      fail(i, raw, "indent is not the child indent of the open map level");
-    }
-    let separator;
-    const firstChar = trimmed[0];
-    if (firstChar === '"' || firstChar === "'") {
-      const closingQuote = trimmed.indexOf(firstChar, 1);
-      if (closingQuote < 0) {
-        fail(i, raw, "unsupported key");
-      }
-      separator = closingQuote + 1;
-      while (separator < trimmed.length && trimmed[separator] === " ") {
-        separator += 1;
-      }
-      if (separator >= trimmed.length || trimmed[separator] !== ":") {
-        fail(i, raw, "line is not a key: line");
-      }
-    } else {
-      separator = trimmed.indexOf(":");
-    }
-    if (separator <= 0) {
-      fail(i, raw, "line is not a key: line");
-    }
-    const keyRaw = trimmed.slice(0, separator).trim();
-    const key = BARE_KEY.test(keyRaw) ? keyRaw : keyRaw.length >= 2 && (keyRaw[0] === '"' || keyRaw[0] === "'") && keyRaw[keyRaw.length - 1] === keyRaw[0] ? keyRaw.slice(1, -1) : fail(i, raw, "unsupported key");
-    const rawValue = trimmed.slice(separator + 1).trim();
-    const target = container.target;
-    if (Object.prototype.hasOwnProperty.call(target, key)) {
-      fail(i, raw, `duplicate key ${JSON.stringify(key)}`, `remove this repeated ${JSON.stringify(key)} line, or rename one of the two keys when both fields are intended`);
-    }
-    if (rawValue === "") {
-      const child = {};
-      const entry = assign(target, key, child, i, rawValue, "map");
-      stack.push({ indent, kind: "pending", target: child, key, parent: target, childIndent: null, entry });
-      continue;
-    }
-    if (rawValue === "{}" && profile === "document") {
-      assign(target, key, {}, i, rawValue, "map");
-      stack.push({ indent, kind: "leaf", target: {}, childIndent: null });
-      continue;
-    }
-    if ((rawValue === "|" || rawValue === "|-") && profile === "flat") {
-      fail(i, raw, "block scalar in flat frontmatter");
-    }
-    if (rawValue === "|" || rawValue === "|-") {
-      const keyLineIndex = i;
-      const blockLines = [];
-      for (let j = i + 1;j < lines.length; j += 1) {
-        const blockLine = lines[j];
-        const blockLeading = blockLine.match(/^[ \t]*/)?.[0] ?? "";
-        if (blockLeading.includes("\t")) {
-          fail(j, blockLine, "tab in indentation", "replace the tab indentation with spaces");
-        }
-        const blockIndent = blockLeading.length;
-        if (blockLine.trim() && blockIndent <= indent)
-          break;
-        const normalized = blockIndent >= indent + 2 ? blockLine.slice(indent + 2) : blockLine.trim() ? blockLine.trim() : "";
-        blockLines.push(normalized);
-        i = j;
-      }
-      assign(target, key, blockLines.join(`
-`), keyLineIndex, rawValue, "block-scalar");
-      stack.push({ indent, kind: "leaf", target: {}, childIndent: null });
-      continue;
-    }
-    if (profile === "document") {
-      if (rawValue.startsWith("|") || rawValue.startsWith(">")) {
-        fail(i, raw, "unsupported block indicator");
-      }
-      if (rawValue.startsWith("&") || rawValue.startsWith("*") || rawValue.startsWith("!")) {
-        fail(i, raw, "anchor, alias or tag value", "quote the value when it is literal text, or replace the anchor, alias or tag with the supported scalar value");
-      }
-      if (rawValue.startsWith("{")) {
-        fail(i, raw, "inline flow map", "write the map as indented key: lines under the key, or quote the value when it is literal text");
-      }
-    }
-    if (rawValue.startsWith("[") && (profile === "document" || /^\[.*\]$/.test(rawValue))) {
-      assign(target, key, parseFlowArray(rawValue, profile, () => fail(i, raw, "unsupported flow array", "write the list as indented `- item` lines, or rewrite it as a flat array of plain scalar items: [a, b]")), i, rawValue, "list");
-      stack.push({ indent, kind: "leaf", target: {}, childIndent: null });
-      continue;
-    }
-    assign(target, key, profile === "flat" ? decodeFlatScalar(rawValue) : parseScalar(rawValue), i, rawValue, "scalar");
-    stack.push({ indent, kind: "leaf", target: {}, childIndent: null });
-  }
-  return { root, entries };
-}
-function parseDocumentFrontmatterEntries2(frontmatter, source, profile = "document") {
-  return parseFrontmatterStructure(frontmatter, source, profile, true).entries;
-}
 function contractViolation2(severity, code, message, fix) {
   return { ok: false, severity, code, message, fix };
 }
@@ -3968,7 +3968,7 @@ function isDirectory2(dir) {
     return false;
   }
 }
-var SEVERITY_ORDER2, MSTARC_FILE2 = ".mstarc", MSTARC_SECTION2 = "config", LINEAR_SECTION2 = "linear", LINEAR_MAPPING_SECTION2 = "linear.mapping", COLLABORATION_SECTION2 = "collaboration", MSTARC_PLAN_DIR_KEY2 = "plan_dir", MSTARC_SDD_DIR_KEY2 = "sdd_dir", MSTARC_ITERATION_DIR_KEY2 = "iteration_dir", MSTARC_KNOWLEDGE_DIR_KEY2 = "knowledge_dir", MSTARC_SPECS_DIR_KEY2 = "specs_dir", MSTARC_ADR_DIR_KEY2 = "adr_dir", MSTARC_WORKFLOW_DIR_KEY2 = "workflow_dir", MSTARC_PROJECT_DIR_KEY2 = "project_dir", MSTARC_REVIEW_DIR_KEY2 = "review_dir", MSTARC_ENFORCEMENT_KEY2 = "enforcement", CONFIG_KEYS, CoordinationError2, writeAuthorizations, PLAN_PROGRESS_STATUSES2, SHA256_HEX, GIT_SHA, HASH_RE, DEFAULT_PROBE_TIMEOUT_MS = 1e4, GIT_OUTPUT_MAX_BYTES, captureStackTrace, allowsEval, propertyKeyTypes, NUMBER_FORMAT_RANGES, BIGINT_FORMAT_RANGES, highSurrogate, installing, broke = false, breaker, CONSTANT_CATCH = "~constantCatch", _a, _zodDesc, _E, $ZodAsyncError, $ZodEncodeError, globalConfig, _messageDesc, _issuesDesc, _installedToString, initializer = (inst, def) => {
+var SEVERITY_ORDER2, CoordinationError2, writeAuthorizations, PLAN_PROGRESS_STATUSES2, SHA256_HEX, GIT_SHA, HASH_RE, DEFAULT_PROBE_TIMEOUT_MS = 1e4, GIT_OUTPUT_MAX_BYTES, MSTARC_FILE2 = ".mstarc", MSTARC_SECTION2 = "config", LINEAR_SECTION2 = "linear", LINEAR_MAPPING_SECTION2 = "linear.mapping", COLLABORATION_SECTION2 = "collaboration", MSTARC_PLAN_DIR_KEY2 = "plan_dir", MSTARC_SDD_DIR_KEY2 = "sdd_dir", MSTARC_ITERATION_DIR_KEY2 = "iteration_dir", MSTARC_KNOWLEDGE_DIR_KEY2 = "knowledge_dir", MSTARC_SPECS_DIR_KEY2 = "specs_dir", MSTARC_ADR_DIR_KEY2 = "adr_dir", MSTARC_WORKFLOW_DIR_KEY2 = "workflow_dir", MSTARC_PROJECT_DIR_KEY2 = "project_dir", MSTARC_REVIEW_DIR_KEY2 = "review_dir", MSTARC_ENFORCEMENT_KEY2 = "enforcement", CONFIG_KEYS, DocumentFrontmatterError2, BARE_KEY, captureStackTrace, allowsEval, propertyKeyTypes, NUMBER_FORMAT_RANGES, BIGINT_FORMAT_RANGES, highSurrogate, installing, broke = false, breaker, CONSTANT_CATCH = "~constantCatch", _a, _zodDesc, _E, $ZodAsyncError, $ZodEncodeError, globalConfig, _messageDesc, _issuesDesc, _installedToString, initializer = (inst, def) => {
   inst.name = "$ZodError";
   _issuesDesc.value = def;
   Object.defineProperty(inst, "issues", _issuesDesc);
@@ -4540,26 +4540,12 @@ var SEVERITY_ORDER2, MSTARC_FILE2 = ".mstarc", MSTARC_SECTION2 = "config", LINEA
       return this.issues.length === 0;
     }
   });
-}, ZodRealError, parse2, parseAsync, safeParse, safeParseAsync, encode, decode, encodeAsync, decodeAsync, safeEncode, safeDecode, safeEncodeAsync, safeDecodeAsync, ZodType, _ZodString, ZodString, ZodStringFormat, ZodISODateTime, ZodISODate, ZodISOTime, ZodISODuration, ZodEmail, ZodGUID, ZodUUID, ZodURL, ZodEmoji, ZodNanoID, ZodCUID, ZodCUID2, ZodULID, ZodXID, ZodKSUID, ZodIPv4, ZodIPv6, ZodCIDRv4, ZodCIDRv6, ZodBase64, ZodBase64URL, ZodE164, ZodJWT, ZodNumber, ZodNumberFormat, ZodBoolean, ZodUnknown, ZodNever, ZodArray, ZodObject, ZodUnion, ZodIntersection, ZodEnum, ZodLiteral, ZodTransform, ZodOptional, ZodExactOptional, ZodNullable, ZodDefault, ZodPrefault, ZodNonOptional, ZodCatch, ZodPipe, ZodReadonly, ZodCustom, DocumentFrontmatterError2, BARE_KEY, DATE_RE, StoreError2, ExecutionError2, WORKFLOW_SNAPSHOT_FILE2 = "snapshot.json", WORKFLOW_LIFECYCLE_STATUSES2, WORKFLOW_TERMINAL_STATUSES2, WORKFLOW_LIFECYCLE_TYPES2, WORKFLOW_DELIVERY_KINDS2, WORKFLOW_COMPOUND_OUTCOMES2, LEASE_DATE_PART, LEASE_RFC3339_Z_RE, LEASE_DATE_ONLY_RE, PLAN_STATUSES, RESIDUAL_DECISIONS, ISSUE_KINDS2, ISSUE_SEVERITIES2, TERMINAL_DISPOSITIONS2, ISSUE_DISPOSITIONS2, ISSUE_RELATIONS2, ISSUE_PROVENANCE_KINDS2, ISSUE_PAYLOAD_SCHEMAS2, ISSUE_ACTIONS2, ISSUE_ACTION_NAMES2, OBSOLETE_RECOVERY, ISSUE_BATCH_LIMIT2 = 100, revisionSchema, batchIdSchema, expectStoreSchema, addOperation, occurrenceOperation, triageOperation, reopenOperation, moveOperation, linkOperation, assignMilestoneOperation, closeOperations, operationSchemas, ISSUE_BATCH_SCHEMA2, publishedBatchDocument, ISSUE_BATCH_JSON_SCHEMA2, MOVE_COLUMNS2, TOKEN_KEY_DECODER, GITIGNORE_SNIPPET = `# Morning Star harness: the process root stays local.
+}, ZodRealError, parse2, parseAsync, safeParse, safeParseAsync, encode, decode, encodeAsync, decodeAsync, safeEncode, safeDecode, safeEncodeAsync, safeDecodeAsync, ZodType, _ZodString, ZodString, ZodStringFormat, ZodISODateTime, ZodISODate, ZodISOTime, ZodISODuration, ZodEmail, ZodGUID, ZodUUID, ZodURL, ZodEmoji, ZodNanoID, ZodCUID, ZodCUID2, ZodULID, ZodXID, ZodKSUID, ZodIPv4, ZodIPv6, ZodCIDRv4, ZodCIDRv6, ZodBase64, ZodBase64URL, ZodE164, ZodJWT, ZodNumber, ZodNumberFormat, ZodBoolean, ZodUnknown, ZodNever, ZodArray, ZodObject, ZodUnion, ZodIntersection, ZodEnum, ZodLiteral, ZodTransform, ZodOptional, ZodExactOptional, ZodNullable, ZodDefault, ZodPrefault, ZodNonOptional, ZodCatch, ZodPipe, ZodReadonly, ZodCustom, DATE_RE, StoreError2, ExecutionError2, WORKFLOW_SNAPSHOT_FILE2 = "snapshot.json", WORKFLOW_LIFECYCLE_STATUSES2, WORKFLOW_TERMINAL_STATUSES2, WORKFLOW_LIFECYCLE_TYPES2, WORKFLOW_DELIVERY_KINDS2, WORKFLOW_COMPOUND_OUTCOMES2, LEASE_DATE_PART, LEASE_RFC3339_Z_RE, LEASE_DATE_ONLY_RE, PLAN_STATUSES, RESIDUAL_DECISIONS, ISSUE_KINDS2, ISSUE_SEVERITIES2, TERMINAL_DISPOSITIONS2, ISSUE_DISPOSITIONS2, ISSUE_RELATIONS2, ISSUE_PROVENANCE_KINDS2, ISSUE_PAYLOAD_SCHEMAS2, ISSUE_ACTIONS2, ISSUE_ACTION_NAMES2, OBSOLETE_RECOVERY, ISSUE_BATCH_LIMIT2 = 100, revisionSchema, batchIdSchema, expectStoreSchema, addOperation, occurrenceOperation, triageOperation, reopenOperation, moveOperation, linkOperation, assignMilestoneOperation, closeOperations, operationSchemas, ISSUE_BATCH_SCHEMA2, publishedBatchDocument, ISSUE_BATCH_JSON_SCHEMA2, MOVE_COLUMNS2, TOKEN_KEY_DECODER, GITIGNORE_SNIPPET = `# Morning Star harness: the process root stays local.
 # Tracked results live under .agents/ and .mstarc declares the layout.
 .mstar/
 `, GITIGNORE_PROCESS_ENTRIES;
-var init_index_skxge26q = __esm(() => {
+var init_index_0fx38hf8 = __esm(() => {
   SEVERITY_ORDER2 = ["critical", "high", "medium", "low", "nit"];
-  CONFIG_KEYS = {
-    [MSTARC_PLAN_DIR_KEY2]: "planDir",
-    [MSTARC_SDD_DIR_KEY2]: "sddDir",
-    [MSTARC_ITERATION_DIR_KEY2]: "iterationDir",
-    [MSTARC_KNOWLEDGE_DIR_KEY2]: "knowledgeDir",
-    [MSTARC_SPECS_DIR_KEY2]: "specsDir",
-    [MSTARC_ADR_DIR_KEY2]: "adrDir",
-    [MSTARC_WORKFLOW_DIR_KEY2]: "workflowDir",
-    [MSTARC_PROJECT_DIR_KEY2]: "projectDir",
-    [MSTARC_REVIEW_DIR_KEY2]: "reviewDir",
-    [MSTARC_ENFORCEMENT_KEY2]: "enforcement",
-    jev_mode: "jevMode",
-    jev_transport: "jevTransport"
-  };
   CoordinationError2 = class CoordinationError2 extends Error {
     code;
     details;
@@ -4576,6 +4562,35 @@ var init_index_skxge26q = __esm(() => {
   GIT_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
   HASH_RE = /^sha256:[0-9a-f]{64}$/;
   GIT_OUTPUT_MAX_BYTES = 16 * 1024 * 1024;
+  CONFIG_KEYS = {
+    [MSTARC_PLAN_DIR_KEY2]: "planDir",
+    [MSTARC_SDD_DIR_KEY2]: "sddDir",
+    [MSTARC_ITERATION_DIR_KEY2]: "iterationDir",
+    [MSTARC_KNOWLEDGE_DIR_KEY2]: "knowledgeDir",
+    [MSTARC_SPECS_DIR_KEY2]: "specsDir",
+    [MSTARC_ADR_DIR_KEY2]: "adrDir",
+    [MSTARC_WORKFLOW_DIR_KEY2]: "workflowDir",
+    [MSTARC_PROJECT_DIR_KEY2]: "projectDir",
+    [MSTARC_REVIEW_DIR_KEY2]: "reviewDir",
+    [MSTARC_ENFORCEMENT_KEY2]: "enforcement",
+    jev_mode: "jevMode",
+    jev_transport: "jevTransport"
+  };
+  DocumentFrontmatterError2 = class DocumentFrontmatterError2 extends Error {
+    source;
+    line;
+    lineText;
+    fix;
+    constructor(source, line, lineText, reason, fix) {
+      super(`${source}:${line}: ${reason}: ${JSON.stringify(lineText)} (fix: ${fix})`);
+      this.name = "DocumentFrontmatterError";
+      this.source = source;
+      this.line = line;
+      this.lineText = lineText;
+      this.fix = fix;
+    }
+  };
+  BARE_KEY = /^[A-Za-z_][A-Za-z0-9_-]*$/;
   captureStackTrace = "captureStackTrace" in Error ? Error.captureStackTrace : (..._args) => {};
   allowsEval = /* @__PURE__ */ cached(() => {
     if (globalConfig.jitless) {
@@ -6829,21 +6844,6 @@ var init_index_skxge26q = __esm(() => {
     ZodType.init(inst, def);
     inst._zod.processJSONSchema = (ctx, json, params) => customProcessor(inst, ctx, json, params);
   });
-  DocumentFrontmatterError2 = class DocumentFrontmatterError2 extends Error {
-    source;
-    line;
-    lineText;
-    fix;
-    constructor(source, line, lineText, reason, fix) {
-      super(`${source}:${line}: ${reason}: ${JSON.stringify(lineText)} (fix: ${fix})`);
-      this.name = "DocumentFrontmatterError";
-      this.source = source;
-      this.line = line;
-      this.lineText = lineText;
-      this.fix = fix;
-    }
-  };
-  BARE_KEY = /^[A-Za-z_][A-Za-z0-9_-]*$/;
   DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
   StoreError2 = class StoreError2 extends Error {
     code;
@@ -7111,21 +7111,65 @@ var init_index_skxge26q = __esm(() => {
 `).filter((line) => line.startsWith(".mstar/") || line.startsWith("!.mstar/")).map((line) => line.trim());
 });
 
-// packages/engine/dist/chunks/index-vqke2236.js
+// packages/engine/dist/chunks/index-1j4nbb2t.js
+var providerId2, sha256Digest2, issueRef2, moveHandoffDocumentSchema2;
+var init_index_1j4nbb2t = __esm(() => {
+  init_index_0fx38hf8();
+  providerId2 = string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a lowercase UUID");
+  sha256Digest2 = string().regex(/^[0-9a-f]{64}$/, "a canonical lowercase SHA-256 digest");
+  issueRef2 = string().regex(/^mstar:issue:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a portable mstar:issue:<uuid> reference");
+  moveHandoffDocumentSchema2 = object({
+    version: literal(1),
+    phase: _enum(["request", "staged", "switch", "admission"]),
+    route: _enum(["local-local", "local-remote", "remote-local", "remote-unknown"]),
+    operationId: providerId2,
+    issueRef: issueRef2,
+    sourceAuthority: string(),
+    destinationAuthority: string(),
+    destinationProject: string(),
+    actor: string(),
+    reason: string(),
+    payloadJson: string(),
+    payloadDigest: sha256Digest2,
+    stagedCounts: string(),
+    sourceStoreId: string(),
+    sourceEpoch: number().int().positive(),
+    sourceIssueId: string().nullable(),
+    destinationIssueId: providerId2.nullable(),
+    confirmation: object({
+      operationId: providerId2,
+      providerIssueId: providerId2,
+      counts: object({
+        occurrences: number().int().nonnegative(),
+        issueTransitions: number().int().nonnegative(),
+        provenance: number().int().nonnegative(),
+        relations: number().int().nonnegative(),
+        issueProjectMoves: number().int().nonnegative()
+      }).strict()
+    }).strict().nullable()
+  }).strict();
+});
+
+// packages/engine/dist/chunks/index-99ykz830.js
+import { createRequire } from "node:module";
+import { createHash, randomUUID } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
+import { closeSync as closeSync2, existsSync as existsSync2, fstatSync as fstatSync2, fsyncSync, linkSync, lstatSync, openSync as openSync2, readSync, statSync as statSync3, unlinkSync as unlinkSync3 } from "node:fs";
+import { basename as basename5, dirname as dirname6, join as join5, resolve as resolve6, sep } from "node:path";
 import { execFileSync as execFileSync3 } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync as mkdirSync3, readFileSync as readFileSync3, renameSync as renameSync2, rmSync, writeFileSync as writeFileSync2 } from "node:fs";
+import { randomUUID as randomUUID2 } from "node:crypto";
+import { lstatSync as lstatSync2, mkdirSync as mkdirSync3, readFileSync as readFileSync2, renameSync as renameSync2, rmSync, writeFileSync as writeFileSync2 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname as dirname6, join as join5, resolve as resolve6 } from "node:path";
+import { dirname as dirname22, join as join22, resolve as resolve22 } from "node:path";
 import {
   accessSync,
-  closeSync as closeSync2,
+  closeSync as closeSync22,
   constants,
-  existsSync as existsSync2,
+  existsSync as existsSync22,
   linkSync as linkSync2,
   lstatSync as lstatSync3,
   mkdirSync as mkdirSync22,
-  openSync as openSync2,
+  openSync as openSync22,
   readFileSync as readFileSync22,
   renameSync as renameSync22,
   rmdirSync,
@@ -7137,521 +7181,6 @@ import {
 import { homedir as homedir2, hostname } from "node:os";
 import { basename as basename22, dirname as dirname32, join as join32, relative as relative3, resolve as resolve32, sep as sep2 } from "node:path";
 import { setTimeout as sleep2 } from "node:timers/promises";
-import { createRequire } from "node:module";
-import { createHash, randomUUID as randomUUID2 } from "node:crypto";
-import { setTimeout as sleep } from "node:timers/promises";
-import { closeSync as closeSync3, existsSync as existsSync4, fstatSync as fstatSync2, fsyncSync, linkSync, lstatSync as lstatSync2, openSync as openSync3, readSync, statSync as statSync3, unlinkSync as unlinkSync3 } from "node:fs";
-import { basename as basename5, dirname as dirname22, join as join22, resolve as resolve22, sep } from "node:path";
-function unresolved(cause) {
-  throw new CollaborationIdentityError2("collaboration.repo-identity-unresolved", `${cause}. Correct the origin or the Git probe, or add a valid [${COLLABORATION_SECTION2}] repo_id to ${MSTARC_FILE2} for a genuinely origin-less repository, then re-run`);
-}
-function assertNoDotSegments(rawPath) {
-  for (const segment of rawPath.split("/")) {
-    if (segment === "")
-      continue;
-    const decoded = segment.replace(/%2e/gi, ".");
-    if (decoded === "." || decoded === "..")
-      unresolved("The origin path contains a dot segment");
-  }
-}
-function canonicalHost(raw) {
-  const host = raw.replace(/\.$/, "").toLowerCase();
-  if (host === "")
-    unresolved("The origin names no host");
-  if (host.includes("~"))
-    unresolved("The origin host uses the reserved '~' port delimiter");
-  if (!SAFE_HOST.test(host))
-    unresolved("The origin host is not a safe DNS name");
-  return host;
-}
-function splitOrigin(raw) {
-  const value = raw.trim();
-  if (value === "")
-    unresolved("The origin remote is empty");
-  if (/[\u0000-\u001f\u007f]/.test(value))
-    unresolved("The origin contains an ASCII control character");
-  if (value.includes("\\"))
-    unresolved("The origin contains a backslash path separator");
-  const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(value);
-  if (scheme !== null) {
-    const protocol = `${scheme[1].toLowerCase()}:`;
-    if (protocol !== "https:" && protocol !== "http:" && protocol !== "ssh:") {
-      unresolved(`The origin transport ${protocol} is not a portable Git remote`);
-    }
-    if (value.includes("?") || value.includes("#"))
-      unresolved("The origin carries a query or fragment");
-    const rawPath = /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*(\/[^?#]*)?/i.exec(value)?.[1] ?? "";
-    assertNoDotSegments(rawPath);
-    let parsed;
-    try {
-      parsed = new URL(value);
-    } catch {
-      unresolved("The origin is not a well-formed URL");
-    }
-    const hostname = canonicalHost(parsed.hostname);
-    const port = parsed.port;
-    const host = port === "" || port === DEFAULT_PORT[protocol] ? hostname : `${hostname}~${port}`;
-    return { host, path: parsed.pathname };
-  }
-  const scp = /^(?:[^@/]+@)?([^:/]+):(.+)$/.exec(value);
-  if (scp === null)
-    unresolved("The origin is not a portable https, http, ssh or SCP SSH remote");
-  return { host: canonicalHost(scp[1]), path: scp[2] };
-}
-function originPathSegments(path, host) {
-  const segments = path.split("/").filter((segment) => segment !== "");
-  if (segments.length === 0)
-    unresolved("The origin names no repository path");
-  const last = segments[segments.length - 1];
-  if (last.endsWith(".git"))
-    segments[segments.length - 1] = last.slice(0, -".git".length);
-  if (segments[segments.length - 1] === "")
-    unresolved("The origin names no repository");
-  if (segments.length < 2)
-    unresolved("The origin does not name both an owner and a repository");
-  for (const segment of segments) {
-    if (segment === "." || segment === "..")
-      unresolved("The origin path contains a dot segment");
-    if (!SAFE_SEGMENT.test(segment))
-      unresolved("The origin path contains an unsafe segment");
-  }
-  return host === "github.com" ? segments.map((segment) => segment.toLowerCase()) : segments;
-}
-function readOrigin(mainRoot) {
-  let out;
-  try {
-    out = execFileSync3("git", ["-C", mainRoot, "config", "--get-all", "remote.origin.url"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: gitProbeTimeoutMs2(),
-      env: { ...process.env, LC_ALL: "C", LANG: "C" }
-    });
-  } catch (error) {
-    if (exitStatusOf2(error) === 1)
-      return null;
-    unresolved("Git could not be read to determine the origin remote");
-  }
-  const lines = out.split(`
-`);
-  if (lines.length > 0 && lines[lines.length - 1] === "")
-    lines.pop();
-  const values = lines.map((line) => line.trim());
-  if (values.length === 0)
-    unresolved("The origin remote is configured with no URL value");
-  if (values.includes(""))
-    unresolved("The origin remote is configured with an empty URL value");
-  if (new Set(values).size > 1)
-    unresolved("The origin remote has ambiguous multiple fetch origins");
-  return values[0];
-}
-function configUnreadable(file, cause) {
-  throw new CollaborationIdentityError2("collaboration.config-unreadable", `${file} cannot be read because ${cause}; make it a readable regular file or remove it, then re-run`);
-}
-function readConfig(mainRoot) {
-  const file = join5(resolve6(mainRoot), MSTARC_FILE2);
-  let stats;
-  try {
-    stats = lstatSync(file);
-  } catch (error) {
-    const reason = error.code;
-    if (reason === "ENOENT")
-      return {};
-    configUnreadable(file, reason === "ENOTDIR" ? "a parent path component is not a directory" : `it could not be inspected (${reason ?? "unknown error"})`);
-  }
-  if (stats.isSymbolicLink())
-    configUnreadable(file, "it is a symbolic link");
-  if (!stats.isFile())
-    configUnreadable(file, stats.isDirectory() ? "it is a directory" : "it is not a regular file");
-  let text;
-  try {
-    text = readFileSync3(file, "utf8");
-  } catch (error) {
-    const reason = error.code;
-    configUnreadable(file, reason === "EACCES" || reason === "EPERM" ? "it is not readable by this process" : `it could not be read (${reason ?? "unknown error"})`);
-  }
-  return parseMstarc2(text).collaboration ?? {};
-}
-function gitProbe(mainRoot, args) {
-  return execFileSync3("git", ["-C", mainRoot, ...args], {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-    timeout: gitProbeTimeoutMs2(),
-    env: { ...process.env, LC_ALL: "C", LANG: "C", GIT_TERMINAL_PROMPT: "0" }
-  });
-}
-function selectorUnavailable(cause) {
-  throw new CollaborationIdentityError2("remote.selector-unavailable", `${cause}. A remote selection is proven only by a live lookup of ${AUTHORITY_REF2} at the canonical origin, so no ` + `authority was selected: restore access to that remote (publishing the reviewed selector when it is genuinely ` + `missing), then re-run`);
-}
-function selectorStale(cause, recovery) {
-  throw new CollaborationIdentityError2("collaboration.stale-binding", `${cause}. ${recovery ?? "Inspect the published selector and this checkout's binding with mstar path resolve, then " + "complete the reviewed remote bind for this checkout; nothing was read as collaboration authority"}`);
-}
-function lookupSelector(mainRoot) {
-  let out;
-  try {
-    out = gitProbe(mainRoot, ["ls-remote", "origin", AUTHORITY_REF2]);
-  } catch {
-    selectorUnavailable("Git could not check the collaboration selector at the origin remote");
-  }
-  const rows = out.split(`
-`).map((line) => line.trim()).filter((line) => line !== "");
-  if (rows.length === 0)
-    return null;
-  const [sha, ref] = (rows[0] ?? "").split("\t");
-  if (rows.length !== 1 || ref !== AUTHORITY_REF2 || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(sha ?? "")) {
-    selectorUnavailable("The origin answered the selector lookup with an unreadable ref");
-  }
-  return sha;
-}
-function selectorPayload(mainRoot, commit) {
-  try {
-    gitProbe(mainRoot, ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin", commit]);
-  } catch {
-    selectorUnavailable(`Git could not fetch selector commit ${commit} from the origin remote`);
-  }
-  let text;
-  try {
-    text = gitProbe(mainRoot, ["cat-file", "blob", `${commit}:${AUTHORITY_FILE2}`]);
-  } catch {
-    selectorUnavailable(`Selector commit ${commit} has no readable root ${AUTHORITY_FILE2}`);
-  }
-  try {
-    return JSON.parse(text);
-  } catch {
-    selectorUnavailable(`The selector ${AUTHORITY_FILE2} in commit ${commit} is not JSON`);
-  }
-}
-function nonEmpty(value) {
-  return typeof value === "string" && value.trim() !== "";
-}
-function providerId(value) {
-  return typeof value === "string" && LINEAR_ID.test(value);
-}
-function positiveInteger(value, name) {
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
-    selectorUnavailable(`The selector's ${name} is not a positive safe integer`);
-  }
-  return value;
-}
-function parseSelectorProjects(raw, mode) {
-  if (!Array.isArray(raw))
-    selectorUnavailable("The selector's projects is not a list");
-  if (mode !== "remote") {
-    if (raw.length !== 0)
-      selectorUnavailable(`The selector's ${mode} mode lists provider projects`);
-    return [];
-  }
-  if (raw.length === 0)
-    selectorUnavailable("The selector's remote mode selects no project");
-  const localKeys = new Set;
-  const providerKeys = new Set;
-  return raw.map((entry) => {
-    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
-      selectorUnavailable("A selected project is not an object");
-    }
-    const project = entry;
-    if (!nonEmpty(project.localProjectId))
-      selectorUnavailable("A selected project has no local project id");
-    if (project.provider !== "linear")
-      selectorUnavailable("A selected project's provider is not linear");
-    for (const key of ["workspaceId", "teamId", "projectId", "journalIssueId", "writerId"]) {
-      if (!providerId(project[key]))
-        selectorUnavailable(`A selected project's ${key} is not an immutable provider id`);
-    }
-    if (localKeys.has(project.localProjectId))
-      selectorUnavailable("The selector lists one local project twice");
-    localKeys.add(project.localProjectId);
-    const providerKey = [project.workspaceId, project.teamId, project.projectId].join("\x00");
-    if (providerKeys.has(providerKey))
-      selectorUnavailable("The selector binds one provider project twice");
-    providerKeys.add(providerKey);
-    return {
-      localProjectId: project.localProjectId,
-      provider: "linear",
-      workspaceId: project.workspaceId,
-      teamId: project.teamId,
-      projectId: project.projectId,
-      journalIssueId: project.journalIssueId,
-      writerId: project.writerId
-    };
-  });
-}
-function parseSelectorPrevious(raw, generation) {
-  if (raw === null)
-    return null;
-  if (typeof raw !== "object" || Array.isArray(raw))
-    selectorUnavailable("The selector's previous is not an object");
-  const previous = raw;
-  if (typeof previous.selectorCommit !== "string" || !GIT_OBJECT_ID.test(previous.selectorCommit)) {
-    selectorUnavailable("The selector's previous selectorCommit is not a Git object ID");
-  }
-  const prior = positiveInteger(previous.generation, "previous generation");
-  if (prior >= generation)
-    selectorUnavailable("The selector's generation does not advance its previous generation");
-  if (previous.mode !== "local" && previous.mode !== "mirror" && previous.mode !== "remote") {
-    selectorUnavailable("The selector's previous mode is not supported");
-  }
-  return { selectorCommit: previous.selectorCommit, generation: prior, mode: previous.mode };
-}
-function parseSelectorCutover(raw, previous, phase) {
-  if (raw === null) {
-    if (previous !== null)
-      selectorUnavailable("The selector advances a generation without its cutover record");
-    return null;
-  }
-  if (typeof raw !== "object" || Array.isArray(raw))
-    selectorUnavailable("The selector's cutover is not an object");
-  const cutover = raw;
-  if (previous === null)
-    selectorUnavailable("The selector carries a cutover for an initial generation");
-  if (!nonEmpty(cutover.operator))
-    selectorUnavailable("The selector's cutover names no operator");
-  if (!nonEmpty(cutover.reviewedAt))
-    selectorUnavailable("The selector's cutover has no review time");
-  if (typeof cutover.sourceFenced !== "boolean")
-    selectorUnavailable("The selector's cutover sourceFenced is not a boolean");
-  if (!Array.isArray(cutover.pendingOperationIds) || !cutover.pendingOperationIds.every(nonEmpty)) {
-    selectorUnavailable("The selector's cutover pendingOperationIds is not a list of operation ids");
-  }
-  if (typeof cutover.verifiedTargetDigest !== "string" || !CANONICAL_SHA256.test(cutover.verifiedTargetDigest)) {
-    selectorUnavailable("The selector's cutover verified target digest is not a canonical SHA-256");
-  }
-  if (phase === "active" && cutover.sourceFenced !== true) {
-    selectorStale("The selector is active but its cutover is not source-fenced");
-  }
-  if (phase === "active" && cutover.pendingOperationIds.length !== 0) {
-    selectorStale("The selector is active while its cutover still lists pending operations");
-  }
-  return {
-    operator: cutover.operator,
-    reviewedAt: cutover.reviewedAt,
-    sourceFenced: cutover.sourceFenced,
-    pendingOperationIds: cutover.pendingOperationIds,
-    verifiedTargetDigest: cutover.verifiedTargetDigest
-  };
-}
-function parseSelector(raw, repoKey, mode, declaredMode) {
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw))
-    selectorUnavailable("The selector payload is not an object");
-  const body = raw;
-  if (body.version !== 1)
-    selectorUnavailable("The selector payload's version is not supported");
-  if (body.repoKey !== repoKey) {
-    selectorStale(`The published selector belongs to repository ${String(body.repoKey)}, not this checkout's ${repoKey}`);
-  }
-  const generation = positiveInteger(body.generation, "generation");
-  const selectorMode = body.mode;
-  if (selectorMode !== "local" && selectorMode !== "mirror" && selectorMode !== "remote") {
-    selectorUnavailable("The selector's mode is not supported");
-  }
-  if (selectorMode !== mode) {
-    selectorStale(`The published selector selects ${selectorMode} while ${MSTARC_FILE2} ` + (declaredMode === undefined ? `declares no mode, which defaults to ${mode}` : `selects ${mode}`) + `; declare 'mode=${selectorMode}' in [${COLLABORATION_SECTION2}] to follow the published selector`);
-  }
-  if (body.phase !== "active" && body.phase !== "draining") {
-    selectorUnavailable("The selector's phase is not active or draining");
-  }
-  const projects = parseSelectorProjects(body.projects, selectorMode);
-  const previous = parseSelectorPrevious(body.previous, generation);
-  const cutover = parseSelectorCutover(body.cutover, previous, body.phase);
-  return {
-    version: 1,
-    repoKey,
-    generation,
-    mode: selectorMode,
-    phase: body.phase,
-    projects,
-    previous,
-    cutover
-  };
-}
-function observedSelector(context) {
-  const path = join5(context.harnessDir, SELECTOR_OBSERVATION_FILE);
-  let text;
-  try {
-    text = readFileSync3(path, "utf8");
-  } catch (error) {
-    const code = error !== null && typeof error === "object" && "code" in error ? String(error.code) : "";
-    if (code === "ENOENT")
-      return null;
-    selectorStale(`The selector observation at ${path} exists but cannot be read (${code || "unknown"})`);
-  }
-  let raw;
-  try {
-    raw = JSON.parse(text);
-  } catch {
-    raw = null;
-  }
-  const body = raw !== null && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
-  const generation = body.generation;
-  const valid = typeof body.repoKey === "string" && body.repoKey !== "" && typeof body.selectorCommit === "string" && GIT_OBJECT_ID.test(body.selectorCommit) && (generation === undefined || typeof generation === "number" && Number.isSafeInteger(generation) && generation > 0);
-  if (!valid)
-    selectorStale(`The selector observation at ${path} is malformed`);
-  return {
-    repoKey: body.repoKey,
-    selectorCommit: body.selectorCommit,
-    ...generation === undefined ? {} : { generation }
-  };
-}
-function recordObservedSelector(context, seen) {
-  const path = join5(context.harnessDir, SELECTOR_OBSERVATION_FILE);
-  const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
-  try {
-    mkdirSync3(dirname6(path), { recursive: true });
-    writeFileSync2(tmp, `${JSON.stringify({ version: 1, ...seen }, null, 2)}
-`, { mode: 384 });
-    renameSync2(tmp, path);
-  } catch {
-    selectorUnavailable(`Git read selector commit ${seen.selectorCommit}, but this checkout could not record that observation beside its harness`);
-  } finally {
-    rmSync(tmp, { force: true });
-  }
-}
-function remoteBindingRecorded(context) {
-  try {
-    const raw = JSON.parse(readFileSync3(join5(context.harnessDir, COLLABORATION_BINDING_FILE2), "utf8"));
-    return typeof raw === "object" && raw !== null && "version" in raw && raw.version === 3;
-  } catch {
-    return false;
-  }
-}
-function resolvePublishedSelector(context, mainRoot, repoKey, mode, declaredMode) {
-  const commit = lookupSelector(mainRoot);
-  if (commit === null) {
-    const seen = observedSelector(context);
-    if (seen !== null && seen.repoKey === repoKey) {
-      selectorStale(`This checkout observed selector ${seen.selectorCommit}` + `${seen.generation === undefined ? "" : ` (generation ${seen.generation})`}, but the origin now publishes no ${AUTHORITY_REF2}`, SELECTOR_OBSERVED_ABSENT_RECOVERY);
-    }
-    if (remoteBindingRecorded(context)) {
-      selectorStale(`This checkout is recorded as bound to a remote selector, but the origin publishes no ${AUTHORITY_REF2}`, SELECTOR_BINDING_ABSENT_RECOVERY);
-    }
-    return null;
-  }
-  let payload;
-  try {
-    payload = selectorPayload(mainRoot, commit);
-  } catch (error) {
-    recordObservedSelector(context, { repoKey, selectorCommit: commit });
-    throw error;
-  }
-  const confirmed = lookupSelector(mainRoot);
-  if (confirmed !== commit)
-    selectorUnavailable(`The origin's ${AUTHORITY_REF2} changed while it was being read`);
-  let selector;
-  try {
-    selector = parseSelector(payload, repoKey, mode, declaredMode);
-  } catch (error) {
-    recordObservedSelector(context, { repoKey, selectorCommit: commit });
-    throw error;
-  }
-  recordObservedSelector(context, {
-    repoKey,
-    selectorCommit: commit,
-    generation: selector.generation
-  });
-  return {
-    commit,
-    generation: selector.generation,
-    phase: selector.phase,
-    projects: selector.projects,
-    previous: selector.previous,
-    cutover: selector.cutover
-  };
-}
-function resolveMode(raw) {
-  if (raw === undefined)
-    return "local";
-  if (raw === "") {
-    throw new CollaborationIdentityError2("collaboration.mode-required", `An empty [${COLLABORATION_SECTION2}] mode is configured in ${MSTARC_FILE2}; ` + "remove the line to keep the local default, or write 'mode=local', 'mode=mirror' or 'mode=remote' and re-run");
-  }
-  if (raw === "local" || raw === "mirror" || raw === "remote")
-    return raw;
-  throw new CollaborationIdentityError2("collaboration.mode-invalid", `The [${COLLABORATION_SECTION2}] mode setting in ${MSTARC_FILE2} is not supported; use 'mode=local', 'mode=mirror' ` + `or 'mode=remote' and re-run`);
-}
-function canonicalIdentity(mainRoot, repoId) {
-  const origin = readOrigin(mainRoot);
-  if (origin === null) {
-    if (repoId === undefined) {
-      unresolved("This repository has no origin remote and no explicit [collaboration] repo_id");
-    }
-    if (!SAFE_REPO_ID.test(repoId)) {
-      unresolved("The [collaboration] repo_id is not a safe lower-case identifier");
-    }
-    return { repoKey: `id:${repoId}`, dirs: ["_id", repoId], origin };
-  }
-  const { host, path } = splitOrigin(origin);
-  const segments = originPathSegments(path, host);
-  return { repoKey: [host, ...segments].join("/"), dirs: [host, ...segments], origin };
-}
-function encodeSegment(segment) {
-  const escaped = RESERVED_AUTHORITY_BASENAMES[segment.toLowerCase()] === true ? `%${segment.charCodeAt(0).toString(16).toUpperCase()}${segment.slice(1)}` : segment;
-  return escaped.replace(/[A-Z]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`);
-}
-function laneDbPath(home, dirs) {
-  return join5(home, ".mstar", "repos", ...dirs.map(encodeSegment), "collaboration.db");
-}
-function assertSelectionUnchanged2(context, location) {
-  const mainRoot = mainWorktreeRoot2(context.checkoutRoot ?? context.harnessDir);
-  if (mainRoot === null)
-    unresolved("Git could not name the main checkout that owns this harness");
-  if (resolveMode(readConfig(mainRoot).mode) !== location.mode) {
-    selectorStale(`The ${MSTARC_FILE2} collaboration mode changed while this mutation was being prepared (resolved ${location.mode})`);
-  }
-  if (readOrigin(mainRoot) === null) {
-    if (location.selection !== undefined)
-      selectorStale("an origin-less scope cannot hold a checked selector");
-    return;
-  }
-  const live = lookupSelector(mainRoot);
-  if (location.selection !== undefined) {
-    if (live !== location.selection.commit) {
-      selectorStale(`The origin's ${AUTHORITY_REF2} no longer names the checked commit ${location.selection.commit} ` + `(${live === null ? "the ref was deleted" : `it now names ${live}`})`);
-    }
-    return;
-  }
-  if (live === null) {
-    const seen = observedSelector(context);
-    if (seen !== null && seen.repoKey === location.repoKey) {
-      selectorStale(`This checkout observed selector ${seen.selectorCommit}` + `${seen.generation === undefined ? "" : ` (generation ${seen.generation})`}, but the origin now publishes no ${AUTHORITY_REF2}`, SELECTOR_OBSERVED_ABSENT_RECOVERY);
-    }
-    if (remoteBindingRecorded(context)) {
-      selectorStale(`This checkout is recorded as bound to a remote selector, but the origin publishes no ${AUTHORITY_REF2}`, SELECTOR_BINDING_ABSENT_RECOVERY);
-    }
-    return;
-  }
-  selectorStale(`The origin's ${AUTHORITY_REF2} now names ${live}, but this mutation was admitted under a confirmed absence of it`);
-}
-function resolveCollaborationLocation2(context, options = {}) {
-  const mainRoot = mainWorktreeRoot2(context.checkoutRoot ?? context.harnessDir);
-  if (mainRoot === null)
-    unresolved("Git could not name the main checkout that owns this harness");
-  const config = readConfig(mainRoot);
-  const identity = canonicalIdentity(mainRoot, config.repoId);
-  const mode = resolveMode(config.mode);
-  let selection;
-  if (identity.origin === null) {
-    if (mode === "remote") {
-      selectorUnavailable("This repository has no origin remote, so it cannot enroll in remote collaboration");
-    }
-  } else {
-    const published = resolvePublishedSelector(context, mainRoot, identity.repoKey, mode, config.mode);
-    if (mode === "remote") {
-      if (published === null)
-        selectorUnavailable(`The origin remote publishes no ${AUTHORITY_REF2}`);
-      selection = published;
-    } else if (published !== null) {
-      if (published.phase === "draining") {
-        selectorStale(`The origin publishes a draining ${AUTHORITY_REF2} for this repository, so no local or mirror authority is selected`);
-      }
-      selection = published;
-    }
-  }
-  const home = options.userHome ?? homedir();
-  return {
-    repoKey: identity.repoKey,
-    mode,
-    dbPath: laneDbPath(home, identity.dirs),
-    ...selection === undefined ? {} : { selection }
-  };
-}
 function detectStoreRuntime2() {
   const bun = RUNTIME_GLOBAL.Bun;
   if (bun)
@@ -7735,7 +7264,7 @@ async function connect2(dbPath, mode, timeout = DEFAULT_BUSY_TIMEOUT_MS, options
   return openConnection(dbPath, mode, DatabaseSync, timeout, options);
 }
 function sqliteUriPath(dbPath) {
-  return resolve22(dbPath).split(sep).map(encodeURIComponent).join("/");
+  return resolve6(dbPath).split(sep).map(encodeURIComponent).join("/");
 }
 function existingOnlyUri(dbPath) {
   return `file:${sqliteUriPath(dbPath)}?mode=rw`;
@@ -7744,7 +7273,7 @@ function assertAbsentOrRegularStoreFile2(dbPath) {
   let stats;
   let examineError;
   try {
-    stats = lstatSync2(dbPath);
+    stats = lstatSync(dbPath);
   } catch (error) {
     const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
     if (code === "ENOENT")
@@ -7776,29 +7305,29 @@ function isWalFormatDatabase(header, bytes) {
   return bytes % legalPageSize === 0;
 }
 function ensureJournalForRead(dbPath) {
-  if (existsSync4(`${dbPath}-wal`))
+  if (existsSync2(`${dbPath}-wal`))
     return;
   if (!walShapedStoreFile2(dbPath))
     return;
   let journal;
   try {
-    journal = openSync3(`${dbPath}-wal`, "wx");
+    journal = openSync2(`${dbPath}-wal`, "wx");
   } catch {
     return;
   }
-  closeSync3(journal);
+  closeSync2(journal);
 }
 function walShapedStoreFile2(dbPath) {
   const header = Buffer.alloc(DATABASE_HEADER_BYTES);
   try {
-    const source = openSync3(dbPath, "r");
+    const source = openSync2(dbPath, "r");
     try {
       const bytes = fstatSync2(source).size;
       if (readSync(source, header, 0, header.length, 0) < header.length)
         return false;
       return isWalFormatDatabase(header, bytes);
     } finally {
-      closeSync3(source);
+      closeSync2(source);
     }
   } catch {
     return false;
@@ -8054,15 +7583,15 @@ function isTransientReadOpenFailure2(error, dbPath) {
     return false;
   if (!isRawCantOpen(error))
     return false;
-  return existsSync4(dbPath);
+  return existsSync2(dbPath);
 }
 async function openStore2(context, mode, options = {}) {
   assertStoreRuntimeSupported2();
   const dbPath = storeDbPath2(context);
   const timeout = busyTimeoutMs2(options.busyTimeoutMs);
   assertAbsentOrRegularStoreFile2(dbPath);
-  if (!existsSync4(dbPath)) {
-    throw new StoreError2("store.not-initialized", `No execution store exists at ${dbPath}, and the pre-activation file route is retired. For a genuinely ` + `empty workspace, run "mstar harness scaffold" then "mstar store init" to create and activate the store; ` + `for a workspace holding historical file state, run ` + `"mstar store init --discard-legacy --harness ${JSON.stringify(resolve22(context.harnessDir))}" to ` + `retire those inputs and create the store. Nothing was created.`);
+  if (!existsSync2(dbPath)) {
+    throw new StoreError2("store.not-initialized", `No execution store exists at ${dbPath}, and the pre-activation file route is retired. For a genuinely ` + `empty workspace, run "mstar harness scaffold" then "mstar store init" to create and activate the store; ` + `for a workspace holding historical file state, run ` + `"mstar store init --discard-legacy --harness ${JSON.stringify(resolve6(context.harnessDir))}" to ` + `retire those inputs and create the store. Nothing was created.`);
   }
   const attempts = mode === "read" ? READ_OPEN_ATTEMPTS2 : 1;
   for (let attempt = 1;; attempt++) {
@@ -8111,6 +7640,516 @@ function publicationCause2(error) {
   const causeCode = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : "";
   const message = error instanceof Error ? error.message : String(error);
   return causeCode === "" || message.includes(causeCode) ? message : `${causeCode}: ${message}`;
+}
+function unresolved(cause) {
+  throw new CollaborationIdentityError2("collaboration.repo-identity-unresolved", `${cause}. Correct the origin or the Git probe, or add a valid [${COLLABORATION_SECTION2}] repo_id to ${MSTARC_FILE2} for a genuinely origin-less repository, then re-run`);
+}
+function assertNoDotSegments(rawPath) {
+  for (const segment of rawPath.split("/")) {
+    if (segment === "")
+      continue;
+    const decoded = segment.replace(/%2e/gi, ".");
+    if (decoded === "." || decoded === "..")
+      unresolved("The origin path contains a dot segment");
+  }
+}
+function canonicalHost(raw) {
+  const host = raw.replace(/\.$/, "").toLowerCase();
+  if (host === "")
+    unresolved("The origin names no host");
+  if (host.includes("~"))
+    unresolved("The origin host uses the reserved '~' port delimiter");
+  if (!SAFE_HOST.test(host))
+    unresolved("The origin host is not a safe DNS name");
+  return host;
+}
+function splitOrigin(raw) {
+  const value = raw.trim();
+  if (value === "")
+    unresolved("The origin remote is empty");
+  if (/[\u0000-\u001f\u007f]/.test(value))
+    unresolved("The origin contains an ASCII control character");
+  if (value.includes("\\"))
+    unresolved("The origin contains a backslash path separator");
+  const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(value);
+  if (scheme !== null) {
+    const protocol = `${scheme[1].toLowerCase()}:`;
+    if (protocol !== "https:" && protocol !== "http:" && protocol !== "ssh:") {
+      unresolved(`The origin transport ${protocol} is not a portable Git remote`);
+    }
+    if (value.includes("?") || value.includes("#"))
+      unresolved("The origin carries a query or fragment");
+    const rawPath = /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*(\/[^?#]*)?/i.exec(value)?.[1] ?? "";
+    assertNoDotSegments(rawPath);
+    let parsed;
+    try {
+      parsed = new URL(value);
+    } catch {
+      unresolved("The origin is not a well-formed URL");
+    }
+    const hostname = canonicalHost(parsed.hostname);
+    const port = parsed.port;
+    const host = port === "" || port === DEFAULT_PORT[protocol] ? hostname : `${hostname}~${port}`;
+    return { host, path: parsed.pathname };
+  }
+  const scp = /^(?:[^@/]+@)?([^:/]+):(.+)$/.exec(value);
+  if (scp === null)
+    unresolved("The origin is not a portable https, http, ssh or SCP SSH remote");
+  return { host: canonicalHost(scp[1]), path: scp[2] };
+}
+function originPathSegments(path, host) {
+  const segments = path.split("/").filter((segment) => segment !== "");
+  if (segments.length === 0)
+    unresolved("The origin names no repository path");
+  const last = segments[segments.length - 1];
+  if (last.endsWith(".git"))
+    segments[segments.length - 1] = last.slice(0, -".git".length);
+  if (segments[segments.length - 1] === "")
+    unresolved("The origin names no repository");
+  if (segments.length < 2)
+    unresolved("The origin does not name both an owner and a repository");
+  for (const segment of segments) {
+    if (segment === "." || segment === "..")
+      unresolved("The origin path contains a dot segment");
+    if (!SAFE_SEGMENT.test(segment))
+      unresolved("The origin path contains an unsafe segment");
+  }
+  return host === "github.com" ? segments.map((segment) => segment.toLowerCase()) : segments;
+}
+function readOrigin(mainRoot) {
+  let out;
+  try {
+    out = execFileSync3("git", ["-C", mainRoot, "config", "--get-all", "remote.origin.url"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: gitProbeTimeoutMs2(),
+      env: { ...process.env, LC_ALL: "C", LANG: "C" }
+    });
+  } catch (error) {
+    if (exitStatusOf2(error) === 1)
+      return null;
+    unresolved("Git could not be read to determine the origin remote");
+  }
+  const lines = out.split(`
+`);
+  if (lines.length > 0 && lines[lines.length - 1] === "")
+    lines.pop();
+  const values = lines.map((line) => line.trim());
+  if (values.length === 0)
+    unresolved("The origin remote is configured with no URL value");
+  if (values.includes(""))
+    unresolved("The origin remote is configured with an empty URL value");
+  if (new Set(values).size > 1)
+    unresolved("The origin remote has ambiguous multiple fetch origins");
+  return values[0];
+}
+function configUnreadable(file, cause) {
+  throw new CollaborationIdentityError2("collaboration.config-unreadable", `${file} cannot be read because ${cause}; make it a readable regular file or remove it, then re-run`);
+}
+function readConfig(mainRoot) {
+  const file = join22(resolve22(mainRoot), MSTARC_FILE2);
+  let stats;
+  try {
+    stats = lstatSync2(file);
+  } catch (error) {
+    const reason = error.code;
+    if (reason === "ENOENT")
+      return {};
+    configUnreadable(file, reason === "ENOTDIR" ? "a parent path component is not a directory" : `it could not be inspected (${reason ?? "unknown error"})`);
+  }
+  if (stats.isSymbolicLink())
+    configUnreadable(file, "it is a symbolic link");
+  if (!stats.isFile())
+    configUnreadable(file, stats.isDirectory() ? "it is a directory" : "it is not a regular file");
+  let text;
+  try {
+    text = readFileSync2(file, "utf8");
+  } catch (error) {
+    const reason = error.code;
+    configUnreadable(file, reason === "EACCES" || reason === "EPERM" ? "it is not readable by this process" : `it could not be read (${reason ?? "unknown error"})`);
+  }
+  return parseMstarc2(text).collaboration ?? {};
+}
+function gitProbe(mainRoot, args) {
+  return execFileSync3("git", ["-C", mainRoot, ...args], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: gitProbeTimeoutMs2(),
+    env: { ...process.env, LC_ALL: "C", LANG: "C", GIT_TERMINAL_PROMPT: "0" }
+  });
+}
+function selectorUnavailable(cause) {
+  throw new CollaborationIdentityError2("remote.selector-unavailable", `${cause}. A remote selection is proven only by a live lookup of ${AUTHORITY_REF2} at the canonical origin, so no ` + `authority was selected: restore access to that remote (publishing the reviewed selector when it is genuinely ` + `missing), then re-run`);
+}
+function selectorStale(cause, recovery) {
+  throw new CollaborationIdentityError2("collaboration.stale-binding", `${cause}. ${recovery ?? "Inspect the published selector and this checkout's binding with mstar path resolve, then " + "complete the reviewed remote bind for this checkout; nothing was read as collaboration authority"}`);
+}
+function lookupSelector(mainRoot) {
+  let out;
+  try {
+    out = gitProbe(mainRoot, ["ls-remote", "origin", AUTHORITY_REF2]);
+  } catch {
+    selectorUnavailable("Git could not check the collaboration selector at the origin remote");
+  }
+  const rows = out.split(`
+`).map((line) => line.trim()).filter((line) => line !== "");
+  if (rows.length === 0)
+    return null;
+  const [sha, ref] = (rows[0] ?? "").split("\t");
+  if (rows.length !== 1 || ref !== AUTHORITY_REF2 || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(sha ?? "")) {
+    selectorUnavailable("The origin answered the selector lookup with an unreadable ref");
+  }
+  return sha;
+}
+function selectorPayload(mainRoot, commit) {
+  try {
+    gitProbe(mainRoot, ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin", commit]);
+  } catch {
+    selectorUnavailable(`Git could not fetch selector commit ${commit} from the origin remote`);
+  }
+  let text;
+  try {
+    text = gitProbe(mainRoot, ["cat-file", "blob", `${commit}:${AUTHORITY_FILE2}`]);
+  } catch {
+    selectorUnavailable(`Selector commit ${commit} has no readable root ${AUTHORITY_FILE2}`);
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    selectorUnavailable(`The selector ${AUTHORITY_FILE2} in commit ${commit} is not JSON`);
+  }
+}
+function nonEmpty(value) {
+  return typeof value === "string" && value.trim() !== "";
+}
+function providerId(value) {
+  return typeof value === "string" && LINEAR_ID.test(value);
+}
+function positiveInteger(value, name) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
+    selectorUnavailable(`The selector's ${name} is not a positive safe integer`);
+  }
+  return value;
+}
+function parseSelectorProjects(raw, mode) {
+  if (!Array.isArray(raw))
+    selectorUnavailable("The selector's projects is not a list");
+  if (mode !== "remote") {
+    if (raw.length !== 0)
+      selectorUnavailable(`The selector's ${mode} mode lists provider projects`);
+    return [];
+  }
+  if (raw.length === 0)
+    selectorUnavailable("The selector's remote mode selects no project");
+  const localKeys = new Set;
+  const providerKeys = new Set;
+  return raw.map((entry) => {
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+      selectorUnavailable("A selected project is not an object");
+    }
+    const project = entry;
+    if (!nonEmpty(project.localProjectId))
+      selectorUnavailable("A selected project has no local project id");
+    if (project.provider !== "linear")
+      selectorUnavailable("A selected project's provider is not linear");
+    for (const key of ["workspaceId", "teamId", "projectId", "journalIssueId", "writerId"]) {
+      if (!providerId(project[key]))
+        selectorUnavailable(`A selected project's ${key} is not an immutable provider id`);
+    }
+    if (localKeys.has(project.localProjectId))
+      selectorUnavailable("The selector lists one local project twice");
+    localKeys.add(project.localProjectId);
+    const providerKey = [project.workspaceId, project.teamId, project.projectId].join("\x00");
+    if (providerKeys.has(providerKey))
+      selectorUnavailable("The selector binds one provider project twice");
+    providerKeys.add(providerKey);
+    return {
+      localProjectId: project.localProjectId,
+      provider: "linear",
+      workspaceId: project.workspaceId,
+      teamId: project.teamId,
+      projectId: project.projectId,
+      journalIssueId: project.journalIssueId,
+      writerId: project.writerId
+    };
+  });
+}
+function parseSelectorPrevious(raw, generation) {
+  if (raw === null)
+    return null;
+  if (typeof raw !== "object" || Array.isArray(raw))
+    selectorUnavailable("The selector's previous is not an object");
+  const previous = raw;
+  if (typeof previous.selectorCommit !== "string" || !GIT_OBJECT_ID.test(previous.selectorCommit)) {
+    selectorUnavailable("The selector's previous selectorCommit is not a Git object ID");
+  }
+  const prior = positiveInteger(previous.generation, "previous generation");
+  if (prior >= generation)
+    selectorUnavailable("The selector's generation does not advance its previous generation");
+  if (previous.mode !== "local" && previous.mode !== "mirror" && previous.mode !== "remote") {
+    selectorUnavailable("The selector's previous mode is not supported");
+  }
+  return { selectorCommit: previous.selectorCommit, generation: prior, mode: previous.mode };
+}
+function parseSelectorCutover(raw, previous, phase) {
+  if (raw === null) {
+    if (previous !== null)
+      selectorUnavailable("The selector advances a generation without its cutover record");
+    return null;
+  }
+  if (typeof raw !== "object" || Array.isArray(raw))
+    selectorUnavailable("The selector's cutover is not an object");
+  const cutover = raw;
+  if (previous === null)
+    selectorUnavailable("The selector carries a cutover for an initial generation");
+  if (!nonEmpty(cutover.operator))
+    selectorUnavailable("The selector's cutover names no operator");
+  if (!nonEmpty(cutover.reviewedAt))
+    selectorUnavailable("The selector's cutover has no review time");
+  if (typeof cutover.sourceFenced !== "boolean")
+    selectorUnavailable("The selector's cutover sourceFenced is not a boolean");
+  if (!Array.isArray(cutover.pendingOperationIds) || !cutover.pendingOperationIds.every(nonEmpty)) {
+    selectorUnavailable("The selector's cutover pendingOperationIds is not a list of operation ids");
+  }
+  if (typeof cutover.verifiedTargetDigest !== "string" || !CANONICAL_SHA256.test(cutover.verifiedTargetDigest)) {
+    selectorUnavailable("The selector's cutover verified target digest is not a canonical SHA-256");
+  }
+  if (phase === "active" && cutover.sourceFenced !== true) {
+    selectorStale("The selector is active but its cutover is not source-fenced");
+  }
+  if (phase === "active" && cutover.pendingOperationIds.length !== 0) {
+    selectorStale("The selector is active while its cutover still lists pending operations");
+  }
+  return {
+    operator: cutover.operator,
+    reviewedAt: cutover.reviewedAt,
+    sourceFenced: cutover.sourceFenced,
+    pendingOperationIds: cutover.pendingOperationIds,
+    verifiedTargetDigest: cutover.verifiedTargetDigest
+  };
+}
+function parseSelector(raw, repoKey, mode, declaredMode) {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw))
+    selectorUnavailable("The selector payload is not an object");
+  const body = raw;
+  if (body.version !== 1)
+    selectorUnavailable("The selector payload's version is not supported");
+  if (body.repoKey !== repoKey) {
+    selectorStale(`The published selector belongs to repository ${String(body.repoKey)}, not this checkout's ${repoKey}`);
+  }
+  const generation = positiveInteger(body.generation, "generation");
+  const selectorMode = body.mode;
+  if (selectorMode !== "local" && selectorMode !== "mirror" && selectorMode !== "remote") {
+    selectorUnavailable("The selector's mode is not supported");
+  }
+  if (selectorMode !== mode) {
+    selectorStale(`The published selector selects ${selectorMode} while ${MSTARC_FILE2} ` + (declaredMode === undefined ? `declares no mode, which defaults to ${mode}` : `selects ${mode}`) + `; declare 'mode=${selectorMode}' in [${COLLABORATION_SECTION2}] to follow the published selector`);
+  }
+  if (body.phase !== "active" && body.phase !== "draining") {
+    selectorUnavailable("The selector's phase is not active or draining");
+  }
+  const projects = parseSelectorProjects(body.projects, selectorMode);
+  const previous = parseSelectorPrevious(body.previous, generation);
+  const cutover = parseSelectorCutover(body.cutover, previous, body.phase);
+  return {
+    version: 1,
+    repoKey,
+    generation,
+    mode: selectorMode,
+    phase: body.phase,
+    projects,
+    previous,
+    cutover
+  };
+}
+function observedSelector(context) {
+  const path = join22(context.harnessDir, SELECTOR_OBSERVATION_FILE);
+  let text;
+  try {
+    text = readFileSync2(path, "utf8");
+  } catch (error) {
+    const code = error !== null && typeof error === "object" && "code" in error ? String(error.code) : "";
+    if (code === "ENOENT")
+      return null;
+    selectorStale(`The selector observation at ${path} exists but cannot be read (${code || "unknown"})`);
+  }
+  let raw;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    raw = null;
+  }
+  const body = raw !== null && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  const generation = body.generation;
+  const valid = typeof body.repoKey === "string" && body.repoKey !== "" && typeof body.selectorCommit === "string" && GIT_OBJECT_ID.test(body.selectorCommit) && (generation === undefined || typeof generation === "number" && Number.isSafeInteger(generation) && generation > 0);
+  if (!valid)
+    selectorStale(`The selector observation at ${path} is malformed`);
+  return {
+    repoKey: body.repoKey,
+    selectorCommit: body.selectorCommit,
+    ...generation === undefined ? {} : { generation }
+  };
+}
+function recordObservedSelector(context, seen) {
+  const path = join22(context.harnessDir, SELECTOR_OBSERVATION_FILE);
+  const tmp = `${path}.${process.pid}.${randomUUID2()}.tmp`;
+  try {
+    mkdirSync3(dirname22(path), { recursive: true });
+    writeFileSync2(tmp, `${JSON.stringify({ version: 1, ...seen }, null, 2)}
+`, { mode: 384 });
+    renameSync2(tmp, path);
+  } catch {
+    selectorUnavailable(`Git read selector commit ${seen.selectorCommit}, but this checkout could not record that observation beside its harness`);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
+function remoteBindingRecorded(context) {
+  try {
+    const raw = JSON.parse(readFileSync2(join22(context.harnessDir, COLLABORATION_BINDING_FILE2), "utf8"));
+    return typeof raw === "object" && raw !== null && "version" in raw && raw.version === 3;
+  } catch {
+    return false;
+  }
+}
+function resolvePublishedSelector(context, mainRoot, repoKey, mode, declaredMode) {
+  const commit = lookupSelector(mainRoot);
+  if (commit === null) {
+    const seen = observedSelector(context);
+    if (seen !== null && seen.repoKey === repoKey) {
+      selectorStale(`This checkout observed selector ${seen.selectorCommit}` + `${seen.generation === undefined ? "" : ` (generation ${seen.generation})`}, but the origin now publishes no ${AUTHORITY_REF2}`, SELECTOR_OBSERVED_ABSENT_RECOVERY);
+    }
+    if (remoteBindingRecorded(context)) {
+      selectorStale(`This checkout is recorded as bound to a remote selector, but the origin publishes no ${AUTHORITY_REF2}`, SELECTOR_BINDING_ABSENT_RECOVERY);
+    }
+    return null;
+  }
+  let payload;
+  try {
+    payload = selectorPayload(mainRoot, commit);
+  } catch (error) {
+    recordObservedSelector(context, { repoKey, selectorCommit: commit });
+    throw error;
+  }
+  const confirmed = lookupSelector(mainRoot);
+  if (confirmed !== commit)
+    selectorUnavailable(`The origin's ${AUTHORITY_REF2} changed while it was being read`);
+  let selector;
+  try {
+    selector = parseSelector(payload, repoKey, mode, declaredMode);
+  } catch (error) {
+    recordObservedSelector(context, { repoKey, selectorCommit: commit });
+    throw error;
+  }
+  recordObservedSelector(context, {
+    repoKey,
+    selectorCommit: commit,
+    generation: selector.generation
+  });
+  return {
+    commit,
+    generation: selector.generation,
+    phase: selector.phase,
+    projects: selector.projects,
+    previous: selector.previous,
+    cutover: selector.cutover
+  };
+}
+function resolveMode(raw) {
+  if (raw === undefined)
+    return "local";
+  if (raw === "") {
+    throw new CollaborationIdentityError2("collaboration.mode-required", `An empty [${COLLABORATION_SECTION2}] mode is configured in ${MSTARC_FILE2}; ` + "remove the line to keep the local default, or write 'mode=local', 'mode=mirror' or 'mode=remote' and re-run");
+  }
+  if (raw === "local" || raw === "mirror" || raw === "remote")
+    return raw;
+  throw new CollaborationIdentityError2("collaboration.mode-invalid", `The [${COLLABORATION_SECTION2}] mode setting in ${MSTARC_FILE2} is not supported; use 'mode=local', 'mode=mirror' ` + `or 'mode=remote' and re-run`);
+}
+function canonicalIdentity(mainRoot, repoId) {
+  const origin = readOrigin(mainRoot);
+  if (origin === null) {
+    if (repoId === undefined) {
+      unresolved("This repository has no origin remote and no explicit [collaboration] repo_id");
+    }
+    if (!SAFE_REPO_ID.test(repoId)) {
+      unresolved("The [collaboration] repo_id is not a safe lower-case identifier");
+    }
+    return { repoKey: `id:${repoId}`, dirs: ["_id", repoId], origin };
+  }
+  const { host, path } = splitOrigin(origin);
+  const segments = originPathSegments(path, host);
+  return { repoKey: [host, ...segments].join("/"), dirs: [host, ...segments], origin };
+}
+function encodeSegment(segment) {
+  const escaped = RESERVED_AUTHORITY_BASENAMES[segment.toLowerCase()] === true ? `%${segment.charCodeAt(0).toString(16).toUpperCase()}${segment.slice(1)}` : segment;
+  return escaped.replace(/[A-Z]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`);
+}
+function laneDbPath(home, dirs) {
+  return join22(home, ".mstar", "repos", ...dirs.map(encodeSegment), "collaboration.db");
+}
+function assertSelectionUnchanged2(context, location) {
+  const mainRoot = mainWorktreeRoot2(context.checkoutRoot ?? context.harnessDir);
+  if (mainRoot === null)
+    unresolved("Git could not name the main checkout that owns this harness");
+  if (resolveMode(readConfig(mainRoot).mode) !== location.mode) {
+    selectorStale(`The ${MSTARC_FILE2} collaboration mode changed while this mutation was being prepared (resolved ${location.mode})`);
+  }
+  if (readOrigin(mainRoot) === null) {
+    if (location.selection !== undefined)
+      selectorStale("an origin-less scope cannot hold a checked selector");
+    return;
+  }
+  const live = lookupSelector(mainRoot);
+  if (location.selection !== undefined) {
+    if (live !== location.selection.commit) {
+      selectorStale(`The origin's ${AUTHORITY_REF2} no longer names the checked commit ${location.selection.commit} ` + `(${live === null ? "the ref was deleted" : `it now names ${live}`})`);
+    }
+    return;
+  }
+  if (live === null) {
+    const seen = observedSelector(context);
+    if (seen !== null && seen.repoKey === location.repoKey) {
+      selectorStale(`This checkout observed selector ${seen.selectorCommit}` + `${seen.generation === undefined ? "" : ` (generation ${seen.generation})`}, but the origin now publishes no ${AUTHORITY_REF2}`, SELECTOR_OBSERVED_ABSENT_RECOVERY);
+    }
+    if (remoteBindingRecorded(context)) {
+      selectorStale(`This checkout is recorded as bound to a remote selector, but the origin publishes no ${AUTHORITY_REF2}`, SELECTOR_BINDING_ABSENT_RECOVERY);
+    }
+    return;
+  }
+  selectorStale(`The origin's ${AUTHORITY_REF2} now names ${live}, but this mutation was admitted under a confirmed absence of it`);
+}
+function resolveCollaborationLocation2(context, options = {}) {
+  const mainRoot = mainWorktreeRoot2(context.checkoutRoot ?? context.harnessDir);
+  if (mainRoot === null)
+    unresolved("Git could not name the main checkout that owns this harness");
+  const config = readConfig(mainRoot);
+  const identity = canonicalIdentity(mainRoot, config.repoId);
+  const mode = resolveMode(config.mode);
+  let selection;
+  if (identity.origin === null) {
+    if (mode === "remote") {
+      selectorUnavailable("This repository has no origin remote, so it cannot enroll in remote collaboration");
+    }
+  } else {
+    const published = resolvePublishedSelector(context, mainRoot, identity.repoKey, mode, config.mode);
+    if (mode === "remote") {
+      if (published === null)
+        selectorUnavailable(`The origin remote publishes no ${AUTHORITY_REF2}`);
+      selection = published;
+    } else if (published !== null) {
+      if (published.phase === "draining") {
+        selectorStale(`The origin publishes a draining ${AUTHORITY_REF2} for this repository, so no local or mirror authority is selected`);
+      }
+      selection = published;
+    }
+  }
+  const home = options.userHome ?? homedir();
+  return {
+    repoKey: identity.repoKey,
+    mode,
+    dbPath: laneDbPath(home, identity.dirs),
+    ...selection === undefined ? {} : { selection }
+  };
 }
 function messageOf(error) {
   return error instanceof Error ? error.message : String(error);
@@ -8200,10 +8239,10 @@ function assertPrivateStoreFile(dbPath) {
 function assertAdmittedTarget(dbPath) {
   assertPrivateStorePath(dbPath);
   assertRegularTarget(dbPath);
-  if (!existsSync2(dbPath))
+  if (!existsSync22(dbPath))
     return;
   assertPrivateStoreFile(dbPath);
-  const walSidecar = existsSync2(`${dbPath}-wal`);
+  const walSidecar = existsSync22(`${dbPath}-wal`);
   if (walSidecar || walShapedStoreFile2(dbPath)) {
     throw unreadable(dbPath, `it is a WAL-journal store (${walSidecar ? "a -wal sidecar is present" : "its header records WAL"}); the ` + `collaboration lane admits only a completed DELETE-journal store. Stop every writer and checkpoint or ` + `convert the database back to a rollback journal, or recover from a verified backup pair; no journal was ` + `repaired or created`);
   }
@@ -8515,7 +8554,7 @@ async function connectAt(dbPath, mode, timeout, options = {}) {
 async function openAdmission(location, requirement, expected, timeout, options = {}) {
   const dbPath = location.dbPath;
   assertAdmittedTarget(dbPath);
-  if (!existsSync2(dbPath))
+  if (!existsSync22(dbPath))
     throw notInitialized(dbPath);
   const db = await connectAt(dbPath, "read", timeout);
   try {
@@ -8732,7 +8771,7 @@ async function openCollaborationStore2(context, mode, expected) {
   assertStoreRuntimeSupported2();
   const location = resolveCollaborationLocation2(context);
   assertSelectedLane(context, location);
-  if (mode === "write" && existsSync2(location.dbPath)) {
+  if (mode === "write" && existsSync22(location.dbPath)) {
     try {
       accessSync(location.dbPath, constants.W_OK);
     } catch (error) {
@@ -8799,7 +8838,7 @@ async function withWriteLane(context, apply, expected, lane, admission = {}, hol
   const dbPath = location.dbPath;
   const timeout = busyTimeoutMs2();
   assertAdmittedTarget(dbPath);
-  if (!existsSync2(dbPath))
+  if (!existsSync22(dbPath))
     throw notInitialized(dbPath);
   const probe = await connectAt(dbPath, "read", timeout);
   try {
@@ -8813,7 +8852,7 @@ async function withWriteLane(context, apply, expected, lane, admission = {}, hol
   }
   const openedInode = lane === "remote-cache" ? laneInodeOf(dbPath) : null;
   const db = await connectAt(dbPath, "write", timeout, { noCreate: true, keepJournalMode: true }).catch((error) => {
-    if (!existsSync2(dbPath))
+    if (!existsSync22(dbPath))
       throw notInitialized(dbPath);
     throw error;
   });
@@ -8897,7 +8936,7 @@ function recoverySurfaceDb(db) {
     }
   };
 }
-var AUTHORITY_REF2 = "refs/heads/mstar-collaboration-authority", AUTHORITY_FILE2 = "authority.json", COLLABORATION_BINDING_FILE2 = "collaboration-binding.json", SELECTOR_OBSERVATION_FILE = "collaboration-selector-observation.json", CollaborationIdentityError2, SAFE_SEGMENT, SAFE_REPO_ID, DEFAULT_PORT, SAFE_HOST, SELECTOR_OBSERVED_ABSENT_RECOVERY, SELECTOR_BINDING_ABSENT_RECOVERY, LINEAR_ID, CANONICAL_SHA256, GIT_OBJECT_ID, RESERVED_AUTHORITY_BASENAMES, DEFAULT_BUSY_TIMEOUT_MS = 5000, RUNTIME_GLOBAL, MAX_BUSY_TIMEOUT_MS = 2147483647, DATABASE_HEADER_BYTES = 100, SQLITE_FORMAT_MAGIC = "SQLite format 3\x00", WAL_FILE_FORMAT_VERSION = 2, SCHEMA_VERSION_TABLE_SQL2, EXECUTION_BASE_SCHEMA_SQL2 = `
+var DEFAULT_BUSY_TIMEOUT_MS = 5000, RUNTIME_GLOBAL, MAX_BUSY_TIMEOUT_MS = 2147483647, DATABASE_HEADER_BYTES = 100, SQLITE_FORMAT_MAGIC = "SQLite format 3\x00", WAL_FILE_FORMAT_VERSION = 2, SCHEMA_VERSION_TABLE_SQL2, EXECUTION_BASE_SCHEMA_SQL2 = `
 create table store_meta(
   id integer primary key check (id = 1),
   store_id text not null,
@@ -9140,7 +9179,7 @@ insert into execution_meta(id, protocol_version, authority_state, revision, root
 values (1, 1, 'legacy', 1, strftime('%Y-%m-%dT%H:%M:%fZ','now'));
 insert into projection_meta(id, generation, format_version, source_set_hash, built_at, checked_at, freshness, last_error_json)
 values (1, null, 1, null, null, strftime('%Y-%m-%dT%H:%M:%fZ','now'), 'unavailable', null);
-`, MIGRATIONS2, EXECUTION_TABLE_NAMES, OTHER_GENERATION_RECOVERY, COLLABORATION_HELD_TABLES, READ_OPEN_ATTEMPTS2 = 5, READ_OPEN_BACKOFF_MS2 = 5, dshTransactions, COLLABORATION_SCHEMA_SQL = `
+`, MIGRATIONS2, EXECUTION_TABLE_NAMES, OTHER_GENERATION_RECOVERY, COLLABORATION_HELD_TABLES, READ_OPEN_ATTEMPTS2 = 5, READ_OPEN_BACKOFF_MS2 = 5, dshTransactions, AUTHORITY_REF2 = "refs/heads/mstar-collaboration-authority", AUTHORITY_FILE2 = "authority.json", COLLABORATION_BINDING_FILE2 = "collaboration-binding.json", SELECTOR_OBSERVATION_FILE = "collaboration-selector-observation.json", CollaborationIdentityError2, SAFE_SEGMENT, SAFE_REPO_ID, DEFAULT_PORT, SAFE_HOST, SELECTOR_OBSERVED_ABSENT_RECOVERY, SELECTOR_BINDING_ABSENT_RECOVERY, LINEAR_ID, CANONICAL_SHA256, GIT_OBJECT_ID, RESERVED_AUTHORITY_BASENAMES, COLLABORATION_SCHEMA_SQL = `
 create table collaboration_meta(
   id integer primary key check (id = 1),
   repository_key text not null,
@@ -9945,31 +9984,8 @@ update remote_observations
       code = 'remote.reobserve-required', snapshot_json = null
   where snapshot_json is not null;
 `, COLLABORATION_CATALOG_FREE_SCHEMA, COLLABORATION_MIGRATIONS2, COLLABORATION_REMOTE_TABLES, COLLABORATION_OUTBOX_TABLES, COLLABORATION_V7_TABLES, COLLABORATION_CATALOG_TABLES, COLLABORATION_V8_TABLES, COLLABORATION_TABLES, COLLABORATION_V1_COLUMNS2, COLLABORATION_COLUMNS2, COLLABORATION_V2_COLUMNS, COLLABORATION_OUTBOX_COLUMNS, COLLABORATION_MOVE_COLUMNS, COLLABORATION_ROUTE_COLUMNS, COLLABORATION_V3_COLUMNS, COLLABORATION_V4_COLUMNS, COLLABORATION_V5_ROUTE_COLUMNS, COLLABORATION_V6_COLUMNS, COLLABORATION_V7_COLUMNS, COLLABORATION_V8_COLUMNS, COLLABORATION_V9_COLUMNS, COLLABORATION_V10_COLUMNS, COLLABORATION_CURRENT_COLUMNS2, COLLABORATION_KEY_LAYOUT_V2, COLLABORATION_KEY_LAYOUT_OUTBOX, COLLABORATION_KEY_LAYOUT, COLLABORATION_KEY_LAYOUT_MOVE, COLLABORATION_KEY_LAYOUT_ROUTE, COLLABORATION_KEY_LAYOUT_CURRENT, COLLABORATION_KEY_LAYOUT_PROJECTS, COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS, COLLABORATION_KEY_LAYOUT_CATALOG_HOME, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH, COLLABORATION_MOVE_TABLES, COLLABORATION_V6_TABLES, COLLABORATION_V3_TABLES, COLLABORATION_V2_TABLES, COLLABORATION_V1_TABLES, COLLABORATION_CUTOVER_TABLES2, COLLABORATION_SOURCE_DROP_TABLES2, PASS_THROUGH_STORE_CODES, TRANSACTION_CONTROL_KEYWORDS, CARRIED_BINDING_COLUMNS, CARRIED_INTENT_COLUMNS, REMOTE_CACHE_REBUILD_ROUTE2, SELECTOR_COMMIT, REMOTE_CACHE_RECOVERY_TABLES, RECOVERY_FORBIDDEN_FORM, RECOVERY_FORBIDDEN_REPLACE;
-var init_index_vqke2236 = __esm(() => {
-  init_index_skxge26q();
-  CollaborationIdentityError2 = class CollaborationIdentityError2 extends Error {
-    code;
-    constructor(code, message) {
-      super(`[${code}] ${message}`);
-      this.name = "CollaborationIdentityError";
-      this.code = code;
-    }
-  };
-  SAFE_SEGMENT = /^[A-Za-z0-9._+-]+$/;
-  SAFE_REPO_ID = /^[a-z0-9][a-z0-9._-]{0,127}$/;
-  DEFAULT_PORT = { "https:": "443", "http:": "80", "ssh:": "22" };
-  SAFE_HOST = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?))*$/;
-  SELECTOR_OBSERVED_ABSENT_RECOVERY = `Re-publish the reviewed ${AUTHORITY_REF2} at the canonical origin, then re-run; this checkout keeps the observation ` + `it recorded, so a mode change alone does not clear the fence and the reviewed and observe verbs cannot bind a ref ` + `the origin does not publish`;
-  SELECTOR_BINDING_ABSENT_RECOVERY = `Re-publish the reviewed ${AUTHORITY_REF2} at the canonical origin, then re-run; this checkout's recorded remote ` + `binding keeps the fence, so a mode change alone does not clear it and the reviewed and observe verbs cannot bind ` + `a ref the origin does not publish`;
-  LINEAR_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-  CANONICAL_SHA256 = /^[0-9a-f]{64}$/;
-  GIT_OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-  RESERVED_AUTHORITY_BASENAMES = {
-    "collaboration.db": true,
-    "collaboration.db-wal": true,
-    "collaboration.db-shm": true,
-    "collaboration.db-journal": true
-  };
+var init_index_99ykz830 = __esm(() => {
+  init_index_0fx38hf8();
   RUNTIME_GLOBAL = globalThis;
   SCHEMA_VERSION_TABLE_SQL2 = "create table schema_version(" + "version integer primary key," + "name text not null unique," + "checksum text not null," + "applied_at text not null)";
   MIGRATIONS2 = [
@@ -10000,6 +10016,29 @@ var init_index_vqke2236 = __esm(() => {
     "project_milestones"
   ];
   dshTransactions = new Set;
+  CollaborationIdentityError2 = class CollaborationIdentityError2 extends Error {
+    code;
+    constructor(code, message) {
+      super(`[${code}] ${message}`);
+      this.name = "CollaborationIdentityError";
+      this.code = code;
+    }
+  };
+  SAFE_SEGMENT = /^[A-Za-z0-9._+-]+$/;
+  SAFE_REPO_ID = /^[a-z0-9][a-z0-9._-]{0,127}$/;
+  DEFAULT_PORT = { "https:": "443", "http:": "80", "ssh:": "22" };
+  SAFE_HOST = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?))*$/;
+  SELECTOR_OBSERVED_ABSENT_RECOVERY = `Re-publish the reviewed ${AUTHORITY_REF2} at the canonical origin, then re-run; this checkout keeps the observation ` + `it recorded, so a mode change alone does not clear the fence and the reviewed and observe verbs cannot bind a ref ` + `the origin does not publish`;
+  SELECTOR_BINDING_ABSENT_RECOVERY = `Re-publish the reviewed ${AUTHORITY_REF2} at the canonical origin, then re-run; this checkout's recorded remote ` + `binding keeps the fence, so a mode change alone does not clear it and the reviewed and observe verbs cannot bind ` + `a ref the origin does not publish`;
+  LINEAR_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  CANONICAL_SHA256 = /^[0-9a-f]{64}$/;
+  GIT_OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+  RESERVED_AUTHORITY_BASENAMES = {
+    "collaboration.db": true,
+    "collaboration.db-wal": true,
+    "collaboration.db-shm": true,
+    "collaboration.db-journal": true
+  };
   COLLABORATION_SCHEMA = { version: 1, name: "collaboration-core", sql: COLLABORATION_SCHEMA_SQL };
   ISSUE_COLUMN_LIST = "id, project_id, title, kind, severity, disposition, impact, acceptance, owner, registered_at, closed_at, " + "closure_note, created_at, updated_at, revision, provider, external_id, url, identity_key, milestone_id";
   COLLABORATION_REMOTE_SCHEMA = {
@@ -10752,7 +10791,7 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
   RECOVERY_FORBIDDEN_REPLACE = /(?:^|;)\s*replace\s+into\b/;
 });
 
-// packages/engine/dist/chunks/index-26gcm4bq.js
+// packages/engine/dist/chunks/index-h0ancqbs.js
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 function corruptExecution(detail) {
   return new StoreError2("store.corrupt", `${detail}; the execution authority cannot be verified`);
@@ -10871,9 +10910,9 @@ function createUnitOfWork2() {
   };
 }
 var ownedTransactions, unitOfWork2, STORED_COMPOSITE_KINDS;
-var init_index_26gcm4bq = __esm(() => {
-  init_index_skxge26q();
-  init_index_vqke2236();
+var init_index_h0ancqbs = __esm(() => {
+  init_index_0fx38hf8();
+  init_index_99ykz830();
   ownedTransactions = new AsyncLocalStorage2;
   unitOfWork2 = createUnitOfWork2();
   STORED_COMPOSITE_KINDS = new Set([
@@ -10888,38 +10927,16 @@ var init_index_26gcm4bq = __esm(() => {
 // packages/engine/dist/chunks/index-z69hq3wn.js
 var init_index_z69hq3wn = () => {};
 
-// packages/engine/dist/chunks/index-256pct20.js
-var IMPORTED_RECORD_FIELDS, IMPORTED_RECORD_KEYS, gitObjectId, providerId2, rfc3339, sha256Digest, issueRef, providerScope, providerIssueIdentity, scopeCapabilities, scopeOutcome2, scopeCheck2, mstarSubjectFields, occurrenceRecord, closureEvidence, importedRecordSpellings, importedRecord2, transitionRecord, relationRecord, provenanceKinds2, provenanceRecord2, projectMoveRecord, subjectHistory, issueSubject, portableSubject, remoteIssue2, milestoneDocument, projectIdentityDocument, projectDocument, snapshotProjectDocument, remoteSnapshotSchema2, frozenEvent2, remoteBindDocumentSchema2, remoteObserveDocumentSchema2, remoteAdoptionDocumentSchema2, confirmedOutcome, unconfirmedOutcome, conflictOutcome, notSentOutcome, receiptEnvelopeFields, remoteReceiptDocumentSchema2, remoteReconcileDocumentSchema2, migrationIssueDocument, remoteMigrationManifestSchema2, remoteBatchReceiptDocumentSchema2, remoteResolutionDocumentSchema2, remoteForkObservationDocumentSchema2, moveHandoffDocumentSchema2, TERMINAL, INSTANT_SECONDS_END;
-var init_index_256pct20 = __esm(() => {
-  init_index_skxge26q();
-  init_index_vqke2236();
-  init_index_26gcm4bq();
+// packages/engine/dist/chunks/index-9wp9bejh.js
+var gitObjectId, rfc3339, providerScope, providerIssueIdentity, scopeCapabilities, scopeOutcome, scopeCheck, mstarSubjectFields, occurrenceRecord, closureEvidence, importedRecordSpellings, importedRecord, transitionRecord, relationRecord, provenanceKinds, provenanceRecord, projectMoveRecord, subjectHistory, issueSubject, portableSubject, remoteIssue, milestoneDocument, projectIdentityDocument, projectDocument, snapshotProjectDocument, remoteSnapshotSchema2, frozenEvent, remoteBindDocumentSchema2, remoteObserveDocumentSchema2, remoteAdoptionDocumentSchema2, confirmedOutcome, unconfirmedOutcome, conflictOutcome, notSentOutcome, receiptEnvelopeFields, remoteReceiptDocumentSchema2, remoteReconcileDocumentSchema2, migrationIssueDocument, remoteMigrationManifestSchema2, remoteBatchReceiptDocumentSchema2, remoteResolutionDocumentSchema2, remoteForkObservationDocumentSchema2, IMPORTED_RECORD_FIELDS, IMPORTED_RECORD_KEYS, TERMINAL, INSTANT_SECONDS_END;
+var init_index_9wp9bejh = __esm(() => {
+  init_index_0fx38hf8();
+  init_index_1j4nbb2t();
+  init_index_99ykz830();
+  init_index_h0ancqbs();
   init_index_z69hq3wn();
-  IMPORTED_RECORD_FIELDS = [
-    ["legacyId", "id"],
-    ["title", "title"],
-    ["severity", "severity"],
-    ["source", "source"],
-    ["scope", "scope"],
-    ["decision", "decision"],
-    ["owner", "owner"],
-    ["target", "target"],
-    ["tracking", "tracking"],
-    ["detailDoc", "detail_doc"],
-    ["lifecycle", "lifecycle"],
-    ["closedAt", "closed_at"],
-    ["closureNote", "closure_note"],
-    ["closureEvidence", "closure_evidence"],
-    ["supersededBy", "superseded_by"],
-    ["sourcePlan", "source_plan"],
-    ["registeredAt", "registered_at"]
-  ];
-  IMPORTED_RECORD_KEYS = new Set(IMPORTED_RECORD_FIELDS.flatMap(([portable, legacy]) => [portable, legacy]));
   gitObjectId = string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, "a Git object id");
-  providerId2 = string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a lowercase UUID");
   rfc3339 = string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/, "a UTC RFC 3339 instant");
-  sha256Digest = string().regex(/^[0-9a-f]{64}$/, "a canonical lowercase SHA-256 digest");
-  issueRef = string().regex(/^mstar:issue:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a portable mstar:issue:<uuid> reference");
   providerScope = object({
     provider: literal("linear"),
     workspaceId: providerId2,
@@ -10934,7 +10951,7 @@ var init_index_256pct20 = __esm(() => {
     fieldFidelity: boolean(),
     privateAudience: boolean()
   }).strict();
-  scopeOutcome2 = union([
+  scopeOutcome = union([
     object({
       kind: literal("verified"),
       readerId: string(),
@@ -10943,12 +10960,12 @@ var init_index_256pct20 = __esm(() => {
     }).strict(),
     object({ kind: _enum(["unavailable", "scope-mismatch", "denied", "revoked", "unsafe-fidelity"]) }).strict()
   ]);
-  scopeCheck2 = object({
+  scopeCheck = object({
     projectId: string(),
     scope: providerScope,
     journalIssueId: providerId2,
     checkedAt: rfc3339,
-    outcome: scopeOutcome2
+    outcome: scopeOutcome
   }).strict();
   mstarSubjectFields = object({
     title: string(),
@@ -11014,7 +11031,7 @@ var init_index_256pct20 = __esm(() => {
     "registeredAt",
     "registered_at"
   ];
-  importedRecord2 = object(Object.fromEntries(importedRecordSpellings.map((key) => [key, string().nullish()]))).strict().refine((record) => Object.keys(record).length > 0, "must carry the imported record's business fields").describe("the reviewed portable legacy register row: one spelling per field, and at least one field");
+  importedRecord = object(Object.fromEntries(importedRecordSpellings.map((key) => [key, string().nullish()]))).strict().refine((record) => Object.keys(record).length > 0, "must carry the imported record's business fields").describe("the reviewed portable legacy register row: one spelling per field, and at least one field");
   transitionRecord = object({
     eventId: providerId2.describe("the history row's stable event UUID"),
     fromDisposition: _enum(ISSUE_DISPOSITIONS2),
@@ -11023,29 +11040,29 @@ var init_index_256pct20 = __esm(() => {
     occurredAt: rfc3339.nullish(),
     recordedAt: rfc3339,
     reason: string(),
-    evidence: union([closureEvidence, importedRecord2]).describe("the closure document normally; the reviewed legacy register row when imported is true"),
+    evidence: union([closureEvidence, importedRecord]).describe("the closure document normally; the reviewed legacy register row when imported is true"),
     issueRevision: number().int().nonnegative(),
     imported: boolean()
-  }).strict().refine((row) => (row.imported ? importedRecord2 : closureEvidence).safeParse(row.evidence).success, {
+  }).strict().refine((row) => (row.imported ? importedRecord : closureEvidence).safeParse(row.evidence).success, {
     path: ["evidence"],
     message: "must be the closure document, or the reviewed legacy register row with at least one business field when imported is true"
   });
   relationRecord = object({
     relation: _enum(ISSUE_RELATIONS2),
-    target: issueRef
+    target: issueRef2
   }).strict();
-  provenanceKinds2 = [...ISSUE_PROVENANCE_KINDS2, "capture", "migration"];
-  provenanceRecord2 = object({
+  provenanceKinds = [...ISSUE_PROVENANCE_KINDS2, "capture", "migration"];
+  provenanceRecord = object({
     eventId: providerId2.describe("the history row's stable event UUID"),
-    kind: _enum(provenanceKinds2),
+    kind: _enum(provenanceKinds),
     target: string(),
-    sourceHash: sha256Digest,
+    sourceHash: sha256Digest2,
     origin: _enum(["scoped", "unscoped"]),
     legacyProject: string().nullish(),
     legacyBucket: string().nullish(),
     legacyEntryId: string().nullish(),
     legacyJson: string().nullish().describe("the legacy row's JSON text; mutually exclusive with legacyRecord"),
-    legacyRecord: importedRecord2.nullish(),
+    legacyRecord: importedRecord.nullish(),
     importedAt: rfc3339.nullish()
   }).strict();
   projectMoveRecord = object({
@@ -11062,12 +11079,12 @@ var init_index_256pct20 = __esm(() => {
     occurrences: array(occurrenceRecord),
     transitions: array(transitionRecord),
     relations: array(relationRecord),
-    provenance: array(provenanceRecord2),
+    provenance: array(provenanceRecord),
     projectMoves: array(projectMoveRecord)
   };
   issueSubject = object({ fields: mstarSubjectFields, ...subjectHistory }).strict();
-  portableSubject = object({ issueRef, head: array(sha256Digest), fields: mstarSubjectFields, ...subjectHistory }).strict().describe("the complete portable subject the snapshot carries");
-  remoteIssue2 = object({
+  portableSubject = object({ issueRef: issueRef2, head: array(sha256Digest2), fields: mstarSubjectFields, ...subjectHistory }).strict().describe("the complete portable subject the snapshot carries");
+  remoteIssue = object({
     identity: providerIssueIdentity,
     nativeTitle: string(),
     nativeStatus: string(),
@@ -11105,20 +11122,20 @@ var init_index_256pct20 = __esm(() => {
         code: string()
       }).strict()
     ]),
-    project: snapshotProjectDocument.extend({ head: array(sha256Digest).nullable(), binding: providerScope }).strict(),
-    issues: array(remoteIssue2)
+    project: snapshotProjectDocument.extend({ head: array(sha256Digest2).nullable(), binding: providerScope }).strict(),
+    issues: array(remoteIssue)
   }).strict();
-  frozenEvent2 = object({
+  frozenEvent = object({
     version: literal(1),
     repoKey: string(),
     projectId: string(),
     operationId: providerId2,
-    parents: array(sha256Digest).describe("sorted unique content digests of the heads this event replaces"),
+    parents: array(sha256Digest2).describe("sorted unique content digests of the heads this event replaces"),
     change: union([
       object({ kind: literal("project-replace"), project: projectDocument }).strict(),
       object({
         kind: _enum(["issue-create", "issue-adopt", "issue-replace"]),
-        issueRef,
+        issueRef: issueRef2,
         mstar: issueSubject
       }).strict()
     ])
@@ -11127,13 +11144,13 @@ var init_index_256pct20 = __esm(() => {
     version: literal(1),
     selectorCommit: gitObjectId,
     generation: number().int().positive(),
-    checks: array(scopeCheck2)
+    checks: array(scopeCheck)
   }).strict();
   remoteObserveDocumentSchema2 = object({
     version: literal(1),
     selectorCommit: gitObjectId,
     generation: number().int().positive(),
-    check: scopeCheck2,
+    check: scopeCheck,
     expectRevision: number().int().nonnegative(),
     snapshot: remoteSnapshotSchema2.nullable()
   }).strict();
@@ -11161,16 +11178,16 @@ var init_index_256pct20 = __esm(() => {
     object({
       version: literal(1),
       kind: literal("retain"),
-      sourceIssue: object({ issueRef, fields: mstarSubjectFields, ...subjectHistory }).strict().describe("the reviewed complete MStar subject (no head: that is an event-chain fact)")
+      sourceIssue: object({ issueRef: issueRef2, fields: mstarSubjectFields, ...subjectHistory }).strict().describe("the reviewed complete MStar subject (no head: that is an event-chain fact)")
     }).strict()
   ]);
-  confirmedOutcome = object({ kind: literal("confirmed"), identity: providerIssueIdentity, recordId: providerId2, event: frozenEvent2 }).strict();
+  confirmedOutcome = object({ kind: literal("confirmed"), identity: providerIssueIdentity, recordId: providerId2, event: frozenEvent }).strict();
   unconfirmedOutcome = object({ kind: literal("unconfirmed"), reason: _enum(["no-response", "not-found", "ambiguous", "provider-unavailable"]) }).strict();
   conflictOutcome = object({
     kind: literal("conflict"),
-    expectedHeads: array(sha256Digest),
-    observedHeads: array(sha256Digest),
-    observedRecords: array(object({ identity: providerIssueIdentity, recordId: providerId2, event: frozenEvent2 }).strict())
+    expectedHeads: array(sha256Digest2),
+    observedHeads: array(sha256Digest2),
+    observedRecords: array(object({ identity: providerIssueIdentity, recordId: providerId2, event: frozenEvent }).strict())
   }).strict();
   notSentOutcome = object({ kind: literal("not-sent"), code: string() }).strict();
   receiptEnvelopeFields = {
@@ -11180,7 +11197,7 @@ var init_index_256pct20 = __esm(() => {
     projectId: string(),
     operationId: providerId2,
     attemptId: providerId2,
-    requestHash: sha256Digest,
+    requestHash: sha256Digest2,
     observedAt: rfc3339
   };
   remoteReceiptDocumentSchema2 = object({
@@ -11191,7 +11208,7 @@ var init_index_256pct20 = __esm(() => {
     ...receiptEnvelopeFields,
     outcome: union([confirmedOutcome, unconfirmedOutcome, conflictOutcome])
   }).strict();
-  migrationIssueDocument = object({ issueRef, fields: mstarSubjectFields, ...subjectHistory }).strict().describe("one issue as the provider journal carries it: identity, preserved fields and all five history members");
+  migrationIssueDocument = object({ issueRef: issueRef2, fields: mstarSubjectFields, ...subjectHistory }).strict().describe("one issue as the provider journal carries it: identity, preserved fields and all five history members");
   remoteMigrationManifestSchema2 = object({
     version: literal(1),
     migrationId: providerId2,
@@ -11215,7 +11232,7 @@ var init_index_256pct20 = __esm(() => {
     operationId: providerId2,
     operator: string(),
     reason: string(),
-    event: frozenEvent2.describe("the replacement event in the frozen event's own shape, with a NEW operation id and parents citing every fork head")
+    event: frozenEvent.describe("the replacement event in the frozen event's own shape, with a NEW operation id and parents citing every fork head")
   }).strict();
   remoteForkObservationDocumentSchema2 = object({
     version: literal(1),
@@ -11225,47 +11242,37 @@ var init_index_256pct20 = __esm(() => {
     conflictOperationId: providerId2,
     asOf: rfc3339,
     coverage: literal("complete"),
-    heads: array(object({ recordId: providerId2, issueRef, head: sha256Digest }).strict()).min(1)
+    heads: array(object({ recordId: providerId2, issueRef: issueRef2, head: sha256Digest2 }).strict()).min(1)
   }).strict();
-  moveHandoffDocumentSchema2 = object({
-    version: literal(1),
-    phase: _enum(["request", "staged", "switch", "admission"]),
-    route: _enum(["local-local", "local-remote", "remote-local", "remote-unknown"]),
-    operationId: providerId2,
-    issueRef,
-    sourceAuthority: string(),
-    destinationAuthority: string(),
-    destinationProject: string(),
-    actor: string(),
-    reason: string(),
-    payloadJson: string(),
-    payloadDigest: sha256Digest,
-    stagedCounts: string(),
-    sourceStoreId: string(),
-    sourceEpoch: number().int().positive(),
-    sourceIssueId: string().nullable(),
-    destinationIssueId: providerId2.nullable(),
-    confirmation: object({
-      operationId: providerId2,
-      providerIssueId: providerId2,
-      counts: object({
-        occurrences: number().int().nonnegative(),
-        issueTransitions: number().int().nonnegative(),
-        provenance: number().int().nonnegative(),
-        relations: number().int().nonnegative(),
-        issueProjectMoves: number().int().nonnegative()
-      }).strict()
-    }).strict().nullable()
-  }).strict();
+  IMPORTED_RECORD_FIELDS = [
+    ["legacyId", "id"],
+    ["title", "title"],
+    ["severity", "severity"],
+    ["source", "source"],
+    ["scope", "scope"],
+    ["decision", "decision"],
+    ["owner", "owner"],
+    ["target", "target"],
+    ["tracking", "tracking"],
+    ["detailDoc", "detail_doc"],
+    ["lifecycle", "lifecycle"],
+    ["closedAt", "closed_at"],
+    ["closureNote", "closure_note"],
+    ["closureEvidence", "closure_evidence"],
+    ["supersededBy", "superseded_by"],
+    ["sourcePlan", "source_plan"],
+    ["registeredAt", "registered_at"]
+  ];
+  IMPORTED_RECORD_KEYS = new Set(IMPORTED_RECORD_FIELDS.flatMap(([portable, legacy]) => [portable, legacy]));
   TERMINAL = new Set(["resolved", "waived", "duplicate", "superseded", "obsolete"]);
   INSTANT_SECONDS_END = "YYYY-MM-DDTHH:MM:SS".length;
 });
 
-// packages/engine/dist/chunks/index-vm1b6a20.js
+// packages/engine/dist/chunks/index-7xynkt4n.js
 var DISPOSITIONS, ISSUE_KIND_MAP, ISSUE_SEVERITY_MAP, TERMINAL2, OTHER_RETIRED_DISPOSITION_SQL;
-var init_index_vm1b6a20 = __esm(() => {
-  init_index_skxge26q();
-  init_index_vqke2236();
+var init_index_7xynkt4n = __esm(() => {
+  init_index_0fx38hf8();
+  init_index_99ykz830();
   init_index_z69hq3wn();
   DISPOSITIONS = vocabularyMap2(ISSUE_DISPOSITIONS2);
   ISSUE_KIND_MAP = vocabularyMap2(ISSUE_KINDS2);
@@ -11274,84 +11281,63 @@ var init_index_vm1b6a20 = __esm(() => {
   OTHER_RETIRED_DISPOSITION_SQL = TERMINAL_DISPOSITIONS2.filter((value) => value !== "resolved").map((value) => `'${value}'`).join(",");
 });
 
-// packages/engine/dist/chunks/index-r960srrj.js
-var init_index_r960srrj = __esm(() => {
-  init_index_skxge26q();
-  init_index_vqke2236();
-  init_index_26gcm4bq();
-  init_index_256pct20();
-  init_index_vm1b6a20();
+// packages/engine/dist/chunks/index-gmqgdfhj.js
+var init_index_gmqgdfhj = __esm(() => {
+  init_index_0fx38hf8();
+  init_index_99ykz830();
+  init_index_h0ancqbs();
+  init_index_9wp9bejh();
+  init_index_7xynkt4n();
   init_index_z69hq3wn();
 });
 
 // hooks/src/mstar-write-gate.ts
-import { readFileSync as readFileSync5, statSync as statSync5, writeSync } from "node:fs";
-import { dirname as dirname8, isAbsolute as isAbsolute5, join as join8, relative as relative5, resolve as resolve8 } from "node:path";
+import { readFileSync as readFileSync6, statSync as statSync5, writeSync } from "node:fs";
+import { dirname as dirname9, isAbsolute as isAbsolute4, join as join8, relative as relative5, resolve as resolve8 } from "node:path";
 
 // packages/engine/dist/kernel/index.js
-init_index_skxge26q();
+init_index_0fx38hf8();
+init_index_1j4nbb2t();
 
-// packages/engine/dist/chunks/index-jrvx9w83.js
-init_index_skxge26q();
+// packages/engine/dist/chunks/index-1k7798vx.js
+init_index_0fx38hf8();
 var MAX_DOCUMENT_BYTES2 = 1024 * 1024;
 var NO_PATHS = new Set;
 
 // packages/engine/dist/kernel/index.js
-init_index_vqke2236();
-init_index_26gcm4bq();
+init_index_99ykz830();
+init_index_h0ancqbs();
 
-// packages/engine/dist/chunks/index-he4vbqrp.js
-init_index_skxge26q();
+// packages/engine/dist/chunks/index-hbb63gmv.js
+init_index_0fx38hf8();
 
-// packages/engine/dist/chunks/index-0ksn6vzk.js
-init_index_skxge26q();
+// packages/engine/dist/chunks/index-qrt2vwh4.js
+init_index_0fx38hf8();
 
-// packages/engine/dist/chunks/index-5d76jp9q.js
-init_index_skxge26q();
-init_index_vqke2236();
+// packages/engine/dist/chunks/index-vy32vn1q.js
+init_index_0fx38hf8();
+init_index_99ykz830();
 
-// packages/engine/dist/chunks/index-d5kzpjep.js
-init_index_skxge26q();
+// packages/engine/dist/chunks/index-34fmjjgg.js
+init_index_0fx38hf8();
+
+// packages/engine/dist/chunks/index-ete0ee2j.js
+init_index_0fx38hf8();
 
 // packages/engine/dist/kernel/index.js
 init_index_z69hq3wn();
 
-// packages/engine/dist/chunks/index-ewphyzzz.js
-init_index_skxge26q();
-
 // packages/engine/dist/domains/workflow/index.js
-init_index_skxge26q();
+init_index_0fx38hf8();
 
-// packages/engine/dist/chunks/index-fr6mh2q7.js
-init_index_skxge26q();
-init_index_vqke2236();
-init_index_26gcm4bq();
-import { existsSync as existsSync32, readFileSync as readFileSync23, readdirSync, realpathSync as realpathSync22 } from "node:fs";
-import { dirname as dirname23, join as join33, resolve as resolve33, sep as sep3 } from "node:path";
-import { basename as basename23, isAbsolute as isAbsolute4, join as join42, relative as relative22, resolve as resolve42, sep as sep4 } from "node:path";
-var COMMIT_BOUNDARY_MAX_MATRIX = 1500;
-var COMMIT_BOUNDARY_MAX_BUFFER = 64 * 1024;
-var COMMIT_ID_LINE_BYTES = 65;
-var COMMIT_BOUNDARY_GIT_BUFFER = (COMMIT_BOUNDARY_MAX_MATRIX + 1) * COMMIT_ID_LINE_BYTES + 1024;
-var DISCOVERED_LOCAL_GIT_ENV = [
-  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-  "GIT_CONFIG",
-  "GIT_CONFIG_PARAMETERS",
-  "GIT_CONFIG_COUNT",
-  "GIT_OBJECT_DIRECTORY",
-  "GIT_DIR",
-  "GIT_WORK_TREE",
-  "GIT_IMPLICIT_WORK_TREE",
-  "GIT_GRAFT_FILE",
-  "GIT_INDEX_FILE",
-  "GIT_NO_REPLACE_OBJECTS",
-  "GIT_REPLACE_REF_BASE",
-  "GIT_PREFIX",
-  "GIT_SHALLOW_FILE",
-  "GIT_COMMON_DIR"
-];
-var REPOSITORY_LOCAL_GIT_ENV = [...DISCOVERED_LOCAL_GIT_ENV, "GIT_NAMESPACE"];
-function violation2(severity, code, message, fix) {
+// packages/engine/dist/chunks/index-1x5faqry.js
+init_index_0fx38hf8();
+init_index_99ykz830();
+init_index_h0ancqbs();
+import { existsSync as existsSync4, readFileSync as readFileSync5, readdirSync, realpathSync } from "node:fs";
+import { dirname as dirname7, join as join7, resolve as resolve7, sep as sep3 } from "node:path";
+import { basename as basename6, isAbsolute as isAbsolute22, join as join33, relative as relative4, resolve as resolve23, sep as sep32 } from "node:path";
+function violation(severity, code, message, fix) {
   return { ok: false, severity, code, message, fix };
 }
 var DATE_RE2 = /^\d{4}-\d{2}-\d{2}$/;
@@ -11361,18 +11347,18 @@ function validateStatusV22(docOrPath, opts = {}) {
   if (typeof docOrPath === "string") {
     try {
       doc = readJson2(docOrPath);
-      harnessDir = dirname23(resolve33(docOrPath));
+      harnessDir = dirname7(resolve7(docOrPath));
     } catch (error) {
       return {
         ok: false,
-        violations: [violation2("high", "status.invalid-json", error.message)]
+        violations: [violation("high", "status.invalid-json", error.message)]
       };
     }
   } else {
     doc = docOrPath;
   }
   if (!isPlainObject2(doc)) {
-    return { ok: false, violations: [violation2("high", "status.invalid-doc", "status document must be an object")] };
+    return { ok: false, violations: [violation("high", "status.invalid-doc", "status document must be an object")] };
   }
   const harnessArg = harnessDir === undefined ? "<control-root>" : `'${harnessDir.replace(/'/g, "'\\''")}'`;
   const discardLegacy = `mstar store init --discard-legacy --harness ${harnessArg}`;
@@ -11381,7 +11367,7 @@ function validateStatusV22(docOrPath, opts = {}) {
     return {
       ok: false,
       violations: [
-        violation2("high", "status.migration-required", `status.json schema version 2 required — got ${JSON.stringify(doc.version)} (v1 or unknown version); retire execution-only history directly with \`${discardLegacy}\` (it publishes a fresh collaboration lane); inputs that also hold a project register or an iterations README are collaboration-bearing and need the reviewed register migration first: ` + registerLadder + `, then \`${discardLegacy}\``, `run ` + registerLadder + `then \`${discardLegacy}\` when a project register or an iterations README is present; execution-only history is retired directly by \`${discardLegacy}\` and needs no migration`)
+        violation("high", "status.migration-required", `status.json schema version 2 required — got ${JSON.stringify(doc.version)} (v1 or unknown version); retire execution-only history directly with \`${discardLegacy}\` (it publishes a fresh collaboration lane); inputs that also hold a project register or an iterations README are collaboration-bearing and need the reviewed register migration first: ` + registerLadder + `, then \`${discardLegacy}\``, `run ` + registerLadder + `then \`${discardLegacy}\` when a project register or an iterations README is present; execution-only history is retired directly by \`${discardLegacy}\` and needs no migration`)
       ]
     };
   }
@@ -11389,7 +11375,7 @@ function validateStatusV22(docOrPath, opts = {}) {
     return {
       ok: false,
       violations: [
-        violation2("high", "status.migration-required", `v1-shaped status.json (root plans[]) is not a v2 document — retire execution-only history directly with \`${discardLegacy}\` (it publishes a fresh collaboration lane); inputs that also hold a project register or an iterations README are collaboration-bearing and need the reviewed register migration first: ` + registerLadder + `, then \`${discardLegacy}\``, `run ` + registerLadder + `then \`${discardLegacy}\` when a project register or an iterations README is present; execution-only history is retired directly by \`${discardLegacy}\` and needs no migration`)
+        violation("high", "status.migration-required", `v1-shaped status.json (root plans[]) is not a v2 document — retire execution-only history directly with \`${discardLegacy}\` (it publishes a fresh collaboration lane); inputs that also hold a project register or an iterations README are collaboration-bearing and need the reviewed register migration first: ` + registerLadder + `, then \`${discardLegacy}\``, `run ` + registerLadder + `then \`${discardLegacy}\` when a project register or an iterations README is present; execution-only history is retired directly by \`${discardLegacy}\` and needs no migration`)
       ]
     };
   }
@@ -11397,27 +11383,27 @@ function validateStatusV22(docOrPath, opts = {}) {
     return {
       ok: false,
       violations: [
-        violation2("high", "status.migration-required", `v1-shaped status.json (root residual_findings) is not a v2 document — retire execution-only history directly with \`${discardLegacy}\` (it publishes a fresh collaboration lane); inputs that also hold a project register or an iterations README are collaboration-bearing and need the reviewed register migration first: ` + registerLadder + `, then \`${discardLegacy}\``, `run ` + registerLadder + `then \`${discardLegacy}\` when a project register or an iterations README is present; execution-only history is retired directly by \`${discardLegacy}\` and needs no migration`)
+        violation("high", "status.migration-required", `v1-shaped status.json (root residual_findings) is not a v2 document — retire execution-only history directly with \`${discardLegacy}\` (it publishes a fresh collaboration lane); inputs that also hold a project register or an iterations README are collaboration-bearing and need the reviewed register migration first: ` + registerLadder + `, then \`${discardLegacy}\``, `run ` + registerLadder + `then \`${discardLegacy}\` when a project register or an iterations README is present; execution-only history is retired directly by \`${discardLegacy}\` and needs no migration`)
       ]
     };
   }
   const violations = [];
   if (doc.updated_at === undefined) {
-    violations.push(violation2("high", "status.missing-updated-at", "missing required field: updated_at"));
+    violations.push(violation("high", "status.missing-updated-at", "missing required field: updated_at"));
   } else if (typeof doc.updated_at !== "string" || !DATE_RE2.test(doc.updated_at)) {
-    violations.push(violation2("medium", "status.invalid-updated-at", "updated_at must be YYYY-MM-DD"));
+    violations.push(violation("medium", "status.invalid-updated-at", "updated_at must be YYYY-MM-DD"));
   }
   if (doc.workflows === undefined) {
-    violations.push(violation2("high", "status.missing-workflows", "missing required field: workflows"));
+    violations.push(violation("high", "status.missing-workflows", "missing required field: workflows"));
   } else if (!Array.isArray(doc.workflows)) {
-    violations.push(violation2("high", "status.invalid-workflows", "workflows must be an array"));
+    violations.push(violation("high", "status.invalid-workflows", "workflows must be an array"));
   } else {
     const seen = new Set;
     for (const entry of doc.workflows) {
       violations.push(...validateWorkflowEntry2(entry).violations);
       if (isPlainObject2(entry) && typeof entry.id === "string") {
         if (seen.has(entry.id)) {
-          violations.push(violation2("medium", "status.workflow.duplicate-id", `duplicate workflow id in workflows[]: ${JSON.stringify(entry.id)}`));
+          violations.push(violation("medium", "status.workflow.duplicate-id", `duplicate workflow id in workflows[]: ${JSON.stringify(entry.id)}`));
         }
         seen.add(entry.id);
       }
@@ -11426,40 +11412,40 @@ function validateStatusV22(docOrPath, opts = {}) {
   if (harnessDir !== undefined && Array.isArray(doc.workflows)) {
     let realHarnessDir = null;
     try {
-      realHarnessDir = realpathSync22(harnessDir);
+      realHarnessDir = realpathSync(harnessDir);
     } catch {}
     for (const entry of doc.workflows) {
       if (!isPlainObject2(entry) || typeof entry.dir !== "string")
         continue;
-      const relSnapshot = join33(entry.dir, WORKFLOW_SNAPSHOT_FILE2);
-      const snapshotPath = join33(harnessDir, relSnapshot);
+      const relSnapshot = join7(entry.dir, WORKFLOW_SNAPSHOT_FILE2);
+      const snapshotPath = join7(harnessDir, relSnapshot);
       const label = typeof entry.id === "string" ? entry.id : relSnapshot;
       let physical;
       try {
-        physical = realpathSync22(snapshotPath);
+        physical = realpathSync(snapshotPath);
       } catch {
-        violations.push(violation2("high", "status.workflow.snapshot-missing", `workflows[] lists ${JSON.stringify(label)} but its snapshot does not exist at ${JSON.stringify(relSnapshot)} — the root holds active lifecycles only; unregister the id when its snapshot is removed`));
+        violations.push(violation("high", "status.workflow.snapshot-missing", `workflows[] lists ${JSON.stringify(label)} but its snapshot does not exist at ${JSON.stringify(relSnapshot)} — the root holds active lifecycles only; unregister the id when its snapshot is removed`));
         continue;
       }
       if (realHarnessDir !== null && physical !== realHarnessDir && !physical.startsWith(`${realHarnessDir}${sep3}`)) {
-        violations.push(violation2("high", "status.workflow.snapshot-outside-harness", `workflows[] lists ${JSON.stringify(label)} but its snapshot resolves outside the harness dir (${JSON.stringify(physical)}) — symlinked snapshot paths are rejected; the snapshot must physically live under ${JSON.stringify(harnessDir)}`));
+        violations.push(violation("high", "status.workflow.snapshot-outside-harness", `workflows[] lists ${JSON.stringify(label)} but its snapshot resolves outside the harness dir (${JSON.stringify(physical)}) — symlinked snapshot paths are rejected; the snapshot must physically live under ${JSON.stringify(harnessDir)}`));
         continue;
       }
       let snapshot;
       try {
         snapshot = readJson2(snapshotPath);
       } catch (error) {
-        violations.push(violation2("high", "status.workflow.snapshot-invalid", `snapshot at ${JSON.stringify(relSnapshot)} is not valid JSON: ${error.message}`));
+        violations.push(violation("high", "status.workflow.snapshot-invalid", `snapshot at ${JSON.stringify(relSnapshot)} is not valid JSON: ${error.message}`));
         continue;
       }
       if (typeof snapshot.status === "string" && WORKFLOW_TERMINAL_STATUSES2.includes(snapshot.status)) {
-        violations.push(violation2("high", "status.workflow.terminal-listed", `workflows[] lists ${JSON.stringify(label)} whose snapshot status is terminal (${snapshot.status}) — removal-at-terminal: terminal writers unregister AFTER the snapshot write`));
+        violations.push(violation("high", "status.workflow.terminal-listed", `workflows[] lists ${JSON.stringify(label)} whose snapshot status is terminal (${snapshot.status}) — removal-at-terminal: terminal writers unregister AFTER the snapshot write`));
       }
       if (typeof entry.type === "string" && typeof snapshot.type === "string" && entry.type !== snapshot.type) {
-        violations.push(violation2("medium", "status.workflow.mismatched-type", `workflows[] entry ${JSON.stringify(label)} type ${JSON.stringify(entry.type)} does not match its snapshot type ${JSON.stringify(snapshot.type)} — the root entry mirrors the snapshot; align them`));
+        violations.push(violation("medium", "status.workflow.mismatched-type", `workflows[] entry ${JSON.stringify(label)} type ${JSON.stringify(entry.type)} does not match its snapshot type ${JSON.stringify(snapshot.type)} — the root entry mirrors the snapshot; align them`));
       }
       if (typeof entry.started_at === "string" && typeof snapshot.started_at === "string" && entry.started_at !== snapshot.started_at) {
-        violations.push(violation2("medium", "status.workflow.mismatched-started-at", `workflows[] entry ${JSON.stringify(label)} started_at ${JSON.stringify(entry.started_at)} does not match its snapshot started_at ${JSON.stringify(snapshot.started_at)} — workflow ${JSON.stringify(label)} collided with another writer (e.g. a concurrent/re-run \`mstar workflow register\` with the same workflow id rewrote the snapshot); the root entry mirrors the snapshot — align them or remove the colliding workflow`));
+        violations.push(violation("medium", "status.workflow.mismatched-started-at", `workflows[] entry ${JSON.stringify(label)} started_at ${JSON.stringify(entry.started_at)} does not match its snapshot started_at ${JSON.stringify(snapshot.started_at)} — workflow ${JSON.stringify(label)} collided with another writer (e.g. a concurrent/re-run \`mstar workflow register\` with the same workflow id rewrote the snapshot); the root entry mirrors the snapshot — align them or remove the colliding workflow`));
       }
     }
   }
@@ -11468,7 +11454,7 @@ function validateStatusV22(docOrPath, opts = {}) {
 var validateStatus2 = validateStatusV22;
 function resolveCompassEnforcement2(harnessDir) {
   const iterationsDir = resolveIterationDir2(harnessDir);
-  if (!existsSync32(iterationsDir))
+  if (!existsSync4(iterationsDir))
     return { hard: false, source: "none" };
   let entries;
   try {
@@ -11479,12 +11465,12 @@ function resolveCompassEnforcement2(harnessDir) {
   for (const entry of entries) {
     if (!entry.isDirectory())
       continue;
-    const compassPath = join33(iterationsDir, entry.name, "delivery-compass.md");
-    if (!existsSync32(compassPath))
+    const compassPath = join7(iterationsDir, entry.name, "delivery-compass.md");
+    if (!existsSync4(compassPath))
       continue;
     let content;
     try {
-      content = readFileSync23(compassPath, "utf8");
+      content = readFileSync5(compassPath, "utf8");
     } catch {
       continue;
     }
@@ -11506,8 +11492,8 @@ function resolveCompassEnforcement2(harnessDir) {
   return { hard: false, source: "none" };
 }
 function resolveMstarcEnforcement2(harnessDir) {
-  const dir = resolve33(harnessDir);
-  const rc = loadMstarc2(dir, dirname23(dir));
+  const dir = resolve7(harnessDir);
+  const rc = loadMstarc2(dir, dirname7(dir));
   const value = rc?.config.enforcement;
   if (value === "hard")
     return { hard: true, source: "mstarc" };
@@ -11521,26 +11507,26 @@ function resolveRepoEnforcement2(harnessDir) {
     return rc;
   return resolveCompassEnforcement2(harnessDir);
 }
-function violation3(severity, code, message, fix) {
+function violation2(severity, code, message, fix) {
   return { ok: false, severity, code, message, fix };
 }
 function validateNonEmptyString(violations, value, field, missingCode, invalidCode) {
   if (value === undefined) {
-    violations.push(violation3("high", missingCode, `missing required field: ${field}`));
+    violations.push(violation2("high", missingCode, `missing required field: ${field}`));
   } else if (typeof value !== "string" || value.trim() === "") {
-    violations.push(violation3("medium", invalidCode, `${field} must be a non-empty string`));
+    violations.push(violation2("medium", invalidCode, `${field} must be a non-empty string`));
   }
 }
 function validateWorktreePathValue(violations, value, field) {
-  if (typeof value !== "string" || value.trim() === "" || !isAbsolute4(value)) {
-    violations.push(violation3("high", "workflow.snapshot.invalid-delivery-worktree-path", `${field} must be a non-empty absolute path — got ${JSON.stringify(value)}`, "record the absolute delivery worktree path (delivery_worktree_path)"));
+  if (typeof value !== "string" || value.trim() === "" || !isAbsolute22(value)) {
+    violations.push(violation2("high", "workflow.snapshot.invalid-delivery-worktree-path", `${field} must be a non-empty absolute path — got ${JSON.stringify(value)}`, "record the absolute delivery worktree path (delivery_worktree_path)"));
   }
 }
 var DELIVERY_COMMIT_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 function deliveryEvidenceViolations2(value, what) {
   const violations = [];
   const invalid = (message) => {
-    violations.push(violation3("medium", "workflow.snapshot.invalid-delivery-evidence", `${what}: ${message}`));
+    violations.push(violation2("medium", "workflow.snapshot.invalid-delivery-evidence", `${what}: ${message}`));
   };
   if (!isPlainObject2(value)) {
     invalid("must be an object");
@@ -11623,27 +11609,27 @@ function validateWorkflowSnapshot2(doc) {
   if (!isPlainObject2(doc)) {
     return {
       ok: false,
-      violations: [violation3("high", "workflow.snapshot.invalid", "workflow snapshot must be an object")]
+      violations: [violation2("high", "workflow.snapshot.invalid", "workflow snapshot must be an object")]
     };
   }
   if (doc.schema_version === undefined) {
-    violations.push(violation3("high", "workflow.snapshot.missing-schema-version", "missing required field: schema_version"));
+    violations.push(violation2("high", "workflow.snapshot.missing-schema-version", "missing required field: schema_version"));
   } else if (doc.schema_version !== 1) {
-    violations.push(violation3("high", "workflow.snapshot.invalid-schema-version", `schema_version must be 1 — got ${JSON.stringify(doc.schema_version)} (version is reserved for the root file discriminator)`));
+    violations.push(violation2("high", "workflow.snapshot.invalid-schema-version", `schema_version must be 1 — got ${JSON.stringify(doc.schema_version)} (version is reserved for the root file discriminator)`));
   }
   if (doc.version !== undefined) {
-    violations.push(violation3("medium", "workflow.snapshot.reserved-version", `top-level version is reserved for the root status.json discriminator — snapshots use schema_version; remove the version key (got ${JSON.stringify(doc.version)})`, "remove the version key from the snapshot"));
+    violations.push(violation2("medium", "workflow.snapshot.reserved-version", `top-level version is reserved for the root status.json discriminator — snapshots use schema_version; remove the version key (got ${JSON.stringify(doc.version)})`, "remove the version key from the snapshot"));
   }
   validateNonEmptyString(violations, doc.id, "id", "workflow.snapshot.missing-id", "workflow.snapshot.invalid-id");
   if (doc.type === undefined) {
-    violations.push(violation3("high", "workflow.snapshot.missing-type", "missing required field: type"));
+    violations.push(violation2("high", "workflow.snapshot.missing-type", "missing required field: type"));
   } else if (typeof doc.type !== "string" || !WORKFLOW_LIFECYCLE_TYPES2.includes(doc.type)) {
-    violations.push(violation3("medium", "workflow.snapshot.invalid-type", `type must be one of ${WORKFLOW_LIFECYCLE_TYPES2.join(" | ")} — got ${JSON.stringify(doc.type)}`));
+    violations.push(violation2("medium", "workflow.snapshot.invalid-type", `type must be one of ${WORKFLOW_LIFECYCLE_TYPES2.join(" | ")} — got ${JSON.stringify(doc.type)}`));
   }
   if (doc.status === undefined) {
-    violations.push(violation3("high", "workflow.snapshot.missing-status", "missing required field: status"));
+    violations.push(violation2("high", "workflow.snapshot.missing-status", "missing required field: status"));
   } else if (typeof doc.status !== "string" || !WORKFLOW_LIFECYCLE_STATUSES2.includes(doc.status)) {
-    violations.push(violation3("medium", "workflow.snapshot.invalid-status", `status must be one of ${WORKFLOW_LIFECYCLE_STATUSES2.join(" | ")} — got ${JSON.stringify(doc.status)}`));
+    violations.push(violation2("medium", "workflow.snapshot.invalid-status", `status must be one of ${WORKFLOW_LIFECYCLE_STATUSES2.join(" | ")} — got ${JSON.stringify(doc.status)}`));
   }
   validateNonEmptyString(violations, doc.started_at, "started_at", "workflow.snapshot.missing-started-at", "workflow.snapshot.invalid-started-at");
   validateNonEmptyString(violations, doc.updated_at, "updated_at", "workflow.snapshot.missing-updated-at", "workflow.snapshot.invalid-updated-at");
@@ -11651,12 +11637,12 @@ function validateWorkflowSnapshot2(doc) {
     validateNonEmptyString(violations, doc.ended_at, "ended_at", "workflow.snapshot.missing-ended-at", "workflow.snapshot.invalid-ended-at");
   }
   if (doc.phase !== undefined && typeof doc.phase !== "string") {
-    violations.push(violation3("medium", "workflow.snapshot.invalid-phase", "phase must be a string (free-form phase machine label)"));
+    violations.push(violation2("medium", "workflow.snapshot.invalid-phase", "phase must be a string (free-form phase machine label)"));
   }
   if (doc.plans === undefined) {
-    violations.push(violation3("high", "workflow.snapshot.missing-plans", "missing required field: plans"));
+    violations.push(violation2("high", "workflow.snapshot.missing-plans", "missing required field: plans"));
   } else if (!Array.isArray(doc.plans)) {
-    violations.push(violation3("high", "workflow.snapshot.invalid-plans", "plans must be an array of legacy plan rows"));
+    violations.push(violation2("high", "workflow.snapshot.invalid-plans", "plans must be an array of legacy plan rows"));
   } else {
     const snapshotDoc = doc;
     for (const row of doc.plans) {
@@ -11673,7 +11659,7 @@ function validateWorkflowSnapshot2(doc) {
   }
   if (doc.execution_policy !== undefined) {
     if (!isPlainObject2(doc.execution_policy)) {
-      violations.push(violation3("medium", "workflow.snapshot.invalid-execution-policy", "execution_policy must be an object"));
+      violations.push(violation2("medium", "workflow.snapshot.invalid-execution-policy", "execution_policy must be an object"));
     }
   }
   if (doc.integration_merge_lease !== undefined) {
@@ -11681,11 +11667,11 @@ function validateWorkflowSnapshot2(doc) {
   }
   if (doc.branch !== undefined) {
     if (!isPlainObject2(doc.branch)) {
-      violations.push(violation3("medium", "workflow.snapshot.invalid-branch", "branch must be an object"));
+      violations.push(violation2("medium", "workflow.snapshot.invalid-branch", "branch must be an object"));
     } else {
       for (const key of ["base", "work", "source", "target"]) {
         if (doc.branch[key] !== undefined && (typeof doc.branch[key] !== "string" || doc.branch[key].trim() === "")) {
-          violations.push(violation3("medium", "workflow.snapshot.invalid-branch", `branch.${key} must be a non-empty string`));
+          violations.push(violation2("medium", "workflow.snapshot.invalid-branch", `branch.${key} must be a non-empty string`));
         }
       }
     }
@@ -11693,18 +11679,18 @@ function validateWorkflowSnapshot2(doc) {
   const legacyWorktreePath = doc.control_worktree_path;
   const canonicalWorktreePath = doc.delivery_worktree_path;
   if (legacyWorktreePath !== undefined && canonicalWorktreePath !== undefined) {
-    violations.push(violation3("high", "workflow.snapshot.conflicting-worktree-paths", "both delivery_worktree_path and the legacy control_worktree_path key are present — the canonical snapshot carries only delivery_worktree_path (refused even when the values are equal)", "remove the legacy control_worktree_path key"));
+    violations.push(violation2("high", "workflow.snapshot.conflicting-worktree-paths", "both delivery_worktree_path and the legacy control_worktree_path key are present — the canonical snapshot carries only delivery_worktree_path (refused even when the values are equal)", "remove the legacy control_worktree_path key"));
   } else {
     if (canonicalWorktreePath !== undefined) {
       validateWorktreePathValue(violations, canonicalWorktreePath, "delivery_worktree_path");
     }
     if (legacyWorktreePath !== undefined) {
-      violations.push(violation3("medium", "workflow.snapshot.legacy-control-worktree-path", "legacy control_worktree_path is present — the canonical reader normalizes it to delivery_worktree_path in memory; migrate on the next authorized write (writers emit only the canonical key)", "rename control_worktree_path to delivery_worktree_path on the next authorized write"));
+      violations.push(violation2("medium", "workflow.snapshot.legacy-control-worktree-path", "legacy control_worktree_path is present — the canonical reader normalizes it to delivery_worktree_path in memory; migrate on the next authorized write (writers emit only the canonical key)", "rename control_worktree_path to delivery_worktree_path on the next authorized write"));
       validateWorktreePathValue(violations, legacyWorktreePath, "control_worktree_path (legacy alias)");
     }
   }
   if (doc.legacy_metadata !== undefined && !isPlainObject2(doc.legacy_metadata)) {
-    violations.push(violation3("medium", "workflow.snapshot.invalid-legacy-metadata", "legacy_metadata must be an object"));
+    violations.push(violation2("medium", "workflow.snapshot.invalid-legacy-metadata", "legacy_metadata must be an object"));
   }
   if (doc.compass_ref !== undefined) {
     validateNonEmptyString(violations, doc.compass_ref, "compass_ref", "workflow.snapshot.missing-compass-ref", "workflow.snapshot.invalid-compass-ref");
@@ -11713,15 +11699,15 @@ function validateWorkflowSnapshot2(doc) {
   if (!terminalHeader) {
     const activeBranch = isPlainObject2(doc.branch) ? doc.branch : {};
     if (activeBranch.integration !== undefined) {
-      violations.push(violation3("high", "workflow.snapshot.retired-integration-anchor", `branch.integration is the retired integration anchor and is refused on an ACTIVE workflow — the delivery head ref advances through completion, never through a registered branch`, "register a replacement workflow under the new shape (branch base + target) instead; a terminal workflow keeps its stored anchor as inert history"));
+      violations.push(violation2("high", "workflow.snapshot.retired-integration-anchor", `branch.integration is the retired integration anchor and is refused on an ACTIVE workflow — the delivery head ref advances through completion, never through a registered branch`, "register a replacement workflow under the new shape (branch base + target) instead; a terminal workflow keeps its stored anchor as inert history"));
     }
     if (doc.integration_worktree_path !== undefined) {
-      violations.push(violation3("high", "workflow.snapshot.retired-integration-worktree-path", "integration_worktree_path is the retired checkout member and is refused on an ACTIVE workflow — record delivery_worktree_path instead", "rename the recorded checkout to delivery_worktree_path (the migration and import routes already do)"));
+      violations.push(violation2("high", "workflow.snapshot.retired-integration-worktree-path", "integration_worktree_path is the retired checkout member and is refused on an ACTIVE workflow — record delivery_worktree_path instead", "rename the recorded checkout to delivery_worktree_path (the migration and import routes already do)"));
     }
   }
   if (doc.delivery_kind !== undefined) {
     if (typeof doc.delivery_kind !== "string" || !WORKFLOW_DELIVERY_KINDS2.includes(doc.delivery_kind)) {
-      violations.push(violation3("medium", "workflow.snapshot.invalid-delivery-kind", `delivery_kind must be one of ${WORKFLOW_DELIVERY_KINDS2.join(" | ")} — got ${JSON.stringify(doc.delivery_kind)}`));
+      violations.push(violation2("medium", "workflow.snapshot.invalid-delivery-kind", `delivery_kind must be one of ${WORKFLOW_DELIVERY_KINDS2.join(" | ")} — got ${JSON.stringify(doc.delivery_kind)}`));
     }
   }
   if (doc.project !== undefined) {
@@ -11729,7 +11715,7 @@ function validateWorkflowSnapshot2(doc) {
   }
   if (doc.projects !== undefined) {
     if (!Array.isArray(doc.projects) || doc.projects.length === 0) {
-      violations.push(violation3("medium", "workflow.snapshot.invalid-projects", "projects must be a non-empty array of project register ids"));
+      violations.push(violation2("medium", "workflow.snapshot.invalid-projects", "projects must be a non-empty array of project register ids"));
     } else {
       for (const projectId of doc.projects) {
         validateNonEmptyString(violations, projectId, "projects[]", "workflow.snapshot.missing-project", "workflow.snapshot.invalid-project");
@@ -11745,34 +11731,52 @@ function validateWorkflowSnapshot2(doc) {
   const terminal = terminalHeader;
   if (terminal) {
     if (doc.ended_at === undefined) {
-      violations.push(violation3("high", "workflow.snapshot.missing-ended-at", `terminal status ${JSON.stringify(doc.status)} requires ended_at — a terminal snapshot must record when the lifecycle ended`));
+      violations.push(violation2("high", "workflow.snapshot.missing-ended-at", `terminal status ${JSON.stringify(doc.status)} requires ended_at — a terminal snapshot must record when the lifecycle ended`));
     }
     if (doc.integration_merge_lease !== undefined) {
-      violations.push(violation3("high", "workflow.snapshot.terminal-dangling-merge-lease", "terminal snapshot must not carry integration_merge_lease (dangling lease) — release the merge lease before the lifecycle ends"));
+      violations.push(violation2("high", "workflow.snapshot.terminal-dangling-merge-lease", "terminal snapshot must not carry integration_merge_lease (dangling lease) — release the merge lease before the lifecycle ends"));
     }
   }
   return { ok: violations.length === 0, violations };
 }
-var GIT_CAPTURE_MAX_BYTES2 = 64 * 1024 * 1024;
+var COMMIT_BOUNDARY_MAX_MATRIX = 1500;
+var COMMIT_BOUNDARY_MAX_BUFFER = 64 * 1024;
+var COMMIT_ID_LINE_BYTES = 65;
+var COMMIT_BOUNDARY_GIT_BUFFER = (COMMIT_BOUNDARY_MAX_MATRIX + 1) * COMMIT_ID_LINE_BYTES + 1024;
+var DISCOVERED_LOCAL_GIT_ENV = [
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_CONFIG",
+  "GIT_CONFIG_PARAMETERS",
+  "GIT_CONFIG_COUNT",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_IMPLICIT_WORK_TREE",
+  "GIT_GRAFT_FILE",
+  "GIT_INDEX_FILE",
+  "GIT_NO_REPLACE_OBJECTS",
+  "GIT_REPLACE_REF_BASE",
+  "GIT_PREFIX",
+  "GIT_SHALLOW_FILE",
+  "GIT_COMMON_DIR"
+];
+var REPOSITORY_LOCAL_GIT_ENV = [...DISCOVERED_LOCAL_GIT_ENV, "GIT_NAMESPACE"];
 var SESSION_DECODER = new TextDecoder("utf-8", { fatal: true });
+var GIT_CAPTURE_MAX_BYTES2 = 64 * 1024 * 1024;
 
 // packages/engine/dist/domains/workflow/index.js
-init_index_vqke2236();
-
-// packages/engine/dist/chunks/index-ack8b5x0.js
-init_index_skxge26q();
-init_index_vqke2236();
-init_index_26gcm4bq();
-import { existsSync as existsSync5, statSync as statSync4 } from "node:fs";
-import { basename as basename6, dirname as dirname7, join as join7, relative as relative4, resolve as resolve7 } from "node:path";
-import { readlinkSync, realpathSync } from "node:fs";
-import { basename as basename24, dirname as dirname24, relative as relative23, resolve as resolve23 } from "node:path";
+init_index_99ykz830();
+init_index_h0ancqbs();
+import { existsSync as existsSync23, statSync as statSync4 } from "node:fs";
+import { basename as basename7, dirname as dirname8, join as join23, relative as relative22, resolve as resolve24 } from "node:path";
+import { readlinkSync, realpathSync as realpathSync4 } from "node:fs";
+import { basename as basename23, dirname as dirname23, relative as relative32, resolve as resolve33 } from "node:path";
 var STATUS_FILE = "status.json";
 var SNAPSHOT_FILE = "snapshot.json";
 var REGISTER_FILE = "residuals.json";
 function hasEntry(dir, name) {
   try {
-    statSync4(join7(dir, name));
+    statSync4(join23(dir, name));
     return true;
   } catch {
     return false;
@@ -11789,32 +11793,32 @@ function hasHarnessRootMarkers(dir) {
     return false;
   }
 }
-function isHarnessRootDir2(dir) {
+function isHarnessRootDir(dir) {
   if (hasHarnessRootMarkers(dir))
     return true;
-  const parentResolved = resolveHarnessDir2(dirname7(dir));
-  return parentResolved !== null && resolve7(parentResolved) === dir;
+  const parentResolved = resolveHarnessDir2(dirname8(dir));
+  return parentResolved !== null && resolve24(parentResolved) === dir;
 }
 function resolveHarnessRootOf(target) {
-  let dir = resolve7(target);
+  let dir = resolve24(target);
   for (;; ) {
     if (hasHarnessRootMarkers(dir))
       return dir;
-    const parent = dirname7(dir);
+    const parent = dirname8(dir);
     if (parent === dir)
       return null;
     dir = parent;
   }
 }
-function harnessDocKindOfTarget2(targetPath) {
+function harnessDocKindOfTarget(targetPath) {
   if (typeof targetPath !== "string" || targetPath.trim() === "")
     return null;
   const resolved = realpathNearest2(targetPath);
-  const name = basename6(resolved);
+  const name = basename7(resolved);
   if (name !== STATUS_FILE && name !== SNAPSHOT_FILE && name !== REGISTER_FILE)
     return null;
   const classify = (harnessDir) => {
-    const rel = relative4(harnessDir, resolved);
+    const rel = relative22(harnessDir, resolved);
     if (name === STATUS_FILE && rel === STATUS_FILE)
       return { harnessDir, kind: "status" };
     let workflowDir;
@@ -11823,19 +11827,19 @@ function harnessDocKindOfTarget2(targetPath) {
       workflowDir = resolveWorkflowDir2(harnessDir, { harnessDir });
       projectDir = resolveProjectDir2(harnessDir, { harnessDir });
     } catch {
-      workflowDir = join7(harnessDir, "workflows");
-      projectDir = join7(harnessDir, "projects");
+      workflowDir = join23(harnessDir, "workflows");
+      projectDir = join23(harnessDir, "projects");
     }
-    if (name === SNAPSHOT_FILE && /^[^/]+\/snapshot\.json$/.test(relative4(workflowDir, resolved))) {
+    if (name === SNAPSHOT_FILE && /^[^/]+\/snapshot\.json$/.test(relative22(workflowDir, resolved))) {
       return { harnessDir, kind: "snapshot" };
     }
-    if (name === REGISTER_FILE && /^[^/]+\/residuals\.json$/.test(relative4(projectDir, resolved))) {
+    if (name === REGISTER_FILE && /^[^/]+\/residuals\.json$/.test(relative22(projectDir, resolved))) {
       return { harnessDir, kind: "register" };
     }
     return null;
   };
-  const probeRoot = resolveHarnessRootOf(dirname7(resolved));
-  const harnessDir = probeRoot ?? resolveHarnessDir2(dirname7(resolved));
+  const probeRoot = resolveHarnessRootOf(dirname8(resolved));
+  const harnessDir = probeRoot ?? resolveHarnessDir2(dirname8(resolved));
   if (harnessDir === null)
     return null;
   const classified = classify(harnessDir);
@@ -11843,27 +11847,27 @@ function harnessDocKindOfTarget2(targetPath) {
     return classified;
   if (probeRoot === null)
     return null;
-  const fallbackDir = resolveHarnessDir2(dirname7(resolved));
+  const fallbackDir = resolveHarnessDir2(dirname8(resolved));
   if (fallbackDir === null || fallbackDir === probeRoot)
     return null;
   return classify(fallbackDir);
 }
-function violationLine2(violation) {
+function violationLine(violation) {
   return `[${violation.severity}] ${violation.code}: ${violation.message}${violation.fix ? ` (fix: ${violation.fix})` : ""}`;
 }
-var MAX_STATUS_CONTENT_LENGTH2 = 2 * 1024 * 1024;
+var MAX_STATUS_CONTENT_LENGTH = 2 * 1024 * 1024;
 function oversizedViolation(filePath) {
   return {
     ok: false,
     severity: "high",
     code: "status.oversized",
-    message: `${basename6(filePath)} exceeds the ${MAX_STATUS_CONTENT_LENGTH2}-byte (2 MiB) coordination-document validation budget — repair out of band or disable for this session with MSTAR_WRITE_GATE=off`
+    message: `${basename7(filePath)} exceeds the ${MAX_STATUS_CONTENT_LENGTH}-byte (2 MiB) coordination-document validation budget — repair out of band or disable for this session with MSTAR_WRITE_GATE=off`
   };
 }
-function validateStatusWriteDoc2(content, filePath, kind, options = {}) {
+function validateStatusWriteDoc(content, filePath, kind, options = {}) {
   const oversized = options.oversized ?? "pass";
   if (typeof content === "string") {
-    if (content.length > MAX_STATUS_CONTENT_LENGTH2) {
+    if (content.length > MAX_STATUS_CONTENT_LENGTH) {
       return oversized === "violate" ? [oversizedViolation(filePath)] : [];
     }
     let doc;
@@ -11885,16 +11889,16 @@ function validateStatusWriteDoc2(content, filePath, kind, options = {}) {
           ok: false,
           severity: "high",
           code: "status.invalid-json",
-          message: `${basename6(filePath)} content must be a JSON object`
+          message: `${basename7(filePath)} content must be a JSON object`
         }
       ];
     }
     return validateDocByKind(doc, kind);
   }
-  if (!existsSync5(filePath))
+  if (!existsSync23(filePath))
     return [];
   try {
-    if (statSync4(filePath).size > MAX_STATUS_CONTENT_LENGTH2) {
+    if (statSync4(filePath).size > MAX_STATUS_CONTENT_LENGTH) {
       return oversized === "violate" ? [oversizedViolation(filePath)] : [];
     }
   } catch {
@@ -11924,30 +11928,30 @@ function validateDocByKind(doc, kind) {
     return validateProjectRegister2(doc).violations;
   return validateStatus2(doc).violations;
 }
-function formatStatusWriteBlockReason2(violations, skillPointer) {
-  return violations.map((v) => `${violationLine2(v)} (${skillPointer})`).join(`
+function formatStatusWriteBlockReason(violations, skillPointer) {
+  return violations.map((v) => `${violationLine(v)} (${skillPointer})`).join(`
 `);
 }
-var STORE_AUTHORITY_FILES2 = [
+var STORE_AUTHORITY_FILES = [
   "store.db",
   "store.db-wal",
   "store.db-shm",
   "store.db-journal"
 ];
-var STORE_AUTHORITY_NAMES2 = STORE_AUTHORITY_FILES2.map((name) => name.toLowerCase());
-var SYMLINK_RESOLUTION_REFUSED_CODE2 = "write.symlink-resolution-refused";
-var MAX_SYMLINK_HOPS2 = 8;
+var STORE_AUTHORITY_NAMES = STORE_AUTHORITY_FILES.map((name) => name.toLowerCase());
+var SYMLINK_RESOLUTION_REFUSED_CODE = "write.symlink-resolution-refused";
+var MAX_SYMLINK_HOPS = 8;
 var SYMLINK_RESOLUTION_REFUSED_MESSAGE = "Unable to resolve the write target because its symlink chain exceeds the supported limit; no write was authorized.";
 
-class SymlinkResolutionError2 extends Error {
-  code = SYMLINK_RESOLUTION_REFUSED_CODE2;
+class SymlinkResolutionError extends Error {
+  code = SYMLINK_RESOLUTION_REFUSED_CODE;
   constructor(message = SYMLINK_RESOLUTION_REFUSED_MESSAGE) {
     super(message);
     this.name = "SymlinkResolutionError";
   }
 }
-function isStoreAuthorityName2(name) {
-  return STORE_AUTHORITY_NAMES2.includes(name.toLowerCase());
+function isStoreAuthorityName(name) {
+  return STORE_AUTHORITY_NAMES.includes(name.toLowerCase());
 }
 var CASE_FOLDED_SHAPES = {
   status: /^status\.json$/i,
@@ -11964,29 +11968,29 @@ function caseFoldedKindOf(name) {
     return "register";
   return null;
 }
-function landedPathOf2(filePath) {
-  let probe = resolve23(filePath);
+function landedPathOf(filePath) {
+  let probe = resolve33(filePath);
   const suffix = [];
   let symlinkHops = 0;
   for (;; ) {
     try {
-      return resolve23(realpathSync(probe), ...suffix);
+      return resolve33(realpathSync4(probe), ...suffix);
     } catch {
       let linkTarget;
       try {
         linkTarget = readlinkSync(probe);
       } catch {
-        const parent = dirname24(probe);
+        const parent = dirname23(probe);
         if (parent === probe)
-          return resolve23(filePath);
-        suffix.unshift(basename24(probe));
+          return resolve33(filePath);
+        suffix.unshift(basename23(probe));
         probe = parent;
         continue;
       }
-      if (symlinkHops >= MAX_SYMLINK_HOPS2)
-        throw new SymlinkResolutionError2;
+      if (symlinkHops >= MAX_SYMLINK_HOPS)
+        throw new SymlinkResolutionError;
       symlinkHops++;
-      probe = resolve23(dirname24(probe), linkTarget);
+      probe = resolve33(dirname23(probe), linkTarget);
     }
   }
 }
@@ -11996,42 +12000,42 @@ var COLLABORATION_AUTHORITY_NAMES = [
   "collaboration.db-shm",
   "collaboration.db-journal"
 ];
-function isStoreAuthorityTarget2(target) {
-  const name = basename24(target).toLowerCase();
+function isStoreAuthorityTarget(target) {
+  const name = basename23(target).toLowerCase();
   if (COLLABORATION_AUTHORITY_NAMES.includes(name))
     return true;
-  if (!isStoreAuthorityName2(name))
+  if (!isStoreAuthorityName(name))
     return false;
-  return isHarnessRootDir2(dirname24(target));
+  return isHarnessRootDir(dirname23(target));
 }
-function caseFoldedDocKind2(candidate) {
-  const target = resolve23(candidate);
-  const name = basename24(target);
+function caseFoldedDocKind(candidate) {
+  const target = resolve33(candidate);
+  const name = basename23(target);
   const kind = caseFoldedKindOf(name);
   if (kind === null)
     return null;
-  let dir = dirname24(target);
+  let dir = dirname23(target);
   for (;; ) {
-    if (isHarnessRootDir2(dir)) {
+    if (isHarnessRootDir(dir)) {
       let base = dir;
       if (kind !== "status") {
         try {
           base = kind === "snapshot" ? resolveWorkflowDir2(dir, { harnessDir: dir }) : resolveProjectDir2(dir, { harnessDir: dir });
         } catch {
-          base = resolve23(dir, kind === "snapshot" ? "workflows" : "projects");
+          base = resolve33(dir, kind === "snapshot" ? "workflows" : "projects");
         }
       }
-      if (CASE_FOLDED_SHAPES[kind].test(relative23(base, target)))
+      if (CASE_FOLDED_SHAPES[kind].test(relative32(base, target)))
         return { harnessDir: dir, kind };
     }
-    const parent = dirname24(dir);
+    const parent = dirname23(dir);
     if (parent === dir)
       return null;
     dir = parent;
   }
 }
-function caseFoldedRegisterRoot2(candidate) {
-  const doc = caseFoldedDocKind2(candidate);
+function caseFoldedRegisterRoot(candidate) {
+  const doc = caseFoldedDocKind(candidate);
   return doc?.kind === "register" ? doc.harnessDir : null;
 }
 var fsStoreInstances = new WeakSet;
@@ -12042,18 +12046,17 @@ var MARKER_KEY_ORDER = [...MARKER_KEYS].sort();
 var DROPPED_KEYS = ["bytes", "lines", "records", "historical", "unrecognized"];
 var DROPPED_KEY_ORDER = [...DROPPED_KEYS].sort();
 
-// packages/engine/dist/domains/workflow/index.js
-init_index_26gcm4bq();
-
 // packages/engine/dist/application/index.js
-init_index_skxge26q();
-init_index_vqke2236();
-init_index_26gcm4bq();
-init_index_256pct20();
-init_index_vm1b6a20();
-init_index_r960srrj();
-// packages/engine/dist/chunks/index-vkfq6tk5.js
-init_index_skxge26q();
+init_index_0fx38hf8();
+init_index_99ykz830();
+init_index_h0ancqbs();
+init_index_9wp9bejh();
+init_index_1j4nbb2t();
+init_index_7xynkt4n();
+init_index_gmqgdfhj();
+
+// packages/engine/dist/chunks/index-zh0qv9rx.js
+init_index_0fx38hf8();
 var REMOVAL_PATH_PATTERNS = [
   /status\.json/i,
   /R#\d+/i,
@@ -12096,39 +12099,14 @@ var URL_SPAN_RE = new RegExp(POINTER_URL_SOURCE, "gi");
 var DATED_SLUG_TOKEN_SOURCE = "\\b20\\d{6}-[a-z0-9][a-z0-9-]*\\b(?!\\.\\d)";
 var DATED_SLUG_TOKEN_RE = new RegExp(DATED_SLUG_TOKEN_SOURCE, "g");
 
-// packages/engine/dist/chunks/index-j887zr02.js
-init_index_skxge26q();
-init_index_vqke2236();
-init_index_26gcm4bq();
-init_index_256pct20();
-init_index_vm1b6a20();
-init_index_r960srrj();
+// packages/engine/dist/chunks/index-n43mnxew.js
+init_index_0fx38hf8();
+init_index_99ykz830();
 
-// packages/engine/dist/chunks/index-nvr6xp4n.js
-init_index_skxge26q();
-init_index_vqke2236();
-
-// packages/engine/dist/chunks/index-j887zr02.js
+// packages/engine/dist/application/index.js
 init_index_z69hq3wn();
 var COMPASS_READ_LIMIT_BYTES = 1 << 20;
-var POINTER = "mstar:issue:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-var ISSUE_LINE = new RegExp(`^- ((?:I-[0-9]{6})|(?:${POINTER})) — (.+)$`);
-var ISSUE_POINTER = new RegExp(`(?:I-[0-9]{6})|(?:${POINTER})`, "g");
-var HAS_ISSUE_POINTER = new RegExp(`(?:I-[0-9]{6})|(?:${POINTER})`);
-var ISSUE_REF = new RegExp(`^${POINTER}$`);
-var LANE_REFUSAL_CODES = new Set([
-  "collaboration.not-initialized",
-  "collaboration.stale-binding",
-  "collaboration.unreadable",
-  "collaboration.cutover-required",
-  "collaboration.not-active",
-  "store.busy",
-  "store.corrupt",
-  "store.schema-unsupported",
-  "store.unreadable",
-  "remote.unavailable"
-]);
-async function resolveExecutionReadRoute2(context) {
+async function resolveExecutionReadRoute(context) {
   return (await resolveCurrentAuthority2(context)).route;
 }
 var ISSUE_KIND_MAP2 = vocabularyMap2(ISSUE_KINDS2);
@@ -12154,9 +12132,23 @@ var AUTH_VALUE = new RegExp(`\\b(${AUTH_SCHEME})\\s+(?:"[^"]*"|'[^']*'|[A-Za-z0-
 var DIGEST_PARAM = `[A-Za-z][\\w-]*\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s,]+)`;
 var DIGEST_VALUE = new RegExp(`\\b(authorization)\\b(\\s*[=:]\\s*)Digest\\b(?:\\s+${DIGEST_PARAM}(?:\\s*,\\s*${DIGEST_PARAM})*)?`, "gi");
 var DIGEST_BARE = new RegExp(`\\b(Digest)\\b(?:\\s+${DIGEST_PARAM}(?:\\s*,\\s*${DIGEST_PARAM})*)?`, "gi");
-
-// packages/engine/dist/application/index.js
-init_index_z69hq3wn();
+var POINTER = "mstar:issue:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+var ISSUE_LINE = new RegExp(`^- ((?:I-[0-9]{6})|(?:${POINTER})) — (.+)$`);
+var ISSUE_POINTER = new RegExp(`(?:I-[0-9]{6})|(?:${POINTER})`, "g");
+var HAS_ISSUE_POINTER = new RegExp(`(?:I-[0-9]{6})|(?:${POINTER})`);
+var ISSUE_REF = new RegExp(`^${POINTER}$`);
+var LANE_REFUSAL_CODES = new Set([
+  "collaboration.not-initialized",
+  "collaboration.stale-binding",
+  "collaboration.unreadable",
+  "collaboration.cutover-required",
+  "collaboration.not-active",
+  "store.busy",
+  "store.corrupt",
+  "store.schema-unsupported",
+  "store.unreadable",
+  "remote.unavailable"
+]);
 
 // hooks/src/mstar-write-gate.ts
 var SKILL_POINTER = "skill: mstar-artifacts/references/status-and-residuals.md";
@@ -12185,16 +12177,16 @@ async function readAuthorityRoute(harnessDir) {
 function aliasedRegisterDir(resolved, landed) {
   if (landed === resolved)
     return null;
-  const aliased = harnessDocKindOfTarget2(landed);
+  const aliased = harnessDocKindOfTarget(landed);
   return aliased?.kind === "register" ? aliased.harnessDir : null;
 }
 function landedRegisterDirOf(resolved, landed) {
   if (landed === resolved)
     return null;
-  const aliased = harnessDocKindOfTarget2(landed);
+  const aliased = harnessDocKindOfTarget(landed);
   if (aliased?.kind === "register")
     return aliased.harnessDir;
-  return caseFoldedRegisterRoot2(landed);
+  return caseFoldedRegisterRoot(landed);
 }
 function authorityViolation(code, message) {
   return { ok: false, severity: "high", code, message };
@@ -12213,7 +12205,7 @@ function executionDirectWriteRefusal(targetPath) {
 }
 async function readExecutionWriteRoute(harnessDir) {
   try {
-    await resolveExecutionReadRoute2({ harnessDir });
+    await resolveExecutionReadRoute({ harnessDir });
     return { kind: "active" };
   } catch (error) {
     const refusal = refusalOf(error);
@@ -12224,7 +12216,7 @@ function blockAuthorityWrite(toolName, display, violations) {
   writeSync(2, `[Morning Star write gate] blocked ${toolName} to ${display}
 `);
   for (const violation of violations) {
-    writeSync(2, `${violationLine2(violation)} (${SKILL_POINTER})
+    writeSync(2, `${violationLine(violation)} (${SKILL_POINTER})
 `);
   }
   writeSync(2, `${AUTHORITY_LINE}
@@ -12237,11 +12229,11 @@ function displaySafe(text) {
 }
 function displayTarget(targetPath, harnessDir) {
   const rel = relative5(harnessDir, targetPath);
-  return displaySafe(rel && !rel.startsWith("..") && !isAbsolute5(rel) ? rel : targetPath);
+  return displaySafe(rel && !rel.startsWith("..") && !isAbsolute4(rel) ? rel : targetPath);
 }
 function readStdinJson() {
   try {
-    const raw = readFileSync5(0, "utf8");
+    const raw = readFileSync6(0, "utf8");
     if (!raw.trim())
       return {};
     const parsed = JSON.parse(raw);
@@ -12276,9 +12268,9 @@ function reconstructEditContent(tool, targetPath) {
       return;
     if (typeof newString !== "string" || newString === "")
       return;
-    if (statSync5(targetPath).size > MAX_STATUS_CONTENT_LENGTH2)
+    if (statSync5(targetPath).size > MAX_STATUS_CONTENT_LENGTH)
       return;
-    const current = readFileSync5(targetPath, "utf8");
+    const current = readFileSync6(targetPath, "utf8");
     const first = current.indexOf(oldString);
     if (first === -1)
       return;
@@ -12305,26 +12297,26 @@ try {
   const tool = toolInput;
   const cwd = typeof input.cwd === "string" && input.cwd ? input.cwd : process.cwd();
   for (const rawPath of writeTargetPaths(tool)) {
-    const targetPath = resolve8(isAbsolute5(rawPath) ? rawPath : join8(cwd, rawPath));
+    const targetPath = resolve8(isAbsolute4(rawPath) ? rawPath : join8(cwd, rawPath));
     let landed;
     try {
-      landed = landedPathOf2(targetPath);
+      landed = landedPathOf(targetPath);
     } catch (error) {
-      if (error instanceof SymlinkResolutionError2) {
-        blockAuthorityWrite(toolName, displayTarget(targetPath, dirname8(targetPath)), [
+      if (error instanceof SymlinkResolutionError) {
+        blockAuthorityWrite(toolName, displayTarget(targetPath, dirname9(targetPath)), [
           authorityViolation(error.code, error.message)
         ]);
       }
       throw error;
     }
-    const storeTarget = isStoreAuthorityTarget2(targetPath) ? targetPath : isStoreAuthorityTarget2(landed) ? landed : null;
+    const storeTarget = isStoreAuthorityTarget(targetPath) ? targetPath : isStoreAuthorityTarget(landed) ? landed : null;
     if (storeTarget !== null) {
-      blockAuthorityWrite(toolName, displayTarget(targetPath, dirname8(storeTarget)), [
+      blockAuthorityWrite(toolName, displayTarget(targetPath, dirname9(storeTarget)), [
         storeDirectWriteRefusal(storeTarget)
       ]);
     }
-    const target = harnessDocKindOfTarget2(targetPath);
-    const landedTarget = landed === targetPath ? null : harnessDocKindOfTarget2(landed);
+    const target = harnessDocKindOfTarget(targetPath);
+    const landedTarget = landed === targetPath ? null : harnessDocKindOfTarget(landed);
     const executionDirs = [];
     if (target !== null && target.kind !== "register")
       executionDirs.push(target.harnessDir);
@@ -12344,7 +12336,7 @@ try {
         ]);
       }
     }
-    const registerDir = target?.kind === "register" ? target.harnessDir : landedTarget?.kind === "register" ? landedTarget.harnessDir : aliasedRegisterDir(targetPath, landed) ?? caseFoldedRegisterRoot2(targetPath) ?? (landed !== targetPath ? caseFoldedRegisterRoot2(landed) : null);
+    const registerDir = target?.kind === "register" ? target.harnessDir : landedTarget?.kind === "register" ? landedTarget.harnessDir : aliasedRegisterDir(targetPath, landed) ?? caseFoldedRegisterRoot(targetPath) ?? (landed !== targetPath ? caseFoldedRegisterRoot(landed) : null);
     if (target === null && registerDir === null)
       continue;
     if (registerDir !== null) {
@@ -12358,7 +12350,7 @@ try {
       continue;
     const rawContent = typeof tool.content === "string" ? tool.content : undefined;
     const content = rawContent !== undefined ? rawContent : reconstructEditContent(tool, targetPath);
-    const violations = validateStatusWriteDoc2(content, targetPath, gated.kind, { oversized: "violate" });
+    const violations = validateStatusWriteDoc(content, targetPath, gated.kind, { oversized: "violate" });
     if (violations.length === 0)
       continue;
     const enforcement = resolveRepoEnforcement2(gated.harnessDir);
@@ -12367,7 +12359,7 @@ try {
     const display = displayTarget(targetPath, gated.harnessDir);
     writeSync(2, `[Morning Star write gate] blocked ${toolName} to ${display}
 `);
-    writeSync(2, `${formatStatusWriteBlockReason2(violations, SKILL_POINTER)}
+    writeSync(2, `${formatStatusWriteBlockReason(violations, SKILL_POINTER)}
 `);
     writeSync(2, `${ENFORCEMENT_LINE}
 `);

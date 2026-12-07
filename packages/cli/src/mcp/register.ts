@@ -1,7 +1,7 @@
 import type { McpServer, StandardSchemaWithJSON } from "@modelcontextprotocol/server";
-import { admitCommandInput, getCommandSchemas, isCliOnlyCommand, isPayloadPlaceholder, refusalEnvelope, sanitizeInputScalar } from "@mstar-harness/commands";
+import { admitCommandInput, getCommandSchemas, isCliOnlyCommand, isPayloadPlaceholder, refusalEnvelope, sanitizeInputScalar } from "@mstar-harness/commands/lazy";
 import { z } from "zod";
-import type { CommandAdmission, CommandDefinition, CommandEnvelope, CommandSchemaDescriptor, InvocationContext, RefusalDiagnostic } from "@mstar-harness/commands";
+import type { CommandAdmission, CommandDefinition, CommandEnvelope, CommandSchemaDescriptor, InvocationContext, RefusalDiagnostic } from "@mstar-harness/commands/lazy";
 import { createMcpEffects, type McpEffects } from "./effects.js";
 import { actionOf, definitionForAction, foldFamilyTools, publishedTriple, type FoldedFamilyTool, type FoldMember } from "./fold.js";
 import { inputFields } from "../schema-branches.js";
@@ -108,7 +108,10 @@ function mcpInputContract(
   // A command declares ONE root selector today; a command that ever declared
   // alternatives would need an anyOf (at least one), which this rule cannot
   // express as a flat `required` list.
-  const requiredRoots = options.unpinnedRootRequired ? options.rootInputs : [];
+  // An optional root selector (a read override) is never made required: its
+  // command keeps the rootless refusal for a call that omits it.
+  // see packages/commands/src/types.ts (optionalRoot)
+  const requiredRoots = options.unpinnedRootRequired && definition.optionalRoot !== true ? options.rootInputs : [];
   if (!(input instanceof z.ZodObject)) {
     const gatedRoots = requiredRoots.filter((field) => inputFields(jsonSchema).has(field));
     return {
@@ -911,6 +914,11 @@ export function registerMcpCommands(
       const requestContext: InvocationContext = Object.freeze({
         ...resolved,
         ...(sessionId === undefined ? {} : { sessionId }),
+        // An accepted caller-declared selector exists on this request alone, so
+        // the continuation scope must name it; a managed process identity
+        // (`resolved.sessionId`) stays unmarked — it is not the caller's.
+        // see packages/commands/src/families/navigation.ts (scopedArgv)
+        ...(admitted.sessionId === undefined ? {} : { sessionIdSource: "flag" as const }),
         ...(resolved.host === undefined ? {} : { host: resolved.host }),
         versions: Object.freeze({ ...resolved.versions }),
         signal: extra.mcpReq.signal,

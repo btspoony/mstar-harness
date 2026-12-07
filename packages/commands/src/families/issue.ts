@@ -1,55 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import {
-  appendOccurrence,
-  assertIssueWriteSeat,
-  batchIssues,
-  captureIssue,
-  closeIssue,
-  discardAcrossAuthorities,
-  getIssue,
-  moveAcrossByDocument,
-  moveDocumentOf,
-  moveHandoffDocumentSchema,
-  showIssue,
-  ISSUE_ACTION_NAMES,
-  ISSUE_ACTIONS,
-  ISSUE_BATCH_JSON_SCHEMA,
-  ISSUE_BATCH_LIMIT,
-  ISSUE_BATCH_SCHEMA,
-  issuePayloadSchema,
-  parseIssuePayload,
-  ISSUE_DISPOSITIONS,
-  ISSUE_PAYLOAD_SCHEMAS,
-  TERMINAL_DISPOSITIONS,
-  linkIssue,
-  listIssues,
-  moveIssue,
-  reopenIssue,
-  resolveProcessHarnessDir,
-  triageIssue,
-  type CaptureInput,
-  type ClosureEvidence,
-  type IssueActionSpec,
-  type ExchangeReceipt,
-  type IssueFilter,
-  type IssueLink,
-  type IssueMove,
-  type IssuePayloadName,
-  type IssueReopen,
-  type IssueTriage,
-  type MutationContext,
-  type OccurrenceInput,
-  type StoreContext,
-  type TerminalDisposition,
-} from "@mstar-harness/engine";
+import { appendOccurrence, assertIssueWriteSeat, batchIssues, captureIssue, closeIssue, discardAcrossAuthorities, getIssue, moveAcrossByDocument, moveDocumentOf, showIssue, linkIssue, listIssues, moveIssue, reopenIssue, triageIssue } from "@mstar-harness/engine/application/issue";
+import type { ExchangeReceipt } from "@mstar-harness/engine/application/issue";
+import { moveHandoffDocumentSchema } from "@mstar-harness/engine/kernel";
+import { ISSUE_ACTION_NAMES, ISSUE_ACTIONS, ISSUE_BATCH_JSON_SCHEMA, ISSUE_BATCH_LIMIT, ISSUE_BATCH_SCHEMA, issuePayloadSchema, parseIssuePayload, ISSUE_DISPOSITIONS, ISSUE_PAYLOAD_SCHEMAS, TERMINAL_DISPOSITIONS, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
+import type { CaptureInput, ClosureEvidence, IssueActionSpec, IssueFilter, IssueLink, IssueMove, IssuePayloadName, IssueReopen, IssueTriage, MutationContext, OccurrenceInput, StoreContext, TerminalDisposition } from "@mstar-harness/engine/kernel";
 import { z } from "zod";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 import { refusalEnvelope, type RefusalDiagnostic } from "../envelope.js";
 import { commandEnvelopeSchema } from "../envelope.js";
 import { decodeInputDiagnostics } from "../input-diagnostics.js";
-import { engineErrorFacts } from "./family-refusal.js";
+import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 
 const inputSchema = z.object({
   id: z.string().optional(),
@@ -89,9 +51,12 @@ const readVerbs: Record<string, true> = Object.fromEntries(actions.filter(([, ac
 function ok<T>(id: string, data: T): CommandEnvelope<T> {
   return { version: 1, command: id, status: "ok", code: `${id}.ok`, exitCode: 0, data };
 }
-function refused(id: string, error: unknown, input?: IssueInput): CommandEnvelope<never> {
+function refused(id: string, error: unknown, input?: IssueInput, context?: InvocationContext): CommandEnvelope<never> {
   const message = error instanceof Error ? error.message : String(error);
   const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : `${id}.internal-error`;
+  // An uncoded throw with the invocation context is the shared classifier's.
+  // see packages/commands/src/families/family-refusal.ts (unexpectedThrowFailure)
+  if (code === `${id}.internal-error` && context !== undefined) return unexpectedThrowFailure(id, error, context);
   const paths = error !== null && typeof error === "object" && "paths" in error && Array.isArray(error.paths)
     ? error.paths as string[]
     : [];
@@ -150,7 +115,12 @@ function payload<T>(input: IssueInput): T {
     }
   }
   if (value === undefined && input.file !== undefined) {
-    if (!path.isAbsolute(input.file)) throw new Error("file must be an absolute path");
+    if (!path.isAbsolute(input.file)) {
+      const error = new Error("file must be an absolute path") as Error & { code: string; paths: string[] };
+      error.code = "issue.invalid-payload";
+      error.paths = ["file"];
+      throw error;
+    }
     try {
       value = JSON.parse(readFileSync(input.file, "utf8")) as unknown;
     } catch {
@@ -160,7 +130,12 @@ function payload<T>(input: IssueInput): T {
       throw error;
     }
   }
-  if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error("payload must be a JSON object");
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    const error = new Error("payload must be a JSON object") as Error & { code: string; paths: string[] };
+    error.code = "issue.invalid-payload";
+    error.paths = ["payload"];
+    throw error;
+  }
   return value as T;
 }
 function mutation(input: IssueInput): MutationContext {
@@ -423,7 +398,7 @@ async function execute(id: string, input: IssueInput, invocation: InvocationCont
     if (id === "issue.link") return await runMutation((write) => linkIssue(context, requiredId(input), validatePayload(input, "IssueLink", "link") as IssueLink, write));
     throw new Error(`unsupported issue command ${id}`);
   } catch (error) {
-    return refused(id, error, input);
+    return refused(id, error, input, invocation);
   }
 }
 

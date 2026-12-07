@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import type { AgentAdapter, Scope } from "../types";
 import { ensureObject, readJson, writeJson, resolveProjectRoot, readHarnessVersion } from "../utils";
-import { GITHUB_REPO, MARKETPLACE_ID, MARKETPLACE_NAME, diagnoseZcodeHost } from "@mstar-harness/commands";
+import { GITHUB_REPO, MARKETPLACE_ID, MARKETPLACE_NAME, diagnoseZcodeHost } from "@mstar-harness/commands/lazy";
 import {
   REPO_URL,
   PLUGIN_NAME,

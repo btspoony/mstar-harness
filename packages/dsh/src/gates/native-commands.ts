@@ -66,15 +66,15 @@ import { resolve } from 'node:path'
 import { type Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
+import { resolveProcessHarnessDir } from '@mstar-harness/engine/kernel'
 import {
   decodeExecutionSessionRef,
   encodeExecutionSessionRef,
   executionContextFor,
   readDshSessionBinding,
-  resolveProcessHarnessDir,
   resumeExecutionSession,
-} from '@mstar-harness/engine'
-import type { ExecutionSessionRef } from '@mstar-harness/engine'
+} from '@mstar-harness/engine/workflow'
+import type { ExecutionSessionRef } from '@mstar-harness/engine/workflow'
 import { executeCommand, getCommandDefinitions, getCommandSchemas, refusalEnvelope } from '@mstar-harness/commands'
 import type {
   CommandDefinition,
@@ -649,8 +649,7 @@ async function adoptNativeExecutionBinding(
   if (envelope.status !== 'ok') return envelope
   // Every `plan.bind` arm adopts: the short form mints the ref, the resume arm
   // echoes the caller's reference. The bind is identified by its own command
-  // id, never by an input flag — `--execution` is an accepted no-op, so a
-  // flag-keyed gate would skip the adoption of a short-form bind.
+  // id, never by an input flag, so every lawful spelling adopts.
   // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md
   if (envelope.command !== NATIVE_COMMAND_ID) return envelope
   // `exec.agent.id` is guaranteed by `invocationContextOf` (it throws before
@@ -783,9 +782,9 @@ function nativeCommandTool(
       // context (exec.agent.id) instead of an argument value.
       const { sessionId: _ignored, ...commandInput } = input
       const envelope = await executeCommand(commandId, commandInput, invocationContextOf(exec, resolver))
-      // The durable adoption runs on every bind arm; `adoptNativeExecutionBinding`
-      // returns the envelope untouched when the input carries neither
-      // `execution: true` nor a `resumeRef`, and a refused bind is never rewritten.
+      // The durable adoption runs on every successful bind; a refused bind is
+      // never rewritten.
+      // see packages/dsh/src/gates/native-commands.ts (adoptNativeExecutionBinding)
       return toCanonicalValue(await adoptNativeExecutionBinding(envelope, commandInput, exec))
     },
   })

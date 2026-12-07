@@ -17,9 +17,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DocumentFrontmatterError } from "../src/document-frontmatter.js";
+import { DocumentFrontmatterError } from "../src/kernel/document-frontmatter.js";
 import { planFrontMatter } from "../src/plan-frontmatter.test-support.js";
-import { PlanPathError, resolveRegisteredPlanFile, type RegisteredPlanFileInput } from "../src/plan-path.js";
+import { PlanPathError, resolveRegisteredPlanFile, type RegisteredPlanFileInput } from "../src/domains/workflow/plan-path.js";
 
 const PLAN_ID = "20260921-plan-path-demo";
 

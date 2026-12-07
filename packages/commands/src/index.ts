@@ -1,6 +1,7 @@
 export * from "./types.js";
 export { refusalEnvelope, refusalMessageBody, shellWord } from "./envelope.js";
 export type { RefusalDiagnostic, RefusalInput } from "./envelope.js";
+export type { CommandCommitState, CommandErrorCategory, CommandFailureFacts } from "@mstar-harness/engine/kernel";
 export { owningSkillFor } from "./owning-skills.js";
 export { decodeInputDiagnostics, safeReceivedValue, sanitizeInputScalar } from "./input-diagnostics.js";
 export {
@@ -16,12 +17,12 @@ export {
 export type { AdmittedCommand, CommandAdmission } from "./definitions.js";
 export {
   coordinatorSeatCommandFor,
-  foldedFamilyToolName,
   isCoordinatorSeatCommand,
-} from "./coordinator-seat.js";
+} from "./coordinator-seat-index.js";
+export { actionOf, foldedFamilyToolName, isSeatDefinition } from "./coordinator-seat.js";
 export { isCliOnlyCommand } from "./cli-only.js";
 export { getPlanCommandDefinitions } from "./families/plan.js";
-export { BIND_NOOP_VALUE_REFUSALS, PROGRESS_RECOVERY } from "./families/plan.js";
+export { PROGRESS_RECOVERY } from "./families/plan.js";
 export { getSessionCommandDefinitions } from "./families/session.js";
 export { getWorkflowCommandDefinitions } from "./families/workflow.js";
 export { getIssueCommandDefinitions } from "./families/issue.js";
@@ -36,8 +37,8 @@ export { getPrReviewCommandDefinitions } from "./families/pr-review.js";
 export { getPrCommandDefinitions } from "./families/pr.js";
 export { getDashboardCommandDefinitions } from "./families/dashboard.js";
 export { getExecutionLedgerCommandDefinitions } from "./families/execution-ledgers.js";
-export { DASHBOARD_CSP, startDashboard } from "./dashboard/index.js";
 export type { RunningDashboard, StartDashboardOptions } from "./dashboard/index.js";
+export { startDashboard } from "./dashboard-start.js";
 export { getProcessCommandDefinitions } from "./families/process.js";
 export { getLocalCommandDefinitions } from "./families/local.js";
 export { spawnFailure, spawnProcess } from "./effects/process.js";

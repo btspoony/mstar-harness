@@ -30,7 +30,6 @@ describe("active registration refusals", () => {
 
   test("coordinator binding does not accept an environment-derived session identity", async () => {
     const result = await definition("plan.bind").execute({
-      coordinator: true,
       workflow: "wf-test",
     }, context("environment-session", "env"));
     expect(result).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });

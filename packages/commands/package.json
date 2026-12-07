@@ -15,6 +15,10 @@
     "./dashboard": {
       "types": "./dist/commands/src/dashboard/index.d.ts",
       "default": "./dist/dashboard/index.js"
+    },
+    "./lazy": {
+      "types": "./dist/commands/src/lazy.d.ts",
+      "default": "./dist/lazy.js"
     }
   },
   "files": ["dist"],

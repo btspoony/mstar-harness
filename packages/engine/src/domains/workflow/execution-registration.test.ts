@@ -43,14 +43,12 @@ import {
   type RegistrationRequest,
 } from "./execution-registration-request.js";
 import {
-  executionRootTokenOf,
   readExecutionState,
-  withExecutionTransaction,
   type ExecutionCaller,
   type ExecutionContext,
   type ExecutionToken,
 } from "./execution-store.js";
-import * as engineIndex from "../../index.js";
+import * as engineIndex from "./index.js";
 import { initializeStore, openStore, type StoreContext } from "../../kernel/store-db.js";
 import { derivePlanRegistration, PREPARE_PHASE, type RegisterIterationWorkflowOptions, type RegisterPlanWorkflowOptions } from "./workflow.js";
 import { planFrontMatter } from "../../plan-frontmatter.test-support.js";
@@ -209,15 +207,6 @@ async function one<T>(context: StoreContext, sql: string, ...params: Array<strin
   const handle = await openStore(context, "read");
   try {
     return handle.db.prepare(sql).get(...params) as T | undefined;
-  } finally {
-    handle.close();
-  }
-}
-
-async function all<T>(context: StoreContext, sql: string): Promise<T[]> {
-  const handle = await openStore(context, "read");
-  try {
-    return handle.db.prepare(sql).all() as T[];
   } finally {
     handle.close();
   }

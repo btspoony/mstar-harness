@@ -5,32 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import {
-  appendOccurrence,
-  captureIssue,
-  closeIssue,
-  collaborationLocationOfRepoKey,
-  discardMove,
-  ensureCollaborationAuthority,
-  getIssue,
-  initializeStore,
-  linkIssue,
-  listIssues,
-  moveAcrossAuthorities,
-  moveIssue,
-  openCollaborationStore,
-  queryDashboard,
-  queryOpenIssueRollup,
-  registerProject as registerProjectIdentity,
-  reopenIssue,
-  resolveCollaborationLocation,
-  withCollaborationWrite,
-  withStoreRead,
-  type CaptureInput,
-  type IssueDetail,
-  type MoveRequest,
-  type StoreContext,
-} from "@mstar-harness/engine";
+import { appendOccurrence, captureIssue, closeIssue, discardMove, getIssue, linkIssue, listIssues, moveAcrossAuthorities, moveIssue, reopenIssue } from "@mstar-harness/engine/application/issue";
+import { collaborationLocationOfRepoKey, initializeStore, openCollaborationStore, resolveCollaborationLocation, withCollaborationWrite, type CaptureInput, type IssueDetail, type MoveRequest, type StoreContext } from "@mstar-harness/engine/kernel";
+import { ensureCollaborationAuthority, queryDashboard, queryOpenIssueRollup, withStoreRead } from "@mstar-harness/engine/application";
+import { registerProject as registerProjectIdentity } from "@mstar-harness/engine/collaboration";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-cross-authority-move-acceptance-"));
 const HOME = join(ROOT, "home");

@@ -1,0 +1,20 @@
+{
+  "name": "mstar-local",
+  "description": "Morning Star harness marketplace for Step Code.",
+  "owner": {
+    "name": "Bohao Tang",
+    "url": "https://github.com/btspoony"
+  },
+  "plugins": [
+    {
+      "name": "morning-star-harness",
+      "version": "5.4.1",
+      "source": ".",
+      "displayName": "Morning Star Harness",
+      "displayName_i18n": { "zh-CN": "晨星工作流" },
+      "icon": "https://raw.githubusercontent.com/btspoony/mstar-harness/main/assets/icon.png",
+      "description": "Multi-agent code harness framework with unified skills, commands, role agents, and MCP for Step Code.",
+      "category": "Productivity"
+    }
+  ]
+}

@@ -23,7 +23,6 @@ import {
   recordRemoteBatchReceipt,
   recordRemoteReceipt,
   remoteEventHead,
-  setRemoteWriteScopeGapForTest,
   type RemoteBatchAdmission,
   type RemoteBatchAdmissionItem,
   type RemoteBatchDispatch,

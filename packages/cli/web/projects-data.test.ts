@@ -2,7 +2,8 @@
 import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { MilestoneRead, OverviewDTO, ProjectListDTO } from "@mstar-harness/engine";
+import type { MilestoneRead } from "@mstar-harness/engine/kernel";
+import type { OverviewDTO, ProjectListDTO } from "@mstar-harness/engine/application";
 import {
   DEFAULT_PROJECT_FEATURE,
   PROJECT_FEATURES,

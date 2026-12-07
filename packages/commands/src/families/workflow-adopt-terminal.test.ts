@@ -1,11 +1,12 @@
 import { afterAll, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { readDeclaredNodeFloor } from "@mstar-harness/engine";
+import { readDeclaredNodeFloor, initializeStore, openStore } from "@mstar-harness/engine/kernel";
+import type { StoreDb } from "@mstar-harness/engine/kernel";
+import { readExecutionState } from "@mstar-harness/engine/workflow";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import { initializeStore, openStore, readExecutionState, type StoreDb } from "@mstar-harness/engine";
 import { activationAttestationDocumentSchema } from "../activation-attestation.js";
 import { executeCommand } from "../definitions.js";
 import { shellWord } from "../envelope.js";
@@ -240,7 +241,7 @@ test("fresh adoption operation against listed adopted revision gets the exact al
   expectAdoptionRefusal(
     refused,
     "[execution.adoption-refused] workflow wf-command already has a terminal-adoption record; read status validate and use the recorded result",
-    "Read `mstar status validate`; the existing terminal-adoption record is already the close receipt, so no further adoption is needed.",
+    `Read \`mstar status validate --harness ${harness}\`; the existing terminal-adoption record is already the close receipt, so no further adoption is needed.`,
   );
   const after = await executeCommand("status.validate", {}, invocation(root));
   expect(after.status).toBe("ok");
@@ -261,7 +262,7 @@ test("legacy authority refusal names the supported status recovery", async () =>
       "Execution state is never imported: recover work items from Git and collaboration, then initialize a fresh " +
       "execution store (`mstar harness scaffold` then `mstar store init`); a store written by another build is " +
       "refused, never upgraded.",
-    "mstar status validate.",
+    `mstar status validate --harness ${harness}.`,
   );
 });
 test("a valid explicit revision reaches the engine while an explicit stale CAS is engine-rejected without mutation", async () => {
@@ -294,7 +295,7 @@ test("a valid explicit revision reaches the engine while an explicit stale CAS i
   expectAdoptionRefusal(
     stale,
     "[execution.header-revision-conflict] workflow wf-command header revision is 2, not expected revision 1; re-read status validate and retry with its listed revision",
-    "Run `mstar status validate` and retry with its current header revision, or omit --expect to derive the current revision inside the guarded transaction.",
+    `Run \`mstar status validate --harness ${harness}\` and retry with its current header revision, or omit --expect to derive the current revision inside the guarded transaction.`,
   );
   const afterStale = await executeCommand("status.validate", {}, invocation(root));
   expect(afterStale).toEqual(afterAdoption);

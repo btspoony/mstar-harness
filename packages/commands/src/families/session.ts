@@ -2,22 +2,15 @@ import { readFileSync } from "node:fs";
 import { constants } from "node:os";
 import { dirname, isAbsolute } from "node:path";
 import { z } from "zod";
-import {
-  executionContextFor,
-  readExecutionState,
-  recoverExecutionCoordinator,
-  resolveProcessHarnessDir,
-  serializeExecutionValue,
-  type ActivationAttestation,
-  type ExecutionIdentity,
-  type ExecutionSessionRef,
-} from "@mstar-harness/engine";
-import { redactSecrets } from "@mstar-harness/engine/src/audit";
+import { recoverExecutionCoordinator } from "@mstar-harness/engine/application";
+import { resolveProcessHarnessDir, serializeExecutionValue, redactSecrets } from "@mstar-harness/engine/kernel";
+import type { ActivationAttestation, ExecutionIdentity, ExecutionSessionRef } from "@mstar-harness/engine/kernel";
+import { executionContextFor, readExecutionState } from "@mstar-harness/engine/workflow";
 import { refusalEnvelope, type RefusalDiagnostic } from "../envelope.js";
 import { withLeafSeat } from "../identity-supplies.js";
 import { commandEnvelopeSchema } from "../envelope.js";
 import { decodeInputDiagnostics } from "../input-diagnostics.js";
-import { engineErrorFacts } from "./family-refusal.js";
+import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 
 const command = <I, O>(definition: CommandDefinition<I, O>): CommandDefinition<I, O> => definition;
@@ -39,31 +32,33 @@ function engineRefusal(id: string, error: unknown, harness?: string): CommandEnv
     : "Correct the workflow or recovery inputs, then rerun mstar session recover.";
   // A recovery refused because a DIFFERENT session holds the workflow continues at
   // that holder's own audited recovery; this call never reaches it.
-  // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
+  // see packages/engine/src/application/execution-workflow.ts (recoverExecutionCoordinator)
   const holder = typeof details?.holder === "string" && details.holder !== "" ? details.holder : undefined;
   const workflowId = typeof details?.workflow_id === "string" && details.workflow_id !== "" ? details.workflow_id : undefined;
   // The stop/reload proof is the operator's: naming the document keeps this
   // continuation from letting the engine generate one. The retry restates the
   // root this call resolved, so it reaches the same authority from any cwd.
-  // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
-  const next = id === "session.recover" && holder !== undefined && workflowId !== undefined
-    ? [["mstar", "session", "recover", "--workflow", workflowId, "--prior-session", holder,
-      "--reason", "<text>", "--operation", "<id>", "--session-id", "<new-session-id>",
-      "--attestation", "<absolute-attestation.json>",
-      ...(harness === undefined ? [] : ["--harness", harness])]]
+  // see packages/engine/src/application/execution-workflow.ts (recoverExecutionCoordinator)
+  const recoverTarget = id === "session.recover" && holder !== undefined && workflowId !== undefined
+    ? { workflowId, holder }
     : undefined;
   // A recovery replaces an observed-dead holder: the stop and the operator's
   // authorization are callers' preconditions, not facts this route can produce,
   // and the named attestation file is where that authorization is recorded.
-  // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
-  const gate = id === "session.recover" && next !== undefined
-    ? "Precondition: the prior holder must already be stopped or reloaded, and the recovery must run under explicit operator authorization recorded in the --attestation document you supply — the engine validates that document and never generates the stop proof for you. "
-    : "";
+  // see packages/engine/src/application/execution-workflow.ts (recoverExecutionCoordinator)
+  const gate = recoverTarget === undefined
+    ? ""
+    : "Precondition: the prior holder must already be stopped or reloaded, and the recovery must run under explicit operator authorization recorded in the --attestation document you supply — the engine validates that document and never generates the stop proof for you. ";
   return refusalEnvelope({
     command: id, status: "refused", code: code ?? `${id}.refused`, exitCode: 1, message,
     details: details ?? {},
     recovery: gate + (recovery ?? fallbackRecovery),
-    ...(next === undefined ? {} : { next }),
+    ...(recoverTarget === undefined ? {} : {
+      next: [["mstar", "session", "recover", "--workflow", recoverTarget.workflowId, "--prior-session", recoverTarget.holder,
+        "--reason", "<text>", "--operation", "<id>", "--session-id", "<new-session-id>",
+        "--attestation", "<absolute-attestation.json>",
+        ...(harness === undefined ? [] : ["--harness", harness])]],
+    }),
   });
 }
 
@@ -282,24 +277,28 @@ type BindingState =
  * running, so each state names the route that actually accepts it.
  */
 function unboundRecovery(state: BindingState, workflow: string): string {
-  switch (state) {
-    case "ownerless":
-      return `Bind a coordinator first: run mstar plan bind --workflow ${workflow} as the workflow's creator or through ownerless adoption, then retry mstar session run --workflow ${workflow} --role coordinator <argv>.`;
-    case "stale-epoch":
-      return `This workflow's coordinator row belongs to an earlier store epoch, so it no longer authorizes a launch. Under explicit operator authorization run the audited mstar session recover to rebind the coordinator at the current epoch, then launch under the recovered identity.`;
-    case "foreign-holder":
-      return "A foreign or still-live coordinator holds this workflow. Under explicit operator authorization run the audited mstar session recover, then launch under the recovered identity; plan bind never replaces a live holder.";
-    case "paused":
-      return `Resume the lifecycle first with mstar workflow lifecycle --workflow ${workflow} --status running, then retry mstar session run --workflow ${workflow} --role coordinator <argv>.`;
-    case "stopped":
-    case "failed":
-      return `Reopen the lifecycle first with mstar workflow reopen --workflow ${workflow} --reason <text>, then retry mstar session run --workflow ${workflow} --role coordinator <argv>.`;
-    case "completed":
-      return "A completed lifecycle is never reopened or rebound; register a new lifecycle id for further work.";
-    case "unregistered":
-    case "no-store":
-      return "Register the workflow first with mstar workflow register under the operator's own identity (the creator binds first; an ownerless workflow adopts), or supply --harness naming the control harness that holds it.";
+  // Every branch is a return: the recovery proof follows the arms of a helper, and a
+  // switch without a default can fall out in that proof even when the union is closed.
+  // see scripts/lint-refusal-quality.ts (stringHelperReturns)
+  if (state === "ownerless") {
+    return `Bind a coordinator first: run mstar plan bind --workflow ${workflow} as the workflow's creator or through ownerless adoption, then retry mstar session run --workflow ${workflow} --role coordinator <argv>.`;
   }
+  if (state === "stale-epoch") {
+    return `This workflow's coordinator row belongs to an earlier store epoch, so it no longer authorizes a launch. Under explicit operator authorization run the audited mstar session recover to rebind the coordinator at the current epoch, then launch under the recovered identity.`;
+  }
+  if (state === "foreign-holder") {
+    return "A foreign or still-live coordinator holds this workflow. Under explicit operator authorization run the audited mstar session recover, then launch under the recovered identity; plan bind never replaces a live holder.";
+  }
+  if (state === "paused") {
+    return `Resume the lifecycle first with mstar workflow lifecycle --workflow ${workflow} --status running, then retry mstar session run --workflow ${workflow} --role coordinator <argv>.`;
+  }
+  if (state === "stopped" || state === "failed") {
+    return `Reopen the lifecycle first with mstar workflow reopen --workflow ${workflow} --reason <text>, then retry mstar session run --workflow ${workflow} --role coordinator <argv>.`;
+  }
+  if (state === "completed") {
+    return "A completed lifecycle is never reopened or rebound; register a new lifecycle id for further work.";
+  }
+  return "Register the workflow first with mstar workflow register under the operator's own identity (the creator binds first; an ownerless workflow adopts), or supply --harness naming the control harness that holds it.";
 }
 
 export function getSessionCommandDefinitions(): readonly CommandDefinition[] {
@@ -384,7 +383,11 @@ export function getSessionCommandDefinitions(): readonly CommandDefinition[] {
               coordinator = held.coordinator;
             }
           } catch (error) {
-            if (engineErrorFacts(error).code !== "store.not-initialized") return engineRefusal("session.run", error);
+            if (engineErrorFacts(error).code !== "store.not-initialized") {
+              return engineErrorFacts(error).code === undefined
+                ? unexpectedThrowFailure("session.run", error, context)
+                : engineRefusal("session.run", error);
+            }
             observed = "no-store";
           }
         }
@@ -431,7 +434,11 @@ export function getSessionCommandDefinitions(): readonly CommandDefinition[] {
           // reports that admitted outcome in the child-exit envelope instead of
           // flattening it to the launcher's generic refusal code.
           const admitted = admittedChildExit(error);
-          if (admitted === undefined) return engineRefusal("session.run", error);
+          if (admitted === undefined) {
+            return engineErrorFacts(error).code === undefined
+              ? unexpectedThrowFailure("session.run", error, context)
+              : engineRefusal("session.run", error);
+          }
           return {
             version: 1, command: "session.run", status: "error", code: "session.child-exit", exitCode: admitted,
             message: error instanceof Error ? error.message : String(error),
@@ -483,7 +490,7 @@ export function getSessionCommandDefinitions(): readonly CommandDefinition[] {
           });
         }
         // The retry a refusal emits must reach the authority this call resolved,
-        // so the root travels with the envelope - see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md
+        // so the root travels with the envelope - see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md
         let retryRoot: string | undefined;
         try {
           const { workflow, priorSessionId, reason, attestationPath, expect, operation, sessionId, harness } = resolved.inputs;
@@ -511,7 +518,9 @@ export function getSessionCommandDefinitions(): readonly CommandDefinition[] {
               ? refusalEnvelope({ command: "session.recover", status: "usage", code: error.code, exitCode: 2, message: error.message })
               : refusalEnvelope({ command: "session.recover", status: "refused", code: error.code, exitCode: 1, message: error.message, recovery: "Run mstar status validate, then correct the rejected workflow or attestation input before retrying." });
           }
-          return engineRefusal("session.recover", error, retryRoot);
+          return engineErrorFacts(error).code === undefined
+            ? unexpectedThrowFailure("session.recover", error, context)
+            : engineRefusal("session.recover", error, retryRoot);
         }
       },
     }),

@@ -7,7 +7,10 @@ import path from "node:path";
 import { Command } from "commander";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { McpServer } from "@modelcontextprotocol/server";
-import { captureIssue, ensureCollaborationAuthority, initializeStore, openCollaborationStore } from "@mstar-harness/engine";
+import { captureIssue } from "@mstar-harness/engine/application/issue";
+import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
+import { initializeStore, openCollaborationStore } from "@mstar-harness/engine/kernel";
+import { readExecutionAuthority } from "@mstar-harness/engine/workflow";
 import { getCommandDefinitions, getCommandSchemas, type CommandDefinition, type CommandEnvelope } from "@mstar-harness/commands";
 import { mapParserError } from "../src/command-adapter";
 import { registerMcpCommand } from "../src/mcp/command";
@@ -335,6 +338,28 @@ describe("MCP harness root", () => {
       expect(unnamed.isError).toBe(true);
       expect(unnamedText).toContain("mcp.control-root-unresolved");
       expect(unnamedText).not.toContain(fixture.harness);
+      // why: the tool DOES accept a root, so the recovery names the supported routes
+      // without naming the selector field.
+      // see packages/cli/src/mcp/stdio.ts (unresolvedControlRootMessage)
+      expect(unnamedText).toContain("retry this call with the absolute");
+      expect(unnamedText).toContain("mstar path resolve");
+      // The launch-pin route was retired; the recovery must not advertise it.
+      // see packages/cli/src/mcp/stdio.ts (unresolvedControlRootMessage)
+      expect(unnamedText).not.toContain("pinned");
+      expect(unnamedText).not.toContain("publishes no root selector");
+      expect(unnamedText).not.toContain("`harness`");
+      expect(unnamedText).not.toContain("--harness");
+      // why: the same call WITH the explicit root reads that store; the optional
+      // selector is an override, not an admission requirement.
+      // see packages/commands/src/types.ts (optionalRoot)
+      const named = await callRawTool(createContextResolver(), "status.validate", { harness: fixture.harness });
+      expect(named.isError).toBe(false);
+      const namedEnvelope = rawEnvelope(named);
+      expect(namedEnvelope).toMatchObject({ status: "ok" });
+      // The payload's store token identifies the named store, not the host's.
+      // see packages/commands/src/families/status.ts (status.validate)
+      const storeToken = (await readExecutionAuthority({ harnessDir: fixture.harness })).token;
+      expect((namedEnvelope.data as { token?: string }).token).toBe(storeToken);
     } finally {
       process.chdir(previousCwd);
     }
@@ -626,7 +651,7 @@ describe("MCP harness root", () => {
     } catch (error) {
       caught = error;
     }
-    const envelope = mapParserError(caught, argv);
+    const envelope = mapParserError(caught, argv, []);
     expect(envelope).toMatchObject({ command: "mcp", status: "usage", exitCode: 2 });
     // why: The launch pin is gone, not merely restricted: the flag is refused as
     // unrecognized, and only `mstar mcp --workspace` survives as a launcher
@@ -657,16 +682,18 @@ describe("MCP harness root", () => {
       expect(namedContext.cwd).toBe(path.dirname(fixture.harness));
 
       // why: A truly rootless call (no declared root, no per-call root selector)
-      // refuses with the cause and its recoveries. `status.validate` reads the
-      // control root and publishes no root selector, so the refusal comes
-      // from the resolver itself.
+      // refuses with the cause and its recoveries. `status.validate` takes an optional
+      // root, so the recovery names the supported routes without naming the field.
+      // see packages/cli/src/mcp/stdio.ts (unresolvedControlRootMessage)
       const rootless = await callRawTool(createContextResolver(), "status.validate", {});
       const text = rawText(rootless);
       expect(rootless.isError).toBe(true);
       expect(text).toContain("mcp.control-root-unresolved");
       expect(text).toContain(realpathSync(fixture.cwd));
-      expect(text).toContain("publishes no root selector");
-      expect(text).toContain("mstar <command>");
+      expect(text).toContain("retry this call with the absolute");
+      expect(text).toContain("mstar path resolve");
+      expect(text).not.toContain("pinned");
+      expect(text).not.toContain("publishes no root selector");
       // why: The retired launch pins are not recoveries anymore.
       expect(text).not.toContain("--harness");
       expect(text).not.toContain("MSTAR_HARNESS_DIR");
@@ -692,7 +719,7 @@ describe("MCP harness root", () => {
       expect(result.isError).toBe(true);
       expect(text).toContain("mcp.control-root-unresolved");
       expect(text).toContain(realpathSync(fixture.cwd));
-      expect(text).toContain("publishes no root selector");
+      expect(text).toContain("retry this call with the absolute");
       expect(text).not.toContain("store.not-initialized");
     } finally {
       process.chdir(previousCwd);
@@ -1487,7 +1514,7 @@ describe("MCP control-root admission class", () => {
     }
   });
 
-  test("the refusal names the per-call harness selector and `mstar path resolve` as the recovery", async () => {
+  test("the refusal names the supported root routes without naming the field", async () => {
     const fixture = await plainForeignCwd();
     const previousCwd = process.cwd();
     const previousHarness = process.env.MSTAR_HARNESS_DIR;
@@ -1496,8 +1523,10 @@ describe("MCP control-root admission class", () => {
     try {
       const refused = await callRawTool(createContextResolver(), "status.validate", {});
       const text = rawText(refused);
-      expect(text).toContain("publishes no root selector");
-      expect(text).toContain("mstar <command>");
+      expect(text).toContain("retry this call with the absolute");
+      expect(text).toContain("mstar path resolve");
+      expect(text).not.toContain("pinned");
+      expect(text).not.toContain("publishes no root selector");
       // why: The retired launch pins are not recoveries anymore: there is no
       // connection-level root to declare.
       expect(text).not.toContain("--harness");

@@ -12,15 +12,15 @@ var __esm = (fn, res, err) => () => {
   return res;
 };
 
-// packages/engine/dist/chunks/index-skxge26q.js
+// packages/engine/dist/chunks/index-0fx38hf8.js
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync, spawnSync } from "node:child_process";
 import { closeSync, fstatSync, openSync, realpathSync as realpathSync2, unlinkSync as unlinkSync2 } from "node:fs";
-import { basename as basename3, dirname as dirname4, join as join4, resolve as resolve4 } from "node:path";
+import { basename as basename3, dirname as dirname3, join as join3, resolve as resolve3 } from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { basename as basename2, dirname as dirname3, isAbsolute as isAbsolute2, join as join3, resolve as resolve3 } from "node:path";
+import { basename as basename2, dirname as dirname2, isAbsolute, join as join2, resolve as resolve2 } from "node:path";
 import { execFileSync as execFileSync2 } from "node:child_process";
 import { existsSync as existsSync3, mkdirSync as mkdirSync2, readdirSync as readdirSync2, readFileSync as readFileSync4, realpathSync as realpathSync3, statSync as statSync2 } from "node:fs";
 import { basename as basename4, dirname as dirname5, isAbsolute as isAbsolute3, join as join6, relative as relative2, resolve as resolve5 } from "node:path";
@@ -98,74 +98,6 @@ function compareVersions2(a, b) {
   }
   return 0;
 }
-function parseMstarc2(text) {
-  let section = null;
-  const out = {};
-  const linear = {};
-  const linearMapping = {};
-  const collaboration = {};
-  let collaborationConfigured = false;
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (line === "" || line.startsWith("#") || line.startsWith(";"))
-      continue;
-    const header = /^\[([^\]]+)\]$/.exec(line);
-    if (header !== null) {
-      section = header[1].trim();
-      continue;
-    }
-    if (section === LINEAR_SECTION2 || section === LINEAR_MAPPING_SECTION2) {
-      const eq = line.indexOf("=");
-      if (eq === -1)
-        continue;
-      const key = line.slice(0, eq).trim();
-      const value = line.slice(eq + 1).trim();
-      if (key === "" || value === "")
-        continue;
-      (section === LINEAR_SECTION2 ? linear : linearMapping)[key] = value;
-      continue;
-    }
-    if (section === COLLABORATION_SECTION2) {
-      const eq = line.indexOf("=");
-      if (eq === -1)
-        continue;
-      const key = line.slice(0, eq).trim();
-      const value = line.slice(eq + 1).trim();
-      if (key === "mode") {
-        collaboration.mode = value;
-        collaborationConfigured = true;
-      } else if (key === "repo_id") {
-        collaboration.repoId = value;
-        collaborationConfigured = true;
-      }
-      continue;
-    }
-    if (section !== MSTARC_SECTION2)
-      continue;
-    const eq = line.indexOf("=");
-    if (eq === -1)
-      continue;
-    const field = CONFIG_KEYS[line.slice(0, eq).trim()];
-    if (field === undefined)
-      continue;
-    const value = line.slice(eq + 1).trim();
-    if (value === "") {
-      if (field === "jevMode" || field === "jevTransport")
-        delete out[field];
-      continue;
-    }
-    if (field === "enforcement" && value !== "hard" && value !== "soft")
-      continue;
-    out[field] = value;
-  }
-  if (Object.keys(linear).length > 0)
-    out.linear = linear;
-  if (Object.keys(linearMapping).length > 0)
-    out.linearMapping = linearMapping;
-  if (collaborationConfigured)
-    out.collaboration = collaboration;
-  return out;
-}
 function isPlainObject2(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -186,7 +118,7 @@ function validateBinding(value, what) {
   if (!isNonEmptyString2(value.session_id)) {
     violations.push(invalid("coordination.row.binding-field", `${what}.session_id must be a non-empty string`));
   }
-  if (!isNonEmptyString2(value.session_file) || !isAbsolute2(String(value.session_file))) {
+  if (!isNonEmptyString2(value.session_file) || !isAbsolute(String(value.session_file))) {
     violations.push(invalid("coordination.row.binding-field", `${what}.session_file must be an absolute path`));
   }
   if (!isNonEmptyString2(value.bound_at)) {
@@ -202,7 +134,7 @@ function validateEvidenceRef(value, what) {
   if (extra.length > 0) {
     violations.push(invalid("coordination.row.evidence-field", `${what} has unexpected key(s): ${extra.join(", ")}`));
   }
-  if (!isNonEmptyString2(value.path) || !isAbsolute2(String(value.path))) {
+  if (!isNonEmptyString2(value.path) || !isAbsolute(String(value.path))) {
     violations.push(invalid("coordination.row.evidence-field", `${what}.path must be an absolute path`));
   }
   if (!isNonEmptyString2(value.sha256) || !SHA256_HEX.test(String(value.sha256))) {
@@ -286,7 +218,7 @@ function validateCompletionRecord(value, what, route) {
   if (value.review_base !== undefined && value.review_base !== null && (typeof value.review_base !== "string" || !GIT_SHA.test(value.review_base))) {
     violations.push(invalid("coordination.row.completion-field", `${what}.review_base must be a full Git object id or null`));
   }
-  if (!(reportOnly && value.worktree_path === null) && (!isNonEmptyString2(value.worktree_path) || !isAbsolute2(value.worktree_path))) {
+  if (!(reportOnly && value.worktree_path === null) && (!isNonEmptyString2(value.worktree_path) || !isAbsolute(value.worktree_path))) {
     violations.push(invalid("coordination.row.completion-field", `${what}.worktree_path must be an absolute source checkout${reportOnly ? " or null" : ""}`));
   }
   if (!isPlainObject2(value.qc) || value.qc.decision !== "Approve" && value.qc.decision !== "Approve with residuals" || !Array.isArray(value.qc.reports) || value.qc.reports.length === 0) {
@@ -335,7 +267,7 @@ function validateCompletionRecord(value, what, route) {
         violations.push(invalid("coordination.row.completion-field", `${what}.${key}.${member} must be a full Git object id`));
       }
     }
-    if (key === "integration" && (typeof delivery.worktree_path !== "string" || !isAbsolute2(delivery.worktree_path))) {
+    if (key === "integration" && (typeof delivery.worktree_path !== "string" || !isAbsolute(delivery.worktree_path))) {
       violations.push(invalid("coordination.row.completion-field", `${what}.integration.worktree_path must be absolute`));
     }
   }
@@ -467,7 +399,7 @@ function realpathOrResolve(target) {
   try {
     return realpathSync2(target);
   } catch {
-    return resolve4(target);
+    return resolve3(target);
   }
 }
 function parseWorktreeList2(out) {
@@ -543,6 +475,74 @@ function checkoutRootOrFailure2(startDir, opts = {}) {
     const notARepository = exitStatusOf2(error) === 128 && /not a git repository/i.test(stderrOf(error));
     return { root: null, failed: !notARepository };
   }
+}
+function parseMstarc2(text) {
+  let section = null;
+  const out = {};
+  const linear = {};
+  const linearMapping = {};
+  const collaboration = {};
+  let collaborationConfigured = false;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line === "" || line.startsWith("#") || line.startsWith(";"))
+      continue;
+    const header = /^\[([^\]]+)\]$/.exec(line);
+    if (header !== null) {
+      section = header[1].trim();
+      continue;
+    }
+    if (section === LINEAR_SECTION2 || section === LINEAR_MAPPING_SECTION2) {
+      const eq = line.indexOf("=");
+      if (eq === -1)
+        continue;
+      const key = line.slice(0, eq).trim();
+      const value = line.slice(eq + 1).trim();
+      if (key === "" || value === "")
+        continue;
+      (section === LINEAR_SECTION2 ? linear : linearMapping)[key] = value;
+      continue;
+    }
+    if (section === COLLABORATION_SECTION2) {
+      const eq = line.indexOf("=");
+      if (eq === -1)
+        continue;
+      const key = line.slice(0, eq).trim();
+      const value = line.slice(eq + 1).trim();
+      if (key === "mode") {
+        collaboration.mode = value;
+        collaborationConfigured = true;
+      } else if (key === "repo_id") {
+        collaboration.repoId = value;
+        collaborationConfigured = true;
+      }
+      continue;
+    }
+    if (section !== MSTARC_SECTION2)
+      continue;
+    const eq = line.indexOf("=");
+    if (eq === -1)
+      continue;
+    const field = CONFIG_KEYS[line.slice(0, eq).trim()];
+    if (field === undefined)
+      continue;
+    const value = line.slice(eq + 1).trim();
+    if (value === "") {
+      if (field === "jevMode" || field === "jevTransport")
+        delete out[field];
+      continue;
+    }
+    if (field === "enforcement" && value !== "hard" && value !== "soft")
+      continue;
+    out[field] = value;
+  }
+  if (Object.keys(linear).length > 0)
+    out.linear = linear;
+  if (Object.keys(linearMapping).length > 0)
+    out.linearMapping = linearMapping;
+  if (collaborationConfigured)
+    out.collaboration = collaboration;
+  return out;
 }
 function getEnumValues(entries) {
   const numericValues = Object.values(entries).filter((v) => typeof v === "number");
@@ -3556,7 +3556,7 @@ function isDirectory2(dir) {
     return false;
   }
 }
-var MSTARC_FILE2 = ".mstarc", MSTARC_SECTION2 = "config", LINEAR_SECTION2 = "linear", LINEAR_MAPPING_SECTION2 = "linear.mapping", COLLABORATION_SECTION2 = "collaboration", MSTARC_PLAN_DIR_KEY2 = "plan_dir", MSTARC_SDD_DIR_KEY2 = "sdd_dir", MSTARC_ITERATION_DIR_KEY2 = "iteration_dir", MSTARC_KNOWLEDGE_DIR_KEY2 = "knowledge_dir", MSTARC_SPECS_DIR_KEY2 = "specs_dir", MSTARC_ADR_DIR_KEY2 = "adr_dir", MSTARC_WORKFLOW_DIR_KEY2 = "workflow_dir", MSTARC_PROJECT_DIR_KEY2 = "project_dir", MSTARC_REVIEW_DIR_KEY2 = "review_dir", MSTARC_ENFORCEMENT_KEY2 = "enforcement", CONFIG_KEYS, CoordinationError2, writeAuthorizations, PLAN_PROGRESS_STATUSES2, SHA256_HEX, GIT_SHA, HASH_RE, DEFAULT_PROBE_TIMEOUT_MS = 1e4, GIT_OUTPUT_MAX_BYTES, captureStackTrace, allowsEval, propertyKeyTypes, NUMBER_FORMAT_RANGES, BIGINT_FORMAT_RANGES, highSurrogate, installing, broke = false, breaker, CONSTANT_CATCH = "~constantCatch", _a, _zodDesc, _E, $ZodAsyncError, $ZodEncodeError, globalConfig, _messageDesc, _issuesDesc, _installedToString, initializer = (inst, def) => {
+var CoordinationError2, writeAuthorizations, PLAN_PROGRESS_STATUSES2, SHA256_HEX, GIT_SHA, HASH_RE, DEFAULT_PROBE_TIMEOUT_MS = 1e4, GIT_OUTPUT_MAX_BYTES, MSTARC_FILE2 = ".mstarc", MSTARC_SECTION2 = "config", LINEAR_SECTION2 = "linear", LINEAR_MAPPING_SECTION2 = "linear.mapping", COLLABORATION_SECTION2 = "collaboration", MSTARC_PLAN_DIR_KEY2 = "plan_dir", MSTARC_SDD_DIR_KEY2 = "sdd_dir", MSTARC_ITERATION_DIR_KEY2 = "iteration_dir", MSTARC_KNOWLEDGE_DIR_KEY2 = "knowledge_dir", MSTARC_SPECS_DIR_KEY2 = "specs_dir", MSTARC_ADR_DIR_KEY2 = "adr_dir", MSTARC_WORKFLOW_DIR_KEY2 = "workflow_dir", MSTARC_PROJECT_DIR_KEY2 = "project_dir", MSTARC_REVIEW_DIR_KEY2 = "review_dir", MSTARC_ENFORCEMENT_KEY2 = "enforcement", CONFIG_KEYS, captureStackTrace, allowsEval, propertyKeyTypes, NUMBER_FORMAT_RANGES, BIGINT_FORMAT_RANGES, highSurrogate, installing, broke = false, breaker, CONSTANT_CATCH = "~constantCatch", _a, _zodDesc, _E, $ZodAsyncError, $ZodEncodeError, globalConfig, _messageDesc, _issuesDesc, _installedToString, initializer = (inst, def) => {
   inst.name = "$ZodError";
   _issuesDesc.value = def;
   Object.defineProperty(inst, "issues", _issuesDesc);
@@ -4130,21 +4130,7 @@ var MSTARC_FILE2 = ".mstarc", MSTARC_SECTION2 = "config", LINEAR_SECTION2 = "lin
 # Tracked results live under .agents/ and .mstarc declares the layout.
 .mstar/
 `, GITIGNORE_PROCESS_ENTRIES;
-var init_index_skxge26q = __esm(() => {
-  CONFIG_KEYS = {
-    [MSTARC_PLAN_DIR_KEY2]: "planDir",
-    [MSTARC_SDD_DIR_KEY2]: "sddDir",
-    [MSTARC_ITERATION_DIR_KEY2]: "iterationDir",
-    [MSTARC_KNOWLEDGE_DIR_KEY2]: "knowledgeDir",
-    [MSTARC_SPECS_DIR_KEY2]: "specsDir",
-    [MSTARC_ADR_DIR_KEY2]: "adrDir",
-    [MSTARC_WORKFLOW_DIR_KEY2]: "workflowDir",
-    [MSTARC_PROJECT_DIR_KEY2]: "projectDir",
-    [MSTARC_REVIEW_DIR_KEY2]: "reviewDir",
-    [MSTARC_ENFORCEMENT_KEY2]: "enforcement",
-    jev_mode: "jevMode",
-    jev_transport: "jevTransport"
-  };
+var init_index_0fx38hf8 = __esm(() => {
   CoordinationError2 = class CoordinationError2 extends Error {
     code;
     details;
@@ -4161,6 +4147,20 @@ var init_index_skxge26q = __esm(() => {
   GIT_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
   HASH_RE = /^sha256:[0-9a-f]{64}$/;
   GIT_OUTPUT_MAX_BYTES = 16 * 1024 * 1024;
+  CONFIG_KEYS = {
+    [MSTARC_PLAN_DIR_KEY2]: "planDir",
+    [MSTARC_SDD_DIR_KEY2]: "sddDir",
+    [MSTARC_ITERATION_DIR_KEY2]: "iterationDir",
+    [MSTARC_KNOWLEDGE_DIR_KEY2]: "knowledgeDir",
+    [MSTARC_SPECS_DIR_KEY2]: "specsDir",
+    [MSTARC_ADR_DIR_KEY2]: "adrDir",
+    [MSTARC_WORKFLOW_DIR_KEY2]: "workflowDir",
+    [MSTARC_PROJECT_DIR_KEY2]: "projectDir",
+    [MSTARC_REVIEW_DIR_KEY2]: "reviewDir",
+    [MSTARC_ENFORCEMENT_KEY2]: "enforcement",
+    jev_mode: "jevMode",
+    jev_transport: "jevTransport"
+  };
   captureStackTrace = "captureStackTrace" in Error ? Error.captureStackTrace : (..._args) => {};
   allowsEval = /* @__PURE__ */ cached(() => {
     if (globalConfig.jitless) {
@@ -6662,21 +6662,26 @@ var init_index_skxge26q = __esm(() => {
 `).filter((line) => line.startsWith(".mstar/") || line.startsWith("!.mstar/")).map((line) => line.trim());
 });
 
-// packages/engine/dist/chunks/index-vqke2236.js
+// packages/engine/dist/chunks/index-99ykz830.js
+import { createRequire } from "node:module";
+import { createHash, randomUUID } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
+import { closeSync as closeSync2, existsSync as existsSync2, fstatSync as fstatSync2, fsyncSync, linkSync, lstatSync, openSync as openSync2, readSync, statSync, unlinkSync as unlinkSync3 } from "node:fs";
+import { basename as basename5, dirname as dirname4, join as join4, resolve as resolve4, sep } from "node:path";
 import { execFileSync as execFileSync3 } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync as mkdirSync3, readFileSync as readFileSync2, renameSync as renameSync2, rmSync, writeFileSync as writeFileSync2 } from "node:fs";
+import { randomUUID as randomUUID2 } from "node:crypto";
+import { lstatSync as lstatSync2, mkdirSync as mkdirSync3, readFileSync as readFileSync2, renameSync as renameSync2, rmSync, writeFileSync as writeFileSync2 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname as dirname2, join as join2, resolve as resolve2 } from "node:path";
+import { dirname as dirname22, join as join22, resolve as resolve22 } from "node:path";
 import {
   accessSync,
-  closeSync as closeSync2,
+  closeSync as closeSync22,
   constants,
-  existsSync as existsSync2,
+  existsSync as existsSync22,
   linkSync as linkSync2,
   lstatSync as lstatSync3,
   mkdirSync as mkdirSync22,
-  openSync as openSync2,
+  openSync as openSync22,
   readFileSync as readFileSync22,
   renameSync as renameSync22,
   rmdirSync,
@@ -6688,521 +6693,6 @@ import {
 import { homedir as homedir2, hostname } from "node:os";
 import { basename as basename22, dirname as dirname32, join as join32, relative, resolve as resolve32, sep as sep2 } from "node:path";
 import { setTimeout as sleep2 } from "node:timers/promises";
-import { createRequire } from "node:module";
-import { createHash, randomUUID as randomUUID2 } from "node:crypto";
-import { setTimeout as sleep } from "node:timers/promises";
-import { closeSync as closeSync3, existsSync as existsSync4, fstatSync as fstatSync2, fsyncSync, linkSync, lstatSync as lstatSync2, openSync as openSync3, readSync, statSync, unlinkSync as unlinkSync3 } from "node:fs";
-import { basename as basename5, dirname as dirname22, join as join22, resolve as resolve22, sep } from "node:path";
-function unresolved(cause) {
-  throw new CollaborationIdentityError2("collaboration.repo-identity-unresolved", `${cause}. Correct the origin or the Git probe, or add a valid [${COLLABORATION_SECTION2}] repo_id to ${MSTARC_FILE2} for a genuinely origin-less repository, then re-run`);
-}
-function assertNoDotSegments(rawPath) {
-  for (const segment of rawPath.split("/")) {
-    if (segment === "")
-      continue;
-    const decoded = segment.replace(/%2e/gi, ".");
-    if (decoded === "." || decoded === "..")
-      unresolved("The origin path contains a dot segment");
-  }
-}
-function canonicalHost(raw) {
-  const host = raw.replace(/\.$/, "").toLowerCase();
-  if (host === "")
-    unresolved("The origin names no host");
-  if (host.includes("~"))
-    unresolved("The origin host uses the reserved '~' port delimiter");
-  if (!SAFE_HOST.test(host))
-    unresolved("The origin host is not a safe DNS name");
-  return host;
-}
-function splitOrigin(raw) {
-  const value = raw.trim();
-  if (value === "")
-    unresolved("The origin remote is empty");
-  if (/[\u0000-\u001f\u007f]/.test(value))
-    unresolved("The origin contains an ASCII control character");
-  if (value.includes("\\"))
-    unresolved("The origin contains a backslash path separator");
-  const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(value);
-  if (scheme !== null) {
-    const protocol = `${scheme[1].toLowerCase()}:`;
-    if (protocol !== "https:" && protocol !== "http:" && protocol !== "ssh:") {
-      unresolved(`The origin transport ${protocol} is not a portable Git remote`);
-    }
-    if (value.includes("?") || value.includes("#"))
-      unresolved("The origin carries a query or fragment");
-    const rawPath = /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*(\/[^?#]*)?/i.exec(value)?.[1] ?? "";
-    assertNoDotSegments(rawPath);
-    let parsed;
-    try {
-      parsed = new URL(value);
-    } catch {
-      unresolved("The origin is not a well-formed URL");
-    }
-    const hostname = canonicalHost(parsed.hostname);
-    const port = parsed.port;
-    const host = port === "" || port === DEFAULT_PORT[protocol] ? hostname : `${hostname}~${port}`;
-    return { host, path: parsed.pathname };
-  }
-  const scp = /^(?:[^@/]+@)?([^:/]+):(.+)$/.exec(value);
-  if (scp === null)
-    unresolved("The origin is not a portable https, http, ssh or SCP SSH remote");
-  return { host: canonicalHost(scp[1]), path: scp[2] };
-}
-function originPathSegments(path, host) {
-  const segments = path.split("/").filter((segment) => segment !== "");
-  if (segments.length === 0)
-    unresolved("The origin names no repository path");
-  const last = segments[segments.length - 1];
-  if (last.endsWith(".git"))
-    segments[segments.length - 1] = last.slice(0, -".git".length);
-  if (segments[segments.length - 1] === "")
-    unresolved("The origin names no repository");
-  if (segments.length < 2)
-    unresolved("The origin does not name both an owner and a repository");
-  for (const segment of segments) {
-    if (segment === "." || segment === "..")
-      unresolved("The origin path contains a dot segment");
-    if (!SAFE_SEGMENT.test(segment))
-      unresolved("The origin path contains an unsafe segment");
-  }
-  return host === "github.com" ? segments.map((segment) => segment.toLowerCase()) : segments;
-}
-function readOrigin(mainRoot) {
-  let out;
-  try {
-    out = execFileSync3("git", ["-C", mainRoot, "config", "--get-all", "remote.origin.url"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: gitProbeTimeoutMs2(),
-      env: { ...process.env, LC_ALL: "C", LANG: "C" }
-    });
-  } catch (error) {
-    if (exitStatusOf2(error) === 1)
-      return null;
-    unresolved("Git could not be read to determine the origin remote");
-  }
-  const lines = out.split(`
-`);
-  if (lines.length > 0 && lines[lines.length - 1] === "")
-    lines.pop();
-  const values = lines.map((line) => line.trim());
-  if (values.length === 0)
-    unresolved("The origin remote is configured with no URL value");
-  if (values.includes(""))
-    unresolved("The origin remote is configured with an empty URL value");
-  if (new Set(values).size > 1)
-    unresolved("The origin remote has ambiguous multiple fetch origins");
-  return values[0];
-}
-function configUnreadable(file, cause) {
-  throw new CollaborationIdentityError2("collaboration.config-unreadable", `${file} cannot be read because ${cause}; make it a readable regular file or remove it, then re-run`);
-}
-function readConfig(mainRoot) {
-  const file = join2(resolve2(mainRoot), MSTARC_FILE2);
-  let stats;
-  try {
-    stats = lstatSync(file);
-  } catch (error) {
-    const reason = error.code;
-    if (reason === "ENOENT")
-      return {};
-    configUnreadable(file, reason === "ENOTDIR" ? "a parent path component is not a directory" : `it could not be inspected (${reason ?? "unknown error"})`);
-  }
-  if (stats.isSymbolicLink())
-    configUnreadable(file, "it is a symbolic link");
-  if (!stats.isFile())
-    configUnreadable(file, stats.isDirectory() ? "it is a directory" : "it is not a regular file");
-  let text;
-  try {
-    text = readFileSync2(file, "utf8");
-  } catch (error) {
-    const reason = error.code;
-    configUnreadable(file, reason === "EACCES" || reason === "EPERM" ? "it is not readable by this process" : `it could not be read (${reason ?? "unknown error"})`);
-  }
-  return parseMstarc2(text).collaboration ?? {};
-}
-function gitProbe(mainRoot, args) {
-  return execFileSync3("git", ["-C", mainRoot, ...args], {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-    timeout: gitProbeTimeoutMs2(),
-    env: { ...process.env, LC_ALL: "C", LANG: "C", GIT_TERMINAL_PROMPT: "0" }
-  });
-}
-function selectorUnavailable(cause) {
-  throw new CollaborationIdentityError2("remote.selector-unavailable", `${cause}. A remote selection is proven only by a live lookup of ${AUTHORITY_REF2} at the canonical origin, so no ` + `authority was selected: restore access to that remote (publishing the reviewed selector when it is genuinely ` + `missing), then re-run`);
-}
-function selectorStale(cause, recovery) {
-  throw new CollaborationIdentityError2("collaboration.stale-binding", `${cause}. ${recovery ?? "Inspect the published selector and this checkout's binding with mstar path resolve, then " + "complete the reviewed remote bind for this checkout; nothing was read as collaboration authority"}`);
-}
-function lookupSelector(mainRoot) {
-  let out;
-  try {
-    out = gitProbe(mainRoot, ["ls-remote", "origin", AUTHORITY_REF2]);
-  } catch {
-    selectorUnavailable("Git could not check the collaboration selector at the origin remote");
-  }
-  const rows = out.split(`
-`).map((line) => line.trim()).filter((line) => line !== "");
-  if (rows.length === 0)
-    return null;
-  const [sha, ref] = (rows[0] ?? "").split("\t");
-  if (rows.length !== 1 || ref !== AUTHORITY_REF2 || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(sha ?? "")) {
-    selectorUnavailable("The origin answered the selector lookup with an unreadable ref");
-  }
-  return sha;
-}
-function selectorPayload(mainRoot, commit) {
-  try {
-    gitProbe(mainRoot, ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin", commit]);
-  } catch {
-    selectorUnavailable(`Git could not fetch selector commit ${commit} from the origin remote`);
-  }
-  let text;
-  try {
-    text = gitProbe(mainRoot, ["cat-file", "blob", `${commit}:${AUTHORITY_FILE2}`]);
-  } catch {
-    selectorUnavailable(`Selector commit ${commit} has no readable root ${AUTHORITY_FILE2}`);
-  }
-  try {
-    return JSON.parse(text);
-  } catch {
-    selectorUnavailable(`The selector ${AUTHORITY_FILE2} in commit ${commit} is not JSON`);
-  }
-}
-function nonEmpty(value) {
-  return typeof value === "string" && value.trim() !== "";
-}
-function providerId(value) {
-  return typeof value === "string" && LINEAR_ID.test(value);
-}
-function positiveInteger(value, name) {
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
-    selectorUnavailable(`The selector's ${name} is not a positive safe integer`);
-  }
-  return value;
-}
-function parseSelectorProjects(raw, mode) {
-  if (!Array.isArray(raw))
-    selectorUnavailable("The selector's projects is not a list");
-  if (mode !== "remote") {
-    if (raw.length !== 0)
-      selectorUnavailable(`The selector's ${mode} mode lists provider projects`);
-    return [];
-  }
-  if (raw.length === 0)
-    selectorUnavailable("The selector's remote mode selects no project");
-  const localKeys = new Set;
-  const providerKeys = new Set;
-  return raw.map((entry) => {
-    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
-      selectorUnavailable("A selected project is not an object");
-    }
-    const project = entry;
-    if (!nonEmpty(project.localProjectId))
-      selectorUnavailable("A selected project has no local project id");
-    if (project.provider !== "linear")
-      selectorUnavailable("A selected project's provider is not linear");
-    for (const key of ["workspaceId", "teamId", "projectId", "journalIssueId", "writerId"]) {
-      if (!providerId(project[key]))
-        selectorUnavailable(`A selected project's ${key} is not an immutable provider id`);
-    }
-    if (localKeys.has(project.localProjectId))
-      selectorUnavailable("The selector lists one local project twice");
-    localKeys.add(project.localProjectId);
-    const providerKey = [project.workspaceId, project.teamId, project.projectId].join("\x00");
-    if (providerKeys.has(providerKey))
-      selectorUnavailable("The selector binds one provider project twice");
-    providerKeys.add(providerKey);
-    return {
-      localProjectId: project.localProjectId,
-      provider: "linear",
-      workspaceId: project.workspaceId,
-      teamId: project.teamId,
-      projectId: project.projectId,
-      journalIssueId: project.journalIssueId,
-      writerId: project.writerId
-    };
-  });
-}
-function parseSelectorPrevious(raw, generation) {
-  if (raw === null)
-    return null;
-  if (typeof raw !== "object" || Array.isArray(raw))
-    selectorUnavailable("The selector's previous is not an object");
-  const previous = raw;
-  if (typeof previous.selectorCommit !== "string" || !GIT_OBJECT_ID.test(previous.selectorCommit)) {
-    selectorUnavailable("The selector's previous selectorCommit is not a Git object ID");
-  }
-  const prior = positiveInteger(previous.generation, "previous generation");
-  if (prior >= generation)
-    selectorUnavailable("The selector's generation does not advance its previous generation");
-  if (previous.mode !== "local" && previous.mode !== "mirror" && previous.mode !== "remote") {
-    selectorUnavailable("The selector's previous mode is not supported");
-  }
-  return { selectorCommit: previous.selectorCommit, generation: prior, mode: previous.mode };
-}
-function parseSelectorCutover(raw, previous, phase) {
-  if (raw === null) {
-    if (previous !== null)
-      selectorUnavailable("The selector advances a generation without its cutover record");
-    return null;
-  }
-  if (typeof raw !== "object" || Array.isArray(raw))
-    selectorUnavailable("The selector's cutover is not an object");
-  const cutover = raw;
-  if (previous === null)
-    selectorUnavailable("The selector carries a cutover for an initial generation");
-  if (!nonEmpty(cutover.operator))
-    selectorUnavailable("The selector's cutover names no operator");
-  if (!nonEmpty(cutover.reviewedAt))
-    selectorUnavailable("The selector's cutover has no review time");
-  if (typeof cutover.sourceFenced !== "boolean")
-    selectorUnavailable("The selector's cutover sourceFenced is not a boolean");
-  if (!Array.isArray(cutover.pendingOperationIds) || !cutover.pendingOperationIds.every(nonEmpty)) {
-    selectorUnavailable("The selector's cutover pendingOperationIds is not a list of operation ids");
-  }
-  if (typeof cutover.verifiedTargetDigest !== "string" || !CANONICAL_SHA256.test(cutover.verifiedTargetDigest)) {
-    selectorUnavailable("The selector's cutover verified target digest is not a canonical SHA-256");
-  }
-  if (phase === "active" && cutover.sourceFenced !== true) {
-    selectorStale("The selector is active but its cutover is not source-fenced");
-  }
-  if (phase === "active" && cutover.pendingOperationIds.length !== 0) {
-    selectorStale("The selector is active while its cutover still lists pending operations");
-  }
-  return {
-    operator: cutover.operator,
-    reviewedAt: cutover.reviewedAt,
-    sourceFenced: cutover.sourceFenced,
-    pendingOperationIds: cutover.pendingOperationIds,
-    verifiedTargetDigest: cutover.verifiedTargetDigest
-  };
-}
-function parseSelector(raw, repoKey, mode, declaredMode) {
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw))
-    selectorUnavailable("The selector payload is not an object");
-  const body = raw;
-  if (body.version !== 1)
-    selectorUnavailable("The selector payload's version is not supported");
-  if (body.repoKey !== repoKey) {
-    selectorStale(`The published selector belongs to repository ${String(body.repoKey)}, not this checkout's ${repoKey}`);
-  }
-  const generation = positiveInteger(body.generation, "generation");
-  const selectorMode = body.mode;
-  if (selectorMode !== "local" && selectorMode !== "mirror" && selectorMode !== "remote") {
-    selectorUnavailable("The selector's mode is not supported");
-  }
-  if (selectorMode !== mode) {
-    selectorStale(`The published selector selects ${selectorMode} while ${MSTARC_FILE2} ` + (declaredMode === undefined ? `declares no mode, which defaults to ${mode}` : `selects ${mode}`) + `; declare 'mode=${selectorMode}' in [${COLLABORATION_SECTION2}] to follow the published selector`);
-  }
-  if (body.phase !== "active" && body.phase !== "draining") {
-    selectorUnavailable("The selector's phase is not active or draining");
-  }
-  const projects = parseSelectorProjects(body.projects, selectorMode);
-  const previous = parseSelectorPrevious(body.previous, generation);
-  const cutover = parseSelectorCutover(body.cutover, previous, body.phase);
-  return {
-    version: 1,
-    repoKey,
-    generation,
-    mode: selectorMode,
-    phase: body.phase,
-    projects,
-    previous,
-    cutover
-  };
-}
-function observedSelector(context) {
-  const path = join2(context.harnessDir, SELECTOR_OBSERVATION_FILE);
-  let text;
-  try {
-    text = readFileSync2(path, "utf8");
-  } catch (error) {
-    const code = error !== null && typeof error === "object" && "code" in error ? String(error.code) : "";
-    if (code === "ENOENT")
-      return null;
-    selectorStale(`The selector observation at ${path} exists but cannot be read (${code || "unknown"})`);
-  }
-  let raw;
-  try {
-    raw = JSON.parse(text);
-  } catch {
-    raw = null;
-  }
-  const body = raw !== null && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
-  const generation = body.generation;
-  const valid = typeof body.repoKey === "string" && body.repoKey !== "" && typeof body.selectorCommit === "string" && GIT_OBJECT_ID.test(body.selectorCommit) && (generation === undefined || typeof generation === "number" && Number.isSafeInteger(generation) && generation > 0);
-  if (!valid)
-    selectorStale(`The selector observation at ${path} is malformed`);
-  return {
-    repoKey: body.repoKey,
-    selectorCommit: body.selectorCommit,
-    ...generation === undefined ? {} : { generation }
-  };
-}
-function recordObservedSelector(context, seen) {
-  const path = join2(context.harnessDir, SELECTOR_OBSERVATION_FILE);
-  const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
-  try {
-    mkdirSync3(dirname2(path), { recursive: true });
-    writeFileSync2(tmp, `${JSON.stringify({ version: 1, ...seen }, null, 2)}
-`, { mode: 384 });
-    renameSync2(tmp, path);
-  } catch {
-    selectorUnavailable(`Git read selector commit ${seen.selectorCommit}, but this checkout could not record that observation beside its harness`);
-  } finally {
-    rmSync(tmp, { force: true });
-  }
-}
-function remoteBindingRecorded(context) {
-  try {
-    const raw = JSON.parse(readFileSync2(join2(context.harnessDir, COLLABORATION_BINDING_FILE2), "utf8"));
-    return typeof raw === "object" && raw !== null && "version" in raw && raw.version === 3;
-  } catch {
-    return false;
-  }
-}
-function resolvePublishedSelector(context, mainRoot, repoKey, mode, declaredMode) {
-  const commit = lookupSelector(mainRoot);
-  if (commit === null) {
-    const seen = observedSelector(context);
-    if (seen !== null && seen.repoKey === repoKey) {
-      selectorStale(`This checkout observed selector ${seen.selectorCommit}` + `${seen.generation === undefined ? "" : ` (generation ${seen.generation})`}, but the origin now publishes no ${AUTHORITY_REF2}`, SELECTOR_OBSERVED_ABSENT_RECOVERY);
-    }
-    if (remoteBindingRecorded(context)) {
-      selectorStale(`This checkout is recorded as bound to a remote selector, but the origin publishes no ${AUTHORITY_REF2}`, SELECTOR_BINDING_ABSENT_RECOVERY);
-    }
-    return null;
-  }
-  let payload;
-  try {
-    payload = selectorPayload(mainRoot, commit);
-  } catch (error) {
-    recordObservedSelector(context, { repoKey, selectorCommit: commit });
-    throw error;
-  }
-  const confirmed = lookupSelector(mainRoot);
-  if (confirmed !== commit)
-    selectorUnavailable(`The origin's ${AUTHORITY_REF2} changed while it was being read`);
-  let selector;
-  try {
-    selector = parseSelector(payload, repoKey, mode, declaredMode);
-  } catch (error) {
-    recordObservedSelector(context, { repoKey, selectorCommit: commit });
-    throw error;
-  }
-  recordObservedSelector(context, {
-    repoKey,
-    selectorCommit: commit,
-    generation: selector.generation
-  });
-  return {
-    commit,
-    generation: selector.generation,
-    phase: selector.phase,
-    projects: selector.projects,
-    previous: selector.previous,
-    cutover: selector.cutover
-  };
-}
-function resolveMode(raw) {
-  if (raw === undefined)
-    return "local";
-  if (raw === "") {
-    throw new CollaborationIdentityError2("collaboration.mode-required", `An empty [${COLLABORATION_SECTION2}] mode is configured in ${MSTARC_FILE2}; ` + "remove the line to keep the local default, or write 'mode=local', 'mode=mirror' or 'mode=remote' and re-run");
-  }
-  if (raw === "local" || raw === "mirror" || raw === "remote")
-    return raw;
-  throw new CollaborationIdentityError2("collaboration.mode-invalid", `The [${COLLABORATION_SECTION2}] mode setting in ${MSTARC_FILE2} is not supported; use 'mode=local', 'mode=mirror' ` + `or 'mode=remote' and re-run`);
-}
-function canonicalIdentity(mainRoot, repoId) {
-  const origin = readOrigin(mainRoot);
-  if (origin === null) {
-    if (repoId === undefined) {
-      unresolved("This repository has no origin remote and no explicit [collaboration] repo_id");
-    }
-    if (!SAFE_REPO_ID.test(repoId)) {
-      unresolved("The [collaboration] repo_id is not a safe lower-case identifier");
-    }
-    return { repoKey: `id:${repoId}`, dirs: ["_id", repoId], origin };
-  }
-  const { host, path } = splitOrigin(origin);
-  const segments = originPathSegments(path, host);
-  return { repoKey: [host, ...segments].join("/"), dirs: [host, ...segments], origin };
-}
-function encodeSegment(segment) {
-  const escaped = RESERVED_AUTHORITY_BASENAMES[segment.toLowerCase()] === true ? `%${segment.charCodeAt(0).toString(16).toUpperCase()}${segment.slice(1)}` : segment;
-  return escaped.replace(/[A-Z]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`);
-}
-function laneDbPath(home, dirs) {
-  return join2(home, ".mstar", "repos", ...dirs.map(encodeSegment), "collaboration.db");
-}
-function assertSelectionUnchanged2(context, location) {
-  const mainRoot = mainWorktreeRoot2(context.checkoutRoot ?? context.harnessDir);
-  if (mainRoot === null)
-    unresolved("Git could not name the main checkout that owns this harness");
-  if (resolveMode(readConfig(mainRoot).mode) !== location.mode) {
-    selectorStale(`The ${MSTARC_FILE2} collaboration mode changed while this mutation was being prepared (resolved ${location.mode})`);
-  }
-  if (readOrigin(mainRoot) === null) {
-    if (location.selection !== undefined)
-      selectorStale("an origin-less scope cannot hold a checked selector");
-    return;
-  }
-  const live = lookupSelector(mainRoot);
-  if (location.selection !== undefined) {
-    if (live !== location.selection.commit) {
-      selectorStale(`The origin's ${AUTHORITY_REF2} no longer names the checked commit ${location.selection.commit} ` + `(${live === null ? "the ref was deleted" : `it now names ${live}`})`);
-    }
-    return;
-  }
-  if (live === null) {
-    const seen = observedSelector(context);
-    if (seen !== null && seen.repoKey === location.repoKey) {
-      selectorStale(`This checkout observed selector ${seen.selectorCommit}` + `${seen.generation === undefined ? "" : ` (generation ${seen.generation})`}, but the origin now publishes no ${AUTHORITY_REF2}`, SELECTOR_OBSERVED_ABSENT_RECOVERY);
-    }
-    if (remoteBindingRecorded(context)) {
-      selectorStale(`This checkout is recorded as bound to a remote selector, but the origin publishes no ${AUTHORITY_REF2}`, SELECTOR_BINDING_ABSENT_RECOVERY);
-    }
-    return;
-  }
-  selectorStale(`The origin's ${AUTHORITY_REF2} now names ${live}, but this mutation was admitted under a confirmed absence of it`);
-}
-function resolveCollaborationLocation2(context, options = {}) {
-  const mainRoot = mainWorktreeRoot2(context.checkoutRoot ?? context.harnessDir);
-  if (mainRoot === null)
-    unresolved("Git could not name the main checkout that owns this harness");
-  const config = readConfig(mainRoot);
-  const identity = canonicalIdentity(mainRoot, config.repoId);
-  const mode = resolveMode(config.mode);
-  let selection;
-  if (identity.origin === null) {
-    if (mode === "remote") {
-      selectorUnavailable("This repository has no origin remote, so it cannot enroll in remote collaboration");
-    }
-  } else {
-    const published = resolvePublishedSelector(context, mainRoot, identity.repoKey, mode, config.mode);
-    if (mode === "remote") {
-      if (published === null)
-        selectorUnavailable(`The origin remote publishes no ${AUTHORITY_REF2}`);
-      selection = published;
-    } else if (published !== null) {
-      if (published.phase === "draining") {
-        selectorStale(`The origin publishes a draining ${AUTHORITY_REF2} for this repository, so no local or mirror authority is selected`);
-      }
-      selection = published;
-    }
-  }
-  const home = options.userHome ?? homedir();
-  return {
-    repoKey: identity.repoKey,
-    mode,
-    dbPath: laneDbPath(home, identity.dirs),
-    ...selection === undefined ? {} : { selection }
-  };
-}
 function detectStoreRuntime2() {
   const bun = RUNTIME_GLOBAL.Bun;
   if (bun)
@@ -7286,7 +6776,7 @@ async function connect2(dbPath, mode, timeout = DEFAULT_BUSY_TIMEOUT_MS, options
   return openConnection(dbPath, mode, DatabaseSync, timeout, options);
 }
 function sqliteUriPath(dbPath) {
-  return resolve22(dbPath).split(sep).map(encodeURIComponent).join("/");
+  return resolve4(dbPath).split(sep).map(encodeURIComponent).join("/");
 }
 function existingOnlyUri(dbPath) {
   return `file:${sqliteUriPath(dbPath)}?mode=rw`;
@@ -7295,7 +6785,7 @@ function assertAbsentOrRegularStoreFile2(dbPath) {
   let stats;
   let examineError;
   try {
-    stats = lstatSync2(dbPath);
+    stats = lstatSync(dbPath);
   } catch (error) {
     const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
     if (code === "ENOENT")
@@ -7327,29 +6817,29 @@ function isWalFormatDatabase(header, bytes) {
   return bytes % legalPageSize === 0;
 }
 function ensureJournalForRead(dbPath) {
-  if (existsSync4(`${dbPath}-wal`))
+  if (existsSync2(`${dbPath}-wal`))
     return;
   if (!walShapedStoreFile2(dbPath))
     return;
   let journal;
   try {
-    journal = openSync3(`${dbPath}-wal`, "wx");
+    journal = openSync2(`${dbPath}-wal`, "wx");
   } catch {
     return;
   }
-  closeSync3(journal);
+  closeSync2(journal);
 }
 function walShapedStoreFile2(dbPath) {
   const header = Buffer.alloc(DATABASE_HEADER_BYTES);
   try {
-    const source = openSync3(dbPath, "r");
+    const source = openSync2(dbPath, "r");
     try {
       const bytes = fstatSync2(source).size;
       if (readSync(source, header, 0, header.length, 0) < header.length)
         return false;
       return isWalFormatDatabase(header, bytes);
     } finally {
-      closeSync3(source);
+      closeSync2(source);
     }
   } catch {
     return false;
@@ -7605,15 +7095,15 @@ function isTransientReadOpenFailure2(error, dbPath) {
     return false;
   if (!isRawCantOpen(error))
     return false;
-  return existsSync4(dbPath);
+  return existsSync2(dbPath);
 }
 async function openStore2(context, mode, options = {}) {
   assertStoreRuntimeSupported2();
   const dbPath = storeDbPath2(context);
   const timeout = busyTimeoutMs2(options.busyTimeoutMs);
   assertAbsentOrRegularStoreFile2(dbPath);
-  if (!existsSync4(dbPath)) {
-    throw new StoreError2("store.not-initialized", `No execution store exists at ${dbPath}, and the pre-activation file route is retired. For a genuinely ` + `empty workspace, run "mstar harness scaffold" then "mstar store init" to create and activate the store; ` + `for a workspace holding historical file state, run ` + `"mstar store init --discard-legacy --harness ${JSON.stringify(resolve22(context.harnessDir))}" to ` + `retire those inputs and create the store. Nothing was created.`);
+  if (!existsSync2(dbPath)) {
+    throw new StoreError2("store.not-initialized", `No execution store exists at ${dbPath}, and the pre-activation file route is retired. For a genuinely ` + `empty workspace, run "mstar harness scaffold" then "mstar store init" to create and activate the store; ` + `for a workspace holding historical file state, run ` + `"mstar store init --discard-legacy --harness ${JSON.stringify(resolve4(context.harnessDir))}" to ` + `retire those inputs and create the store. Nothing was created.`);
   }
   const attempts = mode === "read" ? READ_OPEN_ATTEMPTS2 : 1;
   for (let attempt = 1;; attempt++) {
@@ -7662,6 +7152,516 @@ function publicationCause2(error) {
   const causeCode = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : "";
   const message = error instanceof Error ? error.message : String(error);
   return causeCode === "" || message.includes(causeCode) ? message : `${causeCode}: ${message}`;
+}
+function unresolved(cause) {
+  throw new CollaborationIdentityError2("collaboration.repo-identity-unresolved", `${cause}. Correct the origin or the Git probe, or add a valid [${COLLABORATION_SECTION2}] repo_id to ${MSTARC_FILE2} for a genuinely origin-less repository, then re-run`);
+}
+function assertNoDotSegments(rawPath) {
+  for (const segment of rawPath.split("/")) {
+    if (segment === "")
+      continue;
+    const decoded = segment.replace(/%2e/gi, ".");
+    if (decoded === "." || decoded === "..")
+      unresolved("The origin path contains a dot segment");
+  }
+}
+function canonicalHost(raw) {
+  const host = raw.replace(/\.$/, "").toLowerCase();
+  if (host === "")
+    unresolved("The origin names no host");
+  if (host.includes("~"))
+    unresolved("The origin host uses the reserved '~' port delimiter");
+  if (!SAFE_HOST.test(host))
+    unresolved("The origin host is not a safe DNS name");
+  return host;
+}
+function splitOrigin(raw) {
+  const value = raw.trim();
+  if (value === "")
+    unresolved("The origin remote is empty");
+  if (/[\u0000-\u001f\u007f]/.test(value))
+    unresolved("The origin contains an ASCII control character");
+  if (value.includes("\\"))
+    unresolved("The origin contains a backslash path separator");
+  const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(value);
+  if (scheme !== null) {
+    const protocol = `${scheme[1].toLowerCase()}:`;
+    if (protocol !== "https:" && protocol !== "http:" && protocol !== "ssh:") {
+      unresolved(`The origin transport ${protocol} is not a portable Git remote`);
+    }
+    if (value.includes("?") || value.includes("#"))
+      unresolved("The origin carries a query or fragment");
+    const rawPath = /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*(\/[^?#]*)?/i.exec(value)?.[1] ?? "";
+    assertNoDotSegments(rawPath);
+    let parsed;
+    try {
+      parsed = new URL(value);
+    } catch {
+      unresolved("The origin is not a well-formed URL");
+    }
+    const hostname = canonicalHost(parsed.hostname);
+    const port = parsed.port;
+    const host = port === "" || port === DEFAULT_PORT[protocol] ? hostname : `${hostname}~${port}`;
+    return { host, path: parsed.pathname };
+  }
+  const scp = /^(?:[^@/]+@)?([^:/]+):(.+)$/.exec(value);
+  if (scp === null)
+    unresolved("The origin is not a portable https, http, ssh or SCP SSH remote");
+  return { host: canonicalHost(scp[1]), path: scp[2] };
+}
+function originPathSegments(path, host) {
+  const segments = path.split("/").filter((segment) => segment !== "");
+  if (segments.length === 0)
+    unresolved("The origin names no repository path");
+  const last = segments[segments.length - 1];
+  if (last.endsWith(".git"))
+    segments[segments.length - 1] = last.slice(0, -".git".length);
+  if (segments[segments.length - 1] === "")
+    unresolved("The origin names no repository");
+  if (segments.length < 2)
+    unresolved("The origin does not name both an owner and a repository");
+  for (const segment of segments) {
+    if (segment === "." || segment === "..")
+      unresolved("The origin path contains a dot segment");
+    if (!SAFE_SEGMENT.test(segment))
+      unresolved("The origin path contains an unsafe segment");
+  }
+  return host === "github.com" ? segments.map((segment) => segment.toLowerCase()) : segments;
+}
+function readOrigin(mainRoot) {
+  let out;
+  try {
+    out = execFileSync3("git", ["-C", mainRoot, "config", "--get-all", "remote.origin.url"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: gitProbeTimeoutMs2(),
+      env: { ...process.env, LC_ALL: "C", LANG: "C" }
+    });
+  } catch (error) {
+    if (exitStatusOf2(error) === 1)
+      return null;
+    unresolved("Git could not be read to determine the origin remote");
+  }
+  const lines = out.split(`
+`);
+  if (lines.length > 0 && lines[lines.length - 1] === "")
+    lines.pop();
+  const values = lines.map((line) => line.trim());
+  if (values.length === 0)
+    unresolved("The origin remote is configured with no URL value");
+  if (values.includes(""))
+    unresolved("The origin remote is configured with an empty URL value");
+  if (new Set(values).size > 1)
+    unresolved("The origin remote has ambiguous multiple fetch origins");
+  return values[0];
+}
+function configUnreadable(file, cause) {
+  throw new CollaborationIdentityError2("collaboration.config-unreadable", `${file} cannot be read because ${cause}; make it a readable regular file or remove it, then re-run`);
+}
+function readConfig(mainRoot) {
+  const file = join22(resolve22(mainRoot), MSTARC_FILE2);
+  let stats;
+  try {
+    stats = lstatSync2(file);
+  } catch (error) {
+    const reason = error.code;
+    if (reason === "ENOENT")
+      return {};
+    configUnreadable(file, reason === "ENOTDIR" ? "a parent path component is not a directory" : `it could not be inspected (${reason ?? "unknown error"})`);
+  }
+  if (stats.isSymbolicLink())
+    configUnreadable(file, "it is a symbolic link");
+  if (!stats.isFile())
+    configUnreadable(file, stats.isDirectory() ? "it is a directory" : "it is not a regular file");
+  let text;
+  try {
+    text = readFileSync2(file, "utf8");
+  } catch (error) {
+    const reason = error.code;
+    configUnreadable(file, reason === "EACCES" || reason === "EPERM" ? "it is not readable by this process" : `it could not be read (${reason ?? "unknown error"})`);
+  }
+  return parseMstarc2(text).collaboration ?? {};
+}
+function gitProbe(mainRoot, args) {
+  return execFileSync3("git", ["-C", mainRoot, ...args], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: gitProbeTimeoutMs2(),
+    env: { ...process.env, LC_ALL: "C", LANG: "C", GIT_TERMINAL_PROMPT: "0" }
+  });
+}
+function selectorUnavailable(cause) {
+  throw new CollaborationIdentityError2("remote.selector-unavailable", `${cause}. A remote selection is proven only by a live lookup of ${AUTHORITY_REF2} at the canonical origin, so no ` + `authority was selected: restore access to that remote (publishing the reviewed selector when it is genuinely ` + `missing), then re-run`);
+}
+function selectorStale(cause, recovery) {
+  throw new CollaborationIdentityError2("collaboration.stale-binding", `${cause}. ${recovery ?? "Inspect the published selector and this checkout's binding with mstar path resolve, then " + "complete the reviewed remote bind for this checkout; nothing was read as collaboration authority"}`);
+}
+function lookupSelector(mainRoot) {
+  let out;
+  try {
+    out = gitProbe(mainRoot, ["ls-remote", "origin", AUTHORITY_REF2]);
+  } catch {
+    selectorUnavailable("Git could not check the collaboration selector at the origin remote");
+  }
+  const rows = out.split(`
+`).map((line) => line.trim()).filter((line) => line !== "");
+  if (rows.length === 0)
+    return null;
+  const [sha, ref] = (rows[0] ?? "").split("\t");
+  if (rows.length !== 1 || ref !== AUTHORITY_REF2 || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(sha ?? "")) {
+    selectorUnavailable("The origin answered the selector lookup with an unreadable ref");
+  }
+  return sha;
+}
+function selectorPayload(mainRoot, commit) {
+  try {
+    gitProbe(mainRoot, ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin", commit]);
+  } catch {
+    selectorUnavailable(`Git could not fetch selector commit ${commit} from the origin remote`);
+  }
+  let text;
+  try {
+    text = gitProbe(mainRoot, ["cat-file", "blob", `${commit}:${AUTHORITY_FILE2}`]);
+  } catch {
+    selectorUnavailable(`Selector commit ${commit} has no readable root ${AUTHORITY_FILE2}`);
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    selectorUnavailable(`The selector ${AUTHORITY_FILE2} in commit ${commit} is not JSON`);
+  }
+}
+function nonEmpty(value) {
+  return typeof value === "string" && value.trim() !== "";
+}
+function providerId(value) {
+  return typeof value === "string" && LINEAR_ID.test(value);
+}
+function positiveInteger(value, name) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
+    selectorUnavailable(`The selector's ${name} is not a positive safe integer`);
+  }
+  return value;
+}
+function parseSelectorProjects(raw, mode) {
+  if (!Array.isArray(raw))
+    selectorUnavailable("The selector's projects is not a list");
+  if (mode !== "remote") {
+    if (raw.length !== 0)
+      selectorUnavailable(`The selector's ${mode} mode lists provider projects`);
+    return [];
+  }
+  if (raw.length === 0)
+    selectorUnavailable("The selector's remote mode selects no project");
+  const localKeys = new Set;
+  const providerKeys = new Set;
+  return raw.map((entry) => {
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+      selectorUnavailable("A selected project is not an object");
+    }
+    const project = entry;
+    if (!nonEmpty(project.localProjectId))
+      selectorUnavailable("A selected project has no local project id");
+    if (project.provider !== "linear")
+      selectorUnavailable("A selected project's provider is not linear");
+    for (const key of ["workspaceId", "teamId", "projectId", "journalIssueId", "writerId"]) {
+      if (!providerId(project[key]))
+        selectorUnavailable(`A selected project's ${key} is not an immutable provider id`);
+    }
+    if (localKeys.has(project.localProjectId))
+      selectorUnavailable("The selector lists one local project twice");
+    localKeys.add(project.localProjectId);
+    const providerKey = [project.workspaceId, project.teamId, project.projectId].join("\x00");
+    if (providerKeys.has(providerKey))
+      selectorUnavailable("The selector binds one provider project twice");
+    providerKeys.add(providerKey);
+    return {
+      localProjectId: project.localProjectId,
+      provider: "linear",
+      workspaceId: project.workspaceId,
+      teamId: project.teamId,
+      projectId: project.projectId,
+      journalIssueId: project.journalIssueId,
+      writerId: project.writerId
+    };
+  });
+}
+function parseSelectorPrevious(raw, generation) {
+  if (raw === null)
+    return null;
+  if (typeof raw !== "object" || Array.isArray(raw))
+    selectorUnavailable("The selector's previous is not an object");
+  const previous = raw;
+  if (typeof previous.selectorCommit !== "string" || !GIT_OBJECT_ID.test(previous.selectorCommit)) {
+    selectorUnavailable("The selector's previous selectorCommit is not a Git object ID");
+  }
+  const prior = positiveInteger(previous.generation, "previous generation");
+  if (prior >= generation)
+    selectorUnavailable("The selector's generation does not advance its previous generation");
+  if (previous.mode !== "local" && previous.mode !== "mirror" && previous.mode !== "remote") {
+    selectorUnavailable("The selector's previous mode is not supported");
+  }
+  return { selectorCommit: previous.selectorCommit, generation: prior, mode: previous.mode };
+}
+function parseSelectorCutover(raw, previous, phase) {
+  if (raw === null) {
+    if (previous !== null)
+      selectorUnavailable("The selector advances a generation without its cutover record");
+    return null;
+  }
+  if (typeof raw !== "object" || Array.isArray(raw))
+    selectorUnavailable("The selector's cutover is not an object");
+  const cutover = raw;
+  if (previous === null)
+    selectorUnavailable("The selector carries a cutover for an initial generation");
+  if (!nonEmpty(cutover.operator))
+    selectorUnavailable("The selector's cutover names no operator");
+  if (!nonEmpty(cutover.reviewedAt))
+    selectorUnavailable("The selector's cutover has no review time");
+  if (typeof cutover.sourceFenced !== "boolean")
+    selectorUnavailable("The selector's cutover sourceFenced is not a boolean");
+  if (!Array.isArray(cutover.pendingOperationIds) || !cutover.pendingOperationIds.every(nonEmpty)) {
+    selectorUnavailable("The selector's cutover pendingOperationIds is not a list of operation ids");
+  }
+  if (typeof cutover.verifiedTargetDigest !== "string" || !CANONICAL_SHA256.test(cutover.verifiedTargetDigest)) {
+    selectorUnavailable("The selector's cutover verified target digest is not a canonical SHA-256");
+  }
+  if (phase === "active" && cutover.sourceFenced !== true) {
+    selectorStale("The selector is active but its cutover is not source-fenced");
+  }
+  if (phase === "active" && cutover.pendingOperationIds.length !== 0) {
+    selectorStale("The selector is active while its cutover still lists pending operations");
+  }
+  return {
+    operator: cutover.operator,
+    reviewedAt: cutover.reviewedAt,
+    sourceFenced: cutover.sourceFenced,
+    pendingOperationIds: cutover.pendingOperationIds,
+    verifiedTargetDigest: cutover.verifiedTargetDigest
+  };
+}
+function parseSelector(raw, repoKey, mode, declaredMode) {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw))
+    selectorUnavailable("The selector payload is not an object");
+  const body = raw;
+  if (body.version !== 1)
+    selectorUnavailable("The selector payload's version is not supported");
+  if (body.repoKey !== repoKey) {
+    selectorStale(`The published selector belongs to repository ${String(body.repoKey)}, not this checkout's ${repoKey}`);
+  }
+  const generation = positiveInteger(body.generation, "generation");
+  const selectorMode = body.mode;
+  if (selectorMode !== "local" && selectorMode !== "mirror" && selectorMode !== "remote") {
+    selectorUnavailable("The selector's mode is not supported");
+  }
+  if (selectorMode !== mode) {
+    selectorStale(`The published selector selects ${selectorMode} while ${MSTARC_FILE2} ` + (declaredMode === undefined ? `declares no mode, which defaults to ${mode}` : `selects ${mode}`) + `; declare 'mode=${selectorMode}' in [${COLLABORATION_SECTION2}] to follow the published selector`);
+  }
+  if (body.phase !== "active" && body.phase !== "draining") {
+    selectorUnavailable("The selector's phase is not active or draining");
+  }
+  const projects = parseSelectorProjects(body.projects, selectorMode);
+  const previous = parseSelectorPrevious(body.previous, generation);
+  const cutover = parseSelectorCutover(body.cutover, previous, body.phase);
+  return {
+    version: 1,
+    repoKey,
+    generation,
+    mode: selectorMode,
+    phase: body.phase,
+    projects,
+    previous,
+    cutover
+  };
+}
+function observedSelector(context) {
+  const path = join22(context.harnessDir, SELECTOR_OBSERVATION_FILE);
+  let text;
+  try {
+    text = readFileSync2(path, "utf8");
+  } catch (error) {
+    const code = error !== null && typeof error === "object" && "code" in error ? String(error.code) : "";
+    if (code === "ENOENT")
+      return null;
+    selectorStale(`The selector observation at ${path} exists but cannot be read (${code || "unknown"})`);
+  }
+  let raw;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    raw = null;
+  }
+  const body = raw !== null && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  const generation = body.generation;
+  const valid = typeof body.repoKey === "string" && body.repoKey !== "" && typeof body.selectorCommit === "string" && GIT_OBJECT_ID.test(body.selectorCommit) && (generation === undefined || typeof generation === "number" && Number.isSafeInteger(generation) && generation > 0);
+  if (!valid)
+    selectorStale(`The selector observation at ${path} is malformed`);
+  return {
+    repoKey: body.repoKey,
+    selectorCommit: body.selectorCommit,
+    ...generation === undefined ? {} : { generation }
+  };
+}
+function recordObservedSelector(context, seen) {
+  const path = join22(context.harnessDir, SELECTOR_OBSERVATION_FILE);
+  const tmp = `${path}.${process.pid}.${randomUUID2()}.tmp`;
+  try {
+    mkdirSync3(dirname22(path), { recursive: true });
+    writeFileSync2(tmp, `${JSON.stringify({ version: 1, ...seen }, null, 2)}
+`, { mode: 384 });
+    renameSync2(tmp, path);
+  } catch {
+    selectorUnavailable(`Git read selector commit ${seen.selectorCommit}, but this checkout could not record that observation beside its harness`);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
+function remoteBindingRecorded(context) {
+  try {
+    const raw = JSON.parse(readFileSync2(join22(context.harnessDir, COLLABORATION_BINDING_FILE2), "utf8"));
+    return typeof raw === "object" && raw !== null && "version" in raw && raw.version === 3;
+  } catch {
+    return false;
+  }
+}
+function resolvePublishedSelector(context, mainRoot, repoKey, mode, declaredMode) {
+  const commit = lookupSelector(mainRoot);
+  if (commit === null) {
+    const seen = observedSelector(context);
+    if (seen !== null && seen.repoKey === repoKey) {
+      selectorStale(`This checkout observed selector ${seen.selectorCommit}` + `${seen.generation === undefined ? "" : ` (generation ${seen.generation})`}, but the origin now publishes no ${AUTHORITY_REF2}`, SELECTOR_OBSERVED_ABSENT_RECOVERY);
+    }
+    if (remoteBindingRecorded(context)) {
+      selectorStale(`This checkout is recorded as bound to a remote selector, but the origin publishes no ${AUTHORITY_REF2}`, SELECTOR_BINDING_ABSENT_RECOVERY);
+    }
+    return null;
+  }
+  let payload;
+  try {
+    payload = selectorPayload(mainRoot, commit);
+  } catch (error) {
+    recordObservedSelector(context, { repoKey, selectorCommit: commit });
+    throw error;
+  }
+  const confirmed = lookupSelector(mainRoot);
+  if (confirmed !== commit)
+    selectorUnavailable(`The origin's ${AUTHORITY_REF2} changed while it was being read`);
+  let selector;
+  try {
+    selector = parseSelector(payload, repoKey, mode, declaredMode);
+  } catch (error) {
+    recordObservedSelector(context, { repoKey, selectorCommit: commit });
+    throw error;
+  }
+  recordObservedSelector(context, {
+    repoKey,
+    selectorCommit: commit,
+    generation: selector.generation
+  });
+  return {
+    commit,
+    generation: selector.generation,
+    phase: selector.phase,
+    projects: selector.projects,
+    previous: selector.previous,
+    cutover: selector.cutover
+  };
+}
+function resolveMode(raw) {
+  if (raw === undefined)
+    return "local";
+  if (raw === "") {
+    throw new CollaborationIdentityError2("collaboration.mode-required", `An empty [${COLLABORATION_SECTION2}] mode is configured in ${MSTARC_FILE2}; ` + "remove the line to keep the local default, or write 'mode=local', 'mode=mirror' or 'mode=remote' and re-run");
+  }
+  if (raw === "local" || raw === "mirror" || raw === "remote")
+    return raw;
+  throw new CollaborationIdentityError2("collaboration.mode-invalid", `The [${COLLABORATION_SECTION2}] mode setting in ${MSTARC_FILE2} is not supported; use 'mode=local', 'mode=mirror' ` + `or 'mode=remote' and re-run`);
+}
+function canonicalIdentity(mainRoot, repoId) {
+  const origin = readOrigin(mainRoot);
+  if (origin === null) {
+    if (repoId === undefined) {
+      unresolved("This repository has no origin remote and no explicit [collaboration] repo_id");
+    }
+    if (!SAFE_REPO_ID.test(repoId)) {
+      unresolved("The [collaboration] repo_id is not a safe lower-case identifier");
+    }
+    return { repoKey: `id:${repoId}`, dirs: ["_id", repoId], origin };
+  }
+  const { host, path } = splitOrigin(origin);
+  const segments = originPathSegments(path, host);
+  return { repoKey: [host, ...segments].join("/"), dirs: [host, ...segments], origin };
+}
+function encodeSegment(segment) {
+  const escaped = RESERVED_AUTHORITY_BASENAMES[segment.toLowerCase()] === true ? `%${segment.charCodeAt(0).toString(16).toUpperCase()}${segment.slice(1)}` : segment;
+  return escaped.replace(/[A-Z]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`);
+}
+function laneDbPath(home, dirs) {
+  return join22(home, ".mstar", "repos", ...dirs.map(encodeSegment), "collaboration.db");
+}
+function assertSelectionUnchanged2(context, location) {
+  const mainRoot = mainWorktreeRoot2(context.checkoutRoot ?? context.harnessDir);
+  if (mainRoot === null)
+    unresolved("Git could not name the main checkout that owns this harness");
+  if (resolveMode(readConfig(mainRoot).mode) !== location.mode) {
+    selectorStale(`The ${MSTARC_FILE2} collaboration mode changed while this mutation was being prepared (resolved ${location.mode})`);
+  }
+  if (readOrigin(mainRoot) === null) {
+    if (location.selection !== undefined)
+      selectorStale("an origin-less scope cannot hold a checked selector");
+    return;
+  }
+  const live = lookupSelector(mainRoot);
+  if (location.selection !== undefined) {
+    if (live !== location.selection.commit) {
+      selectorStale(`The origin's ${AUTHORITY_REF2} no longer names the checked commit ${location.selection.commit} ` + `(${live === null ? "the ref was deleted" : `it now names ${live}`})`);
+    }
+    return;
+  }
+  if (live === null) {
+    const seen = observedSelector(context);
+    if (seen !== null && seen.repoKey === location.repoKey) {
+      selectorStale(`This checkout observed selector ${seen.selectorCommit}` + `${seen.generation === undefined ? "" : ` (generation ${seen.generation})`}, but the origin now publishes no ${AUTHORITY_REF2}`, SELECTOR_OBSERVED_ABSENT_RECOVERY);
+    }
+    if (remoteBindingRecorded(context)) {
+      selectorStale(`This checkout is recorded as bound to a remote selector, but the origin publishes no ${AUTHORITY_REF2}`, SELECTOR_BINDING_ABSENT_RECOVERY);
+    }
+    return;
+  }
+  selectorStale(`The origin's ${AUTHORITY_REF2} now names ${live}, but this mutation was admitted under a confirmed absence of it`);
+}
+function resolveCollaborationLocation2(context, options = {}) {
+  const mainRoot = mainWorktreeRoot2(context.checkoutRoot ?? context.harnessDir);
+  if (mainRoot === null)
+    unresolved("Git could not name the main checkout that owns this harness");
+  const config = readConfig(mainRoot);
+  const identity = canonicalIdentity(mainRoot, config.repoId);
+  const mode = resolveMode(config.mode);
+  let selection;
+  if (identity.origin === null) {
+    if (mode === "remote") {
+      selectorUnavailable("This repository has no origin remote, so it cannot enroll in remote collaboration");
+    }
+  } else {
+    const published = resolvePublishedSelector(context, mainRoot, identity.repoKey, mode, config.mode);
+    if (mode === "remote") {
+      if (published === null)
+        selectorUnavailable(`The origin remote publishes no ${AUTHORITY_REF2}`);
+      selection = published;
+    } else if (published !== null) {
+      if (published.phase === "draining") {
+        selectorStale(`The origin publishes a draining ${AUTHORITY_REF2} for this repository, so no local or mirror authority is selected`);
+      }
+      selection = published;
+    }
+  }
+  const home = options.userHome ?? homedir();
+  return {
+    repoKey: identity.repoKey,
+    mode,
+    dbPath: laneDbPath(home, identity.dirs),
+    ...selection === undefined ? {} : { selection }
+  };
 }
 function messageOf(error) {
   return error instanceof Error ? error.message : String(error);
@@ -7751,10 +7751,10 @@ function assertPrivateStoreFile(dbPath) {
 function assertAdmittedTarget(dbPath) {
   assertPrivateStorePath(dbPath);
   assertRegularTarget(dbPath);
-  if (!existsSync2(dbPath))
+  if (!existsSync22(dbPath))
     return;
   assertPrivateStoreFile(dbPath);
-  const walSidecar = existsSync2(`${dbPath}-wal`);
+  const walSidecar = existsSync22(`${dbPath}-wal`);
   if (walSidecar || walShapedStoreFile2(dbPath)) {
     throw unreadable(dbPath, `it is a WAL-journal store (${walSidecar ? "a -wal sidecar is present" : "its header records WAL"}); the ` + `collaboration lane admits only a completed DELETE-journal store. Stop every writer and checkpoint or ` + `convert the database back to a rollback journal, or recover from a verified backup pair; no journal was ` + `repaired or created`);
   }
@@ -8280,7 +8280,7 @@ async function withWriteLane(context, apply, expected, lane, admission = {}, hol
   const dbPath = location.dbPath;
   const timeout = busyTimeoutMs2();
   assertAdmittedTarget(dbPath);
-  if (!existsSync2(dbPath))
+  if (!existsSync22(dbPath))
     throw notInitialized(dbPath);
   const probe = await connectAt(dbPath, "read", timeout);
   try {
@@ -8294,7 +8294,7 @@ async function withWriteLane(context, apply, expected, lane, admission = {}, hol
   }
   const openedInode = lane === "remote-cache" ? laneInodeOf(dbPath) : null;
   const db = await connectAt(dbPath, "write", timeout, { noCreate: true, keepJournalMode: true }).catch((error) => {
-    if (!existsSync2(dbPath))
+    if (!existsSync22(dbPath))
       throw notInitialized(dbPath);
     throw error;
   });
@@ -8378,7 +8378,7 @@ function recoverySurfaceDb(db) {
     }
   };
 }
-var AUTHORITY_REF2 = "refs/heads/mstar-collaboration-authority", AUTHORITY_FILE2 = "authority.json", COLLABORATION_BINDING_FILE2 = "collaboration-binding.json", SELECTOR_OBSERVATION_FILE = "collaboration-selector-observation.json", CollaborationIdentityError2, SAFE_SEGMENT, SAFE_REPO_ID, DEFAULT_PORT, SAFE_HOST, SELECTOR_OBSERVED_ABSENT_RECOVERY, SELECTOR_BINDING_ABSENT_RECOVERY, LINEAR_ID, CANONICAL_SHA256, GIT_OBJECT_ID, RESERVED_AUTHORITY_BASENAMES, DEFAULT_BUSY_TIMEOUT_MS = 5000, RUNTIME_GLOBAL, MAX_BUSY_TIMEOUT_MS = 2147483647, DATABASE_HEADER_BYTES = 100, SQLITE_FORMAT_MAGIC = "SQLite format 3\x00", WAL_FILE_FORMAT_VERSION = 2, SCHEMA_VERSION_TABLE_SQL2, EXECUTION_BASE_SCHEMA_SQL2 = `
+var DEFAULT_BUSY_TIMEOUT_MS = 5000, RUNTIME_GLOBAL, MAX_BUSY_TIMEOUT_MS = 2147483647, DATABASE_HEADER_BYTES = 100, SQLITE_FORMAT_MAGIC = "SQLite format 3\x00", WAL_FILE_FORMAT_VERSION = 2, SCHEMA_VERSION_TABLE_SQL2, EXECUTION_BASE_SCHEMA_SQL2 = `
 create table store_meta(
   id integer primary key check (id = 1),
   store_id text not null,
@@ -8621,7 +8621,7 @@ insert into execution_meta(id, protocol_version, authority_state, revision, root
 values (1, 1, 'legacy', 1, strftime('%Y-%m-%dT%H:%M:%fZ','now'));
 insert into projection_meta(id, generation, format_version, source_set_hash, built_at, checked_at, freshness, last_error_json)
 values (1, null, 1, null, null, strftime('%Y-%m-%dT%H:%M:%fZ','now'), 'unavailable', null);
-`, MIGRATIONS2, EXECUTION_TABLE_NAMES, OTHER_GENERATION_RECOVERY, COLLABORATION_HELD_TABLES, READ_OPEN_ATTEMPTS2 = 5, READ_OPEN_BACKOFF_MS2 = 5, dshTransactions, COLLABORATION_SCHEMA_SQL = `
+`, MIGRATIONS2, EXECUTION_TABLE_NAMES, OTHER_GENERATION_RECOVERY, COLLABORATION_HELD_TABLES, READ_OPEN_ATTEMPTS2 = 5, READ_OPEN_BACKOFF_MS2 = 5, dshTransactions, AUTHORITY_REF2 = "refs/heads/mstar-collaboration-authority", AUTHORITY_FILE2 = "authority.json", COLLABORATION_BINDING_FILE2 = "collaboration-binding.json", SELECTOR_OBSERVATION_FILE = "collaboration-selector-observation.json", CollaborationIdentityError2, SAFE_SEGMENT, SAFE_REPO_ID, DEFAULT_PORT, SAFE_HOST, SELECTOR_OBSERVED_ABSENT_RECOVERY, SELECTOR_BINDING_ABSENT_RECOVERY, LINEAR_ID, CANONICAL_SHA256, GIT_OBJECT_ID, RESERVED_AUTHORITY_BASENAMES, COLLABORATION_SCHEMA_SQL = `
 create table collaboration_meta(
   id integer primary key check (id = 1),
   repository_key text not null,
@@ -9426,31 +9426,8 @@ update remote_observations
       code = 'remote.reobserve-required', snapshot_json = null
   where snapshot_json is not null;
 `, COLLABORATION_CATALOG_FREE_SCHEMA, COLLABORATION_MIGRATIONS2, COLLABORATION_REMOTE_TABLES, COLLABORATION_OUTBOX_TABLES, COLLABORATION_V7_TABLES, COLLABORATION_CATALOG_TABLES, COLLABORATION_V8_TABLES, COLLABORATION_TABLES, COLLABORATION_V1_COLUMNS2, COLLABORATION_COLUMNS2, COLLABORATION_V2_COLUMNS, COLLABORATION_OUTBOX_COLUMNS, COLLABORATION_MOVE_COLUMNS, COLLABORATION_ROUTE_COLUMNS, COLLABORATION_V3_COLUMNS, COLLABORATION_V4_COLUMNS, COLLABORATION_V5_ROUTE_COLUMNS, COLLABORATION_V6_COLUMNS, COLLABORATION_V7_COLUMNS, COLLABORATION_V8_COLUMNS, COLLABORATION_V9_COLUMNS, COLLABORATION_V10_COLUMNS, COLLABORATION_CURRENT_COLUMNS2, COLLABORATION_KEY_LAYOUT_V2, COLLABORATION_KEY_LAYOUT_OUTBOX, COLLABORATION_KEY_LAYOUT, COLLABORATION_KEY_LAYOUT_MOVE, COLLABORATION_KEY_LAYOUT_ROUTE, COLLABORATION_KEY_LAYOUT_CURRENT, COLLABORATION_KEY_LAYOUT_PROJECTS, COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS, COLLABORATION_KEY_LAYOUT_CATALOG_HOME, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH, COLLABORATION_MOVE_TABLES, COLLABORATION_V6_TABLES, COLLABORATION_V3_TABLES, COLLABORATION_V2_TABLES, COLLABORATION_V1_TABLES, COLLABORATION_CUTOVER_TABLES2, COLLABORATION_SOURCE_DROP_TABLES2, PASS_THROUGH_STORE_CODES, TRANSACTION_CONTROL_KEYWORDS, CARRIED_BINDING_COLUMNS, CARRIED_INTENT_COLUMNS, REMOTE_CACHE_REBUILD_ROUTE2, SELECTOR_COMMIT, REMOTE_CACHE_RECOVERY_TABLES, RECOVERY_FORBIDDEN_FORM, RECOVERY_FORBIDDEN_REPLACE;
-var init_index_vqke2236 = __esm(() => {
-  init_index_skxge26q();
-  CollaborationIdentityError2 = class CollaborationIdentityError2 extends Error {
-    code;
-    constructor(code, message) {
-      super(`[${code}] ${message}`);
-      this.name = "CollaborationIdentityError";
-      this.code = code;
-    }
-  };
-  SAFE_SEGMENT = /^[A-Za-z0-9._+-]+$/;
-  SAFE_REPO_ID = /^[a-z0-9][a-z0-9._-]{0,127}$/;
-  DEFAULT_PORT = { "https:": "443", "http:": "80", "ssh:": "22" };
-  SAFE_HOST = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?))*$/;
-  SELECTOR_OBSERVED_ABSENT_RECOVERY = `Re-publish the reviewed ${AUTHORITY_REF2} at the canonical origin, then re-run; this checkout keeps the observation ` + `it recorded, so a mode change alone does not clear the fence and the reviewed and observe verbs cannot bind a ref ` + `the origin does not publish`;
-  SELECTOR_BINDING_ABSENT_RECOVERY = `Re-publish the reviewed ${AUTHORITY_REF2} at the canonical origin, then re-run; this checkout's recorded remote ` + `binding keeps the fence, so a mode change alone does not clear it and the reviewed and observe verbs cannot bind ` + `a ref the origin does not publish`;
-  LINEAR_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-  CANONICAL_SHA256 = /^[0-9a-f]{64}$/;
-  GIT_OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-  RESERVED_AUTHORITY_BASENAMES = {
-    "collaboration.db": true,
-    "collaboration.db-wal": true,
-    "collaboration.db-shm": true,
-    "collaboration.db-journal": true
-  };
+var init_index_99ykz830 = __esm(() => {
+  init_index_0fx38hf8();
   RUNTIME_GLOBAL = globalThis;
   SCHEMA_VERSION_TABLE_SQL2 = "create table schema_version(" + "version integer primary key," + "name text not null unique," + "checksum text not null," + "applied_at text not null)";
   MIGRATIONS2 = [
@@ -9481,6 +9458,29 @@ var init_index_vqke2236 = __esm(() => {
     "project_milestones"
   ];
   dshTransactions = new Set;
+  CollaborationIdentityError2 = class CollaborationIdentityError2 extends Error {
+    code;
+    constructor(code, message) {
+      super(`[${code}] ${message}`);
+      this.name = "CollaborationIdentityError";
+      this.code = code;
+    }
+  };
+  SAFE_SEGMENT = /^[A-Za-z0-9._+-]+$/;
+  SAFE_REPO_ID = /^[a-z0-9][a-z0-9._-]{0,127}$/;
+  DEFAULT_PORT = { "https:": "443", "http:": "80", "ssh:": "22" };
+  SAFE_HOST = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?))*$/;
+  SELECTOR_OBSERVED_ABSENT_RECOVERY = `Re-publish the reviewed ${AUTHORITY_REF2} at the canonical origin, then re-run; this checkout keeps the observation ` + `it recorded, so a mode change alone does not clear the fence and the reviewed and observe verbs cannot bind a ref ` + `the origin does not publish`;
+  SELECTOR_BINDING_ABSENT_RECOVERY = `Re-publish the reviewed ${AUTHORITY_REF2} at the canonical origin, then re-run; this checkout's recorded remote ` + `binding keeps the fence, so a mode change alone does not clear it and the reviewed and observe verbs cannot bind ` + `a ref the origin does not publish`;
+  LINEAR_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  CANONICAL_SHA256 = /^[0-9a-f]{64}$/;
+  GIT_OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+  RESERVED_AUTHORITY_BASENAMES = {
+    "collaboration.db": true,
+    "collaboration.db-wal": true,
+    "collaboration.db-shm": true,
+    "collaboration.db-journal": true
+  };
   COLLABORATION_SCHEMA = { version: 1, name: "collaboration-core", sql: COLLABORATION_SCHEMA_SQL };
   ISSUE_COLUMN_LIST = "id, project_id, title, kind, severity, disposition, impact, acceptance, owner, registered_at, closed_at, " + "closure_note, created_at, updated_at, revision, provider, external_id, url, identity_key, milestone_id";
   COLLABORATION_REMOTE_SCHEMA = {
@@ -10233,7 +10233,7 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
   RECOVERY_FORBIDDEN_REPLACE = /(?:^|;)\s*replace\s+into\b/;
 });
 
-// packages/engine/dist/chunks/index-26gcm4bq.js
+// packages/engine/dist/chunks/index-h0ancqbs.js
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 function corruptExecution(detail) {
   return new StoreError2("store.corrupt", `${detail}; the execution authority cannot be verified`);
@@ -10341,9 +10341,9 @@ function createUnitOfWork2() {
   };
 }
 var ownedTransactions, unitOfWork2, STORED_COMPOSITE_KINDS;
-var init_index_26gcm4bq = __esm(() => {
-  init_index_skxge26q();
-  init_index_vqke2236();
+var init_index_h0ancqbs = __esm(() => {
+  init_index_0fx38hf8();
+  init_index_99ykz830();
   ownedTransactions = new AsyncLocalStorage2;
   unitOfWork2 = createUnitOfWork2();
   STORED_COMPOSITE_KINDS = new Set([
@@ -10355,42 +10355,42 @@ var init_index_26gcm4bq = __esm(() => {
   ]);
 });
 
-// packages/engine/dist/chunks/index-0ksn6vzk.js
-var init_index_0ksn6vzk = __esm(() => {
-  init_index_skxge26q();
+// packages/engine/dist/chunks/index-qrt2vwh4.js
+var init_index_qrt2vwh4 = __esm(() => {
+  init_index_0fx38hf8();
 });
 
-// packages/engine/dist/chunks/index-d5kzpjep.js
-var init_index_d5kzpjep = __esm(() => {
-  init_index_skxge26q();
+// packages/engine/dist/chunks/index-34fmjjgg.js
+var init_index_34fmjjgg = __esm(() => {
+  init_index_0fx38hf8();
 });
 
-// packages/engine/dist/chunks/index-ewphyzzz.js
-var init_index_ewphyzzz = __esm(() => {
-  init_index_skxge26q();
+// packages/engine/dist/chunks/index-ete0ee2j.js
+var init_index_ete0ee2j = __esm(() => {
+  init_index_0fx38hf8();
 });
 
-// packages/engine/dist/chunks/index-fr6mh2q7.js
-import { basename as basename23, isAbsolute as isAbsolute4, join as join42, relative as relative22, resolve as resolve42, sep as sep4 } from "node:path";
-function violation3(severity, code, message, fix) {
+// packages/engine/dist/chunks/index-1x5faqry.js
+import { basename as basename6, isAbsolute as isAbsolute2, join as join33, relative as relative3, resolve as resolve23, sep as sep3 } from "node:path";
+function violation2(severity, code, message, fix) {
   return { ok: false, severity, code, message, fix };
 }
 function validateNonEmptyString(violations, value, field, missingCode, invalidCode) {
   if (value === undefined) {
-    violations.push(violation3("high", missingCode, `missing required field: ${field}`));
+    violations.push(violation2("high", missingCode, `missing required field: ${field}`));
   } else if (typeof value !== "string" || value.trim() === "") {
-    violations.push(violation3("medium", invalidCode, `${field} must be a non-empty string`));
+    violations.push(violation2("medium", invalidCode, `${field} must be a non-empty string`));
   }
 }
 function validateWorktreePathValue(violations, value, field) {
-  if (typeof value !== "string" || value.trim() === "" || !isAbsolute4(value)) {
-    violations.push(violation3("high", "workflow.snapshot.invalid-delivery-worktree-path", `${field} must be a non-empty absolute path — got ${JSON.stringify(value)}`, "record the absolute delivery worktree path (delivery_worktree_path)"));
+  if (typeof value !== "string" || value.trim() === "" || !isAbsolute2(value)) {
+    violations.push(violation2("high", "workflow.snapshot.invalid-delivery-worktree-path", `${field} must be a non-empty absolute path — got ${JSON.stringify(value)}`, "record the absolute delivery worktree path (delivery_worktree_path)"));
   }
 }
 function deliveryEvidenceViolations2(value, what) {
   const violations = [];
   const invalid = (message) => {
-    violations.push(violation3("medium", "workflow.snapshot.invalid-delivery-evidence", `${what}: ${message}`));
+    violations.push(violation2("medium", "workflow.snapshot.invalid-delivery-evidence", `${what}: ${message}`));
   };
   if (!isPlainObject2(value)) {
     invalid("must be an object");
@@ -10473,27 +10473,27 @@ function validateWorkflowSnapshot2(doc) {
   if (!isPlainObject2(doc)) {
     return {
       ok: false,
-      violations: [violation3("high", "workflow.snapshot.invalid", "workflow snapshot must be an object")]
+      violations: [violation2("high", "workflow.snapshot.invalid", "workflow snapshot must be an object")]
     };
   }
   if (doc.schema_version === undefined) {
-    violations.push(violation3("high", "workflow.snapshot.missing-schema-version", "missing required field: schema_version"));
+    violations.push(violation2("high", "workflow.snapshot.missing-schema-version", "missing required field: schema_version"));
   } else if (doc.schema_version !== 1) {
-    violations.push(violation3("high", "workflow.snapshot.invalid-schema-version", `schema_version must be 1 — got ${JSON.stringify(doc.schema_version)} (version is reserved for the root file discriminator)`));
+    violations.push(violation2("high", "workflow.snapshot.invalid-schema-version", `schema_version must be 1 — got ${JSON.stringify(doc.schema_version)} (version is reserved for the root file discriminator)`));
   }
   if (doc.version !== undefined) {
-    violations.push(violation3("medium", "workflow.snapshot.reserved-version", `top-level version is reserved for the root status.json discriminator — snapshots use schema_version; remove the version key (got ${JSON.stringify(doc.version)})`, "remove the version key from the snapshot"));
+    violations.push(violation2("medium", "workflow.snapshot.reserved-version", `top-level version is reserved for the root status.json discriminator — snapshots use schema_version; remove the version key (got ${JSON.stringify(doc.version)})`, "remove the version key from the snapshot"));
   }
   validateNonEmptyString(violations, doc.id, "id", "workflow.snapshot.missing-id", "workflow.snapshot.invalid-id");
   if (doc.type === undefined) {
-    violations.push(violation3("high", "workflow.snapshot.missing-type", "missing required field: type"));
+    violations.push(violation2("high", "workflow.snapshot.missing-type", "missing required field: type"));
   } else if (typeof doc.type !== "string" || !WORKFLOW_LIFECYCLE_TYPES2.includes(doc.type)) {
-    violations.push(violation3("medium", "workflow.snapshot.invalid-type", `type must be one of ${WORKFLOW_LIFECYCLE_TYPES2.join(" | ")} — got ${JSON.stringify(doc.type)}`));
+    violations.push(violation2("medium", "workflow.snapshot.invalid-type", `type must be one of ${WORKFLOW_LIFECYCLE_TYPES2.join(" | ")} — got ${JSON.stringify(doc.type)}`));
   }
   if (doc.status === undefined) {
-    violations.push(violation3("high", "workflow.snapshot.missing-status", "missing required field: status"));
+    violations.push(violation2("high", "workflow.snapshot.missing-status", "missing required field: status"));
   } else if (typeof doc.status !== "string" || !WORKFLOW_LIFECYCLE_STATUSES2.includes(doc.status)) {
-    violations.push(violation3("medium", "workflow.snapshot.invalid-status", `status must be one of ${WORKFLOW_LIFECYCLE_STATUSES2.join(" | ")} — got ${JSON.stringify(doc.status)}`));
+    violations.push(violation2("medium", "workflow.snapshot.invalid-status", `status must be one of ${WORKFLOW_LIFECYCLE_STATUSES2.join(" | ")} — got ${JSON.stringify(doc.status)}`));
   }
   validateNonEmptyString(violations, doc.started_at, "started_at", "workflow.snapshot.missing-started-at", "workflow.snapshot.invalid-started-at");
   validateNonEmptyString(violations, doc.updated_at, "updated_at", "workflow.snapshot.missing-updated-at", "workflow.snapshot.invalid-updated-at");
@@ -10501,12 +10501,12 @@ function validateWorkflowSnapshot2(doc) {
     validateNonEmptyString(violations, doc.ended_at, "ended_at", "workflow.snapshot.missing-ended-at", "workflow.snapshot.invalid-ended-at");
   }
   if (doc.phase !== undefined && typeof doc.phase !== "string") {
-    violations.push(violation3("medium", "workflow.snapshot.invalid-phase", "phase must be a string (free-form phase machine label)"));
+    violations.push(violation2("medium", "workflow.snapshot.invalid-phase", "phase must be a string (free-form phase machine label)"));
   }
   if (doc.plans === undefined) {
-    violations.push(violation3("high", "workflow.snapshot.missing-plans", "missing required field: plans"));
+    violations.push(violation2("high", "workflow.snapshot.missing-plans", "missing required field: plans"));
   } else if (!Array.isArray(doc.plans)) {
-    violations.push(violation3("high", "workflow.snapshot.invalid-plans", "plans must be an array of legacy plan rows"));
+    violations.push(violation2("high", "workflow.snapshot.invalid-plans", "plans must be an array of legacy plan rows"));
   } else {
     const snapshotDoc = doc;
     for (const row of doc.plans) {
@@ -10523,7 +10523,7 @@ function validateWorkflowSnapshot2(doc) {
   }
   if (doc.execution_policy !== undefined) {
     if (!isPlainObject2(doc.execution_policy)) {
-      violations.push(violation3("medium", "workflow.snapshot.invalid-execution-policy", "execution_policy must be an object"));
+      violations.push(violation2("medium", "workflow.snapshot.invalid-execution-policy", "execution_policy must be an object"));
     }
   }
   if (doc.integration_merge_lease !== undefined) {
@@ -10531,11 +10531,11 @@ function validateWorkflowSnapshot2(doc) {
   }
   if (doc.branch !== undefined) {
     if (!isPlainObject2(doc.branch)) {
-      violations.push(violation3("medium", "workflow.snapshot.invalid-branch", "branch must be an object"));
+      violations.push(violation2("medium", "workflow.snapshot.invalid-branch", "branch must be an object"));
     } else {
       for (const key of ["base", "work", "source", "target"]) {
         if (doc.branch[key] !== undefined && (typeof doc.branch[key] !== "string" || doc.branch[key].trim() === "")) {
-          violations.push(violation3("medium", "workflow.snapshot.invalid-branch", `branch.${key} must be a non-empty string`));
+          violations.push(violation2("medium", "workflow.snapshot.invalid-branch", `branch.${key} must be a non-empty string`));
         }
       }
     }
@@ -10543,18 +10543,18 @@ function validateWorkflowSnapshot2(doc) {
   const legacyWorktreePath = doc.control_worktree_path;
   const canonicalWorktreePath = doc.delivery_worktree_path;
   if (legacyWorktreePath !== undefined && canonicalWorktreePath !== undefined) {
-    violations.push(violation3("high", "workflow.snapshot.conflicting-worktree-paths", "both delivery_worktree_path and the legacy control_worktree_path key are present — the canonical snapshot carries only delivery_worktree_path (refused even when the values are equal)", "remove the legacy control_worktree_path key"));
+    violations.push(violation2("high", "workflow.snapshot.conflicting-worktree-paths", "both delivery_worktree_path and the legacy control_worktree_path key are present — the canonical snapshot carries only delivery_worktree_path (refused even when the values are equal)", "remove the legacy control_worktree_path key"));
   } else {
     if (canonicalWorktreePath !== undefined) {
       validateWorktreePathValue(violations, canonicalWorktreePath, "delivery_worktree_path");
     }
     if (legacyWorktreePath !== undefined) {
-      violations.push(violation3("medium", "workflow.snapshot.legacy-control-worktree-path", "legacy control_worktree_path is present — the canonical reader normalizes it to delivery_worktree_path in memory; migrate on the next authorized write (writers emit only the canonical key)", "rename control_worktree_path to delivery_worktree_path on the next authorized write"));
+      violations.push(violation2("medium", "workflow.snapshot.legacy-control-worktree-path", "legacy control_worktree_path is present — the canonical reader normalizes it to delivery_worktree_path in memory; migrate on the next authorized write (writers emit only the canonical key)", "rename control_worktree_path to delivery_worktree_path on the next authorized write"));
       validateWorktreePathValue(violations, legacyWorktreePath, "control_worktree_path (legacy alias)");
     }
   }
   if (doc.legacy_metadata !== undefined && !isPlainObject2(doc.legacy_metadata)) {
-    violations.push(violation3("medium", "workflow.snapshot.invalid-legacy-metadata", "legacy_metadata must be an object"));
+    violations.push(violation2("medium", "workflow.snapshot.invalid-legacy-metadata", "legacy_metadata must be an object"));
   }
   if (doc.compass_ref !== undefined) {
     validateNonEmptyString(violations, doc.compass_ref, "compass_ref", "workflow.snapshot.missing-compass-ref", "workflow.snapshot.invalid-compass-ref");
@@ -10563,15 +10563,15 @@ function validateWorkflowSnapshot2(doc) {
   if (!terminalHeader) {
     const activeBranch = isPlainObject2(doc.branch) ? doc.branch : {};
     if (activeBranch.integration !== undefined) {
-      violations.push(violation3("high", "workflow.snapshot.retired-integration-anchor", `branch.integration is the retired integration anchor and is refused on an ACTIVE workflow — the delivery head ref advances through completion, never through a registered branch`, "register a replacement workflow under the new shape (branch base + target) instead; a terminal workflow keeps its stored anchor as inert history"));
+      violations.push(violation2("high", "workflow.snapshot.retired-integration-anchor", `branch.integration is the retired integration anchor and is refused on an ACTIVE workflow — the delivery head ref advances through completion, never through a registered branch`, "register a replacement workflow under the new shape (branch base + target) instead; a terminal workflow keeps its stored anchor as inert history"));
     }
     if (doc.integration_worktree_path !== undefined) {
-      violations.push(violation3("high", "workflow.snapshot.retired-integration-worktree-path", "integration_worktree_path is the retired checkout member and is refused on an ACTIVE workflow — record delivery_worktree_path instead", "rename the recorded checkout to delivery_worktree_path (the migration and import routes already do)"));
+      violations.push(violation2("high", "workflow.snapshot.retired-integration-worktree-path", "integration_worktree_path is the retired checkout member and is refused on an ACTIVE workflow — record delivery_worktree_path instead", "rename the recorded checkout to delivery_worktree_path (the migration and import routes already do)"));
     }
   }
   if (doc.delivery_kind !== undefined) {
     if (typeof doc.delivery_kind !== "string" || !WORKFLOW_DELIVERY_KINDS2.includes(doc.delivery_kind)) {
-      violations.push(violation3("medium", "workflow.snapshot.invalid-delivery-kind", `delivery_kind must be one of ${WORKFLOW_DELIVERY_KINDS2.join(" | ")} — got ${JSON.stringify(doc.delivery_kind)}`));
+      violations.push(violation2("medium", "workflow.snapshot.invalid-delivery-kind", `delivery_kind must be one of ${WORKFLOW_DELIVERY_KINDS2.join(" | ")} — got ${JSON.stringify(doc.delivery_kind)}`));
     }
   }
   if (doc.project !== undefined) {
@@ -10579,7 +10579,7 @@ function validateWorkflowSnapshot2(doc) {
   }
   if (doc.projects !== undefined) {
     if (!Array.isArray(doc.projects) || doc.projects.length === 0) {
-      violations.push(violation3("medium", "workflow.snapshot.invalid-projects", "projects must be a non-empty array of project register ids"));
+      violations.push(violation2("medium", "workflow.snapshot.invalid-projects", "projects must be a non-empty array of project register ids"));
     } else {
       for (const projectId of doc.projects) {
         validateNonEmptyString(violations, projectId, "projects[]", "workflow.snapshot.missing-project", "workflow.snapshot.invalid-project");
@@ -10595,16 +10595,13 @@ function validateWorkflowSnapshot2(doc) {
   const terminal = terminalHeader;
   if (terminal) {
     if (doc.ended_at === undefined) {
-      violations.push(violation3("high", "workflow.snapshot.missing-ended-at", `terminal status ${JSON.stringify(doc.status)} requires ended_at — a terminal snapshot must record when the lifecycle ended`));
+      violations.push(violation2("high", "workflow.snapshot.missing-ended-at", `terminal status ${JSON.stringify(doc.status)} requires ended_at — a terminal snapshot must record when the lifecycle ended`));
     }
     if (doc.integration_merge_lease !== undefined) {
-      violations.push(violation3("high", "workflow.snapshot.terminal-dangling-merge-lease", "terminal snapshot must not carry integration_merge_lease (dangling lease) — release the merge lease before the lifecycle ends"));
+      violations.push(violation2("high", "workflow.snapshot.terminal-dangling-merge-lease", "terminal snapshot must not carry integration_merge_lease (dangling lease) — release the merge lease before the lifecycle ends"));
     }
   }
   return { ok: violations.length === 0, violations };
-}
-function storedCoordinationViolations2(block, input) {
-  return validateRowCoordination2({ ...block, revision: input.revision }, input.what, input.route);
 }
 function readGitInputPin2(json) {
   if (json === null || json === undefined || json.trim() === "")
@@ -10634,6 +10631,9 @@ function readGitInputPin2(json) {
     read.push({ path: input.path, sha256: input.sha256 });
   }
   return { commit, inputs: read };
+}
+function storedCoordinationViolations2(block, input) {
+  return validateRowCoordination2({ ...block, revision: input.revision }, input.what, input.route);
 }
 function readExecutionInputPin2(json) {
   return readGitInputPin2(json);
@@ -10941,14 +10941,15 @@ async function readExecutionAuthority2(context, selection = {}) {
   }
   return { data: view, token, storeId: state.storeId, epoch: state.epoch };
 }
-var COMMIT_BOUNDARY_MAX_MATRIX = 1500, COMMIT_BOUNDARY_MAX_BUFFER, COMMIT_ID_LINE_BYTES = 65, COMMIT_BOUNDARY_GIT_BUFFER, DISCOVERED_LOCAL_GIT_ENV, REPOSITORY_LOCAL_GIT_ENV, DELIVERY_COMMIT_RE, GitInputPinError2, COMMIT_PATTERN, SHA256_PATTERN, GIT_CAPTURE_MAX_BYTES2, SESSION_DECODER;
-var init_index_fr6mh2q7 = __esm(() => {
-  init_index_skxge26q();
-  init_index_vqke2236();
-  init_index_26gcm4bq();
-  init_index_0ksn6vzk();
-  init_index_d5kzpjep();
-  init_index_ewphyzzz();
+var DELIVERY_COMMIT_RE, COMMIT_BOUNDARY_MAX_MATRIX = 1500, COMMIT_BOUNDARY_MAX_BUFFER, COMMIT_ID_LINE_BYTES = 65, COMMIT_BOUNDARY_GIT_BUFFER, DISCOVERED_LOCAL_GIT_ENV, REPOSITORY_LOCAL_GIT_ENV, GitInputPinError2, COMMIT_PATTERN, SHA256_PATTERN, SESSION_DECODER, GIT_CAPTURE_MAX_BYTES2;
+var init_index_1x5faqry = __esm(() => {
+  init_index_0fx38hf8();
+  init_index_99ykz830();
+  init_index_h0ancqbs();
+  init_index_qrt2vwh4();
+  init_index_34fmjjgg();
+  init_index_ete0ee2j();
+  DELIVERY_COMMIT_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
   COMMIT_BOUNDARY_MAX_BUFFER = 64 * 1024;
   COMMIT_BOUNDARY_GIT_BUFFER = (COMMIT_BOUNDARY_MAX_MATRIX + 1) * COMMIT_ID_LINE_BYTES + 1024;
   DISCOVERED_LOCAL_GIT_ENV = [
@@ -10969,7 +10970,6 @@ var init_index_fr6mh2q7 = __esm(() => {
     "GIT_COMMON_DIR"
   ];
   REPOSITORY_LOCAL_GIT_ENV = [...DISCOVERED_LOCAL_GIT_ENV, "GIT_NAMESPACE"];
-  DELIVERY_COMMIT_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
   GitInputPinError2 = class GitInputPinError2 extends Error {
     code;
     constructor(code, message) {
@@ -10980,27 +10980,28 @@ var init_index_fr6mh2q7 = __esm(() => {
   };
   COMMIT_PATTERN = /^[0-9a-f]{40,64}$/;
   SHA256_PATTERN = /^[0-9a-f]{64}$/;
-  GIT_CAPTURE_MAX_BYTES2 = 64 * 1024 * 1024;
   SESSION_DECODER = new TextDecoder("utf-8", { fatal: true });
+  GIT_CAPTURE_MAX_BYTES2 = 64 * 1024 * 1024;
 });
 
-// packages/engine/dist/chunks/index-ack8b5x0.js
-var MAX_STATUS_CONTENT_LENGTH2, STORE_AUTHORITY_FILES2, STORE_AUTHORITY_NAMES2, fsStoreInstances, NOTE_KEYS, NOTE_KEY_ORDER, MARKER_KEYS, MARKER_KEY_ORDER, DROPPED_KEYS, DROPPED_KEY_ORDER;
-var init_index_ack8b5x0 = __esm(() => {
-  init_index_skxge26q();
-  init_index_vqke2236();
-  init_index_26gcm4bq();
-  init_index_fr6mh2q7();
-  init_index_0ksn6vzk();
-  init_index_d5kzpjep();
-  MAX_STATUS_CONTENT_LENGTH2 = 2 * 1024 * 1024;
-  STORE_AUTHORITY_FILES2 = [
+// packages/engine/dist/domains/workflow/index.js
+var MAX_STATUS_CONTENT_LENGTH, STORE_AUTHORITY_FILES, STORE_AUTHORITY_NAMES, fsStoreInstances, NOTE_KEYS, NOTE_KEY_ORDER, MARKER_KEYS, MARKER_KEY_ORDER, DROPPED_KEYS, DROPPED_KEY_ORDER;
+var init_workflow = __esm(() => {
+  init_index_0fx38hf8();
+  init_index_1x5faqry();
+  init_index_99ykz830();
+  init_index_h0ancqbs();
+  init_index_qrt2vwh4();
+  init_index_34fmjjgg();
+  init_index_ete0ee2j();
+  MAX_STATUS_CONTENT_LENGTH = 2 * 1024 * 1024;
+  STORE_AUTHORITY_FILES = [
     "store.db",
     "store.db-wal",
     "store.db-shm",
     "store.db-journal"
   ];
-  STORE_AUTHORITY_NAMES2 = STORE_AUTHORITY_FILES2.map((name) => name.toLowerCase());
+  STORE_AUTHORITY_NAMES = STORE_AUTHORITY_FILES.map((name) => name.toLowerCase());
   fsStoreInstances = new WeakSet;
   NOTE_KEYS = ["version", "id", "workflowId", "sessionId", "kind", "ts", "text"];
   NOTE_KEY_ORDER = [...NOTE_KEYS].sort();
@@ -11008,18 +11009,6 @@ var init_index_ack8b5x0 = __esm(() => {
   MARKER_KEY_ORDER = [...MARKER_KEYS].sort();
   DROPPED_KEYS = ["bytes", "lines", "records", "historical", "unrecognized"];
   DROPPED_KEY_ORDER = [...DROPPED_KEYS].sort();
-});
-
-// packages/engine/dist/domains/workflow/index.js
-var init_workflow = __esm(() => {
-  init_index_skxge26q();
-  init_index_fr6mh2q7();
-  init_index_vqke2236();
-  init_index_ack8b5x0();
-  init_index_26gcm4bq();
-  init_index_0ksn6vzk();
-  init_index_d5kzpjep();
-  init_index_ewphyzzz();
 });
 
 // hooks/src/session-context.ts

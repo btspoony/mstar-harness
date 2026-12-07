@@ -15,7 +15,7 @@
  *    is `unavailable`; `data === null` with a published generation is `absent`.
  *    Collapsing the two would turn a degradation into a 404.
  */
-import type { ReadEnvelope, WorkflowDTO, WorkflowListDTO } from "@mstar-harness/engine";
+import type { ReadEnvelope, WorkflowDTO, WorkflowListDTO } from "@mstar-harness/engine/application";
 
 import { UNREACHABLE, asEnvelope, collaborationGap, readAllListPages, refusalMessage } from "./read-envelope";
 

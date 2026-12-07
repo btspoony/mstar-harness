@@ -6,21 +6,23 @@
  */
 import {
   assertSafeSessionId,
+  validateExecutionIdentity,
+  type ExecutionIdentity,
+  type ActivationAttestation,
+} from "@mstar-harness/engine/kernel";
+import {
   bindExecutionSession,
   executionContextFor,
   readExecutionAuthority,
-  recoverExecutionCoordinator,
-  validateExecutionIdentity,
   type ExecutionBinding,
-  type ExecutionIdentity,
   type ExecutionPlanView,
   type ExecutionRead,
   type ExecutionReceipt,
   type ExecutionSessionRef,
   type ExecutionState,
   type ExecutionToken,
-  type ActivationAttestation,
-} from "@mstar-harness/engine";
+} from "@mstar-harness/engine/workflow";
+import { recoverExecutionCoordinator } from "@mstar-harness/engine/application";
 import { randomUUID } from "node:crypto";
 
 /** The host-owned tool name (the only advertised managed bootstrap route). */
@@ -856,18 +858,13 @@ function isManagedCoordinatorBind(command: string): boolean {
   return false;
 }
 
-/** The bind's value-less flags: boolean in the schema, so the CLI renders no
- * `<value>` and commander consumes no word after them.
- * see packages/commands/src/families/plan.ts (execution and coordinator are boolean) */
-const BIND_VALUELESS_FLAGS: readonly string[] = ["--execution", "--coordinator"];
-
 /**
  * Whether the words after `bind` ask for usage. Commander consumes an option's
  * value before its help check, so a help word in value position
  * (`--workflow --help`) is a bind whose workflow id is `--help`; only a help
  * word in option position is informational. `--` ends option parsing, so no
  * later word is an option.
- * see packages/commands/src/families/plan.ts (every other bind option renders `<value>`)
+ * see packages/commands/src/families/plan.ts (every bind option renders `<value>`)
  */
 function asksForUsage(rest: readonly string[]): boolean {
   let value = false;
@@ -878,7 +875,7 @@ function asksForUsage(rest: readonly string[]): boolean {
     }
     if (word === "--") return false;
     if (word === "--help" || word === "-h") return true;
-    if (!word.startsWith("-") || word === "-" || word.includes("=") || BIND_VALUELESS_FLAGS.includes(word)) continue;
+    if (!word.startsWith("-") || word === "-" || word.includes("=")) continue;
     value = true;
   }
   return false;

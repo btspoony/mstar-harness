@@ -4,7 +4,7 @@ Every Morning Star entry — skill-form (`pm`, `drt`) or command-form (`/iterati
 
 ## Load order
 
-Follow the Boot chain below; resolve Mode, View, Authority and Exit before any work starts. `mstar-harness-core` is read first and stays the conflict authority.
+Follow the Boot chain below, or the standalone task-pack boot when the entry is registered as one; resolve Mode, View, Authority and Exit before any work starts. When `mstar-harness-core` is loaded it is read first and stays the conflict authority.
 
 ## Two work modes
 
@@ -23,7 +23,7 @@ A direct entry dispatches no second role seat: when the request needs multi-plan
 |-------|---------|
 | `Mode` | `lead` \| `direct · read-only` \| `direct · writable` \| `direct · verification` |
 | `View` | The session perspective (role id) |
-| `Boot` | The canonical ordered chain below; every other field is read in that order |
+| `Boot` | The canonical ordered chain below, or the declared standalone task-pack boot for a registered standalone entry; every other field is read in that order |
 | `Authority` | What the unit may do: full lifecycle (lead) / tracked writes inside scope / authorized environment checks only |
 | `Exit` | Lifecycle completion for `lead`; a report, an AC evidence report, or a verification report for `direct` |
 | `Escalation` | The lead entry named instead when the request exceeds this entry |
@@ -33,6 +33,10 @@ Every entry declares these fields once — skill-form `## Entry` block or comman
 ### Boot chain
 
 `Boot` is the canonical chain — direct: entry → `mstar-harness-core` → this reference → `mstar-roles` → View reference (`references/<role>.md`) → owning method skill; lead: entry → `mstar-harness-core` → this reference → `mstar-roles` → PM reference (`mstar-roles/references/project-manager.md`). `mstar-roles` is only the role-selection step: it receives the already-resolved View and owns role identity plus preset selection, never Mode/View/Boot.
+
+### Standalone task-pack boot
+
+A registered standalone direct entry — `/amazing-wish` is the first — declares its own bounded boot instead: the entry file → the owning method skill's task card, and nothing else for a normal unit. The Closure line names that skill as `skill=<name>` and every other Closure path is relative to that skill root, so the entry resolves its card without a repository layout. It never preloads `mstar-harness-core`, this reference, `mstar-roles`, the View reference or the host reference; a unit that needs lifecycle, authorization, role, preset or host semantics is an escalation — it stops and hands off to the lead entry, and the pack never widens its own boot. Only entries marked standalone in § Entry inventory may declare it, and it never changes Mode, View, Authority or Exit: the task card carries the View identity as metadata, and the entry keeps its exit artifact, escalation and authority. `mstar-harness-core` stays the conflict authority whenever it is loaded.
 
 ## Naming rule
 
@@ -48,7 +52,7 @@ Every entry declares these fields once — skill-form `## Entry` block or comman
 | `/amazing-audit` | `direct · read-only` | `code-reviewer` |
 | `/amazing-test-audit` | `direct · read-only` | `code-reviewer` |
 | `/amazing-pr-review` | `direct · read-only` | `code-reviewer` |
-| `/amazing-wish` | `direct · read-only` | `product-manager` |
+| `/amazing-wish` (standalone task pack) | `direct · read-only` | `product-manager` |
 | `/amazing-e2e-check` | `direct · verification` | `ops-engineer` |
 | `/codebase-comment-cleanup` | `direct · writable` | `fullstack-dev` |
 | `/codebase-arch-governance` | `direct · writable` | `fullstack-dev` |
@@ -56,7 +60,7 @@ Every entry declares these fields once — skill-form `## Entry` block or comman
 
 ## Procedure
 
-1. Resolve Mode and View from the entry's own `## Entry` block — for the routed direct skill entry, from the request shape its routing names — and load that block's Boot list in order.
+1. Resolve Mode and View from the entry's own `## Entry` block — for the routed direct skill entry, from the request shape its routing names — and load that block's Boot list in order: the canonical chain, or the bounded chain of a registered standalone task pack.
 2. `lead` → hand over to the core delivery loop; nothing further here applies.
 3. `direct · writable` → publish the AC list (observable, checkable items) before the first edit, work inside the declared scope, then publish the `AC | Evidence | Result` table.
 4. `direct · read-only` and `direct · verification` → do the bounded unit and publish the report.

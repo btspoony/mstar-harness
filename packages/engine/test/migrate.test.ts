@@ -16,9 +16,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readJson } from "../src/core.js";
-import { convertLegacyV1Tree, MIGRATE_STATUS_FILE } from "../src/migrate.js";
-import { validateWorkflowSnapshot } from "../src/workflow.js";
+import { readJson } from "../src/kernel/core.js";
+import { convertLegacyV1Tree, MIGRATE_STATUS_FILE } from "../src/domains/workflow/migrate.js";
+import { validateWorkflowSnapshot } from "../src/domains/workflow/workflow.js";
 
 const FIXTURES = join(import.meta.dir, "fixtures", "migrate-real");
 

@@ -287,9 +287,8 @@ describe("legacy vocabulary mapping", () => {
 // ---------------------------------------------------------------------------
 
 import { readFileSync } from "node:fs";
-import { applyStoreMigration, setStoreMigrationMarkerGapForTest, StoreMigrationError as MigrationError, type MigrationManifest } from "./store-migrate.js";
-import { initializeStore, openStore, storeDbPath } from "../kernel/store-db.js";
-import { DatabaseSync } from "node:sqlite";
+import { applyStoreMigration, StoreMigrationError as MigrationError, type MigrationManifest } from "./store-migrate.js";
+import { initializeStore, openStore } from "../kernel/store-db.js";
 import { captureIssue } from "./issue-use-cases.js";
 
 async function laneRows(context: StoreContext, sql: string, ...params: Array<string | number>): Promise<Record<string, unknown>[]> {
@@ -384,7 +383,7 @@ async function createStagedApplyFixture(name: string): Promise<Fixture & { manif
 
 describe("store-migrate apply", () => {
   test("apply stages the reviewed manifest in the collaboration lane and an identical rerun replays the same IDs", async () => {
-    const { context, harness, manifest } = await createStagedApplyFixture("apply-replay-");
+    const { context, manifest } = await createStagedApplyFixture("apply-replay-");
 
     const receipt = await applyStoreMigration(context, manifest);
 
@@ -867,10 +866,6 @@ describe("store-migrate apply", () => {
     void harness;
   });
 });
-
-async function stagedApplyWithExecution(name: string): Promise<Fixture & { manifest: MigrationManifest }> {
-  return createStagedApplyFixture(name);
-}
 
 async function executionRevision(context: StoreContext): Promise<number> {
   const handle = await openStore(context, "read");

@@ -35,7 +35,7 @@ import {
   resolveDshProfileDir,
   validateAgentPlugin,
 } from "../src/index.js";
-import { detectHost, resolveHarnessDir, resolveWorkflowDir } from "@mstar-harness/engine";
+import { detectHost, resolveHarnessDir, resolveWorkflowDir } from "@mstar-harness/engine/kernel";
 import { getLocalCommandDefinitions } from "../src/index.js";
 import { linkedWorktreeOf } from "../src/families/local.js";
 
@@ -1182,6 +1182,18 @@ describe("trusted root, author.declared ignore, and host capability", () => {
       status: "ok", data: { host: "qoder" },
     });
     expect(await skillRoot.execute({ host: "qoder", skill: "sample" }, context)).toMatchObject({
+      status: "ok", data: { root: "./skills/sample" },
+    });
+    expect(await detect.execute({ signals: "stepcode,subagent,goal" }, context)).toMatchObject({
+      status: "ok", data: { host: "stepcode" },
+    });
+    expect(await detect.execute({ signals: "cron_create,subagent,goal" }, context)).toMatchObject({
+      status: "ok", data: { host: "stepcode" },
+    });
+    expect(await detect.execute({ signals: "subagent,goal" }, context)).toMatchObject({
+      status: "ok", data: { host: "ambiguous" },
+    });
+    expect(await skillRoot.execute({ host: "stepcode", skill: "sample" }, context)).toMatchObject({
       status: "ok", data: { root: "./skills/sample" },
     });
     for (const signals of ["", "unknown"]) {

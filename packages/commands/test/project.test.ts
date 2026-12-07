@@ -9,16 +9,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import {
-  ensureCollaborationAuthority,
-  initializeCollaborationStore,
-  initializeStore,
-  openCollaborationStore,
-  readCollaborationAuthority,
-  registerProject,
-  resolveCollaborationLocation,
-  writeCollaborationBinding,
-} from "@mstar-harness/engine";
+import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
+import { registerProject } from "@mstar-harness/engine/collaboration";
+import { initializeCollaborationStore, initializeStore, openCollaborationStore, readCollaborationAuthority, resolveCollaborationLocation, writeCollaborationBinding } from "@mstar-harness/engine/kernel";
 import { executeCommand, getCommandDefinitions } from "../src/index.js";
 import type { CommandEffects, InvocationContext } from "../src/types.js";
 
@@ -180,7 +173,7 @@ describe("mstar project bind", () => {
 
   test("the verb writes only the binding row and never touches issue rows", async () => {
     const context = await repo(LINEAR_BLOCK);
-    const { openStore } = await import("@mstar-harness/engine");
+    const { openStore } = await import("@mstar-harness/engine/kernel");
     const before = await issueCounts(context.controlRoot);
     await bind({ project: "proj-a", provider: "linear", remoteProject: "Team Roadmap", operation: "op-1" }, context);
     expect(await issueCounts(context.controlRoot)).toEqual(before);
@@ -194,7 +187,7 @@ describe("mstar project bind", () => {
 });
 
 async function issueCounts(harnessDir: string): Promise<Record<string, number>> {
-  const { openStore } = await import("@mstar-harness/engine");
+  const { openStore } = await import("@mstar-harness/engine/kernel");
   const handle = await openStore({ harnessDir }, "read");
   try {
     const out: Record<string, number> = {};
@@ -274,7 +267,7 @@ describe("QC fix wave", () => {
     // An execution generation this build cannot read, beside the collaboration
     // authority. Project binding owns collaboration state only.
     // see packages/engine/src/store-db.ts
-    const { openStore } = await import("@mstar-harness/engine");
+    const { openStore } = await import("@mstar-harness/engine/kernel");
     const handle = await openStore({ harnessDir: context.controlRoot }, "write");
     try {
       handle.db.prepare("insert into schema_version(version, name, checksum, applied_at) values (999, 'future', 'x', 'now')").run();

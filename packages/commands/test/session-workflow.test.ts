@@ -3,19 +3,10 @@ import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import {
-  adoptTerminalWorkflow,
-  bindExecutionSession,
-  createExecutionWorkflow,
-  encodeExecutionSessionRef,
-  executionContextFor,
-  initializeStore,
-  mutateExecutionWorkflow,
-  openStore,
-  readExecutionState,
-  type ExecutionIdentity,
-  type ExecutionToken,
-} from "@mstar-harness/engine";
+import { mutateExecutionWorkflow } from "@mstar-harness/engine/application";
+import { initializeStore, openStore } from "@mstar-harness/engine/kernel";
+import type { ExecutionIdentity, ExecutionToken } from "@mstar-harness/engine/kernel";
+import { adoptTerminalWorkflow, bindExecutionSession, createExecutionWorkflow, encodeExecutionSessionRef, executionContextFor, readExecutionState } from "@mstar-harness/engine/workflow";
 import { getCommandDefinitions } from "../src/index.js";
 import type { CommandEffects, InvocationContext } from "../src/types.js";
 import { executeCommand } from "../src/definitions.js";
@@ -134,14 +125,14 @@ describe("session and workflow command families", () => {
     // that named no attestation would let the engine generate that proof from the
     // request's own facts, which is exactly the silent takeover the transition
     // must not perform.
-    // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
+    // see packages/engine/src/application/execution-workflow.ts (recoverExecutionCoordinator)
     const { harness } = await runFixture("recovery-gate", { bind: RUN_HOLDER });
     const holder = executionContextFor(
       { harnessDir: harness },
       { source: "local", sessionId: RUN_HOLDER, workflowId: RUN_WORKFLOW, role: "coordinator" },
     );
     await bindExecutionSession(holder, { workflowId: RUN_WORKFLOW, operationId: "gate-holder-bind" });
-    // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator replaces only the holder it names)
+    // see packages/engine/src/application/execution-workflow.ts (recoverExecutionCoordinator replaces only the holder it names)
     const store = await openStore({ harnessDir: harness }, "write");
     try {
       store.db.prepare("update execution_sessions set state = 'revoked' where workflow_id = ?").run(RUN_WORKFLOW);
@@ -161,7 +152,7 @@ describe("session and workflow command families", () => {
     expect(recovery).toContain("never generates the stop proof");
     expect(refused.next?.[0]).toEqual(expect.arrayContaining(["--attestation", "<absolute-attestation.json>"]));
     // The retry reaches the authority this call resolved, not whatever root the
-    // next process happens to sit in - see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md
+    // next process happens to sit in - see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md
     expect(refused.next?.[0]).toEqual(expect.arrayContaining(["--harness", harness]));
   });
 
@@ -538,4 +529,38 @@ describe("session.run bound identity", () => {
     const launched = await launchBound(current.harness, RUN_CLAIMED);
     expect(launched.status).toBe("ok");
   });
+
+  test("an uncoded session.run throw publishes the classifier failure facts", async () => {
+    const { harness } = await runFixture("uncoded", { bind: RUN_CLAIMED });
+    const context = testContext({
+      sessionId: RUN_CLAIMED,
+      effects: { ...testContext().effects, async spawn(): Promise<never> { throw new Error("boom"); } },
+    });
+    const envelope = await definition("session.run").execute({ workflow: RUN_WORKFLOW, role: "coordinator", argv: ["/bin/true"], harness }, context);
+    // see packages/commands/src/families/session.ts (engineRefusal)
+    expect(envelope).toMatchObject({
+      status: "error", code: "command.internal",
+      category: "internal", cause: "command.internal", commitState: "unknown", retryable: false,
+    });
+    expect((envelope as { diagnosticId?: string }).diagnosticId).toEqual(expect.any(String));
+  });
+
+  test("an aborted uncoded session.run throw is command.cancelled with the carried commit state", async () => {
+    const { harness } = await runFixture("uncoded-abort", { bind: RUN_CLAIMED });
+    const base = testContext();
+    const context = {
+      ...base,
+      sessionId: RUN_CLAIMED,
+      signal: AbortSignal.abort(),
+      effects: { ...base.effects, async spawn(): Promise<never> { throw new Error("boom"); } },
+    };
+    const envelope = await definition("session.run").execute({ workflow: RUN_WORKFLOW, role: "coordinator", argv: ["/bin/true"], harness }, context);
+    // see packages/commands/src/families/session.ts (engineRefusal)
+    expect(envelope).toMatchObject({
+      status: "error", code: "command.cancelled",
+      category: "state", cause: "command.cancelled", commitState: "unknown", retryable: false, message: "cancelled",
+    });
+    expect((envelope as { diagnosticId?: string }).diagnosticId).toEqual(expect.any(String));
+  });
+
 });

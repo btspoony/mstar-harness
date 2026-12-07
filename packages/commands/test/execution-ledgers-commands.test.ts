@@ -1,19 +1,11 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, mock, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
-import {
-  bindExecutionSession,
-  createExecutionWorkflow,
-  encodeExecutionSessionRef,
-  executionContextFor,
-  initializeStore,
-  readExecutionState,
-  type ExecutionSessionRef,
-  type ExecutionToken,
-  type ExecutionIdentity,
-} from "@mstar-harness/engine";
+import { initializeStore } from "@mstar-harness/engine/kernel";
+import type { ExecutionSessionRef, ExecutionToken, ExecutionIdentity } from "@mstar-harness/engine/kernel";
+import { bindExecutionSession, createExecutionWorkflow, encodeExecutionSessionRef, executionContextFor, readExecutionState } from "@mstar-harness/engine/workflow";
 import { executeCommand } from "../src/definitions.js";
 import type { InvocationContext } from "../src/types.js";
 
@@ -102,6 +94,23 @@ const coverageFactsSchema = z.object({
   counts: z.object({ historical: z.number(), records: z.number(), unrecognized: z.number() }).passthrough(),
   tail: z.object({ sha256: z.string(), bytes: z.number() }).passthrough().nullable(),
 }).passthrough();
+
+let uncodedAppendFlag = false;
+let uncodedAppendProbeInstalled = false;
+async function installUncodedAppendProbe(): Promise<void> {
+  if (uncodedAppendProbeInstalled) return;
+  const engine = await import("@mstar-harness/engine/workflow");
+  const realAppend = engine.appendWorkflowNote;
+  mock.module("@mstar-harness/engine/workflow", () => ({
+    ...engine,
+    appendWorkflowNote: (...args: Parameters<typeof realAppend>) => {
+      // see packages/commands/src/families/execution-ledgers.ts (engineRefusal)
+      if (uncodedAppendFlag) throw new Error("boom");
+      return realAppend(...args);
+    },
+  }));
+  uncodedAppendProbeInstalled = true;
+}
 
 describe("workflow-note public routes", () => {
   test("append writes the record, appends again on an identical retry, and never echoes a foreign scope", async () => {
@@ -265,4 +274,47 @@ describe("workflow-note public routes", () => {
     );
     expect(result).toMatchObject({ status: "ok", data: { format: "empty", bytes: 0, fileSha256: expect.any(String) } });
   });
+
+  test("an uncoded append throw publishes the classifier failure facts", async () => {
+    const fixture = await activeFixture();
+    const ctx = context(fixture.root);
+    await installUncodedAppendProbe();
+    uncodedAppendFlag = true;
+    let envelope;
+    try {
+      envelope = await executeCommand("workflow-note.append", {
+        workflow: WORKFLOW, sessionRef: fixture.sessionRef, id: "note-uncoded", text: "first note", harness: fixture.harnessDir, sessionId: COORDINATOR,
+      }, ctx);
+    } finally {
+      uncodedAppendFlag = false;
+    }
+    // see packages/commands/src/families/execution-ledgers.ts (engineRefusal)
+    expect(envelope).toMatchObject({
+      status: "error", code: "command.internal",
+      category: "internal", cause: "command.internal", commitState: "unknown", retryable: false,
+    });
+    expect((envelope as { diagnosticId?: string }).diagnosticId).toEqual(expect.any(String));
+  });
+
+  test("an aborted uncoded append throw is command.cancelled with the carried commit state", async () => {
+    const fixture = await activeFixture();
+    const ctx = context(fixture.root);
+    await installUncodedAppendProbe();
+    uncodedAppendFlag = true;
+    let envelope;
+    try {
+      envelope = await executeCommand("workflow-note.append", {
+        workflow: WORKFLOW, sessionRef: fixture.sessionRef, id: "note-aborted", text: "first note", harness: fixture.harnessDir, sessionId: COORDINATOR,
+      }, { ...ctx, signal: AbortSignal.abort() });
+    } finally {
+      uncodedAppendFlag = false;
+    }
+    // see packages/commands/src/families/execution-ledgers.ts (engineRefusal)
+    expect(envelope).toMatchObject({
+      status: "error", code: "command.cancelled",
+      category: "state", cause: "command.cancelled", commitState: "unknown", retryable: false, message: "cancelled",
+    });
+    expect((envelope as { diagnosticId?: string }).diagnosticId).toEqual(expect.any(String));
+  });
+
 });

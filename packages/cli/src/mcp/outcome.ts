@@ -1,4 +1,4 @@
-import { commandEnvelopeSchema, refusalEnvelope, refusalMessageBody, type CommandDefinition, type CommandEnvelope, type RefusalDiagnostic } from "@mstar-harness/commands";
+import { commandEnvelopeSchema, refusalEnvelope, refusalMessageBody, type CommandDefinition, type CommandEnvelope, type RefusalDiagnostic } from "@mstar-harness/commands/lazy";
 
 export function validateCommandOutcome(
   definition: CommandDefinition,
@@ -20,25 +20,36 @@ export function validateCommandOutcome(
     throw new Error(`Command ${definition.id} returned an invalid failure envelope: ${failure.success ? "expected a non-success status" : failure.error.message}`);
   }
   const outcome = failure.data;
-  if (outcome.status === "error") return outcome;
+  const { next: _retiredNext, ...details } = outcome.details ?? {};
+  if (outcome.status === "error") {
+    const { details: _details, ...errorOutcome } = outcome;
+    return Object.keys(details).length === 0 ? errorOutcome : { ...errorOutcome, details };
+  }
 
-  const details = outcome.details ?? {};
   const helpRoute = typeof details.helpRoute === "string"
     ? details.helpRoute
     : `mstar ${definition.id.replaceAll(".", " ")} --help`;
   const recovery = typeof details.recovery === "string" ? details.recovery : undefined;
-  const next = Array.isArray(details.next) ? details.next as string[][] : undefined;
+  const next = outcome.next;
   // The suffix layout belongs to `envelope.ts` alone: this surface only drops
   // the body a previous refusal already carried, then re-publishes its own.
   const message = outcome.status === "refused"
     ? refusalMessageBody(outcome.message, helpRoute, recovery, next)
     : outcome.message;
-  const { diagnostics, helpRoute: _helpRoute, recovery: _recovery, next: _next, ...extraDetails } = details;
+  const { diagnostics, helpRoute: _helpRoute, recovery: _recovery, ...extraDetails } = details;
+  const facts = {
+    ...(outcome.category === undefined ? {} : { category: outcome.category }),
+    ...(outcome.cause === undefined ? {} : { cause: outcome.cause }),
+    ...(outcome.commitState === undefined ? {} : { commitState: outcome.commitState }),
+    ...(outcome.retryable === undefined ? {} : { retryable: outcome.retryable }),
+    ...(outcome.diagnosticId === undefined ? {} : { diagnosticId: outcome.diagnosticId }),
+  };
   const refusal = {
     command: outcome.command,
     code: outcome.code,
     message,
     helpRoute,
+    failure: facts,
     ...(recovery === undefined ? {} : { recovery }),
     ...(next === undefined ? {} : { next }),
     ...(Array.isArray(diagnostics) ? { diagnostics: diagnostics as RefusalDiagnostic[] } : {}),

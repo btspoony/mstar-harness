@@ -27,7 +27,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { createFsStore, setArtifactStore } from "../src/store.js";
+import { createFsStore, setArtifactStore } from "../src/domains/workflow/store.js";
 import {
   normalizeSeverity,
   resolveCompassEnforcement,
@@ -37,10 +37,10 @@ import {
   validateResidual,
   validateStatus,
   validateStatusV2,
-} from "../src/status.js";
-import { readJson, writeJson } from "../src/core.js";
-import type { GateResult, ValidationResult } from "../src/core.js";
-import type { FindingsCleanupMode } from "../src/project.js";
+} from "../src/domains/workflow/status.js";
+import { readJson, writeJson } from "../src/kernel/core.js";
+import type { GateResult, ValidationResult } from "../src/kernel/core.js";
+import type { FindingsCleanupMode } from "../src/domains/collaboration/project.js";
 
 const FIXTURES = join(import.meta.dir, "fixtures");
 const REAL_SHAPE = join(FIXTURES, "status.real-shape.json");

@@ -31,16 +31,17 @@ import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { ToolExecutionResult } from '@deepseek-ai/dsh-tools'
+import { initializeStore } from '@mstar-harness/engine/kernel'
+import type { ExecutionCaller, ExecutionContext, StoreHandle } from '@mstar-harness/engine/kernel'
+import { ensureCollaborationAuthority } from '@mstar-harness/engine/application'
 import {
   bindExecutionSession,
   createExecutionWorkflow,
   decodeExecutionSessionRef,
   encodeExecutionSessionRef,
-  ensureCollaborationAuthority,
-  initializeStore,
   readExecutionState,
-} from '@mstar-harness/engine'
-import type { ExecutionCaller, ExecutionContext, ExecutionSessionRef, StoreHandle } from '@mstar-harness/engine'
+} from '@mstar-harness/engine/workflow'
+import type { ExecutionSessionRef } from '@mstar-harness/engine/workflow'
 import { adoptExecutionBinding, resolveExecutionLedgerTarget } from '../src/gates/workflow-selection.ts'
 import {
   clearExecutionBindingRoot,
@@ -374,7 +375,6 @@ describe('mstar_plan_bind — the command that writes the dsh durable binding', 
     // The bind's own documented selectors are published; the session selector
     // is not one of them.
     expect(properties).toContain('workflow')
-    expect(properties).toContain('execution')
     expect(properties).not.toContain('sessionId')
   })
 
@@ -388,8 +388,6 @@ describe('mstar_plan_bind — the command that writes the dsh durable binding', 
     }).kind).toBe('written')
 
     const bound = envelopeOf(await run(app.ctx, BIND_TOOL, agentOf(CHILD_ID, app.root), {
-      execution: true,
-      coordinator: true,
       workflow: WORKFLOW_ID,
       // A model-supplied identity is STRIPPED before admission: the adoption
       // below must name the CALLING session, never this value.
@@ -423,10 +421,10 @@ describe('mstar_plan_bind — the command that writes the dsh durable binding', 
     expect(adoptedBindingOf(app.harnessDir, app.root, PARENT_ID)).toBeNull()
   })
 
-  it('adopts on the bind command id alone: the short form (no --execution) writes the slot', async () => {
+  it('adopts on the bind command id alone: the short form writes the slot', async () => {
     const app = await bootedWithFixture()
-    // `--execution` is an accepted no-op, so the adoption is keyed on the
-    // command, never on an input flag: a short-form bind adopts too.
+    // The adoption is keyed on the command, never on an input flag, so a
+    // short-form bind adopts too.
     // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md
     const bound = envelopeOf(await run(app.ctx, BIND_TOOL, agentOf(CHILD_ID, app.root), {
       workflow: WORKFLOW_ID,
@@ -443,8 +441,6 @@ describe('mstar_plan_bind — the command that writes the dsh durable binding', 
     // The leaf markers are exactly the two shapes the shared predicate reads.
     for (const header of [{ origin: 'subagent' }, { delegationDepth: 2 }]) {
       const refused = envelopeOf(await run(app.ctx, BIND_TOOL, agentOf(CHILD_ID, app.root, header), {
-        execution: true,
-        coordinator: true,
         workflow: WORKFLOW_ID,
       }))
       expect(refused.status).toBe('refused')
@@ -460,8 +456,6 @@ describe('mstar_plan_bind — the command that writes the dsh durable binding', 
     // The workflow's creating identity is the CHILD session; the parent is not
     // its coordinator, so the engine refuses the bind.
     const refused = envelopeOf(await run(app.ctx, BIND_TOOL, agentOf(PARENT_ID, app.root), {
-      execution: true,
-      coordinator: true,
       workflow: WORKFLOW_ID,
     }))
     expect(refused.status).not.toBe('ok')
@@ -705,8 +699,6 @@ async function crossRootBindFixture(): Promise<{
   await stub.installed
   // The cross-root native bind: the explicit `harness` selector names root B.
   const bound = envelopeOf(await run(app.ctx, BIND_TOOL, agentOf(CHILD_ID, app.root), {
-    execution: true,
-    coordinator: true,
     workflow: WORKFLOW_ID,
     harness: adoptedRoot,
   }))
@@ -829,8 +821,6 @@ describe('durable adopted-root seam — a cross-root bind survives a restart', (
     // reach yet.
     await stub.opened
     const bound = envelopeOf(await run(app.ctx, BIND_TOOL, agentOf(CHILD_ID, app.root), {
-      execution: true,
-      coordinator: true,
       workflow: WORKFLOW_ID,
       harness: adoptedRoot,
     }))
@@ -1272,8 +1262,6 @@ describe('durable adopted-root seam — a cross-root bind survives a restart', (
     // The bind awaits the receipt's durable write, and its rejection must never
     // reach the native bind: the tool still answers ok, with the cause logged.
     const bound = envelopeOf(await run(app.ctx, BIND_TOOL, agentOf(CHILD_ID, app.root), {
-      execution: true,
-      coordinator: true,
       workflow: WORKFLOW_ID,
       harness: adoptedRoot,
     }))
@@ -1321,8 +1309,6 @@ describe('durable adopted-root seam — a cross-root bind survives a restart', (
     await stub.installed
     let answered = false
     const binding = run(app.ctx, BIND_TOOL, agentOf(CHILD_ID, app.root), {
-      execution: true,
-      coordinator: true,
       workflow: WORKFLOW_ID,
       harness: adoptedRoot,
     }).then((result) => {
@@ -1379,8 +1365,6 @@ describe('durable adopted-root seam — a cross-root bind survives a restart', (
     await stub.installed
     try {
       const bound = envelopeOf(await run(app.ctx, BIND_TOOL, agentOf(CHILD_ID, app.root), {
-        execution: true,
-        coordinator: true,
         workflow: WORKFLOW_ID,
         harness: adoptedRoot,
       }))

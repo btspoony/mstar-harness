@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
-import { remoteEventHead, type RemoteEvent } from "@mstar-harness/engine";
+import { remoteEventHead, type RemoteEvent } from "@mstar-harness/engine/collaboration";
 import { CLI_ROOT, type RunResult } from "../harness";
 
 export const AUTHORITY_REF = "refs/heads/mstar-collaboration-authority";

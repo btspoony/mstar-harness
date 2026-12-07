@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { AGY_INSTALL_HINT, CODEX_INSTALL_HINT, DSH_INSTALL_HINT, OPENCODE_VERSION_TIMEOUT_MS } from "@mstar-harness/commands";
+import { AGY_INSTALL_HINT, CODEX_INSTALL_HINT, DSH_INSTALL_HINT, OPENCODE_VERSION_TIMEOUT_MS } from "@mstar-harness/commands/lazy";
 import type { Target, ProbeCommandRunner } from "../types";
 import { withProbeAbort } from "./probe-timeout";
 

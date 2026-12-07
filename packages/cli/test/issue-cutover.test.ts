@@ -31,15 +31,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import {
-  encodeExecutionSessionRef,
-  initializeCollaborationStore,
-  initializeStore,
-  openStore,
-  readExecutionAuthority,
-  resolveCollaborationLocation,
-  type ExecutionSessionRef,
-} from "@mstar-harness/engine";
+import { encodeExecutionSessionRef, readExecutionAuthority } from "@mstar-harness/engine/workflow";
+import { initializeCollaborationStore, initializeStore, openStore, resolveCollaborationLocation, type ExecutionSessionRef } from "@mstar-harness/engine/kernel";
 import { CLI_ROOT, cliEnv, runCli as spawnCli, writeFixtureRepoId, type RunResult } from "./harness";
 
 const WORKFLOW_ID = "wf-issues";
@@ -104,8 +97,14 @@ interface Fixture {
   coordinatorSessionId: string;
 }
 function initializeFixtureStore(harness: string, cwd: string): void {
-  const engineEntry = join(CLI_ROOT, "../engine/src/index.ts");
-  const script = `import { createExecutionWorkflow, ensureCollaborationAuthority, initializeStore, readExecutionAuthority } from ${JSON.stringify(engineEntry)};
+  // see packages/engine/src — the fixture seeds the store and the workflow graph
+  // from the engine source subpath entries, without a built dist.
+  const kernelEntry = join(CLI_ROOT, "../engine/src/kernel/index.ts");
+  const workflowEntry = join(CLI_ROOT, "../engine/src/domains/workflow/index.ts");
+  const applicationEntry = join(CLI_ROOT, "../engine/src/application/index.ts");
+  const script = `import { initializeStore } from ${JSON.stringify(kernelEntry)};
+import { createExecutionWorkflow, readExecutionAuthority } from ${JSON.stringify(workflowEntry)};
+import { ensureCollaborationAuthority } from ${JSON.stringify(applicationEntry)};
 const context = { harnessDir: ${JSON.stringify(harness)} };
 const store = await initializeStore(context); store.close();
 await ensureCollaborationAuthority(context);
@@ -176,8 +175,6 @@ async function makeFixture(): Promise<Fixture> {
     [
       "plan",
       "bind",
-      "--execution",
-      "--coordinator",
       "--workflow",
       WORKFLOW_ID,
       "--expect",

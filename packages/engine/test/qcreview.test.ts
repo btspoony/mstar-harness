@@ -9,7 +9,7 @@
  * in-place revalidation contract (one refreshed tally; last verdict line wins).
  */
 import { describe, expect, test } from "bun:test";
-import { QC_VERDICTS, validateQcReport } from "../src/qcreview.js";
+import { QC_VERDICTS, validateQcReport } from "../src/domains/review-qc/qcreview.js";
 
 const PLAN_ID = "20990101-synthetic";
 

@@ -41,24 +41,16 @@
 import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import {
-  ExecutionLedgerError,
-  WORKFLOW_NOTES_LEDGER_READ_BYTES,
-  appendWorkflowNote,
-  decodeExecutionSessionRef,
-  executionContextFor,
-  normalizeWorkflowNotesCoverage,
-  resolveProcessHarnessDir,
-  workflowNotesLedgerPath,
-  type ExecutionIdentity,
-  type WorkflowNotesReadWindow,
-} from "@mstar-harness/engine";
+import { resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
+import type { ExecutionIdentity } from "@mstar-harness/engine/kernel";
+import { ExecutionLedgerError, WORKFLOW_NOTES_LEDGER_READ_BYTES, appendWorkflowNote, decodeExecutionSessionRef, executionContextFor, normalizeWorkflowNotesCoverage, workflowNotesLedgerPath } from "@mstar-harness/engine/workflow";
+import type { WorkflowNotesReadWindow } from "@mstar-harness/engine/workflow";
 import { commandEnvelopeSchema } from "../envelope.js";
 import { redactSessionIds } from "../session-redaction.js";
 import { refusalEnvelope } from "../envelope.js";
 import { decodeInputDiagnostics } from "../input-diagnostics.js";
-import { engineErrorFacts } from "./family-refusal.js";
-import type { CommandDefinition, CommandEnvelope } from "../types.js";
+import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
+import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 
 const APPEND_ID = "workflow-note.append";
 const COVERAGE_ID = "workflow-note.coverage";
@@ -218,7 +210,7 @@ export function getExecutionLedgerCommandDefinitions(): readonly CommandDefiniti
         arguments: [],
         options: [
           { key: "workflow", flags: "--workflow <id>", required: true },
-          { key: "sessionRef", flags: "--session-ref <wire>", required: true, help: "The active coordinator session reference from the `plan bind --execution` receipt; wire format exec-session-v1:<base64url JSON>." },
+          { key: "sessionRef", flags: "--session-ref <wire>", required: true, help: "The active coordinator session reference from the `plan bind` receipt; wire format exec-session-v1:<base64url JSON>." },
           { key: "id", flags: "--id <id>", required: true, help: "Record identity carried on the appended line for correlation; retrying the same id appends another record." },
           { key: "text", flags: "--text <text>", required: true },
           { key: "ts", flags: "--ts <rfc3339>", required: false, help: "RFC3339 timestamp; omitted timestamps default to current time." },
@@ -273,7 +265,9 @@ export function getExecutionLedgerCommandDefinitions(): readonly CommandDefiniti
             text: input.text,
           }));
         } catch (error) {
-          return engineRefusal(APPEND_ID, error);
+          return engineErrorFacts(error).code === undefined
+            ? unexpectedThrowFailure(APPEND_ID, error, context)
+            : engineRefusal(APPEND_ID, error);
         }
       },
     },
@@ -319,7 +313,9 @@ export function getExecutionLedgerCommandDefinitions(): readonly CommandDefiniti
             redactSessionIds(normalizeWorkflowNotesCoverage({ workflowId: input.workflow, path: file, bytes, readWindow })),
           );
         } catch (error) {
-          return engineRefusal(COVERAGE_ID, error);
+          return engineErrorFacts(error).code === undefined
+            ? unexpectedThrowFailure(COVERAGE_ID, error, context)
+            : engineRefusal(COVERAGE_ID, error);
         }
       },
     },

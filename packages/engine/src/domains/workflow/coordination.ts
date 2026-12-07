@@ -23,23 +23,16 @@ import {
   isNonEmptyString,
   isPlainObject,
   persistPayloadContracts,
-  type PlanProgress,
-  type PlanPrepareConfig,
-  type CompletionEvidence,
-  type DeliveryResultInput,
 } from "../../kernel/coordination-primitives.js";
 import {
   gitIsAncestor,
   gitObjectExists,
   gitPatchId,
   gitRead,
-  readMainWorktree,
-  type MainWorktreeInfo,
 } from "../../kernel/git-probe.js";
 import {
   assertSafePathComponent,
   canonicalizeNearestExisting,
-  resolveHarnessDir,
   resolvePlanDir,
   resolveProcessHarnessDir,
   resolveSddDir,
@@ -97,14 +90,6 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** see docs/specs/architecture/store-authority.md - `error.code` when the thrown value carries a POSIX errno string. */
-function errorCode(error: unknown): string | undefined {
-  if (error !== null && typeof error === "object" && "code" in error) {
-    const code = error.code;
-    return typeof code === "string" ? code : undefined;
-  }
-  return undefined;
-}
 
 function invalidInput(message: string, details: Record<string, unknown> = {}): CoordinationError {
   return new CoordinationError("coordination.invalid-input", message, details);
@@ -1160,15 +1145,12 @@ export function assertDetachedDeliveryCheckout(anchors: DeliveryAnchors, subject
  * ------------------------------------------------------------------------ */
 
 /**
- * The only `plan_parallelism` values the approved concurrency contract names.
- *
- * Exported because the ACTIVE DB route's `execution-policy` transition applies
- * the SAME closed set (E08): one rule, two authority routes, no second list to
- * drift (`execution-workflow.ts` no longer mirrors it). The command transport's
- * flag schema builds its `z.enum` from this tuple, so the values have exactly
- * one spelling in the repo.
+ * The `plan_parallelism` vocabulary is owned by the kernel contract
+ * (`kernel/workflow-policy.ts`): the ACTIVE DB route, the file route and the
+ * command transport's published enum all read that one tuple. Re-exported here
+ * so the workflow domain's public surface keeps resolving it.
  */
-export const PLAN_PARALLELISM_VALUES = ["serial", "parallel"] as const;
+export { PLAN_PARALLELISM_VALUES, type PlanParallelism } from "../../kernel/workflow-policy.js";
 
 /**
  * The stable identity of one amendment component, as BOTH authority routes

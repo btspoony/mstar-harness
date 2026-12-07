@@ -30,20 +30,11 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import {
-
-  ensureCollaborationAuthority,
-  encodeExecutionSessionRef,
-  initializeStore,
-  openStore,
-  readCollaborationAuthority,
-  readExecutionAuthority,
-  serializeExecutionValue,
-  type ExecutionIdentity,
-  type StoreContext,
-} from "@mstar-harness/engine";
-import { semanticRequestHash } from "../../engine/src/execution-store.js";
-import { PLAN_OPERATION_SEMANTICS, selectSemanticFields } from "../../engine/src/recovery-intent.js";
+import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
+import { encodeExecutionSessionRef, readExecutionAuthority } from "@mstar-harness/engine/workflow";
+import { initializeStore, openStore, readCollaborationAuthority, serializeExecutionValue, type ExecutionIdentity, type StoreContext } from "@mstar-harness/engine/kernel";
+import { semanticRequestHash } from "../../engine/src/domains/workflow/execution-store.js";
+import { PLAN_OPERATION_SEMANTICS, selectSemanticFields } from "../../engine/src/kernel/recovery-intent.js";
 
 import { receiptStable, runCli, writeFixtureRepoId, type RunResult } from "./harness";
 import { planFrontMatter } from "./support/plan-frontmatter.mjs";
@@ -218,9 +209,7 @@ async function registerAndBind(fixture: Fixture): Promise<void> {
   if (workflow === undefined) throw new Error(`workflow ${WORKFLOW_ID} is not in the authority register`);
   const bound = runCli([
     "plan", "bind",
-    "--execution",
     "--workflow", WORKFLOW_ID,
-    "--coordinator",
     "--expect", workflow.workflowToken,
     "--operation", "bind-1",
     "--harness", fixture.harness,
@@ -1087,7 +1076,7 @@ describe("mstar workflow discard — promotion-guarded terminal cleanup", () => 
     // see packages/commands/src/families/workflow.ts
     const overwriteNext = jsonOf(refusedOverwrite).next;
     expect(Array.isArray(overwriteNext) && overwriteNext.some((argv) => Array.isArray(argv) && argv.includes("--reason") && argv.includes("evidence"))).toBe(true);
-    expect(recoveryOf(refusedOverwrite)).toContain("Remove the recorded field");
+    expect(recoveryOf(refusedOverwrite)).toContain("Remove the recorded optional `merge`");
     expect(await storedDelivery(fixture)).toEqual({ merge });
 
     // A compound-only payload fills the absent field and keeps the recorded merge.

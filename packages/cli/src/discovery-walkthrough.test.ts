@@ -201,9 +201,8 @@ describe("#324 fixture discovery walkthrough", () => {
     // Input 4 — session reference: one real `plan bind` receipt supplies the
     // complete public identity, which the following evidence write consumes.
     const bindOut = cli([
-      "plan", "bind", "--execution",
+      "plan", "bind",
       "--workflow", "wf-walk",
-      "--coordinator",
       "--session-id", "walk-coord",
       "--harness", harnessDir,
     ]);
@@ -292,9 +291,8 @@ describe("#324 fixture discovery walkthrough", () => {
       const planToken = authority.workflows[0]!.planTokens["p-walk"];
       const wrongKind = envelope(
         cli([
-          "plan", "bind", "--execution",
+          "plan", "bind",
           "--workflow", "wf-wrong",
-          "--coordinator",
           "--session-id", "walk-coord",
           "--expect", planToken,
           "--operation", "op-bind-1",
@@ -307,10 +305,9 @@ describe("#324 fixture discovery walkthrough", () => {
         throw new Error("the token-kind refusal published no read-then-retry continuation");
       }
       // see packages/commands/src/families/plan.ts (planRefusedNext)
-      const recovery = String(wrongKind.details?.recovery ?? "");
-      expect(recovery).not.toContain("--resume-ref");
-      expect(recovery).toContain("mstar status validate");
+      // The navigation contract is the emitted argv, not the recovery copy.
       const [readArgv, retryArgv] = wrongKind.next as [string[], string[]];
+      expect([readArgv.slice(0, 3), retryArgv.slice(0, 3)]).toEqual([["mstar", "status", "validate"], ["mstar", "plan", "bind"]]);
       const tokenRead = envelope(cli(readArgv.slice(1), wrongFixture).stdout);
       expect(tokenRead.status).toBe("ok");
       const workflows = tokenRead.data.workflows as Array<{ id: string; token: string }> | undefined;
@@ -369,19 +366,13 @@ describe("#324 fixture discovery walkthrough", () => {
           ]).stdout,
         ).status,
       ).toBe("ok");
-      // ACTIVE disposition: the short form is the whole coordinator bind, so the
-      // legacy `--workflow`-only spelling binds and its ceremony flags are no-ops.
+      // ACTIVE disposition: `--workflow` alone is the whole coordinator bind.
       // see packages/commands/src/families/plan.ts (the active bind arm)
       const coordinatorForm = envelope(
-        cli(["plan", "bind", "--coordinator", "--workflow", "wf-legacy", "--session-id", "legacy-coord", "--harness", legacyHarness]).stdout,
+        cli(["plan", "bind", "--workflow", "wf-legacy", "--session-id", "legacy-coord", "--harness", legacyHarness]).stdout,
       );
       expect(coordinatorForm.status).toBe("ok");
-      const retried = envelope(cli([
-        "plan", "bind", "--execution", "--coordinator", "--workflow", "wf-legacy",
-        "--session-id", "legacy-coord", "--harness", legacyHarness,
-      ]).stdout);
-      expect(retried.status).toBe("ok");
-      expect(retried.data.data).toMatchObject({ workflowId: "wf-legacy", role: "coordinator", sessionId: "legacy-coord" });
+      expect(coordinatorForm.data.data).toMatchObject({ workflowId: "wf-legacy", role: "coordinator", sessionId: "legacy-coord" });
     } finally {
       rmSync(legacyScratch, { recursive: true, force: true });
       rmSync(legacyFixture, { recursive: true, force: true });
@@ -518,6 +509,50 @@ describe("#324 fixture discovery walkthrough", () => {
         "coordination.invalid-transition",
         "coordination.plan-not-found",
       ]);
+    } finally {
+      rmSync(fixture.scratch, { recursive: true, force: true });
+      rmSync(fixture.root, { recursive: true, force: true });
+    }
+  }, 120000);
+
+  test("the workflow continuations this store emits reach the state they name", () => {
+    const fixture = fixtureStore("mstar-nav-workflow-");
+    const holder = "walk-holder";
+    const run = (args: readonly string[], session = holder) => envelope(runCli(args, fixture.root, session).stdout);
+    const fill = (argv: readonly string[]) => argv.map((token) => token === "<text>" ? "walkthrough" : token);
+    const runNext = (envelope: Envelope, expected: readonly string[]) => {
+      const argv = envelope.next?.[0];
+      if (argv === undefined) throw new Error(`${envelope.code} published no continuation`);
+      expect(argv.slice(0, expected.length)).toEqual([...expected]);
+      const filled = fill(argv).slice(1);
+      const result = run(filled);
+      expect(result.status).toBe("ok");
+      return result;
+    };
+    try {
+      registerFixtureWorkflow(fixture, "wf-nav", holder);
+      expect(run(["plan", "bind", "--workflow", "wf-nav", "--operation", "op-nav-bind", "--harness", fixture.harness]).status).toBe("ok");
+
+      // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md (R2: next is state-derived)
+      const paused = run(["workflow", "lifecycle", "--workflow", "wf-nav", "--status", "paused", "--reason", "walkthrough", "--harness", fixture.harness]);
+      expect(paused).toMatchObject({ status: "ok" });
+      expect(paused.next?.[0]?.slice(0, 3)).toEqual(["mstar", "workflow", "lifecycle"]);
+      const refused = run(["workflow", "reopen", "--workflow", "wf-nav", "--reason", "walkthrough", "--harness", fixture.harness]);
+      expect(refused).toMatchObject({ status: "refused", code: "workflow.reopen-not-terminal" });
+      runNext(refused, ["mstar", "workflow", "lifecycle", "--workflow", "wf-nav"]);
+
+      // see packages/commands/src/families/workflow.ts (workflowNext names the reopen, then the seat-preserving bind)
+      const closed = run(["workflow", "lifecycle", "--workflow", "wf-nav", "--status", "failed", "--reason", "walkthrough", "--harness", fixture.harness]);
+      expect(closed).toMatchObject({ status: "ok" });
+      const reopened = runNext(closed, ["mstar", "workflow", "reopen"]);
+      runNext(reopened, ["mstar", "plan", "bind"]);
+
+      // see packages/commands/src/families/workflow.ts (discard ok names the store read)
+      expect(run(["workflow", "lifecycle", "--workflow", "wf-nav", "--status", "failed", "--reason", "walkthrough", "--harness", fixture.harness]).status).toBe("ok");
+      const discarded = run(["workflow", "discard", "--workflow", "wf-nav", "--reason", "walkthrough", "--harness", fixture.harness]);
+      expect(discarded).toMatchObject({ status: "ok" });
+      const read = runNext(discarded, ["mstar", "status", "validate"]);
+      expect((read.data.workflows as Array<{ id: string }> | undefined)?.some((workflow) => workflow.id === "wf-nav")).toBe(false);
     } finally {
       rmSync(fixture.scratch, { recursive: true, force: true });
       rmSync(fixture.root, { recursive: true, force: true });

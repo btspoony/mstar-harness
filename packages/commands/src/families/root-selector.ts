@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs";
 import { dirname } from "node:path";
-import { readMainWorktree, resolveProcessHarnessDir } from "@mstar-harness/engine";
+import { readMainWorktree, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import type { InvocationContext } from "../types.js";
 
 export class HarnessRootSelectError extends Error {

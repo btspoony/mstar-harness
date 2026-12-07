@@ -22,19 +22,11 @@ import {
   readDashboardView,
   resolveDashboardRoute,
 } from "./store-read.js";
-import {
-  addMilestone,
-  assignIssueMilestone,
-  readProjectRow,
-  removeMilestone,
-  updateMilestone,
-  type IssueReceipt,
-  type MilestonePatch,
-  type MilestoneReceipt,
-  type StoreContext,
-} from "@mstar-harness/engine";
-import { SddScriptError } from "@mstar-harness/engine";
-import type { DashboardView } from "@mstar-harness/engine";
+import { readProjectRow } from "@mstar-harness/engine/application";
+import type { DashboardView } from "@mstar-harness/engine/application";
+import { addMilestone, assignIssueMilestone, removeMilestone, updateMilestone } from "@mstar-harness/engine/application/issue";
+import type { IssueReceipt, MilestonePatch, MilestoneReceipt, StoreContext } from "@mstar-harness/engine/kernel";
+import { SddScriptError } from "@mstar-harness/engine/workflow";
 import { dashboardCss, dashboardHtml, dashboardJs } from "./assets.generated.js";
 
 /** The exact CSP the plan fixes; identical on every response. */

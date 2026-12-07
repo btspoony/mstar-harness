@@ -55,4 +55,5 @@ Iteration Phase 1 uses a prototype-first exception to early formal dual-write (`
 | `kimi` | `EnterPlanMode` / `ExitPlanMode`, `/plan on` | Read-only exploration + `AskUserQuestion` for blocking gaps only; `ExitPlanMode` locks plan or resumes Phase 1 prototype preparation on the same carrier |
 | `zcode` | `EnterPlanMode` / `ExitPlanMode` | Draft plan surfaced via `ExitPlanMode`; track execution updates in `{PLAN_DIR}` checkboxes and `store.db` rows rather than host Todo tools |
 | `omp` | `/plan`, plan-yolo / prewalk, `ask` | Native resolve approves plan (not casual `ask`); plan-yolo model switches do not waive gates; native task worktrees stay orthogonal to L1 `Worktree path` / leases |
+| `stepcode` | `/plan` | Follow this shared bridge directly with the native resolve control and live clarify tools; `/goal` remains a UX projection, not harness authority |
 | `agy`, `codex`, `qoder` | `--mode plan` (`agy`), `/plan` (`codex`), `EnterPlanMode` / `ExitPlanMode` (`qoder`) | Follow this shared bridge directly with the host's native exit/resolve control and live clarify tools (no host Todo tools) |

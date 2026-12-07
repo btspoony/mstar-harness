@@ -21,7 +21,9 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { createExecutionWorkflow, ensureCollaborationAuthority, initializeStore, readExecutionState } from "@mstar-harness/engine";
+import { createExecutionWorkflow, readExecutionState } from "@mstar-harness/engine/workflow";
+import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
+import { initializeStore } from "@mstar-harness/engine/kernel";
 import { cliEnv, runCli, SRC_ENTRY, writeFixtureRepoId, type RunResult } from "./harness";
 import { expectUsageDiagnostic } from "./support/cli-assertions";
 

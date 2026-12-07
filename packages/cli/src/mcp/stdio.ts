@@ -1,6 +1,7 @@
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, resolve } from "node:path";
-import { readMainWorktree } from "@mstar-harness/engine";
+import { readMainWorktree } from "@mstar-harness/engine/kernel";
+import { loadAllCommandDefinitions } from "@mstar-harness/commands/lazy";
 import { serveStdio, StdioServerTransport, type StdioServerHandle } from "@modelcontextprotocol/server/stdio";
 import type { Transport } from "@modelcontextprotocol/server";
 import { reportSurfaceVersions } from "../utils.js";
@@ -111,10 +112,15 @@ export class McpControlRootError extends Error {
   }
 }
 
-function unresolvedControlRootMessage(cwd: string, rootInputs: readonly string[]): string {
-  const recovery = rootInputs.length > 0
-    ? `Recovery: pass the call's \`${rootInputs[0]}\` selector naming the control root \u2014 the absolute \`<main worktree>/.mstar\` path; \`mstar path resolve\` prints it as \`controlHarnessDir\`.`
-    : "Recovery: this command publishes no root selector on a shared connection. Run it through the CLI from the repository (`mstar <command>`), or use a command that publishes a root selector.";
+function unresolvedControlRootMessage(cwd: string, rootInputs: readonly string[], optionalRoot = false): string {
+  const recovery = optionalRoot
+    // The tool DOES accept a root; only its field name is withheld, so the recovery
+    // points at the supported route without naming the selector.
+    // see packages/commands/src/types.ts (optionalRoot)
+    ? "Recovery: retry this call with the absolute `<main worktree>/.mstar` root it accepts; `mstar path resolve` prints it. This refusal deliberately does not name a selector field."
+    : rootInputs.length > 0
+      ? `Recovery: pass the call's \`${rootInputs[0]}\` selector naming the control root \u2014 the absolute \`<main worktree>/.mstar\` path; \`mstar path resolve\` prints it as \`controlHarnessDir\`.`
+      : "Recovery: this command publishes no root selector on a shared connection. Run it through the CLI from the repository (`mstar <command>`), or use a command that publishes a root selector.";
   return (
     `[mcp.control-root-unresolved] This call named no control root. ` +
     `The MCP server is one shared service, so its launch cwd (${cwd}) and its launch configuration never choose a repository. ` +
@@ -241,7 +247,10 @@ export function createContextResolver(options: McpStdioOptions = {}): ResolveCon
     else if (ROOT_FREE_COMMANDS.has(definition.id)) controlRoot = null;
     else {
       const cwd = process.cwd();
-      throw new McpControlRootError(unresolvedControlRootMessage(cwd, definition.rootInputs ?? []), { cwd });
+      // An optional root selector is not advertised by this refusal: the command keeps
+      // its historical rootless contract instead of naming a selector it may omit.
+      // see packages/commands/src/types.ts (optionalRoot)
+      throw new McpControlRootError(unresolvedControlRootMessage(cwd, definition.rootInputs ?? [], definition.optionalRoot === true), { cwd });
     }
     return {
       cwd: options.workspace ?? (controlRoot === null ? process.cwd() : dirname(controlRoot)),
@@ -275,7 +284,7 @@ export function createContextResolver(options: McpStdioOptions = {}): ResolveCon
 
 export const resolveContext: ResolveContext = createContextResolver();
 
-export function serveMcpStdio(options: McpStdioOptions = {}): StdioServerHandle {
+export async function serveMcpStdio(options: McpStdioOptions = {}): Promise<StdioServerHandle> {
   return serveMcpStdioOver(new StdioServerTransport(), options);
 }
 
@@ -286,10 +295,13 @@ export function serveMcpStdio(options: McpStdioOptions = {}): StdioServerHandle 
  * populated through the same `onNames` callback wiring the process entry uses;
  * a broken wiring shows up as a missing suggestion in end-to-end tests.
  */
-export function serveMcpStdioOver(transport: Transport, options: McpStdioOptions = {}): StdioServerHandle {
+export async function serveMcpStdioOver(transport: Transport, options: McpStdioOptions = {}): Promise<StdioServerHandle> {
   const catalog = new Set<string>();
   const corrected = withToolCorrection(transport, () => catalog);
-  return serveStdio(() => createMcpServer(createContextResolver(options), undefined, (names) => {
+  // see packages/commands/src/lazy.ts (loadAllCommandDefinitions): the connection
+  // publishes every command, so the canonical catalogue loads here
+  const definitions = await loadAllCommandDefinitions();
+  return serveStdio(() => createMcpServer(createContextResolver(options), definitions, (names) => {
     for (const name of names) catalog.add(name);
   }, options.seat), { legacy: "serve", transport: corrected });
 }

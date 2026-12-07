@@ -3,7 +3,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { createFsStore, initializeStore, setArtifactStore } from "@mstar-harness/engine";
+import { initializeStore } from "@mstar-harness/engine/kernel";
+import { createFsStore, setArtifactStore } from "@mstar-harness/engine/workflow";
 import { getPersistCommandDefinitions } from "../src/families/persist.js";
 import type { CommandDefinition, InvocationContext } from "../src/types.js";
 

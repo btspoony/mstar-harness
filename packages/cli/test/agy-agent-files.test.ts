@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { extractFrontmatterAndBody, parseDocumentFrontmatter } from "@mstar-harness/engine";
+import { extractFrontmatterAndBody, parseDocumentFrontmatter } from "@mstar-harness/engine/kernel";
 import { validateAgyAgentFile } from "../src/adapters/agy-agent-files";
 
 const adapterUrl = new URL("../src/adapters/agy.ts", import.meta.url).href;

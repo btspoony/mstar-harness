@@ -13,7 +13,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CODE_FILE_EXTENSIONS } from "../src/lint.js";
+import { CODE_FILE_EXTENSIONS } from "../src/domains/lint/lint.js";
 
 /** why: the shipped selector is the only place that decides; the test holds no copy of it. */
 const SELECT_SCRIPT = fileURLToPath(new URL("../../../scripts/comment-gate-select.sh", import.meta.url));

@@ -70,10 +70,10 @@ import {
   validateAssignmentFields,
   validateControlWriteAssignment,
   readAssignmentSource,
-} from "../src/dispatch.js";
-import { validateDocumentFrontmatter } from "../src/document-schema.js";
-import { parseDocumentFrontmatterEntries, DocumentFrontmatterError } from "../src/document-frontmatter.js";
-import { resolveAssignmentDir } from "../src/path.js";
+} from "../src/domains/workflow/dispatch.js";
+import { validateDocumentFrontmatter } from "../src/kernel/document-schema.js";
+import { parseDocumentFrontmatterEntries, DocumentFrontmatterError } from "../src/kernel/document-frontmatter.js";
+import { resolveAssignmentDir } from "../src/kernel/path.js";
 
 /**
  * snake_case keys the fixture builder emits; arrays become YAML block lists.

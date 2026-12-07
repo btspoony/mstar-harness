@@ -12,7 +12,7 @@ import {
   isDshAvailable,
   parseDshLoaderEntries,
   resolveDshProfileDir,
-} from "@mstar-harness/commands";
+} from "@mstar-harness/commands/lazy";
 import { runCliCommand } from "../exec";
 import { readHarnessVersion } from "../utils";
 import type { AgentAdapter, InstallInitFlags, Scope } from "../types";

@@ -10,15 +10,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { executeCommand, type InvocationContext } from "@mstar-harness/commands";
-import {
-
-  ensureCollaborationAuthority,
-  executionContextFor,
-  initializeStore,
-  openStore,
-  readExecutionState,
-  registerShippedExecution,
-} from "@mstar-harness/engine";
+import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
+import { initializeStore, openStore } from "@mstar-harness/engine/kernel";
+import { executionContextFor, readExecutionState, registerShippedExecution } from "@mstar-harness/engine/workflow";
 import { planFrontMatter } from "../../engine/src/plan-frontmatter.test-support.js";
 
 const roots: string[] = [];

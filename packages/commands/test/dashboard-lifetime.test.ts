@@ -5,17 +5,9 @@ import { execFileSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import {
-  createExecutionWorkflow,
-  initializeCollaborationStore,
-  initializeStore,
-  readCollaborationAuthority,
-  readExecutionState,
-  resolveCollaborationLocation,
-  writeCollaborationBinding,
-  type WorkflowEntry,
-  type WorkflowSnapshot,
-} from "@mstar-harness/engine";
+import { initializeCollaborationStore, initializeStore, readCollaborationAuthority, resolveCollaborationLocation, writeCollaborationBinding } from "@mstar-harness/engine/kernel";
+import type { WorkflowEntry, WorkflowSnapshot } from "@mstar-harness/engine/kernel";
+import { createExecutionWorkflow, readExecutionState } from "@mstar-harness/engine/workflow";
 
 const HOME = mkdtempSync(path.join(tmpdir(), "mstar-dashboard-lifetime-home-"));
 let homeSpy: { mockRestore(): void } | undefined;

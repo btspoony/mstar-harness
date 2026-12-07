@@ -3,48 +3,14 @@ import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, sta
 import { createHash } from "node:crypto";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import {
-  SddScriptError,
-  StoreError,
-  activateCollaborationCutover,
-  activateStore,
-  activationReceiptFor,
-  abandonCompositeReservation,
-  appliedReceiptFor,
-  applyCollaborationCutover,
-  applyStoreMigration,
-  assertCollaborationUpgradeReady,
-  backupRepositoryStores,
-  ensureCollaborationAuthority,
-  assertDiscardLegacyApplicable,
-  initializeStore,
-  openStore,
-  planLegacyRetirement,
-  readLegacyRetirement,
-  retireLegacyInputs,
-  storeDbPath,
-  type LegacyRetirementRow,
-  planCollaborationCutover,
-  planStoreMigration,
-  resolveProcessHarnessDir,
-  adoptCollaborationBinding,
-  admitRemoteBatch,
-  dispatchRemoteBatch,
-  exportRemoteMigration,
-  recordRemoteBatchReceipt,
-  restoreCollaborationBackup,
-  retireStoreSources,
-  upgradeExistingCollaborationStore,
-  bindRemoteAuthority,
-  ingestRemoteObservation,
-  prepareRemoteAdoption,
-  readRemoteStatus,
-  type ActivationAttestation,
-  type CutoverManifest,
-  type MigrationManifest,
-  type RepositoryBackupReceipt,
-  type StoreContext,
-} from "@mstar-harness/engine";
+import { activateStore, activationReceiptFor, appliedReceiptFor, applyStoreMigration, backupRepositoryStores, ensureCollaborationAuthority, assertDiscardLegacyApplicable, planLegacyRetirement, readLegacyRetirement, retireLegacyInputs, planStoreMigration, restoreCollaborationBackup, retireStoreSources } from "@mstar-harness/engine/application";
+import type { LegacyRetirementRow, MigrationManifest, RepositoryBackupReceipt } from "@mstar-harness/engine/application";
+import { abandonCompositeReservation } from "@mstar-harness/engine/application/issue";
+import { activateCollaborationCutover, applyCollaborationCutover, planCollaborationCutover, admitRemoteBatch, dispatchRemoteBatch, exportRemoteMigration, recordRemoteBatchReceipt, bindRemoteAuthority, ingestRemoteObservation, prepareRemoteAdoption, readRemoteStatus } from "@mstar-harness/engine/collaboration";
+import type { CutoverManifest } from "@mstar-harness/engine/collaboration";
+import { classifyUnexpectedCommandError, StoreError, assertCollaborationUpgradeReady, initializeStore, openStore, storeDbPath, resolveProcessHarnessDir, adoptCollaborationBinding, upgradeExistingCollaborationStore } from "@mstar-harness/engine/kernel";
+import type { ActivationAttestation, StoreContext } from "@mstar-harness/engine/kernel";
+import { SddScriptError } from "@mstar-harness/engine/kernel";
 import { z } from "zod";
 import { getStoreRemoteOutboxCommandDefinitions } from "./store-remote-outbox.js";
 import {
@@ -58,7 +24,7 @@ import { resolveCliPath } from "../host-health.js";
 import type { CommandDefinition, CommandEffect, CommandEnvelope, InvocationContext } from "../types.js";
 import { commandEnvelopeSchema } from "../envelope.js";
 import { refusalEnvelope } from "../envelope.js";
-import { engineErrorFacts } from "./family-refusal.js";
+import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 
 const inputSchema = z.object({
   harness: z.string().optional(),
@@ -105,12 +71,22 @@ const optionFlags: Record<keyof StoreInput, string> = {
 function ok(id: string, data: unknown): CommandEnvelope {
   return { version: 1, command: id, status: "ok", code: `${id}.ok`, exitCode: 0, data };
 }
-function refused(id: string, error: unknown): CommandEnvelope<never> {
+function refused(id: string, error: unknown, context?: InvocationContext): CommandEnvelope<never> {
   const message = error instanceof Error ? error.message : String(error);
   const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string"
     ? error.code
     : `${id}.internal-error`;
   const facts = engineErrorFacts(error);
+  if (!(error instanceof SddScriptError) && facts.code === undefined) {
+    // The shared classifier owns the failure facts and the abort fact.
+    // see packages/commands/src/families/family-refusal.ts (unexpectedThrowFailure)
+    if (context !== undefined) return unexpectedThrowFailure(id, error, context);
+    return {
+      version: 1, command: id, status: "error", code, exitCode: 1, message,
+      ...(facts.details === undefined ? {} : { details: facts.details }),
+      ...classifyUnexpectedCommandError({ command: id, error }),
+    };
+  }
   return error instanceof SddScriptError
     ? refusalEnvelope({ command: id, status: "usage", code: "usage", exitCode: 2, message })
     // reachability: manual — the repo-identity, cutover-not-quiescent, cutover-unconfirmed and not-initialized branches recover through runtime-selected store verbs, persisted-evidence inspection, or the collaboration-restore route whose required flags directly follow the registered verb name, so the action-word candidate scan cannot parse them; no single statically provable command covers these branches
@@ -187,12 +163,7 @@ function refused(id: string, error: unknown): CommandEnvelope<never> {
                           : id === "store.activate"
                             ? "Align the migration manifest and activation state to the same verified store state. Run mstar store activate --manifest <path> --operator <name>."
                             : "Resolve the retirement preconditions and recorded activation evidence named by the diagnostic. Run mstar store retire."),
-      // The guard's refusal is only actionable with the rows it names; every
-      // discard-legacy refusal carries its reason, moved and remaining inputs.
-      // see docs/specs/architecture/collaboration-authority.md
-      ...((typeof facts.details?.reason === "string" && facts.details.reason.startsWith("discard-legacy-"))
-        ? { details: facts.details }
-        : {}),
+      ...(facts.details === undefined ? {} : { details: facts.details }),
     });
 }
 
@@ -635,7 +606,7 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
       default: throw new Error(`unsupported store command ${id}`);
     }
   } catch (error) {
-    return refused(id, error);
+    return refused(id, error, invocation);
   }
 }
 /**
@@ -704,7 +675,7 @@ async function executeCollaboration(id: string, input: StoreInput, invocation: I
     }
     throw new SddScriptError(`unknown store collaboration verb ${verb}`, 2);
   } catch (error) {
-    return refused(id, error);
+    return refused(id, error, invocation);
   }
 }
 
@@ -835,7 +806,7 @@ async function executeRemote(id: string, input: StoreInput, invocation: Invocati
     }
     throw new SddScriptError(`unknown store collaboration remote verb ${verb}`, 2);
   } catch (error) {
-    return refused(id, error);
+    return refused(id, error, invocation);
   }
 }
 

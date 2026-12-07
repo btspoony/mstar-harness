@@ -242,8 +242,122 @@ export function objectAlternatives(expression: ts.Expression): ObjectAlternative
 function walkFiles(path: string): string[] {
   return readdirSync(path).flatMap((name) => { const child = resolve(path, name); return statSync(child).isDirectory() ? walkFiles(child) : child.endsWith(".ts") && !child.endsWith(".test.ts") ? [child] : []; });
 }
+// A `break`/`continue` that can leave the clause without a value before a later return
+// makes the clause possibly value-less. One nested in a loop or switch inside the clause
+// targets that construct instead, so it is not a clause exit; a labeled jump can target
+// outside and stays fail-closed.
+// see scripts/lint-refusal-quality.test.ts ("accounts for switch fallthrough and try/finally")
+function containsBreakOrContinue(node: ts.Node): boolean {
+  let found = false;
+  const walk = (current: ts.Node, loops: number, switches: number): void => {
+    if (found || (current !== node && ts.isFunctionLike(current))) return;
+    if (ts.isBreakStatement(current)) {
+      if (current.label !== undefined || (loops === 0 && switches === 0)) found = true;
+      return;
+    }
+    if (ts.isContinueStatement(current)) {
+      if (current.label !== undefined || loops === 0) found = true;
+      return;
+    }
+    const nextLoops = loops + (ts.isIterationStatement(current, false) ? 1 : 0);
+    const nextSwitches = switches + (ts.isSwitchStatement(current) ? 1 : 0);
+    ts.forEachChild(current, (child) => walk(child, nextLoops, nextSwitches));
+  };
+  walk(node, 0, 0);
+  return found;
+}
+function clauseReturnsValue(clause: ts.CaseOrDefaultClause, successorReturnsValue: boolean): boolean {
+  if (clause.statements.some(containsBreakOrContinue)) return false;
+  const last = clause.statements[clause.statements.length - 1];
+  if (last !== undefined && ts.isReturnStatement(last)) return last.expression !== undefined;
+  if (last !== undefined && ts.isThrowStatement(last)) return true;
+  if (clause.statements.some(statementReturnsValue)) return true;
+  return successorReturnsValue;
+}
+// A block reaches a value-less return when any of its paths can execute `return;`; a
+// `return expression` is a value and does not override. Nested functions are their own.
+// see scripts/lint-refusal-quality.test.ts ("fails closed on a bare return in finally")
+function reachesValueLessReturn(block: ts.Block): boolean {
+  let found = false;
+  const walk = (node: ts.Node): void => {
+    if (found || (node !== block && ts.isFunctionLike(node))) return;
+    if (ts.isReturnStatement(node)) { if (node.expression === undefined) found = true; return; }
+    ts.forEachChild(node, walk);
+  };
+  walk(block);
+  return found;
+}
+
+function statementReturnsValue(statement: ts.Statement | undefined): boolean {
+  if (statement === undefined) return false;
+  if (ts.isReturnStatement(statement)) return statement.expression !== undefined;
+  if (ts.isThrowStatement(statement)) return true;
+  if (ts.isBlock(statement)) return statement.statements.some(statementReturnsValue);
+  if (ts.isIfStatement(statement)) {
+    return statement.elseStatement !== undefined
+      && statementReturnsValue(statement.thenStatement) && statementReturnsValue(statement.elseStatement);
+  }
+  if (ts.isSwitchStatement(statement)) {
+    const clauses = statement.caseBlock.clauses;
+    if (!clauses.some((clause) => ts.isDefaultClause(clause))) return false;
+    let successorReturnsValue = false;
+    let allReturnValue = true;
+    for (let index = clauses.length - 1; index >= 0; index -= 1) {
+      successorReturnsValue = clauseReturnsValue(clauses[index]!, successorReturnsValue);
+      if (!successorReturnsValue) allReturnValue = false;
+    }
+    return allReturnValue;
+  }
+  if (ts.isTryStatement(statement)) {
+    // see scripts/lint-refusal-quality.ts (clauseReturnsValue): a `try/finally` without a
+    // catch preserves the try arm's outcome unless the finally returns or throws.
+    const bodyReturnsValue = statementReturnsValue(statement.tryBlock)
+      && (statement.catchClause === undefined || statementReturnsValue(statement.catchClause.block));
+    const finallyBlock = statement.finallyBlock;
+    if (finallyBlock === undefined) return bodyReturnsValue;
+    // A finally that unconditionally reaches a bare `return;` overrides the try arm with
+    // `undefined`, so the value must not be proven. A conditional bare return stays
+    // conservative: one branch is value-less.
+    // see scripts/lint-refusal-quality.test.ts ("fails closed on a bare return in finally")
+    if (reachesValueLessReturn(finallyBlock)) return false;
+    return finallyBlock.statements.some(statementReturnsValue) || bodyReturnsValue;
+  }
+  return false;
+}
+
 /**
- * see scripts/lint-refusal-quality.test.ts ("counts a required variadic positional"):
+ * Every return arm a callable body can yield. A bare `return;` and a body that can
+ * fall out are preserved as `undefined` arms the callers fail closed on.
+ */
+export function collectReturnArms(body: ts.ConciseBody): (ts.Expression | undefined)[] {
+  if (!ts.isBlock(body)) return [body];
+  const returns: (ts.Expression | undefined)[] = [];
+  const walk = (node: ts.Node): void => {
+    if (node !== body && ts.isFunctionLike(node)) return;
+    if (ts.isReturnStatement(node)) { returns.push(node.expression); return; }
+    ts.forEachChild(node, walk);
+  };
+  walk(body);
+  if (!body.statements.some(statementReturnsValue)) returns.push(undefined);
+  return returns;
+}
+
+/**
+ * A recovery-command helper is a top-level `function` declared to return `string`.
+ * Every return arm is kept, because one arm can advertise a command the others do
+ * not: the gate validates each arm, never only the first.
+ */
+export function stringHelperReturns(sf: ts.SourceFile): Map<ts.FunctionDeclaration, (ts.Expression | undefined)[]> {
+  const helperReturns = new Map<ts.FunctionDeclaration, (ts.Expression | undefined)[]>();
+  for (const statement of sf.statements) {
+    if (!ts.isFunctionDeclaration(statement) || !statement.name || !statement.body) continue;
+    if (statement.type?.getText(sf) !== "string") continue;
+    helperReturns.set(statement, collectReturnArms(statement.body));
+  }
+  return helperReturns;
+}
+/**
+ * see scripts/lint-refusal-quality.test.ts ("counts a required variadic positional as a required argument"):
  * parse one command's tokens against the grammar. `literal` marks an argv array that
  * was never prose: its tokens keep their exact spelling and its values are never read
  * as connectors, so no token can end the scan early and hide a later flag.
@@ -254,7 +368,7 @@ function commandFailure(tokens: readonly string[], literal: boolean, grammar: Cl
   const normalize = (token: string): string => literal ? token : token.replace(/[,.)]+$/, "");
   const pathTokens: string[] = [];
   for (const token of tokens) {
-    // see scripts/lint-refusal-quality.test.ts ("`--` terminates the argv"): a terminator before
+    // see scripts/lint-refusal-quality.test.ts ("`--` terminates the argv: it is not an operand and its tokens are never parent options"): a terminator before
     // the command path leaves the root command, so the remaining tokens are operands.
     if (token === "--" || isOption(token) || isBoundary(token)) break;
     pathTokens.push(normalize(token));
@@ -278,7 +392,7 @@ function commandFailure(tokens: readonly string[], literal: boolean, grammar: Cl
   const flags = grammar.flagsByVerb.get(verb) ?? new Set<string>();
   const supplied = new Set<string>();
   const args: string[] = [];
-  // see scripts/lint-refusal-quality.test.ts "`--` terminates the argv": a lone `--` is the
+  // see scripts/lint-refusal-quality.test.ts "`--` terminates the argv: it is not an operand and its tokens are never parent options": a lone `--` is the
   // argv terminator, not an operand, and every token after it is an operand value, so it can
   // neither satisfy a positional nor be read as a parent-command option.
   let terminated = false;
@@ -312,7 +426,7 @@ function commandFailure(tokens: readonly string[], literal: boolean, grammar: Cl
     if (!option?.takesValue && (equalsIndex >= 0 || /^(?:true|false)$/i.test(tokens[index + 1] ?? ""))) return `recovery command supplies a value for boolean flag ${flag}`;
     if (option?.takesValue && !attachedValue) {
       const next = equalsIndex >= 0 ? "" : tokens[index + 1];
-      // see scripts/lint-refusal-quality.test.ts "`--` is never an option value": the terminator
+      // see scripts/lint-refusal-quality.test.ts ("`--` is never an option value: the option is left without one"): the terminator
       // is never consumed as a value, so the option is left without one.
       if (!next || next === "--" || isOption(next)) return `${option.required ? "missing required option" : "option"} value for ${flag}`;
       if (equalsIndex < 0) index += 1;
@@ -354,7 +468,7 @@ export function recoveryFailure(recovery: string, grammar: CliGrammar): string |
     candidates.push(`${match[1]} ${recovery.slice(start, next?.index ?? recovery.length)}`);
   }
   const firstWords = new Set([...grammar.verbs].map((verb) => verb.split(" ")[0]!));
-  // see scripts/lint-refusal-quality.test.ts "trailing action-word": a verb whose path ends in an
+  // see scripts/lint-refusal-quality.test.ts ("does not read a command's own trailing action-word verb as a second command's lead-in"): a verb whose path ends in an
   // action word ("mstar session recover --flags") is the referenced command itself, not prose
   // introducing a second command, so only an action word directly continuing a referenced
   // command's path tokens is skipped.
@@ -446,10 +560,78 @@ export function findRefusalWrappers(source: ts.SourceFile): Map<string, RefusalW
  * `holderList` (packages/commands/src/families/workflow.ts). Adding a name is a decision,
  * not a convenience: an interpolated identifier outside this set fails closed.
  */
-const DECLARED_SAFE_INTERPOLATIONS: Readonly<Record<string, true>> = { workflow: true, holderList: true };
+const DECLARED_SAFE_INTERPOLATIONS: Readonly<Record<string, true>> = { workflow: true, holderList: true, controlRoot: true, quotedControlRoot: true, statusValidateCommand: true };
+// The builders that return the continuation they were handed: `scopedNext` scopes each
+// emitted argv and `statusRead` prefixes its own read. Any other call is its own value.
+// see packages/commands/src/families/navigation.ts (scopedNext, statusRead)
+const CONTINUATION_BUILDERS = { scopedNext: true, statusRead: true } as const;
+type ContinuationBuilderName = keyof typeof CONTINUATION_BUILDERS;
+const isContinuationBuilder = (name: string): name is ContinuationBuilderName => name in CONTINUATION_BUILDERS;
+// `statusRead` publishes [] when the named root does not resolve, and only the caller can
+// prove the read repaired the failure. The defect is ordered after argv grammar so an
+// invalid fallback still names its own malformed option.
+// see packages/commands/src/families/navigation.ts (statusRead, namedHarness)
+const STATUS_READ_EMPTY = "next[] statusRead output can be empty";
+// A proof enumerates alternatives as a Cartesian product, so its size is checked from the
+// factors before the rows are allocated: a long chain of independent arms must not build a
+// product the gate then discards.
+// see scripts/lint-refusal-quality.next.test.ts ("bounds an oversized next[] expansion before allocating it")
+const ALTERNATIVE_LIMIT = 32;
+export interface Scope { parent?: Scope; kind: "source" | "function" | "block" | "class"; declarations: Map<string, ts.VariableDeclaration[]>; functions: Map<string, ts.FunctionDeclaration>; shadowNames: Set<string>; }
+/**
+ * The nearest declaration that textually precedes the use wins; a scope that binds the name
+ * without a preceding declaration shadows outer ones and fails closed. The owning scope comes
+ * back with it so writes to that same binding can be attributed.
+ * Bound: position stands in for execution order, so the proof does not cover a conditional or
+ * lazy var re-declaration with an initializer. `var r = dynamic(); if (c) { var r = "<text>"; }
+ * refuse(r)` proves the branch text as if the block always ran, and a loop-body re-declaration
+ * may never execute at all. Declaration initializers are not tracked writes — assignment,
+ * `++`/`--` and `for (x of …)` are — so the earlier text never decides either way. A
+ * straight-line re-declaration stays sound because it always runs, and a read captured by
+ * another function fails closed on any write to the binding anywhere in the file.
+ */
+export function resolveDeclaration(scope: Scope | undefined, name: string, useStart: number): { declaration: ts.VariableDeclaration; owner: Scope } | undefined {
+  for (let current = scope; current; current = current.parent) {
+    const declarations = current.declarations.get(name);
+    if (declarations) {
+      const preceding = declarations.filter((declaration) => declaration.getEnd() <= useStart);
+      if (preceding.length === 0) return undefined;
+      // Walk back from the nearest preceding declaration: a block-scoped binding with no
+      // initializer is a real binding that supplies no value and shadows everything beyond
+      // it, while a bare `var` is the same hoisted binding and keeps the earlier value.
+      // see scripts/lint-refusal-quality.test.ts ("resolves a repeated var to the nearest preceding declaration")
+      for (let index = preceding.length - 1; index >= 0; index -= 1) {
+        const declaration = preceding[index]!;
+        if (declaration.initializer) return { declaration, owner: current };
+        if ((declaration.parent.flags & (ts.NodeFlags.Const | ts.NodeFlags.Let)) !== 0) return undefined;
+      }
+      return undefined;
+    }
+    if (current.shadowNames.has(name)) return undefined;
+  }
+  return undefined;
+}
+/**
+ * A function name is proven only against the binding the call site actually sees: any
+ * nearer binding of that name — in any declaration form — fails closed.
+ */
+export function resolveFunction(scope: Scope | undefined, name: string): ts.FunctionDeclaration | undefined {
+  for (let current = scope; current; current = current.parent) {
+    if (current.shadowNames.has(name)) return undefined;
+    const declaration = current.functions.get(name);
+    if (declaration) return declaration;
+  }
+  return undefined;
+}
+/** The nearest binding of any name wins: a shadowed `undefined` is a value, not absence. */
+export function hasNearerBinding(scope: Scope | undefined, name: string): boolean {
+  for (let current = scope; current; current = current.parent) {
+    if (current.shadowNames.has(name) || current.functions.has(name)) return true;
+  }
+  return false;
+}
 export function scanSource(source: string, file: string): RefusalFinding[] {
   const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-  interface Scope { parent?: Scope; kind: "source" | "function" | "block" | "class"; declarations: Map<string, ts.VariableDeclaration[]>; functions: Map<string, ts.FunctionDeclaration>; shadowNames: Set<string>; }
   const scopeByNode = new WeakMap<ts.Node, Scope>();
   const sourceScope: Scope = { kind: "source", declarations: new Map(), functions: new Map(), shadowNames: new Set() };
   // Every binding form the parser sees names a shadowing binding, initializer or not:
@@ -490,46 +672,6 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
     ts.forEachChild(node, (child) => buildScopes(child, scope));
   };
   buildScopes(sf, sourceScope);
-  // The nearest declaration that textually precedes the use wins; a scope that binds the name
-  // without a preceding declaration shadows outer ones and fails closed. The owning scope comes
-  // back with it so writes to that same binding can be attributed.
-  // Bound: position stands in for execution order, so the proof does not cover a conditional or
-  // lazy var re-declaration with an initializer. `var r = dynamic(); if (c) { var r = "<text>"; }
-  // refuse(r)` proves the branch text as if the block always ran, and a loop-body re-declaration
-  // may never execute at all. Declaration initializers are not tracked writes — assignment,
-  // `++`/`--` and `for (x of …)` are — so the earlier text never decides either way. A
-  // straight-line re-declaration stays sound because it always runs, and a read captured by
-  // another function fails closed on any write to the binding anywhere in the file.
-  const resolveDeclaration = (scope: Scope | undefined, name: string, useStart: number): { declaration: ts.VariableDeclaration; owner: Scope } | undefined => {
-    for (let current = scope; current; current = current.parent) {
-      const declarations = current.declarations.get(name);
-      if (declarations) {
-        const preceding = declarations.filter((declaration) => declaration.getEnd() <= useStart);
-        if (preceding.length === 0) return undefined;
-        // Walk back from the nearest preceding declaration: a block-scoped binding with no
-        // initializer is a real binding that supplies no value and shadows everything beyond
-        // it, while a bare `var` is the same hoisted binding and keeps the earlier value.
-        for (let index = preceding.length - 1; index >= 0; index -= 1) {
-          const declaration = preceding[index]!;
-          if (declaration.initializer) return { declaration, owner: current };
-          if ((declaration.parent.flags & (ts.NodeFlags.Const | ts.NodeFlags.Let)) !== 0) return undefined;
-        }
-        return undefined;
-      }
-      if (current.shadowNames.has(name)) return undefined;
-    }
-    return undefined;
-  };
-  // A function name is proven only against the binding the call site actually sees: any
-  // nearer binding of that name — in any declaration form — fails closed.
-  const resolveFunction = (scope: Scope | undefined, name: string): ts.FunctionDeclaration | undefined => {
-    for (let current = scope; current; current = current.parent) {
-      if (current.shadowNames.has(name)) return undefined;
-      const declaration = current.functions.get(name);
-      if (declaration) return declaration;
-    }
-    return undefined;
-  };
   const findings: RefusalFinding[] = [];
   const wrappers = findRefusalWrappers(sf);
   const calledWrappers = new Set<string>();
@@ -554,18 +696,40 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
   }
   // A recovery placeholder is one whole value substituted into literal text: `${workflow}`,
   // never a computed expression that could rewrite the command path around it.
-  const helperReturns = new Map<ts.FunctionDeclaration, ts.Expression[]>();
+  const helperReturns = stringHelperReturns(sf);
+  // A continuation may be built by a same-file function or arrow: every expression
+  // return is one arm of the value, and a bare return or a body that can fall out is
+  // preserved as an unprovable arm instead of being dropped.
+  // see scripts/lint-refusal-quality.next.test.ts ("fails closed on a helper that can return without argv")
+  const callableReturns = new Map<ts.Node, (ts.Expression | undefined)[]>();
+  // A clause falls through when its last statement is not terminal; the successor's
+  // status then decides its value. `break`/`continue` leave the switch or loop without
+  // a value, and a `return;` is a value-less arm.
+  // see scripts/lint-refusal-quality.test.ts ("accounts for switch fallthrough and try/finally")
   for (const statement of sf.statements) {
-    if (!ts.isFunctionDeclaration(statement) || !statement.name || !statement.body) continue;
-    if (statement.type?.getText(sf) !== "string") continue;
-    const returns: ts.Expression[] = [];
-    const collectReturns = (node: ts.Node): void => {
-      if (node !== statement.body && ts.isFunctionLike(node)) return;
-      if (ts.isReturnStatement(node)) { if (node.expression) returns.push(node.expression); return; }
-      ts.forEachChild(node, collectReturns);
-    };
-    collectReturns(statement.body);
-    if (returns.length > 0) helperReturns.set(statement, returns);
+    if (ts.isFunctionDeclaration(statement) && statement.body) {
+      callableReturns.set(statement, collectReturnArms(statement.body));
+    } else if (ts.isVariableStatement(statement)) {
+      for (const declaration of statement.declarationList.declarations) {
+        if (ts.isIdentifier(declaration.name) && declaration.initializer
+          && (ts.isArrowFunction(declaration.initializer) || ts.isFunctionExpression(declaration.initializer))) {
+          callableReturns.set(declaration.initializer, collectReturnArms(declaration.initializer.body));
+        }
+      }
+    }
+  }
+  // One file cannot see an imported builder's returns; its value is opaque to this
+  // gate, exactly like the help gate's single-file bound.
+  // see scripts/lint-help-reachability.ts (single-file scan bound)
+  const importedNames = new Set<string>();
+  for (const statement of sf.statements) {
+    if (!ts.isImportDeclaration(statement) || !statement.importClause) continue;
+    const clause = statement.importClause;
+    if (clause.name) importedNames.add(clause.name.text);
+    if (clause.namedBindings) {
+      if (ts.isNamespaceImport(clause.namedBindings)) importedNames.add(clause.namedBindings.name.text);
+      else for (const element of clause.namedBindings.elements) importedNames.add(element.name.text);
+    }
   }
   // Recovery text proof tracks which runtime outcomes an expression can produce: non-blank
   // text, whitespace-only text, the empty string, or a nullish value. Whitespace is truthy,
@@ -574,7 +738,8 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
   // empty string, so one merge rule would prove text the runtime never uses. `undefined`
   // here means unproven, which fails closed.
   type RecoveryOutcome = "text" | "blank" | "empty" | "nullish";
-  interface RecoveryText { outcomes: Set<RecoveryOutcome>; text?: string; }
+  // see scripts/lint-refusal-quality.test.ts ("rejects every malformed arm of a helper-produced recovery command"): `texts` keeps every provable arm, not one representative.
+  interface RecoveryText { outcomes: Set<RecoveryOutcome>; text?: string; texts: string[]; }
   interface RecoveryContext {
     scope?: Scope;
     seen: Set<ts.VariableDeclaration>;
@@ -583,39 +748,49 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
     bindingScope?: Scope;
     bound: ReadonlySet<string>;
   }
-  const RECOVERY_EMPTY: RecoveryText = { outcomes: new Set<RecoveryOutcome>(["empty"]) };
-  const RECOVERY_NULLISH: RecoveryText = { outcomes: new Set<RecoveryOutcome>(["nullish"]) };
-  const recoveryText = (text: string): RecoveryText => ({ outcomes: new Set<RecoveryOutcome>(["text"]), text });
+  // see scripts/lint-refusal-quality.test.ts ("rejects a malformed empty-suffix concatenation arm"): the empty string is a real operand, so `("--workflow" + (f ? "" : " wf"))` keeps the suffix-less arm.
+  const RECOVERY_EMPTY: RecoveryText = { outcomes: new Set<RecoveryOutcome>(["empty"]), text: "", texts: [""] };
+  const RECOVERY_NULLISH: RecoveryText = { outcomes: new Set<RecoveryOutcome>(["nullish"]), texts: [] };
+  const recoveryText = (text: string): RecoveryText => ({ outcomes: new Set<RecoveryOutcome>(["text"]), text, texts: [text] });
   const hasOnlyText = (recovery: RecoveryText): boolean => recovery.outcomes.size === 1 && recovery.outcomes.has("text");
   const recoveryContext = (
     bindings: ReadonlyMap<string, ts.Expression> = new Map(),
     bindingScope?: Scope,
   ): RecoveryContext => ({ seen: new Set(), helpers: new Set(), bindings, bindingScope, bound: new Set() });
-  // The nearest binding of any name wins: a shadowed `undefined` is a value, not absence.
-  const hasNearerBinding = (scope: Scope | undefined, name: string): boolean => {
-    for (let current = scope; current; current = current.parent) {
-      if (current.shadowNames.has(name) || current.functions.has(name)) return true;
-    }
-    return false;
-  };
   // Writes are tracked by BINDING, not by declaration node or bare name: one binding is a
   // (scope, name) pair, so repeated `var` declarations of the same name share its writes while
-  // a same-named binding in another scope has its own. `cache[recovery] = …` and
-  // `obj.recovery = …` read those names and are not writes to the binding. A write counts only
-  // when it falls between the resolved declaration and the use.
+  // a same-named binding in another scope has its own. A write counts only when it falls
+  // between the resolved declaration and the use.
+  // see scripts/lint-refusal-quality.next.test.ts ("fails closed on a mutated continuation binding")
   const writesByScope = new Map<Scope, Map<string, number[]>>();
   const recordBindingWrite = (name: string, scope: Scope | undefined, position: number): void => {
     for (let current = scope; current; current = current.parent) {
-      if (!current.declarations.has(name) && !current.shadowNames.has(name)) continue;
+      // A function declaration is its own binding form: an assignment to it replaces the
+      // callee every later use reaches, so its scope must record the write too.
+      // see scripts/lint-refusal-quality.next.test.ts ("fails closed on a reassigned function declaration")
+      if (!current.declarations.has(name) && !current.functions.has(name) && !current.shadowNames.has(name)) continue;
       const writes = writesByScope.get(current) ?? new Map<string, number[]>();
       writes.set(name, [...(writes.get(name) ?? []), position]);
       writesByScope.set(current, writes);
       return;
     }
   };
+  // An assignment target reaches its binding through member and element chains:
+  // `flags.a = …` mutates the object `flags` holds.
+  // see scripts/lint-refusal-quality.next.test.ts ("fails closed on an identifier token that is not a string constant")
+  const bindingRoot = (expression: ts.Expression): ts.Identifier | undefined => {
+    let current = expression;
+    while (ts.isPropertyAccessExpression(current) || ts.isElementAccessExpression(current) || ts.isParenthesizedExpression(current)) current = current.expression;
+    return ts.isIdentifier(current) ? current : undefined;
+  };
   const recordBindingTarget = (target: ts.Expression, position: number): void => {
     if (ts.isParenthesizedExpression(target)) { recordBindingTarget(target.expression, position); return; }
     if (ts.isIdentifier(target)) { recordBindingWrite(target.text, scopeByNode.get(target), position); return; }
+    if (ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target)) {
+      const root = bindingRoot(target);
+      if (root) recordBindingWrite(root.text, scopeByNode.get(root), position);
+      return;
+    }
     if (ts.isArrayLiteralExpression(target)) {
       for (const element of target.elements) if (!ts.isOmittedExpression(element)) recordBindingTarget(element, position);
       return;
@@ -666,7 +841,7 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
     }
     if (ts.isStringLiteralLike(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
       if (node.text === "") return RECOVERY_EMPTY;
-      return { outcomes: new Set<RecoveryOutcome>([node.text.trim() === "" ? "blank" : "text"]), text: node.text };
+      return { outcomes: new Set<RecoveryOutcome>([node.text.trim() === "" ? "blank" : "text"]), text: node.text, texts: [node.text] };
     }
     if (ts.isTemplateExpression(node)) {
       if (!node.templateSpans.every((span) => ts.isIdentifier(span.expression) && DECLARED_SAFE_INTERPOLATIONS[span.expression.text] === true)) return undefined;
@@ -679,7 +854,11 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
       const whenFalse = recoveryTextOf(node.whenFalse, { ...context, seen: new Set(context.seen) });
       if (!whenTrue || !whenFalse) return undefined;
       const text = whenTrue.text ?? whenFalse.text;
-      return { outcomes: new Set([...whenTrue.outcomes, ...whenFalse.outcomes]), ...(text !== undefined ? { text } : {}) };
+      return {
+        outcomes: new Set([...whenTrue.outcomes, ...whenFalse.outcomes]),
+        texts: [...whenTrue.texts, ...whenFalse.texts],
+        ...(text !== undefined ? { text } : {}),
+      };
     }
     if (ts.isBinaryExpression(node) && [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken].includes(node.operatorToken.kind)) {
       const left = recoveryTextOf(node.left, { ...context, seen: new Set(context.seen) });
@@ -694,8 +873,17 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
       // `||` also consumes the empty string; `??` keeps it, so an empty left arm stays blank.
       const outcomes = new Set<RecoveryOutcome>([...left.outcomes].filter((outcome) => outcome !== "nullish" && !(node.operatorToken.kind === ts.SyntaxKind.BarBarToken && outcome === "empty")));
       if (fallsBack) for (const outcome of right.outcomes) outcomes.add(outcome);
-      const text = left.outcomes.has("text") ? left.text : right.text;
-      return { outcomes, ...(text !== undefined ? { text } : {}) };
+      // `||` replaces an empty left arm with the right text; `??` keeps the empty arm.
+      // see scripts/lint-refusal-quality.test.ts ("rejects a malformed empty/nullish concatenation arm")
+      const keepsEmpty = node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken;
+      const text = !keepsEmpty && left.outcomes.has("empty") ? right.text : left.outcomes.has("text") ? left.text : right.text;
+      // An empty arm `||` discards is not a command; `??` keeps it, including when the
+      // sibling outcome is nullish.
+      // see scripts/lint-refusal-quality.test.ts ("rejects a malformed empty/nullish concatenation arm")
+      const texts = keepsEmpty
+        ? [...left.texts, ...(fallsBack ? right.texts : [])]
+        : [...(left.outcomes.has("text") ? left.texts.filter((value) => value !== "") : []), ...(fallsBack ? right.texts : [])];
+      return { outcomes, texts, ...(text !== undefined ? { text } : {}) };
     }
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
       const left = recoveryTextOf(node.left, { ...context, seen: new Set(context.seen) });
@@ -707,7 +895,11 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
           : a === "blank" || b === "blank" ? "blank" : "empty"))),
       );
       const text = left.text !== undefined && right.text !== undefined ? left.text + right.text : undefined;
-      return { outcomes, ...(text !== undefined ? { text } : {}) };
+      // see scripts/lint-refusal-quality.test.ts ("bounds an oversized recovery-text expansion")
+      if (left.texts.length * right.texts.length > ALTERNATIVE_LIMIT) return undefined;
+      const texts = left.texts.flatMap((head) => right.texts.map((tail) => head + tail));
+      if (texts.length === 0 && text !== undefined) texts.push(text);
+      return { outcomes, texts, ...(text !== undefined ? { text } : {}) };
     }
     if (ts.isIdentifier(node)) {
       const scope = context.scope ?? scopeByNode.get(node);
@@ -752,10 +944,11 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
       // The callee's parameters are its own: the caller's bindings and scope do not follow.
       const proven = returns.map((expression) => recoveryTextOf(expression, {
         seen: new Set(), helpers, bindings: new Map(), bindingScope: undefined, bound: new Set(),
-        scope: scopeByNode.get(expression),
+        scope: expression === undefined ? undefined : scopeByNode.get(expression),
       }));
-      const texts = proven.flatMap((result) => (result && hasOnlyText(result) ? [result.text!] : []));
-      return texts.length === proven.length ? recoveryText(texts[0]!) : undefined;
+      if (!proven.every((result) => result !== undefined && hasOnlyText(result))) return undefined;
+      const texts = proven.flatMap((result) => result!.texts);
+      return texts.length > 0 ? { outcomes: new Set<RecoveryOutcome>(["text"]), text: texts[0]!, texts } : undefined;
     }
     return undefined;
   };
@@ -1000,26 +1193,29 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
       );
     }
     // see scripts/lint-refusal-quality.test.ts "recovery executability at the repository
-    // gate": presence is not executability, so every proven recovery text is parsed as
-    // prose and every literal `next[]` entry as the argv array it is.
+    // gate": presence is not executability, so every proven recovery arm is parsed as
+    // prose and every literal `next[]` entry as the argv array it is. An emitted
+    // `next[]` is non-empty and so is each argv, so an empty literal is a shape defect
+    // even though it advertises nothing the grammar can reject.
     const argvTexts: string[] = [];
     const argvEntries: string[][] = [];
+    const shapeFailures: string[] = [];
     for (const { fields } of variants) {
       const recovery = fields.get("recovery");
       const proven = recovery ? recoveryTextOf(recovery, recoveryContext(bindings, bindingScope)) : undefined;
-      if (proven && hasOnlyText(proven) && proven.text!.trim() !== "") argvTexts.push(proven.text!);
+      if (proven && hasOnlyText(proven)) for (const text of proven.texts) if (text.trim() !== "") argvTexts.push(text);
       const next = fields.get("next");
-      const nextArray = next && resolveBound(next, bindings, new Set(), unprovenParameters);
-      if (nextArray && ts.isArrayLiteralExpression(nextArray)) {
-        for (const entry of nextArray.elements) {
-          if (!ts.isArrayLiteralExpression(entry)) continue;
-          const parts = entry.elements.map((part) => recoveryTextOf(part, recoveryContext(bindings, bindingScope)));
-          if (parts.length > 0 && parts.every((part) => part && hasOnlyText(part))) argvEntries.push(parts.map((part) => part!.text!));
-        }
-      }
+      if (next === undefined) continue;
+      const bound = resolveBound(next, bindings, new Set(), unprovenParameters);
+      const proof = proveNext({ scopeByNode, writesByScope, callableReturns, importedNames, getGrammar }, bound);
+      shapeFailures.push(...proof.defects);
+      argvEntries.push(...proof.entries);
     }
-    const failure = argvTexts.map((text) => argvViolation(recoveryFailure(text, getGrammar()))).find((value) => value !== undefined)
-      ?? argvEntries.map((argv) => argvViolation(argvFailure(argv, getGrammar()))).find((value) => value !== undefined);
+    // see scripts/lint-refusal-quality.test.ts (STATUS_READ_EMPTY precedence): grammar failures remain the first reported defect.
+    const failure = shapeFailures.find((defect) => !defect.startsWith(STATUS_READ_EMPTY))
+      ?? argvTexts.map((text) => argvViolation(recoveryFailure(text, getGrammar()))).find((value) => value !== undefined)
+      ?? argvEntries.map((argv) => argvViolation(argvFailure(argv, getGrammar()))).find((value) => value !== undefined)
+      ?? shapeFailures[0];
     if (failure !== undefined) {
       addFinding(node, "unreachable-recovery", `Rule #341 class 4 (discoverability): advertised command is not executable — ${failure}.`);
     }
@@ -1095,6 +1291,829 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
   function visitChildren(node: ts.Node): void { ts.forEachChild(node, visit); }
   visit(sf);
   return findings;
+}
+
+// ---- next[] proof ------------------------------------------------------
+// A continuation is `string[][]`: each entry is one argv array. Every statically
+// provable alternative is enumerated — conditional tokens, same-file helpers and
+// local array references included — because one hidden alternative can name a
+// malformed command. A literal array whose shape cannot be established (empty,
+// empty entry, absent or empty token, opaque entry) is a defect. A whole value
+// produced by an imported builder stays opaque: one file cannot see its returns.
+// see scripts/lint-refusal-quality.next.test.ts ("checks every alternative of a conditional next token")
+export interface NextProof { entries: string[][]; defects: string[] }
+export interface NextProofContext {
+  scopeByNode: WeakMap<ts.Node, Scope>;
+  writesByScope: Map<Scope, Map<string, number[]>>;
+  callableReturns: Map<ts.Node, (ts.Expression | undefined)[]>;
+  importedNames: ReadonlySet<string>;
+  getGrammar: () => CliGrammar;
+}
+export function proveNext(context: NextProofContext, node: ts.Expression): NextProof {
+  const { scopeByNode, writesByScope, callableReturns, importedNames, getGrammar } = context;
+  const sf = node.getSourceFile();
+  interface ArgvEnv {
+    depth: number;
+    seen: ReadonlySet<ts.Node>;
+    // see scripts/lint-refusal-quality.test.ts (guarded empty-arm elimination): the path proof tracks a binding returned only when non-empty.
+    guarded?: ReadonlySet<string>;
+    // see scripts/lint-refusal-quality.test.ts (guarded empty-arm elimination): this statusRead value has its empty arm eliminated.
+    nonEmptyStatusRead?: boolean;
+  }
+  const nextProof = (): NextProof => ({ entries: [], defects: [] });
+  const unwrapExpression = (node: ts.Expression): ts.Expression => {
+    let current = node;
+    while (ts.isParenthesizedExpression(current) || ts.isAsExpression(current) || ts.isTypeAssertionExpression(current)
+      || ts.isSatisfiesExpression(current) || ts.isAwaitExpression(current)) current = current.expression;
+    return current;
+  };
+  const isNullish = (node: ts.Expression): boolean => node.kind === ts.SyntaxKind.NullKeyword
+    || (ts.isIdentifier(node) && node.text === "undefined" && !hasNearerBinding(scopeByNode.get(node), node.text));
+  const callableFor = (call: ts.CallExpression): { node: ts.Node; returns: (ts.Expression | undefined)[]; unprovableReturns: boolean } | undefined => {
+    if (!ts.isIdentifier(call.expression)) return undefined;
+    const name = call.expression.text;
+    const scope = scopeByNode.get(call.expression);
+    const functionDeclaration = resolveFunction(scope, name);
+    let candidate: ts.FunctionDeclaration | ts.ArrowFunction | ts.FunctionExpression | undefined = functionDeclaration;
+    if (!candidate) {
+      const resolved = resolveDeclaration(scope, name, call.getStart());
+      const initializer = resolved?.declaration.initializer;
+      if (!resolved || !initializer || !(ts.isArrowFunction(initializer) || ts.isFunctionExpression(initializer))) return undefined;
+      // A named builder is proven only while its binding cannot change: a `let`/`var` or a
+      // written binding could emit argv the proof never saw, matching the mapper callback.
+      // see scripts/lint-refusal-quality.next.test.ts ("fails closed on a reassigned helper")
+      if ((resolved.declaration.parent.flags & ts.NodeFlags.Const) === 0) return undefined;
+      if ((writesByScope.get(resolved.owner)?.get(name) ?? []).length > 0) return undefined;
+      candidate = initializer;
+    } else {
+      // A function declaration is not rebindable, but an assignment to its name still
+      // replaces the callee this use site reaches.
+      // see scripts/lint-refusal-quality.next.test.ts ("fails closed on a reassigned helper")
+      let owner: typeof scope;
+      for (let current = scope; current; current = current.parent) {
+        if (!current.declarations.has(name) && !current.functions.has(name) && !current.shadowNames.has(name)) continue;
+        owner = current;
+        break;
+      }
+      if ((writesByScope.get(owner)?.get(name) ?? []).length > 0) return undefined;
+    }
+    // A local arrow builder is registered on demand: only top-level callables are
+    // indexed up front, and a nested builder still emits the argv this gate checks.
+    // see packages/commands/src/families/navigation.ts (the builders are module functions)
+    let returns = callableReturns.get(candidate);
+    if (returns === undefined && candidate.body) {
+      returns = collectReturnArms(candidate.body);
+      if (returns.length === 0) return undefined;
+      callableReturns.set(candidate, returns);
+    }
+    if (!returns) return undefined;
+    return {
+      node: candidate,
+      returns,
+      // A bare return or a fallthrough body is preserved by `collectReturnArms` as an
+      // arm the entry proof rejects; a whole `next` may still treat it as absent.
+      // see scripts/lint-refusal-quality.next.test.ts ("fails closed on a helper that can return without argv")
+      unprovableReturns: returns.some((expression) => expression === undefined),
+    };
+  };
+  const callEnv = (callable: { node: ts.Node }, env: ArgvEnv): ArgvEnv =>
+    ({ depth: env.depth + 1, seen: new Set(env.seen).add(callable.node) });
+  // No identifier is followed for argv proof: a local array binding, a push, an alias and
+  // a callable parameter are all control flow or mutation the prover cannot cover. An
+  // argv entry is proven from a direct literal at the use site or a recognized builder.
+  // see scripts/lint-refusal-quality.next.test.ts ("fails closed on a callable parameter spread")
+  // An entry built by an imported helper is a real argv this file cannot enumerate.
+  // see packages/commands/src/families/navigation.ts (bindArgv, recoverArgv, statusRead)
+  // Imports sit in the source scope's shadow set, so `locallyBound` distinguishes
+  // the source-scope import from any local variable, function or parameter shadow.
+  // see scripts/lint-refusal-quality.next.test.ts ("fails closed on a parameter shadowing an imported builder")
+  const locallyBound = (node: ts.Node, name: string): boolean => {
+    for (let current = scopeByNode.get(node); current; current = current.parent) {
+      if (current.functions.has(name) || current.declarations.has(name)) return true;
+      if (current.shadowNames.has(name) && (current.kind !== "source" || !importedNames.has(name))) return true;
+    }
+    return false;
+  };
+  const opaqueProducer = (node: ts.Expression): boolean => {
+    const current = unwrapExpression(node);
+    if (ts.isCallExpression(current)) {
+      return ts.isIdentifier(current.expression) && importedNames.has(current.expression.text)
+        && !locallyBound(current.expression, current.expression.text);
+    }
+    if (ts.isConditionalExpression(current)) return opaqueProducer(current.whenTrue) || opaqueProducer(current.whenFalse);
+    if (ts.isBinaryExpression(current) && [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken].includes(current.operatorToken.kind)) {
+      return opaqueProducer(current.left) || opaqueProducer(current.right);
+    }
+    return ts.isIdentifier(current) && importedNames.has(current.text) && !locallyBound(current, current.text);
+  };
+  // see scripts/lint-refusal-quality.next.test.ts ("fails closed on an identifier token that is not a string constant"):
+  // a runtime value is an operand only in a value slot; a bare identifier in a flag or
+  // command position can be `--bogus`, so it stays unprovable.
+  const operandFlag = (flag: string): boolean => {
+    const byVerb = getGrammar().optionsByVerb;
+    if (!byVerb) return false;
+    let seen = false;
+    for (const options of byVerb.values()) {
+      for (const option of options) {
+        if (!option.flags.includes(flag)) continue;
+        seen = true;
+        if (!option.takesValue) return false;
+      }
+    }
+    return seen;
+  };
+  const valueSlot = (elements: ts.NodeArray<ts.Expression>, index: number): boolean => {
+    if (index === 0) return false;
+    const previous = unwrapExpression(elements[index - 1]);
+    return ts.isStringLiteralLike(previous) && previous.text.startsWith("--") && operandFlag(previous.text);
+  };
+  const tokenAlternatives = (node: ts.Expression, env: ArgvEnv, operand = false): string[] | undefined => {
+    const current = unwrapExpression(node);
+    if (ts.isStringLiteralLike(current) || ts.isNoSubstitutionTemplateLiteral(current)) return [current.text];
+    if (ts.isTemplateExpression(current)) {
+      // A template's identifier spelling is not its runtime value: `const workflow = "bogus"`
+      // still renders `--workflow` from the name, so a command or flag position is unprovable.
+      // An operand slot carries the interpolation only as a value placeholder.
+      // see scripts/lint-refusal-quality.next.test.ts ("fails closed on a template interpolation")
+      return operand ? ["<value>"] : undefined;
+    }
+    if (isNullish(current)) return undefined;
+    if (ts.isConditionalExpression(current)) {
+      // Every arm names a runtime token; an unprovable arm leaves the whole token
+      // alternative unproven rather than substituting a placeholder.
+      // see scripts/lint-refusal-quality.next.test.ts ("fails closed on an unprovable conditional token arm")
+      const yes = tokenAlternatives(current.whenTrue, env, operand);
+      const no = tokenAlternatives(current.whenFalse, env, operand);
+      if (yes === undefined || no === undefined) return undefined;
+      return [...new Set([...yes, ...no])];
+    }
+    if (ts.isBinaryExpression(current) && [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken].includes(current.operatorToken.kind)) {
+      // A fallback keeps every proven arm, but an unprovable side is not dropped when
+      // the other resolves: the emitted token may be the unproven one.
+      // see scripts/lint-refusal-quality.next.test.ts ("fails closed on an unprovable conditional token arm")
+      const left = tokenAlternatives(current.left, env, operand);
+      const right = tokenAlternatives(current.right, env, operand);
+      if (left === undefined || right === undefined) return undefined;
+      return [...new Set([...left, ...right])];
+    }
+    if (ts.isIdentifier(current)) {
+      // A local name is a fixed token only when it is an immutable string constant;
+      // another declared local could carry a flag only after a write, so it is
+      // unprovable. A parameter or import is the call-site runtime value.
+      // see scripts/lint-refusal-quality.next.test.ts ("fails closed on an identifier token that is not a string constant")
+      const scope = scopeByNode.get(current);
+      const resolved = resolveDeclaration(scope, current.text, current.getStart());
+      if (resolved && resolved.declaration.initializer) {
+        const mutable = (resolved.declaration.parent.flags & ts.NodeFlags.Const) === 0
+          || (writesByScope.get(resolved.owner)?.get(current.text) ?? []).length > 0;
+        if (!mutable) {
+          const proven = tokenAlternatives(resolved.declaration.initializer, env, operand);
+          if (proven !== undefined) return proven;
+        }
+      }
+      // A parameter/global is a runtime value: an operand in a value slot, a possible flag anywhere else.
+      // see scripts/lint-refusal-quality.next.test.ts ("fails closed on an identifier token that is not a string constant")
+      return operand ? ["<value>"] : undefined;
+    }
+    // see scripts/lint-refusal-quality.next.test.ts ("fails closed on a nested argv array"):
+    // a nested list is a list of argv, not a token.
+    if (ts.isArrayLiteralExpression(current)) return undefined;
+    // A runtime value (id, path, flag handed through) is an operand only in a value slot.
+    // see packages/commands/src/families/navigation.ts (scopedArgv appends runtime values)
+    return operand ? ["<value>"] : undefined;
+  };
+  // A union token list carries opacity through every arm: an imported arm can emit
+  // tokens the file cannot enumerate, even when a sibling arm is a proven literal.
+  // see scripts/lint-refusal-quality.next.test.ts ("fails closed on a mixed imported/literal spread")
+  const unionExpression = (node: ts.Expression): boolean => {
+    const current = unwrapExpression(node);
+    return ts.isConditionalExpression(current)
+      || (ts.isBinaryExpression(current) && [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken].includes(current.operatorToken.kind));
+  };
+  const opaqueArmPresent = (node: ts.Expression, seen: ReadonlySet<ts.Node> = new Set(), depth = 0): boolean => {
+    if (depth > 6) return true;
+    const current = unwrapExpression(node);
+    if (ts.isConditionalExpression(current)) {
+      return opaqueArmPresent(current.whenTrue, seen, depth + 1) || opaqueArmPresent(current.whenFalse, seen, depth + 1);
+    }
+    if (ts.isBinaryExpression(current) && [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken].includes(current.operatorToken.kind)) {
+      return opaqueArmPresent(current.left, seen, depth + 1) || opaqueArmPresent(current.right, seen, depth + 1);
+    }
+    // A local callable's own return arms carry the opacity: the spread names the
+    // helper, not the imported arm it forwards.
+    // see scripts/lint-refusal-quality.next.test.ts ("fails closed on an opaque helper-return spread")
+    if (ts.isCallExpression(current)) {
+      const callable = callableFor(current);
+      if (callable !== undefined && !seen.has(callable.node)) {
+        const inner = new Set(seen).add(callable.node);
+        return callable.returns.some((ret) => ret === undefined || opaqueArmPresent(ret, inner, depth + 1));
+      }
+      return opaqueProducer(current);
+    }
+    return opaqueProducer(current);
+  };
+  const tokenLists = (node: ts.Expression, env: ArgvEnv, proof: NextProof, reportShape: boolean): string[][] | undefined => {
+    const current = unwrapExpression(node);
+    if (ts.isArrayLiteralExpression(current)) return argvAlternatives(current, env, proof, reportShape);
+    if (isNullish(current)) return undefined;
+    if (ts.isConditionalExpression(current)) {
+      const yes = tokenLists(current.whenTrue, env, proof, reportShape);
+      const no = tokenLists(current.whenFalse, env, proof, reportShape);
+      // Every provable literal arm is retained and grammar-checked even when a sibling
+      // arm is opaque or unknown; each unprovable arm is a named defect, never a skip
+      // and never an invented empty list.
+      // see scripts/lint-refusal-quality.test.ts ("grammar-checks a literal arm beside an opaque one")
+      for (const [arm, resolved] of [[current.whenTrue, yes], [current.whenFalse, no]] as const) {
+        if (resolved !== undefined || opaqueProducer(arm)) continue;
+        proof.defects.push(`a next[] alternative cannot be proven (\`${arm.getText(sf).slice(0, 80)}\`)`);
+      }
+      if (yes === undefined && no === undefined) return undefined;
+      return [...(yes ?? []), ...(no ?? [])];
+    }
+    if (ts.isBinaryExpression(current) && [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken].includes(current.operatorToken.kind)) {
+      const left = tokenLists(current.left, env, proof, reportShape);
+      const right = tokenLists(current.right, env, proof, reportShape);
+      // Same rule for `??`/`||`: keep and check every provable arm, defect every
+      // unprovable one, and never invent `[]`.
+      // see scripts/lint-refusal-quality.test.ts ("grammar-checks a literal arm beside an opaque one")
+      for (const [arm, resolved] of [[current.left, left], [current.right, right]] as const) {
+        if (resolved !== undefined || opaqueProducer(arm)) continue;
+        proof.defects.push(`a next[] alternative cannot be proven (\`${arm.getText(sf).slice(0, 80)}\`)`);
+      }
+      if (left === undefined && right === undefined) return undefined;
+      return [...(left ?? []), ...(right ?? [])];
+    }
+    if (ts.isCallExpression(current)) {
+      // see scripts/lint-refusal-quality.ts (validateBuilderArguments): a recognized builder
+      // at entry position is validated by the role of each argument.
+      const builder = continuationBuilder(current);
+      if (builder !== undefined) {
+        validateBuilderArguments(builder, current, env, proof);
+        return undefined;
+      }
+      // A token list built by a local `.map` is not proven: the caller reports a
+      // local spread and imported builders remain the only opaque boundary.
+      // see scripts/lint-refusal-quality.next.test.ts ("fails closed on a local mapper spread")
+      if (ts.isPropertyAccessExpression(current.expression) && ["map", "flatMap"].includes(current.expression.name.text)) return undefined;
+      const callable = callableFor(current);
+      if (callable && env.depth < 6) {
+        // A bare return or a fallthrough path publishes no entry where one is required;
+        // only an absent whole `next` may be skipped.
+        // see scripts/lint-refusal-quality.next.test.ts ("fails closed on a helper that can return without argv")
+        if (reportShape && callable.unprovableReturns) {
+          proof.defects.push(`a next[] entry may be absent (\`${current.getText(sf).slice(0, 80)}\`)`);
+          return undefined;
+        }
+        const inner = callEnv(callable, env);
+        const lists: string[][] = [];
+        for (const ret of callable.returns) {
+          // see scripts/lint-refusal-quality.ts (collectReturnArms): a bare return has no
+          // expression to prove, so the entry fails closed.
+          if (ret === undefined) {
+            proof.defects.push(`a next[] entry may be absent (\`${current.getText(sf).slice(0, 80)}\`)`);
+            return undefined;
+          }
+          // see scripts/lint-refusal-quality.next.test.ts ("fails closed on a nullish argv entry arm"):
+          // a nullish arm publishes no entry at an entry position; only a whole absent next may be skipped.
+          if (isNullish(unwrapExpression(ret))) {
+            if (reportShape) {
+              proof.defects.push(`a next[] entry may be absent (\`${current.getText(sf).slice(0, 80)}\`)`);
+              return undefined;
+            }
+            continue;
+          }
+          const resolved = tokenLists(ret, inner, proof, reportShape);
+          // An unprovable helper return is not an empty alternative list: the spread
+          // caller must still report it.
+          // see scripts/lint-refusal-quality.next.test.ts ("reports an unprovable helper return instead of an empty alternative list")
+          if (resolved === undefined) return undefined;
+          lists.push(...resolved);
+        }
+        return lists.length > 0 ? lists : undefined;
+      }
+    }
+    return undefined;
+  };
+  const argvAlternatives = (literal: ts.ArrayLiteralExpression, env: ArgvEnv, proof: NextProof, reportShape: boolean): string[][] | undefined => {
+    let alternatives: string[][] = [[]];
+    // see scripts/lint-refusal-quality.next.test.ts ("bounds an oversized next[] expansion before allocating it")
+    const canExpand = (width: number): boolean => {
+      if (alternatives.length * width <= ALTERNATIVE_LIMIT) return true;
+      proof.defects.push(`a next[] argv expands beyond ${ALTERNATIVE_LIMIT} alternatives (\`${literal.getText(sf).slice(0, 80)}\`)`);
+      return false;
+    };
+    for (const [index, element] of literal.elements.entries()) {
+      if (ts.isSpreadElement(element)) {
+        // A spread operand is a token list, not a next entry: an empty literal is zero tokens.
+        // see packages/commands/src/families/navigation.ts (scopedArgv spreads optional flags)
+        const spread = tokenLists(element.expression, env, proof, false);
+        // Imported opacity proves neither token count nor flags. A union with ANY opaque
+        // arm fails even when its other arm is a proven (even empty) literal, so a spread
+        // is accepted only when the whole token list is enumerable.
+        // see scripts/lint-refusal-quality.next.test.ts ("fails closed on a mixed imported/literal spread")
+        if (spread === undefined || opaqueArmPresent(element.expression)) {
+          proof.defects.push(`a next[] spread cannot be proven (\`${element.expression.getText(sf).slice(0, 80)}\`)`);
+          return undefined;
+        }
+        {
+          if (!canExpand(spread.length)) return undefined;
+          alternatives = alternatives.flatMap((base) => spread.map((extra) => [...base, ...extra]));
+        }
+        continue;
+      }
+      if (ts.isArrayLiteralExpression(unwrapExpression(element))) {
+        // see scripts/lint-refusal-quality.next.test.ts ("fails closed on a nested argv array"):
+        // one token position cannot hold another argv list.
+        proof.defects.push(`a next[] argv contains a nested argv array (\`${element.getText(sf).slice(0, 80)}\`)`);
+        return undefined;
+      }
+      const tokens = tokenAlternatives(element, env, valueSlot(literal.elements, index));
+      if (tokens === undefined) {
+        if (reportShape) proof.defects.push("a next[] token alternative may be absent");
+        return undefined;
+      }
+      if (!canExpand(tokens.length)) return undefined;
+      alternatives = alternatives.flatMap((base) => tokens.map((token) => [...base, token]));
+    }
+    if (reportShape && alternatives.some((argv) => argv.length === 0)) proof.defects.push("a next[] entry is an empty argv");
+    if (reportShape && alternatives.some((argv) => argv.includes(""))) proof.defects.push("a next[] argv contains an empty command token");
+    return alternatives;
+  };
+  // A ternary that substitutes a non-empty fallback for an empty collection keeps
+  // the other arm non-empty: `rows.length === 0 ? ["<placeholder>"] : rows`.
+  // see scripts/lint-refusal-quality.next.test.ts ("accounts for receiver emptiness in a mapped continuation")
+  const receiverNonEmpty = (node: ts.Expression, env: ArgvEnv, seen: ReadonlySet<ts.Node> = new Set()): boolean | undefined => {
+    const current = unwrapExpression(node);
+    if (ts.isArrayLiteralExpression(current)) {
+      // A hole is skipped by `map`, so `length` alone never proves an emitted entry:
+      // `[,].map(() => argv)` publishes `next: [null]`.
+      // see scripts/lint-refusal-quality.next.test.ts ("fails closed on a sparse mapper receiver")
+      if (current.elements.some((element) => ts.isOmittedExpression(element))) return undefined;
+      if (current.elements.length === 0) return false;
+      // see scripts/lint-refusal-quality.next.test.ts ("does not infer a spread-only receiver is non-empty")
+      return current.elements.some((element) => !ts.isSpreadElement(element)) ? true : undefined;
+    }
+    if (ts.isConditionalExpression(current)) {
+      // Cardinality is proven only by direct, hole-free literals: a length guard cannot prove
+      // the selected arm holds a visited element, because `delete`/custom methods can leave
+      // holes behind an initializer or a property call. Each arm must be a direct dense literal.
+      // see scripts/lint-refusal-quality.next.test.ts ("fails closed on a guarded sparse receiver")
+      const yes = receiverNonEmpty(current.whenTrue, env, seen);
+      const no = receiverNonEmpty(current.whenFalse, env, seen);
+      if (yes === true && no === true) return true;
+      if (yes === false || no === false) return false;
+      return undefined;
+    }
+    return undefined;
+  };
+  // A mapper that returns an array literal builds one argv per element: the literal
+  // is the emitted command, the receiver's values are its operands.
+  // see packages/commands/src/families/plan.ts (planRefusedNext maps issue rows to close argv)
+  const mapperFunction = (callback: ts.Expression): ts.ArrowFunction | ts.FunctionExpression | undefined => {
+    const current = unwrapExpression(callback);
+    if (ts.isArrowFunction(current) || ts.isFunctionExpression(current)) return current;
+    if (!ts.isIdentifier(current)) return undefined;
+    const resolved = resolveDeclaration(scopeByNode.get(current), current.text, current.getStart());
+    // A named callback is proven only while its binding cannot change: a `let`/`var` or a
+    // written binding could emit argv the proof never saw, including from another function.
+    // see scripts/lint-refusal-quality.next.test.ts ("fails closed on a map it cannot prove")
+    if (!resolved || (resolved.declaration.parent.flags & ts.NodeFlags.Const) === 0) return undefined;
+    if ((writesByScope.get(resolved.owner)?.get(current.text) ?? []).length > 0) return undefined;
+    const initializer = resolved.declaration.initializer && unwrapExpression(resolved.declaration.initializer);
+    return initializer && (ts.isArrowFunction(initializer) || ts.isFunctionExpression(initializer)) ? initializer : undefined;
+  };
+  // The whole emitted argv is one expression arrow body or one unconditional return;
+  // a bare return, a second statement or a branch is not a proof of every path.
+  // see scripts/lint-refusal-quality.next.test.ts ("fails closed on a map it cannot prove")
+  const mapperReturn = (fn: ts.ArrowFunction | ts.FunctionExpression): ts.Expression | undefined => {
+    if (!fn.body) return undefined;
+    if (!ts.isBlock(fn.body)) return unwrapExpression(fn.body);
+    const [statement] = fn.body.statements;
+    if (fn.body.statements.length !== 1 || !statement || !ts.isReturnStatement(statement) || !statement.expression) return undefined;
+    return unwrapExpression(statement.expression);
+  };
+  // Only a direct array literal, or a conditional whose every arm is one, is the mapper's
+  // emitted argv. Any element rooted in the callback's own parameters (`row`, `row.flag`,
+  // `row["flag"]`, `row.getFlag()`) could be an option, so it fails closed; an element or
+  // property access rooted in captured data remains an operand.
+  // see scripts/lint-refusal-quality.next.test.ts ("fails closed on an unknown mapper token")
+  const rootIdentifier = (expression: ts.Expression): ts.Identifier | undefined => {
+    let current: ts.Expression = expression;
+    for (;;) {
+      current = unwrapExpression(current);
+      if (ts.isPropertyAccessExpression(current) || ts.isElementAccessExpression(current)
+        || ts.isCallExpression(current) || ts.isNonNullExpression(current)) {
+        current = current.expression;
+        continue;
+      }
+      return ts.isIdentifier(current) ? current : undefined;
+    }
+  };
+  // A destructured parameter binds every name in its pattern; all of them are callback
+  // roots, not captured data.
+  // see scripts/lint-refusal-quality.next.test.ts ("fails closed on an unknown mapper token")
+  const bindingNames = (name: ts.BindingName, into: Set<string>): void => {
+    if (ts.isIdentifier(name)) { into.add(name.text); return; }
+    for (const element of name.elements) {
+      if (ts.isOmittedExpression(element)) continue;
+      bindingNames(element.name, into);
+    }
+  };
+  const mapperElementUnprovable = (element: ts.Expression, params: ReadonlySet<string>): boolean => {
+    const root = rootIdentifier(element);
+    if (root !== undefined) return params.has(root.text);
+    const current = unwrapExpression(element);
+    if (ts.isConditionalExpression(current)) {
+      return mapperElementUnprovable(current.whenTrue, params) || mapperElementUnprovable(current.whenFalse, params);
+    }
+    if (ts.isBinaryExpression(current) && [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken].includes(current.operatorToken.kind)) {
+      return mapperElementUnprovable(current.left, params) || mapperElementUnprovable(current.right, params);
+    }
+    return false;
+  };
+  const literalMapperList = (node: ts.Expression, proof: NextProof, params: ReadonlySet<string>, env: ArgvEnv = { depth: 0, seen: new Set() }): string[][] | undefined => {
+    const current = unwrapExpression(node);
+    if (ts.isConditionalExpression(current)) {
+      const yes = literalMapperList(current.whenTrue, proof, params, env);
+      const no = literalMapperList(current.whenFalse, proof, params, env);
+      return yes !== undefined && no !== undefined ? [...yes, ...no] : undefined;
+    }
+    if (!ts.isArrayLiteralExpression(current)) return undefined;
+    let alternatives: string[][] = [[]];
+    for (const [index, element] of current.elements.entries()) {
+      if (ts.isSpreadElement(element) || mapperElementUnprovable(element, params)) return undefined;
+      // see scripts/lint-refusal-quality.ts (tokenAlternatives identifier arm)
+      const tokens = tokenAlternatives(element, env, valueSlot(current.elements, index));
+      if (tokens === undefined) return undefined;
+      // see scripts/lint-refusal-quality.next.test.ts ("bounds an oversized next[] expansion before allocating it")
+      if (alternatives.length * tokens.length > ALTERNATIVE_LIMIT) {
+        proof.defects.push(`a next[] entry expands beyond ${ALTERNATIVE_LIMIT} alternatives (\`${current.getText(sf).slice(0, 80)}\`)`);
+        return undefined;
+      }
+      alternatives = alternatives.flatMap((base) => tokens.map((token) => [...base, token]));
+    }
+    if (alternatives.some((argv) => argv.length === 0)) proof.defects.push("a next[] entry is an empty argv");
+    if (alternatives.some((argv) => argv.includes(""))) proof.defects.push("a next[] argv contains an empty command token");
+    return alternatives;
+  };
+  const literalMapperArgvs = (callback: ts.Expression, proof: NextProof, env: ArgvEnv): string[][] | undefined => {
+    const fn = mapperFunction(callback);
+    const emitted = fn && mapperReturn(fn);
+    if (!emitted || !fn) return undefined;
+    // A callback element rooted in one of its own parameters may be an option at
+    // runtime, so the emitted argv cannot be proven from that token. Destructured
+    // parameters bind every pattern name.
+    // see scripts/lint-refusal-quality.next.test.ts ("fails closed on an unknown mapper token")
+    const params = new Set<string>();
+    for (const parameter of fn.parameters) bindingNames(parameter.name, params);
+    return literalMapperList(emitted, proof, params, env);
+  };
+  // A mapper whose emitted argv stays opaque keeps the receiver's proof only when the whole
+  // output is a direct imported-builder call, or a conditional / `??` / `||` whose every arm
+  // is one. A local value — an identifier, a property, a table entry — is never dereferenced.
+  // see scripts/lint-refusal-quality.next.test.ts ("fails closed on an opacity-proving table value")
+  const directImportedCall = (node: ts.Expression): boolean => {
+    const current = unwrapExpression(node);
+    return ts.isCallExpression(current) && ts.isIdentifier(current.expression)
+      && importedNames.has(current.expression.text) && !locallyBound(current.expression, current.expression.text);
+  };
+  const opaqueMapperOutput = (node: ts.Expression): boolean => {
+    const current = unwrapExpression(node);
+    if (ts.isConditionalExpression(current)) return opaqueMapperOutput(current.whenTrue) && opaqueMapperOutput(current.whenFalse);
+    if (ts.isBinaryExpression(current) && [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken].includes(current.operatorToken.kind)) {
+      return opaqueMapperOutput(current.left) && opaqueMapperOutput(current.right);
+    }
+    return directImportedCall(current);
+  };
+  const mapperIsOpaque = (callback: ts.Expression): boolean => {
+    const fn = mapperFunction(callback);
+    const emitted = fn && mapperReturn(fn);
+    return emitted ? opaqueMapperOutput(emitted) : false;
+  };
+  // A recognized builder call is recognized only by an unshadowed import name.
+  // see scripts/lint-refusal-quality.ts (CONTINUATION_BUILDERS)
+  const continuationBuilder = (node: ts.Expression): ContinuationBuilderName | undefined => {
+    const current = unwrapExpression(node);
+    if (!ts.isCallExpression(current) || !ts.isIdentifier(current.expression)) return undefined;
+    const name = current.expression.text;
+    if (!isContinuationBuilder(name)) return undefined;
+    if (locallyBound(current.expression, name)) return undefined;
+    return name;
+  };
+  // One argv: direct array literals whose tokens are proven and added to `entries`, or
+  // such an arm pair. A nested array is a list of argv, not this single-argv position.
+  // see scripts/lint-refusal-quality.next.test.ts ("validates the proven statusRead fallback and nested builder alternatives")
+  const singleArgvPosition = (node: ts.Expression, env: ArgvEnv, proof: NextProof): boolean => {
+    const current = unwrapExpression(node);
+    if (ts.isConditionalExpression(current)) {
+      // see scripts/lint-refusal-quality.next.test.ts ("validates the proven statusRead fallback and nested builder alternatives"):
+      // every arm is validated; an unprovable arm fails the whole position.
+      const yes = singleArgvPosition(current.whenTrue, env, proof);
+      const no = singleArgvPosition(current.whenFalse, env, proof);
+      return yes && no;
+    }
+    if (ts.isBinaryExpression(current) && [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken].includes(current.operatorToken.kind)) {
+      const left = singleArgvPosition(current.left, env, proof);
+      const right = singleArgvPosition(current.right, env, proof);
+      return left && right;
+    }
+    if (ts.isArrayLiteralExpression(current)) {
+      if (current.elements.some((element) => ts.isSpreadElement(element) || ts.isArrayLiteralExpression(unwrapExpression(element)))) return false;
+      const argvs = tokenLists(current, env, proof, true);
+      if (argvs === undefined) return false;
+      proof.entries.push(...argvs);
+      return true;
+    }
+    // see scripts/lint-refusal-quality.ts (validateBuilderArguments): a recognized builder
+    // returns a list of argv, not one fallback argv.
+    if (continuationBuilder(current) !== undefined) return false;
+    // see scripts/lint-refusal-quality.ts (opaqueProducer): a genuinely imported leaf
+    // stays opaque; a local or unknown arm fails closed.
+    return opaqueProducer(current);
+  };
+  // `scopedNext`'s first argument is the list of argv; `statusRead`'s second is one
+  // fallback argv. The identity argument is never traversed as argv.
+  // see scripts/lint-refusal-quality.next.test.ts ("validates the proven statusRead fallback and nested builder alternatives")
+  const validateBuilderArguments = (builder: ContinuationBuilderName, call: ts.CallExpression, env: ArgvEnv, proof: NextProof): void => {
+    if (env.depth >= 6) {
+      proof.defects.push(`next[] builder nesting is too deep (\`${call.getText(sf).slice(0, 80)}\`)`);
+      return;
+    }
+    const inner: ArgvEnv = { ...env, depth: env.depth + 1 };
+    if (builder === "scopedNext") {
+      const list = call.arguments[0];
+      if (list === undefined) {
+        proof.defects.push(`next[] builder call has no emitted-set argument (\`${call.getText(sf).slice(0, 80)}\`)`);
+        return;
+      }
+      // see packages/commands/src/families/navigation.ts (scopedNext maps each argv)
+      nextValue(list, inner, proof);
+      return;
+    }
+    const fallback = call.arguments[1];
+    // A caller that names no resolved root must still publish one argv, so a
+    // missing fallback would let statusRead emit an empty list the prover cannot
+    // call non-empty. see packages/commands/src/families/navigation.ts (statusRead)
+    if (fallback === undefined) {
+      proof.defects.push(`next[] statusRead call has no fallback argument (\`${call.getText(sf).slice(0, 80)}\`)`);
+      return;
+    }
+    // see packages/commands/src/families/navigation.ts (statusRead returns the fallback read)
+    if (!singleArgvPosition(fallback, inner, proof)) {
+      proof.defects.push(`next[] status fallback is not one argv (\`${fallback.getText(sf).slice(0, 80)}\`)`);
+    }
+    // A named root that does not resolve makes statusRead publish [], so the value is
+    // non-empty only where the caller proved the length guard.
+    // see packages/commands/src/families/navigation.ts (statusRead, namedHarness)
+    if (env.nonEmptyStatusRead !== true) {
+      proof.defects.push(`${STATUS_READ_EMPTY} (an unresolvable named root publishes none) (\`${call.getText(sf).slice(0, 80)}\`)`);
+    }
+  };
+  // A list is directly non-empty when every arm is an array literal with a non-spread
+  // element; nothing else (a call's returned list, a binding) establishes cardinality.
+  // see scripts/lint-refusal-quality.test.ts ("rejects a builder-only spread as the whole output")
+  const directNonEmptyList = (node: ts.Expression): boolean => {
+    const current = unwrapExpression(node);
+    if (ts.isConditionalExpression(current)) return directNonEmptyList(current.whenTrue) && directNonEmptyList(current.whenFalse);
+    if (ts.isBinaryExpression(current) && [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken].includes(current.operatorToken.kind)) {
+      return directNonEmptyList(current.left) && directNonEmptyList(current.right);
+    }
+    return ts.isArrayLiteralExpression(current) && current.elements.some((element) => !ts.isSpreadElement(element));
+  };
+  // The whole-next binding is proven only when its contents cannot have changed: the value is
+  // a recognized builder's list and every use of the binding is a return, a `.length` read or
+  // an argument to a recognized builder. A push/delete/assignment, an alias initializer, an
+  // element access or another call's argument can change or leak the list, so it fails closed.
+  // see scripts/lint-refusal-quality.test.ts ("fails closed on a mutated whole-next binding")
+  const bindingContentsUnchanged = (name: string, declaration: ts.VariableDeclaration): boolean => {
+    const ownerFunction = (node: ts.Node): ts.Node | undefined => {
+      for (let current = node.parent; current; current = current.parent) if (ts.isFunctionLike(current)) return current;
+      return undefined;
+    };
+    const owner = ownerFunction(declaration);
+    const inOwner = (node: ts.Node): boolean => owner !== undefined && ownerFunction(node) === owner;
+    // Captures resolve by ENCLOSING SCOPE, not by declaration order: a hoisted nested
+    // function can return the binding before its `const` initializer appears.
+    // see scripts/lint-refusal-quality.test.ts ("fails closed on an earlier-closure capture")
+    const referencesBinding = (node: ts.Identifier): boolean => {
+      for (let current = scopeByNode.get(node); current; current = current.parent) {
+        const declarations = current.declarations.get(name);
+        if (declarations?.includes(declaration)) return true;
+        if (declarations || current.shadowNames.has(name) || current.functions.has(name)) return false;
+      }
+      return false;
+    };
+    let safe = true;
+    const walk = (node: ts.Node): void => {
+      if (!safe) return;
+      if (ts.isIdentifier(node) && node.text === name) {
+        if (referencesBinding(node)) {
+          const parent = node.parent;
+          const isDeclarationName = ts.isVariableDeclaration(parent) && parent.name === node;
+          // The only permitted return is the owning function's whole-next return: a return
+          // inside a nested function captures the list for a later mutation.
+          // see scripts/lint-refusal-quality.test.ts ("fails closed on a captured whole-next binding")
+          const isReturned = ts.isReturnStatement(parent) && parent.expression === node && inOwner(parent);
+          // `read` as the alternate arm of `read.length === 0 ? undefined : read` is still a
+          // return position: the enclosing conditional is the returned expression.
+          // see scripts/lint-refusal-quality.next.test.ts ("accepts an immutable whole-next call binding")
+          const conditionalArm = (ts.isConditionalExpression(parent) && (parent.whenTrue === node || parent.whenFalse === node))
+            && ts.isReturnStatement(parent.parent) && parent.parent.expression === parent && inOwner(parent.parent);
+          const isLengthRead = ts.isPropertyAccessExpression(parent) && parent.expression === node && parent.name.text === "length";
+          const isBuilderArgument = ts.isCallExpression(parent) && parent.arguments.includes(node)
+            && continuationBuilder(parent) !== undefined && inOwner(parent);
+          if (!isDeclarationName && !isReturned && !conditionalArm && !isLengthRead && !isBuilderArgument) safe = false;
+        }
+      }
+      ts.forEachChild(node, walk);
+    };
+    walk(declaration.getSourceFile());
+    return safe;
+  };
+  // The empty-eliminating guard a caller writes over a builder's list:
+  // `read.length === 0 ? undefined : read`. Only the non-nullish arm is protected.
+  // see scripts/lint-refusal-quality.next.test.ts ("accepts an immutable whole-next call binding")
+  const lengthGuard = (condition: ts.Expression): { name: string; emptyWhenTrue: boolean } | undefined => {
+    const current = unwrapExpression(condition);
+    if (!ts.isBinaryExpression(current)) return undefined;
+    const operator = current.operatorToken.kind;
+    if (operator !== ts.SyntaxKind.EqualsEqualsEqualsToken && operator !== ts.SyntaxKind.ExclamationEqualsEqualsToken) return undefined;
+    const isZero = (node: ts.Expression): boolean => {
+      const value = unwrapExpression(node);
+      return ts.isNumericLiteral(value) && value.text === "0";
+    };
+    const lengthOf = (node: ts.Expression): string | undefined => {
+      const value = unwrapExpression(node);
+      if (!ts.isPropertyAccessExpression(value) || value.name.text !== "length") return undefined;
+      const root = unwrapExpression(value.expression);
+      return ts.isIdentifier(root) ? root.text : undefined;
+    };
+    const left = lengthOf(current.left);
+    const right = lengthOf(current.right);
+    const name = left ?? right;
+    if (name === undefined || (left !== undefined ? !isZero(current.right) : !isZero(current.left))) return undefined;
+    return { name, emptyWhenTrue: operator === ts.SyntaxKind.EqualsEqualsEqualsToken };
+  };
+  const guardedArm = (env: ArgvEnv, name: string): ArgvEnv =>
+    ({ ...env, guarded: new Set([...(env.guarded ?? []), name]) });
+  const nextValue = (node: ts.Expression, env: ArgvEnv, proof: NextProof): void => {
+    const current = unwrapExpression(node);
+    if (isNullish(current)) return;
+    if (ts.isArrayLiteralExpression(current)) {
+      if (current.elements.length === 0) proof.defects.push("next[] is published as an empty array; omit next to publish no continuation");
+      // An empty spread arm is lawful when another element guarantees at least one entry;
+      // cardinality belongs to the complete output, not to each spread separately.
+      // see scripts/lint-refusal-quality.next.test.ts ("accepts an empty spread arm beside a literal entry")
+      let guaranteedEntries = false;
+      const entryProof = (): NextProof => ({ entries: [], defects: [] });
+      for (const element of current.elements) {
+        if (ts.isSpreadElement(element)) {
+          const spread = entryProof();
+          nextValue(element.expression, env, spread);
+          proof.entries.push(...spread.entries);
+          // An empty arm inside a spread is cardinality, decided for the whole output; any
+          // other spread defect is a shape defect this gate still fails closed on.
+          // see scripts/lint-refusal-quality.next.test.ts ("accepts an empty spread arm beside a literal entry")
+          const emptiness = (defect: string): boolean => defect.startsWith("next[] is published as an empty array")
+            || defect.startsWith("next[] output can be empty (only spreads)");
+          proof.defects.push(...spread.defects.filter((defect) => !emptiness(defect)));
+          // Only a direct non-empty array literal proves the spread contributes an entry: an
+          // opaque or potentially empty builder (`statusRead`) contributes none.
+          // see scripts/lint-refusal-quality.test.ts ("rejects a builder-only spread as the whole output")
+          if (directNonEmptyList(element.expression)) guaranteedEntries = true;
+          continue;
+        }
+        guaranteedEntries = true;
+        const argvs = tokenLists(element, env, proof, true);
+        if (argvs === undefined) {
+          // A direct imported builder is the sanctioned opaque entry; a union whose arms
+          // are all opaque is not that builder, so it cannot be skipped whole.
+          // see scripts/lint-refusal-quality.next.test.ts ("fails closed on a wholly opaque union entry")
+          if (!unionExpression(element) && opaqueProducer(element)) continue;
+          proof.defects.push(`a next[] entry cannot be proven to be an argv array (\`${element.getText(sf).slice(0, 80)}\`)`);
+          continue;
+        }
+        proof.entries.push(...argvs);
+      }
+      if (!guaranteedEntries && current.elements.some((element) => ts.isSpreadElement(element))) {
+        proof.defects.push(`next[] output can be empty (only spreads) (\`${current.getText(sf).slice(0, 80)}\`)`);
+      }
+      return;
+    }
+    if (ts.isConditionalExpression(current)) {
+      const guard = lengthGuard(current.condition);
+      if (guard && guard.emptyWhenTrue && isNullish(current.whenTrue)) {
+        nextValue(current.whenFalse, guardedArm(env, guard.name), proof);
+        return;
+      }
+      if (guard && !guard.emptyWhenTrue && isNullish(current.whenFalse)) {
+        nextValue(current.whenTrue, guardedArm(env, guard.name), proof);
+        return;
+      }
+      nextValue(current.whenTrue, env, proof);
+      nextValue(current.whenFalse, env, proof);
+      return;
+    }
+    if (ts.isBinaryExpression(current) && [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken].includes(current.operatorToken.kind)) {
+      nextValue(current.left, env, proof); nextValue(current.right, env, proof);
+      return;
+    }
+    if (ts.isIdentifier(current) && importedNames.has(current.text) && !locallyBound(current, current.text)) return;
+    // A `const` binding of a recognized builder's list keeps that builder's proof when the
+    // binding cannot have changed: `statusRead` is computed once and passed on. A local array
+    // binding, any other call, or a mutated/aliased binding stays unprovable.
+    // see scripts/lint-refusal-quality.next.test.ts ("accepts an immutable whole-next call binding")
+    if (ts.isIdentifier(current)) {
+      const resolved = resolveDeclaration(scopeByNode.get(current), current.text, current.getStart());
+      const initializer = resolved?.declaration.initializer && unwrapExpression(resolved.declaration.initializer);
+      if (resolved && initializer && continuationBuilder(initializer) !== undefined
+        && (resolved.declaration.parent.flags & ts.NodeFlags.Const) !== 0
+        && (writesByScope.get(resolved.owner)?.get(current.text) ?? []).length === 0
+        && !env.seen.has(resolved.declaration)
+        && bindingContentsUnchanged(current.text, resolved.declaration)) {
+        nextValue(initializer, {
+          ...env,
+          seen: new Set(env.seen).add(resolved.declaration),
+          nonEmptyStatusRead: env.guarded?.has(current.text) === true,
+        }, proof);
+        return;
+      }
+    }
+    if (ts.isCallExpression(current)) {
+      // A scoped builder maps each argv; a mapper returning a literal array builds the argv
+      // itself. `flatMap` flattens one level, so its result is not a list of argv and this
+      // gate cannot treat it as one.
+      // see packages/commands/src/families/navigation.ts (scopedNext maps each argv)
+      if (ts.isPropertyAccessExpression(current.expression) && ["map", "flatMap"].includes(current.expression.name.text)) {
+        if (current.expression.name.text === "flatMap") {
+          proof.defects.push(`next[] top-level flatMap flattens the argv list (\`${current.getText(sf).slice(0, 80)}\`)`);
+          return;
+        }
+        const callback = current.arguments[0];
+        const receiver = current.expression.expression;
+        // The mapped result is empty exactly when the receiver is empty, whatever the
+        // callback emits; proof of a non-empty receiver is required in both branches.
+        // see scripts/lint-refusal-quality.next.test.ts ("does not validate an opaque mapper receiver as next[]")
+        const nonEmpty = receiverNonEmpty(receiver, env);
+        const receiverEmptiness = (): void => {
+          // see scripts/lint-refusal-quality.next.test.ts ("does not validate an opaque mapper receiver as next[]"):
+          // import opacity hides the argv contents, never the collection's cardinality.
+          if (nonEmpty === false) proof.defects.push("next[] mapped continuation can be empty (empty receiver)");
+          else if (nonEmpty === undefined) {
+            proof.defects.push(`next[] nonempty output cannot be proven (\`${receiver.getText(sf).slice(0, 80)}\`)`);
+          }
+        };
+        const mapped = callback ? literalMapperArgvs(callback, proof, env) : undefined;
+        if (mapped !== undefined) {
+          // see scripts/lint-refusal-quality.next.test.ts ("accounts for receiver emptiness in a mapped continuation")
+          receiverEmptiness();
+          proof.entries.push(...mapped);
+          return;
+        }
+        // An unproven mapper must not inherit the receiver's shape: only an opaque
+        // imported builder keeps that receiver proof.
+        // see scripts/lint-refusal-quality.next.test.ts ("fails closed on a map it cannot prove")
+        if (!callback || !mapperIsOpaque(callback)) {
+          proof.defects.push(`next[] mapped output cannot be proven (\`${current.getText(sf).slice(0, 80)}\`)`);
+          return;
+        }
+        // see scripts/lint-refusal-quality.next.test.ts ("does not validate an opaque mapper receiver as next[]"):
+        // the emitted argv stays opaque and the receiver is never validated as `next[]`,
+        // but the receiver's non-emptiness is still required: an empty list emits no argv.
+        receiverEmptiness();
+        return;
+      }
+      const callable = callableFor(current);
+      if (callable && env.depth < 6) {
+        const inner = callEnv(callable, env);
+        for (const ret of callable.returns) {
+          // see scripts/lint-refusal-quality.ts (collectReturnArms): a bare return is an
+          // absent whole next arm; it publishes no continuation.
+          if (ret !== undefined) nextValue(ret, inner, proof);
+        }
+        return;
+      }
+      // A recognized builder is validated by the role of each argument position; any
+      // other call's output is its own value, which a single-file gate cannot enumerate.
+      // see packages/commands/src/families/navigation.ts (scopedNext, statusRead)
+      const builder = continuationBuilder(current);
+      if (builder !== undefined) {
+        validateBuilderArguments(builder, current, env, proof);
+        return;
+      }
+      // see scripts/lint-refusal-quality.ts (opaqueProducer): a genuinely imported
+      // builder leaf stays opaque; a local or unknown callee fails closed.
+      if (opaqueProducer(current)) return;
+      proof.defects.push(`next[] shape cannot be established (\`${current.getText(sf).slice(0, 80)}\`)`);
+      return;
+    }
+    if (opaqueProducer(current)) return;
+    proof.defects.push(`next[] shape cannot be established (\`${current.getText(sf).slice(0, 80)}\`)`);
+  };
+
+  const proof = nextProof();
+  nextValue(node, { depth: 0, seen: new Set() }, proof);
+  return proof;
 }
 const ALLOWLIST_CLASSES: Readonly<Record<string, true>> = {
   "missing-cause-code": true,

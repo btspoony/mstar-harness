@@ -12,8 +12,8 @@
     "expectedCount": 1
   },
   {
-    "signature": "missing-recovery:packages/commands/src/families/issue.ts:5cb8fe0ab00c",
-    "justification": "Engine-supplied recovery text forwarded through a local refusal adapter whose caller passes engine facts (family-refusal.ts type-checks the string but proves no reachable command); strict static proof cannot cover it \u2014 see I-000872.",
+    "signature": "missing-recovery:packages/commands/src/families/issue.ts:0a2d162ea797",
+    "justification": "Engine-supplied recovery text forwarded through this family's refusal adapter (`engineErrorFacts(error).recovery` with a documented per-code fallback); strict static proof cannot evaluate the `recovery ?? literal` expression \u2014 see I-000872.",
     "trackingIssue": "I-000872",
     "expectedCount": 1
   },
@@ -54,13 +54,13 @@
     "expectedCount": 1
   },
   {
-    "signature": "missing-recovery:packages/commands/src/families/pr-review.ts:11272c9ccda8",
+    "signature": "missing-recovery:packages/commands/src/families/pr-review.impl.ts:11272c9ccda8",
     "justification": "Engine-supplied recovery text forwarded through a local refusal adapter whose caller passes engine facts (family-refusal.ts type-checks the string but proves no reachable command); strict static proof cannot cover it \u2014 see I-000872.",
     "trackingIssue": "I-000872",
     "expectedCount": 1
   },
   {
-    "signature": "missing-recovery:packages/commands/src/families/audit.ts:be6c3ec7ad16",
+    "signature": "missing-recovery:packages/commands/src/families/audit.impl.ts:be6c3ec7ad16",
     "justification": "Engine-supplied recovery text forwarded through a local refusal adapter whose caller passes engine facts (family-refusal.ts type-checks the string but proves no reachable command); strict static proof cannot cover it \u2014 see I-000872.",
     "trackingIssue": "I-000872",
     "expectedCount": 1
@@ -96,7 +96,7 @@
     "expectedCount": 1
   },
   {
-    "signature": "missing-recovery:packages/commands/src/families/pr.ts:4678d5fb22d1",
+    "signature": "missing-recovery:packages/commands/src/families/pr.impl.ts:4678d5fb22d1",
     "justification": "Engine-supplied recovery text forwarded through this family's refusal adapter after family-refusal.ts type-checks it; strict static proof cannot evaluate the `recovery ?? literal` expression, the same class as pr-review.ts — see I-000872.",
     "trackingIssue": "I-000872",
     "expectedCount": 1
@@ -108,19 +108,19 @@
     "expectedCount": 1
   },
   {
-    "signature": "missing-recovery:packages/commands/src/families/pr.ts:daec344fc54e",
+    "signature": "missing-recovery:packages/commands/src/families/pr.impl.ts:daec344fc54e",
     "justification": "The refusal interpolates the missing provider executable's own name into the recovery template, so strict static proof cannot evaluate the `${install}` substitution; the site carries a `reachability: manual` note — see I-000872.",
     "trackingIssue": "I-000872",
     "expectedCount": 1
   },
   {
-    "signature": "missing-recovery:packages/commands/src/families/pr.ts:52c2e29a0db1",
+    "signature": "missing-recovery:packages/commands/src/families/pr.impl.ts:52c2e29a0db1",
     "justification": "The refusal interpolates the registered provider-id list (`[...mergeGateProviders.keys()]`) into the recovery template, so strict static proof cannot evaluate the substitution; the site carries a `reachability: manual` note — see I-000872.",
     "trackingIssue": "I-000872",
     "expectedCount": 1
   },
   {
-    "signature": "missing-recovery:packages/commands/src/families/pr-review.ts:f721232b636e",
+    "signature": "missing-recovery:packages/commands/src/families/pr-review.impl.ts:f721232b636e",
     "justification": "The refusal interpolates the registered provider-id list (`registered.join(\", \")`) and the retained `--findings` placeholder into the recovery template, so strict static proof cannot evaluate the substitution; the site carries a `reachability: manual` note — see I-000872.",
     "trackingIssue": "I-000872",
     "expectedCount": 1

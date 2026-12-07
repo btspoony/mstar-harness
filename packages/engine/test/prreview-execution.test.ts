@@ -39,8 +39,8 @@
  * remote-tracking refs and no local-branch precondition to gate on.
  */
 import { describe, expect, test } from "bun:test";
-import { AUDIT_CONFIDENCES } from "../src/index.js";
-import type { GateResult } from "../src/core.js";
+import { AUDIT_CONFIDENCES } from "../src/domains/review-qc/audit.js";
+import type { GateResult } from "../src/kernel/core.js";
 import {
   pickReviewBranchName,
   planReviewPost,
@@ -49,14 +49,14 @@ import {
   prReviewSizing,
   resolvePrReviewTier,
   validateFindingDoc,
-} from "../src/prreview.js";
+} from "../src/domains/review-qc/prreview.js";
 import type {
   PrSizeBand,
   PrTierKeyword,
   ReviewChangesetMode,
   ReviewInlineComment,
   ReviewPostPlan,
-} from "../src/prreview.js";
+} from "../src/domains/review-qc/prreview.js";
 
 /** Violation codes of a gate result, in order. */
 function codes(result: GateResult): string[] {

@@ -6,7 +6,8 @@
  * accumulated, one per ported pair. One implementation, so a stricter check lands
  * in one place instead of five.
  */
-import type { CollaborationScope, ReadEnvelope } from "@mstar-harness/engine";
+import type { CollaborationScope } from "@mstar-harness/engine/kernel";
+import type { ReadEnvelope } from "@mstar-harness/engine/application";
 
 /**
  * The envelope a JSON body is, or `null` when it is not one. The source

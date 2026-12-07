@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { delimiter } from "node:path";
 import path from "node:path";
-import { readDeclaredNodeFloor } from "@mstar-harness/engine";
+import { readDeclaredNodeFloor } from "@mstar-harness/engine/kernel";
 import { DSH_BIN, DSH_DUMP_FLAG, DSH_HOME_ENV, DSH_PROFILE, DSH_PROFILE_FLAG, resolveDshProfileDir } from "./dsh.js";
 import { compareSemver } from "./version-compare.js";
 import type { HostTarget } from "./plugin-version-alignment.js";

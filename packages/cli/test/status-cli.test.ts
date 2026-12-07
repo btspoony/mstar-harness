@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as nodeOs from "node:os";
 import { join } from "node:path";
-import { initializeCollaborationStore, initializeStore, openStore, resolveCollaborationLocation } from "@mstar-harness/engine";
+import { initializeCollaborationStore, initializeStore, openStore, resolveCollaborationLocation } from "@mstar-harness/engine/kernel";
 import { runCli, withTempDir } from "./harness";
 import { cliEnvelope } from "./support/cli-assertions";
 

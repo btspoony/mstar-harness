@@ -1,4 +1,4 @@
-import type { OpencodeGeneration } from "@mstar-harness/commands";
+import type { OpencodeGeneration } from "@mstar-harness/commands/lazy";
 
 export type { OpencodeGeneration };
 export const SUPPORTED_TARGETS = ["opencode", "cursor", "codex", "zcode", "omp", "dsh", "kimi", "agy"] as const;

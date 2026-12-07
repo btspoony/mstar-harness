@@ -308,15 +308,18 @@ describe('the shipped mstar-mcp row, launched', () => {
       const discovery = await server.request('tools/call', { name: 'mstar_schema', arguments: { action: 'schema', family: 'plan' } })
       expect(discovery.result?.isError).toBe(false)
 
-      // `status.validate` reads the control root and publishes no root
-      // selector, so the shipped argv's undeclared root is what refuses it.
+      // `status.validate` takes an optional root; a rootless call is refused with
+      // the cause, and the recovery names the supported root routes without naming
+      // the selector field.
+      // see packages/cli/src/mcp/stdio.ts (unresolvedControlRootMessage)
       const refused = await server.request('tools/call', { name: 'mstar_status', arguments: { action: 'validate' } })
       expect(refused.result?.isError).toBe(true)
       const text = (refused.result?.content ?? []).map((block) => block.text ?? '').join('\n')
       expect(text).toContain('mcp.control-root-unresolved')
-      // why: The fixed-root recovery names the CLI route: `status.validate`
-      // publishes no root selector on a shared connection.
-      expect(text).toContain('publishes no root selector')
+      expect(text).toContain('retry this call with the absolute')
+      expect(text).toContain('mstar path resolve')
+      expect(text).not.toContain('pinned')
+      expect(text).not.toContain('`harness`')
     } finally {
       server.stop()
       rmSync(cwd, { recursive: true, force: true })

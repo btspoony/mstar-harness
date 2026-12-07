@@ -14,12 +14,15 @@ The repository separates long-lived writing into three layers by purpose:
 
 ## Current state
 
-The corpus currently carries four architecture pages:
+The corpus currently carries four architecture pages and one tooling page:
 
 - [`architecture/overview.md`](architecture/overview.md) — system layers and data flow: repo layout, engine, commands, CLI/MCP, host plugins, skills/agents; where authority lives.
 - [`architecture/store-authority.md`](architecture/store-authority.md) — `{HARNESS_DIR}/store.db` as the execution state authority: table domains, execution lifecycle, pre-activation state, read/write refusal surface.
 - [`architecture/collaboration-authority.md`](architecture/collaboration-authority.md) — the repository's user-level collaboration authority: identity and mode, staged/active lifecycle, cutover fence, read completeness and gate evidence, the remote outbox with batch migration, the local issue batch, composite receipts, backup/restore.
 - [`architecture/document-corpus.md`](architecture/document-corpus.md) — the tracked document corpora and their boundaries: knowledge vs specs vs adr, process artifacts, path resolution chains, git tracking policy, direct document discovery, and Git input pins.
+- [`architecture/agent-navigation.md`](architecture/agent-navigation.md) — the shared CLI/MCP command envelope: top-level `next[]`, failure facts, unexpected-error classification, holder replay, executable recovery, and the ceremony-free bind shape.
+- [`architecture/task-pack-loading.md`](architecture/task-pack-loading.md) — standalone direct-entry task packs: router/task-card ownership, the authoritative `Closure:` contract, optional-reference triggers, excluded startup loads, and the registered `/amazing-wish` pack.
+- [`tooling/skill-eval-measurement.md`](tooling/skill-eval-measurement.md) — the skill-evaluation pipeline: usage attribution, token arithmetic, friction proxies, static surface measurements, same-configuration comparison, and model-identity limits.
 
 Every page follows the same sections in order — `Scope`, `Current state`, `Invariants`, `Where it lives`, `Change obligations` — and filenames carry no version number, date prefix, or iteration id.
 

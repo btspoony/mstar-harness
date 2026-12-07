@@ -117,7 +117,7 @@ describe("Qoder release package", () => {
       for (const entry of entries.filter((name) => name.startsWith("skills/") && name.endsWith(".md"))) {
         const body = readFileSync(join(unpacked, entry), "utf8");
         expect(body).not.toMatch(/(?:mstar-host\/)?references\/(?:agy|codex|cursor|devin|dsh|kimi|omp|opencode|zcode)(?:[-\w]*)?\.md/i);
-        expect(body).not.toMatch(/\b(?:agy|opencode|dsh|codex|zcode|kimi|devin|omp|antigravity)\b/i);
+        expect(body).not.toMatch(/\b(?:agy|opencode|dsh|codex|zcode|kimi|devin|omp|antigravity|stepcode)\b/i);
         expect(body).not.toMatch(/\bCursor\b|(?:~\/|\/)\.cursor\//);
       }
       const hostInputs = execFileSync("git", ["ls-files", "-z", "--", "skills/mstar-host/references"], { cwd: root, encoding: "utf8" }).split("\0").filter(Boolean);
@@ -197,6 +197,7 @@ describe("Qoder release package", () => {
     expect(() => qoderSkillDocument("skills/mstar-host/SKILL.md", `${hostSkill}\nSee references/cursor.md\n`)).toThrow(/unavailable host reference/);
     expect(() => qoderSkillDocument("skills/mstar-host/SKILL.md", `${hostSkill}\nUse OpenCode for delegation.\n`)).toThrow(/other host/);
     expect(() => qoderSkillDocument("skills/example/SKILL.md", "Use dsh to dispatch.")).toThrow(/other host/);
+    expect(() => qoderSkillDocument("skills/example/SKILL.md", "Use StepCode to dispatch.")).toThrow(/other host/);
     expect(qoderSkillDocument("skills/example/SKILL.md", "A database cursor executes a query.")).toContain("cursor");
   });
 

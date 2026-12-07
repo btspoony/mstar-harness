@@ -1,4 +1,8 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { z } from "zod";
 import {
   CommandDefinitionError,
@@ -181,6 +185,36 @@ describe("admitted execution capability", () => {
     expect(callerContext.sessionId).toBeUndefined();
   });
 
+  test("a composed schema keeps the sessionId it declares", async () => {
+    // A composed (readonly/pipe/intersection) schema is not a directly
+    // inspectable object, so admission must not project the selector out of it:
+    // the schema validates and keeps it.
+    // see packages/commands/src/definitions.ts (the conservative selector projection)
+    const composed: CommandDefinition = {
+      id: "fixture.composed",
+      cli: {
+        path: ["fixture", "composed"], aliases: [],
+        arguments: [{ key: "name", required: true, variadic: false }],
+        options: [{ key: "sessionId", flags: "--session-id <value>", required: false, context: "sessionId" }],
+      },
+      input: z.object({ name: z.string().min(1), sessionId: z.string() }).readonly(),
+      output: commandEnvelopeSchema,
+      effects: ["read"],
+      description: "composed input fixture",
+      async execute(input, invocation) {
+        return {
+          version: 1, command: "fixture.composed", status: "ok", code: "fixture.composed.ok", exitCode: 0,
+          data: { keys: Object.keys(input as Record<string, unknown>).sort(), sessionId: invocation.sessionId ?? "none" },
+        };
+      },
+    };
+    const admitted = admit(composed, { name: "Ada", sessionId: "seat-1" });
+    if (!admitted.success) throw new Error(`expected admission to succeed: ${JSON.stringify(admitted.envelope)}`);
+    expect(await admitted.execute(context())).toMatchObject({
+      status: "ok", data: { keys: ["name", "sessionId"], sessionId: "seat-1" },
+    });
+  });
+
   test("an admission for another definition cannot run the definition a caller names, and a success shape is not an admission", async () => {
     const alphaCalls = { count: 0 };
     const betaCalls = { count: 0 };
@@ -346,14 +380,172 @@ describe("admitted execution capability", () => {
 
     expect(await run("Ada")).toMatchObject({ status: "ok", data: { name: "Ada" } });
     expect(await run("invalid-output")).toMatchObject({ status: "error", code: "command.output-invalid", exitCode: 1 });
-    expect(await run("boom")).toMatchObject({ status: "error", code: "command.internal", message: "handler exploded" });
+    expect(await run("boom")).toMatchObject({
+      status: "error",
+      code: "command.internal",
+      message: "handler exploded",
+      category: "internal",
+      cause: "command.internal",
+      commitState: "unknown",
+      retryable: false,
+      diagnosticId: expect.any(String),
+    });
+
+    const classified = definition("fixture.classified", ["fixture", "classified"]);
+    const thrown = Object.assign(new Error("substrate unavailable"), {
+      category: "unavailable",
+      cause: "network.down",
+      commitState: "none",
+      retryable: true,
+      diagnosticId: "diagnostic-fixed",
+    });
+    const classifiedAdmission = admit(
+      { ...classified, async execute() { throw thrown; } },
+      { name: "Ada" },
+    );
+    if (!classifiedAdmission.success) throw new Error("expected admission to succeed");
+    expect(await classifiedAdmission.execute(context())).toMatchObject({
+      status: "error",
+      code: "command.internal",
+      exitCode: 1,
+      message: "substrate unavailable",
+      category: "unavailable",
+      cause: "network.down",
+      commitState: "none",
+      retryable: true,
+      diagnosticId: "diagnostic-fixed",
+    });
 
     const cancelled = new AbortController();
     const admitted = admit(fixture, { name: "Ada" });
     if (!admitted.success) throw new Error("expected admission to succeed");
     cancelled.abort();
-    expect(await admitted.execute({ ...context(), signal: cancelled.signal })).toMatchObject({
-      status: "error", code: "command.cancelled", exitCode: 1,
+    const cancellation = await admitted.execute({ ...context(), signal: cancelled.signal });
+    expect(cancellation).toMatchObject({
+      status: "error", code: "command.cancelled", exitCode: 1, message: "cancelled",
+      category: "state", cause: "command.cancelled", retryable: false,
+      diagnosticId: expect.any(String),
+    });
+    // see packages/engine/src/error-taxonomy.ts (classifyUnexpectedCommandError):
+    // a signal does not place the write boundary, so the cancelled failure reports
+    // it as unknown unless the thrown value carried one.
+    expect(cancellation).toMatchObject({ commitState: "unknown" });
+
+    // see packages/engine/src/error-taxonomy.ts (classifyUnexpectedCommandError):
+    // a carried commit boundary survives the cancellation classification.
+    const carriedCancel = new AbortController();
+    const cancelling = admit({ ...fixture, async execute() {
+      throw Object.assign(new Error("cancelled mid-write"), { commitState: "partial" });
+    } }, { name: "Ada" });
+    if (!cancelling.success) throw new Error("expected admission to succeed");
+    carriedCancel.abort();
+    expect(await cancelling.execute({ ...context(), signal: carriedCancel.signal })).toMatchObject({
+      status: "error", code: "command.cancelled", commitState: "partial",
+    });
+
+    // see packages/engine/src/error-taxonomy.ts (classifyUnexpectedCommandError):
+    // an explicitly empty causal string is a preserved fact, so the shared output
+    // contract must admit it.
+    const emptyCause = admit({ ...fixture, async execute() {
+      throw Object.assign(new Error("boom"), { cause: "" });
+    } }, { name: "Ada" });
+    if (!emptyCause.success) throw new Error("expected admission to succeed");
+    expect(await emptyCause.execute(context())).toMatchObject({
+      status: "error", code: "command.internal", cause: "", diagnosticId: expect.any(String),
     });
   });
+});
+
+describe("family handler failures", () => {
+  const roots: string[] = [];
+  afterEach(() => {
+    for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+  });
+
+  function tempDir(): string {
+    const root = mkdtempSync(path.join(os.tmpdir(), "commands-handler-"));
+    roots.push(root);
+    return root;
+  }
+
+  function tempRepo(): string {
+    const root = tempDir();
+    execFileSync("git", ["init", "-q"], { cwd: root, stdio: ["ignore", "ignore", "ignore"] });
+    return root;
+  }
+
+  function contextWithStdinFailure(cwd: string): InvocationContext {
+    const base = context();
+    return {
+      ...base,
+      cwd,
+      effects: { ...base.effects, readInput: async () => { throw new Error("stdin exploded"); } },
+    };
+  }
+
+  const unexpected = [
+    ["issue.batch", () => ({ file: "-", actor: "fixture-actor", operationId: "fixture-operation" })],
+    ["store.collaboration.remote.bind", (root: string) => ({ harness: path.join(root, ".mstar"), input: "-" })],
+    ["store.collaboration.remote.outbox-receipt", (root: string) => ({ harness: path.join(root, ".mstar"), input: "-" })],
+  ] as const;
+
+  for (const [id, input] of unexpected) {
+    test(`${id} classifies an unexpected stdin failure`, async () => {
+      const root = tempDir();
+      const envelope = await executeCommand(id, input(root), contextWithStdinFailure(root));
+      expect(envelope).toMatchObject({
+        version: 1,
+        command: id,
+        status: "error",
+        message: "stdin exploded",
+        category: "internal",
+        cause: "command.internal",
+        commitState: "unknown",
+        retryable: false,
+      });
+      expect((envelope as { diagnosticId?: string }).diagnosticId).toEqual(expect.any(String));
+    });
+  }
+
+  test("issue.add keeps a known input error on its refusal branch", async () => {
+    const envelope = await executeCommand(
+      "issue.add",
+      { file: "relative.json", actor: "fixture-actor", operationId: "fixture-operation" },
+      context(),
+    );
+    expect(envelope).toMatchObject({ status: "refused", code: "issue.invalid-payload", details: { paths: ["file"] } });
+    const details = envelope.details ?? {};
+    expect(details.recovery).toEqual(expect.stringContaining("mstar schema"));
+    expect((envelope as Record<string, unknown>).diagnosticId).toBeUndefined();
+  });
+
+  test("store keeps its typed refusal code and recovery", async () => {
+    const repo = tempRepo();
+    const harness = path.join(repo, ".mstar");
+    mkdirSync(path.join(harness, "store.db"), { recursive: true });
+    const envelope = await executeCommand("store.init", { harness }, context());
+    expect(envelope).toMatchObject({ status: "refused", code: "store.already-exists" });
+    const details = envelope.details ?? {};
+    expect(details.recovery).toEqual(expect.any(String));
+    expect((envelope as Record<string, unknown>).category).toBeUndefined();
+    expect((envelope as Record<string, unknown>).diagnosticId).toBeUndefined();
+  });
+
+  const typedRefusals = [
+    ["project.show", "collaboration.repo-identity-unresolved"],
+    ["milestone.list", "collaboration.repo-identity-unresolved"],
+    ["issue-sync.pending", "linear.binding-absent"],
+  ] as const;
+
+  for (const [id, code] of typedRefusals) {
+    test(`${id} keeps its typed refusal code and recovery`, async () => {
+      const repo = tempRepo();
+      const envelope = await executeCommand(id, { project: "missing" }, { ...context(), cwd: repo });
+      expect(envelope).toMatchObject({ status: "refused", code });
+      const details = envelope.details ?? {};
+      expect(details.recovery).toEqual(expect.any(String));
+      expect((envelope as Record<string, unknown>).category).toBeUndefined();
+      expect((envelope as Record<string, unknown>).diagnosticId).toBeUndefined();
+    });
+  }
 });

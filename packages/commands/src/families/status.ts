@@ -1,23 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { redactSessionIds } from "../session-redaction.js";
-import {
-  decodeExecutionSessionRef,
-  executionContextFor,
-  findingsCleanupGate,
-  mutateExecutionWorkflow,
-  queryOpenIssueRollup,
-  readExecutionAuthority,
-  resolveCurrentAuthority,
-  resolveProcessHarnessDir,
-  withStoreRead,
-  type ExecutionToken,
-  type ExecutionIdentity,
-} from "@mstar-harness/engine";
+import { mutateExecutionWorkflow, queryOpenIssueRollup, withStoreRead } from "@mstar-harness/engine/application";
+import { findingsCleanupGate } from "@mstar-harness/engine/collaboration";
+import { resolveCurrentAuthority, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
+import type { ExecutionToken, ExecutionIdentity } from "@mstar-harness/engine/kernel";
+import { decodeExecutionSessionRef, executionContextFor, readExecutionAuthority } from "@mstar-harness/engine/workflow";
 import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
 import { refusalEnvelope } from "../envelope.js";
 import { SESSION_REF_SUPPLIES, TOKEN_SUPPLIES, withLeafSeat } from "../identity-supplies.js";
-import { engineErrorFacts } from "./family-refusal.js";
+import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 
 const harnessInput = z.object({ harness: z.string().optional() });
@@ -140,16 +132,23 @@ export function getStatusCommandDefinitions(): readonly CommandDefinition[] {
       id: "status.validate",
       cli: { path: ["status", "validate"], aliases: [], arguments: [], options: [
         { key: "path", flags: "--path <path>", required: false, help: "retired file-route input: naming a status.json/snapshot path is refused; the ACTIVE authority is read with no path" },
+        { key: "harness", flags: "--harness <path>", required: false, help: "read this control root's ACTIVE authority instead of the root discovered from the working directory; a foreign root cannot be reached any other way" },
         // The read reports the caller, so it takes the same identity transport as the write verbs.
         // see packages/cli/src/command-adapter.ts (resolveCliSessionIdentity)
         { key: "sessionId", flags: "--session-id <value>", required: false, context: "sessionId" as const },
       ] },
-      input: z.object({ path: z.string().min(1).optional() }),
+      input: z.object({ path: z.string().min(1).optional(), harness: z.string().optional() }),
+      // `--harness` is a read override, not a required root selector: an unpinned
+      // MCP call that omits it must reach `mcp.control-root-unresolved`, while a
+      // call that names it reads that store.
+      // see packages/cli/src/mcp/register.ts (optionalRoot)
+      rootInputs: ["harness"],
+      optionalRoot: true,
       output,
       effects: ["read", "validate"],
       description: "Validate the control root's ACTIVE execution authority (the pre-activation status.json / snapshot file route is retired). The output carries the execution CAS tokens a caller records as --expect: the store's root token at data.token, each workflow's token at data.workflows[].token, and each plan's token at data.authority.workflows[].planTokens[<planId>]. Closed lifecycles are published as identity rows only — { id, status, revision } in data.authority.terminalUnregistered[] or data.authority.terminalAdoptions[], never their token, plan rows or session attribution: a CAS-guarded terminal transition (workflow reopen, workflow adopt-terminal, the session recover held-lease release) derives its own expectation when the explicit option is omitted. data.caller answers for the calling session itself: { sessionId, role, workflowId, bound, holder } where bound says the caller's sessionId holds that workflow's coordinator seat and holder repeats that session id; with no session identity every member is null/false.",
       async execute(input, context) {
-        const parsed = z.object({ path: z.string().min(1).optional() }).safeParse(input);
+        const parsed = z.object({ path: z.string().min(1).optional(), harness: z.string().optional() }).safeParse(input);
         if (!parsed.success) return invalid("status.validate", parsed.error);
         if (parsed.data.path !== undefined) {
           return refused(
@@ -161,7 +160,7 @@ export function getStatusCommandDefinitions(): readonly CommandDefinition[] {
           );
         }
         try {
-          const harnessDir = executionHarness(context);
+          const harnessDir = executionHarness(context, parsed.data.harness);
           if (harnessDir === null) return refused("status.validate", "status.harness-not-found", "Harness directory not found", undefined, "Run mstar harness scaffold then mstar store init to create an ACTIVE control root, then rerun mstar status validate.");
           try {
             const authority = await resolveCurrentAuthority({ harnessDir });
@@ -334,6 +333,8 @@ export function getStatusCommandDefinitions(): readonly CommandDefinition[] {
           // message and `details`), and the recovery names the ACTIVE route: the
           // file route is retired, so a store-less or pre-cutover control root is
           // a routing problem, never a reason to fall back to files.
+          // see packages/commands/src/families/family-refusal.ts (unexpectedThrowFailure)
+          if (engineErrorFacts(error).code === undefined) return unexpectedThrowFailure("status.workflow-close", error, context);
           const code = engineCode(error, "workflow.close-refused");
           // A re-run of the close against a lifecycle this control root already
           // recorded as `completed` and unregistered is the documented
@@ -404,6 +405,8 @@ export function getStatusCommandDefinitions(): readonly CommandDefinition[] {
               );
         } catch (error) {
           const facts = engineErrorFacts(error);
+          // see packages/commands/src/families/family-refusal.ts (unexpectedThrowFailure)
+          if (facts.code === undefined) return unexpectedThrowFailure("status.findings-cleanup", error, context);
           return refused(
             "status.findings-cleanup",
             facts.code ?? "findings.cleanup-refused",
@@ -432,6 +435,8 @@ export function getStatusCommandDefinitions(): readonly CommandDefinition[] {
           });
         } catch (error) {
           const facts = engineErrorFacts(error);
+          // see packages/commands/src/families/family-refusal.ts (unexpectedThrowFailure)
+          if (facts.code === undefined) return unexpectedThrowFailure("status.tech-debt", error, context);
           return refused(
             "status.tech-debt",
             facts.code ?? "issue.store-refused",

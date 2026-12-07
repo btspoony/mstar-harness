@@ -2,46 +2,11 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import {
-  CollaborationIdentityError,
-  CoordinationError,
-  checkPathOwnership,
-  detectHost,
-  emitGitignoreSnippet,
-  hasHarnessRootDeclaration,
-  isResultPath,
-  nearestExistingDir,
-  pathOwnershipWarning,
-  probeCheckoutRoot,
-  probePathOwnership,
-  readMainWorktree,
-  resolveAdrDir,
-  resolveCollaborationLocation,
-  resolveHarnessDir,
-  resolveIterationDir,
-  resolveKnowledgeDir,
-  resolvePlanDir,
-  resolveProcessHarnessDir,
-  resolveProjectDir,
-  resolveProjectRoot as projectRootFrom,
-  resolveReviewDir,
-  resolveScaffoldDirs,
-  resolveSddDir,
-  resolveSkillRoot,
-  resolveSpecsDir,
-  resolveTrackedResultDir,
-  resolveWorkflowDir,
-  scaffoldHarness,
-  setArtifactStore,
-  createFsStore,
-  type CollaborationLocation,
-  type HostId,
-  type PathOwnershipFinding,
-  type PathOwnershipTarget,
-  type PathOwnershipWarning,
-  type StoreContext,
-  type ToolSignal,
-} from "@mstar-harness/engine";
+import { scaffoldHarness } from "@mstar-harness/engine/application";
+import { CollaborationIdentityError, CoordinationError, detectHost, emitGitignoreSnippet, hasHarnessRootDeclaration, readMainWorktree, resolveAdrDir, resolveCollaborationLocation, resolveHarnessDir, resolveIterationDir, resolveKnowledgeDir, resolvePlanDir, resolveProcessHarnessDir, resolveProjectDir, resolveProjectRoot as projectRootFrom, resolveReviewDir, resolveScaffoldDirs, resolveSddDir, resolveSkillRoot, resolveSpecsDir, resolveTrackedResultDir, resolveWorkflowDir } from "@mstar-harness/engine/kernel";
+import type { CollaborationLocation, HostId, StoreContext, ToolSignal } from "@mstar-harness/engine/kernel";
+import { checkPathOwnership, isResultPath, nearestExistingDir, pathOwnershipWarning, probeCheckoutRoot, probePathOwnership, setArtifactStore, createFsStore } from "@mstar-harness/engine/workflow";
+import type { PathOwnershipFinding, PathOwnershipTarget, PathOwnershipWarning } from "@mstar-harness/engine/workflow";
 import { z } from "zod";
 import { refusalEnvelope } from "../envelope.js";
 import { commandEnvelopeSchema } from "../envelope.js";
@@ -82,9 +47,9 @@ const hostSignals = [
   "invoke_subagent", "define_subagent", "manage_subagents", "ask_question", "update_steps",
   "subagent_type", "question", "task_subagent", "task_agent_batch", "ask", "hub", "subagent",
   "team_task_create", "Agent", "AgentSwarm", "AskUserQuestion", "EnterPlanMode", "TodoWrite", "plan_slash", "goal",
-  "functions.*", "tool_search", "qoder",
+  "functions.*", "tool_search", "qoder", "stepcode", "cron_create", "create_goal",
 ] as const;
-const hostIds = ["opencode", "omp", "pi", "dsh", "cursor", "codex", "kimi", "zcode", "devin", "agy", "qoder"] as const;
+const hostIds = ["opencode", "omp", "pi", "dsh", "cursor", "codex", "kimi", "zcode", "devin", "agy", "qoder", "stepcode"] as const;
 const harnessRepoPath = path.join(os.homedir(), ".mstar", "harness");
 const agentsTemplate = `# AGENTS.md — .agents/ (harness layer)
 

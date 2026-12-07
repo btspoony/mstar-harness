@@ -1,6 +1,6 @@
 import fs, { realpathSync } from "node:fs";
 import path from "node:path";
-import { readJson } from "@mstar-harness/engine";
+import { readJson } from "@mstar-harness/engine/kernel";
 
 /**
  * Agent Plugins v1.0.0 conformance validator (https://agent-plugins.org/specification).

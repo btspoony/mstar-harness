@@ -28,21 +28,10 @@ import * as nodeOs from "node:os";
 import { devNull, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, spyOn, test } from "bun:test";
-import {
-  addMilestone,
-  captureIssue,
-  ensureCollaborationAuthority,
-  initializeStore,
-  listDocuments,
-  listIssues,
-  openStore,
-  queryMilestones,
-  readCollaborationAuthority,
-  readProjectIdentity,
-  registerProject,
-  type StoreContext,
-  withStoreRead,
-} from "@mstar-harness/engine";
+import { addMilestone, captureIssue, listIssues, queryMilestones } from "@mstar-harness/engine/application/issue";
+import { ensureCollaborationAuthority, withStoreRead } from "@mstar-harness/engine/application";
+import { initializeStore, listDocuments, openStore, readCollaborationAuthority, type StoreContext } from "@mstar-harness/engine/kernel";
+import { readProjectIdentity, registerProject } from "@mstar-harness/engine/collaboration";
 import { FIXTURE_ISSUE_ID, REMOTE_PROJECT, RemoteCollaborationFixture } from "./support/remote-collaboration-fixture";
 
 const REPO_ROOT = resolve(import.meta.dir, "../../..");

@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
 import { constants } from "node:os";
-import { spawnFailure, startDashboard, type CommandEffects } from "@mstar-harness/commands";
+import { spawnFailure, startDashboard, type CommandEffects } from "@mstar-harness/commands/lazy";
 import { openBrowserBounded } from "../browser-opener.js";
 import { detectInstalledPluginVersion } from "../plugin-version-alignment.js";
 import type { Scope, Target } from "../types.js";

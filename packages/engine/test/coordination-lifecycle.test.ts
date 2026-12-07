@@ -14,7 +14,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { gitRead } from "../src/coordination.js";
+import { gitRead } from "../src/domains/workflow/coordination.js";
 import { sleep } from "./support/coordination-fixtures.js";
 
 const roots: string[] = [];

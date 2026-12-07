@@ -1,4 +1,4 @@
-import type { ExecutionIdentity } from "@mstar-harness/engine";
+import type { ExecutionIdentity } from "@mstar-harness/engine/kernel";
 
 /**
  * The one supply-naming sentence every identity-missing refusal states: how a
@@ -33,10 +33,10 @@ export const TOKEN_SUPPLIES = {
 /**
  * The one wire-format sentence for `--session-ref`: the transport the engine
  * parser accepts (prefix + base64url JSON) and the exact field set it
- * validates, matching the `plan bind --execution` receipt's session object.
+ * validates, matching the `plan bind` receipt's session object.
  */
 export const SESSION_REF_SUPPLIES =
-  "the active session reference returned by the `plan bind --execution` receipt: wire format exec-session-v1:<base64url JSON carrying storeId, epoch, workflowId, role, sessionId>";
+  "the active session reference returned by the `plan bind` receipt: wire format exec-session-v1:<base64url JSON carrying storeId, epoch, workflowId, role, sessionId>";
 
 /**
  * Stamp the shell-transport leaf fact (#548) onto a coordinator REGISTRATION

@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { assertKnowledgeDocumentCompleteness } from "@mstar-harness/engine";
+import { assertKnowledgeDocumentCompleteness } from "@mstar-harness/engine/lint";
 import { runCli, withTempDir, writeFixtureRepoId } from "./harness";
 import { cliEnvelope, violationCodes } from "./support/cli-assertions";
 import { KNOWLEDGE_GOOD } from "./support/cli-content-fixtures";

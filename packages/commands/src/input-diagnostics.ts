@@ -12,7 +12,7 @@
  * family that decodes its own input consume this same implementation instead of
  * hand-rolling a second, lossy normalization.
  */
-import { redactSecrets } from "@mstar-harness/engine/src/audit";
+import { redactSecrets } from "@mstar-harness/engine/kernel";
 import { z } from "zod";
 import type { RefusalDiagnostic } from "./envelope.js";
 

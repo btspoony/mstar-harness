@@ -21,7 +21,7 @@
  * `Z` (ADR field table).
  */
 import { describe, expect, test } from "bun:test";
-import { validateIntegrationMergeLease } from "../src/workflow.js";
+import { validateIntegrationMergeLease } from "../src/domains/workflow/workflow.js";
 
 /** RFC 3339 UTC timestamp with explicit Z (normative claimed_at form). */
 const RFC3339_Z = "2026-07-22T02:30:00Z";

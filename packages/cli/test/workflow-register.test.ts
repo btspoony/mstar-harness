@@ -4,7 +4,9 @@
  * Every case runs the real CLI as a subprocess against an isolated temporary
  * harness. Registration is asserted through the store, never file transports.
  */
-import { ensureCollaborationAuthority, initializeStore, readExecutionAuthority } from "@mstar-harness/engine";
+import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
+import { initializeStore } from "@mstar-harness/engine/kernel";
+import { readExecutionAuthority } from "@mstar-harness/engine/workflow";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -228,8 +230,7 @@ describe("mstar workflow register", () => {
       if (workflow === undefined) throw new Error("registered workflow was absent from the execution view");
 
       const bound = runCli([
-        "plan", "bind", "--execution", "--workflow", WORKFLOW_ID, "--coordinator",
-        "--expect", workflow.workflowToken, "--operation", "bind-registration-cli",
+        "plan", "bind", "--workflow", WORKFLOW_ID, "--expect", workflow.workflowToken, "--operation", "bind-registration-cli",
         "--harness", harness, "--session-id", SESSION_ID,
       ]);
       expect(bound.exitCode).toBe(0);

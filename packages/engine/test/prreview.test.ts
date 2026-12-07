@@ -23,9 +23,9 @@
  * budgets, finding lint.
  */
 import { describe, expect, test } from "bun:test";
-import { computePrTally, PR_SCORE_BANDS, renderReviewMarkdown, resolvePrReviewSettlement, scoreBand, synthesizeReview } from "../src/prreview.js";
-import type { GateResult } from "../src/core.js";
-import type { MstarReviewFinding, PrReviewRunFacts, PrScoreBand, PrTallyInput, PrTallyResult, PrVerdict } from "../src/prreview.js";
+import { computePrTally, PR_SCORE_BANDS, renderReviewMarkdown, resolvePrReviewSettlement, scoreBand, synthesizeReview } from "../src/domains/review-qc/prreview.js";
+import type { GateResult } from "../src/kernel/core.js";
+import type { MstarReviewFinding, PrReviewRunFacts, PrScoreBand, PrTallyInput, PrTallyResult, PrVerdict } from "../src/domains/review-qc/prreview.js";
 
 /**
  * The locked worked-example check table from pr-review.md § Tally and
@@ -521,8 +521,8 @@ import { tmpdir } from "node:os";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { afterAll } from "bun:test";
-import { prReviewReportPath, validatePrReviewReport } from "../src/prreview.js";
-import type { PrReportTarget } from "../src/prreview.js";
+import { prReviewReportPath, validatePrReviewReport } from "../src/domains/review-qc/prreview.js";
+import type { PrReportTarget } from "../src/domains/review-qc/prreview.js";
 
 
 describe("prReviewReportPath — target forms (pr-review.md § Local report archive, Filename)", () => {
@@ -967,7 +967,7 @@ describe("validatePrReviewReport - optional elapsed minutes", () => {
   );
 });
 
-import { prReviewSeatPrompt, validateFindingDoc } from "../src/prreview.js";
+import { prReviewSeatPrompt, validateFindingDoc } from "../src/domains/review-qc/prreview.js";
 
 /**
  * Fix-round-2 regressions:
@@ -1076,7 +1076,7 @@ describe("prReviewSeatPrompt — collect-wave is deep-only, tiers differ (fix ro
 // ---------------------------------------------------------------------------
 // validateMstarReviewV1 — mstar.review/v1 envelope 
 // ---------------------------------------------------------------------------
-import { validateMstarReviewV1 } from "../src/prreview.js";
+import { validateMstarReviewV1 } from "../src/domains/review-qc/prreview.js";
 
 /** Minimal valid `mstar.review/v1` fixture; each test corrupts one facet.
  * Tally {1 should-fix, 1 nit} ⇒ 100-12-2=86, needs fixes — consistent. */
@@ -1469,7 +1469,7 @@ describe("synthesizeReview — mstar.review/v1 envelope ", () => {
 // PR_REVIEW_TIER_BUDGETS — per-tier wall-clock budgets + per-seat caps
 // (tier time budget; prose SSOT: pr-review.md § Review depth)
 // ---------------------------------------------------------------------------
-import { PR_REVIEW_NUDGE_CADENCE, PR_REVIEW_TIER_BUDGETS } from "../src/prreview.js";
+import { PR_REVIEW_NUDGE_CADENCE, PR_REVIEW_TIER_BUDGETS } from "../src/domains/review-qc/prreview.js";
 
 describe("PR_REVIEW_TIER_BUDGETS — per-tier time budgets (pr-review.md § Review depth)", () => {
   const TIERS = ["quick", "default", "deep"] as const;

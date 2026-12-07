@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import { initializeExecutionAuthority, initializeStore } from "@mstar-harness/engine";
+import { initializeStore } from "@mstar-harness/engine/kernel";
+import { initializeExecutionAuthority } from "@mstar-harness/engine/workflow";
 import { commandEnvelopeSchema, executeCommand, getCommandDefinitions } from "./definitions.js";
 import {
   CommandSchemaSelectionError,
@@ -185,7 +186,7 @@ describe("command discovery", () => {
     const familyData = (await okData(family)) as Extract<SchemaCommandData, { kind: "family" }>;
     expect(familyData.kind).toBe("family");
     expect(familyData.members).toEqual([
-      { id: "schema", description: getSchemaCommandDefinitions()[0]!.description },
+      { id: "schema", description: getSchemaCommandDefinitions(getCommandDefinitions())[0]!.description },
     ]);
 
     const leaf = await executeCommand("schema", { command: "schema" }, context());

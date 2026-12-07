@@ -27,7 +27,7 @@ import {
   resolveAssetPath,
   RUNTIME_HEADING_ALIASES,
   stripFrontmatter,
-} from "../src/skill-authoring.js";
+} from "../src/domains/lint/skill-authoring.js";
 
 // ---------------------------------------------------------------------------
 // Fixtures

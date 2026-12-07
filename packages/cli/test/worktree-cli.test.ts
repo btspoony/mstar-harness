@@ -101,7 +101,8 @@ function writeSnapshot(dir: string, doc: Record<string, unknown>, workflowId: st
   };
   const setup = `
     import { existsSync } from "node:fs";
-    import { initializeStore, readExecutionAuthority, createExecutionWorkflow } from "@mstar-harness/engine";
+    import { initializeStore } from "@mstar-harness/engine/kernel";
+import { createExecutionWorkflow, readExecutionAuthority } from "@mstar-harness/engine/workflow";
     const context = { harnessDir: ${JSON.stringify(dir)} };
     if (!existsSync(context.harnessDir + "/store.db")) {
       const store = await initializeStore(context); store.close();
@@ -125,8 +126,7 @@ function writeSnapshot(dir: string, doc: Record<string, unknown>, workflowId: st
   const workflowToken = proc.stdout.toString().trim();
   if (workflowToken.length === 0) throw new Error("ACTIVE fixture registration returned no workflow token");
   const bound = runCli([
-    "plan", "bind", "--execution", "--workflow", workflowId, "--coordinator",
-    "--expect", workflowToken, "--operation", `bind-${workflowId}`,
+    "plan", "bind", "--workflow", workflowId, "--expect", workflowToken, "--operation", `bind-${workflowId}`,
     "--harness", dir, "--session-id", `fixture-creator-${workflowId}`,
   ], { cwd: dir });
   if (bound.exitCode !== 0) throw new Error(`ACTIVE coordinator bind failed: ${bound.stdout}${bound.stderr}`);

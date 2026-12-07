@@ -17,7 +17,7 @@
  * - Gate 2 (#156): caller-scoped anti-recursion on task dispatches.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { initializeStore } from "@mstar-harness/engine";
+import { initializeStore } from "@mstar-harness/engine/kernel";
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
