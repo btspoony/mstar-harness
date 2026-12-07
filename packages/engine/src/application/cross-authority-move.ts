@@ -20,6 +20,7 @@ import {
 import {
   ISSUE_MOVE_ROUTES,
   IssueError,
+  MOVE_COLUMNS,
   SWITCHED_NOT_PRESENTED_SQL,
   StoreError,
   advanceIssueMove,
@@ -32,6 +33,8 @@ import {
   corruptMove,
   frozenMoveRefusal,
   isForwardMoveTransition,
+  moveCount,
+  moveText,
   nowRfc3339,
   portableSubjectOfCopy,
   readIssueMove,
@@ -558,6 +561,28 @@ function moveResumeCommand(db: StoreDb, row: IssueMoveRecord): string {
     shellQuote(row.actor),
     "--operation-id",
     shellQuote(row.operationId),
+  ].join(" ");
+}
+
+function moveDiscardCommand(db: StoreDb, row: IssueMoveRecord): string {
+  const issue = db.prepare("select revision from issues where id = ?").get(row.sourceIssueId) as { revision?: unknown } | undefined;
+  const issueRevision = typeof issue?.revision === "number" ? issue.revision : 0;
+  const payload = JSON.stringify({ projectId: row.destinationProject, reason: row.reason });
+  return [
+    "mstar issue move",
+    "--id",
+    shellQuote(row.sourceIssueId ?? "<issue-id>"),
+    "--to-authority",
+    shellQuote(row.destinationAuthority),
+    "--payload",
+    shellQuote(payload),
+    "--expect",
+    String(issueRevision),
+    "--actor",
+    shellQuote(row.actor),
+    "--operation-id",
+    shellQuote(row.operationId),
+    "--discard",
   ].join(" ");
 }
 

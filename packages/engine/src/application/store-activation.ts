@@ -121,6 +121,7 @@ import {
   type BackupExecutionMeta,
   type BackupInspection,
   type BackupReceipt,
+  type LiveStoreMeta as LiveMeta,
   type RecoveryPointForeignKeyViolation,
 } from "../kernel/store-backup.js";
 import {
@@ -145,6 +146,8 @@ import {
   syncDirectoryEntry,
   tableNamesOn,
   StoreError,
+  type ExecutionAuthorityState,
+  type ExecutionMeta,
   type StoreContext,
   type StoreDb,
 } from "../kernel/store-db.js";

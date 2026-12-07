@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import type { GateResult, ValidationResult, Severity } from "../../kernel/core.js";
 import type { ActiveLifecycleBranch } from "./lifecycle-branches.js";
-import { checkoutRoot, gitProbeTimeoutMs, readMainWorktree, type MainWorktreeInfo } from "../../kernel/git-probe.js";
+import { checkoutRoot, gitProbeTimeoutMs, readMainWorktree, worktreeList, type MainWorktreeInfo } from "../../kernel/git-probe.js";
 import { resolveHarnessDir } from "../../kernel/path.js";
 import { deliveryBranchOf, validateIntegrationMergeLease, type WorkflowBranchAnchors, type WorkflowLifecycleType } from "../../kernel/contracts.js";
 

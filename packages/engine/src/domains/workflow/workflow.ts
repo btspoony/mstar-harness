@@ -31,6 +31,8 @@ import {
   isPlainObject,
   validateRowCoordination,
   validateSnapshotCoordination,
+  type RowValidationRoute,
+  type SnapshotCoordination,
 } from "../../kernel/coordination-primitives.js";
 import { canonicalizeNearestExisting, resolvePlanDir } from "../../kernel/path.js";
 import { canonicalRegisteredPlanPath, resolveRegisteredPlanFile } from "./plan-path.js";

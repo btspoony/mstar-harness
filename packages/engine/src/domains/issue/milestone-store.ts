@@ -7,6 +7,7 @@ import {
   TERMINAL_DISPOSITIONS,
   type Disposition,
   type MilestoneAdd,
+  type MilestoneIssueDTO,
   type MilestoneMutation,
   type MilestoneNamesRead,
   type MilestonePatch,
@@ -16,6 +17,7 @@ import {
   type ProjectMilestoneStatus,
   type StoreContext,
   type StoreDb,
+  type StoreReadQuery,
 } from "../../kernel/contracts.js";
 
 export {
@@ -371,4 +373,40 @@ export function readMilestoneNamesOn(db: StoreDb): MilestoneNamesRead {
     )
     .all() as Array<{ project_id: unknown; name: unknown }>;
   return { milestones: rows.map((row) => ({ projectId: String(row.project_id), name: String(row.name) })) };
+}
+
+/** Build a local-only milestone read query descriptor. */
+export function queryMilestonesLocal(projectId: string, milestoneId?: string): StoreReadQuery<MilestoneRead> {
+  return {
+    view: milestoneId ? "milestone-status" : "milestones",
+    needsProjection: false,
+    documents: "not-requested",
+    collaboration: { scope: { kind: "milestone", key: milestoneId === undefined ? projectId : `${projectId}:${milestoneId}` }, required: true, projectIds: [projectId] },
+    execution: "not-requested",
+    run: (sources) => {
+      if (sources.remote !== null) throw remoteModeUnavailable("queryMilestones");
+      if (sources.collaboration === null) {
+        throw new MilestoneError("store.not-active", "This milestone read requires the collaboration authority, which was not opened for this request.");
+      }
+      return { data: readMilestonesOn(sources.collaboration.db, projectId, milestoneId) };
+    },
+  };
+}
+
+/** Build a local-only milestone-names query descriptor. */
+export function queryMilestoneNamesLocal(): StoreReadQuery<MilestoneNamesRead> {
+  return {
+    view: "milestone-names",
+    needsProjection: false,
+    documents: "not-requested",
+    collaboration: { scope: { kind: "repository", key: "milestone-names:repository" }, required: true },
+    execution: "not-requested",
+    run: (sources) => {
+      if (sources.remote !== null) throw remoteModeUnavailable("queryMilestoneNames");
+      if (sources.collaboration === null) {
+        throw new MilestoneError("store.not-active", "This milestone read requires the collaboration authority, which was not opened for this request.");
+      }
+      return { data: readMilestoneNamesOn(sources.collaboration.db) };
+    },
+  };
 }

@@ -72,6 +72,7 @@ import { commitExecutionRegistration } from "../domains/workflow/execution-regis
 import {
   createExecutionWorkflow,
   bindExecutionSession,
+  initializeExecutionAuthority,
   parseExecutionToken,
   readExecutionPlan,
   readExecutionState,

@@ -526,7 +526,7 @@ describe("a confirmed result never records an identity on another run's create",
       const held = lease(db);
       const ctx = context({ runId: held.runId });
       // why: The row already points at LIN-1: an ingest associated it.
-      plan(db, ctx, "I-000958");
+      const planned = plan(db, ctx, "I-000958");
       recordResults(db, ctx, [{ localId: "I-000958", outcome: "confirmed", externalId: "LIN-1" }]);
       const applied = row(db, "I-000958")!;
 

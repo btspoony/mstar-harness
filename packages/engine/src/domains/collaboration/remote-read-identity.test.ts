@@ -21,6 +21,7 @@ import {
   currentProjectIdentity,
   openRemoteReadView,
   remoteProjectListItem,
+  remoteProjectList,
 } from "./collaboration-remote-read.js";
 import { initializeRemoteCacheStore } from "../../kernel/collaboration-store.js";
 import { completeSnapshot, createRemoteScope, positiveCheck, REMOTE_IDS, submission } from "../../remote-scope.fixture.js";

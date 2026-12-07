@@ -60,7 +60,7 @@ import { assertDetachedDeliveryCheckout } from "../../src/coordination.js";
 import { ACTIVATION_PROTOCOL_VERSION, ensureCollaborationAuthority, validateActivationAttestation, type ActivationAttestation } from "../../src/store-activation.js";
 import type { WorkflowEntry } from "../../src/status.js";
 import type { WorkflowSnapshot } from "../../src/workflow.js";
-import { deliveryBranchOf } from "../../src/workflow.js";
+import { deliveryBranchOf, deliveryEvidenceViolations, storedDeliveryEvidence } from "../../src/workflow.js";
 import { deliveryAnchors } from "../domains/workflow/coordination-transitions.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-execution-workflow-"));

@@ -11,7 +11,7 @@ import { appendOccurrence, captureIssue, computeIdentityKey, getIssue, IssueErro
 import { registerProject } from "../domains/collaboration/project.js";
 import { addMilestone, updateMilestone } from "./issue-use-cases.js";
 import { ensureCollaborationAuthority } from "./store-activation.js";
-import { initializeStore, type StoreContext, type StoreDb } from "../kernel/store-db.js";
+import { initializeStore, openStore, type StoreContext, type StoreDb } from "../kernel/store-db.js";
 
 const root = mkdtempSync(join(tmpdir(), "issue-move-"));
 const context: StoreContext = { harnessDir: join(root, ".mstar") };

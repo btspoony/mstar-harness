@@ -8,7 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { resolveCollaborationLocation } from "../kernel/collaboration-identity.js";
-import { initializeCollaborationStore, mintIssueRef, writeCollaborationBinding } from "../kernel/collaboration-store.js";
+import { initializeCollaborationStore, mintIssueRef, readCollaborationAuthority, writeCollaborationBinding } from "../kernel/collaboration-store.js";
 import { bindRemoteAuthority, ingestRemoteObservation, prepareRemoteAdoption, type RemoteMilestone, type RemoteSnapshot } from "../domains/collaboration/collaboration-remote.js";
 import { openRemoteReadView, setRemoteReadSampleGapForTest } from "../domains/collaboration/collaboration-remote-read.js";
 import { remoteObserveDocumentSchema } from "../domains/collaboration/remote-documents.js";
@@ -16,7 +16,7 @@ import { closeIssue, getIssue, listIssues, showIssue, type Disposition, type Sev
 import { MAX_DOCUMENT_BYTES } from "../kernel/documents.js";
 import { queryMilestones, queryMilestoneNames, type MilestoneRead } from "./issue-use-cases.js";
 import { assertPlanFindingsCurrent, findingsCleanupGate, observePlanFindings, readProjectBinding, registerProject as registerProjectIdentity } from "../domains/collaboration/project.js";
-import { refreshProjections } from "./projection.js";
+import { captureProjectionSources, refreshProjections } from "./projection.js";
 import { createExecutionWorkflow, readExecutionState, type ExecutionCaller } from "../domains/workflow/execution-store.js";
 import { executionInputHash, executionInputSelection } from "../domains/workflow/coordination.js";
 import { planFrontMatter } from "../plan-frontmatter.test-support.js";
@@ -43,6 +43,7 @@ import {
   type IterationListDTO,
   type ReadEnvelope,
   type WorkflowDTO,
+  type WorkflowListDTO,
 } from "./store-read.js";
 
 const ROOT = mkdtempSync(join(nodeOs.tmpdir(), "mstar-store-read-"));
@@ -140,6 +141,10 @@ function concurrentWriter(dbPath: string): StoreDb {
 function writeFile(path: string, content: string): void {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, content);
+}
+
+function op(operationId: string): { operationId: string; actor: string } {
+  return { operationId, actor: "project-manager" };
 }
 
 function writeDocument(harness: string, relative: string, content: string): void {

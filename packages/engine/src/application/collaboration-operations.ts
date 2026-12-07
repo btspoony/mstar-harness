@@ -3,11 +3,13 @@ import {
   remoteCompositeOperationId,
 } from "../kernel/composite-identity.js";
 import {
+  advanceCollaborationRevision,
   openCollaborationStore,
   withCatalogRelocationLaneHeld,
   withCollaborationWrite,
   withCollaborationWriteHeld,
   withRemoteCacheWriteHeld,
+  type CollaborationStamp,
   type CollaborationStoreHandle,
 } from "../kernel/collaboration-store.js";
 import {
@@ -28,8 +30,11 @@ import {
   type CollaborationEffectReceipt,
   type CompositeIntent,
   type CompositeKey,
+  type CompositeKind,
+  type CompositeReservation,
   type DeclineCause,
   type ExecutionContext,
+  type ExecutionToken,
   type ExecutionTransaction,
   type StoreContext,
   type StoreDb,
@@ -40,15 +45,20 @@ import { openStore } from "../kernel/store-db.js";
 import {
   assertActiveExecutionAuthority,
   assertCompositeIntentGeneration as assertIntentGeneration,
+  assertNoForeignCompositeReservation,
+  assertNoPendingCompositeForWorkflow,
+  assertNoPendingCompositeReservation,
   assertOperationId,
   assertSameCompositeIntent as assertSameIntent,
   compositeIntentConflict as intentConflict,
   compositeIntentOfRow as compositeIntentOf,
   confirmCompositeIntentIn,
   declinedReservationCause,
+  hasPreparedCompositeIntent,
   markDeclinedIn,
   readCompositeIntent as readIntent,
   recordedCompositeRefusal as recordedRefusal,
+  reserveCompositeIntent,
   runExecution as withExecutionTransaction,
   type StoredIntent,
 } from "../kernel/uow.js";

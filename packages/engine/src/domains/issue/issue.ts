@@ -46,6 +46,7 @@ import {
   MutationContext,
   OccurrenceColumns,
   OccurrenceInput,
+  ProviderIssueIdentity,
   ProviderOnlyIssue,
   SWITCHED_NOT_PRESENTED_SQL,
   TERMINAL_DISPOSITIONS,

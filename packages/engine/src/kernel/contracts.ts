@@ -22,6 +22,7 @@ import {
   type FindingsCleanupMode,
   type PlanPrepareConfig,
   type PlanProgress,
+  type RowCoordination,
   type RowValidationRoute,
   type SnapshotCoordination,
 } from "./coordination-primitives.js";
