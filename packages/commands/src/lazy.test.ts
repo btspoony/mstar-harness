@@ -32,14 +32,21 @@ async function routedIds(loaders: Readonly<Record<string, Loader>> = commandFami
   return { ids, failures };
 }
 
-/** see packages/commands/src/families/schema.ts (getSchemaCommandDefinitions) — compared both ways. */
-async function routingGaps(loaders: Readonly<Record<string, Loader>> = commandFamilyLoaders): Promise<{ unrouted: string[]; phantom: string[]; failures: string[] }> {
+/**
+ * see packages/commands/src/families/schema.ts (getSchemaCommandDefinitions) —
+ * routed ids PLUS the schema family's own ids, compared with the canonical ids
+ * in both directions: definitions.ts appends the schema family rather than
+ * loading it, so dropping that append must surface as unmatched ids.
+ */
+async function routingGaps(loaders: Readonly<Record<string, Loader>> = commandFamilyLoaders, schemaAppend = true): Promise<{ unrouted: string[]; phantom: string[]; failures: string[] }> {
   const routed = await routedIds(loaders);
-  const schemaIds = new Set(getSchemaCommandDefinitions(getCommandDefinitions()).map((definition) => definition.id));
-  const canonicalIds = new Set(getCommandDefinitions().map((definition) => definition.id));
+  const canonical = getCommandDefinitions();
+  const schemaIds = schemaAppend ? getSchemaCommandDefinitions(canonical).map((definition) => definition.id) : [];
+  const canonicalIds = new Set(canonical.map((definition) => definition.id));
+  const complete = new Set([...routed.ids, ...schemaIds]);
   return {
-    unrouted: [...canonicalIds].filter((id) => !routed.ids.has(id) && !schemaIds.has(id)),
-    phantom: [...routed.ids].filter((id) => !canonicalIds.has(id)),
+    unrouted: [...canonicalIds].filter((id) => !complete.has(id)),
+    phantom: [...complete].filter((id) => !canonicalIds.has(id)),
     failures: routed.failures,
   };
 }
@@ -58,8 +65,16 @@ describe("lazy family registry agrees with the canonical catalogue", () => {
     expect([...commandFamiliesFor("pr-review")].sort()).toEqual(["pr-review", "process"]);
   });
 
-  test("routed ids and the schema family's own ids cover the canonical ids, both ways", async () => {
+  test("routed ids plus the schema family's own ids equal the canonical ids, both ways", async () => {
     expect(await routingGaps()).toEqual({ unrouted: [], phantom: [], failures: [] });
+
+    // see packages/commands/src/definitions.ts (getCommandDefinitions): dropping
+    // the schema append leaves exactly the schema commands unmatched.
+    const schemaIds = getSchemaCommandDefinitions(getCommandDefinitions()).map((definition) => definition.id);
+    expect(schemaIds.length).toBeGreaterThan(0);
+    const withoutAppend = await routingGaps(commandFamilyLoaders, false);
+    expect([...withoutAppend.unrouted].sort()).toEqual([...schemaIds].sort());
+    expect(withoutAppend.phantom).toEqual([]);
   });
 
   test("a family missing from the routing is reported, not inferred away", async () => {

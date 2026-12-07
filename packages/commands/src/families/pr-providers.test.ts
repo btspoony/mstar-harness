@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 /**
@@ -12,9 +13,10 @@ import { join, resolve } from "node:path";
 const FAMILIES = resolve(import.meta.dir);
 
 function run(script: string): string {
-  const root = join(FAMILIES, ".tmp-provider-probe");
-  mkdirSync(root, { recursive: true });
-  const dir = mkdtempSync(join(root, "run-"));
+  // see packages/commands/src/families/pr-providers.test.ts (run): each case owns
+  // one atomically allocated root under the OS temp dir, and removes only that
+  // root — a sibling case (or a concurrent suite run) keeps its own fixture.
+  const dir = mkdtempSync(join(tmpdir(), "mstar-provider-probe-"));
   const entry = join(dir, "entry.ts");
   writeFileSync(entry, script, "utf8");
   try {
@@ -22,9 +24,7 @@ function run(script: string): string {
     expect(proc.exitCode, proc.stderr.toString()).toBe(0);
     return proc.stdout.toString().trim();
   } finally {
-    // see packages/commands/src/families/pr-providers.test.ts (run): no probe
-    // root survives a case, so a finished run leaves nothing behind.
-    rmSync(root, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
   }
 }
 
@@ -40,6 +40,24 @@ console.log(reviewPublisherFor("github") ? "present" : "missing", registeredRevi
     const out = run(`const pr = await import(${JSON.stringify(join(FAMILIES, "pr.ts"))});
 console.log(pr.reviewPublisherFor("github") ? "present" : "missing", pr.registeredReviewPublisherIds().includes("github"));`);
     expect(out).toBe("present true");
+  });
+
+  test("a concurrent case's probe root and a shared parent survive one case's cleanup", () => {
+    // see packages/commands/src/families/pr-providers.test.ts (run): a case owns
+    // one mkdtemp root, so two interleaved allocations never remove each other
+    // and no fixed shared parent directory is deleted.
+    const first = mkdtempSync(join(tmpdir(), "mstar-provider-probe-"));
+    const second = mkdtempSync(join(tmpdir(), "mstar-provider-probe-"));
+    const shared = join(first, "..");
+    try {
+      rmSync(first, { recursive: true, force: true });
+      // see packages/commands/src/families/pr-providers.test.ts (run): the sibling
+      // root is untouched, and the shared temp parent still holds it.
+      expect(readdirSync(second)).toEqual([]);
+      expect(readdirSync(shared).map((entry) => join(shared, entry))).toContain(second);
+    } finally {
+      rmSync(second, { recursive: true, force: true });
+    }
   });
 
   test("a custom github provider registered before the first merge-gate load is the one the gate runs", () => {

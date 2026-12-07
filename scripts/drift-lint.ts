@@ -887,10 +887,10 @@ export function buildEngineExportIndex(root: string): EngineExportIndex {
   return {
     union,
     forSubpath(subpath: string): ReadonlySet<string> {
-      // see packages/engine/package.json (exports) — a subpath no entry declares
-      // answers empty, and the retired root specifier answers with every entry's
-      // exports; `constructor` and other prototype keys are not subpaths.
-      if (subpath === "") return union;
+      // see packages/engine/package.json (exports) — the retired root specifier
+      // declares no entry, so an explicit import from it names nothing; the
+      // union serves the bare-symbol callout form (`engine `a``), which states
+      // no specifier. `constructor` and other prototype keys are not subpaths.
       if (!Object.hasOwn(ENGINE_SUBPATH_ENTRIES, subpath)) return NO_ENGINE_EXPORTS;
       const entry = ENGINE_SUBPATH_ENTRIES[subpath]!;
       let names = cache.get(subpath);
@@ -911,7 +911,9 @@ export type EngineNamedImport = Readonly<{ specifier: string; subpath: string; n
  * aliases (`Foo as Bar` names the imported `Foo`). */
 export function readEngineNamedImports(text: string): EngineNamedImport[] {
   const rows: EngineNamedImport[] = [];
-  for (const match of text.matchAll(/import\s+(?:type\s+)?\{([^}]*)\}\s*from\s*["']@mstar-harness\/engine(\/[^"']*)?["']/g)) {
+  // see packages/engine/package.json (exports) — the reader also takes the compact
+  // `import{…}from"…"` form a bundler emits, and a declaration-level `import type`.
+  for (const match of text.matchAll(/import\s*(?:type\s*)?\{([^}]*)\}\s*from\s*["']@mstar-harness\/engine(\/[^"']*)?["']/g)) {
     const suffix = match[2] ?? "";
     const subpath = suffix.replace(/^\//, "");
     for (const raw of match[1].split(",")) {

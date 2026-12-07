@@ -368,13 +368,24 @@ describe("engine named imports are validated against the entry they select", () 
     expect(unknownEngineImports('import { validateQcReport } from "@mstar-harness/engine/review-qc";', index)).toEqual([]);
   });
 
-  test("the retired root specifier is checked against every subpath's exports", () => {
-    expect(unknownEngineImports('import { validateQcReport } from "@mstar-harness/engine";', index)).toEqual([
-      { specifier: "@mstar-harness/engine", subpath: "", name: "validateQcReport" },
-    ]);
-    expect(unknownEngineImports('import { absentFromEveryEntry } from "@mstar-harness/engine";', index)).toEqual([
-      { specifier: "@mstar-harness/engine", subpath: "", name: "absentFromEveryEntry" },
-    ]);
+  test("an explicit import from the retired root specifier names nothing — even a name another entry exports", () => {
+    // see scripts/drift-lint.ts (EngineExportIndex) — the union serves only the
+    // bare-symbol callout form; a real import names a specifier.
+    const root = mkdtempSync(join(tmpdir(), "drift-root-import-"));
+    try {
+      // see scripts/drift-lint.ts (ENGINE_SUBPATH_ENTRIES) — the entry lives at
+      // its published source path, so the real index resolves it.
+      mkdirSync(join(root, "packages/engine/src/kernel"), { recursive: true });
+      writeFileSync(join(root, "packages/engine/src/kernel/index.ts"), "export const validateQcReport = 1;\n");
+      const built = buildEngineExportIndex(root);
+      expect([...built.union]).toEqual(["validateQcReport"]);
+      expect([...built.forSubpath("")]).toEqual([]);
+      expect(unknownEngineImports('import { validateQcReport } from "@mstar-harness/engine";', built)).toEqual([
+        { specifier: "@mstar-harness/engine", subpath: "", name: "validateQcReport" },
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   test("a declaration-level `import type` is validated like a value import", () => {
@@ -384,16 +395,25 @@ describe("engine named imports are validated against the entry they select", () 
     expect(unknownEngineImports('import type { validateQcReport } from "@mstar-harness/engine/review-qc";', index)).toEqual([]);
   });
 
+  test("the compact `import{…}from\"…\"` form is read, as a value or a type import", () => {
+    expect(readEngineNamedImports('import{validateQcReport}from"@mstar-harness/engine/review-qc";')).toEqual([
+      { specifier: "@mstar-harness/engine/review-qc", subpath: "review-qc", name: "validateQcReport" },
+    ]);
+    expect(unknownEngineImports('import type{validateQcReport}from"@mstar-harness/engine/lint";', index)).toEqual([
+      { specifier: "@mstar-harness/engine/lint", subpath: "lint", name: "validateQcReport" },
+    ]);
+  });
+
   test("a prototype-key subpath is unknown, not a thrown lookup", () => {
     const root = mkdtempSync(join(tmpdir(), "drift-subpath-key-"));
     try {
-      mkdirSync(join(root, "src/kernel"), { recursive: true });
-      writeFileSync(join(root, "src/kernel/index.ts"), "export const realExport = 1;\n");
+      mkdirSync(join(root, "packages/engine/src/kernel"), { recursive: true });
+      writeFileSync(join(root, "packages/engine/src/kernel/index.ts"), "export const realExport = 1;\n");
       const built = buildEngineExportIndex(root);
       expect([...built.forSubpath("constructor")]).toEqual([]);
-      // see scripts/drift-lint.ts (buildEngineExportIndex) — the root specifier
-      // answers with every entry's exports; an unknown one answers empty.
-      expect([...built.forSubpath("")]).toEqual([...built.union]);
+      // see scripts/drift-lint.ts (buildEngineExportIndex) — the retired root
+      // specifier and an unknown one both answer empty for an import.
+      expect([...built.forSubpath("")]).toEqual([]);
       expect(unknownEngineImports('import { whatever } from "@mstar-harness/engine/constructor";', built)).toEqual([
         { specifier: "@mstar-harness/engine/constructor", subpath: "constructor", name: "whatever" },
       ]);
