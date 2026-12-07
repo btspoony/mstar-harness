@@ -12,7 +12,7 @@
  */
 import { afterAll, describe, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -224,7 +224,7 @@ const report = await (async () => {
 
   let engineFromPackedRoot;
   try {
-    engineFromPackedRoot = { resolved: Bun.resolveSync("@mstar-harness/engine", plugin.path) };
+    engineFromPackedRoot = { resolved: Bun.resolveSync("@mstar-harness/engine/kernel", plugin.path) };
   } catch (error) {
     engineFromPackedRoot = { error: String(error).slice(0, 200) };
   }
@@ -456,7 +456,7 @@ const report = await (async () => {
 
   let engineFromPackedRoot;
   try {
-    engineFromPackedRoot = { resolved: Bun.resolveSync("@mstar-harness/engine", plugin.path) };
+    engineFromPackedRoot = { resolved: Bun.resolveSync("@mstar-harness/engine/kernel", plugin.path) };
   } catch (error) {
     engineFromPackedRoot = { error: String(error).slice(0, 200) };
   }
@@ -549,6 +549,19 @@ describe("@mstar-harness/omp bundle smoke", () => {
 });
 
 describe("@mstar-harness/omp packed artifact", () => {
+  test("engine presence probe detects a package with only a kernel export", () => {
+    const root = makeScratch("omp-engine-presence-");
+    const plugin = join(root, "plugin");
+    const engine = join(root, "node_modules", "@mstar-harness", "engine");
+    mkdirSync(plugin, { recursive: true });
+    expect(() => Bun.resolveSync("@mstar-harness/engine/kernel", makeScratch("omp-engine-absent-"))).toThrow();
+    mkdirSync(engine, { recursive: true });
+    writeFileSync(join(engine, "package.json"), JSON.stringify({ name: "@mstar-harness/engine", exports: { "./kernel": "./kernel.js" } }));
+    writeFileSync(join(engine, "kernel.js"), "export const present = true;\n");
+    expect(Bun.resolveSync("@mstar-harness/engine/kernel", plugin)).toBe(realpathSync(join(engine, "kernel.js")));
+    expect(() => Bun.resolveSync("@mstar-harness/engine", plugin)).toThrow();
+  });
+
   test(
     "npm pack tarball carries every omp convention-discovery surface",
     () => {
