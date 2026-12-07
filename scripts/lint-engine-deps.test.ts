@@ -195,13 +195,14 @@ describe("analyzeEngineDeps — layer rules and SCC detection", () => {
     );
   });
 
-  test("enforces application/issue transitive domain isolation", () => {
+  test("enforces application/issue transitive domain isolation and stops BFS at forbidden-domain boundary", () => {
     withTempRepo(
       {
         "packages/engine/src/kernel/uow.ts": "export const uow = 1;\n",
         "packages/engine/src/domains/issue/index.ts": 'import { uow } from "../../kernel/uow.js"; export const i = uow;\n',
         "packages/engine/src/domains/collaboration/index.ts": 'import { uow } from "../../kernel/uow.js"; export const c = uow;\n',
-        "packages/engine/src/domains/workflow/index.ts": "export const wf = 1;\n",
+        "packages/engine/src/domains/workflow/index.ts": 'import { inner } from "./inner.js"; export const wf = inner;\n',
+        "packages/engine/src/domains/workflow/inner.ts": "export const inner = 1;\n",
         "packages/engine/src/application/helper.ts": 'import { wf } from "../domains/workflow/index.js"; export const h = wf;\n',
         "packages/engine/src/application/issue.ts": [
           'import { i } from "../domains/issue/index.js";',
@@ -213,47 +214,79 @@ describe("analyzeEngineDeps — layer rules and SCC detection", () => {
       (root) => {
         const report = analyzeEngineDeps(root, { strict: false });
         expect(report.ok).toBe(false);
-        expect(
-          report.violations.some(
-            (v) =>
-              v.kind === "application-issue-forbidden-domain" &&
-              v.target === "domains/workflow/index.ts",
-          ),
-        ).toBe(true);
+        const forbidden = report.violations.filter((v) => v.kind === "application-issue-forbidden-domain");
+        expect(forbidden.map((v) => v.target)).toEqual(["domains/workflow/index.ts"]);
       },
     );
   });
 
-  test("staged mode passes clean kernel with legacy-flat SCCs and root-barrel imports, while strict mode fails", () => {
+  test("skips packages/engine/src in scanRootBarrelImports and tracks @mstar-harness/engine/src/audit", () => {
+    withTempRepo(
+      {
+        "packages/engine/src/kernel/bad.ts": 'import { x } from "@mstar-harness/engine"; export const y = x;\n',
+        "packages/commands/src/cmd.ts": 'import { scanSecrets } from "@mstar-harness/engine/src/audit"; export { scanSecrets };\n',
+        "packages/cli/src/main.ts": 'import { core } from "@mstar-harness/engine"; export { core };\n',
+      },
+      (root) => {
+        const staged = analyzeEngineDeps(root, { strict: false });
+        expect(staged.ok).toBe(false);
+        expect(staged.violations.filter((v) => v.kind === "self-package-import")).toHaveLength(1);
+        expect(staged.rootBarrelImports.map((r) => [r.file, r.specifier]).sort()).toEqual([
+          ["packages/cli/src/main.ts", "@mstar-harness/engine"],
+          ["packages/commands/src/cmd.ts", "@mstar-harness/engine/src/audit"],
+        ]);
+
+        const strict = analyzeEngineDeps(root, { strict: true });
+        expect(strict.violations.filter((v) => v.kind === "root-barrel-import")).toHaveLength(2);
+      },
+    );
+  });
+
+  test("staged mode rejects legacy-flat SCCs and non-bridge flat modules while allowing temporary entrypoints, pure bridges, and roles carve-out", () => {
     withTempRepo(
       {
         "packages/engine/src/kernel/core.ts": "export const core = 1;\n",
-        "packages/engine/src/kernel/path.ts": 'import { core } from "./core.js"; export const p = core;\n',
-        "packages/engine/src/legacy-a.ts": 'import { core } from "./kernel/core.js"; import { b } from "./legacy-b.js"; export const a = [core, b];\n',
-        "packages/engine/src/legacy-b.ts": 'import { a } from "./legacy-a.js"; export const b = a;\n',
-        "packages/cli/src/cmd.ts": [
-          'import { core } from "@mstar-harness/engine";',
-          'import { p } from "@mstar-harness/engine/kernel";',
-          "export const out = [core, p];",
-        ].join("\n"),
-        "scripts/tool.ts": 'const x = await import("@mstar-harness/engine"); export { x };\n',
-        "hooks/src/hook.ts": 'import { something } from "@mstar-harness/engine/issue"; export { something };\n',
+        "packages/engine/src/domains/lint/index.ts": 'export { ROLE_MAPPING } from "../../roles.js";\n',
+        "packages/engine/src/roles.ts": 'import type { core } from "./core.js"; export const ROLE_MAPPING: typeof core[] = [];\n',
+        "packages/engine/src/core.ts": 'export * from "./kernel/core.js";\n',
+        "packages/engine/src/index.ts": 'export * from "./core.js"; export * from "./roles.js";\n',
+        "packages/engine/src/recovery-intent.ts": "export const intent = 1;\n",
+        "packages/cli/src/cmd.ts": 'import { core } from "@mstar-harness/engine"; export { core };\n',
       },
       (root) => {
         const staged = analyzeEngineDeps(root, { strict: false });
         expect(staged.ok).toBe(true);
         expect(staged.violations).toEqual([]);
-        expect(staged.legacySccs).toEqual([["legacy-a.ts", "legacy-b.ts"]]);
-        expect(staged.rootBarrelImports.map((r) => r.file).sort()).toEqual([
-          "packages/cli/src/cmd.ts",
-          "scripts/tool.ts",
-        ]);
+        expect(staged.rootBarrelImports.map((r) => r.file)).toEqual(["packages/cli/src/cmd.ts"]);
 
         const strict = analyzeEngineDeps(root, { strict: true });
         expect(strict.ok).toBe(false);
-        expect(strict.violations.some((v) => v.kind === "scc-cycle")).toBe(true);
+        expect(strict.violations.some((v) => v.kind === "domain-to-legacy-import")).toBe(true);
         expect(strict.violations.some((v) => v.kind === "legacy-flat-module")).toBe(true);
-        expect(strict.violations.filter((v) => v.kind === "root-barrel-import")).toHaveLength(2);
+        expect(strict.violations.some((v) => v.kind === "root-barrel-import")).toBe(true);
+      },
+    );
+
+    withTempRepo(
+      {
+        "packages/engine/src/kernel/core.ts": "export const core = 1;\n",
+        "packages/engine/src/core.ts": 'export * from "./kernel/core.js";\n',
+        "packages/engine/src/stale-bridge.ts": 'export * from "./kernel/core.js";\n',
+        "packages/engine/src/legacy-a.ts": 'import { b } from "./legacy-b.js"; export const a = b;\n',
+        "packages/engine/src/legacy-b.ts": 'import { a } from "./legacy-a.js"; export const b = a;\n',
+        "packages/engine/src/index.ts": 'export * from "./core.js";\n',
+      },
+      (root) => {
+        const staged = analyzeEngineDeps(root, { strict: false });
+        expect(staged.ok).toBe(false);
+        expect(staged.legacySccs).toEqual([["legacy-a.ts", "legacy-b.ts"]]);
+        expect(staged.violations.some((v) => v.kind === "scc-cycle")).toBe(true);
+        expect(
+          staged.violations
+            .filter((v) => v.kind === "legacy-flat-module")
+            .map((v) => v.file)
+            .sort(),
+        ).toEqual(["legacy-a.ts", "legacy-b.ts", "stale-bridge.ts"]);
       },
     );
   });

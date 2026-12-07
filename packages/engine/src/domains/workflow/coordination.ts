@@ -1,0 +1,1185 @@
+/** see docs/specs/architecture/store-authority.md
+ * coordination.ts — the shared ACTIVE-route plan-operation surface.
+ *
+ * Pieces the ACTIVE execution authority (store.db) and the migration tooling
+ * share without an ESM cycle: the closed plan-operation union, Git proof
+ * machinery, execution-catalog pin family and evidence-area/path helpers.
+ * The coordinated-artifact replacement surface is retired; file `status` and
+ * `snapshot` kinds remain only for migration staging.
+ * The FILE execution route is retired: the coordinator session envelope, the
+ * file-route scope/read/mutate machinery and the Prepare show/amend/recover
+ * verbs were deleted. Their byte-witness envelope reader lives in
+ * `coordination-envelope.ts` for the migration side, and the coordinator
+ * binding is written by `execution-session.ts`.
+ */
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { type ValidationResult } from "../../kernel/core.js";
+import {
+  CoordinationError,
+  PERSIST_PAYLOAD_CONTRACTS,
+  canonicalTarget,
+  isNonEmptyString,
+  isPlainObject,
+  persistPayloadContracts,
+  type PlanProgress,
+  type PlanPrepareConfig,
+  type CompletionEvidence,
+  type DeliveryResultInput,
+} from "../../kernel/coordination-primitives.js";
+import {
+  gitIsAncestor,
+  gitObjectExists,
+  gitPatchId,
+  gitRead,
+  readMainWorktree,
+  type MainWorktreeInfo,
+} from "../../kernel/git-probe.js";
+import {
+  assertSafePathComponent,
+  canonicalizeNearestExisting,
+  resolveHarnessDir,
+  resolvePlanDir,
+  resolveProcessHarnessDir,
+  resolveSddDir,
+  resolveWorkflowDir,
+} from "../../kernel/path.js";
+import {
+  StoreError,
+  rowPlanIds,
+  type CoordinationRole,
+  type PlanCoordinationOperation,
+  type ResidualInput,
+  type WorkflowSnapshot,
+} from "../../kernel/contracts.js";
+
+import {
+  type IntentContext,
+  type RecoveryProblem,
+  type ResolutionSource,
+  type ResolutionWarning,
+  type RootResolution,
+  type TargetResolution,
+} from "../../kernel/recovery-intent.js";
+import {
+  gitProof,
+  deliveryDiverged,
+  deliveryUnresolved,
+  type EvidencePathRef,
+  type DeliveryAnchors,
+} from "./coordination-transitions.js";
+import { readGitInputPin, verifyGitInputPin, type GitInputPin } from "./git-input-pin.js";
+import {
+  DERIVED_PHASE_CODE,
+  consultDeliveryEvidence,
+  deliveryBranchOf,
+  readWorkflowSnapshot,
+  stableJson,
+} from "./workflow.js";
+
+export {
+  CoordinationError,
+  PERSIST_PAYLOAD_CONTRACTS,
+  gitIsAncestor,
+  gitObjectExists,
+  gitRead,
+  persistPayloadContracts,
+  resolveProcessHarnessDir,
+  type CoordinationRole,
+  type PlanCoordinationOperation,
+  type ResidualInput,
+};
+
+
+const SNAPSHOT_FILE = "snapshot.json";
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** see docs/specs/architecture/store-authority.md - `error.code` when the thrown value carries a POSIX errno string. */
+function errorCode(error: unknown): string | undefined {
+  if (error !== null && typeof error === "object" && "code" in error) {
+    const code = error.code;
+    return typeof code === "string" ? code : undefined;
+  }
+  return undefined;
+}
+
+function invalidInput(message: string, details: Record<string, unknown> = {}): CoordinationError {
+  return new CoordinationError("coordination.invalid-input", message, details);
+}
+
+/** The single mapping from a violated stored shape to the refusal vocabulary. */
+export function assertViolationFree(violations: readonly { code: string; message: string }[], what: string): void {
+  if (violations.length > 0) {
+    throw new CoordinationError("coordination.invalid-input", "Stored workflow is invalid. Inspect it with mstar status validate.", {
+      subject: what,
+      violations: violations.map((entry) => entry.code),
+      violation_messages: violations.map((entry) => entry.message),
+    });
+  }
+}
+
+function snapshotPathOf(harnessRoot: string, workflowId: string): string {
+  return join(resolveWorkflowDir(harnessRoot, { harnessDir: harnessRoot }), workflowId, SNAPSHOT_FILE);
+}
+
+/** see docs/specs/architecture/store-authority.md
+ * The canonical local store, pinned to `harnessRoot`. A remote/injected store
+ * cannot serve this surface: every caller resolves paths from the same
+ * FsStore path table, so a non-local store is refused rather than silently
+ * writing somewhere else.
+ */
+
+/* see docs/specs/architecture/store-authority.md - ------------------------------------------------------------------------ *
+ * § Process root
+ * ------------------------------------------------------------------------ */
+
+/** see docs/specs/architecture/store-authority.md - `true` when `child` is `parent` or lives below it (both canonical). */
+function isWithin(parent: string, child: string): boolean {
+  return child === parent || child.startsWith(parent.endsWith(sep) ? parent : `${parent}${sep}`);
+}
+
+// see packages/engine/src/kernel/path.ts — resolveProcessHarnessDir moved to kernel/path.ts and re-exported above
+
+/* see docs/specs/architecture/store-authority.md - ------------------------------------------------------------------------ *
+ * § Intent resolution (S2): trusted root, associated target
+ * ------------------------------------------------------------------------ */
+
+/** see docs/specs/architecture/store-authority.md
+ * The process-root probe WITHOUT the hard Git verdict. `resolveProcessHarnessDir`
+ * keeps refusing for callers that bring no root of their own; an engine
+ * operation that already holds a trusted root must not be invalidated by a
+ * Git fact it does not need (design R12/A24), so an unreadable main worktree is
+ * reported as `unavailable` here instead of becoming a refusal.
+ */
+function probeProcessRoot(cwd: string): { root: string | null; unavailable: string | null } {
+  try {
+    return { root: resolveProcessHarnessDir(cwd), unavailable: null };
+  } catch (error) {
+    if (error instanceof CoordinationError && error.code === "coordination.not-in-git") {
+      return { root: null, unavailable: error.message };
+    }
+    throw error;
+  }
+}
+
+/** The durable root association an entry already holds: the control harness root
+ * its own session envelope (or catalog binding) recorded. */
+export type RootAssociation = Readonly<{ root: string; source: string }>;
+
+/**
+ * Resolve the TRUSTED control root of one sparse intent, in source order:
+ *
+ * 1. `context.controlRoot` — a root the caller explicitly holds. It is
+ *    authoritative: it is never re-derived from Git, so a Git outage cannot
+ *    invalidate it and no nested harness is guessed (R12/A24).
+ * 2. `association` — the root the caller's identity already holds (its session
+ *    envelope). Also Git-independent, but cross-checked against the process
+ *    root when that probe answers: two durable statements that disagree are an
+ *    unresolved conflict, never a silent pick (§3.3).
+ * 3. The process probe from `context.cwd` — the only Git-dependent source, and
+ *    the only one that can answer "no root".
+ *
+ * A root is never guessed and no candidate list is used to choose one. A Git
+ * fact that cannot be read is a warning beside a resolved root, and an
+ * unresolved component (with every source tried) when no root was established.
+ */
+export function resolveIntentRoot(context: IntentContext, association?: RootAssociation): RootResolution {
+  const resolvedFrom: ResolutionSource[] = [];
+  const warnings: ResolutionWarning[] = [];
+  const cwd = resolve(context.cwd);
+  if (isNonEmptyString(context.controlRoot)) {
+    resolvedFrom.push({ path: "controlRoot", source: "intent.explicit" });
+    return {
+      ok: true,
+      root: canonicalizeNearestExisting(resolve(cwd, context.controlRoot)),
+      resolvedFrom,
+      warnings,
+    };
+  }
+  const associated =
+    association === undefined
+      ? null
+      : { root: canonicalizeNearestExisting(association.root), source: association.source };
+  if (associated !== null) resolvedFrom.push({ path: "controlRoot", source: associated.source });
+
+  const probe = probeProcessRoot(cwd);
+  if (probe.root !== null) {
+    const probed = canonicalizeNearestExisting(probe.root);
+    resolvedFrom.push({ path: "cwd", source: "harness.probe" });
+    if (associated === null) return { ok: true, root: probed, resolvedFrom, warnings };
+    if (probed !== associated.root) {
+      return {
+        ok: false,
+        resolvedFrom,
+        problem: {
+          component: "root",
+          path: "controlRoot",
+          code: "coordination.scope-mismatch",
+          sourcesTried: resolvedFrom.map((entry) => `${entry.path} (${entry.source})`),
+          currentFacts: [
+            `the durable association ${associated.source} names ${associated.root}`,
+            `the process root of ${cwd} is ${probed}`,
+          ],
+          needed: "which control root this intent belongs to",
+          withheldEffect:
+            "the addressed lifecycle effect - two durable root statements disagree, so nothing was read or written",
+          availableWork: [
+            "run the call from inside the recorded control root (or a checkout of it)",
+            "pass the trusted root explicitly (IntentContext.controlRoot) when the association is the intended one",
+          ],
+        },
+      };
+    }
+    return { ok: true, root: associated.root, resolvedFrom, warnings };
+  }
+  if (associated !== null) {
+    // see docs/specs/architecture/store-authority.md - The trusted root stands; an unreadable Git fact about the process
+    // association is reported, not promoted to a refusal (R12/A24). A probe
+    // that simply found no harness beside the association is not a warning —
+    // there is nothing to compare, exactly as before.
+    if (probe.unavailable !== null) {
+      warnings.push({
+        code: "coordination.git-unavailable",
+        path: "cwd",
+        message:
+          `the process root of ${cwd} could not be established (${probe.unavailable}); this call proceeds on the ` +
+          `trusted root ${associated.root} recorded by ${associated.source}`,
+      });
+    }
+    resolvedFrom.push({
+      path: "cwd",
+      source: probe.unavailable === null ? "harness.probe.absent" : "harness.probe.unavailable",
+    });
+    return { ok: true, root: associated.root, resolvedFrom, warnings };
+  }
+  const problem: RecoveryProblem = {
+    component: "root",
+    path: "controlRoot",
+    code: "coordination.harness-not-found",
+    sourcesTried: [...resolvedFrom.map((entry) => `${entry.path} (${entry.source})`), "cwd (harness probe)"],
+    currentFacts: [
+      probe.unavailable ?? `${cwd} holds no resolvable control harness`,
+      `${cwd} holds no durable root association for this call`,
+    ],
+    needed: "the control harness root this intent belongs to",
+    withheldEffect: "the addressed lifecycle effect - resolution stopped before any root, workflow or store was read",
+    availableWork: [
+      "pass the trusted control root explicitly (IntentContext.controlRoot)",
+      "run the call from inside the control harness's own main worktree",
+    ],
+  };
+  return { ok: false, resolvedFrom, problem };
+}
+
+/** One target selection: what the caller stated, or what its identity already holds. */
+export type TargetSelection = Readonly<{ workflowId?: string; planId?: string }>;
+
+/** see docs/specs/architecture/store-authority.md
+ * The workflow ids the TRUSTED root holds, in stable order — one listing of the
+ * root's own workflow directory plus a snapshot existence check per entry. This
+ * bounded read is the whole candidate set: no repository-wide scan and no
+ * "most recent" ordering, so resolution can only ever list what it read.
+ *
+ * It is walked ONLY when the intent names no target at all, where the list IS
+ * the answer (A22). A named target is validated against its own snapshot, so
+ * naming a workflow never reads — or depends on reading — the other ones.
+ */
+function workflowIdsAt(root: string): string[] {
+  const dir = resolveWorkflowDir(root, { harnessDir: root });
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && existsSync(join(dir, entry.name, SNAPSHOT_FILE)))
+    .map((entry) => entry.name)
+    .sort();
+}
+
+/** see docs/specs/architecture/store-authority.md
+ * The refusal of one unresolved TARGET component, in the standard shape: the
+ * withheld effect is always the addressed lifecycle effect, and the caller is
+ * told what is currently true and what to do next rather than handed a guess.
+ */
+function unresolvedTarget(input: {
+  code: RecoveryProblem["code"];
+  needed: string;
+  resolvedFrom: ResolutionSource[];
+  currentFacts: string[];
+  availableWork: string[];
+}): TargetResolution {
+  return {
+    ok: false,
+    resolvedFrom: input.resolvedFrom,
+    problem: {
+      component: "target",
+      path: "workflowId",
+      code: input.code,
+      sourcesTried: input.resolvedFrom.map((entry) => `${entry.path} (${entry.source})`),
+      currentFacts: input.currentFacts,
+      needed: input.needed,
+      withheldEffect:
+        "the addressed lifecycle effect - no target was guessed, so no workflow row, document or store was read for it",
+      availableWork: input.availableWork,
+    },
+  };
+}
+
+/**
+ * Resolve the ADDRESSED TARGET of one sparse intent against a trusted root, in
+ * source order: the explicit `selection`, then the durable `association` the
+ * caller's identity already holds (its session envelope or catalog link).
+ *
+ * A NAMED target is validated DIRECTLY against that one workflow's own
+ * snapshot document, so resolving it reads only the addressed workflow and can
+ * never depend on the root's other workflows. Only when neither source names a
+ * workflow is the root's own workflow directory listed — and then the listing
+ * is not a choice but the answer handed back: the candidate identities the
+ * caller must select between. Resolution never picks the sole/most-recent
+ * workflow without an association (contract § One resolver path, A22). A
+ * selector the root does not hold — or a `planId` that is not a row of the
+ * addressed workflow — is the same kind of unresolved component, reported from
+ * the addressed workflow's own facts, never a silent fallback.
+ */
+export function resolveIntentTarget(input: {
+  root: string;
+  selection?: TargetSelection;
+  association?: TargetSelection;
+}): TargetResolution {
+  const root = canonicalizeNearestExisting(input.root);
+  const explicit = isNonEmptyString(input.selection?.workflowId) ? input.selection.workflowId : undefined;
+  const associated = isNonEmptyString(input.association?.workflowId) ? input.association.workflowId : undefined;
+  const workflowId = explicit ?? associated;
+
+  if (workflowId === undefined) {
+    // see docs/specs/architecture/store-authority.md - Nothing names a workflow: the root's own candidate identities are the
+    // whole answer, listed for the caller to select between (never chosen from).
+    const listed: ResolutionSource = { path: "workflowId", source: "workflows.dir" };
+    const candidates = workflowIdsAt(root);
+    return unresolvedTarget({
+      code: "coordination.invalid-input",
+      needed: "which workflow this intent addresses",
+      resolvedFrom: [listed],
+      currentFacts:
+        candidates.length === 0
+          ? [`${root} holds no workflow`]
+          : candidates.map((id) => `workflow ${id} exists at ${root}`),
+      availableWork: [
+        ...(candidates.length === 0 ? ["register or select the work this intent addresses"] : []),
+        ...candidates.map((id) => `address workflow ${id} explicitly`),
+      ],
+    });
+  }
+
+  const source: ResolutionSource =
+    explicit !== undefined
+      ? { path: "workflowId", source: "intent.explicit" }
+      : { path: "workflowId", source: "target.association" };
+  const resolvedFrom: ResolutionSource[] = [source];
+  const id = safePlanId(workflowId, "workflowId");
+  // see docs/specs/architecture/store-authority.md - The addressed workflow's own snapshot is the only existence fact needed:
+  // one bounded check of the named workflow, never a listing of its siblings.
+  const snapshotFile = snapshotPathOf(root, id);
+  if (!existsSync(snapshotFile)) {
+    return unresolvedTarget({
+      code: "coordination.workflow-not-found",
+      needed: `the addressed workflow ${id}`,
+      resolvedFrom,
+      currentFacts: [`${root} holds no workflow ${id}`],
+      availableWork: ["address a workflow this control root holds", "register or select the work this intent addresses"],
+    });
+  }
+
+  const explicitPlan = isNonEmptyString(input.selection?.planId) ? input.selection.planId : undefined;
+  const associatedPlan = isNonEmptyString(input.association?.planId) ? input.association.planId : undefined;
+  const planId = explicitPlan ?? associatedPlan;
+  if (planId === undefined) return { ok: true, workflowId: id, resolvedFrom };
+  const plan = safePlanId(planId, "planId");
+  resolvedFrom.push({ path: "planId", source: explicitPlan !== undefined ? "intent.explicit" : "target.association" });
+  // see docs/specs/architecture/store-authority.md - The addressed workflow's own row set is the bounded fact read that confirms
+  // the plan id: one snapshot, never a scan of other workflows.
+  const snapshot = readSnapshot(dirname(snapshotFile));
+  if (!snapshot.plans.some((row) => rowPlanIds(row).includes(plan))) {
+    return unresolvedTarget({
+      code: "coordination.plan-not-found",
+      needed: `the addressed plan ${plan} of workflow ${id}`,
+      resolvedFrom,
+      currentFacts: [`workflow ${id} exists at ${root}`, `workflow ${id} holds no plan row ${plan}`],
+      availableWork: [`address a plan row of workflow ${id}`],
+    });
+  }
+  return { ok: true, workflowId: id, planId: plan, resolvedFrom };
+}
+
+/** see docs/specs/architecture/store-authority.md - `true` when `planId` is safe to use as a single path component. */
+function safePlanId(planId: string, where: string): string {
+  try {
+    assertSafePathComponent(planId, where);
+  } catch (error) {
+    throw invalidInput("The supplied path component is unsafe. Correct the caller input and inspect the target workflow with mstar status validate.", {
+      plan_id: planId, where, cause: errorMessage(error),
+    });
+  }
+  return planId;
+}
+
+/** see docs/specs/architecture/store-authority.md - The canonical snapshot payload, for the callers that need no phase fact. */
+function readSnapshot(dir: string): WorkflowSnapshot {
+  return readSnapshotWithPhase(dir).snapshot;
+}
+
+/** see docs/specs/architecture/store-authority.md
+ * The canonical snapshot read plus the ONE phase fact a consumer cannot
+ * re-derive from the payload alone: whether the label it carries was DERIVED by
+ * the reader (`deriveLifecyclePhase`, E06a/R3) rather than declared by the
+ * document. The reader reports that through its own diagnostic, so a caller
+ * that must persist the repair knows the label was absent without duplicating
+ * the derivation rule.
+ */
+function readSnapshotWithPhase(dir: string): { snapshot: WorkflowSnapshot; phaseDerived: boolean } {
+  const snapshotPath = join(dir, SNAPSHOT_FILE);
+  if (!existsSync(snapshotPath)) {
+    throw new CoordinationError("coordination.workflow-not-found", "Workflow snapshot was not found. Inspect the harness with mstar status validate.", {
+      path: snapshotPath,
+    });
+  }
+  try {
+    const read = readWorkflowSnapshot(dir);
+    return { snapshot: read.snapshot, phaseDerived: read.diagnostics.some((entry) => entry.code === DERIVED_PHASE_CODE) };
+  } catch (error) {
+    // see docs/specs/architecture/store-authority.md - The authority verdict is the store's own typed refusal — an ACTIVE
+    // execution authority retires this file reader, and an unreadable store
+    // cannot be re-read. Relabelling it `coordination.store` would drop the
+    // actual cause (contract: a capability failure reports its own code), so it
+    // is re-thrown verbatim; only a genuinely unusable document is wrapped.
+    if (error instanceof StoreError) throw error;
+    throw new CoordinationError(
+      "coordination.store",
+      "Workflow snapshot is unreadable or invalid. Inspect the harness with mstar status validate.",
+      { path: snapshotPath, cause: errorMessage(error) },
+    );
+  }
+}
+
+/** Stable refusal code for a frozen Git input the checkout no longer proves. */
+export const EXECUTION_PIN_CONFLICT_CODE = "execution.input-pin-conflict";
+
+/** Raised when a frozen Git input cannot be proven before a consumer uses it. */
+export class ExecutionPinConflictError extends Error {
+  readonly code = EXECUTION_PIN_CONFLICT_CODE;
+  readonly details: Record<string, unknown>;
+
+  constructor(message: string, details: Record<string, unknown> = {}) {
+    super(`[${EXECUTION_PIN_CONFLICT_CODE}] ${message}`);
+    this.name = "ExecutionPinConflictError";
+    this.details = details;
+  }
+}
+
+/** The frozen Git input a stored `input_pin_json` column holds, or `null`. */
+export function readExecutionInputPin(json: string | null | undefined): GitInputPin | null {
+  return readGitInputPin(json);
+}
+
+/**
+ * Refuse when the checkout no longer proves a frozen input: the commit must be
+ * available and every input must still hash to its recorded SHA-256 at that
+ * commit. Consumers call this before they use the input; the working tree is
+ * never consulted, so an edited document or a later commit keeps a valid pin
+ * valid.
+ */
+export function assertExecutionInputPin(root: string, pin: GitInputPin): void {
+  const check = verifyGitInputPin(root, pin);
+  if (check.state === "ok") return;
+  const detail = check.state === "commit-unavailable"
+    ? `frozen commit ${check.commit} is not available in this checkout; fetch the commit or restore its objects before consuming the input`
+    : `frozen bytes changed (${check.changed.join(", ") || "none"}) or disappeared (${check.missing.join(", ") || "none"}) since the pin was taken`;
+  throw new ExecutionPinConflictError(`the frozen Git input cannot be proven at ${root}: ${detail}`, {
+    root,
+    pin,
+    check,
+  });
+}
+
+const FROZEN_ROW_FIELDS: readonly string[] = ["id", "plan_id", "title", "file"];
+const FROZEN_METADATA_FIELDS: readonly string[] = ["primary_spec", "spec_refs", "iteration_compass", "iteration_refs"];
+
+/**
+ * The frozen execution-input selection one plan row carries (contract §1):
+ * `plan_id` plus the row's id/title/file and its metadata document references,
+ * and nothing else. This is the single definition of the selection: the DB
+ * authority of the execution store seals exactly this object as a plan's
+ * `execution_inputs.input_json`, so the stored selection and the hash below can
+ * never describe different bytes.
+ */
+export function executionInputSelection(row: unknown, planId: string): Record<string, unknown> {
+  const selection: Record<string, unknown> = { plan_id: planId };
+  if (isPlainObject(row)) {
+    const metadata = isPlainObject(row.metadata) ? row.metadata : {};
+    for (const key of FROZEN_ROW_FIELDS) {
+      if (row[key] !== undefined) selection[key] = row[key];
+    }
+    for (const key of FROZEN_METADATA_FIELDS) {
+      if (metadata[key] !== undefined) selection[key] = metadata[key];
+    }
+  }
+  return selection;
+}
+
+/**
+ * The selection half of the frozen execution input: sha256 over the selected
+ * row fields and document references only. `status`, `progress`, task/QC/acceptance
+ * fields, leases and track branches are execution authority and deliberately not
+ * hashed, so reporting progress never invalidates the selection. Git blob bytes
+ * are pinned separately by `GitInputPin`.
+ */
+export function executionInputHash(row: unknown, planId: string): string {
+  return createHash("sha256").update(stableJson(executionInputSelection(row, planId)), "utf8").digest("hex");
+}
+
+/* see docs/specs/architecture/store-authority.md - ------------------------------------------------------------------------ *
+ * § Plan-area evidence checks (shared with the ACTIVE route)
+ * ------------------------------------------------------------------------ */
+
+/**
+ * §D the two areas a plan's own evidence may live in: `{PLAN_DIR}` and
+ * `{SDD_DIR}/<plan-id>`, derived from the harness configuration and plan identity.
+ */
+export function planAreaRoots(harnessRoot: string, planId: string): string[] {
+  return [
+    canonicalizeNearestExisting(resolvePlanDir(harnessRoot)),
+    canonicalizeNearestExisting(resolveSddDir(harnessRoot, planId)),
+  ];
+}
+
+/**
+ * Absolute, existing evidence inside one plan's own plan/SDD area. Both
+ * transports derive their areas from the addressed plan and harness layout.
+ *
+ * Each submitted value arrives with the payload field that carried it, so a
+ * refusal names the member to correct instead of leaving the caller to guess
+ * which of `qc.reports[]` / `qc.consolidated` / `acceptance.report` / `evidence_paths[]`
+ * is wrong. The offending field, its value and the allowed roots are carried in
+ * the details AND repeated in the message, because a caller reads the message
+ * first. The message advertises no command (Rule #341 class 4 forbids a command
+ * inside a message carrying runtime values); the transports' recovery channel
+ * names the verb that inspects the plan scope.
+ */
+export function assertEvidenceInsidePlanArea(roots: readonly string[], refs: readonly EvidencePathRef[]): void {
+  const allowed = roots.join(" or ");
+  for (const { field, path } of refs) {
+    const details = { field, value: path, allowed: roots };
+    if (!isAbsolute(path)) {
+      // reachability: manual — the message must name the runtime field, its value and the runtime roots, so no statically provable command can live in it; the transport recovery channel names plan show
+      throw invalidInput(
+        `Evidence value in ${field} is not an absolute path: ${JSON.stringify(path)}; evidence must be an absolute path inside ${allowed}`,
+        details,
+      );
+    }
+    const abs = canonicalizeNearestExisting(path);
+    if (!roots.some((root) => isWithin(root, abs))) {
+      // reachability: manual — the message must name the runtime field, its value and the runtime roots, so no statically provable command can live in it; the transport recovery channel names plan show
+      throw new CoordinationError(
+        "coordination.path-mismatch",
+        `Evidence value in ${field} is outside the plan area: ${JSON.stringify(abs)}; evidence must be an absolute path inside ${allowed}`,
+        { ...details, value: abs },
+      );
+    }
+    if (!existsSync(abs)) {
+      // reachability: manual — the message must name the runtime field, its value and the runtime roots, so no statically provable command can live in it; the transport recovery channel names plan show
+      throw new CoordinationError(
+        "coordination.invalid-input",
+        `Evidence value in ${field} does not exist: ${JSON.stringify(abs)}; record the evidence inside ${allowed} first`,
+        { ...details, value: abs },
+      );
+    }
+  }
+}
+
+/** see docs/specs/architecture/store-authority.md - A full Git object id (40- or 64-hex); abbreviations are never expanded. */
+const GIT_OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+/** see docs/specs/architecture/store-authority.md - In-flight Git operations: a checkout holding one is never proof. */
+const UNFINISHED_GIT_OPERATIONS: ReadonlyArray<readonly [string, string]> = [
+  ["MERGE_HEAD", "merge"],
+  ["CHERRY_PICK_HEAD", "cherry-pick"],
+  ["REVERT_HEAD", "revert"],
+  ["rebase-merge", "rebase"],
+  ["rebase-apply", "rebase"],
+];
+
+export type GitCheckout = { head: string; clean: boolean; operation: string | undefined };
+
+// see packages/engine/src/kernel/git-probe.ts — gitPipe/gitRead/gitObjectExists/gitIsAncestor/gitPatchId moved to kernel/git-probe.ts
+
+/** see docs/specs/architecture/store-authority.md - `undefined` when `path` is not a readable Git worktree. */
+function gitCheckout(path: string): GitCheckout | undefined {
+  const head = gitRead(path, ["rev-parse", "HEAD"]);
+  if (head === undefined || !GIT_OBJECT_ID.test(head)) return undefined;
+  const dirty = gitRead(path, ["status", "--porcelain"]);
+  if (dirty === undefined) return undefined;
+  let operation: string | undefined;
+  for (const [marker, label] of UNFINISHED_GIT_OPERATIONS) {
+    const markerPath = gitRead(path, ["rev-parse", "--git-path", marker]);
+    if (markerPath !== undefined && markerPath.length > 0 && existsSync(resolve(path, markerPath))) {
+      operation = label;
+      break;
+    }
+  }
+  return { head, clean: dirty.length === 0, operation };
+}
+
+/** Current Git identity, not a seal of repository or document bytes. */
+export type GitProofWitness = Readonly<{
+  repository: string;
+  refusal: "coordination.git-proof" | "coordination.delivery-diverged";
+  gitDir: string;
+  commonDir: string;
+  gitIdentity: readonly [number, number];
+  commonIdentity: readonly [number, number];
+  head: string;
+  ref: string | null;
+}>;
+
+function gitDirectoryIdentity(path: string): readonly [number, number] {
+  const stat = statSync(path);
+  return [Number(stat.dev), Number(stat.ino)];
+}
+
+function currentGitHead(gitDir: string, commonDir: string): { head: string; ref: string | null } {
+  const head = readFileSync(join(gitDir, "HEAD"), "utf8").trim();
+  if (!head.startsWith("ref: ")) return { head, ref: null };
+  const ref = head.slice(5);
+  for (const root of [gitDir, commonDir]) {
+    const path = join(root, ref);
+    if (existsSync(path)) return { head: readFileSync(path, "utf8").trim(), ref };
+  }
+  const packed = join(commonDir, "packed-refs");
+  const entry = existsSync(packed)
+    ? readFileSync(packed, "utf8").split("\n").find((line) => line.split(" ")[1] === ref)
+    : undefined;
+  return { head: entry?.split(" ")[0] ?? "", ref };
+}
+
+/** Capture identity before SQLite ownership; no document contents are retained. */
+export function captureGitProofWitness(
+  cwd: string,
+  refusal: GitProofWitness["refusal"] = "coordination.git-proof",
+): GitProofWitness {
+  const repository = canonicalTarget(resolve(cwd));
+  const gitDir = gitRead(repository, ["rev-parse", "--absolute-git-dir"]);
+  const common = gitRead(repository, ["rev-parse", "--git-common-dir"]);
+  const head = gitRead(repository, ["rev-parse", "HEAD"]);
+  if (gitDir === undefined || common === undefined || head === undefined) {
+    throw new CoordinationError(refusal, "Cannot read the Git checkout. Inspect registered scope with mstar plan show. Pass the plan id registered in the workflow row.", { repository });
+  }
+  const commonDir = canonicalTarget(resolve(repository, common));
+  const current = currentGitHead(gitDir, commonDir);
+  if (current.head !== head) {
+    throw new CoordinationError(refusal, "Git HEAD changed between reads. Inspect registered scope with mstar plan show. Pass the plan id registered in the workflow row.", { repository, expected: head, actual: current.head });
+  }
+  return {
+    repository, refusal, gitDir, commonDir,
+    gitIdentity: gitDirectoryIdentity(gitDir),
+    commonIdentity: gitDirectoryIdentity(commonDir),
+    head, ref: current.ref,
+  };
+}
+
+/** Verify checkout identity, branch, HEAD and unfinished operations, never file hashes. */
+export function revalidateGitProofWitness(witness: GitProofWitness): void {
+  let current: ReturnType<typeof currentGitHead>;
+  try {
+    const routing = gitRead(witness.repository, [
+      "--no-optional-locks", "rev-parse", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir",
+    ])?.split("\n");
+    if (routing?.length !== 2 ||
+        canonicalTarget(routing[0]!) !== canonicalTarget(witness.gitDir) ||
+        canonicalTarget(routing[1]!) !== witness.commonDir) {
+      throw new CoordinationError(
+        witness.refusal,
+        "Git checkout routing changed. Inspect source registration with mstar plan show. Pass the plan id registered in the workflow row.",
+        { repository: witness.repository },
+      );
+    }
+    const gitIdentity = gitDirectoryIdentity(witness.gitDir);
+    const commonIdentity = gitDirectoryIdentity(witness.commonDir);
+    current = currentGitHead(witness.gitDir, witness.commonDir);
+    if (
+      gitIdentity[0] === witness.gitIdentity[0] && gitIdentity[1] === witness.gitIdentity[1] &&
+      commonIdentity[0] === witness.commonIdentity[0] && commonIdentity[1] === witness.commonIdentity[1] &&
+      current.ref === witness.ref && current.head === witness.head &&
+      gitRead(witness.repository, ["--no-optional-locks", "status", "--porcelain"]) === "" &&
+      !UNFINISHED_GIT_OPERATIONS.some(([marker]) =>
+        existsSync(join(witness.gitDir, marker)) || existsSync(join(witness.commonDir, marker)))
+    ) return;
+  } catch (error) {
+    if (error instanceof CoordinationError) throw error;
+    throw new CoordinationError(witness.refusal, "Cannot re-read Git identity. Inspect source registration with mstar plan show. Pass the plan id registered in the workflow row.", { repository: witness.repository });
+  }
+  throw new CoordinationError(
+    witness.refusal,
+    "Git checkout identity, branch, HEAD, cleanliness, or operation state changed. Inspect source registration with mstar plan show. Pass the plan id registered in the workflow row.",
+    { repository: witness.repository, expected: witness.head, actual: current.head },
+  );
+}
+
+
+
+/**
+ * Feature-side proof (spec §D): the pinned commit is what the recorded plan
+ * worktree has checked out, the worktree is clean, and no Git operation is
+ * half-finished. Required at handoff, accept and integration-start. The
+ * worktree is the persisted plan scope — never an evidence field — so both
+ * transports hand this rule the scope their own authority records. A null pin
+ * means the caller derives the source commit FROM this checkout and skips the
+ * comparison; the returned checkout is that observation either way.
+ */
+export function assertFeatureCheckout(worktreePath: string, sourceSha: string | null, what: string, planId: string): GitCheckout {
+  const checkout = gitCheckout(worktreePath);
+  if (checkout === undefined) {
+    throw new CoordinationError(
+      "coordination.not-in-git",
+      "The recorded plan worktree is not a readable Git worktree. Its registered scope is available with mstar plan show. Pass the plan id registered in the workflow row.",
+      { plan_id: planId, worktree_path: worktreePath },
+    );
+  }
+  if (checkout.operation !== undefined) {
+    throw gitProof(
+      "The plan worktree has an unfinished Git operation. Restore the recorded plan worktree, finish or abort its Git operation, then retry.",
+      { plan_id: planId, operation: checkout.operation },
+    );
+  }
+  if (!checkout.clean) {
+    throw gitProof("The plan worktree has uncommitted changes. Restore the recorded plan worktree to a clean state before retrying.", {
+      plan_id: planId,
+      head: checkout.head,
+    });
+  }
+  if (sourceSha !== null && checkout.head !== sourceSha) {
+    throw gitProof(
+      "The plan worktree HEAD does not match the pinned source. Restore the pinned commit before retrying.",
+      { plan_id: planId, expected: sourceSha, actual: checkout.head },
+    );
+  }
+  return checkout;
+}
+
+/* see docs/specs/architecture/store-authority.md - ------------------------------------------------------------------------ *
+ * §4f the delivery merge proof — run once, by the terminal close
+ * ------------------------------------------------------------------------ */
+
+/** see docs/specs/architecture/store-authority.md
+ * The commit a branch names in one checkout. The TARGET side is resolved
+ * remote-first: a provider merge lands in the remote, and `git fetch` advances
+ * `refs/remotes/origin/<branch>` without touching a stale local head, so a
+ * local-first order would keep refusing after the very recovery the refusal
+ * names. The DELIVERY branch stays local-first: its tip is what the plan's own
+ * checkout works on. A branch with neither ref is unresolved — a delivery
+ * branch deleted at merge time is exactly the case the recorded provider
+ * commit exists for.
+ */
+function deliveryRef(cwd: string, branch: string, remoteFirst: boolean): string | undefined {
+  // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
+  // §4f — callers hand the ALREADY-normalized branch name: both close routes
+  // strip the qualified `refs/heads/<name>` / `refs/remotes/origin/<name>`
+  // record form exactly once. Stripping here too would turn a legitimate
+  // nested branch name (`refs/heads/refs/heads/x` names the branch literally
+  // called `refs/heads/x`) into the unrelated short branch `x`, and a merge
+  // into that branch would satisfy the proof without ever reaching the
+  // recorded target.
+  const local = `refs/heads/${branch}`;
+  const remote = `refs/remotes/origin/${branch}`;
+  for (const ref of remoteFirst ? [remote, local] : [local, remote]) {
+    const sha = gitRead(cwd, ["rev-parse", "--verify", "--quiet", ref]);
+    if (sha !== undefined && sha !== "") return sha;
+  }
+  return undefined;
+}
+
+/**
+ * §4f the completion evidence rule the terminal close runs: the pure
+ * consultation (`consultDeliveryEvidence`) plus, for a `development` delivery,
+ * the merge proof read from local Git. The read-only Phase-6 gate reads the
+ * stored terminal facts instead, so the proof belongs to the close, once —
+ * routine cleanup of the checkout it used cannot turn a passing lifecycle into
+ * a refusal.
+ *
+ * The proof runs only after the pure rule accepted the evidence, and it reads
+ * the repository one of the plan rows' own recorded checkouts belongs to:
+ *
+ * 1. the target anchor is the fetched `refs/remotes/origin/<branch.target>`,
+ *    else the local `refs/heads/<branch.target>` — remote-first, because a
+ *    provider merge lands there and `git fetch` advances it while a local head
+ *    may stay stale;
+ * 2. an ancestor delivery branch tip (`branch.work`, local ref first) proves a
+ *    merge commit or fast-forward;
+ * 3. otherwise every commit in `fork..tip` patch-equivalent upstream
+ *    (`git cherry <target> <tip>` all `-`) proves a rebase, or a squash of one
+ *    delivery commit, with no recorded value — but only while `<target>..<tip>`
+ *    holds no merge commit, which `git cherry` never reports;
+ * 4. otherwise a recorded `delivery.merge.commit` proves a squash when it exists
+ *    as a commit, is an ancestor of the target, AND carries the delivery's own
+ *    diff: `git patch-id --stable` of `<commit>^..<commit>` equals that of
+ *    `fork..tip` (`fork` = `git merge-base <target> <tip>`).
+ *
+ * Reachability alone is NOT proof. The fork point of an unmerged delivery is an
+ * ancestor of the target too, so "some ancestor was recorded" is exactly the
+ * unverifiable attestation this rule replaced.
+ *
+ * Anything else is refused with the cause and a recovery; the engine never
+ * queries a provider. A checkout with neither target ref, a delivery branch with
+ * no surviving ref, or a squash commit that was never fetched is therefore a
+ * refusal, never a pass — while a stale LOCAL target head is not, because the
+ * fetched remote ref is read first.
+ */
+export function verifyDeliveryEvidence(snapshot: WorkflowSnapshot): ValidationResult[] {
+  const violations = consultDeliveryEvidence(snapshot);
+  if (violations.length > 0) return violations;
+  // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f —
+  // a `development` plan proves its delivery branch reached the target; an
+  // iteration proves the chain top of its delivery line reached the target.
+  if (snapshot.type === "plan") {
+    return snapshot.delivery_kind === "development" ? deliveryMergeViolations(snapshot) : [];
+  }
+  return snapshot.type === "iteration" ? iterationDeliveryViolations(snapshot) : [];
+}
+
+function mergeUnproven(message: string, fix: string): ValidationResult[] {
+  return [{ ok: false, severity: "high", code: "PHASE6_DELIVERY_MERGE_UNPROVEN", message, fix }];
+}
+
+// see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f
+/**
+ * The one place that turns recorded rows into the checkout and the resolved
+ * target commit a delivery proof reads. Every route shares it, so the plan and
+ * iteration proofs can never disagree about where they look:
+ *
+ * - the recorded checkouts are the plan rows' own `metadata.worktree_path`,
+ *   with `extraCheckouts` ahead of them (the iteration route leads with its
+ *   recorded integration checkout — see
+ *   skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f);
+ * - the target ref is resolved remote-first inside each of them, because a
+ *   provider merge lands in the remote (see `deliveryRef`);
+ * - a recorded checkout repointed at a different clone, where neither ref
+ *   exists, is not the authority: the first one that resolves the target ref
+ *   is, and the first readable one is only the fallback that names the refusal.
+ *
+ * `wording` is the route's own vocabulary, so each refusal names a recovery its
+ * lifecycle can actually perform (an iteration can record no delivery payload).
+ */
+function deliveryCheckoutOf(
+  snapshot: WorkflowSnapshot,
+  workflowId: string,
+  deliveryBranch: string,
+  targetBranch: string,
+  wording: DeliveryProofWording,
+  extraCheckouts: readonly string[] = [],
+): { checkout: string; target: string } | { violations: ValidationResult[] } {
+  const recorded = (snapshot.plans ?? [])
+    .map((row) => (isPlainObject(row.metadata) ? row.metadata.worktree_path : undefined))
+    .filter((path): path is string => isNonEmptyString(path));
+  const candidates = [...extraCheckouts, ...recorded].filter(isAbsolute);
+  const readable = candidates.filter((path) => existsSync(path));
+  if (readable.length === 0) {
+    return {
+      violations: mergeUnproven(
+        candidates.length === 0
+          ? `Workflow '${workflowId}' records no ${wording.checkout}, so the delivery merge cannot be proven: ${deliveryBranch} must be contained in ${targetBranch} in a recorded checkout`
+          : `Workflow '${workflowId}' records checkout(s) ${candidates.join(", ")}, none of which is a readable checkout, so the delivery merge cannot be proven`,
+        candidates.length === 0
+          ? `Create a checkout of ${deliveryBranch} and record it on a plan row (metadata.worktree_path), then retry the close; if the merge was a squash or rebase, ${wording.record}.`
+          : `Rebuild the recorded checkout with 'git worktree add ${candidates[0]} ${deliveryBranch}', then retry the close; if the merge was a squash or rebase, ${wording.record}.`,
+      ),
+    };
+  }
+  const checkouts = readable.filter((path) => gitRead(path, ["rev-parse", "--show-toplevel"]) !== undefined);
+  if (checkouts.length === 0) {
+    return {
+      violations: mergeUnproven(
+        `Workflow '${workflowId}' cannot prove its delivery merge: ${readable[0]} is not a readable Git checkout`,
+        `Rebuild or repair the recorded checkout so it is a readable Git worktree, then retry the close; if the merge was a squash or rebase, ${wording.record}.`,
+      ),
+    };
+  }
+  const resolving = checkouts
+    .map((path) => ({ path, target: deliveryRef(path, targetBranch, true) }))
+    .find((candidate) => candidate.target !== undefined);
+  const checkout = resolving?.path ?? checkouts[0]!;
+  const target = resolving?.target;
+  if (target === undefined) {
+    return {
+      violations: mergeUnproven(
+        `Workflow '${workflowId}' cannot prove its delivery merge: the ${wording.checkout} ${checkout} has neither refs/remotes/origin/${targetBranch} nor refs/heads/${targetBranch}, so ${deliveryBranch} has no ref to be an ancestor of`,
+        `Fetch the target branch into the ${wording.checkout}, then retry the close${wording.targetTail}`,
+      ),
+    };
+  }
+  return { checkout, target };
+}
+
+/** Route vocabulary for `deliveryCheckoutOf`'s refusals — see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f. */
+type DeliveryProofWording = Readonly<{
+  /** see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the route's own recovery step, named after "if the merge was a squash or rebase". */
+  record: string;
+  /** see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — how the missing-target-ref recovery names the recorded checkout. */
+  checkout: string;
+  /** see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — what that recovery says about a recorded commit substituting for the target ref. */
+  targetTail: string;
+}>;
+
+/** see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a recorded `refs/heads/<name>` or `refs/remotes/origin/<name>` anchor names the same branch Git spells short. */
+export function shortBranchName(branch: string): string {
+  return branch.replace(/^refs\/(heads|remotes\/origin)\//, "");
+}
+
+function deliveryMergeViolations(snapshot: WorkflowSnapshot): ValidationResult[] {
+  const workflowId = isNonEmptyString(snapshot.id) ? snapshot.id : "<unknown>";
+  const branch = isPlainObject(snapshot.branch) ? snapshot.branch : {};
+  // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
+  // §4f — the pure consultation proved both branch anchors; the merge member
+  // stays OPTIONAL, so the proof below reads it defensively.
+  // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
+  // §4f — a qualified `refs/heads/<name>` record names the same branch; strip
+  // once so every message and ref composition reads the short name.
+  const deliveryBranch = shortBranchName(deliveryBranchOf(branch) as string);
+  const targetBranch = shortBranchName(branch.target as string);
+  const record = `record the provider merge/squash commit with 'mstar workflow evidence --workflow ${workflowId} --file <absolute-json>' using {"merge":{"commit":"<full commit id>"}}`;
+  const base = deliveryCheckoutOf(snapshot, workflowId, deliveryBranch, targetBranch, {
+    record,
+    checkout: "plan checkout",
+    targetTail: "; a recorded merge commit cannot substitute for the missing target ref.",
+  });
+  if ("violations" in base) return base.violations;
+  const { checkout, target } = base;
+  // see docs/specs/architecture/store-authority.md - A merge commit or fast-forward: the delivery tip is itself upstream.
+  const tip = deliveryRef(checkout, deliveryBranch, false);
+  if (tip !== undefined && gitIsAncestor(checkout, tip, target)) return [];
+
+  const recordedCommit = isPlainObject(snapshot.delivery) && isPlainObject(snapshot.delivery.merge)
+    ? snapshot.delivery.merge.commit
+    : undefined;
+  const mergeCommit = isNonEmptyString(recordedCommit) ? recordedCommit : undefined;
+  // see docs/specs/architecture/store-authority.md - The delivery's own diff is what any association is measured against, so a
+  // delivery branch with no surviving ref leaves nothing to associate.
+  const fork = tip === undefined ? undefined : gitRead(checkout, ["merge-base", target, tip]);
+  const deliveryPatch = tip === undefined || fork === undefined ? undefined : gitPatchId(checkout, fork, tip);
+  const unproven: string[] = [];
+
+  // see docs/specs/architecture/store-authority.md - A merge-free rebase (or a squash of one delivery commit) needs no recorded
+  // value: every delivery commit keeps its patch id, so `git cherry` marks each
+  // one `-`.
+  if (tip === undefined) {
+    unproven.push(`${deliveryBranch} has no ref in ${checkout}, so its commits cannot be associated with ${targetBranch}`);
+  } else if (fork === undefined || deliveryPatch === undefined) {
+    unproven.push(`${deliveryBranch} tip ${tip} shares no readable diff with ${targetBranch} (${target})`);
+  } else {
+    const cherry = gitRead(checkout, ["cherry", target, tip]);
+    if (cherry !== undefined && cherry !== "" && cherry.split("\n").every((line) => line.startsWith("-"))) {
+      // `git cherry` omits merge commits, so an all-`-` result proves only a
+      // merge-free delivery history — see
+      // skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f;
+      // a merge-bearing history falls through to the recorded-commit proof.
+      const merges = gitRead(checkout, ["rev-list", "--merges", `${target}..${tip}`]);
+      if (merges === "") return [];
+      unproven.push(
+        merges === undefined
+          ? `${target}..${tip} could not be read in ${checkout}, so the all-equivalent 'git cherry' result cannot be trusted as a merge-free proof`
+          : `${deliveryBranch} tip ${tip} is not contained in ${targetBranch} (${target}), and its history carries merge commits in ${target}..${tip} that 'git cherry' does not report`,
+      );
+    } else {
+      unproven.push(
+        cherry === undefined || cherry === ""
+          ? `${fork}..${tip} carries no commit to associate with ${targetBranch} (${target})`
+          : `${deliveryBranch} tip ${tip} is not contained in ${targetBranch} (${target}), and ${cherry.split("\n").filter((line) => !line.startsWith("-")).length} of ${fork}..${tip}'s commits have no patch-equivalent commit there`,
+      );
+    }
+  }
+
+  // see docs/specs/architecture/store-authority.md - A recorded squash commit proves the delivery only by carrying its content.
+  if (mergeCommit === undefined) {
+    unproven.push("no delivery.merge.commit is recorded");
+  } else if (!gitObjectExists(checkout, mergeCommit)) {
+    unproven.push(`the workflow records delivery.merge.commit ${mergeCommit}, which is not a commit in the plan checkout ${checkout}`);
+  } else if (!gitIsAncestor(checkout, mergeCommit, target)) {
+    unproven.push(`the recorded delivery.merge.commit ${mergeCommit} is not contained in ${targetBranch} (${target})`);
+  } else if (tip === undefined || fork === undefined || deliveryPatch === undefined) {
+    unproven.push(
+      `the recorded delivery.merge.commit ${mergeCommit} cannot be associated: ${deliveryBranch} supplies no delivery diff in ${checkout} to compare it with`,
+    );
+  } else {
+    const mergedPatch = gitPatchId(checkout, `${mergeCommit}^`, mergeCommit);
+    if (mergedPatch !== undefined && mergedPatch === deliveryPatch) return [];
+    unproven.push(
+      mergedPatch === undefined
+        ? `the recorded delivery.merge.commit ${mergeCommit} has no readable diff in ${checkout}`
+        : `the recorded delivery.merge.commit ${mergeCommit} is an ancestor of ${targetBranch} (${target}) but carries different content (patch id ${mergedPatch}) than the delivery ${fork}..${tip} (patch id ${deliveryPatch})`,
+    );
+  }
+
+  return mergeUnproven(
+    `Workflow '${workflowId}' cannot prove its delivery merge: ${unproven.join("; ")}`,
+    `Fetch the target branch into the plan checkout and retry the close; if ${deliveryBranch} has no ref there, restore or fetch refs/heads/${deliveryBranch} first, then ${record}. A recorded commit must carry the delivery's own diff, and a squash that resolved conflicts differently has no local proof \u2014 record that outcome instead with 'mstar workflow lifecycle --workflow ${workflowId} --status stopped --reason <why>'.`,
+  );
+}
+
+/**
+ * see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f —
+ * the iteration delivery proof: the chain TOP of the delivery line is on
+ * the target. An iteration's delivery line is `delivery.head_ref` — the latest
+ * layer ref, the serial integration point every landed layer sits below — so
+ * one ancestry read answers "did the whole chain land" without the engine
+ * authoring a per-layer inventory it cannot derive.
+ *
+ * Only a merge/fast-forward proves it. The plan branch's patch-equivalence and
+ * recorded-commit proofs exist for provider squash/rebase, which no iteration
+ * declares (`delivery` accepts `compound|merge`, §1); a chain top that is not
+ * an ancestor is the honest answer that the chain is still open, so the close
+ * refuses while the iteration stays `running` and a partially merged stack
+ * discloses only what did land.
+ */
+function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResult[] {
+  const workflowId = isNonEmptyString(snapshot.id) ? snapshot.id : "<unknown>";
+  const branch = isPlainObject(snapshot.branch) ? snapshot.branch : {};
+  const delivery = isPlainObject(snapshot.delivery) ? snapshot.delivery : {};
+  const deliveryBranch = isNonEmptyString(delivery.head_ref) ? shortBranchName(delivery.head_ref) : undefined;
+  const targetBranch = isNonEmptyString(branch.target) ? shortBranchName(branch.target) : undefined;
+  const stopped = `record that outcome instead with 'mstar workflow lifecycle --workflow ${workflowId} --status stopped --reason <why>'`;
+  if (deliveryBranch === undefined || targetBranch === undefined) {
+    const missing = deliveryBranch === undefined ? "delivery.head_ref" : "branch.target";
+    return mergeUnproven(
+      `Workflow '${workflowId}' cannot prove its delivery merge: the iteration records no ${missing}, so its delivery line has no tip to prove against a target`,
+      `A terminal close of an iteration proves its delivery line landed, which needs both the delivery head ref and the target anchor; if the close is genuinely unprovable, ${stopped}.`,
+    );
+  }
+  // The iteration's own checkout authority is its recorded delivery worktree;
+  // plan-row worktrees are only the fallback once it is gone —
+  // routine post-Done cleanup removes them (see
+  // skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f).
+  const base = deliveryCheckoutOf(
+    snapshot,
+    workflowId,
+    deliveryBranch,
+    targetBranch,
+    {
+      record: `an unprovable close is recorded with 'mstar workflow lifecycle --workflow ${workflowId} --status stopped --reason <why>'`,
+      checkout: "recorded checkout",
+      targetTail: `; a terminal close proves the chain top itself, so ${stopped}.`,
+    },
+    isNonEmptyString(snapshot.delivery_worktree_path) ? [snapshot.delivery_worktree_path] : [],
+  );
+  if ("violations" in base) return base.violations;
+  const { checkout, target } = base;
+  const accepted = isNonEmptyString(delivery.head_sha) ? delivery.head_sha : undefined;
+  if (accepted === undefined) {
+    return mergeUnproven(
+      `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} records no accepted delivery result (delivery.head_sha), so its landed chain cannot be measured`,
+      `An accepted layer records the result it published; if this store predates that fact, land the delivery line again through a verified advance or record the close as stopped with 'mstar workflow lifecycle --workflow ${workflowId} --status stopped --reason <why>'.`,
+    );
+  }
+  const tip = localLayerRefCommit(checkout, deliveryBranch);
+  if (tip === undefined) {
+    return mergeUnproven(
+      `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} has no local ref in ${checkout}, so its chain top cannot be shown to be on ${targetBranch} (${target})`,
+      `Restore the delivery head ref local to the recorded checkout, then retry the close.`,
+    );
+  }
+  if (!gitIsAncestor(checkout, accepted, tip)) {
+    return mergeUnproven(
+      `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} tip ${tip} no longer contains the accepted delivery result ${accepted}, so the head ref was rewound past an accepted layer`,
+      `Advance ${deliveryBranch} to a commit that contains ${accepted}, or record the close as stopped with 'mstar workflow lifecycle --workflow ${workflowId} --status stopped --reason <why>'.`,
+    );
+  }
+  if (gitIsAncestor(checkout, tip, target)) return [];
+  return mergeUnproven(
+    `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} tip ${tip} is not on ${targetBranch} (${target}), so the iteration's landed chain is unproven`,
+    `Land ${deliveryBranch} on ${targetBranch} through the provider and fetch the target into the recorded checkout (the proof reads refs/remotes/origin/${targetBranch} first, then refs/heads/${targetBranch}; a fetched remote ref outranks a stale local head, while a local merge still proves the close where no remote ref exists), then retry the close; if the chain genuinely cannot land, ${stopped}.`,
+  );
+}
+
+/**
+ * The workflow-owned layer ref spelling: the short `iteration-stack/<workflow-id>/sNN`
+ * name, or its ONE permitted local qualified form `refs/heads/<same>`. Any other
+ * spelling — a revision expression, a remote ref, a foreign branch — names no
+ * layer this workflow owns and canonicalizes to `undefined`.
+ */
+export function canonicalLayerRef(workflowId: string, value: string): string | undefined {
+  const prefix = "refs/heads/";
+  if (value.startsWith("refs/") && !value.startsWith(prefix)) return undefined;
+  const short = value.startsWith(prefix) ? value.slice(prefix.length) : value;
+  const escaped = workflowId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`^iteration-stack/${escaped}/s\\d+$`).test(short) ? short : undefined;
+}
+
+/** The exact commit one local layer ref names: an exact ref lookup, never a revision expression. */
+export function localLayerRefCommit(path: string, layerRef: string): string | undefined {
+  const oid = gitRead(path, ["show-ref", "--verify", "--hash", `refs/heads/${layerRef}`]);
+  return oid === undefined || oid === "" ? undefined : oid;
+}
+
+/**
+ * The recorded delivery worktree: a readable linked checkout, detached (never
+ * on a branch), clean, and with HEAD exactly at the layer ref this completion
+ * publishes. A branch-attached checkout is refused because a delivery workspace
+ * carries no branch identity — the layer ref is the only ref that moves.
+ */
+export function assertDetachedDeliveryCheckout(anchors: DeliveryAnchors, subject: string, expectedHead: string): GitCheckout {
+  const checkout = gitCheckout(anchors.worktreePath);
+  if (checkout === undefined) {
+    throw deliveryDiverged(
+      `${subject} delivery worktree ${anchors.worktreePath} is not a readable Git worktree`,
+      { subject, worktree_path: anchors.worktreePath },
+    );
+  }
+  const attached = gitRead(anchors.worktreePath, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
+  if (attached !== undefined) {
+    throw deliveryDiverged(
+      `${subject} delivery worktree ${anchors.worktreePath} is on branch ${attached} \u2014 a delivery worktree is never branch-attached. Recreate it detached at the delivery head ref and retry.`,
+      { subject, worktree_path: anchors.worktreePath, branch: attached },
+    );
+  }
+  if (checkout.head !== expectedHead) {
+    throw deliveryDiverged(
+      `${subject} delivery worktree ${anchors.worktreePath} HEAD ${checkout.head} is not the layer ref commit ${expectedHead} \u2014 the merge and the layer ref it publishes must be the same commit`,
+      { subject, worktree_path: anchors.worktreePath, head: checkout.head, expected: expectedHead },
+    );
+  }
+  if (checkout.operation !== undefined || !checkout.clean) {
+    throw deliveryUnresolved(
+      `${subject} delivery worktree ${anchors.worktreePath} ${
+        checkout.operation === undefined ? "has uncommitted changes" : `has an unfinished ${checkout.operation}`
+      } \u2014 finish or abort it, then retry`,
+      { subject, operation: checkout.operation, head: checkout.head },
+    );
+  }
+  return checkout;
+}
+
+/* see docs/specs/architecture/store-authority.md - ------------------------------------------------------------------------ *
+ * § Prepare amendment component identity (shared with the ACTIVE route)
+ * ------------------------------------------------------------------------ */
+
+/**
+ * The only `plan_parallelism` values the approved concurrency contract names.
+ *
+ * Exported because the ACTIVE DB route's `execution-policy` transition applies
+ * the SAME closed set (E08): one rule, two authority routes, no second list to
+ * drift (`execution-workflow.ts` no longer mirrors it). The command transport's
+ * flag schema builds its `z.enum` from this tuple, so the values have exactly
+ * one spelling in the repo.
+ */
+export const PLAN_PARALLELISM_VALUES = ["serial", "parallel"] as const;
+
+/**
+ * The stable identity of one amendment component, as BOTH authority routes
+ * report it (`recovery.applied`, `unresolved[].component`): the transports
+ * consume ONE component vocabulary whether the effect was committed on the
+ * supported file route or on the ACTIVE DB route (E08).
+ */
+export function prepareAmendmentComponent(
+  kind: "append" | "correct-plan-file" | "delivery-worktree" | "execution-policy",
+  value: string,
+): string {
+  return kind === "append" ? `append plan ${value}` : kind === "correct-plan-file" ? `correct-plan-file ${value}` : `${kind} ${value}`;
+}
+

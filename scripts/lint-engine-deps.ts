@@ -80,6 +80,9 @@ const SKIP_DIRS = new Set([
 ]);
 const ALLOWED_APP_ISSUE_DOMAINS = new Set(["issue", "collaboration"]);
 const ROOT_BARREL_PACKAGE = "@mstar-harness/engine";
+const LEGACY_BARREL_SPECIFIERS = new Set([ROOT_BARREL_PACKAGE, `${ROOT_BARREL_PACKAGE}/src/audit`]);
+const STAGED_ALLOWED_ENTRYPOINTS = new Set(["index.ts", "recovery-intent.ts", "roles.ts"]);
+const STAGED_BRIDGE_CONSUMERS = new Set(["index.ts", "audit.ts", "recovery-intent.ts"]);
 
 function toPosix(p: string): string {
   return sep === "/" ? p : p.split(sep).join("/");
@@ -288,7 +291,7 @@ function isApplicationIssueModule(relPath: string): boolean {
   return /^application\/issue(?:[./-]|$)/.test(relPath);
 }
 
-function checkEdgeLayerRules(edge: EngineImportEdge): DepViolation | null {
+function checkEdgeLayerRules(edge: EngineImportEdge, options: { strict?: boolean } = {}): DepViolation | null {
   const fromLayer = classifyEngineLayer(edge.from);
   const toLayer = classifyEngineLayer(edge.to);
 
@@ -328,6 +331,9 @@ function checkEdgeLayerRules(edge: EngineImportEdge): DepViolation | null {
       };
     }
     if (toLayer === "legacy-flat") {
+      if (!options.strict && edge.from === "domains/lint/index.ts" && edge.to === "roles.ts") {
+        return null;
+      }
       return {
         kind: "domain-to-legacy-import",
         file: edge.from,
@@ -369,6 +375,20 @@ function checkEdgeLayerRules(edge: EngineImportEdge): DepViolation | null {
   return null;
 }
 
+function isPureLayeredBridge(relFile: string, sourceText: string, knownFiles: Set<string>): boolean {
+  const sourceFile = ts.createSourceFile(relFile, sourceText, ts.ScriptTarget.Latest, true);
+  if (sourceFile.statements.length === 0) return false;
+  for (const stmt of sourceFile.statements) {
+    if (!ts.isExportDeclaration(stmt) || !stmt.moduleSpecifier || !ts.isStringLiteral(stmt.moduleSpecifier)) {
+      return false;
+    }
+    const resolved = resolveEngineImport(relFile, stmt.moduleSpecifier.text, knownFiles);
+    if (!resolved || resolved.kind !== "internal") return false;
+    if (classifyEngineLayer(resolved.target) === "legacy-flat") return false;
+  }
+  return true;
+}
+
 function findApplicationIssueTransitiveViolations(
   knownFiles: Set<string>,
   edges: EngineImportEdge[],
@@ -399,18 +419,21 @@ function findApplicationIssueTransitiveViolations(
       const targetLayer = classifyEngineLayer(edge.to);
       if (targetLayer.startsWith("domain:")) {
         const domain = targetLayer.slice("domain:".length);
-        if (!ALLOWED_APP_ISSUE_DOMAINS.has(domain) && !reportedTargets.has(edge.to)) {
-          reportedTargets.add(edge.to);
-          if (!directTargets.has(`${edge.from}->${edge.to}`)) {
-            violations.push({
-              kind: "application-issue-forbidden-domain",
-              file: edge.from,
-              line: edge.line,
-              target: edge.to,
-              specifier: edge.specifier,
-              message: `${entry} transitively reaches ${edge.to} (${targetLayer}) via ${edge.from}:${edge.line}`,
-            });
+        if (!ALLOWED_APP_ISSUE_DOMAINS.has(domain)) {
+          if (!reportedTargets.has(edge.to)) {
+            reportedTargets.add(edge.to);
+            if (!directTargets.has(`${edge.from}->${edge.to}`)) {
+              violations.push({
+                kind: "application-issue-forbidden-domain",
+                file: edge.from,
+                line: edge.line,
+                target: edge.to,
+                specifier: edge.specifier,
+                message: `${entry} transitively reaches ${edge.to} (${targetLayer}) via ${edge.from}:${edge.line}`,
+              });
+            }
           }
+          continue;
         }
       }
       if (!visited.has(edge.to)) {
@@ -427,13 +450,18 @@ function scanRootBarrelImports(repoRoot: string): RootBarrelFinding[] {
   const roots = ["packages", "scripts", "hooks"];
   const files: string[] = [];
   for (const dir of roots) {
-    collectFiles(join(repoRoot, dir), repoRoot, (relPosix) => isCodeFile(relPosix), files);
+    collectFiles(
+      join(repoRoot, dir),
+      repoRoot,
+      (relPosix) => isCodeFile(relPosix) && !relPosix.startsWith("packages/engine/src/"),
+      files,
+    );
   }
   const findings: RootBarrelFinding[] = [];
   for (const relFile of files) {
     const content = readFileSync(join(repoRoot, relFile), "utf8");
     for (const imp of extractImportSpecifiers(content, relFile)) {
-      if (imp.specifier === ROOT_BARREL_PACKAGE) {
+      if (LEGACY_BARREL_SPECIFIERS.has(imp.specifier)) {
         findings.push({
           file: relFile,
           line: imp.line,
@@ -460,8 +488,12 @@ export function analyzeEngineDeps(repoRoot: string, options: { strict?: boolean 
   const advisories: DepViolation[] = [];
   const legacyFlatFiles = engineFiles.filter((f) => classifyEngineLayer(f) === "legacy-flat");
 
+  const sourcesByFile = new Map<string, string>();
+  const bridgeTargetsFromEntrypoints = new Set<string>();
+
   for (const relFile of engineFiles) {
     const content = readFileSync(join(engineSrcDir, relFile), "utf8");
+    sourcesByFile.set(relFile, content);
     const layer = classifyEngineLayer(relFile);
     for (const imp of extractImportSpecifiers(content, relFile)) {
       if (imp.specifier === ROOT_BARREL_PACKAGE || imp.specifier.startsWith(`${ROOT_BARREL_PACKAGE}/`)) {
@@ -489,6 +521,9 @@ export function analyzeEngineDeps(repoRoot: string, options: { strict?: boolean 
         });
         continue;
       }
+      if (STAGED_BRIDGE_CONSUMERS.has(relFile) && classifyEngineLayer(resolved.target) === "legacy-flat") {
+        bridgeTargetsFromEntrypoints.add(resolved.target);
+      }
       edges.push({
         from: relFile,
         to: resolved.target,
@@ -501,7 +536,7 @@ export function analyzeEngineDeps(repoRoot: string, options: { strict?: boolean 
 
   const directAppIssuePairs = new Set<string>();
   for (const edge of edges) {
-    const violation = checkEdgeLayerRules(edge);
+    const violation = checkEdgeLayerRules(edge, { strict });
     if (violation) {
       violations.push(violation);
       if (violation.kind === "application-issue-forbidden-domain") {
@@ -526,23 +561,32 @@ export function analyzeEngineDeps(repoRoot: string, options: { strict?: boolean 
       });
     } else {
       legacySccs.push(scc);
-      const sccFinding: DepViolation = {
+      violations.push({
         kind: "scc-cycle",
         file: scc[0],
         cycle: scc,
         message: `Legacy flat-root multi-node SCC (${scc.length}): ${scc[0]} ... (${scc.length} modules)`,
-      };
-      if (strict) violations.push(sccFinding);
-      else advisories.push(sccFinding);
+      });
     }
   }
 
-  if (strict) {
-    for (const flatFile of legacyFlatFiles) {
+  for (const flatFile of legacyFlatFiles) {
+    if (strict) {
       violations.push({
         kind: "legacy-flat-module",
         file: flatFile,
         message: `Legacy flat module ${flatFile} remains under packages/engine/src/`,
+      });
+      continue;
+    }
+    if (STAGED_ALLOWED_ENTRYPOINTS.has(flatFile)) continue;
+    const content = sourcesByFile.get(flatFile) ?? "";
+    const isBridge = isPureLayeredBridge(flatFile, content, knownFiles) && bridgeTargetsFromEntrypoints.has(flatFile);
+    if (!isBridge) {
+      violations.push({
+        kind: "legacy-flat-module",
+        file: flatFile,
+        message: `Non-bridge legacy flat module ${flatFile} remains under packages/engine/src/`,
       });
     }
   }
@@ -582,9 +626,7 @@ export function formatReport(report: EngineDepsReport): string {
   const header = `lint:engine-deps [${report.mode}]: ${report.engineFileCount} modules (${report.layeredFileCount} layered, ${report.legacyFlatFiles.length} legacy-flat), ${report.edgeCount} internal edges`;
   lines.push(header);
   if (report.mode === "staged") {
-    lines.push(
-      `  baseline advisories: ${report.legacySccs.length} legacy-flat SCC(s), ${report.rootBarrelImports.length} root-barrel import(s)`,
-    );
+    lines.push(`  baseline advisories: ${report.rootBarrelImports.length} root/audit barrel import(s)`);
   }
   if (report.violations.length === 0) {
     lines.push(`lint:engine-deps: OK (${report.mode})`);

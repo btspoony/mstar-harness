@@ -12,8 +12,8 @@ import {
   type RemoteSnapshot,
   type ScopeCapabilities,
   type ScopeCheck,
-} from "./collaboration-remote.js";
-import type { StoreContext } from "./store-db.js";
+} from "./domains/collaboration/collaboration-remote.js";
+import type { StoreContext } from "./kernel/store-db.js";
 
 export const REMOTE_SELECTOR_REF = "refs/heads/mstar-collaboration-authority";
 
