@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { extractFrontmatterAndBody, parseSimpleFrontmatter } from "@mstar-harness/engine";
+import { extractFrontmatterAndBody, parseSimpleFrontmatter } from "@mstar-harness/engine/kernel";
 import {
   loadAgentsFromDir,
   loadCommandsFromDir,

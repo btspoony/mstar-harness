@@ -13,16 +13,16 @@ import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { initializeStore } from '@mstar-harness/engine/kernel'
 import {
   bindExecutionSession,
   decodeExecutionSessionRef,
   encodeExecutionSessionRef,
   createExecutionWorkflow,
-  ensureCollaborationAuthority,
   readExecutionState,
-  initializeStore,
-} from '@mstar-harness/engine'
-import type { ExecutionCaller, ExecutionContext } from '@mstar-harness/engine'
+} from '@mstar-harness/engine/workflow'
+import { ensureCollaborationAuthority } from '@mstar-harness/engine/application'
+import type { ExecutionCaller, ExecutionContext } from '@mstar-harness/engine/kernel'
 import { clearExecutionSessionBinding } from '../src/gates/execution-session.ts'
 import { adoptExecutionBinding } from '../src/gates/workflow-selection.ts'
 import { readWorkflowSessionBinding, updateWorkflowSessionBinding } from '../src/engine-status-store.ts'

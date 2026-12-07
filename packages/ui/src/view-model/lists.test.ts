@@ -8,7 +8,14 @@
  * would let a screen render what the owner removed.
  */
 import { describe, expect, test } from "bun:test";
-import type { IterationDTO, IterationListDTO, MilestoneRead, ProjectListDTO, WorkflowDTO, WorkflowListDTO } from "@mstar-harness/engine";
+import type { MilestoneRead } from "@mstar-harness/engine/kernel";
+import type {
+  IterationDTO,
+  IterationListDTO,
+  ProjectListDTO,
+  WorkflowDTO,
+  WorkflowListDTO,
+} from "@mstar-harness/engine/application";
 
 import { branchAnchors, workflowDetailModel, workflowListModel, workflowRow } from "./workflows.ts";
 import { iterationDetailModel, iterationListModel, iterationRow } from "./iterations.ts";

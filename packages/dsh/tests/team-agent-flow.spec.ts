@@ -27,7 +27,7 @@ import { scopeTarget } from '@deepseek-ai/dsh-scope'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { readDshLedgerWindow } from '@mstar-harness/engine'
+import { readDshLedgerWindow } from '@mstar-harness/engine/workflow'
 import {
   AGENT_FLOW_ACTIVATION_END_CAPACITY,
   AGENT_FLOW_TEAM_CHILD_CAPACITY,

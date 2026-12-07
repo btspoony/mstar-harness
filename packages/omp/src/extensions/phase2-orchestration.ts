@@ -19,22 +19,24 @@ import type { ExtensionAPI, ExtensionContext, SessionEntry } from "@oh-my-pi/pi-
 import {
   WORKFLOW_TERMINAL_STATUSES,
   canonicalizeNearestExisting,
+  readMainWorktree,
+  resolveHarnessDir,
+  resolveWorkflowDir,
+} from "@mstar-harness/engine/kernel";
+import {
   executionContextFor,
   probeCheckoutRoot,
   readExecutionAuthority,
   readExecutionCleanupState,
-  readMainWorktree,
-  resolveHarnessDir,
   resumeExecutionSession,
-  resolveWorkflowDir,
-} from "@mstar-harness/engine";
+} from "@mstar-harness/engine/workflow";
+import type { ExecutionIdentity } from "@mstar-harness/engine/kernel";
 import type {
   ExecutionBinding,
-  ExecutionIdentity,
   ExecutionPlanView,
   ExecutionRead,
   ExecutionState,
-} from "@mstar-harness/engine";
+} from "@mstar-harness/engine/workflow";
 import {
   decidePhase2Reminder,
   type CheckpointReason,

@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { destinationReadView, detailReadTarget } from '../src/client/panel/panel-shell.tsx'
 import { parsePanelSnapshotRead } from '../src/client/panel/panel-snapshot-client.ts'
-import { readDashboardView } from '@mstar-harness/engine'
+import { readDashboardView } from '@mstar-harness/engine/application'
 
 const PKG_DIR = join(import.meta.dir, '..')
 

@@ -26,7 +26,7 @@
  *
  * Authority rule: the label sets and the carrier map are read from their owning
  * source, never restated here. The engine symbols are imported from the source
- * entry (`../packages/engine/src/index.ts`), the same convention
+ * entry (`../packages/engine/src/domains/workflow/index.ts`), the same convention
  * `scripts/drift-lint.ts` uses: the package export resolves to the gitignored
  * `dist` build, which a fresh checkout has not built yet. The dsh carrier map
  * cannot be imported at all (`packages/dsh/package.json` exports no `./src/*`
@@ -54,11 +54,13 @@ import { join } from "node:path";
 import {
   BUDGET_LABELS,
   RETURN_SHAPE_LABELS,
+} from "../packages/engine/src/kernel/index.ts";
+import {
   legacyAssignmentShape,
   legacyFormatViolation,
   parseAssignmentFields,
   validateAssignmentFields,
-} from "../packages/engine/src/index.ts";
+} from "../packages/engine/src/domains/workflow/index.ts";
 
 /** The dsh host documents the gates read (relative to the repo root). */
 export const DOCS = [

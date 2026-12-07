@@ -10,7 +10,8 @@ import {
 } from '../src/client/panel/panel-snapshot-client.ts'
 import type { ConnectionRpcResult } from '@deepseek-ai/dsh-client-connection/client'
 import { assignableWalkOffset, assignableWalkStep, createMilestoneWrites, initialAssignableWalk, writeOperationIds } from '../src/client/panel/panel-shell.tsx'
-import { registerProject, withCollaborationWrite } from '@mstar-harness/engine'
+import { withCollaborationWrite } from '@mstar-harness/engine/kernel'
+import { registerProject } from '@mstar-harness/engine/collaboration'
 import {
   PANEL_SNAPSHOT_SERVICE,
   mstarMilestoneAddInvocation,

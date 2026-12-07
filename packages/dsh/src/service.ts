@@ -10,13 +10,17 @@
 import { Context, Service } from '@deepseek-ai/cordis'
 import {
   applyEnforcement as engineApplyEnforcement,
-  findingsCleanupGate as engineFindingsCleanupGate,
   readHarnessVersion as engineReadHarnessVersion,
-  resolveCompassEnforcement as engineResolveCompassEnforcement,
   resolveHarnessDir as engineResolveHarnessDir,
   validateResidual as engineValidateResidual,
+} from '@mstar-harness/engine/kernel'
+import {
+  resolveCompassEnforcement as engineResolveCompassEnforcement,
   validateStatus as engineValidateStatus,
-} from '@mstar-harness/engine'
+} from '@mstar-harness/engine/workflow'
+import {
+  findingsCleanupGate as engineFindingsCleanupGate,
+} from '@mstar-harness/engine/collaboration'
 import type {
   EnforcementFlag,
   FindingsCleanupMode,
@@ -25,7 +29,7 @@ import type {
   ResidualEntry,
   StatusV2Doc,
   StoreContext,
-} from '@mstar-harness/engine'
+} from '@mstar-harness/engine/kernel'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {

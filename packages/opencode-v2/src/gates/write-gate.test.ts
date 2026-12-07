@@ -3,10 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
 import { Effect } from "effect";
-import * as Engine from "@mstar-harness/engine";
 import { Tool } from "@opencode/schema/tool";
-
-import { writeBefore } from "./write";
+import { DEFAULT_WRITE_GATE_API as Engine, writeBefore } from "./write";
 import type { WriteBeforeEvent, WriteGateEngineApi } from "./write";
 const roots: string[] = [];
 

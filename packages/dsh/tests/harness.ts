@@ -31,20 +31,27 @@ import { Session, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import { MessageId, type ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import {
-  captureIssue,
-  bindExecutionSession,
-  createExecutionWorkflow,
-  ensureCollaborationAuthority,
   initializeCollaborationStore,
   initializeStore,
   probeCollaborationAuthority,
-  readExecutionState,
   resolveKnowledgeDir,
   writeCollaborationBinding,
   resolveCollaborationLocation,
   withCollaborationWrite,
-} from '@mstar-harness/engine'
-import type { ExecutionCaller, ExecutionContext, ExecutionToken, CaptureInput } from '@mstar-harness/engine'
+} from '@mstar-harness/engine/kernel'
+import {
+  bindExecutionSession,
+  createExecutionWorkflow,
+  readExecutionState,
+} from '@mstar-harness/engine/workflow'
+import { captureIssue } from '@mstar-harness/engine/application/issue'
+import { ensureCollaborationAuthority } from '@mstar-harness/engine/application'
+import type {
+  ExecutionCaller,
+  ExecutionContext,
+  ExecutionToken,
+  CaptureInput,
+} from '@mstar-harness/engine/kernel'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { JobDoneSnapshot } from '../src/gates/agent-flow.ts'
 import type { LoaderEntryView } from '../src/gates/fallbacks-probe.ts'

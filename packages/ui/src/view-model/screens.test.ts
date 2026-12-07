@@ -8,7 +8,13 @@
  * that happens.
  */
 import { describe, expect, test } from "bun:test";
-import type { IterationDTO, MilestoneRead, OverviewDTO, WorkflowDTO, WorkflowListDTO } from "@mstar-harness/engine";
+import type { MilestoneRead } from "@mstar-harness/engine/kernel";
+import type {
+  IterationDTO,
+  OverviewDTO,
+  WorkflowDTO,
+  WorkflowListDTO,
+} from "@mstar-harness/engine/application";
 
 
 import { flowModel, overviewModel, residualModel } from "./overview.ts";

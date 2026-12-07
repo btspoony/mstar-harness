@@ -8,7 +8,7 @@
  * The parts D30 removed (migration provenance, evidence JSON, external-link
  * validation) are deliberately **not** carried over: nothing renders them.
  */
-import type { ReadProjection } from "@mstar-harness/engine";
+import type { ReadProjection } from "@mstar-harness/engine/application";
 
 
 /** The copy for a value the record does not carry. */

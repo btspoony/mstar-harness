@@ -13,7 +13,7 @@
  *
  * `populated` is the default case, not a fifth absence arm.
  */
-import type { OverviewMember } from "@mstar-harness/engine";
+import type { OverviewMember } from "@mstar-harness/engine/application";
 
 /** The arm a screen renders. */
 export type Resolved<T> =

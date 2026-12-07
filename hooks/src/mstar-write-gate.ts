@@ -66,23 +66,25 @@
 import { readFileSync, statSync, writeSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
-  MAX_STATUS_CONTENT_LENGTH,
   assertStoreRuntimeSupported,
-  caseFoldedRegisterRoot,
   detectStoreRuntime,
+  probeCollaborationAuthority,
+  resolveHarnessDir,
+} from "@mstar-harness/engine/kernel";
+import {
+  MAX_STATUS_CONTENT_LENGTH,
+  caseFoldedRegisterRoot,
   formatStatusWriteBlockReason,
   harnessDocKindOfTarget,
   isStoreAuthorityTarget,
   landedPathOf,
-  probeCollaborationAuthority,
-  resolveExecutionReadRoute,
-  resolveHarnessDir,
   resolveRepoEnforcement,
   SymlinkResolutionError,
   validateStatusWriteDoc,
   violationLine,
-} from "@mstar-harness/engine";
-import type { StoreRuntimeInfo, ValidationResult } from "@mstar-harness/engine";
+} from "@mstar-harness/engine/workflow";
+import { resolveExecutionReadRoute } from "@mstar-harness/engine/application";
+import type { StoreRuntimeInfo, ValidationResult } from "@mstar-harness/engine/kernel";
 
 const SKILL_POINTER = "skill: mstar-artifacts/references/status-and-residuals.md";
 const ENFORCEMENT_LINE =

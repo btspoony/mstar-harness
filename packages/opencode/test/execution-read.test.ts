@@ -24,13 +24,10 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  createExecutionWorkflow,
-  ensureCollaborationAuthority,
-  initializeStore,
-  readExecutionState,
-} from "@mstar-harness/engine";
-import type { ExecutionCaller, ExecutionContext } from "@mstar-harness/engine";
+import { initializeStore } from "@mstar-harness/engine/kernel";
+import { createExecutionWorkflow, readExecutionState } from "@mstar-harness/engine/workflow";
+import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
+import type { ExecutionCaller, ExecutionContext } from "@mstar-harness/engine/kernel";
 import { validateStatusWrite, type StatusLogger } from "../src/mstar.js";
 
 /** Ambient MSTAR_HARNESS_DIR would redirect every `.mstar` fixture — pinned out. */

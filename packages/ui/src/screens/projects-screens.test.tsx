@@ -1,7 +1,8 @@
 /** see packages/ui/src/screens/projects-screens.test.tsx - `Projects` and `ProjectDetail` — the only place the product hierarchy is expressed. The load-bearing assertions: - the milestone rollup is the screen's default body, read from the project-scoped `overview` read's `milestones` member; - the list feature set is the fixed two, in order, and `Issues` is the default; - an empty milestone set renders the `empty` arm with the create form still offered — there is no `absent` arm and no tab, route or label named roadmap; - the scoped lists carry a chip naming the project, and clearing it is a model operation (the screen does not own the scope); - no envelope counter reaches either page. */
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { MilestoneRead, OverviewMember, ProjectListDTO } from "@mstar-harness/engine";
+import type { MilestoneRead } from "@mstar-harness/engine/kernel";
+import type { OverviewMember, ProjectListDTO } from "@mstar-harness/engine/application";
 
 import {
   DEFAULT_PROJECT_FEATURE,

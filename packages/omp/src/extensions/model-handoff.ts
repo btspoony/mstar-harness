@@ -19,11 +19,16 @@ import type { ExtensionAPI, ExtensionContext, SessionEntry } from "@oh-my-pi/pi-
 import {
   WORKFLOW_TERMINAL_STATUSES,
   canonicalizeNearestExisting,
-  readExecutionAuthority,
   readMainWorktree,
   resolveHarnessDir,
-} from "@mstar-harness/engine";
-import type { ExecutionPlanView, ExecutionRead, ExecutionSessionRef, ExecutionState } from "@mstar-harness/engine";
+} from "@mstar-harness/engine/kernel";
+import { readExecutionAuthority } from "@mstar-harness/engine/workflow";
+import type { ExecutionSessionRef } from "@mstar-harness/engine/kernel";
+import type {
+  ExecutionPlanView,
+  ExecutionRead,
+  ExecutionState,
+} from "@mstar-harness/engine/workflow";
 import { inspectPhase1Readiness, reserveHandoffBinding } from "../model-handoff-readiness";
 import {
   COORDINATOR_TOOL_NAME,

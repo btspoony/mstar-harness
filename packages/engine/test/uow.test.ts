@@ -327,31 +327,32 @@ describe("engine dependency boundaries — kernel/ and broken storage/cross-auth
 
   test("kernel and storage seams are outside every multi-node SCC", () => {
     const report = analyzeEngineDeps(repoRoot);
+    expect(report.ok).toBe(true);
+    expect(report.multiNodeSccs).toEqual([]);
     const sccNodes = new Set(report.multiNodeSccs.flat());
     for (const modulePath of [
-      "store-db.ts",
-      "collaboration-identity.ts",
-      "collaboration-store.ts",
-      "collaboration-cutover.ts",
-      "collaboration-operations.ts",
-      "collaboration-remote.ts",
-      "collaboration-remote-read.ts",
-      "collaboration-migration.ts",
-      "issue-core.ts",
-      "issue.ts",
-      "issue-payload-schema.ts",
-      "issue-batch.ts",
-      "cross-authority-move.ts",
-      "milestone-store-core.ts",
-      "milestone-store.ts",
-      "store-read.ts",
-      "projection.ts",
-      "authority-route.ts",
-      "store-activation.ts",
-      "execution-discard.ts",
-      "project.ts",
-      "planboard.ts",
-      "path.ts",
+      "kernel/store-db.ts",
+      "kernel/collaboration-identity.ts",
+      "kernel/collaboration-store.ts",
+      "domains/collaboration/collaboration-cutover.ts",
+      "application/collaboration-operations.ts",
+      "domains/collaboration/collaboration-remote.ts",
+      "domains/collaboration/collaboration-remote-read.ts",
+      "domains/collaboration/collaboration-migration.ts",
+      "domains/issue/issue.ts",
+      "application/issue-use-cases.ts",
+      "domains/issue/issue-payload-schema.ts",
+      "domains/issue/issue-batch.ts",
+      "application/cross-authority-move.ts",
+      "domains/issue/milestone-store.ts",
+      "application/store-read.ts",
+      "application/projection.ts",
+      "application/authority-route.ts",
+      "application/store-activation.ts",
+      "domains/workflow/execution-discard.ts",
+      "domains/collaboration/project.ts",
+      "application/planboard.ts",
+      "application/scaffold.ts",
     ]) {
       expect(sccNodes.has(modulePath)).toBe(false);
     }
@@ -359,12 +360,12 @@ describe("engine dependency boundaries — kernel/ and broken storage/cross-auth
     const importsOf = (rel: string): string[] =>
       extractImportSpecifiers(readFileSync(join(engineSrc, rel), "utf8"), rel).map((i) => i.specifier);
 
-    expect(importsOf("issue-core.ts").some((s) => /collaboration-remote|cross-authority-move/.test(s))).toBe(false);
-    expect(importsOf("milestone-store-core.ts").some((s) => /collaboration-remote|store-read/.test(s))).toBe(false);
-    expect(importsOf("collaboration-remote.ts").some((s) => /execution-store|issue\.js|cross-authority-move|collaboration-cutover|collaboration-migration/.test(s))).toBe(false);
-    expect(importsOf("collaboration-operations.ts").some((s) => /execution-store|issue\.js/.test(s))).toBe(false);
-    expect(importsOf("collaboration-cutover.ts").some((s) => /store-activation/.test(s))).toBe(false);
-    expect(importsOf("execution-store.ts").some((s) => /store-activation/.test(s))).toBe(false);
-    expect(importsOf("projection.ts").some((s) => /store-read/.test(s))).toBe(false);
+    expect(importsOf("domains/issue/issue.ts").some((s) => /collaboration-remote|cross-authority-move/.test(s))).toBe(false);
+    expect(importsOf("domains/issue/milestone-store.ts").some((s) => /collaboration-remote|store-read/.test(s))).toBe(false);
+    expect(importsOf("domains/collaboration/collaboration-remote.ts").some((s) => /execution-store|issue\.js|cross-authority-move|collaboration-cutover|collaboration-migration/.test(s))).toBe(false);
+    expect(importsOf("application/collaboration-operations.ts").some((s) => /execution-store|issue\.js/.test(s))).toBe(false);
+    expect(importsOf("domains/collaboration/collaboration-cutover.ts").some((s) => /store-activation/.test(s))).toBe(false);
+    expect(importsOf("domains/workflow/execution-store.ts").some((s) => /store-activation/.test(s))).toBe(false);
+    expect(importsOf("application/projection.ts").some((s) => /store-read/.test(s))).toBe(false);
   });
 });

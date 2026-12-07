@@ -9,16 +9,19 @@ import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  createExecutionWorkflow,
-  ensureCollaborationAuthority,
   initializeCollaborationStore,
   initializeStore,
   openStore,
   probeCollaborationAuthority,
-  readExecutionAuthority,
   resolveCollaborationLocation,
-} from "@mstar-harness/engine";
-import type { ExecutionCaller, ExecutionContext, StoreRuntimeInfo } from "@mstar-harness/engine";
+} from "@mstar-harness/engine/kernel";
+import { createExecutionWorkflow, readExecutionAuthority } from "@mstar-harness/engine/workflow";
+import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
+import type {
+  ExecutionCaller,
+  ExecutionContext,
+  StoreRuntimeInfo,
+} from "@mstar-harness/engine/kernel";
 import mstarGates, { storeRuntimeProbe as hookRuntimeProbe } from "../src/hooks/pre/mstar-gates";
 
 const VALID_STATUS = JSON.stringify({ version: 2, updated_at: "2026-09-08", workflows: [] });

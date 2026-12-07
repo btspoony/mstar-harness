@@ -14,7 +14,7 @@
  * produced here — the DTO still carries them (carried-but-never-drawn) and a
  * screen must not resurrect them.
  */
-import type { IssueDetail, IssuePage } from "@mstar-harness/engine";
+import type { IssueDetail, IssuePage } from "@mstar-harness/engine/kernel";
 
 import type { Resolved } from "./state.ts";
 import { resolveRead } from "./state.ts";

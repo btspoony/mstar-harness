@@ -1,18 +1,26 @@
 import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, normalize, relative, sep } from 'node:path'
 import {
-  readExecutionAuthority,
   readJson,
-  resolveExecutionReadRoute,
   resolveWorkflowDir,
   resolveHarnessDir,
-  executionContextFor,
-  resumeExecutionSession,
   validateWorkflowEntry,
   WORKFLOW_SNAPSHOT_FILE,
   WORKFLOW_TERMINAL_STATUSES,
-} from '@mstar-harness/engine'
-import type { ExecutionBinding, ExecutionPlanView, ExecutionRead, ExecutionState, StoreContext } from '@mstar-harness/engine'
+} from '@mstar-harness/engine/kernel'
+import {
+  readExecutionAuthority,
+  executionContextFor,
+  resumeExecutionSession,
+} from '@mstar-harness/engine/workflow'
+import { resolveExecutionReadRoute } from '@mstar-harness/engine/application'
+import type { StoreContext } from '@mstar-harness/engine/kernel'
+import type {
+  ExecutionBinding,
+  ExecutionPlanView,
+  ExecutionRead,
+  ExecutionState,
+} from '@mstar-harness/engine/workflow'
 import type { WorkflowSelectionView } from '../types.ts'
 import { STATUS_FILE, asRecord } from './_shared.ts'
 import type { WorkflowLedgerTarget } from './workflow-ledger.ts'

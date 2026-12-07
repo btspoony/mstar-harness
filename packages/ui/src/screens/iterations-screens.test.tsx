@@ -12,7 +12,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { IterationDTO } from "@mstar-harness/engine";
+import type { IterationDTO } from "@mstar-harness/engine/application";
 
 import { iterationDetailModel, iterationListModel } from "../view-model/iterations.ts";
 

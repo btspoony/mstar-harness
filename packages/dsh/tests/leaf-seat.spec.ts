@@ -18,7 +18,7 @@ import {
   getCommandDefinitions,
   isCoordinatorSeatCommand,
 } from '@mstar-harness/commands'
-import { executionContextFor } from '@mstar-harness/engine'
+import { executionContextFor } from '@mstar-harness/engine/workflow'
 import { coordinatorSeatCommandFor } from '../src/gates/coordinator-seat.ts'
 import { coordinatorIdentityFor, isLeafSeatHeader, leafSeatCoordinatorRefusal, leafSeatShellEnvOf, LEAF_SEAT_SHELL_ENV_DESCRIPTION, LEAF_SEAT_SHELL_ENV_KEY, registerLeafSeatShellEnv } from '../src/gates/leaf-seat.ts'
 

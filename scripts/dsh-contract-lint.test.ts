@@ -17,8 +17,8 @@ import {
   BUDGET_LABELS,
   RETURN_SHAPE_LABELS,
   REVIEW_SEAT_ROLES,
-  parseAssignmentFields,
-} from "../packages/engine/src/index.ts";
+} from "../packages/engine/src/kernel/index.ts";
+import { parseAssignmentFields } from "../packages/engine/src/domains/workflow/index.ts";
 import {
   DOCS,
   REMOVED_CARRIERS,

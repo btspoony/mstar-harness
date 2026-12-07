@@ -8,7 +8,7 @@
  * surface.
  */
 import { describe, expect, test } from "bun:test";
-import type { IssueDetail, IssuePage } from "@mstar-harness/engine";
+import type { IssueDetail, IssuePage } from "@mstar-harness/engine/kernel";
 
 import { DISPOSITIONS } from "./status.ts";
 import {

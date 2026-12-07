@@ -110,7 +110,18 @@ describe("engine-absent inertness (subprocess fixture)", () => {
       mkdirSync(engineDir, { recursive: true });
       writeFileSync(
         join(engineDir, "package.json"),
-        JSON.stringify({ name: "@mstar-harness/engine", type: "module", main: "index.js" }),
+        JSON.stringify({
+          name: "@mstar-harness/engine",
+          type: "module",
+          main: "index.js",
+          exports: {
+            ".": "./index.js",
+            "./kernel": "./index.js",
+            "./workflow": "./index.js",
+            "./collaboration": "./index.js",
+            "./application": "./index.js",
+          },
+        }),
         "utf8",
       );
       writeFileSync(join(engineDir, "index.js"), ENGINE_STUB, "utf8");
@@ -156,7 +167,10 @@ describe("engine-absent inertness (subprocess fixture)", () => {
  * copied plugin and the probe resolve one reader implementation.
  * see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md
  */
-const engineIndexPath = join(import.meta.dir, "../../engine/src/index.ts");
+const engineKernelPath = join(import.meta.dir, "../../engine/src/kernel/index.ts");
+const engineWorkflowPath = join(import.meta.dir, "../../engine/src/domains/workflow/index.ts");
+const engineCollaborationPath = join(import.meta.dir, "../../engine/src/domains/collaboration/index.ts");
+const engineApplicationPath = join(import.meta.dir, "../../engine/src/application/index.ts");
 
 /** T4-R2 instrumentation: the shim forwards `parseSimpleFrontmatter` and
  * `extractFrontmatterAndBody` to the real implementation while recording
@@ -165,11 +179,11 @@ const engineIndexPath = join(import.meta.dir, "../../engine/src/index.ts");
  * shadow the same names in the `export *` re-export.
  * see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md
  */
-const ENGINE_SHIM = `export * from ${JSON.stringify(engineIndexPath)};
+const KERNEL_SHIM = `export * from ${JSON.stringify(engineKernelPath)};
 import {
   parseSimpleFrontmatter as realParseSimpleFrontmatter,
   extractFrontmatterAndBody as realExtractFrontmatterAndBody,
-} from ${JSON.stringify(engineIndexPath)};
+} from ${JSON.stringify(engineKernelPath)};
 
 export const __readerCalls = [];
 export function parseSimpleFrontmatter(input, source) {
@@ -192,10 +206,22 @@ const scaffoldPluginProject = (project: string): void => {
   mkdirSync(engineDir, { recursive: true });
   writeFileSync(
     join(engineDir, "package.json"),
-    JSON.stringify({ name: "@mstar-harness/engine", type: "module", main: "index.js" }),
+    JSON.stringify({
+      name: "@mstar-harness/engine",
+      type: "module",
+      exports: {
+        "./kernel": "./kernel.js",
+        "./workflow": "./workflow.js",
+        "./collaboration": "./collaboration.js",
+        "./application": "./application.js",
+      },
+    }),
     "utf8",
   );
-  writeFileSync(join(engineDir, "index.js"), ENGINE_SHIM, "utf8");
+  writeFileSync(join(engineDir, "kernel.js"), KERNEL_SHIM, "utf8");
+  writeFileSync(join(engineDir, "workflow.js"), `export * from ${JSON.stringify(engineWorkflowPath)};\n`, "utf8");
+  writeFileSync(join(engineDir, "collaboration.js"), `export * from ${JSON.stringify(engineCollaborationPath)};\n`, "utf8");
+  writeFileSync(join(engineDir, "application.js"), `export * from ${JSON.stringify(engineApplicationPath)};\n`, "utf8");
 
   mkdirSync(join(project, "src"));
   copyFileSync(join(import.meta.dir, "../src/mstar.ts"), join(project, "src", "mstar.ts"));
@@ -214,8 +240,8 @@ const scaffoldPluginProject = (project: string): void => {
  */
 const PARITY_PROBE = `
 import { MorningStarHarnessPlugin } from "./src/mstar.ts";
-import { __readerCalls } from "@mstar-harness/engine";
-import { extractFrontmatterAndBody, parseSimpleFrontmatter } from ${JSON.stringify(engineIndexPath)};
+import { __readerCalls } from "@mstar-harness/engine/kernel";
+import { extractFrontmatterAndBody, parseSimpleFrontmatter } from ${JSON.stringify(engineKernelPath)};
 import { readFileSync } from "node:fs";
 
 const fail = (message: string): never => {
