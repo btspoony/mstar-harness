@@ -1,11 +1,11 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { deliveryTreeCheck, deliveryTreeCheckWithPlatform, type DeliveryTreeInput } from "../src/domains/workflow/delivery-check.js";
-import { setDeliveryCommandSpawnForTest, type DeliveryCommandSpawn } from "../src/domains/workflow/delivery-command-spawn.js";
+import { runWithDeliveryCommandBoundary, type DeliveryCommandBoundary, type DeliveryCommandSpawn } from "../src/domains/workflow/delivery-command-boundary.js";
 import type { GateResult } from "../src/kernel/core.js";
 
 function git(args: string[], cwd: string): string {
@@ -63,11 +63,38 @@ class FakeCommandChild extends EventEmitter {
   kill(): boolean { return true; }
 }
 
-function fakeCommandBoundary(): { spawn: DeliveryCommandSpawn; child: FakeCommandChild; started: Promise<void> } {
+function fakeCommandBoundary(): {
+  boundary: DeliveryCommandBoundary;
+  child: FakeCommandChild;
+  started: Promise<void>;
+  checkout: () => string;
+  signals: Array<[number, NodeJS.Signals | 0]>;
+} {
   const child = new FakeCommandChild();
+  const signals: Array<[number, NodeJS.Signals | 0]> = [];
+  let checkout = "";
   const { promise, resolve } = Promise.withResolvers<void>();
-  const spawn = (() => { resolve(); return child; }) as unknown as DeliveryCommandSpawn;
-  return { spawn, child, started: promise };
+  const spawn = ((_file: string, _args: readonly string[], options?: { cwd?: string }) => {
+    checkout = String(options?.cwd ?? "");
+    resolve();
+    return child;
+  }) as unknown as DeliveryCommandSpawn;
+  const signal: DeliveryCommandBoundary["signal"] = (pid, value) => {
+    signals.push([pid, value]);
+    const error = new Error(`unexpected signal ${value} to ${pid}`) as NodeJS.ErrnoException;
+    error.code = "ESRCH";
+    throw error;
+  };
+  return { boundary: { spawn, signal }, child, started: promise, checkout: () => checkout, signals };
+}
+
+function waitForFile(path: string): { reached: Promise<void>; close: () => void } {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  const watcher = watch(dirname(path), (_event, filename) => {
+    if (String(filename) === basename(path) && existsSync(path)) resolve();
+  });
+  watcher.unref();
+  return { reached: promise, close: () => watcher.close() };
 }
 
 
@@ -503,31 +530,67 @@ describe("deliveryTreeCheck", () => {
     try {
       const { repo } = repoFixture(root);
       commit(repo, "ready.txt", "ready\n");
-      const boundary = fakeCommandBoundary();
+      const fake = fakeCommandBoundary();
       const controller = new AbortController();
-      setDeliveryCommandSpawnForTest(boundary.spawn);
       try {
-        const pending = deliveryTreeCheck(input(repo, "true"), { signal: controller.signal });
-        await boundary.started;
-        boundary.child.exitCode = 0;
+        const pending = runWithDeliveryCommandBoundary(fake.boundary, () => deliveryTreeCheck(input(repo, "true"), { signal: controller.signal }));
+        const early = await Promise.race([fake.started.then(() => null), pending]);
+        expect(early).toBeNull();
+        fake.child.exitCode = 0;
         controller.abort();
-        boundary.child.emit("close", 0, null);
+        fake.child.emit("close", 0, null);
         const result = await pending;
+        const checkout = fake.checkout();
         expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cancelled", "worktree.delivery.cleanup-failed"]);
         const cleanup = result.violations[1]!;
         expect(cleanup.message).toContain("ended after its leader exited");
-        const checkout = /temporary checkout (\S+) was preserved/.exec(cleanup.message)?.[1];
-        expect(checkout).toBeDefined();
-        expect(existsSync(checkout!)).toBe(true);
+        expect(cleanup.message).toContain(checkout);
+        expect(existsSync(checkout)).toBe(true);
+        expect(fake.signals).toEqual([]);
         expect(cleanup.fix).toContain("Inspect and terminate any surviving processes of the final command manually");
         expect(cleanup.fix).toContain("worktree remove --force");
-        execFileSync("git", ["-C", repo, "worktree", "remove", "--force", checkout!]);
-        rmSync(dirname(checkout!), { recursive: true, force: true });
-        expect(worktreeCount(repo)).toBe(1);
       } finally {
-        setDeliveryCommandSpawnForTest(undefined);
         controller.abort();
+        const checkout = fake.checkout();
+        if (checkout !== "" && existsSync(checkout)) {
+          try { execFileSync("git", ["-C", repo, "worktree", "remove", "--force", checkout]); } catch {}
+          rmSync(dirname(checkout), { recursive: true, force: true });
+        }
       }
+      expect(worktreeCount(repo)).toBe(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("cancellation during a failed registration probe discloses cancelled and registration recovery", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-cancel-registration-"));
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      const probeStarted = join(root, "probe-started");
+      const releaseProbe = join(root, "release-probe");
+      const gitPath = fakeGit(root, `if [ "$3" = "worktree" ] && [ "$4" = "list" ]; then : > ${JSON.stringify(probeStarted)}; while [ ! -f ${JSON.stringify(releaseProbe)} ]; do sleep 0.01; done; echo "fatal: list unavailable" >&2; exit 1; fi`);
+      const controller = new AbortController();
+      const marker = waitForFile(probeStarted);
+      const pending = deliveryTreeCheck(input(repo, "true"), { gitPath, signal: controller.signal });
+      let result: GateResult | undefined;
+      try {
+        const early = await Promise.race([marker.reached.then(() => null), pending]);
+        expect(early).toBeNull();
+        controller.abort();
+        writeFileSync(releaseProbe, "");
+        result = await pending;
+      } finally {
+        marker.close();
+        writeFileSync(releaseProbe, "");
+        await pending.catch(() => undefined);
+      }
+      expect(result?.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cancelled", "worktree.delivery.cleanup-failed"]);
+      const cleanup = result?.violations[1];
+      expect(cleanup?.message).toContain("may still be registered");
+      expect(cleanup?.fix).toContain("worktree list --porcelain");
+      expect(cleanup?.fix).toContain("worktree prune");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

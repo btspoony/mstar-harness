@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { GateResult, ValidationResult } from "../../kernel/core.js";
 import { gitProbeTimeoutMs } from "../../kernel/git-probe.js";
-import { deliveryCommandSpawn, type DeliveryCommandSpawn } from "./delivery-command-spawn.js";
+import { currentDeliveryCommandBoundary, type DeliveryCommandSpawn, type DeliverySignalProcess } from "./delivery-command-boundary.js";
 import { shellQuote } from "./worktree.js";
 
 export type DeliveryTreeInput = {
@@ -47,7 +47,7 @@ function gate(violations: ValidationResult[]): GateResult {
   return { ok: violations.length === 0, violations };
 }
 
-function runProcess(file: string, args: readonly string[], cwd: string, timeoutMs: number, env: NodeJS.ProcessEnv, signal?: AbortSignal, shell = false, spawnChild: DeliveryCommandSpawn = spawn): Promise<RunResult> {
+function runProcess(file: string, args: readonly string[], cwd: string, timeoutMs: number, env: NodeJS.ProcessEnv, signal?: AbortSignal, shell = false, spawnChild: DeliveryCommandSpawn = spawn, signalProcess: DeliverySignalProcess = (pid, sig) => process.kill(pid, sig)): Promise<RunResult> {
   const { promise, resolve } = Promise.withResolvers<RunResult>();
   if (signal?.aborted) {
     resolve({ status: null, signal: null, stdout: "", stderr: "", timedOut: false, overflowed: false, cancelled: true, cleanupUnknown: false });
@@ -74,7 +74,7 @@ function runProcess(file: string, args: readonly string[], cwd: string, timeoutM
       cleanupUnknown = true;
       return;
     }
-    try { process.kill(-child.pid, "SIGKILL"); termination = "process-group"; }
+    try { signalProcess(-child.pid, "SIGKILL"); termination = "process-group"; }
     catch {
       termination = child.kill("SIGKILL") ? "direct-child" : "none";
       cleanupUnknown = true;
@@ -199,6 +199,7 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
   const testCommand = input.testCommand ?? "";
   const timeoutMs = opts.timeoutMs ?? 600_000;
   const signal = opts.signal;
+  const boundary = currentDeliveryCommandBoundary();
   const cancelled = (): ValidationResult => violation("worktree.delivery.cancelled", "the final-tree delivery check was cancelled", "Rerun the final-tree check when the invocation is not being cancelled.");
   if (signal?.aborted) return gate([cancelled()]);
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_TIMER_MS) {
@@ -251,7 +252,7 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
       outcome = [signal?.aborted ? cancelled() : violation("worktree.delivery.checkout-failed", `cannot check out final head ${headSha.slice(0, 12)}: ${added.stderr.trim() || added.error || "worktree add failed"}`, "Verify the final head can be checked out in a detached worktree, then rerun.")];
       return gate(outcome);
     }
-    const run = await runProcess(testCommand, [], checkout, timeoutMs, env, signal, true, deliveryCommandSpawn());
+    const run = await runProcess(testCommand, [], checkout, timeoutMs, env, signal, true, boundary.spawn, boundary.signal);
     const output = outputTail(run.stdout + run.stderr);
     const commandOutcome = (): ValidationResult[] => {
       const items: ValidationResult[] = [];
@@ -283,7 +284,7 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
     if (run.processGroup !== undefined) {
       const groupAlive = (): boolean => {
         try {
-          process.kill(-run.processGroup!, 0);
+          boundary.signal(-run.processGroup!, 0);
           return true;
         } catch (error) {
           return (error as NodeJS.ErrnoException).code === "EPERM";
