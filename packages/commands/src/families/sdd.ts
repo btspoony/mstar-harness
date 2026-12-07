@@ -1,4 +1,5 @@
 import { refusalEnvelope } from "../envelope.js";
+import { unexpectedThrowFailure } from "./family-refusal.js";
 import { decodeInputDiagnostics } from "../input-diagnostics.js";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -62,16 +63,20 @@ function invalidInput(id: string, error: z.ZodError, input: unknown): CommandEnv
     diagnostics: decodeInputDiagnostics(error, input),
   });
 }
-export function failed(id: string, error: unknown): CommandEnvelope<never> {
+export function failed(id: string, error: unknown, context?: InvocationContext): CommandEnvelope<never> {
   const message = error instanceof Error ? error.message : String(error);
   if (error instanceof SddScriptError && error.exitCode === 2) {
     return refusalEnvelope({ command: id, status: "usage", code: "usage", exitCode: 2, message });
   }
-  const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : `${id}.refused`;
+  const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : undefined;
+  // A known SddScriptError above keeps its usage/incomplete contract; only an
+  // uncoded throw with the invocation context is classified.
+  // see packages/commands/src/families/family-refusal.ts (unexpectedThrowFailure)
+  if (code === undefined && context !== undefined && !(error instanceof SddScriptError)) return unexpectedThrowFailure(id, error, context);
   return refusalEnvelope({
     command: id,
     status: "refused",
-    code,
+    code: code ?? `${id}.refused`,
     exitCode: error instanceof SddScriptError ? error.exitCode : 1,
     message,
    recovery: id === "sdd.workspace"
@@ -136,7 +141,7 @@ async function execute(id: string, input: SddInput, invocation: InvocationContex
     }
     throw new SddScriptError(`unsupported SDD command: ${id}`, 2);
   } catch (error) {
-    return failed(id, error);
+    return failed(id, error, invocation);
   }
 }
 

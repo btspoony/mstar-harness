@@ -339,8 +339,7 @@ test(
       expect(
         cli(
           [
-            "plan", "bind", "--execution", "--workflow", WORKFLOW_ID, "--coordinator",
-            "--expect", String(workflowToken), "--operation", "authority-bind", "--harness", seedHarness,
+            "plan", "bind", "--workflow", WORKFLOW_ID, "--expect", String(workflowToken), "--operation", "authority-bind", "--harness", seedHarness,
           ],
           { identity },
         ).exitCode,

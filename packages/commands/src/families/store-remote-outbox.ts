@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
   SddScriptError,
+  classifyUnexpectedCommandError,
   abandonRemoteIntent,
   dispatchRemoteIntent,
   prepareRemoteResolution,
@@ -12,6 +13,7 @@ import {
   type RemoteResolution,
   type StoreContext,
 } from "@mstar-harness/engine";
+import { unexpectedThrowFailure } from "./family-refusal.js";
 import { z } from "zod";
 import { commandEnvelopeSchema, refusalEnvelope } from "../envelope.js";
 import {
@@ -54,7 +56,7 @@ function ok(id: string, data: unknown): CommandEnvelope {
   return { version: 1, command: id, status: "ok", code: `${id}.ok`, exitCode: 0, data };
 }
 
-function refused(id: string, error: unknown): CommandEnvelope<never> {
+function refused(id: string, error: unknown, invocation?: InvocationContext): CommandEnvelope<never> {
   const message = error instanceof Error ? error.message : String(error);
   const record = error !== null && typeof error === "object" ? (error as Record<string, unknown>) : undefined;
   const code = record !== undefined && typeof record.code === "string" ? record.code : `${id}.internal-error`;
@@ -63,6 +65,18 @@ function refused(id: string, error: unknown): CommandEnvelope<never> {
     : undefined;
   if (error instanceof SddScriptError) {
     return refusalEnvelope({ command: id, status: "usage", code: "usage", exitCode: 2, message });
+  }
+  if (code === `${id}.internal-error` && invocation !== undefined) {
+    // The shared classifier owns the failure facts and the abort fact.
+    // see packages/commands/src/families/family-refusal.ts (unexpectedThrowFailure)
+    return unexpectedThrowFailure(id, error, invocation);
+  }
+  if (code === `${id}.internal-error`) {
+    return {
+      version: 1, command: id, status: "error", code, exitCode: 1, message,
+      ...(details === undefined ? {} : { details }),
+      ...classifyUnexpectedCommandError({ command: id, error }),
+    };
   }
   return refusalEnvelope({
     command: id,
@@ -197,7 +211,7 @@ async function execute(id: string, input: OutboxInput, invocation: InvocationCon
     }
     throw new SddScriptError(`unknown store collaboration remote outbox verb ${verb}`, 2);
   } catch (error) {
-    return refused(id, error);
+    return refused(id, error, invocation);
   }
 }
 

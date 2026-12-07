@@ -1,5 +1,5 @@
 import type { z, ZodType } from "zod";
-import type { ExecutionIdentity, RecoveryProblem } from "@mstar-harness/engine";
+import type { CommandFailureFacts, ExecutionIdentity, RecoveryProblem } from "@mstar-harness/engine";
 
 export type CommandStatus = "ok" | "refused" | "usage" | "error";
 
@@ -10,8 +10,8 @@ export type CommandStatus = "ok" | "refused" | "usage" | "error";
  */
 export type CommandEnvelope<T = unknown> =
   | { version: 1; command: string; status: "ok"; code: string; exitCode: 0; data: T; details?: Record<string, unknown>; next?: string[][] }
-  | { version: 1; command: string; status: "refused" | "error"; code: string; exitCode: number; message: string; details?: Record<string, unknown>; helpRoute?: string; recovery?: string; next?: string[][] }
-  | { version: 1; command: string; status: "usage"; code: string; exitCode: 2; message: string; details?: Record<string, unknown>; helpRoute?: string; recovery?: string; next?: string[][] };
+  | ({ version: 1; command: string; status: "refused" | "error"; code: string; exitCode: number; message: string; details?: Record<string, unknown>; helpRoute?: string; recovery?: string; next?: string[][] } & Partial<CommandFailureFacts>)
+  | ({ version: 1; command: string; status: "usage"; code: string; exitCode: 2; message: string; details?: Record<string, unknown>; helpRoute?: string; recovery?: string; next?: string[][] } & Partial<CommandFailureFacts>);
 
 export type IndexedDiagnostic = RecoveryProblem & Readonly<{ index: number }>;
 
@@ -170,6 +170,15 @@ export interface CommandDefinition<I = unknown, O = unknown> {
    * see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md
    */
   readonly rootInputs?: readonly string[];
+  /**
+   * True when the declared root selector may be OMITTED on an unpinned MCP
+   * connection: the tool publishes it as an optional read override, a call that
+   * names it still selects that root, and a call that omits it reaches the
+   * resolver's `mcp.control-root-unresolved` refusal — the command's historical
+   * rootless contract — instead of failing admission for a missing field.
+   * see packages/cli/src/mcp/register.ts (mcpInputContract)
+   */
+  readonly optionalRoot?: true;
   readonly payloads?: Readonly<Record<string, PayloadDescriptor>>;
   readonly requirements?: readonly CommandRequirement[];
   readonly inputDependencies?: Readonly<{

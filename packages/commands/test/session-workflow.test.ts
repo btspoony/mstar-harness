@@ -538,4 +538,38 @@ describe("session.run bound identity", () => {
     const launched = await launchBound(current.harness, RUN_CLAIMED);
     expect(launched.status).toBe("ok");
   });
+
+  test("an uncoded session.run throw publishes the classifier failure facts", async () => {
+    const { harness } = await runFixture("uncoded", { bind: RUN_CLAIMED });
+    const context = testContext({
+      sessionId: RUN_CLAIMED,
+      effects: { ...testContext().effects, async spawn(): Promise<never> { throw new Error("boom"); } },
+    });
+    const envelope = await definition("session.run").execute({ workflow: RUN_WORKFLOW, role: "coordinator", argv: ["/bin/true"], harness }, context);
+    // see packages/commands/src/families/session.ts (engineRefusal)
+    expect(envelope).toMatchObject({
+      status: "error", code: "command.internal",
+      category: "internal", cause: "command.internal", commitState: "unknown", retryable: false,
+    });
+    expect((envelope as { diagnosticId?: string }).diagnosticId).toEqual(expect.any(String));
+  });
+
+  test("an aborted uncoded session.run throw is command.cancelled with the carried commit state", async () => {
+    const { harness } = await runFixture("uncoded-abort", { bind: RUN_CLAIMED });
+    const base = testContext();
+    const context = {
+      ...base,
+      sessionId: RUN_CLAIMED,
+      signal: AbortSignal.abort(),
+      effects: { ...base.effects, async spawn(): Promise<never> { throw new Error("boom"); } },
+    };
+    const envelope = await definition("session.run").execute({ workflow: RUN_WORKFLOW, role: "coordinator", argv: ["/bin/true"], harness }, context);
+    // see packages/commands/src/families/session.ts (engineRefusal)
+    expect(envelope).toMatchObject({
+      status: "error", code: "command.cancelled",
+      category: "state", cause: "command.cancelled", commitState: "unknown", retryable: false, message: "cancelled",
+    });
+    expect((envelope as { diagnosticId?: string }).diagnosticId).toEqual(expect.any(String));
+  });
+
 });

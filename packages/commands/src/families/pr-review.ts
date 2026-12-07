@@ -10,7 +10,7 @@ import { z } from "zod";
 import { resolveCliPath } from "../host-health.js";
 import { commandEnvelopeSchema } from "../envelope.js";
 import { refusalEnvelope, type RefusalDiagnostic } from "../envelope.js";
-import { engineErrorFacts } from "./family-refusal.js";
+import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 import { registeredReviewPublisherIds, reviewPublisherFor, type ReviewPostFailure } from "./pr.js";
 import { launchDirectoryRefusal, launchDirectoryDiagnostics } from "./launch-workspace.js";
 import { decodeInputDiagnostics } from "../input-diagnostics.js";
@@ -582,7 +582,12 @@ async function execute(verb: Verb, input: Input, context: InvocationContext): Pr
       return ok(id, { prompt: prReviewSeatPrompt({ stage: input.stage === "1" ? 1 : 2, domain: need(input.domain, "--domain"), seat: need(input.seat, "--seat"), skillRoot, worktreePath: path.resolve(input.worktree ?? context.cwd), reconFacts: input.recon ?? [], ...(input.security ? { securitySeat: true } : {}), ...(input.tier ? { tier: input.tier as "quick" | "default" | "deep" } : {}), ...(input.diffFile ? { diffFile: abs(context.cwd, input.diffFile) } : {}), ...(input.collectFolded ? { collectFolded: true } : {}), ...(input.remainingMinutes !== undefined ? { budgetRemainingMinutes: Number(input.remainingMinutes) } : {}) }) });
     }
     return ok(id, { budgets: PR_REVIEW_TIER_BUDGETS, nudgeCadence: PR_REVIEW_NUDGE_CADENCE });
-  } catch (error) { return failure(id, error); }
+  } catch (error) {
+    // see packages/commands/src/families/family-refusal.ts (unexpectedThrowFailure)
+    return !(error instanceof UsageError) && engineErrorFacts(error).code === undefined
+      ? unexpectedThrowFailure(id, error, context)
+      : failure(id, error);
+  }
 }
 
 export function getPrReviewCommandDefinitions(): readonly CommandDefinition[] {

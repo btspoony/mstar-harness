@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { refusalEnvelope } from "../envelope.js";
-import { engineErrorFacts } from "./family-refusal.js";
+import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 import {
   acquireRun,
   adoptItem,
@@ -11,6 +11,7 @@ import {
   identityConflict,
   ingestRecords,
   isOlderInstant,
+  classifyUnexpectedCommandError,
   openCollaborationStore,
   PUSH_DIRECTION,
   planPushItem,
@@ -194,6 +195,14 @@ function failure(id: string, error: unknown): CommandEnvelope<never> {
   }
   const facts = engineErrorFacts(error);
   const code = facts.code ?? id + ".internal-error";
+  if (facts.code === undefined) {
+    return {
+      version: 1, command: id, status: "error", code, exitCode: 1,
+      message: error instanceof Error ? error.message : String(error),
+      details: { operation: id, ...facts.details },
+      ...classifyUnexpectedCommandError({ command: id, error }),
+    };
+  }
   // shortcut: the recovery below is chosen at runtime (the engine's own text, then
   // this family's per-code RECOVERY map); the refusal prover evaluates only literal,
   // conditional, `??`/`||` over provable arms, const bindings and declared helpers, so
@@ -982,7 +991,10 @@ export function getIssueSyncCommandDefinitions(): readonly CommandDefinition[] {
           // wrapper call site has no provable recovery argument; exemption under I-000872.
           // upgrade: when the prover resolves a wrapper's own map lookup, drop the exemption.
           if (error instanceof SyncError) return refusalFor(id, error.code, stripCode(error.message));
-          return failure(id, error);
+          // see packages/commands/src/families/family-refusal.ts (unexpectedThrowFailure)
+          return !(error instanceof UsageError) && engineErrorFacts(error).code === undefined
+            ? unexpectedThrowFailure(id, error, invocation)
+            : failure(id, error);
         }
       },
     } satisfies CommandDefinition;
