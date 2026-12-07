@@ -424,7 +424,7 @@ describe('mstar_plan_bind — the command that writes the dsh durable binding', 
     const app = await bootedWithFixture()
     // The adoption is keyed on the command, never on an input flag, so a
     // short-form bind adopts too.
-    // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md
+    // see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md
     const bound = envelopeOf(await run(app.ctx, BIND_TOOL, agentOf(CHILD_ID, app.root), {
       workflow: WORKFLOW_ID,
     }))

@@ -684,7 +684,105 @@ describe("process command family", () => {
       message: "usage: pr-review worktree-setup requires exactly one of --pr, --branch, --diff, --working-tree, or --commit",
     });
     expect(await execute({ pr: "42", branch: "feature/topic" }, ctx)).toMatchObject({ status: "usage", exitCode: 2 });
-    expect(await execute({ branch: "missing/topic" }, ctx)).toMatchObject({ status: "error", code: "prreview.preflight.refs-unresolved", exitCode: 1 });
+    const missing = await execute({ branch: "missing/topic" }, ctx);
+    expect(missing).toMatchObject({
+      status: "refused", code: "prreview.setup.fetch-failed", exitCode: 1, retryable: true,
+    });
+    const fetchError = (missing.details as { fetchError?: string } | undefined)?.fetchError;
+    expect(fetchError).toBeTruthy();
+    expect(missing.message).toContain(String(fetchError));
+    expect(missing.message).toContain("Recovery:");
+    expect(missing.code).not.toBe("command.internal");
+  });
+
+  test("review setup classifies a non-repo cwd as a typed refusal", async () => {
+    const ctx = context();
+    const result = await definition("pr-review.worktree-setup").execute({ branch: "feature/topic" }, ctx);
+    expect(result).toMatchObject({ status: "refused", code: "prreview.setup.not-a-repository", exitCode: 1, retryable: true });
+    expect(result.message).toContain("Recovery:");
+    expect(result.code).not.toBe("command.internal");
+  });
+
+  test("review setup classifies fetch/auth failure as a refs-unresolved refusal", async () => {
+    const { ctx, repo } = setupRepo();
+    ctx.effects.spawn = async (request) => {
+      if (request.argv[0] === "git" && request.argv[1] === "fetch") {
+        return { exitCode: 128, signal: null, stdout: "", stderr: "fatal: Authentication failed for 'origin'" };
+      }
+      return spawnProcess(request);
+    };
+    const result = await definition("pr-review.worktree-setup").execute({ branch: "feature/topic", targetPath: path.join(repo, ".worktrees", "fetch-fail") }, ctx);
+    expect(result).toMatchObject({ status: "refused", code: "prreview.setup.fetch-failed", exitCode: 1, retryable: true });
+    expect(result.message).toContain("Authentication failed");
+    expect(result.message).toContain("Recovery:");
+    expect(result.message).toContain("credentials");
+    expect(result.message).toContain("mstar pr-review worktree-setup --path <worktree-path> --branch <branch>");
+    expect(result.message).not.toContain("explicit local commit");
+    expect(result.details).toMatchObject({ fetchError: expect.stringContaining("Authentication failed") });
+    expect(result.code).not.toBe("command.internal");
+  });
+
+  test("review setup classifies worktree add failure as a typed refusal", async () => {
+    const { ctx, repo } = setupRepo();
+    ctx.effects.spawn = async (request) => {
+      if (request.argv[0] === "git" && request.argv[1] === "worktree" && request.argv[2] === "add") {
+        return { exitCode: 128, signal: null, stdout: "", stderr: "fatal: '/tmp/review' already exists" };
+      }
+      return spawnProcess(request);
+    };
+    const target = path.join(repo, ".worktrees", "add-fail");
+    const result = await definition("pr-review.worktree-setup").execute({ branch: "feature/topic", targetPath: target }, ctx);
+    expect(result).toMatchObject({ status: "refused", code: "prreview.setup.worktree-add-failed", exitCode: 1, retryable: true });
+    expect(result.details).toMatchObject({ worktreePath: target });
+    expect(result.code).not.toBe("command.internal");
+  });
+
+  test("review setup keeps an unexpected spawn fault internal", async () => {
+    const { ctx } = setupRepo();
+    ctx.effects.spawn = async () => { throw new TypeError("spawn exploded"); };
+    const result = await definition("pr-review.worktree-setup").execute({ branch: "feature/topic" }, ctx);
+    expect(result).toMatchObject({
+      status: "error", code: "command.internal", category: "internal", cause: "command.internal", commitState: "unknown", retryable: false,
+    });
+  });
+
+  test("a signaled optional review-setup probe stays a preflight refusal", async () => {
+    const { ctx, repo } = setupRepo();
+    ctx.effects.spawn = async (request) => {
+      if (request.argv[0] === "git" && (
+        request.argv[1] === "symbolic-ref" && request.argv[2] === "refs/remotes/origin/HEAD" ||
+        request.argv[1] === "ls-remote" ||
+        request.argv[1] === "rev-parse" && request.argv.includes("origin/main")
+      )) {
+        return { exitCode: null, signal: "SIGTERM", stdout: "", stderr: "" };
+      }
+      return spawnProcess(request);
+    };
+    const result = await definition("pr-review.worktree-setup").execute({ branch: "feature/topic", targetPath: path.join(repo, ".worktrees", "signaled") }, ctx);
+    expect(result).toMatchObject({ status: "refused", code: "prreview.setup.probe-signaled", exitCode: 1 });
+    expect(result.message).toContain("terminated by SIGTERM");
+    expect(result.message).toContain("Recovery:");
+    expect(result.code).not.toBe("command.internal");
+  });
+
+  test("a signaled default-branch probe refuses instead of falling back to commit^", async () => {
+    const { ctx, repo, commit } = setupRepo();
+    ctx.effects.spawn = async (request) => {
+      if (request.argv[0] === "git" && request.argv[1] === "symbolic-ref" && request.argv[2] === "refs/remotes/origin/HEAD") {
+        return { exitCode: null, signal: "SIGTERM", stdout: "", stderr: "" };
+      }
+      return spawnProcess(request);
+    };
+    const result = await definition("pr-review.worktree-setup").execute({ commit, targetPath: path.join(repo, ".worktrees", "signal-commit") }, ctx);
+    expect(result).toMatchObject({ status: "refused", code: "prreview.setup.probe-signaled", exitCode: 1 });
+    expect(result.message).toContain("terminated by SIGTERM");
+    expect(existsSync(path.join(repo, ".worktrees", "signal-commit"))).toBe(false);
+  });
+
+  test("an aborted review-setup invocation still cancels", async () => {
+    const { ctx } = setupRepo();
+    const result = await definition("pr-review.worktree-setup").execute({ branch: "feature/topic" }, { ...ctx, signal: AbortSignal.abort() });
+    expect(result).toMatchObject({ status: "refused", code: "command.cancelled" });
   });
 
   test("review setup accepts PR, branch, commit, diff, and working-tree modes", async () => {

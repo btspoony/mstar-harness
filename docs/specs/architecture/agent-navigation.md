@@ -18,7 +18,7 @@ The failure taxonomy is a pure engine leaf exported through the engine entry poi
 
 ### Replay and next-step navigation
 
-A write whose target state already holds for the calling identity returns `ok` with `replayed: true`, regardless of whether the host tool or CLI reached that state first. Replay proves that the identity already holds the target; it does not prove that this invocation acquired it. Foreign holders, suspended rows, stale CAS tokens, and unauthorized effects still refuse.
+For coordinator holder rebind, a target state already held by the calling identity returns `ok` with `replayed: true`, regardless of whether the host tool or CLI reached that state first. Replay proves that the identity already holds the target; it does not prove that this invocation acquired it. This promise is limited to holder rebind: other writes retain their existing idempotency and refusal contracts. Foreign holders, suspended rows, stale CAS tokens, and unauthorized effects still refuse.
 
 For the fixed `plan.*` and `workflow.*` cohort, every `ok` and `refused` envelope carries executable top-level `next[]`, or a test records why no lawful argv step exists. A refusal caused by an already-held state names the continuation rather than another bind. Recovery commands are checked against the CLI grammar and executed against fixture stores; prose-only recovery is not sufficient evidence.
 
@@ -37,7 +37,7 @@ The four self-navigation rules and the rejection of prose-derived recovery are r
 - Omitted navigation and empty navigation have different meanings; producers never emit an empty array.
 - Unexpected no-code failures retain category, cause, commit state, retryability, and diagnostic identity.
 - Typed domain refusals keep their established mappings.
-- Replay is identity-scoped and never bypasses ownership, suspension, CAS, or authorization checks.
+- Holder rebind is identity-scoped replay and never bypasses ownership, suspension, CAS, or authorization checks; other writes make no general replay promise.
 - Retired ceremony flags have no compatibility path.
 - The error taxonomy remains a pure leaf with no transport or persistence dependency.
 

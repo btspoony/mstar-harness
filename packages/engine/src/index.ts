@@ -371,8 +371,6 @@ export {
 } from "./dispatch.js";
 export type {
   BranchProbeOptions,
-  CommitBoundaryInput,
-  CommitBoundaryOptions,
   L1PreDispatchInput,
   L2PreDispatchInput,
   MainWorktreeInfo,
@@ -388,7 +386,6 @@ export {
   assertControlVsFeaturePath,
   assertMainWorktreeResidency,
   assertQcAlignment,
-  commitBoundaryCheck,
   workflowEntryPreDispatchCheck,
   hasHarnessRoot,
   isDistinctCheckout,
@@ -398,6 +395,8 @@ export {
   readMainWorktree,
   singleReviewSnapshot,
 } from "./worktree.js";
+export { deliveryTreeCheck } from "./domains/workflow/delivery-check.js";
+export type { DeliveryTreeInput, DeliveryTreeOptions } from "./domains/workflow/delivery-check.js";
 export type {
   ImplementerSessionLedger,
   ReviewPackageOptions,

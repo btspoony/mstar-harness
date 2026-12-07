@@ -2,6 +2,7 @@ export * from "./status.js";
 export * from "./plan-path.js";
 export * from "./workflow.js";
 export * from "./lifecycle-branches.js";
+export * from "./delivery-check.js";
 export * from "./worktree.js";
 export * from "./path-check.js";
 export * from "./dispatch.js";
