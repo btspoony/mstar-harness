@@ -37,6 +37,13 @@ function worktreeCount(repo: string): number {
   return git(["worktree", "list", "--porcelain"], repo).split("\n").filter((line) => line.startsWith("worktree ")).length;
 }
 
+function stopBackgroundChild(repo: string, checkout: string): void {
+  const pid = Number(readFileSync(join(checkout, "bg.pid"), "utf8").trim());
+  try { process.kill(pid, "SIGKILL"); } catch {}
+  execFileSync("git", ["-C", repo, "worktree", "remove", "--force", checkout]);
+  rmSync(dirname(checkout), { recursive: true, force: true });
+}
+
 function fakeGit(root: string, body: string): string {
   const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
   const wrapper = join(root, "fake-git");
@@ -404,18 +411,21 @@ describe("deliveryTreeCheck", () => {
       const { repo } = repoFixture(root);
       commit(repo, "ready.txt", "ready\n");
       const started = join(root, "command-started");
+      const bgPid = join(root, "bg.pid");
       const gitPath = fakeGit(root, `if [ "$3" = "worktree" ] && [ "$4" = "list" ]; then echo "fatal: list unavailable" >&2; exit 1; fi`);
       const controller = new AbortController();
       const watcher = setInterval(() => {
         if (existsSync(started)) controller.abort();
       }, 20);
       try {
-        const result = await deliveryTreeCheck(input(repo, `: > ${JSON.stringify(started)}; sleep 30`), { gitPath, signal: controller.signal });
+        const result = await deliveryTreeCheck(input(repo, `: > ${JSON.stringify(started)}; sleep 30 & echo $! > ${JSON.stringify(bgPid)}`), { gitPath, signal: controller.signal });
         expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cancelled", "worktree.delivery.cleanup-failed"]);
-        expect(result.violations[1]?.message).toContain("may still be registered");
-        expect(result.violations[1]?.fix).toContain("worktree list --porcelain");
+        expect(result.violations[0]?.code).toBe("worktree.delivery.cancelled");
+        expect(result.violations[1]?.message).toContain("cleanup is unproven");
+        expect(result.violations[1]?.fix).toContain("Inspect and terminate any surviving processes");
         expect(result.violations[1]?.fix).toContain("worktree remove --force");
-        expect(result.violations[1]?.fix).toContain("worktree prune");
+        const pid = Number(readFileSync(bgPid, "utf8").trim());
+        try { process.kill(pid, "SIGKILL"); } catch {}
       } finally {
         clearInterval(watcher);
       }

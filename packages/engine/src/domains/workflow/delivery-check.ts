@@ -232,11 +232,14 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
     const output = outputTail(run.stdout + run.stderr);
     if (run.cleanupUnknown) {
       preserveCheckout = true;
-      return gate([violation(
-        "worktree.delivery.cleanup-failed",
-        `final command ended after its leader exited, so process-group cleanup is unproven; temporary checkout ${checkout} was preserved`,
-        `Inspect and terminate any surviving processes of the final command manually, then run git -C ${repo} worktree remove --force ${checkout} and delete ${temp}. This check never signals a possibly reused process group.`,
-      )]);
+      return gate([
+        ...(run.cancelled ? [cancelled()] : []),
+        violation(
+          "worktree.delivery.cleanup-failed",
+          `final command ended after its leader exited, so process-group cleanup is unproven; temporary checkout ${checkout} was preserved`,
+          `Inspect and terminate any surviving processes of the final command manually, then run git -C ${repo} worktree remove --force ${checkout} and delete ${temp}. This check never signals a possibly reused process group.`,
+        ),
+      ]);
     }
     // Probe before any outcome return: a failed, timed-out or cancelled command
     // can still leave a background process group alive, and deleting the
