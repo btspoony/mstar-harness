@@ -1,4 +1,4 @@
-/** see docs/specs/architecture/store-authority.md
+/** see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
  * coordination.ts — the shared ACTIVE-route plan-operation surface.
  *
  * Pieces the ACTIVE execution authority (store.db) and the migration tooling

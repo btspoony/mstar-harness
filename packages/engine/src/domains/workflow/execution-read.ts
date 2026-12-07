@@ -1,4 +1,4 @@
-/** see docs/specs/architecture/store-authority.md
+/** see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
  * execution-read.ts — the single authoritative READ adapter of the execution
  * domain (primary spec §5, task S2).
  *

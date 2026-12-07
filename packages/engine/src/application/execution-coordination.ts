@@ -1,4 +1,4 @@
-/** see docs/specs/architecture/store-authority.md
+/** see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
  * execution-coordination.ts — the DB transport of the ordinary coordinator plan
  * operations (primary spec §3/§4.1; locked removal contract §Operation
  * semantics).

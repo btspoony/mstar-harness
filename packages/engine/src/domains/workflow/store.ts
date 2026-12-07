@@ -1,4 +1,4 @@
-/** see docs/specs/architecture/store-authority.md
+/** see skills/mstar-artifacts/references/status-and-residuals.md
  * Engine artifact store — type-only persist port (HostAdapter pattern).
  * JSON coordination docs (review and unrelated `json`) round-trip through an
  * `ArtifactStore`; the default `FsStore` keeps today's `.mstar/` paths and

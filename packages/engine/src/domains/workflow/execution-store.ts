@@ -1,4 +1,4 @@
-/** see docs/specs/architecture/store-authority.md
+/** see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
  * execution-store.ts — the execution authority's canonical value form, version
  * token grammar, one-transaction ownership boundary, its read/initialize verbs
  * and the workflow-creation verb (primary spec §3, §3.1, §4.1; authority
