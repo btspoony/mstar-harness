@@ -22,7 +22,9 @@ function run(script: string): string {
     expect(proc.exitCode, proc.stderr.toString()).toBe(0);
     return proc.stdout.toString().trim();
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    // see packages/commands/src/families/pr-providers.test.ts (run): no probe
+    // root survives a case, so a finished run leaves nothing behind.
+    rmSync(root, { recursive: true, force: true });
   }
 }
 
@@ -45,7 +47,7 @@ console.log(pr.reviewPublisherFor("github") ? "present" : "missing", pr.register
     // observable through the command's own outcome — the custom adapter's head
     // and empty thread set reach the gate's success envelope, while the built-in
     // GitHub adapter would have called `spawn` (refused by this fixture).
-    const out = run(`import { mkdtempSync } from "node:fs";
+    const out = run(`import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 const pr = await import(${JSON.stringify(join(FAMILIES, "pr.ts"))});
@@ -56,21 +58,25 @@ registerMergeGateProvider("github", {
 });
 const cwd = mkdtempSync(join(tmpdir(), "provider-probe-cwd-"));
 const definition = pr.getPrCommandDefinitions().find((entry) => entry.id === "pr.merge-gate");
-const envelope = await definition.execute(
-  { pr: "7", provider: "github", maxPages: "1" },
-  {
-    cwd, controlRoot: join(cwd, ".mstar"),
-    versions: { engine: null, cli: null, plugin: null, host: null, platform: null },
-    signal: new AbortController().signal,
-    effects: {
-      async readInput() { return ""; },
-      async spawn() { throw new Error("the built-in adapter was selected"); },
-      async startDashboard() { throw new Error("unused"); },
-      async openBrowser() { throw new Error("unused"); },
+try {
+  const envelope = await definition.execute(
+    { pr: "7", provider: "github", maxPages: "1" },
+    {
+      cwd, controlRoot: join(cwd, ".mstar"),
+      versions: { engine: null, cli: null, plugin: null, host: null, platform: null },
+      signal: new AbortController().signal,
+      effects: {
+        async readInput() { return ""; },
+        async spawn() { throw new Error("the built-in adapter was selected"); },
+        async startDashboard() { throw new Error("unused"); },
+        async openBrowser() { throw new Error("unused"); },
+      },
     },
-  },
-);
-console.log(JSON.stringify({ code: envelope.code, data: envelope.data ?? null }));`);
+  );
+  console.log(JSON.stringify({ code: envelope.code, data: envelope.data ?? null }));
+} finally {
+  rmSync(cwd, { recursive: true, force: true });
+}`);
     const envelope = JSON.parse(out) as { code: string; data: { mergeAllowed?: boolean; head?: string; total?: number } | null };
     expect(envelope.code).toBe("pr.merge-gate.ok");
     expect(envelope.data).toMatchObject({ mergeAllowed: true, head: "0123456789abcdef0123456789abcdef01234567", total: 0 });

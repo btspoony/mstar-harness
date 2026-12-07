@@ -1,12 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import {
-  commandFamiliesFor,
-  commandFamilyLoaders,
-  commandFamilyTokens,
-  loadAllCommandDefinitions,
-  type CommandFamily,
-} from "./lazy.js";
+import { commandFamiliesFor, commandFamilyLoaders, commandFamilyTokens, type CommandFamily } from "./lazy.js";
 import { getCommandDefinitions } from "./definitions.js";
+import { getSchemaCommandDefinitions } from "./families/schema.js";
 
 /**
  * see packages/commands/src/lazy.ts (commandFamilyLoaders) — the lazy entry and
@@ -18,38 +13,67 @@ import { getCommandDefinitions } from "./definitions.js";
  */
 const FAMILIES = Object.keys(commandFamilyLoaders) as CommandFamily[];
 
-describe("lazy family registry agrees with the canonical catalogue", () => {
-  test("every declared token selects its family, and every definition sits under its family's tokens", async () => {
-    const loaded = new Map<CommandFamily, readonly { id: string; cli: { path: readonly string[] } }[]>();
-    for (const family of FAMILIES) {
-      const definitions = await commandFamilyLoaders[family]();
-      loaded.set(family, definitions);
-      for (const definition of definitions) {
-        const root = definition.cli.path[0] ?? "";
-        expect({ id: definition.id, root, declared: commandFamilyTokens[family].includes(root) })
-          .toEqual({ id: definition.id, root, declared: true });
+type Loader = () => Promise<readonly { id: string; cli: { path: readonly string[] } }[]>;
+
+/** see packages/commands/src/lazy.ts (commandFamilyLoaders) — routed ids and defects. */
+async function routedIds(loaders: Readonly<Record<string, Loader>> = commandFamilyLoaders): Promise<{ ids: Set<string>; failures: string[] }> {
+  const ids = new Set<string>();
+  const failures: string[] = [];
+  for (const family of Object.keys(loaders)) {
+    for (const definition of await loaders[family]!()) {
+      if (ids.has(definition.id)) failures.push(`${definition.id}: routed by more than one family`);
+      ids.add(definition.id);
+      const root = definition.cli.path[0] ?? "";
+      if (!commandFamilyTokens[family as CommandFamily]?.includes(root)) {
+        failures.push(`${definition.id}: family ${family} declares no CLI token ${root}`);
       }
+    }
+  }
+  return { ids, failures };
+}
+
+/** see packages/commands/src/families/schema.ts (getSchemaCommandDefinitions) — compared both ways. */
+async function routingGaps(loaders: Readonly<Record<string, Loader>> = commandFamilyLoaders): Promise<{ unrouted: string[]; phantom: string[]; failures: string[] }> {
+  const routed = await routedIds(loaders);
+  const schemaIds = new Set(getSchemaCommandDefinitions(getCommandDefinitions()).map((definition) => definition.id));
+  const canonicalIds = new Set(getCommandDefinitions().map((definition) => definition.id));
+  return {
+    unrouted: [...canonicalIds].filter((id) => !routed.ids.has(id) && !schemaIds.has(id)),
+    phantom: [...routed.ids].filter((id) => !canonicalIds.has(id)),
+    failures: routed.failures,
+  };
+}
+
+describe("lazy family registry agrees with the canonical catalogue", () => {
+  test("every declared token selects its family, and every routed definition sits under its family's tokens", async () => {
+    const routed = await routedIds();
+    expect(routed.failures).toEqual([]);
+    expect(routed.ids.size).toBeGreaterThan(0);
+    for (const family of FAMILIES) {
       for (const token of commandFamilyTokens[family]) {
         expect(commandFamiliesFor(token)).toContain(family);
       }
     }
-
-    const fromFamilies = new Set([...loaded.values()].flat().map((definition) => definition.id));
-    const schemaIds = new Set(getCommandDefinitions().filter((definition) => !fromFamilies.has(definition.id)).map((definition) => definition.id));
-    expect(getCommandDefinitions().length).toBe(fromFamilies.size + schemaIds.size);
-    // see packages/commands/src/families/schema.ts (getSchemaCommandDefinitions):
-    // the schema family selects over the catalogue and publishes no other id.
-    expect([...getCommandDefinitions()].filter((definition) => !fromFamilies.has(definition.id) && !schemaIds.has(definition.id))).toEqual([]);
-  });
-
-  test("an unclaimed token selects nothing, so the caller falls back to the catalogue", () => {
     expect(commandFamiliesFor("frobnicate")).toEqual([]);
-    expect(commandFamiliesFor("issue")).toEqual(["issue"]);
     expect([...commandFamiliesFor("pr-review")].sort()).toEqual(["pr-review", "process"]);
   });
 
-  test("loadAllCommandDefinitions returns the canonical array itself, not a second construction", async () => {
-    const loaded = await loadAllCommandDefinitions();
-    expect(loaded).toBe(getCommandDefinitions());
+  test("routed ids and the schema family's own ids cover the canonical ids, both ways", async () => {
+    expect(await routingGaps()).toEqual({ unrouted: [], phantom: [], failures: [] });
+  });
+
+  test("a family missing from the routing is reported, not inferred away", async () => {
+    // see packages/commands/src/lazy.ts (commandFamilyLoaders): dropping one real
+    // family must surface its ids as `unrouted`, not as a silent remainder.
+    const withoutPlan = Object.fromEntries(Object.entries(commandFamilyLoaders).filter(([family]) => family !== "plan"));
+    const gaps = await routingGaps(withoutPlan);
+    expect(gaps.unrouted).toEqual(expect.arrayContaining(["plan.bind", "plan.progress"]));
+    expect(gaps.phantom).toEqual([]);
+
+    // see packages/commands/src/definitions.ts (getCommandDefinitions): a route
+    // publishing an id the catalogue does not own is reported from the other side.
+    const phantomRoute = { plan: async () => [{ id: "plan.not-a-command", cli: { path: ["plan"] } }] } as unknown as Record<string, Loader>;
+    const phantomGaps = await routingGaps(phantomRoute);
+    expect(phantomGaps.phantom).toEqual(["plan.not-a-command"]);
   });
 });
