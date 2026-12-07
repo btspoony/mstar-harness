@@ -2215,15 +2215,19 @@ describe("MCP worktree check final PR tree", () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "mcp-delivery-check-timeout-probe-"));
     roots.push(root);
     const repo = gitMainWorktree(root, "repo");
-    const hold = holdWorktreeAdd(root, { delayWorktreeListMs: 5_000 });
+    const hold = holdWorktreeAdd(root, { delayWorktreeListMs: 1_000 });
     const probe = spawn("git", ["-C", repo, "worktree", "list", "--porcelain"], {
       env: { ...process.env, PATH: `${hold.bin}${path.delimiter}${process.env.PATH ?? ""}` },
       detached: true,
       stdio: "ignore",
     });
     let probeExited = false;
-    probe.once("exit", () => {
+    let probeSignal: NodeJS.Signals | null = null;
+    const exited = Promise.withResolvers<void>();
+    probe.once("exit", (_code, signal) => {
       probeExited = true;
+      probeSignal = signal;
+      exited.resolve();
     });
     try {
       await waitForPath(hold.pids, Promise.withResolvers<string>().promise, 5_000);
@@ -2232,23 +2236,28 @@ describe("MCP worktree check final PR tree", () => {
       expect(probeExited).toBe(false);
       expect(processGroupAlive(probe.pid!)).toBe(true);
     } finally {
-      process.kill(-probe.pid!, "SIGKILL");
+      await settleWithin(exited.promise, 5_000, "the timed-out fixture probe");
     }
+    expect(probeSignal).toBeNull();
   }, 30_000);
 
   test("a surviving fixture-owned group fails liveness verification instead of being signalled", async () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "mcp-delivery-check-survivor-"));
     roots.push(root);
     const repo = gitMainWorktree(root, "repo");
-    const hold = holdWorktreeAdd(root, { delayWorktreeListMs: 5_000 });
+    const hold = holdWorktreeAdd(root, { delayWorktreeListMs: 1_000 });
     const probe = spawn("git", ["-C", repo, "worktree", "list", "--porcelain"], {
       env: { ...process.env, PATH: `${hold.bin}${path.delimiter}${process.env.PATH ?? ""}` },
       detached: true,
       stdio: "ignore",
     });
     let probeExited = false;
-    probe.once("exit", () => {
+    let probeSignal: NodeJS.Signals | null = null;
+    const exited = Promise.withResolvers<void>();
+    probe.once("exit", (_code, signal) => {
       probeExited = true;
+      probeSignal = signal;
+      exited.resolve();
     });
     try {
       await waitForPath(hold.pids, Promise.withResolvers<string>().promise, 5_000);
@@ -2256,15 +2265,16 @@ describe("MCP worktree check final PR tree", () => {
       expect(probeExited).toBe(false);
       expect(processGroupAlive(probe.pid!)).toBe(true);
     } finally {
-      process.kill(-probe.pid!, "SIGKILL");
+      await settleWithin(exited.promise, 5_000, "the surviving fixture probe");
     }
+    expect(probeSignal).toBeNull();
   }, 30_000);
 
   test("liveness verification ignores a non-detached probe that inherits another process group", async () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "mcp-delivery-check-inherited-"));
     roots.push(root);
     const repo = gitMainWorktree(root, "repo");
-    const hold = holdWorktreeAdd(root, { delayWorktreeListMs: 2_000 });
+    const hold = holdWorktreeAdd(root, { delayWorktreeListMs: 1_000 });
     const probe = spawn("git", ["-C", repo, "worktree", "list", "--porcelain"], {
       env: { ...process.env, PATH: `${hold.bin}${path.delimiter}${process.env.PATH ?? ""}` },
       detached: false,
@@ -2287,7 +2297,7 @@ describe("MCP worktree check final PR tree", () => {
       await settleWithin(exited.promise, 5_000, "the non-detached probe");
       expect(probe.signalCode).toBeNull();
     } finally {
-      probe.kill("SIGKILL");
+      await settleWithin(exited.promise, 5_000, "the non-detached probe");
     }
   }, 20_000);
 });
