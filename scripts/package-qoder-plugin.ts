@@ -132,7 +132,7 @@ export function qoderSkillDocument(file: string, source: string): string {
   }
   const foreignReference = /(?:mstar-host\/)?references\/(?:agy|codex|cursor|devin|dsh|kimi|omp|opencode|zcode)(?:[-\w]*)?\.md/i.exec(result);
   if (foreignReference) throw new Error(`Qoder package has an unavailable host reference in ${file}: ${foreignReference[0]}. Update its package projection and retry.`);
-  const otherHost = /\b(?:agy|opencode|dsh|codex|zcode|kimi|devin|omp|antigravity)\b/i.exec(result)
+  const otherHost = /\b(?:agy|opencode|dsh|codex|zcode|kimi|devin|omp|antigravity|stepcode)\b/i.exec(result)
     ?? /\bCursor\b|(?:~\/|\/)\.cursor\//.exec(result);
   if (otherHost) throw new Error(`Qoder package contains another host in ${file}: ${otherHost[0]}. Update its package projection and retry.`);
   return result;

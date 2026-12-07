@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * why: assemble changelog fragments and bump every release surface.
+ * Assemble changelog fragments and bump every release surface; see scripts/release-surfaces.ts.
  *
  * Usage:
  *   bun run release:prepare                 # auto patch bump (1.8.6 -> 1.8.7)
@@ -14,7 +14,7 @@
  *   3. Reads `.changes/unreleased/*.md` fragments and groups them by changelog + category.
  *   4. Inserts a new `## [<version>] - <date>` section into each changelog
  *      (under `## [Unreleased]`), auto-appending a Version-alignment block.
- *   5. Bumps all version surfaces (including the portable Agent Plugins manifest and both marketplace manifests).
+ *   5. Bumps all version surfaces (including the portable Agent Plugins manifest and all current marketplace manifests).
  *   6. Moves consumed fragments to `.changes/archive/<version>/`.
  *   7. Rewrites `bun.lock` so the workspace versions it records match the bumped manifests.
  *
@@ -314,14 +314,14 @@ export function buildSectionBody(target: (typeof CHANGELOGS)[number], frags: Fra
       lines.push(
         "### 版本对齐",
         "",
-        `- 提升 monorepo 根、\`@mstar-harness/opencode\`、\`@mstar-harness/opencode-v2\`、\`@mstar-harness/cli\`、\`@mstar-harness/engine\`、\`@mstar-harness/dsh\`、Cursor/Codex/Kimi/ZCode/omp/Claude 插件清单、便携式 Agent Plugins 清单及两份 marketplace 清单：**→ ${version}**。`,
+        `- 提升 monorepo 根、\`@mstar-harness/opencode\`、\`@mstar-harness/opencode-v2\`、\`@mstar-harness/cli\`、\`@mstar-harness/engine\`、\`@mstar-harness/dsh\`、Cursor/Codex/Kimi/ZCode/omp/Claude/StepCode 插件清单、便携式 Agent Plugins 清单及三份 marketplace 清单：**→ ${version}**。`,
         "",
       );
     } else {
       lines.push(
         "### Version alignment",
         "",
-        `- Bump monorepo root, \`@mstar-harness/opencode\`, \`@mstar-harness/opencode-v2\`, \`@mstar-harness/cli\`, \`@mstar-harness/engine\`, \`@mstar-harness/dsh\`, Cursor/Codex/Kimi/ZCode/omp/Claude plugin manifests, the portable Agent Plugins manifest, and both marketplace manifests: **→ ${version}**.`,
+        `- Bump monorepo root, \`@mstar-harness/opencode\`, \`@mstar-harness/opencode-v2\`, \`@mstar-harness/cli\`, \`@mstar-harness/engine\`, \`@mstar-harness/dsh\`, Cursor/Codex/Kimi/ZCode/omp/Claude/StepCode plugin manifests, the portable Agent Plugins manifest, and all three marketplace manifests: **→ ${version}**.`,
         "",
       );
     }

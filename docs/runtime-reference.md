@@ -18,7 +18,7 @@ Read it when you are running Morning Star in your own repository or wiring it in
 | Skills | `skills/` — the `mstar-*` family plus the `pm` and `drt` entry skills and the bundled `grill-me` skill. These are the semantic source of truth for lifecycle, gates, roles, dispatch, review, and knowledge; the engine checks a subset of what they state. |
 | Entry commands | `commands/*.md` — the eleven slash entries (`/iteration-start`, `/iteration-drive`, `/iteration-loop`, `/amazing-audit`, `/amazing-wish`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-skills-improve`). The `/iteration-*` commands are lead entries that boot `project-manager`; the `/amazing-*` and `/codebase-*` commands are direct entries that end at a report or an AC evidence report. Argument forms, modes and routing → [`docs/commands.md`](commands.md). |
 | Role shells | `agents/*.md` — the role identities hosts surface as named subagents (for example `fullstack-dev`, `qc-specialist`). |
-| Host plugins | `@mstar-harness/dsh`, `@mstar-harness/omp`, `@mstar-harness/opencode`, plus Cursor, Codex, Kimi, ZCode, and Antigravity CLI (`agy`) packaging. They add skill discovery, session context, and — where the host exposes a refusal channel — engine-backed write gates. |
+| Host plugins | `@mstar-harness/dsh`, `@mstar-harness/omp`, `@mstar-harness/opencode`, plus Cursor, Codex, Kimi, StepCode, ZCode, and Antigravity CLI (`agy`) packaging. They add skill discovery, session context, and — where the host exposes a refusal channel — engine-backed write gates. StepCode's declarative plugin supplies skills, commands, agents, and MCP; it does not load `entry` or provide file hooks. |
 | Portable package | The repository root `plugin.json` plus `skills/` form an [Agent Plugins v1.0.0](https://agent-plugins.org) package. Validate it with `mstar-harness plugin validate --root <path>`. |
 
 You normally reach the engine through the CLI or a host plugin; it is also published as a library, so an integration can import the same validators directly. The CLI wraps engine functions as thin command handlers, and the MCP server registers the same commands as tools.
@@ -44,7 +44,7 @@ Where the rules live:
 
 - `mstar-harness-core` owns the entry and Boot order — the single loading authority, with the contract itself in [`references/entry-contract.md`](../skills/mstar-harness-core/references/entry-contract.md) — plus lifecycle, authorization, the state machine, Done ownership, task categories, and the skill index.
 - `mstar-roles` owns role identity, role prompts and preset selection only (its § Load Order). It does not own the entry/Boot order, and this page is not a load list.
-- `mstar-host` owns live capability detection, runtime quirks (`references/host-quirks.md`), and the shared Plan-mode bridge (`references/plan-mode-bridge.md`) across supported hosts (`qoder`, `devin`, `agy`, `cursor`, `opencode`, `omp`, `dsh`, `kimi`, `zcode`, `codex`).
+- `mstar-host` owns live capability detection, runtime quirks (`references/host-quirks.md`), and the shared Plan-mode bridge (`references/plan-mode-bridge.md`) across supported hosts (`stepcode`, `qoder`, `devin`, `agy`, `cursor`, `opencode`, `omp`, `dsh`, `kimi`, `zcode`, `codex`).
 
 PM Acceptance applies to features of every size, bug fixes, UI/residual-bearing work and report-only deliverables. It maps each required AC to evidence/result/applicability; QC approval is not a runtime log. PM may directly run only a named short bounded acceptance check; implementation, test authoring, long suites and ops stay with specialists. The procedure and report are owned by [`acceptance.md`](../skills/mstar-roles/references/project-manager/acceptance.md), not a dispatched role.
 
@@ -154,6 +154,7 @@ Every host ships a launch configuration for the same server command:
 | Cursor | `.cursor-plugin/mcp.json` (`mcpServers`) |
 | Codex | `.codex-plugin/mcp.json` (`mcpServers`, stdio) |
 | Kimi | `.kimi-plugin/mcp.json` (`mcpServers`) |
+| StepCode | `step.plugin.json` inline `mcpServers.morning-star`; restart after install and verify with `/mcp` |
 | ZCode | `.zcode-plugin/mcp.json` (`mcpServers`, stdio) |
 | Antigravity CLI (`agy`) | Root `mcp_config.json` (`mcpServers`, active with plugin) or `~/.gemini/config/mcp_config.json` |
 | dsh | The shipped Cordis profile row `mstar-mcp` (server name `mstar`), which loads `npx -y @mstar-harness/cli mcp` through the `@deepseek-ai/dsh-mcp-client` bridge plugin. The row is inert unless that plugin is present in the profile's dependencies (`dsh plugin --profile web add @deepseek-ai/dsh-mcp-client`); `init` does not install it. |

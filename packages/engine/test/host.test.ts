@@ -4,8 +4,8 @@
  *
  * Spec sources (each test cites the skill/reference section it enforces;
  * roadmap §8.5 C2 — engine unit tests cite the source section as spec):
- * - Detection table: `mstar-host` SKILL.md § Detect active host — ordered
- *   cursor → opencode → omp → kimi → zcode → codex; "Order matters"; the
+ * - Detection table: see skills/mstar-host/SKILL.md § Detect active host — ordered
+ *   stepcode → cursor → opencode → omp → kimi → zcode → codex; "Order matters"; the
  *   sharpest Task-based split is `subagent_type` (Cursor) vs `subagent`
  *   (OpenCode) vs `agent`/`tasks[]` (omp); `AgentSwarm` is Kimi-only;
  *   zcode is the Agent/AskUserQuestion/EnterPlanMode/TodoWrite row with
@@ -45,6 +45,9 @@ import type { GateResult, ValidationResult } from "../src/core.js";
 describe("detectHost", () => {
   test("single-signal matrix maps every tool shape to its host", () => {
     const matrix: Array<[ToolSignal, DetectResult]> = [
+      ["stepcode", "stepcode"],
+      ["cron_create", "stepcode"],
+      ["create_goal", "stepcode"],
       ["invoke_subagent", "agy"],
       ["define_subagent", "agy"],
       ["manage_subagents", "agy"],
@@ -95,6 +98,12 @@ describe("detectHost", () => {
     expect(detectHost(["subagent", "AgentSwarm"])).toBe("dsh");
     expect(detectHost(["subagent", "TodoWrite"])).toBe("dsh");
     expect(detectHost(["subagent", "plan_slash"])).toBe("dsh");
+  });
+
+  test("subagent plus goal is ambiguous unless a host-specific shape disambiguates it", () => {
+    expect(detectHost(["subagent", "goal"])).toBe("ambiguous");
+    expect(detectHost(["subagent", "goal", "team_task_create"])).toBe("dsh");
+    expect(detectHost(["cron_create", "subagent", "goal"])).toBe("stepcode");
   });
 
   test("ordered evaluation: earlier rows (opencode/omp) beat the dsh signal", () => {
@@ -159,12 +168,15 @@ describe("resolveSkillRoot", () => {
     );
   });
 
-  test("kimi and zcode resolve via the plugin mount ./skills/<name>/ root", () => {
+  test("kimi, zcode, and stepcode resolve via the plugin mount ./skills/<name>/ root", () => {
     expect(resolveSkillRoot("kimi", { skill: "mstar-host", rel: "references/kimi.md" })).toBe(
       "./skills/mstar-host/references/kimi.md",
     );
     expect(resolveSkillRoot("zcode", { skill: "mstar-host", rel: "references/zcode.md" })).toBe(
       "./skills/mstar-host/references/zcode.md",
+    );
+    expect(resolveSkillRoot("stepcode", { skill: "mstar-host", rel: "references/host-quirks.md" })).toBe(
+      "./skills/mstar-host/references/host-quirks.md",
     );
   });
 
@@ -199,7 +211,7 @@ describe("resolveSkillRoot", () => {
 
 describe("HostAdapter", () => {
   test("adapter host ids resolve skill assets or explicitly defer", () => {
-    const ids: HostId[] = ["opencode", "omp", "pi", "dsh", "cursor", "codex", "kimi", "zcode", "devin", "agy", "qoder"];
+    const ids: HostId[] = ["opencode", "omp", "pi", "dsh", "cursor", "codex", "kimi", "zcode", "devin", "agy", "qoder", "stepcode"];
     for (const host of ids) {
       const adapter: HostAdapter = { host, log: () => {} };
       const skill = "sample-skill";

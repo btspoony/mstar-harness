@@ -513,9 +513,13 @@ describe("marketplace manifest surfaces (nested version locator)", () => {
     expect(manifest.mcpServers["morning-star"].args).toContain("mcp");
     expect(manifest.hooks).toBeUndefined();
   });
-  test("both marketplace manifests are version surfaces located at plugins.0.version", () => {
+  test("all marketplace manifests are version surfaces located at plugins.0.version", () => {
     const nested = VERSION_SURFACES.filter((s) => s.versionPath !== undefined);
-    expect(nested.map((s) => s.path).sort()).toEqual([".claude-plugin/marketplace.json", "marketplace.json"]);
+    expect(nested.map((s) => s.path).sort()).toEqual([
+      ".claude-plugin/marketplace.json",
+      ".step-plugin/marketplace.json",
+      "marketplace.json",
+    ]);
     for (const s of nested) expect(s.versionPath).toBe("plugins.0.version");
   });
   test("commands remain versioned; the standalone MCP package is retired", () => {

@@ -24,7 +24,7 @@ English / [中文](README_CN.md)
 
 </div>
 
-Morning Star brings a delivery process to the AI coding tools you already use — dsh, omp, OpenCode, Cursor, Kimi Code, Devin, ZCode, Codex, Qoder, and Antigravity CLI (`agy`). You describe what you want; a `project-manager` agent clarifies the request, keeps a plan, and carries the work from requirements through implementation, review, and acceptance to a pull request. Requirements, architecture, implementation, review, acceptance, and audits each go to a role that owns that part.
+Morning Star brings a delivery process to the AI coding tools you already use — dsh, omp, OpenCode, Cursor, Kimi Code, StepCode, Devin, ZCode, Codex, Qoder, and Antigravity CLI (`agy`). You describe what you want; a `project-manager` agent clarifies the request, keeps a plan, and carries the work from requirements through implementation, review, and acceptance to a pull request. Requirements, architecture, implementation, review, acceptance, and audits each go to a role that owns that part.
 
 **Why use it**
 
@@ -36,7 +36,7 @@ Morning Star brings a delivery process to the AI coding tools you already use �
 
 ## Install
 
-Install through the host's native plugin manager, or this CLI's `init` flow where supported; Kimi, Devin and Qoder are native-only. Native commands install the plugin only. Options, path layout, and host notes: [`INSTALL.md`](INSTALL.md).
+Install through the host's native plugin manager, or this CLI's `init` flow where supported; Kimi, StepCode, Devin and Qoder are native-only. Native commands install the plugin only. Options, path layout, and host notes: [`INSTALL.md`](INSTALL.md).
 
 - **dsh (DeepSeek Harness)** — needs the `dsh` CLI on `PATH`
   - CLI: `npx @mstar-harness/cli init --target dsh`
@@ -52,6 +52,8 @@ Install through the host's native plugin manager, or this CLI's `init` flow wher
   - Native: `git clone https://github.com/btspoony/mstar-harness.git ~/.cursor/plugins/local/morning-star-harness`, then **Developer: Reload Window**
 - **Kimi Code** — no CLI target
   - Native: `/plugins install https://github.com/btspoony/mstar-harness`, then `/plugins reload`
+- **StepCode** — native-only, no CLI target
+  - Native: `/plugin marketplace add btspoony/mstar-harness`, then `/plugin install morning-star-harness`; restart and check `/mcp`
 - **Devin** — native-only, no CLI target
   - Native: **Customize > Plugins**, add `btspoony/mstar-harness`, or `devin plugins install btspoony/mstar-harness`
 - **ZCode**
@@ -80,6 +82,7 @@ Two entry families cover two work modes. Enter a **lead** entry once per session
 | OpenCode | `Project Manager` agent, or `/pm` |
 | Cursor | `/pm` |
 | Kimi Code | auto-loads in a session, or `/skill:pm` |
+| StepCode | `/skill:pm` |
 | Devin | `/morning-star-harness:pm` |
 | ZCode | `/morning-star-harness:pm` |
 | Codex | `/pm` |
