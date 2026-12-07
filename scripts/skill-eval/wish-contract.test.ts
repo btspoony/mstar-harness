@@ -144,6 +144,20 @@ describe("owned entry closure (/amazing-wish task pack)", () => {
     expect(codesFor(routerText, cardText, { [WISH_CMD_REF_REL]: imperative })).toContain("wish.leaf.instruction");
   });
 
+  test("declared references resolve with trailing sentence punctuation", () => {
+    const original = leafText(WISH_CMD_REF_REL);
+    const pointer = `${original}\nSee references/wish-prompt.md.\n`;
+    expect(codesFor(routerText, cardText, { [WISH_CMD_REF_REL]: pointer })).toEqual(["wish.leaf.sibling"]);
+  });
+
+  test("implicit cross-scenario routing is rejected without pinning neutral vocabulary", () => {
+    const original = leafText(WISH_CMD_REF_REL);
+    const implicit = `${original}\nReusable prompt requests are handled here.\n`;
+    expect(codesFor(routerText, cardText, { [WISH_CMD_REF_REL]: implicit })).toEqual(["wish.leaf.route"]);
+    const neutral = `${original}\nThe report may discuss prompt quality and comparison tradeoffs; requests remain in their declared scenarios.\n`;
+    expect(codesFor(routerText, cardText, { [WISH_CMD_REF_REL]: neutral })).toEqual([]);
+  });
+
   test("a leaf that makes the prompt reference unconditional is rejected", () => {
     const leafLoads = `${leafText(WISH_CMD_REF_REL)}\nRead \`references/wish-prompt.md\` for every request.\n`;
     expect(codesFor(routerText, cardText, { [WISH_CMD_REF_REL]: leafLoads })).toContain("wish.leaf.instruction");

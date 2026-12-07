@@ -44,6 +44,7 @@ const WISH_LOAD_TARGET = /\b(?:skill|core|role|host|adapter|reference|prompt)\b|
 const WISH_NAMED_LOAD = /\b(?:load|open|read|boot|follow|consult|invoke|activate|import|require|use)\b(?!-)\s+(?:the\s+)?`[^`\s]{1,60}`/i;
 const WISH_TRIGGER_DECLARATION = /\b(?:applies\s+to|opens\s+on)\b/i;
 const WISH_ROUTE_VOCAB = /\b(?:opens?|opening|routes?|routing)\b|\bappl(?:y|ies|ying)\s+to\b/i;
+const WISH_IMPLICIT_ROUTE = /\b(?:handled|served|covered|processed)\s+here\b/i;
 const WISH_ARROW = /→/;
 
 function read(path: string): string {
@@ -212,6 +213,10 @@ function instructionViolations(raw: string, line: string, owner: string, index: 
   return violations;
 }
 
+function extractLocalRefs(text: string): string[] {
+  return [...new Set((text.match(/references\/[A-Za-z0-9._/-]+/g) ?? []).map((ref) => ref.replace(/[.,;)\]]+$/, "")))];
+}
+
 function leafLoadViolations(
   text: string,
   owner: string,
@@ -247,7 +252,7 @@ function leafLoadViolations(
     const flag = (code: string) => violations.push({ code, message: `${owner}:${index + 1} "${line}"` });
     if (line.startsWith("Closure:")) flag("wish.leaf.contract");
     if (/\bBoot:/.test(line)) flag("wish.load.boot");
-    for (const mention of line.match(/references\/[A-Za-z0-9._/-]+/g) ?? []) {
+    for (const mention of extractLocalRefs(line)) {
       if (!allowed.has(wishContractPath(root, mention))) flag("wish.leaf.undeclared");
     }
     for (const span of raw.match(/`[^`]+`/g) ?? []) {
@@ -266,7 +271,7 @@ function leafLoadViolations(
       const outside = `${line.slice(0, declaration.start)} ${line.slice(declaration.end)}`;
       if (WISH_ROUTE_VOCAB.test(outside)) flag("wish.leaf.route");
       if (WISH_ARROW.test(outside)) flag("wish.load.arrow");
-    } else if (WISH_ROUTE_VOCAB.test(line)) {
+    } else if (WISH_ROUTE_VOCAB.test(line) || WISH_IMPLICIT_ROUTE.test(line)) {
       flag("wish.leaf.route");
     }
     if (declaration === null || declaration.line !== index) {
