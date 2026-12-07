@@ -16,7 +16,7 @@ import {
 } from "@mstar-harness/engine";
 import { redactSecrets } from "@mstar-harness/engine/src/audit";
 import { activationAttestationDocumentConstraints, activationAttestationDocumentSchema } from "../activation-attestation.js";
-import { commandEnvelopeSchema } from "../envelope.js";
+import { commandEnvelopeSchema, shellWord } from "../envelope.js";
 import { unexpectedThrowFailure } from "./family-refusal.js";
 import { refusalEnvelope } from "../envelope.js";
 import { IDENTITY_SUPPLIES, SESSION_REF_SUPPLIES, TOKEN_SUPPLIES, withLeafSeat } from "../identity-supplies.js";
@@ -479,9 +479,10 @@ async function engineRefusal(id: string, error: unknown, call: Call, workflow?: 
   } catch {
     controlRoot = null;
   }
-  const statusValidateCommand = controlRoot === null
+  const quotedControlRoot = controlRoot === null ? null : shellWord(controlRoot);
+  const statusValidateCommand = quotedControlRoot === null
     ? "mstar status validate"
-    : `mstar status validate --harness ${controlRoot}`;
+    : `mstar status validate --harness ${quotedControlRoot}`;
   const recovery = proofIncomplete
     ? `Omit --attestation and the engine GENERATES the settlement document from the addressed holder rows itself, naming the listed ACTIVE ` +
       `coordinator session(s) ${holderList}, and records it with the adoption — that is the supported default. Alternatively, add each listed ` +
