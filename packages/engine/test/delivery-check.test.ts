@@ -4,6 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { deliveryTreeCheck, deliveryTreeCheckWithPlatform, type DeliveryTreeInput } from "../src/domains/workflow/delivery-check.js";
+import type { GateResult } from "../src/kernel/core.js";
 
 function git(args: string[], cwd: string): string {
   return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -117,6 +118,74 @@ describe("deliveryTreeCheck", () => {
       const checkout = /temporary checkout (\S+) was preserved/.exec(result.violations[0]?.message ?? "")?.[1];
       expect(checkout).toBeDefined();
       const pid = Number(readFileSync(join(checkout!, "bg.pid"), "utf8").trim());
+      try { process.kill(pid, "SIGKILL"); } catch {}
+      execFileSync("git", ["-C", repo, "worktree", "remove", "--force", checkout!]);
+      rmSync(dirname(checkout!), { recursive: true, force: true });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test.skipIf(process.platform === "win32")("a failing command with a live background child preserves the checkout without signaling it", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-bg-fail-"));
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      const originalKill = process.kill;
+      const kill = spyOn(process, "kill").mockImplementation(((pid: number, signal?: NodeJS.Signals | number) => {
+        if (signal === 0) return originalKill(pid, signal);
+        return true;
+      }) as typeof process.kill);
+      let signaled: unknown[] = [];
+      let result: GateResult;
+      try {
+        result = await deliveryTreeCheck(input(repo, "nohup sleep 30 >/dev/null 2>&1 & echo $! > bg.pid; exit 1"));
+        signaled = kill.mock.calls.filter(([, signal]) => signal !== 0);
+      } finally {
+        kill.mockRestore();
+      }
+      expect(result.ok).toBe(false);
+      expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cleanup-failed"]);
+      const checkout = /temporary checkout (\S+) was preserved/.exec(result.violations[0]?.message ?? "")?.[1];
+      expect(checkout).toBeDefined();
+      expect(existsSync(checkout!)).toBe(true);
+      const pid = Number(readFileSync(join(checkout!, "bg.pid"), "utf8").trim());
+      expect(() => process.kill(pid, 0)).not.toThrow();
+      expect(signaled).toEqual([]);
+      try { process.kill(pid, "SIGKILL"); } catch {}
+      execFileSync("git", ["-C", repo, "worktree", "remove", "--force", checkout!]);
+      rmSync(dirname(checkout!), { recursive: true, force: true });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test.skipIf(process.platform === "win32")("a timed-out command whose leader exited never signals the group and preserves the checkout", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-leader-exit-"));
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      const originalKill = process.kill;
+      const kill = spyOn(process, "kill").mockImplementation(((pid: number, signal?: NodeJS.Signals | number) => {
+        if (signal === 0) return originalKill(pid, signal);
+        return true;
+      }) as typeof process.kill);
+      let signaled: unknown[] = [];
+      let result: GateResult;
+      try {
+        result = await deliveryTreeCheck(input(repo, "nohup sleep 30 & echo $! > bg.pid; exit 0"), { timeoutMs: 200 });
+        signaled = kill.mock.calls.filter(([, signal]) => signal !== 0);
+      } finally {
+        kill.mockRestore();
+      }
+      expect(result.ok).toBe(false);
+      expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cleanup-failed"]);
+      expect(signaled).toEqual([]);
+      const checkout = /temporary checkout (\S+) was preserved/.exec(result.violations[0]?.message ?? "")?.[1];
+      expect(checkout).toBeDefined();
+      expect(existsSync(checkout!)).toBe(true);
+      const pid = Number(readFileSync(join(checkout!, "bg.pid"), "utf8").trim());
+      expect(() => process.kill(pid, 0)).not.toThrow();
       try { process.kill(pid, "SIGKILL"); } catch {}
       execFileSync("git", ["-C", repo, "worktree", "remove", "--force", checkout!]);
       rmSync(dirname(checkout!), { recursive: true, force: true });

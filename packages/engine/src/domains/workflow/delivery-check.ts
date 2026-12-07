@@ -29,11 +29,11 @@ const LOCAL_GIT_ENV = [
 const LOCAL_GIT_PREFIXES = ["GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"] as const;
 const REQUIRED_GIT_ENV = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"] as const;
 
-type ProcessTermination = "process-group" | "windows-tree" | "direct-child" | "none";
+type ProcessTermination = "process-group" | "windows-tree" | "direct-child" | "leader-exited" | "none";
 
 type RunResult = {
   status: number | null; signal: string | null; stdout: string; stderr: string;
-  timedOut: boolean; overflowed: boolean; cancelled: boolean; termination?: ProcessTermination; error?: string;
+  timedOut: boolean; overflowed: boolean; cancelled: boolean; cleanupUnknown: boolean; termination?: ProcessTermination; error?: string;
   processGroup?: number;
 };
 
@@ -48,7 +48,7 @@ function gate(violations: ValidationResult[]): GateResult {
 function runProcess(file: string, args: readonly string[], cwd: string, timeoutMs: number, env: NodeJS.ProcessEnv, signal?: AbortSignal, shell = false, platform: NodeJS.Platform = process.platform): Promise<RunResult> {
   const { promise, resolve } = Promise.withResolvers<RunResult>();
   if (signal?.aborted) {
-    resolve({ status: null, signal: null, stdout: "", stderr: "", timedOut: false, overflowed: false, cancelled: true });
+    resolve({ status: null, signal: null, stdout: "", stderr: "", timedOut: false, overflowed: false, cancelled: true, cleanupUnknown: false });
     return promise;
   }
   const child = spawn(file, [...args], { cwd, env, shell, detached: platform !== "win32", stdio: ["ignore", "pipe", "pipe"] });
@@ -59,10 +59,19 @@ function runProcess(file: string, args: readonly string[], cwd: string, timeoutM
   let overflowed = false;
   let cancelled = false;
   let settled = false;
+  let cleanupUnknown = false;
   let termination: ProcessTermination | undefined;
   let grace: Timer | undefined;
   const killTree = (): void => {
     if (child.pid === undefined || termination !== undefined) return;
+    // The leader already exited: a negative PID may now name a reused group.
+    // Do not signal it; the checkout is preserved and cleanup is manual.
+    // see packages/engine/src/domains/workflow/delivery-check.ts (deliveryTreeCheck)
+    if (child.exitCode !== null || child.signalCode !== null) {
+      termination = "leader-exited";
+      cleanupUnknown = true;
+      return;
+    }
     if (platform === "win32") {
       try {
         execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
@@ -83,7 +92,7 @@ function runProcess(file: string, args: readonly string[], cwd: string, timeoutM
     signal?.removeEventListener("abort", onAbort);
     child.stdout?.destroy();
     child.stderr?.destroy();
-    resolve({ status, signal: sig, stdout, stderr, timedOut, overflowed, cancelled, ...(termination === undefined ? {} : { termination }), ...(error === undefined ? {} : { error }), ...(platform !== "win32" && child.pid !== undefined ? { processGroup: child.pid } : {}) });
+    resolve({ status, signal: sig, stdout, stderr, timedOut, overflowed, cancelled, cleanupUnknown, ...(termination === undefined ? {} : { termination }), ...(error === undefined ? {} : { error }), ...(platform !== "win32" && child.pid !== undefined ? { processGroup: child.pid } : {}) });
   };
   const onAbort = (): void => {
     cancelled = true;
@@ -221,14 +230,19 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
     }
     const run = await runProcess(testCommand, [], checkout, timeoutMs, env, signal, true, platform);
     const output = outputTail(run.stdout + run.stderr);
-    if (run.cancelled) return gate([cancelled()]);
-    if (run.timedOut) return gate([violation("worktree.delivery.timeout", `final head ${headSha.slice(0, 12)} timed out after ${timeoutMs}ms${output === "" ? "" : `; output tail: ${output}`}`, "Raise timeoutMs or narrow the scoped command, then rerun the final-tree check.")]);
-    if (run.overflowed) return gate([violation("worktree.delivery.failed", `final-tree command exceeded the ${MAX_OUTPUT_BYTES}-byte output bound${output === "" ? "" : `; output tail: ${output}`}`, "Make the command quieter or narrow its output, then rerun.")]);
-    if (run.error !== undefined || run.status !== 0) {
-      const outcome = run.error ?? (run.status === null ? `was killed by ${run.signal ?? "a signal"}` : `exited ${run.status}`);
-      return gate([violation("worktree.delivery.failed", `final head ${headSha.slice(0, 12)} is red: testCommand ${JSON.stringify(testCommand)} ${outcome}${output === "" ? " with no output" : `; output tail: ${output}`}`, "Fix the final PR tree or its install/build/test command, then rerun; intermediate commits do not block publication.")]);
+    if (run.cleanupUnknown) {
+      preserveCheckout = true;
+      return gate([violation(
+        "worktree.delivery.cleanup-failed",
+        `final command ended after its leader exited, so process-group cleanup is unproven; temporary checkout ${checkout} was preserved`,
+        `Inspect and terminate any surviving processes of the final command manually, then run git -C ${repo} worktree remove --force ${checkout} and delete ${temp}. This check never signals a possibly reused process group.`,
+      )]);
     }
-    if (run.signal === null && run.processGroup !== undefined) {
+    // Probe before any outcome return: a failed, timed-out or cancelled command
+    // can still leave a background process group alive, and deleting the
+    // checkout would strand it. Never signal a possibly recycled group.
+    // see packages/engine/src/domains/workflow/delivery-check.ts (deliveryTreeCheck)
+    if (run.processGroup !== undefined) {
       const groupAlive = (): boolean => {
         try {
           process.kill(-run.processGroup!, 0);
@@ -245,11 +259,18 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
           preserveCheckout = true;
           return gate([violation(
             "worktree.delivery.cleanup-failed",
-            `final command exited but process group ${run.processGroup} still has live members; temporary checkout ${checkout} was preserved`,
+            `final command ended but process group ${run.processGroup} still has live members; temporary checkout ${checkout} was preserved`,
             `Inspect processes in group ${run.processGroup} and terminate them manually, then run git -C ${repo} worktree remove --force ${checkout} and delete ${temp}. This check never signals a possibly recycled process group.`,
           )]);
         }
       }
+    }
+    if (run.cancelled) return gate([cancelled()]);
+    if (run.timedOut) return gate([violation("worktree.delivery.timeout", `final head ${headSha.slice(0, 12)} timed out after ${timeoutMs}ms${output === "" ? "" : `; output tail: ${output}`}`, "Raise timeoutMs or narrow the scoped command, then rerun the final-tree check.")]);
+    if (run.overflowed) return gate([violation("worktree.delivery.failed", `final-tree command exceeded the ${MAX_OUTPUT_BYTES}-byte output bound${output === "" ? "" : `; output tail: ${output}`}`, "Make the command quieter or narrow its output, then rerun.")]);
+    if (run.error !== undefined || run.status !== 0) {
+      const outcome = run.error ?? (run.status === null ? `was killed by ${run.signal ?? "a signal"}` : `exited ${run.status}`);
+      return gate([violation("worktree.delivery.failed", `final head ${headSha.slice(0, 12)} is red: testCommand ${JSON.stringify(testCommand)} ${outcome}${output === "" ? " with no output" : `; output tail: ${output}`}`, "Fix the final PR tree or its install/build/test command, then rerun; intermediate commits do not block publication.")]);
     }
     return gate([]);
   } finally {
