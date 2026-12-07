@@ -9,6 +9,8 @@ import { decodeInputDiagnostics } from "../input-diagnostics.js";
 import type { CommandEnvelope, InvocationContext } from "../types.js";
 import { inputSchema, type Input } from "./pr.js";
 import {
+  ensureMergeGateProvider,
+  ensureReviewPublisher,
   mergeGateProviders,
   reviewPublisherFor,
   reviewPublishers,
@@ -25,6 +27,7 @@ import {
  * any decision reads the shared registries.
  */
 const id = "pr.merge-gate";
+
 
 const ok = (data: unknown): CommandEnvelope => ({ version: 1, command: id, status: "ok", code: `${id}.ok`, exitCode: 0, data });
 
@@ -147,7 +150,7 @@ const githubProvider: MergeGateProvider = {
     return { ok: true, value: parseReviewThreads(JSON.parse(response.stdout)) };
   },
 };
-mergeGateProviders.set("github", githubProvider);
+ensureMergeGateProvider("github", githubProvider);
 
 const reviewPostId = "pr-review.post";
 
@@ -209,9 +212,21 @@ const githubReviewPublisher: ReviewPublisher = {
     return { ok: true, value: { reviewUrl } };
   },
 };
-reviewPublishers.set("github", githubReviewPublisher);
+ensureReviewPublisher("github", githubReviewPublisher);
+/**
+ * Register the built-in forge adapters if (and only if) their ids are free.
+ * Both command families call it before touching the registries, so a lazy
+ * first load still ends with the defaults present, and a caller that
+ * registered first keeps its own adapter.
+ */
+export function ensurePrDefaults(): void {
+  ensureMergeGateProvider("github", githubProvider);
+  ensureReviewPublisher("github", githubReviewPublisher);
+}
+ensurePrDefaults();
 
 async function mergeGate(input: Input, context: InvocationContext): Promise<CommandEnvelope> {
+  ensurePrDefaults();
   // see skills/mstar-use-cli/references/checks-and-lints.md
   // why: a provider resolves the repository from its working directory, so an
   // undeclared workspace would read the HOST checkout's pull request.

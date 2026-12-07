@@ -58,12 +58,26 @@ export function registerMergeGateProvider(id: string, provider: MergeGateProvide
   mergeGateProviders.set(id, provider);
 }
 
+/**
+ * Install the built-in adapter only where nothing is registered yet: a caller
+ * that registered its own `github` provider BEFORE the execution half first
+ * loads keeps it (built-ins never override an existing registration).
+ */
+export function ensureMergeGateProvider(id: string, provider: MergeGateProvider): void {
+  if (!mergeGateProviders.has(id)) mergeGateProviders.set(id, provider);
+}
+
 
 export const reviewPublishers = new Map<string, ReviewPublisher>();
 
 /** why: the seam exists so a second forge — or a test fixture — plugs in by id; production registers GitHub only. */
 export function registerReviewPublisher(id: string, publisher: ReviewPublisher): void {
   reviewPublishers.set(id, publisher);
+}
+
+/** Install the built-in publisher only where nothing is registered yet (default-before-override). */
+export function ensureReviewPublisher(id: string, publisher: ReviewPublisher): void {
+  if (!reviewPublishers.has(id)) reviewPublishers.set(id, publisher);
 }
 
 /** The publisher registered under `id`, or undefined for the unsupported-provider refusal. */
