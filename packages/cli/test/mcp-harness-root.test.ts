@@ -1906,90 +1906,44 @@ describe("MCP per-call root selectors and operation targets", () => {
   });
 });
 
-function boundaryCheckFixture(root: string): { repo: string; harness: string; base: string } {
+function deliveryCheckFixture(root: string): { repo: string; harness: string } {
   const repo = gitMainWorktree(root, "repo");
   writeFileSync(path.join(repo, "ready.txt"), "ready\n");
   execFileSync("git", ["add", "-A"], { cwd: repo });
-  execFileSync("git", ["-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture", "commit", "-q", "-m", "green boundary"], { cwd: repo });
-  const base = execFileSync("git", ["rev-parse", "HEAD~1"], { cwd: repo, encoding: "utf8" }).trim();
-  return { repo, harness: path.join(repo, ".mstar"), base };
+  execFileSync("git", ["-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture", "commit", "-q", "-m", "final tree"], { cwd: repo });
+  return { repo, harness: path.join(repo, ".mstar") };
 }
 
-function pinnedResolver(harness: string): ResolveContext {
-  const pinned: ResolveContext = () => ({
-    cwd: path.dirname(harness),
-    controlRoot: harness,
-    versions: { engine: null, cli: null, plugin: null, host: null, platform: null },
-    signal: new AbortController().signal,
-    effects: createMcpEffects([]),
-  });
-  Object.defineProperty(pinned, "defaultHarness", { value: harness, enumerable: true });
-  return pinned;
-}
-
-describe("MCP worktree check commit boundary", () => {
-  test("an unpinned call executes the boundary check with the harness selector and typed payload", async () => {
-    const root = mkdtempSync(path.join(os.tmpdir(), "mcp-commit-boundary-unpinned-"));
+describe("MCP worktree check final PR tree", () => {
+  test("an unpinned call executes the final-tree check with typed payload", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "mcp-delivery-check-unpinned-"));
     roots.push(root);
-    const fixture = boundaryCheckFixture(root);
+    const fixture = deliveryCheckFixture(root);
     const envelope = await callWorktreeCheck(createContextResolver(), {
       harness: fixture.harness,
-      commitBoundary: { repo: fixture.repo, base: fixture.base, head: "HEAD", testCommand: "test -f ready.txt" },
+      deliveryCheck: { repo: fixture.repo, head: "HEAD", testCommand: "test -f ready.txt" },
     });
     expect(envelope).toMatchObject({ status: "ok", code: "worktree.check.ok" });
-    expect((envelope.data as { violations?: unknown[] }).violations).toEqual([]);
-  });
-
-  test("a pinned call executes after the adapter injects its default harness", async () => {
-    const root = mkdtempSync(path.join(os.tmpdir(), "mcp-commit-boundary-pinned-"));
-    roots.push(root);
-    const fixture = boundaryCheckFixture(root);
-    const envelope = await callWorktreeCheck(pinnedResolver(fixture.harness), {
-      commitBoundary: { repo: fixture.repo, base: fixture.base, head: "HEAD", testCommand: "test -f ready.txt" },
-    });
-    expect(envelope).toMatchObject({ status: "ok", code: "worktree.check.ok" });
-    expect((envelope.data as { violations?: unknown[] }).violations).toEqual([]);
   });
 
   test("the harness root never replaces the payload repo", async () => {
-    const root = mkdtempSync(path.join(os.tmpdir(), "mcp-commit-boundary-context-"));
+    const root = mkdtempSync(path.join(os.tmpdir(), "mcp-delivery-check-context-"));
     roots.push(root);
-    const harnessRepo = gitMainWorktree(root, "root-repo");
-    const boundaryRepo = gitMainWorktree(root, "boundary-repo");
-    writeFileSync(path.join(boundaryRepo, "ready.txt"), "ready\n");
-    execFileSync("git", ["add", "-A"], { cwd: boundaryRepo });
-    execFileSync("git", ["-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture", "commit", "-q", "-m", "green boundary"], { cwd: boundaryRepo });
-    const base = execFileSync("git", ["rev-parse", "HEAD~1"], { cwd: boundaryRepo, encoding: "utf8" }).trim();
+    const harnessRepo = gitMainWorktree(root, "harness-repo");
+    const fixture = deliveryCheckFixture(root);
     const envelope = await callWorktreeCheck(createContextResolver(), {
       harness: path.join(harnessRepo, ".mstar"),
-      commitBoundary: { repo: boundaryRepo, base, head: "HEAD", testCommand: "test -f ready.txt" },
+      deliveryCheck: { repo: fixture.repo, head: "HEAD", testCommand: "test -f ready.txt" },
     });
     expect(envelope).toMatchObject({ status: "ok", code: "worktree.check.ok" });
-    expect((envelope.data as { violations?: unknown[] }).violations).toEqual([]);
   });
-});
 
-function cancellableBoundaryFixture(root: string): { repo: string; harness: string; base: string; log: string } {
-  const repo = gitMainWorktree(root, "repo");
-  const log = path.join(root, "boundaries.log");
-  writeFileSync(log, "");
-  for (const [name, message] of [["one.txt", "boundary 1"], ["two.txt", "boundary 2"]] as const) {
-    writeFileSync(path.join(repo, name), `${message}\n`);
-    execFileSync("git", ["add", "-A"], { cwd: repo });
-    execFileSync("git", ["-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture", "commit", "-q", "-m", message], { cwd: repo });
-  }
-  const base = execFileSync("git", ["rev-parse", "HEAD~2"], { cwd: repo, encoding: "utf8" }).trim();
-  return { repo, harness: path.join(repo, ".mstar"), base, log };
-}
-
-describe("MCP worktree check commit boundary cancellation", () => {
-  test("a cancelled request returns worktree.commit.cancelled, starts no later boundary, and leaves only the main worktree", async () => {
-    const root = mkdtempSync(path.join(os.tmpdir(), "mcp-commit-boundary-cancel-"));
+  test("a cancelled request returns worktree.delivery.cancelled and leaves only the main worktree", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "mcp-delivery-check-cancel-"));
     roots.push(root);
-    const fixture = cancellableBoundaryFixture(root);
+    const fixture = deliveryCheckFixture(root);
     const definition = getCommandDefinitions().find((entry) => entry.id === "worktree.check");
     if (definition === undefined) throw new Error("missing command: worktree.check");
-    // see packages/cli/src/mcp/register.ts - a cancelled request drops its response, so the handler envelope is captured at the definition boundary.
     const captured = Promise.withResolvers<CommandEnvelope>();
     const instrumented: CommandDefinition = {
       ...definition,
@@ -1999,8 +1953,8 @@ describe("MCP worktree check commit boundary cancellation", () => {
         return envelope;
       },
     };
-    const server = new McpServer({ name: "commit-boundary-cancel-server", version: "1.0.0" });
-    const client = new Client({ name: "commit-boundary-cancel-client", version: "1.0.0" });
+    const server = new McpServer({ name: "delivery-check-cancel-server", version: "1.0.0" });
+    const client = new Client({ name: "delivery-check-cancel-client", version: "1.0.0" });
     const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
     const controller = new AbortController();
     try {
@@ -2011,26 +1965,12 @@ describe("MCP worktree check commit boundary cancellation", () => {
         name: "mstar_worktree",
         arguments: withAction("worktree.check", {
           harness: fixture.harness,
-          commitBoundary: {
-            repo: fixture.repo,
-            base: fixture.base,
-            head: "HEAD",
-            testCommand: `echo start >> ${JSON.stringify(fixture.log)}; sleep 5`,
-          },
+          deliveryCheck: { repo: fixture.repo, head: "HEAD", testCommand: "sleep 30" },
         }),
       }, { signal: controller.signal });
-      // see skills/mstar-coding-behavior/references/test-reliability.md - fake timers cannot observe the engine's child; the poll is the awaited condition.
-      const deadline = Date.now() + 10_000;
-      while (readFileSync(fixture.log, "utf8").trim() === "") {
-        if (Date.now() > deadline) throw new Error("timed out waiting for the first boundary to start");
-        await Bun.sleep(20);
-      }
       controller.abort();
       await pending.catch(() => undefined);
-      const envelope = await captured.promise;
-      expect(envelope).toMatchObject({ status: "refused", code: "worktree.commit.cancelled" });
-      expect(envelope.status === "refused" && envelope.message.includes("cancelled during boundary 1/2")).toBe(true);
-      expect(readFileSync(fixture.log, "utf8").trim().split("\n")).toHaveLength(1);
+      expect(await captured.promise).toMatchObject({ status: "refused", code: "worktree.delivery.cancelled" });
       const worktrees = execFileSync("git", ["worktree", "list", "--porcelain"], { cwd: fixture.repo, encoding: "utf8" })
         .split("\n").filter((line) => line.startsWith("worktree "));
       expect(worktrees).toHaveLength(1);

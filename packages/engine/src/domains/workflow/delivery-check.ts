@@ -1,0 +1,286 @@
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { isAbsolute, join } from "node:path";
+import type { GateResult, ValidationResult } from "../../kernel/core.js";
+import { gitProbeTimeoutMs } from "../../kernel/git-probe.js";
+
+export type DeliveryTreeInput = {
+  repo: string;
+  head: string;
+  testCommand: string;
+};
+
+export type DeliveryTreeOptions = {
+  gitPath?: string;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+};
+
+const MAX_TIMER_MS = 2_147_483_647;
+const MAX_OUTPUT_BYTES = 1024 * 1024;
+const OUTPUT_TAIL = 4_000;
+const LOCAL_GIT_ENV = [
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
+  "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE",
+  "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX", "GIT_SHALLOW_FILE",
+  "GIT_COMMON_DIR", "GIT_NAMESPACE",
+] as const;
+const LOCAL_GIT_PREFIXES = ["GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"] as const;
+const REQUIRED_GIT_ENV = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"] as const;
+
+type ProcessTermination = "process-group" | "windows-tree" | "direct-child" | "none";
+
+type RunResult = {
+  status: number | null; signal: string | null; stdout: string; stderr: string;
+  timedOut: boolean; overflowed: boolean; cancelled: boolean; termination?: ProcessTermination; error?: string;
+};
+
+function violation(code: string, message: string, fix: string): ValidationResult {
+  return { ok: false, severity: "high", code, message, fix };
+}
+
+function gate(violations: ValidationResult[]): GateResult {
+  return { ok: violations.length === 0, violations };
+}
+
+function runProcess(file: string, args: readonly string[], cwd: string, timeoutMs: number, env: NodeJS.ProcessEnv, signal?: AbortSignal, shell = false, platform: NodeJS.Platform = process.platform): Promise<RunResult> {
+  const { promise, resolve } = Promise.withResolvers<RunResult>();
+  if (signal?.aborted) {
+    resolve({ status: null, signal: null, stdout: "", stderr: "", timedOut: false, overflowed: false, cancelled: true });
+    return promise;
+  }
+  const child = spawn(file, [...args], { cwd, env, shell, detached: platform !== "win32", stdio: ["ignore", "pipe", "pipe"] });
+  let stdout = "";
+  let stderr = "";
+  let bytes = 0;
+  let timedOut = false;
+  let overflowed = false;
+  let cancelled = false;
+  let settled = false;
+  let termination: ProcessTermination | undefined;
+  let grace: Timer | undefined;
+  const killTree = (): void => {
+    if (child.pid === undefined || termination !== undefined) return;
+    if (platform === "win32") {
+      try {
+        execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+        termination = "windows-tree";
+      } catch {
+        termination = child.kill("SIGKILL") ? "direct-child" : "none";
+      }
+    } else {
+      try { process.kill(-child.pid, "SIGKILL"); termination = "process-group"; }
+      catch { termination = child.kill("SIGKILL") ? "direct-child" : "none"; }
+    }
+  };
+  const finish = (status: number | null, sig: string | null, error?: string): void => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+    clearTimeout(grace);
+    signal?.removeEventListener("abort", onAbort);
+    child.stdout?.destroy();
+    child.stderr?.destroy();
+    resolve({ status, signal: sig, stdout, stderr, timedOut, overflowed, cancelled, ...(termination === undefined ? {} : { termination }), ...(error === undefined ? {} : { error }) });
+  };
+  const onAbort = (): void => {
+    cancelled = true;
+    killTree();
+    grace = setTimeout(() => finish(null, "SIGKILL"), 250);
+  };
+  const collect = (chunk: Buffer, isStderr: boolean): void => {
+    if (settled || overflowed) return;
+    bytes += chunk.length;
+    if (bytes > MAX_OUTPUT_BYTES) {
+      overflowed = true;
+      killTree();
+      grace = setTimeout(() => finish(null, "SIGKILL"), 250);
+      return;
+    }
+    if (isStderr) stderr += chunk.toString("utf8");
+    else stdout += chunk.toString("utf8");
+  };
+  child.stdout?.on("data", (chunk: Buffer) => collect(chunk, false));
+  child.stderr?.on("data", (chunk: Buffer) => collect(chunk, true));
+  child.on("error", (error) => finish(null, null, error.message));
+  child.on("close", (status, sig) => { killTree(); finish(status, sig); });
+  signal?.addEventListener("abort", onAbort, { once: true });
+  if (signal?.aborted) onAbort();
+  const timer = setTimeout(() => {
+    timedOut = true;
+    killTree();
+    grace = setTimeout(() => finish(null, "SIGKILL"), 250);
+  }, timeoutMs);
+  return promise;
+}
+
+async function resolveGitEnv(gitPath: string, repo: string, signal?: AbortSignal): Promise<NodeJS.ProcessEnv | null> {
+  const minimal: NodeJS.ProcessEnv = {};
+  for (const key of ["PATH", "HOME", "SystemRoot"] as const) {
+    if (process.env[key] !== undefined) minimal[key] = process.env[key];
+  }
+  const discovered = await runProcess(gitPath, ["rev-parse", "--local-env-vars"], repo, gitProbeTimeoutMs(), minimal, signal);
+  if (discovered.cancelled || discovered.error !== undefined || discovered.timedOut || discovered.overflowed || discovered.status !== 0) return null;
+  const names = new Set<string>(LOCAL_GIT_ENV);
+  const prefixes = new Set<string>(LOCAL_GIT_PREFIXES);
+  for (const raw of discovered.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)) {
+    const template = raw.indexOf("<");
+    if (template > 0 && /^GIT_[A-Z0-9_]+<n>$/.test(raw)) prefixes.add(raw.slice(0, template));
+    else if (/^GIT_[A-Z0-9_]+$/.test(raw)) names.add(raw);
+    else return null;
+  }
+  if (REQUIRED_GIT_ENV.some((name) => !names.has(name))) return null;
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value === undefined) continue;
+    const probe = process.platform === "win32" ? key.toLowerCase() : key;
+    const blocked = [...names].some((name) => (process.platform === "win32" ? name.toLowerCase() : name) === probe);
+    if (blocked || [...prefixes].some((prefix) => probe.startsWith(process.platform === "win32" ? prefix.toLowerCase() : prefix))) continue;
+    env[key] = value;
+  }
+  return env;
+}
+
+async function git(gitPath: string, repo: string, env: NodeJS.ProcessEnv, args: readonly string[], signal?: AbortSignal): Promise<RunResult> {
+  return runProcess(gitPath, ["-C", repo, ...args], repo, gitProbeTimeoutMs(), env, signal);
+}
+
+function outputTail(output: string): string {
+  const trimmed = output.trim();
+  return trimmed.length > OUTPUT_TAIL ? `...${trimmed.slice(-OUTPUT_TAIL)}` : trimmed;
+}
+
+/** Validate only the delivered PR head tree; intermediate commits are not publication gates. */
+export async function deliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTreeOptions = {}): Promise<GateResult> {
+  return deliveryTreeCheckWithPlatform(input, opts, process.platform);
+}
+
+export async function deliveryTreeCheckWithPlatform(input: DeliveryTreeInput, opts: DeliveryTreeOptions, platform: NodeJS.Platform): Promise<GateResult> {
+  try {
+    return await runDeliveryTreeCheck(input, opts, platform);
+  } catch (error) {
+    if (error instanceof DeliveryCleanupUnknownCancelled) {
+      return gate([
+        violation("worktree.delivery.cancelled", "the final-tree delivery check was cancelled", "Rerun the final-tree check when the invocation is not being cancelled."),
+        violation("worktree.delivery.cleanup-failed", error.message, error.recovery),
+      ]);
+    }
+    if (error instanceof DeliveryCleanupCancelled) {
+      return gate([violation("worktree.delivery.cancelled", "the final-tree delivery check was cancelled", "Rerun the final-tree check when the invocation is not being cancelled.")]);
+    }
+    if (error instanceof DeliveryCleanupError) {
+      return gate([violation("worktree.delivery.cleanup-failed", error.message, error.recovery)]);
+    }
+    throw error;
+  }
+}
+
+async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTreeOptions, platform: NodeJS.Platform): Promise<GateResult> {
+  const repo = input.repo?.trim() ?? "";
+  const head = input.head?.trim() ?? "";
+  const testCommand = input.testCommand?.trim() ?? "";
+  const timeoutMs = opts.timeoutMs ?? 600_000;
+  const signal = opts.signal;
+  const cancelled = (): ValidationResult => violation("worktree.delivery.cancelled", "the final-tree delivery check was cancelled", "Rerun the final-tree check when the invocation is not being cancelled.");
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_TIMER_MS) {
+    return gate([violation("worktree.delivery.options-invalid", `timeoutMs ${JSON.stringify(opts.timeoutMs ?? null)} is outside 1..${MAX_TIMER_MS}`, `Pass timeoutMs as an integer from 1 to ${MAX_TIMER_MS}.`)]);
+  }
+  if (repo.includes("\u0000") || !isAbsolute(repo)) {
+    return gate([violation("worktree.delivery.repo-invalid", `repo ${JSON.stringify(input.repo ?? "")} is not an absolute path without NUL`, "Pass the absolute path of an accessible Git checkout.")]);
+  }
+  let stat: ReturnType<typeof statSync>;
+  try { stat = statSync(repo); } catch {
+    return gate([violation("worktree.delivery.repo-invalid", `repo "${repo}" does not exist or cannot be inspected`, "Pass an existing absolute Git checkout directory.")]);
+  }
+  if (!stat.isDirectory()) return gate([violation("worktree.delivery.repo-invalid", `repo "${repo}" is not a directory`, "Pass an existing absolute Git checkout directory.")]);
+  if (testCommand === "" || testCommand.includes("\u0000")) {
+    return gate([violation("worktree.delivery.test-command-invalid", "testCommand is empty or contains NUL", "Pass one shell command that installs dependencies, builds, and runs the scoped tests for the final PR tree.")]);
+  }
+  if (signal?.aborted) return gate([cancelled()]);
+  const gitPath = opts.gitPath ?? "git";
+  const env = await resolveGitEnv(gitPath, repo, signal);
+  if (env === null) return gate([signal?.aborted ? cancelled() : violation("worktree.delivery.env-unresolved", "cannot resolve a complete repository-local Git environment", "Use a supported Git that reports git rev-parse --local-env-vars completely, then rerun.")]);
+  const top = await git(gitPath, repo, env, ["rev-parse", "--show-toplevel"], signal);
+  if (top.status !== 0 || top.timedOut || top.overflowed) return gate([signal?.aborted ? cancelled() : violation("worktree.delivery.repo-invalid", `cannot use repo as a Git checkout: ${top.stderr.trim() || top.error || "rev-parse failed"}`, "Pass an accessible Git checkout and rerun.")]);
+  if (head === "" || head.includes("\u0000")) return gate([violation("worktree.delivery.head-invalid", "head is empty or contains NUL", "Pass the final PR head commit or ref.")]);
+  const resolved = await git(gitPath, repo, env, ["rev-parse", "--verify", `${head}^{commit}`], signal);
+  if (resolved.status !== 0 || resolved.timedOut || resolved.overflowed) return gate([signal?.aborted ? cancelled() : violation("worktree.delivery.head-invalid", `head ${JSON.stringify(head)} does not resolve to a commit: ${resolved.stderr.trim() || resolved.error || "rev-parse failed"}`, "Pass an existing final PR head commit or ref, then rerun.")]);
+  const headSha = resolved.stdout.trim().split(/\r?\n/)[0]!;
+  const root = realpathSync(top.stdout.trim());
+  const temp = mkdtempSync(join(tmpdir(), "mstar-delivery-tree-"));
+  const checkout = realpathSync(temp).replaceAll("\\", "/") + "/wt";
+  let addAttempted = false;
+  try {
+    addAttempted = true;
+    const added = await git(gitPath, repo, env, ["worktree", "add", "--detach", checkout, headSha], signal);
+    if (added.status !== 0 || added.timedOut || added.overflowed) {
+      return gate([signal?.aborted ? cancelled() : violation("worktree.delivery.checkout-failed", `cannot check out final head ${headSha.slice(0, 12)}: ${added.stderr.trim() || added.error || "worktree add failed"}`, "Verify the final head can be checked out in a detached worktree, then rerun.")]);
+    }
+    const run = await runProcess(testCommand, [], checkout, timeoutMs, env, signal, true, platform);
+    const output = outputTail(run.stdout + run.stderr);
+    if (run.cancelled) return gate([cancelled()]);
+    if (run.timedOut) return gate([violation("worktree.delivery.timeout", `final head ${headSha.slice(0, 12)} timed out after ${timeoutMs}ms${output === "" ? "" : `; output tail: ${output}`}`, "Raise timeoutMs or narrow the scoped command, then rerun the final-tree check.")]);
+    if (run.overflowed) return gate([violation("worktree.delivery.failed", `final-tree command exceeded the ${MAX_OUTPUT_BYTES}-byte output bound${output === "" ? "" : `; output tail: ${output}`}`, "Make the command quieter or narrow its output, then rerun.")]);
+    if (run.error !== undefined || run.status !== 0) {
+      const outcome = run.error ?? (run.status === null ? `was killed by ${run.signal ?? "a signal"}` : `exited ${run.status}`);
+      return gate([violation("worktree.delivery.failed", `final head ${headSha.slice(0, 12)} is red: testCommand ${JSON.stringify(testCommand)} ${outcome}${output === "" ? " with no output" : `; output tail: ${output}`}`, "Fix the final PR tree or its install/build/test command, then rerun; intermediate commits do not block publication.")]);
+    }
+    return gate([]);
+  } finally {
+    let registered = false;
+    let registrationKnown = !addAttempted;
+    let registrationDetail = "";
+    if (addAttempted) {
+      const listed = await git(gitPath, repo, env, ["worktree", "list", "--porcelain"], new AbortController().signal);
+      if (listed.status === 0 && !listed.timedOut && !listed.overflowed && listed.error === undefined) {
+        registrationKnown = true;
+        registered = listed.stdout.split(/\r?\n/).some((line) => line.startsWith("worktree ") && line.slice("worktree ".length).replaceAll("\\", "/") === checkout);
+      } else {
+        registrationDetail = listed.stderr.trim() || listed.error || (listed.timedOut ? "worktree list timed out" : "worktree list failed");
+      }
+    }
+    if (registered) {
+      const removed = await git(gitPath, repo, env, ["worktree", "remove", "--force", checkout], new AbortController().signal);
+      const checkoutExists = existsSync(checkout);
+      if (removed.status !== 0 || removed.timedOut || removed.overflowed || removed.error !== undefined || checkoutExists) {
+        const detail = removed.stderr.trim() || removed.error || (removed.timedOut ? "worktree remove timed out" : "worktree remove failed");
+        rmSync(temp, { recursive: true, force: true });
+        throw new DeliveryCleanupError(
+          `temporary checkout ${checkout} under ${root} was not fully removed${checkoutExists ? " and still exists" : ""}: ${detail}`,
+          `Run git -C ${repo} worktree remove --force ${checkout}; if its directory is already gone or locked, run git -C ${repo} worktree unlock ${checkout} followed by git -C ${repo} worktree prune. Delete ${temp} if it remains, then rerun.`,
+        );
+      }
+    }
+    rmSync(temp, { recursive: true, force: true });
+    if (signal?.aborted) {
+      if (addAttempted && !registrationKnown) {
+        throw new DeliveryCleanupUnknownCancelled(
+          `The final-tree check was cancelled and temporary checkout ${checkout} under ${root} may still be registered because the registration probe failed${registrationDetail === "" ? "" : `: ${registrationDetail}`}.`,
+          `Inspect git -C ${repo} worktree list --porcelain. If ${checkout} is registered, remove it with git -C ${repo} worktree remove --force ${checkout}; otherwise run git -C ${repo} worktree prune. Delete ${temp} if it remains, then rerun.`,
+        );
+      }
+      throw new DeliveryCleanupCancelled();
+    }
+    if (addAttempted && !registrationKnown) {
+      throw new DeliveryCleanupError(
+        `cannot determine whether temporary checkout ${checkout} under ${root} is still registered${registrationDetail === "" ? "" : `: ${registrationDetail}`}`,
+        `Inspect git -C ${repo} worktree list --porcelain. If ${checkout} is registered, remove it with git -C ${repo} worktree remove --force ${checkout}; otherwise run git -C ${repo} worktree prune. Delete ${temp} if it remains, then rerun.`,
+      );
+    }
+  }
+}
+
+class DeliveryCleanupError extends Error {
+  constructor(message: string, readonly recovery: string) {
+    super(message);
+  }
+}
+
+class DeliveryCleanupUnknownCancelled extends DeliveryCleanupError {
+  constructor(message: string, recovery: string) {
+    super(message, recovery);
+  }
+}
+
+class DeliveryCleanupCancelled extends Error {}

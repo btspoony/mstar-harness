@@ -34,17 +34,16 @@ function tracksDescriptor(): NonNullable<CommandDefinition["payloads"]>[string] 
   return descriptor;
 }
 
-function commitBoundaryDescriptor(): NonNullable<CommandDefinition["payloads"]>[string] {
-  const descriptor = worktreeCheckDefinition().payloads?.commitBoundary;
-  if (descriptor === undefined) throw new Error("commitBoundary payload descriptor not declared");
+function deliveryCheckDescriptor(): NonNullable<CommandDefinition["payloads"]>[string] {
+  const descriptor = worktreeCheckDefinition().payloads?.deliveryCheck;
+  if (descriptor === undefined) throw new Error("deliveryCheck payload descriptor not declared");
   return descriptor;
 }
 
-const commitBoundaryPayload = {
-  repo: "/tmp/mstar-commit-boundary-repo",
-  base: "1111111111111111111111111111111111111111",
+const deliveryCheckPayload = {
+  repo: "/tmp/mstar-delivery-check-repo",
   head: "2222222222222222222222222222222222222222",
-  testCommand: "bun test packages/engine/test/worktree.test.ts",
+  testCommand: "bun install --frozen-lockfile && bun run build && bun test packages/engine/test/delivery-check.test.ts",
 };
 
 describe("worktree tracks payload", () => {
@@ -118,166 +117,52 @@ describe("worktree tracks payload", () => {
   });
 });
 
-describe("worktree commit boundary payload", () => {
-  test("commitBoundary publishes a typed payload with its defaults and shell contract", () => {
+
+describe("worktree delivery check payload", () => {
+  test("deliveryCheck publishes the final-tree contract without range selectors", () => {
     const definition = worktreeCheckDefinition();
-    const descriptor = commitBoundaryDescriptor();
-    expect(descriptor.schema.safeParse(commitBoundaryPayload).success).toBe(true);
+    const descriptor = deliveryCheckDescriptor();
+    expect(descriptor.schema.safeParse(deliveryCheckPayload).success).toBe(true);
     const inputSchema = definition.input.toJSONSchema() as {
-      properties: Record<string, {
-        type?: string;
-        required?: readonly string[];
-        properties?: Record<string, { description?: string; pattern?: string }>;
-      }>;
+      properties: Record<string, { type?: string; required?: readonly string[]; properties?: Record<string, { description?: string; minimum?: number; maximum?: number }> }>;
     };
-    const published = inputSchema.properties.commitBoundary;
+    const published = inputSchema.properties.deliveryCheck;
     expect(published).toMatchObject({ type: "object" });
-    expect(published.required).toEqual(expect.arrayContaining(["repo", "base", "head", "testCommand"]));
-    expect(published.properties?.maxCommits?.description).toContain("default 50");
-    expect(published.properties?.maxCommits?.description).toContain("1..1500");
-    expect(published.properties?.maxCommits).toMatchObject({ minimum: 1, maximum: 1500 });
-    expect(published.properties?.timeoutMs?.description).toContain("default 10000");
-    expect(published.properties?.timeoutMs?.description).toContain("1..2147483647");
-    expect(published.properties?.timeoutMs?.description).toContain("independent");
+    expect(published.required).toEqual(expect.arrayContaining(["repo", "head", "testCommand"]));
+    expect(published.properties).not.toHaveProperty("base");
+    expect(published.properties).not.toHaveProperty("maxCommits");
     expect(published.properties?.timeoutMs).toMatchObject({ minimum: 1, maximum: 2_147_483_647 });
-    for (const member of ["repo", "base", "head", "testCommand"] as const) {
-      expect(published.properties?.[member]?.pattern).toContain("\\u0000");
-    }
-    expect(published.properties?.testCommand?.description).toContain("shell-interpreted");
-    expect(published.properties?.testCommand?.description).toContain("install/build");
-    expect(published.properties?.testCommand?.description).toContain("not a sandbox");
-    expect(published.properties?.testCommand?.description).toContain("attempted");
-    expect(published.properties?.testCommand?.description).toContain("process group");
-    expect(published.properties?.testCommand?.description).toContain("win32");
-    expect(published.properties?.testCommand?.description).toContain("unconfirmed");
-    expect(published.properties?.testCommand?.description).toContain("grace");
-    expect(worktreeCheckDefinition().description).toContain("reverse-topological");
-    expect(worktreeCheckDefinition().description).toContain("traversal bound");
-    expect(worktreeCheckDefinition().description).toContain("worktree.commit.range-timeout");
-    expect(worktreeCheckDefinition().description).toContain("worktree.commit.range-too-large");
-    expect(worktreeCheckDefinition().description).toContain("after enumeration");
-    expect(worktreeCheckDefinition().description).not.toContain("two-phase");
-    expect(worktreeCheckDefinition().description).toContain("bases its recovery on the walk count");
-    expect(worktreeCheckDefinition().description).toContain("cannot admit it");
-    expect(worktreeCheckDefinition().description).toContain("at least that count");
-    expect(worktreeCheckDefinition().description).toContain("id-budget overflow");
-    expect(worktreeCheckDefinition().description).toContain("does not widen");
-    expect(published.properties?.maxCommits?.description).toContain("after the range is enumerated");
-    expect(published.properties?.maxCommits?.description).toContain("above 1500, or a Git id-budget overflow, can only narrow or split");
-    expect(published.properties?.testCommand?.description).toContain("attempts to terminate");
-    expect(published.properties?.testCommand?.description).toContain("reported separately");
-    expect(worktreeCheckDefinition().description).toContain("MCP root admission/transport context");
-    expect(worktreeCheckDefinition().description).toContain("never replaces the payload's repo, base, head or testCommand");
-    expect(worktreeCheckDefinition().description).toContain("not a boundary mode selector");
+    expect(descriptor.schema.safeParse({ ...deliveryCheckPayload, timeoutMs: 1 }).success).toBe(true);
+    expect(descriptor.schema.safeParse({ ...deliveryCheckPayload, timeoutMs: 0 }).success).toBe(false);
+    expect(descriptor.schema.safeParse({ ...deliveryCheckPayload, timeoutMs: 2_147_483_648 }).success).toBe(false);
+    expect(published.properties?.timeoutMs?.description).toContain("default 600000");
+    expect(published.properties?.testCommand?.description).toContain("install");
+    expect(published.properties?.testCommand?.description).toContain("build");
+    expect(published.properties?.testCommand?.description).toContain("scoped tests");
+    expect(definition.description).toContain("intermediate commits are not publication gates");
   });
 
-  test("family validates commitBoundary at the input boundary", async () => {
-    const withoutCommand = {
-      repo: commitBoundaryPayload.repo,
-      base: commitBoundaryPayload.base,
-      head: commitBoundaryPayload.head,
-    };
-    const missing = await executeCommand("worktree.check", { commitBoundary: withoutCommand }, context());
+  test("deliveryCheck validates required members and limits at the input boundary", async () => {
+    const missing = await executeCommand("worktree.check", { deliveryCheck: { repo: deliveryCheckPayload.repo, head: "HEAD" } }, context());
     expect(missing).toMatchObject({ status: "usage", exitCode: 2 });
-    expect(missing.status === "usage" && missing.message.includes("commitBoundary.testCommand")).toBe(true);
-
-    const wrongType = await executeCommand(
-      "worktree.check",
-      { commitBoundary: { ...commitBoundaryPayload, maxCommits: "lots" } },
-      context(),
-    );
-    expect(wrongType).toMatchObject({ status: "usage", exitCode: 2 });
-    expect(wrongType.status === "usage" && wrongType.message.includes("commitBoundary.maxCommits")).toBe(true);
-
-    const nonPositive = await executeCommand(
-      "worktree.check",
-      { commitBoundary: { ...commitBoundaryPayload, timeoutMs: -1 } },
-      context(),
-    );
-    expect(nonPositive).toMatchObject({ status: "usage", exitCode: 2 });
-    expect(nonPositive.status === "usage" && nonPositive.message.includes("commitBoundary.timeoutMs")).toBe(true);
-
-    const rawString = await executeCommand("worktree.check", { commitBoundary: "{not json" }, context());
-    expect(rawString).toMatchObject({ status: "usage", exitCode: 2 });
-  });
-
-  test("the admitted ranges refuse out-of-bound values with a named message", async () => {
-    for (const [member, value, range] of [
-      ["maxCommits", 0, "1..1500"],
-      ["maxCommits", 1501, "1..1500"],
-      ["timeoutMs", 0, "1..2147483647"],
-      ["timeoutMs", 2_147_483_648, "1..2147483647"],
-    ] as const) {
-      const result = await executeCommand(
-        "worktree.check",
-        { commitBoundary: { ...commitBoundaryPayload, [member]: value } },
-        context(),
-      );
+    expect(missing.status === "usage" && missing.message.includes("deliveryCheck.testCommand")).toBe(true);
+    for (const timeoutMs of [0, 2_147_483_648]) {
+      const result = await executeCommand("worktree.check", { deliveryCheck: { ...deliveryCheckPayload, timeoutMs } }, context());
       expect(result).toMatchObject({ status: "usage", exitCode: 2 });
-      const serialized = JSON.stringify(result);
-      expect(serialized).toContain(`commitBoundary.${member}`);
-      expect(serialized).toContain(range);
+      expect(result.status === "usage" && result.message.includes("deliveryCheck.timeoutMs")).toBe(true);
     }
-    for (const [member, value] of [["maxCommits", 1], ["maxCommits", 1500], ["timeoutMs", 1], ["timeoutMs", 2_147_483_647]] as const) {
-      expect(commitBoundaryDescriptor().schema.safeParse({ ...commitBoundaryPayload, [member]: value }).success).toBe(true);
-    }
+    const nul = await executeCommand("worktree.check", { deliveryCheck: { ...deliveryCheckPayload, head: "HEAD\u0000" } }, context());
+    expect(nul).toMatchObject({ status: "usage", exitCode: 2 });
+    expect(nul.status === "usage" && nul.message.includes("deliveryCheck.head")).toBe(true);
   });
 
-  test("repo, base, head and testCommand refuse a NUL byte at the input boundary", async () => {
-    for (const member of ["repo", "base", "head", "testCommand"] as const) {
-      const result = await executeCommand(
-        "worktree.check",
-        { commitBoundary: { ...commitBoundaryPayload, [member]: `${String(commitBoundaryPayload[member])}\u0000` } },
-        context(),
-      );
-      expect(result).toMatchObject({ status: "usage", exitCode: 2 });
-      const serialized = JSON.stringify(result);
-      expect(serialized).toContain(`commitBoundary.${member}`);
-      expect(serialized).toContain("NUL");
-    }
-  });
-
-  test("an aborted invocation context reaches the engine as worktree.commit.cancelled", async () => {
+  test("deliveryCheck is exclusive and pre-abort reaches the engine", async () => {
+    const conflict = await executeCommand("worktree.check", { l2: true, tracks: [], deliveryCheck: deliveryCheckPayload }, context());
+    expect(conflict).toMatchObject({ status: "usage", exitCode: 2 });
+    expect(conflict.status === "usage" && conflict.message.includes("--delivery-check")).toBe(true);
     const controller = new AbortController();
     controller.abort();
-    const result = await executeCommand(
-      "worktree.check",
-      { commitBoundary: commitBoundaryPayload },
-      context(controller.signal),
-    );
-    expect(result).toMatchObject({ status: "refused", code: "worktree.commit.cancelled", exitCode: 1 });
-    expect(result.status === "refused" && result.message.includes("cancelled before the first boundary")).toBe(true);
-  });
-
-  test("the harness root selector is accepted and never substitutes the payload fields", async () => {
-    const harness = `/tmp/mstar-harness-context-${process.pid}`;
-    const result = await executeCommand(
-      "worktree.check",
-      { harness, commitBoundary: { ...commitBoundaryPayload, testCommand: "   " } },
-      context(),
-    );
-    expect(result).toMatchObject({ status: "refused", code: "worktree.commit.test-command-missing", exitCode: 1 });
-    if (result.status !== "refused") return;
-    expect(result.message).toContain("testCommand");
-    expect(result.message).not.toContain(harness);
-  });
-
-  test("--commit-boundary is an exclusive selector", async () => {
-    const conflicts = [
-      ["--l2", { l2: true, tracks: [{ worktreePath: "/tmp/wt", workingBranch: "feature/x" }] }],
-      ["--control-clean", { controlClean: true }],
-      ["the <plan-id> argument", { planId: "plan-a" }],
-      ["--plan", { plan: "plan-a" }],
-      ["--workflow", { planId: "plan-a", workflow: "wf-1" }],
-      ["--main-branch", { planId: "plan-a", mainBranch: "main" }],
-      ["--entry", { planId: "plan-a", entry: true }],
-    ] as const;
-    for (const [label, extra] of conflicts) {
-      const result = await executeCommand("worktree.check", { ...extra, commitBoundary: commitBoundaryPayload }, context());
-      expect(result).toMatchObject({ status: "usage", exitCode: 2 });
-      if (result.status !== "usage") continue;
-      expect(result.message).toContain("--commit-boundary");
-      expect(result.message).toContain(label);
-    }
+    const aborted = await executeCommand("worktree.check", { deliveryCheck: deliveryCheckPayload }, context(controller.signal));
+    expect(aborted).toMatchObject({ status: "refused", code: "worktree.delivery.cancelled", exitCode: 1 });
   });
 });
