@@ -30,7 +30,6 @@ import {
 } from "./collaboration-identity.js";
 import {
   adoptCollaborationBinding,
-  assertControlCheckoutScope,
   assertIssueRef,
   COLLABORATION_MIGRATIONS,
   initializeCollaborationStore,
@@ -86,7 +85,6 @@ import {
   type ForkObservation,
   type RemoteEvent,
   type RemoteIntentState,
-  type RemoteReceiptOutcome,
   type RemoteSnapshot,
   type ScopeCheck,
 } from "../domains/collaboration/collaboration-remote.js";
@@ -5677,7 +5675,6 @@ describe("remote outbox lifecycle", () => {
     );
     const before = outboxRows(cache.dbPath).length;
     const resolutionId = "00000000-0000-4000-8000-0000000000f4";
-    const snapshot = completeSnapshot();
     const resolutionEvent = {
       version: 1,
       repoKey: cache.fixture.repoKey,

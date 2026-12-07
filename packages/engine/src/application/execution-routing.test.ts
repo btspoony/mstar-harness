@@ -31,8 +31,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { readExecutionAuthority } from "../domains/workflow/execution-read.js";
-import { existsSync } from "node:fs";
-import { initializeExecutionAuthority, readExecutionState } from "../domains/workflow/execution-store.js";
 import { captureProjectionSources } from "./projection.js";
 import { backupStore, ensureCollaborationAuthority } from "./store-activation.js";
 import { initializeStore, openStore, type StoreContext } from "../kernel/store-db.js";
