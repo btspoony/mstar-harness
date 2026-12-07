@@ -246,9 +246,9 @@ describe("pending", () => {
     // observing a call that must never happen.
     const files = [
       join(import.meta.dir, "issue-sync.ts"),
-      ...readdirSync(join(import.meta.dir, "../../../engine/src/issue-sync"))
+      ...readdirSync(join(import.meta.dir, "../../../engine/src/domains/issue/issue-sync"))
         .filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"))
-        .map((name) => join(import.meta.dir, "../../../engine/src/issue-sync", name)),
+        .map((name) => join(import.meta.dir, "../../../engine/src/domains/issue/issue-sync", name)),
     ];
     for (const file of files) {
       const source = readFileSync(file, "utf8");

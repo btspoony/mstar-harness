@@ -344,7 +344,7 @@ describe("readDeclaredNodeFloor — bundled entrypoints", () => {
       const source = join(root, "hooks", "probe.src.ts");
       writeFileSync(
         source,
-        `import { readDeclaredNodeFloor } from ${JSON.stringify(join(import.meta.dir, "..", "src", "core.js"))};\n` +
+        `import { readDeclaredNodeFloor } from ${JSON.stringify(join(import.meta.dir, "..", "src", "kernel", "core.js"))};\n` +
           `console.log(readDeclaredNodeFloor() ?? "none");\n`,
       );
       // Bundling is what makes the inlined engine share the bundle's module URL —

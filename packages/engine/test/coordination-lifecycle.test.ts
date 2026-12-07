@@ -66,7 +66,7 @@ async function readInChildWithBinDir(targetCwd: string, binDir: string): Promise
   const root = newRoot("mstar-gitread-");
   const scriptPath = join(root, "child-read.ts");
   Bun.write(scriptPath, [
-    `import { gitRead } from ${JSON.stringify(join(import.meta.dir, "..", "src", "coordination.ts"))};`,
+    `import { gitRead } from ${JSON.stringify(join(import.meta.dir, "..", "src", "domains", "workflow", "coordination.ts"))};`,
     `const [targetCwd] = process.argv.slice(2);`,
     `try {`,
     `  const answer = gitRead(targetCwd, ["rev-parse", "HEAD"]);`,

@@ -40,7 +40,9 @@ export function failure(id: string, error: unknown, context?: InvocationContext)
   if (code === undefined && context !== undefined) return unexpectedThrowFailure(id, error, context);
   return refusalEnvelope({ command: id, status: "refused", code: code ?? `${id}.refused`, exitCode: 1, message, ...(details === undefined ? {} : { details }) , recovery: id === "sdd.exec"
         ? "Verify the admitted executable, feature-worktree context, working directory, and child environment. Run mstar sdd exec <command> <args...>."
-        : id === "worktree.cleanup" && code === "store.corrupt"
+        : code === "prreview.setup.probe-signaled"
+          ? "A signal-terminated optional probe leaves the base unknown, so no fallback base is assumed. Verify the base ref and source checkout are reachable and correct the worktree setup inputs. Run mstar pr-review worktree-setup --path <worktree-path> --branch <branch>."
+          : id === "worktree.cleanup" && code === "store.corrupt"
           // A malformed stored row is evidence, never something a live edit
           // repairs: preserve the bytes and rebuild the disposable execution
           // store in a clone of the SAME repository.
@@ -102,23 +104,44 @@ function definitions(): readonly CommandDefinition[] {
 
 export function getProcessCommandDefinitions(): readonly CommandDefinition[] { return definitions(); }
 type ProcessReply = { exitCode: number | null; signal: string | null; stdout: string; stderr: string };
-async function processReply(invocation: InvocationContext, argv: readonly string[], cwd: string): Promise<ProcessReply> {
+/** A git child exited non-zero: expected setup blockers map this; uncoded faults still classify internal.
+ * see packages/commands/src/families/process.ts (failure)
+ */
+class GitExitError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "GitExitError";
+  }
+}
+class GitProbeSignalError extends Error {
+  readonly code = "prreview.setup.probe-signaled";
+  constructor(signal: string) {
+    super(`optional git probe terminated by ${signal}`);
+    this.name = "GitProbeSignalError";
+  }
+}
+type ReplyOptions = { signalTermination?: "throw" | "empty" };
+async function processReply(invocation: InvocationContext, argv: readonly string[], cwd: string, options?: ReplyOptions): Promise<ProcessReply> {
   if (invocation.signal.aborted) throw Object.assign(new Error("process admission cancelled"), { code: "command.cancelled" });
   const result = await invocation.effects.spawn({ argv, cwd, env: Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)), signal: invocation.signal });
   // A killed child is a cancellation only when the invocation itself was aborted;
   // SIGSEGV, SIGKILL and the like are unexpected deaths the classifier owns.
   // see packages/commands/src/families/family-refusal.ts (unexpectedThrowFailure)
   if (invocation.signal.aborted) throw Object.assign(new Error("process cancelled"), { code: "command.cancelled" });
-  if (result.signal !== null) throw new Error(`process terminated by ${result.signal}`);
+  if (result.signal !== null && options?.signalTermination !== "empty") throw new Error(`process terminated by ${result.signal}`);
   return result;
 }
 async function git(invocation: InvocationContext, args: readonly string[], cwd: string): Promise<string> {
   const result = await processReply(invocation, ["git", ...args], cwd);
-  if (result.exitCode !== 0) throw new Error(result.stderr.trim() || `git ${args.join(" ")} exited ${result.exitCode}`);
+  if (result.exitCode !== 0) throw new GitExitError(result.stderr.trim() || `git ${args.join(" ")} exited ${result.exitCode}`);
   return result.stdout.trim();
 }
 async function gitProbe(invocation: InvocationContext, args: readonly string[], cwd: string): Promise<string> {
-  const result = await processReply(invocation, ["git", ...args], cwd);
+  // A signal-terminated optional probe leaves the fact unknown; it must not
+  // become an empty answer that a caller turns into a fallback ref.
+  // see packages/commands/src/families/process.ts (processReply)
+  const result = await processReply(invocation, ["git", ...args], cwd, { signalTermination: "empty" });
+  if (result.signal !== null) throw new GitProbeSignalError(result.signal);
   return result.exitCode === 0 ? result.stdout.trim() : "";
 }
 /**
@@ -138,16 +161,54 @@ async function cleanupGit(invocation: InvocationContext, args: readonly string[]
   return result.stdout.trim();
 }
 async function setupReviewWorktree(input: Input, invocation: InvocationContext): Promise<CommandEnvelope> {
+  const refused = (code: string, message: string, details?: Record<string, unknown>): CommandEnvelope<never> =>
+    refusalEnvelope({
+      command: "pr-review.worktree-setup",
+      status: "refused",
+      code,
+      exitCode: 1,
+      message,
+      recovery: code === "prreview.setup.not-a-repository"
+        ? "Run mstar pr-review worktree-setup --path <worktree-path> --branch <branch> from inside a Git checkout, then retry."
+        : code === "prreview.setup.fetch-failed"
+          ? "Verify network access and Git credentials for origin, then retry. Run mstar pr-review worktree-setup --path <worktree-path> --branch <branch> from inside the source checkout."
+          : code === "prreview.setup.worktree-add-failed"
+            ? "Choose a free --path outside existing worktrees, or remove and prune the stale worktree entry. Run mstar pr-review worktree-setup --path <worktree-path> --branch <branch> to retry."
+            : code === "prreview.setup.probe-signaled"
+              ? "A signal-terminated optional probe leaves the base unknown, so no fallback base is assumed. Verify the base ref and source checkout are reachable and correct the worktree setup inputs. Run mstar pr-review worktree-setup --path <worktree-path> --branch <branch>."
+              : code === "prreview.preflight.refs-unresolved" || code === "prreview.preflight.changeset-empty"
+                ? "Verify the base ref and source checkout are reachable and correct the worktree setup inputs. Run mstar pr-review worktree-setup --path <worktree-path> --branch <branch>."
+                : "Correct the reported worktree setup input, then rerun mstar pr-review worktree-setup --path <worktree-path> --branch <branch>.",
+      details: details ?? {},
+      failure: { category: "input", retryable: true },
+    });
   const modes = [input.pr !== undefined, input.branch !== undefined, input.diff === true, input.workingTree === true, input.commit !== undefined].filter(Boolean).length;
   if (modes !== 1) throw new SddScriptError("usage: pr-review worktree-setup requires exactly one of --pr, --branch, --diff, --working-tree, or --commit", 2);
-  const repoRoot = await git(invocation, ["rev-parse", "--show-toplevel"], invocation.cwd);
+  let repoRoot: string;
+  try {
+    repoRoot = await git(invocation, ["rev-parse", "--show-toplevel"], invocation.cwd);
+  } catch (error) {
+    if (!(error instanceof GitExitError)) throw error;
+    return refused(
+      "prreview.setup.not-a-repository",
+      `not a Git worktree: ${error.message}`,
+      { cwd: invocation.cwd },
+    );
+  }
   const mode = input.pr !== undefined ? "pr" : input.branch !== undefined ? "branch" : input.diff ? "diff" : input.workingTree ? "working-tree" : "commit";
   if (mode === "pr" && !/^\d+$/.test(input.pr!)) throw new SddScriptError(`usage: --pr requires a positive integer PR number, got ${JSON.stringify(input.pr)}`, 2);
   if (mode === "diff" || mode === "working-tree") {
     if (mode === "working-tree") {
       const status = await git(invocation, ["status", "--porcelain"], repoRoot);
       const gate = preflightChangeset(mode, { refsResolve: true, changesetEmpty: status === "" });
-      if (!gate.ok) return { version: 1, command: "pr-review.worktree-setup", status: "error", code: gate.violations[0]?.code ?? "prreview.preflight.changeset-empty", exitCode: 1, message: gate.violations.map(({ message }) => message).join("; ") };
+      if (!gate.ok) {
+        const first = gate.violations[0];
+        return refused(
+          first?.code ?? "prreview.preflight.changeset-empty",
+          gate.violations.map(({ message }) => message).join("; "),
+          { mode },
+        );
+      }
     }
     return ok("pr-review.worktree-setup", { reviewBranch: null, worktreePath: repoRoot, base: null, mergeBase: null, diffCmd: mode === "diff" ? "(provided changeset)" : "git diff + git diff --cached + ls-files --others", diffFile: null });
   }
@@ -168,9 +229,17 @@ async function setupReviewWorktree(input: Input, invocation: InvocationContext):
       baseRef = /ref: refs\/heads\/(\S+)\s+HEAD/.exec(remoteHeads)?.[1] ?? "";
     }
     if (!baseRef && await gitProbe(invocation, ["rev-parse", "--verify", "--quiet", "origin/main"], repoRoot)) baseRef = "main";
-    if (!baseRef) throw new SddScriptError("prreview.preflight.refs-unresolved: cannot resolve origin default branch", 1);
+    if (!baseRef) return refused(
+      "prreview.preflight.refs-unresolved",
+      "cannot resolve origin default branch",
+      { mode, headSpec },
+    );
   } else {
-    if (!await gitProbe(invocation, ["rev-parse", "--verify", "--quiet", `${headSpec}^{commit}`], repoRoot)) throw new SddScriptError("prreview.preflight.refs-unresolved: commit does not resolve", 1);
+    if (!await gitProbe(invocation, ["rev-parse", "--verify", "--quiet", `${headSpec}^{commit}`], repoRoot)) return refused(
+      "prreview.preflight.refs-unresolved",
+      `commit does not resolve: ${headSpec}`,
+      { mode, headSpec },
+    );
     const defaultBranch = (await gitProbe(invocation, ["symbolic-ref", "refs/remotes/origin/HEAD"], repoRoot)).replace("refs/remotes/origin/", "");
     baseRef = defaultBranch && await gitProbe(invocation, ["rev-parse", "--verify", "--quiet", `origin/${defaultBranch}`], repoRoot) ? `origin/${defaultBranch}` : `${headSpec}^`;
   }
@@ -183,13 +252,18 @@ async function setupReviewWorktree(input: Input, invocation: InvocationContext):
   if (input.targetPath === undefined) fs.mkdirSync(defaultRoot, { recursive: true });
   const origin = await gitProbe(invocation, ["remote", "get-url", "origin"], repoRoot);
   let fetched = true;
+  let fetchError: string | undefined;
   if (origin) {
     try {
       const base = baseRef.replace(/^origin\//, "");
       await git(invocation, ["fetch", "origin", `+refs/heads/${base}:refs/remotes/origin/${base}`], repoRoot);
       if (mode === "pr") await git(invocation, ["fetch", "origin", `+${headSpec}:${reviewBranch}`], repoRoot);
       else if (mode === "branch") await git(invocation, ["fetch", "origin", `+refs/heads/${headSpec}:refs/remotes/origin/${headSpec}`], repoRoot);
-    } catch { fetched = false; }
+    } catch (error) {
+      if (!(error instanceof GitExitError)) throw error;
+      fetched = false;
+      fetchError = error.message;
+    }
   }
   const recordedBase = mode === "commit" ? baseRef : `origin/${baseRef.replace(/^origin\//, "")}`;
   const headRef = mode === "pr" ? reviewBranch : mode === "branch" ? `origin/${headSpec}` : headSpec;
@@ -198,12 +272,35 @@ async function setupReviewWorktree(input: Input, invocation: InvocationContext):
   const diffCheck = await processReply(invocation, ["git", "diff", "--quiet", mode === "commit" ? `${headSpec}^...${headSpec}` : `${recordedBase}...${headRef}`], repoRoot);
   const changesetEmpty = diffCheck.exitCode === 0;
   const admission = preflightChangeset(mode, { refsResolve: resolved && fetched, changesetEmpty });
-  if (!admission.ok) return { version: 1, command: "pr-review.worktree-setup", status: "error", code: admission.violations[0]?.code ?? "prreview.preflight.refs-unresolved", exitCode: 1, message: admission.violations.map(({ message }) => message).join("; ") };
+  if (!admission.ok) {
+    if (fetchError !== undefined) {
+      return refused(
+        "prreview.setup.fetch-failed",
+        `cannot fetch the review refs from origin: ${fetchError}`,
+        { mode, headSpec, recordedBase, fetchError },
+      );
+    }
+    const first = admission.violations[0];
+    return refused(
+      first?.code ?? "prreview.preflight.refs-unresolved",
+      admission.violations.map(({ message }) => message).join("; "),
+      { mode, headSpec, recordedBase, ...(fetchError === undefined ? {} : { fetchError }) },
+    );
+  }
   let createdWorktree = false;
   try {
-  if (mode === "pr") await git(invocation, ["worktree", "add", worktreePath, reviewBranch], repoRoot);
-  else if (mode === "branch") await git(invocation, ["worktree", "add", "--detach", worktreePath, headRef], repoRoot);
-  else await git(invocation, ["worktree", "add", "--detach", worktreePath, headSpec], repoRoot);
+  try {
+    if (mode === "pr") await git(invocation, ["worktree", "add", worktreePath, reviewBranch], repoRoot);
+    else if (mode === "branch") await git(invocation, ["worktree", "add", "--detach", worktreePath, headRef], repoRoot);
+    else await git(invocation, ["worktree", "add", "--detach", worktreePath, headSpec], repoRoot);
+  } catch (error) {
+    if (!(error instanceof GitExitError)) throw error;
+    return refused(
+      "prreview.setup.worktree-add-failed",
+      `cannot create review worktree at ${worktreePath}: ${error.message}`,
+      { mode, worktreePath },
+    );
+  }
   createdWorktree = true;
   const mergeBase = await gitProbe(invocation, ["merge-base", recordedBase, headRef], worktreePath);
   const range = `${recordedBase}...${headRef}`;

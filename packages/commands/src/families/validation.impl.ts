@@ -7,7 +7,7 @@ import type { GateResult } from "@mstar-harness/engine/kernel";
 import { assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, classifySkillLint, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, collectLegacyArchiveReferenceTexts, mergeLegacyArchiveReferences, lintSpecsDoc, lintSpecsTree, lintStrategySections, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateRoleMapping, validateSchemaYaml, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
 import type { AdrLintFailure, MarkdownLinkDiagnostic, LintProfile } from "@mstar-harness/engine/lint";
 import { validateFindingDoc, validateQcReport } from "@mstar-harness/engine/review-qc";
-import { assertDefaultBranchProtected, assertQcAlignment, assertTriIdentity, activeLifecyclePlanId, declaredAssignmentBranches, executionModeToN, workflowEntryPreDispatchCheck, assertControlClean, commitBoundaryCheck, hasHarnessRoot, l1PreDispatchCheck, l2PreDispatchCheck, legacyAssignmentShape, legacyFormatViolation, probeCheckoutRoot, parseAssignmentBranchForms, parseAssignmentFields, parseBranchPolicyDirectOnBranch, SddScriptError, readAssignmentSource, validateAssignmentFields, validateControlWriteAssignment } from "@mstar-harness/engine/workflow";
+import { assertDefaultBranchProtected, assertQcAlignment, assertTriIdentity, activeLifecyclePlanId, declaredAssignmentBranches, executionModeToN, workflowEntryPreDispatchCheck, assertControlClean, deliveryTreeCheck, hasHarnessRoot, l1PreDispatchCheck, l2PreDispatchCheck, legacyAssignmentShape, legacyFormatViolation, probeCheckoutRoot, parseAssignmentBranchForms, parseAssignmentFields, parseBranchPolicyDirectOnBranch, SddScriptError, readAssignmentSource, validateAssignmentFields, validateControlWriteAssignment } from "@mstar-harness/engine/workflow";
 import type { AssignmentSourceResult, ActiveLifecycleBranch, QcAlignmentAssignment, ExecutionState } from "@mstar-harness/engine/workflow";
 import { refusalEnvelope } from "../envelope.js";
 import { z } from "zod";
@@ -872,7 +872,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         return gate.ok ? ok(id, gateData(gate)) : rejected(id, gate, "dispatch.assignment.invalid");
       }
       case "worktree.check": {
-        if (input.commitBoundary !== undefined) {
+        if (input.deliveryCheck !== undefined) {
           const conflicting = [
             input.plan === undefined ? undefined : "--plan",
             input.planId === undefined ? undefined : "the <plan-id> argument",
@@ -884,19 +884,17 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             input.controlClean === undefined ? undefined : "--control-clean",
           ].filter((option): option is string => option !== undefined);
           if (conflicting.length > 0) {
-            throw new SddScriptError(`usage: worktree check --commit-boundary <json> — pass --commit-boundary alone, not with ${conflicting.join(" / ")}; run the boundary check and ${conflicting.join(" / ")} as separate invocations`, 2);
+            throw new SddScriptError(`usage: worktree check --delivery-check <json> — pass --delivery-check alone, not with ${conflicting.join(" / ")}; run the final-tree check and ${conflicting.join(" / ")} as separate invocations`, 2);
           }
-          const boundary = input.commitBoundary;
-          const gate = await commitBoundaryCheck(
-            { repo: boundary.repo, base: boundary.base, head: boundary.head, testCommand: boundary.testCommand },
+          const delivery = input.deliveryCheck;
+          const gate = await deliveryTreeCheck(
+            { repo: delivery.repo, head: delivery.head, testCommand: delivery.testCommand },
             {
-              ...(boundary.maxCommits === undefined ? {} : { maxCommits: boundary.maxCommits }),
-              ...(boundary.timeoutMs === undefined ? {} : { timeoutMs: boundary.timeoutMs }),
-              // see packages/engine/src/domains/workflow/worktree.ts commitBoundaryCheck - aborting this signal schedules no later boundary and attempts termination; cleanup leftovers surface as worktree.commit.cleanup-failed.
+              ...(delivery.timeoutMs === undefined ? {} : { timeoutMs: delivery.timeoutMs }),
               signal: context.signal,
             },
           );
-          return gate.ok ? ok(id, gateData(gate)) : rejected(id, gate, "worktree.commit.failed");
+          return gate.ok ? ok(id, gateData(gate)) : rejected(id, gate, "worktree.delivery.failed");
         }
         if (input.controlClean) {
           // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — why: standalone control-clean mode decides one question, so every

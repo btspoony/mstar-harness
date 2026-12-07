@@ -75,7 +75,7 @@ function envelope(stdout: string): Envelope {
   return JSON.parse(stdout);
 }
 
-// see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md (R3)
+// see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md (R3)
 // Both published surfaces are the contract: every `next[]` entry and every
 // command its Recovery text names must run. One placeholder names one value
 // per refusal, and a command named in both places is proven once.
@@ -318,7 +318,7 @@ describe("#324 fixture discovery walkthrough", () => {
       expect({ command: retry.join(" "), status: bound.status }).toEqual({ command: retry.join(" "), status: "ok" });
       expect(bound.data.data).toMatchObject({ workflowId: "wf-wrong", role: "coordinator", sessionId: "walk-coord" });
       // The prose half of the contract names a read and a retry; both must run.
-      // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md (R3)
+      // see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md (R3)
       const proseCommands = recoveryArgv(wrongKind);
       expect(proseCommands.map((argv) => argv.slice(0, 3).join(" "))).toEqual(["mstar status validate", "mstar plan bind"]);
       let currentToken = "";
@@ -392,7 +392,7 @@ describe("#324 fixture discovery walkthrough", () => {
       expect(acquired.status).toBe("ok");
       expect(acquired.data.replayed).toBe(false);
 
-      // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md (R1)
+      // see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md (R1)
       for (const operation of ["op-bind-1", "op-bind-2"]) {
         const replayed = bind(operation);
         expect(replayed.status).toBe("ok");
@@ -421,7 +421,7 @@ describe("#324 fixture discovery walkthrough", () => {
       "plan", "bind", "--workflow", "wf-walk", ...extra, "--harness", fixture.harness,
     ], session);
     let operations = 0;
-    // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md (R3)
+    // see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md (R3)
     const slots: Record<string, () => string> = {
       "<workflow-id>": () => "wf-walk",
       "<plan-id>": () => "p-walk",
@@ -533,7 +533,7 @@ describe("#324 fixture discovery walkthrough", () => {
       registerFixtureWorkflow(fixture, "wf-nav", holder);
       expect(run(["plan", "bind", "--workflow", "wf-nav", "--operation", "op-nav-bind", "--harness", fixture.harness]).status).toBe("ok");
 
-      // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md (R2: next is state-derived)
+      // see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md (R2: next is state-derived)
       const paused = run(["workflow", "lifecycle", "--workflow", "wf-nav", "--status", "paused", "--reason", "walkthrough", "--harness", fixture.harness]);
       expect(paused).toMatchObject({ status: "ok" });
       expect(paused.next?.[0]?.slice(0, 3)).toEqual(["mstar", "workflow", "lifecycle"]);

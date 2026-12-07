@@ -3,7 +3,7 @@
  * command that actually runs. This executes the emitted `next[]` argv against an
  * isolated temp harness through the real CLI and asserts the collaboration lane
  * becomes ACTIVE, then retries the refused verb.
- * see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md
+ * see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md
  */
 import { afterEach, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";

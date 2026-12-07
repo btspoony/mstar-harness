@@ -44,9 +44,9 @@ const GIT_ENV: NodeJS.ProcessEnv = {
 
 writeFileSync(
   RUNNER,
-  `import { getDocument, listDocuments } from ${JSON.stringify(sourceUrl("documents.ts"))};
-import { freezeGitInputs, verifyGitInputPin } from ${JSON.stringify(sourceUrl("git-input-pin.ts"))};
-import { checkPlanboard } from ${JSON.stringify(sourceUrl("planboard.ts"))};
+  `import { getDocument, listDocuments } from ${JSON.stringify(sourceUrl("kernel/documents.ts"))};
+import { freezeGitInputs, verifyGitInputPin } from ${JSON.stringify(sourceUrl("domains/workflow/git-input-pin.ts"))};
+import { checkPlanboard } from ${JSON.stringify(sourceUrl("application/planboard.ts"))};
 
 const request = JSON.parse(process.argv[2]);
 let result;

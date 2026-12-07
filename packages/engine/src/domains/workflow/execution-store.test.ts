@@ -2008,7 +2008,7 @@ describe("execution-session: \u00A72.3 coordinator binding and the plan read", (
     };
     const currentToken = async () => (await readExecutionState(context)).data.workflows[0]!.workflowToken;
 
-    // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2: creator-mismatch case — the message names the creator, then the ownerless recovery; the bind-only-through-creator rule is details prose, not the message.
+    // see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2: creator-mismatch case — the message names the creator, then the ownerless recovery; the bind-only-through-creator rule is details prose, not the message.
     const foreignCreator = await bindRefusal(
       context,
       sessionCaller("wf-1", "creator-foreign"),
@@ -2030,7 +2030,7 @@ describe("execution-session: \u00A72.3 coordinator binding and the plan read", (
     });
     expect((foreignCreator.details.current_facts as string[]).join(" ")).toContain("binds only through the creating identity");
 
-    // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2: live-holder case — the message states the holder, the recovery that replaces it, and that recovery's stop/operator-authorization precondition (the recovery auto-provisions its stop attestation, so a live holder must be stopped/reloaded and the operator authorized first); the ownership rule is details prose, not the message.
+    // see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2: live-holder case — the message states the holder, the recovery that replaces it, and that recovery's stop/operator-authorization precondition (the recovery auto-provisions its stop attestation, so a live holder must be stopped/reloaded and the operator authorized first); the ownership rule is details prose, not the message.
     await bindExecutionSession(
       domainContext(context, sessionCaller("wf-1", "host-coord")),
       sessionBind("wf-1", workflowToken, "bind-creator"),
@@ -2039,7 +2039,7 @@ describe("execution-session: \u00A72.3 coordinator binding and the plan read", (
     expect(foreign.code).toBe("execution.session-unavailable");
     expect(foreign.message).toMatch(/^\[execution\.session-unavailable\] workflow wf-1 already holds the ACTIVE coordinator session "host-coord" at epoch \d+;/);
     expect(foreign.message).toContain(`mstar session recover --workflow wf-1 --prior-session "host-coord"`);
-    // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2: regression — the suggested recovery auto-provisions its stop attestation, so the message must state the stop/reload and operator-authorization prerequisite before presenting it.
+    // see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2: regression — the suggested recovery auto-provisions its stop attestation, so the message must state the stop/reload and operator-authorization prerequisite before presenting it.
     expect(foreign.message).toContain("stop or reload the recorded holder");
     expect(foreign.message).toContain("explicit operator authorization before the audited recovery");
     expect(foreign.message).toContain("from a distinct replacement session run mstar session recover");
@@ -2047,7 +2047,7 @@ describe("execution-session: \u00A72.3 coordinator binding and the plan read", (
     expect(foreign.details).toMatchObject({ holder: "host-coord", holder_epoch: epoch, current_epoch: epoch });
     expect((foreign.details.current_facts as string[]).join(" ")).toContain("Ownership is not replaceable");
 
-    // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2: recorded-row case — the recovery names the recorded coordinator instead of claiming there is none.
+    // see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2: recorded-row case — the recovery names the recorded coordinator instead of claiming there is none.
     const db2 = rawDb(storePath(context));
     try {
       db2.prepare("update execution_sessions set state = 'revoked' where session_id = 'host-coord'").run();
@@ -2067,7 +2067,7 @@ describe("execution-session: \u00A72.3 coordinator binding and the plan read", (
       holder: "host-coord",
     });
 
-    // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2: suspended-row case — the message states the row state and the distinct-identity recovery; the never-revived rule is details prose.
+    // see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2: suspended-row case — the message states the row state and the distinct-identity recovery; the never-revived rule is details prose.
     const db = rawDb(storePath(context));
     try {
       session(db, { sessionId: "suspended-self", state: "suspended", epoch });
@@ -2090,7 +2090,7 @@ describe("execution-session: \u00A72.3 coordinator binding and the plan read", (
     expect(suspended.details).toMatchObject({ row_state: "suspended", row_epoch: epoch, current_epoch: epoch });
     expect((suspended.details.current_facts as string[]).join(" ")).toContain("never revived by a normal bind");
 
-    // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2: unset-creator case — the recovery names the recorded coordinator; the no-first-bind-adoption rule is details prose.
+    // see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2: unset-creator case — the recovery names the recorded coordinator; the no-first-bind-adoption rule is details prose.
     const unowned = await createdWorkflow("session-message-unowned");
     const db3 = rawDb(storePath(unowned.context));
     try {

@@ -3,7 +3,7 @@
  * the explicit coordinator recovery bootstrap (primary spec §2.3/§3/§4.1/§4.2).
  *
  * Run with
- * `bun test packages/engine/src/execution-workflow.test.ts --test-name-pattern 'execution-workflow|execution-coordinator-recovery'`.
+ * `bun test packages/engine/src/application/execution-workflow.test.ts --test-name-pattern 'execution-workflow|execution-coordinator-recovery'`.
  *
  * Every fixture is a real Git control harness in its own temporary directory:
  * the compass a phase transition reads is a real `delivery-compass.md`, the
@@ -2886,7 +2886,7 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
     expect(named.code).toBe("coordination.invalid-transition");
     expect(named.details.cause).toBe("no held integration claim remains");
 
-    // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2: a foreign identity naming the replaced holder while the new holder is live — the refusal states the live holder, the recovery that names it, and that recovery's stop/operator-authorization precondition.
+    // see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2: a foreign identity naming the replaced holder while the new holder is live — the refusal states the live holder, the recovery that names it, and that recovery's stop/operator-authorization precondition.
     const third = await refusalOf(() =>
       recoverExecutionCoordinator(domainContext(fixture.context, trustedCaller("host-third-live", "coordinator")), {
         expected: workflowTokenOfRow(fixture.context),
@@ -2900,9 +2900,9 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
     expect(third.message).toMatch(
       new RegExp(`^workflow ${WORKFLOW_ID} holds the ACTIVE coordinator session ${RECOVERY_ID} at epoch ${fixture.epoch}`),
     );
-    // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md (rule 2: the advertised command is literal, the concrete targets ride in details)
+    // see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md (rule 2: the advertised command is literal, the concrete targets ride in details)
     expect(third.message).toContain("mstar session recover --workflow <workflow-id> --prior-session <holder-session-id>");
-    // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2: regression — the suggested recovery auto-provisions its stop attestation, so the message must state the stop/reload and operator-authorization prerequisite before presenting it.
+    // see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2: regression — the suggested recovery auto-provisions its stop attestation, so the message must state the stop/reload and operator-authorization prerequisite before presenting it.
     expect(third.message).toContain("stop or reload the recorded holder");
     expect(third.message).toContain("explicit operator authorization before the audited recovery");
     expect(third.message).toContain("from a distinct replacement session run mstar session recover");

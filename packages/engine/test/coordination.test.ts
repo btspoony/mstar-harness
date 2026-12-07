@@ -292,7 +292,7 @@ describe("intent resolution — trusted root, explicit target", () => {
     mkdirSync(binDir);
     const script = join(fixture.root, "resolve-roots.ts");
     writeText(script, [
-      `import { resolveProcessHarnessDir } from ${JSON.stringify(join(import.meta.dir, "..", "src", "coordination.ts"))};`,
+      `import { resolveProcessHarnessDir } from ${JSON.stringify(join(import.meta.dir, "..", "src", "domains", "workflow", "coordination.ts"))};`,
       `const results = process.argv.slice(2).map((cwd) => {`,
       `  try { return { root: resolveProcessHarnessDir(cwd) }; }`,
       `  catch (error) {`,

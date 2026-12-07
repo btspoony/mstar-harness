@@ -397,6 +397,7 @@ bun test \
   scripts/skill-eval/bounded-resolution.test.ts \
   scripts/skill-eval/compare.test.ts \
   scripts/skill-eval/closure.test.ts \
+  scripts/skill-eval/wish-contract.test.ts \
   scripts/skill-eval/metrics.test.ts \
   scripts/skill-eval/report.test.ts \
   scripts/skill-eval/runner.test.ts \

@@ -9,7 +9,7 @@ applies_when:
   - "Choosing the build guard for a published artifact whose failure mode is 'does not start', not 'returns wrong data'"
   - "One package exposes multiple subpath bundles that must share singleton state"
 last_updated: 2026-12-07
-plan_id: 20261206-transport-lazy-load-cutover
+plan_id: <plan-id>
 tags:
   - engine
   - bundler
