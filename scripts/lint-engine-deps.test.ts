@@ -386,6 +386,24 @@ describe("analyzeEngineDeps — layer rules and SCC detection", () => {
       },
     );
   });
+
+  test("staged mode excludes relative root-barrel imports from packages/engine/** but flags the same shape in a non-engine consumer", () => {
+    withTempRepo(
+      {
+        "packages/engine/src/kernel/core.ts": "export const core = 1;\n",
+        "packages/engine/test/domain-isolation.test.ts":
+          'import { core } from "../src/index.js"; export const c = core;\n',
+        "packages/ui/src/view.ts": 'import { core } from "../../engine/src/index.js"; export const v = core;\n',
+      },
+      (root) => {
+        const report = analyzeEngineDeps(root, { strict: false });
+        expect(report.rootBarrelImports.map((r) => r.file)).toEqual(["packages/ui/src/view.ts"]);
+        expect(report.violations.filter((v) => v.kind === "root-barrel-import").map((v) => v.file)).toEqual([
+          "packages/ui/src/view.ts",
+        ]);
+      },
+    );
+  });
 });
 
 describe("lint-engine-deps CLI", () => {
