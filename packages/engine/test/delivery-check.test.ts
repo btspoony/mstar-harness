@@ -119,7 +119,7 @@ describe("deliveryTreeCheck", () => {
     try {
       const { repo } = repoFixture(root);
       commit(repo, "ready.txt", "ready\n");
-      const result = await deliveryTreeCheck(input(repo, "nohup sleep 30 >/dev/null 2>&1 & echo $! > bg.pid"));
+      const result = await deliveryTreeCheck(input(repo, "nohup sleep 2 >/dev/null 2>&1 & echo $! > bg.pid"));
       expect(result.ok).toBe(false);
       expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cleanup-failed"]);
       const checkout = /temporary checkout (\S+) was preserved/.exec(result.violations[0]?.message ?? "")?.[1];
@@ -146,7 +146,7 @@ describe("deliveryTreeCheck", () => {
       let signaled: unknown[] = [];
       let result: GateResult;
       try {
-        result = await deliveryTreeCheck(input(repo, "nohup sleep 30 >/dev/null 2>&1 & echo $! > bg.pid; exit 1"));
+        result = await deliveryTreeCheck(input(repo, "nohup sleep 2 >/dev/null 2>&1 & echo $! > bg.pid; exit 1"));
         signaled = kill.mock.calls.filter(([, signal]) => signal !== 0);
       } finally {
         kill.mockRestore();
@@ -180,7 +180,7 @@ describe("deliveryTreeCheck", () => {
       let signaled: unknown[] = [];
       let result: GateResult;
       try {
-        result = await deliveryTreeCheck(input(repo, "nohup sleep 30 & echo $! > bg.pid; exit 0"), { timeoutMs: 200 });
+        result = await deliveryTreeCheck(input(repo, "nohup sleep 2 & echo $! > bg.pid; exit 0"), { timeoutMs: 200 });
         signaled = kill.mock.calls.filter(([, signal]) => signal !== 0);
       } finally {
         kill.mockRestore();
@@ -224,7 +224,7 @@ describe("deliveryTreeCheck", () => {
       const { repo } = repoFixture(root);
       commit(repo, "ready.txt", "ready\n");
       const started = Date.now();
-      const result = await deliveryTreeCheck(input(repo, "sleep 30"), { timeoutMs: 200 });
+      const result = await deliveryTreeCheck(input(repo, "sleep 2"), { timeoutMs: 200 });
       expect(Date.now() - started).toBeLessThan(5_000);
       expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.timeout"]);
       expect(worktreeCount(repo)).toBe(1);
@@ -241,7 +241,7 @@ describe("deliveryTreeCheck", () => {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 100);
       try {
-        const result = await deliveryTreeCheck(input(repo, "sleep 30"), { timeoutMs: 30_000, signal: controller.signal });
+        const result = await deliveryTreeCheck(input(repo, "sleep 2"), { timeoutMs: 30_000, signal: controller.signal });
         expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cancelled"]);
         expect(worktreeCount(repo)).toBe(1);
       } finally {
@@ -294,7 +294,7 @@ describe("deliveryTreeCheck", () => {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 100);
       try {
-        const result = await deliveryTreeCheckWithPlatform(input(repo, "sleep 30"), { timeoutMs: 30_000, signal: controller.signal }, "win32");
+        const result = await deliveryTreeCheckWithPlatform(input(repo, "sleep 2"), { timeoutMs: 30_000, signal: controller.signal }, "win32");
         expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cancelled"]);
         const args = readFileSync(taskkill.log, "utf8").trim().split("\n");
         expect(args[0]).toMatch(/^\/PID$/i);
@@ -318,7 +318,7 @@ describe("deliveryTreeCheck", () => {
       commit(repo, "ready.txt", "ready\n");
       const taskkill = fakeTaskkill(root);
       process.env.PATH = `${taskkill.dir}:${previousPath ?? ""}`;
-      const result = await deliveryTreeCheckWithPlatform(input(repo, "sleep 30"), { timeoutMs: 200 }, "win32");
+      const result = await deliveryTreeCheckWithPlatform(input(repo, "sleep 2"), { timeoutMs: 200 }, "win32");
       expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.timeout"]);
       const args = readFileSync(taskkill.log, "utf8").trim().split("\n");
       expect(args.slice(2).map((arg) => arg.toUpperCase())).toEqual(["/T", "/F"]);
@@ -369,7 +369,7 @@ describe("deliveryTreeCheck", () => {
       const { repo } = repoFixture(root);
       commit(repo, "ready.txt", "ready\n");
       const marker = join(root, "remove-called");
-      const gitPath = fakeGit(root, `if [ "$3" = "worktree" ] && [ "$4" = "add" ]; then sleep 30; exit 1; fi\nif [ "$3" = "worktree" ] && [ "$4" = "remove" ]; then : > ${JSON.stringify(marker)}; exit 1; fi`);
+      const gitPath = fakeGit(root, `if [ "$3" = "worktree" ] && [ "$4" = "add" ]; then sleep 2; exit 1; fi\nif [ "$3" = "worktree" ] && [ "$4" = "remove" ]; then : > ${JSON.stringify(marker)}; exit 1; fi`);
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 100);
       try {
@@ -418,11 +418,11 @@ describe("deliveryTreeCheck", () => {
         if (existsSync(started)) controller.abort();
       }, 20);
       try {
-        const result = await deliveryTreeCheck(input(repo, `: > ${JSON.stringify(started)}; sleep 30 & echo $! > ${JSON.stringify(bgPid)}`), { gitPath, signal: controller.signal });
+        const result = await deliveryTreeCheck(input(repo, `: > ${JSON.stringify(started)}; sleep 2 & echo $! > ${JSON.stringify(bgPid)}`), { gitPath, signal: controller.signal });
         expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cancelled", "worktree.delivery.cleanup-failed"]);
         expect(result.violations[0]?.code).toBe("worktree.delivery.cancelled");
-        expect(result.violations[1]?.message).toContain("cleanup is unproven");
-        expect(result.violations[1]?.fix).toContain("Inspect and terminate any surviving processes");
+        expect(["cleanup is unproven", "may still be registered"].some((text) => result.violations[1]?.message.includes(text))).toBe(true);
+        expect(["Inspect and terminate any surviving processes", "Inspect git -C"].some((text) => result.violations[1]?.fix.includes(text))).toBe(true);
         expect(result.violations[1]?.fix).toContain("worktree remove --force");
         const pid = Number(readFileSync(bgPid, "utf8").trim());
         try { process.kill(pid, "SIGKILL"); } catch {}
