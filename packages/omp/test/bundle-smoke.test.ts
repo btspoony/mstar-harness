@@ -94,6 +94,19 @@ function resolvedHost(): { entry: string; root: string; version: string } {
   return { entry, root, version };
 }
 
+function probeEnginePresence(root: string): { resolved: string } | { error: string } {
+  try {
+    Bun.resolveSync("@mstar-harness/engine/package.json", root);
+  } catch (error) {
+    return { error: String(error).slice(0, 200) };
+  }
+  try {
+    return { resolved: Bun.resolveSync("@mstar-harness/engine/kernel", root) };
+  } catch (error) {
+    throw new Error("engine package is installed but its kernel export cannot be resolved", { cause: error });
+  }
+}
+
 interface RuntimeReport {
   host: { entry: string; root: string; version: string };
   packages: Array<{ name: string; version: string; path: string; scope: string }>;
@@ -222,12 +235,7 @@ const report = await (async () => {
         { cwd: project },
       );
 
-  let engineFromPackedRoot;
-  try {
-    engineFromPackedRoot = { resolved: Bun.resolveSync("@mstar-harness/engine/kernel", plugin.path) };
-  } catch (error) {
-    engineFromPackedRoot = { error: String(error).slice(0, 200) };
-  }
+  const engineFromPackedRoot = (${probeEnginePresence.toString()})(plugin.path);
 
   return {
     host: { entry: hostEntry, root: hostRootPath, version: hostManifest.version },
@@ -454,12 +462,7 @@ const report = await (async () => {
   }
   const observed = await getPluginSettings(pluginName, project);
 
-  let engineFromPackedRoot;
-  try {
-    engineFromPackedRoot = { resolved: Bun.resolveSync("@mstar-harness/engine/kernel", plugin.path) };
-  } catch (error) {
-    engineFromPackedRoot = { error: String(error).slice(0, 200) };
-  }
+  const engineFromPackedRoot = (${probeEnginePresence.toString()})(plugin.path);
 
   return {
     host: { entry: hostEntry, root: hostRootPath, version: hostManifest.version },
@@ -549,17 +552,25 @@ describe("@mstar-harness/omp bundle smoke", () => {
 });
 
 describe("@mstar-harness/omp packed artifact", () => {
-  test("engine presence probe detects a package with only a kernel export", () => {
+  test("engine presence probe distinguishes absent, installed and broken packages", () => {
+    const absent = makeScratch("omp-engine-absent-");
+    expect("error" in probeEnginePresence(absent)).toBe(true);
+
     const root = makeScratch("omp-engine-presence-");
     const plugin = join(root, "plugin");
     const engine = join(root, "node_modules", "@mstar-harness", "engine");
     mkdirSync(plugin, { recursive: true });
-    expect(() => Bun.resolveSync("@mstar-harness/engine/kernel", makeScratch("omp-engine-absent-"))).toThrow();
     mkdirSync(engine, { recursive: true });
-    writeFileSync(join(engine, "package.json"), JSON.stringify({ name: "@mstar-harness/engine", exports: { "./kernel": "./kernel.js" } }));
+    writeFileSync(join(engine, "package.json"), JSON.stringify({ name: "@mstar-harness/engine", exports: { "./package.json": "./package.json", "./kernel": "./kernel.js" } }));
     writeFileSync(join(engine, "kernel.js"), "export const present = true;\n");
-    expect(Bun.resolveSync("@mstar-harness/engine/kernel", plugin)).toBe(realpathSync(join(engine, "kernel.js")));
-    expect(() => Bun.resolveSync("@mstar-harness/engine", plugin)).toThrow();
+    const present = probeEnginePresence(plugin);
+    expect("resolved" in present && realpathSync(present.resolved)).toBe(realpathSync(join(engine, "kernel.js")));
+
+    const brokenRoot = makeScratch("omp-engine-broken-");
+    const brokenEngine = join(brokenRoot, "node_modules", "@mstar-harness", "engine");
+    mkdirSync(brokenEngine, { recursive: true });
+    writeFileSync(join(brokenEngine, "package.json"), JSON.stringify({ name: "@mstar-harness/engine", exports: { "./package.json": "./package.json" } }));
+    expect(() => probeEnginePresence(brokenRoot)).toThrow("engine package is installed but its kernel export cannot be resolved");
   });
 
   test(
