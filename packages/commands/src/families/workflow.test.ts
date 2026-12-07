@@ -55,8 +55,8 @@ afterAll(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: t
  * A temp harness holding one ACTIVE store and the plan document the
  * registration resolves its id and title from.
  */
-async function harness(): Promise<string> {
-  const root = mkdtempSync(join(tmpdir(), "workflow-family-"));
+async function harness(prefix = "workflow-family-"): Promise<string> {
+  const root = mkdtempSync(join(tmpdir(), prefix));
   roots.push(root);
   // see packages/commands/src/families/workflow.ts (delivery-worktree resolves the registered branch.base)
   execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root, stdio: ["ignore", "ignore", "ignore"] });
@@ -179,8 +179,8 @@ async function bindIn(harnessDir: string, workflow: string, ctx: InvocationConte
   if (bound.status !== "ok") throw new Error(`fixture: navigation bind failed: ${JSON.stringify(bound)}`);
 }
 
-async function navigationWorld(): Promise<World> {
-  const harnessDir = await harness();
+async function navigationWorld(prefix?: string): Promise<World> {
+  const harnessDir = await harness(prefix);
   const ctx = { ...sessionContext(), cwd: dirname(harnessDir) };
   const registered = await executeCommand("workflow.register", {
     workflow: WORKFLOW, planId: PLAN, planTitle: "Anchor plan", planFile: "plans/plan-anchor.md",
@@ -2020,22 +2020,40 @@ describe("workflow uncoded failures", () => {
 });
 
 describe("workflow recovery prose", () => {
-  test("names the resolved root a foreign invocation addressed, including the no-continuation discard path", async () => {
+  test("keeps prose rootless while continuations carry the addressed harness", async () => {
     const world = await navigationWorld();
     await lifecycle(world, "failed");
     const first = await executeCommand("workflow.discard", {
       workflow: world.workflow, reason: "fixture discard", operation: "nav-foreign-recovery-first", harness: world.harness,
     }, world.ctx);
     expect(first.status).toBe("ok");
-    // The deleted header leaves no continuation; the recovery still names the store.
-    // see packages/commands/src/families/workflow.ts (statusValidateCommand)
     const refused = await executeCommand("workflow.discard", {
       workflow: world.workflow, reason: "fixture discard again", operation: "nav-foreign-recovery-again", harness: world.harness,
     }, { ...world.ctx, cwd: tmpdir() });
     expect(refused).toMatchObject({ code: "workflow.discard-unknown" });
     expect(refused.next).toBeUndefined();
-    expect(String(refused.details?.recovery ?? "")).toContain(`--harness ${world.harness}`);
-    expect(String(refused.details?.recovery ?? "")).not.toContain("<control-root>");
+    const recovery = String(refused.details?.recovery ?? "");
+    expect(recovery).toContain("mstar status validate");
+    expect(recovery).toContain("details.harness");
+    expect(recovery).not.toContain(world.harness);
+    expect(refused.details?.harness).toBe(world.harness);
+  });
+
+  test("does not split a spaced harness path into prose shell tokens", async () => {
+    const world = await navigationWorld("workflow family ");
+    await lifecycle(world, "failed");
+    const first = await executeCommand("workflow.discard", {
+      workflow: world.workflow, reason: "fixture discard", operation: "nav-space-recovery-first", harness: world.harness,
+    }, world.ctx);
+    expect(first.status).toBe("ok");
+    const refused = await executeCommand("workflow.discard", {
+      workflow: world.workflow, reason: "fixture discard again", operation: "nav-space-recovery-again", harness: world.harness,
+    }, { ...world.ctx, cwd: tmpdir() });
+    expect(refused).toMatchObject({ code: "workflow.discard-unknown" });
+    const recovery = String(refused.details?.recovery ?? "");
+    expect(recovery).toContain("mstar status validate");
+    expect(recovery).not.toContain(world.harness);
+    expect(refused.details?.harness).toBe(world.harness);
   });
 });
 
@@ -2061,7 +2079,9 @@ describe("workflow.evidence — the stale-revision status read is harness-scoped
       ["mstar", "status", "validate", "--harness", world.harness],
       ["mstar", "workflow", "evidence", "--workflow", "wf-revision-relative", "--reason", "<text>", "--file", "<absolute-json>", "--harness", world.harness],
     ]);
-    expect(String(refused.details?.recovery ?? "")).toContain(`--harness ${world.harness}`);
+    expect(String(refused.details?.recovery ?? "")).toContain("mstar status validate");
+    expect(String(refused.details?.recovery ?? "")).not.toContain(world.harness);
+    expect(refused.details?.harness).toBe(world.harness);
   });
 });
 

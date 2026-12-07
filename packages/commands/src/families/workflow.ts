@@ -470,18 +470,7 @@ async function engineRefusal(id: string, error: unknown, call: Call, workflow?: 
     : [];
   const promotionBlockIsRepairable = code === "workflow.discard-promotion-missing" && details !== undefined
     && promotionGapDisposition(promotionMissingFacts) === "delivery-block";
-  // The addressed root, resolved once: recovery prose that tells the operator to
-  // read the status names the store this call actually addressed.
-  // see packages/engine/src/coordination.ts (resolveProcessHarnessDir)
-  let controlRoot: string | null = null;
-  try {
-    controlRoot = resolveProcessHarnessDir(call.context.cwd, call.harness);
-  } catch {
-    controlRoot = null;
-  }
-  const statusValidateCommand = controlRoot === null
-    ? "mstar status validate"
-    : `mstar status validate --harness ${controlRoot}`;
+  const statusValidateCommand = "mstar status validate";
   const recovery = proofIncomplete
     ? `Omit --attestation and the engine GENERATES the settlement document from the addressed holder rows itself, naming the listed ACTIVE ` +
       `coordinator session(s) ${holderList}, and records it with the adoption — that is the supported default. Alternatively, add each listed ` +
@@ -499,7 +488,7 @@ async function engineRefusal(id: string, error: unknown, call: Call, workflow?: 
                 : "No mutating repair exists for a terminal lifecycle's row, delivery-kind or registration gap: its rows are history and are never reopened or completed after the fact. Preserve the execution store as evidence and escalate to the operator or PM; the discard stays refused."
               : code === "workflow.discard-composite-open"
                 ? "Abandon each listed prepared composite operation through `mstar store composite-abandon --operation <id> --operator <name> --reason <text>`, then retry the discard."
-                : "No execution header remains under that id: an identical retry of a committed discard replays its recorded receipt, and a different operation id has nothing to remove. Confirm the id with `" + statusValidateCommand + "`."
+                : "No execution header remains under that id: an identical retry of a committed discard replays its recorded receipt, and a different operation id has nothing to remove. Confirm the id with `" + statusValidateCommand + "` against the harness named in details.harness when present."
           : code === "workflow.evidence-terminal-refused"
             ? details?.cause === "not-terminal"
               ? "This header is still running or still registered: omit --reason to record delivery evidence through the ordinary ACTIVE coordinator route, or close the lifecycle first."
@@ -544,10 +533,17 @@ async function engineRefusal(id: string, error: unknown, call: Call, workflow?: 
                         : code.startsWith("execution.adoption")
                           ? "Preserve the header and resolve the stated cause; re-read `" + statusValidateCommand + "` before retrying."
                           : undefined;
+  let controlRoot: string | null = null;
+  try {
+    controlRoot = resolveProcessHarnessDir(call.context.cwd, call.harness);
+  } catch {
+    controlRoot = null;
+  }
   const refusalDetails = details === undefined
-    ? undefined
+    ? (controlRoot === null ? undefined : { harness: controlRoot })
     : {
         ...details,
+        ...(controlRoot === null ? {} : { harness: controlRoot }),
         ...(proofIncomplete ? {
           attestationContract: {
             schema: activationAttestationDocumentSchema.toJSONSchema(),
@@ -559,7 +555,7 @@ async function engineRefusal(id: string, error: unknown, call: Call, workflow?: 
     ? "A completed lifecycle is never reopened and this route has no override: keep its recorded history and register a new lifecycle for further work (mstar workflow register)."
     : code === "workflow.reopen-not-terminal"
       ? "Read `" + statusValidateCommand + "`: only a failed or stopped lifecycle is reopened, and a running or paused one is already active."
-      : statusValidateCommand + ".");
+      : statusValidateCommand + " against the harness named in details.harness when present.");
   // The completed-lifecycle case is the one refusal whose continuation needs the
   // closed header's own registration facts, so they are read once here and the
   // continuation receives them instead of re-deriving them.
