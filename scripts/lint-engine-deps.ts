@@ -449,10 +449,10 @@ function scanRootBarrelImports(repoRoot: string): RootBarrelFinding[] {
         (imp.specifier === "." || imp.specifier === ".." || imp.specifier.startsWith("./") || imp.specifier.startsWith("../"))
       ) {
         const cleanSpec = imp.specifier.split(/[?#]/)[0];
-        const normalized = posix.normalize(posix.join(posix.dirname(relFile), cleanSpec));
-        // see packages/engine/package.json — a directory spelling (`..` from a
-        // subdirectory, or `../../src`) names the same retired entry as an
-        // explicit `index`/`audit` file.
+        const normalized = posix.normalize(posix.join(posix.dirname(relFile), cleanSpec)).replace(/\/+$/, "");
+        // see packages/engine/package.json — a directory spelling (`..`, `../`,
+        // `../../src`) names the same retired entry as an explicit
+        // `index`/`audit` file; a subpath never normalizes to the root itself.
         if (/^packages\/engine\/src(?:\/(?:index|audit))?(?:\.[cm]?[jt]s)?$/.test(normalized)) {
           findings.push({
             file: relFile,
