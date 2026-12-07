@@ -51,7 +51,7 @@ A `direct` entry owns its unit: its View session completes the work and ends und
 
 > **On dsh:** the mounted layer decides the channel, not the shape of one task — **Agent Teams** is the default on dsh for a root session with Team mode on (the `team_task_*` tools exist only then; one teammate per writable track, each handed its own absolute checkout path in the prompt — which scope the board may carry → `mstar-host/references/host-quirks.md` § `dsh`), **`subagent`** is the fallback when they are absent, and **`workflow`** carries read-only fan-out only. A board-task dispatch counts as a delegation, so the invariant stays **1 Assignment ⇒ 1 delegation** on every channel; board protocol, seat budget and wake discipline are not restated here → **`mstar-host`** → `mstar-host/references/host-quirks.md` § `dsh`.
 
-> **Engine check:** run `mstar worktree check --workflow <id> --plan <plan-id>` (L1) / `mstar worktree check --l2 --tracks <json>` (L2) (engine `l1PreDispatchCheck`, `l2PreDispatchCheck`) to verify the 同仓写隔离 gate above (per-track feature worktree, branch alignment) before parallel dispatch. The readiness half is `mstar worktree check --delivery-check <json>` (engine `deliveryTreeCheck`) — a red final tree blocks the dispatch or publication the same way. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+
 
 ## PR feedback ownership (PM only)
 

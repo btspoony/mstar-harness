@@ -34,6 +34,7 @@ type ProcessTermination = "process-group" | "windows-tree" | "direct-child" | "n
 type RunResult = {
   status: number | null; signal: string | null; stdout: string; stderr: string;
   timedOut: boolean; overflowed: boolean; cancelled: boolean; termination?: ProcessTermination; error?: string;
+  processGroup?: number;
 };
 
 function violation(code: string, message: string, fix: string): ValidationResult {
@@ -82,7 +83,7 @@ function runProcess(file: string, args: readonly string[], cwd: string, timeoutM
     signal?.removeEventListener("abort", onAbort);
     child.stdout?.destroy();
     child.stderr?.destroy();
-    resolve({ status, signal: sig, stdout, stderr, timedOut, overflowed, cancelled, ...(termination === undefined ? {} : { termination }), ...(error === undefined ? {} : { error }) });
+    resolve({ status, signal: sig, stdout, stderr, timedOut, overflowed, cancelled, ...(termination === undefined ? {} : { termination }), ...(error === undefined ? {} : { error }), ...(platform !== "win32" && child.pid !== undefined ? { processGroup: child.pid } : {}) });
   };
   const onAbort = (): void => {
     cancelled = true;
@@ -104,7 +105,7 @@ function runProcess(file: string, args: readonly string[], cwd: string, timeoutM
   child.stdout?.on("data", (chunk: Buffer) => collect(chunk, false));
   child.stderr?.on("data", (chunk: Buffer) => collect(chunk, true));
   child.on("error", (error) => finish(null, null, error.message));
-  child.on("close", (status, sig) => { killTree(); finish(status, sig); });
+  child.on("close", (status, sig) => finish(status, sig));
   signal?.addEventListener("abort", onAbort, { once: true });
   if (signal?.aborted) onAbort();
   const timer = setTimeout(() => {
@@ -211,6 +212,7 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
   const temp = mkdtempSync(join(tmpdir(), "mstar-delivery-tree-"));
   const checkout = realpathSync(temp).replaceAll("\\", "/") + "/wt";
   let addAttempted = false;
+  let preserveCheckout = false;
   try {
     addAttempted = true;
     const added = await git(gitPath, repo, env, ["worktree", "add", "--detach", checkout, headSha], signal);
@@ -226,8 +228,32 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
       const outcome = run.error ?? (run.status === null ? `was killed by ${run.signal ?? "a signal"}` : `exited ${run.status}`);
       return gate([violation("worktree.delivery.failed", `final head ${headSha.slice(0, 12)} is red: testCommand ${JSON.stringify(testCommand)} ${outcome}${output === "" ? " with no output" : `; output tail: ${output}`}`, "Fix the final PR tree or its install/build/test command, then rerun; intermediate commits do not block publication.")]);
     }
+    if (run.signal === null && run.processGroup !== undefined) {
+      const groupAlive = (): boolean => {
+        try {
+          process.kill(-run.processGroup!, 0);
+          return true;
+        } catch (error) {
+          return (error as NodeJS.ErrnoException).code === "EPERM";
+        }
+      };
+      if (groupAlive()) {
+        const { promise, resolve } = Promise.withResolvers<void>();
+        setTimeout(resolve, 250);
+        await promise;
+        if (groupAlive()) {
+          preserveCheckout = true;
+          return gate([violation(
+            "worktree.delivery.cleanup-failed",
+            `final command exited but process group ${run.processGroup} still has live members; temporary checkout ${checkout} was preserved`,
+            `Inspect processes in group ${run.processGroup} and terminate them manually, then run git -C ${repo} worktree remove --force ${checkout} and delete ${temp}. This check never signals a possibly recycled process group.`,
+          )]);
+        }
+      }
+    }
     return gate([]);
   } finally {
+    if (!preserveCheckout) {
     let registered = false;
     let registrationKnown = !addAttempted;
     let registrationDetail = "";
@@ -267,6 +293,7 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
         `cannot determine whether temporary checkout ${checkout} under ${root} is still registered${registrationDetail === "" ? "" : `: ${registrationDetail}`}`,
         `Inspect git -C ${repo} worktree list --porcelain. If ${checkout} is registered, remove it with git -C ${repo} worktree remove --force ${checkout}; otherwise run git -C ${repo} worktree prune. Delete ${temp} if it remains, then rerun.`,
       );
+    }
     }
   }
 }

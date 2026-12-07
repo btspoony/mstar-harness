@@ -1,8 +1,8 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { deliveryTreeCheck, deliveryTreeCheckWithPlatform, type DeliveryTreeInput } from "../src/domains/workflow/delivery-check.js";
 
 function git(args: string[], cwd: string): string {
@@ -78,6 +78,48 @@ describe("deliveryTreeCheck", () => {
       const result = await deliveryTreeCheck(input(repo, "test -z \"$(git branch --show-current)\" && test -f ready.txt"));
       expect(result.ok).toBe(true);
       expect(worktreeCount(repo)).toBe(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a normal close does not signal a recycled process group", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-close-"));
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      const originalKill = process.kill;
+      const kill = spyOn(process, "kill").mockImplementation(((pid: number, signal?: NodeJS.Signals | number) => {
+        if (signal === 0) return originalKill(pid, signal);
+        return true;
+      }) as typeof process.kill);
+      try {
+        const result = await deliveryTreeCheck(input(repo, "true"));
+        expect(result).toEqual({ ok: true, violations: [] });
+        expect(kill.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
+      } finally {
+        kill.mockRestore();
+      }
+      expect(worktreeCount(repo)).toBe(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test.skipIf(process.platform === "win32")("a live background child fails closed and preserves the checkout", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-bg-"));
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      const result = await deliveryTreeCheck(input(repo, "nohup sleep 30 >/dev/null 2>&1 & echo $! > bg.pid"));
+      expect(result.ok).toBe(false);
+      expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cleanup-failed"]);
+      const checkout = /temporary checkout (\S+) was preserved/.exec(result.violations[0]?.message ?? "")?.[1];
+      expect(checkout).toBeDefined();
+      const pid = Number(readFileSync(join(checkout!, "bg.pid"), "utf8").trim());
+      try { process.kill(pid, "SIGKILL"); } catch {}
+      execFileSync("git", ["-C", repo, "worktree", "remove", "--force", checkout!]);
+      rmSync(dirname(checkout!), { recursive: true, force: true });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

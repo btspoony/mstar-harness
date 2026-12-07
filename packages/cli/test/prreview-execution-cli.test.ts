@@ -638,14 +638,28 @@ describe("mstar pr-review worktree-setup — detached modes with real temp repos
     });
   });
 
-  test("commit that does not resolve → preflight FAIL output, exit 1", () => {
+  test("commit that does not resolve → typed preflight refusal, exit 1", () => {
     withTempDir((dir) => {
       const repo = join(dir, "repo");
       repoWithAddedLines(repo, 1);
       const badSha = "0".repeat(40);
       const result = runCli(["pr-review", "worktree-setup", "--commit", badSha, "--path", join(dir, "wt")], { cwd: repo });
       expect(result.exitCode).toBe(1);
-      expect(message(result)).toContain("refs-unresolved");
+      const printed = envelope(result);
+      expect(printed.status).toBe("refused");
+      expect(printed.code).toBe("prreview.preflight.refs-unresolved");
+      expect(printed.message).toContain("Recovery:");
+    });
+  });
+
+  test("non-repo cwd → typed not-a-repository refusal, exit 1", () => {
+    withTempDir((dir) => {
+      const result = runCli(["pr-review", "worktree-setup", "--branch", "main"], { cwd: dir });
+      expect(result.exitCode).toBe(1);
+      const printed = envelope(result);
+      expect(printed.status).toBe("refused");
+      expect(printed.code).toBe("prreview.setup.not-a-repository");
+      expect(printed.message).toContain("Recovery:");
     });
   });
 
