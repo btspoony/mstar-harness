@@ -6,6 +6,24 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [5.5.0] - 2026-12-08
+
+### Changed
+
+- **The sidebar panel now renders the four dashboard destinations.** Overview, Issues, Projects and Runtime read the engine's dashboard views directly through the plugin's own transport, with Workflows and Iterations as the two browsers nested under Runtime instead of primary entries — the same shape the CLI host shows (`packages/cli/web/route.ts`).
+- **A collaboration observation answers each destination once.** An incomplete observation downgrades Overview's collaboration members and Focus's project panels together, refuses the lists whose rows require collaboration (Issues, its issue detail, the iteration detail, the assign picker) with the authority's own named cause, and discloses the Workflows catalog gap above the rows and the record it opens, so an optional join column never reads as "nothing to link".
+- **The Runtime sub-nav stays on screen while a record is open**, so switching to the other browser or back to the graph no longer requires pressing Back.
+- **The session digest gates Focus alone.** A missing, failed or unbound digest no longer takes Overview, Issues, Projects or Runtime down with it: they read the store themselves.
+- **Partitioned `@mstar-harness/engine` into five domain layers and an application layer** (`packages/engine/src/domains/{workflow,issue,collaboration,review-qc,lint}/` and `packages/engine/src/application/`), keeping top-level `packages/engine/src/` barrel compatibility shims.
+- **Published 8 subpath exports and split `dist` build** (`./kernel`, `./workflow`, `./issue`, `./collaboration`, `./review-qc`, `./lint`, `./application`, `./application/issue`) in `packages/engine/package.json` via `Bun.build({ splitting: true })` with an `import.meta.url`-free initialization probe across all built entrypoints (`packages/engine/scripts/build.ts`) and runtime domain-isolation verification (`packages/engine/test/domain-isolation.test.ts`).
+- **Migrated non-reserved workspace consumers to engine domain subpaths** across `packages/{dsh,judgment,omp,opencode,opencode-v2,ui}`, `hooks/`, and `scripts/`, and rebuilt bundled hook artifacts (`hooks/mstar-write-gate.mjs`, `hooks/session-context.mjs`).
+- **Raised the `@mstar-harness/dsh` engine peer range to `^5.4.2`** (`packages/dsh/package.json`), the first release line that can carry the domain subpath exports the plugin now imports.
+- **Tightened `lint:engine-deps`** (`scripts/lint-engine-deps.ts` and `scripts/lint-engine-deps.test.ts`) to forbid cross-domain imports, domain-to-application/legacy imports, application-to-legacy imports, root-barrel imports from non-reserved consumers, and unresolved internal engine imports.
+
+- Version alignment with harness **5.5.0**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **5.5.0**.
+
 ## [5.4.1] - 2026-12-06
 
 ### Changed
