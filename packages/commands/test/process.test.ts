@@ -281,7 +281,7 @@ async function attachedDeliveryFixture() {
   return { ctx, delivery, layer, harness };
 }
 
-async function operationCheckoutFixture(opts: { state?: "active" | "released"; moved?: boolean; stopped?: boolean; protective?: boolean } = {}) {
+async function operationCheckoutFixture(opts: { state?: "active" | "released"; moved?: boolean; stopped?: boolean; paused?: boolean; protective?: boolean; unreferenced?: boolean } = {}) {
   const ctx = context();
   git(["init", "-q", "-b", "main"], ctx.cwd);
   git(["config", "user.name", "Process Test"], ctx.cwd);
@@ -299,6 +299,9 @@ async function operationCheckoutFixture(opts: { state?: "active" | "released"; m
   const checkout = path.join(ctx.cwd, "worktrees", "validation");
   mkdirSync(path.dirname(checkout), { recursive: true });
   git(["worktree", "add", "-q", "--detach", checkout, layer], ctx.cwd);
+  // see packages/commands/src/families/process.ts (cleanupWorktrees detached-tip proof) — an unreferenced checkout holds a
+  // commit no surviving ref contains, so its removal would discard the only record of it.
+  if (opts.unreferenced) git(["branch", "-D", layer], ctx.cwd);
   const state = opts.state ?? "released";
   const head = opts.moved ? git(["rev-parse", "main"], ctx.cwd) : layerHead;
   const harness = path.join(ctx.cwd, ".mstar");
@@ -356,6 +359,17 @@ async function operationCheckoutFixture(opts: { state?: "active" | "released"; m
       expected: workflowToken,
       workflowId,
       operation: { kind: "lifecycle", status: "stopped", reason: "fixture terminal close" },
+    });
+  }
+  // see packages/engine/src/application/execution-workflow.ts (applyLifecycleTransition) — running and paused are both
+  // non-terminal, so a pause keeps every plan row and its protection exactly as recorded.
+  if (opts.paused) {
+    await mutateExecutionWorkflow(execution, {
+      operationId: "pause-wf-op",
+      session: bound.data,
+      expected: workflowToken,
+      workflowId,
+      operation: { kind: "lifecycle", status: "paused", reason: "fixture pause" },
     });
   }
   return { ctx, checkout, layer, harness, head };
@@ -840,6 +854,53 @@ describe("process command family", () => {
     expect(existsSync(checkout)).toBe(true);
     const appliedRows = (applied.data as { decisions: { kind: string; verdict: string; ref: string; reason: string }[] }).decisions;
     expect(appliedRows).toContainEqual(expect.objectContaining({ kind: "worktree", ref: checkoutRef, verdict: "refuse", reason: "cleanup.refuse.protective-path" }));
+  });
+
+  test("cleanup names a paused lifecycle's resume-and-release sequence, and that sequence clears the retention", async () => {
+    // see packages/engine/src/application/execution-coordination.ts (assertRunningWorkflow) — a plan operation is admitted
+    // only on a running lifecycle, so the paused claim this retention names is resumed BEFORE its row is released.
+    const { ctx, checkout, harness } = await operationCheckoutFixture({ protective: true, paused: true });
+    const checkoutRef = realpathSync(checkout);
+    const dry = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness }, ctx);
+    expect(dry.status, JSON.stringify(dry)).toBe("ok");
+    const dryRows = (dry.data as { decisions: { kind: string; verdict: string; ref: string; reason: string }[] }).decisions;
+    expect(dryRows).toContainEqual(expect.objectContaining({ kind: "worktree", ref: checkoutRef, verdict: "refuse", reason: "cleanup.refuse.protective-path" }));
+    const dryNotes = ((dry.data as { probeNotes?: unknown }).probeNotes as unknown[]).filter((note): note is string => typeof note === "string");
+    const note = dryNotes.find((candidate) => candidate.includes("cleanup_protective_worktree_paths") && candidate.includes("plan plan-op of workflow wf-op"));
+    expect(note, dryNotes.join(" || ")).toBeDefined();
+    const resumeAt = note!.indexOf("mstar workflow lifecycle --workflow wf-op --status running --reason <text>");
+    const releaseAt = note!.indexOf(`mstar plan prepare --workflow wf-op --plan plan-op --unprotect-worktree-path ${checkoutRef}`);
+    expect(resumeAt).toBeGreaterThanOrEqual(0);
+    expect(releaseAt).toBeGreaterThan(resumeAt);
+
+    // see packages/commands/src/families/process.ts (cleanupWorktrees) — perform the sequence the retention named.
+    const recover = { ...ctx, sessionId: "coordinator-op" };
+    const resumed = await definition("workflow.lifecycle").execute({ workflow: "wf-op", harness, status: "running", reason: "resume to clear a cleanup retention" } as never, recover);
+    expect(resumed.status, JSON.stringify(resumed)).toBe("ok");
+    const released = await definition("plan.prepare").execute({ workflow: "wf-op", plan: "plan-op", harness, unprotectWorktreePath: checkoutRef } as never, recover);
+    expect(released.status, JSON.stringify(released)).toBe("ok");
+
+    const applied = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness, apply: true }, ctx);
+    expect(applied.status, JSON.stringify(applied)).toBe("ok");
+    const appliedRows = (applied.data as { decisions: { kind: string; verdict: string; ref: string; reason: string }[] }).decisions;
+    expect(appliedRows).toContainEqual(expect.objectContaining({ kind: "worktree", ref: checkoutRef, verdict: "remove", reason: "cleanup.remove.merged" }));
+    expect(existsSync(checkout)).toBe(false);
+  });
+
+  test("cleanup attributes a closed lifecycle's protection without naming a recovery or the retained cause", async () => {
+    // see packages/engine/src/domains/workflow/cleanup.ts (CleanupOperationClaims) — a closed lifecycle cannot revise the
+    // record, so the claim retains nothing; the ambiguous owner is rule 5's refusal and the unproven tip is not its cause.
+    const { ctx, checkout, harness } = await operationCheckoutFixture({ protective: true, stopped: true, unreferenced: true });
+    const checkoutRef = realpathSync(checkout);
+    const dry = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness }, ctx);
+    expect(dry.status, JSON.stringify(dry)).toBe("ok");
+    const dryRows = (dry.data as { decisions: { kind: string; verdict: string; ref: string; reason: string }[] }).decisions;
+    expect(dryRows).toContainEqual(expect.objectContaining({ kind: "worktree", ref: checkoutRef, verdict: "refuse", reason: "cleanup.refuse.foreign-worktree" }));
+    const notes = ((dry.data as { probeNotes?: unknown }).probeNotes as unknown[]).filter((note): note is string => typeof note === "string");
+    expect(notes.some((note) => note.includes("cleanup_protective_worktree_paths") && note.includes("plan plan-op of workflow wf-op") && note.includes("closed"))).toBe(true);
+    expect(notes.some((note) => note.includes("--unprotect-worktree-path"))).toBe(false);
+    expect(notes.some((note) => note.includes("no surviving ref contains"))).toBe(false);
+    expect(existsSync(checkout)).toBe(true);
   });
 
   test("cleanup retains a checkout whose head becomes unreadable after the plan", async () => {

@@ -730,10 +730,12 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
     const containingRefs = head === "" ? [] : (await gitProbe(invocation, ["for-each-ref", "--contains", head, "--format=%(refname)"], main.root)).split(/\r?\n/).filter(Boolean);
     record.detachedTipProven = head !== "" && containingRefs.some((ref) => !doomedRefs.has(ref));
     if (record.detachedTipProven) continue;
-    // see packages/commands/src/families/process.ts (planWorktreeCleanup rule 10) — the tip decides only for a terminal
-    // owner; a running workflow retains this checkout as non-terminal (rule 6) and reporting the tip as the cause misleads.
-    const detachedOwner = cleanupOwner([...claimsFor("path", record.path), ...(record.branch ? claimsFor("branch", record.branch) : [])], snapshots);
-    const detachedOwnerDoc = detachedOwner === null ? undefined : snapshots.find((snapshot) => snapshot.id === detachedOwner.workflowId);
+    // see packages/commands/src/families/process.ts (planWorktreeCleanup rule 5) — an ambiguous owner is that rule's
+    // refusal, never this note's; see (planWorktreeCleanup rule 10) — the tip decides only for a terminal owner, while a
+    // running workflow retains the checkout as non-terminal (rule 6). Stating the tip as the cause would mislead.
+    const detachedOwner = cleanupOwner(claimsFor("path", record.path), snapshots);
+    if (detachedOwner === null) continue;
+    const detachedOwnerDoc = snapshots.find((snapshot) => snapshot.id === detachedOwner.workflowId);
     if (detachedOwnerDoc !== undefined && !isTerminalSnapshot(detachedOwnerDoc)) continue;
     probeNotes.push(head === ""
       ? `detached checkout "${record.path}" HEAD could not be read, so cleanup retained it; verify it with git -C ${record.path} rev-parse --verify HEAD, then rerun mstar worktree cleanup.`
@@ -743,12 +745,24 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
     const operation = record.operation;
     if (operation === undefined) continue;
     // see skills/mstar-branch-worktree/references/worktree-cleanup.md — each retention names the row or workflow that
-    // owns it and the public verb that clears it, so a retained checkout is never a dead end. A protection is only
-    // reported when it decides: a closed lifecycle's claim never refuses.
+    // owns it AND the sequence that clears it in the claiming lifecycle's own state: a plan operation is admitted only on
+    // a running lifecycle, so a paused claim is resumed before its row is released. A protection is reported as the cause
+    // only while it decides; a closed lifecycle's claim retains nothing and is attributed on its own.
     const protections = operation.protective.filter((claim) => claim.revisable);
-    if (protections.length > 0) probeNotes.push(`checkout "${record.path}" is listed in metadata.cleanup_protective_worktree_paths by ${protections.map((claim) => `plan ${claim.planId ?? "(unnamed)"} of workflow ${claim.workflowId}`).join(", ")}, so cleanup retained it; release that claim with mstar plan prepare --workflow ${protections[0]!.workflowId} --plan ${protections[0]!.planId ?? "<plan-id>"} --unprotect-worktree-path ${record.path}, then rerun mstar worktree cleanup.`);
-    else if (operation.active.length > 0) probeNotes.push(`checkout "${record.path}" still holds an active operation record for workflow ${operation.active.join(", ")}, so cleanup retained it; release it with mstar workflow checkout --workflow <workflow-id> --path <path> --status released --reason <text>, then rerun mstar worktree cleanup.`);
+    if (protections.length > 0) {
+      const lead = protections[0]!;
+      const resume = snapshots.find((snapshot) => snapshot.id === lead.workflowId)?.status === "paused"
+        ? `resume that lifecycle with mstar workflow lifecycle --workflow ${lead.workflowId} --status running --reason <text>, then `
+        : "";
+      // see packages/commands/src/families/plan.ts (plan.prepare) — the release addresses the row by its recorded id; a
+      // row that records none names the read that publishes it instead of an unrunnable placeholder.
+      const release = lead.planId === undefined
+        ? `read the row id with mstar plan show --workflow ${lead.workflowId}, then release that claim with mstar plan prepare --workflow ${lead.workflowId} --plan <plan-id> --unprotect-worktree-path ${record.path}`
+        : `release that claim with mstar plan prepare --workflow ${lead.workflowId} --plan ${lead.planId} --unprotect-worktree-path ${record.path}`;
+      probeNotes.push(`checkout "${record.path}" is listed in metadata.cleanup_protective_worktree_paths by ${protections.map((claim) => `plan ${claim.planId ?? "(unnamed)"} of workflow ${claim.workflowId}`).join(", ")}, so cleanup retained it; ${resume}${release}, then rerun mstar worktree cleanup.`);
+    } else if (operation.active.length > 0) probeNotes.push(`checkout "${record.path}" still holds an active operation record for workflow ${operation.active.join(", ")}, so cleanup retained it; release it with mstar workflow checkout --workflow <workflow-id> --path <path> --status released --reason <text>, then rerun mstar worktree cleanup.`);
     else if (operation.changed.length > 0) probeNotes.push(`checkout "${record.path}" moved since workflow ${operation.changed.join(", ")} released it, so cleanup retained it as a reused checkout; reactivate it with mstar workflow checkout --workflow <workflow-id> --path <path> --status active --reason <text> and release it again, or restore the released head and branch, then rerun mstar worktree cleanup.`);
+    else if (operation.protective.length > 0) probeNotes.push(`checkout "${record.path}" is also listed in metadata.cleanup_protective_worktree_paths by ${operation.protective.map((claim) => `plan ${claim.planId ?? "(unnamed)"} of workflow ${claim.workflowId}`).join(", ")}, whose lifecycle is closed; a closed lifecycle cannot revise that record, so cleanup decided this checkout without it.`);
   }
   const plan = planWorktreeCleanup(selected, facts);
   if (!input.apply) return ok("worktree.cleanup", { workflow: input.workflow, dryRun: true, decisions: plan, probeNotes });
