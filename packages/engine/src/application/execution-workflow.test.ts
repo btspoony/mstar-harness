@@ -204,6 +204,10 @@ function runGit(args: string[], cwd: string): void {
   execFileSync("git", args, { cwd, stdio: ["ignore", "ignore", "ignore"] });
 }
 
+function gitStatus(args: string[], cwd: string): number {
+  return spawnSync("git", args, { cwd, stdio: "ignore" }).status ?? -1;
+}
+
 function writeText(path: string, text: string): void {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, text);
@@ -1483,6 +1487,185 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     });
     expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
   });
+  test("an iteration close accepts a provider squash with the delivery tip's exact tree", async () => {
+    const fixture = await workflowFixture("iteration-squash", [], "iteration");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    seedDeliveryHeadRef(fixture);
+    writeText(join(fixture.integrationPath, "layer.txt"), "the squashed layer\n");
+    runGit(["add", "-A"], fixture.integrationPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    const tip = publishDeliveryRef(fixture);
+    runGit(["merge", "--squash", "-q", DELIVERY_REF], fixture.repoRoot);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "squash the stack"], fixture.repoRoot);
+    expect(gitStatus(["merge-base", "--is-ancestor", tip, "main"], fixture.repoRoot)).toBe(1);
+
+    const closed = await workflowMutation(fixture, "op-iteration-squash-close", {
+      kind: "lifecycle",
+      status: "completed",
+      reason: "the provider squash carries the delivery tree",
+    });
+    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+  });
+
+  test("an iteration close refuses a target commit with a different tree", async () => {
+    const fixture = await workflowFixture("iteration-squash-mismatch", [], "iteration");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    seedDeliveryHeadRef(fixture);
+    writeText(join(fixture.integrationPath, "layer.txt"), "the delivered layer\n");
+    runGit(["add", "-A"], fixture.integrationPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    publishDeliveryRef(fixture);
+    writeText(join(fixture.repoRoot, "unrelated.txt"), "different target content\n");
+    runGit(["add", "-A"], fixture.repoRoot);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "different content"], fixture.repoRoot);
+    const before = await workflowFootprint(fixture.context);
+    const refused = await refusalOf(() =>
+      workflowMutation(fixture, "op-iteration-mismatch-close", { kind: "lifecycle", status: "completed", reason: "done" }),
+    );
+    expect(refused.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
+    expect(JSON.stringify(refused.details)).toContain("no non-merge commit on main's first-parent line after the fork carries the same tree");
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+  });
+
+  test("an iteration close rejects an old side-branch tree outside the fork ancestry", async () => {
+    const fixture = await workflowFixture("iteration-squash-old-side-tree", [], "iteration");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    const root = headOf(fixture.repoRoot);
+    writeText(join(fixture.repoRoot, "base.txt"), "base\n");
+    runGit(["add", "base.txt"], fixture.repoRoot);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "delivery fork"], fixture.repoRoot);
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the
+    // delivery line forks here and carries the layer a provider would squash.
+    runGit(["reset", "--hard", "main"], fixture.integrationPath);
+    writeText(join(fixture.integrationPath, "layer.txt"), "the delivered layer\n");
+    runGit(["add", "layer.txt"], fixture.integrationPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    const tip = publishDeliveryRef(fixture);
+    seedDeliveryHeadRef(fixture);
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — an older
+    // side branch that never descended from the fork carries the delivery tip's exact tree; it
+    // lands and is reverted, so the target ends without that content while `fork..target` still
+    // names its commit.
+    const side = execFileSync(
+      "git",
+      ["-c", "user.email=t@t", "-c", "user.name=t", "commit-tree", `${tip}^{tree}`, "-p", root, "-m", "old side branch"],
+      { cwd: fixture.repoRoot, encoding: "utf8" },
+    ).trim();
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "--no-ff", "-q", "-m", "merge old side branch", side], fixture.repoRoot);
+    const landed = headOf(fixture.repoRoot);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "revert", "-m", "1", "--no-edit", landed], fixture.repoRoot);
+    expect(gitStatus(["diff", "--quiet", tip, "main"], fixture.repoRoot)).toBe(1);
+
+    const before = await workflowFootprint(fixture.context);
+    const refused = await refusalOf(() =>
+      workflowMutation(fixture, "op-iteration-old-side-close", { kind: "lifecycle", status: "completed", reason: "done" }),
+    );
+    expect(refused.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
+    expect(JSON.stringify(refused.details)).toContain("no non-merge commit on main's first-parent line after the fork carries the same tree");
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+  });
+
+  test("an iteration close rejects a side-branch tree forked after the delivery fork", async () => {
+    const fixture = await workflowFixture("iteration-squash-post-fork-side-tree", [], "iteration");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    writeText(join(fixture.repoRoot, "base.txt"), "base\n");
+    runGit(["add", "base.txt"], fixture.repoRoot);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "delivery fork"], fixture.repoRoot);
+    runGit(["reset", "--hard", "main"], fixture.integrationPath);
+    writeText(join(fixture.integrationPath, "layer.txt"), "the delivered layer\n");
+    runGit(["add", "layer.txt"], fixture.integrationPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    const tip = publishDeliveryRef(fixture);
+    seedDeliveryHeadRef(fixture);
+    writeText(join(fixture.repoRoot, "main.txt"), "target work\n");
+    runGit(["add", "main.txt"], fixture.repoRoot);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "target work after the fork"], fixture.repoRoot);
+    const mainline = headOf(fixture.repoRoot);
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a side
+    // branch forked after the delivery fork carries the tip's exact tree, then lands and is
+    // reverted: it sits on the ancestry path but never on the target's first-parent line.
+    const side = execFileSync(
+      "git",
+      ["-c", "user.email=t@t", "-c", "user.name=t", "commit-tree", `${tip}^{tree}`, "-p", mainline, "-m", "side snapshot"],
+      { cwd: fixture.repoRoot, encoding: "utf8" },
+    ).trim();
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "--no-ff", "-q", "-m", "merge side snapshot", side], fixture.repoRoot);
+    const landed = headOf(fixture.repoRoot);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "revert", "-m", "1", "--no-edit", landed], fixture.repoRoot);
+    expect(gitStatus(["diff", "--quiet", tip, "main"], fixture.repoRoot)).toBe(1);
+
+    const before = await workflowFootprint(fixture.context);
+    const refused = await refusalOf(() =>
+      workflowMutation(fixture, "op-iteration-post-fork-side-close", { kind: "lifecycle", status: "completed", reason: "done" }),
+    );
+    expect(refused.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
+    expect(JSON.stringify(refused.details)).toContain("no non-merge commit on main's first-parent line after the fork carries the same tree");
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+  });
+
+  test("an iteration close reports unreadable delivery ancestry instead of a rewind", async () => {
+    const fixture = await workflowFixture("iteration-squash-unreadable-delivery", [], "iteration");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    writeText(join(fixture.integrationPath, "layer-1.txt"), "layer one\n");
+    runGit(["add", "layer-1.txt"], fixture.integrationPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    publishDeliveryRef(fixture);
+    seedDeliveryHeadRef(fixture);
+    writeText(join(fixture.integrationPath, "layer-2.txt"), "layer two\n");
+    runGit(["add", "layer-2.txt"], fixture.integrationPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer two"], fixture.integrationPath);
+    const broken = headOf(fixture.integrationPath);
+    writeText(join(fixture.integrationPath, "layer-3.txt"), "layer three\n");
+    runGit(["add", "layer-3.txt"], fixture.integrationPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer three"], fixture.integrationPath);
+    publishDeliveryRef(fixture);
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the delivery
+    // history between the accepted layer and the tip is unreadable, so Git cannot answer whether the
+    // tip still contains the accepted result; the close must not report a proven rewind.
+    rmSync(join(fixture.repoRoot, ".git", "objects", broken.slice(0, 2), broken.slice(2)));
+
+    const before = await workflowFootprint(fixture.context);
+    const refused = await refusalOf(() =>
+      workflowMutation(fixture, "op-iteration-unreadable-delivery-close", { kind: "lifecycle", status: "completed", reason: "done" }),
+    );
+    expect(refused.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
+    const stated = JSON.stringify(refused.details);
+    expect(stated).toContain("could not read the delivery line");
+    expect(stated).toContain("whether the tip still contains the accepted layer is unknown");
+    expect(stated).not.toContain("head ref was rewound");
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+  });
+
+  test("an iteration close reports unreadable history instead of missing content", async () => {
+    const fixture = await workflowFixture("iteration-squash-unreadable-history", [], "iteration");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    writeText(join(fixture.repoRoot, "base.txt"), "base\n");
+    runGit(["add", "base.txt"], fixture.repoRoot);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "delivery fork"], fixture.repoRoot);
+    runGit(["reset", "--hard", "main"], fixture.integrationPath);
+    writeText(join(fixture.integrationPath, "layer.txt"), "the delivered layer\n");
+    runGit(["add", "layer.txt"], fixture.integrationPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    publishDeliveryRef(fixture);
+    seedDeliveryHeadRef(fixture);
+    commitMain(fixture, "target work after the fork");
+    const walk = headOf(fixture.repoRoot);
+    commitMain(fixture, "more target work");
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the checkout
+    // lost a commit on the target's walk, so the proof cannot read history and must not blame the content.
+    rmSync(join(fixture.repoRoot, ".git", "objects", walk.slice(0, 2), walk.slice(2)));
+
+    const before = await workflowFootprint(fixture.context);
+    const refused = await refusalOf(() =>
+      workflowMutation(fixture, "op-iteration-unreadable-close", { kind: "lifecycle", status: "completed", reason: "done" }),
+    );
+    expect(refused.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
+    const stated = JSON.stringify(refused.details);
+    expect(stated).toContain("could not be read in");
+    expect(stated).not.toContain("no non-merge commit on main's first-parent line after the fork carries the same tree");
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+  });
+
   test("a qualified refs/heads/ target anchor still resolves for the close proof", async () => {
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
     // §4f — registration preserves the anchor string it is handed and the
