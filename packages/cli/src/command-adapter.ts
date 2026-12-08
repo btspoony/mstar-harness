@@ -18,6 +18,15 @@ import { detectInstalledPluginVersion } from "./plugin-version-alignment";
 import type { Scope, Target } from "./types";
 
 const ASSIGNMENT_RECOVERY_COMMAND = "mstar plan recover-assignment --decision re-review";
+// see packages/commands/src/lazy.ts (commandFamilyLoaders) — the workflow domain
+// loads on the first canonical session reference. A load failure is a real error
+// and must reach the caller; it is never read as a malformed reference.
+let workflowDecoderLoad: Promise<typeof import("@mstar-harness/engine/workflow")> | undefined;
+function loadWorkflowDecoder(): Promise<typeof import("@mstar-harness/engine/workflow")> {
+  workflowDecoderLoad ??= import("@mstar-harness/engine/workflow");
+  return workflowDecoderLoad;
+}
+
 const ASSIGNMENT_RECOVERY_RESTORE_COMMAND = "mstar plan recover-assignment --decision restore";
 
 export function surfaceAssignmentRecovery(
@@ -700,12 +709,9 @@ async function addressedMintedScope(
   for (const key of ["sessionRef", "resumeRef"]) {
     const wire = input[key];
     if (typeof wire !== "string" || wire === "") continue;
+    const { decodeExecutionSessionRef } = await loadWorkflowDecoder();
     try {
-      // see packages/commands/src/lazy.ts (commandFamilyLoaders): workflow is not registered
-      // eagerly, so the decoder loads on the first canonical session reference.
-      const { decodeExecutionSessionRef } = await import("@mstar-harness/engine/workflow");
-      const ref = decodeExecutionSessionRef(wire);
-      return { workflowId: ref.workflowId };
+      return { workflowId: decodeExecutionSessionRef(wire).workflowId };
     } catch {
       // A malformed reference is the family's own typed refusal; the scope gate
       // never pre-empts it or guesses a scope from a broken one.
