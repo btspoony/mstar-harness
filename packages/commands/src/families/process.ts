@@ -551,7 +551,7 @@ function cleanupRetryCommand(selectedWorkflow: string, harnessArgument: string):
  * Every dynamic value is one shell argument (shellQuote), and an explicitly selected harness is carried into the emitted
  * command so the recovery addresses the store the refusal read.
  */
-function operationReleaseSequence(workflowId: string, checkout: string, snapshots: readonly WorkflowSnapshot[], harnessArgument: string, survivingOwner: string | undefined, selectedWorkflow: string): string {
+function operationReleaseSequence(workflowId: string, checkout: string, snapshots: readonly WorkflowSnapshot[], harnessArgument: string, survivingOwner: SurvivingOwner, selectedWorkflow: string): string {
   const workflow = shellQuote(workflowId);
   const release = `release it with mstar workflow checkout --workflow ${workflow} --path ${shellQuote(checkout)} --status released --reason <text>${harnessArgument}, then rerun ${cleanupRetryCommand(selectedWorkflow, harnessArgument)}`;
   const status = snapshots.find((snapshot) => snapshot.id === workflowId)?.status;
@@ -564,17 +564,26 @@ function operationReleaseSequence(workflowId: string, checkout: string, snapshot
   return release;
 }
 
+type SurvivingOwner = { kind: "none" } | { kind: "ambiguous"; workflowIds: string[] } | { kind: "owner"; workflowId: string };
+
 /**
  * see packages/engine/src/domains/workflow/execution-discard.ts (discardExecution) — discarding a completed holder's
  * terminal execution rows removes its operation records too, so it is conditional housekeeping, never the way to reclaim
- * a checkout whose released record is the only claim on it.
+ * a checkout whose released record is the only claim on it. A zero-owner and a contested checkout need different
+ * recoveries: restoring or establishing an owner is wrong while live claimants already exist.
  */
-function completedDiscardClause(workflowId: string, harnessArgument: string, survivingOwner: string | undefined): string {
+function completedDiscardClause(workflowId: string, harnessArgument: string, survivingOwner: SurvivingOwner): string {
   const workflow = shellQuote(workflowId);
   const discard = `mstar workflow discard --workflow ${workflow} --reason <text>${harnessArgument}`;
-  return survivingOwner === undefined
-    ? `do not discard its terminal execution rows to clear this checkout: under current records no unambiguous owner remains after excluding non-revisable protections, so restore the recorded tuple or establish another owner before discarding (${discard})`
-    : `its terminal execution rows are housekeeping, not a way to reclaim this checkout; under current records the post-discard owner is workflow ${shellQuote(survivingOwner)}; after ${discard}, select that workflow for cleanup and recheck the result, never ${workflow}`;
+  if (survivingOwner.kind === "none") {
+    return `do not discard its terminal execution rows to clear this checkout: under current records no unambiguous owner remains after excluding non-revisable protections, so restore the recorded tuple or establish another owner before discarding (${discard})`;
+  }
+  const housekeeping = "its terminal execution rows are housekeeping, not a way to reclaim this checkout";
+  if (survivingOwner.kind === "ambiguous") {
+    const claimants = survivingOwner.workflowIds.map((id) => shellQuote(id)).join(", ");
+    return `${housekeeping}; under current records workflows ${claimants} still claim it, so cleanup refuses ambiguous ownership until one of them releases its claim (${discard})`;
+  }
+  return `${housekeeping}; under current records the post-discard owner is workflow ${shellQuote(survivingOwner.workflowId)}; after ${discard}, select that workflow for cleanup and recheck the result, never ${workflow}`;
 }
 
 /**
@@ -584,7 +593,7 @@ function completedDiscardClause(workflowId: string, harnessArgument: string, sur
  * restore stays an alternative in every state. A completed holder is never reopened, so its restore leads and discard is
  * only conditional terminal-row housekeeping.
  */
-function changedCheckoutSequence(workflowId: string, checkout: string, recorded: Pick<RecordedCheckout, "head" | "branch">, snapshots: readonly WorkflowSnapshot[], harnessArgument: string, survivingOwner: string | undefined, selectedWorkflow: string): string {
+function changedCheckoutSequence(workflowId: string, checkout: string, recorded: Pick<RecordedCheckout, "head" | "branch">, snapshots: readonly WorkflowSnapshot[], harnessArgument: string, survivingOwner: SurvivingOwner, selectedWorkflow: string): string {
   const workflow = shellQuote(workflowId);
   const path = shellQuote(checkout);
   const retry = cleanupRetryCommand(selectedWorkflow, harnessArgument);
@@ -1016,11 +1025,21 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
     const cohort = currentRecordsByPath.get(pathKey(record.path)) ?? [];
     // see packages/commands/src/families/process.ts (currentCheckoutRecords) — discarding the current holder can expose
     // an earlier operation record as the new cohort, so resolve claims against that cohort rather than today's.
-    const survivingOwnerAfterDiscard = (workflowId: string) => {
+    const survivingOwnerAfterDiscard = (workflowId: string): SurvivingOwner => {
       const remaining = snapshots.filter((snapshot) => snapshot.id !== workflowId);
       const current = new Set(currentCheckoutRecords((recordedCheckouts.get(pathKey(record.path)) ?? []).filter((entry) => entry.workflowId !== workflowId)).map((entry) => entry.workflowId));
       const claims = remaining.flatMap((snapshot) => cleanupClaims(snapshot, "path", record.path, () => current.has(snapshot.id)));
-      return cleanupOwner(claims.filter((claim) => claim.survivesDiscard), remaining)?.workflowId;
+      // see packages/commands/src/families/process.ts (cleanupOwner) — its candidate is the claimant pair, so one
+      // workflow's delivery and plan-row claims read as two candidates and resolve to nobody; one claim per workflow
+      // keeps the question per workflow while cleanupOwner itself stays unchanged.
+      const perWorkflow = new Map<string, CleanupClaim>();
+      for (const claim of claims) {
+        if (claim.survivesDiscard && !perWorkflow.has(claim.workflowId)) perWorkflow.set(claim.workflowId, claim);
+      }
+      const owner = cleanupOwner([...perWorkflow.values()], remaining);
+      if (owner !== null) return { kind: "owner", workflowId: owner.workflowId };
+      const live = remaining.filter((snapshot) => perWorkflow.has(snapshot.id) && snapshot.status !== "stopped" && snapshot.status !== "failed").map((snapshot) => snapshot.id);
+      return live.length > 1 ? { kind: "ambiguous", workflowIds: live } : { kind: "none" };
     };
     const protections = operation.protective.filter((claim) => claim.revisable);
     if (protections.length > 0) {

@@ -1405,6 +1405,48 @@ describe("process command family", () => {
     expect(note!).not.toContain("no unambiguous owner remains");
   });
 
+  test("cleanup's completed-holder note keeps one owner across its delivery and plan-row claims", async () => {
+    // see packages/commands/src/families/process.ts (cleanupOwner) — two claims of one workflow ask a single ownership
+    // question, so the delivery path plus a plan row naming the same checkout is one post-discard owner, not a tie.
+    const { ctx, checkout, harness, storeContext } = await operationCheckoutFixture({ moved: true, completed: true });
+    await seedTerminalWorkflow(storeContext, "wf-other", "iteration", {
+      delivery_kind: "development",
+      branch: { base: "main", target: "main" },
+      delivery_worktree_path: checkout,
+      plans: [{ id: "plan-other", title: "Other plan", file: "plans/plan-other.md", status: "Todo", metadata: { worktree_path: checkout } }],
+    });
+    const dry = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness }, ctx);
+    expect(dry.status, JSON.stringify(dry)).toBe("ok");
+    const notes = cleanupNotes(dry.data);
+    const note = notes.find((candidate) => candidate.includes("moved since workflow wf-op released it"));
+    expect(note, notes.join(" || ")).toBeDefined();
+    expect(note!).toContain("its terminal execution rows are housekeeping");
+    expect(note!).toContain(`post-discard owner is workflow ${q("wf-other")}`);
+    expect(note!).not.toContain("no unambiguous owner remains");
+    expect(note!).not.toContain("refuses ambiguous ownership");
+  });
+
+  test("cleanup's completed-holder note names live claimants instead of a single owner", async () => {
+    // see packages/commands/src/families/process.ts (cleanupOwner) — two running workflows on the same checkout resolve
+    // to nobody, and that contested state needs the release the operator can perform rather than an owner instruction.
+    const { ctx, checkout, harness, head, storeContext } = await operationCheckoutFixture({ moved: true, completed: true });
+    for (const workflowId of ["wf-live-a", "wf-live-b"]) {
+      await seedPriorOwner(storeContext, { workflowId, status: "running", path: checkout, head, state: "released", recordedAt: "2026-09-27T01:00:00.000Z" });
+    }
+    const dry = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness }, ctx);
+    expect(dry.status, JSON.stringify(dry)).toBe("ok");
+    const notes = cleanupNotes(dry.data);
+    const note = notes.find((candidate) => candidate.includes("moved since workflow wf-op released it"));
+    expect(note, notes.join(" || ")).toBeDefined();
+    expect(note!).toContain("its terminal execution rows are housekeeping");
+    expect(note!).toContain("cleanup refuses ambiguous ownership until one of them releases its claim");
+    expect(note!).toContain(q("wf-live-a"));
+    expect(note!).toContain(q("wf-live-b"));
+    expect(note!).not.toContain("post-discard owner is workflow");
+    expect(note!).not.toContain("no unambiguous owner remains");
+    expect(note!).not.toContain("establish another owner");
+  });
+
   test("cleanup names a completed sibling owner and removes the checkout after discard", async () => {
     const { ctx, checkout, harness, storeContext } = await operationCheckoutFixture({ moved: true, completed: true });
     const checkoutRef = realpathSync(checkout);
