@@ -68,21 +68,22 @@ Check result: <actual exit/result and observed output>
 
 ### Visual evidence (`ui_verification_mode: visual-e2e`)
 
-The plan's final task reports one block per plan-named scenario. The round keeps the `Verification mode` and evidence its own diff requires and never invents a fourth value; the blocks are additional evidence, and `GitHub URL` records a verified carrier or PR attachment URL. Mode policy → **`mstar-phase-gates`** (frontend verification mode).
+The plan's final task reports one block per plan-named scenario. The round keeps the `Verification mode` and evidence its own diff requires and never invents a fourth value; the blocks are additional evidence, and a block records capture facts plus its retained local artifact only — publishing them on the PR is the publisher's later phase, not this task's. Mode policy → **`mstar-phase-gates`** (frontend verification mode).
 
 ```markdown
 Scenario: <scenario name from the plan's final task>
-Build / ref: <build command> @ <HEAD sha>
-Serve: <serve command + local URL>
-Viewport / theme: <width×height>, <light|dark>
+Capture head: <HEAD sha>; build: <build command>; serve: <serve command + local URL>
+Tool / environment: <capture tool + version>, <OS/browser>, <width×height>, <light|dark>
+Steps: <the interaction driven>
+Before state: <before/after artifact paths, or why a before state is unavailable>
 Expected: <determinate expected outcome>
 Actual: <observed outcome>
 Outcome: passed | failed | blocked
+Coverage: <what this capture proves and what it leaves unverified>
 Artifact: {SDD_DIR}/evidence/<task-id>/<name>.png|mp4
-GitHub URL: <one-time attachment URL, filled only after it resolves>
 ```
 
-Upload once through the canonical carrier sequence (→ **`mstar-phase-gates`** (frontend verification mode)), read each URL back from the carrier or PR body, and record only URLs that resolve on that head. A missing, failed, blocked or unverified block is incomplete evidence: repair it or Blocked, never downgrade the plan to `unit-lint`. Post-PR link verification, carrier-issue closure and local artifact deletion belong to PR delivery, not this task; a later push that changes the captured surface invalidates the affected blocks, which are recaptured and re-uploaded before merge-ready, and a first publication head that differs from the accepted head records why each block still applies (build inputs unchanged) or recaptures the affected ones before creation, keeping each block's recorded `Build / ref` as captured rather than rewriting it to the later head.
+Record only what you actually observed on that head: a missing, failed, blocked or unretained block is incomplete evidence — repair it or Blocked, never downgrade the plan to `unit-lint`. Keep every artifact at its recorded path until the publisher verifies publication; attaching it to the PR, reading links back, verifying their reachability and deleting the local artifacts are the publisher's phase (→ **`mstar-phase-gates`** (frontend verification mode) § Phase 2), and a later push that changes the captured surface invalidates the affected blocks, which are recaptured before merge-ready, keeping each block's `Capture head` as captured rather than rewriting it to the later head.
 
 For appended fixes, begin each new block with `## Verification round: <concrete label>` (for example `fix 1`). Only the last such round is active; earlier rounds remain history and cannot fill missing fields. A report without round headings is one active block. The active round supplies its complete applicable evidence, including `Verification mode` for scoped checks; executable rounds retain their own test triple without a mode. A blank/placeholder round label is invalid.
 
