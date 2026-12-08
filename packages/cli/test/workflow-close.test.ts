@@ -464,6 +464,28 @@ describe("mstar status workflow-close — the multiple-squash delivery", () => {
     expect(await storedHeader(fixture)).toEqual(before);
   }, 30_000);
 
+  test("an aggregate that repeats one landing is refused at the evidence write", async () => {
+    const fixture = await activeFixture("mstar-close-repeated-aggregate");
+    await registerAndBind(fixture, "development");
+    const { first, tip } = landTwoSquashes(fixture);
+    await driveToDone(fixture, tip);
+    const before = await storedHeader(fixture);
+
+    const evidence = join(fixture.root, "repeated-evidence.json");
+    writeJson(evidence, { compound: { outcome: "created" }, merge: { commits: [first, first] } });
+    const refused = runCli(
+      ["workflow", "evidence", "--workflow", WORKFLOW_ID, "--file", evidence, "--operation", "dev-evidence-repeated", "--harness", fixture.harness],
+      { cwd: fixture.root, env: identityEnv() },
+    );
+    // see packages/engine/src/domains/workflow/workflow.ts (deliveryEvidenceViolations) — the same squash twice is
+    // one landing, so the write refuses it before any lifecycle state moves.
+    expect(refused.exitCode, refused.stdout).toBe(1);
+    const stated = JSON.stringify(envelope(refused).details);
+    expect(stated).toContain(`merge.commits[1] repeats merge.commits[0] (${first})`);
+    expect(stated).toContain("record the one landing with merge.commit");
+    expect(await storedHeader(fixture)).toEqual(before);
+  }, 30_000);
+
   test("an aggregate that ends at an earlier landing refuses the close with the paths it lacks", async () => {
     const fixture = await activeFixture("mstar-close-partial-aggregate");
     await registerAndBind(fixture, "development");

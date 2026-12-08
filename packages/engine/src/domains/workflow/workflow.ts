@@ -260,7 +260,8 @@ const DELIVERY_COMMIT_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 /**
  * Validate the optional `delivery` block (contract §3/§4c/§4f): known
  * members only, `compound` an exact-key object of non-empty strings,
- * `merge` a `{commit}` object carrying a full lowercase 40/64-hex Git object id
+ * `merge` a `{commit}` object carrying a full lowercase 40/64-hex Git object id,
+ * or `{commits}` listing two or more DISTINCT landings in landing order
  * (the member is optional, an empty one is not), the compound outcome inside
  * the recorded enum, and `skipped` carrying its mandatory reason. Structural
  * validation only - WHICH members the declared delivery kind requires is the
@@ -358,6 +359,23 @@ export function deliveryEvidenceViolations(value: unknown, what: string): Valida
           invalid(
             "merge.commits must record at least two landings \u2014 for one landing record merge.commit, whose patch-id comparison proves the whole delivery diff; keep the several form for a delivery that landed as more than one squash",
           );
+        } else {
+          // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the several form is the
+          // aggregate of landings that are each a different commit: the same commit listed twice records ONE landing,
+          // which the list then proves by the weaker path rule instead of merge.commit's patch-id comparison.
+          const firstSeen = new Map<string, number>();
+          const repeats: string[] = [];
+          merge.commits.forEach((commit: unknown, index: number) => {
+            if (typeof commit !== "string") return;
+            const seenAt = firstSeen.get(commit);
+            if (seenAt === undefined) firstSeen.set(commit, index);
+            else repeats.push(`merge.commits[${index}] repeats merge.commits[${seenAt}] (${commit})`);
+          });
+          if (repeats.length > 0) {
+            invalid(
+              `${repeats.join("; ")} \u2014 a repeated entry records one landing, not several, so the list proves nothing the single-commit form does not; record each landing once in landing order, or record the one landing with merge.commit`,
+            );
+          }
         }
         // see packages/cli/AGENTS.md (aggregated validation) — every bad entry is named in the SAME
         // response, so an agent correcting a mistyped id never rediscovers the list one refusal at a time.

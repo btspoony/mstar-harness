@@ -2142,6 +2142,11 @@ describe("workflow.evidence — the published iteration close-delta payload", ()
     const oneEntry = payload.safeParse({ merge: { commits: [first] } });
     expect(oneEntry.success).toBe(false);
     expect(JSON.stringify(oneEntry.error?.issues)).toContain("record merge.commit");
+    // see packages/engine/src/domains/workflow/workflow.ts (deliveryEvidenceViolations) — the several form
+    // aggregates DIFFERENT landings, so one commit listed twice is refused with the same recovery.
+    const repeated = payload.safeParse({ merge: { commits: [first, first] } });
+    expect(repeated.success).toBe(false);
+    expect(JSON.stringify(repeated.error?.issues)).toContain("must record distinct landings");
     // see packages/engine/src/domains/workflow/workflow.ts (deliveryEvidenceViolations) — one shape per
     // delivery, at least two landings, full object ids only.
     expect(payload.safeParse({ merge: { commit: first, commits: [last] } }).success).toBe(false);

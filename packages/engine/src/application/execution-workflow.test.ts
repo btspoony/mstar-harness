@@ -975,14 +975,17 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
     expect(emptyMerge.code).toBe("coordination.invalid-input");
     expect(JSON.stringify(emptyMerge.details)).toContain("merge must record its commit");
 
-    // see packages/engine/src/domains/workflow/workflow.ts (deliveryEvidenceViolations) — several landings record in order.
-    const delivered = headOf(fixture.planPath);
+    // see packages/engine/src/domains/workflow/workflow.ts (deliveryEvidenceViolations) — several landings record in
+    // order, and they are DIFFERENT commits: one squash repeated is a single landing.
+    const delivered = commitDelivery(fixture, "the first landing");
+    const fixForward = commitDelivery(fixture, "the fix-forward landing");
+    expect(fixForward).not.toBe(delivered);
     const many = await workflowMutation(fixture, "op-delivery-commits", {
       kind: "delivery",
-      delivery: { merge: { commits: [delivered, delivered] } },
+      delivery: { merge: { commits: [delivered, fixForward] } },
     });
     const manyDelivery = (many.data.workflows[0]!.state as unknown as Record<string, unknown>).delivery;
-    expect(manyDelivery).toMatchObject({ merge: { commits: [delivered, delivered] } });
+    expect(manyDelivery).toMatchObject({ merge: { commits: [delivered, fixForward] } });
     expect(JSON.stringify(manyDelivery)).not.toContain('"commit":');
 
     // see packages/engine/src/domains/workflow/workflow.ts (deliveryEvidenceViolations) — one landing shape per delivery.
@@ -1568,6 +1571,36 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     // landing still proves the delivery through that stronger form.
     await workflowMutation(fixture, "op-single-entry-commit", { kind: "delivery", delivery: { merge: { commit: squash } } });
     const closed = await workflowMutation(fixture, "op-single-entry-close", {
+      kind: "lifecycle",
+      status: "completed",
+      reason: "the single landing was verified",
+    });
+    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+  });
+
+  test("a duplicated aggregate entry is refused instead of proving one landing twice", async () => {
+    const fixture = await workflowFixture("merge-aggregate-duplicate-entry");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    await workflowMutation(fixture, "op-duplicate-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
+    commitDelivery(fixture, "the whole delivery in one commit");
+    const squash = squashIntoMain(fixture, "squash the delivery");
+    // see packages/engine/src/domains/workflow/workflow.ts (deliveryEvidenceViolations) — a repeated entry is one
+    // landing listed twice, so the several form would prove a single squash by the weaker per-path rule instead of
+    // the patch-id comparison merge.commit applies. The refusal is at the write, not at the close.
+    const before = await workflowFootprint(fixture.context);
+    const refused = await refusalOf(() =>
+      workflowMutation(fixture, "op-duplicate-commits", { kind: "delivery", delivery: { merge: { commits: [squash, squash] } } }),
+    );
+    expect(refused.code).toBe("coordination.invalid-input");
+    const stated = JSON.stringify(refused.details);
+    expect(stated).toContain(`merge.commits[1] repeats merge.commits[0] (${squash})`);
+    expect(stated).toContain("a repeated entry records one landing");
+    expect(stated).toContain("record the one landing with merge.commit");
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+    // see packages/engine/src/domains/workflow/workflow.ts (deliveryEvidenceViolations) — the recovery the refusal
+    // names is the one that works: the same single landing proves through merge.commit.
+    await workflowMutation(fixture, "op-duplicate-commit", { kind: "delivery", delivery: { merge: { commit: squash } } });
+    const closed = await workflowMutation(fixture, "op-duplicate-close", {
       kind: "lifecycle",
       status: "completed",
       reason: "the single landing was verified",

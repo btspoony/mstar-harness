@@ -558,6 +558,15 @@ describe("consultDeliveryEvidence — pure delivery rules", () => {
     expect(oneEntry[0]?.message).toContain("record merge.commit");
     expect(deliveryEvidenceViolations({ merge: { commit: "1".repeat(40), commits: ["2".repeat(40)] } }, "patch")
       .map((entry) => entry.message).join("\n")).toContain("not both");
+    // see packages/engine/src/domains/workflow/workflow.ts (deliveryEvidenceViolations) — the several form
+    // aggregates DIFFERENT landings: one commit listed twice is one landing, refused by name with the
+    // single-commit form as its recovery, and every repeated index is named in the same response.
+    const repeated = deliveryEvidenceViolations({ merge: { commits: ["1".repeat(40), "1".repeat(40), "2".repeat(40), "2".repeat(40)] } }, "patch");
+    expect(repeated.map((entry) => entry.code)).toEqual([code]);
+    expect(repeated[0]?.message).toContain("merge.commits[1] repeats merge.commits[0]");
+    expect(repeated[0]?.message).toContain("merge.commits[3] repeats merge.commits[2]");
+    expect(repeated[0]?.message).toContain("record the one landing with merge.commit");
+    expect(deliveryEvidenceViolations({ merge: { commits: ["1".repeat(40), "2".repeat(40)] } }, "patch")).toEqual([]);
 
     // The report-only completion fulfilment is retired the same way: a stored
     // block stays readable, and a write of the member is refused.

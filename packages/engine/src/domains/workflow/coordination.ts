@@ -819,7 +819,8 @@ function deliveryRef(cwd: string, branch: string, remoteFirst: boolean): string 
  *    the delivery never changed prove nothing while content of its own makes a
  *    landing a landing of another change, and the aggregate's base rather than the
  *    fork is what a delivery that updated from the target mid-landing is measured
- *    against. A one-entry list is refused in favour of the single-commit form, whose
+ *    against. A one-entry list, and a list that repeats an entry, are refused at
+ *    the evidence write in favour of the single-commit form, whose
  *    patch-id comparison is stronger, and a delivery with no changed path is
  *    refused: every landing would satisfy a per-path rule that had no path to check.
  *
