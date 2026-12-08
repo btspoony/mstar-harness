@@ -18,7 +18,7 @@ const retryOf = (workflow: string, harness: string) => `then rerun mstar worktre
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 function context(overrides: Partial<InvocationContext> = {}): InvocationContext {
-  const cwd = mkdtempSync(path.join(os.tmpdir(), "process-family-"));
+  const cwd = overrides.cwd ?? mkdtempSync(path.join(os.tmpdir(), "process-family-"));
   roots.push(cwd);
   const effects: CommandEffects = {
     async readInput() { return ""; },
@@ -109,8 +109,8 @@ async function cleanupFixture(merge = true, opts: { origin?: boolean; layer?: bo
   return { ctx, worktree, branch };
 }
 
-async function iterationCleanupFixture(opts: { unreferenced?: boolean; onlyDelivery?: boolean } = {}) {
-  const ctx = context();
+async function iterationCleanupFixture(opts: { unreferenced?: boolean; onlyDelivery?: boolean; root?: string } = {}) {
+  const ctx = context(opts.root === undefined ? {} : { cwd: opts.root });
   git(["init", "-q", "-b", "main"], ctx.cwd);
   git(["config", "user.name", "Process Test"], ctx.cwd);
   git(["config", "user.email", "process@example.invalid"], ctx.cwd);
@@ -330,7 +330,7 @@ function probePhase(request: { argv: readonly string[] }): string | undefined {
   return marker?.slice("mstar-cleanup.phase=".length);
 }
 
-async function orderingFixture(opts: { lateRemote?: boolean } = {}) {
+async function orderingFixture(opts: { lateRemote?: boolean; dependentBranch?: boolean } = {}) {
   const ctx = context();
   const origin = path.join(ctx.cwd, "origin-repo");
   git(["init", "-q", "-b", "main", origin], ctx.cwd);
@@ -348,6 +348,10 @@ async function orderingFixture(opts: { lateRemote?: boolean } = {}) {
   git(["add", "-A"], repo);
   git(["commit", "-q", "-m", "feature a"], repo);
   git(["push", "-q", "-u", "origin", "feature/a"], repo);
+  // see skills/mstar-branch-worktree/references/worktree-cleanup.md — a dependent branch with no upstream of its own is
+  // merged only into the evidence base, so `git branch -d` accepts it from the checkout on that base and refuses it from
+  // the main checkout.
+  if (opts.dependentBranch) git(["branch", "feature/dependent", "feature/a"], repo);
   git(["checkout", "-q", "main"], repo);
   const attached = path.join(ctx.cwd, "worktrees", "attached");
   mkdirSync(path.dirname(attached), { recursive: true });
@@ -362,6 +366,9 @@ async function orderingFixture(opts: { lateRemote?: boolean } = {}) {
     branch: { base: "main", target: "refs/remotes/origin/feature/a" },
     plans: [
       { id: "plan-a", title: "Plan A", file: "plans/plan-a.md", status: "Done", metadata: { working_branch: "feature/a", worktree_path: attached } },
+      ...(opts.dependentBranch
+        ? [{ id: "plan-dependent", title: "Plan dependent", file: "plans/plan-dependent.md", status: "Done", metadata: { working_branch: "feature/dependent" } }]
+        : []),
       ...(opts.lateRemote
         ? [{ id: "plan-late", title: "Plan late", file: "plans/plan-late.md", status: "Done", metadata: { working_branch: "feature/late" } }]
         : []),
@@ -614,7 +621,7 @@ async function operationCheckoutFixture(opts: { state?: "active" | "released"; m
       recordedAt: "2026-09-27T01:00:00.000Z",
     });
   }
-  return { ctx, checkout, layer, harness, head, completionRefusal };
+  return { ctx, checkout, layer, harness, head, completionRefusal, storeContext };
 }
 
 function setupRepo() {
@@ -876,6 +883,43 @@ describe("process command family", () => {
     expect(appliedNotes.some((note) => note.includes("no surviving ref contains"))).toBe(true);
   });
 
+  test("detached recovery commands survive a checkout and repository path containing spaces", async () => {
+    // see packages/commands/src/families/process.ts (cleanupWorktrees detached-tip proof) — each recovery is an operator
+    // command, so a spaced checkout or repository path must still arrive as one shell argument in the intended repository.
+    const base = mkdtempSync(path.join(os.tmpdir(), "process family-"));
+    roots.push(base);
+    const repo = path.join(base, "repo with space");
+    mkdirSync(repo, { recursive: true });
+    const { ctx, delivery } = await iterationCleanupFixture({ unreferenced: true, root: repo });
+    const repoRoot = realpathSync(repo);
+    const deliveryPath = realpathSync(delivery);
+    const harness = path.join(repo, ".mstar");
+    const tip = git(["rev-parse", "HEAD"], delivery);
+
+    const dry = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", harness }, ctx);
+    expect(dry.status, JSON.stringify(dry)).toBe("ok");
+    const publish = /\(git -C [^)]*\)/.exec(cleanupNotes(dry.data).find((note) => note.includes("no surviving ref contains")) ?? "")?.[0];
+    expect(publish).toBe(`(git -C ${q(repoRoot)} branch <branch-name> ${tip})`);
+    const branch = "keep/spaced-tip";
+    execFileSync("sh", ["-c", publish!.slice(1, -1).replace("<branch-name>", branch)], { cwd: base, encoding: "utf8" });
+    expect(git(["show-ref", "--verify", `refs/heads/${branch}`], repo)).toBe(`${tip} refs/heads/${branch}`);
+
+    const spawn = ctx.effects.spawn;
+    ctx.effects.spawn = async (request) => {
+      // see packages/commands/src/families/process.ts (gitProbe) — a failed HEAD read leaves the fact empty, which is the
+      // unreadable-HEAD recovery; only that probe fails, so the emitted verification still runs against the real checkout.
+      if (request.argv[0] === "git" && request.argv[1] === "rev-parse" && request.argv[2] === "--verify" && request.argv[3] === "HEAD^{commit}" && realpathSync(request.cwd) === deliveryPath) {
+        return { exitCode: 128, signal: null, stdout: "", stderr: "fatal: not a git repository" };
+      }
+      return spawn(request);
+    };
+    const unreadable = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", harness }, ctx);
+    expect(unreadable.status, JSON.stringify(unreadable)).toBe("ok");
+    const verify = /git -C '[^']*' rev-parse --verify HEAD/.exec(cleanupNotes(unreadable.data).find((note) => note.includes("HEAD could not be read")) ?? "")?.[0];
+    expect(verify).toBe(`git -C ${q(deliveryPath)} rev-parse --verify HEAD`);
+    expect(execFileSync("sh", ["-c", verify!], { cwd: base, encoding: "utf8" }).trim()).toBe(tip);
+  });
+
   test("cleanup proves a detached delivery tip only after the branch waves its attached deferred checkout unlocks", async () => {
     const { ctx, repo, origin, attached, delivery, harness } = await orderingFixture();
     const invocation = { ...ctx, cwd: repo };
@@ -893,6 +937,70 @@ describe("process command family", () => {
     expect(() => git(["show-ref", "--verify", "refs/heads/feature/a"], repo)).toThrow();
     expect(() => git(["rev-parse", "--verify", "refs/remotes/origin/feature/a"], repo)).toThrow();
     expect(() => git(["-C", origin, "show-ref", "--verify", "refs/heads/feature/a"], repo)).toThrow();
+  });
+
+  test("cleanup retains an ordinary detached checkout whose commit no ref contains before the opening plan", async () => {
+    const { ctx, worktree } = await cleanupFixture(true);
+    let detachedTip = "";
+    let detached = false;
+    let plainLists = 0;
+    ctx.effects.spawn = async (request) => {
+      // see packages/commands/src/families/process.ts (cleanupWorktrees detached-tip proof) — the invocation's first read
+      // sees the checkout attached on its merged branch; it is detached at a new unreferenced commit before the opening
+      // plan reads it and stays that way, so only an ordinary-path reachability proof can retain it.
+      if (request.argv[0] === "git" && request.argv[1] === "worktree" && request.argv[2] === "list") {
+        plainLists += 1;
+        if (plainLists === 2) {
+          git(["checkout", "-q", "--detach"], worktree);
+          git(["-c", "user.email=process@example.invalid", "-c", "user.name=Process Test", "commit", "-q", "--allow-empty", "-m", "unpublished"], worktree);
+          detachedTip = git(["rev-parse", "HEAD"], worktree);
+          detached = true;
+        }
+      }
+      return spawnProcess(request);
+    };
+    const result = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", harness: path.join(ctx.cwd, ".mstar"), apply: true }, ctx);
+    expect(detached, `plain inventory reads: ${plainLists}`).toBe(true);
+    expect(result.status, JSON.stringify(result)).toBe("ok");
+    expect(cleanupRows(result.data)).toContainEqual(expect.objectContaining({ kind: "worktree", ref: realpathSync(worktree), verdict: "refuse", reason: "cleanup.refuse.unreferenced-commit" }));
+    expect(cleanupNotes(result.data).some((note) => note.includes("no surviving ref contains"))).toBe(true);
+    expect(existsSync(worktree)).toBe(true);
+    expect(git(["rev-parse", "HEAD"], worktree)).toBe(detachedTip);
+  });
+
+  test("cleanup deletes a dependent branch from the checkout the branch wave finds on its evidence base", async () => {
+    const { ctx, repo, attached, harness } = await orderingFixture({ dependentBranch: true });
+    // see packages/commands/src/families/process.ts (deleteBranchRow) — the owned checkout starts on a side branch at the
+    // evidence-base tip and switches onto the base before the opening plan reads it, so only that plan's inventory
+    // identifies the checkout the dependent deletion needs.
+    git(["worktree", "remove", attached], repo);
+    git(["branch", "feature/side", "feature/a"], repo);
+    git(["worktree", "add", "-q", attached, "feature/side"], repo);
+    const attachedRef = realpathSync(attached);
+    let switched = false;
+    let plainLists = 0;
+    let deletionCwd = "";
+    let deletionSawCheckout = false;
+    ctx.effects.spawn = async (request) => {
+      if (request.argv[0] === "git" && request.argv[1] === "worktree" && request.argv[2] === "list") {
+        plainLists += 1;
+        if (plainLists === 2) {
+          git(["checkout", "-q", "feature/a"], attached);
+          switched = true;
+        }
+      }
+      if (request.argv[0] === "git" && request.argv[1] === "branch" && request.argv[2] === "-d" && request.argv[3] === "feature/dependent") {
+        deletionCwd = realpathSync(request.cwd);
+        deletionSawCheckout = existsSync(attached);
+      }
+      return spawnProcess(request);
+    };
+    const result = await definition("worktree.cleanup").execute({ workflow: "wf-b", harness, allWorkflows: true, remote: true, apply: true }, { ...ctx, cwd: repo });
+    expect(switched, `plain inventory reads: ${plainLists}`).toBe(true);
+    expect(result.status, JSON.stringify(result)).toBe("ok");
+    expect(deletionCwd).toBe(attachedRef);
+    expect(deletionSawCheckout).toBe(true);
+    expect(() => git(["show-ref", "--verify", "refs/heads/feature/dependent"], repo)).toThrow();
   });
 
   test("cleanup refuses branch deletion from a clone replacing the recorded delivery checkout", async () => {
@@ -997,6 +1105,66 @@ describe("process command family", () => {
     expect(result.status, JSON.stringify(result)).toBe("ok");
     expect(existsSync(delivery)).toBe(false);
     expect(() => git(["show-ref", "--verify", `refs/heads/${layer}`], ctx.cwd)).toThrow();
+  });
+
+  test("cleanup removes a checkout whose head moved between the invocation read and the plan", async () => {
+    const { ctx, worktree, branch } = await cleanupFixture(true);
+    const older = git(["rev-parse", "HEAD~1"], worktree);
+    let inventories = 0;
+    let misreported = false;
+    ctx.effects.spawn = async (request) => {
+      const reply = await spawnProcess(request);
+      if (!request.argv.includes("worktree") || !request.argv.includes("list") || !request.argv.includes("--porcelain")) return reply;
+      inventories += 1;
+      // see packages/commands/src/families/process.ts (assertRemovalIdentity) — only the invocation-start plain inventory is
+      // stale; every recursive plan read and phase probe stays honest, so the plan's own facts are what prove the checkout.
+      if (probePhase(request) !== undefined || inventories !== 1) return reply;
+      const lines = reply.stdout.split("\n");
+      const isCheckout = (line: string) => line.startsWith("worktree ") && line.endsWith("/worktrees/done");
+      if (!lines.some(isCheckout)) return reply;
+      let withinCheckout = false;
+      const rewritten = lines.map((line) => {
+        if (line.startsWith("worktree ")) withinCheckout = isCheckout(line);
+        return withinCheckout && line.startsWith("HEAD ") ? `HEAD ${older}` : line;
+      });
+      misreported = true;
+      return { ...reply, stdout: rewritten.join("\n") };
+    };
+    const result = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", harness: path.join(ctx.cwd, ".mstar"), apply: true }, ctx);
+    expect(misreported).toBe(true);
+    expect(inventories).toBeGreaterThan(1);
+    expect(result.status, JSON.stringify(result)).toBe("ok");
+    expect(existsSync(worktree)).toBe(false);
+    expect(() => git(["show-ref", "--verify", `refs/heads/${branch}`], ctx.cwd)).toThrow();
+  });
+
+  test("cleanup refuses a checkout whose head changed after the authorizing plan", async () => {
+    const { ctx, worktree, branch } = await cleanupFixture(true);
+    const planTip = git(["rev-parse", "HEAD"], worktree);
+    const movedTip = git(["rev-parse", "HEAD~1"], worktree);
+    const probed: string[] = [];
+    let moved = false;
+    ctx.effects.spawn = async (request) => {
+      const phase = probePhase(request);
+      if (phase !== undefined) {
+        probed.push(phase);
+        // see packages/commands/src/families/process.ts (assertRemovalIdentity) — the plan read is honest; the live checkout
+        // moves after it and before the inventory the removal takes, so only the plan's own facts expose the movement.
+        if (phase === "opening") {
+          git(["reset", "-q", "--hard", movedTip], worktree);
+          moved = true;
+        }
+      }
+      return spawnProcess(request);
+    };
+    const result = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", harness: path.join(ctx.cwd, ".mstar"), apply: true }, ctx);
+    expect(moved, `probed phases: ${probed.join(", ")}`).toBe(true);
+    expect(result.status, JSON.stringify(result)).toBe("refused");
+    expect(result.message).toContain("no longer matches the facts the plan decided on");
+    expect(result.message).toContain(`${planTip}/${branch} -> ${movedTip}/${branch}`);
+    expect(existsSync(worktree)).toBe(true);
+    expect(git(["show-ref", "--verify", `refs/heads/${branch}`], ctx.cwd)).toBeTruthy();
+    expect(git(["rev-parse", "HEAD"], worktree)).toBe(movedTip);
   });
 
   test("cleanup refuses a checkout that turned dirty between the plan and its removal", async () => {
@@ -1390,6 +1558,28 @@ describe("process command family", () => {
     expect(existsSync(checkout)).toBe(false);
   });
 
+  test("cleanup's completed-holder note keeps discard housekeeping when another workflow claims the path", async () => {
+    // see packages/commands/src/families/process.ts (cleanupClaims) — a sibling workflow's delivery claim survives this
+    // completed holder's discard, so the path stays owned and the note never calls its release the only claim.
+    const { ctx, checkout, harness, storeContext } = await operationCheckoutFixture({ moved: true, completed: true });
+    const checkoutRef = realpathSync(checkout);
+    await seedTerminalWorkflow(storeContext, "wf-other", "iteration", {
+      delivery_kind: "development",
+      branch: { base: "main", target: "main" },
+      delivery_worktree_path: checkout,
+      plans: [],
+    });
+    const dry = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness }, ctx);
+    expect(dry.status, JSON.stringify(dry)).toBe("ok");
+    const notes = cleanupNotes(dry.data);
+    const note = notes.find((candidate) => candidate.includes("moved since workflow wf-op released it"));
+    expect(note, notes.join(" || ")).toBeDefined();
+    expect(note!).toContain("its terminal execution rows are housekeeping");
+    expect(note!).not.toContain("only claim");
+    expect(note!).not.toContain("ownerless");
+    expect(checkoutRef).toBe(realpathSync(checkout));
+  });
+
   test("cleanup names a completed changed holder's named-branch recovery", async () => {
     // see packages/commands/src/families/process.ts (operationClaimsAt) — a released record on a named branch clears only
     // when the checkout returns to that branch AND its head; checking out the recorded commit alone detaches, so the
@@ -1632,6 +1822,27 @@ describe("process command family", () => {
     expect(existsSync(checkout)).toBe(true);
   });
 
+  test("cleanup's superseded note names the active holder rather than a later release", async () => {
+    // see packages/commands/src/families/process.ts (currentCheckoutRecords) — an active record is current whatever its
+    // age, so neither release supersedes the other as the owner: the note names the active holder and discloses both
+    // releases as history instead of calling the later release the current superseding owner.
+    const { ctx, checkout, harness, head, storeContext } = await operationCheckoutFixture({ prior: { status: "running" } });
+    const checkoutRef = realpathSync(checkout);
+    await seedPriorOwner(storeContext, { workflowId: "wf-live", status: "running", path: checkout, head, state: "active", recordedAt: "2026-09-27T00:20:00.000Z" });
+    const dry = await definition("worktree.cleanup").execute({ workflow: "wf-live", harness }, ctx);
+    expect(dry.status, JSON.stringify(dry)).toBe("ok");
+    const notes = cleanupNotes(dry.data);
+    const note = notes.find((candidate) => candidate.includes("superseded") && candidate.includes("wf-prior"));
+    expect(note, notes.join(" || ")).toBeDefined();
+    expect(note!).toContain("the current active ownership of workflow wf-live");
+    expect(note!).not.toContain("later released record");
+    expect(note!).not.toContain("the current released record");
+    // see packages/commands/src/families/process.ts (currentCheckoutRecords) — wf-op released later (01:00) than wf-prior
+    // (00:30), yet both are history under the active holder.
+    expect(note!).toContain("wf-op");
+    expect(checkoutRef).toBe(realpathSync(checkout));
+  });
+
   test("cleanup keeps tied latest released records fail-closed", async () => {
     // see packages/commands/src/families/process.ts (cleanupWorktrees current-record cohort) — an equal latest timestamp is
     // one cohort, never an ordering: a member whose recorded tuple no longer matches keeps the checkout residue.
@@ -1749,22 +1960,20 @@ describe("process command family", () => {
 
   test("cleanup retains a checkout whose head becomes unreadable after the plan", async () => {
     const { ctx, repo, attached, harness } = await orderingFixture();
-    const attachedRef = realpathSync(attached);
-    let inventories = 0;
+    const featureTip = git(["rev-parse", "feature/a"], repo);
+    const probed: string[] = [];
     ctx.effects.spawn = async (request) => {
       const reply = await spawnProcess(request);
-      // see packages/commands/src/families/process.ts (probeWorktreeBranches) — match every worktree inventory read (the
-      // partition's plain `git worktree list` and each phase probe's `git -c mstar-cleanup.phase=... worktree list`), so the
-      // unreadable head surfaces on the probe that feeds the removal. A positional `argv[1]` check would skip the probes.
       if (!request.argv.includes("worktree") || !request.argv.includes("list") || !request.argv.includes("--porcelain")) return reply;
-      // see packages/commands/src/families/process.ts (assertRemovalIdentity) — a checkout whose head this invocation can
-      // no longer read is refused before removal. The first inventory stays intact, so the invocation holds facts to
-      // compare the later, unreadable answer against.
+      const phase = probePhase(request);
+      if (phase !== undefined) probed.push(phase);
+      // see packages/commands/src/families/process.ts (assertRemovalIdentity) — the invocation read and the plan read that
+      // authorizes this removal stay intact; only the destructive phase inventory loses the head, so the plan-observed
+      // tuple is compared against an unreadable live one.
+      if (phase !== "phase") return reply;
       const lines = reply.stdout.split("\n");
       const isCheckout = (line: string) => line.startsWith("worktree ") && line.endsWith("/worktrees/attached");
       if (!lines.some(isCheckout)) return reply;
-      inventories += 1;
-      if (inventories === 1) return reply;
       const kept: string[] = [];
       let withinCheckout = false;
       for (const line of lines) {
@@ -1775,10 +1984,9 @@ describe("process command family", () => {
       return { ...reply, stdout: kept.join("\n") };
     };
     const result = await definition("worktree.cleanup").execute({ workflow: "wf-b", harness, allWorkflows: true, remote: true, apply: true }, { ...ctx, cwd: repo });
-    expect(inventories).toBeGreaterThan(1);
     expect(result.status, JSON.stringify(result)).toBe("refused");
-    expect(result.message).toContain("no longer matches the facts the plan decided on");
-    expect(result.message).toContain("unreadable");
+    expect(result.message, `probed phases: ${probed.join(", ")}`).toContain("no longer matches the facts the plan decided on");
+    expect(result.message).toContain(`${featureTip}/feature/a -> unreadable/feature/a`);
     expect(existsSync(attached)).toBe(true);
     expect(git(["show-ref", "--verify", "refs/heads/feature/a"], repo)).toBeTruthy();
   });

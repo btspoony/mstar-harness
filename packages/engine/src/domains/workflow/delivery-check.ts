@@ -516,24 +516,37 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
         signal?.aborted && !outcome.some((item) => item.code === "worktree.delivery.cancelled") ? [...outcome, cancelled()] : outcome,
       );
     }
-    rmSync(temp, { recursive: true, force: true });
-    if (signal?.aborted) {
-      if (addAttempted && !registrationKnown) {
+    // An unproven registration keeps both directories: deleting the temp parent
+    // would strand a Git registration without its checkout.
+    // see packages/engine/src/domains/workflow/delivery-check.ts (deliveryTreeCheck)
+    if (addAttempted && !registrationKnown) {
+      const checkoutPreserved = existsSync(checkout);
+      const preserved = checkoutPreserved
+        ? `Delete ${shellQuote(checkout)} and ${shellQuote(temp)} yourself once nothing in them is needed; both were preserved.`
+        : `Delete ${shellQuote(temp)} yourself once nothing in it is needed; it was preserved.`;
+      // The preserved checkout may hold the final command's uncommitted work or a
+      // commit no other ref reaches, so no removal is suggested before it is inspected.
+      // see packages/engine/src/domains/workflow/delivery-check.ts (checkoutRetentionBlocker)
+      const inspect = checkoutPreserved
+        ? `Before removing anything, inspect what ${shellQuote(checkout)} holds: git -C ${shellQuote(checkout)} status --porcelain --ignored lists modified, untracked and ignored files and git -C ${shellQuote(checkout)} log --oneline HEAD --not --branches --tags --remotes lists commits no branch, tag or remote reaches; --not --all would hide them because --all includes this checkout's own HEAD. Preserve whatever is still needed first. A commit made on this detached HEAD is reachable only from this checkout, so put HEAD on a new branch before committing: git -C ${shellQuote(checkout)} switch -c <name> moves the current commit onto that branch, then git -C ${shellQuote(checkout)} add -A and git -C ${shellQuote(checkout)} commit -m '<message>' keep the files there. A branch or tag created without switching preserves commits only, so a tag <name> marks the current commit and a later commit stays detached. Alternatively copy the files out of ${shellQuote(checkout)}. A stash is not a substitute. git add -A skips ignored paths, so copy any needed ignored output out of ${shellQuote(checkout)} before the removal below, which deletes the whole checkout, ignored files included. Run the removal below only once status --porcelain --ignored lists nothing you still need. `
+        : "";
+      const recovery = `${inspect}Then inspect git -C ${shellQuote(repo)} worktree list --porcelain. If ${shellQuote(checkout)} is registered, remove it with git -C ${shellQuote(repo)} worktree remove --force ${shellQuote(checkout)}; otherwise run git -C ${shellQuote(repo)} worktree prune. ${preserved} Then rerun.`;
+      const detail = registrationDetail === "" ? "" : `: ${registrationDetail}`;
+      if (signal?.aborted) {
         throw new DeliveryCleanupUnknownCancelled(
-          `The final-tree check was cancelled and temporary checkout ${checkout} under ${root} may still be registered because the registration probe failed${registrationDetail === "" ? "" : `: ${registrationDetail}`}.`,
-          `Inspect git -C ${shellQuote(repo)} worktree list --porcelain. If ${shellQuote(checkout)} is registered, remove it with git -C ${shellQuote(repo)} worktree remove --force ${shellQuote(checkout)}; otherwise run git -C ${shellQuote(repo)} worktree prune. Delete ${shellQuote(temp)} if it remains, then rerun.`,
+          `The final-tree check was cancelled and temporary checkout ${checkout} under ${root} may still be registered because the registration probe failed${detail}; the registration is unproven, so no directory was deleted`,
+          recovery,
           outcome,
         );
       }
-      throw new DeliveryCleanupCancelled(outcome);
-    }
-    if (addAttempted && !registrationKnown) {
       throw new DeliveryCleanupError(
-        `cannot determine whether temporary checkout ${checkout} under ${root} is still registered${registrationDetail === "" ? "" : `: ${registrationDetail}`}`,
-        `Inspect git -C ${shellQuote(repo)} worktree list --porcelain. If ${shellQuote(checkout)} is registered, remove it with git -C ${shellQuote(repo)} worktree remove --force ${shellQuote(checkout)}; otherwise run git -C ${shellQuote(repo)} worktree prune. Delete ${shellQuote(temp)} if it remains, then rerun.`,
+        `cannot determine whether temporary checkout ${checkout} under ${root} is still registered${detail}; the registration is unproven, so no directory was deleted`,
+        recovery,
         outcome,
       );
     }
+    rmSync(temp, { recursive: true, force: true });
+    if (signal?.aborted) throw new DeliveryCleanupCancelled(outcome);
     }
   }
 }
