@@ -525,17 +525,22 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
   // see skills/mstar-branch-worktree/references/worktree-cleanup.md — a detached checkout is removed in the last phase
   // whatever recorded it, so an operation checkout never rides the attached phase that its own claims did not earn.
   const detachedPathKeys = new Set([...deliveryPathKeys, ...recordedPathKeys]);
-  const probeWorktreeBranches = async (): Promise<Map<string, { branch: string | null; head: string; locked: boolean }>> => {
+  // see skills/mstar-branch-worktree/references/worktree-cleanup.md — each inventory probe serves one named removal
+  // phase, so the read records the phase it answers. The refusal names that phase (a recovery the operator can act on),
+  // and the recognisable `-c mstar-cleanup.phase=<phase>` gives the probe an identity distinct from the partition sweep
+  // (`git worktree list`), so a caller can tell which phase a read belongs to without counting reads. Git ignores the
+  // unset config key, so the inventory the read returns is identical to a bare `git worktree list --porcelain`.
+  const probeWorktreeBranches = async (phase: "opening" | "phase" | "post-removal" | "detached"): Promise<Map<string, { branch: string | null; head: string; locked: boolean }>> => {
     let raw: string;
     try {
-      raw = await cleanupGit(invocation, ["worktree", "list", "--porcelain"], main.root);
+      raw = await cleanupGit(invocation, ["-c", `mstar-cleanup.phase=${phase}`, "worktree", "list", "--porcelain"], main.root);
     } catch (error) {
       // Only a recognized git non-zero exit is restated as a cleanup blocker,
       // with the phase it could not prove; a cancellation keeps its own code and
       // an unexpected fault (a TypeError from the effect) propagates untouched.
       // see packages/commands/src/families/process.ts (cleanupGit)
       if (error === null || typeof error !== "object" || !("code" in error) || error.code !== "worktree.cleanup.refused") throw error;
-      throw cleanupRefused(`cannot read the live worktree inventory (${error instanceof Error ? error.message : String(error)}), so the checkout phases cannot be proven; inspect the repository and rerun mstar worktree cleanup.`);
+      throw cleanupRefused(`cannot read the live worktree inventory during the ${phase} phase (${error instanceof Error ? error.message : String(error)}), so the checkout phases cannot be proven; inspect the repository and rerun mstar worktree cleanup.`);
     }
     const inventory = new Map<string, { branch: string | null; head: string; locked: boolean }>();
     let current: { branch: string | null; head: string; locked: boolean } | undefined;
@@ -785,12 +790,17 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
     else if (operation.protective.length > 0) attributions.push({ path: record.path, note: `checkout "${record.path}" is also listed in metadata.cleanup_protective_worktree_paths by ${operation.protective.map((claim) => `plan ${claim.planId ?? "(unnamed)"} of workflow ${claim.workflowId}`).join(", ")}, whose lifecycle is closed; a closed lifecycle cannot revise that record, so cleanup decided this checkout without it.` });
   }
   const plan = planWorktreeCleanup(selected, facts);
-  // see packages/engine/src/domains/workflow/cleanup.ts (planWorktreeCleanup rule 10) — a locked checkout refuses before any
-  // removal is attempted, so the unlock the removal proof (assertRemovalIdentity) would print is never reached on this path;
-  // the operator reads the cause here instead of a bare machine code.
+  // see packages/engine/src/domains/workflow/cleanup.ts (planWorktreeCleanup rule 10) — a locked or dirty checkout
+  // refuses before any removal is attempted, so the recovery the removal proof (assertRemovalIdentity) would print is
+  // never reached on this path; the operator reads the cause and a recovery admissible in that state here instead of a
+  // bare machine code.
   for (const row of plan) {
-    if (row.kind !== "worktree" || row.reason !== "cleanup.refuse.locked-worktree") continue;
-    probeNotes.push(`checkout "${row.ref}" is locked, so cleanup retained it; unlock it with git -C ${main.root} worktree unlock ${row.ref}, then rerun mstar worktree cleanup.`);
+    if (row.kind !== "worktree") continue;
+    if (row.reason === "cleanup.refuse.locked-worktree") {
+      probeNotes.push(`checkout "${row.ref}" is locked, so cleanup retained it; unlock it with git -C ${main.root} worktree unlock ${row.ref}, then rerun mstar worktree cleanup.`);
+    } else if (row.reason === "cleanup.refuse.dirty-worktree") {
+      probeNotes.push(`checkout "${row.ref}" is not clean, so cleanup retained it; commit or stash its changes (or discard them), then rerun mstar worktree cleanup.`);
+    }
   }
   // see packages/commands/src/families/process.ts (planWorktreeCleanup rule 4) — a closed lifecycle's claim decides
   // nothing, so its attribution is commentary on a retention and is withheld for a checkout this plan removes.
@@ -814,7 +824,7 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
   // delivery or operation checkout. Defer those worktrees until the branch
   // waves are done.
   const deferred = new Set(openingPlan.filter((row) => row.kind === "worktree" && row.verdict === "remove" && (detachedPathKeys.has(pathKey(row.ref)) || records.some((wt) => wt.path === row.ref && wt.branch !== null && evidenceBaseBranches.has(wt.branch)))).map(({ ref }) => ref));
-  const openingInventory = await probeWorktreeBranches();
+  const openingInventory = await probeWorktreeBranches("opening");
   for (const row of openingPlan) if (row.kind === "worktree" && row.verdict === "remove" && !deferred.has(row.ref) && !records.find((wt) => wt.path === row.ref)?.isMain) {
     await removeWorktree(row, openingInventory);
   }
@@ -919,7 +929,7 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
   const removalPlan = isPlainObject(removalData) && Array.isArray(removalData.decisions) ? removalData.decisions as CleanupDecision[] : [];
   if (isPlainObject(removalData) && Array.isArray(removalData.probeNotes)) probeNotes.push(...removalData.probeNotes.filter((note): note is string => typeof note === "string"));
   const deferredRows = removalPlan.filter((row) => row.kind === "worktree" && deferred.has(row.ref));
-  const phaseInventory = await probeWorktreeBranches();
+  const phaseInventory = await probeWorktreeBranches("phase");
   const attachedRows: CleanupDecision[] = [];
   for (const row of deferredRows) {
     if (row.verdict !== "remove") continue;
@@ -950,7 +960,7 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
       postPlan = isPlainObject(postData) && Array.isArray(postData.decisions) ? postData.decisions as CleanupDecision[] : [];
       if (isPlainObject(postData) && Array.isArray(postData.probeNotes)) probeNotes.push(...postData.probeNotes.filter((note): note is string => typeof note === "string"));
       let progressed = false;
-      const inventory = await probeWorktreeBranches();
+      const inventory = await probeWorktreeBranches("post-removal");
       for (const row of postPlan) if (row.kind === "worktree" && row.verdict === "remove") {
         const phase = classifyPhase(row.ref, inventory);
         if (phase === "absent") {
@@ -969,7 +979,7 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
   const detachedData = detachedRefresh.data;
   const detachedPlan = isPlainObject(detachedData) && Array.isArray(detachedData.decisions) ? detachedData.decisions as CleanupDecision[] : [];
   if (isPlainObject(detachedData) && Array.isArray(detachedData.probeNotes)) probeNotes.push(...detachedData.probeNotes.filter((note): note is string => typeof note === "string"));
-  const detachedInventory = await probeWorktreeBranches();
+  const detachedInventory = await probeWorktreeBranches("detached");
   const detachedRows: CleanupDecision[] = [];
   for (const row of detachedPlan) {
     if (row.kind !== "worktree" || !deferred.has(row.ref) || !detachedPathKeys.has(pathKey(row.ref))) continue;

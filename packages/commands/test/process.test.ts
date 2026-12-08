@@ -204,26 +204,14 @@ async function seedTerminalWorkflow(storeContext: StoreContext, workflowId: stri
 }
 
 /**
- * see packages/commands/src/families/process.ts (cleanupWorktrees) — one apply takes these
- * `git worktree list --porcelain` reads in order when no deferred attached checkout is removed. A fault
- * is addressed to the pass that owns it, so an inserted or removed pass lands the injection in another
- * pass and the test's fired-guard names that pass instead of silently satisfying a stale ordinal.
+ * see packages/commands/src/families/process.ts (probeWorktreeBranches) — each inventory probe serves one named removal
+ * phase and records it as `-c mstar-cleanup.phase=<phase>`, so a fault is addressed to the phase that owns it rather
+ * than to an ordinal read index. A pass that is inserted or reordered cannot retarget the injection: the phase name is
+ * the pass's own identity, and a probe of that phase is the only read the predicate matches.
  */
-const APPLY_INVENTORY_PASSES = [
-  "plan",
-  "opening refresh",
-  "opening wave inventory",
-  "branch wave re-plan",
-  "final re-plan",
-  "removal re-plan",
-  "phase inventory",
-  "detached re-plan",
-  "detached inventory",
-] as const;
-
-/** see packages/commands/src/families/process.ts (cleanupWorktrees) — the documented pass a `git worktree list` read belongs to; a read beyond the sequence names its own position. */
-function inventoryPass(read: number): string {
-  return APPLY_INVENTORY_PASSES[read - 1] ?? `read ${read}`;
+function probePhase(request: { argv: readonly string[] }): string | undefined {
+  const marker = request.argv.find((arg) => arg.startsWith("mstar-cleanup.phase="));
+  return marker?.slice("mstar-cleanup.phase=".length);
 }
 
 async function orderingFixture(opts: { lateRemote?: boolean } = {}) {
@@ -395,19 +383,22 @@ async function operationCheckoutFixture(opts: { state?: "active" | "released"; m
       operation: { kind: "lifecycle", status: "failed", reason: "fixture terminal failure" },
     });
   }
-  // see packages/engine/src/application/execution-workflow.ts (applyWorkflowOperation) — a close refuses to strand an active
-  // record, so a completed holder of one cannot be produced by a lifecycle transition; the fixture records the status such a
-  // row would carry, the way the delivery head above is recorded rather than produced.
+  // see packages/engine/src/application/execution-workflow.ts (applyWorkflowOperation) — a completed lifecycle is never
+  // amended, so the engine refuses to complete a workflow that still records an active operation checkout. That makes the
+  // completed-holder state unproducible through the public writer, so the fixture asks the writer for the transition and
+  // captures the guard rather than fabricating a snapshot the engine would never write.
+  let completionRefusal: { message: string } | undefined;
   if (opts.completed) {
-    const handle = await openStore(storeContext, "write");
     try {
-      const row = handle.db.prepare("select state_json from execution_workflows where workflow_id = ?").get(workflowId);
-      if (row === null || typeof row !== "object" || !("state_json" in row)) throw new Error("workflow row missing state_json");
-      const closedState = JSON.parse(String(row.state_json)) as Record<string, unknown>;
-      handle.db.prepare("update execution_workflows set state_json = ? where workflow_id = ?")
-        .run(JSON.stringify({ ...closedState, status: "completed", ended_at: "2026-09-27T03:00:00.000Z" }), workflowId);
-    } finally {
-      handle.close();
+      await mutateExecutionWorkflow(execution, {
+        operationId: "complete-wf-op",
+        session: bound.data,
+        expected: workflowToken,
+        workflowId,
+        operation: { kind: "lifecycle", status: "completed", reason: "fixture completion attempt" },
+      });
+    } catch (error) {
+      completionRefusal = { message: error instanceof Error ? error.message : String(error) };
     }
   }
   // see packages/engine/src/application/execution-workflow.ts (applyWorkflowOperation) — a closed sibling's keep-claim never
@@ -449,7 +440,7 @@ async function operationCheckoutFixture(opts: { state?: "active" | "released"; m
       operation: { kind: "lifecycle", status: "paused", reason: "fixture pause" },
     });
   }
-  return { ctx, checkout, layer, harness, head };
+  return { ctx, checkout, layer, harness, head, completionRefusal };
 }
 
 function setupRepo() {
@@ -749,13 +740,15 @@ describe("process command family", () => {
 
   test("cleanup refuses when the live worktree inventory fails at partition time", async () => {
     const { ctx, repo, attached, delivery, harness } = await orderingFixture();
-    let lists = 0;
+    const probed: string[] = [];
     let failed = false;
     ctx.effects.spawn = async (request) => {
-      if (request.argv[0] === "git" && request.argv[1] === "worktree" && request.argv[2] === "list" && request.argv[3] === "--porcelain") {
-        lists += 1;
-        // see packages/commands/src/families/process.ts (probeWorktreeBranches) — the partition phase takes its own inventory.
-        if (inventoryPass(lists) === "phase inventory") {
+      const phase = probePhase(request);
+      if (phase !== undefined) {
+        probed.push(phase);
+        // see packages/commands/src/families/process.ts (probeWorktreeBranches) — a probe of the phase inventory that
+        // cannot read the live worktree inventory refuses the whole cleanup, and the refusal names the phase it lost.
+        if (phase === "phase") {
           failed = true;
           return { exitCode: 128, signal: null, stdout: "", stderr: "worktree list failed" };
         }
@@ -763,9 +756,10 @@ describe("process command family", () => {
       return spawnProcess(request);
     };
     const result = await definition("worktree.cleanup").execute({ workflow: "wf-b", harness, allWorkflows: true, remote: true, apply: true }, { ...ctx, cwd: repo });
-    expect(failed, `${lists} inventory read(s): ${[...Array(lists).keys()].map((index) => inventoryPass(index + 1)).join(", ")}`).toBe(true);
+    expect(failed, `probed phases: ${probed.join(", ")}`).toBe(true);
     expect(result.status, JSON.stringify(result)).toBe("refused");
     expect(result.message).toContain("live worktree inventory");
+    expect(result.message).toContain("during the phase phase");
     expect(existsSync(attached)).toBe(true);
     expect(existsSync(delivery)).toBe(true);
     expect(git(["show-ref", "--verify", "refs/heads/feature/a"], repo)).toBeTruthy();
@@ -774,14 +768,15 @@ describe("process command family", () => {
 
   test("cleanup refuses a detached delivery checkout that advanced after its proof", async () => {
     const { ctx, delivery, layer } = await iterationCleanupFixture({ onlyDelivery: true });
-    let lists = 0;
+    const probed: string[] = [];
     let advanced = false;
     ctx.effects.spawn = async (request) => {
-      if (request.argv[0] === "git" && request.argv[1] === "worktree" && request.argv[2] === "list" && request.argv[3] === "--porcelain") {
-        lists += 1;
+      const phase = probePhase(request);
+      if (phase !== undefined) {
+        probed.push(phase);
         // see packages/commands/src/families/process.ts (cleanupWorktrees) — the detached phase inventories the checkout
         // after the plan proved its tip; the commit surfaces between that inventory and the reachability re-check.
-        if (inventoryPass(lists) === "detached inventory") {
+        if (phase === "detached") {
           git(["-c", "user.email=process@example.invalid", "-c", "user.name=Process Test", "commit", "-q", "--allow-empty", "-m", "advance"], delivery);
           advanced = true;
         }
@@ -789,7 +784,7 @@ describe("process command family", () => {
       return spawnProcess(request);
     };
     const result = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", harness: path.join(ctx.cwd, ".mstar"), apply: true }, ctx);
-    expect(advanced, `${lists} inventory read(s): ${[...Array(lists).keys()].map((index) => inventoryPass(index + 1)).join(", ")}`).toBe(true);
+    expect(advanced, `probed phases: ${probed.join(", ")}`).toBe(true);
     expect(result.status, JSON.stringify(result)).toBe("refused");
     expect(result.message).toContain("no longer reachable");
     expect(existsSync(delivery)).toBe(true);
@@ -830,14 +825,15 @@ describe("process command family", () => {
 
   test("cleanup refuses a checkout that turned dirty between the plan and its removal", async () => {
     const { ctx, worktree, branch } = await cleanupFixture(true);
-    let lists = 0;
+    const probed: string[] = [];
     let surfaced = false;
     ctx.effects.spawn = async (request) => {
-      if (request.argv[0] === "git" && request.argv[1] === "worktree" && request.argv[2] === "list" && request.argv[3] === "--porcelain") {
-        lists += 1;
+      const phase = probePhase(request);
+      if (phase !== undefined) {
+        probed.push(phase);
         // see packages/commands/src/families/process.ts (assertRemovalIdentity) — the plan read this
         // checkout clean; the work surfaces when the opening wave takes the inventory it removes from.
-        if (inventoryPass(lists) === "opening wave inventory") {
+        if (phase === "opening") {
           writeFileSync(path.join(worktree, "scratch.txt"), "wip\n");
           surfaced = true;
         }
@@ -845,7 +841,7 @@ describe("process command family", () => {
       return spawnProcess(request);
     };
     const result = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", harness: path.join(ctx.cwd, ".mstar"), apply: true }, ctx);
-    expect(surfaced, `${lists} inventory read(s): ${[...Array(lists).keys()].map((index) => inventoryPass(index + 1)).join(", ")}`).toBe(true);
+    expect(surfaced, `probed phases: ${probed.join(", ")}`).toBe(true);
     expect(result.status, JSON.stringify(result)).toBe("refused");
     expect(result.message).toContain("no longer clean");
     expect(existsSync(worktree)).toBe(true);
@@ -877,6 +873,25 @@ describe("process command family", () => {
     const retried = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", harness: path.join(ctx.cwd, ".mstar"), apply: true }, ctx);
     expect(retried.status, JSON.stringify(retried)).toBe("ok");
     expect(existsSync(worktree)).toBe(false);
+  });
+
+  test("cleanup retains a dirty checkout and names the commit-or-stash recovery it takes", async () => {
+    const { ctx, worktree, branch } = await cleanupFixture(true);
+    writeFileSync(path.join(worktree, "scratch.txt"), "wip\n");
+    const result = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", harness: path.join(ctx.cwd, ".mstar"), apply: true }, ctx);
+    expect(result.status, JSON.stringify(result)).toBe("ok");
+    const rows = (result.data as { decisions: { kind: string; verdict: string; ref: string; reason: string }[] }).decisions;
+    expect(rows).toContainEqual(expect.objectContaining({ kind: "worktree", ref: realpathSync(worktree), verdict: "refuse", reason: "cleanup.refuse.dirty-worktree" }));
+    // see packages/engine/src/domains/workflow/cleanup.ts (planWorktreeCleanup rule 10) — the dirty refusal is terminal for
+    // that path, so the retention itself must carry a recovery admissible in that state; a bare machine code leaves no way out.
+    const dirtyRow = rows.find((row) => row.reason === "cleanup.refuse.dirty-worktree")!;
+    const notes = ((result.data as { probeNotes?: unknown }).probeNotes as unknown[]).filter((note): note is string => typeof note === "string");
+    const note = notes.find((candidate) => candidate.includes(`checkout "${dirtyRow.ref}" is not clean`));
+    expect(note, notes.join(" || ")).toBeDefined();
+    expect(note, note!).toContain("commit or stash its changes");
+    expect(note, note!).toContain("rerun mstar worktree cleanup");
+    expect(existsSync(worktree)).toBe(true);
+    expect(git(["show-ref", "--verify", `refs/heads/${branch}`], ctx.cwd)).toBeTruthy();
   });
 
   test("cleanup removes a released operation checkout inside a running iteration and keeps its unmerged layer ref", async () => {
@@ -980,10 +995,17 @@ describe("process command family", () => {
     expect(note).not.toContain("mstar workflow reopen");
   });
 
-  test("cleanup states honestly that a completed holder's record has no release of its own", async () => {
-    // see packages/commands/src/families/process.ts (operationReleaseSequence) — `completed` is never reopened, so the note
-    // names no release step and points at the one verb that admits a terminal workflow: discard.
-    const { ctx, checkout, harness } = await operationCheckoutFixture({ state: "active", completed: true });
+  test("a lifecycle holding an active operation checkout cannot be completed through the public writer", async () => {
+    // see packages/engine/src/application/execution-workflow.ts (applyWorkflowOperation) — a completed lifecycle is never
+    // amended, so an active record there could never be released; the writer refuses the close and names the release
+    // recovery. The completed-holder state that the release sequence's `completed` branch guards against is therefore not
+    // producible through a supported writer, so this pins the guard that keeps it out instead of a hand-written snapshot.
+    const { ctx, checkout, harness, completionRefusal } = await operationCheckoutFixture({ state: "active", completed: true });
+    expect(completionRefusal?.message, JSON.stringify(completionRefusal)).toContain("active operation checkout");
+    expect(completionRefusal?.message).toContain("a completed lifecycle is never amended");
+    expect(completionRefusal?.message).toContain("release each one with mstar workflow checkout");
+    // see packages/commands/src/families/process.ts (probeNotes) — the workflow stays running, so cleanup retains the
+    // active-record checkout and names the ordinary release, the only recovery the guard's refusal left admissible there.
     const checkoutRef = realpathSync(checkout);
     const dry = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness }, ctx);
     expect(dry.status, JSON.stringify(dry)).toBe("ok");
@@ -992,9 +1014,7 @@ describe("process command family", () => {
     const dryNotes = ((dry.data as { probeNotes?: unknown }).probeNotes as unknown[]).filter((note): note is string => typeof note === "string");
     const note = dryNotes.find((candidate) => candidate.includes("active operation record for workflow wf-op"));
     expect(note, dryNotes.join(" || ")).toBeDefined();
-    expect(note, note!).toContain("a completed lifecycle is never reopened");
-    expect(note, note!).toContain("mstar workflow discard --workflow wf-op");
-    expect(note, note!).not.toContain("--status released");
+    expect(note, note!).toContain(`mstar workflow checkout --workflow wf-op --path ${checkoutRef} --status released`);
     expect(existsSync(checkout)).toBe(true);
   });
 
@@ -1118,7 +1138,10 @@ describe("process command family", () => {
     let inventories = 0;
     ctx.effects.spawn = async (request) => {
       const reply = await spawnProcess(request);
-      if (request.argv[0] !== "git" || request.argv[1] !== "worktree" || request.argv[2] !== "list" || request.argv[3] !== "--porcelain") return reply;
+      // see packages/commands/src/families/process.ts (probeWorktreeBranches) — match every worktree inventory read (the
+      // partition's plain `git worktree list` and each phase probe's `git -c mstar-cleanup.phase=... worktree list`), so the
+      // unreadable head surfaces on the probe that feeds the removal. A positional `argv[1]` check would skip the probes.
+      if (!request.argv.includes("worktree") || !request.argv.includes("list") || !request.argv.includes("--porcelain")) return reply;
       // see packages/commands/src/families/process.ts (assertRemovalIdentity) — a checkout whose head this invocation can
       // no longer read is refused before removal. The first inventory stays intact, so the invocation holds facts to
       // compare the later, unreadable answer against.
@@ -1434,18 +1457,23 @@ describe("process command family", () => {
 
   test("a TypeError from the inventory effect is command.internal, not a wrapped refusal", async () => {
     const { ctx, repo, attached, delivery, harness } = await orderingFixture();
-    let lists = 0;
+    const probed: string[] = [];
+    let fired = false;
     ctx.effects.spawn = async (request) => {
-      if (request.argv[0] === "git" && request.argv[1] === "worktree" && request.argv[2] === "list" && request.argv[3] === "--porcelain") {
-        lists += 1;
+      const phase = probePhase(request);
+      if (phase !== undefined) {
+        probed.push(phase);
         // see packages/commands/src/families/process.ts (probeWorktreeBranches) — the phase inventory is taken inside the
         // probe whose catch converts only its own git failure, so an uncoded throw from there must stay command.internal.
-        if (inventoryPass(lists) === "phase inventory") throw new TypeError("cannot read properties of undefined");
+        if (phase === "phase") {
+          fired = true;
+          throw new TypeError("cannot read properties of undefined");
+        }
       }
       return spawnProcess(request);
     };
     const result = await definition("worktree.cleanup").execute({ workflow: "wf-b", harness, allWorkflows: true, remote: true, apply: true }, { ...ctx, cwd: repo });
-    expect(lists, `${lists} inventory read(s): ${[...Array(lists).keys()].map((index) => inventoryPass(index + 1)).join(", ")}`).toBeGreaterThanOrEqual(APPLY_INVENTORY_PASSES.indexOf("phase inventory") + 1);
+    expect(fired, `probed phases: ${probed.join(", ")}`).toBe(true);
     expect(result).toMatchObject({
       status: "error", code: "command.internal", exitCode: 1, message: "cannot read properties of undefined",
       category: "internal", cause: "command.internal", commitState: "unknown", retryable: false,
