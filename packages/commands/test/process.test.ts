@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, fstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -7,7 +7,7 @@ import { getCommandDefinitions, spawnProcess } from "../src/index.js";
 import { failure } from "../src/families/process.js";
 import { mutateExecutionWorkflow } from "@mstar-harness/engine/application";
 import { initializeStore, openStore } from "@mstar-harness/engine/kernel";
-import type { ExecutionToken, StoreContext } from "@mstar-harness/engine/kernel";
+import type { ExecutionSessionRef, ExecutionToken, StoreContext, WorkflowExecutionOperation } from "@mstar-harness/engine/kernel";
 import { bindExecutionSession, createExecutionWorkflow, executionContextFor, readExecutionState, shellQuote } from "@mstar-harness/engine/workflow";
 import type { CommandEffects, InvocationContext } from "../src/types.js";
 const roots: string[] = [];
@@ -281,6 +281,40 @@ async function seedPriorOwner(storeContext: StoreContext, opts: {
       operation: { kind: "lifecycle", status: "completed", reason: "fixture report-only close" },
     });
   }
+}
+
+/**
+ * see packages/engine/src/application/execution-workflow.ts (applyWorkflowOperation) — a handoff scenario needs both holders
+ * live at once, so each is created and bound through the public producers the runtime uses, with no plan rows to claim
+ * the checkout's branch.
+ */
+async function runningWorkflow(storeContext: StoreContext, workflowId: string): Promise<ExecutionSessionRef> {
+  const execution = executionContextFor(storeContext, { source: "local", sessionId: `coordinator-${workflowId}`, role: "coordinator", workflowId });
+  const created = await createExecutionWorkflow(execution, {
+    entry: { id: workflowId, type: "plan", started_at: "2027-03-01T00:00:00.000Z", dir: `workflows/${workflowId}` } as never,
+    snapshot: {
+      schema_version: 1, id: workflowId, type: "plan", status: "running",
+      started_at: "2027-03-01T00:00:00.000Z", updated_at: "2027-03-01T00:00:00.000Z",
+      delivery_kind: "development", branch: { base: "main", target: "main" }, plans: [],
+    } as never,
+    expected: (await readExecutionState(storeContext)).token,
+    operationId: `create-${workflowId}`,
+  });
+  const data: unknown = created.data;
+  if (data === null || typeof data !== "object" || !("workflows" in data) || !Array.isArray(data.workflows)) throw new Error("createExecutionWorkflow returned no workflows array");
+  const token = (data.workflows as Array<{ state?: { id?: string }; workflowToken?: ExecutionToken }>).find((entry) => entry.state?.id === workflowId)?.workflowToken;
+  if (token === undefined) throw new Error(`createExecutionWorkflow returned no token for ${workflowId}`);
+  return (await bindExecutionSession(execution, { workflowId, planId: null, role: "coordinator", expected: token, operationId: `bind-${workflowId}` })).data;
+}
+
+/** see packages/engine/src/application/execution-workflow.ts (mutateExecutionWorkflow) — the token is read per write, as a live caller does. */
+async function checkoutWrite(storeContext: StoreContext, workflowId: string, session: ExecutionSessionRef, operationId: string, operation: WorkflowExecutionOperation): Promise<void> {
+  const state = await readExecutionState(storeContext);
+  const token = state.data.workflows.find((candidate) => candidate.state.id === workflowId)?.workflowToken;
+  if (token === undefined) throw new Error(`no workflow ${workflowId} to write`);
+  await mutateExecutionWorkflow(executionContextFor(storeContext, { source: "local", sessionId: `coordinator-${workflowId}`, role: "coordinator", workflowId }), {
+    operationId, session, expected: token, workflowId, operation,
+  });
 }
 
 /**
@@ -1496,6 +1530,63 @@ describe("process command family", () => {
       const applied = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness, apply: true }, ctx);
       expect(applied.status, JSON.stringify(applied)).toBe("ok");
       expect(existsSync(checkout)).toBe(false);
+    }
+  });
+
+  test("cleanup scoped to a superseded holder never selects the checkout its successor owns", async () => {
+    // see packages/engine/src/application/execution-workflow.ts (applyWorkflowOperation checkout branch) — an unchanged
+    // release retry keeps its original cohort stamp, so the consumer's current-record cohort must still attribute the
+    // path to the later holder; the whole handoff runs through the public writers, and the assertion is cleanup's own.
+    const ctx = context();
+    git(["init", "-q", "-b", "main"], ctx.cwd);
+    git(["config", "user.name", "Process Test"], ctx.cwd);
+    git(["config", "user.email", "process@example.invalid"], ctx.cwd);
+    writeFileSync(path.join(ctx.cwd, "base.txt"), "base\n");
+    git(["add", "-A"], ctx.cwd);
+    git(["commit", "-q", "-m", "base"], ctx.cwd);
+    const checkout = path.join(ctx.cwd, "worktrees", "handoff");
+    mkdirSync(path.dirname(checkout), { recursive: true });
+    git(["worktree", "add", "-q", "-b", "review/handoff", checkout], ctx.cwd);
+    writeFileSync(path.join(checkout, "review.txt"), "review\n");
+    git(["add", "-A"], checkout);
+    git(["commit", "-q", "-m", "review"], checkout);
+    git(["merge", "-q", "--ff-only", "review/handoff"], ctx.cwd);
+    const checkoutRef = realpathSync(checkout);
+    const harness = path.join(ctx.cwd, ".mstar");
+    mkdirSync(harness, { recursive: true });
+    const storeContext: StoreContext = { harnessDir: harness };
+    (await initializeStore(storeContext)).close();
+
+    const base = Date.parse("2027-03-01T00:00:00.000Z");
+    setSystemTime(new Date(base));
+    try {
+      const holderA = await runningWorkflow(storeContext, "wf-a");
+      await checkoutWrite(storeContext, "wf-a", holderA, "op-a-record", { kind: "checkout", path: checkoutRef, purpose: "review", reason: "A's review" });
+      await checkoutWrite(storeContext, "wf-a", holderA, "op-a-release", { kind: "checkout", path: checkoutRef, state: "released", reason: "A released the checkout" });
+
+      setSystemTime(new Date(base + 3_600_000));
+      const holderB = await runningWorkflow(storeContext, "wf-b");
+      await checkoutWrite(storeContext, "wf-b", holderB, "op-b-record", { kind: "checkout", path: checkoutRef, purpose: "review", reason: "B took the checkout over" });
+      await checkoutWrite(storeContext, "wf-b", holderB, "op-b-release", { kind: "checkout", path: checkoutRef, state: "released", reason: "B released it" });
+
+      setSystemTime(new Date(base + 7_200_000));
+      await checkoutWrite(storeContext, "wf-a", holderA, "op-a-retry", { kind: "checkout", path: checkoutRef, state: "released", reason: "A released the checkout" });
+
+      // see packages/commands/src/families/process.ts (currentCheckoutRecords) — the replay leaves A's record superseded history, so
+      // cleanup scoped to A decides nothing and its apply leaves the checkout standing.
+      const superseded = await definition("worktree.cleanup").execute({ workflow: "wf-a", harness, apply: true }, ctx);
+      expect(superseded.status, JSON.stringify(superseded)).toBe("ok");
+      expect(cleanupRows(superseded.data)).toEqual([]);
+      expect(existsSync(checkout)).toBe(true);
+
+      // see packages/commands/src/families/process.ts (cleanupClaims) — the later holder is the current cohort, so the same merged
+      // checkout is a removal candidate under B and the assertion above is not vacuous.
+      const current = await definition("worktree.cleanup").execute({ workflow: "wf-b", harness, apply: true }, ctx);
+      expect(current.status, JSON.stringify(current)).toBe("ok");
+      expect(cleanupRows(current.data)).toContainEqual(expect.objectContaining({ kind: "worktree", ref: checkoutRef, verdict: "remove", reason: "cleanup.remove.merged" }));
+      expect(existsSync(checkout)).toBe(false);
+    } finally {
+      setSystemTime();
     }
   });
 

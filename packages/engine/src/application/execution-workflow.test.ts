@@ -6201,16 +6201,6 @@ async function storedCheckout(fixture: Fixture, path: string, workflowId = WORKF
     typeof entry === "object" && entry !== null && (entry as { path?: unknown }).path === path);
 }
 
-/** The released cohort a path's cleanup ownership resolves to (see packages/commands/src/families/process.ts `currentCheckoutRecords`). */
-async function checkoutCohort(fixture: Fixture, path: string): Promise<string[]> {
-  const released = (await readExecutionState(fixture.context)).data.workflows.flatMap((workflow) =>
-    (workflow.state.operation_checkouts ?? [])
-      .filter((entry) => entry.path === path && entry.state === "released")
-      .map((entry) => ({ workflowId: workflow.state.id, recordedAt: entry.recorded_at })));
-  const latest = released.reduce((max, entry) => (entry.recordedAt > max ? entry.recordedAt : max), "");
-  return [...new Set(released.filter((entry) => entry.recordedAt === latest).map((entry) => entry.workflowId))];
-}
-
 async function workflowTokenOf(fixture: Fixture, workflowId: string): Promise<ExecutionToken> {
   const state = await readExecutionState(fixture.context);
   const workflow = state.data.workflows.find((candidate) => candidate.state.id === workflowId);
@@ -6557,7 +6547,7 @@ describe("execution-workflow: \u00A73 the operation-checkout record", () => {
     }
   });
 
-  test("a superseded holder replaying its unchanged release keeps its cohort timestamp, so the later holder stays current", async () => {
+  test("a superseded holder replaying its unchanged release keeps its cohort timestamp", async () => {
     const fixture = await workflowFixture("checkout-superseded-retry");
     const path = reviewCheckout(fixture, "superseded-retry");
     const siblingId = "wf-superseded";
@@ -6585,7 +6575,8 @@ describe("execution-workflow: \u00A73 the operation-checkout record", () => {
         recorded_at: original!.recorded_at,
         released_at: original!.released_at,
       });
-      expect(await checkoutCohort(fixture, path)).toEqual([siblingId]);
+      // see packages/commands/test/process.test.ts (cleanup scoped to a superseded holder never selects the checkout its
+      // successor owns) — the consumer, not a copy of its ownership rule, proves which holder cleanup selects.
     } finally {
       setSystemTime();
     }
