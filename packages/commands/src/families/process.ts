@@ -4,8 +4,8 @@ import path from "node:path";
 import { resolveProcessHarnessDir, readMainWorktree } from "@mstar-harness/engine/kernel";
 import type { WorkflowSnapshot } from "@mstar-harness/engine/kernel";
 import { pickReviewBranchName, preflightChangeset } from "@mstar-harness/engine/review-qc";
-import { SddScriptError, checkSddAction, isTerminalSnapshot, resolveSddExecutionContext, readExecutionCleanupState, planWorktreeCleanup } from "@mstar-harness/engine/workflow";
-import type { CleanupDecision, CleanupFacts, CleanupTarget, SddExecutionContext } from "@mstar-harness/engine/workflow";
+import { SddScriptError, checkSddAction, resolveSddExecutionContext, readExecutionCleanupState, planWorktreeCleanup } from "@mstar-harness/engine/workflow";
+import type { CleanupDecision, CleanupFacts, CleanupOperationClaims, CleanupTarget, SddExecutionContext } from "@mstar-harness/engine/workflow";
 import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
@@ -381,6 +381,9 @@ function cleanupClaims(snapshot: WorkflowSnapshot, field: "branch" | "path", val
   // owning workflow; no planId, so merged evidence reads branch.target.
   if (field === "branch" && LAYER_REF.exec(value)?.[1] === snapshot.id) claims.push({ workflowId: snapshot.id });
   if (field === "path" && typeof snapshot.delivery_worktree_path === "string" && pathKey(snapshot.delivery_worktree_path) === pathKey(value)) claims.push({ workflowId: snapshot.id });
+  // see skills/mstar-branch-worktree/references/worktree-cleanup.md — a recorded operation checkout is the workflow's own claim
+  // on that exact path, attributed by path rather than by the branch it happens to carry.
+  if (field === "path" && (snapshot.operation_checkouts ?? []).some((entry) => pathKey(entry.path) === pathKey(value))) claims.push({ workflowId: snapshot.id });
   for (const row of snapshot.plans as unknown as Record<string, unknown>[]) {
     const meta = row.metadata as Record<string, unknown> | undefined;
     const matches = field === "branch"
@@ -462,7 +465,47 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
     try { return fs.realpathSync(value); } catch { return path.resolve(value); }
   };
   const deliveryPathKeys = new Set(snapshots.flatMap((snapshot) => typeof snapshot.delivery_worktree_path === "string" && snapshot.delivery_worktree_path !== "" ? [pathKey(snapshot.delivery_worktree_path)] : []));
-  const probeWorktreeBranches = async (): Promise<Map<string, { branch: string | null; head: string }>> => {
+  // see skills/mstar-branch-worktree/references/worktree-cleanup.md — a recorded operation checkout keeps the head and branch
+  // it last observed, so one live checkout resolves either to an untouched release (`released`) or to a path that moved
+  // since (`changed`); a row's explicit protective path is an independent claim whatever that row's status.
+  const recordedCheckouts = new Map<string, { workflowId: string; state: "active" | "released"; head: string; branch: string | null }[]>();
+  const protectiveClaims = new Map<string, { workflowId: string; planId?: string }[]>();
+  for (const snapshot of snapshots) {
+    for (const entry of snapshot.operation_checkouts ?? []) {
+      const key = pathKey(entry.path);
+      recordedCheckouts.set(key, [...(recordedCheckouts.get(key) ?? []), { workflowId: snapshot.id, state: entry.state, head: entry.head, branch: entry.branch ?? null }]);
+    }
+    for (const row of snapshot.plans as unknown as Record<string, unknown>[]) {
+      const meta = isPlainObject(row.metadata) ? row.metadata : undefined;
+      const protective = Array.isArray(meta?.cleanup_protective_worktree_paths) ? meta.cleanup_protective_worktree_paths : [];
+      const planId = typeof row.id === "string" ? row.id : typeof row.plan_id === "string" ? row.plan_id : undefined;
+      for (const candidate of protective) {
+        if (typeof candidate !== "string") continue;
+        const key = pathKey(candidate);
+        protectiveClaims.set(key, [...(protectiveClaims.get(key) ?? []), { workflowId: snapshot.id, ...(planId === undefined ? {} : { planId }) }]);
+      }
+    }
+  }
+  const operationClaimsAt = (record: { path: string; tip: string; branch: string | null }): CleanupOperationClaims | undefined => {
+    const key = pathKey(record.path);
+    const recorded = recordedCheckouts.get(key) ?? [];
+    const protective = protectiveClaims.get(key) ?? [];
+    if (recorded.length === 0 && protective.length === 0) return undefined;
+    const names = (state: "active" | "released", matches: (entry: { head: string; branch: string | null }) => boolean) =>
+      [...new Set(recorded.filter((entry) => entry.state === state && matches(entry)).map((entry) => entry.workflowId))];
+    return {
+      active: names("active", () => true),
+      released: names("released", (entry) => entry.head === record.tip && entry.branch === record.branch),
+      changed: names("released", (entry) => entry.head !== record.tip || entry.branch !== record.branch),
+      protective,
+    };
+  };
+  for (const record of records) record.operation = operationClaimsAt(record);
+  const recordedPathKeys = new Set(recordedCheckouts.keys());
+  // see skills/mstar-branch-worktree/references/worktree-cleanup.md — a detached checkout is removed in the last phase
+  // whatever recorded it, so an operation checkout never rides the attached phase that its own claims did not earn.
+  const detachedPathKeys = new Set([...deliveryPathKeys, ...recordedPathKeys]);
+  const probeWorktreeBranches = async (): Promise<Map<string, { branch: string | null; head: string; locked: boolean }>> => {
     let raw: string;
     try {
       raw = await cleanupGit(invocation, ["worktree", "list", "--porcelain"], main.root);
@@ -472,18 +515,20 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
       // an unexpected fault (a TypeError from the effect) propagates untouched.
       // see packages/commands/src/families/process.ts (cleanupGit)
       if (error === null || typeof error !== "object" || !("code" in error) || error.code !== "worktree.cleanup.refused") throw error;
-      throw cleanupRefused(`cannot read the live worktree inventory (${error instanceof Error ? error.message : String(error)}), so the delivery checkout phase cannot be proven; inspect the repository and rerun mstar worktree cleanup.`);
+      throw cleanupRefused(`cannot read the live worktree inventory (${error instanceof Error ? error.message : String(error)}), so the checkout phases cannot be proven; inspect the repository and rerun mstar worktree cleanup.`);
     }
-    const inventory = new Map<string, { branch: string | null; head: string }>();
-    let current: { branch: string | null; head: string } | undefined;
+    const inventory = new Map<string, { branch: string | null; head: string; locked: boolean }>();
+    let current: { branch: string | null; head: string; locked: boolean } | undefined;
     for (const line of raw.split(/\r?\n/)) {
       if (line.startsWith("worktree ")) {
-        current = { branch: null, head: "" };
+        current = { branch: null, head: "", locked: false };
         inventory.set(pathKey(line.slice("worktree ".length)), current);
       } else if (current !== undefined && line.startsWith("HEAD ")) {
         current.head = line.slice("HEAD ".length);
       } else if (current !== undefined && line.startsWith("branch ")) {
         current.branch = line.slice("branch ".length).replace(/^refs\/heads\//, "");
+      } else if (current !== undefined && line.startsWith("locked")) {
+        current.locked = true;
       }
     }
     return inventory;
@@ -492,7 +537,27 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
     const key = pathKey(ref);
     const entry = inventory.get(key);
     if (entry === undefined) return "absent";
-    return deliveryPathKeys.has(key) ? (entry.branch === null ? "detached" : "attached") : "attached";
+    return detachedPathKeys.has(key) ? (entry.branch === null ? "detached" : "attached") : "attached";
+  };
+  // see skills/mstar-branch-worktree/references/worktree-cleanup.md — every no-force removal re-proves the exact checkout
+  // (membership, branch, head, lock and cleanliness) immediately before Git deletes it, so a checkout reused after the
+  // plan was computed is never erased.
+  const assertRemovalIdentity = async (row: CleanupDecision, entry: { branch: string | null; head: string; locked: boolean }): Promise<void> => {
+    const expected = records.find((wt) => pathKey(wt.path) === pathKey(row.ref));
+    if (expected === undefined || expected.tip !== entry.head || expected.branch !== entry.branch) {
+      throw cleanupRefused(`checkout "${row.ref}" no longer matches the facts the plan decided on (${expected === undefined ? "it was not in the inventory this invocation planned from" : `${expected.tip}/${expected.branch ?? "detached"} -> ${entry.head || "unreadable"}/${entry.branch ?? "detached"}`}); rerun mstar worktree cleanup to re-plan it.`);
+    }
+    if (entry.locked) throw cleanupRefused(`checkout "${row.ref}" is locked; unlock it with git -C ${main.root} worktree unlock ${row.ref} and rerun mstar worktree cleanup.`);
+    if ((await cleanupGit(invocation, ["status", "--porcelain"], row.ref)) !== "") {
+      throw cleanupRefused(`checkout "${row.ref}" is no longer clean; commit, stash or discard its changes, then rerun mstar worktree cleanup.`);
+    }
+  };
+  const removeWorktree = async (row: CleanupDecision, inventory: ReadonlyMap<string, { branch: string | null; head: string; locked: boolean }>): Promise<boolean> => {
+    const entry = inventory.get(pathKey(row.ref));
+    if (entry === undefined) return false;
+    await assertRemovalIdentity(row, entry);
+    await cleanupGit(invocation, ["worktree", "remove", row.ref], main.root);
+    return true;
   };
   const assertedPaths = new Set((input.worktree ?? []).map(pathKey));
   const ownerKey = (owner: { workflowId: string; planId?: string | null }) => JSON.stringify(owner);
@@ -648,41 +713,53 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
     }
   }
   const facts: CleanupFacts = { targets, worktrees: records, snapshots, defaultBranch, mergedLocalBranches, remoteEvidence, openPullRequestBases, openPullRequestProbeRefs: layerBranches };
-  // see skills/mstar-branch-worktree/references/worktree-cleanup.md — a
-  // detached delivery checkout is removable only while its live tip is held by
-  // a ref this run keeps: a deleted local ref has proven merge evidence (an
-  // ancestor of a protected base), and a deleted remote ref may be a
-  // squash-merged head, so containment in a doomed ref never counts. A commit
-  // held only by the checkout's HEAD would become garbage after removal. Fail
-  // closed on an unreadable HEAD and report the recovery when a terminal owner
-  // would otherwise be cleaned. The plan is recomputed with the fact (the
-  // deferred removal re-plans AFTER the branch waves, so the recheck is live).
+  // see skills/mstar-branch-worktree/references/worktree-cleanup.md — a detached checkout is removable only while its live
+  // tip is held by a ref this run keeps: a deleted local ref has proven merge evidence (an ancestor of a protected base),
+  // and a deleted remote ref may be a squash-merged head, so containment in a doomed ref never counts. A commit held only
+  // by the checkout's HEAD would become garbage after removal. Fail closed on an unreadable HEAD and report the recovery.
+  // The plan is recomputed with the fact (the deferred removal re-plans AFTER the branch waves, so the recheck is live).
   const provisional = planWorktreeCleanup(selected, facts);
   const doomedRefs = new Set(provisional.filter((row) => row.verdict === "remove").map((row) =>
     row.kind === "local-branch" ? `refs/heads/${row.ref}` : row.kind === "remote-branch" ? `refs/remotes/${row.ref}` : ""));
   for (const record of records) {
-    if (record.branch !== null || record.isMain || !deliveryPathKeys.has(pathKey(record.path))) continue;
+    if (record.branch !== null || record.isMain || !detachedPathKeys.has(pathKey(record.path))) continue;
     const head = await gitProbe(invocation, ["rev-parse", "--verify", "HEAD^{commit}"], record.path);
     const containingRefs = head === "" ? [] : (await gitProbe(invocation, ["for-each-ref", "--contains", head, "--format=%(refname)"], main.root)).split(/\r?\n/).filter(Boolean);
-    record.deliveryTipProven = head !== "" && containingRefs.some((ref) => !doomedRefs.has(ref));
-    if (record.deliveryTipProven) continue;
-    const owner = snapshots.find((snapshot) => typeof snapshot.delivery_worktree_path === "string" && pathKey(snapshot.delivery_worktree_path) === pathKey(record.path));
-    if (owner === undefined || !isTerminalSnapshot(owner)) continue;
+    record.detachedTipProven = head !== "" && containingRefs.some((ref) => !doomedRefs.has(ref));
+    if (record.detachedTipProven) continue;
     probeNotes.push(head === ""
-      ? `delivery worktree "${record.path}" HEAD could not be read, so cleanup retained it; verify it with git -C ${record.path} rev-parse --verify HEAD, then rerun mstar worktree cleanup.`
-      : `delivery worktree "${record.path}" holds commit ${head} that no surviving ref contains, so cleanup retained it; publish it on the workflow layer ref (git -C ${main.root} branch iteration-stack/<workflow-id>/sNN ${head}) or merge it into the target branch, then rerun mstar worktree cleanup.`);
+      ? `detached checkout "${record.path}" HEAD could not be read, so cleanup retained it; verify it with git -C ${record.path} rev-parse --verify HEAD, then rerun mstar worktree cleanup.`
+      : `detached checkout "${record.path}" holds commit ${head} that no surviving ref contains, so cleanup retained it; publish it on a surviving ref (git -C ${main.root} branch <branch-name> ${head}) or merge it into the target branch, then rerun mstar worktree cleanup.`);
+  }
+  for (const record of records) {
+    const operation = record.operation;
+    if (operation === undefined) continue;
+    // see skills/mstar-branch-worktree/references/worktree-cleanup.md — each retention names the row or workflow that
+    // owns it and the public verb that clears it, so a retained checkout is never a dead end.
+    if (operation.protective.length > 0) probeNotes.push(`checkout "${record.path}" is listed in metadata.cleanup_protective_worktree_paths by ${operation.protective.map((claim) => `plan ${claim.planId ?? "(unnamed)"} of workflow ${claim.workflowId}`).join(", ")}, so cleanup retained it; once that row's protection is cleared, rerun mstar worktree cleanup.`);
+    else if (operation.active.length > 0) probeNotes.push(`checkout "${record.path}" still holds an active operation record for workflow ${operation.active.join(", ")}, so cleanup retained it; release it with mstar workflow checkout --workflow <workflow-id> --path <path> --status released --reason <text>, then rerun mstar worktree cleanup.`);
+    else if (operation.changed.length > 0) probeNotes.push(`checkout "${record.path}" moved since workflow ${operation.changed.join(", ")} released it, so cleanup retained it as a reused checkout; reactivate it with mstar workflow checkout --workflow <workflow-id> --path <path> --status active --reason <text> and release it again, or restore the released head and branch, then rerun mstar worktree cleanup.`);
   }
   const plan = planWorktreeCleanup(selected, facts);
   if (!input.apply) return ok("worktree.cleanup", { workflow: input.workflow, dryRun: true, decisions: plan, probeNotes });
   const evidenceBaseBranches = new Set(snapshots.flatMap((snapshot) => [snapshot.delivery?.head_ref, snapshot.branch?.target]).filter((value): value is string => Boolean(value)).map(shortBranchName));
+  // see skills/mstar-branch-worktree/references/worktree-cleanup.md — the first destructive wave re-plans from a fresh read,
+  // so the workflow state and protection behind every removal it performs is the state answering that read, not the
+  // dry-run answer. Rows this refresh no longer proves removable are simply not removed.
+  const openingRefresh = await cleanupWorktrees({ ...input, apply: false }, { ...invocation, cwd: main.root }, assertedOwnerKeys, layerBranches.length > 0 || probeOpenPrs);
+  if (openingRefresh.status !== "ok") return openingRefresh;
+  const openingData = openingRefresh.data;
+  const openingPlan = isPlainObject(openingData) && Array.isArray(openingData.decisions) ? openingData.decisions as CleanupDecision[] : [];
+  if (isPlainObject(openingData) && Array.isArray(openingData.probeNotes)) probeNotes.push(...openingData.probeNotes.filter((note): note is string => typeof note === "string"));
   // see skills/mstar-branch-worktree/references/worktree-cleanup.md — branch
   // deletions are judged against the checkout that sits on the merge-evidence
   // base: a branch-attached checkout of that base, or the recorded DETACHED
-  // delivery checkout whose HEAD is the delivery head ref. Defer those
-  // worktrees until the branch waves are done.
-  const deferred = new Set(plan.filter((row) => row.kind === "worktree" && row.verdict === "remove" && (deliveryPathKeys.has(pathKey(row.ref)) || records.some((wt) => wt.path === row.ref && wt.branch !== null && evidenceBaseBranches.has(wt.branch)))).map(({ ref }) => ref));
-  for (const row of plan) if (row.kind === "worktree" && row.verdict === "remove" && !deferred.has(row.ref) && !records.find((wt) => wt.path === row.ref)?.isMain) {
-    await cleanupGit(invocation, ["worktree", "remove", row.ref], main.root);
+  // delivery or operation checkout. Defer those worktrees until the branch
+  // waves are done.
+  const deferred = new Set(openingPlan.filter((row) => row.kind === "worktree" && row.verdict === "remove" && (detachedPathKeys.has(pathKey(row.ref)) || records.some((wt) => wt.path === row.ref && wt.branch !== null && evidenceBaseBranches.has(wt.branch)))).map(({ ref }) => ref));
+  const openingInventory = await probeWorktreeBranches();
+  for (const row of openingPlan) if (row.kind === "worktree" && row.verdict === "remove" && !deferred.has(row.ref)) {
+    await removeWorktree(row, openingInventory);
   }
   // see skills/mstar-branch-worktree/references/worktree-cleanup.md — `git
   // branch -d` judges merge evidence against the checkout it runs in, so a
@@ -795,7 +872,7 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
     }
     if (phase === "attached") attachedRows.push(row);
   }
-  for (const row of attachedRows) await cleanupGit(invocation, ["worktree", "remove", row.ref], main.root);
+  for (const row of attachedRows) await removeWorktree(row, phaseInventory);
   let postPlan: CleanupDecision[] = [];
   if (attachedRows.length > 0) {
     // see skills/mstar-branch-worktree/references/worktree-cleanup.md — a
@@ -823,8 +900,7 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
           throw cleanupRefused(`cannot prove the worktree phase for "${row.ref}": it is not in the live worktree inventory; inspect the checkout and rerun mstar worktree cleanup.`);
         }
         if (phase !== "attached") continue;
-        await cleanupGit(invocation, ["worktree", "remove", row.ref], main.root);
-        progressed = true;
+        progressed = (await removeWorktree(row, inventory)) || progressed;
       }
       for (const row of postPlan) if (row.kind === "local-branch" && row.verdict === "remove") { await deleteBranchRow(row); progressed = true; }
       for (const row of postPlan) if (row.kind === "remote-branch" && row.verdict === "remove") { await deleteRemoteRow(row); progressed = true; }
@@ -839,25 +915,26 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
   const detachedInventory = await probeWorktreeBranches();
   const detachedRows: CleanupDecision[] = [];
   for (const row of detachedPlan) {
-    if (row.kind !== "worktree" || !deferred.has(row.ref) || !deliveryPathKeys.has(pathKey(row.ref))) continue;
+    if (row.kind !== "worktree" || !deferred.has(row.ref) || !detachedPathKeys.has(pathKey(row.ref))) continue;
     detachedRows.push(row);
     if (row.verdict !== "remove") continue;
     const entry = detachedInventory.get(pathKey(row.ref));
     if (entry === undefined) {
-      throw cleanupRefused(`cannot remove the delivery checkout "${row.ref}": it is no longer in the live worktree inventory; inspect the checkout and rerun mstar worktree cleanup.`);
+      throw cleanupRefused(`cannot remove the detached checkout "${row.ref}": it is no longer in the live worktree inventory; inspect the checkout and rerun mstar worktree cleanup.`);
     }
     if (entry.branch !== null) {
-      throw cleanupRefused(`cannot remove the delivery checkout "${row.ref}": it is now attached to "${entry.branch}" after a detached removal was proven; rerun mstar worktree cleanup.`);
+      throw cleanupRefused(`cannot remove the detached checkout "${row.ref}": it is now attached to "${entry.branch}" after a detached removal was proven; rerun mstar worktree cleanup.`);
     }
     const containing = (await gitProbe(invocation, ["for-each-ref", "--contains", entry.head, "--format=%(refname)"], main.root)).split(/\r?\n/).filter(Boolean);
     if (entry.head === "" || containing.length === 0) {
-      throw cleanupRefused(`cannot remove the delivery checkout "${row.ref}": its HEAD ${entry.head || "(unreadable)"} is no longer reachable from any ref; retained — restore the delivery line and rerun mstar worktree cleanup.`);
+      throw cleanupRefused(`cannot remove the detached checkout "${row.ref}": its HEAD ${entry.head || "(unreadable)"} is no longer reachable from any ref; retained — restore the line it carries and rerun mstar worktree cleanup.`);
     }
     const liveHead = await gitProbe(invocation, ["rev-parse", "--verify", "HEAD^{commit}"], row.ref);
     if (liveHead !== entry.head) {
-      throw cleanupRefused(`cannot remove the delivery checkout "${row.ref}": its HEAD moved after the proof (${entry.head || "unreadable"} -> ${liveHead || "unreadable"}); rerun mstar worktree cleanup.`);
+      throw cleanupRefused(`cannot remove the detached checkout "${row.ref}": its HEAD moved after the proof (${entry.head || "unreadable"} -> ${liveHead || "unreadable"}); rerun mstar worktree cleanup.`);
     }
+    await assertRemovalIdentity(row, entry);
     await cleanupGit(invocation, ["worktree", "remove", row.ref], main.root);
   }
-  return ok("worktree.cleanup", { workflow: input.workflow, dryRun: false, decisions: [...plan, ...secondPlan, ...finalPlan, ...deferredRows, ...postPlan, ...detachedRows], probeNotes: [...new Set(probeNotes)] });
+  return ok("worktree.cleanup", { workflow: input.workflow, dryRun: false, decisions: [...plan, ...openingPlan, ...secondPlan, ...finalPlan, ...deferredRows, ...postPlan, ...detachedRows], probeNotes: [...new Set(probeNotes)] });
 }

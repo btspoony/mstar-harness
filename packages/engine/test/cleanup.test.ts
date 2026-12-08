@@ -19,8 +19,26 @@ function snap(overrides: Partial<WorkflowSnapshot> & Pick<WorkflowSnapshot, "id"
   };
 }
 
-function worktree(path: string, branch: string | null, extra: { isMain?: boolean; clean?: boolean; locked?: boolean } = {}) {
-  return { path, branch, isMain: extra.isMain ?? false, clean: extra.clean ?? true, locked: extra.locked ?? false };
+function worktree(
+  path: string,
+  branch: string | null,
+  extra: {
+    isMain?: boolean;
+    clean?: boolean;
+    locked?: boolean;
+    detachedTipProven?: boolean;
+    operation?: CleanupFacts["worktrees"][number]["operation"];
+  } = {},
+) {
+  return {
+    path,
+    branch,
+    isMain: extra.isMain ?? false,
+    clean: extra.clean ?? true,
+    locked: extra.locked ?? false,
+    ...(extra.detachedTipProven === undefined ? {} : { detachedTipProven: extra.detachedTipProven }),
+    ...(extra.operation === undefined ? {} : { operation: extra.operation }),
+  };
 }
 
 function target(overrides: Partial<CleanupTarget> & Pick<CleanupTarget, "kind" | "ref" | "branch">): CleanupTarget {
@@ -503,3 +521,173 @@ describe("planWorktreeCleanup", () => {
       { kind: "worktree", ref: "/repo/.worktrees/iter-done", verdict: "remove", reason: "cleanup.remove.merged" },
     ]);
   });
+
+describe("recorded checkout retention", () => {
+  const OP_WT = "/repo/.worktrees/op";
+  const OP_WT_ALT = "/repo/.worktrees/op-alt";
+  const OP_WT_PLAN = "/repo/.worktrees/op-plan";
+  const none = (overrides: Partial<NonNullable<CleanupFacts["worktrees"][number]["operation"]>> = {}) => ({
+    active: [],
+    released: [],
+    changed: [],
+    protective: [],
+    ...overrides,
+  });
+  const iterOp = snap({
+    id: "iter-op",
+    type: "iteration",
+    status: "running",
+    branch: { base: "main", target: "main" },
+    delivery: { head_ref: "iteration-stack/iter-op/s01" },
+    operation_checkouts: [
+      {
+        path: OP_WT,
+        purpose: "validation",
+        state: "released",
+        head: TIP_MERGED,
+        branch: null,
+        reason: "holder released the checkout",
+        recorded_at: "2026-09-12T00:00:00.000Z",
+        released_at: "2026-09-12T01:00:00.000Z",
+      },
+    ],
+    plans: [],
+  });
+
+  test("a released operation checkout removes inside its running iteration while that workflow's layer ref stays non-terminal", () => {
+    const facts: CleanupFacts = {
+      ...lane1Facts([
+        worktree(MAIN_WT, "main", { isMain: true }),
+        worktree(OP_WT, null, { detachedTipProven: true, operation: none({ released: ["iter-op"] }) }),
+      ]),
+      snapshots: [iterOp],
+      targets: [
+        target({ kind: "worktree", ref: OP_WT, branch: "", owner: { workflowId: "iter-op" } }),
+        target({ kind: "local-branch", ref: "iteration-stack/iter-op/s01", branch: "iteration-stack/iter-op/s01", owner: { workflowId: "iter-op" } }),
+      ],
+    };
+    expect(planWorktreeCleanup(iterOp, facts)).toEqual([
+      { kind: "worktree", ref: OP_WT, verdict: "remove", reason: "cleanup.remove.merged" },
+      { kind: "local-branch", ref: "iteration-stack/iter-op/s01", verdict: "refuse", reason: "cleanup.refuse.non-terminal" },
+    ]);
+  });
+
+  test("an active operation record retains the checkout even when its workflow is terminal", () => {
+    const iterDone = snap({
+      id: "iter-done",
+      type: "iteration",
+      status: "completed",
+      ended_at: "2026-09-12",
+      branch: { base: "main", integration: "iteration/iter-done", target: "main" },
+      plans: [{ id: "plan-a", status: "Done", metadata: { working_branch: "feature/plan-a", worktree_path: OP_WT } }],
+    });
+    const facts: CleanupFacts = {
+      ...lane1Facts([worktree(MAIN_WT, "main", { isMain: true }), worktree(OP_WT, null, { operation: none({ active: ["iter-done"] }) })]),
+      snapshots: [iterDone],
+      targets: [target({ kind: "worktree", ref: OP_WT, branch: "", owner: { workflowId: "iter-done" } })],
+    };
+    expect(planWorktreeCleanup(iterDone, facts)).toEqual([
+      { kind: "worktree", ref: OP_WT, verdict: "refuse", reason: "cleanup.refuse.operation-active" },
+    ]);
+  });
+
+  test("a released record whose checkout moved retains it as residue", () => {
+    const iterDone = snap({
+      id: "iter-done",
+      type: "iteration",
+      status: "completed",
+      ended_at: "2026-09-12",
+      branch: { base: "main", integration: "iteration/iter-done", target: "main" },
+    });
+    const facts: CleanupFacts = {
+      ...lane1Facts([worktree(MAIN_WT, "main", { isMain: true }), worktree(OP_WT, null, { operation: none({ changed: ["iter-done"] }) })]),
+      snapshots: [iterDone],
+      targets: [target({ kind: "worktree", ref: OP_WT, branch: "", owner: { workflowId: "iter-done" } })],
+    };
+    expect(planWorktreeCleanup(iterDone, facts)).toEqual([
+      { kind: "worktree", ref: OP_WT, verdict: "refuse", reason: "cleanup.refuse.operation-changed" },
+    ]);
+  });
+
+  test("an explicit protective path outlives its row's Done status and its workflow's state, before ownership", () => {
+    const iterDone = snap({
+      id: "iter-done",
+      type: "iteration",
+      status: "completed",
+      ended_at: "2026-09-12",
+      branch: { base: "main", integration: "iteration/iter-done", target: "main" },
+      plans: [
+        {
+          id: "plan-a",
+          status: "Done",
+          metadata: { working_branch: "feature/plan-a", cleanup_protective_worktree_paths: [OP_WT] },
+        },
+      ],
+    });
+    const facts: CleanupFacts = {
+      ...lane1Facts([
+        worktree(MAIN_WT, "main", { isMain: true }),
+        worktree(OP_WT, "feature/plan-a", { operation: none({ protective: [{ workflowId: "iter-done", planId: "plan-a" }] }) }),
+      ]),
+      snapshots: [iterDone],
+      targets: [
+        target({ kind: "worktree", ref: OP_WT, branch: "feature/plan-a", owner: null }),
+      ],
+    };
+    expect(planWorktreeCleanup(iterDone, facts)).toEqual([
+      { kind: "worktree", ref: OP_WT, verdict: "refuse", reason: "cleanup.refuse.protective-path" },
+    ]);
+  });
+
+  test("a release releases only its own workflow's lifecycle obstacle: a sibling row claim and a plan-scoped owner still refuse", () => {
+    const iterSibling = snap({
+      id: "iter-sibling",
+      type: "iteration",
+      status: "running",
+      branch: { base: "main", target: "main" },
+      plans: [{ id: "plan-s", status: "InProgress", metadata: { working_branch: "feature/plan-s", worktree_path: OP_WT } }],
+    });
+    const iterStale = snap({
+      id: "iter-stale",
+      type: "iteration",
+      status: "completed",
+      ended_at: "2026-09-12",
+      branch: { base: "main", integration: "iteration/iter-stale", target: "main" },
+      plans: [{ id: "plan-x", status: "InProgress", metadata: { working_branch: "feature/plan-x", worktree_path: OP_WT_PLAN } }],
+    });
+    const facts: CleanupFacts = {
+      ...lane1Facts([
+        worktree(MAIN_WT, "main", { isMain: true }),
+        worktree(OP_WT, null, { detachedTipProven: true, operation: none({ released: ["iter-op"] }) }),
+        worktree(OP_WT_ALT, null, { detachedTipProven: true, operation: none({ released: ["iter-op"] }) }),
+        worktree(OP_WT_PLAN, "feature/plan-x", { operation: none({ released: ["iter-stale"] }) }),
+      ]),
+      snapshots: [iterOp, iterSibling, iterStale],
+      targets: [
+        target({ kind: "worktree", ref: OP_WT, branch: "", owner: { workflowId: "iter-op" } }),
+        target({ kind: "worktree", ref: OP_WT_ALT, branch: "", owner: { workflowId: "iter-op" } }),
+        target({ kind: "worktree", ref: OP_WT_PLAN, branch: "feature/plan-x", owner: { workflowId: "iter-stale", planId: "plan-x" } }),
+      ],
+    };
+    expect(planWorktreeCleanup(iterOp, facts)).toEqual([
+      { kind: "worktree", ref: OP_WT, verdict: "refuse", reason: "cleanup.refuse.non-terminal" },
+      { kind: "worktree", ref: OP_WT_ALT, verdict: "remove", reason: "cleanup.remove.merged" },
+      { kind: "worktree", ref: OP_WT_PLAN, verdict: "refuse", reason: "cleanup.refuse.non-terminal" },
+    ]);
+  });
+
+  test("a detached tip no ref holds still refuses unreferenced-commit whatever the release says", () => {
+    const facts: CleanupFacts = {
+      ...lane1Facts([worktree(MAIN_WT, "main", { isMain: true }), worktree(OP_WT, null, { detachedTipProven: false, operation: none({ released: ["iter-op"] }) })]),
+      snapshots: [iterOp],
+      targets: [
+        target({ kind: "worktree", ref: OP_WT, branch: "", owner: { workflowId: "iter-op" } }),
+        target({ kind: "local-branch", ref: "iteration-stack/iter-op/s01", branch: "iteration-stack/iter-op/s01", owner: { workflowId: "iter-op" } }),
+      ],
+    };
+    expect(planWorktreeCleanup(iterOp, facts)).toEqual([
+      { kind: "worktree", ref: OP_WT, verdict: "refuse", reason: "cleanup.refuse.unreferenced-commit" },
+      { kind: "local-branch", ref: "iteration-stack/iter-op/s01", verdict: "refuse", reason: "cleanup.refuse.non-terminal" },
+    ]);
+  });
+});
