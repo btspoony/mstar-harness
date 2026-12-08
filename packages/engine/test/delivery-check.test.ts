@@ -62,6 +62,27 @@ function fakeGit(root: string, body: string): string {
   return wrapper;
 }
 
+/**
+ * A Git that reports honestly but lets a fixture act between `worktree add` and the
+ * check's own baseline probe — the one window a second writer could occupy.
+ * see packages/engine/src/domains/workflow/delivery-check.ts (captureCheckoutBaseline)
+ */
+function fakeGitAfterAdd(root: string, name: string, body: string): string {
+  const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  const wrapper = join(root, name);
+  writeFileSync(wrapper, `#!/bin/sh\nREAL=${JSON.stringify(realGit)}\nrepo="$2"\n"$REAL" "$@"\nstatus=$?\nif [ "$status" = "0" ] && [ "$3" = "worktree" ] && [ "$4" = "add" ]; then\n  target="$6"\n${body}\nfi\nexit $status\n`, { mode: 0o755 });
+  chmodSync(wrapper, 0o755);
+  return wrapper;
+}
+
+function fakeGitDirtyingCheckout(root: string): string {
+  return fakeGitAfterAdd(root, "fake-git-foreign-dirt", `  printf 'foreign\\n' > "$target/foreign.txt"`);
+}
+
+function fakeGitDroppingRegistration(root: string): string {
+  return fakeGitAfterAdd(root, "fake-git-unregistered", `  rm -rf "$repo/.git/worktrees/$(ls "$repo/.git/worktrees" | head -1)"`);
+}
+
 class FakeCommandChild extends EventEmitter {
   pid = 4242;
   exitCode: number | null = null;
@@ -614,25 +635,84 @@ describe("deliveryTreeCheck", () => {
     }
   });
 
-  test("a dirty temporary checkout is preserved instead of forced away", async () => {
-    const root = mkdtempSync(join(tmpdir(), "delivery-tree-dirty-"));
+  test("the check's own command artifacts do not fail its cleanup or leak the checkout", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-own-artifacts-"));
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, ".gitignore", "ignored/\n");
+      commit(repo, "ready.txt", "ready\n");
+      const result = await deliveryTreeCheck(input(repo, "echo scratch > scratch.txt; printf 'built\\n' >> README.md; mkdir -p ignored && echo x > ignored/y; git add -A"));
+      expect(result).toEqual({ ok: true, violations: [] });
+      expect(worktreeCount(repo)).toBe(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a checkout that was already dirty before the command is preserved, not cleared", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-foreign-dirt-"));
     try {
       const { repo } = repoFixture(root);
       commit(repo, "ready.txt", "ready\n");
-      const result = await deliveryTreeCheck(input(repo, "echo scratch > scratch.txt"));
+      const result = await deliveryTreeCheck(input(repo, "true"), { gitPath: fakeGitDirtyingCheckout(root) });
       expect(result.ok).toBe(false);
       expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cleanup-failed"]);
       const cleanup = result.violations[0]!;
-      expect(cleanup.message).toContain("was preserved because it has uncommitted changes");
-      expect(cleanup.message).toContain("scratch.txt");
+      expect(cleanup.message).toContain("was preserved because it was already dirty before the final command ran");
+      expect(cleanup.message).toContain("foreign.txt");
       const checkout = /temporary checkout (\S+) was preserved/.exec(cleanup.message)?.[1];
       expect(checkout).toBeDefined();
       expect(existsSync(checkout!)).toBe(true);
+      expect(git(["-C", checkout!, "status", "--porcelain"])).toContain("foreign.txt");
       expect(worktreeCount(repo)).toBe(2);
-      expect(cleanup.fix).toContain("status --porcelain");
-      expect(cleanup.fix).toContain("were preserved");
       forceCleanup(repo, checkout!);
       expect(worktreeCount(repo)).toBe(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a checkout whose head no surviving ref holds is preserved even though it did not move", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-unheld-head-"));
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      const start = git(["rev-parse", "--abbrev-ref", "HEAD"], repo);
+      git(["checkout", "-q", "-b", "orphan-tip"], repo);
+      const orphan = commit(repo, "orphan.txt", "orphan\n");
+      git(["checkout", "-q", start], repo);
+      git(["branch", "-D", "orphan-tip"], repo);
+      const result = await deliveryTreeCheck({ repo, head: orphan, testCommand: "true" });
+      expect(result.ok).toBe(false);
+      expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cleanup-failed"]);
+      const cleanup = result.violations[0]!;
+      expect(cleanup.message).toContain(`it holds commit ${orphan}, which no surviving ref contains`);
+      expect(cleanup.fix).toContain(`branch <name> ${orphan}`);
+      const checkout = /temporary checkout (\S+) was preserved/.exec(cleanup.message)?.[1];
+      expect(checkout).toBeDefined();
+      expect(existsSync(checkout!)).toBe(true);
+      forceCleanup(repo, checkout!);
+      expect(worktreeCount(repo)).toBe(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("an unregistered checkout directory is preserved instead of deleted with its temp parent", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-unregistered-dir-"));
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      const result = await deliveryTreeCheck(input(repo, "true"), { gitPath: fakeGitDroppingRegistration(root) });
+      expect(result.ok).toBe(false);
+      expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cleanup-failed"]);
+      const cleanup = result.violations[0]!;
+      expect(cleanup.message).toContain("exists but Git no longer registers it as a worktree");
+      expect(cleanup.fix).toContain("worktree list --porcelain");
+      const checkout = /the directory (\S+) under/.exec(cleanup.message)?.[1];
+      expect(checkout).toBeDefined();
+      expect(existsSync(checkout!)).toBe(true);
+      rmSync(dirname(checkout!), { recursive: true, force: true });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

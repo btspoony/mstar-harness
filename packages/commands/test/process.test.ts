@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, fstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, fstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { getCommandDefinitions, spawnProcess } from "../src/index.js";
@@ -1370,7 +1370,7 @@ describe("process command family", () => {
     expect(result.message).toContain("scratch.txt");
     expect(result.message).toContain("mstar pr-review worktree-setup --path <worktree-path> --branch <branch>");
     expect(existsSync(target)).toBe(true);
-    expect(readFileSync(path.join(target, "scratch.txt"), "utf8")).toBe("scratch\n");
+    expect(git(["status", "--porcelain"], target)).toContain("scratch.txt");
     expect(calls.some((argv) => argv.includes("prune"))).toBe(false);
     expect(calls.some((argv) => argv.includes("-D"))).toBe(false);
   });
@@ -1395,6 +1395,74 @@ describe("process command family", () => {
     const movedHead = git(["rev-parse", "HEAD"], target);
     expect(result.message).toContain(movedHead);
     expect(existsSync(target)).toBe(true);
+  });
+
+  test("review setup retains a detached checkout that became attached, in both detached modes", async () => {
+    for (const mode of ["branch", "commit"] as const) {
+      const { ctx, repo, commit } = setupRepo();
+      const name = `${mode}-attached`;
+      const target = path.join(repo, ".worktrees", name);
+      mkdirSync(path.join(repo, ".worktrees"), { recursive: true });
+      writeFileSync(path.join(repo, ".worktrees", `.${name}.prreview.diff`), "unowned\n");
+      ctx.effects.spawn = async (request) => {
+        const reply = await spawnProcess(request);
+        // see packages/commands/src/families/process.ts (rollbackReviewCheckout) - a detached setup records the
+        // empty branch a detached registration reports, so attaching this checkout afterwards leaves its head
+        // unchanged and only the branch term can notice that the identity changed.
+        if (request.argv[0] === "git" && request.argv[1] === "worktree" && request.argv[2] === "add" && reply.exitCode === 0) {
+          execFileSync("git", ["-C", target, "switch", "-q", "-c", name], { stdio: "ignore" });
+        }
+        return reply;
+      };
+      const result = mode === "branch"
+        ? await definition("pr-review.worktree-setup").execute({ branch: "feature/topic", targetPath: target }, ctx)
+        : await definition("pr-review.worktree-setup").execute({ commit, targetPath: target }, ctx);
+      expect(result).toMatchObject({ status: "refused", code: "prreview.setup.rollback-incomplete" });
+      expect(result.message).toContain("no longer sits at the head and branch this setup created");
+      expect(result.message).toContain(`on refs/heads/${name}`);
+      expect(existsSync(target)).toBe(true);
+    }
+  });
+
+  test("a cancelled rollback stays a cancellation instead of a retention refusal", async () => {
+    const { ctx, repo, commit } = setupRepo();
+    const controller = new AbortController();
+    const target = path.join(repo, ".worktrees", "cancel-rollback");
+    mkdirSync(path.join(repo, ".worktrees"), { recursive: true });
+    writeFileSync(path.join(repo, ".worktrees", ".cancel-rollback.prreview.diff"), "unowned\n");
+    ctx.effects.spawn = async (request) => {
+      // see packages/commands/src/families/process.ts (rollbackReviewCheckout) - the cancellation lands on the
+      // rollback's first read, after the checkout exists and the snapshot write already failed.
+      if (request.argv[0] === "git" && request.argv[1] === "worktree" && request.argv[2] === "list") controller.abort();
+      return spawnProcess(request);
+    };
+    const result = await definition("pr-review.worktree-setup").execute({ commit, targetPath: target }, { ...ctx, signal: controller.signal });
+    expect(result).toMatchObject({ status: "refused", code: "command.cancelled" });
+    expect(result.message).toContain("nothing was removed because the invocation was cancelled");
+    expect(existsSync(target)).toBe(true);
+  });
+
+  test("a checkout directory that lost its registration is named instead of silently kept", async () => {
+    const { ctx, repo, commit } = setupRepo();
+    const target = path.join(repo, ".worktrees", "unregistered");
+    mkdirSync(path.join(repo, ".worktrees"), { recursive: true });
+    writeFileSync(path.join(repo, ".worktrees", ".unregistered.prreview.diff"), "unowned\n");
+    const adminRoot = path.join(repo, ".git", "worktrees");
+    ctx.effects.spawn = async (request) => {
+      const reply = await spawnProcess(request);
+      // see packages/commands/src/families/process.ts (rollbackReviewCheckout) - dropping the registration's admin
+      // directory leaves a checkout directory Git no longer knows about, so the rollback holds no ownership of it.
+      if (request.argv[0] === "git" && request.argv[1] === "worktree" && request.argv[2] === "add" && reply.exitCode === 0) {
+        for (const entry of readdirSync(adminRoot)) rmSync(path.join(adminRoot, entry), { recursive: true, force: true });
+      }
+      return reply;
+    };
+    const result = await definition("pr-review.worktree-setup").execute({ commit, targetPath: target }, ctx);
+    expect(result).toMatchObject({ status: "refused", code: "prreview.setup.rollback-incomplete" });
+    expect(result.message).toContain(`the review worktree ${target} was retained because it is not a registered worktree`);
+    expect(result.message).toContain(`rm -rf ${target}`);
+    expect(existsSync(target)).toBe(true);
+    expect(existsSync(path.join(repo, ".worktrees"))).toBe(true);
   });
 
   test("review setup rollback keeps the review branch it created in PR mode", async () => {
