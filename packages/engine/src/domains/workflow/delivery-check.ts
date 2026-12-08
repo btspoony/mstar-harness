@@ -528,7 +528,7 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
       // commit no other ref reaches, so no removal is suggested before it is inspected.
       // see packages/engine/src/domains/workflow/delivery-check.ts (checkoutRetentionBlocker)
       const inspect = checkoutPreserved
-        ? `Before removing anything, inspect what ${shellQuote(checkout)} holds: git -C ${shellQuote(checkout)} status --porcelain lists uncommitted work and git -C ${shellQuote(checkout)} log --oneline HEAD --not --all lists commits no other ref holds. Commit, stash or copy anything still needed first. `
+        ? `Before removing anything, inspect what ${shellQuote(checkout)} holds: git -C ${shellQuote(checkout)} status --porcelain lists uncommitted work and git -C ${shellQuote(checkout)} log --oneline HEAD --not --branches --tags --remotes lists commits no branch, tag or remote reaches; --not --all would hide them because --all includes this checkout's own HEAD. Put anything still needed on a durable ref first with git -C ${shellQuote(checkout)} branch <name> or git -C ${shellQuote(checkout)} tag <name>: a commit held only by this checkout's HEAD does not survive removal, and a stash is not a substitute. `
         : "";
       const recovery = `${inspect}Then inspect git -C ${shellQuote(repo)} worktree list --porcelain. If ${shellQuote(checkout)} is registered, remove it with git -C ${shellQuote(repo)} worktree remove --force ${shellQuote(checkout)}; otherwise run git -C ${shellQuote(repo)} worktree prune. ${preserved} Then rerun.`;
       const detail = registrationDetail === "" ? "" : `: ${registrationDetail}`;
