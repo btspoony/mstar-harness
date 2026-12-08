@@ -628,6 +628,28 @@ function cleanupOwner(claims: CleanupClaim[], snapshots: readonly WorkflowSnapsh
   return eligible.length === 1 ? eligible[0]! : null;
 }
 
+/**
+ * see packages/commands/src/families/process.ts (cleanupOwner) — ownership asks one question per workflow: a workflow's
+ * delivery path, operation record and plan rows are its own claims, so a target resolves against one candidate per
+ * workflow instead of one per claimant pair.
+ */
+function perWorkflowClaims(claims: readonly CleanupClaim[]): CleanupClaim[] {
+  const byWorkflow = new Map<string, CleanupClaim>();
+  for (const claim of claims) if (!byWorkflow.has(claim.workflowId)) byWorkflow.set(claim.workflowId, claim);
+  return [...byWorkflow.values()];
+}
+
+/**
+ * see packages/commands/src/families/process.ts (cleanupOwner) — a stopped or failed lifecycle is ineligible for the
+ * post-discard ownership the note names, so it decides nothing there.
+ */
+function eligibleOwnerClaims(claims: readonly CleanupClaim[], snapshots: readonly WorkflowSnapshot[]): CleanupClaim[] {
+  return perWorkflowClaims(claims).filter((claim) => {
+    const status = snapshots.find((snapshot) => snapshot.id === claim.workflowId)?.status;
+    return status !== "stopped" && status !== "failed";
+  });
+}
+
 type RecordedCheckout = { workflowId: string; state: "active" | "released"; head: string; branch: string | null; recordedAt: string };
 /**
  * see skills/mstar-branch-worktree/references/worktree-cleanup.md — the current operation cohort of one checkout path:
@@ -1029,17 +1051,13 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
       const remaining = snapshots.filter((snapshot) => snapshot.id !== workflowId);
       const current = new Set(currentCheckoutRecords((recordedCheckouts.get(pathKey(record.path)) ?? []).filter((entry) => entry.workflowId !== workflowId)).map((entry) => entry.workflowId));
       const claims = remaining.flatMap((snapshot) => cleanupClaims(snapshot, "path", record.path, () => current.has(snapshot.id)));
-      // see packages/commands/src/families/process.ts (cleanupOwner) — its candidate is the claimant pair, so one
-      // workflow's delivery and plan-row claims read as two candidates and resolve to nobody; one claim per workflow
-      // keeps the question per workflow while cleanupOwner itself stays unchanged.
-      const perWorkflow = new Map<string, CleanupClaim>();
-      for (const claim of claims) {
-        if (claim.survivesDiscard && !perWorkflow.has(claim.workflowId)) perWorkflow.set(claim.workflowId, claim);
-      }
-      const owner = cleanupOwner([...perWorkflow.values()], remaining);
+      // see packages/commands/src/families/process.ts (cleanupOwner) — the note resolves one candidate per eligible
+      // workflow, while the command's own attribution still keys by claimant pair, so this clause is advisory where one
+      // workflow holds several claim identities.
+      const eligible = eligibleOwnerClaims(claims.filter((claim) => claim.survivesDiscard), remaining);
+      const owner = cleanupOwner(eligible, remaining);
       if (owner !== null) return { kind: "owner", workflowId: owner.workflowId };
-      const live = remaining.filter((snapshot) => perWorkflow.has(snapshot.id) && snapshot.status !== "stopped" && snapshot.status !== "failed").map((snapshot) => snapshot.id);
-      return live.length > 1 ? { kind: "ambiguous", workflowIds: live } : { kind: "none" };
+      return eligible.length > 1 ? { kind: "ambiguous", workflowIds: eligible.map((claim) => claim.workflowId) } : { kind: "none" };
     };
     const protections = operation.protective.filter((claim) => claim.revisable);
     if (protections.length > 0) {

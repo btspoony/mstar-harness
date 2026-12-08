@@ -188,7 +188,7 @@ async function iterationCleanupFixture(opts: { unreferenced?: boolean; onlyDeliv
   return { ctx, worktree, delivery, layer, branch };
 }
 
-async function seedTerminalWorkflow(storeContext: StoreContext, workflowId: string, type: "plan" | "iteration", snapshotExtra: Record<string, unknown>, status: "stopped" | "completed" = "stopped") {
+async function seedSiblingWorkflow(storeContext: StoreContext, workflowId: string, type: "plan" | "iteration", snapshotExtra: Record<string, unknown>, status: "running" | "stopped" | "completed" = "stopped") {
   const execution = executionContextFor(storeContext, { source: "local", sessionId: `coordinator-${workflowId}`, role: "coordinator", workflowId });
   const created = await createExecutionWorkflow(execution, {
     entry: { id: workflowId, type, started_at: "2026-09-27T00:00:00.000Z", dir: `workflows/${workflowId}` } as never,
@@ -207,6 +207,7 @@ async function seedTerminalWorkflow(storeContext: StoreContext, workflowId: stri
   const entry = (data.workflows as Array<{ state?: { id?: string }; workflowToken?: ExecutionToken }>).find((candidate) => candidate.state?.id === workflowId);
   if (entry?.workflowToken === undefined) throw new Error(`createExecutionWorkflow returned no token for ${workflowId}`);
   const bound = await bindExecutionSession(execution, { workflowId, planId: null, role: "coordinator", expected: entry.workflowToken, operationId: `bind-${workflowId}` });
+  if (status === "running") return;
   await mutateExecutionWorkflow(execution, {
     operationId: `${status === "completed" ? "complete" : "stop"}-${workflowId}`,
     session: bound.data,
@@ -242,7 +243,7 @@ async function seedPriorOwner(storeContext: StoreContext, opts: {
     ...(opts.state === "released" ? { released_at: "2026-09-27T00:35:00.000Z" } : {}),
   };
   if (opts.status === "stopped") {
-    await seedTerminalWorkflow(storeContext, opts.workflowId, "plan", {
+    await seedSiblingWorkflow(storeContext, opts.workflowId, "plan", {
       branch: { base: "main", target: "main" },
       operation_checkouts: [record],
       plans: [],
@@ -358,7 +359,7 @@ async function orderingFixture(opts: { lateRemote?: boolean } = {}) {
   mkdirSync(harness, { recursive: true });
   const storeContext: StoreContext = { harnessDir: harness };
   (await initializeStore(storeContext)).close();
-  await seedTerminalWorkflow(storeContext, "wf-a", "plan", {
+  await seedSiblingWorkflow(storeContext, "wf-a", "plan", {
     branch: { base: "main", target: "refs/remotes/origin/feature/a" },
     plans: [
       { id: "plan-a", title: "Plan A", file: "plans/plan-a.md", status: "Done", metadata: { working_branch: "feature/a", worktree_path: attached } },
@@ -367,7 +368,7 @@ async function orderingFixture(opts: { lateRemote?: boolean } = {}) {
         : []),
     ],
   });
-  await seedTerminalWorkflow(storeContext, "wf-b", "iteration", {
+  await seedSiblingWorkflow(storeContext, "wf-b", "iteration", {
     delivery_kind: "development",
     branch: { base: "main", target: "main" },
     delivery_worktree_path: delivery,
@@ -399,7 +400,7 @@ async function attachedDeliveryFixture() {
   mkdirSync(harness, { recursive: true });
   const storeContext: StoreContext = { harnessDir: harness };
   (await initializeStore(storeContext)).close();
-  await seedTerminalWorkflow(storeContext, "wf-smoke", "iteration", {
+  await seedSiblingWorkflow(storeContext, "wf-smoke", "iteration", {
     delivery_kind: "development",
     branch: { base: "main", target: "main" },
     delivery_worktree_path: delivery,
@@ -1387,14 +1388,14 @@ describe("process command family", () => {
   });
 
   test("cleanup's completed-holder note keeps discard housekeeping when a live workflow claims the path", async () => {
-    // see packages/commands/src/families/process.ts (cleanupOwner) — a stopped sibling's delivery claim still attributes the path.
+    // see packages/commands/src/families/process.ts (eligibleOwnerClaims) — a running sibling's delivery claim attributes the path.
     const { ctx, checkout, harness, storeContext } = await operationCheckoutFixture({ moved: true, completed: true });
-    await seedTerminalWorkflow(storeContext, "wf-other", "iteration", {
+    await seedSiblingWorkflow(storeContext, "wf-other", "iteration", {
       delivery_kind: "development",
       branch: { base: "main", target: "main" },
       delivery_worktree_path: checkout,
       plans: [],
-    });
+    }, "running");
     const dry = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness }, ctx);
     expect(dry.status, JSON.stringify(dry)).toBe("ok");
     const notes = cleanupNotes(dry.data);
@@ -1405,16 +1406,18 @@ describe("process command family", () => {
     expect(note!).not.toContain("no unambiguous owner remains");
   });
 
-  test("cleanup's completed-holder note keeps one owner across its delivery and plan-row claims", async () => {
-    // see packages/commands/src/families/process.ts (cleanupOwner) — two claims of one workflow ask a single ownership
-    // question, so the delivery path plus a plan row naming the same checkout is one post-discard owner, not a tie.
+  test("cleanup's completed-holder note keeps one owner across its plan-row claims", async () => {
+    // see packages/commands/src/families/process.ts (eligibleOwnerClaims) — two finished rows of one running workflow
+    // claim the same checkout, which is one ownership question in the note rather than a tie.
     const { ctx, checkout, harness, storeContext } = await operationCheckoutFixture({ moved: true, completed: true });
-    await seedTerminalWorkflow(storeContext, "wf-other", "iteration", {
+    await seedSiblingWorkflow(storeContext, "wf-other", "iteration", {
       delivery_kind: "development",
       branch: { base: "main", target: "main" },
-      delivery_worktree_path: checkout,
-      plans: [{ id: "plan-other", title: "Other plan", file: "plans/plan-other.md", status: "Todo", metadata: { worktree_path: checkout } }],
-    });
+      plans: [
+        { id: "plan-a", title: "Plan A", file: "plans/plan-a.md", status: "Done", metadata: { worktree_path: checkout } },
+        { id: "plan-b", title: "Plan B", file: "plans/plan-b.md", status: "Done", metadata: { worktree_path: checkout } },
+      ],
+    }, "running");
     const dry = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness }, ctx);
     expect(dry.status, JSON.stringify(dry)).toBe("ok");
     const notes = cleanupNotes(dry.data);
@@ -1424,6 +1427,30 @@ describe("process command family", () => {
     expect(note!).toContain(`post-discard owner is workflow ${q("wf-other")}`);
     expect(note!).not.toContain("no unambiguous owner remains");
     expect(note!).not.toContain("refuses ambiguous ownership");
+  });
+
+  test("cleanup selects the completed-holder note's named owner for its single claim", async () => {
+    // see packages/commands/src/families/process.ts (cleanupOwner) — one claimant pair resolves the post-discard owner the
+    // note names, so the same command removes the checkout when that owner is selected.
+    const { ctx, checkout, harness, storeContext } = await operationCheckoutFixture({ moved: true, completed: true });
+    const checkoutRef = realpathSync(checkout);
+    await seedSiblingWorkflow(storeContext, "wf-other", "iteration", {
+      delivery_kind: "development",
+      branch: { base: "main", target: "main" },
+      plans: [{ id: "plan-a", title: "Plan A", file: "plans/plan-a.md", status: "Done", metadata: { worktree_path: checkout } }],
+    }, "running");
+    const dry = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness }, ctx);
+    expect(dry.status, JSON.stringify(dry)).toBe("ok");
+    const notes = cleanupNotes(dry.data);
+    const note = notes.find((candidate) => candidate.includes("moved since workflow wf-op released it"));
+    expect(note, notes.join(" || ")).toBeDefined();
+    expect(note!).toContain(`post-discard owner is workflow ${q("wf-other")}`);
+    const discarded = await definition("workflow.discard").execute({ workflow: "wf-op", reason: "discard the completed holder", harness } as never, { ...ctx, sessionId: "coordinator-op" });
+    expect(discarded.status, JSON.stringify(discarded)).toBe("ok");
+    const after = await definition("worktree.cleanup").execute({ workflow: "wf-other", harness, apply: true }, ctx);
+    expect(after.status, JSON.stringify(after)).toBe("ok");
+    expect(cleanupRows(after.data)).toContainEqual(expect.objectContaining({ kind: "worktree", ref: checkoutRef, verdict: "remove", reason: "cleanup.remove.merged" }));
+    expect(existsSync(checkout)).toBe(false);
   });
 
   test("cleanup's completed-holder note names live claimants instead of a single owner", async () => {
@@ -1450,7 +1477,7 @@ describe("process command family", () => {
   test("cleanup names a completed sibling owner and removes the checkout after discard", async () => {
     const { ctx, checkout, harness, storeContext } = await operationCheckoutFixture({ moved: true, completed: true });
     const checkoutRef = realpathSync(checkout);
-    await seedTerminalWorkflow(storeContext, "wf-closed", "plan", {
+    await seedSiblingWorkflow(storeContext, "wf-closed", "plan", {
       delivery_kind: "verification/report-only",
       completion_policy: "acceptance report",
       branch: { base: "main", target: "main" },
@@ -1474,7 +1501,7 @@ describe("process command family", () => {
   });
 
   test("cleanup reconsiders a superseded sibling record after the holder is discarded", async () => {
-    const { ctx, checkout, harness } = await operationCheckoutFixture({ moved: true, completed: true, prior: { status: "stopped" } });
+    const { ctx, checkout, harness } = await operationCheckoutFixture({ moved: true, completed: true, prior: { status: "running" } });
     const checkoutRef = realpathSync(checkout);
     const dry = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness }, ctx);
     expect(dry.status, JSON.stringify(dry)).toBe("ok");
@@ -1491,7 +1518,7 @@ describe("process command family", () => {
 
   test("cleanup warns when a stopped sibling has only a non-revisable protection", async () => {
     const { ctx, checkout, harness, storeContext } = await operationCheckoutFixture({ moved: true, completed: true });
-    await seedTerminalWorkflow(storeContext, "wf-frozen", "plan", {
+    await seedSiblingWorkflow(storeContext, "wf-frozen", "plan", {
       branch: { base: "main", target: "main" },
       plans: [{ id: "plan-frozen", title: "Frozen plan", file: "plans/plan-frozen.md", status: "Done", metadata: { cleanup_protective_worktree_paths: [checkout] } }],
     });
