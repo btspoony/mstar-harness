@@ -15,14 +15,16 @@
 import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { IterationDTO, OverviewDTO, ReadEnvelope, WorkflowListDTO } from "@mstar-harness/engine/application";
+import type { OverviewDTO, ProjectListDTO, ReadEnvelope } from "@mstar-harness/engine/application";
 import { Overview, copyFor } from "@mstar-harness/ui";
 
 import { asEnvelope, refusalMessage } from "./read-envelope";
 import {
+  OVERVIEW_PATH,
   overviewCopy,
   overviewFromEnvelope,
   overviewOutcome,
+  overviewPath,
   readOverview,
 } from "./overview-data";
 
@@ -35,35 +37,21 @@ const projection = {
   diagnostics: [],
 };
 
-const workflow = {
-  id: "issue-project-move",
-  type: "plan",
-  status: "running",
-  phase: "phase-2-execute",
-  startedAt: "2026-10-25T01:00:00.000Z",
-  endedAt: null,
-  updatedAt: "2026-10-25T05:00:00.000Z",
-  branch: { base: "main", source: "w", integration: "w", target: "main" },
-  activeRegistration: true,
-  catalog: null,
-  plans: [],
-  badges: [],
+const project = {
+  projectId: "engine",
+  project: {
+    id: "engine",
+    title: "Issue engine",
+    description: "the store's own record",
+    lifecycle: "active" as const,
+  },
+  openIssues: 26,
 };
-
-const iteration = {
-  iterationId: "iter-1",
-  catalog: null,
-  compass: null,
-  workflow: null,
-  plans: [],
-  documents: [],
-  badges: [],
-  gateStep: null,
-} as unknown as IterationDTO;
 
 /** A complete, healthy aggregated read. */
 const healthy = (over: Partial<OverviewDTO> = {}): OverviewDTO => ({
-  workflows: { state: "read", data: { items: [workflow], total: 1 } as WorkflowListDTO },
+  projectId: "engine",
+  projects: { state: "read", data: { items: [project], total: 1 } as ProjectListDTO },
   residuals: { state: "read", data: { open: 26, bySeverity: { critical: 2, high: 5, medium: 9, low: 7, nit: 3 } } },
   milestones: {
     state: "read",
@@ -139,14 +127,15 @@ describe("outcome 1 — a healthy read renders the page", () => {
   test("it is ready, and the shared model carries the four members' values", () => {
     expect(outcome.kind).toBe("ready");
     if (outcome.kind !== "ready") return;
-    expect(outcome.model.workflows.kind).toBe("populated");
+    expect(outcome.model.projects.kind).toBe("populated");
     expect(outcome.model.residuals.kind).toBe("populated");
     expect(outcome.model.milestones.kind).toBe("populated");
   });
 
   test("the rendered page carries the facts, not the envelope's counters", () => {
     const html = render(overviewFromEnvelope(envelope()));
-    expect(html).toContain("issue-project-move");
+    expect(html).toContain('data-ms-overview-project="engine"');
+    expect(html).toContain("Issue engine");
     expect(html).toContain('data-ms-severity="critical"');
     expect(html).toContain('data-ms-projection="current"');
     // The envelope's revisions are diagnostics, not development facts (D30).
@@ -181,7 +170,7 @@ describe("outcome 2 — one degraded member still renders the page", () => {
     expect(degraded.kind).toBe("ready");
     if (degraded.kind !== "ready") return;
     expect(degraded.model.residuals).toEqual({ kind: "unavailable", reason: "no such table: issue_residuals" });
-    expect(degraded.model.workflows.kind).toBe("populated");
+    expect(degraded.model.projects.kind).toBe("populated");
   });
 
   test("the page renders the degraded member's own arm with the store's reason", () => {
@@ -210,7 +199,7 @@ describe("outcome 2 — one degraded member still renders the page", () => {
     // so the sentence is checked where a page-level claim would be made: outside the card.
     expect(pageOutsideTrend(html)).not.toContain("there is nothing to show");
     // And the neighbours are untouched by it.
-    expect(html).toContain("issue-project-move");
+    expect(html).toContain("Issue engine");
   });
 });
 
@@ -244,9 +233,11 @@ describe("dashboard collaboration disclosure", () => {
     expect(outcome.revision).toBeNull();
     if (outcome.model.residuals.kind !== "unavailable") throw new Error("expected unavailable residuals");
     expect(outcome.model.residuals.reason).toContain("catalog.discovery.missing-plan");
-    expect(outcome.model.workflows.kind).toBe("populated");
+    if (outcome.model.projects.kind !== "unavailable") throw new Error("expected unavailable projects");
+    expect(outcome.model.projects.reason).toContain("catalog.discovery.missing-plan");
     const html = render(overviewFromEnvelope(partial));
     expect(html).not.toContain("4242");
+    expect(html).not.toContain("Issue engine");
     expect(html).toContain('data-ms-absence="unavailable"');
   });
 
@@ -280,25 +271,33 @@ describe("outcome 3 — a whole-read failure mounts no page", () => {
     const failing = (async () => {
       throw new Error("connection refused");
     }) as unknown as typeof fetch;
-    const result = await readOverview(failing);
+    const result = await readOverview(failing, null);
     expect(result.status).toBe("error");
     if (result.status !== "error") return;
     expect(result.message).toContain("could not reach its local server");
   });
 
-  test("a project scopes the request; without one the path is unscoped", async () => {
-    // The overview's milestone panel is one project's, so the shell names the first project
-    // it holds. A store with none passes `undefined`, and the request must then carry no
-    // `project` at all — the read answers `not-applicable` rather than guessing a scope.
+  test("no scope reads the unscoped aggregate, and names no project", async () => {
     const seen: string[] = [];
     const recording = (async (input: RequestInfo | URL) => {
       seen.push(String(input));
       return new Response(JSON.stringify({ error: { code: "x", message: "x" } }), { status: 409 });
     }) as unknown as typeof fetch;
-    await readOverview(recording, undefined, "engine");
-    await readOverview(recording);
-    expect(seen[0]).toContain("project=engine");
-    expect(seen[1]).not.toContain("project=");
+    await readOverview(recording, null);
+    expect(seen).toEqual([OVERVIEW_PATH]);
+    expect(seen[0]).not.toContain("project=");
+  });
+
+  test("a scope reads that project's aggregate, encoded as one parameter", async () => {
+    const seen: string[] = [];
+    const recording = (async (input: RequestInfo | URL) => {
+      seen.push(String(input));
+      return new Response(JSON.stringify({ error: { code: "x", message: "x" } }), { status: 409 });
+    }) as unknown as typeof fetch;
+    await readOverview(recording, "fixture-project-a");
+    expect(seen).toEqual([`${OVERVIEW_PATH}?project=fixture-project-a`]);
+    expect(overviewPath(null)).toBe(OVERVIEW_PATH);
+    expect(overviewPath("a b")).toBe(`${OVERVIEW_PATH}?project=a%20b`);
   });
 
   test("a refused read carries the server's own message", async () => {
@@ -307,7 +306,7 @@ describe("outcome 3 — a whole-read failure mounts no page", () => {
         status: 409,
         headers: { "content-type": "application/json" },
       })) as unknown as typeof fetch;
-    const result = await readOverview(refused);
+    const result = await readOverview(refused, null);
     expect(result).toEqual({ status: "error", message: "the store is staged" });
   });
 
@@ -317,27 +316,20 @@ describe("outcome 3 — a whole-read failure mounts no page", () => {
         status: 200,
         headers: { "content-type": "application/json" },
       })) as unknown as typeof fetch;
-    const result = await readOverview(nonsense);
+    const result = await readOverview(nonsense, null);
     expect(result.status).toBe("error");
     expect(asEnvelope({ hello: "world" })).toBeNull();
   });
 
   test("the three outcomes are three distinct presentations", () => {
     const ok = overviewOutcome({ status: "ready", envelope: envelope() });
-    const partial = overviewOutcome({
-      status: "ready",
-      envelope: envelope(healthy({ workflows: { state: "read", data: { items: [], total: 0 } as WorkflowListDTO } })),
-    });
+    const empty = healthy({ projects: { state: "read", data: { items: [], total: 0 } as ProjectListDTO } });
+    const partial = overviewOutcome({ status: "ready", envelope: envelope(empty) });
     const failed = overviewOutcome({ status: "error", message: "refused" });
     expect([ok.kind, partial.kind, failed.kind]).toEqual(["ready", "ready", "failed"]);
     // ...and the two `ready` ones render differently: a member's arm, not a page error.
     const okHtml = render(overviewFromEnvelope(envelope()));
-    const partialHtml = render(
-      overviewFromEnvelope(envelope(healthy({ workflows: { state: "read", data: { items: [], total: 0 } as WorkflowListDTO } }))),
-    );
-    // Scoped: a healthy page shows no member's "nothing here" outside the trend card,
-    // and the partial one does — the empty workflow list, which is the difference being
-    // asserted. Counting is what keeps the trend's own arm from blurring the two.
+    const partialHtml = render(overviewFromEnvelope(envelope(empty)));
     expect(pageOutsideTrend(okHtml)).not.toContain('data-ms-absence="empty"');
     expect(pageOutsideTrend(partialHtml)).toContain('data-ms-absence="empty"');
     expect(emptyArms(partialHtml)).toBe(emptyArms(okHtml) + 1);
@@ -443,11 +435,43 @@ describe("the read itself", () => {
         status: 200,
         headers: { "content-type": "application/json" },
       })) as unknown as typeof fetch;
-    const result = await readOverview(ok);
+    const result = await readOverview(ok, null);
     expect(result.status).toBe("ready");
   });
 
   test("a refusal without a message still names what failed", () => {
     expect(refusalMessage(null, 500)).toContain("HTTP 500");
+  });
+});
+
+// see packages/ui/src/components/Panel.tsx - the `data-ms-panel` marker one panel starts at.
+const panelOf = (html: string, headingId: string): string =>
+  html.split(/(?=<section[^>]*data-ms-panel)/).find((chunk) => chunk.includes(headingId)) ?? "";
+
+describe("the page states the scope its read answered for", () => {
+  test("a project-scoped read names that project above its milestones", () => {
+    const model = overviewFromEnvelope(envelope());
+    expect(model.milestoneProject).toBe("engine");
+    const milestones = panelOf(render(model), "ms-overview-milestones");
+    expect(milestones).toContain('data-ms-panel-meta=""');
+    expect(milestones).toContain("engine");
+    expect(milestones).toContain("Release the shared layer");
+  });
+
+  test("the all-project read claims no project, so no milestone is presented as one's", () => {
+    const allProjects = healthy({
+      projectId: null,
+      milestones: { state: "not-applicable", reason: "no project resolves for this read" },
+    });
+    const model = overviewFromEnvelope(envelope(allProjects));
+    expect(model.milestoneProject).toBeNull();
+    if (model.milestones.kind !== "not-applicable") throw new Error("expected the not-applicable arm");
+    const html = render(overviewFromEnvelope(envelope(allProjects)));
+    const milestones = panelOf(html, "ms-overview-milestones");
+    // see packages/ui/src/components/EmptyState.tsx - the absence arm states why the member is missing.
+    expect(milestones).toContain('data-ms-absence="not-applicable"');
+    expect(milestones).toContain("no project resolves for this read");
+    expect(milestones).not.toContain("Release the shared layer");
+    expect(panelOf(html, "ms-overview-projects")).toContain('data-ms-overview-project="engine"');
   });
 });

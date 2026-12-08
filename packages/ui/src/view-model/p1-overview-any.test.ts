@@ -26,26 +26,30 @@ describe("P1: choosing Any clears the filter instead of meaning open", () => {
 });
 
 describe("P1: a capped overview member discloses its truncation", () => {
-  test("the workflows member carries the store's total, not just the page", () => {
-    // The engine caps this member at 50; mapping to rows dropped `total`, so a
-    // truncated list looked complete.
+  test("the projects member carries the store's total, not just the page", () => {
     const data = {
-      workflows: {
+      projectId: null,
+      projects: {
         state: "read",
         data: {
-          items: [{ id: "wf-1", type: "plan", status: "running", phase: null, startedAt: null, endedAt: null, updatedAt: null, branch: { base: "main", source: "w", target: "main" }, catalog: null, plans: [], badges: [] }],
+          items: [
+            {
+              projectId: "engine",
+              project: { id: "engine", title: "Engine", description: null, lifecycle: "active" },
+              openIssues: 4,
+            },
+          ],
           total: 120,
         },
       },
       residuals: { state: "read", data: { open: 0, bySeverity: { critical: 0, high: 0, medium: 0, low: 0, nit: 0 } } },
       milestones: { state: "read", data: { projectId: "p", milestones: [], issues: [], unassignedIssues: 0 } },
-      latestIteration: { state: "read", data: null },
       issueFlow: { state: "read", data: { buckets: [], unknownCaptureDates: 0, unknownClosureDates: 0, currentOpen: 0, incompleteHistory: false } },
     } as unknown as OverviewDTO;
     const model = overviewModel(data, { projection });
-    if (model.workflows.kind !== "populated") throw new Error("expected populated, got " + JSON.stringify(model.workflows).slice(0, 200));
-    expect(model.workflows.total).toBe(120);
-    expect(model.workflows.shown).toBe(1);
-    expect(model.workflows.truncated).toBe(true);
+    if (model.projects.kind !== "populated") throw new Error("expected populated, got " + JSON.stringify(model.projects).slice(0, 200));
+    expect(model.projects.total).toBe(120);
+    expect(model.projects.shown).toBe(1);
+    expect(model.projects.truncated).toBe(true);
   });
 });

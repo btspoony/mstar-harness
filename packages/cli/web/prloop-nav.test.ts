@@ -40,14 +40,17 @@ describe("F5: Escape means one step out, only where there is a step out", () => 
   });
 
   test("in a list's search box it does nothing", () => {
-    // The reader's intent there is to clear the input. Navigating discarded the
-    // filters they were typing.
     expect(escapeTarget(parseRoute("#issues?q=tone"))).toBeNull();
-    expect(escapeTarget(parseRoute("#workflows"))).toBeNull();
+    expect(escapeTarget(parseRoute("#runtime/workflows"))).toBeNull();
+    expect(escapeTarget(parseRoute("#runtime/iterations"))).toBeNull();
     expect(escapeTarget(parseRoute("#overview"))).toBeNull();
   });
 
-  test("the shell's handler only navigates when a target exists", () => {
-    expect(mainSource).toContain("const target = escapeTarget(address)");
+  test("the shell's Escape handler delegates to `escapeTarget` and guards a null target (source pin)", () => {
+    // see packages/cli/web/route.ts - the step-out rule is that module's; this suite has
+    // no DOM host, so it pins main.tsx's call into `escapeTarget` rather than driving a
+    // key event through a rendered shell.
+    expect(mainSource).toMatch(/escapeTarget\(address,\s*openedFrom\(\)\)/);
+    expect(mainSource).toContain("if (target === null) return;");
   });
 });

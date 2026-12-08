@@ -2483,30 +2483,26 @@ describe("remote read boundary", () => {
     expect(sampled).toBe(true);
   });
 
-  test("a project-scoped overview never carries another project's workflow identity", async () => {
+  test("a project-scoped overview narrows every member to that project", async () => {
     const { context, commit } = await twoProjectBind("remote-read-overview-scope");
-    await initializeStore(context);
-    writeDocument(context.harnessDir, "plans/plan-1.md", planDocument("plan-1", "Plan one"));
-    await withExecutionWrite(context, (db) => {
-      db.prepare("update projection_meta set generation = 1, checked_at = ?, freshness = 'current' where id = 1").run(FIXTURE_AT);
-      db.prepare(
-        "insert into projection_workflows(generation, id, type, status, phase, started_at, ended_at, updated_at, " +
-          "branch_base, branch_source, branch_target, active_registration) " +
-          "values (1, 'plan-1', 'plan', 'running', null, ?, null, null, null, null, null, 1)",
-      ).run(FIXTURE_AT);
-    });
 
     const overviewFor = (projectId?: string) =>
-      withStoreRead(context, {
-        ...queryDashboard("overview", projectId === undefined ? {} : { projectId }),
-        needsProjection: false,
-      });
+      withStoreRead(context, queryDashboard("overview", projectId === undefined ? {} : { projectId }));
     const scoped = await overviewFor(REMOTE_IDS.projectId);
-    const workflows = scoped.data.workflows;
-    if (workflows.state !== "read") throw new Error(`fixture: overview workflows is ${workflows.state}`);
-    expect(workflows.data.items).toEqual([
-      expect.objectContaining({ id: "plan-1", document: expect.objectContaining({ title: "Plan one" }) }),
-    ]);
+    // see docs/specs/architecture/store-authority.md - No execution store was ever created for this workspace: the overview is a
+    // collaboration aggregate, so it answers anyway and observes no execution.
+    expect(scoped.execution).toBeNull();
+    expect(scoped.projection.observed).toBe(false);
+
+    const projects = scoped.data.projects;
+    if (projects.state !== "read") throw new Error(`fixture: overview projects is ${projects.state}`);
+    expect(projects.data.items.map((item) => item.projectId)).toEqual([REMOTE_IDS.projectId]);
+    const residuals = scoped.data.residuals;
+    if (residuals.state !== "read") throw new Error(`fixture: overview residuals is ${residuals.state}`);
+    expect(residuals.data.open).toBe(projects.data.items[0]?.openIssues);
+    const milestones = scoped.data.milestones;
+    if (milestones.state !== "read") throw new Error(`fixture: overview milestones is ${milestones.state}`);
+    expect(milestones.data.projectId).toBe(REMOTE_IDS.projectId);
     expect(scoped.collaboration).toMatchObject({
       completeness: "complete",
       providerScopes: [expect.objectContaining({ projectId: REMOTE_IDS.projectId })],
@@ -2520,6 +2516,8 @@ describe("remote read boundary", () => {
     } finally {
       corrupt.close();
     }
+    // see docs/specs/architecture/collaboration-authority.md - The corrupt SIBLING project's snapshot cannot break the scoped
+    // answer; an unscoped read, which needs that project too, refuses instead.
     await expect(overviewFor(REMOTE_IDS.projectId)).resolves.toMatchObject({ collaboration: { completeness: "complete" } });
     await expect(overviewFor()).rejects.toMatchObject({ code: "collaboration.unreadable" });
   });

@@ -1,22 +1,19 @@
 /**
- * The unified product's shell for this host: the ONE implementation both seats
- * mount (plan dsh-panel-unification Tasks 3–4).
+ * The product's shell for this host.
  *
- * The right-Sidebar tab and the keyed `main` panel are the same product at two
- * sizes — same nav, same destination ids, same screens, same copy, same absence
- * decisions. Everything they share lives here, so a prop only one seat can
- * supply becomes a prop of this module instead of a second call site:
+ * `PANEL_DESTINATIONS` is the destination set, in navigation order: four primary
+ * destinations with the two list browsers nested under Runtime. Every destination
+ * reads its own engine view, so the SESSION DIGEST is the subject of `focus`
+ * alone and a digest that has not answered blocks no other destination.
  *
- * - `PANEL_DESTINATIONS` is the destination set, in IA §8.2 order.
- * - `PanelSeat` owns the transport states and the adapter work. Its data is the
- *   SESSION DIGEST (enforcement / knowledge / selection, plus the delivery
- *   fallback) read once, plus two per-view reads (`workflow-detail`, `iterations`)
- *   issued by the screen that needs them. Nothing polls.
- * - `PanelShell` is the pure composition (provider + nav + destination body), so
- *   a test can render any destination without a transport.
+ * `PanelShell` is the pure composition (provider + nav + destination body), so a
+ * test can render any destination without a transport; `PanelSeat` owns the
+ * transport states and the adapter work.
  *
  * No product markup, styling or copy is declared here: they come from
  * `@mstar-harness/ui`. This module is the adapter, and nothing else.
+ *
+ * see packages/cli/web/route.ts
  */
 
 import * as React from 'react'
@@ -37,6 +34,7 @@ import {
   type Copy,
   type FocusCopy,
   type FocusOverviewInput,
+  type IssueFlowSeries,
   createMilestoneDraftStore,
   milestoneDraftTargetKey,
   type AssignableIssuesRead,
@@ -47,6 +45,8 @@ import {
 import type {
   IterationGateStep,
   IterationListDTO,
+  OverviewDTO,
+  ReadEnvelope,
   WorkflowDTO,
 } from '@mstar-harness/engine/application'
 import css from './panel.module.css'
@@ -63,11 +63,13 @@ import {
   IterationsDestination,
   OverviewDestination,
   ProjectsDestination,
+  RuntimeDestination,
   WorkflowsDestination,
 } from './destinations.tsx'
 import { useMstarDashboardView, type MstarDashboardViewState } from './use-mstar-dashboard-view.ts'
 import { useMstarWorkflowPicker, type UseSessions } from './use-mstar-workflow-picker.ts'
-import type { PanelDestination } from './panel-store.ts'
+import { issueFlowSeriesOf, overviewPayload, refusalState } from './read-envelope.ts'
+import type { PanelDestination, RuntimeBrowser } from './panel-store.ts'
 import type { PanelKey } from './locale.ts'
 import type { ColorScheme, HostThemeFace } from './theme.ts'
 
@@ -81,10 +83,10 @@ export type HostLocaleFace = {
   subscribe(listener: () => void): () => void
 }
 
-/** The five product destinations, in IA §8.2 order; `focus` is this host's landing. */
-export const PANEL_DESTINATIONS = ['overview', 'issues', 'workflows', 'iterations', 'projects'] as const
+/** The four product destinations, in navigation order; `focus` is this host's landing. */
+export const PANEL_DESTINATIONS = ['overview', 'issues', 'projects', 'runtime'] as const
 
-/** The full nav: the session landing, then the five destinations. */
+/** The full nav: the session landing, then the four destinations. */
 export const SHELL_DESTINATIONS: readonly PanelDestination[] = ['focus', ...PANEL_DESTINATIONS]
 
 /** The host's locale id → the product's two locales. */
@@ -92,9 +94,21 @@ export function productLocale(active: string): Locale {
   return /^zh/i.test(active) ? 'zh' : 'en'
 }
 
-/** The shared nav's items: the session landing first, then the five destinations. */
+/** The shared nav's items: the session landing first, then the four destinations. */
 export function navItems(copy: Copy): Array<{ id: string; label: string }> {
   return SHELL_DESTINATIONS.map((id) => ({ id, label: copy[id].pageTitle }))
+}
+
+/**
+ * The Runtime destination's own nav: the graph first, then the two list browsers
+ * nested under it. A browser is a drilldown of Runtime, never a primary entry.
+ */
+export function runtimeBrowserItems(copy: Copy): Array<{ id: string; label: string }> {
+  return [
+    { id: 'graph', label: copy.runtime.pageTitle },
+    { id: 'workflows', label: copy.shell.nav.workflows },
+    { id: 'iterations', label: copy.shell.nav.iterations },
+  ]
 }
 
 /** The shared `Focus` screen's copy object: its section plus the four absence arms. */
@@ -171,14 +185,23 @@ export function workflowMemberOf(state: MstarDashboardViewState): {
 /**
  * Map one per-view read of `overview` onto the member Focus's three project
  * panels take (the dashboard alignment change, contract C3).
+ *
+ * The payload goes through the same downgrade the Overview destination applies
+ * (see `read-envelope.ts`): one observation must not answer two ways, and Focus
+ * and Overview read the same view.
  */
 export function overviewMemberOf(state: MstarDashboardViewState): {
   readonly member: FocusOverviewInput
   readonly phase: 'loading' | 'loaded'
 } {
   switch (state.kind) {
-    case 'ok':
-      return { member: { state: 'read', data: state.envelope.data as never }, phase: 'loaded' }
+    case 'ok': {
+      // see packages/ui/src/view-model/focus.ts - a null payload carries no member
+      // to downgrade: `focusModel` owns that absence.
+      const payload = state.envelope.data
+      const downgraded = payload === null ? null : overviewPayload(state.envelope as ReadEnvelope<OverviewDTO>)
+      return { member: { state: 'read', data: downgraded as never }, phase: 'loaded' }
+    }
     case 'unavailable':
       return { member: { state: 'unavailable', reason: state.reason }, phase: 'loaded' }
     case 'no-harness':
@@ -233,7 +256,12 @@ export function deliveryFromView(
 
 /** The pure shell: provider, nav, and the active destination's body. */
 export function PanelShell(props: {
-  snapshot: PanelSnapshot
+  /**
+   * see packages/dsh/src/client/panel/panel-shell.tsx - the digest gate.
+   * The session digest. Null while it has not answered (or could not be read):
+   * only `focus` is built from it, so every other destination renders without it.
+   */
+  snapshot: PanelSnapshot | null
   /** The bound workflow as the per-view `workflow-detail` read answered it. */
   workflow: WorkflowMember
   /** A pending workflow read: the board renders no arm for a fact not yet known. */
@@ -249,6 +277,8 @@ export function PanelShell(props: {
   /** A pending overview read: the project panels render no arm for an unread fact. */
   overviewPhase?: 'loading' | 'loaded'
   destination: PanelDestination
+  browser?: RuntimeBrowser | null
+  onBrowse?: (browser: RuntimeBrowser | null) => void
   locale: Locale
   /** The host's resolved colour scheme (only the scheme is inherited). */
   scheme?: ColorScheme
@@ -256,11 +286,15 @@ export function PanelShell(props: {
   navLabel: string
   onSelect: (destination: string) => void
   select: ((workflowId: string) => void) | null
-  /** The ACTIVE destination's per-view read (one request, issued by the seat). */
-  reads?: Partial<Record<PanelDestination, MstarDashboardViewState>>
+  /** see packages/dsh/src/client/panel/use-mstar-dashboard-view.ts - the ACTIVE view's per-view read: one request, issued by the seat. */
+  body?: MstarDashboardViewState
   /** Issues owns the only interactive seat a destination has (its filter query). */
   issueQuery?: IssueQuery
   onIssueQueryChange?: (query: IssueQuery) => void
+  issueTrend?: IssueFlowSeries | null
+  runtimeOffset?: number
+  runtimePageSize?: number
+  onRuntimeOffsetChange?: (offset: number) => void
   /** The open detail route, or null for the destination's list. */
   detail?: { view: DetailView; id: string; state: MstarDashboardViewState } | null
   onBack?: () => void
@@ -268,31 +302,30 @@ export function PanelShell(props: {
   onOpen?: (view: DetailView, id: string) => void
   /** A project detail's scoped Issues read. */
   projectIssues?: MstarDashboardViewState
-  /** see packages/dsh/src/client/panel/panel-shell.tsx - The projects list read — a project page's identity comes from the same rows the list renders. */
   projectsList?: MstarDashboardViewState
   /** The milestone write channel, alive only while a project page is open. */
   writes?: MilestoneWriteChannel
-  /** see packages/dsh/src/client/panel/panel-shell.tsx - The assign picker's read: the offer list, or the loading/failed arm. */
   assignableIssues?: AssignableIssuesRead
-  /** see packages/dsh/src/client/panel/panel-shell.tsx - Re-issue the picker's reads after a failure. */
   onRetryAssignable?: () => void
-  /** see packages/dsh/src/client/panel/panel-shell.tsx - the seat-owned milestone draft store — the forms live under the overview read, so a refresh unmounts them, and the drafts must outlive the subtree they are typed in. */
+  /**
+   * see packages/ui/src/screens/ProjectDetail.tsx - the seat-owned draft store. The forms live
+   * under the overview read, so a refresh unmounts them, and the drafts must outlive that subtree.
+   */
   drafts?: MilestoneDraftStore
 }): React.ReactElement {
   const copy = copyFor(props.locale)
-  const selection: SessionBinding | null = props.snapshot.selection
-  // The flag is a literal enum; an unreadable member says so rather than
-  // guessing `soft` (the host's own line renders the arm's detail).
-  // A failed enforcement read is NOT a soft flag: it says `unavailable`, so the
-  // shared screen's own line cannot be mistaken for a genuine `soft`.
-  const flag = typeof props.snapshot.enforcement?.hard === 'boolean'
-    ? (props.snapshot.enforcement.hard ? 'hard' : 'soft')
+  const snapshot = props.snapshot
+  const selection: SessionBinding | null = snapshot?.selection ?? null
+  const flag = typeof snapshot?.enforcement?.hard === 'boolean'
+    ? (snapshot.enforcement.hard ? 'hard' : 'soft')
     : 'unavailable'
+  const delivery =
+    props.delivery !== undefined ? props.delivery : snapshot === null ? null : deliveryOf(snapshot, props.workflow) ?? null
   const model = focusModel({
     enforcement: flag,
     selection,
     workflow: props.workflow,
-    iteration: props.delivery === undefined ? deliveryOf(props.snapshot, props.workflow) ?? null : props.delivery,
+    iteration: delivery,
     ...(props.overview === undefined ? {} : { overview: props.overview }),
     ...(props.overviewPhase === undefined ? {} : { overviewPhase: props.overviewPhase }),
     ...(props.phase === undefined ? {} : { phase: props.phase }),
@@ -311,6 +344,19 @@ export function PanelShell(props: {
             class goes on the PRODUCT scroller, not on the whole shell, so the host's
             own nav band keeps its chrome. */}
         <div className={`${css.scroll} ${MS_CONTAINER_CLASS} ${MS_PANE_BODY_CLASS}`} data-mstar-scroll data-ms-pane-body="">
+          {props.destination === 'runtime' ? (
+            <RuntimeSubNav
+              locale={props.locale}
+              browser={props.browser ?? null}
+              onSelect={(next) => {
+                // see packages/cli/web/route.ts - a Runtime page is a NAVIGATION, so it
+                // leaves any open record for the page it names: a record must not trap
+                // the two lists or the graph.
+                props.onBack?.()
+                props.onBrowse?.(next)
+              }}
+            />
+          ) : null}
           {props.detail === null || props.detail === undefined ? null : (
             <DetailBody
               view={props.detail.view}
@@ -328,18 +374,27 @@ export function PanelShell(props: {
             />
           )}
           {props.detail !== null && props.detail !== undefined ? null : props.destination === 'focus' ? (
-            <Focus
-              model={model}
-              copy={focusCopy(copy)}
-              {...(props.select === null ? {} : { onPick: props.select })}
-            />
+            snapshot === null ? (
+              <FocusUnread locale={props.locale} />
+            ) : (
+              <Focus
+                model={model}
+                copy={focusCopy(copy)}
+                {...(props.select === null ? {} : { onPick: props.select })}
+              />
+            )
           ) : (
             <DestinationBody
               destination={props.destination}
-              state={props.reads?.[props.destination] ?? { kind: 'waiting' }}
+              state={props.body ?? { kind: 'waiting' }}
               locale={props.locale}
+              browser={props.browser ?? null}
               issueQuery={props.issueQuery}
               onIssueQueryChange={props.onIssueQueryChange}
+              issueTrend={props.issueTrend}
+              runtimeOffset={props.runtimeOffset ?? 0}
+              runtimePageSize={props.runtimePageSize ?? RUNTIME_PAGE_SIZE}
+              onRuntimeOffsetChange={props.onRuntimeOffsetChange}
               onOpen={props.onOpen}
             />
           )}
@@ -349,20 +404,75 @@ export function PanelShell(props: {
   )
 }
 
-/** One destination's body: its shared screen, or its own read state. */
+/** How many workflows one page of the Runtime graph carries. */
+export const RUNTIME_PAGE_SIZE = 20
+
+/**
+ * The session landing when no digest answered. `focus` is the one destination
+ * built from the digest, and this arm states the cause instead of claiming a
+ * binding the transport never established.
+ */
+export function FocusUnread({ locale }: { locale: Locale }): React.ReactElement {
+  const copy = copyFor(locale)
+  return (
+    <div className={css.state} data-ms-focus-unread="">
+      <EmptyState
+        arm="unavailable"
+        labelWord={copy.state.unavailable.labelWord}
+        heading={copy.focus.pageTitle}
+        body={copy.state.unavailable.body}
+      />
+    </div>
+  )
+}
+
+/**
+ * The Runtime destination's sub-nav: the graph first, then the two list browsers
+ * nested under it, so a browser is a drilldown of this destination rather than a
+ * primary entry.
+ *
+ * The SHELL renders it, not the destination body: while a record is open the body
+ * is the record, and a nav nested inside it would vanish — leaving the two lists
+ * and the graph unreachable without pressing Back.
+ *
+ * see packages/cli/web/route.ts
+ */
+function RuntimeSubNav(props: {
+  locale: Locale
+  browser: RuntimeBrowser | null
+  onSelect: (browser: RuntimeBrowser | null) => void
+}): React.ReactElement {
+  const copy = copyFor(props.locale)
+  return (
+    <div className={css.nav} data-ms-runtime-nav="">
+      <Nav
+        items={runtimeBrowserItems(copy)}
+        activeId={props.browser ?? 'graph'}
+        label={copy.runtime.pageTitle}
+        onSelect={(id) => props.onSelect(id === 'graph' ? null : (id as RuntimeBrowser))}
+      />
+    </div>
+  )
+}
+
+/**
+ * see packages/cli/web/route.ts - the Runtime browsers are the graph's drilldowns.
+ *
+ * One destination's body: its shared screen, or its own read state.
+ */
 function DestinationBody(props: {
   destination: Exclude<PanelDestination, 'focus'>
   state: MstarDashboardViewState
   locale: Locale
+  browser: RuntimeBrowser | null
   issueQuery?: IssueQuery
   onIssueQueryChange?: (query: IssueQuery) => void
-  /** The open detail route, or null for the destination's list. */
-  detail?: { view: DetailView; id: string; state: MstarDashboardViewState } | null
-  onBack?: () => void
+  issueTrend?: IssueFlowSeries | null
+  runtimeOffset: number
+  runtimePageSize: number
+  onRuntimeOffsetChange?: (offset: number) => void
   /** Open one record from its destination's list (the shell owns the open record). */
   onOpen?: (view: DetailView, id: string) => void
-  /** A project detail's scoped Issues read. */
-  projectIssues?: MstarDashboardViewState
 }): React.ReactElement {
   const shared = { state: props.state, locale: props.locale }
   const open = props.onOpen
@@ -376,14 +486,29 @@ function DestinationBody(props: {
           {...(props.issueQuery === undefined ? {} : { query: props.issueQuery })}
           {...(props.onIssueQueryChange === undefined ? {} : { onQueryChange: props.onIssueQueryChange })}
           {...(open === undefined ? {} : { onOpen: (id: string) => open('issue-detail', id) })}
+          trend={props.issueTrend ?? null}
         />
       )
-    case 'workflows':
-      return <WorkflowsDestination {...shared} {...(open === undefined ? {} : { onOpen: (id: string) => open('workflow-detail', id) })} />
-    case 'iterations':
-      return <IterationsDestination {...shared} {...(open === undefined ? {} : { onOpen: (id: string) => open('iteration-detail', id) })} />
     case 'projects':
       return <ProjectsDestination {...shared} {...(open === undefined ? {} : { onOpen: (id: string) => open('project-detail', id) })} />
+    case 'runtime':
+      return (
+        <div data-ms-destination-body="runtime">
+          {props.browser === null ? (
+            <RuntimeDestination
+              {...shared}
+              offset={props.runtimeOffset}
+              pageSize={props.runtimePageSize}
+              onOffsetChange={(offset) => props.onRuntimeOffsetChange?.(offset)}
+              {...(open === undefined ? {} : { onOpen: (id: string) => open('workflow-detail', id) })}
+            />
+          ) : props.browser === 'workflows' ? (
+            <WorkflowsDestination {...shared} {...(open === undefined ? {} : { onOpen: (id: string) => open('workflow-detail', id) })} />
+          ) : (
+            <IterationsDestination {...shared} {...(open === undefined ? {} : { onOpen: (id: string) => open('iteration-detail', id) })} />
+          )}
+        </div>
+      )
   }
 }
 
@@ -522,22 +647,31 @@ export function detailReadTarget(
 }
 
 /**
- * The view a destination reads. `iterations` reads its own list — the delivery
- * read is gated on a bound workflow, and a destination must answer for an
- * unbound (or fresh) session too.
+ * The view the active destination reads. A Runtime browser reads its own list —
+ * the graph is the destination's page when no browser is selected — and `focus`
+ * reads nothing of its own (its members come from the `overview` read).
  */
-export function destinationReadView(destination: PanelDestination): string | null {
-  return destination === 'focus' ? null : destination
+export function destinationReadView(destination: PanelDestination, browser: RuntimeBrowser | null): string | null {
+  if (destination === 'focus') return null
+  return destination === 'runtime' ? (browser ?? 'runtime') : destination
 }
 
 /**
  * The parameters a destination's read carries. Always EXPLICIT: the engine's
- * default page is 50 rows, and a destination with no pager would silently drop
+ * default page is 50 rows, and a view with no pager would silently drop
  * everything past that. `iterations` asks for the documented ceiling (200) and
- * the adapter discloses any truncation from the DTO's own `total`.
+ * the adapter discloses any truncation from the DTO's own `total`; `runtime` is
+ * paged by offset and states its own page size.
  */
-export function destinationReadParams(destination: PanelDestination): Record<string, string> {
-  return destination === 'iterations' ? { limit: '200' } : {}
+export function destinationReadParams(
+  destination: PanelDestination,
+  browser: RuntimeBrowser | null,
+  runtimeOffset = 0,
+): Record<string, string> {
+  const view = destinationReadView(destination, browser)
+  if (view === 'iterations') return { limit: '200' }
+  if (view === 'runtime') return { limit: String(RUNTIME_PAGE_SIZE), offset: String(runtimeOffset) }
+  return {}
 }
 
 /** The product locale, read from the host's own locale face (uSES-safe). */
@@ -818,17 +952,17 @@ function useMilestoneWrites(seats: {
 }
 
 /**
- * One seat's body: the digest read, the two per-view reads, the adapter and the
+ * One seat's body: the digest read, the per-view reads, the adapter and the
  * shell. `visible` is the seat's own gate (a collapsed sidebar column renders
- * nothing; the main panel is always visible).
+ * nothing).
  */
 export type PanelSeatProps = {
-  /** The seat's visibility gate (`useTabInfo().tab.visible` for the sidebar; always true for the main panel). */
   visible: boolean
-  /** The active destination, owned by the seat (entry store or component state). */
   destination: PanelDestination
+  browser?: RuntimeBrowser | null
   /** Destination selection, owned by the seat's own state. */
   onSelect: (destination: string) => void
+  onBrowse?: (browser: RuntimeBrowser | null) => void
   /** The seat's typed translate face. */
   t: TranslateNS<'mstar-panel'>
   sessionId?: SessionId
@@ -840,7 +974,7 @@ export type PanelSeatProps = {
 }
 
 export function PanelSeat(props: PanelSeatProps): React.ReactElement | null {
-  const { t, visible, destination, onSelect, useSessions, sessionId, picker, panelSnapshot, localeFace, themeFace } = props
+  const { t, visible, destination, browser = null, onSelect, onBrowse, useSessions, sessionId, picker, panelSnapshot, localeFace, themeFace } = props
   const cwd = sessionCwd(useSessions, sessionId)
   const wireSession = sessionId === undefined ? null : String(sessionId)
   const locale = useProductLocale(localeFace)
@@ -872,10 +1006,9 @@ export function PanelSeat(props: PanelSeatProps): React.ReactElement | null {
     view: snapshot !== null && workflow.state === 'read' && workflow.data !== null ? 'iterations' : null,
     params: { limit: '200' },
   })
-  // The ACTIVE destination's own view: one read, only while it is shown. The
-  // Iterations destination reuses the delivery read above — one request, not two.
-  // Focus reads the shared `overview` view once: its three project panels are
-  // members of that one read, never three calls (contract C3).
+  // see packages/cli/web/main.tsx - the ACTIVE destination's own read, one per
+  // shown view. Focus reads the shared `overview` view once: its project panels
+  // are members of that one read, never three calls.
   const [issueQueryState, setIssueQueryState] = React.useState<IssueQuery>(() => parseIssueQuery(''))
   const [milestoneDrafts] = React.useState(() => createMilestoneDraftStore())
   // The screen's query IS the read's filter set: the shared serializer produces
@@ -884,19 +1017,34 @@ export function PanelSeat(props: PanelSeatProps): React.ReactElement | null {
     () => Object.fromEntries(new URLSearchParams(serializeIssueQuery(issueQueryState)).entries()),
     [issueQueryState],
   )
+  // see packages/cli/web/main.tsx - the panel takes the effective query's
+  // project and no other filter key: the flow endpoint scopes by `project` alone.
+  const trendProject = issueQueryState.filters.project === '' ? null : issueQueryState.filters.project
+  const [runtimePage, setRuntimePage] = React.useState<{ key: string; offset: number }>({ key: '', offset: 0 })
+  const runtimePageKey = `${destination}\u0000${browser === null ? 'graph' : browser}`
+  const runtimeOffset = runtimePage.key === runtimePageKey ? runtimePage.offset : 0
+  const destinationParams = React.useMemo(
+    () =>
+      destinationReadView(destination, browser) === 'issues'
+        ? issueParams
+        : destinationReadParams(destination, browser, runtimeOffset),
+    [destination, browser, issueParams, runtimeOffset],
+  )
   const destinationView = useMstarDashboardView({
     client: panelSnapshot,
     sessionId: wireSession,
     cwd,
-    // `iterations` reads its OWN list: the delivery read is gated on a bound
-    // workflow (it needs one), so reusing it left the destination waiting forever
-    // for an unbound or fresh session.
-    view: snapshot === null ? null : destinationReadView(destination),
-    ...(destination === 'issues'
-      ? { params: issueParams }
-      : destination === 'iterations' ? { params: destinationReadParams(destination) } : {}),
+    view: destinationReadView(destination, browser),
+    ...(Object.keys(destinationParams).length === 0 ? {} : { params: destinationParams }),
   })
   const destinationRead = destinationView.state
+  const issueFlowView = useMstarDashboardView({
+    client: panelSnapshot,
+    sessionId: wireSession,
+    cwd,
+    view: destination === 'issues' ? 'issue-flow' : null,
+    ...(trendProject === null ? {} : { params: { project: trendProject } }),
+  })
   // Focus's three project panels are members of ONE `overview` read, and that
   // read answers `not-applicable` for milestones/iteration with no `project`
   // filter — so the seat resolves the scope from the catalog project list first.
@@ -964,7 +1112,10 @@ export function PanelSeat(props: PanelSeatProps): React.ReactElement | null {
   }, [detail, walkNonce])
   React.useEffect(() => {
     if (detail === null || detail.view !== 'project-detail') return
-    setWalk((current) => assignableWalkStep(current, assignableView.state))
+    // see packages/cli/web/issues-data.ts - `readAssignableIssues` refuses on a gap: the
+    // picker offers collaboration rows, so an incomplete observation ends the walk as a
+    // stated refusal rather than as an offer list.
+    setWalk((current) => assignableWalkStep(current, refusalState(assignableView.state)))
   }, [assignableView.state, detail])
   const restartAssignableWalk = () => {
     setWalkNonce((nonce) => nonce + 1)
@@ -1018,6 +1169,7 @@ export function PanelSeat(props: PanelSeatProps): React.ReactElement | null {
     workflowView.reload()
     iterationsView.reload()
     destinationView.reload()
+    issueFlowView.reload()
     focusProjectsView.reload()
     focusOverviewView.reload()
     // A new commit is a new key; the first mount is not a commit.
@@ -1025,39 +1177,45 @@ export function PanelSeat(props: PanelSeatProps): React.ReactElement | null {
 
   // Every hook runs before the early returns (hooks rule).
   if (!visible) return null
-  if (digest.kind === 'waiting') {
-    return (
-      <StateFrame scheme={scheme} panel="waiting">
-        <div className={css.state}>
-          <p data-mstar-empty="waiting">{t('empty.waiting')}</p>
-        </div>
-      </StateFrame>
-    )
-  }
-  if (digest.kind === 'no-harness') {
-    return (
-      <StateFrame scheme={scheme} panel="no-harness" reason="no-harness">
-        <NoHarness t={t} locale={locale} />
-      </StateFrame>
-    )
-  }
-  if (digest.kind === 'unavailable') {
-    return (
-      <StateFrame scheme={scheme} panel="unavailable" reason={digest.reason}>
-        <div className={css.state}>
-          <Notice reason={t(failureKey(digest.reason))} lead={t('state.failure.heading')} tone="warning" />
-        </div>
-      </StateFrame>
-    )
-  }
-  if (snapshot === null) {
-    return (
-      <StateFrame scheme={scheme} panel="loading">
-        <div className={css.state}>
-          <p data-mstar-empty="loading">{t('empty.loading')}</p>
-        </div>
-      </StateFrame>
-    )
+  // see packages/cli/web/main.tsx - the digest gates Focus alone: it is the one
+  // destination whose subject IS the bound workflow. Overview, Issues, Projects
+  // and Runtime read the store directly, so a missing, failed or unbound digest
+  // must not take them down with it.
+  if (destination === 'focus') {
+    if (digest.kind === 'waiting') {
+      return (
+        <StateFrame scheme={scheme} panel="waiting">
+          <div className={css.state}>
+            <p data-mstar-empty="waiting">{t('empty.waiting')}</p>
+          </div>
+        </StateFrame>
+      )
+    }
+    if (digest.kind === 'no-harness') {
+      return (
+        <StateFrame scheme={scheme} panel="no-harness" reason="no-harness">
+          <NoHarness t={t} locale={locale} />
+        </StateFrame>
+      )
+    }
+    if (digest.kind === 'unavailable') {
+      return (
+        <StateFrame scheme={scheme} panel="unavailable" reason={digest.reason}>
+          <div className={css.state}>
+            <Notice reason={t(failureKey(digest.reason))} lead={t('state.failure.heading')} tone="warning" />
+          </div>
+        </StateFrame>
+      )
+    }
+    if (snapshot === null) {
+      return (
+        <StateFrame scheme={scheme} panel="loading">
+          <div className={css.state}>
+            <p data-mstar-empty="loading">{t('empty.loading')}</p>
+          </div>
+        </StateFrame>
+      )
+    }
   }
 
   const pickLine = pick.state === 'idle'
@@ -1079,7 +1237,14 @@ export function PanelSeat(props: PanelSeatProps): React.ReactElement | null {
       delivery={deliveryFromView(iterationsView.state, planIds)}
       overview={focusOverview.member}
       {...(focusOverview.phase === 'loading' ? { overviewPhase: focusOverview.phase } : {})}
-      reads={{ [destination]: destinationRead }}
+      body={destinationRead}
+      browser={browser}
+      {...(onBrowse === undefined ? {} : { onBrowse })}
+      issueTrend={issueFlowSeriesOf(issueFlowView.state)}
+      runtimeOffset={runtimeOffset}
+      {...(destination === 'runtime' && browser === null
+        ? { onRuntimeOffsetChange: (offset: number) => setRuntimePage({ key: runtimePageKey, offset }) }
+        : {})}
       issueQuery={issueQueryState}
       onIssueQueryChange={setIssueQueryState}
       detail={detail === null ? null : { ...detail, state: detailView.state }}

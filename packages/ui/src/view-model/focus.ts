@@ -150,9 +150,10 @@ export function focusOverviewModel(input: FocusOverviewInput, phase: "loading" |
       {
         state: "read",
         data: {
+          projectId: null,
           residuals: member as OverviewDTO["residuals"],
           milestones: member as OverviewDTO["milestones"],
-          workflows: member as OverviewDTO["workflows"],
+          projects: member as OverviewDTO["projects"],
           issueFlow: member as OverviewDTO["issueFlow"],
         } as OverviewDTO,
       },

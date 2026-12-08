@@ -1,4 +1,3 @@
-/** see packages/cli/web/route.ts - The URL contract (compass D27) — one grammar for the dashboard and for any link the product emits. It extends the hash grammar the Preact dashboard already shipped rather than inventing a second one: plural destination segments, singular detail segments with an id, and a query string that belongs to the filters. Three rules carry the semantics, and each is a decision rather than a parsing detail: - **`#roadmap` is removed, not aliased.** The roadmap domain is retired; an alias would keep a dead vocabulary alive. The route is absent from the model, so unrecognised input — including it — lands on `#overview`. - **The query string belongs to the filters.** The screens never see a URL, so this module is where the filter keys are read and written; it delegates to the shared `parseIssueQuery` / `issueQuery` pair rather than re-deriving keys, and the round-trip is therefore the same one the panel uses. - **One authority per page.** A project feature page scopes the API call with `project=<id>`; a `project` key in the address bar would scope it twice, so it is dropped on the way in. */
 import {
   DEFAULT_PROJECT_FEATURE,
   PROJECT_FEATURES,
@@ -11,9 +10,19 @@ import {
 // caller of the route model does not have to reach into the screen layer for it.
 export { DEFAULT_PROJECT_FEATURE, PROJECT_FEATURES, type ProjectFeature };
 
-/** The four list destinations, in navigation order. */
-export const LIST_DESTINATIONS = ["issues", "workflows", "iterations", "projects"] as const;
-export type ListDestination = (typeof LIST_DESTINATIONS)[number];
+/** The four primary destinations, in navigation order. */
+export const PRIMARY_DESTINATIONS = ["overview", "issues", "projects", "runtime"] as const;
+export type PrimaryDestination = (typeof PRIMARY_DESTINATIONS)[number];
+
+/**
+ * The two list browsers nested under Runtime, in navigation order.
+ *
+ * They are the lists the Runtime destination owns: the execution graph is what the
+ * screen shows first, and the stored workflow and iteration records are its drilldowns.
+ * They are not primary destinations, so they have no navigation entry of their own.
+ */
+export const RUNTIME_BROWSERS = ["workflows", "iterations"] as const;
+export type RuntimeBrowser = (typeof RUNTIME_BROWSERS)[number];
 
 /** A destination and the query string it arrived with. */
 export type Address = { readonly route: Route; readonly query: string };
@@ -21,7 +30,9 @@ export type Address = { readonly route: Route; readonly query: string };
 /** One addressable route. The union is the contract: a route not here cannot be emitted. */
 export type Route =
   | { name: "overview" }
-  | { name: ListDestination }
+  | { name: "issues" }
+  | { name: "projects" }
+  | { name: "runtime"; browser: RuntimeBrowser | null }
   | { name: "issue"; id: string }
   | { name: "workflow"; id: string }
   | { name: "iteration"; id: string }
@@ -30,12 +41,14 @@ export type Route =
 /** The landing route: `#`, `#/` and anything unrecognised. */
 export const OVERVIEW: Route = { name: "overview" };
 
-/** Detail segment → the destination it belongs to. Singular in, plural out. */
+/** The Runtime graph itself: the destination's first screen, and the browsers' parent. */
+export const RUNTIME: Route = { name: "runtime", browser: null };
+
 const DETAIL_PARENT = {
-  issue: "issues",
-  workflow: "workflows",
-  iteration: "iterations",
-} as const;
+  issue: { name: "issues" },
+  workflow: { name: "runtime", browser: "workflows" },
+  iteration: { name: "runtime", browser: "iterations" },
+} as const satisfies Record<string, Route>;
 
 type DetailSegment = keyof typeof DETAIL_PARENT;
 
@@ -43,8 +56,18 @@ function isDetailSegment(value: string): value is DetailSegment {
   return value === "issue" || value === "workflow" || value === "iteration";
 }
 
-function isListDestination(value: string): value is ListDestination {
-  return (LIST_DESTINATIONS as readonly string[]).includes(value);
+/**
+ * Whether a route names a single record.
+ *
+ * The record routes are the only ones with a Back that steps out to the page that
+ * linked them; every other route is a page a record can be opened from and return to.
+ */
+export function isDetailRoute(route: Route): boolean {
+  return isDetailSegment(route.name);
+}
+
+function isRuntimeBrowser(value: string): value is RuntimeBrowser {
+  return (RUNTIME_BROWSERS as readonly string[]).includes(value);
 }
 
 function isProjectFeature(value: string): value is ProjectFeature {
@@ -100,7 +123,12 @@ function parseSegments(segments: readonly string[]): Route {
   if (first === undefined) return OVERVIEW;
 
   if (first === "overview") return OVERVIEW;
-  if (isListDestination(first)) return { name: first };
+  if (first === "issues" || first === "projects") return { name: first };
+
+  if (first === "runtime") {
+    const second = segments[1];
+    return second !== undefined && isRuntimeBrowser(second) ? { name: "runtime", browser: second } : RUNTIME;
+  }
 
   if (first === "project") {
     const rawId = segments[1];
@@ -135,6 +163,8 @@ export function routeHash(route: Route, query = ""): string {
     switch (route.name) {
       case "overview":
         return "#overview";
+      case "runtime":
+        return route.browser === null ? "#runtime" : `#runtime/${route.browser}`;
       case "issue":
       case "workflow":
       case "iteration":
@@ -186,6 +216,50 @@ export function initialAddress(hash: string, search: string): Address {
   return { route: address.route, query: params.toString() };
 }
 
+const PROJECT_SCOPED: ReadonlySet<Route["name"]> = new Set<Route["name"]>(["overview", "issues"]);
+
+/**
+ * The project one address scopes its destination to, or `null` for the all-project read.
+ *
+ * `null` is the whole store, never "the first project": the Overview is the page that
+ * answers before a project is chosen, and promoting one would make its counts a claim
+ * about a project the reader never picked.
+ *
+ * Only a destination that renders a project-scoped page takes a key at all — `overview`
+ * and `issues`. `#issue/<id>` carries one too, but as the trace of the page the record was
+ * opened from rather than as a page the reader is looking at, so it answers `null` here.
+ */
+export function addressProject(address: Address): string | null {
+  if (!PROJECT_SCOPED.has(address.route.name)) return null;
+  const project = parseIssueQuery(address.query).filters.project;
+  return project === "" ? null : project;
+}
+
+/**
+ * Where the header's project selector sends the reader from one address.
+ *
+ * A scope-carrying destination stays where the reader is and takes the new scope, so the
+ * Overview can answer for one project as well as for all of them; every other page hands
+ * the scope to the issue list, the destination that filters by it. Clearing the selection
+ * removes the key rather than writing an empty one, so the address keeps only what the
+ * reader chose.
+ */
+export function selectProject(address: Address, projectId: string | null): Address {
+  if (!PROJECT_SCOPED.has(address.route.name)) {
+    return {
+      route: { name: "issues" },
+      query: projectId === null ? "" : `project=${encodeURIComponent(projectId)}`,
+    };
+  }
+  const params = new URLSearchParams(address.query);
+  if (projectId === null) params.delete("project");
+  else params.set("project", projectId);
+  // see docs/specs/architecture/store-authority.md - a page index counted the leaving scope's rows, so a fresh
+  // scope drops it; every other filter describes the reader's question and survives.
+  if (parseIssueQuery(address.query).filters.project !== (projectId ?? "")) params.delete("offset");
+  return { route: address.route, query: params.toString() };
+}
+
 /**
  * The address one step out, or `null` at the landing destination.
  *
@@ -199,14 +273,27 @@ export function parentAddress(address: Address): Address | null {
 }
 
 /**
- * Where a detail opened *inside a project* returns to.
+ * Where a detail returns: the browser it was opened from, or its address parent.
  *
- * A record opened from `#project/<id>/issues` navigates to `#issue/<id>`, which drops
- * the project from the route — so the breadcrumb and Escape landed on the store-wide
- * list and the project was lost. The `project` filter the page scoped the list with is
- * the only surviving trace, so it names the way back.
+ * A record can be opened from more than the list that owns it — the Runtime graph
+ * links its workflows, the Overview card links the active one, an iteration's page
+ * links the workflow running it. All of those are the *same* record address, so the
+ * route alone cannot say which page the reader came from; the caller passes the route
+ * of the entry it navigated away from (`origin`), and that is where Back goes.
+ *
+ * Three cases, in order:
+ *
+ *  1. a `project` filter in the query — a record opened inside a project returns to that
+ *     project's Issues feature, which is the only surviving trace of the page it was
+ *     opened from (`#issue/<id>` drops the project from the route);
+ *  2. a recorded browser origin — the page that linked the record. Only a route that is
+ *     not itself a record qualifies (`isDetailRoute`), so a record never becomes another
+ *     record's, or its own, return target; an accepted origin can never equal this record,
+ *     which rules out a bounce between two linked records;
+ *  3. the static parent — the browser that owns the record — for a reload, a hand-typed
+ *     hash, a record opened from another record, or a link from outside the product.
  */
-export function detailReturnTarget(address: Address): Address | null {
+export function detailReturnTarget(address: Address, origin?: Route | null): Address | null {
   const project = parseIssueQuery(address.query).filters.project;
   if (project !== "") {
     const params = new URLSearchParams(address.query);
@@ -217,23 +304,48 @@ export function detailReturnTarget(address: Address): Address | null {
       query,
     };
   }
+  if (
+    origin !== undefined &&
+    origin !== null &&
+    !isDetailRoute(origin) &&
+    routeHash(origin) !== routeHash(address.route)
+  ) {
+    return { route: origin, query: address.query };
+  }
   return parentAddress(address);
+}
+
+/**
+ * The origin a forward navigation records, or `null`.
+ *
+ * The history entry's origin is what lets Back return to the page that linked a record.
+ * Only a record opened from a page that is not itself a record records one: a record
+ * opened from another record records nothing, so Back from it steps out one level to the
+ * browser that owns it instead of bouncing between the two records. `detailReturnTarget`
+ * applies the same rule when it reads the origin back.
+ */
+export function recordedOrigin(next: Route, current: Route): Route | null {
+  return isDetailRoute(next) && !isDetailRoute(current) ? current : null;
 }
 
 /**
  * What Escape does at one address.
  *
- * It means "one step out", which exists only on a detail — the four routes that name
- * a single record or a project's feature. On a list or the landing destination there
- * is nothing to step out of, and the key must do nothing: in a search box the
- * reader's intent is to clear the input, and navigating away discarded the filters
- * they were typing.
+ * It means "one step out", which exists only on a detail — the routes that name a single
+ * record or a project's feature. On a destination, a browser or the landing page there is
+ * nothing to step out of, and the key must do nothing: in a search box the reader's intent
+ * is to clear the input, and navigating away discarded the filters they were typing.
+ *
+ * On a detail it is the same move the breadcrumb makes, through the same function: two
+ * controls that answer "one step out" from the same page must not disagree about where
+ * that is.
  */
-export function escapeTarget(address: Address): Address | null {
+export function escapeTarget(address: Address, origin?: Route | null): Address | null {
   switch (address.route.name) {
     case "issue":
     case "workflow":
     case "iteration":
+      return detailReturnTarget(address, origin);
     case "project":
       return parentAddress(address);
     default:
@@ -247,12 +359,14 @@ export function routeFilters(address: Address): IssueQuery {
 }
 
 /**
- * The parent a detail returns to — Escape and the breadcrumb — or `null` at the
+ * The parent a record returns to — Escape and the breadcrumb — or `null` at the
  * landing destination.
  *
- * A project feature goes back to the project's default feature before leaving
- * the project, so leaving is always one step further out rather than one step
- * sideways.
+ * The static fallback of `detailReturnTarget`: a workflow and an iteration are owned by
+ * the browser nested under Runtime, so that is where a record with no recorded origin
+ * returns. The Runtime graph itself returns to the landing destination. A project
+ * feature goes back to the project's default feature before leaving the project, so
+ * leaving is always one step further out rather than one step sideways.
  */
 export function parentOf(route: Route): Route | null {
   switch (route.name) {
@@ -261,7 +375,9 @@ export function parentOf(route: Route): Route | null {
     case "issue":
     case "workflow":
     case "iteration":
-      return { name: DETAIL_PARENT[route.name] };
+      return DETAIL_PARENT[route.name];
+    case "runtime":
+      return route.browser === null ? OVERVIEW : RUNTIME;
     case "project":
       return route.feature === DEFAULT_PROJECT_FEATURE
         ? { name: "projects" }

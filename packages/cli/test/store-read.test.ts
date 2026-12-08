@@ -462,21 +462,54 @@ describe("dashboard views over a real store", () => {
     const { context } = await workspace("as-of-");
     await seedIssue(context, "as-of row", "low");
     const realOpen = storeDb.openStore;
-    const spy = spyOn(storeDb, "openStore").mockImplementation(async (ctx, mode) => {
-      if (mode === "read") await new Promise((resolve) => setTimeout(resolve, 40));
-      return realOpen(ctx, mode);
+    const realOpenCollaboration = storeDb.openCollaborationStore;
+    const pause = () => new Promise((resolve) => setTimeout(resolve, 40));
+
+    let collaborationOpenedAt: string | null = null;
+    let collaborationOpens = 0;
+    const collaborationSpy = spyOn(storeDb, "openCollaborationStore").mockImplementation(async (ctx, mode, expected) => {
+      await pause();
+      const handle = await realOpenCollaboration(ctx, mode, expected);
+      collaborationOpens += 1;
+      collaborationOpenedAt = new Date().toISOString();
+      return handle;
     });
-    let envelope;
-    const startedAt = Date.parse(new Date().toISOString());
+    let overview;
     try {
-      envelope = await readDashboardView({ context, view: "overview" });
+      overview = await readDashboardView({ context, view: "overview" });
     } finally {
-      spy.mockRestore();
+      collaborationSpy.mockRestore();
     }
-    const collaborationAsOf = Date.parse(envelope.collaboration!.asOf!);
-    const executionAsOf = Date.parse(envelope.execution!.asOf as string);
-    expect(collaborationAsOf - startedAt).toBeGreaterThanOrEqual(30);
-    expect(executionAsOf).toBeGreaterThanOrEqual(collaborationAsOf);
+    // see docs/specs/architecture/store-authority.md - `overview` is a collaboration-only aggregate: it opens no
+    // execution store, so this read publishes no execution observation.
+    expect(overview.execution).toBeNull();
+    expect(collaborationOpens).toBe(1);
+    const collaborationAsOf = Date.parse(overview.collaboration!.asOf!);
+    expect(Number.isNaN(collaborationAsOf)).toBe(false);
+    expect(collaborationAsOf).toBeGreaterThanOrEqual(Date.parse(collaborationOpenedAt!));
+
+    // see docs/specs/architecture/store-authority.md - `runtime` is the execution-only display read, so it proves the
+    // same property on the source the Overview does not open.
+    let executionOpenedAt: string | null = null;
+    let executionOpens = 0;
+    const executionSpy = spyOn(storeDb, "openStore").mockImplementation(async (ctx, mode, options) => {
+      await pause();
+      const handle = await realOpen(ctx, mode, options);
+      executionOpens += 1;
+      executionOpenedAt = new Date().toISOString();
+      return handle;
+    });
+    let runtime;
+    try {
+      runtime = await readDashboardView({ context, view: "runtime" });
+    } finally {
+      executionSpy.mockRestore();
+    }
+    expect(runtime.collaboration).toBeNull();
+    expect(executionOpens).toBe(1);
+    const executionAsOf = Date.parse(runtime.execution!.asOf as string);
+    expect(Number.isNaN(executionAsOf)).toBe(false);
+    expect(executionAsOf).toBeGreaterThanOrEqual(Date.parse(executionOpenedAt!));
   });
 });
 test("dashboard issue-detail accepts the project a remote native record needs", () => {

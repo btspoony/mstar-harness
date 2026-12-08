@@ -4,7 +4,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createElement } from "react";
 import { LocaleProvider } from "@mstar-harness/ui";
 
-import { ProjectDetailDestination } from "./main";
+import { ProjectDetailDestination, severityIssueQuery, visibleFooterFacts } from "./main";
+import { routeHash } from "./route";
+import type { Address } from "./route";
 
 const PROJECTS = {
   kind: "ready" as const,
@@ -63,5 +65,36 @@ describe("the dashboard project page renders", () => {
       ),
     );
     expect(html).toBe("");
+  });
+});
+
+describe("the Overview's scope reaches its links and the footer", () => {
+  test("a severity count opens that project's issues when the Overview is scoped", () => {
+    const scoped: Address = { route: { name: "overview" }, query: "project=engine" };
+    expect(severityIssueQuery(scoped, "high")).toEqual({
+      filters: { project: "engine", disposition: "open", kind: "", severity: "high", q: "" },
+      offset: 0,
+    });
+  });
+
+  test("a store-wide Overview opens every project's issues, keeping the severity", () => {
+    const whole: Address = { route: { name: "overview" }, query: "" };
+    const query = severityIssueQuery(whole, "low");
+    expect(query.filters.project).toBe("");
+    expect(query.filters.severity).toBe("low");
+  });
+
+  test("reported footer facts stand only under the address that produced them", () => {
+    // see docs/specs/architecture/store-authority.md - a single-project store answers the all-project Overview
+    // and that project's with the same count and revision, so the route alone cannot tell the two reads apart.
+    const whole: Address = { route: { name: "overview" }, query: "" };
+    const scoped: Address = { route: { name: "overview" }, query: "project=engine" };
+    expect(routeHash(whole.route)).toBe(routeHash(scoped.route));
+    const reported = { factsKey: routeHash(whole.route, whole.query), facts: { openIssues: 3, revision: 9 } };
+    expect(visibleFooterFacts(reported, routeHash(whole.route, whole.query))).toEqual({ openIssues: 3, revision: 9 });
+    expect(visibleFooterFacts(reported, routeHash(scoped.route, scoped.query))).toEqual({
+      openIssues: null,
+      revision: null,
+    });
   });
 });

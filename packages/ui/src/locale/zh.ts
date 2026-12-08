@@ -82,10 +82,13 @@ export const zh: Copy = {
     screenSubtitle: (scope: string, open: number, clock: string | null) =>
       `${scope} · ${open} 项未关闭${clock === null ? "" : ` · ${clock}`}`,
     pageTitle: "总览",
-    workflowsHeading: "进行中的工作流",
-    workflowsMore: (n: number) => `另有 ${n} 个在运行`,
-    workflowsTruncated: (shown: number, total: number) => `显示 ${shown} / ${total}`,
-    plansProgress: (done, total) => `${done}/${total} 个计划`,
+    projectsHeading: "项目",
+    projectsMeta: (total) =>
+      `${total} 个项目 · 本次读取的协作范围`,
+    projectsTruncated: (shown, total) => `显示 ${shown} / ${total} 个项目`,
+    projectOpenIssues: (open) => `${open} 项未关闭`,
+    noDescription: "—",
+    noLifecycle: "无生命周期",
     trendHeading: "问题走势",
     trendRange: (from, to) => `${from} → ${to}`,
     trendChartTitle: (from, to) => `捕获与退役累计走势，${from} 至 ${to}`,
@@ -96,23 +99,17 @@ export const zh: Copy = {
       undated === 0
         ? `有日期历史收在 ${datedOpen} 项未关闭。`
         : `有日期历史收在 ${datedOpen} 项未关闭；${undated} 个事件没有记录日期。`,
-      flowDate: "日期",
-      flowCaptured: "新增",
-      flowRetired: "消退",
-      flowOpen: "未决差值",
-      flowOrigin: "来源",
-    planColumns: { plan: "计划", title: "标题", status: "状态", progress: "进度", done: "完成" },
-    workflowMeta: (plans, status) => `${plans} 个计划 · ${status}`,
-    plansLabel: () => "个计划",
-    planTableCaption: "该工作流下的计划",
-    planStatusAbsent: "状态未记录",
-    planProgressAbsent: "没有记录进度。",
-    typeLabel: "类型",
-    openWorkflow: "打开工作流",
-    branchBase: "基线",
-    branchSource: "来源",
-    branchTarget: "目标",
-    dash: "—",
+    /**
+     * see packages/ui/src/components/IssueFlowTable.tsx（表头单元格）与
+     * packages/ui/src/view-model/overview.ts（`flowModel`）— 原型 `.mini-table` 表头的短
+     * 形式；该表打印的正是上方曲线所画的同一组累计列，所以「累计」的限定留在图例里，
+     * 不在五个表头上重复。
+     */
+    flowDate: "日期",
+    flowCaptured: "捕获",
+    flowRetired: "退役",
+    flowOpen: "未解决差额",
+    flowOrigin: "来源",
     residualsHeading: "未关闭的遗留项",
     residualsTotal: () => "按严重度",
     residualsScope: "全部项目",
@@ -169,6 +166,26 @@ export const zh: Copy = {
     deliveryNoIteration: "无迭代",
     deliveryUnknownStep: "迭代 · 未记录交付步骤",
     enforcementLabel: (flag) => `强制执行：${flag}`,
+  },
+
+  runtime: {
+    pageTitle: "运行时",
+    totalMeta: (n) => `${n} 个工作流`,
+    readAt: (clock) => `读取于 ${clock}`,
+    plansLabel: () => "个计划",
+    typeLabel: "类型",
+    openWorkflow: "打开工作流",
+    branchBase: "基线",
+    branchWork: "工作分支",
+    branchTarget: "目标",
+    planColumns: { plan: "计划", status: "状态", progress: "进度", done: "完成" },
+    planTableCaption: "该工作流下的计划",
+    planStatusAbsent: "状态未记录",
+    planProgressAbsent: "没有记录进度。",
+    dash: "—",
+    truncated: (shown, total) => `显示 ${shown} / ${total}`,
+    registryNote: (terminal) => `${terminal} 个已终止工作流不在活动注册表中`,
+    adoptedNote: (adopted) => `${adopted} 个已终止工作流已纳入注册表`,
   },
 
   issues: {

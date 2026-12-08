@@ -7,7 +7,8 @@
  * the event log is deleted rather than hidden. What it must prove now:
  *
  * 1. `Focus` is the LANDING view and renders the IA §3.2 facts in order;
- * 2. the five product destinations are reachable from the shared nav;
+ * 2. the four product destinations are reachable from the shared nav, with the two
+ *    list browsers nested under Runtime (see `packages/cli/web/route.ts`);
  * 3. no event-log section and no meta dock/freshness/digest survives anywhere
  *    in the shell;
  * 4. `Focus` renders none of the project-scoped set (no residuals, no
@@ -34,7 +35,14 @@ import { bindUseSessions, gatewayOk, SESSION, settleRender, stubGateway, visible
 import { en, NS, zh } from '../src/client/panel/locale.ts'
 import { MstarPanelSnapshotClient } from '../src/client/panel/panel-snapshot-client.ts'
 import { PanelView } from '../src/client/panel/PanelView.tsx'
-import { PANEL_DESTINATIONS, PanelShell, productLocale } from '../src/client/panel/panel-shell.tsx'
+import {
+  assignableWalkStep,
+  initialAssignableWalk,
+  PANEL_DESTINATIONS,
+  PanelShell,
+  productLocale,
+} from '../src/client/panel/panel-shell.tsx'
+import { refusalState, requiredCollaborationRefusal } from '../src/client/panel/read-envelope.ts'
 import type { PanelSnapshot } from '../src/panel/panel-snapshot.ts'
 
 type LocaleClientExports = typeof import('@deepseek-ai/dsh-client-locale/client')
@@ -103,8 +111,9 @@ function shell(
   )
 }
 
+type ReadId = (typeof PANEL_DESTINATIONS)[number] | 'workflows' | 'iterations'
 /** The per-view payload of one destination (the smallest shape its screen reads). */
-function destinationRead(id: (typeof PANEL_DESTINATIONS)[number]): unknown {
+function destinationRead(id: ReadId): unknown {
   const envelope = (data: unknown) => ({
     kind: 'ok',
     envelope: {
@@ -115,10 +124,10 @@ function destinationRead(id: (typeof PANEL_DESTINATIONS)[number]): unknown {
   switch (id) {
     case 'overview':
       return envelope({
-        workflows: { state: 'read', data: { items: [], total: 0 } },
+        projectId: null,
+        projects: { state: 'read', data: { items: [], total: 0 } },
         residuals: { state: 'read', data: { open: 0, bySeverity: { critical: 0, high: 0, medium: 0, low: 0, nit: 0 } } },
         milestones: { state: 'not-applicable', reason: 'no project' },
-        latestIteration: { state: 'read', data: null },
         issueFlow: { state: 'read', data: { buckets: [], unknownCaptureDates: 0, unknownClosureDates: 0, currentOpen: 0, incompleteHistory: false } },
       })
     case 'issues':
@@ -129,11 +138,12 @@ function destinationRead(id: (typeof PANEL_DESTINATIONS)[number]): unknown {
       return envelope({ items: [], total: 0, attribution: 'absent' })
     case 'projects':
       return envelope({ items: [], total: 0 })
+    case 'runtime':
+      return envelope({ items: [], total: 0, terminalUnregistered: [], terminalAdoptions: [] })
   }
 }
 
-/** Render the shell for one destination with its read answered. */
-function shellWith(snap: PanelSnapshot, id: (typeof PANEL_DESTINATIONS)[number]): string {
+function shellWith(snap: PanelSnapshot, id: ReadId): string {
   return renderToStaticMarkup(
     createElement(PanelShell, {
       snapshot: snap,
@@ -143,7 +153,23 @@ function shellWith(snap: PanelSnapshot, id: (typeof PANEL_DESTINATIONS)[number])
       navLabel: 'Morning Star Workflow',
       onSelect: () => {},
       select: null,
-      reads: { [id]: destinationRead(id) as never },
+      body: destinationRead(id) as never,
+    } as never),
+  )
+}
+
+function shellBrowsing(snap: PanelSnapshot, browser: 'workflows' | 'iterations'): string {
+  return renderToStaticMarkup(
+    createElement(PanelShell, {
+      snapshot: snap,
+      workflow: { state: 'read', data: WORKFLOW } as never,
+      destination: 'runtime',
+      browser,
+      locale: 'en',
+      navLabel: 'Morning Star Workflow',
+      onSelect: () => {},
+      select: null,
+      body: destinationRead(browser) as never,
     } as never),
   )
 }
@@ -154,6 +180,30 @@ function currentItem(markup: string): string | null {
     if (tag.includes('aria-current="page"')) return tag.match(/data-ms-nav-item="([a-z]+)"/)?.[1] ?? null
   }
   return null
+}
+
+/** see packages/dsh/src/client/panel/panel-shell.tsx - one element of a tree built by CALLING a component function (no rendering, no hooks). */
+type BuiltElement = { readonly type: unknown; readonly props: Record<string, unknown> }
+
+/**
+ * Every element of such a tree, depth-first.
+ *
+ * `PanelShell` takes no hooks, so calling it builds the composition without a
+ * renderer and hands back the exact props it passes down - the only way a
+ * server-rendered suite can reach a click handler (`renderToStaticMarkup`
+ * serializes handlers away). see packages/dsh/src/client/panel/panel-shell.tsx
+ */
+function builtElements(node: unknown, found: BuiltElement[] = []): BuiltElement[] {
+  if (Array.isArray(node)) {
+    for (const child of node) builtElements(child, found)
+    return found
+  }
+  if (node === null || typeof node !== 'object') return found
+  const element = node as { type?: unknown; props?: Record<string, unknown> }
+  if (element.props === undefined) return found
+  found.push({ type: element.type, props: element.props })
+  builtElements(element.props.children, found)
+  return found
 }
 
 /** A locale runtime bound to the panel's namespace, as the host composition does. */
@@ -236,12 +286,13 @@ describe('sidebar shell — Focus is the landing view', () => {
 
 /* --------------------------- 2. nav / destinations --------------------------- */
 
-describe('sidebar shell — the five destinations are reachable from the shared nav', () => {
-  it('renders the five product destinations plus the session landing, in order', () => {
+describe('sidebar shell — four destinations, the lists nested under Runtime', () => {
+  it('renders the four product destinations plus the session landing, in order', () => {
     const markup = shell()
     const ids = Array.from(markup.matchAll(/data-ms-nav-item="([a-z]+)"/g), (match) => match[1])
     expect(ids).toEqual(['focus', ...PANEL_DESTINATIONS])
-    expect(PANEL_DESTINATIONS).toEqual(['overview', 'issues', 'workflows', 'iterations', 'projects'])
+    // see packages/cli/web/route.ts - four primaries, no retired list entry.
+    expect(PANEL_DESTINATIONS).toEqual(['overview', 'issues', 'projects', 'runtime'])
     // Labels come from the shared dictionary, never from host-local strings.
     for (const id of PANEL_DESTINATIONS) expect(markup).toContain(`>${uiEn[id].pageTitle}<`)
   })
@@ -256,6 +307,109 @@ describe('sidebar shell — the five destinations are reachable from the shared 
       const markup = shellWith(snapshot(), id)
       expect(markup).toContain(`data-ms-screen="${id}"`)
     }
+  })
+
+  it('nests the two list browsers under Runtime, which owns the sub-nav', () => {
+    const graph = shell(snapshot(), 'runtime')
+    for (const label of [uiEn.runtime.pageTitle, uiEn.shell.nav.workflows, uiEn.shell.nav.iterations]) {
+      expect(graph).toContain(`>${label}<`)
+    }
+    expect(shellBrowsing(snapshot(), 'workflows')).toContain('data-ms-screen="workflows"')
+    expect(shellBrowsing(snapshot(), 'iterations')).toContain('data-ms-screen="iterations"')
+    expect(currentItem(shellWith(snapshot(), 'runtime'))).toBe('runtime')
+  })
+
+  it('keeps the sub-nav while a record is open, so the lists and the graph stay reachable', () => {
+    // see packages/cli/web/route.ts - the body is the open record, so a sub-nav
+    // nested inside it would vanish and leave the OTHER list and the graph reachable
+    // only through Back. The shell renders it, above the record.
+    const markup = renderToStaticMarkup(createElement(PanelShell, {
+      snapshot: snapshot(),
+      workflow: { state: 'read', data: WORKFLOW } as never,
+      destination: 'runtime',
+      browser: 'workflows',
+      locale: 'en',
+      navLabel: 'Morning Star Workflow',
+      onSelect: () => {},
+      select: null,
+      body: destinationRead('workflows') as never,
+      detail: {
+        view: 'workflow-detail',
+        id: 'wf-1',
+        state: {
+          kind: 'ok',
+          envelope: {
+            data: {
+              id: 'wf-1', type: 'plan', status: 'running', phase: null,
+              branch: { base: 'main', source: 's', target: 'main' },
+              startedAt: null, updatedAt: null, plans: [], document: null, badges: [],
+            },
+            projection: { generation: 1, freshness: 'current', builtAt: null, checkedAt: '', diagnostics: [] },
+          },
+        },
+      },
+      onOpen: () => {},
+      onBack: () => {},
+    } as never))
+    expect(markup).toContain('data-ms-screen="workflow-detail"')
+    expect(markup).toContain('data-ms-runtime-nav')
+    // see packages/dsh/src/client/panel/panel-shell.tsx - all three Runtime pages, not
+    // only the browser the record came from.
+    for (const label of [uiEn.runtime.pageTitle, uiEn.shell.nav.workflows, uiEn.shell.nav.iterations]) {
+      expect(markup).toContain(`>${label}<`)
+    }
+    // see packages/dsh/src/client/panel/panel-shell.tsx - the record did not replace
+    // the destination: the sub-nav sits above it.
+    expect(markup.indexOf('data-ms-runtime-nav')).toBeLessThan(markup.indexOf('data-ms-screen="workflow-detail"'))
+  })
+
+  it('a sub-nav click clears the open record BEFORE it changes the page', () => {
+    // see packages/dsh/src/client/panel/panel-shell.tsx - setting `browser` alone
+    // does not close a record whose own browser already matched, so the handler
+    // must run `onBack` first. Without that call the browser changes while the
+    // record stays on screen: the trap, minus the vanished nav.
+    const order: string[] = []
+    const tree = PanelShell({
+      snapshot: snapshot(),
+      workflow: { state: 'read', data: WORKFLOW } as never,
+      destination: 'runtime',
+      browser: 'workflows',
+      locale: 'en',
+      navLabel: 'Morning Star Workflow',
+      onSelect: () => {},
+      select: null,
+      body: destinationRead('workflows') as never,
+      detail: {
+        view: 'workflow-detail',
+        id: 'wf-1',
+        state: {
+          kind: 'ok',
+          envelope: {
+            data: {
+              id: 'wf-1', type: 'plan', status: 'running', phase: null,
+              branch: { base: 'main', source: 's', target: 'main' },
+              startedAt: null, updatedAt: null, plans: [], document: null, badges: [],
+            },
+            projection: { generation: 1, freshness: 'current', builtAt: null, checkedAt: '', diagnostics: [] },
+          },
+        },
+      },
+      onOpen: () => {},
+      onBack: () => { order.push('back') },
+      onBrowse: (next: string | null) => { order.push(`browse:${String(next)}`) },
+    } as never)
+    const subNav = builtElements(tree).find(
+      (element) => 'browser' in element.props && typeof element.props.onSelect === 'function',
+    )
+    if (subNav === undefined) throw new Error('the shell rendered no Runtime sub-nav')
+    const select = subNav.props.onSelect as (next: 'workflows' | 'iterations' | null) => void
+    select('iterations')
+    expect(order).toEqual(['back', 'browse:iterations'])
+    order.length = 0
+    // see packages/dsh/src/client/panel/panel-shell.tsx - the Runtime sub-nav clears
+    // any open record BEFORE it names the next page, and the graph is the null browser.
+    select(null)
+    expect(order).toEqual(['back', 'browse:null'])
   })
 })
 
@@ -380,7 +534,8 @@ describe('detail routes — a record read, not a landmark', () => {
     renderToStaticMarkup(createElement(PanelShell, {
       snapshot: snapshot(),
       workflow: { state: 'read', data: WORKFLOW } as never,
-      destination: 'workflows',
+      destination: 'runtime',
+      browser: 'workflows',
       locale: 'en',
       navLabel: 'Morning Star Workflow',
       onSelect: () => {},
@@ -438,7 +593,7 @@ describe('the shell holds the open record and the project detail mounts', () => 
       navLabel: 'Morning Star Workflow',
       onSelect: () => {},
       select: null,
-      reads: { issues: envelope({ items: [], total: 0, storeRevision: 1 }) as never },
+      body: envelope({ items: [], total: 0, storeRevision: 1 }) as never,
       detail,
       onOpen: () => {},
       onBack: () => {},
@@ -523,7 +678,7 @@ describe('the dsh assign picker — pending reads show loading, only a refusal i
       navLabel: 'Morning Star Workflow',
       onSelect: () => {},
       select: null,
-      reads: { issues: envelope({ items: [], total: 0, storeRevision: 1 }) as never },
+      body: envelope({ items: [], total: 0, storeRevision: 1 }) as never,
       detail: { view: 'project-detail', id: 'proj-1', state: envelope(OVERVIEW) },
       onOpen: () => {},
       onBack: () => {},
@@ -543,5 +698,38 @@ describe('the dsh assign picker — pending reads show loading, only a refusal i
     expect(markup).toContain('data-ms-assign-error=""')
     expect(markup).toContain('the project issues read did not answer')
     expect(markup).toContain('data-ms-assign-retry=""')
+  })
+
+  it('the collaboration gate refuses a gapped read instead of showing an empty picker', () => {
+    // see packages/dsh/src/client/panel/panel-shell.tsx - the seat folds the
+    // picker's OWN read through `refusalState` before the walk. Ungated, an empty
+    // page completes the walk and the picker renders NOTHING (the shared screen
+    // hides an empty offer list), so a non-authoritative observation would reach
+    // the operator as "nothing to assign".
+    const gapped = {
+      kind: 'ok' as const,
+      envelope: {
+        data: { items: [], total: 0, projectCount: 1 },
+        projection,
+        collaboration: { completeness: 'partial' as const, code: 'test.partial-catalog' },
+      },
+    }
+    const ungated = assignableWalkStep(initialAssignableWalk(), gapped)
+    expect(ungated).toMatchObject({ kind: 'complete', pages: [] })
+    // see packages/dsh/src/client/panel/panel-shell.tsx - `assignableWalkStep` is what
+    // turns an ungated read into the empty success this gate prevents: no refusal, and
+    // no picker at all.
+    expect(render([])).not.toContain('data-ms-assign-error')
+
+    const gated = assignableWalkStep(initialAssignableWalk(), refusalState(gapped as never))
+    if (gated.kind !== 'failed') throw new Error(`expected a failed walk, got ${gated.kind}`)
+    expect(gated.reason).toBe(requiredCollaborationRefusal(gapped.envelope as never) as string)
+    const markup = render({ kind: 'failed', reason: gated.reason })
+    expect(markup).toContain('data-ms-assign-error=""')
+    expect(markup).toContain('test.partial-catalog')
+    expect(markup).toContain('data-ms-assign-retry=""')
+    // see packages/ui/src/screens/ProjectDetail.tsx - a partial observation offers none
+    // of these rows, so the failed arm carries no offer list at all.
+    expect(markup).not.toContain('data-ms-assign-issue')
   })
 })

@@ -2,9 +2,11 @@
  * `Overview` — the product's landing page (IA §2, §3.1).
  *
  * Wide (≥ 900px of container) it is the prototype's two columns — `minmax(0, 1.85fr)
- * minmax(0, 1fr)`, `prototype.html:317-318`: work and its trend on the left, residuals
- * and milestones on the right, the latest iteration across both. Narrow it is the
- * sidebar's single run, still in that reading order. One set of sections, two forms.
+ * minmax(0, 1fr)`, `packages/ui/design-system/prototype.html:317-318`: the collaboration
+ * read's projects and
+ * the issue trend on the left, residuals and milestones on the right. Narrow it is
+ * the sidebar's single run, still in that reading order. One set of sections, two
+ * forms.
  *
  * The trend is drawn from `model.issueFlow`, which maps `overview.issueFlow` without
  * recomputing anything. An unavailable member renders the shared unavailable arm —
@@ -22,24 +24,18 @@
  * to one of the six arms, and `Absence` here only chooses the copy. A screen that
  * decided an arm itself would be a second authority.
  */
-import { Fragment, type KeyboardEvent } from "react";
+import { type KeyboardEvent } from "react";
 
-import { DataTable, type DataTableColumn } from "../components/DataTable.tsx";
-import { formatClock, progressText, type ProjectionNotice } from "../view-model/format.ts";
+import { formatClock, type ProjectionNotice } from "../view-model/format.ts";
 import { EmptyState, type AbsenceArm } from "../components/EmptyState.tsx";
 import { IssueFlowChart } from "../components/IssueFlowChart.tsx";
 import { Notice } from "../components/Notice.tsx";
 import { Panel, PanelBody, PanelHead } from "../components/Panel.tsx";
 import { ProgressBar } from "../components/ProgressBar.tsx";
+import { ProjectListRow } from "../components/ProjectListRow.tsx";
 import { StatusDot } from "../components/StatusDot.tsx";
 import { TruncatedText } from "../components/TruncatedText.tsx";
-import type {
-  IssueFlowSeries,
-  MilestoneRow,
-  OverviewModel,
-  OverviewPlanRow,
-  OverviewWorkflowRow,
-} from "../view-model/overview.ts";
+import type { IssueFlowSeries, MilestoneRow, OverviewModel } from "../view-model/overview.ts";
 
 /** Every visible string this screen needs. Task 5 supplies them. */
 export type OverviewCopy = {
@@ -57,36 +53,12 @@ export type OverviewCopy = {
   /** `read 13:58:04` — when this read happened. */
   identityRead: (at: string) => string;
 
-  workflowsHeading: string;
-  /** Names the running workflows the panel does not draw, so the list is never silently
-   *  shortened. The prototype's panel is one active workflow. */
-  workflowsMore?: (count: number) => string;
-  workflowsEmpty: string;
-  /** `showing N of M` — the workflows member is capped upstream. */
-  workflowsTruncated: (shown: number, total: number) => string;
-  /** One workflow row's plan progress. */
-  plansProgress: (done: number, total: number) => string;
-  /** The plan table's five columns (`prototype.html`, the plan table's `<th>` header row). */
-  planColumns: { plan: string; title: string; status: string; progress: string; done: string };
-  /** `7 plans · running` — the count line above the table. */
-  workflowMeta: (plans: number, status: string) => string;
-  /** The plural form of `plan`, beside the count in the panel head. */
-  plansLabel: (n: number) => string;
-  /** The plan table's accessible name, since it has no visible caption. */
-  planTableCaption: string;
-  /** A plan whose status the store does not record. */
-  planStatusAbsent: string;
-  /** The workflow header line's type label (`prototype.html`, the `.wf-summary` header). */
-  typeLabel: string;
-  /** The link into the workflow's own screen. */
-  openWorkflow: string;
-  branchBase: string;
-  branchSource: string;
-  branchTarget: string;
-  /** A plan whose progress note is empty. */
-  planProgressAbsent: string;
-  /** The cell's stand-in for a value the store does not carry. */
-  dash: string;
+  projectsHeading: string;
+  projectsMeta: (total: number) => string;
+  projectsTruncated: (shown: number, total: number) => string;
+  projectOpenIssues: (open: number) => string;
+  noDescription: string;
+  noLifecycle: string;
   /** The trend card's title and the range its head states. */
   trendHeading: string;
   trendRange: (from: string, to: string) => string;
@@ -132,25 +104,9 @@ export type OverviewCopy = {
 export type OverviewProps = {
   model: OverviewModel;
   copy: OverviewCopy;
-  /**
-   * The product's identity, for the tail's `.identity-line`. The host supplies it because
-   * only a host knows which package built it and at which version — the shared package has
-   * no manifest of its own, and the prototype's line prints both.
-   */
   identity?: { packageName: string; version: string; harnessDir?: string };
-  /**
-   * The host's own height budget. When it is short, IA §3.1 fixes the drop
-   * order: milestones become one summary line first, then the plan table pages.
-   * Height is host knowledge, so it arrives as a prop rather than as a viewport
-   * media query the product layout must not use.
-   */
   compact?: boolean;
-  /**
-   * Open one workflow's own screen. Absent when the host has no such destination
-   * (the dsh seat mounts the pane without one), so the header line simply omits
-   * the link rather than rendering a dead control.
-   */
-  onOpenWorkflow?: (id: string) => void;
+  onOpenProject?: (projectId: string) => void;
   /**
    * Open the issue list filtered to one severity. The prototype's residual rows are
    * links to exactly that (`prototype.html`, the `.res-row` links with `data-issue-sev`); without it they read as dead
@@ -204,128 +160,6 @@ function Absence(props: {
       pointer={arm === "absent" ? copy.absence.absent.pointer : undefined}
       hint={arm === "empty" ? copy.absence.empty.hint : undefined}
     />
-  );
-}
-
-/** The plan table's five columns, in the prototype's order and treatments. */
-function planColumns(copy: OverviewCopy): DataTableColumn<OverviewPlanRow>[] {
-  return [
-    {
-      key: "plan",
-      header: copy.planColumns.plan,
-      // The prototype gives this column 35% of the table (`.planboard` grid) and the
-      // title absorbs the rest, so the proportion holds at every container width.
-      width: "35%",
-      render: (plan) => (
-        <span className="mono">
-          <TruncatedText text={plan.planId} />
-        </span>
-      ),
-    },
-    {
-      key: "title",
-      header: copy.planColumns.title,
-      render: (plan) =>
-        plan.title === null ? (
-          <span className="muted">{copy.dash}</span>
-        ) : (
-          // The prototype sets the title in the secondary tone, not the primary one:
-          // the plan id is the row's identifier, the title is its description.
-          <span className="muted">
-            <TruncatedText text={plan.title} />
-          </span>
-        ),
-    },
-    {
-      key: "status",
-      header: copy.planColumns.status,
-      width: 132,
-      render: (plan) =>
-        plan.status === null ? (
-          <span className="muted">{copy.planStatusAbsent}</span>
-        ) : (
-          <StatusDot label={plan.status} tone={plan.statusTone} mono />
-        ),
-    },
-    {
-      key: "progress",
-      header: copy.planColumns.progress,
-      width: 116,
-      render: (plan) =>
-        plan.progress === null ? (
-          // The store's note is free text, so it is shown as the fact it is — never
-          // turned into a bar, and never replaced by one. The column is 116px, so the
-          // note truncates with the shared reveal rather than being cut silently.
-          plan.progressNote === null ? (
-            <span className="muted">{copy.planProgressAbsent}</span>
-          ) : (
-            <span className="muted t-12">
-              <TruncatedText text={plan.progressNote} />
-            </span>
-          )
-        ) : (
-          <span className="milestone-counts">
-            <span className="mono">{progressText(plan.progress)}</span>
-            <ProgressBar done={plan.progress.done} total={plan.progress.total} />
-          </span>
-        ),
-    },
-    {
-      key: "done",
-      header: copy.planColumns.done,
-      width: 72,
-      align: "end",
-      render: (plan) => <span className="t-num">{plan.doneAt ?? copy.dash}</span>,
-    },
-  ];
-}
-
-/**
- * One active workflow: the header line, the branch chain, and the plan table
- * (`prototype.html`, the active-workflow block under `.overview-grid`). Several workflows stack, each with its own table.
- */
-function WorkflowRowView(props: {
-  row: OverviewWorkflowRow;
-  copy: OverviewCopy;
-  onOpenWorkflow?: (id: string) => void;
-}) {
-  const { row, copy } = props;
-  const branch = row.branch;
-  const anchors: Array<[string, string | null]> = [
-    [copy.branchBase, branch.base],
-    [copy.branchSource, branch.source],
-    [copy.branchTarget, branch.target],
-  ];
-  const drawn = anchors.filter(([, value]) => value !== null);
-  // The prototype's panel body holds `.wf-summary` and `.branch-line` as siblings; the plan
-  // table follows them. An earlier version wrapped all three inside `.wf-summary`, which
-  // made one row where the prototype has three.
-  return (
-    <>
-      <div className="wf-summary" data-ms-overview-workflow="">
-        <span className="wf-id">{row.id}</span>
-        <span className="muted">{copy.typeLabel}</span>
-        <span className="chip">{row.type}</span>
-        {row.phase === null ? null : <StatusDot label={row.phase} tone="neutral" mono />}
-        {props.onOpenWorkflow === undefined ? null : (
-          <button type="button" className="link" onClick={() => props.onOpenWorkflow?.(row.id)}>
-            {copy.openWorkflow}
-          </button>
-        )}
-      </div>
-      {drawn.length === 0 ? null : (
-        <div className="branch-line" data-ms-branch="">
-          {drawn.map(([label, value], index) => (
-            <Fragment key={label}>
-              {index === 0 ? null : <span className="branch-arrow" aria-hidden="true">→</span>}
-              <span className="branch-anchor">
-                <span>{label}</span> <b>{value}</b>
-              </span>
-            </Fragment>
-          ))}
-        </div>
-      )}
-    </>
   );
 }
 
@@ -430,82 +264,54 @@ export function Overview(props: OverviewProps) {
       </div>
 
       <div className="overview-grid">
-        {/* The prototype's wide form is two columns (`prototype.html:317-318`): work and
-            its trend left, residuals and milestones right, the iteration across both.
+        {/* see packages/ui/design-system/prototype.html:317-318 — the wide form is two
+            columns: the projects and their trend left, residuals and milestones right.
             Below the 900px floor the same sections stack in that reading order. */}
         <div className="ov-col" data-ms-ov-column="">
-        {/* 1 — active work. Never dropped, at any height. */}
-        <Panel labelledBy="ms-overview-workflows">
-                      <PanelHead
-              id="ms-overview-workflows"
-              title={copy.workflowsHeading}
-              meta={
-                // Structured, as the prototype has it: the count in `.num.mono`, then a
-                // `.status` with its dot. One string cannot carry either the spacing or the
-                // dot.
-                model.workflows.kind === "populated" && model.workflows.value.length > 0 ? (
-                  <>
-                    <span>
-                      <span className="num mono">{model.workflows.value[0].plansTotal}</span>{" "}
-                      <span>{copy.plansLabel(model.workflows.value[0].plansTotal)}</span>
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <StatusDot
-                      label={model.workflows.value[0].status}
-                      tone={model.workflows.value[0].statusTone}
-                      emphasis
-                    />
-                  </>
-                ) : undefined
-              }
-            />
+        {/* 1 — the collaboration read's projects; see
+            packages/ui/design-system/prototype.html for the column composition. */}
+        <Panel labelledBy="ms-overview-projects">
+          <PanelHead
+            id="ms-overview-projects"
+            title={copy.projectsHeading}
+            meta={model.projects.kind === "populated" ? copy.projectsMeta(model.projects.total) : undefined}
+          />
           <PanelBody>
-          {model.workflows.kind === "populated" ? (
+          {model.projects.kind === "populated" ? (
             <>
-              {/* The prototype's panel is one active workflow with its plans beneath it
-                  ("Active workflow", singular). Rendering every workflow put the same
-                  five-column header on the page once per record; the rest are named in
-                  the count line below instead of being dropped silently. */}
-              {model.workflows.value.slice(0, 1).map((row) => (
-                <WorkflowRowView key={row.id} row={row} copy={copy} onOpenWorkflow={props.onOpenWorkflow} />
-              ))}
-              {model.workflows.value.length > 1 ? (
-                // A span: `t-11` sets only type, so a `<p>` would add the document's
-                // paragraph margin under the last workflow.
-                <span className="muted t-11" data-ms-workflows-more={model.workflows.value.length - 1}>
-                  {copy.workflowsMore?.(model.workflows.value.length - 1) ??
-                    `+${model.workflows.value.length - 1}`}
-                </span>
-              ) : null}
-              {/* The member is capped by the engine, so a truncated set has to say so:
-                  rows that stop at 50 look like all of them. */}
-              {model.workflows.truncated ? (
-                <p data-ms-truncated={model.workflows.total}>
-                  {copy.workflowsTruncated(model.workflows.shown, model.workflows.total)}
+              <div data-ms-overview-projects="">
+                {model.projects.value.map((row) => (
+                  <ProjectListRow
+                    key={row.projectId}
+                    row={row}
+                    openIssues={copy.projectOpenIssues(row.openIssues)}
+                    noDescription={copy.noDescription}
+                    noLifecycle={copy.noLifecycle}
+                    dataAttributes={{ "data-ms-overview-project": row.projectId }}
+                    onOpen={
+                      props.onOpenProject === undefined
+                        ? undefined
+                        : () => props.onOpenProject?.(row.projectId)
+                    }
+                  />
+                ))}
+              </div>
+              {model.projects.truncated ? (
+                <p data-ms-truncated={model.projects.total}>
+                  {copy.projectsTruncated(model.projects.shown, model.projects.total)}
                 </p>
               ) : null}
             </>
           ) : (
             <Absence
-              arm={model.workflows.kind as AbsenceArm}
+              arm={model.projects.kind as AbsenceArm}
               copy={copy}
-              heading={copy.workflowsEmpty}
-              reason={model.workflows.kind === "unavailable" ? model.workflows.reason : undefined}
-              detail={model.workflows.kind === "not-applicable" ? model.workflows.reason : undefined}
+              heading={copy.projectsHeading}
+              reason={model.projects.kind === "unavailable" ? model.projects.reason : undefined}
+              detail={model.projects.kind === "not-applicable" ? model.projects.reason : undefined}
             />
           )}
           </PanelBody>
-          {/* The prototype's plan table is the PANEL's third child, after the body
-              (`panel-head|panel-body|table`), not part of the body's rhythm. */}
-          {model.workflows.kind === "populated" && model.workflows.value.length > 0 ? (
-            <DataTable
-              variant="detail"
-              caption={copy.planTableCaption}
-              columns={planColumns(copy)}
-              rows={model.workflows.value[0].plans}
-              rowKey={(plan) => plan.planId}
-            />
-          ) : null}
         </Panel>
 
         {/* 2 — the dated history of that work. */}

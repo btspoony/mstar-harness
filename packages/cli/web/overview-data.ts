@@ -1,24 +1,3 @@
-/**
- * The host's half of the Overview page: fetch `/api/overview`, hand the envelope
- * to the shared model, and say what happened when it did not answer.
- *
- * Three outcomes, three presentations, and the distinction between them is the
- * whole job — the screen, its fact set and its absence arms are the shared
- * layer's and are not re-derived here:
- *
- *  - **ok** — the envelope is a `ReadEnvelope<OverviewDTO>`; its five members are
- *    `OverviewMember<T>` wrappers the model unwraps. The host unwraps nothing.
- *  - **a degraded member** — one member answers `unavailable` while the other four
- *    are readable. The page still renders; that member shows its own arm with the
- *    store's reason. It must never be drawn as "nothing here".
- *  - **a whole-read failure** — no envelope at all (transport error, timeout,
- *    refused store). There is nothing to render, so the host says so once instead
- *    of mounting a page whose every panel would lie.
- *
- * `issueFlow` arrives on the envelope and is deliberately not passed anywhere: the
- * trend was removed from the product (D30), the shared model ignores it, and this
- * module does not even name it in the model it builds.
- */
 import type { OverviewDTO, OverviewMember, ReadEnvelope, ReadProjection } from "@mstar-harness/engine/application";
 
 import { asEnvelope, collaborationGap, refusalMessage } from "./read-envelope";
@@ -38,18 +17,22 @@ export type OverviewOutcome =
 /** The path the aggregated read answers on. One read, not five. */
 export const OVERVIEW_PATH = "/api/overview";
 
+/** The path for one scope: a project's own aggregate, or every project's. */
+export function overviewPath(projectId: string | null): string {
+  return projectId === null ? OVERVIEW_PATH : `${OVERVIEW_PATH}?project=${encodeURIComponent(projectId)}`;
+}
+
 /**
  * Compose the shared screen's copy contract from one dictionary.
  *
- * The shared package ships the sections; the panel heading and the four absence
- * arms are composition, not translation. This lives here because the shared
- * package's own composition is still in a test (its `copyForScreen` export is
- * pending); when that lands, this collapses to a call.
+ * The shared package ships the sections; the four absence arms are composition, not
+ * translation. This lives here because the shared package's own composition is still in
+ * a test (its `copyForScreen` export is pending); when that lands, this collapses to a
+ * call.
  */
 export function overviewCopy(copy: Copy): OverviewCopy {
   return {
     ...copy.overview,
-    workflowsEmpty: copy.overview.workflowsHeading,
     absence: {
       "not-applicable": copy.state["not-applicable"],
       absent: copy.state.absent,
@@ -86,6 +69,7 @@ function undisclosedCollaborationMembers(data: OverviewDTO, reason: string): Ove
     member.state === "read" ? { state: "unavailable", reason } : member;
   return {
     ...data,
+    projects: undisclosed(data.projects),
     residuals: undisclosed(data.residuals),
     milestones: undisclosed(data.milestones),
     issueFlow: undisclosed(data.issueFlow),
@@ -114,27 +98,25 @@ export function overviewOutcome(
 }
 
 /**
- * Read the aggregated page.
+ * Read the aggregated page for one scope.
+ *
+ * `null` is the all-project read: `projects` states each project's own count, and the
+ * members that need one project answer `not-applicable` rather than borrowing the first
+ * row. A resolved id scopes the members that take a project to that project.
  *
  * `fetchImpl` is a parameter so the three outcomes are testable without a server
  * and without a DOM; the entry passes the global `fetch`.
  */
 export async function readOverview(
   fetchImpl: typeof fetch,
+  projectId: string | null,
   signal?: AbortSignal,
-  /**
-   * The project whose milestones and latest iteration the overview shows. The prototype
-   * states `All projects` in its head and still names one project on the Milestones
-   * panel (`engine`), because milestones are a project's, not the store's.
-   */
-  projectId?: string,
 ): Promise<
   | { status: "ready"; envelope: ReadEnvelope<OverviewDTO> }
   | { status: "error"; message: string }
 > {
   try {
-    const path = projectId === undefined ? OVERVIEW_PATH : `${OVERVIEW_PATH}?project=${encodeURIComponent(projectId)}`;
-    const response = await fetchImpl(path, {
+    const response = await fetchImpl(overviewPath(projectId), {
       headers: { accept: "application/json" },
       ...(signal === undefined ? {} : { signal }),
     });

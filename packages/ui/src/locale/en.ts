@@ -95,10 +95,13 @@ export const en = {
     screenSubtitle: (scope: string, open: number, clock: string | null) =>
       `${scope} · ${open} open issues${clock === null ? "" : ` · ${clock}`}`,
     pageTitle: "Overview",
-    workflowsHeading: "Active workflow",
-    workflowsMore: (n: number) => `+${n} more running`,
-    workflowsTruncated: (shown: number, total: number) => `Showing ${shown} of ${total}`,
-    plansProgress: (done: number, total: number) => `${done}/${total} plans`,
+    projectsHeading: "Projects",
+    projectsMeta: (total: number) =>
+      `${total} ${total === 1 ? "project" : "projects"} · this read's collaboration scope`,
+    projectsTruncated: (shown: number, total: number) => `Showing ${shown} of ${total} projects`,
+    projectOpenIssues: (open: number) => `${open} open`,
+    noDescription: "—",
+    noLifecycle: "no lifecycle",
     trendHeading: "Issue flow trend",
     trendRange: (from: string, to: string) => `${from} → ${to}`,
     trendChartTitle: (from: string, to: string) => `Cumulative captured and retired issues, ${from} to ${to}`,
@@ -110,23 +113,17 @@ export const en = {
       undated === 0
         ? `Dated history closes at ${datedOpen} open.`
         : `Dated history closes at ${datedOpen} open; ${undated} events carry no recorded date.`,
-      flowDate: "Date",
-      flowCaptured: "Captured",
-      flowRetired: "Retired",
-      flowOpen: "Open difference",
-      flowOrigin: "Origin",
-    planColumns: { plan: "Plan", title: "Title", status: "Status", progress: "Progress", done: "Done" },
-    workflowMeta: (plans: number, status: string) => `${plans} plans · ${status}`,
-    plansLabel: (n: number): string => (n === 1 ? "plan" : "plans"),
-    planTableCaption: "Plans under this workflow",
-    planStatusAbsent: "Status not recorded",
-    planProgressAbsent: "Records no progress.",
-    typeLabel: "Type",
-    openWorkflow: "Open workflow",
-    branchBase: "Base",
-    branchSource: "Source",
-    branchTarget: "Target",
-    dash: "—",
+    /**
+     * see packages/ui/src/components/IssueFlowTable.tsx (the header cells) and
+     * packages/ui/src/view-model/overview.ts (`flowModel`) — the prototype's short
+     * `.mini-table` form of the same cumulative columns the chart draws, so the
+     * "(cumulative)" qualifier stays in the legend instead of repeating in five headers.
+     */
+    flowDate: "Date",
+    flowCaptured: "Captured",
+    flowRetired: "Retired",
+    flowOpen: "Open difference",
+    flowOrigin: "Origin",
     residualsHeading: "Open residual issues",
     /**
      * The prototype's panel meta is a grouping descriptor, not a count: the tally inside the
@@ -192,6 +189,33 @@ export const en = {
     deliveryNoIteration: "No iteration",
     deliveryUnknownStep: "Iteration · no delivery step recorded",
     enforcementLabel: (flag: string) => `Enforcement ${flag}`,
+  },
+
+  runtime: {
+    pageTitle: "Runtime",
+    totalMeta: (n: number) => `${n} ${n === 1 ? "workflow" : "workflows"}`,
+    readAt: (clock: string) => `read ${clock}`,
+    plansLabel: (n: number): string => (n === 1 ? "plan" : "plans"),
+    typeLabel: "Type",
+    openWorkflow: "Open workflow",
+    branchBase: "Base",
+    /**
+     * see packages/ui/src/view-model/runtime.ts - The DTO's `branch.source` is the
+     * delivery/work branch, so the middle anchor says so; it is never a "source
+     * branch".
+     */
+    branchWork: "Work branch",
+    branchTarget: "Target",
+    planColumns: { plan: "Plan", status: "Status", progress: "Progress", done: "Done" },
+    planTableCaption: "Plans under this workflow",
+    planStatusAbsent: "Status not recorded",
+    planProgressAbsent: "Records no progress.",
+    dash: "—",
+    truncated: (shown: number, total: number) => `Showing ${shown} of ${total}`,
+    registryNote: (terminal: number) =>
+      `${terminal} terminal ${terminal === 1 ? "workflow" : "workflows"} not in the active registry`,
+    adoptedNote: (adopted: number) =>
+      `${adopted} terminal ${adopted === 1 ? "workflow" : "workflows"} adopted into the registry`,
   },
 
   issues: {

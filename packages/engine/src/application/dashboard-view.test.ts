@@ -10,12 +10,18 @@
 import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { MAX_DASHBOARD_SEARCH_LENGTH, dashboardFailure, dashboardFilters, readDashboardView } from "./dashboard-view.js";
-import { createExecutionWorkflow, readExecutionState } from "../domains/workflow/execution-store.js";
+import {
+  bindExecutionSession,
+  createExecutionWorkflow,
+  readExecutionPlan,
+  readExecutionState,
+} from "../domains/workflow/execution-store.js";
+import { progressExecutionPlan } from "./execution-coordination.js";
 import { captureIssue, getIssue, ISSUE_DISPOSITIONS, ISSUE_KINDS, ISSUE_SEVERITIES } from "./issue-use-cases.js";
 import { addMilestone } from "./issue-use-cases.js";
 import { registerProject as registerProjectIdentity } from "../domains/collaboration/project.js";
@@ -24,6 +30,7 @@ import { initializeCollaborationStore, readCollaborationAuthority, writeCollabor
 import { bindRemoteAuthority, ingestRemoteObservation } from "../domains/collaboration/collaboration-remote.js";
 import { completeSnapshot, createRemoteScope, positiveCheck, REMOTE_IDS, submission } from "../remote-scope.fixture.js";
 import { initializeStore, openStore } from "../kernel/store-db.js";
+import { resolvePlanDir } from "../kernel/path.js";
 import { queryDashboard, withStoreRead } from "./store-read.js";
 import type { IssueDetail, IssuePage } from "./issue-use-cases.js";
 import type { MilestoneRead } from "./issue-use-cases.js";
@@ -37,6 +44,7 @@ import type {
   OverviewDTO,
   OverviewMember,
   ReadEnvelope,
+  RuntimeDTO,
   WorkflowListDTO,
 } from "./store-read.js";
 
@@ -312,12 +320,15 @@ describe("dashboard collaboration disclosure", () => {
 });
 
 describe("overview read-model contract", () => {
-  test("overview is a registered view that refreshes the projection and reads only `project`", () => {
+  test("overview is a collaboration-only view: no projection refresh, no execution store, only `project`", () => {
     const query = queryDashboard("overview");
     expect(query.view).toBe("overview");
-    // It joins projected workflow/plan/compass rows with non-projected issue
-    // and milestone tables, so it takes the same refresh `workflows` does.
-    expect(query.needsProjection).toBe(true);
+    // see docs/specs/architecture/store-authority.md - It joins non-projected collaboration tables (projects, issues, milestones),
+    // so it takes no refresh and never opens the execution authority.
+    expect(query.needsProjection).toBe(false);
+    expect(query.documents).toBe("not-requested");
+    expect(query.execution).toBe("not-requested");
+    expect(query.collaboration).not.toBeNull();
     expect(dashboardFilters("overview", { project: "proj-a" })).toEqual({ projectId: "proj-a" });
     for (const field of ["limit", "offset", "severity", "disposition", "kind", "q"]) {
       expect(() => dashboardFilters("overview", { [field]: "1" })).toThrow(
@@ -334,14 +345,14 @@ describe("overview read-model contract", () => {
   test("the aggregated DTO is the wrapped members the type contract fixes", () => {
     const overview = {
       projectId: "proj-a",
-      workflows: { state: "read", data: { items: [], total: 0 } },
+      projects: { state: "read", data: { items: [], total: 0 } },
       residuals: { state: "read", data: { open: 0, bySeverity: { critical: 0, high: 0, medium: 0, low: 0, nit: 0 } } },
       milestones: { state: "not-applicable", reason: "no project resolves for this read" },
       issueFlow: { state: "unavailable", reason: "the store answered with an error" },
     } satisfies OverviewDTO;
     expect(Object.keys(overview)).toEqual([
       "projectId",
-      "workflows",
+      "projects",
       "residuals",
       "milestones",
       "issueFlow",
@@ -524,18 +535,12 @@ describe("overview read model", () => {
     const envelope = await readDashboardView({ context, view: "overview", params: { project: "proj-a" } });
     const overview = envelope.data as OverviewDTO;
 
-    // Active-registered workflows with their plans: several of them, one per
-    // gate-case plan workflow, all of them registry members.
-    const workflows = readMember(overview.workflows);
-    expect(workflows.items.map((item) => item.id).sort()).toEqual([
-      "p-iter-close",
-      "p-iter-done",
-      "p-iter-flight",
-      "p-iter-open",
-    ]);
-    expect(workflows.items.every((item) => item.activeRegistration)).toBe(true);
-    // `total` is the reader's unpaged count: the contract's truncation disclosure.
-    expect(workflows.total).toBe(4);
+    // see docs/specs/architecture/store-authority.md - Projects: the collaboration project list, with each project's open-issue
+    // count, so the page states its scope before any project is chosen.
+    const projects = readMember(overview.projects);
+    expect(projects.total).toBe(1);
+    expect(projects.items.map((item) => item.projectId)).toEqual(["proj-a"]);
+    expect(projects.items[0]?.openIssues).toBe(6);
 
     // Residuals: all five severity literals, the two empty ones as 0, and
     // `open` equals their sum (D20: the total is never a second query).
@@ -555,6 +560,67 @@ describe("overview read model", () => {
 
     // One envelope, one revision: every member came from the same read.
     expect(typeof envelope.storeRevision).toBe("number");
+    // see docs/specs/architecture/store-authority.md - Collaboration-only: the projection and the execution store were never
+    // observed, so the envelope reports no execution evidence at all.
+    expect(envelope.projection.observed).toBe(false);
+    expect(envelope.execution).toBeNull();
+  });
+
+  test("a project-scoped overview narrows its project member, total included", async () => {
+    const context = await workspace("overview-project-member-");
+    for (const [projectId, title] of [
+      ["proj-a", "Project A"],
+      ["proj-b", "Project B"],
+    ] as const) {
+      await registerProjectIdentity(
+        context,
+        { projectId, title, relativePath: projectId },
+        { operationId: `register-${projectId}` },
+      );
+    }
+    for (const [projectId, id] of [
+      ["proj-a", "I-a1"],
+      ["proj-a", "I-a2"],
+      ["proj-b", "I-b1"],
+    ] as const) {
+      await captureIssue(
+        context,
+        {
+          projectId,
+          title: `Residual ${id}`,
+          severity: "high",
+          kind: "bug",
+          impact: "The narrowed project member must state the same scope as the other members",
+          acceptance: "The scoped read lists the requested project and no other",
+          sourceIdentity: id,
+          rootCauseKey: id,
+          acceptanceKey: id,
+          occurrenceKey: id,
+          sourceKind: "test",
+          location: "dashboard-view.test.ts",
+          observedBehavior: `Residual ${id}`,
+          evidence: ["isolated fixture"],
+          discoveredAt: RECORDED_AT,
+        },
+        { actor: "project-manager", operationId: `capture-${id}` },
+      );
+    }
+
+    const scoped = (await readDashboardView({ context, view: "overview", params: { project: "proj-a" } }))
+      .data as OverviewDTO;
+    const member = readMember(scoped.projects);
+    // see docs/specs/architecture/collaboration-authority.md - A scoped read declares one project for the whole
+    // response; the local lane narrows the member exactly as the remote lane does.
+    expect(member.items.map((item) => item.projectId)).toEqual(["proj-a"]);
+    expect(member.total).toBe(1);
+    expect(member.items[0]?.openIssues).toBe(2);
+    expect(readMember(scoped.residuals).open).toBe(member.items[0]?.openIssues);
+
+    // see packages/engine/src/application/store-read.ts (`readProjectListOn`) - the all-project read is the
+    // whole store, so the narrowing above is the scope's and not the member's.
+    const whole = (await readDashboardView({ context, view: "overview" })).data as OverviewDTO;
+    expect(readMember(whole.projects).items.map((item) => item.projectId)).toEqual(["proj-a", "proj-b"]);
+    expect(readMember(whole.projects).total).toBe(2);
   });
 
   test("gateStep follows the store-provable mapping", async () => {
@@ -675,9 +741,10 @@ describe("overview read model", () => {
     writeCompassDocument(context, { iterationId: "iter-loose", status: "active", startDate: "2026-09-01", plans: [] });
 
     const overview = (await readDashboardView({ context, view: "overview" })).data as OverviewDTO;
+    expect(overview.projectId).toBeNull();
     expect(overview.milestones).toEqual({ state: "not-applicable", reason: "no project resolves for this read" });
     // The store-wide members still answer; none of them is project-scoped.
-    expect(readMember(overview.workflows)).toEqual({ items: [], total: 0 });
+    expect(readMember(overview.projects)).toEqual({ items: [], total: 0 });
     expect(readMember(overview.residuals)).toEqual({
       open: 0,
       bySeverity: { critical: 0, high: 0, medium: 0, low: 0, nit: 0 },
@@ -730,17 +797,17 @@ describe("overview read model", () => {
     expect(row?.gateStep).toBe(1);
   });
 
-  test("an unreadable projection is reported per member, not as empty work", async () => {
+  test("an unreadable execution projection cannot empty the overview", async () => {
     const context = await workspace("overview-projection-unavailable-");
     await registerProjectIdentity(
       context,
       { projectId: "proj-a", title: "Project A", relativePath: "proj-a" },
       { operationId: "register-proj-a" },
     );
-    // A malformed registry entry makes the first projection capture unusable
-    // WITHOUT throwing: the refresh retains health (`freshness: unavailable`,
-    // no published generation), so every projection-dependent reader answers
-    // empty rows. Those rows mean "could not read", never "no active work".
+    // see docs/specs/architecture/store-authority.md - A malformed registry entry makes every projection capture unusable WITHOUT
+    // throwing (the refresh retains health, no generation published). The
+    // overview no longer reads the projection: its members still answer in
+    // full, and the envelope says the projection was never observed.
     const handle = await openStore(context, "write");
     try {
       handle.db
@@ -759,31 +826,16 @@ describe("overview read model", () => {
 
     const envelope = await readDashboardView({ context, view: "overview", params: { project: "proj-a" } });
     const overview = envelope.data as OverviewDTO;
-    expect(envelope.projection.freshness).toBe("unavailable");
+    expect(envelope.projection.observed).toBe(false);
     expect(envelope.projection.generation).toBeNull();
-    expect(overview.workflows.state).toBe("unavailable");
-    // The reason is the store's own projection message, not a rewritten one.
-    expect(overview.workflows.state === "unavailable" ? overview.workflows.reason : "").not.toBe("");
-    // The table readers are untouched: they still answer from the same snapshot.
-    for (const member of [overview.residuals, overview.milestones, overview.issueFlow] as const) {
+    expect(envelope.execution).toBeNull();
+    for (const member of [overview.projects, overview.residuals, overview.milestones, overview.issueFlow] as const) {
       expect(member.state).toBe("read");
     }
-    const unscoped = (await readDashboardView({ context, view: "overview" })).data as OverviewDTO;
-    expect(unscoped.workflows.state).toBe("unavailable");
-  });
-
-  test("the workflows member keeps the unpaged total so a screen can disclose truncation", async () => {
-    const context = await workspace("overview-truncated-");
-    // The member reads one 50-row page; a longer store must still be disclosed,
-    // which is exactly what WorkflowListDTO.total carries (qc3 F-001).
-    for (let index = 0; index < 51; index += 1) {
-      await createPlanWorkflow(context, `p-bulk-${String(index).padStart(2, "0")}`, "Todo");
-    }
-
-    const overview = (await readDashboardView({ context, view: "overview" })).data as OverviewDTO;
-    const workflows = readMember(overview.workflows);
-    expect(workflows.items).toHaveLength(50);
-    expect(workflows.total).toBe(51);
+    // see docs/specs/architecture/store-authority.md - The unreadable registry still refuses the execution-only reads: the graph
+    // is answered by the domain decoder, never by a degraded page.
+    const runtimeFailure = await readDashboardView({ context, view: "runtime" }).catch((error: unknown) => error);
+    expect(dashboardFailure(runtimeFailure).code).toBe("store.corrupt");
   });
 
   test("one throwing reader degrades only its own member", async () => {
@@ -808,9 +860,194 @@ describe("overview read model", () => {
     expect(overview.milestones.state === "unavailable" ? overview.milestones.reason : "").toContain(
       "Project proj-a does not exist",
     );
-    for (const member of [overview.workflows, overview.residuals, overview.issueFlow] as const) {
+    for (const member of [overview.residuals, overview.issueFlow] as const) {
       expect(member.state).toBe("read");
     }
+  });
+});
+
+describe("runtime read model", () => {
+  test("the runtime view pages the current graph and takes only `limit`/`offset`", async () => {
+    const query = queryDashboard("runtime");
+    expect(query.needsProjection).toBe(false);
+    expect(query.documents).toBe("not-requested");
+    expect(query.collaboration).toBeNull();
+    expect(query.execution).toBe("required");
+    expect(dashboardFilters("runtime", { limit: "2", offset: "1" })).toEqual({ limit: 2, offset: 1 });
+    for (const field of ["project", "severity", "q"]) {
+      expect(() => dashboardFilters("runtime", { [field]: "1" })).toThrow(
+        new RegExp(`"${field}" is not a supported runtime query parameter`),
+      );
+    }
+  });
+
+  test("each page is a slice of one current graph, and the whole total is disclosed", async () => {
+    const context = await workspace("runtime-paged-");
+    for (const planId of ["p-runtime-a", "p-runtime-b", "p-runtime-c"]) {
+      await createPlanWorkflow(context, planId, "Todo");
+    }
+
+    const first = (await readDashboardView({ context, view: "runtime", params: { limit: "2" } })).data as RuntimeDTO;
+    expect(first.total).toBe(3);
+    expect(first.items).toHaveLength(2);
+    const last = (await readDashboardView({ context, view: "runtime", params: { limit: "2", offset: "2" } }))
+      .data as RuntimeDTO;
+    expect(last.total).toBe(3);
+    expect(last.items).toHaveLength(1);
+    expect(new Set([...first.items, ...last.items].map((item) => item.id)).size).toBe(3);
+  });
+
+  test("a workflow row states identity, lifecycle header, branch anchors and plan rows", async () => {
+    const context = await workspace("runtime-row-");
+    await createPlanWorkflow(context, "p-runtime-row", "InProgress");
+
+    const runtime = (await readDashboardView({ context, view: "runtime" })).data as RuntimeDTO;
+    expect(runtime.items).toEqual([
+      {
+        id: "p-runtime-row",
+        type: "plan",
+        status: "running",
+        phase: "phase-2-execute",
+        startedAt: STARTED_AT,
+        endedAt: null,
+        updatedAt: STARTED_AT,
+        branch: { base: "main", source: "feature/p-runtime-row", target: "main" },
+        plans: [{ planId: "p-runtime-row", status: "InProgress", progress: null, doneAt: null, file: "plans/p-runtime-row.md" }],
+      },
+    ]);
+    expect(runtime.terminalUnregistered).toEqual([]);
+    expect(runtime.terminalAdoptions).toEqual([]);
+  });
+
+  test("a recorded progress summary reaches the plan row, and no coordination credential rides along", async () => {
+    const context = await workspace("runtime-progress-");
+    const planId = "p-runtime-progress";
+    await createPlanWorkflow(context, planId, "Todo");
+    // see packages/engine/src/domains/workflow/execution-store.ts (`bindExecutionSession`) - the fixture's creator
+    // identity binds the workflow, because a workflow with no coordinator row has no other binding route.
+    const caller = { sessionId: "dashboard-view-fixture", role: "coordinator" as const, workflowId: planId };
+    const session = await bindExecutionSession({ harnessDir: context.harnessDir, caller }, {
+      workflowId: planId,
+      operationId: `bind-${planId}`,
+    });
+    const summary = "Read boundary landed; six findings closed";
+    // see packages/engine/src/domains/workflow/coordination.ts (`assertEvidenceInsidePlanArea`) - progress evidence
+    // must exist inside the plan's own area, so the fixture records the file before the write.
+    const evidencePath = join(resolvePlanDir(context.harnessDir), `${planId}-progress.txt`);
+    mkdirSync(dirname(evidencePath), { recursive: true });
+    writeFileSync(evidencePath, "six findings closed\n");
+    await progressExecutionPlan({ harnessDir: context.harnessDir, caller }, {
+      operationId: `progress-${planId}`,
+      session: session.data,
+      expected: (await readExecutionPlan({ harnessDir: context.harnessDir, caller }, session.data, planId)).token,
+      planId,
+      operation: {
+        kind: "progress",
+        progress: { status: "InProgress", summary, evidence_paths: [evidencePath] },
+      },
+    });
+
+    const runtime = (await readDashboardView({ context, view: "runtime" })).data as RuntimeDTO;
+    // see docs/specs/architecture/store-authority.md - The published plan row answers the summary the operation wrote under
+    // `coordination.progress`; the block's remaining members stay in the engine.
+    expect(runtime.items[0]?.plans[0]).toMatchObject({ planId, status: "InProgress", progress: summary });
+    // see docs/specs/architecture/store-authority.md - Graph CAS tokens and session references never reach the DTO.
+    expect(JSON.stringify(runtime)).not.toMatch(
+      /token|session|coordinator|lease|frozenInput|deliveryRoute|evidence_paths/i,
+    );
+  });
+
+  test("a terminal lifecycle the registry no longer lists is disclosed, without its token", async () => {
+    const context = await workspace("runtime-terminal-");
+    await createPlanWorkflow(context, "p-runtime-done", "Done");
+    const handle = await openStore(context, "write");
+    try {
+      const row = handle.db.prepare("select state_json from execution_workflows where workflow_id = 'p-runtime-done'").get() as {
+        state_json: string;
+      };
+      handle.db
+        .prepare("update execution_workflows set state_json = ? where workflow_id = 'p-runtime-done'")
+        .run(JSON.stringify({ ...JSON.parse(row.state_json), status: "completed", ended_at: STARTED_AT }));
+      handle.db.prepare("delete from execution_registry where workflow_id = 'p-runtime-done'").run();
+    } finally {
+      handle.close();
+    }
+
+    const runtime = (await readDashboardView({ context, view: "runtime" })).data as RuntimeDTO;
+    expect(runtime.items).toEqual([]);
+    expect(runtime.total).toBe(0);
+    expect(runtime.terminalUnregistered).toEqual([{ id: "p-runtime-done", status: "completed", revision: 1 }]);
+    expect(JSON.stringify(runtime)).not.toMatch(/token|session|coordinator|lease/i);
+  });
+
+  test("the envelope is execution-only: no collaboration, no document token, projection unobserved", async () => {
+    const context = await workspace("runtime-envelope-");
+    await createPlanWorkflow(context, "p-runtime-envelope", "Todo");
+    const envelope = await readDashboardView({ context, view: "runtime" });
+    expect(envelope.collaboration).toBeNull();
+    expect(envelope.storeRevision).toBeNull();
+    expect(envelope.documentToken).toBeUndefined();
+    expect(envelope.projection.observed).toBe(false);
+    expect(envelope.projection.generation).toBeNull();
+    expect(envelope.execution).not.toBeNull();
+    const observation = envelope.execution as { asOf: string; revision: number };
+    expect(typeof observation.asOf).toBe("string");
+    expect(typeof observation.revision).toBe("number");
+    // see docs/specs/architecture/store-authority.md - Graph CAS tokens and session references never reach the DTO.
+    expect(JSON.stringify(envelope.data)).not.toMatch(/token|session|coordinator|lease|frozenInput|deliveryRoute/i);
+  });
+
+  test("a broken document corpus cannot keep the runtime view from answering", async () => {
+    const context = await workspace("runtime-broken-corpus-");
+    await createPlanWorkflow(context, "p-runtime-corpus", "Todo");
+    // see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md - An unquoted `{ITERATION_ID}` is a YAML
+    // flow mapping, so the compass does not parse: every document-backed view refuses the whole read.
+    mkdirSync(join(context.harnessDir, "iterations", "iter-broken"), { recursive: true });
+    writeFileSync(
+      join(context.harnessDir, "iterations", "iter-broken", "delivery-compass.md"),
+      ["---", "iteration_id: {ITERATION_ID}", "status: active", "start_date: 2026-09-01", "---", ""].join("\n"),
+    );
+
+    const corpusFailure = await readDashboardView({ context, view: "workflows" }).catch((error: unknown) => error);
+    expect(dashboardFailure(corpusFailure).code).toBe("store.read-corpus-unavailable");
+
+    const runtime = (await readDashboardView({ context, view: "runtime" })).data as RuntimeDTO;
+    expect(runtime.items.map((item) => item.id)).toEqual(["p-runtime-corpus"]);
+  });
+
+  test("a store that was never created refuses rather than answering an empty graph", async () => {
+    const dir = mkdtempSync(join(ROOT, "runtime-absent-"));
+    execFileSync("git", ["init", "-q"], { cwd: dir, stdio: ["ignore", "ignore", "ignore"] });
+    writeFileSync(join(dir, ".mstarc"), "[collaboration]\nmode=local\n");
+    const harness = join(dir, ".mstar");
+    mkdirSync(harness, { recursive: true });
+
+    const failure = await readDashboardView({ context: { harnessDir: harness }, view: "runtime" }).catch(
+      (error: unknown) => error,
+    );
+    const typed = dashboardFailure(failure);
+    expect(typed.code).toBe("store.not-initialized");
+    expect(typed.message).toContain("mstar store init");
+  });
+
+  test("a non-ACTIVE execution authority refuses naming its activation recovery", async () => {
+    const context = await workspace("runtime-staged-");
+    await createPlanWorkflow(context, "p-runtime-staged", "Todo");
+    const handle = await openStore(context, "write");
+    try {
+      handle.db.prepare("update execution_meta set authority_state = 'staged' where id = 1").run();
+    } finally {
+      handle.close();
+    }
+
+    const failure = await readDashboardView({ context, view: "runtime" }).catch((error: unknown) => error);
+    const typed = dashboardFailure(failure);
+    // see docs/specs/architecture/store-authority.md - The envelope reads the execution observation before the view body runs, so a
+    // staged authority refuses with the store's frozen `store.not-active` code --
+    // the one every execution-required view publishes -- and still names the
+    // reviewed activation as the recovery.
+    expect(typed.code).toBe("store.not-active");
+    expect(typed.message).toContain("mstar store activate");
   });
 });
 

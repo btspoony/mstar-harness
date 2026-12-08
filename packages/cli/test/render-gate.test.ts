@@ -3,11 +3,15 @@
  * browser instead of against the markup that is supposed to produce it.
  *
  * What it does: seeds a throwaway store, starts the dashboard on an ephemeral
- * port, drives a real Chromium over the five destinations and one detail screen
+ * port, drives a real Chromium over the shell the product ships — the four primary
+ * destinations, the two list browsers nested under Runtime, and the detail screens —
  * at a fixed viewport, writes the PNGs under the gitignored `.tmp/render-gate/`,
  * and asserts the structural anchors that the visual work is judged by —
  * the cards, the summary line, the tone-per-status-dot rule, the header control
  * pair and the date form in cells.
+ *
+ * see packages/cli/web/route.ts — the destinations, the two browsers nested under
+ * Runtime and the detail routes this gate walks, which is the shell asserted here.
  *
  * Why a browser and not `renderToStaticMarkup`: those anchors are about computed
  * layout and paint (a card is a box with a border and a radius; a status is a dot
@@ -158,22 +162,23 @@ const PROBE = `(() => {
   const header = document.querySelector('header.app-header');
   const h1 = document.querySelector('[data-ms-screen] h1');
   const summaryEl = document.querySelector('[data-ms-summary]');
-  // The overview's plan table is the workflow panel's own child, not part of the
-  // workflow summary line (the prototype has three siblings: summary, branch line, table).
-  // Scoped by the panel's accessible name, the stable marker across that move.
-  const ovWorkflow = document.querySelector('[aria-labelledby="ms-overview-workflows"]');
-  const ovWorkflowMeta = ovWorkflow === null ? null : ovWorkflow.querySelector('[data-ms-panel-meta]');
+  // The graph's own panels: one per workflow, each carrying its head, its branch
+  // line and its plan table. Read from the FIRST panel, because that is the one
+  // whose plan table the gate holds; the terminal-rows disclosure renders last.
+  const rtScreen = document.querySelector('[data-ms-screen="runtime"]');
+  const rtPanels = rtScreen === null ? [] : [...rtScreen.querySelectorAll('[data-ms-panel]')];
+  const rtPanel = rtPanels.length === 0 ? null : rtPanels[0];
+  const rtTable = rtPanel === null ? null : rtPanel.querySelector('table[data-ms-table="detail"]');
+  const rtMeta = rtPanel === null ? null : rtPanel.querySelector('[data-ms-panel-meta]');
+  const rtTitle = rtPanel === null ? null : rtPanel.querySelector('[data-ms-panel-title]');
   const centreY = (el) => (el === null ? null : el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2);
   const band = {
     contentWidth: contentWidth === null ? null : Math.round(contentWidth * 10) / 10,
     cardWidths: [...document.querySelectorAll('[data-ms-panel]')].map((card) => Math.round(card.getBoundingClientRect().width * 10) / 10),
-    // The overview's grid: one cell per column plus the spanning iteration cell.
+    // The overview's grid: one cell per column. The iteration pane that used to span
+    // both columns left with the destination cutover, so the grid is the pair alone.
     ovColumns: [...document.querySelectorAll('[data-ms-ov-column]')].map((col) => Math.round(col.getBoundingClientRect().width * 10) / 10),
     ovColumnsX: [...document.querySelectorAll('[data-ms-ov-column]')].map((col) => Math.round(col.getBoundingClientRect().left * 10) / 10),
-    ovSpanningW: (() => {
-      const span = document.querySelector('[data-ms-ov-spanning]');
-      return span === null ? null : Math.round(span.getBoundingClientRect().width * 10) / 10;
-    })(),
     // The trend: present, how it is drawn, and which arm rendered.
     // Scoped to the trend card: the page's other members render their own arms, and an
     // unscoped lookup would report whichever absence came first in the DOM.
@@ -184,31 +189,26 @@ const PROBE = `(() => {
       return absent === null ? 'populated' : absent.getAttribute('data-ms-absence');
     })(),
     flowPaths: document.querySelectorAll('[data-ms-flow-chart] path').length,
-    // The workflow panel's plan table: its columns, its rows, and the header facts.
-    planColumns: [...(ovWorkflow === null ? [] : ovWorkflow.querySelectorAll('table thead th'))].map((th) => th.getAttribute('data-ms-col-key')),
-    planRows: ovWorkflow === null ? 0 : ovWorkflow.querySelectorAll('table tbody tr').length,
-    planRowKeys: [...(ovWorkflow === null ? [] : ovWorkflow.querySelectorAll('table tbody tr'))].map((tr) => tr.getAttribute('data-ms-row-key')),
-    planRowHeights: [...(ovWorkflow === null ? [] : ovWorkflow.querySelectorAll('table tbody tr'))].map((tr) => Math.round(tr.getBoundingClientRect().height * 10) / 10),
-    planTitleWidth: (() => {
-      const th = ovWorkflow === null ? null : ovWorkflow.querySelector('table th[data-ms-col-key="title"]');
-      return th === null ? null : Math.round(th.getBoundingClientRect().width * 10) / 10;
-    })(),
-    planTableWidth: (() => {
-      const table = ovWorkflow === null ? null : ovWorkflow.querySelector('table');
-      return table === null ? null : Math.round(table.getBoundingClientRect().width * 10) / 10;
-    })(),
-    planTableVisibleColumns: (() => {
-      const ths = [...(ovWorkflow === null ? [] : ovWorkflow.querySelectorAll('table thead th'))];
-      return ths.filter((th) => getComputedStyle(th).display !== "none").length;
-    })(),
+    // The Runtime graph's first workflow panel: its head, its own plan table and
+    // the branch chain above it.
+    rt: {
+      panels: rtPanels.length,
+      titleText: rtTitle === null ? null : (rtTitle.textContent ?? '').trim(),
+      columns: [...(rtTable === null ? [] : rtTable.querySelectorAll('thead th'))].map((th) => th.getAttribute('data-ms-col-key')),
+      visibleColumns: [...(rtTable === null ? [] : rtTable.querySelectorAll('thead th'))]
+        .filter((th) => getComputedStyle(th).display !== 'none').length,
+      rowKeys: [...(rtTable === null ? [] : rtTable.querySelectorAll('tbody tr'))].map((tr) => tr.getAttribute('data-ms-row-key')),
+      rowHeights: [...(rtTable === null ? [] : rtTable.querySelectorAll('tbody tr'))].map((tr) => Math.round(tr.getBoundingClientRect().height * 10) / 10),
+      metaCount: rtMeta === null ? null : (rtMeta.querySelector('.num')?.textContent ?? '').trim(),
+      metaText: rtMeta === null ? null : (rtMeta.textContent ?? '').trim(),
+      branchAnchors: rtPanel === null ? 0 : rtPanel.querySelectorAll('[data-ms-branch] > span:not([aria-hidden])').length,
+      planWidth: (() => {
+        const th = rtTable === null ? null : rtTable.querySelector('th[data-ms-col-key="plan"]');
+        return th === null ? null : Math.round(th.getBoundingClientRect().width * 10) / 10;
+      })(),
+      tableWidth: rtTable === null ? null : Math.round(rtTable.getBoundingClientRect().width * 10) / 10,
+    },
     rowHeight: getComputedStyle(document.documentElement).getPropertyValue("--ms-row-h").trim(),
-    workflowMetaCount: (() => {
-      const count = ovWorkflowMeta === null ? null : ovWorkflowMeta.querySelector('.num');
-      return count === null ? null : (count.textContent ?? "").trim();
-    })(),
-    workflowMeta: ovWorkflowMeta === null ? null : (ovWorkflowMeta.textContent ?? "").trim(),
-    branchAnchors: document.querySelectorAll('[data-ms-branch] > span:not([aria-hidden])').length,
-    planProgressBars: ovWorkflow === null ? 0 : ovWorkflow.querySelectorAll('table [role="progressbar"]').length,
     flowRows: document.querySelectorAll('[data-ms-flow] details tbody tr').length,
     flowAxis: [...document.querySelectorAll('[data-ms-flow] .chart-note span')].map((el) => (el.textContent ?? '').trim()),
     narrowestCell: cellWidths.length === 0 ? null : Math.min(...cellWidths),
@@ -346,6 +346,10 @@ const PROBE = `(() => {
     band,
     pager,
     cards: cards.length,
+    // The screens' panel regions by accessible name: a card count cannot tell one
+    // region from another, and a region that lost its name is unreachable by a
+    // screen reader even while its box still paints.
+    panelRegions: [...document.querySelectorAll('[data-ms-panel]')].map((el) => el.getAttribute('aria-labelledby') ?? ''),
     hasTable: table !== null,
     tableInCard: table !== null && table.closest('[data-ms-panel]') !== null,
     paintedTones,
@@ -586,16 +590,36 @@ describe.skipIf(!browserAvailable)("the render gate", () => {
   test("overview is a column of cards", async () => {
     const screen = await visit("overview", "overview");
     sharedAnchors(screen);
-    // Five panels: active work, the flow trend, residuals, the milestones, the iteration.
-    expect(screen.cards).toBe(5);
+    // Four panels: the collaboration read's projects and their trend on the left, the
+    // residuals and the milestones on the right. The iteration pane left with the
+    // destination cutover, and the workflow plan table moved to the Runtime graph.
+    // see packages/ui/src/screens/Overview.tsx
+    expect(screen.cards).toBe(4);
+    // The count alone cannot tell one region from another, so the gate names them:
+    // each card is reachable by the heading it is labelled with.
+    // see packages/ui/src/components/Panel.tsx
+    expect(screen.panelRegions).toEqual([
+      "ms-overview-projects",
+      "ms-overview-trend",
+      "ms-overview-residuals",
+      "ms-overview-milestones",
+    ]);
   }, 60_000);
 
-  for (const route of ["workflows", "iterations", "projects"] as const) {
+  // The two list browsers are not primary destinations: they have no navigation entry
+  // of their own and they are reached through the Runtime destination, which is the
+  // address the shell emits for them.
+  // see packages/cli/web/route.ts — RUNTIME_BROWSERS, and the `#runtime/<browser>` form
+  for (const [route, screen] of [
+    ["runtime/workflows", "workflows"],
+    ["runtime/iterations", "iterations"],
+    ["projects", "projects"],
+  ] as const) {
     test(`${route} is one card holding its table`, async () => {
-      const screen = await visit(route, route);
-      sharedAnchors(screen);
-      expect(screen.cards).toBe(1);
-      if (screen.hasTable === true) expect(screen.tableInCard).toBe(true);
+      const measured = await visit(route, screen);
+      sharedAnchors(measured);
+      expect(measured.cards).toBe(1);
+      if (measured.hasTable === true) expect(measured.tableInCard).toBe(true);
     }, 60_000);
   }
 
@@ -613,18 +637,23 @@ describe.skipIf(!browserAvailable)("the render gate", () => {
     expect(screen.isoInDocument).toBe(false);
   }, 60_000);
 
-  test("a retired destination's address paints the landing screen", async () => {
-    // The binding panel's route was removed together with the screen it mounted. A
-    // bookmarked `#sync-binding` is now the same input class as any unknown segment:
-    // the parser lands it on the landing destination, and the page must paint that
-    // rather than an empty main region. Source text cannot see either half.
-    const screen = await visit("sync-binding", "overview");
-    sharedAnchors(screen);
-    const rendered = await evalJson(
-      `JSON.stringify({ route: document.querySelector("#main")?.getAttribute("data-ms-route") ?? "" })`,
-    );
-    expect(String(rendered.route)).toBe("#overview");
-  }, 60_000);
+  // A retired destination's address is the same input class as any unknown segment:
+  // the parser lands it on the landing destination, and the page must paint that
+  // rather than an empty main region. `sync-binding` lost its screen in an earlier
+  // round; `workflows` and `iterations` lost their top-level addresses when the two
+  // lists moved under Runtime, so an old bookmark has to land, not blank out. Source
+  // text cannot see either half of that.
+  // see packages/cli/web/route.ts — an unknown segment parses to the overview route
+  for (const retired of ["sync-binding", "workflows", "iterations"] as const) {
+    test(`a retired ${retired} address paints the landing screen`, async () => {
+      const screen = await visit(retired, "overview");
+      sharedAnchors(screen);
+      const rendered = await evalJson(
+        `JSON.stringify({ route: document.querySelector("#main")?.getAttribute("data-ms-route") ?? "" })`,
+      );
+      expect(String(rendered.route)).toBe("#overview");
+    }, 60_000);
+  }
 
   test("the pager's controls sit on the foot's trailing edge and its line", async () => {
     const screen = await visit("issues", "issues");
@@ -686,23 +715,33 @@ describe.skipIf(!browserAvailable)("the render gate", () => {
     { width: 280, collapse: true, scrolls: true, floor: 300 },
   ] as const;
 
+  // The shell this branch ships: four primary destinations, and the two list browsers
+  // reached through Runtime. `list` marks the screens whose record table is the one the
+  // collapse and floor contracts are about; `runtime` draws the graph's panels instead.
+  // see packages/cli/web/main.tsx — the destination switch that mounts these screens
+  const BAND_SCREENS = [
+    { route: "overview", screen: "overview" },
+    { route: "issues", screen: "issues", list: true },
+    { route: "projects", screen: "projects" },
+    { route: "runtime", screen: "runtime" },
+    { route: "runtime/workflows", screen: "workflows", list: true },
+    { route: "runtime/iterations", screen: "iterations", list: true },
+  ] as const;
+
   for (const sample of BANDS) {
-    for (const [route, screen] of [
-      ["overview", "overview"],
-      ["workflows", "workflows"],
-      ["iterations", "iterations"],
-      ["projects", "projects"],
-      ["issues", "issues"],
-    ] as const) {
+    for (const { route, screen, list } of BAND_SCREENS) {
       test(`at ${sample.width}px the ${route} screen still reads: no squeezed cell, a full card, a live header`, async () => {
         const measured = await visitAt(sample.width, route, screen);
         sharedAnchors(measured);
         const band = measured.band as Record<string, number | boolean | string | null>;
-        const table = route === "issues" || route === "workflows" || route === "iterations";
+        const table = list === true;
 
-        // The card spans the width it was given (Task 2): a card narrower than its
-        // container leaves the pane looking unfinished, which is what the owner saw.
+        // The card spans the width it was given: a card narrower than its container
+        // leaves the pane looking unfinished, which is what the owner saw. The list is
+        // also required to hold something, so an empty loop cannot pass as a full card.
+        // see packages/ui/src/components/Panel.tsx
         expect(band.contentWidth).not.toBeNull();
+        expect((band.cardWidths as number[]).length).toBeGreaterThan(0);
         for (const width of band.cardWidths as number[]) {
           expect(Math.abs(width - (band.contentWidth as number))).toBeLessThanOrEqual(1);
         }
@@ -731,6 +770,14 @@ describe.skipIf(!browserAvailable)("the render gate", () => {
             `JSON.stringify({ rows: document.querySelectorAll('[data-ms-project]').length })`,
           );
           expect(Number(rows.rows)).toBeGreaterThan(0);
+        } else if (route === "runtime") {
+          // The graph is a column of workflow panels, and its plan table is a DETAIL
+          // table: it has no collapsed form, so all four of its columns stay at every
+          // width and the card's scroller is what keeps them reachable under the floor.
+          // see packages/ui/src/screens/Runtime.tsx
+          const rt = band.rt as Record<string, number | string | null>;
+          expect(rt.panels as number).toBeGreaterThan(0);
+          expect(rt.visibleColumns).toBe(4);
         }
 
         // The screen's own title is not squeezed away, and never stacks one glyph per
@@ -859,10 +906,16 @@ describe.skipIf(!browserAvailable)("the render gate", () => {
 
   test("every list keeps the prototype's columns inside its card at 720px", async () => {
     await browser(["set", "viewport", "720", String(VIEWPORT.height)]);
+    // The two Runtime browsers ship fewer columns than the prototype's tables declare,
+    // and the gate states what the screens answer: Workflows five (the prototype's sixth,
+    // `Join badges`, was a runtime internal the screen retires) and Iterations five (the
+    // prototype's `Projects` and `Documents` have no read behind them here). A count is
+    // what this test is about; the Issues sequence is asserted by column key below.
+    // see packages/ui/design-system/prototype.html, packages/ui/src/screens/Workflows.tsx
     const lists = [
       ["issues", "issues", 7, true],
-      ["workflows", "workflows", 6, true],
-      ["iterations", "iterations", 7, true],
+      ["runtime/workflows", "workflows", 5, true],
+      ["runtime/iterations", "iterations", 5, true],
     ] as const;
     for (const [route, screen, columns, scrolls] of lists) {
       const measured = await visit(route, screen, true, `pane-720-${route}`);
@@ -914,8 +967,6 @@ describe.skipIf(!browserAvailable)("the render gate", () => {
       const contentWidth = band.contentWidth as number;
       expect(left + right).toBeLessThan(contentWidth);
       expect(left + right).toBeGreaterThan(contentWidth * 0.95);
-      // The iteration is a full-width row beneath both.
-      expect(band.ovSpanningW as number).toBeCloseTo(band.contentWidth as number, 0);
     }
     // The sidebar's narrow form: one column, nothing beside it.
     await browser(["set", "viewport", "720", "900"]);
@@ -929,34 +980,30 @@ describe.skipIf(!browserAvailable)("the render gate", () => {
     for (const column of narrowColumns) expect(column).toBeCloseTo(narrowBand.contentWidth as number, 0);
   }, 120_000);
 
-  test("the workflow panel is the prototype's plan table, one row per plan", async () => {
+  test("the runtime graph draws its workflow's own plan table, one row per plan", async () => {
+    // One panel per workflow, carrying its own head (the plan count and the status word),
+    // its branch chain and its plan table, so a graph that stopped rendering its rows
+    // fails here instead of reading as an empty page. The rows follow the execution
+    // rows' `ordinal` — not `plan_id` as the projection table this replaced sorted — so
+    // the fixture's array order is the answer. The status word is an enum the dictionary
+    // carries verbatim, so the anchor does not depend on the locale the page loaded.
+    // see packages/ui/src/screens/Runtime.tsx, packages/engine/src/application/store-read.ts
     await browser(["set", "viewport", "1900", "900"]);
-    const measured = await visit("overview", "overview", true, "overview-planboard");
+    const measured = await visit("runtime", "runtime", true, "runtime-graph");
     const band = measured.band as Record<string, unknown>;
-    // Five columns, in the prototype's order (`design-v1.html:859-866`). A missing key
-    // means a column the owner asked for is rendered by nobody.
-    expect(band.planColumns).toEqual(["plan", "title", "status", "progress", "done"]);
-    // Two plans in the fixture, two rows on the page. The order is the read's own —
-    // `projection_plans` is ordered by `plan_id`, not by the snapshot's array — so the
-    // gate states what the store answers rather than what the fixture wrote.
-    expect(band.planRows).toBe(2);
-    expect(band.planRowKeys).toEqual(["20261018-panel-retirement", "20261025-issue-project-move"]);
-    // The header line above it states the workflow's own count, not the page's. The
-    // number is asserted on the attribute, and the status word is an enum the
-    // dictionary carries verbatim — so this anchor does not depend on which locale
-    // the page happened to load.
-    expect(band.workflowMetaCount).toBe("2");
-    expect(String(band.workflowMeta)).toContain("running");
-    expect(band.branchAnchors).toBe(3);
-    // Every row is exactly one row tall: the table's height rule, measured.
+    const rt = band.rt as Record<string, unknown>;
+    expect(rt.panels).toBe(1);
+    expect(rt.titleText).toBe("render-gate-workflow");
+    expect(rt.columns).toEqual(["plan", "status", "progress", "done"]);
+    expect(rt.rowKeys).toEqual(["20261025-issue-project-move", "20261018-panel-retirement"]);
+    expect(rt.metaCount).toBe("2");
+    expect(String(rt.metaText)).toContain("running");
+    expect(rt.branchAnchors).toBe(3);
     const rowHeight = Number.parseFloat(String(band.rowHeight));
     expect(rowHeight).toBeGreaterThan(0);
-    for (const height of band.planRowHeights as number[]) expect(height).toBeCloseTo(rowHeight, 0);
-    // The title column is the flexible one: it is wider than any declared cell.
-    expect(band.planTitleWidth as number).toBeGreaterThan(100);
-    // All five columns survive the 900px floor, and the table stays inside its card.
-    expect(band.planTableVisibleColumns).toBe(5);
-    expect(band.planTableWidth as number).toBeLessThanOrEqual((band.contentWidth as number) + 0.5);
+    for (const height of rt.rowHeights as number[]) expect(height).toBeCloseTo(rowHeight, 0);
+    expect(rt.planWidth as number).toBeGreaterThan(100);
+    expect(rt.tableWidth as number).toBeLessThanOrEqual((band.contentWidth as number) + 0.5);
   }, 90_000);
 
   test("the trend is drawn from the store, not faked", async () => {

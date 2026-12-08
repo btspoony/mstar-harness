@@ -27,10 +27,7 @@ describe('P1 — a project opens the read that exists', () => {
   })
 
   it('a project open reads its milestone body through the overview view, scoped to the project', async () => {
-    // see packages/dsh/tests/greptile-fixes.spec.ts - // The consumer-visible behavior: the project page's read target is a view the
-    // engine actually serves, so the panel renders the milestone arm instead of an
-    // "unknown dashboard view" refusal. The engine read itself is the proof — no
-    // internal mapping is re-pinned here.
+    // see packages/dsh/src/client/panel/panel-shell.tsx - detailReadTarget maps the project page onto a served view, so the engine read below proves it.
     const target = detailReadTarget('project-detail', 'proj-1')
     const read = await readDashboardView({
       context: { harnessDir: join(PKG_DIR, '..', '..', '.does-not-exist') },
@@ -38,19 +35,64 @@ describe('P1 — a project opens the read that exists', () => {
       params: target.params,
       ...(target.id === undefined ? {} : { id: target.id }),
     }).catch((error: unknown) => error)
-    // see packages/dsh/tests/greptile-fixes.spec.ts - // The store is absent, so the read refuses for THAT reason — never because the
-    // view name is unknown.
+    // see packages/engine/src/application/dashboard-view.ts - an absent store refuses on the store, never on an unknown view name.
     expect(String(read)).not.toContain('unknown dashboard view')
   })
 })
 
 describe('P1 — the Iterations destination answers without a binding', () => {
   it('reads its own list, not the workflow-gated delivery read', () => {
-    expect(destinationReadView('iterations')).toBe('iterations')
-    expect(destinationReadView('overview')).toBe('overview')
-    expect(destinationReadView('projects')).toBe('projects')
+    // see packages/cli/web/route.ts - iterations is a Runtime browser: the destination reads the graph, the browser its list.
+    expect(destinationReadView('runtime', 'iterations')).toBe('iterations')
+    expect(destinationReadView('runtime', 'workflows')).toBe('workflows')
+    expect(destinationReadView('runtime', null)).toBe('runtime')
+    expect(destinationReadView('overview', null)).toBe('overview')
+    expect(destinationReadView('projects', null)).toBe('projects')
     // Only the session landing asks for nothing.
-    expect(destinationReadView('focus')).toBeNull()
+    expect(destinationReadView('focus', null)).toBeNull()
+  })
+
+  it('renders its rows for a session with no workflow binding', () => {
+    // see packages/dsh/src/client/panel/destinations.tsx - the pre-fix request was the
+    // DELIVERY read, which the engine refuses unless a workflow is bound (see the file
+    // header); the destination now answers from its own list, so an unbound session
+    // still gets rows rather than a refusal.
+    const { createElement } = require('react') as typeof import('react')
+    const { renderToStaticMarkup } = require('react-dom/server') as typeof import('react-dom/server')
+    const { PanelShell } = require('../src/client/panel/panel-shell.tsx') as typeof import('../src/client/panel/panel-shell.tsx')
+    const markup = renderToStaticMarkup(createElement(PanelShell, {
+      // see packages/dsh/src/client/panel/panel-shell.tsx - an unbound session: no
+      // selection, and the workflow member is the not-applicable arm.
+      snapshot: {
+        enforcement: { hard: false, source: 'compass' },
+        knowledge: null,
+        selection: null,
+        iteration: { state: 'not-applicable', reason: 'standalone' },
+      },
+      workflow: { state: 'not-applicable', reason: 'no workflow is bound to this session' },
+      destination: 'runtime',
+      browser: 'iterations',
+      locale: 'en',
+      navLabel: 'Morning Star Workflow',
+      onSelect: () => {},
+      select: null,
+      body: {
+        kind: 'ok',
+        envelope: {
+          data: {
+            items: [{
+              iterationId: 'iter-1', document: null, compass: null, workflow: null,
+              executionLifecycle: 'active', plans: [], gateStep: 2, badges: [],
+            }],
+            total: 1,
+            attribution: 'absent',
+          },
+          projection: { generation: 1, freshness: 'current', builtAt: null, checkedAt: '', diagnostics: [] },
+        },
+      },
+    } as never))
+    expect(markup).toContain('data-ms-screen="iterations"')
+    expect(markup).toContain('iter-1')
   })
 })
 

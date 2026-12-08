@@ -52,8 +52,18 @@ export function workflowsCopy(copy: Copy): WorkflowsCopy {
   };
 }
 
-export function workflowDetailCopy(copy: Copy): WorkflowDetailCopy {
-  return copy.workflowDetail;
+/**
+ * The detail's copy, with the breadcrumb's root naming the page it returns to.
+ *
+ * A workflow is linked from the Runtime graph, from its own browser, and from the
+ * Overview card, so the crumb's first part is the label of *that* page. The dictionary's
+ * default ("Workflows") is what a reader who arrived with no recorded origin sees.
+ */
+export function workflowDetailCopy(copy: Copy, crumbRoot?: string): WorkflowDetailCopy {
+  const own = copy.workflowDetail;
+  return crumbRoot === undefined
+    ? own
+    : { ...own, breadcrumb: { ...own.breadcrumb, root: crumbRoot } };
 }
 
 type CatalogGap = { completeness: "partial" | "unavailable"; code: string };

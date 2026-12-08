@@ -1,27 +1,9 @@
-/**
- * The shell's chrome — its navigation entries, its skip link, its footer — and the
- * one behaviour the skip link owes.
- *
- * Two defects live here rather than in `main.tsx`, because both are cheaper to pin
- * as data and behaviour than to re-derive by reading markup:
- *
- *  - The navigation entries are **copy**, from `shell.nav.*`. They were derived by
- *    capitalising the route id, which produced English labels in every locale —
- *    the same class of defect as an `aria-label` literal, since nothing paints the
- *    source of a label and so nothing went red when Chinese shipped.
- *  - The skip link must **move focus, not navigate**. The hash is the routing
- *    channel: `#main` resolves to Overview and `hashchange` scrolls to top, so the
- *    affordance threw the reader back to the landing page, discarded their filters,
- *    and never moved focus.
- */
 import { issueQuery, type Copy, type IssueQuery } from "@mstar-harness/ui";
 
-import { LIST_DESTINATIONS, type Route } from "./route";
+import { PRIMARY_DESTINATIONS, RUNTIME, type Route } from "./route";
 
-/** The entries the navigation shows, Overview first: it is the landing
- * destination, and the four lists follow in their own order.
- */
-export const NAV_DESTINATIONS = ["overview", ...LIST_DESTINATIONS] as const;
+/** The entries the navigation shows: the four primary destinations, in product order. */
+export const NAV_DESTINATIONS = PRIMARY_DESTINATIONS;
 export type NavDestination = (typeof NAV_DESTINATIONS)[number];
 
 /**
@@ -43,10 +25,44 @@ export type ShellChrome = {
   openIssueCount: (n: number) => string;
 };
 
+function navLabel(copy: Copy, id: NavDestination): string {
+  return id === "runtime" ? copy.runtime.pageTitle : copy.shell.nav[id];
+}
+
+/**
+ * What a detail's breadcrumb calls the page it returns to.
+ *
+ * The crumb is that page's own entry label, never a fixed one: a workflow is linked from
+ * the Runtime graph, from its own browser, from the Overview card and from an iteration's
+ * page, so a crumb that always read "Workflows" would name a page the click no longer
+ * lands on. A record target reads as the record it is — its own singular name — never as
+ * the browser that happens to list it.
+ */
+export function returnLabel(copy: Copy, route: Route): string {
+  switch (route.name) {
+    case "runtime":
+      if (route.browser === null) return copy.runtime.pageTitle;
+      return route.browser === "workflows" ? copy.shell.nav.workflows : copy.shell.nav.iterations;
+    case "overview":
+      return copy.overview.pageTitle;
+    case "issues":
+    case "issue":
+      return copy.issues.pageTitle;
+    case "projects":
+      return copy.projects.pageTitle;
+    case "project":
+      return copy.shell.nav.projects;
+    case "workflow":
+      return copy.workflowDetail.breadcrumb.current;
+    case "iteration":
+      return copy.iterationDetail.breadcrumb.current;
+  }
+}
+
 /** Every string the shell itself shows, read from one dictionary. */
 export function shellChrome(copy: Copy): ShellChrome {
   return {
-    navItems: NAV_DESTINATIONS.map((id) => ({ id, label: copy.shell.nav[id] })),
+    navItems: NAV_DESTINATIONS.map((id) => ({ id, label: navLabel(copy, id) })),
     skipLink: copy.shell.skipLink,
     footer: copy.shell.footer,
     storeRevision: copy.shell.storeRevision,
@@ -73,9 +89,8 @@ export function skipToMain(
 const NAV_ROUTE: Record<NavDestination, Route> = {
   overview: { name: "overview" },
   issues: { name: "issues" },
-  workflows: { name: "workflows" },
-  iterations: { name: "iterations" },
   projects: { name: "projects" },
+  runtime: RUNTIME,
 };
 
 /** The route one navigation entry addresses. */
@@ -83,7 +98,13 @@ export function navRoute(id: NavDestination): Route {
   return NAV_ROUTE[id];
 }
 
-/** The nav entry a route belongs to, or `null` for a destination-less route. */
+/**
+ * The nav entry a route belongs to, or `null` for a destination-less route.
+ *
+ * A workflow and an iteration are reached through the Runtime destination's browsers,
+ * so they light Runtime: the record is execution data, which is what that destination
+ * is about.
+ */
 export function navItemFor(route: Route | { name: string }): NavDestination | null {
   switch (route.name) {
     case "overview":
@@ -91,14 +112,12 @@ export function navItemFor(route: Route | { name: string }): NavDestination | nu
     case "issue":
       return "issues";
     case "workflow":
-      return "workflows";
     case "iteration":
-      return "iterations";
+    case "runtime":
+      return "runtime";
     case "project":
       return "projects";
     case "issues":
-    case "workflows":
-    case "iterations":
     case "projects":
       return route.name;
     default:

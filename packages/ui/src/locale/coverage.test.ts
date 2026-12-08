@@ -22,6 +22,7 @@ import type { IterationsCopy } from "../screens/Iterations.tsx";
 import type { IterationDetailCopy } from "../screens/IterationDetail.tsx";
 import type { ProjectsCopy } from "../screens/Projects.tsx";
 import type { ProjectDetailCopy } from "../screens/ProjectDetail.tsx";
+import type { RuntimeCopy } from "../screens/Runtime.tsx";
 import { en, zh, type Copy } from "./index.ts";
 
 /**
@@ -35,7 +36,6 @@ import { en, zh, type Copy } from "./index.ts";
 function screens(copy: Copy) {
   const overview: OverviewCopy = {
     ...copy.overview,
-    workflowsEmpty: copy.overview.workflowsHeading,
     absence: {
       "not-applicable": copy.state["not-applicable"],
       absent: copy.state.absent,
@@ -110,7 +110,13 @@ function screens(copy: Copy) {
       "not-applicable": { ...copy.state["not-applicable"], heading: copy.projectDetail.milestones.milestonesHeading },
     },
   };
-  return { overview, focus, issues, issueDetail, workflows, workflowDetail, iterations, iterationDetail, projects, projectDetail };
+  const runtime: RuntimeCopy = {
+    ...copy.runtime,
+    empty: { ...copy.state.empty, heading: copy.runtime.pageTitle },
+    unavailable: { ...copy.state.unavailable, heading: copy.runtime.pageTitle },
+    absent: { ...copy.state.absent, heading: copy.runtime.pageTitle },
+  };
+  return { overview, focus, runtime, issues, issueDetail, workflows, workflowDetail, iterations, iterationDetail, projects, projectDetail };
 }
 
 describe("every screen's copy contract is satisfied by both locales", () => {

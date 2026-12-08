@@ -36,13 +36,14 @@ import {
   Nav,
   Notice,
   Overview,
+  Pager,
   ProjectDetail,
   Projects,
+  Runtime,
   WorkflowDetail,
   Workflows,
   DEFAULT_ITERATION_FILTERS,
   DEFAULT_WORKFLOW_FILTERS,
-  parseIssueQuery,
   useCopy,
   type IterationFilters,
   type WorkflowFilters,
@@ -65,9 +66,9 @@ import {
   readIterations,
   type IterationDetailOutcome,
 } from "./iterations-data";
+import { keepPreviousOnLoad, startRead } from "./keep-previous";
 import {
   ISSUE_FILTER_OPTIONS,
-  keepPreviousOnLoad,
   issueDetailCopy,
   issueDetailOutcome,
   issuesCopy,
@@ -77,11 +78,11 @@ import {
   readAssignableIssues,
   readIssueDetail,
   readIssues,
-  startRead,
   type IssueDetailOutcome,
   type IssuesOutcome,
 } from "./issues-data";
 import { overviewCopy, overviewOutcome, readOverview, type OverviewOutcome } from "./overview-data";
+import { issueFlowSeries, readIssueFlow } from "./issue-flow-data";
 import type { IssueFlowSeries } from "@mstar-harness/ui";
 import {
   createMilestoneDraftStore,
@@ -120,76 +121,140 @@ import {
   type WorkflowDetailOutcome,
 } from "./workflows-data";
 import {
+  RUNTIME_PAGE_SIZE,
+  readRuntime,
+  runtimeCopy,
+  runtimeOutcome,
+  type RuntimeOutcome,
+} from "./runtime-data";
+import {
+  addressProject,
   detailReturnTarget,
   escapeTarget,
   initialAddress,
   parentAddress,
   parseRoute,
+  recordedOrigin,
   routeFilters,
   routeHash,
+  selectProject,
+  RUNTIME,
   type Address,
   type Route,
+  type RuntimeBrowser,
 } from "./route";
 import {
   isNavDestination,
   navItemFor,
   navRoute,
+  returnLabel,
   scopedIssuesTarget,
   shellChrome,
   skipToMain,
 } from "./shell-chrome";
 
 /**
- * Push a destination, or replace the current entry when only the filters changed.
- *
- * A route change pushes so Back steps through destinations; a filter change
- * replaces so Back does not step through keystrokes (the Preact dashboard's
- * behaviour, kept).
+ * see packages/cli/web/route.ts (`recordedOrigin`) — a record address does not say
+ * which page linked it, so opening a record from a browser records the hash it was
+ * pushed from and `openedFrom` hands it back. A record opened from another record
+ * records nothing, so Back steps out one level rather than bouncing sideways. A `push`
+ * steps through destinations; a filter change `replace`s, so Back does not step through
+ * keystrokes.
  */
 function navigate(route: Route, query: string, mode: "push" | "replace"): void {
   const hash = routeHash(route, query);
-  if (mode === "push") window.history.pushState(null, "", hash);
-  else window.history.replaceState(null, "", hash);
+  if (mode === "push") {
+    const origin = recordedOrigin(route, parseRoute(window.location.hash).route);
+    window.history.pushState(origin === null ? null : { from: window.location.hash }, "", hash);
+  } else {
+    window.history.replaceState(window.history.state, "", hash);
+  }
   // `pushState`/`replaceState` do not fire `hashchange`; the listener below only
   // sees Back/Forward and hand-edited hashes.
   window.dispatchEvent(new HashChangeEvent("hashchange"));
 }
 
-/**
- * The aggregated read, once per mount.
- *
- * The outcome is the host's, the model is the shared layer's: this hook never
- * unwraps a member or decides an absence — it fetches, hands the envelope over and
- * keeps the three outcomes apart.
- */
-function useOverview(enabled: boolean, projectId?: string, reloadKey?: string): OverviewOutcome {
+function openedFrom(): Route | null {
+  const state: unknown = window.history.state;
+  if (typeof state !== "object" || state === null) return null;
+  const from = (state as { from?: unknown }).from;
+  return typeof from === "string" ? parseRoute(from).route : null;
+}
+
+function useOverview(projectId: string | null): OverviewOutcome {
   const [outcome, setOutcome] = useState<OverviewOutcome>({ kind: "loading" });
   useEffect(() => {
-    if (!enabled) return;
     const controller = new AbortController();
     let current = true;
-    setOutcome({ kind: "loading" });
-    void readOverview(fetch, controller.signal, projectId).then((result) => {
-      if (!current) return;
-      setOutcome(overviewOutcome(result));
+    // see packages/cli/web/keep-previous.ts - the page in hand stays painted while the next
+    // scope loads, so a new read starts no `loading` paint and only an answer replaces it.
+    void readOverview(fetch, projectId, controller.signal).then((result) => {
+      if (current) setOutcome(overviewOutcome(result));
     });
     return () => {
       current = false;
       controller.abort();
     };
-  }, [enabled, projectId, reloadKey]);
+  }, [projectId]);
   return outcome;
 }
 
-/** The landing page: the shared Overview behind the one aggregated read. */
-/** The project scope the address carries, or "" for all projects. */
-function issueScope(address: Address): string {
-  return address.route.name === "issues" ? parseIssueQuery(address.query).filters.project : "";
+type FooterFacts = { openIssues: number | null; revision: number | null };
+
+const NO_FOOTER_FACTS: FooterFacts = { openIssues: null, revision: null };
+
+type FooterReport = (factsKey: string, facts: FooterFacts) => void;
+
+/**
+ * The footer facts the shell may show for the address on screen, from the last set a
+ * destination reported.
+ *
+ * A reported set is shown only while the scoped address that produced it is the address
+ * on screen, so navigating away drops it without any explicit clear, and returning to
+ * the same address keeps the facts its read produced instead of losing them.
+ */
+export function visibleFooterFacts(
+  reported: { factsKey: string; facts: FooterFacts },
+  factsKey: string,
+): FooterFacts {
+  return reported.factsKey === factsKey ? reported.facts : NO_FOOTER_FACTS;
 }
 
-function OverviewDestination(props: { query: string; outcome: OverviewOutcome }) {
-  const outcome = props.outcome;
+/**
+ * The issue query one residual severity's count opens from a destination.
+ *
+ * The count was read for this address's scope, so the list keeps that project: a
+ * store-wide count opens every project's issues, a project's count opens that
+ * project's.
+ */
+export function severityIssueQuery(address: Address, severity: string): IssueQuery {
+  const project = addressProject(address);
+  return {
+    ...DEFAULT_ISSUES,
+    filters: { ...DEFAULT_ISSUES.filters, ...(project === null ? {} : { project }), severity },
+  };
+}
+
+function useFooterFacts(factsKey: string, report: FooterReport, facts: FooterFacts): void {
+  const { openIssues, revision } = facts;
+  useEffect(() => {
+    report(factsKey, { openIssues, revision });
+  }, [factsKey, report, openIssues, revision]);
+}
+
+function OverviewDestination(props: {
+  address: Address;
+  factsKey: string;
+  reportFacts: FooterReport;
+  onOpenProject: (projectId: string) => void;
+}) {
+  const outcome = useOverview(addressProject(props.address));
   const copy = useCopy();
+  const residuals = outcome.kind === "ready" ? outcome.model.residuals : null;
+  useFooterFacts(props.factsKey, props.reportFacts, {
+    openIssues: residuals !== null && residuals.kind === "populated" ? residuals.value.total : null,
+    revision: outcome.kind === "ready" ? outcome.revision : null,
+  });
 
   if (outcome.kind === "loading") return null;
 
@@ -216,12 +281,11 @@ function OverviewDestination(props: { query: string; outcome: OverviewOutcome })
         version: __MSTAR_VERSION__,
         ...(document.documentElement.dataset.harnessDir === undefined ? {} : { harnessDir: document.documentElement.dataset.harnessDir }),
       }}
-      onOpenWorkflow={(id) => navigate({ name: "workflow", id }, props.query, "push")}
+      onOpenProject={props.onOpenProject}
       onOpenIssues={(severity) => {
         // The residual row names a severity; the destination has to carry it, or the
         // link lands on the unfiltered list it was counted from.
-        const filtered: IssueQuery = { ...DEFAULT_ISSUES, filters: { ...DEFAULT_ISSUES.filters, severity } };
-        navigate({ name: "issues" }, issueQueryString(filtered), "push");
+        navigate({ name: "issues" }, issueQueryString(severityIssueQuery(props.address, severity)), "push");
       }}
     />
   );
@@ -328,27 +392,24 @@ function IssueListScreen(props: {
   const ownOutcome = useIssues(query, props.outcome === undefined);
   const outcome = props.outcome ?? ownOutcome;
   const copy = useCopy();
-  // The prototype's issues screen carries the flow trend above its table, drawn from the
-  // same series the overview renders. The chart holds the prototype's fixed `full`
-  // height (132px), so a wider pane does not stretch it.
   const [trend, setTrend] = useState<IssueFlowSeries | null>(null);
+  // see packages/cli/web/issue-flow-data.ts (`issueFlowPath`) — the endpoint scopes by
+  // `project` and nothing else, so the panel takes the effective query's project (the
+  // project page's own scope included) and no other filter key.
+  const trendScope = query.filters.project === "" ? null : query.filters.project;
   useEffect(() => {
     const controller = new AbortController();
     let current = true;
-    // The trend is the same series the overview draws; a project's tab must read the
-    // project's flow, not every project's.
-    void readOverview(fetch, controller.signal, props.scope ?? undefined).then((result) => {
+    setTrend(null);
+    void readIssueFlow(fetch, trendScope, controller.signal).then((result) => {
       if (!current || result.status !== "ready") return;
-      const flow = overviewOutcome(result);
-      if (flow.kind === "ready" && flow.model.issueFlow.kind === "populated") {
-        setTrend(flow.model.issueFlow.value);
-      }
+      setTrend(issueFlowSeries(result.envelope));
     });
     return () => {
       current = false;
       controller.abort();
     };
-  }, [props.scope]);
+  }, [trendScope]);
   if (outcome.kind === "loading") return null;
   if (outcome.kind === "failed") {
     return (
@@ -375,8 +436,17 @@ function IssueListScreen(props: {
   );
 }
 
-/** The issues screen's trend panel strings, borrowed from the overview's own copy. */
-function issuesTrendCopy(copy: ReturnType<typeof useCopy>) {
+/**
+ * The issues screen's trend panel strings.
+ *
+ * The chart's own words are the Overview's trend vocabulary: one series, one set of
+ * names, wherever it is drawn. The dated-history table's five column labels come from
+ * that family's `flow*` keys as well, in the prototype's shorter `.mini-table` header
+ * form ("Captured", where the legend says "Captured (cumulative)"). The table prints the
+ * same cumulative series the chart plots, and the panel's legend above it has already
+ * said so, so the qualifier is not repeated in five headers.
+ */
+export function issuesTrendCopy(copy: ReturnType<typeof useCopy>) {
   return {
     heading: copy.overview.trendHeading,
     range: copy.overview.trendRange,
@@ -467,7 +537,7 @@ function IssueDetailDestination(props: { id: string }) {
       }
       copy={issueDetailCopy(copy)}
       onBack={() => {
-        const target = detailReturnTarget(parseRoute(window.location.hash));
+        const target = detailReturnTarget(parseRoute(window.location.hash), openedFrom());
         if (target !== null) navigate(target.route, target.query, "push");
       }}
     />
@@ -557,16 +627,18 @@ function WorkflowDetailDestination(props: { id: string }) {
   }
 
   const catalogNotice = workflowDetailCatalogNotice(outcome, copy);
+  // see packages/cli/web/route.ts (`detailReturnTarget`) — a record has one address
+  // whichever page linked it, so the entry the reader left is what Back follows.
+  const back = detailReturnTarget(parseRoute(window.location.hash), openedFrom());
 
   return (
     <>
       {catalogNotice === null ? null : <Notice lead={catalogNotice.lead} reason={catalogNotice.reason} />}
       <WorkflowDetail
         model={outcome.model}
-        copy={workflowDetailCopy(copy)}
+        copy={workflowDetailCopy(copy, back === null ? undefined : returnLabel(copy, back.route))}
         onBack={() => {
-          const target = detailReturnTarget(parseRoute(window.location.hash));
-          if (target !== null) navigate(target.route, target.query, "push");
+          if (back !== null) navigate(back.route, back.query, "push");
         }}
       />
     </>
@@ -618,6 +690,77 @@ function IterationsDestination(props: { address: Address }) {
   );
 }
 
+function RuntimeNav(props: { browser: RuntimeBrowser | null }) {
+  const copy = useCopy();
+  return (
+    <Nav
+      items={[
+        { id: "graph", label: copy.runtime.pageTitle },
+        { id: "workflows", label: copy.shell.nav.workflows },
+        { id: "iterations", label: copy.shell.nav.iterations },
+      ]}
+      activeId={props.browser ?? "graph"}
+      label={copy.runtime.pageTitle}
+      onSelect={(id) => {
+        if (id === "workflows" || id === "iterations") navigate({ name: "runtime", browser: id }, "", "push");
+        else navigate(RUNTIME, "", "push");
+      }}
+    />
+  );
+}
+
+function RuntimeDestination(props: { address: Address }) {
+  const copy = useCopy();
+  const [offset, setOffset] = useState(0);
+  const [outcome, setOutcome] = useState<RuntimeOutcome>({ kind: "loading" });
+  useEffect(() => {
+    const controller = new AbortController();
+    let current = true;
+    // see packages/cli/web/keep-previous.ts - the graph pages under the dashboard's one
+    // paged-read rule, so Next/Previous keeps the page in hand painted.
+    setOutcome(startRead);
+    void readRuntime(fetch, offset, controller.signal).then((result) => {
+      if (current) setOutcome((previous) => keepPreviousOnLoad(previous, runtimeOutcome(result)));
+    });
+    return () => {
+      current = false;
+      controller.abort();
+    };
+  }, [offset]);
+
+  if (outcome.kind === "loading") return null;
+  if (outcome.kind === "failed") {
+    return (
+      <EmptyState
+        arm="unavailable"
+        labelWord={copy.state.unavailable.labelWord}
+        heading={copy.runtime.pageTitle}
+        body={copy.state.unavailable.body}
+        reason={outcome.message}
+      />
+    );
+  }
+
+  return (
+    <Runtime
+      model={outcome.model}
+      copy={runtimeCopy(copy)}
+      onOpenWorkflow={(id) => navigate({ name: "workflow", id }, props.address.query, "push")}
+      pager={
+        <Pager
+          total={outcome.model.total}
+          offset={offset}
+          pageSize={RUNTIME_PAGE_SIZE}
+          onOffsetChange={setOffset}
+          previousLabel={copy.common.previous}
+          nextLabel={copy.common.next}
+          rangeLabel={copy.issues.range}
+        />
+      }
+    />
+  );
+}
+
 /** One iteration, behind its own read. */
 function IterationDetailDestination(props: { id: string; address: Address }) {
   const [outcome, setOutcome] = useState<IterationDetailOutcome>({ kind: "loading" });
@@ -648,13 +791,14 @@ function IterationDetailDestination(props: { id: string; address: Address }) {
     );
   }
 
+  const back = detailReturnTarget(parseRoute(window.location.hash), openedFrom());
+
   return (
     <IterationDetail
       model={outcome.model}
-      copy={iterationDetailCopy(copy)}
+      copy={iterationDetailCopy(copy, back === null ? undefined : returnLabel(copy, back.route))}
       onBack={() => {
-        const target = detailReturnTarget(parseRoute(window.location.hash));
-        if (target !== null) navigate(target.route, target.query, "push");
+        if (back !== null) navigate(back.route, back.query, "push");
       }}
       onOpenWorkflow={(id) => {
         navigate({ name: "workflow", id }, props.address.query, "push");
@@ -907,6 +1051,62 @@ const DEFAULT_ISSUES: IssueQuery = {
   offset: 0,
 };
 
+function Destination(props: {
+  address: Address;
+  factsKey: string;
+  reportFacts: FooterReport;
+  projectIds: readonly string[];
+  projects: ProjectsOutcome;
+}) {
+  const route = props.address.route;
+
+  switch (route.name) {
+    case "overview":
+      return (
+        <OverviewDestination
+          address={props.address}
+          factsKey={props.factsKey}
+          reportFacts={props.reportFacts}
+          onOpenProject={(projectId) =>
+            navigate({ name: "project", id: projectId, feature: DEFAULT_PROJECT_FEATURE }, "", "push")
+          }
+        />
+      );
+    case "issues":
+      return <IssuesDestination address={props.address} projectIds={props.projectIds} />;
+    case "projects":
+      return <ProjectsDestination outcome={props.projects} />;
+    case "runtime":
+      return (
+        <>
+          <RuntimeNav browser={route.browser} />
+          {route.browser === "workflows" ? (
+            <WorkflowsDestination address={props.address} />
+          ) : route.browser === "iterations" ? (
+            <IterationsDestination address={props.address} />
+          ) : (
+            <RuntimeDestination address={props.address} />
+          )}
+        </>
+      );
+    case "project":
+      return (
+        <ProjectDetailDestination
+          address={props.address}
+          feature={route.feature}
+          projectIds={props.projectIds}
+          projects={props.projects}
+        />
+      );
+    case "issue":
+      return <IssueDetailDestination id={route.id} />;
+    case "workflow":
+      return <WorkflowDetailDestination id={route.id} />;
+    case "iteration":
+      return <IterationDetailDestination id={route.id} address={props.address} />;
+  }
+}
+
 /** The shell: skip link, header with the shared navigation, the main region, footer. */
 function Shell(props: {
   locale: Locale;
@@ -922,24 +1122,26 @@ function Shell(props: {
   const copy = useCopy();
   const projects = useProjects();
   const projectIds = projects.kind === "ready" ? projectOptions(projects.model) : [];
-  const overviewReloadKey = address.route.name;
-  const storeOutcome = useOverview(true, undefined, overviewReloadKey);
-  const projectOutcome = useOverview(projectIds[0] !== undefined, projectIds[0], overviewReloadKey);
-  const pageOutcome: OverviewOutcome =
-    storeOutcome.kind === "ready" && projectOutcome.kind === "ready"
-      ? {
-          ...storeOutcome,
-          model: {
-            ...storeOutcome.model,
-            milestones: projectOutcome.model.milestones,
-            milestoneProject: projectOutcome.model.milestoneProject,
-          },
-        }
-      : storeOutcome;
-  const revision = pageOutcome.kind === "ready" ? pageOutcome.revision : null;
-  // The prototype's footer opens with the open-issue count, then the store revision.
-  const residuals = pageOutcome.kind === "ready" ? pageOutcome.model.residuals : null;
-  const openIssues = residuals !== null && residuals.kind === "populated" ? residuals.value.total : null;
+  const addressKey = routeHash(address.route);
+  // see docs/specs/architecture/store-authority.md - the footer's facts belong to one scoped read, not to one
+  // route: a single-project store answers the all-project Overview and that project's with the same count and
+  // revision, so a route-keyed report cannot tell the two reads apart.
+  const factsKey = routeHash(address.route, address.query);
+  const [footerFacts, setFooterFacts] = useState<{ factsKey: string; facts: FooterFacts }>({
+    factsKey: "",
+    facts: NO_FOOTER_FACTS,
+  });
+  const reportFacts = useCallback<FooterReport>((key, facts) => {
+    setFooterFacts((current) =>
+      current.factsKey === key &&
+      current.facts.openIssues === facts.openIssues &&
+      current.facts.revision === facts.revision
+        ? current
+        : { factsKey: key, facts },
+    );
+  }, []);
+  // see packages/cli/web/main.tsx (`visibleFooterFacts`) - a reported set stands only under the address on screen.
+  const facts = visibleFooterFacts(footerFacts, factsKey);
 
   useEffect(() => {
     const onHashChange = (): void => {
@@ -950,19 +1152,14 @@ function Shell(props: {
     return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
 
-  /**
-   * Escape goes to the parent destination with the query preserved: a reader who
-   * filtered a list and opened a record returns to the same filtered list, not to
-   * an unfiltered one. At the landing destination there is no parent and the key
-   * does nothing, which is the honest answer rather than a no-op that looks like
-   * a bug.
-   */
+  // see packages/cli/web/route.ts (`escapeTarget`) — one step out, through the same
+  // function the breadcrumb uses, and nothing at a destination that has no step out.
   const onKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLElement>) => {
       if (event.key !== "Escape") return;
       // Only a detail has somewhere to go; in a list's search box the reader wants
       // the input cleared, not the page changed under them.
-      const target = escapeTarget(address);
+      const target = escapeTarget(address, openedFrom());
       if (target === null) return;
       event.preventDefault();
       navigate(target.route, target.query, "push");
@@ -1014,15 +1211,15 @@ function Shell(props: {
         />
         <div className="app-controls">
           {/* The prototype puts the project scope in the header, left of the language
-              group (`design-v1.html:800-807`). It filters the issue list, the only
-              destination whose address carries a project. */}
+              group (`design-v1.html:800-807`). see packages/cli/web/route.ts
+              (`selectProject`) — which destination takes the chosen scope. */}
           <select
             className="ctl"
             aria-label={copy.shell.scope.label}
-            value={address.route.name === "issues" ? issueScope(address) : ""}
+            value={addressProject(address) ?? ""}
             onChange={(event) => {
-              const project = event.target.value;
-              navigate({ name: "issues" }, project === "" ? "" : `project=${encodeURIComponent(project)}`, "push");
+              const target = selectProject(address, event.target.value === "" ? null : event.target.value);
+              navigate(target.route, target.query, "push");
             }}
           >
             <option value="">{copy.shell.scope.all}</option>
@@ -1053,9 +1250,6 @@ function Shell(props: {
           {props.persisted ? null : <p className="app-controls-note">{copy.shell.store.sessionOnly}</p>}
         </div>
       </header>
-      {/* Only the landing destination is mounted (Task 3); the four lists arrive in
-          Task 4, and until then their routes resolve but render nothing rather than
-          a placeholder that would claim a state the dashboard cannot answer. */}
       {/* `tabIndex={-1}` makes the landmark a focus target; without it the skip
           link's focus() call is a no-op and the affordance silently does nothing. */}
       <main
@@ -1063,34 +1257,23 @@ function Shell(props: {
         className="app-main"
         tabIndex={-1}
         ref={mainRef}
-        data-ms-route={routeHash(address.route)}
+        data-ms-route={addressKey}
       >
-        {address.route.name === "overview" ? <OverviewDestination query={address.query} outcome={pageOutcome} /> : null}
-        {address.route.name === "issues" ? <IssuesDestination address={address} projectIds={projectIds} /> : null}
-        {address.route.name === "issue" ? <IssueDetailDestination id={address.route.id} /> : null}
-        {address.route.name === "workflows" ? <WorkflowsDestination address={address} /> : null}
-        {address.route.name === "workflow" ? <WorkflowDetailDestination id={address.route.id} /> : null}
-        {address.route.name === "iterations" ? <IterationsDestination address={address} /> : null}
-        {address.route.name === "iteration" ? (
-          <IterationDetailDestination id={address.route.id} address={address} />
-        ) : null}
-        {address.route.name === "projects" ? <ProjectsDestination outcome={projects} /> : null}
-        {address.route.name === "project" ? (
-          <ProjectDetailDestination
-            address={address}
-            feature={(address.route as Extract<Route, { name: "project" }>).feature}
-            projectIds={projectIds}
-            projects={projects}
-          />
-        ) : null}
+        <Destination
+          address={address}
+          factsKey={factsKey}
+          reportFacts={reportFacts}
+          projectIds={projectIds}
+          projects={projects}
+        />
       </main>
       <footer className="app-footer">
-        {/* Two segments, as the prototype has them: the count and the revision on the
-            left, the read-only note on the right. */}
+        {/* see packages/ui/design-system/prototype.html:2401 — two segments: the count
+            and the revision left, the read-only note right. */}
         <span>
-          {openIssues === null ? null : `${chrome.openIssueCount(openIssues)} · `}
-          <span data-ms-store-revision={revision === null ? undefined : revision}>
-            {revision === null ? null : chrome.storeRevision(revision)}
+          {facts.openIssues === null ? null : `${chrome.openIssueCount(facts.openIssues)} · `}
+          <span data-ms-store-revision={facts.revision === null ? undefined : facts.revision}>
+            {facts.revision === null ? null : chrome.storeRevision(facts.revision)}
           </span>
         </span>
         <span>{chrome.footer}</span>

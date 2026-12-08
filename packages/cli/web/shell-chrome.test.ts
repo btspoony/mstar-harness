@@ -18,6 +18,7 @@ import {
   isNavDestination,
   navItemFor,
   navRoute,
+  returnLabel,
   scopedIssuesTarget,
   shellChrome,
   skipToMain,
@@ -80,6 +81,15 @@ describe("the navigation entries are the product's, in the product's language", 
     );
   });
 
+  test("Runtime's entry wears its screen's own title", () => {
+    for (const locale of ["en", "zh"] as const) {
+      const copy = copyFor(locale);
+      const runtime = shellChrome(copy).navItems.find((item) => item.id === "runtime");
+      expect(runtime?.label).toBe(copy.runtime.pageTitle);
+      expect(runtime?.label.trim()).not.toBe("");
+    }
+  });
+
   test("every entry routes to its own destination", () => {
     // The regression: the entry was cast to a list destination, so `overview`
     // was emitted as a route named after a list id.
@@ -108,6 +118,22 @@ describe("the navigation entries are the product's, in the product's language", 
       // A Chinese string must carry no Latin letters beyond the product name.
       expect(/^[A-Za-z\s·|]+$/.test(zhStrings[index]!)).toBe(false);
     }
+  });
+});
+
+describe("a record's crumb names the record, not the browser that lists it", () => {
+  test("a workflow and an iteration target read as the record's own singular name", () => {
+    const copy = copyFor("en");
+    expect(returnLabel(copy, { name: "workflow", id: "w1" })).toBe(copy.workflowDetail.breadcrumb.current);
+    expect(returnLabel(copy, { name: "iteration", id: "i1" })).toBe(copy.iterationDetail.breadcrumb.current);
+    expect(returnLabel(copy, { name: "workflow", id: "w1" })).not.toBe(copy.shell.nav.workflows);
+    expect(returnLabel(copy, { name: "iteration", id: "i1" })).not.toBe(copy.shell.nav.iterations);
+  });
+
+  test("a browser target still reads as the destination it is", () => {
+    const copy = copyFor("en");
+    expect(returnLabel(copy, { name: "runtime", browser: "workflows" })).toBe(copy.shell.nav.workflows);
+    expect(returnLabel(copy, { name: "runtime", browser: null })).toBe(copy.runtime.pageTitle);
   });
 });
 

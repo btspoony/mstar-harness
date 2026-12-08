@@ -17,7 +17,6 @@ import { IssueDetail as IssueDetailScreen, Issues, copyFor } from "@mstar-harnes
 import {
   assignableOptions,
   ISSUE_FILTER_OPTIONS,
-  keepPreviousOnLoad,
   issueDetailCopy,
   issueDetailOutcome,
   issueDetailPath,
@@ -29,7 +28,6 @@ import {
   readIssueDetail,
   readIssues,
   scopedFilters,
-  startRead,
 } from "./issues-data";
 import { ASSIGNABLE_ISSUE_LIMIT, DEFAULT_ISSUE_FILTERS, DISPOSITIONS, ISSUE_KINDS, SEVERITIES } from "@mstar-harness/ui";
 
@@ -346,31 +344,6 @@ describe("the detail read", () => {
     const absent = issueDetailOutcome({ status: "absent" });
     const failed = issueDetailOutcome({ status: "error", message: "refused" });
     expect([ok.kind, absent.kind, failed.kind]).toEqual(["ready", "absent", "failed"]);
-  });
-});
-
-describe("P1: a keystroke must not unmount the search box", () => {
-  test("a read in flight keeps the previous rows painted", () => {
-    // Every keystroke starts a read; the screen returned `null` while loading, so the
-    // input unmounted and the reader lost focus mid-typing.
-    const ready = issuesOutcome({ status: "ready", envelope: listEnvelope([summary()], 1) }, query);
-    if (ready.kind !== "ready") throw new Error("expected ready");
-    const duringSecondKeystroke = startRead(ready);
-    expect(duringSecondKeystroke).toEqual(ready);
-    // Three keystrokes in a row: still painted, still the same component tree.
-    const third = startRead(duringSecondKeystroke);
-    expect(third.kind).toBe("ready");
-  });
-
-  test("the first load is still a load: nothing to paint yet", () => {
-    const first = startRead({ kind: "loading" });
-    expect(first.kind).toBe("loading");
-  });
-
-  test("a failure replaces the rows rather than hiding behind them", () => {
-    const ready = issuesOutcome({ status: "ready", envelope: listEnvelope([], 0) }, query);
-    const failed = keepPreviousOnLoad(ready, { kind: "failed", message: "refused" });
-    expect(failed).toEqual({ kind: "failed", message: "refused" });
   });
 });
 

@@ -51,8 +51,8 @@ describe("the two dictionaries declare the same key set", () => {
     // representative arguments instead. This is the only place the test knows a
     // signature, and it uses the narrowest argument every template accepts.
     const probes: Array<[string, () => string]> = [
-      ["overview.plansProgress", () => en.overview.plansProgress(2, 5)],
       ["overview.milestonesSummary", () => en.overview.milestonesSummary(3, 4)],
+      ["overview.projectsTruncated", () => en.overview.projectsTruncated(1, 50)],
       ["focus.bindingBound", () => en.focus.bindingBound("w")],
       ["focus.groupHeading", () => en.focus.groupHeading("InProgress", 2)],
       ["focus.deliveryLine", () => en.focus.deliveryLine("iter", 2, 5)],
@@ -65,7 +65,8 @@ describe("the two dictionaries declare the same key set", () => {
     ];
     for (const [name, probe] of probes) expect(`${name}: ${probe()}`.length).toBeGreaterThan(name.length + 3);
     for (const [name, probe] of [
-      ["zh.overview.plansProgress", () => zh.overview.plansProgress(2, 5)],
+      ["zh.overview.projectsTruncated", () => zh.overview.projectsTruncated(1, 50)],
+      ["zh.runtime.truncated", () => zh.runtime.truncated(1, 50)],
       ["zh.focus.deliveryLine", () => zh.focus.deliveryLine("iter", 2, 5)],
       ["zh.issues.range", () => zh.issues.range(1, 50, 120)],
     ] as Array<[string, () => string]>) {
@@ -117,9 +118,9 @@ describe("enum values, ids, paths and timestamps stay literal", () => {
     const COUNTER_LABELS = new Set([
       "projectDetail.milestones.countLabels.open",
       "projectDetail.milestones.countLabels.resolved",
-      // The prototype's overview plan table heads its completion column with the status
-      // word itself: `Done`, not `Completed`.
-      "overview.planColumns.done",
+      // see packages/ui/design-system/prototype.html (`f.done`): the completion column
+      // heads with the status word itself, `Done`, not `Completed`.
+      "runtime.planColumns.done",
     ]);
     for (const [locale, tree] of [["en", enLeaves], ["zh", zhLeaves]] as const) {
       const offenders = Object.entries(tree)
