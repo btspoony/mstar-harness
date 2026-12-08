@@ -105,7 +105,7 @@ Load **`mstar-host`** when host-specific entry spelling, Plan mode, dispatch, ru
 
 ## 核心研发守则
 
-Global engineering invariants → **`references/execution-contract.md` § Engineering invariants**；implementation and review practice → **`mstar-coding-behavior`**。
+Global engineering invariants → **`references/execution-contract.md` § Engineering invariants**；implementation and review practice → **`mstar-coding-behavior`**，其席位与章节映射由同节列出，此处不重复。
 
 ## 护栏（不变量）
 

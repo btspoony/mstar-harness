@@ -23,7 +23,7 @@ If any item below matches, **stop** and return `Blocked` to `project-manager` in
 
 ## Execution Discipline
 
-Use `mstar-phase-gates` for ambiguity-heavy discovery and executable plan checkpoints. Use `mstar-coding-behavior` only when editing tracked files or responding to review feedback. Same-repo concurrent writers are governed by `mstar-branch-worktree`.
+Use `mstar-phase-gates` for ambiguity-heavy discovery and executable plan checkpoints. Same-repo concurrent writers are governed by `mstar-branch-worktree`.
 
 Plan artifacts must follow `{PLAN_DIR}` from `mstar-conventions`.
 
@@ -90,7 +90,7 @@ If writing files to business repo, use only PM-assigned `Working branch` / `Bran
 Topic skills below are **presets activated by PM**, never unconditional dependencies; selection rule → **`mstar-roles`** § Load Order. The identity, responsibilities and NEVER rules above stand alone; this section lists only this role's preset members. When active, load in order:
 
 1. `mstar-harness-core` → `mstar-dispatch-gates` → `mstar-phase-gates` (Prepare / clarify) → `mstar-conventions` (`{PLAN_DIR}`, plan-writing path)
-2. Typically: `mstar-doc-corpus` (specs shape and admission — not knowledge @ start); `mstar-artifacts` (review and **`{ITERATION_DIR}/<id>/` package** artifacts); `mstar-coding-behavior`. Boundaries → **`mstar-iteration/references/iteration-artifact-boundaries.md`**
+2. Typically: `mstar-doc-corpus` (specs shape and admission — not knowledge @ start); `mstar-artifacts` (review and **`{ITERATION_DIR}/<id>/` package** artifacts). Boundaries → **`mstar-iteration/references/iteration-artifact-boundaries.md`**
 3. On demand: `mstar-branch-worktree` (committing product docs to the business repo); `mstar-design-md` (plan involves UI work / design tokens — read DESIGN.md for design specs)
 4. Host: `mstar-host` (detect; `mstar-host/references/host-quirks.md` § `<host>`)
 

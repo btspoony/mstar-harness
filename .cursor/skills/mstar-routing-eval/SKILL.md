@@ -182,7 +182,7 @@ description: "[Cursor maint] Morning Star 路由与 prompt 迭代评估 —— �
 - 鲁棒性：失败或歧义后的恢复质量
 - 阶段适度性：任务体量与门禁深度匹配（小改动不套全量"计划评审"链，大改动不跳过 RCA/契约）
 - Phase Gate 合规：非 hotfix 不得跳过 `clarify` 与 `tasks`
-- 行为准则合规：是否符合 `mstar-coding-behavior`（显式假设、最小解法、手术式改动、`Step -> verify`）
+- 行为准则合规（仅实现方轮次）：是否符合 `mstar-coding-behavior`（显式假设、最小解法、手术式改动、`Step -> verify`）；审查/审计轮次改为按 § Evidence keep/delete rule 与 comment necessity 评判，设计/协调轮次不计此维度
 
 ### Prompt 变更的最低接受标准
 
@@ -192,7 +192,7 @@ description: "[Cursor maint] Morning Star 路由与 prompt 迭代评估 —— �
 - 不增加可避免的交接循环
 - 至少 3/5 场景中证据质量持平或更好
 - 关键场景中 `Phase Gate` 合规率不低于变更前（建议目标：100%）
-- 行为准则合规不下降（尤其是"无关改动率"与"不可追溯改动"）
+- 实现方轮次的行为准则合规不下降（尤其是"无关改动率"与"不可追溯改动"）；审查/审计轮次的证据留删与注释必要性判断不下降
 
 ### 回归记录
 

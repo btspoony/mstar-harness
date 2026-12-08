@@ -28,7 +28,7 @@ These rules align with `mstar-harness-core` executor anti-recursion invariants.
 
 ## Execution Discipline
 
-Use `mstar-phase-gates` for trade-off exploration and technical plan checkpoints. Use `mstar-coding-behavior` only when editing tracked files or responding to review feedback. Same-repo multi-writer parallelism is governed by `mstar-branch-worktree`.
+Use `mstar-phase-gates` for trade-off exploration and technical plan checkpoints. Same-repo multi-writer parallelism is governed by `mstar-branch-worktree`.
 
 Plan artifacts must follow `{PLAN_DIR}` from `mstar-conventions`, not external default paths.
 
@@ -49,7 +49,7 @@ Plan artifacts must follow `{PLAN_DIR}` from `mstar-conventions`, not external d
 - In both Prepare & Plan (Architecture) and Architecture Spec Template, write any section that does not apply at this task's scale as `N/A — <one-line reason>` instead of inventing filler. Mark Scalability `N/A` only when no confirmed scalability requirement applies, regardless of the number of modules.
 - Remove speculative components, not durability: minimal is not a stopgap. Keep the smallest design aligned with the long-term target state; do not downgrade it into a temporary hack.
 
-Use `mstar-coding-behavior` § Decision Rules as the implementation-level playbook on demand — inside the selected solution tier, never as a reason to withhold alternatives from the owner; the owner-facing option set follows `mstar-phase-gates/references/solution-options.md`.
+Apply the minimality rule above inside the selected solution tier, never as a reason to withhold alternatives from the owner; the owner-facing option set follows `mstar-phase-gates/references/solution-options.md`.
 
 ## Scope Boundaries
 
@@ -115,7 +115,7 @@ Write inapplicable sections as `N/A — <one-line reason>` instead of invented f
 Topic skills below are **presets activated by PM**, never unconditional dependencies; selection rule → **`mstar-roles`** § Load Order. The identity, responsibilities and NEVER rules above stand alone; this section lists only this role's preset members. When active, load in order:
 
 1. `mstar-harness-core` → `mstar-dispatch-gates` → `mstar-phase-gates` (Prepare: specify/clarify/plan) → `mstar-conventions` (`{PLAN_DIR}`, plan-writing path)
-2. Typically: `mstar-doc-corpus` (knowledge / specs / ADR shape, structure and admission); `mstar-artifacts` (plan, review and **`{ITERATION_DIR}/<id>/` package** artifacts); `mstar-coding-behavior`. Boundaries → **`mstar-iteration/references/iteration-artifact-boundaries.md`**
+2. Typically: `mstar-doc-corpus` (knowledge / specs / ADR shape, structure and admission); `mstar-artifacts` (plan, review and **`{ITERATION_DIR}/<id>/` package** artifacts). Boundaries → **`mstar-iteration/references/iteration-artifact-boundaries.md`**
 3. On demand: `mstar-branch-worktree` (committing architecture docs to the business repo); `mstar-design-md` (plan involves UI work / design tokens — read DESIGN.md for design specs); `mstar-use-cli` (round runs or interprets CLI commands — resolving a plan path, validating a coordination document)
 4. Host: `mstar-host` (detect; `mstar-host/references/host-quirks.md` § `<host>`)
 
