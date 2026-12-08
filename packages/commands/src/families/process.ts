@@ -573,8 +573,8 @@ function completedDiscardClause(workflowId: string, harnessArgument: string, sur
   const workflow = shellQuote(workflowId);
   const discard = `mstar workflow discard --workflow ${workflow} --reason <text>${harnessArgument}`;
   return survivingOwner === undefined
-    ? `do not discard its terminal execution rows to clear this checkout: no unambiguous owner remains after discard, so discarding is not the way to reclaim the checkout; restore the recorded tuple or establish another owner before discarding (${discard})`
-    : `its terminal execution rows are housekeeping, not a way to reclaim this checkout; after ${discard}, a cleanup must select workflow ${shellQuote(survivingOwner)}, never ${workflow}`;
+    ? `do not discard its terminal execution rows to clear this checkout: under current records no unambiguous owner remains after excluding non-revisable protections, so restore the recorded tuple or establish another owner before discarding (${discard})`
+    : `its terminal execution rows are housekeeping, not a way to reclaim this checkout; under current records the post-discard owner is workflow ${shellQuote(survivingOwner)}; after ${discard}, select that workflow for cleanup and recheck the result, never ${workflow}`;
 }
 
 /**
@@ -1014,12 +1014,14 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
     const operation = record.operation;
     if (operation === undefined) continue;
     const cohort = currentRecordsByPath.get(pathKey(record.path)) ?? [];
-    // see packages/commands/src/families/process.ts (cleanupOwner) — post-discard guidance follows the owner selected
-    // from remaining claims, rather than assuming every claim that remains yields an unambiguous owner.
-    const survivingOwnerAfterDiscard = (workflowId: string) => cleanupOwner(
-      claimsFor("path", record.path).filter((claim) => claim.workflowId !== workflowId && claim.survivesDiscard),
-      snapshots,
-    )?.workflowId;
+    // see packages/commands/src/families/process.ts (currentCheckoutRecords) — discarding the current holder can expose
+    // an earlier operation record as the new cohort, so resolve claims against that cohort rather than today's.
+    const survivingOwnerAfterDiscard = (workflowId: string) => {
+      const remaining = snapshots.filter((snapshot) => snapshot.id !== workflowId);
+      const current = new Set(currentCheckoutRecords((recordedCheckouts.get(pathKey(record.path)) ?? []).filter((entry) => entry.workflowId !== workflowId)).map((entry) => entry.workflowId));
+      const claims = remaining.flatMap((snapshot) => cleanupClaims(snapshot, "path", record.path, () => current.has(snapshot.id)));
+      return cleanupOwner(claims.filter((claim) => claim.survivesDiscard), remaining)?.workflowId;
+    };
     const protections = operation.protective.filter((claim) => claim.revisable);
     if (protections.length > 0) {
       const lead = protections[0]!;

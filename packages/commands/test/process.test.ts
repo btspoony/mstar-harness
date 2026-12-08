@@ -1365,10 +1365,9 @@ describe("process command family", () => {
     expect(restoreAt, note!).toBeGreaterThanOrEqual(0);
     expect(retryAt, note!).toBeGreaterThan(restoreAt);
     expect(discardAt, note!).toBeGreaterThan(retryAt);
-    expect(note!).toContain("no unambiguous owner remains after discard");
-    expect(note!).toContain("discarding is not the way to reclaim the checkout");
+    expect(note!).toContain("no unambiguous owner remains after excluding non-revisable protections");
     expect(note!).toContain("restore the recorded tuple or establish another owner before discarding");
-    expect(note!).not.toContain("must select workflow");
+    expect(note!).not.toContain("post-discard owner is workflow");
     expect(note!.slice(discardAt), note!).not.toContain("mstar worktree cleanup");
 
     // see packages/commands/src/families/workflow.impl.ts (workflow.reopen) — the note's claim that reopen is unavailable
@@ -1402,7 +1401,7 @@ describe("process command family", () => {
     const note = notes.find((candidate) => candidate.includes("moved since workflow wf-op released it"));
     expect(note, notes.join(" || ")).toBeDefined();
     expect(note!).toContain("its terminal execution rows are housekeeping");
-    expect(note!).toContain(`must select workflow ${q("wf-other")}`);
+    expect(note!).toContain(`post-discard owner is workflow ${q("wf-other")}`);
     expect(note!).not.toContain("no unambiguous owner remains");
   });
 
@@ -1422,7 +1421,7 @@ describe("process command family", () => {
     const note = notes.find((candidate) => candidate.includes("moved since workflow wf-op released it"));
     expect(note, notes.join(" || ")).toBeDefined();
     expect(note!).toContain("its terminal execution rows are housekeeping");
-    expect(note!).toContain(`must select workflow ${q("wf-closed")}`);
+    expect(note!).toContain(`post-discard owner is workflow ${q("wf-closed")}`);
     expect(note!).not.toContain("no unambiguous owner remains");
     const recover = { ...ctx, sessionId: "coordinator-op" };
     const discarded = await definition("workflow.discard").execute({ workflow: "wf-op", reason: "discard the completed holder", harness } as never, recover);
@@ -1430,6 +1429,22 @@ describe("process command family", () => {
     const after = await definition("worktree.cleanup").execute({ workflow: "wf-closed", harness }, ctx);
     expect(after.status, JSON.stringify(after)).toBe("ok");
     expect(cleanupRows(after.data)).toContainEqual(expect.objectContaining({ kind: "worktree", ref: checkoutRef, verdict: "remove", reason: "cleanup.remove.merged" }));
+  });
+
+  test("cleanup reconsiders a superseded sibling record after the holder is discarded", async () => {
+    const { ctx, checkout, harness } = await operationCheckoutFixture({ moved: true, completed: true, prior: { status: "stopped" } });
+    const checkoutRef = realpathSync(checkout);
+    const dry = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness }, ctx);
+    expect(dry.status, JSON.stringify(dry)).toBe("ok");
+    const notes = cleanupNotes(dry.data);
+    const note = notes.find((candidate) => candidate.includes("moved since workflow wf-op released it"));
+    expect(note, notes.join(" || ")).toBeDefined();
+    expect(note!).toContain(`post-discard owner is workflow ${q("wf-prior")}`);
+    const discarded = await definition("workflow.discard").execute({ workflow: "wf-op", reason: "discard the completed holder", harness } as never, { ...ctx, sessionId: "coordinator-op" });
+    expect(discarded.status, JSON.stringify(discarded)).toBe("ok");
+    const after = await definition("worktree.cleanup").execute({ workflow: "wf-prior", harness }, ctx);
+    expect(after.status, JSON.stringify(after)).toBe("ok");
+    expect(cleanupRows(after.data)).toContainEqual(expect.objectContaining({ kind: "worktree", ref: checkoutRef, verdict: "refuse", reason: "cleanup.refuse.operation-changed" }));
   });
 
   test("cleanup warns when a stopped sibling has only a non-revisable protection", async () => {
@@ -1443,9 +1458,9 @@ describe("process command family", () => {
     const notes = cleanupNotes(dry.data);
     const note = notes.find((candidate) => candidate.includes("moved since workflow wf-op released it"));
     expect(note, notes.join(" || ")).toBeDefined();
-    expect(note!).toContain("no unambiguous owner remains after discard");
+    expect(note!).toContain("no unambiguous owner remains after excluding non-revisable protections");
     expect(note!).toContain("restore the recorded tuple or establish another owner before discarding");
-    expect(note!).not.toContain("must select workflow");
+    expect(note!).not.toContain("post-discard owner is workflow");
     expect(note!).not.toContain("its terminal execution rows are housekeeping");
   });
 
