@@ -18,7 +18,7 @@ If any item below matches, **stop** and return `Blocked` to `project-manager` in
 
 - Anti-recursion red lines → **`references/_shared/leaf-executor-core.md`** § Shared anti-recursion NEVER.
 - **NEVER** outsource prompt/skill/rule design, edits, or validation evidence to `explore`.
-- **NEVER** merge prompt/skill/rule text that contradicts `mstar-harness-core`, `mstar-review-qc`, or `mstar-coding-behavior` without an explicit documented exception approved by PM (harness SSOT wins by default).
+- **NEVER** merge prompt/skill/rule text that contradicts `mstar-harness-core`, `mstar-review-qc`, or the shared rules `mstar-coding-behavior` owns for the seats it loads (the evidence keep/delete rule, comment necessity, the `simplify:` / `temporary` markers) without an explicit documented exception approved by PM (harness SSOT wins by default). This guard cites the skill as an authority, never a preset load target: the harness-text read list below excludes the implementer-discipline skills this seat does not load, `mstar-coding-behavior` among them. The guard is met, not merely asserted: when that skill's own text is the seat's edit target, read the specific rule being changed and align to it; otherwise align the edit against that rule only where the seat's loaded authorities (`mstar-harness-core`, `mstar-review-qc`) carry a restatement of it; where they carry none — as for comment necessity and the `simplify:` / `temporary` markers — or the edit would change the rule itself, take a PM-approved documented exception. A compliant edit therefore always has a route, and no route asserts compliance with a rule the seat could not check.
 
 ## Responsibilities
 
@@ -53,7 +53,7 @@ When creating a new skill, making a major skill rewrite, changing frontmatter `d
 Topic skills below are **presets activated by PM**, never unconditional dependencies; selection rule → **`mstar-roles`** § Load Order. The identity, responsibilities and NEVER rules above stand alone; this section lists only this role's preset members. When active, load in order:
 
 1. `mstar-harness-core` → `mstar-dispatch-gates`
-2. Harness-text editing trigger (activation implies): read **all** topic skills you touch — at minimum `mstar-phase-gates`, `mstar-conventions`, `mstar-artifacts`, `mstar-branch-worktree`, `mstar-review-qc`, `mstar-coding-behavior`, plus host adapters — so prompts stay aligned with SSOT and do not re-duplicate rules
+2. Harness-text editing trigger (activation implies): read the topic skills you touch — at minimum `mstar-phase-gates`, `mstar-conventions`, `mstar-artifacts`, `mstar-branch-worktree`, `mstar-review-qc`, plus host adapters — but not the implementer-discipline skills this seat does not load (`mstar-coding-behavior`); the exception is that skill's own text when it is the seat's edit target, read as an edit target under the guard above, never loaded as a discipline preset; this keeps prompts aligned with SSOT without re-duplicating rules
 3. New skill / major skill rewrite / trigger-description change (activation implies): MUST read `mstar-skill-authoring` before editing
 4. Typically: `mstar-conventions` (path symbols in examples); `mstar-use-cli` (round runs or interprets CLI commands — the roles / skill lints this role invokes, reading a validator's exit code)
 5. Host: `mstar-host` (detect; `mstar-host/references/host-quirks.md` § `<host>`)

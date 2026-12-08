@@ -24,6 +24,7 @@ Read `mstar-harness-core` first. `{PLAN_DIR}` and plan-file placement → `mstar
     2. **每问带推荐**：每个仍需用户确认的问题，须给出**推荐答案**（及简短理由），便于快速对齐。
     3. **收口摘要 + ADR 候选**：`clarify` 结束前列出：已决事项、仍 open 的假设、对 `plan` 的约束；对每个已决事项判定是否满足 ADR 准入（`mstar-doc-corpus/references/adr.md` § When a record is required），满足的标 `ADR-candidate: <topic>`（多条逐条列），都不满足写 `ADR: none`。**此处只判定、不落盘**：本轮是否实施要等 `plan` 裁剪范围才确定，`proposed/` 与 `implemented/` 的分野依赖那个结果。
   - **批量边界（风格/惯例分叉）**：**风格或惯例分叉**——现有实践中接近对半的分歧，或核心维度上的语义分叉——**不是** frontier 问题：单独提问并等答复，期间不与其后任何问题合并成批；批量只用于前置条件已定的设计树问题，从不用于裁决惯例冲突。
+  - **方案呈现（owner-facing solutions）**：向 owner 提出待实施的方案、或判断某个已定方向是否须重开时，契约全文只在 **`references/solution-options.md`**（三档构成、每档字段、推荐与选择分离、重开判据、证据）。
 - **`plan`** — 技术方案、长期目标状态、模块边界/接口契约、风险与回滚点、验证计划。
   - **意图门禁**：锁 plan 前须能书面写清**真实目标 / 成功判据 / 非目标**三项；否则 Prepare 未通过。
   - **长期方案优先**：默认先设计目标状态，再裁剪本轮可交付切片；不得以“临时方案 / 混合方案 / 以后再说”替代目标设计。
@@ -38,7 +39,7 @@ Read `mstar-harness-core` first. `{PLAN_DIR}` and plan-file placement → `mstar
 - **`plan(locked)`** — 冻结基线；实现中出现新约束时**先回写 plan 再继续**。
 - **`tasks`** — 含依赖顺序、并行标记、完成判据；每任务可追踪到 plan、批次与验收标准。每任务还须满足单轮容量判据（声明 Effort band、单轮闭合其 Files 与验证门、写明 split point）→ **`mstar-artifacts/references/plan-quality-bar.md`** item 7（Task shape / session fit）。
   - **并行标签**：≥2 条实现轨同时分派 → Assignment front matter 的 `worktree_path` / `working_branch` 写 flat string list（每轨一项；`working_branch` 也可单值共用于所有轨）——≥2 条 `worktree_path` 就是 gate 读取的并行声明，没有 marker key。同仓可写并发在此声明之上还须 worktree 隔离，清单与 L2 自检 → **`mstar-branch-worktree/references/parallel-writable-pre-dispatch.md`**。
-- **`implement`** — 按 tasks 顺序执行；多 task plan **默认** `Execution mode: sdd`（`mstar-sdd`）；hotfix 可 `inline`。完成进入 `InReview`；遵循 **`mstar-coding-behavior`**。
+- **`implement`** — 按 tasks 顺序执行；多 task plan **默认** `Execution mode: sdd`（`mstar-sdd`）；hotfix 可 `inline`。完成进入 `InReview`；实现方（`fullstack-dev*` / `frontend-dev` / `ops-engineer`）遵循 **`mstar-coding-behavior`**。
 
 ### 可验证编辑与上下文纪律
 
@@ -102,7 +103,7 @@ per-plan Done 是 per-plan 的闭环终点；compound 是每个 **development pl
 
 ## Hotfix 例外
 
-**热修通道（hotfix lane）**：既有分支上的几行修复走既有压缩路径 —— 先做一次最小的 workflow/plan 注册，再落修复与 PR；预 PR 的完整仪式（任务分解、QC tri）不欠。owner 确认的 `visual-e2e` 前端修复**不进入**此压缩路径（立即开 draft 仅属压缩路径）：standalone 修复按普通 standalone 发布顺序执行（accepted source head 取证 → 验收 → `Done` → compound → publisher head reconciliation → 自己的 target PR）；iteration 修复**不另开 target PR**，并入该迭代 layer ref 随层交付，取证须在该 layer 发布前就绪。gets / skips / owed 与证据要求 → **`references/playbook-vs-hotfix.md`** § Hotfix 例外（full）；模式契约 → **`references/ui-verification-mode.md`** § Hotfix。
+**热修通道（hotfix lane）**：既有分支上的几行修复走既有压缩路径 —— 先做一次最小的 workflow/plan 注册，再落修复与 PR；预 PR 的完整仪式（任务分解、QC tri）不欠。owner 确认的 `visual-e2e` 前端修复**不进入**此压缩路径（立即开 draft 仅属压缩路径）：standalone 修复按普通 standalone 发布顺序执行（accepted source head 取证 → 验收 → `Done` → compound → publisher head reconciliation → 自己的 target PR，创建后在其上发布证据并读回校验）；iteration 修复**不另开 target PR**，并入该迭代 layer ref 随层交付，本地取证须在该 layer 发布前就绪，证据发布与读回校验须在其进入 merge-ready 前完成。gets / skips / owed 与证据要求 → **`references/playbook-vs-hotfix.md`** § Hotfix 例外（full）；模式契约 → **`references/ui-verification-mode.md`** § Hotfix。
 
 ## 最小证据要求
 
@@ -118,6 +119,7 @@ Prepare（specify→clarify→plan，意图/clarify/Roadmap/Recall）→ lock �
 ## References
 
 - plan 文件落盘与路径符号 → **`mstar-conventions`**
+- 方案呈现（A/B/C 三档字段、推荐与选择分离、重开判据、探索面排除）→ **`references/solution-options.md`**：向 owner 提方案、或判断某个已定方向是否须重开时打开
 - UI 验证模式（声明、最终 visual 取证 task、本地/外部边界）→ **`references/ui-verification-mode.md`**：写 plan 声明、编排前端最终取证或判定外部环境归属时打开
 - 多 task 默认 `execution_mode: sdd` 的 implement 波次 → **`mstar-sdd`**
 - QC / PM Acceptance 审查链与 residual 登记 → **`mstar-review-qc`**
