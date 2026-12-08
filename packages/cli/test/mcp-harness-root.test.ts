@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import * as nodeOs from "node:os";
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Command } from "commander";
@@ -1917,6 +1917,138 @@ function deliveryCheckFixture(root: string): { repo: string; harness: string } {
   return { repo, harness: path.join(repo, ".mstar") };
 }
 
+type WorktreeAddHold = { bin: string; ready: string; checkout: string; pid: string; pids: string; release: string; finished: string; listRelease: string };
+
+// see packages/cli/src/mcp/register.ts (registerMcpCommands): the command's
+// signal is the MCP request signal, so holding the add keeps cancellation in flight.
+function holdWorktreeAdd(root: string, options: { holdWorktreeList?: boolean } = {}): WorktreeAddHold {
+  const bin = path.join(root, "git-hold");
+  mkdirSync(bin, { recursive: true });
+  const ready = path.join(root, "worktree-add.ready");
+  const checkout = path.join(root, "worktree-add.checkout");
+  const pid = path.join(root, "worktree-add.pid");
+  const pids = path.join(root, "worktree-add.pids");
+  const release = path.join(root, "worktree-add.release");
+  const finished = path.join(root, "worktree-add.finished");
+  const listRelease = path.join(root, "worktree-list.release");
+  const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  const listHold = options.holdWorktreeList === true
+    ? [
+      'if [ "$3" = "worktree" ] && [ "$4" = "list" ]; then',
+      `  while [ ! -e "${listRelease}" ]; do sleep 0.05; done`,
+      "fi",
+    ]
+    : [];
+  const wrapper = path.join(bin, "git");
+  writeFileSync(wrapper, [
+    "#!/bin/sh",
+    `printf '%s %s\\n' "$$" "$(ps -o pgid= -p $$ | tr -d ' ')" >> "${pids}"`,
+    ...listHold,
+    'if [ "$3" = "worktree" ] && [ "$4" = "add" ]; then',
+    `  "${realGit}" "$@" || exit $?`,
+    `  printf '%s' "$6" > "${checkout}"`,
+    `  printf '%s' "$$" > "${pid}"`,
+    `  : > "${ready}"`,
+    `  while [ ! -e "${release}" ]; do sleep 0.1; done`,
+    `  : > "${finished}"`,
+    "  exit 0",
+    "fi",
+    `exec "${realGit}" "$@"`,
+    "",
+  ].join("\n"));
+  chmodSync(wrapper, 0o755);
+  return { bin, ready, checkout, pid, pids, release, finished, listRelease };
+}
+
+type RecordedProcess = { pid: number; pgid: number };
+
+function recordedProcesses(hold: WorktreeAddHold): RecordedProcess[] {
+  if (!existsSync(hold.pids)) return [];
+  return readFileSync(hold.pids, "utf8").split("\n").flatMap((line) => {
+    const [pid, pgid] = line.trim().split(/\s+/).map(Number);
+    return Number.isSafeInteger(pid) && pid > 0 && Number.isSafeInteger(pgid) && pgid > 0 ? [{ pid, pgid }] : [];
+  });
+}
+
+function detachedGroups(hold: WorktreeAddHold): number[] {
+  return [...new Set(
+    recordedProcesses(hold)
+      .filter(({ pid, pgid }) => pid === pgid)
+      .map(({ pid }) => pid),
+  )];
+}
+
+function processGroupAlive(pgid: number): boolean {
+  try {
+    process.kill(-pgid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+// see packages/engine/src/domains/workflow/delivery-check.ts (runProcess): the
+// engine signals its own live children; the fixture only verifies liveness and
+// never signals a historical group number.
+function assertNoDetachedGroupsAlive(hold: WorktreeAddHold): void {
+  const alive = detachedGroups(hold).filter(processGroupAlive);
+  if (alive.length > 0) {
+    throw new Error(`detached fixture-owned process groups still alive: ${alive.join(", ")}; no signal was sent`);
+  }
+}
+
+// see packages/engine/src/domains/workflow/delivery-check.ts (runProcess): a
+// bounded join followed by liveness verification is the only teardown authority.
+async function joinFixtureInvocation(
+  hold: WorktreeAddHold,
+  invocation: Promise<unknown>,
+  options: { joinMs: number },
+): Promise<void> {
+  await settleWithin(invocation, options.joinMs, "the cancellation command");
+  assertNoDetachedGroupsAlive(hold);
+}
+
+// shortcut: 10ms bounded polling on a subprocess marker; upgrade: use an event
+// channel when the fixture can publish one rather than a file.
+async function waitForPath(file: string, early: Promise<string>, timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!existsSync(file)) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new Error(`timed out after ${timeoutMs}ms waiting for ${file}`);
+    const settled = await Promise.race([early, Bun.sleep(Math.min(10, remaining)).then(() => undefined)]);
+    if (settled !== undefined) throw new Error(`the MCP call ${settled} before ${file} appeared`);
+  }
+}
+
+// shortcut: 10ms bounded polling on an exited child process; upgrade: subscribe
+// to the run's close event when the command exposes one.
+async function waitForProcessExit(pid: number, timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (processAlive(pid)) {
+    if (Date.now() >= deadline) throw new Error(`git wrapper ${pid} was still alive ${timeoutMs}ms after cancellation`);
+    await Bun.sleep(10);
+  }
+}
+
+function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function settleWithin<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  const timeout = Promise.withResolvers<never>();
+  const timer = setTimeout(() => timeout.reject(new Error(`${label} did not settle within ${timeoutMs}ms`)), timeoutMs);
+  try {
+    return await Promise.race([promise, timeout.promise]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 describe("MCP worktree check final PR tree", () => {
   test("an unpinned call executes the final-tree check with typed payload", async () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "mcp-delivery-check-unpinned-"));
@@ -1941,46 +2073,237 @@ describe("MCP worktree check final PR tree", () => {
     expect(envelope).toMatchObject({ status: "ok", code: "worktree.check.ok" });
   });
 
-  test("a cancelled request returns worktree.delivery.cancelled and leaves only the main worktree", async () => {
+  test("a cancelled MCP request stops an in-flight worktree add, returns worktree.delivery.cancelled and removes its checkout", async () => {
+    const deadlineMs = 5_000;
+    const commandJoinMs = 20_000;
     const root = mkdtempSync(path.join(os.tmpdir(), "mcp-delivery-check-cancel-"));
-    roots.push(root);
     const fixture = deliveryCheckFixture(root);
+    const hold = holdWorktreeAdd(root);
     const definition = getCommandDefinitions().find((entry) => entry.id === "worktree.check");
     if (definition === undefined) throw new Error("missing command: worktree.check");
     const captured = Promise.withResolvers<CommandEnvelope>();
+    captured.promise.catch(() => undefined);
+    let commandStarted = false;
+    let requestSignal: AbortSignal | undefined;
+    let abortedAtEntry = false;
+    let finished = false;
+    // see packages/cli/src/mcp/register.ts (registerMcpCommands): no local
+    // controller exists here, so the MCP request signal is the only abort source.
     const instrumented: CommandDefinition = {
       ...definition,
       execute: async (input, context) => {
-        const cancellation = new AbortController();
-        const pending = definition.execute(input, { ...context, signal: cancellation.signal });
-        cancellation.abort();
-        const envelope = await pending;
-        captured.resolve(envelope);
-        return envelope;
+        commandStarted = true;
+        requestSignal = context.signal;
+        abortedAtEntry = context.signal.aborted;
+        try {
+          const envelope = await definition.execute(input, context);
+          finished = true;
+          captured.resolve(envelope);
+          return envelope;
+        } catch (error) {
+          finished = true;
+          captured.reject(error);
+          throw error;
+        }
       },
     };
     const server = new McpServer({ name: "delivery-check-cancel-server", version: "1.0.0" });
     const client = new Client({ name: "delivery-check-cancel-client", version: "1.0.0" });
     const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
+    const cancellation = new AbortController();
+    const previousPath = process.env.PATH;
+    process.env.PATH = `${hold.bin}${path.delimiter}${previousPath ?? ""}`;
+    let checkout: string | undefined;
+    let wrapperPid: number | undefined;
+    let requestSettled: Promise<string> | undefined;
+    let failure: unknown;
     try {
       registerMcpCommands(server, [instrumented], createContextResolver());
       await server.connect(serverEnd);
       await client.connect(clientEnd);
-      const pending = client.callTool({
+      let requestRejected = false;
+      requestSettled = client.callTool({
         name: "mstar_worktree",
         arguments: withAction("worktree.check", {
           harness: fixture.harness,
-          deliveryCheck: { repo: fixture.repo, head: "HEAD", testCommand: "sleep 30" },
+          deliveryCheck: { repo: fixture.repo, head: "HEAD", testCommand: "true" },
         }),
-      });
-      await pending.catch(() => undefined);
-      expect(await captured.promise).toMatchObject({ status: "refused", code: "worktree.delivery.cancelled" });
+      }, { signal: cancellation.signal }).then(
+        () => "returned a result",
+        (error: unknown) => {
+          requestRejected = true;
+          return `rejected: ${error instanceof Error ? error.message : String(error)}`;
+        },
+      );
+      await waitForPath(hold.ready, requestSettled, deadlineMs);
+      checkout = readFileSync(hold.checkout, "utf8").trim();
+      wrapperPid = Number(readFileSync(hold.pid, "utf8"));
+      expect(abortedAtEntry).toBe(false);
+      expect(finished).toBe(false);
+      cancellation.abort();
+      await requestSettled;
+      expect(requestRejected).toBe(true);
+      await waitForProcessExit(wrapperPid, deadlineMs);
+      expect(existsSync(hold.finished)).toBe(false);
+      const envelope = await captured.promise;
+      expect(requestSignal?.aborted).toBe(true);
+      expect(envelope).toMatchObject({ status: "refused", code: "worktree.delivery.cancelled" });
+      expect(existsSync(checkout)).toBe(false);
+      expect(existsSync(path.dirname(checkout))).toBe(false);
       const worktrees = execFileSync("git", ["worktree", "list", "--porcelain"], { cwd: fixture.repo, encoding: "utf8" })
         .split("\n").filter((line) => line.startsWith("worktree "));
       expect(worktrees).toHaveLength(1);
-    } finally {
+      expect(realpathSync(worktrees[0]!.slice("worktree ".length))).toBe(fixture.repo);
+    } catch (error) {
+      failure = error;
+    }
+    let teardownFailure: unknown;
+    let quiescent = false;
+    try {
+      if (!cancellation.signal.aborted) cancellation.abort();
+      writeFileSync(hold.release, "release\n");
+      try {
+        if (commandStarted) {
+          await joinFixtureInvocation(hold, captured.promise.catch(() => undefined), { joinMs: commandJoinMs });
+        } else if (requestSettled !== undefined) {
+          await settleWithin(requestSettled, deadlineMs, "the MCP request before the command started");
+          if (commandStarted) {
+            await joinFixtureInvocation(hold, captured.promise.catch(() => undefined), { joinMs: commandJoinMs });
+          } else {
+            assertNoDetachedGroupsAlive(hold);
+          }
+        } else {
+          assertNoDetachedGroupsAlive(hold);
+        }
+        quiescent = true;
+      } catch (error) {
+        teardownFailure = error;
+      }
+      if (checkout === undefined && existsSync(hold.checkout)) checkout = readFileSync(hold.checkout, "utf8").trim();
+      // shortcut: best-effort teardown after the assertion phase; upgrade: make
+      // fallback cleanup assertion-checked when the engine exposes a teardown receipt.
+      if (quiescent && checkout !== undefined) {
+        try {
+          if (existsSync(checkout)) execFileSync("git", ["-C", fixture.repo, "worktree", "remove", "--force", checkout], { stdio: "ignore" });
+        } catch {}
+        try {
+          rmSync(path.dirname(checkout), { recursive: true, force: true });
+        } catch {}
+      }
+      if (quiescent) {
+        roots.push(root);
+      } else {
+        const preserved = [root, ...(checkout === undefined ? [] : [checkout, path.dirname(checkout)])].join(", ");
+        const preservedError = new Error(`preserved ${preserved} because fixture quiescence could not be proven`);
+        teardownFailure = teardownFailure === undefined
+          ? preservedError
+          : new AggregateError([teardownFailure, preservedError], "the cancellation fixture teardown failed");
+      }
+      if (previousPath === undefined) delete process.env.PATH;
+      else process.env.PATH = previousPath;
       await client.close();
       await server.close();
+    } catch (error) {
+      teardownFailure = teardownFailure === undefined
+        ? error
+        : new AggregateError([teardownFailure, error], "the cancellation fixture teardown failed");
     }
-  });
+    if (failure !== undefined && teardownFailure !== undefined) {
+      throw new AggregateError([failure, teardownFailure], "the cancellation fixture failed and its teardown did not settle");
+    }
+    if (failure !== undefined) throw failure;
+    if (teardownFailure !== undefined) throw teardownFailure;
+  }, 60_000);
+
+  test("a join timeout never signals a surviving fixture probe", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "mcp-delivery-check-timeout-probe-"));
+    roots.push(root);
+    const repo = gitMainWorktree(root, "repo");
+    const hold = holdWorktreeAdd(root, { holdWorktreeList: true });
+    const probe = spawn("git", ["-C", repo, "worktree", "list", "--porcelain"], {
+      env: { ...process.env, PATH: `${hold.bin}${path.delimiter}${process.env.PATH ?? ""}` },
+      detached: true,
+      stdio: "ignore",
+    });
+    let probeExited = false;
+    let probeSignal: NodeJS.Signals | null = null;
+    const exited = Promise.withResolvers<void>();
+    probe.once("exit", (_code, signal) => {
+      probeExited = true;
+      probeSignal = signal;
+      exited.resolve();
+    });
+    try {
+      await waitForPath(hold.pids, Promise.withResolvers<string>().promise, 5_000);
+      const invocation = Promise.withResolvers<void>();
+      await expect(joinFixtureInvocation(hold, invocation.promise, { joinMs: 200 })).rejects.toThrow(/did not settle/);
+      expect(probeExited).toBe(false);
+      expect(processGroupAlive(probe.pid!)).toBe(true);
+    } finally {
+      writeFileSync(hold.listRelease, "release\n");
+      await settleWithin(exited.promise, 5_000, "the timed-out fixture probe");
+    }
+    expect(probeSignal).toBeNull();
+  }, 30_000);
+
+  test("a surviving fixture-owned group fails liveness verification instead of being signalled", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "mcp-delivery-check-survivor-"));
+    roots.push(root);
+    const repo = gitMainWorktree(root, "repo");
+    const hold = holdWorktreeAdd(root, { holdWorktreeList: true });
+    const probe = spawn("git", ["-C", repo, "worktree", "list", "--porcelain"], {
+      env: { ...process.env, PATH: `${hold.bin}${path.delimiter}${process.env.PATH ?? ""}` },
+      detached: true,
+      stdio: "ignore",
+    });
+    let probeExited = false;
+    let probeSignal: NodeJS.Signals | null = null;
+    const exited = Promise.withResolvers<void>();
+    probe.once("exit", (_code, signal) => {
+      probeExited = true;
+      probeSignal = signal;
+      exited.resolve();
+    });
+    try {
+      await waitForPath(hold.pids, Promise.withResolvers<string>().promise, 5_000);
+      await expect(joinFixtureInvocation(hold, Promise.resolve(), { joinMs: 100 })).rejects.toThrow(/still alive/);
+      expect(probeExited).toBe(false);
+      expect(processGroupAlive(probe.pid!)).toBe(true);
+    } finally {
+      writeFileSync(hold.listRelease, "release\n");
+      await settleWithin(exited.promise, 5_000, "the surviving fixture probe");
+    }
+    expect(probeSignal).toBeNull();
+  }, 30_000);
+
+  test("liveness verification ignores a non-detached probe that inherits another process group", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "mcp-delivery-check-inherited-"));
+    roots.push(root);
+    const repo = gitMainWorktree(root, "repo");
+    const hold = holdWorktreeAdd(root, { holdWorktreeList: true });
+    const probe = spawn("git", ["-C", repo, "worktree", "list", "--porcelain"], {
+      env: { ...process.env, PATH: `${hold.bin}${path.delimiter}${process.env.PATH ?? ""}` },
+      detached: false,
+      stdio: "ignore",
+    });
+    const exited = Promise.withResolvers<void>();
+    probe.once("exit", () => exited.resolve());
+    try {
+      await waitForPath(hold.pids, Promise.withResolvers<string>().promise, 5_000);
+      const [recorded] = recordedProcesses(hold);
+      const ownPgid = Number(execFileSync("ps", ["-o", "pgid=", "-p", String(process.pid)], { encoding: "utf8" }).trim());
+      expect(recorded).toBeDefined();
+      expect(recorded!.pid).toBe(probe.pid);
+      expect(recorded!.pgid).toBe(ownPgid);
+      expect(recorded!.pgid).not.toBe(recorded!.pid);
+      expect(detachedGroups(hold)).toEqual([]);
+      expect(processAlive(recorded!.pid)).toBe(true);
+      assertNoDetachedGroupsAlive(hold);
+      expect(processAlive(recorded!.pid)).toBe(true);
+    } finally {
+      writeFileSync(hold.listRelease, "release\n");
+      await settleWithin(exited.promise, 5_000, "the non-detached probe");
+    }
+    expect(probe.signalCode).toBeNull();
+  }, 20_000);
 });

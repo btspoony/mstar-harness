@@ -25,6 +25,7 @@ import {
   persistPayloadContracts,
 } from "../../kernel/coordination-primitives.js";
 import {
+  gitAncestry,
   gitIsAncestor,
   gitObjectExists,
   gitPatchId,
@@ -1016,10 +1017,13 @@ function deliveryMergeViolations(snapshot: WorkflowSnapshot): ValidationResult[]
  * one ancestry read answers "did the whole chain land" without the engine
  * authoring a per-layer inventory it cannot derive.
  *
- * Only a merge/fast-forward proves it. The plan branch's patch-equivalence and
- * recorded-commit proofs exist for provider squash/rebase, which no iteration
- * declares (`delivery` accepts `compound|merge`, §1); a chain top that is not
- * an ancestor is the honest answer that the chain is still open, so the close
+ * Only a merge/fast-forward or an exact-tree squash proves it. The plan
+ * branch's patch-equivalence and recorded-commit proofs exist for provider
+ * squash/rebase, which no iteration declares (`delivery` accepts
+ * `compound|merge`, §1); an iteration instead accepts a non-merge commit on
+ * the target's first-parent line from the fork whose tree equals the delivery
+ * tip, without inventing a recorded merge member. A chain top with neither
+ * association is the honest answer that the chain is still open, so the close
  * refuses while the iteration stays `running` and a partially merged stack
  * discloses only what did land.
  */
@@ -1069,16 +1073,38 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
       `Restore the delivery head ref local to the recorded checkout, then retry the close.`,
     );
   }
-  if (!gitIsAncestor(checkout, accepted, tip)) {
+  const containsAccepted = gitAncestry(checkout, accepted, tip);
+  if (containsAccepted === undefined) {
+    return mergeUnproven(
+      `Workflow '${workflowId}' cannot prove its delivery merge: Git could not read the delivery line ${deliveryBranch} history between ${accepted} and tip ${tip} in ${checkout}, so whether the tip still contains the accepted layer is unknown`,
+      `Fetch ${deliveryBranch} with its full history into ${checkout}, verify Git can read it, then retry; if the history is genuinely gone, ${stopped}.`,
+    );
+  }
+  if (!containsAccepted) {
     return mergeUnproven(
       `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} tip ${tip} no longer contains the accepted delivery result ${accepted}, so the head ref was rewound past an accepted layer`,
       `Advance ${deliveryBranch} to a commit that contains ${accepted}, or record the close as stopped with 'mstar workflow lifecycle --workflow ${workflowId} --status stopped --reason <why>'.`,
     );
   }
   if (gitIsAncestor(checkout, tip, target)) return [];
+  const fork = gitRead(checkout, ["merge-base", target, tip]);
+  const tipTree = fork === undefined ? undefined : gitRead(checkout, ["rev-parse", `${tip}^{tree}`]);
+  // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — only a
+  // mainline commit can carry the squash: a side branch's snapshot is not this delivery, and a
+  // merge's tree aggregates its parents rather than one delivery.
+  const candidates = fork === undefined
+    ? undefined
+    : gitRead(checkout, ["log", "--no-merges", "--first-parent", "--ancestry-path", "--format=%H %T", `${fork}..${target}`]);
+  if (tipTree !== undefined && candidates !== undefined) {
+    if (candidates.split("\n").some((line) => line.split(" ")[1] === tipTree)) return [];
+    return mergeUnproven(
+      `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} tip ${tip} is not on ${targetBranch} (${target}), and no non-merge commit on ${targetBranch}'s first-parent line after the fork carries the same tree, so the iteration's landed chain is unproven`,
+      `Land ${deliveryBranch} on ${targetBranch} through the provider and fetch the target into the recorded checkout (a merge/fast-forward ancestor or a squash commit with the delivery tip's exact tree proves the close), then retry; if the chain genuinely cannot land, ${stopped}.`,
+    );
+  }
   return mergeUnproven(
-    `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} tip ${tip} is not on ${targetBranch} (${target}), so the iteration's landed chain is unproven`,
-    `Land ${deliveryBranch} on ${targetBranch} through the provider and fetch the target into the recorded checkout (the proof reads refs/remotes/origin/${targetBranch} first, then refs/heads/${targetBranch}; a fetched remote ref outranks a stale local head, while a local merge still proves the close where no remote ref exists), then retry the close; if the chain genuinely cannot land, ${stopped}.`,
+    `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} tip ${tip} is not on ${targetBranch} (${target}), and its fork, delivery tree or target history could not be read in ${checkout}, so the landed chain is unproven`,
+    `Fetch the target and delivery refs into ${checkout}, verify Git can read their history, then retry; if the chain genuinely cannot land, ${stopped}.`,
   );
 }
 

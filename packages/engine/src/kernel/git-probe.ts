@@ -278,6 +278,20 @@ export function gitIsAncestor(cwd: string, ancestor: string, descendant: string)
 }
 
 /**
+ * see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — `merge-base
+ * --is-ancestor` as a three-state answer: `true`/`false` when Git answered, `undefined` when the
+ * history could not be walked, so a gate never reports an unreadable walk as a proven non-ancestor.
+ */
+export function gitAncestry(cwd: string, ancestor: string, descendant: string): boolean | undefined {
+  const result = spawnSync("git", ["-C", cwd, "merge-base", "--is-ancestor", ancestor, descendant], {
+    stdio: "ignore",
+    timeout: gitProbeTimeoutMs(),
+  });
+  if (result.status === 0) return true;
+  return result.status === 1 ? false : undefined;
+}
+
+/**
  * `git patch-id --stable` over one diff range streamed via `TMPDIR`.
  */
 export function gitPatchId(cwd: string, from: string, to: string): string | undefined {
