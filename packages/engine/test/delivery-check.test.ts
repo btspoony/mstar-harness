@@ -1,7 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { deliveryTreeCheck, deliveryTreeCheckWithPlatform, type DeliveryTreeInput } from "../src/domains/workflow/delivery-check.js";
@@ -684,6 +684,43 @@ describe("deliveryTreeCheck", () => {
       expect(git(["-C", repo, "show", `${branch}:kept.txt`])).toContain("keep");
     } finally {
       try { git(["-C", repo, "branch", "-D", branch]); } catch {}
+      cleanupPreserved(repo, checkout ?? recordedCheckout(root));
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("the emitted recovery discloses ignored-only output and preserves it before force removal", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-ignored-artifact-"));
+    const { repo } = repoFixture(root);
+    let checkout: string | undefined;
+    try {
+      commit(repo, ".gitignore", "*.log\n");
+      commit(repo, "ready.txt", "ready\n");
+      const gitPath = fakeGit(root, `${recordCheckoutOnAdd(root)}if [ "$3" = "worktree" ] && [ "$4" = "list" ]; then echo "fatal: list unavailable" >&2; exit 1; fi`);
+      const result = await deliveryTreeCheck(input(repo, "echo diagnostic > report.log"), { gitPath });
+      const cleanup = result.violations.find((entry) => entry.code === "worktree.delivery.cleanup-failed");
+      expect(cleanup).toBeDefined();
+      checkout = /temporary checkout (\S+) under/.exec(cleanup?.message ?? "")?.[1];
+      expect(checkout).toBeDefined();
+      const fix = cleanup!.fix;
+      // Plain status cannot see an ignored-only artifact, so the emitted inspection must ask for ignored output.
+      // see packages/engine/src/domains/workflow/delivery-check.ts (deliveryTreeCheck)
+      expect(git(["-C", checkout!, "status", "--porcelain"])).toBe("");
+      const inspect = /git -C '[^']+' status --porcelain --ignored/.exec(fix)?.[0];
+      expect(inspect).toBeDefined();
+      expect(execFileSync("sh", ["-c", inspect!], { encoding: "utf8" })).toContain("report.log");
+      const copyOut = fix.indexOf("copy any needed ignored");
+      const remove = fix.indexOf("worktree remove --force");
+      expect(copyOut).toBeGreaterThanOrEqual(0);
+      expect(copyOut).toBeLessThan(remove);
+      expect(fix.indexOf("--ignored")).toBeLessThan(remove);
+      copyFileSync(join(checkout!, "report.log"), join(root, "report.log"));
+      const removeCommand = /git -C '[^']+' worktree remove --force '[^']+'/.exec(fix)?.[0];
+      expect(removeCommand).toBeDefined();
+      execFileSync("sh", ["-c", removeCommand!]);
+      expect(existsSync(checkout!)).toBe(false);
+      expect(readFileSync(join(root, "report.log"), "utf8")).toContain("diagnostic");
+    } finally {
       cleanupPreserved(repo, checkout ?? recordedCheckout(root));
       rmSync(root, { recursive: true, force: true });
     }
