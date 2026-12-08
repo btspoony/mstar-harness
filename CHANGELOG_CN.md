@@ -6,6 +6,81 @@
 
 ## [Unreleased]
 
+## [5.5.0] - 2026-12-08
+
+### Breaking
+
+- **`@mstar-harness/engine` 仅提供子路径导出。** 根 barrel（`packages/engine/src/index.ts`）、`"./src/audit"` 导出以及 `"main"` / `"types"` barrel 指针均已删除。包现在发布八个可执行的引擎入口——`./kernel`、`./workflow`、`./issue`、`./collaboration`、`./review-qc`、`./lint`、`./application` 与 `./application/issue`——另加 `./package.json` 元数据导出；导入请从所属子路径解析，而不是包根。
+- **移除根与 audit 桥接层。** 所有临时扁平模块重导出已删除，`roles.ts` 归入 `domains/lint/`，重复的扁平 `recovery-intent` 已移除。`packages/{commands,cli,dsh,omp}` 与 `scripts/` 中的工作区消费方已迁移至所属子路径，并重新构建打包的 hook 产物。
+- **CLI 只注册被调用的命令族。** 启动时解析顶层 token，仅载入声明它的命令族，数据来自代码分割构建中的懒加载传输入口（`@mstar-harness/commands/lazy`）。`--help`、`schema`、未归属的 token 与 MCP 服务仍会载入完整的规范目录，因此发现、help 与拒绝文案保持不变。内置 CLI 的子进程探针（`packages/cli/test/lazy-domain-loading.test.ts`）证明 `mstar issue list` 不会初始化 `workflow`、`review-qc` 或 `lint`；不主张其他命令的隔离。
+- **`lint:engine-deps` 为全仓严格模式。** 分阶段模式及其白名单已移除：每次运行都会拒绝依赖环、遗留扁平模块、根 barrel 导入、跨领域导入、领域向应用层导入以及未解析的内部导入。现有 `.github/workflows/ci.yml` 步骤原本就调用这条严格命令。
+
+### Added
+
+- 新增原生 **StepCode 插件**清单与本地源市场，接入 `skills/`、`agents/`、`commands/` 和 Morning Star MCP 服务。
+- 补充 StepCode 宿主检测、skill-root 解析、安装文档与发布版本对齐；声明式插件不冒充运行时硬门禁，因为 StepCode 不加载插件 `entry` 或文件式 hooks。
+- 迭代终态关闭现在接受 provider squash 合并：delivery/target 分叉点之后，**目标分支 first-parent 主线上的非 merge 提交**须与 delivery tip 的 Git 树完全一致。侧分支快照与 merge 提交的树都不构成证明；证明保持本地只读，无需新增证据字段或重写 layer ref。
+- 为 `skill-eval` 新增 manifest v2 报告，包含显式用量依据、有效选中用例队列身份，以及可归因的 token、摩擦、结果、延迟和闭包字节度量；用量证据不完整时保留空值原因。
+- 折叠 MCP 工具 schema 的度量改为默认 stdio 连接下实际发布的描述符投影，包含组合后的默认值与根要求，而非原始描述符输入。
+- 新增同配置运行比较，包含身份校验、逐等级计数和指标差值/比率；闭包差值只统计请求的变体，脚本驱动保持用量依据为 `unknown`，不宣称模型合规或 token 效能。
+- 新增面向 owner 的**三方案契约**：最小完整 / 最佳实践 / 最激进，每档写明包含与排除、影响、风险与实现成本，推荐单独成行、与 owner 的选择分开记录，提案以「请选择方向」收尾而非请求批准。
+- 修正造成「只提最小方案」的冲突指引——架构 plan 模板、产品 Prepare 模板，以及最小化的适用边界——选定范围后的最小化不再成为省略备选方案的理由；该决策随 ADR 落地。
+
+### Changed
+
+- **`/amazing-wish` 从两个文件启动**：命令路由器加 `mstar-wish` 任务卡，取代此前在方法之前先读取 direct 入口、生命周期核心、角色中枢与宿主 skill 的生命周期启动链。该包以 skill 名解析（`skill=mstar-wish`）并使用 skill 相对引用，因此在安装位置可直接运行。`mstar-harness-core`、`mstar-roles` 与 `mstar-host` 不进入该入口的闭包。
+- 触发条件是显式 token：`empty`、`constrained` 或 `past-read-only` 请求打开 `references/command-entries/amazing-wish.md`；只有 `user-requested-reusable-prompt` 或 `cross-product-comparison` 才打开 `references/wish-prompt.md`，比较单一产品的多个方案仍属报告工作。
+- wish 保持只读与单席位。需要实现或多计划的工作停下并交接给 `pm` 或 `/iteration-start`；保留 10x/100x 或等效目标、证据或假设标注，以及硬约束不因野心被交换。
+- **`mstar-coding-behavior` 的加载席位收窄为实现方与审查席位。** 其 description 与 standalone 段落明确加载席位：实现角色（`fullstack-dev`、`frontend-dev`、`ops-engineer`）在实现、调试、重构时加载；判断类审查与审计席位（`qc-specialist`、`code-reviewer`，即 audit executor、`pr` 变体的 domain review 席位与独立的跨域安全席位，不含 Stage 1 collect 席位）只读取这些判断所需的小节与引用。规则正文未迁移，独立（standalone）使用仍不依赖其它 Morning Star skill。
+- **设计、协调与撰写角色不再携带该 skill。** `architect`、`product-manager` 与 `writing-specialist` 的 preset、加载行与阅读清单中移除该 skill；prompt-engineer 的 harness-text 阅读清单改为读取其触及的专题 skill，但排除它不加载的实现纪律类 skill（`mstar-coding-behavior`），其冲突守卫仍只把它作为不得违背的权威、而非加载目标；唯一例外是该 skill 自身文本成为编辑目标时，按编辑目标读取。project-manager 的 PR 描述指引改为说明检查选择归属产出证据的席位，不再引用该 skill。
+- **共享与全局指针按加载席位限定该 skill。** `mstar-harness-core`、`mstar-phase-gates`（含 hotfix playbook）、`mstar-artifacts`、`mstar-design-md`、`mstar-design-system`、`mstar-prose`、`mstar-knowledge` 与 `mstar-use-cli` 标明实现方与审查席位的作用范围，prose 与 knowledge 质量门把标记约定留给拥有该代码的席位。
+- **routing-eval 的评分维度只在实现方轮次计行为准则合规。** 设计/协调轮次不再按实现方专属习惯评分，审查/审计轮次改按证据留删与注释必要性规则评判。
+- **审查与审计席位现在为其证据纪律加载该 skill。** `qc-specialist-shared.md` 与 `code-reviewer.md` 的 preset 成员列表中带上 `mstar-coding-behavior`（角色 hub 行是同一授予的摘要），以便这些席位应用其清单已要求的 § Evidence keep/delete 规则与注释必要性检查；shared leaf 契约中的审计模式指针说明该义务在任意 preset 下、对判断席位（domain review 席位、跨域安全席位与 audit executor）成立，但排除 Stage 1 collect 席位；它点名携带该 skill 的 preset，并说明 assignment 未授予该 skill 的席位应把该项报告为 `Blocked` 及其恢复路径，而不是声称一个并不存在的授予。
+- **仪表盘读取按权威拆分。** `overview` 现在是纯协作聚合：项目列表及每个项目的未决问题数、按解析出的项目限定的遗留问题计数、该项目里程碑与按日问题流。执行存储、投影或文档语料不可用不再使该页面变空或报错；旧的 `workflows` 成员直接删除，不留别名。
+- **新增 `runtime` 视图及 `/api/runtime` 路由。** 对当前执行图做分页、只读展示：工作流标识、生命周期头部、分支锚点与计划行，以及活动注册表不再列出的终态行。它在句柄已持有的读事务内提供，要求 ACTIVE 执行权威（存储缺失、执行 schema 低于域下限、staged 权威都按名拒绝），不发布 mutation token、会话或租约，仅接受 `limit`/`offset`。
+- **投影观测跟随请求。** 只有视图声明需要投影行时才读取 `projection` 块；协作或 runtime 读取报告 `observed: false`，而不是给出一次它从未进行的投影健康判定。
+- **Runtime 显示计划记录的进度。** 计划行的 `progress` 现在报告最近一次进度更新写入的摘要，正在推进的计划不再显示为「未记录进度」；摘要也是已发布 DTO 从协调块中取用的唯一成员。
+- **仪表盘外壳每页只有一个作用域。** 限定项目的 `overview` 会收窄其项目成员，页面不再列出自身计数无法回答的项目。页脚只保留产生它的那次读的事实：按完整作用域地址索引，因此在「全部项目」与某个项目之间切换不再清空；严重度计数打开该作用域的问题列表；切换项目选择器会丢弃问题页索引，而不是打开一个空页；`runtime` 即使没有活动工作流也会披露其终态行。
+- **将 `@mstar-harness/engine` 划分为五个领域层与应用层**（`packages/engine/src/domains/{workflow,issue,collaboration,review-qc,lint}/` 与 `packages/engine/src/application/`），同时保留顶层 `packages/engine/src/` 兼容重导出。
+- **发布 8 个子路径导出与分块 `dist` 构建**（`./kernel`、`./workflow`、`./issue`、`./collaboration`、`./review-qc`、`./lint`、`./application`、`./application/issue`），在 `packages/engine/package.json` 中声明并通过 `Bun.build({ splitting: true })` 构建，对全部入口执行无 `import.meta.url` 初始化探测（`packages/engine/scripts/build.ts`）及运行时域隔离验证（`packages/engine/test/domain-isolation.test.ts`）。
+- **将非保留工作区消费方迁移至引擎领域子路径**，覆盖 `packages/{dsh,judgment,omp,opencode,opencode-v2,ui}`、`hooks/` 与 `scripts/`，并重新构建了 hook 打包产物（`hooks/mstar-write-gate.mjs`、`hooks/session-context.mjs`）。
+- **将 `@mstar-harness/dsh` 的引擎 peer 范围提升至 `^5.4.2`**（`packages/dsh/package.json`），这是首个可携带该插件现已导入的领域子路径导出的发布线。
+- **收紧 `lint:engine-deps`**（`scripts/lint-engine-deps.ts` 与 `scripts/lint-engine-deps.test.ts`），禁止跨领域导入、领域向应用层或旧层导入、应用层向旧层导入、非保留消费方使用根 barrel 导入，以及未解析的引擎内部导入。
+- **新增 `lint:engine-deps`**（`scripts/lint-engine-deps.ts` 及单元测试），用于强制检查 `packages/engine/src/kernel/**` 的无环依赖约束、校验 `packages/engine/src/**` 的分阶段跨层规则并审计根导出引用。
+- **抽取内核基础模块**（`packages/engine/src/kernel/`），涵盖纯契约类型、路径与配置解析、文档 schema 与 frontmatter 工具、身份与协调原语、脱敏及 git 探测，同时保持顶层 `packages/engine/src/` 兼容重导出。
+- **抽取内核 SQLite 持久化与 `UnitOfWork` 端口**（`packages/engine/src/kernel/{store-db,store-backup,attestation,activation-provisioning,collaboration-store,collaboration-identity,uow}.ts`），统一执行、协作与远端缓存 SQLite 事务通道。
+- **消除跨权威与存储域循环依赖**，通过 `packages/engine/src/application/authority-route.ts`、`packages/engine/src/domains/issue/issue.ts` 与 `packages/engine/src/domains/issue/milestone-store.ts` 解耦边界。
+- 将 omp 宿主基线升至 @oh-my-pi/pi-coding-agent **19.4.7**（根与 @mstar-harness/omp 开发依赖），并把可选 omp peer 升至 ^19.4.7，使打包插件冒烟测试校验的宿主版本范围与包声明一致。bun.lock 将 @oh-my-pi/* 栈重新解析到 19.4.7。无需适配层改动：19.4.6 与 19.4.7 相对已采纳的 19.4.5 表面没有新的破坏性变更（可选 extension/API 增量、Exa 搜索默认值调整，以及若干 TUI / session / worktree / 内存修复）。
+- 将 omp 宿主基线升至 @oh-my-pi/pi-coding-agent **19.4.8**（根与 @mstar-harness/omp 开发依赖），并把可选 omp peer 升至 ^19.4.8，使打包插件冒烟测试校验的宿主版本范围与包声明一致。bun.lock 将 @oh-my-pi/* 栈重新解析到 19.4.8。无需适配层改动：19.4.8 相对 19.4.7 没有新的破坏性变更（可选增量如 gatewayRoute、continueShortcuts，以及若干修复）。
+- **`visual-e2e` 证据改为本地捕获并在 PR 上直接发布。** 最终任务在验收源码 head 上只欠本地记录与保留产物（捕获 head、命令、工具与环境、视口/主题、步骤、预期与实际、结论、之前状态或其缺失原因、覆盖说明、产物路径），无需 PR、issue 或 URL 即可完成。临时 carrier issue 不再是必需的传输通道；issue 仅承载持久上下文或后续事项。
+- **发布归发行方阶段，发生在 PR 存在之后。** 发行方保留每个捕获 head 并与可发布 head 对账，把场景摘要与关键截图发布在 `## Visual evidence`，视频、日志、复现步骤与环境放在 PR 评论并链接，附件能力通过 CLI 发现而非假定 `--attach`，随后回读正文与评论、确认每个链接在 merge-ready 前可解析且可访问。超限素材在不改变观测结果的前提下裁剪、重编码或压缩；仍无法发布的产物改由 owner 明确批准的、披露访问与保留条件的可访问托管，或 `Blocked`。
+- 已同步更新规范文件（`mstar-phase-gates/references/ui-verification-mode.md`）、PM `pr-description` / `plan-management` / `acceptance` / `pr-delivery`、SDD 任务报告块、plan 模板、hotfix playbook、前端验证 ADR 与浏览器 harness 知识条目。模式枚举、plan schema 与捕获工具链不变。
+- Replace the mandatory per-commit publication boundary with `mstar worktree check --delivery-check`: one temporary detached checkout of the final PR head runs the caller's dependency install, build, and scoped tests. Intermediate commits no longer block publication; per-commit validation remains a local bisect/release diagnostic.
+- 将强制的逐 commit 发布边界改为 `mstar worktree check --delivery-check`：只在最终 PR head 的临时 detached checkout 中运行一次依赖安装、构建和聚焦测试。中间 commit 不再阻断发布；逐 commit 验证仅保留为本地 bisect/release 诊断。
+
+### Fixed
+
+- **修复知识文档 frontmatter 导致的文档类仪表盘读取失败。** `docs/knowledge/tooling-decisions/opencode-v2-host-presence-and-generation.md` 的 `source: {ITERATION_ID}` 未加引号，YAML 会将其解析为内联 flow map；文档 profile 解析器因此拒绝该文件，所有依赖文档的读取都返回 `store.read-corpus-unavailable`。现改为带引号的字面字符串，文档重新可解析、语料重新可加载。
+- 修复以多次 squash 落地的交付的合并证明：`mstar workflow evidence` 现在在单个 `merge: { commit }` 之外接受按落地顺序排列的 `merge: { commits: [...] }`，终态关闭据此证明交付聚合——每条记录的提交都必须存在且被目标分支包含，且**最后一条**必须在交付自 fork 点到 tip 改动过的每个路径上带有 tip 的内容。交付从未改动的路径不构成证明，因此无关提交仍会被拒绝。
+- 既有形态保持不变：交付 tip 被目标包含、交付的每个提交在上游都有 patch 等价提交、以及单条记录提交携带交付自身 diff，三种证明行为与之前完全一致；单次 squash 仍通过单提交形态完成。
+- 拒绝文案自带原因与恢复路径：检出中不存在的条目、从未落入目标的条目、以及缺少点名改动路径的最后一次落地，都会指出是哪条提交与哪些路径；关闭会打印这些修复说明（拉取目标、记录 provider 提交、恢复交付引用，或把冲突解决的 squash 记录为 stopped），而不再给出通用的生命周期文案。校验仍为聚合式：一次响应即列出所有不合法的 `merge.commits` 条目。
+- **清理失败分类。** `worktree cleanup` 中所有面向操作者的预期阻塞现在都在抛出点以 `worktree.cleanup.refused` 拒绝：无法解析主 worktree、harness 缺失或无法读取、无法读取实时 worktree 清单、分支/worktree 合并证据不匹配、分支或 worktree 删除失败，以及 `git push --force-with-lease` 因远端在计划后前移而被判为 stale lease。真正意外的情况——程序错误、取消、非 stale 的 push 失败（网络、认证、权限）——保持未编码，交由统一分类器，不再伪装成可修复的拒绝。
+- **带作用域的版本冲突重试。** `workflow evidence` 的 header 版本冲突在 `next[]` 中与 `status validate` 复查并列给出终态修复的重试命令，两者都指向已解析的存储，使续跑命令可在新进程中直接执行，而不再只存在于恢复文案里。
+- **续跑存储根与缺失计划修复。** 由相对 `--harness` 生成的续跑命令现在写明解析后的绝对根，因此在另一个目录重跑恢复命令仍指向该拒绝所针对的存储；无法解析的命名根不再发布续跑命令，也不再转发原始 `--harness`。未显式指定 harness 的 `coordination.plan-not-found` 拒绝现在改为列出存储行（`mstar status validate`），而不是重放失败的 `plan show`。
+- **可直接复制的恢复命令。** 拒绝结果的 `next[]` 只把旗标会话身份转发给声明该选项的动词；`store collaboration activate` 会给出绝对 harness（含从工作目录发现的根）；令牌修复读取被拒绝的那一行计划；生命周期被接管后的重复 reopen 给出带审计的 `session recover --prior-session`，而不是无法执行的 bind。
+- **统一的失败事实契约。** 所有无 code 的处理器失败（包括被中断的）都会发布 category、cause、commitState、retryable 与 diagnosticId；显式空 cause 在 CLI 与 MCP 上均有效；取消仍保留 `command.cancelled`，且不臆断写入边界。
+- **终态证据修复。** 已完成且已记录 `compound` 的流程改为指向 `workflow discard`，不再宣传无法满足的证据重试；已记录的可选 `merge` 仍可修复。
+- **MCP 身份连续性。** 已接受的单次请求 `sessionId` 会带入同一调用的 CLI 后续命令；命令 schema 自己声明 `sessionId` 时该输入仍被接纳。
+
+### Removed
+
+- 移除已退役的 `plan bind --execution` 与 `--coordinator` 空操作旗标：`mstar plan bind --workflow <id>` 成为唯一发布的协调者绑定形式，旧拼写现在作为未知选项失败。
+- 同步更新 CLI 适配器作用域门禁、命令 schema 与 help、受影响的调用方测试以及 `mstar-use-cli` 参考文档至单一绑定形式。
+
+### 版本对齐
+
+- 提升 monorepo 根、`@mstar-harness/opencode`、`@mstar-harness/opencode-v2`、`@mstar-harness/cli`、`@mstar-harness/engine`、`@mstar-harness/dsh`、Cursor/Codex/Kimi/ZCode/omp/Claude/StepCode 插件清单、便携式 Agent Plugins 清单及三份 marketplace 清单：**→ 5.5.0**。
+
 ## [5.4.1] - 2026-12-06
 
 ### Added
