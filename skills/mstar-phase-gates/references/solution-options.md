@@ -1,6 +1,6 @@
 # Solution options presented to the owner
 
-This reference owns how an implementation solution reaches the owner for selection. It applies when the work is not yet scoped — the proposing role writes the option set, the owner selects, and only the selected tier becomes the plan's `Owner Choice` record. It is triggered from `mstar-phase-gates` § Prepare (`clarify`) and cited by the roles that propose solutions; implementation inside a selected tier is governed elsewhere (§ Not this contract).
+This reference owns how an implementation solution reaches the owner for selection. It applies when the work is not yet scoped — the proposing role writes the option set, the owner selects, and only the selected tier becomes the recorded choice (§ Recommendation and choice). It is triggered from `mstar-phase-gates` § Prepare (`clarify`) and cited by the roles that propose solutions; implementation inside a selected tier is governed elsewhere (§ Not this contract).
 
 ## The three options
 
@@ -14,7 +14,7 @@ Each tier names what it **includes**, what it **excludes**, its **impact** (beha
 
 ## Recommendation and choice
 
-A recommendation is expected and is written in its own line: which tier you would pick, and why. It never merges with the selection — `Recommendation: B` beside `Owner choice: pending` is a complete state, and the proposing role never chooses the tier itself. The choice is recorded in the plan's `Owner Choice` field — the selected tier and its date — which the `architect` Plan template already carries (`mstar-roles/references/architect.md`), so no separate confirmed-design or decisions section is required of any main-plan shape; the field may stand as `pending`, and a role fills in the tier and date once the owner names them, never before, with later rounds citing that field instead of re-deriving it. The proposal ends by asking the owner to choose a direction: a minimal plan followed by an approval question is the defect this contract exists to prevent, because it presents a decision as an approval and hides the alternatives behind it.
+A recommendation is expected and is written in its own line: which tier you would pick, and why. It never merges with the selection — `Recommendation: B` beside `Owner choice: pending` is a complete state, and the proposing role never chooses the tier itself. The choice is a record, not a schema field or a new section: write the selected tier and its date into the artifact's existing text — the `Owner Choice` line of the `architect` Prepare & Plan output (`mstar-roles/references/architect.md`), or, in a main plan whose template has neither that line nor a decisions section, that same tier-and-date confirmation in its existing `Goal` or `Architecture` prose, or a citation of the confirmation already written there. It stands as `pending` until the owner names a tier; a role records the tier and date only after the owner supplies them, and later rounds cite that written confirmation instead of re-asking. The proposal ends by asking the owner to choose a direction: a minimal plan followed by an approval question is the defect this contract exists to prevent, because it presents a decision as an approval and hides the alternatives behind it.
 
 ## Worked contrast
 
@@ -46,5 +46,5 @@ When the tiers cannot differ meaningfully, say so and state the real bound inste
 ## Evidence
 
 - Proposal side: the set names all three tiers with their five fields, the recommendation stands apart from the recorded choice, and when the tiers differ materially no tier is a relabelled neighbour of another — a collapsed set states its real bound instead (§ Honest bounds).
-- Selection side: the plan's `Owner Choice` field names the chosen tier and date; a later round that re-presents a decided direction quotes the tradeoff that reopened it.
+- Selection side: the recorded confirmation names the chosen tier and date — the architect output's `Owner Choice` line, or the plan's `Goal`/`Architecture` prose where its template carries no such line; a later round that re-presents a decided direction quotes the tradeoff that reopened it.
 - These are checks on the artifact. Whether a given model actually surfaces alternatives in conversation is model behavior: pressure scenarios observe it, and static lint does not establish it.
