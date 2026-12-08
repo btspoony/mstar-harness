@@ -14,7 +14,7 @@ tags:
 date: 2026-10-10
 last_updated: 2026-12-02
 created: 2026-10-10
-source: {ITERATION_ID}
+source: "{ITERATION_ID}"
 status: active
 ---
 
