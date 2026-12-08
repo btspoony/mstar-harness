@@ -10,11 +10,9 @@ import { validateFindingDoc, validateQcReport } from "@mstar-harness/engine/revi
 import { assertDefaultBranchProtected, assertQcAlignment, assertTriIdentity, activeLifecyclePlanId, declaredAssignmentBranches, executionModeToN, workflowEntryPreDispatchCheck, assertControlClean, deliveryTreeCheck, hasHarnessRoot, l1PreDispatchCheck, l2PreDispatchCheck, legacyAssignmentShape, legacyFormatViolation, probeCheckoutRoot, parseAssignmentBranchForms, parseAssignmentFields, parseBranchPolicyDirectOnBranch, SddScriptError, readAssignmentSource, validateAssignmentFields, validateControlWriteAssignment } from "@mstar-harness/engine/workflow";
 import type { AssignmentSourceResult, ActiveLifecycleBranch, QcAlignmentAssignment, ExecutionState } from "@mstar-harness/engine/workflow";
 import { refusalEnvelope } from "../envelope.js";
-import { z } from "zod";
 import { resolveCliPath } from "../host-health.js";
 import { launchDirectoryRefusal, type LaunchDirectoryField } from "./launch-workspace.js";
-import { commandEnvelopeSchema } from "../envelope.js";
-import type { CommandDefinition, CommandEnvelope, InvocationContext, PayloadDescriptor } from "../types.js";
+import type { CommandEnvelope, InvocationContext } from "../types.js";
 import { verbs, type Input, type Violation } from "./validation.js";
 
 /** see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — One contract for `worktree.check --tracks`: the typed input field drives publication and boundary validation, while the shared schema also serves the CLI's JSON decoding and the discovery descriptor. Error messages carry indexed `tracks[N].<field>` paths (the array index is the last numeric path segment, whether the schema runs wrapped in the input object or bare), so a refused request names the offending member. */

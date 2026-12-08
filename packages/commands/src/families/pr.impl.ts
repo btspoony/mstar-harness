@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { decideThreadGate, parseReviewThreads, threadGateDigest } from "@mstar-harness/engine/review-qc";
-import type { ReviewInlineComment, ReviewThreadFacts, ThreadGateConfirmation } from "@mstar-harness/engine/review-qc";
+import type { ReviewThreadFacts, ThreadGateConfirmation } from "@mstar-harness/engine/review-qc";
 import { resolveCliPath } from "../host-health.js";
 import { refusalEnvelope, type RefusalDiagnostic } from "../envelope.js";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
@@ -11,13 +11,8 @@ import { inputSchema, type Input } from "./pr.js";
 import {
   ensureMergeGateProvider,
   mergeGateProviders,
-  reviewPublisherFor,
   spawn,
-  reviewPublishers,
-  type MergeGateOutcome,
   type MergeGateProvider,
-  type MergeGateThreadPage,
-  type ReviewPublisher,
 } from "./pr-providers.js";
 
 /**

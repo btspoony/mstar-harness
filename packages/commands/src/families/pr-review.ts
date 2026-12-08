@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
-import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
+import type { CommandDefinition, CommandEnvelope } from "../types.js";
 
 export const verbs = ["tally", "report-path", "validate-report", "post", "worktree-cleanup", "size", "seat-prompt", "budget"] as const;
 export type Verb = (typeof verbs)[number];
