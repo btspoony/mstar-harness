@@ -10,12 +10,18 @@
 import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { MAX_DASHBOARD_SEARCH_LENGTH, dashboardFailure, dashboardFilters, readDashboardView } from "./dashboard-view.js";
-import { createExecutionWorkflow, readExecutionState } from "../domains/workflow/execution-store.js";
+import {
+  bindExecutionSession,
+  createExecutionWorkflow,
+  readExecutionPlan,
+  readExecutionState,
+} from "../domains/workflow/execution-store.js";
+import { progressExecutionPlan } from "./execution-coordination.js";
 import { captureIssue, getIssue, ISSUE_DISPOSITIONS, ISSUE_KINDS, ISSUE_SEVERITIES } from "./issue-use-cases.js";
 import { addMilestone } from "./issue-use-cases.js";
 import { registerProject as registerProjectIdentity } from "../domains/collaboration/project.js";
@@ -24,6 +30,7 @@ import { initializeCollaborationStore, readCollaborationAuthority, writeCollabor
 import { bindRemoteAuthority, ingestRemoteObservation } from "../domains/collaboration/collaboration-remote.js";
 import { completeSnapshot, createRemoteScope, positiveCheck, REMOTE_IDS, submission } from "../remote-scope.fixture.js";
 import { initializeStore, openStore } from "../kernel/store-db.js";
+import { resolvePlanDir } from "../kernel/path.js";
 import { queryDashboard, withStoreRead } from "./store-read.js";
 import type { IssueDetail, IssuePage } from "./issue-use-cases.js";
 import type { MilestoneRead } from "./issue-use-cases.js";
@@ -559,6 +566,63 @@ describe("overview read model", () => {
     expect(envelope.execution).toBeNull();
   });
 
+  test("a project-scoped overview narrows its project member, total included", async () => {
+    const context = await workspace("overview-project-member-");
+    for (const [projectId, title] of [
+      ["proj-a", "Project A"],
+      ["proj-b", "Project B"],
+    ] as const) {
+      await registerProjectIdentity(
+        context,
+        { projectId, title, relativePath: projectId },
+        { operationId: `register-${projectId}` },
+      );
+    }
+    for (const [projectId, id] of [
+      ["proj-a", "I-a1"],
+      ["proj-a", "I-a2"],
+      ["proj-b", "I-b1"],
+    ] as const) {
+      await captureIssue(
+        context,
+        {
+          projectId,
+          title: `Residual ${id}`,
+          severity: "high",
+          kind: "bug",
+          impact: "The narrowed project member must state the same scope as the other members",
+          acceptance: "The scoped read lists the requested project and no other",
+          sourceIdentity: id,
+          rootCauseKey: id,
+          acceptanceKey: id,
+          occurrenceKey: id,
+          sourceKind: "test",
+          location: "dashboard-view.test.ts",
+          observedBehavior: `Residual ${id}`,
+          evidence: ["isolated fixture"],
+          discoveredAt: RECORDED_AT,
+        },
+        { actor: "project-manager", operationId: `capture-${id}` },
+      );
+    }
+
+    const scoped = (await readDashboardView({ context, view: "overview", params: { project: "proj-a" } }))
+      .data as OverviewDTO;
+    const member = readMember(scoped.projects);
+    // see docs/specs/architecture/collaboration-authority.md - A scoped read declares one project for the whole
+    // response; the local lane narrows the member exactly as the remote lane does.
+    expect(member.items.map((item) => item.projectId)).toEqual(["proj-a"]);
+    expect(member.total).toBe(1);
+    expect(member.items[0]?.openIssues).toBe(2);
+    expect(readMember(scoped.residuals).open).toBe(member.items[0]?.openIssues);
+
+    // see packages/engine/src/application/store-read.ts (`readProjectListOn`) - the all-project read is the
+    // whole store, so the narrowing above is the scope's and not the member's.
+    const whole = (await readDashboardView({ context, view: "overview" })).data as OverviewDTO;
+    expect(readMember(whole.projects).items.map((item) => item.projectId)).toEqual(["proj-a", "proj-b"]);
+    expect(readMember(whole.projects).total).toBe(2);
+  });
+
   test("gateStep follows the store-provable mapping", async () => {
     const context = await scopedOverview();
     const listed = await readDashboardView({ context, view: "iterations" });
@@ -853,6 +917,44 @@ describe("runtime read model", () => {
     ]);
     expect(runtime.terminalUnregistered).toEqual([]);
     expect(runtime.terminalAdoptions).toEqual([]);
+  });
+
+  test("a recorded progress summary reaches the plan row, and no coordination credential rides along", async () => {
+    const context = await workspace("runtime-progress-");
+    const planId = "p-runtime-progress";
+    await createPlanWorkflow(context, planId, "Todo");
+    // see packages/engine/src/domains/workflow/execution-store.ts (`bindExecutionSession`) - the fixture's creator
+    // identity binds the workflow, because a workflow with no coordinator row has no other binding route.
+    const caller = { sessionId: "dashboard-view-fixture", role: "coordinator" as const, workflowId: planId };
+    const session = await bindExecutionSession({ harnessDir: context.harnessDir, caller }, {
+      workflowId: planId,
+      operationId: `bind-${planId}`,
+    });
+    const summary = "Read boundary landed; six findings closed";
+    // see packages/engine/src/domains/workflow/coordination.ts (`assertEvidenceInsidePlanArea`) - progress evidence
+    // must exist inside the plan's own area, so the fixture records the file before the write.
+    const evidencePath = join(resolvePlanDir(context.harnessDir), `${planId}-progress.txt`);
+    mkdirSync(dirname(evidencePath), { recursive: true });
+    writeFileSync(evidencePath, "six findings closed\n");
+    await progressExecutionPlan({ harnessDir: context.harnessDir, caller }, {
+      operationId: `progress-${planId}`,
+      session: session.data,
+      expected: (await readExecutionPlan({ harnessDir: context.harnessDir, caller }, session.data, planId)).token,
+      planId,
+      operation: {
+        kind: "progress",
+        progress: { status: "InProgress", summary, evidence_paths: [evidencePath] },
+      },
+    });
+
+    const runtime = (await readDashboardView({ context, view: "runtime" })).data as RuntimeDTO;
+    // see docs/specs/architecture/store-authority.md - The published plan row answers the summary the operation wrote under
+    // `coordination.progress`; the block's remaining members stay in the engine.
+    expect(runtime.items[0]?.plans[0]).toMatchObject({ planId, status: "InProgress", progress: summary });
+    // see docs/specs/architecture/store-authority.md - Graph CAS tokens and session references never reach the DTO.
+    expect(JSON.stringify(runtime)).not.toMatch(
+      /token|session|coordinator|lease|frozenInput|deliveryRoute|evidence_paths/i,
+    );
   });
 
   test("a terminal lifecycle the registry no longer lists is disclosed, without its token", async () => {

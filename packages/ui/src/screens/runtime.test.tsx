@@ -225,6 +225,30 @@ describe("Runtime — the page is not the graph", () => {
     expect(html).not.toContain("data-ms-terminal-adopted");
   });
 
+  test("terminal rows stay disclosed when the active registry holds no workflow", () => {
+    // see docs/specs/architecture/store-authority.md - the terminal rows are disclosed even when the active list
+    // is empty, so a disclosure rendered only under a populated page hid finished work exactly then.
+    const html = page({
+      items: [],
+      total: 0,
+      terminalUnregistered: [{ id: "done-a", status: "completed", revision: 4 }],
+      terminalAdoptions: [
+        {
+          id: "done-c",
+          status: "completed",
+          revision: 2,
+          lifecycle_adopted_at: "2026-10-20T00:00:00.000Z",
+          adopt_reason: "wrapped after a restart",
+        },
+      ],
+    });
+    expect(html).toContain('data-ms-absence="empty"');
+    expect(html).toContain('data-ms-terminal-unregistered="1"');
+    expect(html).toContain("1 terminal workflows not in the active registry");
+    expect(html).toContain('data-ms-terminal-adopted="1"');
+    expect(html).toContain("1 terminal workflows adopted into the registry");
+  });
+
   test("the host's pager renders with the rows", () => {
     const html = page({}, { pager: <nav data-ms-pager="">next</nav> });
     expect(html).toContain('data-ms-pager=""');

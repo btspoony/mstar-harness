@@ -212,22 +212,6 @@ export function Runtime(props: RuntimeProps) {
           {model.truncated ? (
             <p data-ms-truncated={model.total}>{copy.truncated(model.shown, model.total)}</p>
           ) : null}
-          {model.terminalUnregistered === 0 && model.terminalAdopted === 0 ? null : (
-            <Panel>
-              <PanelFoot>
-                {model.terminalUnregistered === 0 ? null : (
-                  <span className="muted t-11" data-ms-terminal-unregistered={model.terminalUnregistered}>
-                    {copy.registryNote(model.terminalUnregistered)}
-                  </span>
-                )}
-                {model.terminalAdopted === 0 ? null : (
-                  <span className="muted t-11" data-ms-terminal-adopted={model.terminalAdopted}>
-                    {copy.adoptedNote(model.terminalAdopted)}
-                  </span>
-                )}
-              </PanelFoot>
-            </Panel>
-          )}
           {props.pager}
         </>
       ) : (
@@ -260,6 +244,24 @@ export function Runtime(props: RuntimeProps) {
               />
             )}
           </PanelBody>
+        </Panel>
+      )}
+      {/* see docs/specs/architecture/store-authority.md - the terminal disclosure is the page's, not the list's:
+          the graph discloses the rows the registry no longer lists on every page, including an empty one. */}
+      {model.terminalUnregistered === 0 && model.terminalAdopted === 0 ? null : (
+        <Panel>
+          <PanelFoot>
+            {model.terminalUnregistered === 0 ? null : (
+              <span className="muted t-11" data-ms-terminal-unregistered={model.terminalUnregistered}>
+                {copy.registryNote(model.terminalUnregistered)}
+              </span>
+            )}
+            {model.terminalAdopted === 0 ? null : (
+              <span className="muted t-11" data-ms-terminal-adopted={model.terminalAdopted}>
+                {copy.adoptedNote(model.terminalAdopted)}
+              </span>
+            )}
+          </PanelFoot>
         </Panel>
       )}
     </article>

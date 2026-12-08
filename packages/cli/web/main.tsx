@@ -203,25 +203,55 @@ type FooterFacts = { openIssues: number | null; revision: number | null };
 
 const NO_FOOTER_FACTS: FooterFacts = { openIssues: null, revision: null };
 
-type FooterReport = (addressKey: string, facts: FooterFacts) => void;
+type FooterReport = (factsKey: string, facts: FooterFacts) => void;
 
-function useFooterFacts(addressKey: string, report: FooterReport, facts: FooterFacts): void {
+/**
+ * The footer facts the shell may show for the address on screen, from the last set a
+ * destination reported.
+ *
+ * A reported set is shown only while the scoped address that produced it is the address
+ * on screen, so navigating away drops it without any explicit clear, and returning to
+ * the same address keeps the facts its read produced instead of losing them.
+ */
+export function visibleFooterFacts(
+  reported: { factsKey: string; facts: FooterFacts },
+  factsKey: string,
+): FooterFacts {
+  return reported.factsKey === factsKey ? reported.facts : NO_FOOTER_FACTS;
+}
+
+/**
+ * The issue query one residual severity's count opens from a destination.
+ *
+ * The count was read for this address's scope, so the list keeps that project: a
+ * store-wide count opens every project's issues, a project's count opens that
+ * project's.
+ */
+export function severityIssueQuery(address: Address, severity: string): IssueQuery {
+  const project = addressProject(address);
+  return {
+    ...DEFAULT_ISSUES,
+    filters: { ...DEFAULT_ISSUES.filters, ...(project === null ? {} : { project }), severity },
+  };
+}
+
+function useFooterFacts(factsKey: string, report: FooterReport, facts: FooterFacts): void {
   const { openIssues, revision } = facts;
   useEffect(() => {
-    report(addressKey, { openIssues, revision });
-  }, [addressKey, report, openIssues, revision]);
+    report(factsKey, { openIssues, revision });
+  }, [factsKey, report, openIssues, revision]);
 }
 
 function OverviewDestination(props: {
   address: Address;
-  addressKey: string;
+  factsKey: string;
   reportFacts: FooterReport;
   onOpenProject: (projectId: string) => void;
 }) {
   const outcome = useOverview(addressProject(props.address));
   const copy = useCopy();
   const residuals = outcome.kind === "ready" ? outcome.model.residuals : null;
-  useFooterFacts(props.addressKey, props.reportFacts, {
+  useFooterFacts(props.factsKey, props.reportFacts, {
     openIssues: residuals !== null && residuals.kind === "populated" ? residuals.value.total : null,
     revision: outcome.kind === "ready" ? outcome.revision : null,
   });
@@ -255,8 +285,7 @@ function OverviewDestination(props: {
       onOpenIssues={(severity) => {
         // The residual row names a severity; the destination has to carry it, or the
         // link lands on the unfiltered list it was counted from.
-        const filtered: IssueQuery = { ...DEFAULT_ISSUES, filters: { ...DEFAULT_ISSUES.filters, severity } };
-        navigate({ name: "issues" }, issueQueryString(filtered), "push");
+        navigate({ name: "issues" }, issueQueryString(severityIssueQuery(props.address, severity)), "push");
       }}
     />
   );
@@ -1024,7 +1053,7 @@ const DEFAULT_ISSUES: IssueQuery = {
 
 function Destination(props: {
   address: Address;
-  addressKey: string;
+  factsKey: string;
   reportFacts: FooterReport;
   projectIds: readonly string[];
   projects: ProjectsOutcome;
@@ -1036,7 +1065,7 @@ function Destination(props: {
       return (
         <OverviewDestination
           address={props.address}
-          addressKey={props.addressKey}
+          factsKey={props.factsKey}
           reportFacts={props.reportFacts}
           onOpenProject={(projectId) =>
             navigate({ name: "project", id: projectId, feature: DEFAULT_PROJECT_FEATURE }, "", "push")
@@ -1094,25 +1123,29 @@ function Shell(props: {
   const projects = useProjects();
   const projectIds = projects.kind === "ready" ? projectOptions(projects.model) : [];
   const addressKey = routeHash(address.route);
-  const [footerFacts, setFooterFacts] = useState<{ addressKey: string; facts: FooterFacts }>({
-    addressKey: "",
+  // see docs/specs/architecture/store-authority.md - the footer's facts belong to one scoped read, not to one
+  // route: a single-project store answers the all-project Overview and that project's with the same count and
+  // revision, so a route-keyed report cannot tell the two reads apart.
+  const factsKey = routeHash(address.route, address.query);
+  const [footerFacts, setFooterFacts] = useState<{ factsKey: string; facts: FooterFacts }>({
+    factsKey: "",
     facts: NO_FOOTER_FACTS,
   });
   const reportFacts = useCallback<FooterReport>((key, facts) => {
     setFooterFacts((current) =>
-      current.addressKey === key &&
+      current.factsKey === key &&
       current.facts.openIssues === facts.openIssues &&
       current.facts.revision === facts.revision
         ? current
-        : { addressKey: key, facts },
+        : { factsKey: key, facts },
     );
   }, []);
-  const facts = footerFacts.addressKey === addressKey ? footerFacts.facts : NO_FOOTER_FACTS;
+  // see packages/cli/web/main.tsx (`visibleFooterFacts`) - a reported set stands only under the address on screen.
+  const facts = visibleFooterFacts(footerFacts, factsKey);
 
   useEffect(() => {
     const onHashChange = (): void => {
       setAddress(parseRoute(window.location.hash));
-      setFooterFacts({ addressKey: "", facts: NO_FOOTER_FACTS });
       window.scrollTo({ top: 0 });
     };
     window.addEventListener("hashchange", onHashChange);
@@ -1228,7 +1261,7 @@ function Shell(props: {
       >
         <Destination
           address={address}
-          addressKey={addressKey}
+          factsKey={factsKey}
           reportFacts={reportFacts}
           projectIds={projectIds}
           projects={projects}

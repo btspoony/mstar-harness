@@ -57,7 +57,7 @@ import {
 } from "../kernel/contracts.js";
 import { isPlainObject } from "../kernel/coordination-primitives.js";
 import { assertActiveExecutionAuthority } from "../kernel/uow.js";
-import { readExecutionStateGraph, type ExecutionState } from "../domains/workflow/execution-store.js";
+import { readExecutionStateGraph, type ExecutionPlanView, type ExecutionState } from "../domains/workflow/execution-store.js";
 import { canonicalizeNearestExisting } from "../kernel/path.js";
 import { WORKFLOW_TERMINAL_STATUSES } from "../domains/workflow/workflow.js";
 import {
@@ -470,7 +470,11 @@ export type OverviewDTO = {
    * Milestones head states it (`engine`); the milestones below are that project's.
    */
   projectId: string | null;
-  /** see docs/specs/architecture/store-authority.md - The collaboration project list with each project's open-issue count. */
+  /** see docs/specs/architecture/store-authority.md
+   * The collaboration project list with each project's open-issue count, scoped by
+   * `projectId` when one resolves so the row states the same project the other
+   * members of this read answer for.
+   */
   projects: OverviewMember<ProjectListDTO>;
   /** see docs/specs/architecture/store-authority.md
    * Open residuals by severity plus the reconciling total (the sum of the five),
@@ -1631,34 +1635,43 @@ export function documentForPlan(
   return candidates.length === 1 ? (candidates[0] as DocumentIdentityDTO) : null;
 }
 
-function readProjectListOn(db: StoreDb): ProjectListDTO {
-  const rows = db
-    .prepare(
-      `with project_ids as (
-         select project_id as id from projects
-         union select project_id as id from issues
-       )
-       select project_ids.id as id, projects.title, projects.description, projects.relative_path,
-              projects.lifecycle, projects.revision, projects.registered_at, projects.updated_at,
-              count(issues.id) as open_issues
-       from project_ids
-       left join projects on projects.project_id = project_ids.id
-       left join issues on issues.project_id = project_ids.id and issues.disposition = 'open'
-         and ${SWITCHED_NOT_PRESENTED_SQL}
-       group by project_ids.id
-       order by coalesce(projects.title, project_ids.id) asc, project_ids.id asc`,
-    )
-    .all() as Array<{
-      id: string;
-      title: string | null;
-      description: string | null;
-      relative_path: string | null;
-      lifecycle: DocumentLifecycle | null;
-      revision: number | null;
-      registered_at: string | null;
-      updated_at: string | null;
-      open_issues: number;
-    }>;
+/**
+ * see docs/specs/architecture/collaboration-authority.md - The project list, each row carrying its own open-issue count.
+ *
+ * `projectId` narrows the list to that one project, so a scoped read answers the
+ * same span its residual count, milestones and issue flow do. The local lane and
+ * the remote lane therefore answer one project the same way; `total` is the
+ * narrowed list's own length in both.
+ */
+function readProjectListOn(db: StoreDb, projectId?: string): ProjectListDTO {
+  const scope = projectId === undefined ? "" : " where project_ids.id = ?";
+  const statement = db.prepare(
+    `with project_ids as (
+       select project_id as id from projects
+       union select project_id as id from issues
+     )
+     select project_ids.id as id, projects.title, projects.description, projects.relative_path,
+            projects.lifecycle, projects.revision, projects.registered_at, projects.updated_at,
+            count(issues.id) as open_issues
+     from project_ids
+     left join projects on projects.project_id = project_ids.id
+     left join issues on issues.project_id = project_ids.id and issues.disposition = 'open'
+       and ${SWITCHED_NOT_PRESENTED_SQL}
+     ${scope}
+     group by project_ids.id
+     order by coalesce(projects.title, project_ids.id) asc, project_ids.id asc`,
+  );
+  const rows = (projectId === undefined ? statement.all() : statement.all(projectId)) as Array<{
+    id: string;
+    title: string | null;
+    description: string | null;
+    relative_path: string | null;
+    lifecycle: DocumentLifecycle | null;
+    revision: number | null;
+    registered_at: string | null;
+    updated_at: string | null;
+    open_issues: number;
+  }>;
   const items = rows.map((row) => ({
     projectId: row.id,
     project:
@@ -2247,6 +2260,11 @@ function readIterationDetail(sources: StoreReadSources, filters: DashboardFilter
  * project's open-issue count, so the page states its scope before any project is
  * chosen. It reads no projection and no execution store, which is why an
  * unavailable execution authority cannot empty or break it.
+ *
+ * A scoped read answers one project on every member, the project list included:
+ * the member that answered a store-wide list on one lane and that project's row
+ * on the other made the same page state two scopes, so the local and remote
+ * lanes now narrow through the same `projectId`.
  */
 function readOverview(sources: StoreReadSources, filters: DashboardFilters): OverviewDTO {
   const collaborationDb = sources.remote === null ? collaborationSource(sources) : null;
@@ -2265,7 +2283,11 @@ function readOverview(sources: StoreReadSources, filters: DashboardFilters): Ove
 
   return {
     projectId,
-    projects: member(() => (remote === null ? readProjectListOn(collaborationDb as StoreDb) : remoteProjectList(remote))),
+    projects: member(() =>
+      remote === null
+        ? readProjectListOn(collaborationDb as StoreDb, projectId ?? undefined)
+        : remoteProjectList(remote),
+    ),
     residuals:
       remote === null
         ? member(() => readResidualCounts(collaborationDb as StoreDb, projectId ?? undefined))
@@ -2385,12 +2407,25 @@ function runtimeWorkflow(entry: ExecutionState["workflows"][number]): RuntimeWor
       source: deliveryBranchOf(branch) ?? null,
       target: text(branch?.target),
     },
-    plans: entry.plans.map((view) => runtimePlan(view.plan)),
+    plans: entry.plans.map(runtimePlan),
   };
 }
 
-/** see docs/specs/architecture/store-authority.md - One graph plan row: `id` is the row's validated key (a row that does not describe its own key is refused by the decoder, never invented here). */
-function runtimePlan(row: Omit<PlanRow, "coordination" | "execution_lease">): RuntimePlanDTO {
+/**
+ * One graph plan row: `id` is the row's validated key (a row that does not
+ * describe its own key is refused by the decoder, never invented here), and the
+ * published progress is the summary the plan's own
+ * `progressExecutionPlan` recorded under `coordination.progress`.
+ *
+ * The coordination block is where a progress write lands, so reading a display
+ * field off the row itself answered `null` for every plan that ever progressed.
+ * The block's other members -- status, evidence paths, track branches -- stay in
+ * the engine: this read publishes the summary and nothing else.
+ *
+ * see docs/specs/architecture/store-authority.md
+ */
+function runtimePlan(view: ExecutionPlanView): RuntimePlanDTO {
+  const row = view.plan;
   const planId = rowPlanId(row);
   if (planId === undefined) {
     throw new StoreError(
@@ -2399,11 +2434,10 @@ function runtimePlan(row: Omit<PlanRow, "coordination" | "execution_lease">): Ru
         "a row whose key is missing is repaired by its owning workflow, not by this read.",
     );
   }
-  const progress = row.progress;
   return {
     planId,
     status: text(row.status),
-    progress: typeof progress === "number" ? String(progress) : text(progress),
+    progress: text(view.coordination?.progress?.summary),
     doneAt: text(row.done_at),
     file: text(row.file),
   };

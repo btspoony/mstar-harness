@@ -254,6 +254,9 @@ export function selectProject(address: Address, projectId: string | null): Addre
   const params = new URLSearchParams(address.query);
   if (projectId === null) params.delete("project");
   else params.set("project", projectId);
+  // see docs/specs/architecture/store-authority.md - a page index counted the leaving scope's rows, so a fresh
+  // scope drops it; every other filter describes the reader's question and survives.
+  if (parseIssueQuery(address.query).filters.project !== (projectId ?? "")) params.delete("offset");
   return { route: address.route, query: params.toString() };
 }
 

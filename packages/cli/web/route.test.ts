@@ -293,4 +293,27 @@ describe("the project scope the header selector sets", () => {
     expect(scoped.route).toEqual({ name: "issues" });
     expect(scoped.query).toBe("disposition=resolved&severity=high&project=engine");
   });
+
+  test("a page index is dropped when the scope changes, because it counted another project's rows", () => {
+    // see packages/cli/web/route.ts (`selectProject`) - a kept `offset=50` opened an empty page over ten matching issues.
+    const chosen = selectProject(parseRoute("#issues?severity=high&offset=50"), "engine");
+    expect(parseIssueQuery(chosen.query)).toEqual({
+      filters: { project: "engine", disposition: "open", kind: "", severity: "high", q: "" },
+      offset: 0,
+    });
+
+    const switched = selectProject(parseRoute("#issues?project=a&offset=50"), "b");
+    expect(parseIssueQuery(switched.query).offset).toBe(0);
+    expect(parseIssueQuery(switched.query).filters.project).toBe("b");
+
+    const cleared = selectProject(parseRoute("#issues?project=engine&offset=50"), null);
+    expect(parseIssueQuery(cleared.query).offset).toBe(0);
+    expect(parseIssueQuery(cleared.query).filters.project).toBe("");
+
+    // see docs/specs/architecture/store-authority.md - the same scope re-selected is the same question, so its
+    // page stands.
+    const same = selectProject(parseRoute("#issues?project=engine&offset=50"), "engine");
+    expect(parseIssueQuery(same.query).offset).toBe(50);
+    expect(parseIssueQuery(same.query).filters.project).toBe("engine");
+  });
 });
