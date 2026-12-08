@@ -1,4 +1,4 @@
-/** see packages/engine/src/store-read.ts - store-read.ts -- the issue-store READ boundary (state-projection-contract §6). One request = one read handle (`withStoreRead`): an optional lazy projection refresh for the views that need projected execution rows, then every view query inside ONE read transaction over committed store data. The view readers return DTOs only -- no source JSON is read or parsed here, and no filesystem probe happens in a view (source I/O is isolated in the projection refresh boundary, `refreshProjections`). Why the view SQL is written out here instead of calling `listIssues` / `getIssue` / `listCatalog`: those functions each open their OWN connection, which would break both contract §6 requirements -- "one store handle per request" and one transaction that sees issue, catalog and projection rows at the same point in time. The issue readers below therefore mirror `issue.ts` (`LAST_ACTIVITY_SQL`, `bindFilter`, `listIssues`, `getIssue`) statement for statement, and `store-read.test.ts` pins the two readers to the same answer so a future change to one side cannot drift silently. Refusals reuse the frozen vocabulary: `store.not-active` for a staged store, the issue domain's `issue.not-found` for an absent issue, and the engine's `SddScriptError(…, 2)` usage failure (the CLI's exit-2 / HTTP-400 class) for a request shape the contract does not define -- an unknown view, a missing required filter or an out-of-range page. */
+/** see packages/engine/src/application/store-read.ts - store-read.ts -- the issue-store READ boundary, whose rules are the execution state authority page's dashboard view reads section. One request = one read handle (`withStoreRead`): an optional lazy projection refresh for the views that need projected execution rows, then every view query inside ONE read transaction over committed store data. The view readers return DTOs only -- no source JSON is read or parsed here, and no filesystem probe happens in a view (source I/O is isolated in the projection refresh boundary, `refreshProjections`). Why the view SQL is written out here instead of calling `listIssues` / `getIssue`: those functions each open their OWN connection, which would break both requirements of that rule -- "one store handle per request" and one transaction that sees issue, projection and execution rows at the same point in time. The issue readers below therefore mirror `issue.ts` (`LAST_ACTIVITY_SQL`, `bindFilter`, `listIssues`, `getIssue`) statement for statement, and `store-read.test.ts` pins the two readers to the same answer so a future change to one side cannot drift silently. Refusals reuse the frozen vocabulary: `store.not-active` for a staged store, the issue domain's `issue.not-found` for an absent issue, and the engine's `SddScriptError(…, 2)` usage failure (the CLI's exit-2 / HTTP-400 class) for a request shape the contract does not define -- an unknown view, a missing required filter or an out-of-range page. */
 import { createHash } from "node:crypto";
 import type { DocumentKind, DocumentLifecycle } from "../kernel/documents.js";
 import { assertIssueStoreActive } from "../domains/issue/issue.js";
@@ -91,7 +91,7 @@ export class StoreReadError extends Error {
 }
 
 // see docs/specs/architecture/store-authority.md - ---------------------------------------------------------------------------
-// Envelope and request shapes (contract §6)
+// Envelope and request shapes (store-authority.md, dashboard view reads)
 // ---------------------------------------------------------------------------
 
 /**
@@ -118,7 +118,7 @@ export type ExecutionObservation =
   | { asOf: null; code: string };
 
 /**
- * Contract §Read/Completeness: the view DTO plus the source evidence it was
+ * Read completeness (collaboration-authority.md): the view DTO plus the source evidence it was
  * read at. `storeRevision` names the collaboration lane and is `null` when it
  * was not observed.
  */
@@ -225,7 +225,7 @@ export type StoreReadSources = StoreReadSourcesShape<
 /** One request's view work. */
 export type StoreReadQuery<T> = KernelStoreReadQuery<T, StoreReadSources>;
 
-/** Contract §6 dashboard views. */
+/** Dashboard views (store-authority.md, dashboard view reads). */
 export type DashboardView =
   | "issues"
   | "issue-detail"
@@ -253,7 +253,7 @@ export type DashboardFilters = {
 };
 
 // see docs/specs/architecture/store-authority.md - ---------------------------------------------------------------------------
-// DTOs (contract §6: plain data, no raw HTML/Markdown, no filesystem probe)
+// DTOs (dashboard view reads: plain data, no raw HTML/Markdown, no filesystem probe)
 // ---------------------------------------------------------------------------
 
 /**
@@ -269,7 +269,7 @@ export type DocumentIdentityDTO = {
 };
 
 /**
- * Explicit join disclosure (contract §6): a projection that never published is
+ * Explicit join disclosure (dashboard view reads): a projection that never published is
  * an explicit unavailable badge, not a guessed set of rows.
  */
 export type DashboardBadge = "execution-unavailable";
@@ -427,7 +427,7 @@ export type IssueFlowBucket = {
 };
 
 /**
- * Dated issue history (contract §6). Only recorded timestamps contribute;
+ * Dated issue history (store-authority.md, dashboard view reads). Only recorded timestamps contribute;
  * an absent historical date stays absent and is counted, never imputed, and
  * the authoritative current open count is reported separately so a
  * partial history never reads as a total gap.
@@ -563,7 +563,7 @@ export type DashboardViewData = {
   overview: OverviewDTO;
 };
 
-/** see docs/specs/architecture/store-authority.md - Which views refresh projected execution rows (contract §6 refresh rule). */
+/** see docs/specs/architecture/store-authority.md - Which views refresh projected execution rows (the projection-observation rule). */
 const DASHBOARD_VIEWS: Record<DashboardView, { needsProjection: boolean }> = {
   issues: { needsProjection: false },
   "issue-detail": { needsProjection: false },
@@ -598,7 +598,7 @@ function usage(message: string): never {
   throw new SddScriptError(message, 2);
 }
 
-/** see docs/specs/architecture/store-authority.md - Issue contract §5 paging defaults, shared by every list view. */
+/** see docs/specs/architecture/store-authority.md - Paging defaults (limit 50, bounded 1..200; offset a nonnegative integer), shared by every list view. */
 function paging(limit: number | undefined, offset: number | undefined): { limit: number; offset: number } {
   const resolvedLimit = limit ?? 50;
   const resolvedOffset = offset ?? 0;
@@ -709,11 +709,11 @@ function readProjectionBlock(db: StoreDb): ReadProjection {
 }
 
 // see docs/specs/architecture/store-authority.md - ---------------------------------------------------------------------------
-// Entry points (contract §6)
+// Entry points (store-authority.md, dashboard view reads)
 // ---------------------------------------------------------------------------
 
 /**
- * see docs/specs/architecture/overview.md - one corpus discovery serves one
+ * see docs/specs/architecture/document-corpus.md - one corpus discovery serves one
  * document view: its document facts and the envelope's `documentToken` come
  * from the same scan, so a paged reader cannot pair rows with a set they were
  * not read from. A second scan after the view detects movement; a one-shot
@@ -766,7 +766,7 @@ async function withStoreReadOnce<T>(
   if (!declared) usage("withStoreRead requires a view query built by queryDashboard/queryMilestones/queryIssueFlow");
   const scope = query.collaboration === null ? null : query.collaboration.scope;
 
-  // see docs/specs/architecture/store-authority.md - The single source-I/O boundary (contract §5/§6). It may write derived
+  // see docs/specs/architecture/store-authority.md - The single source-I/O boundary. It may write derived
   // projection rows and health; issue/catalog and execution authority are
   // never touched by it, and a refused refresh leaves the last good generation.
   if (query.needsProjection) await refreshProjections(context);
@@ -914,7 +914,7 @@ function issuePageKey(filter: IssueFilter): string {
   ].join(":");
 }
 
-/** see docs/specs/architecture/overview.md - which sources each view reads and requires. */
+/** see docs/specs/architecture/store-authority.md - which sources each view reads and requires (collaboration completeness in collaboration-authority.md). */
 function viewSources(view: DashboardView, filters: DashboardFilters): ViewSources {
   const projectId = text(filters.projectId);
   const narrowed = (id: string | null): readonly string[] | undefined => (id === null ? undefined : [id]);
@@ -973,7 +973,7 @@ function viewSources(view: DashboardView, filters: DashboardFilters): ViewSource
   }
 }
 
-/** One dashboard view (contract §6) as a request the read boundary can serve. */
+/** One dashboard view (store-authority.md, dashboard view reads) as a request the read boundary can serve. */
 export function queryDashboard<V extends DashboardView>(
   view: V,
   filters: DashboardFilters = {},
@@ -993,7 +993,7 @@ export function queryDashboard<V extends DashboardView>(
 }
 
 /**
- * The dated issue history (contract §6). Issue-only: it never reads the
+ * The dated issue history (store-authority.md, dashboard view reads). Issue-only: it never reads the
  * projection, so it needs no refresh -- a closure-gate or rollup consumer can
  * ask it directly.
  */
@@ -1023,7 +1023,7 @@ const OPEN_ISSUE_PREVIEW_LIMIT = 10;
 
 /**
  * One scoped open-issue snapshot: the total, the grouping by severity and by
- * project, and the panel's bounded preview rows. Contract §Read/Completeness:
+ * project, and the panel's bounded preview rows. Read completeness (collaboration-authority.md):
  * a rollup's totals are SQL aggregates over ONE collaboration snapshot (never a
  * retry over paging tables), and the preview is never the count source.
  */
@@ -1475,10 +1475,10 @@ function readIssueDetail(db: StoreDb, id: string): IssueDetail {
 }
 
 // see docs/specs/architecture/store-authority.md - ---------------------------------------------------------------------------
-// Dated history (contract §6)
+// Dated history (store-authority.md, dashboard view reads)
 // ---------------------------------------------------------------------------
 
-/** see docs/specs/architecture/store-authority.md - Terminal dispositions (issue contract §4): every one counts as retired. */
+/** see docs/specs/architecture/store-authority.md - Terminal dispositions: every one counts as retired. */
 const TERMINAL_DISPOSITION_SQL = TERMINAL_DISPOSITIONS.map((value) => `'${value}'`).join(", ");
 
 /** see docs/specs/architecture/store-authority.md
@@ -2250,7 +2250,7 @@ function readIterationDetail(sources: StoreReadSources, filters: DashboardFilter
 // ---------------------------------------------------------------------------
 
 /**
- * see docs/specs/architecture/overview.md
+ * see docs/specs/architecture/collaboration-authority.md - the overview aggregate.
  * The overview is a collaboration aggregate: the project list carries each
  * project's open-issue count, so the page states its scope before any project is
  * chosen. It reads no projection and no execution store, which is why an
@@ -2319,12 +2319,13 @@ function readResidualCounts(db: StoreDb, projectId?: string): { open: number; by
 // ---------------------------------------------------------------------------
 
 /**
- * see docs/specs/architecture/overview.md
+ * see docs/specs/architecture/store-authority.md - dashboard view reads.
  * The current execution graph, paged and reduced to display facts. It is served
  * INSIDE the read transaction the handle already owns by the same decoder every
  * other state read uses (`readExecutionStateGraph`), so the rows, the
  * observation's revision and the store identity describe one committed
- * snapshot -- a second handle here would be the nested transaction §4.1 refuses.
+ * snapshot -- a second handle here would be the nested read the read boundary refuses
+ * instead.
  *
  * A missing store, an execution schema below the domain's floor and a
  * non-ACTIVE authority all refuse: an empty page would read as "no work is

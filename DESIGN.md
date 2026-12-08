@@ -483,11 +483,14 @@ and Iterations are no longer top-level entries: they are the two **browsers nest
 Runtime**, the execution graph's own drilldowns. The graph is a destination with a screen of
 its own (`prototype.html:1515-1660`): one panel per workflow, each carrying its delivery
 branch chain and the plans under it, with the two browsers as the screen's own `.app-nav`
-rather than destinations beside it.
+rather than destinations beside it. The panel's sidebar lists the same four beside its own
+Focus entry (`prototype.html:2481-2488`), and a browser screen marks Runtime as the current
+entry instead of adding an entry of its own.
 
-The nesting is address, not decoration. A workflow or iteration **returns to the browser it
-was opened from** — the graph, one of the two browsers, or the browser page that linked the
-record — so Back steps out one level rather than sideways. A record never returns to another
+The nesting is address, not decoration. A workflow or iteration **returns to the page that
+opened it** — the graph, one of the two browsers, or any page that is not itself a record (a
+filtered issue list, for example) — so Back steps out one level rather than sideways. A
+record never returns to another
 record: a workflow opened from an iteration's page records no origin and steps out to the
 browser that lists workflows, so repeated Back always moves outward instead of bouncing
 between the two records. Where nothing recorded an origin (a reload, a bookmarked hash, a

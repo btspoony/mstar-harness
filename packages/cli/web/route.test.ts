@@ -12,7 +12,6 @@ import {
   PRIMARY_DESTINATIONS,
   RUNTIME_BROWSERS,
   detailReturnTarget,
-  isDetailRoute,
   parentAddress,
   parentOf,
   parseRoute,
@@ -244,9 +243,9 @@ describe("a record's Back steps out one level, never to another record", () => {
     expect(recordedOrigin({ name: "runtime", browser: "workflows" }, { name: "workflow", id: "w1" })).toBeNull();
   });
 
-  test("iteration detail, open workflow, Back twice: the record pair is exited, not cycled", () => {
+  test("iteration detail, open workflow, Back: the record pair is exited, not cycled", () => {
     // see packages/cli/web/route.ts (recordedOrigin, detailReturnTarget) - opening a workflow from the
-    // iteration records no origin, so Back #1 lands on the workflows browser and Back #2 steps out again.
+    // iteration records no origin, so Back lands on the workflows browser, never back on the iteration.
     const onIteration = parseRoute("#iteration/i1");
     const iterationOrigin = recordedOrigin(onIteration.route, parseRoute("#runtime/iterations").route);
     expect(iterationOrigin).toEqual({ name: "runtime", browser: "iterations" });
@@ -255,16 +254,9 @@ describe("a record's Back steps out one level, never to another record", () => {
     const workflowOrigin = recordedOrigin(onWorkflow.route, onIteration.route);
     expect(workflowOrigin).toBeNull();
 
-    const first = detailReturnTarget(onWorkflow, workflowOrigin);
-    expect(first).not.toBeNull();
-    expect(isDetailRoute(first!.route)).toBe(false);
-    expect(first!.route).not.toEqual({ name: "iteration", id: "i1" });
-
-    const second = detailReturnTarget(
-      { route: first!.route, query: first!.query },
-      recordedOrigin(first!.route, onWorkflow.route),
-    );
-    expect(second).not.toBeNull();
-    expect(isDetailRoute(second!.route)).toBe(false);
+    expect(detailReturnTarget(onWorkflow, workflowOrigin)).toEqual({
+      route: { name: "runtime", browser: "workflows" },
+      query: "",
+    });
   });
 });

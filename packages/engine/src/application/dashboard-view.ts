@@ -25,12 +25,12 @@ const VIEW_QUERY_FIELDS: Record<DashboardView, readonly string[]> = {
   "workflow-detail": [],
   iterations: ["limit", "offset"],
   "iteration-detail": [],
-  // see docs/specs/architecture/overview.md - the runtime view pages the current graph and takes no other selector.
+  // see docs/specs/architecture/store-authority.md - the runtime view pages the current execution graph and takes no other selector.
   runtime: ["limit", "offset"],
   "issue-flow": ["project"],
   projects: [],
   overview: ["project"],
-  // see packages/engine/src/dashboard-view.ts - the milestone read takes the same project selector.
+  // see packages/engine/src/application/dashboard-view.ts - the milestone read takes the same project selector.
   milestones: ["project"],
 };
 
