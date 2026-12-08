@@ -61,6 +61,11 @@
  * branch releases ONLY its own workflow's non-terminal obstacle in rule 6 —
  * never another row's protection, another workflow's claim, or a branch
  * candidate (see skills/mstar-branch-worktree/references/worktree-cleanup.md).
+ *
+ * Only a path's CURRENT operation records are attributed: every active record,
+ * or else the greatest `recorded_at` released cohort (an equal timestamp stays
+ * one cohort). An older released record is superseded history — it neither
+ * owns nor retains the checkout, whatever its lifecycle status.
  */
 import { isTerminalSnapshot, type WorkflowSnapshot } from "./workflow.js";
 
@@ -81,6 +86,11 @@ export type CleanupDecision = {
 /**
  * The recorded ownership one live checkout resolves to. The CLI attributes it
  * because only it can canonicalize a recorded path against Git's own listing.
+ * Only the path's CURRENT operation records appear here: every active record,
+ * or else the greatest `recorded_at` released cohort, with ties kept together.
+ * An older released record is superseded history, so it neither claims the
+ * path nor classifies as changed.
+ *
  * `released` names a workflow whose released record still matches this
  * checkout's live head and branch; `changed` names one whose record no longer
  * matches, which keeps the checkout residue until it is reactivated or
