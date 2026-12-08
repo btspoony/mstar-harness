@@ -627,13 +627,25 @@ function currentCheckoutRecords(entries: readonly RecordedCheckout[]): RecordedC
   return released.filter((entry) => entry.recordedAt === latest);
 }
 
-/** see skills/mstar-branch-worktree/references/worktree-cleanup.md — the older released records of one path are history that owns nothing; `undefined` when the path releases once. */
-function supersededReleases(entries: readonly RecordedCheckout[]): { workflowIds: string[]; later: string } | undefined {
-  const released = entries.filter((entry) => entry.state === "released");
-  const later = released.reduce((max, entry) => (entry.recordedAt > max ? entry.recordedAt : max), "");
-  const older = released.filter((entry) => entry.recordedAt !== later);
-  if (older.length === 0) return undefined;
-  return { workflowIds: [...new Set(older.map((entry) => entry.workflowId))], later };
+/**
+ * see skills/mstar-branch-worktree/references/worktree-cleanup.md — the released records of one path that the CURRENT
+ * cohort supersedes are history that owns nothing, so the note names whichever holder actually is current: an active
+ * record (every release is history, however recent) or else the current released cohort, which may tie. `undefined`
+ * when no released record is superseded.
+ */
+function supersededReleases(entries: readonly RecordedCheckout[]): {
+  workflowIds: string[];
+  current: { state: "active" | "released"; workflowIds: string[]; recordedAt: string };
+} | undefined {
+  const current = currentCheckoutRecords(entries);
+  const holder = current[0];
+  if (holder === undefined) return undefined;
+  const superseded = entries.filter((entry) => entry.state === "released" && !(holder.state === "released" && entry.recordedAt === holder.recordedAt));
+  if (superseded.length === 0) return undefined;
+  return {
+    workflowIds: [...new Set(superseded.map((entry) => entry.workflowId))],
+    current: { state: holder.state, workflowIds: [...new Set(current.map((entry) => entry.workflowId))], recordedAt: holder.recordedAt },
+  };
 }
 
 /**
@@ -995,7 +1007,13 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
     const operation = record.operation;
     if (operation === undefined) continue;
     const cohort = currentRecordsByPath.get(pathKey(record.path)) ?? [];
-    const soleCurrentHolder = new Set(cohort.map((entry) => entry.workflowId)).size === 1;
+    // see packages/commands/src/families/process.ts (cleanupClaims) — the checkout's ownership is the FULL path claim set,
+    // not the operation cohort alone: a delivery, plan-row or protective claim that survives the discard keeps the path
+    // owned, so discard is only presented as leaving it ownerless when no other workflow claims it.
+    const solePathClaim = (workflowId: string) => {
+      const claims = claimsFor("path", record.path);
+      return claims.length > 0 && claims.every((claim) => claim.workflowId === workflowId);
+    };
     const protections = operation.protective.filter((claim) => claim.revisable);
     if (protections.length > 0) {
       const lead = protections[0]!;
@@ -1010,11 +1028,11 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
         ? `read the row ids with mstar status validate (data.authority.workflows[].planTokens), then release that claim with mstar plan prepare --workflow ${leadWorkflow} --plan <plan-id> --unprotect-worktree-path ${at}${harnessArgument}`
         : `release that claim with mstar plan prepare --workflow ${leadWorkflow} --plan ${shellQuote(lead.planId)} --unprotect-worktree-path ${at}${harnessArgument}`;
       probeNotes.push(`checkout "${record.path}" is listed in metadata.cleanup_protective_worktree_paths by ${protections.map((claim) => `plan ${claim.planId ?? "(unnamed)"} of workflow ${claim.workflowId}`).join(", ")}, so cleanup retained it; ${resume}${release}, then rerun ${cleanupRetryCommand(input.workflow, harnessArgument)}.`);
-    } else if (operation.active.length > 0) probeNotes.push(`checkout "${record.path}" still holds an active operation record for workflow ${operation.active.join(", ")}, so cleanup retained it; ${operationReleaseSequence(operation.active[0]!, record.path, snapshots, harnessArgument, soleCurrentHolder, input.workflow)}.`);
+    } else if (operation.active.length > 0) probeNotes.push(`checkout "${record.path}" still holds an active operation record for workflow ${operation.active.join(", ")}, so cleanup retained it; ${operationReleaseSequence(operation.active[0]!, record.path, snapshots, harnessArgument, solePathClaim(operation.active[0]!), input.workflow)}.`);
     else if (operation.changed.length > 0) {
       for (const entry of cohort) {
         if (entry.state !== "released" || (entry.head === record.tip && entry.branch === record.branch)) continue;
-        probeNotes.push(`checkout "${record.path}" moved since workflow ${entry.workflowId} released it, so cleanup retained it as a reused checkout; ${changedCheckoutSequence(entry.workflowId, record.path, entry, snapshots, harnessArgument, soleCurrentHolder, input.workflow)}.`);
+        probeNotes.push(`checkout "${record.path}" moved since workflow ${entry.workflowId} released it, so cleanup retained it as a reused checkout; ${changedCheckoutSequence(entry.workflowId, record.path, entry, snapshots, harnessArgument, solePathClaim(entry.workflowId), input.workflow)}.`);
       }
     }
     else if (operation.protective.length > 0) attributions.push({ path: record.path, note: `checkout "${record.path}" is also listed in metadata.cleanup_protective_worktree_paths by ${operation.protective.map((claim) => `plan ${claim.planId ?? "(unnamed)"} of workflow ${claim.workflowId}`).join(", ")}, whose lifecycle is closed; a closed lifecycle cannot revise that record, so cleanup decided this checkout without it.` });
@@ -1037,7 +1055,10 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
   for (const record of records) {
     const superseded = supersededReleases(recordedCheckouts.get(pathKey(record.path)) ?? []);
     if (superseded === undefined) continue;
-    probeNotes.push(`checkout "${record.path}" carries released operation records from workflow ${superseded.workflowIds.join(", ")}, superseded by the later released record at ${superseded.later}, so those older records neither own nor retain the checkout.`);
+    const holder = superseded.current.state === "active"
+      ? `the current active ownership of workflow ${superseded.current.workflowIds.join(", ")}`
+      : `the current released record of workflow ${superseded.current.workflowIds.join(", ")} at ${superseded.current.recordedAt}`;
+    probeNotes.push(`checkout "${record.path}" carries released operation records from workflow ${superseded.workflowIds.join(", ")}, superseded by ${holder}, so those released records neither own nor retain the checkout.`);
   }
   // see packages/commands/src/families/process.ts (planWorktreeCleanup rule 4) — a closed lifecycle's claim decides
   // nothing, so its attribution is commentary on a retention and is withheld for a checkout this plan removes.
