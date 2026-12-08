@@ -550,12 +550,16 @@ function operationReleaseSequence(workflowId: string, checkout: string, snapshot
  * releases the record directly, a stopped or failed one is reopened first, and a completed one is never reopened, so it
  * either gets its released head back or leaves with its terminal execution rows.
  */
-function changedCheckoutSequence(workflowId: string, checkout: string, recordedHead: string, snapshots: readonly WorkflowSnapshot[]): string {
+function changedCheckoutSequence(workflowId: string, checkout: string, recorded: Pick<RecordedCheckout, "head" | "branch"> | undefined, snapshots: readonly WorkflowSnapshot[]): string {
   const status = snapshots.find((snapshot) => snapshot.id === workflowId)?.status;
   if (status === "completed") {
-    const restore = recordedHead === ""
+    // see packages/commands/src/families/process.ts (operationClaimsAt) — the released claim clears only when the live
+    // branch AND tip match the record, so checking out the recorded commit alone would detach and never clear it.
+    const restore = recorded === undefined
       ? "restore the released head and branch in the checkout"
-      : `restore the released head and branch in the checkout (git -C ${checkout} checkout ${recordedHead})`;
+      : recorded.branch !== null
+        ? `restore the released branch in the checkout (git -C ${checkout} checkout ${recorded.branch}), then verify it sits at the recorded head with git -C ${checkout} rev-parse --verify HEAD`
+        : `restore the released head in the checkout as a detached checkout (git -C ${checkout} checkout --detach ${recorded.head})`;
     return `a completed lifecycle is never reopened, so that released record cannot be reactivated; ${restore}, or remove its terminal execution rows with mstar workflow discard --workflow ${workflowId} --reason <text>, then rerun mstar worktree cleanup`;
   }
   const release = `release it with mstar workflow checkout --workflow ${workflowId} --path ${checkout} --status released --reason <text>`;
@@ -967,8 +971,8 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
     } else if (operation.active.length > 0) probeNotes.push(`checkout "${record.path}" still holds an active operation record for workflow ${operation.active.join(", ")}, so cleanup retained it; ${operationReleaseSequence(operation.active[0]!, record.path, snapshots)}.`);
     else if (operation.changed.length > 0) {
       for (const workflowId of operation.changed) {
-        const recordedHead = (recordedCheckouts.get(pathKey(record.path)) ?? []).find((entry) => entry.workflowId === workflowId && entry.state === "released")?.head ?? "";
-        probeNotes.push(`checkout "${record.path}" moved since workflow ${workflowId} released it, so cleanup retained it as a reused checkout; ${changedCheckoutSequence(workflowId, record.path, recordedHead, snapshots)}.`);
+        const recorded = (recordedCheckouts.get(pathKey(record.path)) ?? []).find((entry) => entry.workflowId === workflowId && entry.state === "released");
+        probeNotes.push(`checkout "${record.path}" moved since workflow ${workflowId} released it, so cleanup retained it as a reused checkout; ${changedCheckoutSequence(workflowId, record.path, recorded, snapshots)}.`);
       }
     }
     else if (operation.protective.length > 0) attributions.push({ path: record.path, note: `checkout "${record.path}" is also listed in metadata.cleanup_protective_worktree_paths by ${operation.protective.map((claim) => `plan ${claim.planId ?? "(unnamed)"} of workflow ${claim.workflowId}`).join(", ")}, whose lifecycle is closed; a closed lifecycle cannot revise that record, so cleanup decided this checkout without it.` });

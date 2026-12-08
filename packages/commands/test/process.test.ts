@@ -370,7 +370,7 @@ async function attachedDeliveryFixture() {
   return { ctx, delivery, layer, harness };
 }
 
-async function operationCheckoutFixture(opts: { state?: "active" | "released"; moved?: boolean; stopped?: boolean; failed?: boolean; paused?: boolean; completed?: boolean; protective?: boolean; unreferenced?: boolean; closedProtective?: boolean; prior?: { status: PriorOwnerStatus; state?: "active" | "released" }; tie?: { head: "live" | "stale"; status: "running" | "stopped" } } = {}) {
+async function operationCheckoutFixture(opts: { state?: "active" | "released"; moved?: boolean; stopped?: boolean; failed?: boolean; paused?: boolean; completed?: boolean; protective?: boolean; unreferenced?: boolean; closedProtective?: boolean; namedBranch?: string; prior?: { status: PriorOwnerStatus; state?: "active" | "released" }; tie?: { head: "live" | "stale"; status: "running" | "stopped" } } = {}) {
   const ctx = context();
   git(["init", "-q", "-b", "main"], ctx.cwd);
   git(["config", "user.name", "Process Test"], ctx.cwd);
@@ -388,7 +388,14 @@ async function operationCheckoutFixture(opts: { state?: "active" | "released"; m
   const baseHead = git(["rev-parse", "HEAD"], ctx.cwd);
   const checkout = path.join(ctx.cwd, "worktrees", "validation");
   mkdirSync(path.dirname(checkout), { recursive: true });
-  git(["worktree", "add", "-q", "--detach", checkout, layer], ctx.cwd);
+  // see packages/commands/src/families/process.ts (operationClaimsAt) — a named-branch record is the supported released
+  // state a completed holder outlives, so the checkout starts on that branch (at a merged commit, which cleanup may
+  // remove) and then moves off it, leaving the live branch unequal to the record.
+  if (opts.namedBranch === undefined) git(["worktree", "add", "-q", "--detach", checkout, layer], ctx.cwd);
+  else {
+    git(["worktree", "add", "-q", "-b", opts.namedBranch, checkout, "main"], ctx.cwd);
+    git(["checkout", "-q", "--detach", layer], checkout);
+  }
   // see packages/commands/src/families/process.ts (cleanupWorktrees detached-tip proof) — an unreferenced checkout holds a
   // commit no surviving ref contains, so its removal would discard the only record of it.
   if (opts.unreferenced) git(["branch", "-D", layer], ctx.cwd);
@@ -396,7 +403,7 @@ async function operationCheckoutFixture(opts: { state?: "active" | "released"; m
   // see packages/engine/src/domains/workflow/coordination.ts (verifyDeliveryEvidence) — a plan closes on its registered
   // report-only policy, so the completed holder that outlives a released record is produced through that supported route.
   const reportOnlyHolder = opts.completed === true && state === "released";
-  const head = opts.moved ? git(["rev-parse", "main"], ctx.cwd) : layerHead;
+  const head = opts.moved === true || opts.namedBranch !== undefined ? baseHead : layerHead;
   const harness = path.join(ctx.cwd, ".mstar");
   mkdirSync(harness, { recursive: true });
   const storeContext: StoreContext = { harnessDir: harness };
@@ -417,7 +424,7 @@ async function operationCheckoutFixture(opts: { state?: "active" | "released"; m
         purpose: "validation",
         state,
         head,
-        branch: null,
+        branch: opts.namedBranch ?? null,
         reason: "fixture validation checkout",
         recorded_at: "2026-09-27T01:00:00.000Z",
         ...(state === "released" ? { released_at: "2026-09-27T02:00:00.000Z" } : {}),
@@ -1295,6 +1302,39 @@ describe("process command family", () => {
     // see packages/commands/src/families/process.ts (operationClaimsAt) — the restored head clears the changed claim, so
     // the same cleanup removes the checkout without executing the discard alternative.
     git(["checkout", "-q", "--detach", head], checkout);
+    const applied = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness, apply: true }, ctx);
+    expect(applied.status, JSON.stringify(applied)).toBe("ok");
+    expect(cleanupRows(applied.data)).toContainEqual(expect.objectContaining({ kind: "worktree", ref: checkoutRef, verdict: "remove", reason: "cleanup.remove.merged" }));
+    expect(existsSync(checkout)).toBe(false);
+  });
+
+  test("cleanup names a completed changed holder's named-branch recovery", async () => {
+    // see packages/commands/src/families/process.ts (operationClaimsAt) — a released record on a named branch clears only
+    // when the checkout returns to that branch AND its head; checking out the recorded commit alone detaches, so the
+    // changed claim survives and cleanup keeps refusing the checkout.
+    const branch = "validation/named";
+    const { ctx, checkout, harness, head } = await operationCheckoutFixture({ completed: true, namedBranch: branch });
+    const checkoutRef = realpathSync(checkout);
+    const dry = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness }, ctx);
+    expect(dry.status, JSON.stringify(dry)).toBe("ok");
+    expect(cleanupRows(dry.data)).toContainEqual(expect.objectContaining({ kind: "worktree", ref: checkoutRef, verdict: "refuse", reason: "cleanup.refuse.operation-changed" }));
+    const notes = cleanupNotes(dry.data);
+    const note = notes.find((candidate) => candidate.includes("moved since workflow wf-op released it"));
+    expect(note, notes.join(" || ")).toBeDefined();
+    expect(note!).not.toContain("--detach");
+
+    // see packages/commands/src/families/process.ts (changedCheckoutSequence) — the pre-fix recovery named only the
+    // recorded head: checking that commit out detaches and leaves the changed claim in place.
+    git(["checkout", "-q", "--detach", head], checkout);
+    const detachedRun = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness }, ctx);
+    expect(cleanupRows(detachedRun.data)).toContainEqual(expect.objectContaining({ kind: "worktree", ref: checkoutRef, verdict: "refuse", reason: "cleanup.refuse.operation-changed" }));
+
+    // see packages/commands/src/families/process.ts (changedCheckoutSequence) — the emitted recovery restores the
+    // recorded branch, which clears the claim so the same cleanup removes the checkout.
+    const emitted = /\((git -C [^()]+)\)/.exec(note!)?.[1];
+    expect(emitted, note!).toBeDefined();
+    execFileSync("sh", ["-c", emitted!], { cwd: ctx.cwd, encoding: "utf8" });
+    expect(git(["rev-parse", "--abbrev-ref", "HEAD"], checkout)).toBe(branch);
     const applied = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness, apply: true }, ctx);
     expect(applied.status, JSON.stringify(applied)).toBe("ok");
     expect(cleanupRows(applied.data)).toContainEqual(expect.objectContaining({ kind: "worktree", ref: checkoutRef, verdict: "remove", reason: "cleanup.remove.merged" }));
