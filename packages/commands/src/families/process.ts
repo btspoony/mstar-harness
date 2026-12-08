@@ -578,7 +578,7 @@ function completedDiscardClause(workflowId: string, harnessArgument: string, sol
   // retry naming it would read, so cleanup after that discard must select a workflow whose claim still covers the path.
   const afterDiscard = `a cleanup that follows that discard must select a surviving workflow whose claims cover the checkout, never ${workflow}`;
   return soleCurrentHolder
-    ? `do not discard its terminal execution rows to clear this checkout: that released record is the checkout's only claim, so removing it would leave the path ownerless and unremovable; discard them only once another current owner exists or the checkout no longer needs workflow ${workflow} (${discard}; ${afterDiscard})`
+    ? `do not discard its terminal execution rows to clear this checkout: that released record is the checkout's only surviving claim, and the discard deletes it, so discarding is not the way to reclaim the checkout; discard them only once another current owner exists or the checkout no longer needs workflow ${workflow} (${discard}; ${afterDiscard})`
     : `its terminal execution rows are housekeeping, not a way to reclaim this checkout; discard them only once another current owner exists or the checkout no longer needs workflow ${workflow} (${discard}; ${afterDiscard})`;
 }
 
