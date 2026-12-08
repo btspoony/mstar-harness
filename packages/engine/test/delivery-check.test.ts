@@ -546,28 +546,41 @@ describe("deliveryTreeCheck", () => {
 
   test("a failed registration probe returns cleanup-failed with manual recovery", async () => {
     const root = mkdtempSync(join(tmpdir(), "delivery-tree-list-failure-"));
+    const { repo } = repoFixture(root);
+    let checkout: string | undefined;
     try {
-      const { repo } = repoFixture(root);
       commit(repo, "ready.txt", "ready\n");
       const marker = join(root, "remove-called");
       const gitPath = fakeGit(root, `if [ "$3" = "worktree" ] && [ "$4" = "list" ]; then echo "fatal: list unavailable" >&2; exit 1; fi\nif [ "$3" = "worktree" ] && [ "$4" = "remove" ]; then : > ${JSON.stringify(marker)}; exit 1; fi`);
-      const result = await deliveryTreeCheck(input(repo, "true"), { gitPath });
+      const result = await deliveryTreeCheck(input(repo, "echo keep > kept.txt"), { gitPath });
       expect(result.ok).toBe(false);
       expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cleanup-failed"]);
       const cleanup = result.violations[0]!;
       expect(cleanup.message).toContain("cannot determine whether temporary checkout");
-      const checkout = /temporary checkout (\S+) under/.exec(cleanup.message)?.[1];
+      checkout = /temporary checkout (\S+) under/.exec(cleanup.message)?.[1];
       expect(checkout).toBeDefined();
       expect(existsSync(checkout!)).toBe(true);
+      expect(readFileSync(join(checkout!, "kept.txt"), "utf8")).toContain("keep");
       expect(worktreeCount(repo)).toBe(2);
       expect(existsSync(marker)).toBe(false);
+      // The retained work must be inspected before the recovery offers any removal.
+      // see packages/engine/src/domains/workflow/delivery-check.ts (deliveryTreeCheck)
+      const inspectStatus = cleanup.fix.indexOf("status --porcelain");
+      const inspectCommits = cleanup.fix.indexOf("HEAD --not --all");
+      const remove = cleanup.fix.indexOf("worktree remove --force");
+      expect(inspectStatus).toBeGreaterThanOrEqual(0);
+      expect(inspectCommits).toBeGreaterThanOrEqual(0);
+      expect(inspectStatus).toBeLessThan(remove);
+      expect(inspectCommits).toBeLessThan(remove);
       expect(cleanup.fix).toContain("worktree list --porcelain");
-      expect(cleanup.fix).toContain("worktree remove --force");
       expect(cleanup.fix).toContain("worktree prune");
       expect(cleanup.fix).toContain("both were preserved");
       forceCleanup(repo, checkout!);
       expect(worktreeCount(repo)).toBe(1);
     } finally {
+      if (checkout !== undefined && existsSync(checkout)) {
+        try { forceCleanup(repo, checkout); } catch {}
+      }
       rmSync(root, { recursive: true, force: true });
     }
   });
@@ -612,14 +625,16 @@ describe("deliveryTreeCheck", () => {
 
   test("cancellation during a failed registration probe discloses cancelled and registration recovery", async () => {
     const root = mkdtempSync(join(tmpdir(), "delivery-tree-cancel-registration-"));
+    const { repo } = repoFixture(root);
+    let checkout: string | undefined;
     try {
-      const { repo } = repoFixture(root);
+      const marker = join(root, "remove-called");
       commit(repo, "ready.txt", "ready\n");
       const probeStarted = join(root, "probe-started");
       const releaseProbe = join(root, "release-probe");
-      const gitPath = fakeGit(root, `if [ "$3" = "worktree" ] && [ "$4" = "list" ]; then : > ${JSON.stringify(probeStarted)}; while [ ! -f ${JSON.stringify(releaseProbe)} ]; do sleep 0.01; done; echo "fatal: list unavailable" >&2; exit 1; fi`);
+      const gitPath = fakeGit(root, `if [ "$3" = "worktree" ] && [ "$4" = "list" ]; then : > ${JSON.stringify(probeStarted)}; while [ ! -f ${JSON.stringify(releaseProbe)} ]; do sleep 0.01; done; echo "fatal: list unavailable" >&2; exit 1; fi\nif [ "$3" = "worktree" ] && [ "$4" = "remove" ]; then : > ${JSON.stringify(marker)}; exit 1; fi`);
       const controller = new AbortController();
-      const pending = deliveryTreeCheck(input(repo, "true"), { gitPath, signal: controller.signal });
+      const pending = deliveryTreeCheck(input(repo, "echo keep > kept.txt"), { gitPath, signal: controller.signal });
       let result: GateResult | undefined;
       try {
         if (!await waitForFile(probeStarted, pending)) {
@@ -636,16 +651,21 @@ describe("deliveryTreeCheck", () => {
       expect(result?.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cancelled", "worktree.delivery.cleanup-failed"]);
       const cleanup = result?.violations[1];
       expect(cleanup?.message).toContain("may still be registered");
-      const checkout = /temporary checkout (\S+) under/.exec(cleanup?.message ?? "")?.[1];
+      checkout = /temporary checkout (\S+) under/.exec(cleanup?.message ?? "")?.[1];
       expect(checkout).toBeDefined();
       expect(existsSync(checkout!)).toBe(true);
       expect(worktreeCount(repo)).toBe(2);
+      expect(existsSync(marker)).toBe(false);
+      expect(cleanup?.fix).toContain("status --porcelain");
       expect(cleanup?.fix).toContain("worktree list --porcelain");
       expect(cleanup?.fix).toContain("worktree prune");
       expect(cleanup?.fix).toContain("both were preserved");
       forceCleanup(repo, checkout!);
       expect(worktreeCount(repo)).toBe(1);
     } finally {
+      if (checkout !== undefined && existsSync(checkout)) {
+        try { forceCleanup(repo, checkout); } catch {}
+      }
       rmSync(root, { recursive: true, force: true });
     }
   });

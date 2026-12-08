@@ -520,10 +520,17 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
     // would strand a Git registration without its checkout.
     // see packages/engine/src/domains/workflow/delivery-check.ts (deliveryTreeCheck)
     if (addAttempted && !registrationKnown) {
-      const preserved = existsSync(checkout)
+      const checkoutPreserved = existsSync(checkout);
+      const preserved = checkoutPreserved
         ? `Delete ${shellQuote(checkout)} and ${shellQuote(temp)} yourself once nothing in them is needed; both were preserved.`
         : `Delete ${shellQuote(temp)} yourself once nothing in it is needed; it was preserved.`;
-      const recovery = `Inspect git -C ${shellQuote(repo)} worktree list --porcelain. If ${shellQuote(checkout)} is registered, remove it with git -C ${shellQuote(repo)} worktree remove --force ${shellQuote(checkout)}; otherwise run git -C ${shellQuote(repo)} worktree prune. ${preserved} Then rerun.`;
+      // The preserved checkout may hold the final command's uncommitted work or a
+      // commit no other ref reaches, so no removal is suggested before it is inspected.
+      // see packages/engine/src/domains/workflow/delivery-check.ts (checkoutRetentionBlocker)
+      const inspect = checkoutPreserved
+        ? `Before removing anything, inspect what ${shellQuote(checkout)} holds: git -C ${shellQuote(checkout)} status --porcelain lists uncommitted work and git -C ${shellQuote(checkout)} log --oneline HEAD --not --all lists commits no other ref holds. Commit, stash or copy anything still needed first. `
+        : "";
+      const recovery = `${inspect}Then inspect git -C ${shellQuote(repo)} worktree list --porcelain. If ${shellQuote(checkout)} is registered, remove it with git -C ${shellQuote(repo)} worktree remove --force ${shellQuote(checkout)}; otherwise run git -C ${shellQuote(repo)} worktree prune. ${preserved} Then rerun.`;
       const detail = registrationDetail === "" ? "" : `: ${registrationDetail}`;
       if (signal?.aborted) {
         throw new DeliveryCleanupUnknownCancelled(
