@@ -2029,14 +2029,20 @@ function assertNoFixtureGroupsAlive(hold: WorktreeAddHold): void {
 
 type FixtureObservation = { checkoutExists: boolean; parentExists: boolean; registered: boolean };
 
+/**
+ * see packages/cli/src/mcp/register.ts (registerMcpCommands): one cancellation
+ * through the production path. Every asserted field is written inside the
+ * protected region, so a failed observation or cleanup is aggregated instead of
+ * stranding the marker, PATH, or the MCP pair.
+ */
 type CancellationFixture = {
   root: string;
   repo: string;
   checkout: string;
   previousPath: string | undefined;
   client: Client;
-  /** see packages/engine/src/domains/workflow/delivery-check.ts (preserveCheckout): the engine's own cleanup result, read before this helper reclaims anything. */
-  observation?: FixtureObservation;
+  /** see packages/engine/src/domains/workflow/delivery-check.ts (preserveCheckout): the engine's own cleanup, read before this helper reclaims anything. */
+  observed?: FixtureObservation;
   /** see packages/engine/src/domains/workflow/delivery-check.ts (runProcess): true only when every spawned process provably exited. */
   quiescent: boolean;
   /** see packages/cli/src/mcp/register.ts (registerMcpCommands): the injected fault ran after a completed cancellation. */
@@ -2161,23 +2167,22 @@ async function runCancellationFixture(
   } catch (error) {
     result.failure = error;
   }
-  // see packages/engine/src/domains/workflow/delivery-check.ts (preserveCheckout):
-  // read the engine's cleanup before this helper reclaims anything, so a missing
-  // engine removal cannot be repaired here.
-  if (checkout !== undefined) result.observation = observeCheckout(fixture.repo, checkout);
   const aggregate = (error: unknown): void => {
     result.teardownFailure = result.teardownFailure === undefined
       ? error
       : new AggregateError([result.teardownFailure, error], "the cancellation fixture teardown failed");
   };
-  // see packages/engine/src/domains/workflow/delivery-check.ts (preserveCheckout):
-  // unproven cleanup keeps every path it may still own instead of deleting it.
-  const preserve = (): void => {
-    aggregate(new Error(
-      `preserved ${[root, ...(checkout === undefined ? [] : [checkout, path.dirname(checkout)])].join(", ")} because fixture quiescence could not be proven`,
-    ));
-  };
   try {
+    // see packages/engine/src/domains/workflow/delivery-check.ts (preserveCheckout):
+    // read the engine's cleanup before this helper reclaims anything, so a missing
+    // engine removal cannot be repaired here; a failed read is aggregated, not fatal.
+    if (checkout !== undefined) {
+      try {
+        result.observed = observeCheckout(fixture.repo, checkout);
+      } catch (error) {
+        aggregate(error);
+      }
+    }
     try {
       if (!cancellation.signal.aborted) cancellation.abort();
       writeFileSync(hold.release, "release\n");
@@ -2203,7 +2208,11 @@ async function runCancellationFixture(
       if (result.faultInjected) throw options.faultAfterQuiescence;
     }
     if (!result.quiescent) {
-      preserve();
+      // see packages/engine/src/domains/workflow/delivery-check.ts (preserveCheckout):
+      // unproven cleanup keeps every path it may still own instead of deleting it.
+      aggregate(new Error(
+        `preserved ${[root, ...(checkout === undefined ? [] : [checkout, path.dirname(checkout)])].join(", ")} because fixture quiescence could not be proven`,
+      ));
       return result;
     }
     if (checkout !== undefined) {
@@ -2213,10 +2222,15 @@ async function runCancellationFixture(
     roots.push(root);
   } catch (error) {
     aggregate(error);
-    preserve();
+    // see packages/engine/src/domains/workflow/delivery-check.ts (preserveCheckout):
+    // a reclaim step that threw leaves the paths on disk, so say so instead of
+    // dropping them from the report.
+    aggregate(new Error(
+      `preserved ${[root, ...(checkout === undefined ? [] : [checkout, path.dirname(checkout)])].join(", ")} because fixture cleanup did not settle`,
+    ));
   } finally {
     // see packages/cli/src/mcp/register.ts (registerMcpCommands): PATH and the
-    // MCP pair outlive one case, so no cleanup exception may leak either.
+    // MCP pair outlive one case, so no observation or reclaim failure may leak either.
     if (previousPath === undefined) delete process.env.PATH;
     else process.env.PATH = previousPath;
     result.closeAttempts.client = true;
@@ -2297,7 +2311,7 @@ describe("MCP worktree check final PR tree", () => {
     // see packages/engine/src/domains/workflow/delivery-check.ts (preserveCheckout):
     // observed before reclaiming, so the fixture cannot repair an engine that
     // returned the refusal without removing its own checkout.
-    expect(fixture.observation).toEqual({ checkoutExists: false, parentExists: false, registered: false });
+    expect(fixture.observed).toEqual({ checkoutExists: false, parentExists: false, registered: false });
     await expectRestoredTransport(fixture);
   }, 60_000);
 
@@ -2340,7 +2354,6 @@ describe("MCP worktree check final PR tree", () => {
 
   test("a surviving process group fails the MCP call closed and is released to its natural exit", async () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "mcp-delivery-check-survivor-"));
-    roots.push(root);
     const fixture = deliveryCheckFixture(root);
     const survivor = path.join(root, "survivor.pids");
     const release = path.join(root, "survivor.release");
@@ -2352,13 +2365,14 @@ describe("MCP worktree check final PR tree", () => {
       "",
     ].join("\n"));
     // see packages/engine/src/domains/workflow/delivery-check.ts (runProcess): the
-    // spy spans the whole case so no fixture step may signal the group it recorded.
+    // spy spans the whole case, so neither the engine nor this fixture may signal
+    // the group it recorded.
     const kill = spyOn(process, "kill");
-    let envelope: CommandEnvelope | undefined;
     let recorded: { pid: number; pgid: number } | undefined;
     let checkout: string | undefined;
+    let reclaimed = false;
     try {
-      envelope = await callWorktreeCheck(createContextResolver(), {
+      const envelope = await callWorktreeCheck(createContextResolver(), {
         harness: fixture.harness,
         deliveryCheck: { repo: fixture.repo, head: "HEAD", testCommand: `nohup sh ${script} >/dev/null 2>&1 &` },
       });
@@ -2373,23 +2387,40 @@ describe("MCP worktree check final PR tree", () => {
       expect(processAlive(recorded!.pid)).toBe(true);
       expect(processGroupAlive(recorded!.pgid)).toBe(true);
     } finally {
-      // see packages/engine/src/domains/workflow/delivery-check.ts (runProcess):
-      // release the marker, then await natural exit and group quiescence.
-      writeFileSync(release, "release\n");
-      if (recorded !== undefined) {
-        await waitForProcessExit(recorded.pid, 10_000);
-        await waitForGroupExit(recorded.pgid, 10_000);
+      let quiescent = false;
+      try {
+        // see packages/engine/src/domains/workflow/delivery-check.ts (runProcess):
+        // release the marker, then await natural exit and group quiescence. The
+        // marker is re-read here so a failed read above cannot strand the survivor.
+        writeFileSync(release, "release\n");
+        if (recorded === undefined) {
+          const deadline = Date.now() + 5_000;
+          while (recorded === undefined && Date.now() < deadline) {
+            recorded = recordedProcesses(survivor)[0];
+            if (recorded === undefined) await Bun.sleep(10);
+          }
+        }
+        if (recorded !== undefined) {
+          await waitForProcessExit(recorded.pid, 10_000);
+          await waitForGroupExit(recorded.pgid, 10_000);
+          quiescent = true;
+        }
+        expect(kill.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
+      } finally {
+        kill.mockRestore();
       }
-      if (checkout !== undefined && existsSync(checkout)) {
-        execFileSync("git", ["-C", fixture.repo, "worktree", "remove", "--force", checkout], { stdio: "ignore" });
-        rmSync(path.dirname(checkout), { recursive: true, force: true });
+      // see packages/engine/src/domains/workflow/delivery-check.ts (preserveCheckout):
+      // reclaim only after the spy is restored and quiescence is proven.
+      if (quiescent) {
+        if (checkout !== undefined && existsSync(checkout)) {
+          execFileSync("git", ["-C", fixture.repo, "worktree", "remove", "--force", checkout], { stdio: "ignore" });
+          rmSync(path.dirname(checkout), { recursive: true, force: true });
+        }
+        rmSync(root, { recursive: true, force: true });
+        reclaimed = true;
       }
     }
-    const signaled = kill.mock.calls.filter(([, signal]) => signal !== 0);
-    kill.mockRestore();
-    // see packages/engine/src/domains/workflow/delivery-check.ts (runProcess): the
-    // engine never signals a group whose leader has exited, and the fixture does not either.
-    expect(signaled).toEqual([]);
+    expect(reclaimed).toBe(true);
     expect(processAlive(recorded!.pid)).toBe(false);
   }, 60_000);
 });
