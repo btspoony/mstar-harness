@@ -2230,12 +2230,16 @@ describe("MCP worktree check final PR tree", () => {
   test("a throwing teardown step cannot skip PATH restoration, MCP pair disposal or fixture preservation", async () => {
     const fault = new Error("fixture checkout cleanup failed");
     const fixture = await runCancellationFixture({ teardownFault: fault });
-    expect(fixture.teardownFailure).toBeInstanceOf(AggregateError);
-    const reported = (fixture.teardownFailure as AggregateError).errors as unknown[];
-    expect(reported).toContain(fault);
-    expect(reported.some((error) => error instanceof Error && error.message.includes("quiescence could not be proven"))).toBe(true);
-    expect(existsSync(fixture.root)).toBe(true);
-    await expectRestoredTransport(fixture);
+    try {
+      expect(fixture.teardownFailure).toBeInstanceOf(AggregateError);
+      const reported = (fixture.teardownFailure as AggregateError).errors as unknown[];
+      expect(reported).toContain(fault);
+      expect(reported.some((error) => error instanceof Error && error.message.includes("quiescence could not be proven"))).toBe(true);
+      expect(existsSync(fixture.root)).toBe(true);
+      await expectRestoredTransport(fixture);
+    } finally {
+      rmSync(fixture.root, { recursive: true, force: true });
+    }
   }, 60_000);
 
   test("a surviving process group fails the MCP call closed and preserves its checkout without signalling it", async () => {
