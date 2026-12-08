@@ -328,15 +328,36 @@ export function deliveryEvidenceViolations(value: unknown, what: string): Valida
   if (merge !== undefined) {
     if (!isPlainObject(merge)) invalid("merge must be an object");
     else {
-      const unknown = Object.keys(merge).filter((key) => key !== "commit");
-      if (unknown.length > 0) invalid(`merge has unknown key(s) ${unknown.join(", ")} \u2014 expected commit`);
-      // see skills/mstar-harness-core/SKILL.md - The member records ONE fact; an empty block is not evidence.
-      else if (merge.commit === undefined) {
+      const unknown = Object.keys(merge).filter((key) => key !== "commit" && key !== "commits");
+      const recordsCommit = merge.commit !== undefined;
+      const recordsCommits = merge.commits !== undefined;
+      if (unknown.length > 0) invalid(`merge has unknown key(s) ${unknown.join(", ")} \u2014 expected commit | commits`);
+      else if (recordsCommit && recordsCommits) {
         invalid(
-          "merge must record its commit \u2014 an empty merge carries no fact; record a full commit id, or omit the member when the delivery branch tip is contained in the registered target",
+          "merge records either commit (one provider commit carrying the whole delivery) or commits (several, in landing order) \u2014 not both; record the several form when the delivery landed as more than one squash",
         );
-      } else if (typeof merge.commit !== "string" || !DELIVERY_COMMIT_RE.test(merge.commit)) {
-        invalid(`merge.commit must be a full lowercase 40- or 64-hex Git object id \u2014 got ${JSON.stringify(merge.commit)}`);
+      }
+      // see skills/mstar-harness-core/SKILL.md - The member records at least one fact; an empty block is not evidence.
+      else if (!recordsCommit && !recordsCommits) {
+        invalid(
+          "merge must record its commit \u2014 an empty merge carries no fact; record merge.commit for one commit, merge.commits for several in landing order, or omit the member when the delivery branch tip is contained in the registered target",
+        );
+      } else if (recordsCommit) {
+        if (typeof merge.commit !== "string" || !DELIVERY_COMMIT_RE.test(merge.commit)) {
+          invalid(`merge.commit must be a full lowercase 40- or 64-hex Git object id \u2014 got ${JSON.stringify(merge.commit)}`);
+        }
+      } else if (!Array.isArray(merge.commits)) {
+        invalid("merge.commits must be an array of full lowercase 40- or 64-hex Git object ids, in landing order");
+      } else if (merge.commits.length === 0) {
+        invalid("merge.commits must record at least one commit \u2014 omit the member when the delivery branch tip is contained in the registered target");
+      } else {
+        // see packages/cli/AGENTS.md (aggregated validation) — every bad entry is named in the SAME
+        // response, so an agent correcting a mistyped id never rediscovers the list one refusal at a time.
+        merge.commits.forEach((commit: unknown, index: number) => {
+          if (typeof commit !== "string" || !DELIVERY_COMMIT_RE.test(commit)) {
+            invalid(`merge.commits[${index}] must be a full lowercase 40- or 64-hex Git object id \u2014 got ${JSON.stringify(commit)}`);
+          }
+        });
       }
     }
   }
@@ -369,9 +390,13 @@ export function storedDeliveryEvidence(value: unknown): unknown {
   // to name instead of silently discarding structured state.
   if (!isPlainObject(merge)) return merge === undefined ? members : { ...members, merge };
   // see skills/mstar-harness-core/SKILL.md - The pre-§4f member was free text (`{provider, evidence}`) and an empty one
-  // carries nothing, so both are history without the one fact this member
-  // records: read them as absent (the member is optional).
-  return merge.commit === undefined ? members : { ...members, merge: { commit: merge.commit } };
+  // carries nothing, so both are history without the facts this member records:
+  // read them as absent (the member is optional). Both current spellings survive.
+  const recorded = {
+    ...(typeof merge.commit === "string" ? { commit: merge.commit } : {}),
+    ...(Array.isArray(merge.commits) ? { commits: merge.commits } : {}),
+  };
+  return Object.keys(recorded).length === 0 ? members : { ...members, merge: recorded };
 }
 
 /**

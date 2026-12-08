@@ -69,8 +69,18 @@ function isDetailsRecord(value: unknown): value is Record<string, unknown> {
  * `coordination.git-unavailable` is a Git read the checkout could not answer and
  * keeps the control-root instruction. Answering either with the other's
  * recovery would tell an operator to repair something that is fine.
+ *
+ * The delivery proof is the exception: `PHASE6_DELIVERY_MERGE_UNPROVEN` is the one
+ * refusal whose repair depends on what the proof found (a missing ref, an unlanded
+ * commit, or a last landing that lacks changed paths), and its own violations state
+ * one repair each in `details.recovery`. This sentence states that same set as the
+ * one sequence an operator can run, so the printed recovery matches the cause the
+ * refusal reported instead of the generic lifecycle line.
  */
 export function workflowCloseRecovery(code: string, details: Record<string, unknown> | undefined): string {
+  if (details?.code === "PHASE6_DELIVERY_MERGE_UNPROVEN") {
+    return "Fetch the target branch, and refs/heads/<delivery branch> when the delivery ref is missing, into the recorded checkout and retry the close; if the delivery landed as a squash or as several, record them with mstar workflow evidence --workflow <workflow-id> --file <absolute-json> — {\"merge\":{\"commit\":\"<commit>\"}} for one landing, or {\"merge\":{\"commits\":[\"<first>\",\"<last>\"]}} in landing order for several, where the last one carries every path the delivery changed. A squash that resolved conflicts differently has no local proof, so record that outcome with mstar workflow lifecycle --workflow <workflow-id> --status stopped --reason <why>.";
+  }
   if (code === "execution.not-active" || code === "store.not-initialized" || code === "store.not-active") {
     return "Select the control root that holds the workflow's ACTIVE execution authority, or create one with mstar harness scaffold then mstar store init (or mstar store init --discard-legacy to retire file-era inputs); the file close route is retired and never falls back.";
   }

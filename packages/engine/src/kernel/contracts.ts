@@ -291,14 +291,22 @@ export type WorkflowOperationCheckoutState = (typeof WORKFLOW_OPERATION_CHECKOUT
 /** One close-delta delivery advance: base commit, result commit, and layer ref. */
 export type WorkflowDeliveryCloseInput = { base_sha: string; result_sha: string; layer_ref: string };
 
-/** Delivery evidence recorded on a workflow snapshot. */
+/**
+ * Delivery evidence recorded on a workflow snapshot.
+ *
+ * `merge` records the provider commit(s) the delivery landed as: one `commit`
+ * when a single squash carries the whole delivery, or `commits` in landing
+ * order when it took several (a squash, then a fix-forward squash on the same
+ * delivery branch), where only the last recorded commit must carry the
+ * delivery's changed paths.
+ */
 export type WorkflowDeliveryEvidence = {
   head_ref?: string;
   base_sha?: string;
   head_sha?: string;
   delivery_close?: WorkflowDeliveryCloseInput;
   compound?: { outcome: WorkflowCompoundOutcome; reason?: string };
-  merge?: { commit?: string };
+  merge?: { commit?: string; commits?: string[] };
 };
 
 /**

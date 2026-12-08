@@ -186,17 +186,23 @@ async function activeFixture(label: string): Promise<Fixture> {
   return { root, harness, context, worktree, baseSha, sourceSha, qcReport, qcConsolidated, acceptanceReport };
 }
 
-/** `register → bind`: the ACTIVE producer chain the close consumes. */
-async function registerAndBind(fixture: Fixture): Promise<void> {
+/**
+ * see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — `register → bind` is the
+ * ACTIVE producer chain the close consumes; a `development` row carries the delivery anchors
+ * instead of a completion policy, and its plan rows must complete against the branch it delivers.
+ */
+async function registerAndBind(fixture: Fixture, deliveryKind: "verification/report-only" | "development" = "verification/report-only"): Promise<void> {
   const rootToken = (await readExecutionAuthority(fixture.context)).token;
+  const deliveryArgs = deliveryKind === "development"
+    ? ["--delivery-kind", "development", "--branch-source", "feature/close", "--branch-target", "main"]
+    : ["--delivery-kind", "verification/report-only", "--completion-policy", COMPLETION_POLICY];
   const registered = runCli([
     "workflow", "register",
     "--workflow", WORKFLOW_ID,
     "--plan-id", PLAN_ID,
     "--plan-title", "Close plan",
     "--plan-file", `plans/${PLAN_ID}.md`,
-    "--delivery-kind", "verification/report-only",
-    "--completion-policy", COMPLETION_POLICY,
+    ...deliveryArgs,
     "--expect", rootToken,
     "--operation", "register-1",
     "--harness", fixture.harness,
@@ -222,7 +228,7 @@ function closeArgs(fixture: Fixture, extra: string[] = []): string[] {
 }
 
 /** Drive the row up to the close prerequisite. */
-async function driveToDone(fixture: Fixture): Promise<void> {
+async function driveToDone(fixture: Fixture, sourceSha: string = fixture.sourceSha): Promise<void> {
   const prepared = runCli([
     "plan", "prepare",
     "--plan", PLAN_ID,
@@ -243,14 +249,34 @@ async function driveToDone(fixture: Fixture): Promise<void> {
 
   const completion = join(fixture.root, "completion.json");
   writeJson(completion, {
-    source_sha: fixture.sourceSha,
+    source_sha: sourceSha,
     review_base: fixture.baseSha,
-    review_head: fixture.sourceSha,
+    review_head: sourceSha,
     qc: { decision: "Approve", reports: [fixture.qcReport], consolidated: fixture.qcConsolidated },
     acceptance: { gate: "pm-acceptance", decision: "pass", report: fixture.acceptanceReport },
   });
   const completed = runCli(["plan", "complete", "--plan", PLAN_ID, "--file", completion, "--harness", fixture.harness], { cwd: fixture.root, env: identityEnv() });
   if (completed.exitCode !== 0) throw new Error(`plan complete failed: ${completed.stdout}${completed.stderr}`);
+}
+
+/**
+ * see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — land the delivery as TWO
+ * provider squashes: the reviewed slice, then a fix-forward slice committed after the branch was
+ * updated from the landed state; a close must prove the aggregate rather than one commit or reachability.
+ */
+function landTwoSquashes(fixture: Fixture): { first: string; tip: string; last: string } {
+  const identity = ["-c", "user.email=t@t", "-c", "user.name=t"];
+  gitOut(["merge", "--squash", "-q", "feature/close"], fixture.root);
+  gitOut([...identity, "commit", "-q", "-m", "land the reviewed slice"], fixture.root);
+  const first = gitOut(["rev-parse", "HEAD"], fixture.root);
+  gitOut([...identity, "merge", "-q", "-m", "update from main", "main"], fixture.worktree);
+  writeText(join(fixture.worktree, "fix.txt"), "fix-forward\n");
+  gitOut(["add", "fix.txt"], fixture.worktree);
+  gitOut([...identity, "commit", "-q", "-m", "fix: forward"], fixture.worktree);
+  const tip = gitOut(["rev-parse", "HEAD"], fixture.worktree);
+  gitOut(["merge", "--squash", "-q", "feature/close"], fixture.root);
+  gitOut([...identity, "commit", "-q", "-m", "land the fix-forward slice"], fixture.root);
+  return { first, tip, last: gitOut(["rev-parse", "HEAD"], fixture.root) };
 }
 
 /** The stored header of the workflow, read from the real row. */
@@ -390,6 +416,59 @@ describe("mstar status workflow-close — ACTIVE lifecycle close", () => {
     expect(envelope(result).status).toBe("refused");
     expect(envelope(result).code).toBe("coordination.session-not-found");
     expect(envelope(result).data).toBeUndefined();
+  }, 30_000);
+});
+
+describe("mstar status workflow-close — the multiple-squash delivery", () => {
+  test("a delivery landed as two squashes closes through its recorded aggregate", async () => {
+    const fixture = await activeFixture("mstar-close-two-squashes");
+    await registerAndBind(fixture, "development");
+    const { first, tip, last } = landTwoSquashes(fixture);
+    expect(last).not.toBe(first);
+    await driveToDone(fixture, tip);
+
+    const evidence = join(fixture.root, "delivery-evidence.json");
+    writeJson(evidence, { compound: { outcome: "created" }, merge: { commits: [first, last] } });
+    const recorded = runCli(
+      ["workflow", "evidence", "--workflow", WORKFLOW_ID, "--file", evidence, "--operation", "dev-evidence-1", "--harness", fixture.harness],
+      { cwd: fixture.root, env: identityEnv() },
+    );
+    expect(recorded.exitCode, recorded.stdout).toBe(0);
+
+    const closed = runCli(closeArgs(fixture, ["--reason", "delivery complete"]), { cwd: fixture.root, env: identityEnv() });
+    expect(closed.exitCode, closed.stdout).toBe(0);
+    expect(jsonOf(closed)).toMatchObject({ command: "status.workflow-close", status: "ok" });
+    expect((await storedHeader(fixture)).status).toBe("completed");
+    expect(await servedRoot(fixture)).toHaveLength(0);
+  }, 30_000);
+
+  test("an aggregate that stops before the last landing refuses the close with the paths it lacks", async () => {
+    const fixture = await activeFixture("mstar-close-partial-aggregate");
+    await registerAndBind(fixture, "development");
+    const { first, tip } = landTwoSquashes(fixture);
+    await driveToDone(fixture, tip);
+    const before = await storedHeader(fixture);
+
+    const evidence = join(fixture.root, "partial-evidence.json");
+    writeJson(evidence, { compound: { outcome: "created" }, merge: { commits: [first] } });
+    const recorded = runCli(
+      ["workflow", "evidence", "--workflow", WORKFLOW_ID, "--file", evidence, "--operation", "dev-evidence-partial", "--harness", fixture.harness],
+      { cwd: fixture.root, env: identityEnv() },
+    );
+    expect(recorded.exitCode, recorded.stdout).toBe(0);
+
+    const refused = runCli(closeArgs(fixture, ["--reason", "too early"]), { cwd: fixture.root, env: identityEnv() });
+    expect(refused.exitCode).toBe(1);
+    expect(envelope(refused).code).toBe("coordination.invalid-transition");
+    const stated = JSON.stringify(envelope(refused).details);
+    expect(stated).toContain("PHASE6_DELIVERY_MERGE_UNPROVEN");
+    expect(stated).toContain("does not carry the delivery's changed paths");
+    expect(stated).toContain("fix.txt");
+    expect(stated).toContain("mstar workflow evidence");
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4g — the refused close wrote
+    // nothing: the lifecycle keeps running and the register keeps serving it.
+    expect(await storedHeader(fixture)).toEqual(before);
+    expect(await servedRoot(fixture)).toHaveLength(1);
   }, 30_000);
 });
 

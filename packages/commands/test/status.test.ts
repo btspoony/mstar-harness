@@ -341,6 +341,20 @@ describe("status command family", () => {
     expect(read).not.toContain("TMPDIR");
   });
 
+  // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the merge proof repairs per violation.
+  test("the close recovery for a delivery proof names its repairs, and another transition keeps the generic one", () => {
+    const proof = workflowCloseRecovery("coordination.invalid-transition", { code: "PHASE6_DELIVERY_MERGE_UNPROVEN", recovery: ["fetch the target"] });
+    expect(proof).toContain("mstar workflow evidence");
+    expect(proof).toContain("in landing order");
+    expect(proof).toContain("mstar workflow lifecycle");
+    expect(proof).toContain("--status stopped");
+    // see packages/commands/src/families/status.ts (workflowCloseRecovery) — every other invalid transition
+    // keeps the lifecycle sentence.
+    const other = workflowCloseRecovery("coordination.invalid-transition", { code: "PHASE5_ROW_NOT_DONE" });
+    expect(other).toContain("Correct the reported workflow lifecycle problem");
+    expect(other).not.toContain("mstar workflow evidence");
+  });
+
   test("a status engine refusal appends help and recovery without rewriting the engine line", async () => {
     const dir = mkdtempSync(path.join(tmpdir(), "status-refusal-shape-"));
     try {

@@ -17,7 +17,7 @@ A test justifies its maintenance cost by protecting **behavior**, a **credible r
 
 An existing test that would have to change for a behavior-preserving source reorganization is **suspect, not automatically deletable** — rewrite-at-the-owner-boundary is the remedy, and the authoring gate (§3) still rejects its new-form cousins.
 
-**Keep/delete rule and auditor obligation:** the rule itself has one normative home, **`mstar-coding-behavior` § Evidence** keep/delete rule — read it there rather than from a copy. The auditor obligation stays here: for each confirmed non-product assertion, report its non-product-assertion class and conclude **"delete, or replace with a product-behaviour assertion"**. Inspect the production owner and retention bar before deciding; a replacement must independently exercise product behaviour, not rename, weaken, or re-pin the same assertion.
+**Keep/delete rule and executor obligation:** the rule itself has one normative home, **`mstar-coding-behavior` § Evidence** keep/delete rule — the audit executor reads it there rather than from a copy. A `tests` discovery lane (§ 6) **reports** each declaration, its non-product-assertion class and `file:line` observations; it does not apply the rule or state a conclusion. The audit executor, applying the rule, concludes **"delete, or replace with a product-behaviour assertion"** for each confirmed non-product assertion, inspecting the production owner and retention bar first; a replacement must independently exercise product behaviour, not rename, weaken, or re-pin the same assertion.
 
 ## 3. Authoring gate (four questions, used both ways)
 
