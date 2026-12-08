@@ -621,7 +621,7 @@ async function operationCheckoutFixture(opts: { state?: "active" | "released"; m
       recordedAt: "2026-09-27T01:00:00.000Z",
     });
   }
-  return { ctx, checkout, layer, harness, head, completionRefusal };
+  return { ctx, checkout, layer, harness, head, completionRefusal, storeContext };
 }
 
 function setupRepo() {
@@ -1521,6 +1521,28 @@ describe("process command family", () => {
     expect(existsSync(checkout)).toBe(false);
   });
 
+  test("cleanup's completed-holder note keeps discard housekeeping when another workflow claims the path", async () => {
+    // see packages/commands/src/families/process.ts (cleanupClaims) — a sibling workflow's delivery claim survives this
+    // completed holder's discard, so the path stays owned and the note never calls its release the only claim.
+    const { ctx, checkout, harness, storeContext } = await operationCheckoutFixture({ moved: true, completed: true });
+    const checkoutRef = realpathSync(checkout);
+    await seedTerminalWorkflow(storeContext, "wf-other", "iteration", {
+      delivery_kind: "development",
+      branch: { base: "main", target: "main" },
+      delivery_worktree_path: checkout,
+      plans: [],
+    });
+    const dry = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness }, ctx);
+    expect(dry.status, JSON.stringify(dry)).toBe("ok");
+    const notes = cleanupNotes(dry.data);
+    const note = notes.find((candidate) => candidate.includes("moved since workflow wf-op released it"));
+    expect(note, notes.join(" || ")).toBeDefined();
+    expect(note!).toContain("its terminal execution rows are housekeeping");
+    expect(note!).not.toContain("only claim");
+    expect(note!).not.toContain("ownerless");
+    expect(checkoutRef).toBe(realpathSync(checkout));
+  });
+
   test("cleanup names a completed changed holder's named-branch recovery", async () => {
     // see packages/commands/src/families/process.ts (operationClaimsAt) — a released record on a named branch clears only
     // when the checkout returns to that branch AND its head; checking out the recorded commit alone detaches, so the
@@ -1761,6 +1783,27 @@ describe("process command family", () => {
     const applied = await definition("worktree.cleanup").execute({ workflow: "wf-prior", harness, apply: true }, ctx);
     expect(applied.status, JSON.stringify(applied)).toBe("ok");
     expect(existsSync(checkout)).toBe(true);
+  });
+
+  test("cleanup's superseded note names the active holder rather than a later release", async () => {
+    // see packages/commands/src/families/process.ts (currentCheckoutRecords) — an active record is current whatever its
+    // age, so neither release supersedes the other as the owner: the note names the active holder and discloses both
+    // releases as history instead of calling the later release the current superseding owner.
+    const { ctx, checkout, harness, head, storeContext } = await operationCheckoutFixture({ prior: { status: "running" } });
+    const checkoutRef = realpathSync(checkout);
+    await seedPriorOwner(storeContext, { workflowId: "wf-live", status: "running", path: checkout, head, state: "active", recordedAt: "2026-09-27T00:20:00.000Z" });
+    const dry = await definition("worktree.cleanup").execute({ workflow: "wf-live", harness }, ctx);
+    expect(dry.status, JSON.stringify(dry)).toBe("ok");
+    const notes = cleanupNotes(dry.data);
+    const note = notes.find((candidate) => candidate.includes("superseded") && candidate.includes("wf-prior"));
+    expect(note, notes.join(" || ")).toBeDefined();
+    expect(note!).toContain("the current active ownership of workflow wf-live");
+    expect(note!).not.toContain("later released record");
+    expect(note!).not.toContain("the current released record");
+    // see packages/commands/src/families/process.ts (currentCheckoutRecords) — wf-op released later (01:00) than wf-prior
+    // (00:30), yet both are history under the active holder.
+    expect(note!).toContain("wf-op");
+    expect(checkoutRef).toBe(realpathSync(checkout));
   });
 
   test("cleanup keeps tied latest released records fail-closed", async () => {
