@@ -46,6 +46,14 @@ function stopBackgroundChild(repo: string, checkout: string): void {
   rmSync(dirname(checkout), { recursive: true, force: true });
 }
 
+// see packages/engine/src/domains/workflow/delivery-check.ts (checkoutRetentionBlocker) - test-side teardown of a
+// checkout that check retained on purpose.
+function forceCleanup(repo: string, checkout: string): void {
+  try { execFileSync("git", ["-C", repo, "worktree", "unlock", checkout], { stdio: ["ignore", "ignore", "ignore"] }); } catch {}
+  execFileSync("git", ["-C", repo, "worktree", "remove", "--force", checkout]);
+  rmSync(dirname(checkout), { recursive: true, force: true });
+}
+
 function fakeGit(root: string, body: string): string {
   const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
   const wrapper = join(root, "fake-git");
@@ -601,6 +609,115 @@ describe("deliveryTreeCheck", () => {
       expect(cleanup?.message).toContain("may still be registered");
       expect(cleanup?.fix).toContain("worktree list --porcelain");
       expect(cleanup?.fix).toContain("worktree prune");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a dirty temporary checkout is preserved instead of forced away", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-dirty-"));
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      const result = await deliveryTreeCheck(input(repo, "echo scratch > scratch.txt"));
+      expect(result.ok).toBe(false);
+      expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cleanup-failed"]);
+      const cleanup = result.violations[0]!;
+      expect(cleanup.message).toContain("was preserved because it has uncommitted changes");
+      expect(cleanup.message).toContain("scratch.txt");
+      const checkout = /temporary checkout (\S+) was preserved/.exec(cleanup.message)?.[1];
+      expect(checkout).toBeDefined();
+      expect(existsSync(checkout!)).toBe(true);
+      expect(worktreeCount(repo)).toBe(2);
+      expect(cleanup.fix).toContain("status --porcelain");
+      expect(cleanup.fix).toContain("were preserved");
+      forceCleanup(repo, checkout!);
+      expect(worktreeCount(repo)).toBe(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a moved head holding a commit no surviving ref contains is preserved", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-moved-unique-"));
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      const result = await deliveryTreeCheck(input(repo, "git -c user.name=Fixture -c user.email=fixture@example.invalid commit -q --allow-empty -m moved"));
+      expect(result.ok).toBe(false);
+      expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cleanup-failed"]);
+      const cleanup = result.violations[0]!;
+      expect(cleanup.message).toContain("its head moved from");
+      expect(cleanup.message).toContain("no surviving ref contains commit");
+      const checkout = /temporary checkout (\S+) was preserved/.exec(cleanup.message)?.[1];
+      expect(checkout).toBeDefined();
+      const moved = git(["rev-parse", "HEAD"], checkout!);
+      expect(cleanup.message).toContain(moved.slice(0, 12));
+      expect(existsSync(checkout!)).toBe(true);
+      expect(cleanup.fix).toContain(`branch <name> ${moved}`);
+      forceCleanup(repo, checkout!);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a moved head a surviving ref also holds is preserved and names that ref", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-moved-held-"));
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      const result = await deliveryTreeCheck(input(repo, "git -c user.name=Fixture -c user.email=fixture@example.invalid commit -q --allow-empty -m kept && git branch moved-tip"));
+      expect(result.ok).toBe(false);
+      expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cleanup-failed"]);
+      const cleanup = result.violations[0]!;
+      expect(cleanup.message).toContain("which refs/heads/moved-tip also contains");
+      const checkout = /temporary checkout (\S+) was preserved/.exec(cleanup.message)?.[1];
+      expect(checkout).toBeDefined();
+      expect(existsSync(checkout!)).toBe(true);
+      forceCleanup(repo, checkout!);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a locked temporary checkout is preserved with its unlock step", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-locked-"));
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      const result = await deliveryTreeCheck(input(repo, "git worktree lock ."));
+      expect(result.ok).toBe(false);
+      expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cleanup-failed"]);
+      const cleanup = result.violations[0]!;
+      expect(cleanup.message).toContain("was preserved because it is locked");
+      expect(cleanup.fix).toContain("worktree unlock");
+      const checkout = /temporary checkout (\S+) was preserved/.exec(cleanup.message)?.[1];
+      expect(checkout).toBeDefined();
+      expect(existsSync(checkout!)).toBe(true);
+      forceCleanup(repo, checkout!);
+      expect(worktreeCount(repo)).toBe(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("an unreadable working tree state preserves the checkout and never calls remove", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-status-unreadable-"));
+    try {
+      const { repo } = repoFixture(root);
+      commit(repo, "ready.txt", "ready\n");
+      const marker = join(root, "remove-called");
+      const gitPath = fakeGit(root, `if [ "$3" = "status" ]; then echo "fatal: status unavailable" >&2; exit 1; fi\nif [ "$3" = "worktree" ] && [ "$4" = "remove" ]; then : > ${JSON.stringify(marker)}; exit 1; fi`);
+      const result = await deliveryTreeCheck(input(repo, "true"), { gitPath });
+      expect(result.ok).toBe(false);
+      expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cleanup-failed"]);
+      const cleanup = result.violations[0]!;
+      expect(cleanup.message).toContain("working tree state could not be read");
+      const checkout = /temporary checkout (\S+) was preserved/.exec(cleanup.message)?.[1];
+      expect(checkout).toBeDefined();
+      expect(existsSync(checkout!)).toBe(true);
+      expect(existsSync(marker)).toBe(false);
+      forceCleanup(repo, checkout!);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

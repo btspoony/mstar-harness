@@ -759,7 +759,9 @@ describe("process command family", () => {
     expect(failed, `probed phases: ${probed.join(", ")}`).toBe(true);
     expect(result.status, JSON.stringify(result)).toBe("refused");
     expect(result.message).toContain("live worktree inventory");
-    expect(result.message).toContain("during the phase phase");
+    // see packages/commands/src/families/process.ts (probeWorktreeBranches) - the refusal names the checkpoint
+    // whose inventory it lost, so the phase identifier reads unambiguously.
+    expect(result.message).toContain('at the "phase" checkpoint');
     expect(existsSync(attached)).toBe(true);
     expect(existsSync(delivery)).toBe(true);
     expect(git(["show-ref", "--verify", "refs/heads/feature/a"], repo)).toBeTruthy();
@@ -875,7 +877,7 @@ describe("process command family", () => {
     expect(existsSync(worktree)).toBe(false);
   });
 
-  test("cleanup retains a dirty checkout and names the commit-or-stash recovery it takes", async () => {
+  test("cleanup retains a dirty checkout, names the commit-or-stash recovery, and that recovery clears the retention", async () => {
     const { ctx, worktree, branch } = await cleanupFixture(true);
     writeFileSync(path.join(worktree, "scratch.txt"), "wip\n");
     const result = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", harness: path.join(ctx.cwd, ".mstar"), apply: true }, ctx);
@@ -892,6 +894,13 @@ describe("process command family", () => {
     expect(note, note!).toContain("rerun mstar worktree cleanup");
     expect(existsSync(worktree)).toBe(true);
     expect(git(["show-ref", "--verify", `refs/heads/${branch}`], ctx.cwd)).toBeTruthy();
+
+    // see packages/commands/src/families/process.ts (probeNotes) — the named recovery is admissible in that state: stashing
+    // the change leaves the checkout clean, so the next apply removes it without forcing anything away.
+    git(["-c", "user.name=Process Test", "-c", "user.email=process@example.invalid", "stash", "push", "-u", "-m", "wip"], worktree);
+    const retried = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", harness: path.join(ctx.cwd, ".mstar"), apply: true }, ctx);
+    expect(retried.status, JSON.stringify(retried)).toBe("ok");
+    expect(existsSync(worktree)).toBe(false);
   });
 
   test("cleanup removes a released operation checkout inside a running iteration and keeps its unmerged layer ref", async () => {
@@ -1314,6 +1323,101 @@ describe("process command family", () => {
       writeFileSync(path.join(repo, "uncommitted.txt"), "worktree\n");
       const workingTree = await execute({ workingTree: true }, ctx);
       expect(workingTree).toMatchObject({ status: "ok", data: { worktreePath: git(["rev-parse", "--show-toplevel"], repo) } });
+    } finally {
+      if (previousPath === undefined) delete process.env.PATH;
+      else process.env.PATH = previousPath;
+    }
+  });
+
+  test("review setup rollback removes its own clean checkout without a global prune", async () => {
+    const { ctx, repo, commit } = setupRepo();
+    const target = path.join(repo, ".worktrees", "clean-rollback");
+    mkdirSync(path.join(repo, ".worktrees"), { recursive: true });
+    // see packages/commands/src/families/process.ts (setupReviewWorktree) - a pre-existing file at the snapshot
+    // path makes the snapshot write fail after the checkout exists, which is the rollback this test observes.
+    writeFileSync(path.join(repo, ".worktrees", ".clean-rollback.prreview.diff"), "unowned\n");
+    const calls: string[][] = [];
+    ctx.effects.spawn = async (request) => {
+      calls.push([...request.argv]);
+      return spawnProcess(request);
+    };
+    const result = await definition("pr-review.worktree-setup").execute({ commit, targetPath: target }, ctx);
+    expect(result.status).toBe("refused");
+    expect(result.code).not.toBe("prreview.setup.rollback-incomplete");
+    expect(existsSync(target)).toBe(false);
+    expect(git(["worktree", "list", "--porcelain"], repo)).not.toContain(target);
+    expect(calls.some((argv) => argv.includes("prune"))).toBe(false);
+    expect(calls.some((argv) => argv.includes("-D"))).toBe(false);
+  });
+
+  test("review setup rollback retains a dirty checkout with an exact recovery", async () => {
+    const { ctx, repo, commit } = setupRepo();
+    const target = path.join(repo, ".worktrees", "dirty-rollback");
+    mkdirSync(path.join(repo, ".worktrees"), { recursive: true });
+    writeFileSync(path.join(repo, ".worktrees", ".dirty-rollback.prreview.diff"), "unowned\n");
+    const calls: string[][] = [];
+    ctx.effects.spawn = async (request) => {
+      const reply = await spawnProcess(request);
+      calls.push([...request.argv]);
+      if (request.argv[0] === "git" && request.argv[1] === "worktree" && request.argv[2] === "add" && reply.exitCode === 0) {
+        writeFileSync(path.join(target, "scratch.txt"), "scratch\n");
+      }
+      return reply;
+    };
+    const result = await definition("pr-review.worktree-setup").execute({ commit, targetPath: target }, ctx);
+    expect(result).toMatchObject({ status: "refused", code: "prreview.setup.rollback-incomplete", exitCode: 1 });
+    expect(result.message).toContain("was retained because it has uncommitted changes");
+    expect(result.message).toContain("scratch.txt");
+    expect(result.message).toContain("mstar pr-review worktree-setup --path <worktree-path> --branch <branch>");
+    expect(existsSync(target)).toBe(true);
+    expect(readFileSync(path.join(target, "scratch.txt"), "utf8")).toBe("scratch\n");
+    expect(calls.some((argv) => argv.includes("prune"))).toBe(false);
+    expect(calls.some((argv) => argv.includes("-D"))).toBe(false);
+  });
+
+  test("review setup rollback retains a checkout whose head moved", async () => {
+    const { ctx, repo, commit } = setupRepo();
+    const target = path.join(repo, ".worktrees", "moved-rollback");
+    mkdirSync(path.join(repo, ".worktrees"), { recursive: true });
+    writeFileSync(path.join(repo, ".worktrees", ".moved-rollback.prreview.diff"), "unowned\n");
+    ctx.effects.spawn = async (request) => {
+      const reply = await spawnProcess(request);
+      // see packages/commands/src/families/process.ts (rollbackReviewCheckout) - the move lands after setup
+      // recorded the created head, so the rollback must see a checkout that no longer sits at its identity.
+      if (request.argv[0] === "git" && request.argv[1] === "log") {
+        execFileSync("git", ["-c", "user.name=Moved Fixture", "-c", "user.email=moved@example.invalid", "commit", "-q", "--allow-empty", "-m", "moved"], { cwd: target });
+      }
+      return reply;
+    };
+    const result = await definition("pr-review.worktree-setup").execute({ commit, targetPath: target }, ctx);
+    expect(result).toMatchObject({ status: "refused", code: "prreview.setup.rollback-incomplete" });
+    expect(result.message).toContain("no longer sits at the head and branch this setup created");
+    const movedHead = git(["rev-parse", "HEAD"], target);
+    expect(result.message).toContain(movedHead);
+    expect(existsSync(target)).toBe(true);
+  });
+
+  test("review setup rollback keeps the review branch it created in PR mode", async () => {
+    const { ctx, repo } = setupRepo();
+    const previousPath = process.env.PATH;
+    const bin = path.join(ctx.cwd, "bin");
+    mkdirSync(bin, { recursive: true });
+    const gh = path.join(bin, "gh");
+    writeFileSync(gh, "#!/bin/sh\nprintf 'main\\n'\n");
+    execFileSync("chmod", ["+x", gh]);
+    process.env.PATH = `${bin}:${previousPath ?? ""}`;
+    const target = path.join(repo, ".worktrees", "pr-rollback");
+    mkdirSync(path.join(repo, ".worktrees"), { recursive: true });
+    writeFileSync(path.join(repo, ".worktrees", ".pr-rollback.prreview.diff"), "unowned\n");
+    try {
+      const before = git(["for-each-ref", "--format=%(refname:short)", "refs/heads"], repo).split(/\r?\n/).filter(Boolean);
+      const result = await definition("pr-review.worktree-setup").execute({ pr: "42", targetPath: target }, ctx);
+      expect(result).toMatchObject({ status: "refused", code: "prreview.setup.rollback-incomplete" });
+      const after = git(["for-each-ref", "--format=%(refname:short)", "refs/heads"], repo).split(/\r?\n/).filter(Boolean);
+      const created = after.filter((branch) => !before.includes(branch));
+      expect(created).toHaveLength(1);
+      expect(result.message).toContain(`the review branch ${created[0]} this setup created was kept`);
+      expect(result.message).toContain(`git -C ${realpathSync(repo)} branch -D ${created[0]}`);
     } finally {
       if (previousPath === undefined) delete process.env.PATH;
       else process.env.PATH = previousPath;
