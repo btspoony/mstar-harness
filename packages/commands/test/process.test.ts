@@ -1366,10 +1366,9 @@ describe("process command family", () => {
     expect(restoreAt, note!).toBeGreaterThanOrEqual(0);
     expect(retryAt, note!).toBeGreaterThan(restoreAt);
     expect(discardAt, note!).toBeGreaterThan(retryAt);
-    expect(note!).toContain("no workflow claims it");
-    expect(note!).toContain("restore the recorded tuple or establish another owner before discarding");
-    expect(note!).not.toContain("post-discard owner is workflow");
-    expect(note!.slice(discardAt), note!).not.toContain("mstar worktree cleanup");
+    expect(note!).toContain("its terminal execution rows are housekeeping, not a way to reclaim this checkout");
+    expect(note!).toContain("discard them only while another current owner already holds it");
+    expect(note!).toContain("select the workflow whose current claims cover its path for any cleanup after that, never the discarded one");
 
     // see packages/commands/src/families/workflow.impl.ts (workflow.reopen) — the note's claim that reopen is unavailable
     // is proven against the engine's refusal, not asserted from the prose alone.
@@ -1391,6 +1390,7 @@ describe("process command family", () => {
     // see packages/commands/src/families/process.ts (cleanupOwner) — one claimant is the owner whatever its lifecycle,
     // so a stopped sibling's delivery claim still attributes the path.
     const { ctx, checkout, harness, storeContext } = await operationCheckoutFixture({ moved: true, completed: true });
+    const checkoutRef = realpathSync(checkout);
     await seedSiblingWorkflow(storeContext, "wf-other", "iteration", {
       delivery_kind: "development",
       branch: { base: "main", target: "main" },
@@ -1403,13 +1403,20 @@ describe("process command family", () => {
     const note = notes.find((candidate) => candidate.includes("moved since workflow wf-op released it"));
     expect(note, notes.join(" || ")).toBeDefined();
     expect(note!).toContain("its terminal execution rows are housekeeping");
-    expect(note!).toContain(`post-discard owner is workflow ${q("wf-other")}`);
-    expect(note!).not.toContain("no unambiguous owner remains");
+    expect(note!).toContain("discard them only while another current owner already holds it");
+    // see packages/commands/src/families/process.ts (cleanupClaims) — the note names no owner, so its generic guidance is
+    // proven by the workflow whose delivery claim covers the path removing the checkout once the holder is discarded.
+    const discarded = await definition("workflow.discard").execute({ workflow: "wf-op", reason: "discard the completed holder", harness } as never, { ...ctx, sessionId: "coordinator-op" });
+    expect(discarded.status, JSON.stringify(discarded)).toBe("ok");
+    const after = await definition("worktree.cleanup").execute({ workflow: "wf-other", harness, apply: true }, ctx);
+    expect(after.status, JSON.stringify(after)).toBe("ok");
+    expect(cleanupRows(after.data)).toContainEqual(expect.objectContaining({ kind: "worktree", ref: checkoutRef, verdict: "remove", reason: "cleanup.remove.merged" }));
+    expect(existsSync(checkout)).toBe(false);
   });
 
-  test("cleanup's completed-holder note advises on a single workflow's multiple claims", async () => {
+  test("cleanup's completed-holder note leaves a workflow's multiple claims to the cleanup refusal", async () => {
     // see packages/commands/src/families/process.ts (cleanupOwner) — two finished rows of one running workflow claim the
-    // same checkout, so ownership cannot resolve and the note must name the workflow and the refusal the operator faces.
+    // same checkout, so ownership cannot resolve and the note points at the workflow's own claims instead of naming an owner.
     const { ctx, checkout, harness, storeContext } = await operationCheckoutFixture({ moved: true, completed: true });
     const checkoutRef = realpathSync(checkout);
     await seedSiblingWorkflow(storeContext, "wf-other", "iteration", {
@@ -1425,17 +1432,8 @@ describe("process command family", () => {
     const notes = cleanupNotes(dry.data);
     const note = notes.find((candidate) => candidate.includes("moved since workflow wf-op released it"));
     expect(note, notes.join(" || ")).toBeDefined();
-    expect(note!).toContain("its terminal execution rows are housekeeping");
-    expect(note!).toContain(`workflow ${q("wf-other")} is the only remaining claimant`);
-    expect(note!).toContain("may be refused as foreign or ambiguous");
-    expect(note!).toContain("housekeeping only after ownership is unambiguous");
-    expect(note!).toContain(`mstar worktree cleanup --workflow ${q("wf-other")}`);
-    expect(note!).toContain("this note cannot prescribe a release for claims it does not own");
-    expect(note!).toContain("supported release path");
-    expect(note!).not.toContain("release or consolidate");
-    expect(note!).not.toContain("post-discard owner is workflow");
-    expect(note!).not.toContain("no workflow claims it");
-    expect(note!).not.toContain("still claim it");
+    expect(note!).toContain("its terminal execution rows are housekeeping, not a way to reclaim this checkout");
+    expect(note!).toContain("discard them only while another current owner already holds it");
     // see packages/commands/src/families/process.ts (changedCheckoutSequence) — the supported restore and the retry that
     // runs while the holder still exists lead; discard is optional housekeeping named after both.
     const restoreAt = note!.indexOf(`git -C ${q(checkoutRef)} checkout --detach`);
@@ -1454,9 +1452,9 @@ describe("process command family", () => {
     expect(existsSync(checkout)).toBe(true);
   });
 
-  test("cleanup selects the completed-holder note's named owner for its single claim", async () => {
-    // see packages/commands/src/families/process.ts (cleanupOwner) — one claimant pair resolves the post-discard owner the
-    // note names, so the same command removes the checkout when that owner is selected.
+  test("cleanup removes the completed holder's checkout once another workflow's claims cover it", async () => {
+    // see packages/commands/src/families/process.ts (cleanupClaims) — the note names no post-discard owner, so the
+    // guidance is proven by the workflow whose claim covers the path removing the checkout after the holder is discarded.
     const { ctx, checkout, harness, storeContext } = await operationCheckoutFixture({ moved: true, completed: true });
     const checkoutRef = realpathSync(checkout);
     await seedSiblingWorkflow(storeContext, "wf-other", "iteration", {
@@ -1469,7 +1467,7 @@ describe("process command family", () => {
     const notes = cleanupNotes(dry.data);
     const note = notes.find((candidate) => candidate.includes("moved since workflow wf-op released it"));
     expect(note, notes.join(" || ")).toBeDefined();
-    expect(note!).toContain(`post-discard owner is workflow ${q("wf-other")}`);
+    expect(note!).toContain("select the workflow whose current claims cover its path for any cleanup after that, never the discarded one");
     const discarded = await definition("workflow.discard").execute({ workflow: "wf-op", reason: "discard the completed holder", harness } as never, { ...ctx, sessionId: "coordinator-op" });
     expect(discarded.status, JSON.stringify(discarded)).toBe("ok");
     const after = await definition("worktree.cleanup").execute({ workflow: "wf-other", harness, apply: true }, ctx);
@@ -1478,9 +1476,9 @@ describe("process command family", () => {
     expect(existsSync(checkout)).toBe(false);
   });
 
-  test("cleanup's completed-holder note names live claimants instead of a single owner", async () => {
+  test("cleanup's completed-holder note leaves contested ownership to cleanup's own refusal", async () => {
     // see packages/commands/src/families/process.ts (cleanupOwner) — two running workflows on the same checkout resolve
-    // to nobody, and that contested state needs the release the operator can perform rather than an owner instruction.
+    // to nobody, and the note neither names a claimant nor promises the shape of the refusal.
     const { ctx, checkout, harness, head, storeContext } = await operationCheckoutFixture({ moved: true, completed: true });
     for (const workflowId of ["wf-live-a", "wf-live-b"]) {
       await seedPriorOwner(storeContext, { workflowId, status: "running", path: checkout, head, state: "released", recordedAt: "2026-09-27T01:00:00.000Z" });
@@ -1491,12 +1489,16 @@ describe("process command family", () => {
     const note = notes.find((candidate) => candidate.includes("moved since workflow wf-op released it"));
     expect(note, notes.join(" || ")).toBeDefined();
     expect(note!).toContain("its terminal execution rows are housekeeping");
-    expect(note!).toContain("cleanup refuses ambiguous ownership until one of them releases its claim");
-    expect(note!).toContain(q("wf-live-a"));
-    expect(note!).toContain(q("wf-live-b"));
-    expect(note!).not.toContain("post-discard owner is workflow");
-    expect(note!).not.toContain("no unambiguous owner remains");
-    expect(note!).not.toContain("establish another owner");
+    expect(note!).toContain("discard them only while another current owner already holds it");
+    // see packages/commands/src/families/process.ts (cleanupClaims) — the contested path is decided by cleanup's own
+    // ownership rule, so the same refusal is asserted against the store rather than predicted by the note.
+    const checkoutRef = realpathSync(checkout);
+    const discarded = await definition("workflow.discard").execute({ workflow: "wf-op", reason: "discard the completed holder", harness } as never, { ...ctx, sessionId: "coordinator-op" });
+    expect(discarded.status, JSON.stringify(discarded)).toBe("ok");
+    const after = await definition("worktree.cleanup").execute({ workflow: "wf-live-a", harness, apply: true }, ctx);
+    expect(after.status, JSON.stringify(after)).toBe("ok");
+    expect(cleanupRows(after.data)).toContainEqual(expect.objectContaining({ kind: "worktree", ref: checkoutRef, verdict: "refuse", reason: "cleanup.refuse.operation-changed" }));
+    expect(existsSync(checkout)).toBe(true);
   });
 
   test("cleanup names a completed sibling owner and removes the checkout after discard", async () => {
@@ -1515,8 +1517,7 @@ describe("process command family", () => {
     const note = notes.find((candidate) => candidate.includes("moved since workflow wf-op released it"));
     expect(note, notes.join(" || ")).toBeDefined();
     expect(note!).toContain("its terminal execution rows are housekeeping");
-    expect(note!).toContain(`post-discard owner is workflow ${q("wf-closed")}`);
-    expect(note!).not.toContain("no unambiguous owner remains");
+    expect(note!).toContain("select the workflow whose current claims cover its path for any cleanup after that, never the discarded one");
     const recover = { ...ctx, sessionId: "coordinator-op" };
     const discarded = await definition("workflow.discard").execute({ workflow: "wf-op", reason: "discard the completed holder", harness } as never, recover);
     expect(discarded.status, JSON.stringify(discarded)).toBe("ok");
@@ -1533,7 +1534,7 @@ describe("process command family", () => {
     const notes = cleanupNotes(dry.data);
     const note = notes.find((candidate) => candidate.includes("moved since workflow wf-op released it"));
     expect(note, notes.join(" || ")).toBeDefined();
-    expect(note!).toContain(`post-discard owner is workflow ${q("wf-prior")}`);
+    expect(note!).toContain("never the discarded one");
     const discarded = await definition("workflow.discard").execute({ workflow: "wf-op", reason: "discard the completed holder", harness } as never, { ...ctx, sessionId: "coordinator-op" });
     expect(discarded.status, JSON.stringify(discarded)).toBe("ok");
     const after = await definition("worktree.cleanup").execute({ workflow: "wf-prior", harness }, ctx);
@@ -1541,9 +1542,9 @@ describe("process command family", () => {
     expect(cleanupRows(after.data)).toContainEqual(expect.objectContaining({ kind: "worktree", ref: checkoutRef, verdict: "refuse", reason: "cleanup.refuse.operation-changed" }));
   });
 
-  test("cleanup names a stopped single claimant and removes the checkout after discard", async () => {
-    // see packages/commands/src/families/process.ts (cleanupOwner) — one workflow claiming the path is the post-discard
-    // owner however its lifecycle closed, so the note names it and the same command selects it once the holder is gone.
+  test("cleanup does not treat a closed lifecycle's protective-only row as authority to remove the checkout", async () => {
+    // see packages/commands/src/families/process.ts (cleanupClaims) — a terminal lifecycle cannot release its protective
+    // row through any supported verb, so the row protects the checkout without authorizing its deletion.
     const { ctx, checkout, harness, storeContext } = await operationCheckoutFixture({ moved: true, completed: true });
     const checkoutRef = realpathSync(checkout);
     await seedSiblingWorkflow(storeContext, "wf-frozen", "plan", {
@@ -1556,15 +1557,18 @@ describe("process command family", () => {
     const note = notes.find((candidate) => candidate.includes("moved since workflow wf-op released it"));
     expect(note, notes.join(" || ")).toBeDefined();
     expect(note!).toContain("its terminal execution rows are housekeeping");
-    expect(note!).toContain(`post-discard owner is workflow ${q("wf-frozen")}`);
-    expect(note!).not.toContain("no workflow claims it");
-    expect(note!).not.toContain("only remaining claimant");
+    expect(note!).toContain("never the discarded one");
+    // see packages/commands/src/families/process.ts (operationReleaseSequence) — the note names no post-discard owner, so
+    // the frozen row is not offered as a reclamation route.
+    expect(note!).not.toContain(q("wf-frozen"));
     const discarded = await definition("workflow.discard").execute({ workflow: "wf-op", reason: "discard the completed holder", harness } as never, { ...ctx, sessionId: "coordinator-op" });
     expect(discarded.status, JSON.stringify(discarded)).toBe("ok");
+    // see packages/commands/src/families/process.ts (cleanupWorktrees) — a terminal protective row earns no ownership and
+    // no decision, so selecting that workflow retains the checkout instead of removing it.
     const after = await definition("worktree.cleanup").execute({ workflow: "wf-frozen", harness, apply: true }, ctx);
     expect(after.status, JSON.stringify(after)).toBe("ok");
-    expect(cleanupRows(after.data)).toContainEqual(expect.objectContaining({ kind: "worktree", ref: checkoutRef, verdict: "remove", reason: "cleanup.remove.merged" }));
-    expect(existsSync(checkout)).toBe(false);
+    expect(cleanupRows(after.data)).not.toContainEqual(expect.objectContaining({ kind: "worktree", ref: checkoutRef, verdict: "remove" }));
+    expect(existsSync(checkout)).toBe(true);
   });
 
   test("cleanup names a completed changed holder's named-branch recovery", async () => {
@@ -1916,19 +1920,20 @@ describe("process command family", () => {
     expect(existsSync(checkout)).toBe(false);
   });
 
-  test("cleanup attributes a closed lifecycle's protection without naming a recovery or the retained cause", async () => {
-    // see packages/engine/src/domains/workflow/cleanup.ts (CleanupOperationClaims) — a closed lifecycle cannot revise the
-    // record, so the claim retains nothing; the ambiguous owner is rule 5's refusal and the unproven tip is not its cause.
+  test("cleanup attributes a closed lifecycle's protection and retains the unreferenced tip", async () => {
+    // see packages/commands/src/families/process.ts (cleanupClaims) — a closed lifecycle cannot revise the row, so the
+    // protection neither retains the checkout nor authorizes its deletion; the released operation record owns it and the
+    // unproven tip is the retained cause.
     const { ctx, checkout, harness } = await operationCheckoutFixture({ protective: true, stopped: true, unreferenced: true });
     const checkoutRef = realpathSync(checkout);
     const dry = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness }, ctx);
     expect(dry.status, JSON.stringify(dry)).toBe("ok");
     const dryRows = (dry.data as { decisions: { kind: string; verdict: string; ref: string; reason: string }[] }).decisions;
-    expect(dryRows).toContainEqual(expect.objectContaining({ kind: "worktree", ref: checkoutRef, verdict: "refuse", reason: "cleanup.refuse.foreign-worktree" }));
+    expect(dryRows).toContainEqual(expect.objectContaining({ kind: "worktree", ref: checkoutRef, verdict: "refuse", reason: "cleanup.refuse.unreferenced-commit" }));
     const notes = ((dry.data as { probeNotes?: unknown }).probeNotes as unknown[]).filter((note): note is string => typeof note === "string");
     expect(notes.some((note) => note.includes("cleanup_protective_worktree_paths") && note.includes("plan plan-op of workflow wf-op") && note.includes("closed"))).toBe(true);
     expect(notes.some((note) => note.includes("--unprotect-worktree-path"))).toBe(false);
-    expect(notes.some((note) => note.includes("no surviving ref contains"))).toBe(false);
+    expect(notes.some((note) => note.includes("no surviving ref contains"))).toBe(true);
     expect(existsSync(checkout)).toBe(true);
   });
 
