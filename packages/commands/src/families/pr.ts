@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
-import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
+import type { CommandDefinition, CommandEnvelope } from "../types.js";
 
 export {
   registerMergeGateProvider,

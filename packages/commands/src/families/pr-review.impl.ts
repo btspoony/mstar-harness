@@ -4,15 +4,13 @@ import { resolveReviewDir } from "@mstar-harness/engine/kernel";
 import { computePrTally, planReviewPost, prReviewReportPath, prReviewSeatPrompt, prReviewSizing, resolvePrReviewSettlement, resolvePrReviewTier, PR_REVIEW_NUDGE_CADENCE, PR_REVIEW_TIER_BUDGETS, validatePrReviewReport, MERGE_CLASSES } from "@mstar-harness/engine/review-qc";
 import type { MergeClass, PrReportTarget, ReviewPostPlan } from "@mstar-harness/engine/review-qc";
 import { randomUUID } from "node:crypto";
-import { z } from "zod";
 import { resolveCliPath } from "../host-health.js";
-import { commandEnvelopeSchema } from "../envelope.js";
 import { refusalEnvelope, type RefusalDiagnostic } from "../envelope.js";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 import { registeredReviewPublisherIds, reviewPublisherFor, type ReviewPostFailure } from "./pr.js";
 import { launchDirectoryRefusal, launchDirectoryDiagnostics } from "./launch-workspace.js";
 import { decodeInputDiagnostics } from "../input-diagnostics.js";
-import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
+import type { CommandEnvelope, InvocationContext } from "../types.js";
 
 import { ensurePrDefaults } from "./pr.impl.js";
 
