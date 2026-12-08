@@ -1,17 +1,18 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 // see packages/cli/src/command-adapter.ts (loadWorkflowDecoder) — the decoder is
 // reached lazily, so its failure is proved in a child runner: the mock that
 // replaces the workflow subpath must not leak into this file's other suites.
-const SRC = import.meta.dir;
-const ADAPTER = path.join(SRC, "command-adapter.ts");
+const ADAPTER = path.join(import.meta.dir, "command-adapter.ts");
+const PACKAGE = path.join(import.meta.dir, "..");
 
 test("an unavailable decoder propagates instead of opening the identity scope gate", () => {
-  const dir = mkdtempSync(path.join(SRC, ".scope-load-"));
+  const dir = mkdtempSync(path.join(tmpdir(), "mstar-scope-load-"));
   try {
-    const child = path.join(dir, "child.test.ts");
+    const child = path.join(dir, "scope-load-child.ts");
     writeFileSync(child, `
       import { expect, mock, test } from "bun:test";
       mock.module("@mstar-harness/engine/workflow", () => ({
@@ -23,7 +24,7 @@ test("an unavailable decoder propagates instead of opening the identity scope ga
           .rejects.toThrow("workflow decoder unavailable");
       });
     `);
-    const result = Bun.spawnSync([process.execPath, "test", child], { cwd: SRC, stdout: "pipe", stderr: "pipe" });
+    const result = Bun.spawnSync([process.execPath, "test", child], { cwd: PACKAGE, stdout: "pipe", stderr: "pipe" });
     const output = `${new TextDecoder().decode(result.stdout)}${new TextDecoder().decode(result.stderr)}`;
     expect(output).toContain("1 pass");
     expect(result.exitCode).toBe(0);
