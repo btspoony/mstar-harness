@@ -118,8 +118,8 @@ describe("enum values, ids, paths and timestamps stay literal", () => {
     const COUNTER_LABELS = new Set([
       "projectDetail.milestones.countLabels.open",
       "projectDetail.milestones.countLabels.resolved",
-      // The prototype's runtime plan table heads its completion column with the status
-      // word itself: `Done`, not `Completed`.
+      // see packages/ui/design-system/prototype.html (`f.done`): the completion column
+      // heads with the status word itself, `Done`, not `Completed`.
       "runtime.planColumns.done",
     ]);
     for (const [locale, tree] of [["en", enLeaves], ["zh", zhLeaves]] as const) {

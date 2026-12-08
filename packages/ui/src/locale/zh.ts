@@ -83,7 +83,6 @@ export const zh: Copy = {
       `${scope} · ${open} 项未关闭${clock === null ? "" : ` · ${clock}`}`,
     pageTitle: "总览",
     projectsHeading: "项目",
-    /** 如实标注范围：本读取的 projects 成员按读取通道限定，并非完整目录。 */
     projectsMeta: (total) =>
       `${total} 个项目 · 本次读取的协作范围`,
     projectsTruncated: (shown, total) => `显示 ${shown} / ${total} 个项目`,
@@ -172,7 +171,6 @@ export const zh: Copy = {
     typeLabel: "类型",
     openWorkflow: "打开工作流",
     branchBase: "基线",
-    /** DTO 的 `branch.source` 是交付/工作分支，中锚点据此命名，绝不称为“来源分支”。 */
     branchWork: "工作分支",
     branchTarget: "目标",
     planColumns: { plan: "计划", status: "状态", progress: "进度", done: "完成" },

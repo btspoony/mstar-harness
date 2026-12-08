@@ -131,7 +131,6 @@ const FLOW: OverviewDTO["issueFlow"] = {
   },
 };
 
-/** One project list item, as the collaboration read's `projects` member carries it. */
 const projectItem = (over: Partial<{ projectId: string; title: string; description: string | null; lifecycle: string; openIssues: number }> = {}) => ({
   projectId: over.projectId ?? "engine",
   project: {
@@ -293,17 +292,12 @@ describe("Overview — what it shows, in the IA §3.1 order", () => {
   test("the projects panel: heading, honest scope meta, one identity row per project", () => {
     expect(html).toContain('id="ms-overview-projects"');
     expect(html).toContain(">Projects</h2>");
-    // The meta states the total WITH the scope, so a remote lane's scoped rows are
-    // never presented as the full catalogue (`/api/projects` is that list).
     expect(html).toContain("1 project \u00b7 this read&#x27;s collaboration scope");
     expect(html).toContain('data-ms-overview-project="engine"');
     expect(html).toContain("Engine");
   });
 
   test("a project row carries its lifecycle dot, description and open count", () => {
-    // The row is the shared `ProjectListRow`: the lifecycle rides the dot's accessible
-    // name, the description fills the row's flexible seat, and the count is the screen's
-    // own wording over the row's number.
     expect(html).toContain('class="dot tone-neutral" role="img" aria-label="active"');
     expect(html).toContain('class="rm-project-desc trunc" title="the engine"');
     expect(html).toContain('class="mono t-12">4 open</span>');
@@ -327,9 +321,9 @@ describe("Overview — what it shows, in the IA §3.1 order", () => {
   });
 
   test("the project link appears only when the host can honour it", () => {
-    // Without a destination the row states no affordance at all: no link role, no
-    // arrow, and the `is-static` marker that drops the pointer cursor and hover wash
-    // `.rm-project-row` would otherwise carry (`product.css`).
+    // No destination means no affordance at all — see
+    // packages/ui/src/components/ProjectListRow.tsx: no link role, no arrow, and the
+    // `is-static` marker that drops the pointer cursor and hover wash.
     expect(html).not.toContain('role="link"');
     expect(html).toContain("rm-project-row is-static");
     expect(html).not.toContain('aria-hidden="true">→</span>');
@@ -663,7 +657,7 @@ describe("Overview — the four absence arms, and the short-container order", ()
   test("a degraded member leaves its neighbours rendered (per-member, not per-page)", () => {
     const page = overview({ residuals: { state: "unavailable", reason: "read failed" } });
     expect(page).toContain('data-ms-absence="unavailable"');
-    expect(page).toContain("Engine"); // the projects panel is still there
+    expect(page).toContain("Engine");
     expect(page).toContain("Milestone 0");
   });
 

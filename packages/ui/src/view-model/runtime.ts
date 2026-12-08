@@ -38,15 +38,8 @@ export type RuntimePlanRow = {
   planId: string;
   status: string | null;
   statusTone: Tone;
-  /**
-   * `3/6` when the store's own progress note IS a fraction, else null. The note
-   * is free text, so a fraction is the one case where a done/total pair is
-   * really there to draw; nothing is invented from `status`.
-   */
   progress: { done: number; total: number } | null;
-  /** The store's note when it is not a fraction: the fact, not a substitute. */
   progressNote: string | null;
-  /** The done timestamp, month-day as the prototype prints it (`10-19`). */
   doneAt: string | null;
 };
 
@@ -57,35 +50,23 @@ export type RuntimeWorkflowRow = {
   status: string;
   statusTone: Tone;
   phase: string | null;
-  /** Done plans over all plans, from the plan rows' own status. */
   plansDone: number;
   plansTotal: number;
   branch: RuntimeBranch;
-  /** Every plan the DTO carries, in the store's order. */
   plans: readonly RuntimePlanRow[];
 };
 
 /** The runtime view model. */
 export type RuntimeModel = {
   workflows: Resolved<readonly RuntimeWorkflowRow[]>;
-  /** The store's unpaged graph size — never the page length. */
   total: number;
-  /**
-   * How many rows this page carries. `total > shown` is `truncated`; a page past
-   * the end is `shown: 0` with the same disclosure, never an `empty` claim about
-   * the graph.
-   */
   shown: number;
   truncated: boolean;
-  /** Terminal workflows the active registry does not carry — the screen's footer. */
   terminalUnregistered: number;
-  /** Terminal workflows adopted into the registry — the screen's footer. */
   terminalAdopted: number;
-  /** When this read happened, from the envelope's projection clock; `""` if absent. */
   checkedAt: string;
 };
 
-/** `3/6` from a progress note that is exactly that; `null` for prose or nonsense. */
 function planStepProgress(note: string | null): { done: number; total: number } | null {
   const match = note === null ? null : /^(\d{1,4})\/(\d{1,4})$/.exec(note.trim());
   if (match === null) return null;
@@ -94,7 +75,6 @@ function planStepProgress(note: string | null): { done: number; total: number } 
   return total > 0 && done <= total ? { done, total } : null;
 }
 
-/** The prototype's Done cell: month-day, `null` when the store records no usable day. */
 function doneDay(value: string | null): string | null {
   if (value === null) return null;
   const short = formatShortDate(value);
@@ -138,7 +118,6 @@ export function runtimeWorkflowRow(workflow: RuntimeWorkflowDTO): RuntimeWorkflo
 /** A runtime read, typed against the engine's paged DTO. */
 export type RuntimeRead = {
   data: RuntimeDTO;
-  /** The envelope's projection: only its `generation` (unused) and `checkedAt` clock. */
   projection: { generation: number | null; checkedAt?: string };
 };
 
@@ -161,14 +140,9 @@ export function runtimeModel(
     {
       phase,
       whenNull: "empty",
-      // Only a graph with no rows AND no unpaged remainder is empty; a page past
-      // the end is a truncated page, not an idle store.
       isEmpty: (dto) => dto.items.length === 0 && dto.total === 0,
     },
   );
-  // The counts are read defensively: a malformed envelope resolves to
-  // `unavailable` above, and reading `.total` off a missing payload here would
-  // throw inside the renderer instead of showing that arm.
   const total = data?.total ?? 0;
   const shown = data?.items.length ?? 0;
   return {

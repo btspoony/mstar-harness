@@ -1,5 +1,6 @@
 /**
- * The `Runtime` view model: the current execution graph, paged.
+ * see packages/ui/src/view-model/runtime.ts - the `Runtime` view model: the current
+ * execution graph, paged.
  *
  * Two contracts carry the load here. The DTO's `branch.source` is the
  * DELIVERY branch (the engine's `deliveryBranchOf` prefers `branch.work`), so the
@@ -75,8 +76,6 @@ describe("the runtime plan row", () => {
   });
 
   test("a fraction that cannot be drawn stays the note it is, not a bar", () => {
-    // `0/0` and `7/6` are not progress the screen can paint; the store's own
-    // string is kept rather than corrected into something it does not say.
     expect(runtimePlanRow(plan({ progress: "0/0" }))).toMatchObject({ progress: null, progressNote: "0/0" });
     expect(runtimePlanRow(plan({ progress: "7/6" }))).toMatchObject({ progress: null, progressNote: "7/6" });
   });
@@ -128,14 +127,10 @@ describe("the runtime workflow row", () => {
 
   test("the DTO's source anchor is published as the WORK branch", () => {
     const row = runtimeWorkflowRow(workflow({ branch: { base: "main", source: "feat-shared-ui", target: "rc" } }));
-    // The wire name says `source`; the engine publishes the delivery branch
-    // there, so the model's middle anchor is `work`.
     expect(row.branch).toEqual({ base: "main", work: "feat-shared-ui", target: "rc" });
   });
 
   test("the row publishes no execution credential", () => {
-    // The display boundary stated as the fact it is: whatever the DTO grows, what
-    // reaches the renderer carries no token, session, coordinator or lease text.
     const serialized = JSON.stringify(runtimeWorkflowRow(workflow())).toLowerCase();
     for (const credential of ["token", "session", "coordinator", "lease"]) {
       expect(serialized).not.toContain(credential);
@@ -158,8 +153,6 @@ describe("the runtime model", () => {
 
   test("a page past the end is truncated, not an idle store", () => {
     const m = model({ items: [], total: 12 });
-    // Nothing on this page, but the graph is not empty: `empty` would claim the
-    // store holds no execution at all.
     expect(m.workflows.kind).toBe("populated");
     expect(m).toMatchObject({ total: 12, shown: 0, truncated: true });
   });
@@ -178,8 +171,6 @@ describe("the runtime model", () => {
   test("a missing projection reaches the unavailable arm, not a thrown renderer", () => {
     const malformed = { data: runtime() } as unknown as RuntimeRead;
     const m = runtimeModel(malformed);
-    // The payload is intact, so the counts are still the read's; only the row arm
-    // is the failure, and the clock had nowhere to come from.
     expect(m.workflows).toEqual({ kind: "unavailable", reason: "the read envelope carries no projection" });
     expect(m).toMatchObject({ total: 1, shown: 1, truncated: false, checkedAt: "" });
   });

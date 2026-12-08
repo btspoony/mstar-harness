@@ -113,7 +113,6 @@ const milestoneRead = (milestoneCount: number): MilestoneRead => ({
 
 const read = <T>(data: T) => ({ state: "read" as const, data });
 
-/** One project list item, as the collaboration read's `projects` member carries it. */
 const projectItem = (over: Partial<{ projectId: string; title: string; description: string | null; lifecycle: string; openIssues: number }> = {}) => ({
   projectId: over.projectId ?? "engine",
   project: {
@@ -126,11 +125,6 @@ const projectItem = (over: Partial<{ projectId: string; title: string; descripti
   openIssues: over.openIssues ?? 4,
 });
 
-/**
- * The collaboration-only overview read: `projects` replaces the retired
- * `workflows` member. `projectId: null` is the all-project mode the local lane
- * answers (a remote lane scopes `projects` to its collaboration projects).
- */
 const overviewRead = (over: Partial<OverviewDTO> = {}): OverviewDTO => ({
   projectId: null,
   projects: read<ProjectListDTO>({ items: [projectItem()], total: 1 }),
@@ -150,9 +144,6 @@ describe("Overview — the fact set of §8.2", () => {
     expect(model.projects.kind).toBe("populated");
     if (model.projects.kind !== "populated") return;
     expect(model.projects.value).toHaveLength(1);
-    // The facts the panel and the row draw. `openIssues` is the number those surfaces
-    // count; the row's `openIssuesText` is not asserted here because no screen renders
-    // it — each states the count in its own copy family.
     expect(model.projects.value[0]).toMatchObject({
       projectId: "engine",
       title: "Engine",

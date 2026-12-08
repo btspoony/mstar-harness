@@ -33,67 +33,39 @@ import type { RuntimeModel, RuntimePlanRow, RuntimeWorkflowRow } from "../view-m
 /** Every visible string this screen needs. */
 export type RuntimeCopy = {
   pageTitle: string;
-  /** The head's own count: `4 workflows`. */
   totalMeta: (n: number) => string;
-  /** The read's own clock: `read 13:58:04`. */
   readAt: (clock: string) => string;
-  /** The plural form of `plan`, beside the count in a workflow's head. */
   plansLabel: (n: number) => string;
-  /** The workflow header line's type label. */
   typeLabel: string;
-  /** The link into the workflow's own screen. */
   openWorkflow: string;
   branchBase: string;
-  /** The delivery/work branch anchor — NOT a "source" branch. */
   branchWork: string;
   branchTarget: string;
-  /** The plan table's four columns; runtime plans carry no title. */
   planColumns: { plan: string; status: string; progress: string; done: string };
-  /** The plan table's accessible name, since it has no visible caption. */
   planTableCaption: string;
-  /** A plan whose status the store does not record. */
   planStatusAbsent: string;
-  /** A plan whose progress note is empty. */
   planProgressAbsent: string;
-  /** The cell's stand-in for a value the store does not carry. */
   dash: string;
-  /** The disclosure when `total` exceeds the rows shown. */
   truncated: (shown: number, total: number) => string;
-  /** The footer: how many terminal rows the active registry does not carry. */
   registryNote: (terminal: number) => string;
-  /** The footer: how many terminal rows were adopted into the registry. */
   adoptedNote: (adopted: number) => string;
   empty: { labelWord: string; heading: string; body: string; hint: string };
   unavailable: { labelWord: string; heading: string; body: string };
-  /** Used for the `absent` and `not-applicable` arms on this screen. */
   absent: { labelWord: string; heading: string; body: string; pointer: string };
 };
 
 export type RuntimeProps = {
   model: RuntimeModel;
   copy: RuntimeCopy;
-  /**
-   * Open one workflow's own screen. Absent when the host has no such destination,
-   * so the header line omits the link rather than rendering a dead control.
-   */
   onOpenWorkflow?: (id: string) => void;
-  /**
-   * The host's pager, rendered in the footer. Offset/page-size are host state, so
-   * the screen takes the control, not the arithmetic.
-   */
   pager?: ReactNode;
 };
 
-/** The plan table's four columns, in the prototype's order and treatments. */
 function planColumns(copy: RuntimeCopy): DataTableColumn<RuntimePlanRow>[] {
   return [
     {
       key: "plan",
       header: copy.planColumns.plan,
-      // The plan id is the row's identifier and the table's one flexible column: it
-      // declares no width, so it absorbs the slack above the floor and scrolls with
-      // the declared columns below it (`DataTable`'s floor is the declared set plus
-      // this column's measure).
       render: (plan) => (
         <span className="mono">
           <TruncatedText text={plan.planId} />
@@ -117,8 +89,6 @@ function planColumns(copy: RuntimeCopy): DataTableColumn<RuntimePlanRow>[] {
       width: 116,
       render: (plan) =>
         plan.progress === null ? (
-          // The store's note is free text, shown as the fact it is — never turned
-          // into a bar it cannot justify. Truncates with the shared reveal.
           plan.progressNote === null ? (
             <span className="muted">{copy.planProgressAbsent}</span>
           ) : (
@@ -143,10 +113,6 @@ function planColumns(copy: RuntimeCopy): DataTableColumn<RuntimePlanRow>[] {
   ];
 }
 
-/**
- * One runtime workflow: the header line (type chip, phase, open link), the
- * delivery branch chain, and the plan table as the panel's own full-bleed child.
- */
 function RuntimeWorkflowView(props: {
   row: RuntimeWorkflowRow;
   copy: RuntimeCopy;
@@ -217,17 +183,11 @@ function RuntimeWorkflowView(props: {
 
 export function Runtime(props: RuntimeProps) {
   const { model, copy } = props;
-  // The head's count is a summary of the read, so it is stated only when the read
-  // produced a graph or an idle one: "0 workflows" while the read is pending or after
-  // it failed would be a claim about the store, not a summary of this read.
   const counted = model.workflows.kind === "populated" || model.workflows.kind === "empty";
   return (
     <article className="screen" data-ms-screen="runtime">
       <div className="screen-head">
         <h1>{copy.pageTitle}</h1>
-        {/* The prototype states the read's own count and clock under the title. The
-            clock is this read's, omitted when the envelope carried none — a fact about
-            the read even while its rows are still pending. */}
         <div className="screen-meta">
           {counted ? <span data-ms-count="">{copy.totalMeta(model.total)}</span> : null}
           {model.checkedAt === "" ? null : (
@@ -249,7 +209,6 @@ export function Runtime(props: RuntimeProps) {
               onOpenWorkflow={props.onOpenWorkflow}
             />
           ))}
-          {/* The graph is paged, so a page shorter than the store says so. */}
           {model.truncated ? (
             <p data-ms-truncated={model.total}>{copy.truncated(model.shown, model.total)}</p>
           ) : null}

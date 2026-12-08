@@ -27,8 +27,6 @@ describe("P1: choosing Any clears the filter instead of meaning open", () => {
 
 describe("P1: a capped overview member discloses its truncation", () => {
   test("the projects member carries the store's total, not just the page", () => {
-    // The collaboration read's projects member is capped upstream; mapping to rows
-    // dropped `total`, so a truncated list looked complete.
     const data = {
       projectId: null,
       projects: {

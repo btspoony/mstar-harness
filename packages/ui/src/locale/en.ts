@@ -96,12 +96,6 @@ export const en = {
       `${scope} · ${open} open issues${clock === null ? "" : ` · ${clock}`}`,
     pageTitle: "Overview",
     projectsHeading: "Projects",
-    /**
-     * Scoped honestly: the collaboration read's `projects` member is all projects
-     * under a local lane and only the collaboration scope's projects under a remote
-     * one. These rows are not the unscoped catalogue (`/api/projects` is), so the
-     * meta names the scope beside the total.
-     */
     projectsMeta: (total: number) =>
       `${total} ${total === 1 ? "project" : "projects"} · this read's collaboration scope`,
     projectsTruncated: (shown: number, total: number) => `Showing ${shown} of ${total} projects`,

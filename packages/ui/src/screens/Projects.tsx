@@ -78,10 +78,9 @@ export function Projects(props: ProjectsProps) {
           {/* An unclassed div: the prototype wraps the rows in a bare `div`, not a
               `.panel-body`, so the rows keep their own rhythm. */}
           <div data-ms-projects="">
-            {/* The prototype lists projects as rows, not as a table: a dot, the name,
-                the store's id, the description, then the open count and the arrow. The
-                row is the shared `ProjectListRow`, which the overview's collaboration
-                panel draws too, so the two screens cannot disagree about a project. */}
+            {/* see packages/ui/src/components/ProjectListRow.tsx — projects are rows, not
+                a table; this screen and the overview's collaboration panel draw that one
+                component, so the two cannot disagree about a project. */}
             {model.rows.value.map((row) => (
               <ProjectListRow
                 key={row.projectId}

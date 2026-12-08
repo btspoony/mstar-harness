@@ -2,7 +2,8 @@
  * `Overview` — the product's landing page (IA §2, §3.1).
  *
  * Wide (≥ 900px of container) it is the prototype's two columns — `minmax(0, 1.85fr)
- * minmax(0, 1fr)`, `prototype.html:317-318`: the collaboration read's projects and
+ * minmax(0, 1fr)`, `packages/ui/design-system/prototype.html:317-318`: the collaboration
+ * read's projects and
  * the issue trend on the left, residuals and milestones on the right. Narrow it is
  * the sidebar's single run, still in that reading order. One set of sections, two
  * forms.
@@ -52,17 +53,11 @@ export type OverviewCopy = {
   /** `read 13:58:04` — when this read happened. */
   identityRead: (at: string) => string;
 
-  /** The collaboration read's projects panel heading and honest scope descriptor. */
   projectsHeading: string;
-  /** `3 projects · this read's collaboration scope` — never a full-catalogue claim. */
   projectsMeta: (total: number) => string;
-  /** `Showing 1 of 9 projects` — the rows are capped upstream, so a short page says so. */
   projectsTruncated: (shown: number, total: number) => string;
-  /** `N open` beside a project row. */
   projectOpenIssues: (open: number) => string;
-  /** Where a project has no description: the shared row prints this, never a blank cell. */
   noDescription: string;
-  /** A project whose lifecycle the read does not carry. */
   noLifecycle: string;
   /** The trend card's title and the range its head states. */
   trendHeading: string;
@@ -109,23 +104,8 @@ export type OverviewCopy = {
 export type OverviewProps = {
   model: OverviewModel;
   copy: OverviewCopy;
-  /**
-   * The product's identity, for the tail's `.identity-line`. The host supplies it because
-   * only a host knows which package built it and at which version — the shared package has
-   * no manifest of its own, and the prototype's line prints both.
-   */
   identity?: { packageName: string; version: string; harnessDir?: string };
-  /**
-   * The host's own height budget. When it is short, IA §3.1 fixes the drop
-   * order: the milestones panel becomes one summary line. Height is host knowledge,
-   * so it arrives as a prop rather than as a viewport media query the product
-   * layout must not use.
-   */
   compact?: boolean;
-  /**
-   * Open one project's own screen. Absent when the host has no such destination,
-   * so a project row renders without the affordance rather than as a dead control.
-   */
   onOpenProject?: (projectId: string) => void;
   /**
    * Open the issue list filtered to one severity. The prototype's residual rows are
@@ -284,14 +264,12 @@ export function Overview(props: OverviewProps) {
       </div>
 
       <div className="overview-grid">
-        {/* The prototype's wide form is two columns (`prototype.html:317-318`): the
-            projects and their trend left, residuals and milestones right. Below the
-            900px floor the same sections stack in that reading order. */}
+        {/* see packages/ui/design-system/prototype.html:317-318 — the wide form is two
+            columns: the projects and their trend left, residuals and milestones right.
+            Below the 900px floor the same sections stack in that reading order. */}
         <div className="ov-col" data-ms-ov-column="">
-        {/* 1 — the collaboration read's projects. Never dropped, at any height.
-            The member is scoped by the reading lane (local: all projects; remote:
-            the collaboration scope), so the meta states the scope and the total
-            together — these rows are not presented as a full catalogue. */}
+        {/* 1 — the collaboration read's projects; see
+            packages/ui/design-system/prototype.html for the column composition. */}
         <Panel labelledBy="ms-overview-projects">
           <PanelHead
             id="ms-overview-projects"
@@ -318,9 +296,6 @@ export function Overview(props: OverviewProps) {
                   />
                 ))}
               </div>
-              {/* The member is capped upstream, so a truncated set says how many rows
-                  this page carries against the store's total: the head's count alone
-                  would let the list read as all of them. */}
               {model.projects.truncated ? (
                 <p data-ms-truncated={model.projects.total}>
                   {copy.projectsTruncated(model.projects.shown, model.projects.total)}

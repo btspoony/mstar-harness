@@ -1,6 +1,7 @@
 /**
- * One project row, in the prototype's `.rm-project-row` form (`prototype.html`, the
- * project list): lifecycle dot, name, store id, description, open count, arrow.
+ * One project row, in the prototype's `.rm-project-row` form
+ * (`packages/ui/design-system/prototype.html`, the project list): lifecycle dot, name,
+ * store id, description, open count, arrow.
  *
  * The projects list and the overview's collaboration panel both draw a project, so
  * they draw it with one component: two copies of this markup disagree the first time
@@ -23,15 +24,10 @@ import type { ProjectRow } from "../view-model/projects.ts";
 
 export type ProjectListRowProps = {
   row: ProjectRow;
-  /** `N open` in the screen's own words. */
   openIssues: string;
-  /** What to print where the read carries no description. */
   noDescription: string;
-  /** The dot's accessible name when the read carries no lifecycle. */
   noLifecycle: string;
-  /** The caller's own row attribute, e.g. `data-ms-project`. */
   dataAttributes: Record<string, string>;
-  /** Absent when the host has no project destination. */
   onOpen?: () => void;
 };
 
@@ -55,8 +51,6 @@ export function ProjectListRow(props: ProjectListRowProps) {
           }
         : {})}
     >
-      {/* The lifecycle rides the dot's accessible name, never a second visible label
-          beside the name; the word is identifier text and is not translated. */}
       <span
         className={`dot tone-${row.lifecycleTone}`}
         role="img"

@@ -1,6 +1,6 @@
 /**
- * `Runtime`: the facts the execution-graph screen must show, and the ones it
- * must not.
+ * see packages/ui/src/screens/Runtime.tsx - `Runtime`: the facts the execution-graph
+ * screen must show, and the ones it must not.
  *
  * The load-bearing assertions are the branch label (the DTO's `branch.source` is
  * the DELIVERY/work branch, so the middle anchor reads "Work branch" and the
@@ -239,7 +239,6 @@ describe("Runtime — the absence arms", () => {
     expect(html).toContain("the graph holds no execution right now");
     expect(html).toContain("start a plan");
     expect(html).not.toContain("data-ms-runtime-workflow");
-    // An idle graph's zero IS the read's summary, so the count stays beside the title.
     expect(html).toContain('data-ms-count=""');
     expect(html).toContain("0 workflows");
   });
@@ -254,7 +253,6 @@ describe("Runtime — the absence arms", () => {
     const html = page({}, { read: { projection: undefined as unknown as RuntimeRead["projection"] } });
     expect(html).toContain('data-ms-absence="unavailable"');
     expect(html).toContain("the read envelope carries no projection");
-    // A failed read states no count: "0 workflows" would be a claim about the store.
     expect(html).not.toContain("data-ms-count");
     expect(html).not.toContain("0 workflows");
   });
@@ -265,7 +263,6 @@ describe("Runtime — the absence arms", () => {
     expect(html).toContain('data-ms-screen="runtime"');
     expect(html).not.toContain("data-ms-absence");
     expect(html).not.toContain("data-ms-runtime-workflow");
-    // Pending rows are not an idle store: the head states the read's clock, not a count.
     expect(html).not.toContain("data-ms-count");
     expect(html).toContain('data-ms-read-at=""');
     expect(html).not.toContain("0 workflows");
