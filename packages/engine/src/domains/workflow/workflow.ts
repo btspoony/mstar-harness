@@ -43,6 +43,8 @@ import {
   WORKFLOW_DELIVERY_KINDS,
   WORKFLOW_LIFECYCLE_STATUSES,
   WORKFLOW_LIFECYCLE_TYPES,
+  WORKFLOW_OPERATION_CHECKOUT_PURPOSES,
+  WORKFLOW_OPERATION_CHECKOUT_STATES,
   WORKFLOW_SNAPSHOT_FILE,
   WORKFLOW_TERMINAL_STATUSES,
   assertDeliveryRegistrationCoherence,
@@ -78,6 +80,8 @@ export {
   WORKFLOW_DELIVERY_KINDS,
   WORKFLOW_LIFECYCLE_STATUSES,
   WORKFLOW_LIFECYCLE_TYPES,
+  WORKFLOW_OPERATION_CHECKOUT_PURPOSES,
+  WORKFLOW_OPERATION_CHECKOUT_STATES,
   WORKFLOW_SNAPSHOT_FILE,
   WORKFLOW_SNAPSHOT_PAYLOAD_SCHEMA,
   WORKFLOW_TERMINAL_STATUSES,
@@ -132,6 +136,122 @@ function validateWorktreePathValue(violations: ValidationResult[], value: unknow
       ),
     );
   }
+}
+
+const OPERATION_CHECKOUT_KEYS = [
+  "path",
+  "purpose",
+  "state",
+  "head",
+  "branch",
+  "reason",
+  "recorded_at",
+  "released_at",
+] as const;
+
+/** see docs/specs/architecture/store-authority.md - a path may appear once because the path IS the claim a reader trusts. */
+function validateOperationCheckouts(value: unknown): GateResult {
+  const violations: ValidationResult[] = [];
+  if (!Array.isArray(value)) {
+    return {
+      ok: false,
+      violations: [
+        violation(
+          "medium",
+          "workflow.snapshot.invalid-operation-checkouts",
+          "operation_checkouts must be an array of recorded operation checkouts",
+        ),
+      ],
+    };
+  }
+  const seen = new Map<string, string>();
+  value.forEach((entry, index) => {
+    const field = `operation_checkouts[${String(index)}]`;
+    if (!isPlainObject(entry)) {
+      violations.push(violation("medium", "workflow.snapshot.invalid-operation-checkout", `${field} must be an object`));
+      return;
+    }
+    const extra = Object.keys(entry).filter((key) => !(OPERATION_CHECKOUT_KEYS as readonly string[]).includes(key));
+    if (extra.length > 0) {
+      violations.push(
+        violation(
+          "medium",
+          "workflow.snapshot.invalid-operation-checkout",
+          `${field} carries unexpected keys: ${extra.join(", ")} (allowed: ${OPERATION_CHECKOUT_KEYS.join(", ")})`,
+        ),
+      );
+    }
+    if (typeof entry.path !== "string" || entry.path.trim() === "" || !isAbsolute(entry.path)) {
+      violations.push(
+        violation(
+          "medium",
+          "workflow.snapshot.invalid-operation-checkout",
+          `${field}.path must be a non-empty absolute checkout path \u2014 got ${JSON.stringify(entry.path)}`,
+        ),
+      );
+    } else {
+      const canonical = canonicalizeNearestExisting(entry.path);
+      const owner = seen.get(canonical);
+      if (owner !== undefined) {
+        violations.push(
+          violation(
+            "high",
+            "workflow.snapshot.invalid-operation-checkout",
+            `${field}.path resolves to ${canonical}, already claimed by ${owner} \u2014 one physical checkout has one record`,
+          ),
+        );
+      } else {
+        seen.set(canonical, field);
+      }
+    }
+    if (!(WORKFLOW_OPERATION_CHECKOUT_PURPOSES as readonly unknown[]).includes(entry.purpose)) {
+      violations.push(
+        violation(
+          "medium",
+          "workflow.snapshot.invalid-operation-checkout",
+          `${field}.purpose must be one of ${WORKFLOW_OPERATION_CHECKOUT_PURPOSES.join(" | ")} \u2014 got ${JSON.stringify(entry.purpose)}`,
+        ),
+      );
+    }
+    const stateRecorded = (WORKFLOW_OPERATION_CHECKOUT_STATES as readonly unknown[]).includes(entry.state);
+    if (!stateRecorded) {
+      violations.push(
+        violation(
+          "medium",
+          "workflow.snapshot.invalid-operation-checkout",
+          `${field}.state must be one of ${WORKFLOW_OPERATION_CHECKOUT_STATES.join(" | ")} \u2014 got ${JSON.stringify(entry.state)}`,
+        ),
+      );
+    }
+    for (const member of ["head", "reason", "recorded_at"] as const) {
+      if (typeof entry[member] !== "string" || entry[member].trim() === "") {
+        violations.push(
+          violation("medium", "workflow.snapshot.invalid-operation-checkout", `${field}.${member} must be a non-empty string`),
+        );
+      }
+    }
+    if (entry.branch !== null && (typeof entry.branch !== "string" || entry.branch.trim() === "")) {
+      violations.push(
+        violation("medium", "workflow.snapshot.invalid-operation-checkout", `${field}.branch must be a branch name or null (detached)`),
+      );
+    }
+    if (entry.state === "released" && entry.released_at === undefined) {
+      violations.push(
+        violation("high", "workflow.snapshot.invalid-operation-checkout", `${field} is released but carries no released_at`),
+      );
+    }
+    if (entry.state === "active" && entry.released_at !== undefined) {
+      violations.push(
+        violation("high", "workflow.snapshot.invalid-operation-checkout", `${field} is active but carries released_at`),
+      );
+    }
+    if (entry.released_at !== undefined && (typeof entry.released_at !== "string" || entry.released_at.trim() === "")) {
+      violations.push(
+        violation("medium", "workflow.snapshot.invalid-operation-checkout", `${field}.released_at must be a non-empty string`),
+      );
+    }
+  });
+  return { ok: violations.length === 0, violations };
 }
 
 /** see skills/mstar-harness-core/SKILL.md - A full Git object id as the delivery evidence records it: lowercase hex, 40 or 64 characters. */
@@ -416,6 +536,10 @@ export function validateWorkflowSnapshot(doc: unknown): GateResult {
       );
       validateWorktreePathValue(violations, legacyWorktreePath, "control_worktree_path (legacy alias)");
     }
+  }
+
+  if (doc.operation_checkouts !== undefined) {
+    violations.push(...validateOperationCheckouts(doc.operation_checkouts).violations);
   }
 
   if (doc.legacy_metadata !== undefined && !isPlainObject(doc.legacy_metadata)) {

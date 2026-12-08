@@ -5941,3 +5941,338 @@ describe("execution-workflow: iteration layer publication on complete", () => {
     expect(completed.data.plan.status).toBe("Done");
   });
 });
+
+function reviewCheckout(fixture: Fixture, label: string): string {
+  const path = join(fixture.repoRoot, `wt-${label}`);
+  runGit(["worktree", "add", "-q", "-b", `review/${label}`, path], fixture.repoRoot);
+  return realpathSync(path);
+}
+
+function commitInCheckout(path: string, message: string): string {
+  writeText(join(path, "review.txt"), `${message}\n`);
+  runGit(["add", "-A"], path);
+  runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", message], path);
+  return headOf(path);
+}
+
+async function storedCheckout(fixture: Fixture, path: string): Promise<Record<string, unknown> | undefined> {
+  const state = (await readExecutionState(fixture.context)).data.workflows
+    .find((candidate) => candidate.state.id === WORKFLOW_ID)!.state as unknown as Record<string, unknown>;
+  const records = Array.isArray(state.operation_checkouts) ? state.operation_checkouts : [];
+  return records.find((entry): entry is Record<string, unknown> =>
+    typeof entry === "object" && entry !== null && (entry as { path?: unknown }).path === path);
+}
+
+async function plantSiblingClaim(fixture: Fixture, siblingId: string, path: string): Promise<void> {
+  const initialized = await readExecutionState(fixture.context);
+  await createExecutionWorkflow(domainContext(fixture.context, { ...fixture.coordinatorCaller, workflowId: siblingId }), {
+    entry: { id: siblingId, type: "plan", started_at: TS, dir: `workflows/${siblingId}` } as WorkflowEntry,
+    snapshot: {
+      schema_version: 1,
+      id: siblingId,
+      type: "plan",
+      status: "running",
+      started_at: TS,
+      updated_at: TS,
+      phase: "phase-1-prepare",
+      plans: [],
+    } as unknown as WorkflowSnapshot,
+    expected: initialized.token,
+    operationId: `create-${siblingId}`,
+  });
+  withRaw(fixture.context, (db) => {
+    const row = db.prepare("select state_json from execution_workflows where workflow_id = ?").get(siblingId) as { state_json: string };
+    const state = parsedJson(row.state_json);
+    state.operation_checkouts = [{
+      path, purpose: "validation", state: "active", head: headOf(fixture.repoRoot), branch: null,
+      reason: "fixture claim", recorded_at: TS,
+    }];
+    db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(JSON.stringify(state), siblingId);
+  });
+}
+
+describe("execution-workflow: \u00A73 the operation-checkout record", () => {
+  test("a record carries the identity its own Git answers and stays revisable across refresh, release and reactivation", async () => {
+    const fixture = await workflowFixture("checkout-lifecycle");
+    const path = reviewCheckout(fixture, "lifecycle");
+    const firstHead = headOf(path);
+    const before = (await readExecutionState(fixture.context)).data.workflows[0]!.state as unknown as Record<string, unknown>;
+
+    const recorded = await workflowMutation(fixture, "op-checkout-record", {
+      kind: "checkout", path, purpose: "review", reason: "one review checkout",
+    });
+    const recordedState = recorded.data.workflows[0]!.state as unknown as Record<string, unknown>;
+    expect(recordedState.operation_checkouts).toEqual([
+      { path, purpose: "review", state: "active", head: firstHead, branch: "review/lifecycle", reason: "one review checkout", recorded_at: expect.any(String) },
+    ]);
+    expect(identityAnchors(recordedState)).toEqual(identityAnchors(before));
+
+    const advanced = commitInCheckout(path, "review work");
+    const refreshed = await workflowMutation(fixture, "op-checkout-refresh", {
+      kind: "checkout", path, state: "active", reason: "the review advanced",
+    });
+    expect(await storedCheckout(fixture, path)).toMatchObject({
+      purpose: "review", state: "active", head: advanced, branch: "review/lifecycle",
+    });
+    expect((refreshed.data.workflows[0]!.state as unknown as Record<string, unknown>).operation_checkouts).toHaveLength(1);
+
+    const releaseHead = commitInCheckout(path, "last review commit");
+    await workflowMutation(fixture, "op-checkout-release", {
+      kind: "checkout", path, state: "released", reason: "the reviewer stopped",
+    });
+    const released = await storedCheckout(fixture, path);
+    expect(released).toMatchObject({ state: "released", head: releaseHead, branch: "review/lifecycle", reason: "the reviewer stopped" });
+    expect(typeof released!.released_at).toBe("string");
+
+    await workflowMutation(fixture, "op-checkout-reactivate", {
+      kind: "checkout", path, purpose: "review-fix", state: "active", reason: "a fix round reuses the checkout",
+    });
+    const reactivated = await storedCheckout(fixture, path);
+    expect(reactivated).toMatchObject({ purpose: "review-fix", state: "active", head: releaseHead });
+    expect(reactivated!.released_at).toBeUndefined();
+  });
+
+  test("an identical release is idempotent and an identical retry replays its receipt", async () => {
+    const fixture = await workflowFixture("checkout-release-idempotent");
+    const path = reviewCheckout(fixture, "idempotent");
+    const head = headOf(path);
+    await workflowMutation(fixture, "op-checkout-record-2", {
+      kind: "checkout", path, purpose: "validation", reason: "a validation checkout",
+    });
+    await workflowMutation(fixture, "op-checkout-release-2", {
+      kind: "checkout", path, state: "released", reason: "validation finished",
+    });
+    const releasedAt = (await storedCheckout(fixture, path))!.released_at;
+
+    const replayed = await workflowMutation(fixture, "op-checkout-release-2", {
+      kind: "checkout", path, state: "released", reason: "validation finished",
+    });
+    expect(replayed.replayed).toBe(true);
+
+    const again = await workflowMutation(fixture, "op-checkout-release-again", {
+      kind: "checkout", path, state: "released", reason: "validation finished",
+    });
+    expect(again.replayed).toBe(false);
+    expect(await storedCheckout(fixture, path)).toMatchObject({ state: "released", head, released_at: releasedAt });
+  });
+
+  test("a released checkout that moved is refused until it is reactivated with live facts", async () => {
+    const fixture = await workflowFixture("checkout-released-moved");
+    const path = reviewCheckout(fixture, "released-moved");
+    await workflowMutation(fixture, "op-checkout-record-3", {
+      kind: "checkout", path, purpose: "propagation", reason: "a propagation checkout",
+    });
+    await workflowMutation(fixture, "op-checkout-release-3", {
+      kind: "checkout", path, state: "released", reason: "propagation finished",
+    });
+    const releasedHead = (await storedCheckout(fixture, path))!.head;
+    const moved = commitInCheckout(path, "work after the release");
+
+    const refused = await refusalOf(() =>
+      workflowMutation(fixture, "op-checkout-release-moved", {
+        kind: "checkout", path, state: "released", reason: "released again",
+      }),
+    );
+    expect(refused.code).toBe("coordination.invalid-transition");
+    expect(refused.message).toContain("reactivate");
+    expect(await storedCheckout(fixture, path)).toMatchObject({ state: "released", head: releasedHead });
+
+    await workflowMutation(fixture, "op-checkout-reactivate-moved", {
+      kind: "checkout", path, state: "active", reason: "a new operation on the reused path",
+    });
+    expect(await storedCheckout(fixture, path)).toMatchObject({ state: "active", head: moved });
+    await workflowMutation(fixture, "op-checkout-release-moved-2", {
+      kind: "checkout", path, state: "released", reason: "the new operation finished",
+    });
+    expect(await storedCheckout(fixture, path)).toMatchObject({ state: "released", head: moved });
+  });
+
+  test("a first record on a missing path and a release of an unrecorded path are refused with the store untouched", async () => {
+    const fixture = await workflowFixture("checkout-missing");
+    const before = await workflowFootprint(fixture.context);
+    const absent = join(fixture.repoRoot, "wt-never-created");
+
+    const unrecordable = await refusalOf(() =>
+      workflowMutation(fixture, "op-checkout-missing", { kind: "checkout", path: absent, purpose: "review", reason: "no checkout yet" }),
+    );
+    expect(unrecordable.code).toBe("coordination.invalid-transition");
+    expect(unrecordable.message).toContain("does not exist");
+    const unreleasable = await refusalOf(() =>
+      workflowMutation(fixture, "op-checkout-unrecorded-release", { kind: "checkout", path: absent, state: "released", reason: "nothing to release" }),
+    );
+    expect(unreleasable.code).toBe("coordination.invalid-transition");
+    expect(unreleasable.message).toContain("nothing to release");
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+    expect(await storedCheckout(fixture, absent)).toBeUndefined();
+  });
+
+  test("the control checkout, the delivery checkout and a plan row's checkout are never operation checkouts", async () => {
+    const fixture = await workflowFixture("checkout-ownership");
+    const path = reviewCheckout(fixture, "ownership");
+
+    const control = await refusalOf(() =>
+      workflowMutation(fixture, "op-checkout-control", { kind: "checkout", path: fixture.repoRoot, purpose: "review", reason: "the control checkout" }),
+    );
+    expect(control.code).toBe("coordination.invalid-transition");
+    expect(control.message).toContain("control checkout");
+
+    const delivery = await refusalOf(() =>
+      workflowMutation(fixture, "op-checkout-delivery", { kind: "checkout", path: fixture.integrationPath, purpose: "review", reason: "the delivery checkout" }),
+    );
+    expect(delivery.code).toBe("coordination.invalid-transition");
+    expect(delivery.message).toContain("delivery checkout");
+
+    const planCheckout = await refusalOf(() =>
+      workflowMutation(fixture, "op-checkout-plan", { kind: "checkout", path: fixture.planPath, purpose: "review", reason: "a plan checkout" }),
+    );
+    expect(planCheckout.code).toBe("coordination.invalid-transition");
+    expect(planCheckout.message).toContain("own checkout");
+
+    const plain = join(fixture.repoRoot, "plain-dir");
+    mkdirSync(plain, { recursive: true });
+    const notACheckout = await refusalOf(() =>
+      workflowMutation(fixture, "op-checkout-plain", { kind: "checkout", path: plain, purpose: "review", reason: "not a checkout" }),
+    );
+    expect(notACheckout.code).toBe("coordination.invalid-transition");
+
+    expect((await readExecutionState(fixture.context)).data.workflows[0]!.state.operation_checkouts).toBeUndefined();
+    await workflowMutation(fixture, "op-checkout-ownership-ok", { kind: "checkout", path, purpose: "review", reason: "its own checkout" });
+    expect(await storedCheckout(fixture, path)).toMatchObject({ state: "active" });
+  });
+
+  test("another repository's checkout and another workflow's active claim are refused", async () => {
+    const fixture = await workflowFixture("checkout-foreign");
+    const otherRepo = realpathSync(mkdtempSync(join(ROOT, "checkout-other-repo-")));
+    runGit(["init", "-q", "-b", "main"], otherRepo);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"], otherRepo);
+    const foreign = await refusalOf(() =>
+      workflowMutation(fixture, "op-checkout-foreign", { kind: "checkout", path: otherRepo, purpose: "review", reason: "a foreign checkout" }),
+    );
+    expect(foreign.code).toBe("coordination.scope-mismatch");
+
+    const path = reviewCheckout(fixture, "claimed");
+    await plantSiblingClaim(fixture, "wf-sibling", path);
+    const claimed = await refusalOf(() =>
+      workflowMutation(fixture, "op-checkout-claimed", { kind: "checkout", path, purpose: "review", reason: "a claimed checkout" }),
+    );
+    expect(claimed.code).toBe("coordination.invalid-transition");
+    expect(claimed.message).toContain("wf-sibling");
+    expect(await storedCheckout(fixture, path)).toBeUndefined();
+  });
+
+  test("a completed close refuses to orphan an active record and closes once it is released", async () => {
+    const fixture = await workflowFixture("checkout-close");
+    const path = reviewCheckout(fixture, "close");
+    await workflowMutation(fixture, "op-checkout-close-record", {
+      kind: "checkout", path, purpose: "review", reason: "the review checkout",
+    });
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    await workflowMutation(fixture, "op-checkout-close-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
+
+    const refused = await refusalOf(() =>
+      workflowMutation(fixture, "op-checkout-close-blocked", { kind: "lifecycle", status: "completed", reason: "done" }),
+    );
+    expect(refused.code).toBe("coordination.invalid-transition");
+    expect(refused.details.active_checkout_paths).toEqual([path]);
+    expect(refused.message).toContain("mstar workflow checkout");
+    expect((await readExecutionState(fixture.context)).data.workflows[0]!.state.status).toBe("running");
+
+    await workflowMutation(fixture, "op-checkout-close-release", {
+      kind: "checkout", path, state: "released", reason: "the reviewer stopped before the close",
+    });
+    const closed = await workflowMutation(fixture, "op-checkout-close", {
+      kind: "lifecycle", status: "completed", reason: "the delivery was verified",
+    });
+    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+  });
+
+  test("only a checkout's own top level is recorded, and an alias of it converges", async () => {
+    const fixture = await workflowFixture("checkout-top-level");
+    const path = reviewCheckout(fixture, "top-level");
+    const nested = join(path, "docs");
+    mkdirSync(nested, { recursive: true });
+
+    const inside = await refusalOf(() =>
+      workflowMutation(fixture, "op-checkout-nested", { kind: "checkout", path: nested, purpose: "review", reason: "a path inside the checkout" }),
+    );
+    expect(inside.code).toBe("coordination.invalid-transition");
+    expect(inside.message).toContain(path);
+    expect(await storedCheckout(fixture, nested)).toBeUndefined();
+
+    const alias = join(fixture.repoRoot, "wt-top-level-alias");
+    symlinkSync(path, alias);
+    await workflowMutation(fixture, "op-checkout-alias", {
+      kind: "checkout", path: alias, purpose: "review", reason: "the same checkout through an alias",
+    });
+    expect(await storedCheckout(fixture, path)).toMatchObject({ state: "active" });
+  });
+
+  test("a released record outlives a gone directory, while a present non-directory is refused", async () => {
+    const fixture = await workflowFixture("checkout-absence");
+    const path = reviewCheckout(fixture, "absence");
+    const head = headOf(path);
+    await workflowMutation(fixture, "op-checkout-absence-record", {
+      kind: "checkout", path, purpose: "review", reason: "the review checkout",
+    });
+    await workflowMutation(fixture, "op-checkout-absence-release", {
+      kind: "checkout", path, state: "released", reason: "the review stopped",
+    });
+
+    rmSync(path, { recursive: true, force: true });
+    writeText(path, "not a checkout\n");
+    const file = await refusalOf(() =>
+      workflowMutation(fixture, "op-checkout-absence-file", { kind: "checkout", path, state: "released", reason: "released again" }),
+    );
+    expect(file.code).toBe("coordination.invalid-transition");
+    expect(file.message).toContain("not a readable directory");
+    expect(await storedCheckout(fixture, path)).toMatchObject({ state: "released", head });
+
+    rmSync(path, { force: true });
+    await workflowMutation(fixture, "op-checkout-absence-retried", {
+      kind: "checkout", path, state: "released", reason: "released again",
+    });
+    expect(await storedCheckout(fixture, path)).toMatchObject({ state: "released", head, reason: "released again" });
+  });
+
+  test("a branch an unfinished plan claims is never an operation checkout", async () => {
+    const fixture = await workflowFixture("checkout-track");
+    withRaw(fixture.context, (db) => {
+      const row = db
+        .prepare("select state_json from execution_plans where workflow_id = ? and plan_id = ?")
+        .get(WORKFLOW_ID, PLAN_ID) as { state_json: string };
+      const state = parsedJson(row.state_json);
+      const metadata = typeof state.metadata === "object" && state.metadata !== null ? state.metadata : {};
+      state.metadata = { ...metadata, track_branches: ["feature/track-claimed"] };
+      db.prepare("update execution_plans set state_json = ? where workflow_id = ? and plan_id = ?")
+        .run(JSON.stringify(state), WORKFLOW_ID, PLAN_ID);
+    });
+    const path = join(fixture.repoRoot, "wt-track");
+    runGit(["worktree", "add", "-q", "-b", "feature/track-claimed", path], fixture.repoRoot);
+
+    const claimed = await refusalOf(() =>
+      workflowMutation(fixture, "op-checkout-track", { kind: "checkout", path, purpose: "validation", reason: "a claimed track" }),
+    );
+    expect(claimed.code).toBe("coordination.invalid-transition");
+    expect(claimed.message).toContain("feature/track-claimed");
+    expect(claimed.message).toContain(PLAN_ID);
+    expect(claimed.details.protective_paths).toEqual([fixture.planPath]);
+    expect(await storedCheckout(fixture, realpathSync(path))).toBeUndefined();
+  });
+
+  test("a failed or stopped close keeps its record resumable, and the reopened lifecycle releases it", async () => {
+    for (const status of ["failed", "stopped"] as const) {
+      const fixture = await workflowFixture(`checkout-close-${status}`);
+      const path = reviewCheckout(fixture, status);
+      await workflowMutation(fixture, `op-checkout-${status}-record`, {
+        kind: "checkout", path, purpose: "review", reason: "the review checkout",
+      });
+      await workflowMutation(fixture, `op-checkout-${status}-close`, { kind: "lifecycle", status, reason: `the run ${status}` });
+      await reopenWorkflow(fixture, { operationId: `op-checkout-${status}-reopen` });
+      expect(await storedCheckout(fixture, path)).toMatchObject({ state: "active" });
+      await workflowMutation(fixture, `op-checkout-${status}-release`, {
+        kind: "checkout", path, state: "released", reason: "the operation stopped",
+      });
+      expect(await storedCheckout(fixture, path)).toMatchObject({ state: "released" });
+    }
+  });
+});
