@@ -1407,6 +1407,40 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expect(stated).toContain("delivery.txt");
   });
 
+  test("a delivery path whose name carries boundary whitespace is compared exactly", async () => {
+    const fixture = await workflowFixture("merge-aggregate-boundary-space");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    await workflowMutation(fixture, "op-space-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
+    commitDelivery(fixture, "the reviewed slice");
+    const first = squashIntoMain(fixture, "land the reviewed slice");
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "-m", "update from the target", "main"], fixture.planPath);
+    // see packages/engine/src/domains/workflow/coordination.ts (deliveryMergeViolations) — Git does not quote an
+    // ordinary space, so this name is a real path: its boundary whitespace must survive the comparison.
+    const spaced = " delivery.txt ";
+    writeText(join(fixture.planPath, spaced), "the fix-forward slice\n");
+    runGit(["add", "-A"], fixture.planPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "the fix-forward slice"], fixture.planPath);
+    const tip = headOf(fixture.planPath);
+    // see packages/engine/src/domains/workflow/coordination.ts (deliveryMergeViolations) — the last landing is the
+    // target's own work: it is contained in the target and carries none of the delivery's paths.
+    const unrelated = commitMain(fixture, "target-side work");
+    await workflowMutation(fixture, "op-space-commits", {
+      kind: "delivery",
+      delivery: { merge: { commits: [first, unrelated] } },
+    });
+    const before = await workflowFootprint(fixture.context);
+    const refused = await refusalOf(() =>
+      workflowMutation(fixture, "op-space-close", { kind: "lifecycle", status: "completed", reason: "done" }),
+    );
+    expect(refused.code).toBe("coordination.invalid-transition");
+    expect(refused.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
+    const stated = JSON.stringify(refused.details);
+    expect(stated).toContain(
+      `does not carry the delivery's changed paths: ${spaced} differ between it and the delivery tip ${tip}`,
+    );
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+  });
+
   test("a recorded aggregate names every entry that is missing or never landed, in one refusal", async () => {
     const fixture = await workflowFixture("merge-aggregate-unlanded");
     setRowStatus(fixture.context, PLAN_ID, "Done");

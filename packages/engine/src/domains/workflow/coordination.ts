@@ -28,6 +28,7 @@ import {
   gitAncestry,
   gitIsAncestor,
   gitObjectExists,
+  gitOutput,
   gitPatchId,
   gitRead,
 } from "../../kernel/git-probe.js";
@@ -925,6 +926,11 @@ export function shortBranchName(branch: string): string {
   return branch.replace(/^refs\/(heads|remotes\/origin)\//, "");
 }
 
+function nulSeparated(output: Buffer): string[] {
+  const text = output.toString("utf8");
+  return text === "" ? [] : text.split("\0").filter((path) => path !== "");
+}
+
 function deliveryMergeViolations(snapshot: WorkflowSnapshot): ValidationResult[] {
   const workflowId = isNonEmptyString(snapshot.id) ? snapshot.id : "<unknown>";
   const branch = isPlainObject(snapshot.branch) ? snapshot.branch : {};
@@ -1036,15 +1042,18 @@ function deliveryMergeViolations(snapshot: WorkflowSnapshot): ValidationResult[]
       // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the aggregate is per PATH,
       // not per commit: the last landing carries the delivery tip's final content for
       // every path the delivery changed, and unrelated paths prove nothing.
-      const changed = gitRead(checkout, ["diff", "--name-only", "--no-renames", fork, tip]);
-      const differs = gitRead(checkout, ["diff", "--name-only", "--no-renames", last, tip]);
+      // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — NUL-separated and never
+      // trimmed on either side: Git does not quote an ordinary space, so a name such as ` delivery.txt ` is a real
+      // path and the boundary whitespace is data, not padding.
+      const changed = gitOutput(checkout, ["diff", "--name-only", "-z", "--no-renames", fork, tip]);
+      const differs = gitOutput(checkout, ["diff", "--name-only", "-z", "--no-renames", last, tip]);
       if (changed === undefined || differs === undefined) {
         unproven.push(
           `the recorded delivery.merge.commits cannot be associated: the delivery's changed paths could not be read in ${checkout}, so whether ${last} carries them is unknown`,
         );
       } else {
-        const atTip = new Set(changed.split("\n").filter((path) => path !== ""));
-        const missed = [...new Set(differs.split("\n").filter((path) => atTip.has(path)))].sort();
+        const atTip = new Set(nulSeparated(changed));
+        const missed = [...new Set(nulSeparated(differs).filter((path) => atTip.has(path)))].sort();
         if (missed.length === 0) return [];
         const listed = missed.length <= 5 ? missed.join(", ") : `${missed.slice(0, 5).join(", ")} and ${missed.length - 5} more`;
         unproven.push(
