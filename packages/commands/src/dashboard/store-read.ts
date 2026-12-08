@@ -20,6 +20,8 @@ export const DASHBOARD_API_VIEWS = {
   "/api/projects": "projects",
   // see packages/engine/src/store-read.ts - collaboration-only, so it answers without an execution store.
   "/api/milestones": "milestones",
+  // see packages/engine/src/application/store-read.ts - the current execution graph, paged; execution-only, so it needs no corpus scan.
+  "/api/runtime": "runtime",
   // The aggregated read: one list-shaped route whose only filter is `project`.
   "/api/overview": "overview",
 } as const;

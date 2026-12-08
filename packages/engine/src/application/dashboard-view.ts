@@ -25,6 +25,8 @@ const VIEW_QUERY_FIELDS: Record<DashboardView, readonly string[]> = {
   "workflow-detail": [],
   iterations: ["limit", "offset"],
   "iteration-detail": [],
+  // see docs/specs/architecture/overview.md - the runtime view pages the current graph and takes no other selector.
+  runtime: ["limit", "offset"],
   "issue-flow": ["project"],
   projects: [],
   overview: ["project"],

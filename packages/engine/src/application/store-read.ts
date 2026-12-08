@@ -31,6 +31,7 @@ import { legacyRetirementStarted, openStore, StoreError, type StoreContext, type
 import { isAbsolute, join } from "node:path";
 import type { Severity } from "../kernel/core.js";
 import {
+  ExecutionError,
   ISSUE_DISPOSITIONS,
   ISSUE_KINDS,
   ISSUE_SEVERITIES,
@@ -38,18 +39,25 @@ import {
   SWITCHED_NOT_PRESENTED_SQL,
   TERMINAL_DISPOSITIONS,
   assertPresented,
+  deliveryBranchOf,
+  rowPlanId,
   vocabularyMap,
   type Disposition,
+  type ExecutionTransaction,
   type IssueDetail,
   type IssueFilter,
   type IssueKind,
   type IssuePage,
   type MilestoneRead,
+  type PlanRow,
   type ProviderOnlyIssue,
   type StoreReadQuery as KernelStoreReadQuery,
   type StoreReadSourcesShape,
+  type WorkflowBranchAnchors,
 } from "../kernel/contracts.js";
 import { isPlainObject } from "../kernel/coordination-primitives.js";
+import { assertActiveExecutionAuthority } from "../kernel/uow.js";
+import { readExecutionStateGraph, type ExecutionState } from "../domains/workflow/execution-store.js";
 import { canonicalizeNearestExisting } from "../kernel/path.js";
 import { WORKFLOW_TERMINAL_STATUSES } from "../domains/workflow/workflow.js";
 import {
@@ -90,7 +98,8 @@ export class StoreReadError extends Error {
  * The projection health block a read envelope discloses. The projection is
  * disposable execution data, so its health is reported separately from the
  * authority of the rows a view answers with. `observed: false` means this
- * request never opened the execution database (a pure collaboration view):
+ * request never requested projected rows -- a collaboration view, and also the
+ * runtime view, which reads the live execution graph instead of the projection:
  * the null members are an absence of observation, not a health verdict.
  */
 export type ReadProjection = {
@@ -224,6 +233,7 @@ export type DashboardView =
   | "workflow-detail"
   | "iterations"
   | "iteration-detail"
+  | "runtime"
   | "projects"
   | "issue-flow"
   | "milestones"
@@ -232,7 +242,7 @@ export type DashboardView =
 /**
  * Request filters. Only the fields a view needs are read: `id` for the three
  * detail views, `issue` for the issue list, `projectId` for the project-scoped
- * views, and `limit`/`offset` for the three lists.
+ * views, and `limit`/`offset` for the four lists.
  */
 export type DashboardFilters = {
   id?: string;
@@ -446,9 +456,13 @@ export type OverviewMember<T> =
 export type ResidualCounts = { critical: number; high: number; medium: number; low: number; nit: number };
 
 /**
- * The aggregated "what is the state right now" read: one store snapshot's
- * worth of active workflows, open residuals, the resolved project's milestones
- * and latest iteration, and the dated issue flow.
+ * The aggregated "what is the state right now" read: one collaboration
+ * snapshot's worth of projects, open residuals, the resolved project's
+ * milestones and the dated issue flow.
+ *
+ * Collaboration-only by construction: disposable execution data (the
+ * projection, the current graph) is never a member here, so an unavailable
+ * execution store cannot break or silently empty this page.
  */
 export type OverviewDTO = {
   /** see docs/specs/architecture/store-authority.md
@@ -456,14 +470,81 @@ export type OverviewDTO = {
    * Milestones head states it (`engine`); the milestones below are that project's.
    */
   projectId: string | null;
-  /** see docs/specs/architecture/store-authority.md - Active-registered workflows with their plans. */
-  workflows: OverviewMember<WorkflowListDTO>;
-  /** see docs/specs/architecture/store-authority.md - Open residuals by severity plus the reconciling total (the sum of the five). */
+  /** see docs/specs/architecture/store-authority.md - The collaboration project list with each project's open-issue count. */
+  projects: OverviewMember<ProjectListDTO>;
+  /** see docs/specs/architecture/store-authority.md
+   * Open residuals by severity plus the reconciling total (the sum of the five),
+   * scoped by `projectId` when one resolves.
+   */
   residuals: OverviewMember<{ open: number; bySeverity: ResidualCounts }>;
   /** see docs/specs/architecture/store-authority.md - The resolved project's milestone grouping. */
   milestones: OverviewMember<MilestoneRead>;
   /** see docs/specs/architecture/store-authority.md - The dated issue flow with its own incomplete-history disclosure. */
   issueFlow: OverviewMember<IssueFlow>;
+};
+
+/**
+ * One plan row of the CURRENT execution graph, as a display fact set: status,
+ * progress summary, completion instant and the plan file the row names. The
+ * row's coordination block, frozen input, delivery route, lease and CAS
+ * revision stay in the engine -- a display read publishes no mutation
+ * credential.
+ */
+export type RuntimePlanDTO = {
+  planId: string;
+  status: string | null;
+  progress: string | null;
+  doneAt: string | null;
+  file: string | null;
+};
+
+/**
+ * One active-registered workflow of the CURRENT execution graph. This is the
+ * graph as committed right now -- not the disposable projection -- reduced to
+ * the facts a screen states: identity, lifecycle header, branch anchors and the
+ * plan rows. The coordinator session, integration lease, execution tokens and
+ * the raw graph never leave the engine.
+ */
+export type RuntimeWorkflowDTO = {
+  id: string;
+  type: string;
+  status: string;
+  phase: string | null;
+  startedAt: string | null;
+  endedAt: string | null;
+  updatedAt: string | null;
+  branch: {
+    base: string | null;
+    source: string | null;
+    target: string | null;
+  };
+  plans: RuntimePlanDTO[];
+};
+
+/**
+ * A terminal row the lifecycle adoption recorded, as a display fact: the
+ * adopting session and the operation id stay in the engine.
+ */
+export type RuntimeTerminalAdoptionDTO = {
+  id: string;
+  status: "completed" | "stopped" | "failed";
+  revision: number;
+  lifecycle_adopted_at: string;
+  adopt_reason: string;
+};
+
+/**
+ * The runtime view: a paged, display-only read of the current execution graph.
+ * Terminals outside the active registry are disclosed so a screen can show the
+ * work the graph no longer lists, and the request's own `execution` observation
+ * (with its revision) is the read's evidence -- the graph's CAS tokens are not
+ * republished.
+ */
+export type RuntimeDTO = {
+  items: RuntimeWorkflowDTO[];
+  total: number;
+  terminalUnregistered: TerminalUnregisteredDTO[];
+  terminalAdoptions: RuntimeTerminalAdoptionDTO[];
 };
 
 /** The DTO each dashboard view answers with. */
@@ -474,6 +555,7 @@ export type DashboardViewData = {
   "workflow-detail": WorkflowDTO | null;
   iterations: IterationListDTO;
   "iteration-detail": IterationDTO | null;
+  runtime: RuntimeDTO;
   projects: ProjectListDTO;
   "issue-flow": IssueFlow;
   /** see packages/engine/src/store-read.ts - collaboration-only: no execution store needed. */
@@ -493,9 +575,12 @@ const DASHBOARD_VIEWS: Record<DashboardView, { needsProjection: boolean }> = {
   "issue-flow": { needsProjection: false },
   // see packages/engine/src/store-read.ts - purely collaboration, so no projection and no execution store.
   milestones: { needsProjection: false },
-  // see docs/specs/architecture/store-authority.md - Joins projected workflow/plan/compass rows with non-projected issue and
-  // milestone tables, so it takes the refresh the two iteration views take.
-  overview: { needsProjection: true },
+  // see docs/specs/architecture/store-authority.md - Reads the live execution graph inside the transaction the handle already
+  // owns, so it never refreshes the projection it does not serve.
+  runtime: { needsProjection: false },
+  // see docs/specs/architecture/store-authority.md - A collaboration aggregate only: it joins non-projected collaboration tables,
+  // so it neither takes the projection refresh nor opens the execution store.
+  overview: { needsProjection: false },
 };
 // see docs/specs/architecture/store-authority.md - ---------------------------------------------------------------------------
 // Small conversions
@@ -749,7 +834,11 @@ async function withStoreReadOnce<T>(
           : executionCode === null
             ? null
             : { asOf: null, code: executionCode };
-      const projection = executionHandle === null ? unobservedProjection() : readProjectionFor(executionHandle);
+      // see docs/specs/architecture/store-authority.md - The projection is disposable, so it is observed only when the query
+      // declared it needs it: a view that answers from collaboration rows (or from the live graph) never reads `projection_meta`
+      // and reports an absence of observation rather than a health verdict.
+      const projection =
+        query.needsProjection && executionHandle !== null ? readProjectionFor(executionHandle) : unobservedProjection();
 
       const result = query.run({ context, documents, collaboration: collaborationHandle, remote: remoteView, execution: executionHandle });
       const withGap: CollaborationObservation | null =
@@ -873,8 +962,14 @@ function viewSources(view: DashboardView, filters: DashboardFilters): ViewSource
     case "iteration-detail":
       requireId(filters, "iteration-detail");
       return { documents: "required", collaboration: null, execution: "required" };
+    case "runtime":
+      // see docs/specs/architecture/store-authority.md - the live graph is execution-only: no corpus scan and no collaboration
+      // authority, so a broken document corpus or an unconfigured store cannot keep this view from answering.
+      return { documents: "not-requested", collaboration: null, execution: "required" };
     case "overview":
-      return { documents: "required", collaboration: { scope: { kind: "query", key: `overview:${projectId ?? "*"}` }, required: true, projectIds: narrowed(projectId) }, execution: "required" };
+      // see docs/specs/architecture/store-authority.md - collaboration-only: documents and the execution store are not part of
+      // this read, so an unreadable corpus or an unmigrated store degrades nothing here.
+      return { documents: "not-requested", collaboration: { scope: { kind: "query", key: `overview:${projectId ?? "*"}` }, required: true, projectIds: narrowed(projectId) }, execution: "not-requested" };
   }
 }
 
@@ -1045,6 +1140,8 @@ function dashboardView(view: DashboardView, sources: StoreReadSources, filters: 
       return readIterationList(sources, filters);
     case "iteration-detail":
       return readIterationDetail(sources, filters);
+    case "runtime":
+      return readRuntime(sources, filters);
     case "projects":
       return readProjectList(sources);
     case "issue-flow":
@@ -2152,8 +2249,14 @@ function readIterationDetail(sources: StoreReadSources, filters: DashboardFilter
 // Aggregated overview view
 // ---------------------------------------------------------------------------
 
+/**
+ * see docs/specs/architecture/overview.md
+ * The overview is a collaboration aggregate: the project list carries each
+ * project's open-issue count, so the page states its scope before any project is
+ * chosen. It reads no projection and no execution store, which is why an
+ * unavailable execution authority cannot empty or break it.
+ */
 function readOverview(sources: StoreReadSources, filters: DashboardFilters): OverviewDTO {
-  const db = executionSource(sources);
   const collaborationDb = sources.remote === null ? collaborationSource(sources) : null;
   const remote = sources.remote;
   const projectId = text(filters.projectId);
@@ -2167,19 +2270,13 @@ function readOverview(sources: StoreReadSources, filters: DashboardFilters): Ove
       return { state: "unavailable", reason: error instanceof Error ? error.message : String(error) };
     }
   };
-  // see docs/specs/architecture/store-authority.md - A projection that never published a generation cannot answer the
-  // projection-dependent members: their empty rows mean "could not read", never
-  // "no active work". They report the store's own retained failure reason.
-  const projectionFailure = projectionFailureReason(db);
-  const projected = <T>(read: () => T): OverviewMember<T> =>
-    projectionFailure === null ? member(read) : { state: "unavailable", reason: projectionFailure };
 
   return {
     projectId,
-    workflows: projected(() => activeWorkflows(readWorkflowList(sources, { limit: 50 }))),
+    projects: member(() => (remote === null ? readProjectListOn(collaborationDb as StoreDb) : remoteProjectList(remote))),
     residuals:
       remote === null
-        ? member(() => readResidualCounts(collaborationDb as StoreDb))
+        ? member(() => readResidualCounts(collaborationDb as StoreDb, projectId ?? undefined))
         : member(() => {
             const counts = remoteResidualCounts(remote, projectId ?? undefined);
             return { open: counts.open, bySeverity: counts.bySeverity as ResidualCounts };
@@ -2198,42 +2295,123 @@ function readOverview(sources: StoreReadSources, filters: DashboardFilters): Ove
 }
 
 /** see docs/specs/architecture/store-authority.md
- * The store's own reason for a projection that never published a generation --
- * the retained capture diagnostics, or the recorded absence of a coherent
- * source set. `null` means a generation exists (possibly stale) and is readable.
+ * Open residuals by severity: all five literals, and `open` is their sum (D20).
+ * Scoped by `projectId` when one resolves, so the count states the same span the
+ * milestones and the issue flow of that same read do.
  */
-function projectionFailureReason(db: StoreDb): string | null {
-  const projection = readProjectionBlock(db);
-  if (projection.generation !== null) return null;
-  const reasons = projection.diagnostics.map((diagnostic) => diagnostic.message).filter((message) => message !== "");
-  return reasons.length > 0
-    ? reasons.join("; ")
-    : "no projection generation has been published and the refresh could not read a coherent source set";
-}
-
-/** see docs/specs/architecture/store-authority.md
- * The active-registered workflows with their plans. The projection serves
- * registry members, which are the active ones, so this filter is today the
- * identity; it is the member's declared contract, not a claim about the rows.
- */
-function activeWorkflows(list: WorkflowListDTO): WorkflowListDTO {
-  // see docs/specs/architecture/store-authority.md - The reader's own `total` (the unpaged count) and its terminal disclosures
-  // stay: they are how a screen discloses the 50-row truncation this member
-  // reads through. Only the row set is narrowed.
-  return { ...list, items: list.items.filter((item) => item.activeRegistration) };
-}
-
-/** see docs/specs/architecture/store-authority.md - Open residuals by severity: all five literals, and `open` is their sum (D20). */
-function readResidualCounts(db: StoreDb): { open: number; bySeverity: ResidualCounts } {
+function readResidualCounts(db: StoreDb, projectId?: string): { open: number; bySeverity: ResidualCounts } {
   const bySeverity: ResidualCounts = { critical: 0, high: 0, medium: 0, low: 0, nit: 0 };
+  const scope = projectId === undefined ? "" : " and project_id = ?";
   const rows = db
     .prepare(
-      `select severity, count(*) as n from issues where disposition = 'open' and ${SWITCHED_NOT_PRESENTED_SQL} group by severity`,
+      `select severity, count(*) as n from issues where disposition = 'open' and ${SWITCHED_NOT_PRESENTED_SQL}${scope} group by severity`,
     )
-    .all() as Array<{ severity: string; n: number }>;
+    .all(...(projectId === undefined ? [] : [projectId])) as Array<{ severity: string; n: number }>;
   for (const row of rows) {
     if (Object.hasOwn(bySeverity, row.severity)) bySeverity[row.severity as keyof ResidualCounts] = row.n;
   }
   const open = bySeverity.critical + bySeverity.high + bySeverity.medium + bySeverity.low + bySeverity.nit;
   return { open, bySeverity };
+}
+
+// see docs/specs/architecture/store-authority.md - ---------------------------------------------------------------------------
+// Runtime view
+// ---------------------------------------------------------------------------
+
+/**
+ * see docs/specs/architecture/overview.md
+ * The current execution graph, paged and reduced to display facts. It is served
+ * INSIDE the read transaction the handle already owns by the same decoder every
+ * other state read uses (`readExecutionStateGraph`), so the rows, the
+ * observation's revision and the store identity describe one committed
+ * snapshot -- a second handle here would be the nested transaction §4.1 refuses.
+ *
+ * A missing store, an execution schema below the domain's floor and a
+ * non-ACTIVE authority all refuse: an empty page would read as "no work is
+ * running", and that is exactly the claim this view may not make when it cannot
+ * see the graph.
+ */
+function readRuntime(sources: StoreReadSources, filters: DashboardFilters): RuntimeDTO {
+  const handle = sources.execution;
+  if (handle === null) {
+    throw new StoreError(
+      "store.not-initialized",
+      "The runtime view reads the current execution graph, which requires the execution authority this read did not open.",
+    );
+  }
+  if (handle.execution === null) {
+    throw new ExecutionError(
+      "execution.not-active",
+      `the store at this harness predates the execution schema (migration ${handle.schemaVersion} applied), so there is no ` +
+        "execution graph to read. A store written by another build is never upgraded: recover work items from Git and " +
+        "collaboration, then initialize a fresh execution store with `mstar harness scaffold` and `mstar store init`.",
+    );
+  }
+  const tx: ExecutionTransaction = {
+    db: handle.db,
+    storeId: handle.storeId,
+    epoch: handle.epoch,
+    execution: handle.execution,
+  };
+  assertActiveExecutionAuthority(tx, "The runtime view reads the current execution graph, which requires an ACTIVE execution authority.");
+  const state = readExecutionStateGraph(tx).data;
+  const { limit, offset } = paging(filters.limit, filters.offset);
+  const rows = state.workflows.map(runtimeWorkflow);
+  return {
+    items: rows.slice(offset, offset + limit),
+    total: rows.length,
+    terminalUnregistered: (state.terminalUnregistered ?? []).map((entry) => ({
+      id: entry.id,
+      status: entry.status,
+      revision: entry.revision,
+    })),
+    terminalAdoptions: (state.terminalAdoptions ?? []).map((entry) => ({
+      id: entry.id,
+      status: entry.status,
+      revision: entry.revision,
+      lifecycle_adopted_at: entry.lifecycle_adopted_at,
+      adopt_reason: entry.adopt_reason,
+    })),
+  };
+}
+
+/** see docs/specs/architecture/store-authority.md - One graph workflow as display facts: the tokens, coordinator session, lease, frozen input and delivery route stay in the engine. */
+function runtimeWorkflow(entry: ExecutionState["workflows"][number]): RuntimeWorkflowDTO {
+  const state = entry.state;
+  const branch: WorkflowBranchAnchors | undefined = state.branch;
+  return {
+    id: state.id,
+    type: state.type,
+    status: state.status,
+    phase: text(state.phase),
+    startedAt: text(state.started_at),
+    endedAt: text(state.ended_at),
+    updatedAt: text(state.updated_at),
+    branch: {
+      base: text(branch?.base),
+      source: deliveryBranchOf(branch) ?? null,
+      target: text(branch?.target),
+    },
+    plans: entry.plans.map((view) => runtimePlan(view.plan)),
+  };
+}
+
+/** see docs/specs/architecture/store-authority.md - One graph plan row: `id` is the row's validated key (a row that does not describe its own key is refused by the decoder, never invented here). */
+function runtimePlan(row: Omit<PlanRow, "coordination" | "execution_lease">): RuntimePlanDTO {
+  const planId = rowPlanId(row);
+  if (planId === undefined) {
+    throw new StoreError(
+      "store.corrupt",
+      "an execution plan row carries no plan id, so it cannot be named. Inspect the stored rows with `mstar status validate`; " +
+        "a row whose key is missing is repaired by its owning workflow, not by this read.",
+    );
+  }
+  const progress = row.progress;
+  return {
+    planId,
+    status: text(row.status),
+    progress: typeof progress === "number" ? String(progress) : text(progress),
+    doneAt: text(row.done_at),
+    file: text(row.file),
+  };
 }

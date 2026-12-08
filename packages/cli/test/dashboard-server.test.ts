@@ -106,7 +106,7 @@ async function declareWorkflow(context: StoreContext, id: string): Promise<void>
   await createExecutionWorkflow({
     ...context, caller: { role: "coordinator", sessionId: "dashboard-fixture", workflowId: id },
   }, {
-    expected: authority.token, operationId: "create-dashboard-workflow",
+    expected: authority.token, operationId: `create-${id}`,
     entry: { id, type: "plan", started_at: RECORDED_AT, dir: `workflows/${id}` },
     snapshot: {
       schema_version: 1, id, type: "plan", status: "running",
@@ -517,6 +517,63 @@ describe("dashboard collaboration disclosure", () => {
     } finally {
       await server.close();
     }
+  });
+});
+
+describe("dashboard runtime view", () => {
+  let server: RunningDashboard;
+  beforeAll(async () => {
+    const { dir, context } = await workspace("runtime-");
+    for (const id of ["wf-runtime-a", "wf-runtime-b", "wf-runtime-c"]) await declareWorkflow(context, id);
+    server = await start(dir);
+  });
+  afterAll(() => server.close());
+
+  test("GET /api/runtime answers one page of the current execution graph", async () => {
+    const first = await raw(new URL("/api/runtime?limit=2", server.url).href);
+    expect(first.status).toBe(200);
+    const firstEnvelope = JSON.parse(first.body) as {
+      data: {
+        items: Array<{ id: string; type: string; status: string; plans: unknown[] }>;
+        total: number;
+        terminalUnregistered: unknown[];
+        terminalAdoptions: unknown[];
+      };
+      storeRevision: number | null;
+      collaboration: unknown;
+      execution: { asOf: string; revision: number };
+      projection: { observed: boolean; generation: number | null };
+    };
+    // see packages/engine/src/domains/workflow/execution-store.ts - The registry order is creation order, so the first page is
+    // the first two.
+    expect(firstEnvelope.data.items.map((item) => item.id)).toEqual(["wf-runtime-a", "wf-runtime-b"]);
+    expect(firstEnvelope.data.total).toBe(3);
+    expect(firstEnvelope.data.items[0]).toMatchObject({ type: "plan", status: "running", plans: [] });
+    expect(firstEnvelope.data.terminalUnregistered).toEqual([]);
+    expect(firstEnvelope.data.terminalAdoptions).toEqual([]);
+    // see docs/specs/architecture/store-authority.md - Execution-only: the read names its own observation and observes neither
+    // the projection nor the collaboration lane.
+    expect(typeof firstEnvelope.execution.asOf).toBe("string");
+    expect(typeof firstEnvelope.execution.revision).toBe("number");
+    expect(firstEnvelope.projection).toMatchObject({ observed: false, generation: null });
+    expect(firstEnvelope.collaboration).toBeNull();
+    expect(firstEnvelope.storeRevision).toBeNull();
+
+    const last = await raw(new URL("/api/runtime?limit=2&offset=2", server.url).href);
+    expect(last.status).toBe(200);
+    const lastEnvelope = JSON.parse(last.body) as { data: { items: Array<{ id: string }>; total: number } };
+    expect(lastEnvelope.data.total).toBe(3);
+    expect(lastEnvelope.data.items.map((item) => item.id)).toEqual(["wf-runtime-c"]);
+  });
+
+  test("a query parameter the runtime view does not define is a usage refusal", async () => {
+    // see docs/adr/implemented/feature/2026-10-06-dashboard-projects-view.md - `runtime` takes `limit`/`offset` only: a project
+    // selector belongs to the collaboration views, so it is refused by name rather than ignored.
+    const res = await raw(new URL("/api/runtime?project=proj-a", server.url).href);
+    expect(res.status).toBe(400);
+    const body = JSON.parse(res.body) as { error: { code: string; message: string } };
+    expect(body.error.code).toBe("usage");
+    expect(body.error.message).toContain('"project" is not a supported runtime query parameter');
   });
 });
 
