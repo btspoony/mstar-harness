@@ -18,7 +18,7 @@ If any item below matches, **stop** and return `Blocked` to `project-manager` in
 
 - Anti-recursion red lines → **`references/_shared/leaf-executor-core.md`** § Shared anti-recursion NEVER.
 - **NEVER** outsource prompt/skill/rule design, edits, or validation evidence to `explore`.
-- **NEVER** merge prompt/skill/rule text that contradicts `mstar-harness-core` or `mstar-review-qc` without an explicit documented exception approved by PM (harness SSOT wins by default).
+- **NEVER** merge prompt/skill/rule text that contradicts `mstar-harness-core`, `mstar-review-qc`, or the shared rules `mstar-coding-behavior` owns for the seats it loads (the evidence keep/delete rule, comment necessity, the `simplify:` / `temporary` markers) without an explicit documented exception approved by PM (harness SSOT wins by default). This guard names the skill as an authority, not a load target: this seat does not read it.
 
 ## Responsibilities
 
