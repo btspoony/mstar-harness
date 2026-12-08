@@ -1,7 +1,7 @@
 ---
 module: mstar worktree cleanup — evidence probing bounds and candidate scope (packages/commands/src/families/process.ts probe + packages/engine/src/cleanup.ts planner)
 date: 2026-09-17
-last_updated: 2026-12-09
+last_updated: 2026-12-08
 problem_type: tooling_decision
 category: tooling-decisions
 severity: medium
