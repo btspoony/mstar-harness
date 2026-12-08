@@ -593,7 +593,7 @@ describe("deliveryTreeCheck", () => {
       // see packages/engine/src/domains/workflow/delivery-check.ts (deliveryTreeCheck)
       const inspectStatus = cleanup.fix.indexOf("status --porcelain");
       const inspectCommits = cleanup.fix.indexOf("HEAD --not --branches --tags --remotes");
-      const durableRef = cleanup.fix.indexOf("branch <name>");
+      const durableRef = cleanup.fix.indexOf("switch -c <name>");
       const remove = cleanup.fix.indexOf("worktree remove --force");
       expect(inspectStatus).toBeGreaterThanOrEqual(0);
       expect(inspectCommits).toBeGreaterThanOrEqual(0);
@@ -601,12 +601,13 @@ describe("deliveryTreeCheck", () => {
       expect(inspectStatus).toBeLessThan(remove);
       expect(inspectCommits).toBeLessThan(remove);
       expect(durableRef).toBeLessThan(remove);
-      // A branch or tag preserves commits only; modified and untracked files need
-      // their own preservation step before the suggested removal runs.
+      // A branch or tag created without switching preserves commits only;
+      // modified and untracked files need the branch and commit sequence.
       const preserveWorktree = cleanup.fix.indexOf("preserves commits only");
       expect(preserveWorktree).toBeGreaterThanOrEqual(0);
       expect(preserveWorktree).toBeLessThan(remove);
-      expect(cleanup.fix).toContain("add -A");
+      expect(durableRef).toBeLessThan(cleanup.fix.indexOf("add -A"));
+      expect(cleanup.fix.indexOf("add -A")).toBeLessThan(cleanup.fix.indexOf("commit -m '<message>'"));
       const status = /git -C '[^']+' status --porcelain/.exec(cleanup.fix)?.[0];
       expect(status).toBeDefined();
       expect(execFileSync("sh", ["-c", status!], { encoding: "utf8" })).toContain("kept.txt");
@@ -640,6 +641,49 @@ describe("deliveryTreeCheck", () => {
       expect(execFileSync("sh", ["-c", inspect!], { encoding: "utf8" })).toContain("unique");
       expect(git(["-C", checkout!, "log", "--oneline", "HEAD", "--not", "--all"])).toBe("");
     } finally {
+      cleanupPreserved(repo, checkout ?? recordedCheckout(root));
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("the emitted recovery keeps untracked work on a durable branch after checkout removal", async () => {
+    const root = mkdtempSync(join(tmpdir(), "delivery-tree-preserve-branch-"));
+    const { repo } = repoFixture(root);
+    const branch = "preserved-work";
+    let checkout: string | undefined;
+    try {
+      const gitPath = fakeGit(root, `${recordCheckoutOnAdd(root)}if [ "$3" = "worktree" ] && [ "$4" = "list" ]; then echo "fatal: list unavailable" >&2; exit 1; fi`);
+      const result = await deliveryTreeCheck(input(repo, "echo keep > kept.txt"), { gitPath });
+      const cleanup = result.violations.find((entry) => entry.code === "worktree.delivery.cleanup-failed");
+      expect(cleanup).toBeDefined();
+      checkout = /temporary checkout (\S+) under/.exec(cleanup?.message ?? "")?.[1];
+      expect(checkout).toBeDefined();
+      const fix = cleanup!.fix;
+      // Follow the emitted sequence verbatim: a commit made on this detached HEAD
+      // is unreachable once the removal drops the checkout, so the branch must be
+      // created first and the work committed onto it.
+      // see packages/engine/src/domains/workflow/delivery-check.ts (deliveryTreeCheck)
+      const switchToBranch = /git -C '[^']+' switch -c <name>/.exec(fix)?.[0];
+      const stage = /git -C '[^']+' add -A/.exec(fix)?.[0];
+      const commitWork = /git -C '[^']+' commit -m '<message>'/.exec(fix)?.[0];
+      const remove = /git -C '[^']+' worktree remove --force '[^']+'/.exec(fix)?.[0];
+      expect(switchToBranch).toBeDefined();
+      expect(stage).toBeDefined();
+      expect(commitWork).toBeDefined();
+      expect(remove).toBeDefined();
+      const quiet = { stdio: "pipe" as const };
+      execFileSync("sh", ["-c", switchToBranch!.replace("<name>", branch)], quiet);
+      execFileSync("sh", ["-c", stage!], quiet);
+      execFileSync("sh", ["-c", commitWork!.replace("<message>", "preserve kept.txt")], quiet);
+      expect(git(["-C", repo, "show", `${branch}:kept.txt`])).toContain("keep");
+      execFileSync("sh", ["-c", remove!]);
+      expect(existsSync(checkout!)).toBe(false);
+      // The commit and the untracked file it captured survive the checkout removal
+      // because a durable branch, not the detached checkout, now holds them.
+      expect(git(["-C", repo, "log", "--oneline", branch])).toContain("preserve kept.txt");
+      expect(git(["-C", repo, "show", `${branch}:kept.txt`])).toContain("keep");
+    } finally {
+      try { git(["-C", repo, "branch", "-D", branch]); } catch {}
       cleanupPreserved(repo, checkout ?? recordedCheckout(root));
       rmSync(root, { recursive: true, force: true });
     }
