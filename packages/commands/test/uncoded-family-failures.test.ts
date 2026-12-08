@@ -10,6 +10,10 @@ afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: 
 
 let uncodedFlag = false;
 let probeInstalled = false;
+// see packages/commands/test/uncoded-family-failures.test.ts — mock.module is
+// process-global, so each test restores the probe it installed instead of
+// leaving the delegating wrapper in the shared module registry.
+afterEach(() => { mock.restore(); uncodedFlag = false; probeInstalled = false; });
 
 /**
  * The families' own failure adapters call these engine functions; a delegating
