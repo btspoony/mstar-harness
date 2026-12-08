@@ -1,5 +1,5 @@
 /**
- * see packages/engine/src/markdown-wrap.ts — Guard 11 semantics. Pins the paragraph-anchoring
+ * see packages/engine/src/domains/lint/markdown-wrap.ts — Guard 11 semantics. Pins the paragraph-anchoring
  * contract: a paragraph split across physical lines is reported with its
  * `startLine`/`endLine`; width is not judged (a long single line passes);
  * lists, tables, fenced code and YAML frontmatter are never reported; and a

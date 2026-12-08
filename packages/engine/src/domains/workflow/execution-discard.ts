@@ -88,13 +88,13 @@ export type ExecutionDiscardRefusal =
 
 /** The stored facts one discard reads; every member is a plain store read. */
 export type ExecutionDiscardFacts = {
-  /** The workflow header (`execution_workflows.state_json`); see packages/engine/src/store-db.ts. */
+  /** The workflow header (`execution_workflows.state_json`); see packages/engine/src/kernel/store-db.ts. */
   header: WorkflowSnapshot;
-  /** The header's `execution_plans` rows; see packages/engine/src/store-db.ts. */
+  /** The header's `execution_plans` rows; see packages/engine/src/kernel/store-db.ts. */
   rows: readonly PlanRow[];
-  /** An `execution_registry` row still names the workflow; see packages/engine/src/store-db.ts. */
+  /** An `execution_registry` row still names the workflow; see packages/engine/src/kernel/store-db.ts. */
   registryPresent: boolean;
-  /** Operation ids of the `prepared` `execution_collaboration_intents` rows naming this workflow; see packages/engine/src/collaboration-operations.ts. */
+  /** Operation ids of the `prepared` `execution_collaboration_intents` rows naming this workflow; see packages/engine/src/application/collaboration-operations.ts. */
   preparedCompositeOperations: readonly string[];
 };
 
@@ -235,7 +235,7 @@ function hasCompletionRecord(row: PlanRow): boolean {
  * The terminal header revision is the CAS `--expect` names; when omitted the
  * revision this transaction locked is used.
  *
- * see packages/engine/src/execution-store.ts (pruneWorkflowOperationReceipts)
+ * see packages/engine/src/domains/workflow/execution-store.ts (pruneWorkflowOperationReceipts)
  */
 export async function discardExecutionWorkflow(
   context: ExecutionContext,
@@ -320,7 +320,7 @@ export async function discardExecutionWorkflow(
     // header holds no ACTIVE coordinator row to STOP, but every recorded
     // coordinator session row is deleted with it, so the generated
     // authorization names exactly those ids instead of claiming none.
-    // see packages/engine/src/execution-workflow.ts
+    // see packages/engine/src/application/execution-workflow.ts
     const disposedSessionIds = (
       tx.db
         .prepare("select session_id from execution_sessions where workflow_id = ? order by bound_at, session_id")
@@ -345,7 +345,7 @@ export async function discardExecutionWorkflow(
     // registry references the header. The registry residue a terminal header
     // must not carry is deleted by `recordRootMembershipLoss`, which is also
     // the membership change that advances the root revision.
-    // see packages/engine/src/store-db.ts
+    // see packages/engine/src/kernel/store-db.ts
     tx.db.prepare("delete from execution_inputs where workflow_id = ?").run(workflowId);
     tx.db.prepare("delete from execution_integration_leases where workflow_id = ?").run(workflowId);
     tx.db.prepare("delete from execution_sessions where workflow_id = ?").run(workflowId);
@@ -356,7 +356,7 @@ export async function discardExecutionWorkflow(
     // The authorization names the session rows this transaction disposed, so a
     // stopped/failed workflow's discard never claims an empty stop list while
     // deleting real coordinator rows.
-    // see packages/engine/src/execution-workflow.ts
+    // see packages/engine/src/application/execution-workflow.ts
     const attestation = validateRecoveryAttestation(
       provisionRecoveryDocument({
         actor: callerSessionId,
@@ -402,7 +402,7 @@ export async function discardExecutionWorkflow(
   });
 }
 
-/** The addressed header, or `workflow.discard-unknown` once it has left the store; see packages/engine/src/execution-store.ts. */
+/** The addressed header, or `workflow.discard-unknown` once it has left the store; see packages/engine/src/domains/workflow/execution-store.ts. */
 function requireDiscardHeader(tx: ExecutionTransaction, workflowId: string): { revision: number; state: Record<string, unknown> } {
   try {
     return requireWorkflowState(tx, workflowId);
@@ -419,7 +419,7 @@ function requireDiscardHeader(tx: ExecutionTransaction, workflowId: string): { r
   }
 }
 
-/** The stored plan rows, merged with the coordination block `discardRefusal` reads; see packages/engine/src/execution-workflow.ts. */
+/** The stored plan rows, merged with the coordination block `discardRefusal` reads; see packages/engine/src/application/execution-workflow.ts. */
 function readDiscardRows(tx: ExecutionTransaction, workflowId: string): PlanRow[] {
   return (
     tx.db
@@ -501,7 +501,7 @@ export async function repairTerminalDeliveryEvidence(
   // Only the two members the development delivery rule consults are admitted:
   // a terminal plan records no iteration delivery line, so head_ref/base_sha/
   // head_sha/delivery_close have no meaning here.
-  // see packages/engine/src/workflow.ts
+  // see packages/engine/src/domains/workflow/workflow.ts
   const unexpected = Object.keys(input.delivery).filter((member) => member !== "compound" && member !== "merge");
   if (unexpected.length > 0) {
     throw terminalEvidenceRefusal(
@@ -665,7 +665,7 @@ export async function repairTerminalDeliveryEvidence(
     };
     // NOT slim: the recorded snapshot is what an identical retry replays, and
     // the retention stays lifecycle-bounded (the discard prunes these later).
-    // see packages/engine/src/execution-store.ts
+    // see packages/engine/src/domains/workflow/execution-store.ts
     writeOperationReceipt(tx, { operationId: input.operationId, requestHash, workflowId, planId: null, receipt, now });
     const { operationRecovery, ...recordedReceipt } = receipt;
     return {

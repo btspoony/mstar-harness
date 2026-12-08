@@ -189,7 +189,7 @@ export type ExecutionPlanView = {
   coordination: RowCoordination | null;
   integrationLease: IntegrationMergeLease | null;
   frozenInput: GitInputPin | null;
-  // see packages/engine/src/workflow.ts (rowValidationRoute)
+  // see packages/engine/src/domains/workflow/workflow.ts (rowValidationRoute)
   deliveryRoute: DeliveryRoute;
 };
 
@@ -747,7 +747,7 @@ function readWorkflowView(
       );
     }
     // The row column is the revision; the stored block carries the rest (§2.2).
-    // see packages/engine/src/workflow.ts (rowValidationRoute: the same rule decides the route the view publishes)
+    // see packages/engine/src/domains/workflow/workflow.ts (rowValidationRoute: the same rule decides the route the view publishes)
     const route = rowValidationRoute(routeSnapshot, planState as PlanRow);
     const coordinationViolations = storedCoordinationViolations(storedCoordination, {
       revision: planRevision,
@@ -2200,7 +2200,7 @@ function liveSession(tx: ExecutionTransaction, address: SessionAddress): Session
   const mine = rows.find((row) => row.ref.sessionId === address.sessionId);
   // The workflow's CURRENT holder, whichever row this reference named: a stale
   // reference must never advertise a recovery that the live holder would refuse.
-  // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
+  // see packages/engine/src/application/execution-workflow.ts (recoverExecutionCoordinator)
   const holder = rows.find((row) => row.state === "active" && row.ref.epoch === tx.epoch);
   if (mine === undefined || mine.state !== "active" || mine.ref.epoch !== tx.epoch) {
     const problem: RecoveryProblem = {
@@ -2910,7 +2910,7 @@ export function writeOperationReceipt(
  * header instead of replaying. No new table or schema is involved: the receipt
  * payload is the discriminator.
  *
- * see packages/engine/src/execution-discard.ts
+ * see packages/engine/src/domains/workflow/execution-discard.ts
  */
 export function pruneWorkflowOperationReceipts(tx: ExecutionTransaction, workflowId: string, keepOperationId: string): void {
   tx.db

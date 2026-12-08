@@ -949,7 +949,7 @@ export function remoteIssueFlow(view: RemoteReadView, projectId?: string) {
   };
 }
 
-// see packages/engine/src/collaboration-remote-read.ts - // ---------------------------------------------------------------------------
+// see packages/engine/src/domains/collaboration/collaboration-remote-read.ts - // ---------------------------------------------------------------------------
 // note: Projects and milestones
 // ---------------------------------------------------------------------------
 

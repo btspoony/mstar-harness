@@ -24,7 +24,7 @@ export type MarkdownLinkResult = {
   anchorsChecked: number;
   skipped: Record<string, number>;
   diagnostics: MarkdownLinkDiagnostic[];
-  /** see packages/engine/src/markdown-links.ts `checkMarkdownLinks` — sources this pass read and accepted, so a second pass (wrapping) reuses them instead of re-reading a path this scan already rejected. */
+  /** see packages/engine/src/domains/lint/markdown-links.ts `checkMarkdownLinks` — sources this pass read and accepted, so a second pass (wrapping) reuses them instead of re-reading a path this scan already rejected. */
   readSources: string[];
 };
 
@@ -324,7 +324,7 @@ export function readTrackedMarkdown(repoRoot: string, opts: { exclude?: (path: s
   const exclude = opts.exclude ?? (() => false);
   try {
     const output = execFileSync("git", ["ls-files", "-z"], { cwd: repoRoot, encoding: "buffer", stdio: ["ignore", "pipe", "ignore"] }) as Buffer;
-    // see packages/engine/src/markdown-links.ts checkMarkdownLinks — one exclusion rule for both readers.
+    // see packages/engine/src/domains/lint/markdown-links.ts checkMarkdownLinks — one exclusion rule for both readers.
     const tracked = new Set(output.toString("utf8").split("\0").filter(Boolean).filter((path) => !exclude(path)));
     return { tracked, failures: [] };
   } catch {

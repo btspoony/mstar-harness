@@ -171,7 +171,7 @@ describe("lint generic matrix", () => {
     expect(result.status).toBe("refused");
     expect(JSON.stringify(result.details)).toContain("lint.adr.fence-unclosed");
     expect(JSON.stringify(result.details)).not.toContain("lint.adr.name-shape");
-    // see packages/engine/src/lint.ts `unclosedFenceFailure` — the message names
+    // see packages/engine/src/domains/lint/lint.ts `unclosedFenceFailure` — the message names
     // the checkout-relative document, never the caller's absolute path.
     const data = result.details as { results: { violations: { message: string }[] }[] };
     expect(data.results[0]!.violations[0]!.message).toMatch(/^notes\/2026-01-04-loose\.md:/);
@@ -724,7 +724,7 @@ function lintCodes(envelope: CommandEnvelope): string[] {
 /** see packages/commands/test/validation.test.ts — a temp checkout: `git init`,
  * one base commit, then the caller's edits. */
 async function withRepo(files: Record<string, string>, run: (dir: string) => Promise<void>): Promise<void> {
-  // see packages/engine/src/worktree.ts — the probe answers the physical path, so
+  // see packages/engine/src/domains/workflow/worktree.ts — the probe answers the physical path, so
   // the fixture root is canonicalized (`/var` vs `/private/var`) before comparison.
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "lint-corpus-")));
   const git = (...args: string[]): void => {
@@ -825,7 +825,7 @@ describe("lint --type adr|specs resolves its directory", () => {
       const result = await runLintInRepo(dir, { type: "adr" });
       if (result.status !== "refused") throw new Error(`expected a refusal envelope, got ${result.status}`);
       expect(result).toMatchObject({ code: "lint.corpus.absent", details: { resolved: join(dir, "docs", "adr") } });
-      // see packages/engine/src/path.ts trackedDirCandidates — the declaration is
+      // see packages/engine/src/kernel/path.ts trackedDirCandidates — the declaration is
       // reported as the resolver resolved it, and it is the only path tried.
       expect(result.message).toContain(`.mstarc [config] adr_dir = ${join(dir, "docs", "adr")}`);
       expect(result.message).toContain(`candidates tried: ${join(dir, "docs", "adr")}`);
@@ -1007,7 +1007,7 @@ describe("lint --type markdown", () => {
       await withRepo({
         "docs/index.md": "[far](link.md)\n",
       }, async (dir) => {
-        // see packages/engine/src/markdown-links.ts — a symlink whose real path
+        // see packages/engine/src/domains/lint/markdown-links.ts — a symlink whose real path
         // leaves the checkout is the escape the canonical-path check catches.
         symlinkSync(join(outside, "far.md"), join(dir, "docs", "link.md"));
         execFileSync("git", ["add", "-A"], { cwd: dir, stdio: "ignore" });
@@ -1049,7 +1049,7 @@ describe("lint --type markdown", () => {
       "docs/assets/shot.png": "not really a png\n",
       "src/a.ts": "const a = 1;\n",
     }, async (dir) => {
-      // see packages/engine/src/markdown-links.ts readTrackedMarkdown — the
+      // see packages/engine/src/domains/lint/markdown-links.ts readTrackedMarkdown — the
       // target index is every tracked path, so an image or a source file is
       // never a dead link merely because it is not Markdown.
       const result = await runLintInRepo(dir, { target: "docs", type: "markdown" });
@@ -1091,7 +1091,7 @@ describe("lint --type markdown", () => {
   test("--wrap never judges a source the link scan rejected", async () => {
     const outside = mkdtempSync(join(tmpdir(), "lint-markdown-wrap-"));
     try {
-      // see packages/engine/src/markdown-links.ts `readSources` — a READABLE
+      // see packages/engine/src/domains/lint/markdown-links.ts `readSources` — a READABLE
       // multi-paragraph document: a wrap pass that re-opened the rejected source
       // would report its wrapped paragraphs as this repository's. An unreadable
       // fixture proves nothing here, because the scan rejects the escaping
@@ -1103,7 +1103,7 @@ describe("lint --type markdown", () => {
       await withRepo({ "docs/index.md": "[alias](alias.md)\n" }, async (dir) => {
         symlinkSync(join(outside, "external.md"), join(dir, "docs", "alias.md"));
         execFileSync("git", ["add", "-A"], { cwd: dir, stdio: "ignore" });
-        // see packages/engine/src/markdown-links.ts `readSources` — the wrap pass
+        // see packages/engine/src/domains/lint/markdown-links.ts `readSources` — the wrap pass
         // takes the sources that scan read, so external content is never parsed.
         const result = await runLintInRepo(dir, { target: "docs", type: "markdown", wrap: true });
         expect(result.status).toBe("refused");
@@ -1363,7 +1363,7 @@ describe("lint --diff-base never writes the checkout", () => {
   });
 
   test("a record under an illegal class reports the directory-level failure", async () => {
-    // see packages/engine/src/lint.ts lintAdrTree — `lint.adr.class-unknown`
+    // see packages/engine/src/domains/lint/lint.ts lintAdrTree — `lint.adr.class-unknown`
     // names the DIRECTORY, so the ratchet matches it when a touched file lives
     // under it; a plain file-key lookup would swallow it as untouched.
     await withRepo({ "docs/adr/implemented/architecture/2026-01-02-base.md": ADR }, async (dir) => {
@@ -1484,7 +1484,7 @@ describe("lint --diff-base writes no Git state", () => {
 
 describe("lint names every candidate path a corpus refusal tried", () => {
   test("`.agents/specs` existing as a FILE still names the whole chain", async () => {
-    // see packages/engine/src/path.ts trackedDirCandidates — the resolver stops
+    // see packages/engine/src/kernel/path.ts trackedDirCandidates — the resolver stops
     // at `.agents/specs` because the path exists, then the directory check
     // refuses; that branch must report the same chain, not only the one path.
     await withRepo({ ".agents/specs": "a file, not a corpus\n" }, async (dir) => {
@@ -1500,7 +1500,7 @@ describe("lint names every candidate path a corpus refusal tried", () => {
   });
 
   test("a candidate that exists as a file is named alongside the resolved path", async () => {
-    // see packages/engine/src/path.ts trackedDirCandidates — the chain is one
+    // see packages/engine/src/kernel/path.ts trackedDirCandidates — the chain is one
     // list; the refusal must not collapse it to the single resolved path.
     await withRepo({ "docs/specs": "not a directory\n" }, async (dir) => {
       const result = await runLintInRepo(dir, { type: "specs" });
@@ -1597,7 +1597,7 @@ describe("lint --annotations", () => {
       // envelope keeps its absolute rows, so the two spellings never drift.
       const rows = (envelope.details as { results: { file: string }[] }).results;
       expect(rows.every((row) => row.file.startsWith(join(dir, "docs", "specs")))).toBe(true);
-      // see packages/engine/src/markdown-links.ts — whatever a row names, every
+      // see packages/engine/src/domains/lint/markdown-links.ts — whatever a row names, every
       // `file=` must be a FILE under the checkout: no directory, no path that
       // the runner cannot open.
       for (const line of errors) {

@@ -153,7 +153,7 @@ function localKindInProject(db: StoreDb, projectId: string, localId: string): Is
     | undefined;
   // The column's CHECK constraint keeps this enum-valid; the guard keeps a store
   // written before the constraint from reaching `labelOfKind` as an unknown kind.
-  // see packages/engine/src/store-db.ts
+  // see packages/engine/src/kernel/store-db.ts
   const kind = row?.kind;
   return typeof kind === "string" && (ISSUE_KINDS as readonly string[]).includes(kind) ? (kind as IssueKind) : undefined;
 }

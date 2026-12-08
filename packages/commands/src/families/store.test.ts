@@ -786,7 +786,7 @@ test("store.upgrade advances an admitted v1 collaboration lane and replays witho
     const first = await upgrade("fixture-operator");
     expect(first.status).toBe("ok");
     if (first.status !== "ok") throw new Error(`expected the upgrade to succeed: ${first.message}`);
-    // see packages/engine/src/collaboration-store.ts — the admitted v1 lane is advanced to this build's lane
+    // see packages/engine/src/kernel/collaboration-store.ts — the admitted v1 lane is advanced to this build's lane
     // version and its one issue is backfilled, so the receipt names the real source generation.
     expect(first.data).toMatchObject({
       authorityState: "active",
@@ -835,7 +835,7 @@ test("store.upgrade returns from the admitted lane without opening an unsupporte
     const initialized = await executeCommand("store.init", { harness }, invocation(root));
     expect(initialized.status).toBe("ok");
 
-    // An execution generation this build refuses, beside the admitted lane. see packages/engine/src/store-db.ts
+    // An execution generation this build refuses, beside the admitted lane. see packages/engine/src/kernel/store-db.ts
     const rawPath = join(harness, "store.db");
     const tamper = new DatabaseSync(rawPath);
     try {
@@ -1132,7 +1132,7 @@ test("store.upgrade keeps a non-combined store's execution rows and demands no a
 
     const upgraded = await executeCommand("store.upgrade", { harness, operator: "fixture-operator" }, invocation(root));
     expect(upgraded.status, upgraded.status !== "ok" ? JSON.stringify(upgraded) : "").toBe("ok");
-    // see packages/engine/src/store-db.ts — the base schema performs no claim
+    // see packages/engine/src/kernel/store-db.ts — the base schema performs no claim
     // settlement, so retained execution rows need no attestation and survive.
     expect(await executionRows()).toEqual(before);
   } finally {

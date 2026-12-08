@@ -278,7 +278,7 @@ function metaRecord(dbPath: string): {
   }
 }
 
-/** see packages/engine/src/collaboration-store.ts - `BEGIN EXCLUSIVE` proves no handle holds the lane. */
+/** see packages/engine/src/kernel/collaboration-store.ts - `BEGIN EXCLUSIVE` proves no handle holds the lane. */
 function laneIsFree(dbPath: string): boolean {
   const db = new DatabaseSync(dbPath);
   try {
@@ -1396,7 +1396,7 @@ function writeV4Lane(location: CollaborationLocation, seed?: (db: DatabaseSync) 
   chmodSync(location.dbPath, 0o600);
 }
 
-/** see packages/engine/src/collaboration-store.test.ts - A real v6 lane: every immutable migration before v7, with its ledger row. */
+/** see packages/engine/src/kernel/collaboration-store.test.ts - A real v6 lane: every immutable migration before v7, with its ledger row. */
 function writeV6Lane(location: CollaborationLocation, seed?: (db: DatabaseSync) => void): void {
   writeV1Lane(location);
   const db = new DatabaseSync(location.dbPath);
@@ -1436,7 +1436,7 @@ function writeV7Lane(location: CollaborationLocation, seed?: (db: DatabaseSync) 
   chmodSync(location.dbPath, 0o600);
 }
 
-/** see packages/engine/src/collaboration-store.test.ts - A real v9 lane: every immutable migration before v10, so its batch table has no state column. */
+/** see packages/engine/src/kernel/collaboration-store.test.ts - A real v9 lane: every immutable migration before v10, so its batch table has no state column. */
 function writeV9Lane(location: CollaborationLocation, seed?: (db: DatabaseSync) => void): void {
   writeV1Lane(location);
   const db = new DatabaseSync(location.dbPath);
@@ -1457,7 +1457,7 @@ function writeV9Lane(location: CollaborationLocation, seed?: (db: DatabaseSync) 
   chmodSync(location.dbPath, 0o600);
 }
 
-/** see packages/engine/src/collaboration-store.test.ts - A real v10 lane: every immutable migration before the catalog-free cut, with its ledger row. */
+/** see packages/engine/src/kernel/collaboration-store.test.ts - A real v10 lane: every immutable migration before the catalog-free cut, with its ledger row. */
 function writeV10Lane(location: CollaborationLocation, seed?: (db: DatabaseSync) => void): void {
   writeV1Lane(location);
   const db = new DatabaseSync(location.dbPath);
@@ -2238,7 +2238,7 @@ describe("collaboration remote schema ladder", () => {
           "values ('project', 'p-one', 'documents', 'document', 'doc-r');" +
           "insert into project_bindings(project_id, provider, workspace, team, remote_project, revision, updated_at) " +
           "values ('p-one', 'linear', 'workspace-one', 'team-one', 'remote-one', 2, '2026-11-21T00:00:00.000Z');" +
-          // see packages/engine/src/collaboration-store.test.ts - // note: A populated milestone, and an issue that references it, so the v8 rebuild's FK staging
+          // see packages/engine/src/kernel/collaboration-store.test.ts - // note: A populated milestone, and an issue that references it, so the v8 rebuild's FK staging
           // and its deferred grandchild edge (issues.milestone_id -> project_milestones) are exercised,
           // not merely the empty-table path.
           "insert into project_milestones(milestone_id, project_id, project_kind, name, effort_sessions, status, " +
@@ -2261,13 +2261,13 @@ describe("collaboration remote schema ladder", () => {
     expect(tableNames(location.dbPath)).not.toContain("project_roadmaps");
     const db = new DatabaseSync(location.dbPath);
     try {
-      // see packages/engine/src/collaboration-store.test.ts - // invariant: Project identity keeps its id, revision and registration; document rows leave the lane
+      // see packages/engine/src/kernel/collaboration-store.test.ts - // invariant: Project identity keeps its id, revision and registration; document rows leave the lane
       // (the execution-side relocation stages them before this migration runs in production).
       expect(
         db.prepare("select title, revision, registered_at from projects where project_id = 'p-one'").get(),
       ).toEqual({ title: "Project One", revision: 3, registered_at: "2026-09-01T00:00:00.000Z" });
       expect(tableNames(location.dbPath)).not.toContain("catalog_entities");
-      // see packages/engine/src/collaboration-store.test.ts - // invariant: The binding is preserved and now proves the project exists.
+      // see packages/engine/src/kernel/collaboration-store.test.ts - // invariant: The binding is preserved and now proves the project exists.
       expect(
         db.prepare("select provider, remote_project, revision from project_bindings where project_id = 'p-one'").get(),
       ).toEqual({ provider: "linear", remote_project: "remote-one", revision: 2 });
@@ -2279,7 +2279,7 @@ describe("collaboration remote schema ladder", () => {
           )
           .run(),
       ).toThrow();
-      // see packages/engine/src/collaboration-store.test.ts - // invariant: The populated milestone and the issue referencing it cross the rebuild unchanged.
+      // see packages/engine/src/kernel/collaboration-store.test.ts - // invariant: The populated milestone and the issue referencing it cross the rebuild unchanged.
       expect(
         db.prepare("select name, effort_sessions, status, revision from project_milestones where milestone_id = 'm-one'").get(),
       ).toEqual({ name: "Milestone One", effort_sessions: 3, status: "active", revision: 2 });
@@ -2288,7 +2288,7 @@ describe("collaboration remote schema ladder", () => {
         issue_ref: "mstar:issue:00000000-0000-4000-8000-000000000r01",
       });
       expect(db.prepare("pragma foreign_key_check").all()).toEqual([]);
-      // see packages/engine/src/collaboration-store.test.ts - // invariant: v8 removed the lane's catalog counter and v9 added the batch table and outbox membership.
+      // see packages/engine/src/kernel/collaboration-store.test.ts - // invariant: v8 removed the lane's catalog counter and v9 added the batch table and outbox membership.
       expect(hasColumn(location.dbPath, "collaboration_meta", "catalog_revision")).toBe(false);
       expect(hasColumn(location.dbPath, "remote_outbox", "batch_id")).toBe(true);
       expect(tableNames(location.dbPath)).toContain("remote_outbox_batches");
@@ -2309,7 +2309,7 @@ describe("collaboration remote schema ladder", () => {
           "'2026-09-01T00:00:00.000Z', '2026-11-21T00:00:00.000Z');" +
           "insert into project_bindings(project_id, provider, workspace, team, remote_project, revision, updated_at) " +
           "values ('p-v7', 'linear', 'workspace-v7', 'team-v7', 'remote-v7', 1, '2026-11-21T00:00:00.000Z');" +
-          // see packages/engine/src/collaboration-store.test.ts - // note: A v7 lane records both ledger rows with the
+          // see packages/engine/src/kernel/collaboration-store.test.ts - // note: A v7 lane records both ledger rows with the
           // catalog revisions v11 removes, so their survival is proven by the same upgrade.
           "insert into collaboration_operations(key_space, operation_id, execution_store_id, execution_epoch, " +
           "request_hash, result_json, collaboration_revision, catalog_revision, committed_at) values ('composite', " +
@@ -2450,7 +2450,7 @@ describe("collaboration remote schema ladder", () => {
   }, 30_000);
 
   test("a copy of the lane taken inside its own upgrade transaction recovers as v6 and replays to v7", async () => {
-    // see packages/engine/src/collaboration-store.test.ts - // note: This case owns a FRESH home and its own synthetic origin, so the lane path it opens is
+    // see packages/engine/src/kernel/collaboration-store.test.ts - // note: This case owns a FRESH home and its own synthetic origin, so the lane path it opens is
     // shared with no other case: the snapshot's identity, the replay's target and every probe below
     // name that one path. A lane shared with the rest of the shard would let a concurrent writer
     // hold the copy's target past the bounded wait, which is exactly the flake this isolates.
@@ -2473,20 +2473,20 @@ describe("collaboration remote schema ladder", () => {
     await bindLaneForLadder(context);
     const v6Tables = tableNames(location.dbPath);
     const v6Ledger = ledgerRows(location.dbPath);
-    // see packages/engine/src/collaboration-store.test.ts - // note: The identity the replay must carry: the interrupted lane keeps its metadata row, so the
+    // see packages/engine/src/kernel/collaboration-store.test.ts - // note: The identity the replay must carry: the interrupted lane keeps its metadata row, so the
     // copy's own `store_id` / `authority_epoch` is what the fresh binding below is proved against.
     const v6Meta = metaRecord(location.dbPath);
 
-    // see packages/engine/src/collaboration-store.test.ts - // note: The capture goes through the PRODUCTION upgrade path, not a hand-rolled transaction: the
+    // see packages/engine/src/kernel/collaboration-store.test.ts - // note: The capture goes through the PRODUCTION upgrade path, not a hand-rolled transaction: the
     // seam runs inside the ladder's own `BEGIN IMMEDIATE`, after the v7 rebuild and before its ledger
     // row. Everything the recovery proof needs is copied HERE, so the proof never depends on this
     // process's rollback.
     const snapshotDir = join(ROOT, "roadmap-crash-snapshot");
-    // see packages/engine/src/collaboration-store.test.ts - // note: Start from an empty directory: a sidecar left by an earlier run of this case would be
+    // see packages/engine/src/kernel/collaboration-store.test.ts - // note: Start from an empty directory: a sidecar left by an earlier run of this case would be
     // opened beside the fresh copy and would answer for bytes this run never captured.
     rmSync(snapshotDir, { recursive: true, force: true });
     mkdirSync(snapshotDir, { recursive: true });
-    // see packages/engine/src/collaboration-store.test.ts - // note: The copy is taken once, into a path of its own; the replay below reads that copy and never
+    // see packages/engine/src/kernel/collaboration-store.test.ts - // note: The copy is taken once, into a path of its own; the replay below reads that copy and never
     // the live lane again.
     const snapshotPath = join(snapshotDir, "collaboration.db");
     const captured: string[] = [];
@@ -2494,7 +2494,7 @@ describe("collaboration remote schema ladder", () => {
     let journalHasDroppedTable = false;
     let outsideTables: string[] = [];
     setCollaborationRoadmapRemovalGapForTest((inFlightDb) => {
-      // see packages/engine/src/collaboration-store.test.ts - // note: Evict the rebuild's dirty pages to the file so the journal beside them is real work,
+      // see packages/engine/src/kernel/collaboration-store.test.ts - // note: Evict the rebuild's dirty pages to the file so the journal beside them is real work,
       // not an empty allocation, and the database file itself is mid-transaction.
       inFlightDb.exec("pragma cache_size=1");
       inFlightDb.exec("create table crash_spill(x text)");
@@ -2510,7 +2510,7 @@ describe("collaboration remote schema ladder", () => {
       journalBytes = existsSync(`${snapshotDir}/collaboration.db-journal`)
         ? statSync(`${snapshotDir}/collaboration.db-journal`).size
         : 0;
-      // see packages/engine/src/collaboration-store.ts - the boundary is proven from the COPY taken
+      // see packages/engine/src/kernel/collaboration-store.ts - the boundary is proven from the COPY taken
       // inside the open transaction, never by opening a second connection on the live lane.
       outsideTables = v6Tables;
       journalHasDroppedTable =
@@ -2518,7 +2518,7 @@ describe("collaboration remote schema ladder", () => {
         readFileSync(`${snapshotDir}/collaboration.db-journal`).includes(Buffer.from("CREATE TABLE project_roadmaps"));
       throw new Error("crash-seam");
     });
-    // see packages/engine/src/collaboration-store.ts - the lane is proven FREE, not assumed free, so
+    // see packages/engine/src/kernel/collaboration-store.ts - the lane is proven FREE, not assumed free, so
     // the verb below reaches the seam instead of answering `store.busy`.
     expect(laneIsFree(location.dbPath)).toBe(true);
     try {
@@ -2527,14 +2527,14 @@ describe("collaboration remote schema ladder", () => {
       setCollaborationRoadmapRemovalGapForTest(undefined);
     }
 
-    // see packages/engine/src/collaboration-store.ts - the journal, not the file, is the pre-image; the copy was taken inside the transaction.
+    // see packages/engine/src/kernel/collaboration-store.ts - the journal, not the file, is the pre-image; the copy was taken inside the transaction.
     expect(captured).toContain(snapshotPath);
     expect(journalBytes).toBeGreaterThan(0);
     expect(journalHasDroppedTable).toBe(true);
-    // see packages/engine/src/collaboration-store.test.ts - // invariant: Uncommitted work was never visible outside the transaction.
+    // see packages/engine/src/kernel/collaboration-store.test.ts - // invariant: Uncommitted work was never visible outside the transaction.
     expect(outsideTables).toEqual(v6Tables);
 
-    // see packages/engine/src/collaboration-store.test.ts - // note: Recover from the COPY, not from the interrupted lane: a fresh connection opened on the
+    // see packages/engine/src/kernel/collaboration-store.test.ts - // note: Recover from the COPY, not from the interrupted lane: a fresh connection opened on the
     // captured pair must roll the hot journal back and answer the v6 predecessor, with no half-applied
     // v7 (no rebuilt catalog_entities, no dropped roadmap table).
     const recovered = new DatabaseSync(snapshotPath);
@@ -2550,13 +2550,13 @@ describe("collaboration remote schema ladder", () => {
         document_kind: "roadmap",
         revision: 7,
       });
-      // see packages/engine/src/collaboration-store.test.ts - // note: The journal FILE may remain (SQLite truncates rather than unlinks on some paths); what
+      // see packages/engine/src/kernel/collaboration-store.test.ts - // note: The journal FILE may remain (SQLite truncates rather than unlinks on some paths); what
       // proves recovery is the answered v6 state above - the pre-image was applied, not the v7 DDL.
     } finally {
       recovered.close();
     }
 
-    // see packages/engine/src/collaboration-store.ts - the replay runs on a SECOND fresh home's lane,
+    // see packages/engine/src/kernel/collaboration-store.ts - the replay runs on a SECOND fresh home's lane,
     // a path no earlier handle has opened: same repository key, so the receipt still proves the copy.
     const replayHome = join(ROOT, `crash-replay-${sequence++}`);
     mkdirSync(replayHome, { recursive: true });
@@ -2565,12 +2565,12 @@ describe("collaboration remote schema ladder", () => {
     const replayLocation = locationAt(repo);
     expect(replayLocation.repoKey).toBe(location.repoKey);
     expect(replayLocation.dbPath).not.toBe(location.dbPath);
-    // see packages/engine/src/collaboration-store.ts - the lane refuses a non-private storage tree.
+    // see packages/engine/src/kernel/collaboration-store.ts - the lane refuses a non-private storage tree.
     mkdirSync(dirname(replayLocation.dbPath), { recursive: true, mode: 0o700 });
     for (const suffix of ["", "-journal", "-wal", "-shm"]) rmSync(`${replayLocation.dbPath}${suffix}`, { force: true });
     copyFileSync(snapshotPath, replayLocation.dbPath);
     chmodSync(replayLocation.dbPath, 0o600);
-    // see packages/engine/src/collaboration-store.ts - the binding is proved against the copy's own store id and epoch.
+    // see packages/engine/src/kernel/collaboration-store.ts - the binding is proved against the copy's own store id and epoch.
     writeCollaborationBinding(replayContext, {
       repoKey: replayLocation.repoKey,
       mode: replayLocation.mode,
@@ -2585,7 +2585,7 @@ describe("collaboration remote schema ladder", () => {
     expect(ledgerVersions(replayLocation.dbPath)).toEqual(LANE_LEDGER_VERSIONS);
     const db = new DatabaseSync(replayLocation.dbPath);
     try {
-      // see packages/engine/src/collaboration-store.test.ts - // note: The replay runs the v7 rebuild and then v8: the document row leaves with the catalog
+      // see packages/engine/src/kernel/collaboration-store.test.ts - // note: The replay runs the v7 rebuild and then v8: the document row leaves with the catalog
       // tables, and a fixture with no project rows promotes none.
       expect(tableNames(replayLocation.dbPath)).not.toContain("catalog_entities");
       expect(db.prepare("select count(*) as n from projects").get()).toEqual({ n: 0 });
@@ -2601,7 +2601,7 @@ describe("collaboration remote schema ladder", () => {
     const repo = makeRepo("https://github.com/v4-upgrade/roadmap-crash-ledger.git");
     const context = contextAt(repo);
     const location = locationAt(repo);
-    // see packages/engine/src/collaboration-store.test.ts - // note: The crash window: the v7 DDL committed, its ledger row did not.
+    // see packages/engine/src/kernel/collaboration-store.test.ts - // note: The crash window: the v7 DDL committed, its ledger row did not.
     writeV6Lane(location, (db) => db.exec(COLLABORATION_MIGRATIONS[6]!.sql));
     activate(location.dbPath);
     const before = ledgerRows(location.dbPath);
@@ -2790,7 +2790,7 @@ const LEGACY_CATALOG_LINKS = [
   { fromKind: "plan", fromId: "plan-1", relation: "spec-ref", toKind: "document", toId: "spec-1", ordinal: 0 },
 ];
 
-/** see packages/engine/src/collaboration-store.test.ts - A complete fixture scope: project binding, milestones and history. */
+/** see packages/engine/src/kernel/collaboration-store.test.ts - A complete fixture scope: project binding, milestones and history. */
 function completeSnapshot(check: ScopeCheck = positiveCheck()): RemoteSnapshot {
   const at = "2026-11-20T00:00:00.000Z";
   return {
@@ -5791,7 +5791,7 @@ describe("remote outbox lifecycle", () => {
         },
       });
 
-    // see packages/engine/src/collaboration-store.test.ts - // invariant: ONE refusal answers every project-member defect together — a milestone field and the
+    // see packages/engine/src/kernel/collaboration-store.test.ts - // invariant: ONE refusal answers every project-member defect together — a milestone field and the
     // retired catalog member — and the row that FAILED to parse never stands in for an identity, so it
     // cannot fabricate the duplicate its own diagnostic would hide.
     const sibling = await refusalOf(() =>
@@ -5918,7 +5918,7 @@ describe("remote outbox lifecycle", () => {
   });
 
   test("a journal document carrying project.roadmap is refused at that field path, and one without it is accepted", async () => {
-    // see packages/engine/src/collaboration-store.test.ts - // invariant: The frozen project document is a `version: 1` shape revised in place. The observe
+    // see packages/engine/src/kernel/collaboration-store.test.ts - // invariant: The frozen project document is a `version: 1` shape revised in place. The observe
     // submission and the journal event are separate boundaries, so this exercises the event: the
     // strict project document refuses the retired member by its own path, and the runtime parser
     // that freezes an intent refuses the same document for the same reason.
@@ -5943,7 +5943,7 @@ describe("remote outbox lifecycle", () => {
       change: { kind: "project-replace" as const, project },
     });
     const subject = completeProjectSubject();
-    // see packages/engine/src/collaboration-store.test.ts - // invariant: Without the member the document is the accepted shape.
+    // see packages/engine/src/kernel/collaboration-store.test.ts - // invariant: Without the member the document is the accepted shape.
     expect(remoteReceiptDocumentSchema.safeParse({
       ...envelope(),
       outcome: { kind: "confirmed", identity: { ...providerScope(), issueId: JOURNAL_ANCHOR }, recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeea", event: event(subject) },
@@ -5960,7 +5960,7 @@ describe("remote outbox lifecycle", () => {
     const descriptor = remoteReceiptDocumentSchema.safeParse(withRoadmap);
     expect(descriptor.success).toBe(false);
     expect(JSON.stringify(descriptor.error?.issues)).toContain("roadmap");
-    // see packages/engine/src/collaboration-store.test.ts - // invariant: The runtime freeze refuses the same document at the same path.
+    // see packages/engine/src/kernel/collaboration-store.test.ts - // invariant: The runtime freeze refuses the same document at the same path.
     await expect(recordRemoteReceipt(cache.context, withRoadmap as never)).rejects.toMatchObject({
       code: "remote.input-invalid",
       message: expect.stringContaining("change.project.roadmap"),
@@ -8301,7 +8301,7 @@ describe("remote confirmed business results", () => {
 
     await reobserve(cache, 2);
 
-    // see packages/engine/src/collaboration-store.test.ts - // note: One milestone update, confirmed, then replayed by its own verb.
+    // see packages/engine/src/kernel/collaboration-store.test.ts - // note: One milestone update, confirmed, then replayed by its own verb.
     const renameId = "00000000-0000-4000-8000-000000000a12";
     const renameMutation = { operationId: renameId, expectedStoreRevision: observationRevision(cache.dbPath) };
     await expect(
@@ -8464,7 +8464,7 @@ async function observeIssueHead(
 }
 
 /**
- * see packages/engine/src/collaboration-store.test.ts - A conflict on the portable MSTAR issue,
+ * see packages/engine/src/kernel/collaboration-store.test.ts - A conflict on the portable MSTAR issue,
  * settled by a confirmed repair, plus one ordinary intent queued behind it. Both competing heads
  * descend from the observed issue head, so `OBSERVED_ISSUE_HEAD` really is their common ancestor
  * and observing it later is the ancestor case, not an unrelated digest.
@@ -8823,7 +8823,7 @@ describe("remote outbox re-review", () => {
       }),
     );
     await prepareRemoteIntent(cache.context, journalIntent(cache.fixture, cache.commit, ordinaryId));
-    // see packages/engine/src/collaboration-store.test.ts - one more provider write, so the repair is
+    // see packages/engine/src/kernel/collaboration-store.test.ts - one more provider write, so the repair is
     // no longer the single head.
     const laterHead = remoteEventHead(journalEvent(cache.fixture, "00000000-0000-4000-8000-000000000e55", [OBSERVED_PROJECT_HEAD]));
     await observeHead(cache, [laterHead]);
@@ -8831,7 +8831,7 @@ describe("remote outbox re-review", () => {
       code: "remote.dispatch-refused",
       details: expect.objectContaining({ ahead: conflictedId, aheadState: "conflict" }),
     });
-    // see packages/engine/src/collaboration-store.test.ts - a second resolve of an already settled fork
+    // see packages/engine/src/kernel/collaboration-store.test.ts - a second resolve of an already settled fork
     // is refused, so the successor bind is the route.
     await expect(
       prepareRemoteResolution(cache.context, conflictedId, {
@@ -8842,7 +8842,7 @@ describe("remote outbox re-review", () => {
       }),
     ).rejects.toMatchObject({ code: "remote.operation-conflict" });
 
-    // see packages/engine/src/collaboration-store.test.ts - the documented recovery: a fenced successor
+    // see packages/engine/src/kernel/collaboration-store.test.ts - the documented recovery: a fenced successor
     // bind advances the lane while the blocked entry stays in the old generation.
     const successor = cache.fixture.publish(
       cache.fixture.payload({
@@ -8864,7 +8864,7 @@ describe("remote outbox re-review", () => {
       checks: [positiveCheck()],
     });
     expect(rebound.binding).toMatchObject({ version: 3, generation: 4, selectorCommit: successor });
-    // see packages/engine/src/collaboration-store.test.ts - bind leaves outbox rows untouched, and
+    // see packages/engine/src/kernel/collaboration-store.test.ts - bind leaves outbox rows untouched, and
     // admission is generation-scoped, so this generation-3 conflict cannot block a generation-4 send.
     const retainedDb = new DatabaseSync(cache.dbPath);
     try {
@@ -8921,7 +8921,7 @@ describe("remote outbox re-review", () => {
       }),
     );
     await prepareRemoteIntent(cache.context, journalIntent(cache.fixture, cache.commit, ordinaryId));
-    // see packages/engine/src/collaboration-store.test.ts - Both project fork heads descend from this
+    // see packages/engine/src/kernel/collaboration-store.test.ts - Both project fork heads descend from this
     // digest, so it is their genuine common ancestor; the pre-change predicate admitted it.
     await observeHead(cache, ["8".repeat(64)]);
     await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject({
@@ -8938,7 +8938,7 @@ describe("remote outbox re-review", () => {
       code: "remote.dispatch-refused",
       details: expect.objectContaining({ ahead: conflictedId, aheadState: "conflict" }),
     });
-    // see packages/engine/src/collaboration-store.test.ts - A journal that reports the repair digest
+    // see packages/engine/src/kernel/collaboration-store.test.ts - A journal that reports the repair digest
     // beside any other head is a multi-head shape a single digest cannot prove, so it stays blocked
     // even though the repair digest is present.
     await observeHead(cache, [remoteEventHead(repairEvent), "7".repeat(64)].sort());
@@ -10369,7 +10369,7 @@ function downgradeToV3(location: CollaborationLocation): void {
   }
 }
 
-/** see packages/engine/src/collaboration-store.test.ts - The roadmap table a pre-v7 lane carried: a rewound lane must hold it for the predecessor proof. */
+/** see packages/engine/src/kernel/collaboration-store.test.ts - The roadmap table a pre-v7 lane carried: a rewound lane must hold it for the predecessor proof. */
 const ROADMAP_TABLE_DDL = `create table project_roadmaps(
   project_id text primary key,
   project_kind text not null default 'project' check (project_kind = 'project'),
@@ -13235,7 +13235,7 @@ async function remoteAbandonFixture(name: string): Promise<{
   const context = contextAt(fixture.repo);
   const location = locationAt(fixture.repo);
   await initializeRemoteCacheStore(location);
-  // see packages/engine/src/collaboration-remote.ts - // the fresh-lane probe still reads the collaboration_meta column the v8 lane dropped
+  // see packages/engine/src/domains/collaboration/collaboration-remote.ts - // the fresh-lane probe still reads the collaboration_meta column the v8 lane dropped
   // (a read-side seam owned by a later task), so this fixture publishes the lane it needs
   // instead of re-running the reviewed bind.
   const lane = new DatabaseSync(location.dbPath);

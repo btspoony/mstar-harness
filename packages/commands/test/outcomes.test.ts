@@ -93,7 +93,7 @@ describe("command outcome envelopes", () => {
   test("accepts the classifier's explicit empty cause while requiring a diagnostic identity", () => {
     // The no-code taxonomy preserves every string a thrown value carries,
     // including an explicit empty one; only the diagnostic identity must be real.
-    // see packages/engine/src/error-taxonomy.ts (classifyUnexpectedCommandError)
+    // see packages/engine/src/kernel/error-taxonomy.ts (classifyUnexpectedCommandError)
     const failure = { version: 1, command: "plan.bind", status: "error", code: "command.internal", exitCode: 1, message: "boom" };
     expect(commandEnvelopeSchema.safeParse({ ...failure, cause: "", diagnosticId: "diag-1" }).success).toBe(true);
     expect(commandEnvelopeSchema.safeParse({ ...failure, cause: "" }).success).toBe(true);

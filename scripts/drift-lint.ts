@@ -197,7 +197,7 @@ import {
 import type { ParagraphAnchoringResult } from "../packages/engine/src/domains/lint/index.ts";
 import { AUDIT_CATEGORIES } from "../packages/engine/src/domains/review-qc/index.ts";
 
-/** see packages/engine/src/markdown-links.ts `checkMarkdownLinks` — this
+/** see packages/engine/src/domains/lint/markdown-links.ts `checkMarkdownLinks` — this
  * repository's own generated mirrors and assembled changelogs are not
  * canonical Markdown, so Guard 8 skips them; the engine excludes nothing. */
 const EXCLUDED_PREFIXES = [

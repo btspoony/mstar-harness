@@ -30,7 +30,7 @@ export type ParagraphViolation = {
 };
 
 export type ParagraphAnchoringResult = {
-  /** see packages/engine/src/markdown-wrap.ts `checkParagraphAnchoring` — files READ and judged, so `filesChecked <= files.length`. */
+  /** see packages/engine/src/domains/lint/markdown-wrap.ts `checkParagraphAnchoring` — files READ and judged, so `filesChecked <= files.length`. */
   filesChecked: number;
   violations: ParagraphViolation[];
 };

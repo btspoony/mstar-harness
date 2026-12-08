@@ -59,7 +59,7 @@ export function scopedArgv(argv: readonly string[], scope: NavigationScope): str
  * admissibility fact: absent means the engine published none (an older producer,
  * or a command commit ahead of its engine), which is unknown and treated exactly
  * like a remaining gap — no terminal write is ever advertised on a guess.
- * see packages/engine/src/execution-discard.ts (already-recorded promotionGaps)
+ * see packages/engine/src/domains/workflow/execution-discard.ts (already-recorded promotionGaps)
  */
 export type TerminalRepairStep = "discard" | "retry" | "escalate";
 export function terminalRepairStep(details: Record<string, unknown> | undefined): TerminalRepairStep {
@@ -68,7 +68,7 @@ export function terminalRepairStep(details: Record<string, unknown> | undefined)
   const members = Array.isArray(details?.members)
     ? details.members.filter((entry): entry is string => typeof entry === "string")
     : [];
-  // see packages/engine/src/execution-discard.ts (already-recorded recorded):
+  // see packages/engine/src/domains/workflow/execution-discard.ts (already-recorded recorded):
   // the stored block names compound even when the overwritten members do not, and a
   // recorded compound IS the development delivery rule, so only the discard remains.
   const recorded = Array.isArray(details?.recorded)
@@ -76,7 +76,7 @@ export function terminalRepairStep(details: Record<string, unknown> | undefined)
     : [];
   if (members.includes("compound") || recorded.includes("compound")) return "discard";
   const mergeOnly = members.includes("merge") || recorded.includes("merge");
-  // see packages/engine/src/execution-discard.ts (already-recorded members):
+  // see packages/engine/src/domains/workflow/execution-discard.ts (already-recorded members):
   // a recorded optional merge with no recorded compound leaves the corrected document admissible.
   return mergeOnly ? "retry" : "escalate";
 }
@@ -101,7 +101,7 @@ function namedHarness(scope: NavigationScope): string | null | undefined {
   try {
     return resolveProcessHarnessDir(scope.cwd, scope.harness);
   } catch {
-    // see packages/engine/src/coordination.ts (resolveProcessHarnessDir)
+    // see packages/engine/src/domains/workflow/coordination.ts (resolveProcessHarnessDir)
     return null;
   }
 }
@@ -142,7 +142,7 @@ export function bindArgv(workflow: string, identity?: string): string[] {
 
 // One close argv per open finding: the refusal lists every issue, in order, and the
 // builder is imported so its runtime operands stay outside the single-file token proof.
-// see packages/engine/src/execution-coordination.ts (findingsOpenRefusal)
+// see packages/engine/src/application/execution-coordination.ts (findingsOpenRefusal)
 export function issueCloseArgv(workflow: string, plan: string, issue: string): string[] {
   return ["mstar", "plan", "issue-close", "--workflow", workflow, "--plan", plan,
     "--issue", issue, "--disposition", "<disposition>", "--expect-issue", "<issue-revision>",
@@ -157,7 +157,7 @@ export function issueCloseArgvs(workflow: string, plan: string, issues: readonly
 
 // The stop/reload proof is the operator's own document: naming the file keeps the
 // engine from generating the attestation this continuation is supposed to require.
-// see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
+// see packages/engine/src/application/execution-workflow.ts (recoverExecutionCoordinator)
 export function recoverArgv(workflow: string, prior: string): string[] {
   return ["mstar", "session", "recover", "--workflow", workflow,
     "--prior-session", prior, "--reason", "<text>", "--operation", "<id>", "--session-id", "<new-session-id>",

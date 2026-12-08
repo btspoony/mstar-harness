@@ -29,7 +29,7 @@ function runCli(args: string[], opts: { cwd?: string; env?: Record<string, strin
 }
 
 /** Every collaboration lane under one isolated HOME (the initializer stores them
- * outside the checkout). see packages/engine/src/collaboration-identity.ts */
+ * outside the checkout). see packages/engine/src/kernel/collaboration-identity.ts */
 function laneDbsUnder(home: string): string[] {
   const found: string[] = [];
   const walk = (dir: string): void => {
@@ -75,7 +75,7 @@ function writeFileAt(path: string, content: string): void {
   writeFileSync(path, content);
 }
 
-/** A register-bearing v1 tree: the reviewed register migration's input shape. see packages/engine/src/store-migrate.ts */
+/** A register-bearing v1 tree: the reviewed register migration's input shape. see packages/engine/src/application/store-migrate.ts */
 function registerBearingTree(): string {
   const root = fixtureTree();
   writeFileAt(
@@ -99,7 +99,7 @@ function registerBearingTree(): string {
   return root;
 }
 
-/** The operator stop evidence the reviewed activation requires. see packages/engine/src/store-activation.ts */
+/** The operator stop evidence the reviewed activation requires. see packages/engine/src/application/store-activation.ts */
 function attestationDocument(): string {
   return JSON.stringify({
     version: ACTIVATION_PROTOCOL_VERSION,
@@ -215,10 +215,10 @@ describe("mstar migrate — retired verb", () => {
       }
       expect(existsSync(join(root, "status.json"))).toBe(false);
       expect(existsSync(join(root, "store.db"))).toBe(true);
-      // The isolated HOME is the only place the fresh lane was published. see packages/engine/src/collaboration-identity.ts
+      // The isolated HOME is the only place the fresh lane was published. see packages/engine/src/kernel/collaboration-identity.ts
       expect(laneDbsUnder(home)).toHaveLength(1);
       expect(laneDbsUnder(root)).toEqual([]);
-      // Git is preserved: the discard creates no commit and moves no ref. see packages/engine/src/git-probe.ts
+      // Git is preserved: the discard creates no commit and moves no ref. see packages/engine/src/kernel/git-probe.ts
       expect(execFileSync("git", ["for-each-ref", "--format=%(refname)"], { cwd: root, encoding: "utf8" })).toBe(beforeRefs);
       expect(execFileSync("git", ["branch", "--show-current"], { cwd: root, encoding: "utf8" })).toBe(beforeBranch);
       expect(execFileSync("git", ["rev-list", "--all", "--count"], { cwd: root, encoding: "utf8" }).trim()).toBe("0");
@@ -242,7 +242,7 @@ describe("mstar migrate — retired verb", () => {
       expect(init.exitCode, init.stdout).toBe(0);
       const envelope = JSON.parse(init.stdout) as { data: { authorityState: string } };
       expect(envelope.data.authorityState).toBe("active");
-      // The existing lane is reused, never replaced or re-published. see packages/engine/src/store-activation.ts
+      // The existing lane is reused, never replaced or re-published. see packages/engine/src/application/store-activation.ts
       expect(laneDbsUnder(home)).toHaveLength(1);
       expect(laneStoreId(lanes[0]!)).toBe(laneId);
       expect(existsSync(join(root, "store.db"))).toBe(true);
@@ -266,21 +266,21 @@ describe("mstar migrate — retired verb", () => {
       };
       expect(refusedEnvelope).toMatchObject({ command: "store.init", status: "refused", code: "store.upgrade-state-changed" });
       expect(refusedEnvelope.details?.reason).toBe("discard-legacy-not-applicable");
-      // Nothing collaboration-bearing was discarded, moved or initialized. see packages/engine/src/store-migrate.ts
+      // Nothing collaboration-bearing was discarded, moved or initialized. see packages/engine/src/application/store-migrate.ts
       expect(existsSync(join(root, "projects", "_default", "residuals.json"))).toBe(true);
       expect(existsSync(join(root, "store.db"))).toBe(false);
       expect(existsSync(join(root, "retired-legacy"))).toBe(false);
       expect(laneDbsUnder(home)).toEqual([]);
 
       // Capture the producer diagnostics while the v1 file still exists: the
-      // discard below moves it. see packages/engine/src/status.ts
+      // discard below moves it. see packages/engine/src/domains/workflow/status.ts
       const migrateRefusal = envelopeOf(runCli(["migrate", "--path", root]), "refused", "migrate.verb-retired");
       const validation = validateStatusV2(join(root, "status.json"));
       const migrationRequired = validation.violations.find((entry) => entry.code === "status.migration-required");
       expect(migrationRequired).toBeDefined();
 
       // The reviewed ladder: preview, apply (which creates the staged target on a
-      // bare tree), activate, then the same discard. see packages/engine/src/store-migrate.ts
+      // bare tree), activate, then the same discard. see packages/engine/src/application/store-migrate.ts
       const manifestPath = join(root, "manifest.json");
       const preview = runCli(["store", "migrate", "--harness", root, "--out", manifestPath], { cwd: root, env: { HOME: home } });
       expect(preview.exitCode, preview.stdout).toBe(0);
@@ -311,7 +311,7 @@ describe("mstar migrate — retired verb", () => {
       ]);
       expect(existsSync(join(root, "store.db"))).toBe(true);
 
-      // Both producers state the two-case rule and name the apply step of the ladder. see packages/engine/src/status.ts
+      // Both producers state the two-case rule and name the apply step of the ladder. see packages/engine/src/domains/workflow/status.ts
       for (const text of [migrateRefusal.message ?? "", `${migrationRequired!.message} ${migrationRequired!.recovery ?? ""}`]) {
         expect(text.toLowerCase()).toContain("execution-only");
         expect(text).toContain("--apply --manifest");
@@ -350,7 +350,7 @@ describe("mstar migrate — retired verb", () => {
 
         // The engine's v1 status diagnostic carries the same selected root on
         // every step (migrate/apply/activate/discard).
-        // see packages/engine/src/status.ts
+        // see packages/engine/src/domains/workflow/status.ts
         const statusViolation = validateStatusV2(join(root, "status.json")).violations.find(
           (entry) => entry.code === "status.migration-required",
         );
@@ -418,7 +418,7 @@ describe("mstar migrate — retired verb", () => {
       // First attempt: the retirement directory cannot be created, so the
       // command publishes the lane and the staged store, then stops before any
       // move. That is the anchor this fixture continues from.
-      // see packages/engine/src/store-activation.ts
+      // see packages/engine/src/application/store-activation.ts
       writeFileSync(join(root, "retired-legacy"), "not a directory");
       const failed = runCli(["store", "init", "--discard-legacy", "--harness", root], { cwd: root, env: { HOME: home } });
       expect(failed.exitCode).toBe(1);
@@ -429,7 +429,7 @@ describe("mstar migrate — retired verb", () => {
       // Advance the fixture to the crash window the review names: the lane and
       // the staged anchor exist, the LAST (only) input has moved, and the file
       // set is empty. Only the staged ledger remembers the bootstrap.
-      // see packages/engine/src/store-db.ts
+      // see packages/engine/src/kernel/store-db.ts
       rmSync(join(root, "retired-legacy"), { force: true });
       const original = join(root, "status.json");
       const bytes = readFileSync(original);
@@ -447,7 +447,7 @@ describe("mstar migrate — retired verb", () => {
       const store = new DatabaseSync(join(root, "store.db"));
       try {
         // The failed attempt already recorded this input's ledger row; finish
-        // exactly the move it would have performed. see packages/engine/src/store-db.ts
+        // exactly the move it would have performed. see packages/engine/src/kernel/store-db.ts
         const updated = store.prepare(
           "update legacy_input_retirement set to_path = ?, sha256 = ?, state = 'moved', moved_at = ? where from_path = ?",
         ).run(archived, createHash("sha256").update(bytes).digest("hex"), "2026-12-04T00:00:00.000Z", original);
@@ -481,7 +481,7 @@ describe("mstar migrate — retired verb", () => {
 
       // Simulate the interrupted attempt's last move, then let a NEW workflow
       // snapshot appear before the retry. The retry must retire it too.
-      // see packages/engine/src/store-activation.ts
+      // see packages/engine/src/application/store-activation.ts
       rmSync(join(root, "retired-legacy"), { force: true });
       const original = join(root, "status.json");
       const bytes = readFileSync(original);
@@ -528,13 +528,13 @@ describe("mstar migrate — retired verb", () => {
     const home = mkdtempSync(join(tmpdir(), "migrate-cli-retry-home-"));
     try {
       // A regular file where the retirement directory must be created makes the
-      // move fail after the fresh lane was published. see packages/engine/src/store-activation.ts
+      // move fail after the fresh lane was published. see packages/engine/src/application/store-activation.ts
       writeFileSync(join(root, "retired-legacy"), "not a directory");
 
       const failed = runCli(["store", "init", "--discard-legacy", "--harness", root], { cwd: root, env: { HOME: home } });
       expect(failed.exitCode).toBe(1);
       expect(laneDbsUnder(home)).toHaveLength(1);
-      // The staged store plus its started marker are the retry anchor. see packages/engine/src/store-db.ts
+      // The staged store plus its started marker are the retry anchor. see packages/engine/src/kernel/store-db.ts
       expect(existsSync(join(root, "store.db"))).toBe(true);
       expect(stagedMarkerOf(join(root, "store.db"))).toBe("staged:started");
       expect(existsSync(join(root, "status.json"))).toBe(true);

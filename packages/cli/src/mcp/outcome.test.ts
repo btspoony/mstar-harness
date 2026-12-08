@@ -47,7 +47,7 @@ describe("MCP outcome republishing", () => {
   test("publishes the classifier's explicit empty cause unchanged", () => {
     // The taxonomy preserves an explicit empty causal string; MCP's failure
     // validation must not turn that supported outcome into a thrown error.
-    // see packages/engine/src/error-taxonomy.ts (classifyUnexpectedCommandError)
+    // see packages/engine/src/kernel/error-taxonomy.ts (classifyUnexpectedCommandError)
     const outcome = validateCommandOutcome(definition, {
       version: 1, command: "plan.bind", status: "error", code: "command.internal", exitCode: 1,
       message: "unexpected failure",

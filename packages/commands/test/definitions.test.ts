@@ -426,12 +426,12 @@ describe("admitted execution capability", () => {
       category: "state", cause: "command.cancelled", retryable: false,
       diagnosticId: expect.any(String),
     });
-    // see packages/engine/src/error-taxonomy.ts (classifyUnexpectedCommandError):
+    // see packages/engine/src/kernel/error-taxonomy.ts (classifyUnexpectedCommandError):
     // a signal does not place the write boundary, so the cancelled failure reports
     // it as unknown unless the thrown value carried one.
     expect(cancellation).toMatchObject({ commitState: "unknown" });
 
-    // see packages/engine/src/error-taxonomy.ts (classifyUnexpectedCommandError):
+    // see packages/engine/src/kernel/error-taxonomy.ts (classifyUnexpectedCommandError):
     // a carried commit boundary survives the cancellation classification.
     const carriedCancel = new AbortController();
     const cancelling = admit({ ...fixture, async execute() {
@@ -443,7 +443,7 @@ describe("admitted execution capability", () => {
       status: "error", code: "command.cancelled", commitState: "partial",
     });
 
-    // see packages/engine/src/error-taxonomy.ts (classifyUnexpectedCommandError):
+    // see packages/engine/src/kernel/error-taxonomy.ts (classifyUnexpectedCommandError):
     // an explicitly empty causal string is a preserved fact, so the shared output
     // contract must admit it.
     const emptyCause = admit({ ...fixture, async execute() {

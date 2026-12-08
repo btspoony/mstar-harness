@@ -5,7 +5,7 @@
  * Boundaries this module owns, and does not cross:
  * - `activateStore` is the ONE point where the DB replaces the live registers
  *   as the collaboration issue authority (§1, D19 `apply≠activate≠retire`).
- *   see packages/engine/src/collaboration-store.ts
+ *   see packages/engine/src/kernel/collaboration-store.ts
  *   It requires
  *   the reviewed applied receipt, a strict installed-consumer attestation
  *   (concrete entrypoints/versions, quiesced sessions, the approving operator;

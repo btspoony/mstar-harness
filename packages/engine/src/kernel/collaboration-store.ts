@@ -741,8 +741,8 @@ const COLLABORATION_MILESTONE_EFFORT_SCHEMA: Migration = {
   sql: COLLABORATION_MILESTONE_EFFORT_V6_SQL,
 };
 
-/** see packages/engine/src/collaboration-store.ts - v7 `collaboration-roadmap-removal` - the roadmap domain leaves the lane. `project_roadmaps` is dropped and `catalog_entities` is rebuilt without `'roadmap'` in its `document_kind` CHECK, because SQLite cannot alter a CHECK in place. The rebuild copies every row; a `document_kind = 'roadmap'` row is reclassified to `other` and keeps its id, revision and registration - a catalog row is never deleted to satisfy an enum. `catalog_links` and `project_milestones` reference `catalog_entities`, and `issues` references `project_milestones`, so the rebuild uses the same FK-safe staging the v2 issue rebuild uses: the children are staged out, the parent rebuilt, the children restored, and `defer_foreign_keys` lets the grandchildren be proven at commit against the restored rows. */
-/** see packages/engine/src/collaboration-store.ts - The table v7 retires. Every generation before it carried the lane's roadmap body. */
+/** see packages/engine/src/kernel/collaboration-store.ts - v7 `collaboration-roadmap-removal` - the roadmap domain leaves the lane. `project_roadmaps` is dropped and `catalog_entities` is rebuilt without `'roadmap'` in its `document_kind` CHECK, because SQLite cannot alter a CHECK in place. The rebuild copies every row; a `document_kind = 'roadmap'` row is reclassified to `other` and keeps its id, revision and registration - a catalog row is never deleted to satisfy an enum. `catalog_links` and `project_milestones` reference `catalog_entities`, and `issues` references `project_milestones`, so the rebuild uses the same FK-safe staging the v2 issue rebuild uses: the children are staged out, the parent rebuilt, the children restored, and `defer_foreign_keys` lets the grandchildren be proven at commit against the restored rows. */
+/** see packages/engine/src/kernel/collaboration-store.ts - The table v7 retires. Every generation before it carried the lane's roadmap body. */
 const COLLABORATION_ROADMAP_TABLE = "project_roadmaps";
 
 const COLLABORATION_ROADMAP_REMOVAL_SQL = `
@@ -927,7 +927,7 @@ const COLLABORATION_REMOTE_BATCH_SCHEMA: Migration = {
 };
 
 /**
- * see packages/engine/src/collaboration-store.ts - The catalog leaves the lane's ledgers. The v8
+ * see packages/engine/src/kernel/collaboration-store.ts - The catalog leaves the lane's ledgers. The v8
  * rebuild dropped the catalog tables and the lane's counter, but the effect ledger and the
  * publication ledger kept a catalog revision that no writer can supply any more. Both are
  * rebuilt without it; their rows, phases and revisions cross unchanged. Every retained
@@ -1209,7 +1209,7 @@ const COLLABORATION_V5_ROUTE_COLUMNS: Readonly<Record<string, readonly string[]>
   ...COLLABORATION_ROUTE_COLUMNS,
 };
 
-/** see packages/engine/src/collaboration-store.ts - The v6 inventory: the v5 generation plus the effort column, and the roadmap table the lane still carried before v7. A lane at v6 proves this shape before the v7 DDL. */
+/** see packages/engine/src/kernel/collaboration-store.ts - The v6 inventory: the v5 generation plus the effort column, and the roadmap table the lane still carried before v7. A lane at v6 proves this shape before the v7 DDL. */
 const COLLABORATION_V6_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   ...COLLABORATION_V5_ROUTE_COLUMNS,
   project_milestones: [
@@ -1235,7 +1235,7 @@ const COLLABORATION_V8_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   ],
 };
 
-/** see packages/engine/src/collaboration-store.ts - The v9 inventory: v8 with the batch tables, before v10 adds their state column. A lane at v9 proves this shape before the v10 DDL. */
+/** see packages/engine/src/kernel/collaboration-store.ts - The v9 inventory: v8 with the batch tables, before v10 adds their state column. A lane at v9 proves this shape before the v10 DDL. */
 const COLLABORATION_V9_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   ...COLLABORATION_V8_COLUMNS,
   remote_outbox: [...COLLABORATION_V8_COLUMNS.remote_outbox!, "batch_id", "migration_key"],
@@ -1485,7 +1485,7 @@ const COLLABORATION_KEY_LAYOUT_REMOTE_BATCH: readonly KeyLayout[] = [
 
 const COLLABORATION_MOVE_TABLES: readonly string[] = ["issue_moves"];
 
-/** see packages/engine/src/collaboration-store.ts - The v6 inventory: the v7 lane plus the roadmap table v7 drops. */
+/** see packages/engine/src/kernel/collaboration-store.ts - The v6 inventory: the v7 lane plus the roadmap table v7 drops. */
 const COLLABORATION_V6_TABLES: readonly string[] = [...COLLABORATION_V7_TABLES, COLLABORATION_ROADMAP_TABLE];
 
 const COLLABORATION_V3_TABLES: readonly string[] = COLLABORATION_V6_TABLES.filter(
@@ -1806,7 +1806,7 @@ function assertCurrentSchema(db: StoreDb, dbPath: string): void {
   assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH);
 }
 
-/** see packages/engine/src/collaboration-store.ts - The exact v9 shape an upgrade from v9 proves before v10 adds the batch state column: a lane that already dropped or gained a batch column refuses. */
+/** see packages/engine/src/kernel/collaboration-store.ts - The exact v9 shape an upgrade from v9 proves before v10 adds the batch state column: a lane that already dropped or gained a batch column refuses. */
 function assertRemoteBatchSchema(db: StoreDb, dbPath: string): void {
   assertInventory(db, dbPath, COLLABORATION_TABLES, COLLABORATION_V9_COLUMNS, true);
   assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH);
@@ -1841,13 +1841,13 @@ function assertMoveRouteSchema(db: StoreDb, dbPath: string): void {
   assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_CURRENT);
 }
 
-/** see packages/engine/src/collaboration-store.ts - The exact v6 shape an upgrade from v6 proves before the v7 roadmaps drop: a partial v7 refuses. */
+/** see packages/engine/src/kernel/collaboration-store.ts - The exact v6 shape an upgrade from v6 proves before the v7 roadmaps drop: a partial v7 refuses. */
 function assertMilestoneEffortSchema(db: StoreDb, dbPath: string): void {
   assertInventory(db, dbPath, COLLABORATION_V6_TABLES, COLLABORATION_V6_COLUMNS, true);
   assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_CURRENT);
 }
 
-/** see packages/engine/src/collaboration-store.ts - The exact v7 shape an upgrade from v7 proves before the catalog leaves: a lane that already lost a catalog table without its ledger row refuses. */
+/** see packages/engine/src/kernel/collaboration-store.ts - The exact v7 shape an upgrade from v7 proves before the catalog leaves: a lane that already lost a catalog table without its ledger row refuses. */
 function assertCatalogSourceSchema(db: StoreDb, dbPath: string): void {
   assertInventory(db, dbPath, COLLABORATION_V7_TABLES, COLLABORATION_V7_COLUMNS, true);
   assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_CURRENT);
@@ -2675,7 +2675,7 @@ export function setRemoteCacheReplacementGapForTest(callback: (() => void | Prom
   remoteCacheReplacementGapForTest = callback;
 }
 
-/** see packages/engine/src/collaboration-store.ts - The v7 crash seam: runs INSIDE the upgrade ladder's single transaction, after the roadmap removal DDL and before its ledger row, so a regression can capture the hot journal of a genuinely interrupted rebuild through the production path instead of hand-rolling a transaction. It is synchronous because the ladder is; throwing from it leaves the ladder's own rollback in charge. */
+/** see packages/engine/src/kernel/collaboration-store.ts - The v7 crash seam: runs INSIDE the upgrade ladder's single transaction, after the roadmap removal DDL and before its ledger row, so a regression can capture the hot journal of a genuinely interrupted rebuild through the production path instead of hand-rolling a transaction. It is synchronous because the ladder is; throwing from it leaves the ladder's own rollback in charge. */
 let collaborationRoadmapRemovalGapForTest: ((db: StoreDb) => void) | undefined;
 export function setCollaborationRoadmapRemovalGapForTest(callback: ((db: StoreDb) => void) | undefined): void {
   collaborationRoadmapRemovalGapForTest = callback;
@@ -3157,13 +3157,13 @@ export function applyCollaborationLadder(
       nowRfc3339(),
     );
   }
-  // see packages/engine/src/collaboration-store.ts - // invariant: The exact v6 shape is proven before the v7 rebuild: a `catalog_entities` that already lost
+  // see packages/engine/src/kernel/collaboration-store.ts - // invariant: The exact v6 shape is proven before the v7 rebuild: a `catalog_entities` that already lost
   // `roadmap` (or a lane that already dropped `project_roadmaps`) without its ledger row is a partial
   // apply, and is refused instead of being re-copied.
   if (appliedMax < COLLABORATION_ROADMAP_REMOVAL_SCHEMA.version) {
     assertMilestoneEffortSchema(db, dbPath);
     db.exec(COLLABORATION_ROADMAP_REMOVAL_SCHEMA.sql);
-    // see packages/engine/src/collaboration-store.ts - // note: The crash seam sits exactly on this step's own boundary: the rebuild is applied and its
+    // see packages/engine/src/kernel/collaboration-store.ts - // note: The crash seam sits exactly on this step's own boundary: the rebuild is applied and its
     // ledger row is not, inside the ladder's one transaction.
     collaborationRoadmapRemovalGapForTest?.(db);
     db.prepare("insert into schema_version(version, name, checksum, applied_at) values (?, ?, ?, ?)").run(
@@ -3173,7 +3173,7 @@ export function applyCollaborationLadder(
       nowRfc3339(),
     );
   }
-  // see packages/engine/src/collaboration-store.ts - // invariant: The exact v7 shape is proven before the catalog leaves: a lane that already dropped a
+  // see packages/engine/src/kernel/collaboration-store.ts - // invariant: The exact v7 shape is proven before the catalog leaves: a lane that already dropped a
   // catalog table (or gained `projects`) without its ledger row is a partial apply, and is refused
   // instead of being re-copied.
   if (appliedMax < COLLABORATION_CATALOG_HOME_SCHEMA.version) {
@@ -3205,7 +3205,7 @@ export function applyCollaborationLadder(
       nowRfc3339(),
     );
   }
-  // see packages/engine/src/collaboration-store.ts - // invariant: The exact v10 shape is proven before the two ledgers are rebuilt, so a lane that
+  // see packages/engine/src/kernel/collaboration-store.ts - // invariant: The exact v10 shape is proven before the two ledgers are rebuilt, so a lane that
   // already lost one of their catalog revisions without its ledger row refuses instead of being re-copied.
   if (appliedMax < COLLABORATION_CATALOG_FREE_SCHEMA.version) {
     assertBatchStateSchema(db, dbPath);
@@ -3915,7 +3915,7 @@ async function assertNoLegacyCollaborationOwner(context: StoreContext, ownership
         // proves this checkout owns the collaboration domain, an execution
         // generation this build cannot validate is not a reachable legacy owner.
         // Without that proof the refuse-and-report path stands.
-        // see packages/engine/src/store-db.ts
+        // see packages/engine/src/kernel/store-db.ts
         if (ownershipProven) return;
         throw error;
       }

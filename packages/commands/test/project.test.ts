@@ -266,7 +266,7 @@ describe("QC fix wave", () => {
     const context = await repo(LINEAR_BLOCK);
     // An execution generation this build cannot read, beside the collaboration
     // authority. Project binding owns collaboration state only.
-    // see packages/engine/src/store-db.ts
+    // see packages/engine/src/kernel/store-db.ts
     const { openStore } = await import("@mstar-harness/engine/kernel");
     const handle = await openStore({ harnessDir: context.controlRoot }, "write");
     try {

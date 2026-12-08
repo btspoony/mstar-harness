@@ -1373,7 +1373,7 @@ describe("native coordinator tool on the ACTIVE route", () => {
     expect(String(bound.content[0]?.text)).not.toContain("sessions/");
     expect(await activeCoordinatorOf(repo, workflowId)).toBe(hostId);
 
-    // see packages/engine/src/execution-store.ts: the live holder's second bind
+    // see packages/engine/src/domains/workflow/execution-store.ts: the live holder's second bind
     // replays; the foreign-holder refusal is covered by the next case.
     const operationsAfterFirst = executionOperationCount(repo);
     const again = await harness.runCoordinatorTool({ operation: "bind", workflowId });

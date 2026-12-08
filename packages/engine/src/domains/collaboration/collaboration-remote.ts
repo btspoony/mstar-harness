@@ -889,7 +889,7 @@ function snapshot(value: unknown, check: ScopeCheck): RemoteSnapshot {
       `The snapshot describes project ${projectId}, but this submission addresses ${check.projectId}. Nothing was written.`,
     );
   }
-  // see packages/engine/src/collaboration-remote.ts - // invariant: The project document's members are the contract's own: provider identity, the
+  // see packages/engine/src/domains/collaboration/collaboration-remote.ts - // invariant: The project document's members are the contract's own: provider identity, the
   // derived head, the verified binding and the admitted milestones. Document identity comes from Git, so
   // no catalog entry appears here, and the retired `roadmap` member stays refused by name.
   allowOnly(project, "submission.snapshot.project", ["projectId", "identity", "head", "binding", "milestones"]);
@@ -6476,7 +6476,7 @@ async function readWriteScope(context: StoreContext, projectId: string): Promise
     }
     let snapshot: RemoteSnapshot;
     try {
-      // see packages/engine/src/collaboration-remote.ts - // invariant: The write path parses the SAME admitted evidence the read path does, so it takes the
+      // see packages/engine/src/domains/collaboration/collaboration-remote.ts - // invariant: The write path parses the SAME admitted evidence the read path does, so it takes the
       // same normalization: a cache admitted before the retirement must not make this process refuse its
       // own project-replace over a kind it no longer knows.
       snapshot = JSON.parse(scope.snapshot_json) as RemoteSnapshot;
