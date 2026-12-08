@@ -24,7 +24,12 @@
  *
  * Contract: see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
  */
-import type { WorkflowExecutionOperation } from "../kernel/contracts.js";
+import type {
+  WorkflowExecutionOperation,
+  WorkflowOperationCheckout,
+  WorkflowOperationCheckoutPurpose,
+  WorkflowOperationCheckoutState,
+} from "../kernel/contracts.js";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
@@ -122,6 +127,8 @@ import { StoreError, storeDbPath } from "../kernel/store-db.js";
 import {
   storedDeliveryEvidence,
   WORKFLOW_LIFECYCLE_STATUSES,
+  WORKFLOW_OPERATION_CHECKOUT_PURPOSES,
+  WORKFLOW_OPERATION_CHECKOUT_STATES,
   WORKFLOW_TERMINAL_STATUSES,
   deliveryEvidenceMembers,
   deliveryEvidenceViolations,
@@ -134,6 +141,7 @@ import {
   type WorkflowSnapshot,
 } from "../domains/workflow/workflow.js";
 import { isDistinctCheckout, readMainWorktree, shellQuote } from "../domains/workflow/worktree.js";
+import { checkoutRoot } from "../kernel/git-probe.js";
 import { validateWorkflowEntry, type PlanRow } from "../domains/workflow/status.js";
 
 /* see docs/specs/architecture/store-authority.md - ------------------------------------------------------------------------ *
@@ -245,6 +253,28 @@ function assertWorkflowOperationShape(operation: unknown): asserts operation is 
       }
       return;
     }
+    case "checkout": {
+      assertExactKeys(op, ["kind", "path", "purpose", "state", "reason"], "a checkout operation");
+      if (!isNonEmptyString(op.path) || !isAbsolute(op.path)) {
+        throw invalidWorkflowInput("Invalid checkout operation: provide the absolute path of the operation checkout; retry through mstar workflow checkout.");
+      }
+      if (op.purpose !== undefined && !(WORKFLOW_OPERATION_CHECKOUT_PURPOSES as readonly unknown[]).includes(op.purpose)) {
+        // reachability: manual — the message interpolates the purpose enum, so the retry prose cannot be static; the operator retries mstar workflow checkout
+        throw invalidWorkflowInput(
+          `Invalid checkout operation: purpose must be one of ${WORKFLOW_OPERATION_CHECKOUT_PURPOSES.join(" | ")}; retry through mstar workflow checkout.`,
+        );
+      }
+      if (op.state !== undefined && !(WORKFLOW_OPERATION_CHECKOUT_STATES as readonly unknown[]).includes(op.state)) {
+        // reachability: manual — the message interpolates the state enum, so the retry prose cannot be static; the operator retries mstar workflow checkout
+        throw invalidWorkflowInput(
+          `Invalid checkout operation: state must be one of ${WORKFLOW_OPERATION_CHECKOUT_STATES.join(" | ")}; retry through mstar workflow checkout.`,
+        );
+      }
+      if (!isNonEmptyString(op.reason)) {
+        throw invalidWorkflowInput("Invalid checkout operation: provide a non-empty reason; retry through mstar workflow checkout.");
+      }
+      return;
+    }
     case "delivery": {
       assertExactKeys(op, ["kind", "delivery"], "a delivery operation");
       if (!isPlainObject(op.delivery)) throw invalidWorkflowInput("Invalid delivery operation: provide a delivery evidence object; retry through mstar workflow evidence.");
@@ -345,6 +375,8 @@ function workflowOperationField(operation: WorkflowExecutionOperation): string {
       return "operation.delivery";
     case "delivery-anchors":
       return "operation.branch";
+    case "checkout":
+      return "operation.path";
     case "compass-ref":
       return "operation.compassPath";
   }
@@ -365,6 +397,9 @@ function storedOperationValue(state: Record<string, unknown>, operation: Workflo
       return state.delivery;
     case "delivery-anchors":
       return state.branch;
+    // see docs/specs/architecture/store-authority.md - the stored value is the record this canonical path already holds.
+    case "checkout":
+      return operationCheckoutRecordAt(state.operation_checkouts, canonicalTarget(operation.path));
     case "compass-ref":
       return state.compass_ref;
   }
@@ -387,6 +422,8 @@ function requestedOperationValue(operation: WorkflowExecutionOperation): unknown
       return operation.delivery;
     case "delivery-anchors":
       return operation.branch;
+    case "checkout":
+      return { state: operation.state ?? "active", purpose: operation.purpose ?? null, reason: operation.reason };
     // see docs/specs/architecture/store-authority.md - The caller's own spelling: the stored form is the document's canonical
     // harness-relative pointer, so a refusal reports both forms rather than
     // pretending the request asked for the relative one.
@@ -523,6 +560,15 @@ function controlHarnessRoot(context: ExecutionContext): string {
 /** see docs/specs/architecture/store-authority.md - The canonical compass a `phase` transition read, with the doc it parsed. */
 type CompassEvidence = { path: string; doc: CompassDoc };
 
+/** see docs/specs/architecture/store-authority.md - The checkout identity one `checkout` record writes: the record's own address plus the Git facts observed there. */
+type OperationCheckoutEvidence = {
+  path: string;
+  purpose: WorkflowOperationCheckoutPurpose;
+  state: WorkflowOperationCheckoutState;
+  head: string;
+  branch: string | null;
+};
+
 /** see docs/specs/architecture/store-authority.md
  * §4.1 everything the external half of one workflow transition observed before
  * SQLite ownership. Each group is read only by the transition that needs it.
@@ -547,6 +593,7 @@ type WorkflowEvidence = {
    * normalizer; the path fact is re-read at the commit boundary.
    */
   compassRef?: { path: string; relative: string };
+  checkout?: OperationCheckoutEvidence;
   deliveryClose?: DeliveryCloseFacts;
 };
 
@@ -787,6 +834,184 @@ async function readDeliveryWorktreeEvidence(
       baseRef: registered.ref,
       baseName: branchAnchors.base,
       checkoutCommit: deliveryCheckoutCommit(header, mainRoot),
+    },
+  };
+}
+
+/** see docs/specs/architecture/store-authority.md - The recorded operation checkout this canonical path already holds, if any. */
+function operationCheckoutRecordAt(records: unknown, path: string): WorkflowOperationCheckout | undefined {
+  if (!Array.isArray(records)) return undefined;
+  for (const entry of records) {
+    if (isPlainObject(entry) && isNonEmptyString(entry.path) && canonicalTarget(entry.path) === path) {
+      return entry as unknown as WorkflowOperationCheckout;
+    }
+  }
+  return undefined;
+}
+
+/** see docs/specs/architecture/store-authority.md - a released record may outlive its directory; an active one is refused when unprovable. */
+async function readOperationCheckoutEvidence(
+  context: ExecutionContext,
+  workflowId: string,
+  operation: Extract<WorkflowExecutionOperation, { kind: "checkout" }>,
+): Promise<WorkflowEvidence> {
+  const header = await readWorkflowHeaderBefore(context, workflowId);
+  const path = canonicalTarget(operation.path);
+  const control = controlHarnessRoot(context);
+  const main = readMainWorktree(control);
+  if (main === null) {
+    throw new CoordinationError(
+      "coordination.not-in-git",
+      `the control harness root ${control} has no readable Git main worktree, so the operation checkout ${path} cannot be ` +
+        `proven to belong to this repository`,
+      { harness_root: control, path },
+    );
+  }
+  const mainRoot = canonicalTarget(main.root);
+  if (path === mainRoot || path === canonicalTarget(control)) {
+    throw invalidWorkflowTransition(
+      "The operation checkout is the control checkout; record a dedicated linked checkout of this repository, then retry through mstar workflow checkout.",
+      { workflow_id: workflowId, path, expected: `a checkout distinct from ${mainRoot}` },
+    );
+  }
+  if (isNonEmptyString(header.delivery_worktree_path) && canonicalTarget(header.delivery_worktree_path) === path) {
+    // reachability: manual — the message interpolates the runtime path; the operator records the operation checkout at its own path, then retries mstar workflow checkout
+    throw invalidWorkflowTransition(
+      `The operation checkout ${path} is this workflow's recorded delivery checkout; record the operation checkout at its own path, then retry through mstar workflow checkout.`,
+      { workflow_id: workflowId, path },
+    );
+  }
+  const record = operationCheckoutRecordAt(header.operation_checkouts, path);
+  const state = operation.state ?? "active";
+  if (record === undefined && state === "released") {
+    // reachability: manual — the message interpolates the runtime workflow id and path; the operator records that checkout, then releases it through mstar workflow checkout
+    throw invalidWorkflowTransition(
+      `workflow ${workflowId} records no operation checkout at ${path}, so there is nothing to release; record it first with ` +
+        `mstar workflow checkout --workflow <workflow-id> --path <path> --purpose <review|review-fix|propagation|validation> --reason <text>, then release it.`,
+      { workflow_id: workflowId, path },
+    );
+  }
+  const purpose = operation.purpose ?? record?.purpose;
+  if (purpose === undefined) {
+    // reachability: manual — the message interpolates the runtime path and purpose enum; the operator retries mstar workflow checkout with a purpose
+    throw invalidWorkflowInput(
+      `a first checkout record at ${path} needs its purpose: one of ${WORKFLOW_OPERATION_CHECKOUT_PURPOSES.join(" | ")}; ` +
+        `retry through mstar workflow checkout.`,
+    );
+  }
+  if (record !== undefined && state === "released" && operation.purpose !== undefined && record.purpose !== operation.purpose) {
+    // reachability: manual — the message interpolates the recorded and requested purposes; the operator reactivates it, then releases it through mstar workflow checkout
+    throw invalidWorkflowTransition(
+      `the operation checkout ${path} is recorded with purpose ${record.purpose}; omit --purpose to release it as recorded, ` +
+        `or reactivate it under the new purpose first, then release it through mstar workflow checkout.`,
+      { workflow_id: workflowId, path, recorded_purpose: record.purpose, requested_purpose: operation.purpose },
+    );
+  }
+  const isDirectory = existsSync(path) && statSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
+  if (!isDirectory) {
+    if (existsSync(path)) {
+      // reachability: manual — the message interpolates the runtime path; the operator clears that entry, then retries mstar workflow checkout
+      throw invalidWorkflowTransition(
+        `the operation checkout ${path} exists but is not a readable directory, so it is not a checkout and not an already-released ` +
+          `absence; remove or relocate that entry, then retry through mstar workflow checkout.`,
+        { workflow_id: workflowId, path, expected: "a linked checkout directory" },
+      );
+    }
+    if (state === "active") {
+      // reachability: manual — the message interpolates the canonical checkout path; the operator creates a linked checkout of that repository at the commit the operation reviews, then retries mstar workflow checkout
+      throw invalidWorkflowTransition(
+        `the operation checkout ${path} does not exist; create it as a linked checkout of ${mainRoot} at the commit the ` +
+          `operation works on (\`git worktree add --detach ${shellQuote(path)} <commit>\`), then retry through mstar workflow checkout.`,
+        { workflow_id: workflowId, path, expected: `a linked checkout of ${mainRoot}` },
+      );
+    }
+    return {
+      checkout: {
+        path,
+        purpose,
+        state,
+        head: record!.head,
+        branch: record!.branch ?? null,
+      },
+    };
+  }
+  // see skills/mstar-branch-worktree/SKILL.md - a linked worktree's main worktree is the repository it belongs to.
+  const owner = readMainWorktree(path);
+  if (owner === null) {
+    throw new CoordinationError(
+      "coordination.not-in-git",
+      "The operation checkout is not a readable Git worktree; inspect it with mstar worktree check.",
+      { workflow_id: workflowId, path },
+    );
+  }
+  const root = canonicalTarget(owner.root);
+  if (root !== mainRoot) {
+    // reachability: manual — the message names the runtime foreign root and control repository, so no statically provable command can live in it; the details carry both roots
+    throw new CoordinationError(
+      "coordination.scope-mismatch",
+      `the operation checkout ${path} belongs to ${root}, not to the repository owning the control harness root (${mainRoot})`,
+      { workflow_id: workflowId, path, expected: mainRoot, actual: root },
+    );
+  }
+  if (!isDistinctCheckout(mainRoot, path)) {
+    throw invalidWorkflowTransition(
+      "The operation checkout resolves to the control checkout; record a dedicated linked checkout, then retry through mstar workflow checkout.",
+      { main_root: mainRoot, workflow_id: workflowId, path },
+    );
+  }
+  const top = checkoutRoot(path);
+  if (top === null) {
+    // reachability: manual — the message interpolates the runtime path; the operator inspects that checkout's top level, then retries mstar workflow checkout
+    throw new CoordinationError(
+      "coordination.not-in-git",
+      `the top level of the operation checkout ${path} is unreadable, so the path cannot be proven to BE a checkout; inspect it with \`git -C ${shellQuote(path)} rev-parse --show-toplevel\`, then retry through mstar workflow checkout.`,
+      { workflow_id: workflowId, path },
+    );
+  }
+  const topRoot = canonicalTarget(top);
+  if (topRoot !== path) {
+    // reachability: manual — the message interpolates the runtime checkout top level; the operator records that checkout instead and retries mstar workflow checkout
+    throw invalidWorkflowTransition(
+      `the operation checkout ${path} is inside the checkout ${topRoot}, not its top level; record ${topRoot} as the operation checkout, ` +
+        `then retry through mstar workflow checkout.`,
+      { workflow_id: workflowId, path, expected: topRoot },
+    );
+  }
+  const branch = gitRead(path, ["rev-parse", "--abbrev-ref", "HEAD"]);
+  if (branch === undefined || branch === "") {
+    // reachability: manual — the message interpolates the runtime checkout path; the operator repairs that checkout's HEAD, then retries mstar workflow checkout
+    throw new CoordinationError(
+      "coordination.not-in-git",
+      `the operation checkout ${path} has no readable HEAD; inspect it with \`git -C ${shellQuote(path)} status\`, then retry through mstar workflow checkout.`,
+      { workflow_id: workflowId, path },
+    );
+  }
+  const head = gitRead(path, ["rev-parse", "HEAD"]);
+  if (head === undefined || head === "") {
+    // reachability: manual — the message interpolates the runtime checkout path; the operator repairs that checkout's HEAD commit, then retries mstar workflow checkout
+    throw new CoordinationError(
+      "coordination.not-in-git",
+      `the operation checkout ${path} has no readable HEAD commit, so its identity cannot be recorded; repair the checkout, then retry through mstar workflow checkout.`,
+      { workflow_id: workflowId, path },
+    );
+  }
+  const recordedBranch = record === undefined ? null : record.branch ?? null;
+  if (record !== undefined && record.state === "released" && state === "released" && (record.head !== head || recordedBranch !== (branch === "HEAD" ? null : branch))) {
+    // reachability: manual — the message interpolates the recorded and observed heads and branch; the operator reactivates the checkout, then releases it through mstar workflow checkout
+    throw invalidWorkflowTransition(
+      `the operation checkout ${path} was released at ${record.head} (${recordedBranch ?? "detached"}) and now stands at ` +
+        `${head} (${branch === "HEAD" ? "detached" : branch}); reactivate it with mstar workflow checkout --workflow <workflow-id> ` +
+        `--path <path> --status active --reason <text>, then release it again.`,
+      { workflow_id: workflowId, path, released_head: record.head, actual: head },
+    );
+  }
+  return {
+    checkout: {
+      path,
+      purpose,
+      state,
+      head,
+      branch: branch === "HEAD" ? null : branch,
     },
   };
 }
@@ -1065,6 +1290,8 @@ async function readWorkflowEvidence(
       return readPhaseEvidence(context, workflowId, operation);
     case "delivery-worktree":
       return readDeliveryWorktreeEvidence(context, workflowId, operation);
+    case "checkout":
+      return readOperationCheckoutEvidence(context, workflowId, operation);
     case "compass-ref":
       return readCompassRefEvidence(context, workflowId, operation);
     case "lifecycle":
@@ -1213,9 +1440,11 @@ function prerequisiteCause(
   const prerequisiteRead =
     input.operation.kind === "phase" || input.operation.kind === "delivery-worktree"
       ? "the lifecycle's registered compass and the Git probes its checkouts answer"
-      : input.operation.kind === "compass-ref"
-        ? "the reviewed delivery compass document this repair names"
-        : "the recorded completion evidence of the rows this transition composes (and the Git proof a completion needs)";
+      : input.operation.kind === "checkout"
+        ? "the Git identity of the checkout this operation records"
+        : input.operation.kind === "compass-ref"
+          ? "the reviewed delivery compass document this repair names"
+          : "the recorded completion evidence of the rows this transition composes (and the Git proof a completion needs)";
   const problem: RecoveryProblem = {
     component: "operation-prerequisite",
     path: workflowOperationField(input.operation),
@@ -1602,6 +1831,89 @@ export async function mutateExecutionWorkflow(
  * integration claim here, and the terminal decision then judges exactly the
  * ownership this transaction leaves behind.
  */
+/** see docs/specs/architecture/store-authority.md - one physical checkout has one owner, read inside the write transaction. */
+function assertCheckoutClaimAvailable(input: {
+  tx: ExecutionTransaction;
+  workflowId: string;
+  path: string;
+  branch: string | null;
+  state: WorkflowOperationCheckoutState;
+  rows: readonly PlanRow[];
+  ownDeliveryPath: unknown;
+}): void {
+  const { tx, workflowId, path } = input;
+  if (isNonEmptyString(input.ownDeliveryPath) && canonicalTarget(input.ownDeliveryPath) === path) {
+    // reachability: manual — the message interpolates the runtime path; the operator records the operation checkout at its own path, then retries mstar workflow checkout
+    throw invalidWorkflowTransition(
+      `The operation checkout ${path} is this workflow's recorded delivery checkout; record the operation checkout at its own path, then retry through mstar workflow checkout.`,
+      { workflow_id: workflowId, path },
+    );
+  }
+  const own = input.rows.map((row) => ({ planId: String(row.id ?? row.plan_id), status: rowStatusOf(row), metadata: row.metadata, workflowId }));
+  const graph = readExecutionStateGraph(tx).data;
+  const siblings = graph.workflows
+    .filter((sibling) => String(sibling.state.id) !== workflowId)
+    .flatMap((sibling) => {
+      const siblingId = String(sibling.state.id);
+      const siblingDelivery = sibling.state.delivery_worktree_path;
+      if (isNonEmptyString(siblingDelivery) && canonicalTarget(siblingDelivery) === path) {
+        // reachability: manual — the message interpolates the runtime sibling id and path; the operator releases that claim there or records a different path through mstar workflow checkout
+        throw invalidWorkflowTransition(
+          `workflow ${siblingId} records ${path} as its delivery checkout, so it is not an operation checkout; record the ` +
+            `operation checkout at its own path, then retry through mstar workflow checkout.`,
+          { workflow_id: workflowId, path, owner_workflow_id: siblingId, owner: "delivery_worktree_path" },
+        );
+      }
+      const claim = operationCheckoutRecordAt(sibling.state.operation_checkouts, path);
+      if (claim !== undefined && claim.state === "active") {
+        // reachability: manual — the message interpolates the runtime sibling id and path; the operator releases that claim in its own workflow through mstar workflow checkout
+        throw invalidWorkflowTransition(
+          `workflow ${siblingId} holds an active operation checkout at ${path}; release it there ` +
+            `(mstar workflow checkout --workflow <workflow-id> --path <path> --status released --reason <text>) or record a ` +
+            `different path, then retry through mstar workflow checkout.`,
+          { workflow_id: workflowId, path, owner_workflow_id: siblingId },
+        );
+      }
+      return sibling.plans.map((plan) => ({
+        planId: String(plan.plan.id ?? plan.plan.plan_id),
+        status: rowStatusOf(plan.plan),
+        metadata: plan.plan.metadata,
+        workflowId: siblingId,
+      }));
+    });
+  for (const row of [...own, ...siblings]) {
+    const metadata = isPlainObject(row.metadata) ? row.metadata : {};
+    const recorded = metadata.worktree_path;
+    if (isNonEmptyString(recorded) && canonicalTarget(recorded) === path) {
+      // reachability: manual — the message interpolates the runtime plan, workflow and path; the operator records the operation checkout at its own path through mstar workflow checkout
+      throw invalidWorkflowTransition(
+        `plan ${row.planId} of workflow ${row.workflowId} records ${path} as its own checkout ` +
+          `(metadata.worktree_path), so it is not an operation checkout; record the operation checkout at its own path, ` +
+          `then retry through mstar workflow checkout.`,
+        { workflow_id: workflowId, path, owner_workflow_id: row.workflowId, plan_id: row.planId },
+      );
+    }
+  }
+  // see skills/mstar-branch-worktree/SKILL.md - an unfinished plan's branch claim outlives the checkout it runs in.
+  if (input.state !== "active" || input.branch === null) return;
+  const branch = input.branch;
+  for (const row of [...own, ...siblings]) {
+    if (row.status === "Done") continue;
+    const metadata = isPlainObject(row.metadata) ? row.metadata : {};
+    const tracks = Array.isArray(metadata.track_branches) ? metadata.track_branches : [];
+    if (metadata.working_branch !== branch && !tracks.includes(branch)) continue;
+    const protective: string[] = [];
+    if (isNonEmptyString(metadata.worktree_path)) protective.push(metadata.worktree_path);
+    // reachability: manual — the message interpolates the observed branch and the claiming plan; the operator records an unclaimed checkout through mstar workflow checkout
+    throw invalidWorkflowTransition(
+      `the operation checkout ${path} has ${branch} checked out, but plan ${row.planId} of workflow ${row.workflowId} is ` +
+        `unfinished and records that branch as its own (${protective.length === 0 ? "no checkout recorded yet" : `checkout ${protective[0]}`}); ` +
+        `record the operation checkout on a detached HEAD or an unclaimed branch, then retry through mstar workflow checkout.`,
+      { workflow_id: workflowId, path, branch, owner_workflow_id: row.workflowId, plan_id: row.planId, protective_paths: protective },
+    );
+  }
+}
+
 type AppliedWorkflowOperation = {
   receipt: ExecutionRead<ExecutionState>;
   membershipLost: boolean;
@@ -1637,6 +1949,22 @@ function applyWorkflowOperation(input: {
     (operation.status === "completed" || operation.status === "stopped" || operation.status === "failed")
   ) {
     assertNoPendingCompositeForWorkflow(tx, workflowId);
+  }
+  // see docs/specs/architecture/store-authority.md - a completed lifecycle is never amended, so an active record there is unreleasable.
+  if (operation.kind === "lifecycle" && operation.status === "completed") {
+    const held = (Array.isArray(current.operation_checkouts) ? current.operation_checkouts : []).filter(
+      (entry) => isPlainObject(entry) && entry.state === "active",
+    );
+    if (held.length > 0) {
+      const paths = held.map((entry) => String((entry as { path?: unknown }).path));
+      // reachability: manual — the refusal names the runtime checkout paths; the operator releases each one through mstar workflow checkout and retries the close
+      throw invalidWorkflowTransition(
+        `workflow ${workflowId} still records ${String(held.length)} active operation checkout(s) (${paths.join(", ")}), and a ` +
+          `completed lifecycle is never amended, so each would be left unreleasable; release each one with mstar workflow ` +
+          `checkout --workflow <workflow-id> --path <path> --status released --reason <text>, then retry through mstar workflow lifecycle.`,
+        { workflow_id: workflowId, active_checkout_paths: paths },
+      );
+    }
   }
   // see docs/specs/architecture/store-authority.md - §R11/A21 the failed/stopped close settles the workflow's OWN merge claim:
   // it goes when its holder's session is not active at this epoch, and stays
@@ -1691,6 +2019,41 @@ function applyWorkflowOperation(input: {
         }
         header.delivery = { ...storedDelivery, base_sha: worktree.baseAnchor };
       }
+      break;
+    }
+    case "checkout": {
+      const checkout = requireCheckoutEvidence(evidence);
+      assertCheckoutClaimAvailable({
+        tx,
+        workflowId,
+        path: checkout.path,
+        branch: checkout.branch,
+        state: checkout.state,
+        rows,
+        ownDeliveryPath: header.delivery_worktree_path,
+      });
+      const recorded = Array.isArray(header.operation_checkouts) ? header.operation_checkouts : [];
+      const previous = operationCheckoutRecordAt(recorded, checkout.path);
+      const retained = recorded.filter(
+        (entry) => !(isPlainObject(entry) && isNonEmptyString(entry.path) && canonicalTarget(entry.path) === checkout.path),
+      );
+      const releasedAt =
+        checkout.state === "released"
+          ? previous !== undefined && previous.state === "released" && isNonEmptyString(previous.released_at)
+            ? previous.released_at
+            : at
+          : undefined;
+      const record: WorkflowOperationCheckout = {
+        path: checkout.path,
+        purpose: checkout.purpose,
+        state: checkout.state,
+        head: checkout.head,
+        branch: checkout.branch,
+        reason: operation.reason,
+        recorded_at: at,
+        ...(releasedAt === undefined ? {} : { released_at: releasedAt }),
+      };
+      header.operation_checkouts = [...retained, record];
       break;
     }
     case "compass-ref":
@@ -1801,6 +2164,13 @@ function requireWorktreeEvidence(evidence: WorkflowEvidence): {
     throw invalidWorkflowInput("The delivery-worktree transition ran without a validated checkout; retry through mstar workflow delivery-worktree.");
   }
   return { worktree: evidence.worktree };
+}
+
+function requireCheckoutEvidence(evidence: WorkflowEvidence): OperationCheckoutEvidence {
+  if (evidence.checkout === undefined) {
+    throw invalidWorkflowInput("The checkout transition ran without a validated operation checkout; retry through mstar workflow checkout.");
+  }
+  return evidence.checkout;
 }
 
 function requireCompassRefEvidence(evidence: WorkflowEvidence): { compassRef: { path: string; relative: string } } {

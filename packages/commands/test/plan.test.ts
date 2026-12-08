@@ -212,6 +212,33 @@ type NavigationRow = {
 };
 
 describe("plan command family", () => {
+  test("only plan.prepare consumes the keep-claim flag pair, and every other verb says so", () => {
+    // see packages/commands/src/families/plan.ts (PREPARE_ONLY_HELP) — the CLI syntax and the input schema must agree, so the
+    // pair stays published on every verb; only prepare consumes it, and every other verb's help states that it refuses it.
+    const pair = ["--protect-worktree-path <value>", "--unprotect-worktree-path <value>"];
+    for (const planDefinition of getPlanCommandDefinitions()) {
+      const verb = planDefinition.cli.path[1];
+      const options = planDefinition.cli.options.filter((option) => pair.includes(option.flags));
+      expect(options, verb).toHaveLength(2);
+      for (const option of options) {
+        if (verb === "prepare") expect(option.help ?? "").not.toContain("refuses it");
+        else expect(option.help ?? "").toContain("this verb refuses it");
+      }
+    }
+  });
+
+  test("a plan verb that does not consume a keep-claim flag refuses it and names prepare", async () => {
+    const world = activeFixture();
+    const refused = await definition("plan.show").execute(
+      { workflow: world.workflow, plan: world.plan, protectWorktreePath: path.join(world.root, "keep") },
+      context(world.root, "coordinator-a"),
+    );
+    expect(refused).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
+    expect(refused.message).toContain("--protect-worktree-path");
+    expect(refused.message).toContain("only plan prepare consumes it");
+    expect(refused.details?.recovery ?? "").toContain("mstar plan prepare --workflow <workflow-id> --plan <plan-id> --protect-worktree-path");
+  });
+
   test("plan.complete publishes a lossless engine-compatible evidence shape", () => {
     const definition = getCommandDefinitions().find(({ id }) => id === "plan.complete");
     const contract = getCommandSchemas(getCommandDefinitions()).find(({ id }) => id === "plan.complete");

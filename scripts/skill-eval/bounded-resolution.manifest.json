@@ -1203,6 +1203,9 @@
       "workflow.execution-policy": {
         "excluded": "requires a live coordinator session/workflow fixture; explicit unverified route"
       },
+      "workflow.checkout": {
+        "excluded": "requires a live coordinator session/workflow fixture; explicit unverified route"
+      },
       "iteration.register": {
         "excluded": "requires a live coordinator session/workflow fixture; explicit unverified route"
       },

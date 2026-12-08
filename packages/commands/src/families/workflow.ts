@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
-import { PLAN_PARALLELISM_VALUES, WORKFLOW_COMPOUND_OUTCOMES, WORKFLOW_DELIVERY_KINDS, WORKFLOW_LIFECYCLE_STATUSES } from "@mstar-harness/engine/kernel";
+import { PLAN_PARALLELISM_VALUES, WORKFLOW_COMPOUND_OUTCOMES, WORKFLOW_DELIVERY_KINDS, WORKFLOW_LIFECYCLE_STATUSES, WORKFLOW_OPERATION_CHECKOUT_PURPOSES, WORKFLOW_OPERATION_CHECKOUT_STATES } from "@mstar-harness/engine/kernel";
 import type { ActivationAttestation, ExecutionIdentity, ExecutionToken, WorkflowCompoundOutcome, WorkflowDeliveryEvidence, WorkflowExecutionOperation, WorkflowExecutionPolicy } from "@mstar-harness/engine/kernel";
 import { activationAttestationDocumentConstraints, activationAttestationDocumentSchema } from "../activation-attestation.js";
 import { commandEnvelopeSchema } from "../envelope.js";
@@ -16,6 +16,7 @@ import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../t
 export const transitions = [
   { name: "phase", effect: "write" as const }, { name: "lifecycle", effect: "write" as const },
   { name: "execution-policy", effect: "write" as const }, { name: "delivery-worktree", effect: "write" as const },
+  { name: "checkout", effect: "write" as const },
 ];
 
 /**
@@ -53,6 +54,7 @@ export function schema() {
     reason: z.string().min(1).optional(), stopped: z.array(z.string()).optional(), attestation: z.string().min(1).optional(),
     operationId: z.string().min(1).optional(), authorizationRef: z.string().min(1).optional(), input: z.unknown().optional(),
     phase: z.string().min(1).optional(), status: z.string().min(1).optional(), path: z.string().min(1).optional(),
+    purpose: z.enum(WORKFLOW_OPERATION_CHECKOUT_PURPOSES).optional(),
     compass: z.string().min(1).optional(), policy: z.unknown().optional(), json: z.boolean().optional(),
     row: z.array(z.unknown()).optional(), branchBase: z.string().min(1).optional(),
     branchTargetIteration: z.string().min(1).optional(), compassRef: z.string().min(1).optional(),
@@ -180,6 +182,48 @@ export function makeDefinition(
             "authorizationRef = the replay id, empty stops because nothing is revoked). A supplied document is SELF-REPORTED " +
             "operator authorization — structure is validated, host liveness is not",
         },
+      ]),
+    } : {}),
+    ...(id === "workflow.checkout" ? {
+      requirements: (["cli", "mcp"] as const).flatMap((route) => [
+        { name: "workflow", ownership: "caller" as const, route, required: true },
+        {
+          name: "path",
+          ownership: "caller" as const,
+          route,
+          required: true,
+          constraint: "absolute path of one linked checkout of this repository; the verb reads its HEAD and branch itself",
+        },
+        {
+          name: "purpose",
+          ownership: "caller" as const,
+          route,
+          required: false,
+          constraint: `required for a first record at that path and derived from the recorded purpose afterwards; one of ${WORKFLOW_OPERATION_CHECKOUT_PURPOSES.join(" | ")}`,
+        },
+        {
+          name: "status",
+          ownership: "caller" as const,
+          route,
+          required: false,
+          constraint: `optional disposition: one of ${WORKFLOW_OPERATION_CHECKOUT_STATES.join(" | ")}; absent means active. \`released\` requires an existing record at that path`,
+        },
+        {
+          name: "reason",
+          ownership: "caller" as const,
+          route,
+          required: true,
+          constraint: "the coordinator-facing justification of the record, refresh or release; never generated from the request",
+        },
+        {
+          name: "expect",
+          ownership: "caller" as const,
+          route,
+          required: false,
+          tokenKind: "workflow" as const,
+          constraint: "optional checked CAS constraint on the current workflow token",
+        },
+        { name: "operation", ownership: "caller" as const, route, required: false, constraint: "optional pinned replay id" },
       ]),
     } : {}),
     ...(id === "workflow.discard" ? {
@@ -378,12 +422,18 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
       },
     ),
   ];
+  const defaultTransitionKeys = ["workflow", "sessionRef", "expect", "operation", "harness", "phase", "compass", "status", "reason", "file", "path"] as const;
+  const transitionKeys: Readonly<Record<string, readonly string[]>> = {
+    checkout: ["workflow", "sessionRef", "expect", "operation", "harness", "path", "purpose", "status", "reason"],
+  };
   for (const transition of transitions) {
     const id = `workflow.${transition.name}`;
     const description = transition.name === "delivery-worktree"
       ? "Record the workflow's dedicated DETACHED delivery checkout as `delivery_worktree_path` and pin `delivery.base_sha` from its HEAD. The checkout must belong to this repository, be distinct from the control/main checkout, and never be branch-attached. A first selection also requires its HEAD to be the registered `branch.base` commit; a later path-only reselection records the new path and keeps the existing pin. A delivery checkout must be clean before entry and use (`mstar worktree check --workflow <id> --entry` verifies that); this verb does not check cleanliness."
-      : `Apply the existing active workflow ${transition.name} transition under coordinator scope.`;
-    defs.push(makeDefinition(id, description, transition.effect, ["workflow", "sessionRef", "expect", "operation", "harness", "phase", "compass", "status", "reason", "file", "path"], run(id), [{ key: "sessionId", context: "sessionId" }], {
+      : transition.name === "checkout"
+        ? "Record, refresh or release ONE operation checkout this workflow uses for review, review-fix, propagation or validation. `--path` is a linked checkout of this repository, never the control checkout, this workflow's delivery checkout, a plan row's own checkout, or another workflow's active operation checkout. The observed HEAD and branch are read from that checkout, never supplied: `--status active` (the default) records or refreshes them, `--status released` records the coordinator's assertion that every user of the operation stopped and pins the ending HEAD. `--purpose` is required for a first record and defaults to the recorded purpose afterwards. Release requires an existing record; a released checkout that has since moved must be reactivated before it is released again. Releasing asserts nothing about process death, cleanliness or merge, and the record is revisable through this same verb for as long as the workflow runs."
+        : `Apply the existing active workflow ${transition.name} transition under coordinator scope.`;
+    defs.push(makeDefinition(id, description, transition.effect, transitionKeys[transition.name] ?? defaultTransitionKeys, run(id), [{ key: "sessionId", context: "sessionId" }], {
       expect: `CAS expectation: ${TOKEN_SUPPLIES.workflow}`,
       sessionRef: `session transport: ${SESSION_REF_SUPPLIES}`,
       ...(transition.name === "execution-policy" ? {
@@ -391,6 +441,12 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
       } : {}),
       ...(transition.name === "delivery-worktree" ? {
         path: "Absolute path to the dedicated detached delivery checkout. Create it at the commit the recorded state names — the recorded delivery line (`delivery.head_ref`) if a layer has landed, else the pinned `delivery.base_sha`, else the registered branch.base commit — as ONE argument: `git worktree add --detach <fresh-path> '<commit>'`. Never add a worktree over an existing path: detach an existing clean checkout there instead (`git -C '<path>' checkout --detach '<commit>'`). The first selection pins delivery.base_sha from this checkout's HEAD; a later selection records the new path and keeps that pin. Cleanliness is a requirement for entry and use, not something this verb validates.",
+      } : {}),
+      ...(transition.name === "checkout" ? {
+        path: "Absolute path to ONE linked checkout of this repository, created with `git worktree add --detach <fresh-path> <commit>`. Its HEAD and branch are read from the checkout; they are never supplied.",
+        purpose: `Required for a first record, derived from the recorded purpose afterwards: ${WORKFLOW_OPERATION_CHECKOUT_PURPOSES.join(" | ")}.`,
+        status: `The record's disposition: ${WORKFLOW_OPERATION_CHECKOUT_STATES.join(" | ")}; defaults to active. \`released\` requires an existing record and asserts that every user of the operation stopped — it proves no process death, cleanliness or merge.`,
+        reason: "Required. Why this checkout is being recorded, refreshed or released; recorded with the operation so the disposition is auditable.",
       } : {}),
     }, transition.name === "execution-policy" ? { policy: workflowExecutionPolicySchema } : {}));
   }

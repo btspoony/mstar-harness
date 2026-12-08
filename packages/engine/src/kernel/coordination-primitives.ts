@@ -218,6 +218,14 @@ export type PlanPrepareConfig = {
   workingBranch?: string;
   acceptanceGate?: AcceptanceGate;
   findingsCleanup?: FindingsCleanupMode;
+  /**
+   * see packages/engine/src/domains/workflow/cleanup.ts (CleanupOperationClaims) - add or remove one
+   * `metadata.cleanup_protective_worktree_paths` membership. This is the supported writer and clear path for the
+   * cleanup keep claim, so it is admitted on a `Done` row, where the ordinary config members refuse. It is the only
+   * config member a closed lifecycle never receives, which is why a closed workflow's claim is not a cleanup refusal.
+   */
+  protectWorktreePath?: string;
+  unprotectWorktreePath?: string;
 };
 export type CompletionEvidence = {
   source_sha?: string;

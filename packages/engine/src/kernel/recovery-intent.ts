@@ -137,6 +137,14 @@ export const WORKFLOW_OPERATION_SEMANTICS: Readonly<Record<WorkflowExecutionOper
   "delivery-worktree": ["workflowId", "operation.kind", "operation.path"],
   delivery: ["workflowId", "operation.kind", "operation.delivery"],
   "delivery-anchors": ["workflowId", "operation.kind", "operation.branch", "operation.reason"],
+  checkout: [
+    "workflowId",
+    "operation.kind",
+    "operation.path",
+    "operation.purpose",
+    "operation.state",
+    "operation.reason",
+  ],
   "compass-ref": ["workflowId", "operation.kind", "operation.compassPath", "operation.reason"],
 };
 

@@ -9,6 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { basename, dirname, join } from "node:path";
 import { executeCommand } from "../definitions.js";
 import { getWorkflowCommandDefinitions } from "./workflow.js";
+import { getCommandSchemas } from "./schema.js";
 import { terminalRepairStep } from "./navigation.js";
 import { refusalMessageBody } from "../envelope.js";
 import type { CommandEnvelope, InvocationContext } from "../types.js";
@@ -1580,6 +1581,20 @@ describe("workflow navigation enumeration", () => {
         assert: (envelope) => expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "plan", "show"]),
       },
       {
+        command: "workflow.checkout",
+        scenario: "linked review checkout of this repository",
+        run: async () => {
+          const active = await navigationWorld();
+          const checkout = mkdtempSync(join(tmpdir(), "workflow-operation-checkout-"));
+          roots.push(checkout);
+          execFileSync("git", ["worktree", "add", "-q", "--detach", checkout, "HEAD"], { cwd: active.root });
+          return executeCommand("workflow.checkout", {
+            workflow: active.workflow, path: checkout, purpose: "review", reason: "fixture operation checkout", harness: active.harness,
+          }, active.ctx);
+        },
+        assert: (envelope) => expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "plan", "show"]),
+      },
+      {
         command: "workflow.compass-ref",
         scenario: "iteration workflow",
         run: () => executeCommand("workflow.compass-ref", {
@@ -1912,6 +1927,7 @@ describe("workflow navigation enumeration", () => {
       ["workflow.execution-policy", "malformed policy file"],
       ["workflow.delivery-anchors", "running workflow"],
       ["workflow.delivery-worktree", "detached delivery checkout at the creation base"],
+      ["workflow.checkout", "linked review checkout of this repository"],
       ["workflow.compass-ref", "iteration workflow"],
       ["workflow.phase", "gate does not produce the requested phase"],
       ["workflow.adopt-terminal", "unregistered running header"],
@@ -2108,5 +2124,67 @@ describe("workflow.evidence — the published iteration close-delta payload", ()
       delivery_close: { base_sha: "a".repeat(40), result_sha: "b".repeat(40), layer_ref: `iteration-stack/${WORKFLOW}/s2` },
     }).success).toBe(true);
     expect(payload.safeParse({ delivery_close: { base_sha: "a", result_sha: "b".repeat(40), layer_ref: "x" } }).success).toBe(false);
+  });
+});
+
+describe("workflow checkout — the operation-checkout record", () => {
+  test("the public surface publishes its required fields, the purpose enum and the state values", () => {
+    const definition = getWorkflowCommandDefinitions().find((entry) => entry.id === "workflow.checkout");
+    if (definition === undefined) throw new Error("workflow.checkout is not published");
+    const descriptor = getCommandSchemas([definition])[0]!;
+    expect(descriptor.required).toEqual(["workflow", "path", "reason"]);
+
+    const options = new Map(descriptor.cli.options.map((option) => [option.key, option]));
+    for (const key of ["path", "purpose", "status", "reason"]) expect(options.get(key)?.help).toBeTruthy();
+    expect(options.get("path")?.help).toContain("linked checkout");
+    expect(options.get("purpose")?.help).toContain("review-fix");
+    expect(options.get("status")?.help).toContain("released");
+    // see docs/specs/architecture/store-authority.md - this verb writes one record, so another flag would invite a header patch.
+    expect(options.has("phase")).toBe(false);
+    expect(options.has("compass")).toBe(false);
+    expect(options.has("file")).toBe(false);
+
+    const requirement = (name: string) => descriptor.requirements.find((entry) => entry.name === name)?.constraint ?? "";
+    expect(requirement("purpose")).toContain("review | review-fix | propagation | validation");
+    expect(requirement("status")).toContain("active | released");
+    expect(requirement("reason")).toContain("justification");
+
+    const input = descriptor.input as { properties?: Record<string, { enum?: unknown }> };
+    expect(input.properties?.purpose?.enum).toEqual(["review", "review-fix", "propagation", "validation"]);
+  });
+
+  test("a linked checkout is recorded and released through the same verb; the control checkout is refused", async () => {
+    const world = await navigationWorld("workflow-checkout-record-");
+    const checkout = join(world.root, "wt-review");
+    execFileSync("git", ["worktree", "add", "-q", "--detach", checkout, "HEAD"], { cwd: world.root });
+
+    const recorded = await executeCommand("workflow.checkout", {
+      workflow: world.workflow, path: checkout, purpose: "review", reason: "fixture operation checkout", harness: world.harness,
+    }, world.ctx);
+    expect(recorded).toMatchObject({ status: "ok", code: "workflow.checkout.ok" });
+    const recordOf = (envelope: CommandEnvelope<unknown>): Record<string, unknown> | undefined => {
+      const receipt = (envelope as { data?: { data?: { workflows?: Array<{ state?: { id?: string; operation_checkouts?: Array<Record<string, unknown>> } }> } } }).data;
+      return receipt?.data?.workflows?.find((entry) => entry.state?.id === world.workflow)?.state?.operation_checkouts?.[0];
+    };
+    expect(recordOf(recorded)).toMatchObject({ purpose: "review", state: "active", branch: null });
+
+    const released = await executeCommand("workflow.checkout", {
+      workflow: world.workflow, path: checkout, status: "released", reason: "the review stopped", harness: world.harness,
+    }, world.ctx);
+    expect(released).toMatchObject({ status: "ok", code: "workflow.checkout.ok" });
+    expect(recordOf(released)).toMatchObject({ purpose: "review", state: "released", reason: "the review stopped" });
+    expect(typeof recordOf(released)!.released_at).toBe("string");
+
+    const control = await executeCommand("workflow.checkout", {
+      workflow: world.workflow, path: world.root, purpose: "review", reason: "the control checkout", harness: world.harness,
+    }, world.ctx);
+    expect(control).toMatchObject({ status: "refused", code: "coordination.invalid-transition" });
+    expect(JSON.stringify(control)).toContain("mstar workflow checkout");
+
+    const badState = await executeCommand("workflow.checkout", {
+      workflow: world.workflow, path: checkout, status: "done", reason: "not a disposition", harness: world.harness,
+    }, world.ctx);
+    expect(badState).toMatchObject({ status: "usage", code: "command.invalid-input" });
+    expect(JSON.stringify(badState)).toContain("active | released");
   });
 });

@@ -21,19 +21,22 @@
  *   1. main-worktree keep            → cleanup.keep.main-worktree
  *   2. default/base-ref keep         → cleanup.keep.protected-ref
  *   3. active execution/merge lease  → cleanup.refuse.active-lease
- *   4. missing/foreign ownership     → cleanup.refuse.foreign-worktree /
+ *   4. recorded checkout retention   → cleanup.refuse.protective-path /
+ *                                      cleanup.refuse.operation-active /
+ *                                      cleanup.refuse.operation-changed
+ *   5. missing/foreign ownership     → cleanup.refuse.foreign-worktree /
  *                                      cleanup.refuse.foreign-branch
- *   5. non-terminal integration or non-Done plan
+ *   6. non-terminal integration or non-Done plan
  *                                    → cleanup.refuse.non-terminal
- *   6. branch checked out anywhere   → cleanup.refuse.checked-out
- *   7. open PR base (unverified fails closed on the
+ *   7. branch checked out anywhere   → cleanup.refuse.checked-out
+ *   8. open PR base (unverified fails closed on the
  *      probed layer refs only)       → cleanup.refuse.open-pr-base
- *   8. unmerged/missing evidence     → cleanup.refuse.unmerged
- *   9. dirty/locked worktree         → cleanup.refuse.dirty-worktree /
+ *   9. unmerged/missing evidence     → cleanup.refuse.unmerged
+ *  10. dirty/locked worktree         → cleanup.refuse.dirty-worktree /
  *                                      cleanup.refuse.locked-worktree /
  *                                      cleanup.refuse.unreferenced-commit
- *                                      (a detached delivery tip no ref holds)
- *  10. eligible                      → cleanup.remove.merged
+ *                                      (a detached eligible tip no ref holds)
+ *  11. eligible                      → cleanup.remove.merged
  *
  * Guard scoping locked by the spec: the checked-out guard applies to branch
  * deletion (local and remote candidates), never to removal of the eligible
@@ -47,6 +50,17 @@
  * lifecycles, not only the selected one; a main worktree is never removed
  * and its branch candidate is independently protected by the ordinary
  * rules.
+ *
+ * Rule 4 reads the recorded-checkout facts the CLI attributed to each live
+ * path (`CleanupFacts.worktrees[].operation`): an explicit row protection, a
+ * still-active operation record, or a released record whose checkout moved
+ * each retain it. A protection refuses only while the protecting workflow can
+ * still revise it (`revisable`): the clear path is that workflow's own row
+ * metadata edit, and a closed lifecycle offers none, so it never refuses. A
+ * released record that still matches the live head and
+ * branch releases ONLY its own workflow's non-terminal obstacle in rule 6 —
+ * never another row's protection, another workflow's claim, or a branch
+ * candidate (see skills/mstar-branch-worktree/references/worktree-cleanup.md).
  */
 import { isTerminalSnapshot, type WorkflowSnapshot } from "./workflow.js";
 
@@ -64,6 +78,26 @@ export type CleanupDecision = {
   verdict: "remove" | "keep" | "refuse";
   reason: string;
 };
+/**
+ * The recorded ownership one live checkout resolves to. The CLI attributes it
+ * because only it can canonicalize a recorded path against Git's own listing.
+ * `released` names a workflow whose released record still matches this
+ * checkout's live head and branch; `changed` names one whose record no longer
+ * matches, which keeps the checkout residue until it is reactivated or
+ * released again.
+ */
+export type CleanupOperationClaims = {
+  active: readonly string[];
+  released: readonly string[];
+  changed: readonly string[];
+  /**
+   * see packages/engine/src/application/execution-coordination.ts (protectionEdit) — one row's
+   * `metadata.cleanup_protective_worktree_paths` claim on this path. `revisable` says whether the protecting
+   * workflow can still revise that metadata: a closed lifecycle is frozen by the engine, so its rows hold no
+   * supported way to release the claim and it must not become a refusal.
+   */
+  protective: readonly { workflowId: string; planId?: string; revisable: boolean }[];
+};
 export type CleanupFacts = {
   targets: readonly CleanupTarget[];
   worktrees: readonly {
@@ -72,7 +106,8 @@ export type CleanupFacts = {
     isMain: boolean;
     clean: boolean;
     locked: boolean;
-    deliveryTipProven?: boolean;
+    detachedTipProven?: boolean;
+    operation?: CleanupOperationClaims;
   }[];
   snapshots: readonly WorkflowSnapshot[];
   defaultBranch: string;
@@ -104,6 +139,9 @@ const REASON = {
   refuseLockedWorktree: "cleanup.refuse.locked-worktree",
   refuseOpenPrBase: "cleanup.refuse.open-pr-base",
   refuseUnreferencedCommit: "cleanup.refuse.unreferenced-commit",
+  refuseProtectivePath: "cleanup.refuse.protective-path",
+  refuseOperationActive: "cleanup.refuse.operation-active",
+  refuseOperationChanged: "cleanup.refuse.operation-changed",
   removeMerged: "cleanup.remove.merged",
 } as const;
 
@@ -157,15 +195,18 @@ function protectedRefReason(snapshots: readonly WorkflowSnapshot[], facts: Clean
 }
 
 /**
- * Rule 5 — non-terminal protection across ALL supplied lifecycles: a
+ * Rule 6 — non-terminal protection across ALL supplied lifecycles: a
  * non-terminal lifecycle's delivery worktree and each non-Done row's working
  * branch, worktree and track branches refuse independently of attribution.
+ * `releasedOwner` exempts only the owning workflow's own lifecycle obstacle:
+ * every row-level claim above and every sibling lifecycle still refuses.
  * see docs/knowledge/tooling-decisions/worktree-cleanup-evidence-bounds-and-scope.md
  */
 function nonTerminalRefuses(
   snapshots: readonly WorkflowSnapshot[],
   target: CleanupTarget,
   ownerDoc: WorkflowSnapshot | undefined,
+  releasedOwner: boolean,
 ): boolean {
   for (const doc of snapshots) {
     if (isTerminalSnapshot(doc)) continue;
@@ -181,6 +222,7 @@ function nonTerminalRefuses(
     }
   }
   if (ownerDoc === undefined) return true;
+  if (releasedOwner && target.owner?.planId === undefined) return false;
   if (target.owner?.planId !== undefined) {
     const planId = target.owner.planId;
     let row: Record<string, unknown> | undefined;
@@ -203,7 +245,7 @@ function mergedEvidenceBase(ownerDoc: WorkflowSnapshot, owner: NonNullable<Clean
 }
 
 /** see skills/mstar-branch-worktree/SKILL.md
- * Rule 7 — matching merged evidence for branch candidates.
+ * Rule 9 — matching merged evidence for branch candidates.
  * Local: exact `git branch --merged <base>` membership, no squash-merge
  * inference (a squash-only local branch retains). Remote: the evidence must
  * bind the same branch incarnation `{branch, tip, base}` — an old merged PR
@@ -259,42 +301,52 @@ export function planWorktreeCleanup(snapshot: WorkflowSnapshot, facts: CleanupFa
     if (protectedReason !== null) return decide("keep", protectedReason);
     // see skills/mstar-branch-worktree/SKILL.md - 3. an active workflow integration merge mutex, across all snapshots.
     if (integrationMutexRefusesTarget(snapshots, target)) return decide("refuse", REASON.refuseActiveLease);
-    // see skills/mstar-branch-worktree/SKILL.md - 4. missing/foreign ownership — `owner` is the CLI's verified
+    // see skills/mstar-branch-worktree/references/worktree-cleanup.md - 4. recorded checkout retention: an explicit row
+    // protection outlives its row's status while its workflow can still revise it, an active operation record still owns
+    // the checkout, and a released record's moved checkout is residue. Each is independent of ownership ambiguity pruning.
+    const operation = target.kind === "worktree" ? facts.worktrees.find((wt) => wt.path === target.ref)?.operation : undefined;
+    if (operation !== undefined) {
+      if (operation.protective.some((claim) => claim.revisable)) return decide("refuse", REASON.refuseProtectivePath);
+      if (operation.active.length > 0) return decide("refuse", REASON.refuseOperationActive);
+      if (operation.changed.length > 0) return decide("refuse", REASON.refuseOperationChanged);
+    }
+    // see skills/mstar-branch-worktree/references/worktree-cleanup.md - 5. missing/foreign ownership — `owner` is the CLI's verified
     // attribution; unknown/ambiguous is `null`, never inferred.
     if (target.owner === null) {
       return decide("refuse", target.kind === "worktree" ? REASON.refuseForeignWorktree : REASON.refuseForeignBranch);
     }
-    // see skills/mstar-branch-worktree/SKILL.md - Past this point `target.owner` is non-null; resolve its lifecycle once.
+    // see skills/mstar-branch-worktree/references/worktree-cleanup.md - Past this point `target.owner` is non-null; resolve its lifecycle once.
     const ownerDoc = ownerSnapshot(snapshots, snapshot, target.owner);
-    // see skills/mstar-branch-worktree/SKILL.md - 5. non-terminal integration or non-Done plan, across all lifecycles.
-    if (nonTerminalRefuses(snapshots, target, ownerDoc)) return decide("refuse", REASON.refuseNonTerminal);
-    // see skills/mstar-branch-worktree/SKILL.md - 6. branch checked out anywhere — branch deletion only; the eligible
+    // see skills/mstar-branch-worktree/references/worktree-cleanup.md - 6. non-terminal integration or non-Done plan, across all lifecycles.
+    const releasedOwner = operation !== undefined && operation.released.includes(target.owner.workflowId);
+    if (nonTerminalRefuses(snapshots, target, ownerDoc, releasedOwner)) return decide("refuse", REASON.refuseNonTerminal);
+    // see skills/mstar-branch-worktree/references/worktree-cleanup.md - 7. branch checked out anywhere — branch deletion only; the eligible
     // owned attached worktree is removed first, then the branch re-plans.
     if (target.kind !== "worktree" && facts.worktrees.some((wt) => wt.branch !== null && wt.branch === target.branch)) {
       return decide("refuse", REASON.refuseCheckedOut);
     }
-    // 7. open-PR-base refuse — branch candidates only; an unverified probe
+    // 8. open-PR-base refuse — branch candidates only; an unverified probe
     // fails closed on the probed layer refs alone, never on unrelated
     // candidates — see skills/mstar-branch-worktree/references/worktree-cleanup.md.
     if (target.kind !== "worktree" &&
       (facts.openPullRequestBases === null ? facts.openPullRequestProbeRefs.includes(target.branch) : facts.openPullRequestBases.includes(target.branch))) {
       return decide("refuse", REASON.refuseOpenPrBase);
     }
-    // 8. unmerged/missing merge evidence — branch candidates only (ownerless
+    // 9. unmerged/missing merge evidence — branch candidates only (ownerless
     // targets already refused at rule 5) — see
     // skills/mstar-branch-worktree/references/worktree-cleanup.md.
     if (target.kind !== "worktree" && ownerDoc !== undefined && mergedEvidenceRefuses(facts, ownerDoc, target.owner, target)) {
       return decide("refuse", REASON.refuseUnmerged);
     }
-    // 9. dirty/locked worktree — a missing probe record fails closed — see
+    // 10. dirty/locked worktree — a missing probe record fails closed — see
     // skills/mstar-branch-worktree/references/worktree-cleanup.md.
     if (target.kind === "worktree") {
       const record = facts.worktrees.find((wt) => wt.path === target.ref);
       if (!record || !record.clean) return decide("refuse", REASON.refuseDirtyWorktree);
       if (record.locked) return decide("refuse", REASON.refuseLockedWorktree);
-      if (record.deliveryTipProven === false) return decide("refuse", REASON.refuseUnreferencedCommit);
+      if (record.detachedTipProven === false) return decide("refuse", REASON.refuseUnreferencedCommit);
     }
-    // 10. owned, eligible, protected-state checks passed — see skills/mstar-branch-worktree/references/worktree-cleanup.md.
+    // 11. owned, eligible, protected-state checks passed — see skills/mstar-branch-worktree/references/worktree-cleanup.md.
     return decide("remove", REASON.removeMerged);
   });
 }

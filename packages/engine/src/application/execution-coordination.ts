@@ -786,7 +786,12 @@ function withExecutionPlanOperation<T>(
  * ------------------------------------------------------------------------ */
 
 /** see docs/specs/architecture/store-authority.md - Fully defaulted ordinary configuration accepted by coordinator prepare. */
-type PreparedInputs = { config: Required<Pick<PlanPrepareConfig, "acceptanceGate" | "findingsCleanup">> & PlanPrepareConfig; findingsCleanupSupplied: boolean };
+type PreparedInputs = {
+  config: Required<Pick<PlanPrepareConfig, "acceptanceGate" | "findingsCleanup">> & PlanPrepareConfig;
+  findingsCleanupSupplied: boolean;
+  /** see packages/engine/src/kernel/coordination-primitives.ts (PlanPrepareConfig) - the cleanup keep-claim membership edit this `prepare` asks for, when it asks for one. */
+  protection?: { add?: string; remove?: string };
+};
 
 /**
  * The branch one `prepare` claim names. The Assignment's documented forms are a
@@ -831,7 +836,11 @@ function branchOfClaim(value: string): string {
  */
 function readPrepareInputs(call: ExecutionPlanRequest<PrepareOperation>): PreparedInputs {
   const config = call.operation.config ?? {};
-  assertExactKeys(config as Record<string, unknown>, ["worktreePath", "workingBranch", "acceptanceGate", "findingsCleanup"], "prepare config");
+  assertExactKeys(
+    config as Record<string, unknown>,
+    ["worktreePath", "workingBranch", "acceptanceGate", "findingsCleanup", "protectWorktreePath", "unprotectWorktreePath"],
+    "prepare config",
+  );
   if (config.worktreePath !== undefined && (!isNonEmptyString(config.worktreePath) || !isAbsolute(config.worktreePath))) {
     throw invalidPlanInput("Invalid prepare worktreePath: provide an absolute path; retry through mstar plan prepare.");
   }
@@ -844,6 +853,7 @@ function readPrepareInputs(call: ExecutionPlanRequest<PrepareOperation>): Prepar
   if (config.findingsCleanup !== undefined && !["zero-residual", "allow-residual"].includes(config.findingsCleanup)) {
     throw invalidPlanInput("Invalid prepare findingsCleanup: choose zero-residual or allow-residual; retry through mstar plan prepare.");
   }
+  const protection = protectionEdit(config);
   const branch = config.workingBranch === undefined ? undefined : branchOfClaim(config.workingBranch);
   return {
     config: {
@@ -853,7 +863,40 @@ function readPrepareInputs(call: ExecutionPlanRequest<PrepareOperation>): Prepar
       findingsCleanup: config.findingsCleanup ?? "allow-residual",
     },
     findingsCleanupSupplied: config.findingsCleanup !== undefined,
+    ...(protection === undefined ? {} : { protection }),
   };
+}
+
+/**
+ * see docs/specs/architecture/store-authority.md - The cleanup keep-claim
+ * membership edit one `prepare` asks for. It is one path per call and it never
+ * travels with the scope/gate members: the claim is revisable independently of
+ * them, and a `Done` row admits this edit alone. A closed lifecycle admits
+ * neither, which is where the cleanup planner's `revisable` claim comes from.
+ * see packages/engine/src/domains/workflow/cleanup.ts (CleanupOperationClaims)
+ */
+function protectionEdit(config: PlanPrepareConfig): { add?: string; remove?: string } | undefined {
+  const add = config.protectWorktreePath;
+  const remove = config.unprotectWorktreePath;
+  if (add === undefined && remove === undefined) return undefined;
+  if (add !== undefined && remove !== undefined) {
+    throw invalidPlanInput(
+      "A prepare protection edit names ONE membership change: reissue it with --protect-worktree-path or --unprotect-worktree-path, never both, then retry through mstar plan prepare.",
+    );
+  }
+  const value = add ?? remove!;
+  if (!isNonEmptyString(value) || !isAbsolute(value)) {
+    throw invalidPlanInput(
+      "Invalid prepare protection path: an absolute worktree path is required. Retry mstar plan prepare --protect-worktree-path <absolute-path> or --unprotect-worktree-path <absolute-path>.",
+    );
+  }
+  const others = ["worktreePath", "workingBranch", "acceptanceGate", "findingsCleanup"].filter((key) => config[key as keyof PlanPrepareConfig] !== undefined);
+  if (others.length > 0) {
+    throw invalidPlanInput(
+      "A protection edit is its own prepare call: it never travels with --worktree-path, --working-branch, --acceptance-gate or --findings-cleanup. Reissue the protection edit alone, then retry the configuration edit through mstar plan prepare.",
+    );
+  }
+  return add === undefined ? { remove: canonicalTarget(value) } : { add: canonicalTarget(value) };
 }
 
 /** see docs/specs/architecture/store-authority.md - Refuse assigning any plan row to the branch attached to the control checkout. */
@@ -914,6 +957,17 @@ export async function prepareExecutionPlan(
     requestHash,
   });
   if (replayed !== null) return replayed;
+  if (inputs.protection !== undefined) {
+    const protection = inputs.protection;
+    return await withExecutionPlanOperation<ExecutionPlanView>(
+      context,
+      resolved,
+      requestHash,
+      undefined,
+      (witness, tx) => writeProtectivePath(resolved.read, protection, witness, tx),
+      (witness, tx) => protectivePathAlreadySatisfied(witness, protection, tx),
+    );
+  }
   return await withExecutionPlanOperation<ExecutionPlanView>(
     context,
     resolved,
@@ -1025,6 +1079,64 @@ function writePreparedConfig(
   });
   const committed = readExecutionPlanWitness(tx, read);
   return { data: committed.view, token: committed.token, storeId: tx.storeId, epoch: tx.epoch };
+}
+
+/** see docs/specs/architecture/store-authority.md - The recorded keep-claims of one row, as stored. */
+function protectivePathEntries(stored: Record<string, unknown>): string[] {
+  const raw = stored.cleanup_protective_worktree_paths;
+  return Array.isArray(raw) ? raw.filter((entry): entry is string => isNonEmptyString(entry)) : [];
+}
+
+/** see docs/specs/architecture/store-authority.md
+ * The writing half of a protection-only `prepare`, once the frame admitted it.
+ * It edits the cleanup keep-claim membership in the row's OWN metadata and
+ * nothing else — no prepared block, no Git pin, no scope member — so the claim
+ * stays revisable independently of the recorded configuration and today's
+ * checkout state. This is the supported clear path the cleanup refusal names.
+ */
+function writeProtectivePath(
+  read: ResolvedPlanRead,
+  protection: { add?: string; remove?: string },
+  witness: ExecutionPlanWitness,
+  tx: ExecutionTransaction,
+): ExecutionRead<ExecutionPlanView> {
+  const stored = isPlainObject((witness.view.plan as unknown as Record<string, unknown>).metadata)
+    ? ((witness.view.plan as unknown as Record<string, unknown>).metadata as Record<string, unknown>)
+    : {};
+  const target = (protection.add ?? protection.remove) as string;
+  const current = protectivePathEntries(stored);
+  const next = protection.add === undefined
+    ? current.filter((entry) => canonicalTarget(entry) !== target)
+    : [...current, target];
+  const metadata: Record<string, unknown> = { ...stored };
+  if (next.length === 0) delete metadata.cleanup_protective_worktree_paths;
+  else metadata.cleanup_protective_worktree_paths = next;
+  writeCoordinationBlock(tx, witness, {
+    block: storedCoordinationOf(witness.view),
+    state: { ...(witness.view.plan as Record<string, unknown>), metadata },
+    what: `plan ${read.planId} cleanup protection`,
+  });
+  const committed = readExecutionPlanWitness(tx, read);
+  return { data: committed.view, token: committed.token, storeId: tx.storeId, epoch: tx.epoch };
+}
+
+/** see docs/specs/architecture/store-authority.md
+ * §4.1 the `already-satisfied` verdict of one protection-only `prepare`: the row
+ * already holds the membership it asks for, so no revision moves and the result
+ * says so. A repeat of the same clear is therefore a no-op, not a second write.
+ */
+function protectivePathAlreadySatisfied(
+  witness: ExecutionPlanWitness,
+  protection: { add?: string; remove?: string },
+  tx: ExecutionTransaction,
+): ExecutionRead<ExecutionPlanView> | undefined {
+  const stored = isPlainObject((witness.view.plan as unknown as Record<string, unknown>).metadata)
+    ? ((witness.view.plan as unknown as Record<string, unknown>).metadata as Record<string, unknown>)
+    : {};
+  const target = (protection.add ?? protection.remove) as string;
+  const holds = protectivePathEntries(stored).some((entry) => canonicalTarget(entry) === target);
+  if (protection.add !== undefined ? !holds : holds) return undefined;
+  return { data: witness.view, token: witness.token, storeId: tx.storeId, epoch: tx.epoch };
 }
 
 /** see docs/specs/architecture/store-authority.md

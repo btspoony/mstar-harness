@@ -273,6 +273,21 @@ export type WorkflowDeliveryKind = (typeof WORKFLOW_DELIVERY_KINDS)[number];
 export const WORKFLOW_COMPOUND_OUTCOMES = ["created", "updated", "skipped"] as const;
 export type WorkflowCompoundOutcome = (typeof WORKFLOW_COMPOUND_OUTCOMES)[number];
 
+/**
+ * The operation a recorded checkout serves. Named rather than free text so a
+ * cleanup reader can decide eligibility by purpose, never by prose.
+ */
+export const WORKFLOW_OPERATION_CHECKOUT_PURPOSES = ["review", "review-fix", "propagation", "validation"] as const;
+export type WorkflowOperationCheckoutPurpose = (typeof WORKFLOW_OPERATION_CHECKOUT_PURPOSES)[number];
+
+/**
+ * Disposition of one recorded operation checkout: `active` while an operation
+ * may still be using it, `released` once its coordinator attests that every
+ * user of that operation stopped.
+ */
+export const WORKFLOW_OPERATION_CHECKOUT_STATES = ["active", "released"] as const;
+export type WorkflowOperationCheckoutState = (typeof WORKFLOW_OPERATION_CHECKOUT_STATES)[number];
+
 /** One close-delta delivery advance: base commit, result commit, and layer ref. */
 export type WorkflowDeliveryCloseInput = { base_sha: string; result_sha: string; layer_ref: string };
 
@@ -284,6 +299,26 @@ export type WorkflowDeliveryEvidence = {
   delivery_close?: WorkflowDeliveryCloseInput;
   compound?: { outcome: WorkflowCompoundOutcome; reason?: string };
   merge?: { commit?: string };
+};
+
+/**
+ * One recorded operation checkout: the physical ownership this workflow
+ * asserts over one linked checkout, plus the Git identity last observed there.
+ * `head`/`branch` are observed facts, never caller claims, so a later reader
+ * can compare what it finds with what was recorded. `released` records the
+ * coordinator's assertion that the operation stopped - it proves no process
+ * death, cleanliness or merge, so a reclaiming reader still re-reads the
+ * checkout.
+ */
+export type WorkflowOperationCheckout = {
+  path: string;
+  purpose: WorkflowOperationCheckoutPurpose;
+  state: WorkflowOperationCheckoutState;
+  head: string;
+  branch: string | null;
+  reason: string;
+  recorded_at: string;
+  released_at?: string;
 };
 
 export type WorkflowLifecycleStatus = (typeof WORKFLOW_LIFECYCLE_STATUSES)[number];
@@ -467,6 +502,7 @@ export type WorkflowSnapshot = {
   integration_merge_lease?: IntegrationMergeLease;
   branch?: WorkflowBranchAnchors;
   delivery_worktree_path?: string;
+  operation_checkouts?: WorkflowOperationCheckout[];
   legacy_metadata?: Record<string, unknown>;
   compass_ref?: string;
   coordination?: SnapshotCoordination;
@@ -2731,6 +2767,13 @@ export type WorkflowExecutionOperation =
   | { kind: "delivery-worktree"; path: string }
   | { kind: "delivery"; delivery: NonNullable<WorkflowSnapshot["delivery"]> }
   | { kind: "delivery-anchors"; branch: { base?: string; work?: string; target?: string }; reason: string }
+  | {
+      kind: "checkout";
+      path: string;
+      purpose?: WorkflowOperationCheckoutPurpose;
+      state?: WorkflowOperationCheckoutState;
+      reason: string;
+    }
   | { kind: "compass-ref"; compassPath: string; reason: string };
 
 /** Structural shape of opened sources handed to a `StoreReadQuery`. */

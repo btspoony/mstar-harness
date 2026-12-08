@@ -68,6 +68,8 @@ const inputSchema = z.object({
   workingBranch: z.string().min(1).optional(),
   acceptanceGate: z.string().min(1).optional().describe("Only pm-acceptance is accepted; retry retired mandatory input with --acceptance-gate pm-acceptance."),
   findingsCleanup: z.enum(["zero-residual", "allow-residual"]).optional(),
+  protectWorktreePath: z.string().min(1).optional().describe("Add one absolute worktree path to this row's metadata.cleanup_protective_worktree_paths keep-claim; this is its own prepare call, and it never travels with the configuration members."),
+  unprotectWorktreePath: z.string().min(1).optional().describe("Remove one absolute worktree path from this row's metadata.cleanup_protective_worktree_paths keep-claim, releasing the cleanup retention it causes; this is its own prepare call, and it never travels with the configuration members."),
   progress: progressPayloadSchema.optional(),
   entries: entriesPayloadSchema.optional(),
   issue: z.string().min(1).optional(),
@@ -83,6 +85,12 @@ type PlanInput = z.infer<typeof inputSchema>;
 
 const optionKeys = Object.keys(inputSchema.shape);
 const bindOptionKeys = optionKeys.filter((key) => key !== "plan");
+// see packages/commands/src/families/plan.ts (executePrepareOnlyOptionRefusal) — the keep-claim pair is published on every verb
+// because the CLI syntax and the input schema must agree, and every verb but `prepare` refuses it in its own refusal.
+const PREPARE_ONLY_HELP: Readonly<Record<string, string>> = {
+  protectWorktreePath: "Cleanup keep-claim member: only mstar plan prepare consumes it, and this verb refuses it as its own prepare call.",
+  unprotectWorktreePath: "Cleanup keep-claim release: only mstar plan prepare consumes it, and this verb refuses it as its own prepare call.",
+};
 class PlanInputError extends Error {}
 
 // The row statuses a plan admits are the engine's own progress set.
@@ -539,18 +547,29 @@ function payloadFromFile(file: string | undefined, field: string): unknown {
   }
 }
 /**
- * The ordinary revisable execution configuration of `plan prepare`. Each member
- * is optional and falls back to the row's recorded metadata; the engine applies
- * its own defaults (`pm-acceptance`, `allow-residual`) and validates the actual
- * supplied checkout/branch rather than comparing against a prior sealed value.
+ * see packages/engine/src/application/execution-coordination.ts (protectionEdit) — the ordinary revisable execution
+ * configuration of `plan prepare`. Each member is optional and falls back to the row's recorded metadata; the engine
+ * applies its own defaults (`pm-acceptance`, `allow-residual`) and validates the actual supplied checkout/branch rather
+ * than comparing against a prior sealed value. A protection-member edit is the same operation with ONE membership
+ * change; its own-call and absolute-path rules are the engine's, so the refusal an operator reads is the one that
+ * decides the write.
  */
 function prepareConfig(input: PlanInput): PlanCoordinationOperation {
-  const config: { worktreePath?: string; workingBranch?: string; acceptanceGate?: "mandatory" | "pm-acceptance"; findingsCleanup?: "zero-residual" | "allow-residual" } = {};
+  const config: {
+    worktreePath?: string;
+    workingBranch?: string;
+    acceptanceGate?: "mandatory" | "pm-acceptance";
+    findingsCleanup?: "zero-residual" | "allow-residual";
+    protectWorktreePath?: string;
+    unprotectWorktreePath?: string;
+  } = {};
   if (input.worktreePath !== undefined) config.worktreePath = input.worktreePath;
   if (input.workingBranch !== undefined) config.workingBranch = input.workingBranch;
   if (input.acceptanceGate !== undefined && input.acceptanceGate !== "pm-acceptance") throw new PlanInputError("The acceptance gate must be pm-acceptance. Retry mstar plan prepare --workflow <workflow-id> --plan <plan-id> --acceptance-gate pm-acceptance.");
   if (input.acceptanceGate !== undefined) config.acceptanceGate = input.acceptanceGate;
   if (input.findingsCleanup !== undefined) config.findingsCleanup = input.findingsCleanup;
+  if (input.protectWorktreePath !== undefined) config.protectWorktreePath = input.protectWorktreePath;
+  if (input.unprotectWorktreePath !== undefined) config.unprotectWorktreePath = input.unprotectWorktreePath;
   return Object.keys(config).length === 0 ? { kind: "prepare" } : { kind: "prepare", config };
 }
 function deliveryArgs(input: PlanInput): string[] {
@@ -603,6 +622,21 @@ function fileOperation(id: string, input: PlanInput): PlanCoordinationOperation 
 async function execute(id: string, input: PlanInput, context: InvocationContext): Promise<CommandEnvelope<unknown>> {
   const call: Call = { context, input };
   try {
+    // see packages/engine/src/application/execution-coordination.ts (protectionEdit) — the keep-claim edit belongs to
+    // `prepare` alone, so a verb that would otherwise ignore it refuses it and names the call that consumes it.
+    if (id !== "plan.prepare" && (input.protectWorktreePath !== undefined || input.unprotectWorktreePath !== undefined)) {
+      const keep = input.protectWorktreePath !== undefined;
+      return refusalEnvelope({
+        command: id,
+        status: "usage",
+        code: "command.invalid-input",
+        exitCode: 2,
+        message: `${keep ? "--protect-worktree-path" : "--unprotect-worktree-path"} edits the addressed row's cleanup keep-claim and only plan prepare consumes it; this verb refused it rather than ignoring it.`,
+        recovery: keep
+          ? "The keep-claim edit is consumed by prepare alone: `mstar plan prepare --workflow <workflow-id> --plan <plan-id> --protect-worktree-path <absolute-path>`."
+          : "The keep-claim release is consumed by prepare alone: `mstar plan prepare --workflow <workflow-id> --plan <plan-id> --unprotect-worktree-path <absolute-path>`.",
+      });
+    }
     if (id === "plan.bind") {
       if (input.plan !== undefined) {
         return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "coordinator bind accepts no plan" });
@@ -796,7 +830,15 @@ function optionHelpFor(verb: (typeof commandNames)[number]): Partial<Record<stri
     expect: PLAN_BIND_EXPECT_HELP,
     sessionRef: `optional session transport: ${SESSION_REF_SUPPLIES}`,
   };
-  if (verb === "prepare") return { acceptanceGate: "Only pm-acceptance is accepted; use --acceptance-gate pm-acceptance to recover a retired mandatory gate.", expect: PLAN_EXPECT_HELP, sessionRef: `optional session transport: ${SESSION_REF_SUPPLIES}` };
+  if (verb === "prepare") return {
+    acceptanceGate: "Only pm-acceptance is accepted; use --acceptance-gate pm-acceptance to recover a retired mandatory gate.",
+    // see packages/commands/src/families/process.ts (cleanupWorktrees) — the keep-claim and its clear path are one pair:
+    // a protective-path retention in `mstar worktree cleanup` names this flag, and repeating it is a no-op.
+    protectWorktreePath: "Absolute worktree path to keep even when ownership would release it; write it as its own prepare call, separate from --worktree-path, --working-branch, --acceptance-gate and --findings-cleanup.",
+    unprotectWorktreePath: "Absolute worktree path to stop keeping; this is the recovery for a cleanup that retained that checkout for this row's protection. Its own prepare call, and repeating it is already-satisfied.",
+    expect: PLAN_EXPECT_HELP,
+    sessionRef: `optional session transport: ${SESSION_REF_SUPPLIES}`,
+  };
   if (verb === "show") return { sessionRef: `optional session transport: ${SESSION_REF_SUPPLIES}` };
   if (verb === "progress") return {
     // The value is the JSON progress object, not a bare status word: the accepted
@@ -838,12 +880,15 @@ export function getPlanCommandDefinitions(): readonly CommandDefinition[] {
         aliases: [],
         arguments: [],
         options: [
-          ...(verb === "bind" ? bindOptionKeys : optionKeys).map((key) => ({
-            key,
-            flags: `--${key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)} <value>`,
-            required: false,
-            ...(help[key] === undefined ? {} : { help: help[key] }),
-          })),
+          ...(verb === "bind" ? bindOptionKeys : optionKeys).map((key) => {
+            const optionHelp = help[key] ?? (verb === "prepare" ? undefined : PREPARE_ONLY_HELP[key]);
+            return {
+              key,
+              flags: `--${key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)} <value>`,
+              required: false,
+              ...(optionHelp === undefined ? {} : { help: optionHelp }),
+            };
+          }),
           { key: "sessionId", flags: "--session-id <value>", required: false, context: "sessionId" as const },
         ],
       },
@@ -873,7 +918,7 @@ export function getPlanCommandDefinitions(): readonly CommandDefinition[] {
       description: verb === "complete"
         ? "Record Done after verified delivery proof"
         : verb === "prepare"
-          ? "Prepare ordinary revisable plan execution configuration: source worktree/branch, acceptance gate and findings cleanup for one plan row."
+          ? "Prepare ordinary revisable plan execution configuration: source worktree/branch, acceptance gate and findings cleanup for one plan row; --protect-worktree-path and --unprotect-worktree-path edit that row's cleanup keep-claim in a call of their own."
           : `Coordinator plan ${verb} operation; the engine enforces workflow/plan addressing, state and concurrency guards.`,
       execute: (input, context) => execute(id, input, context),
     });

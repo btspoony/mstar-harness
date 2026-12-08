@@ -3,8 +3,8 @@ import path from "node:path";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import { mutateExecutionWorkflow, reopenExecutionWorkflow } from "@mstar-harness/engine/application";
-import { WORKFLOW_COMPOUND_OUTCOMES, WORKFLOW_DELIVERY_KINDS, WORKFLOW_LIFECYCLE_STATUSES, resolveProcessHarnessDir, redactSecrets } from "@mstar-harness/engine/kernel";
-import type { ActivationAttestation, ExecutionIdentity, ExecutionToken, WorkflowCompoundOutcome, WorkflowDeliveryEvidence, WorkflowExecutionOperation, WorkflowExecutionPolicy } from "@mstar-harness/engine/kernel";
+import { WORKFLOW_COMPOUND_OUTCOMES, WORKFLOW_DELIVERY_KINDS, WORKFLOW_LIFECYCLE_STATUSES, WORKFLOW_OPERATION_CHECKOUT_STATES, resolveProcessHarnessDir, redactSecrets } from "@mstar-harness/engine/kernel";
+import type { ActivationAttestation, ExecutionIdentity, ExecutionToken, WorkflowCompoundOutcome, WorkflowDeliveryEvidence, WorkflowExecutionOperation, WorkflowExecutionPolicy, WorkflowOperationCheckoutState } from "@mstar-harness/engine/kernel";
 import { PLAN_PARALLELISM_VALUES, adoptTerminalWorkflow, createFsStore, decodeExecutionSessionRef, derivePlanRegistration, discardExecutionWorkflow, executionContextFor, readExecutionAuthority, readInactiveCoordinatorSessions, promotionGapDisposition, registerShippedExecution, repairTerminalDeliveryEvidence, setArtifactStore } from "@mstar-harness/engine/workflow";
 import type { RegistrationWorkflow } from "@mstar-harness/engine/workflow";
 import { activationAttestationDocumentConstraints, activationAttestationDocumentSchema } from "../activation-attestation.js";
@@ -528,7 +528,9 @@ async function engineRefusal(id: string, error: unknown, call: Call, workflow?: 
                         ? "The engine refused this supplied attestation. Omit --attestation to use the document the verb generates from its own recorded facts, or correct the file: `mstar schema --command workflow.adopt-terminal` publishes the structural contract and semantic rules; the engine validator remains authoritative. Do not invent operator, consumer-readiness, or stop facts."
                         : code.startsWith("execution.adoption")
                           ? "Preserve the header and resolve the stated cause; re-read `" + statusValidateCommand + "` before retrying."
-                          : undefined;
+                          : id === "workflow.checkout"
+                            ? "Record a LINKED checkout of this repository that no other owner holds — never the control checkout, this workflow's delivery checkout, a plan row's own checkout or another workflow's active claim. Create one with `git worktree add --detach <fresh-path> <commit>` and retry `mstar workflow checkout --workflow <id> --path <absolute-path> --reason <text>`; to free a path an existing record holds, release that record through the same verb with `--status released` first."
+                            : undefined;
   let controlRoot: string | null = null;
   try {
     controlRoot = resolveProcessHarnessDir(call.context.cwd, call.harness);
@@ -567,6 +569,24 @@ async function engineRefusal(id: string, error: unknown, call: Call, workflow?: 
     next: await workflowRefusedNext(id, code, details, workflow, call, replacement),
   });
 }
+function checkoutState(value: string): WorkflowOperationCheckoutState {
+  if (!(WORKFLOW_OPERATION_CHECKOUT_STATES as readonly string[]).includes(value)) {
+    throw new WorkflowInputError(
+      `status must be one of ${WORKFLOW_OPERATION_CHECKOUT_STATES.join(" | ")} for an operation checkout; omit it to record the checkout as active`,
+    );
+  }
+  return value as WorkflowOperationCheckoutState;
+}
+
+function checkoutReason(value: string | undefined): string {
+  if (value === undefined || value.trim() === "") {
+    throw new WorkflowInputError(
+      "an operation checkout record needs --reason: the coordinator-facing justification of the record, refresh or release",
+    );
+  }
+  return value;
+}
+
 function absolute(value: string | undefined, field: string): string {
   if (value === undefined || !path.isAbsolute(value)) throw new WorkflowInputError(`${field} must be an absolute path`);
   return value;
@@ -729,7 +749,15 @@ async function executeTransitionBody(transition: (typeof transitions)[number], i
               ? { kind: "execution-policy", policy: parseWorkflowExecutionPolicy(
                 readFileSync(absolute(input.file, "file"), "utf8"),
               ) }
-              : { kind: "delivery-worktree", path: absolute(input.path, "path") };
+              : transition.name === "checkout"
+                ? {
+                  kind: "checkout",
+                  path: absolute(input.path, "path"),
+                  ...(input.purpose === undefined ? {} : { purpose: input.purpose }),
+                  ...(input.status === undefined ? {} : { state: checkoutState(input.status) }),
+                  reason: checkoutReason(input.reason),
+                }
+                : { kind: "delivery-worktree", path: absolute(input.path, "path") };
         const identity = withLeafSeat((acquired ?? { source: context.host === undefined ? "local" : "host", sessionId: context.sessionId, workflowId, role: "coordinator" }), context);
         setArtifactStore(createFsStore(root));
         const applied = await mutateExecutionWorkflow(executionContextFor({ harnessDir: root }, identity), {

@@ -30,7 +30,7 @@ export const SESSION_SELECTOR_VERBS: Readonly<Record<string, true>> = {
   "workflow register": true, "workflow evidence": true, "workflow delivery-anchors": true,
   "workflow compass-ref": true, "workflow adopt-terminal": true, "workflow reopen": true, "workflow discard": true,
   "workflow phase": true, "workflow lifecycle": true, "workflow execution-policy": true,
-  "workflow delivery-worktree": true,
+  "workflow delivery-worktree": true, "workflow checkout": true,
   "iteration register": true, "workflow-note append": true,
 };
 

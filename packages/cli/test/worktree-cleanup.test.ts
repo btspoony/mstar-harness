@@ -1265,7 +1265,9 @@ describe("mstar worktree cleanup — apply executes exactly the current remove r
       expect(rows).not.toContain("remove | local-branch | feature/done-a");
       expect(git(["for-each-ref", "refs/heads/feature/done-a"], fx.root)).not.toBe("");
       expect(git(["for-each-ref", "refs/remotes/origin/feature/done-a"], fx.root)).not.toBe("");
-      expect(readGhLog(shim.logPath).filter((entry) => entry.argv[0] === "pr" && entry.argv[1] === "list")).toHaveLength(5);
+      // see skills/mstar-branch-worktree/references/worktree-cleanup.md — the dry-run plan, the opening refresh, both branch waves, the deferred delivery-worktree pass and the post-removal re-plan each probe.
+      const probes = readGhLog(shim.logPath).filter((entry) => entry.argv[0] === "pr" && entry.argv[1] === "list");
+      expect(probes, `each destructive pass must probe: the dry-run plan, the opening refresh, both branch waves, the deferred delivery-worktree pass and the post-removal re-plan; probed ${probes.length} pass(es): ${JSON.stringify(probes.map((entry) => entry.argv))}`).toHaveLength(6);
     } finally {
       rmSync(fx.root, { recursive: true, force: true });
     }
@@ -1628,8 +1630,11 @@ describe("mstar worktree cleanup — exit contract", () => {
       const applied = runCli(["worktree", "cleanup", "--workflow", "wf-1", "--harness", fx.root, "--apply"], fx.root);
       expect(applied.exitCode).toBe(0);
       expect(git(["worktree", "list", "--porcelain"], fx.root)).not.toContain(fx.doneWt);
-      // The retired bytes are never repaired, rewritten or removed.
-      expect(readFileSync(badPath, "utf8")).toBe("{ not json");
+      // see packages/engine/src/domains/workflow/execution-read.ts (readExecutionCleanupState) — the retired bytes are never
+      // repaired, rewritten or removed: the file survives and it still does not parse, which is the observable fact the
+      // ACTIVE route's indifference leaves behind.
+      expect(existsSync(badPath)).toBe(true);
+      expect(() => JSON.parse(readFileSync(badPath, "utf8")), "the retired snapshot must stay unparsable").toThrow();
     } finally {
       rmSync(fx.root, { recursive: true, force: true });
     }
@@ -2961,8 +2966,9 @@ describe("mstar worktree cleanup — iteration-stack layer refs", () => {
       // see skills/mstar-branch-worktree/references/worktree-cleanup.md — the layer ref is gone; the open-PR base branch survives every pass.
       expect(git(["branch", "--list", "iteration-stack/iter-1/s01"], fx.root)).toBe("");
       expect(git(["branch", "--list", "feature/plan-a"], fx.root)).toContain("feature/plan-a");
-      // see skills/mstar-branch-worktree/references/worktree-cleanup.md — one probe per destructive pass while the layer ref remained: plan, branch, layer, the deferred delivery-worktree pass and the post-removal re-plan.
-      expect(readGhLog(shim.logPath).filter((entry) => entry.argv[0] === "pr" && entry.argv[1] === "list")).toHaveLength(5);
+      // see skills/mstar-branch-worktree/references/worktree-cleanup.md — one probe per pass while the layer ref remained: the dry-run plan, the opening refresh, the branch wave, the layer wave, the deferred delivery-worktree pass and the post-removal re-plan.
+      const probes = readGhLog(shim.logPath).filter((entry) => entry.argv[0] === "pr" && entry.argv[1] === "list");
+      expect(probes, `each destructive pass must probe: the dry-run plan, the opening refresh, the branch wave, the layer wave, the deferred delivery-worktree pass and the post-removal re-plan; probed ${probes.length} pass(es): ${JSON.stringify(probes.map((entry) => entry.argv))}`).toHaveLength(6);
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
@@ -2991,13 +2997,15 @@ describe("mstar worktree cleanup — iteration-stack layer refs", () => {
       });
       expect(apply.exitCode, apply.stdout + apply.stderr).toBe(0);
       // see skills/mstar-branch-worktree/references/worktree-cleanup.md — the
-      // pass-1 probe verified feature/plan-a as an open PR's base; the
-      // branch-pass probe failed, so the earlier list was not reused:
-      // feature/plan-a is gone while the layer ref stays refused (again by
-      // the final pass's failing probe).
+      // pass-1 probe verified feature/plan-a as an open PR's base; every later
+      // pass (the opening refresh, both branch waves, the deferred
+      // delivery-worktree pass, the post-removal re-plan) probed and failed, so
+      // the earlier list was never reused: feature/plan-a is gone while the
+      // layer ref stays refused by those failing probes.
       expect(git(["branch", "--list", "feature/plan-a"], fx.root)).toBe("");
       expect(git(["branch", "--list", "iteration-stack/iter-1/s01"], fx.root)).toContain("s01");
-      expect(readGhLog(shim.logPath).filter((entry) => entry.argv[0] === "pr" && entry.argv[1] === "list")).toHaveLength(5);
+      const probes = readGhLog(shim.logPath).filter((entry) => entry.argv[0] === "pr" && entry.argv[1] === "list");
+      expect(probes, `the pass-1 probe plus each later pass must probe: the opening refresh, both branch waves, the deferred delivery-worktree pass and the post-removal re-plan; probed ${probes.length} pass(es): ${JSON.stringify(probes.map((entry) => entry.argv))}`).toHaveLength(6);
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
