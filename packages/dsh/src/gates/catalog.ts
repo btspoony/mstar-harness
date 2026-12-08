@@ -794,7 +794,7 @@ function selectionErrorState(
   }
 }
 
-/** see packages/engine/src/store-read.ts - the rollup uses only store-read milestone records. */
+/** see packages/engine/src/application/store-read.ts - the rollup uses only store-read milestone records. */
 function projectRollupSource(milestones: ProjectMilestoneFacts, residuals: readonly HarnessResidualView[]): MstarHarnessProject {
   return {
     milestones: milestones.names,

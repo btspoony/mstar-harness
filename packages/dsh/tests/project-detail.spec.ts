@@ -11,7 +11,7 @@ import { ProjectDetailDestination } from '../src/client/panel/destinations.tsx'
 const projection = { generation: 1, freshness: 'current', builtAt: null, checkedAt: '', diagnostics: [] }
 const envelope = (data: unknown) => ({ kind: 'ok' as const, envelope: { data, projection } })
 
-/** see packages/engine/src/store-read.ts - the project-detail read answers the milestone grouping. */
+/** see packages/engine/src/application/store-read.ts - the project-detail read answers the milestone grouping. */
 const MILESTONES = { projectId: 'proj-1', milestones: [], issues: [], unassignedIssues: 0 }
 
 const PROJECTS = {

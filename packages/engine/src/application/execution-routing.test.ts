@@ -1,5 +1,5 @@
 /**
- * see packages/engine/src/store-read.ts — execution routing, the ACTIVE-only
+ * see packages/engine/src/application/store-read.ts — execution routing, the ACTIVE-only
  * read authority and its refusals.
  *
  * Authority: primary spec §4.3/§5 on the landed execution authority. Issue #428
