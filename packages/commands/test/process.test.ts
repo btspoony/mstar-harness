@@ -13,6 +13,8 @@ import type { CommandEffects, InvocationContext } from "../src/types.js";
 const roots: string[] = [];
 /** see packages/commands/src/families/process.ts (changedCheckoutSequence) — every dynamic recovery value is one shell argument. */
 const q = shellQuote;
+/** see packages/commands/src/families/process.ts (cleanupRetryCommand) — `worktree cleanup` refuses without `--workflow`, so a retry is runnable only when it names the selected workflow and that harness. */
+const retryOf = (workflow: string, harness: string) => `then rerun mstar worktree cleanup --workflow ${q(workflow)} --harness ${q(harness)}`;
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 function context(overrides: Partial<InvocationContext> = {}): InvocationContext {
@@ -1117,6 +1119,7 @@ describe("process command family", () => {
     const releaseAt = note!.indexOf(`mstar workflow checkout --workflow ${q("wf-op")} --path ${q(checkoutRef)} --status released --reason <text> --harness ${q(harness)}`);
     expect(reopenAt, `the retention must name "mstar workflow reopen"; note: ${note}`).toBeGreaterThanOrEqual(0);
     expect(releaseAt, `the release must follow the reopen step; note: ${note}`).toBeGreaterThan(reopenAt);
+    expect(note, note!).toContain(retryOf("wf-op", harness));
 
     // see packages/commands/src/families/process.ts (cleanupWorktrees) — perform the sequence the retention named.
     const recover = { ...ctx, sessionId: "coordinator-op" };
@@ -1148,6 +1151,7 @@ describe("process command family", () => {
     const releaseAt = note!.indexOf(`mstar workflow checkout --workflow ${q("wf-op")} --path ${q(checkoutRef)} --status released --reason <text> --harness ${q(harness)}`);
     expect(reopenAt, `the retention must name "mstar workflow reopen"; note: ${note}`).toBeGreaterThanOrEqual(0);
     expect(releaseAt, `the release must follow the reopen step; note: ${note}`).toBeGreaterThan(reopenAt);
+    expect(note, note!).toContain(retryOf("wf-op", harness));
 
     const recover = { ...ctx, sessionId: "coordinator-op" };
     const reopened = await definition("workflow.reopen").execute({ workflow: "wf-op", reason: "reopen to release a cleanup retention", harness } as never, recover);
@@ -1174,6 +1178,7 @@ describe("process command family", () => {
     expect(note, dryNotes.join(" || ")).toBeDefined();
     expect(note).toContain(`mstar workflow checkout --workflow ${q("wf-op")} --path ${q(checkoutRef)} --status released --reason <text> --harness ${q(harness)}`);
     expect(note).not.toContain("mstar workflow reopen");
+    expect(note).toContain(retryOf("wf-op", harness));
   });
 
   test("a lifecycle holding an active operation checkout cannot be completed through the public writer", async () => {
@@ -1237,6 +1242,7 @@ describe("process command family", () => {
     expect(releaseAt, note!).toBeGreaterThan(activeAt);
     expect(note!).not.toContain("mstar workflow discard");
     expect(note!).not.toContain("never reopened");
+    expect(note!).toContain(retryOf("wf-op", harness));
 
     // see packages/commands/src/families/process.ts (cleanupWorktrees) — perform the sequence the retention named.
     const recover = { ...ctx, sessionId: "coordinator-op" };
@@ -1295,6 +1301,7 @@ describe("process command family", () => {
     expect(note!).toContain(`mstar workflow checkout --workflow ${q("wf-op")} --path ${q(checkoutRef)} --status active --reason <text> --harness ${q(harness)}`);
     expect(note!).toContain(`mstar workflow checkout --workflow ${q("wf-op")} --path ${q(checkoutRef)} --status released --reason <text> --harness ${q(harness)}`);
     expect(note!).not.toContain("mstar workflow reopen");
+    expect(note!).toContain(retryOf("wf-op", harness));
 
     const recover = { ...ctx, sessionId: "coordinator-op" };
     const reactivated = await definition("workflow.checkout").execute({ workflow: "wf-op", path: checkoutRef, status: "active", reason: "reactivate the moved checkout", harness } as never, recover);
@@ -1358,6 +1365,7 @@ describe("process command family", () => {
     // current claim, so discard is never presented as the way to reclaim the checkout.
     expect(note!).toContain("that released record is the checkout's only claim");
     expect(note!).toContain("discard them only once another current owner exists or the checkout no longer needs workflow");
+    expect(note!).toContain(retryOf("wf-op", harness));
 
     // see packages/commands/src/families/workflow.impl.ts (workflow.reopen) — the note's claim that reopen is unavailable
     // is proven against the engine's refusal, not asserted from the prose alone.
@@ -1462,6 +1470,18 @@ describe("process command family", () => {
     expect(argv[argv.indexOf("--status") + 1]).toBe("active");
     expect(argv[argv.indexOf("--reason") + 1]).toBe("fixture-reason");
     expect(argv[argv.indexOf("--harness") + 1]).toBe(harness);
+
+    // see packages/commands/src/families/process.ts (cleanupRetryCommand) — the retry printed after that sequence must reach
+    // the same store: the selected workflow and the explicit harness stay single arguments through a shell.
+    const retry = /then rerun (mstar worktree cleanup[^;]*)/.exec(note!)?.[1];
+    expect(retry, note!).toBeDefined();
+    const retryArgvFile = path.join(ctx.cwd, "retry-argv.txt");
+    writeFileSync(stub, `#!/bin/sh\nprintf '%s\\n' "$@" > ${q(retryArgvFile)}\n`);
+    execFileSync("sh", ["-c", retry!], { cwd: ctx.cwd, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, encoding: "utf8" });
+    const retryArgv = readFileSync(retryArgvFile, "utf8").trim().split("\n");
+    expect(retryArgv.slice(0, 3)).toEqual(["worktree", "cleanup", "--workflow"]);
+    expect(retryArgv[retryArgv.indexOf("--workflow") + 1]).toBe("wf-op");
+    expect(retryArgv[retryArgv.indexOf("--harness") + 1]).toBe(harness);
   });
 
   test("cleanup's restore alternative clears a checkout whose reactivation an unfinished plan's branch claim refuses", async () => {
@@ -1675,6 +1695,7 @@ describe("process command family", () => {
     const releaseAt = note!.indexOf(`mstar plan prepare --workflow ${q("wf-op")} --plan ${q("plan-op")} --unprotect-worktree-path ${q(checkoutRef)} --harness ${q(harness)}`);
     expect(resumeAt, `the retention must name the resume step; note: ${note}`).toBeGreaterThanOrEqual(0);
     expect(releaseAt, `the release must follow the resume step; note: ${note}`).toBeGreaterThan(resumeAt);
+    expect(note, note!).toContain(retryOf("wf-op", harness));
 
     // see packages/commands/src/families/process.ts (cleanupWorktrees) — perform the sequence the retention named.
     const recover = { ...ctx, sessionId: "coordinator-op" };
