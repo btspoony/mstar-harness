@@ -216,6 +216,47 @@ export function initialAddress(hash: string, search: string): Address {
   return { route: address.route, query: params.toString() };
 }
 
+const PROJECT_SCOPED: ReadonlySet<Route["name"]> = new Set<Route["name"]>(["overview", "issues"]);
+
+/**
+ * The project one address scopes its destination to, or `null` for the all-project read.
+ *
+ * `null` is the whole store, never "the first project": the Overview is the page that
+ * answers before a project is chosen, and promoting one would make its counts a claim
+ * about a project the reader never picked.
+ *
+ * Only a destination that renders a project-scoped page takes a key at all — `overview`
+ * and `issues`. `#issue/<id>` carries one too, but as the trace of the page the record was
+ * opened from rather than as a page the reader is looking at, so it answers `null` here.
+ */
+export function addressProject(address: Address): string | null {
+  if (!PROJECT_SCOPED.has(address.route.name)) return null;
+  const project = parseIssueQuery(address.query).filters.project;
+  return project === "" ? null : project;
+}
+
+/**
+ * Where the header's project selector sends the reader from one address.
+ *
+ * A scope-carrying destination stays where the reader is and takes the new scope, so the
+ * Overview can answer for one project as well as for all of them; every other page hands
+ * the scope to the issue list, the destination that filters by it. Clearing the selection
+ * removes the key rather than writing an empty one, so the address keeps only what the
+ * reader chose.
+ */
+export function selectProject(address: Address, projectId: string | null): Address {
+  if (!PROJECT_SCOPED.has(address.route.name)) {
+    return {
+      route: { name: "issues" },
+      query: projectId === null ? "" : `project=${encodeURIComponent(projectId)}`,
+    };
+  }
+  const params = new URLSearchParams(address.query);
+  if (projectId === null) params.delete("project");
+  else params.set("project", projectId);
+  return { route: address.route, query: params.toString() };
+}
+
 /**
  * The address one step out, or `null` at the landing destination.
  *

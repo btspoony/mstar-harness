@@ -44,7 +44,6 @@ import {
   Workflows,
   DEFAULT_ITERATION_FILTERS,
   DEFAULT_WORKFLOW_FILTERS,
-  parseIssueQuery,
   useCopy,
   type IterationFilters,
   type WorkflowFilters,
@@ -129,6 +128,7 @@ import {
   type RuntimeOutcome,
 } from "./runtime-data";
 import {
+  addressProject,
   detailReturnTarget,
   escapeTarget,
   initialAddress,
@@ -137,6 +137,7 @@ import {
   recordedOrigin,
   routeFilters,
   routeHash,
+  selectProject,
   RUNTIME,
   type Address,
   type Route,
@@ -180,19 +181,21 @@ function openedFrom(): Route | null {
   return typeof from === "string" ? parseRoute(from).route : null;
 }
 
-function useOverview(): OverviewOutcome {
+function useOverview(projectId: string | null): OverviewOutcome {
   const [outcome, setOutcome] = useState<OverviewOutcome>({ kind: "loading" });
   useEffect(() => {
     const controller = new AbortController();
     let current = true;
-    void readOverview(fetch, controller.signal).then((result) => {
+    // see packages/cli/web/keep-previous.ts - the page in hand stays painted while the next
+    // scope loads, so a new read starts no `loading` paint and only an answer replaces it.
+    void readOverview(fetch, projectId, controller.signal).then((result) => {
       if (current) setOutcome(overviewOutcome(result));
     });
     return () => {
       current = false;
       controller.abort();
     };
-  }, []);
+  }, [projectId]);
   return outcome;
 }
 
@@ -209,18 +212,13 @@ function useFooterFacts(addressKey: string, report: FooterReport, facts: FooterF
   }, [addressKey, report, openIssues, revision]);
 }
 
-/** The project scope the address carries, or "" for all projects. */
-function issueScope(address: Address): string {
-  return address.route.name === "issues" ? parseIssueQuery(address.query).filters.project : "";
-}
-
 function OverviewDestination(props: {
-  query: string;
+  address: Address;
   addressKey: string;
   reportFacts: FooterReport;
   onOpenProject: (projectId: string) => void;
 }) {
-  const outcome = useOverview();
+  const outcome = useOverview(addressProject(props.address));
   const copy = useCopy();
   const residuals = outcome.kind === "ready" ? outcome.model.residuals : null;
   useFooterFacts(props.addressKey, props.reportFacts, {
@@ -1037,7 +1035,7 @@ function Destination(props: {
     case "overview":
       return (
         <OverviewDestination
-          query={props.address.query}
+          address={props.address}
           addressKey={props.addressKey}
           reportFacts={props.reportFacts}
           onOpenProject={(projectId) =>
@@ -1180,15 +1178,15 @@ function Shell(props: {
         />
         <div className="app-controls">
           {/* The prototype puts the project scope in the header, left of the language
-              group (`design-v1.html:800-807`). It filters the issue list, the only
-              destination whose address carries a project. */}
+              group (`design-v1.html:800-807`). see packages/cli/web/route.ts
+              (`selectProject`) — which destination takes the chosen scope. */}
           <select
             className="ctl"
             aria-label={copy.shell.scope.label}
-            value={address.route.name === "issues" ? issueScope(address) : ""}
+            value={addressProject(address) ?? ""}
             onChange={(event) => {
-              const project = event.target.value;
-              navigate({ name: "issues" }, project === "" ? "" : `project=${encodeURIComponent(project)}`, "push");
+              const target = selectProject(address, event.target.value === "" ? null : event.target.value);
+              navigate(target.route, target.query, "push");
             }}
           >
             <option value="">{copy.shell.scope.all}</option>

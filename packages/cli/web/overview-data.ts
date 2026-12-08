@@ -17,6 +17,11 @@ export type OverviewOutcome =
 /** The path the aggregated read answers on. One read, not five. */
 export const OVERVIEW_PATH = "/api/overview";
 
+/** The path for one scope: a project's own aggregate, or every project's. */
+export function overviewPath(projectId: string | null): string {
+  return projectId === null ? OVERVIEW_PATH : `${OVERVIEW_PATH}?project=${encodeURIComponent(projectId)}`;
+}
+
 /**
  * Compose the shared screen's copy contract from one dictionary.
  *
@@ -93,25 +98,25 @@ export function overviewOutcome(
 }
 
 /**
- * Read the aggregated page.
+ * Read the aggregated page for one scope.
  *
- * One path, no parameters: the Overview is the all-project destination, and its
- * `projects` member states that scope honestly. Naming a project here would silently
- * promote one to "the" project — the read answers `not-applicable` for milestones
- * instead, which is the honest answer to "whose milestones are these".
+ * `null` is the all-project read: `projects` states each project's own count, and the
+ * members that need one project answer `not-applicable` rather than borrowing the first
+ * row. A resolved id scopes the members that take a project to that project.
  *
  * `fetchImpl` is a parameter so the three outcomes are testable without a server
  * and without a DOM; the entry passes the global `fetch`.
  */
 export async function readOverview(
   fetchImpl: typeof fetch,
+  projectId: string | null,
   signal?: AbortSignal,
 ): Promise<
   | { status: "ready"; envelope: ReadEnvelope<OverviewDTO> }
   | { status: "error"; message: string }
 > {
   try {
-    const response = await fetchImpl(OVERVIEW_PATH, {
+    const response = await fetchImpl(overviewPath(projectId), {
       headers: { accept: "application/json" },
       ...(signal === undefined ? {} : { signal }),
     });

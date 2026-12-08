@@ -24,6 +24,7 @@ import {
   overviewCopy,
   overviewFromEnvelope,
   overviewOutcome,
+  overviewPath,
   readOverview,
 } from "./overview-data";
 
@@ -270,21 +271,33 @@ describe("outcome 3 — a whole-read failure mounts no page", () => {
     const failing = (async () => {
       throw new Error("connection refused");
     }) as unknown as typeof fetch;
-    const result = await readOverview(failing);
+    const result = await readOverview(failing, null);
     expect(result.status).toBe("error");
     if (result.status !== "error") return;
     expect(result.message).toContain("could not reach its local server");
   });
 
-  test("the read is one path with no scope parameter", async () => {
+  test("no scope reads the unscoped aggregate, and names no project", async () => {
     const seen: string[] = [];
     const recording = (async (input: RequestInfo | URL) => {
       seen.push(String(input));
       return new Response(JSON.stringify({ error: { code: "x", message: "x" } }), { status: 409 });
     }) as unknown as typeof fetch;
-    await readOverview(recording);
+    await readOverview(recording, null);
     expect(seen).toEqual([OVERVIEW_PATH]);
     expect(seen[0]).not.toContain("project=");
+  });
+
+  test("a scope reads that project's aggregate, encoded as one parameter", async () => {
+    const seen: string[] = [];
+    const recording = (async (input: RequestInfo | URL) => {
+      seen.push(String(input));
+      return new Response(JSON.stringify({ error: { code: "x", message: "x" } }), { status: 409 });
+    }) as unknown as typeof fetch;
+    await readOverview(recording, "fixture-project-a");
+    expect(seen).toEqual([`${OVERVIEW_PATH}?project=fixture-project-a`]);
+    expect(overviewPath(null)).toBe(OVERVIEW_PATH);
+    expect(overviewPath("a b")).toBe(`${OVERVIEW_PATH}?project=a%20b`);
   });
 
   test("a refused read carries the server's own message", async () => {
@@ -293,7 +306,7 @@ describe("outcome 3 — a whole-read failure mounts no page", () => {
         status: 409,
         headers: { "content-type": "application/json" },
       })) as unknown as typeof fetch;
-    const result = await readOverview(refused);
+    const result = await readOverview(refused, null);
     expect(result).toEqual({ status: "error", message: "the store is staged" });
   });
 
@@ -303,7 +316,7 @@ describe("outcome 3 — a whole-read failure mounts no page", () => {
         status: 200,
         headers: { "content-type": "application/json" },
       })) as unknown as typeof fetch;
-    const result = await readOverview(nonsense);
+    const result = await readOverview(nonsense, null);
     expect(result.status).toBe("error");
     expect(asEnvelope({ hello: "world" })).toBeNull();
   });
@@ -422,11 +435,43 @@ describe("the read itself", () => {
         status: 200,
         headers: { "content-type": "application/json" },
       })) as unknown as typeof fetch;
-    const result = await readOverview(ok);
+    const result = await readOverview(ok, null);
     expect(result.status).toBe("ready");
   });
 
   test("a refusal without a message still names what failed", () => {
     expect(refusalMessage(null, 500)).toContain("HTTP 500");
+  });
+});
+
+// see packages/ui/src/components/Panel.tsx - the `data-ms-panel` marker one panel starts at.
+const panelOf = (html: string, headingId: string): string =>
+  html.split(/(?=<section[^>]*data-ms-panel)/).find((chunk) => chunk.includes(headingId)) ?? "";
+
+describe("the page states the scope its read answered for", () => {
+  test("a project-scoped read names that project above its milestones", () => {
+    const model = overviewFromEnvelope(envelope());
+    expect(model.milestoneProject).toBe("engine");
+    const milestones = panelOf(render(model), "ms-overview-milestones");
+    expect(milestones).toContain('data-ms-panel-meta=""');
+    expect(milestones).toContain("engine");
+    expect(milestones).toContain("Release the shared layer");
+  });
+
+  test("the all-project read claims no project, so no milestone is presented as one's", () => {
+    const allProjects = healthy({
+      projectId: null,
+      milestones: { state: "not-applicable", reason: "no project resolves for this read" },
+    });
+    const model = overviewFromEnvelope(envelope(allProjects));
+    expect(model.milestoneProject).toBeNull();
+    if (model.milestones.kind !== "not-applicable") throw new Error("expected the not-applicable arm");
+    const html = render(overviewFromEnvelope(envelope(allProjects)));
+    const milestones = panelOf(html, "ms-overview-milestones");
+    // see packages/ui/src/components/EmptyState.tsx - the absence arm states why the member is missing.
+    expect(milestones).toContain('data-ms-absence="not-applicable"');
+    expect(milestones).toContain("no project resolves for this read");
+    expect(milestones).not.toContain("Release the shared layer");
+    expect(panelOf(html, "ms-overview-projects")).toContain('data-ms-overview-project="engine"');
   });
 });

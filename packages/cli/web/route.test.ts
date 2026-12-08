@@ -11,6 +11,7 @@ import { issueQuery, parseIssueQuery } from "@mstar-harness/ui";
 import {
   PRIMARY_DESTINATIONS,
   RUNTIME_BROWSERS,
+  addressProject,
   detailReturnTarget,
   parentAddress,
   parentOf,
@@ -18,6 +19,7 @@ import {
   recordedOrigin,
   routeFilters,
   routeHash,
+  selectProject,
 } from "./route";
 
 describe("every destination in the table", () => {
@@ -258,5 +260,37 @@ describe("a record's Back steps out one level, never to another record", () => {
       route: { name: "runtime", browser: "workflows" },
       query: "",
     });
+  });
+});
+
+describe("the project scope the header selector sets", () => {
+  test("a scope-carrying destination keeps the reader where they are", () => {
+    const onOverview = parseRoute("#overview");
+    expect(selectProject(onOverview, "engine")).toEqual({ route: { name: "overview" }, query: "project=engine" });
+    expect(addressProject(selectProject(onOverview, "engine"))).toBe("engine");
+    expect(addressProject(parseRoute("#overview?project=engine"))).toBe("engine");
+    expect(addressProject(parseRoute("#issues?project=engine"))).toBe("engine");
+  });
+
+  test("the all-project read is the absence of the key, never a project picked for the reader", () => {
+    expect(addressProject(parseRoute("#overview"))).toBeNull();
+    expect(addressProject(selectProject(parseRoute("#overview?project=engine"), null))).toEqual(null);
+    expect(selectProject(parseRoute("#overview?project=engine"), null)).toEqual({ route: { name: "overview" }, query: "" });
+    expect(addressProject(parseRoute("#runtime?project=engine"))).toBeNull();
+  });
+
+  test("every other page hands the scope to the issue list, which filters by it", () => {
+    const fromProjects = selectProject(parseRoute("#projects"), "engine");
+    expect(fromProjects.route).toEqual({ name: "issues" });
+    expect(routeHash(fromProjects.route, fromProjects.query)).toBe("#issues?project=engine");
+    // see packages/cli/web/route.ts (`selectProject`) - an id needing escapes is encoded once.
+    expect(selectProject(parseRoute("#projects"), "a b")).toEqual({ route: { name: "issues" }, query: "project=a%20b" });
+    expect(selectProject(parseRoute("#projects"), null)).toEqual({ route: { name: "issues" }, query: "" });
+  });
+
+  test("a chosen scope keeps the filters the reader already had on that page", () => {
+    const scoped = selectProject(parseRoute("#issues?disposition=resolved&severity=high"), "engine");
+    expect(scoped.route).toEqual({ name: "issues" });
+    expect(scoped.query).toBe("disposition=resolved&severity=high&project=engine");
   });
 });
