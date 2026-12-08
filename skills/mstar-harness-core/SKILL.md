@@ -105,7 +105,7 @@ Load **`mstar-host`** when host-specific entry spelling, Plan mode, dispatch, ru
 
 ## 核心研发守则
 
-Global engineering invariants → **`references/execution-contract.md` § Engineering invariants**；implementation practice → **`mstar-coding-behavior`**（实现方：`fullstack-dev*` / `frontend-dev` / `ops-engineer`）；review practice 引用其 evidence / comment / finding-bar 各节（审查、审计席位：`qc-specialist*` / `code-reviewer` / `mstar-audit`）。
+Global engineering invariants → **`references/execution-contract.md` § Engineering invariants**；implementation practice → **`mstar-coding-behavior`**（实现方：`fullstack-dev*` / `frontend-dev` / `ops-engineer`）；review practice 引用其 § Requirement-first simplicity、§ Surgical diagnosis and review、§ Evidence keep/delete 与 comment（`mstar-coding-behavior/references/comments.md`）/ evidence-selection / test-reliability 各节（审查、审计席位：`qc-specialist*` / `code-reviewer`（含其 audit 与 pr-review 的 collect/domain 席位））。
 
 ## 护栏（不变量）
 

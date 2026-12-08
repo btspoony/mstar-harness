@@ -1,6 +1,6 @@
 ---
 name: mstar-coding-behavior
-description: "Use when an implementer role (fullstack-dev, frontend-dev, ops-engineer) does non-trivial implementation, debugging or refactoring in any project — requirement drift, speculative complexity, agent-facing interfaces — or when a review or audit seat (qc-specialist, code-reviewer, mstar-audit) needs its evidence keep/delete rule, comment necessity or finding bars. Not workflow or role selection."
+description: "Use when an implementer role (fullstack-dev, frontend-dev, ops-engineer) does non-trivial implementation, debugging or refactoring in any project — requirement drift, speculative complexity, agent-facing interfaces — or when a review or audit seat (qc-specialist, code-reviewer — audit executor and PR-review collect/domain seats) judges § Requirement-first simplicity, § Surgical diagnosis and review, the § Evidence keep/delete rule, comment necessity or evidence and test selection. Not workflow or role selection."
 ---
 
 # Coding Behavior
@@ -73,4 +73,4 @@ Completion means the requested behavior meets its acceptance criteria, supported
 - When running `codebase-comment-cleanup` or `codebase-arch-governance`, open `references/command-entries/codebase-comment-cleanup.md` or `references/command-entries/codebase-arch-governance.md` for arguments, AC and close-out.
 - Only when working under Morning Star lifecycle or assignments, follow the existing authorities: `mstar-harness-core` (lifecycle, safeguards, gates, and Done ownership), `mstar-roles` (identity and Assignment skill-preset selection), and `mstar-branch-worktree` / `mstar-dispatch-gates` (assigned checkout and delegation authority when applicable).
 
-Standalone use requires no other Morning Star skill: implementer roles (fullstack-dev, frontend-dev, ops-engineer) load it for implementation, debugging and refactoring, review and audit seats (qc-specialist, code-reviewer, mstar-audit) load only its evidence keep/delete rule, comment necessity and finding bars; it does not waive those contracts, grant dispatch permission, or authorize Done.
+Standalone use requires no other Morning Star skill: implementer roles (fullstack-dev, frontend-dev, ops-engineer) load it for implementation, debugging and refactoring, review and audit seats (qc-specialist, code-reviewer — audit executor and PR-review collect/domain seats) load only § Requirement-first simplicity, § Surgical diagnosis and review, the § Evidence keep/delete rule, comment necessity (`references/comments.md`), and `references/evidence-selection.md` / `references/test-reliability.md` to judge evidence and tests; it does not waive those contracts, grant dispatch permission, or authorize Done.

@@ -13,7 +13,7 @@ Read `mstar-harness-core` first. Scope and neighbouring ownership boundaries →
 
 ## Scope
 
-Require an explicit `scope` — paths, globs or a named artifact. When it is missing, report the missing input and stop; do not infer a repository-wide sweep or open an interview. Skill structure → `mstar-skill-authoring`; implementation behavior → `mstar-coding-behavior`, for implementer roles (`fullstack-dev*`, `frontend-dev`, `ops-engineer`); comment necessity → `mstar-coding-behavior/references/comments.md`, for those implementer roles and for review and audit seats (`qc-specialist*`, `code-reviewer`, `mstar-audit`) judging them; knowledge-specific leakage → `mstar-knowledge/references/compound-workflow.md`.
+Require an explicit `scope` — paths, globs or a named artifact. When it is missing, report the missing input and stop; do not infer a repository-wide sweep or open an interview. Skill structure → `mstar-skill-authoring`; implementation behavior → `mstar-coding-behavior`, for implementer roles (`fullstack-dev*`, `frontend-dev`, `ops-engineer`); comment necessity → `mstar-coding-behavior/references/comments.md`, for those implementer roles and for review and audit seats (`qc-specialist*`, `code-reviewer` — audit executor and `pr`-variant collect/domain seats) judging them; knowledge-specific leakage → `mstar-knowledge/references/compound-workflow.md`.
 
 - Generated trees, snapshots, fixture corpora and catalogs are derivatives: change the owning source or generator template, then regenerate. Hand-editing the output is undone by the next regeneration.
 - Vendored and third-party trees are never prose targets, even inside a whole-repository scope.
@@ -92,4 +92,4 @@ This file is held to the same test whenever it changes: no clause here may cite 
 | calibrating a borderline passage, judging an over-trim, seeing a three-way over-trimmed / over-detailed / balanced example | `references/calibrated-examples.md` |
 | the passage is a skill body — structure, trigger contract, five-question body | `mstar-skill-authoring` |
 | deciding whether a rationale needs a record, and which bucket and class it takes | `mstar-doc-corpus` `mstar-doc-corpus/references/adr.md` |
-| an owner for a hedge or a deliberate shortcut — the `simplify:` / `temporary` markers | `mstar-coding-behavior`: marker ownership for implementer roles (`fullstack-dev*`, `frontend-dev`, `ops-engineer`); review and audit seats (`qc-specialist*`, `code-reviewer`, `mstar-audit`) read it only to judge a marker |
+| an owner for a hedge or a deliberate shortcut — the `simplify:` / `temporary` markers | `mstar-coding-behavior`: marker ownership for implementer roles (`fullstack-dev*`, `frontend-dev`, `ops-engineer`); read by the seats that judge a marker — review and audit seats (`qc-specialist*`, `code-reviewer` — audit executor and `pr`-variant collect/domain seats), and the seat running this checklist (`writing-specialist`, or `project-manager` on a prose round) |

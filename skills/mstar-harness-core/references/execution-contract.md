@@ -65,7 +65,7 @@ PM 在 Assignment 写 **`Task category`**（主类 + 可选 `secondary`）：
 
 ## Engineering invariants
 
-Global engineering invariants apply to all harness roles; implementation practice → **`mstar-coding-behavior`** for implementer roles (`fullstack-dev*`, `frontend-dev`, `ops-engineer`), and its review-side sections (evidence keep/delete, comment necessity, finding bars) for review and audit seats (`qc-specialist*`, `code-reviewer`, `mstar-audit`).
+Global engineering invariants apply to all harness roles; implementation practice → **`mstar-coding-behavior`** for implementer roles (`fullstack-dev*`, `frontend-dev`, `ops-engineer`), and its review-side sections (§ Requirement-first simplicity, § Surgical diagnosis and review, the § Evidence keep/delete rule, comment necessity, `mstar-coding-behavior/references/evidence-selection.md`, `mstar-coding-behavior/references/test-reliability.md`) for review and audit seats (`qc-specialist*`, `code-reviewer` — audit executor and `pr`-variant collect/domain seats).
 
 - Do not preserve backward compatibility. Remove obsolete paths instead of adding compatibility layers, fallbacks, or migrations.
 - Choose the simplest implementation that fully meets the current requirements. Avoid speculative abstractions, configuration, and indirection.
