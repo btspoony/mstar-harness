@@ -57,7 +57,6 @@ const runtimeCopy: RuntimeCopy = {
   pageTitle: "Runtime",
   totalMeta: (n) => `${n} ${n === 1 ? "workflow" : "workflows"}`,
   readAt: (clock) => `read ${clock}`,
-  pagedMeta: (shown, total) => `Showing ${shown} of ${total}`,
   plansLabel: (n) => (n === 1 ? "plan" : "plans"),
   typeLabel: "Type",
   openWorkflow: "Open workflow",
@@ -240,6 +239,9 @@ describe("Runtime — the absence arms", () => {
     expect(html).toContain("the graph holds no execution right now");
     expect(html).toContain("start a plan");
     expect(html).not.toContain("data-ms-runtime-workflow");
+    // An idle graph's zero IS the read's summary, so the count stays beside the title.
+    expect(html).toContain('data-ms-count=""');
+    expect(html).toContain("0 workflows");
   });
 
   test("a page past the end is NOT the empty arm", () => {
@@ -252,13 +254,20 @@ describe("Runtime — the absence arms", () => {
     const html = page({}, { read: { projection: undefined as unknown as RuntimeRead["projection"] } });
     expect(html).toContain('data-ms-absence="unavailable"');
     expect(html).toContain("the read envelope carries no projection");
+    // A failed read states no count: "0 workflows" would be a claim about the store.
+    expect(html).not.toContain("data-ms-count");
+    expect(html).not.toContain("0 workflows");
   });
 
-  test("a pending read claims no arm at all", () => {
+  test("a pending read claims no arm at all — and no count either", () => {
     const model = runtimeModel({ data: runtime(), projection }, { phase: "loading" });
     const html = page({}, { model });
     expect(html).toContain('data-ms-screen="runtime"');
     expect(html).not.toContain("data-ms-absence");
     expect(html).not.toContain("data-ms-runtime-workflow");
+    // Pending rows are not an idle store: the head states the read's clock, not a count.
+    expect(html).not.toContain("data-ms-count");
+    expect(html).toContain('data-ms-read-at=""');
+    expect(html).not.toContain("0 workflows");
   });
 });

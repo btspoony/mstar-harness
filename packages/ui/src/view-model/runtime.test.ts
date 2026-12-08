@@ -91,9 +91,10 @@ describe("the runtime plan row", () => {
   });
 
   test("the plan file stays in the engine: the row carries no document path", () => {
-    expect(Object.keys(runtimePlanRow(plan())).sort()).toEqual(
-      ["doneAt", "planId", "progress", "progressNote", "status", "statusTone"],
-    );
+    const dto = plan();
+    const serialized = JSON.stringify(runtimePlanRow(dto));
+    expect(serialized).not.toContain(dto.file);
+    expect(serialized).not.toContain("plans/");
   });
 });
 
@@ -130,13 +131,15 @@ describe("the runtime workflow row", () => {
     // The wire name says `source`; the engine publishes the delivery branch
     // there, so the model's middle anchor is `work`.
     expect(row.branch).toEqual({ base: "main", work: "feat-shared-ui", target: "rc" });
-    expect(Object.keys(row.branch).sort()).toEqual(["base", "target", "work"]);
   });
 
-  test("the row's own shape is the display set, with no graph or credential field", () => {
-    expect(Object.keys(runtimeWorkflowRow(workflow())).sort()).toEqual(
-      ["branch", "id", "phase", "plans", "plansDone", "plansTotal", "status", "statusTone", "type"],
-    );
+  test("the row publishes no execution credential", () => {
+    // The display boundary stated as the fact it is: whatever the DTO grows, what
+    // reaches the renderer carries no token, session, coordinator or lease text.
+    const serialized = JSON.stringify(runtimeWorkflowRow(workflow())).toLowerCase();
+    for (const credential of ["token", "session", "coordinator", "lease"]) {
+      expect(serialized).not.toContain(credential);
+    }
   });
 });
 
@@ -204,9 +207,11 @@ describe("the runtime model", () => {
     expect(runtimeModel({ data: runtime(), projection: { generation: null } }).checkedAt).toBe("");
   });
 
-  test("NEGATIVE: the model publishes no credential or graph field", () => {
-    expect(Object.keys(model()).sort()).toEqual(
-      ["checkedAt", "shown", "terminalAdopted", "terminalUnregistered", "total", "truncated", "workflows"],
-    );
+  test("NEGATIVE: the model publishes no credential field and no plan path", () => {
+    const serialized = JSON.stringify(model()).toLowerCase();
+    for (const credential of ["token", "session", "coordinator", "lease"]) {
+      expect(serialized).not.toContain(credential);
+    }
+    expect(serialized).not.toContain("plans/");
   });
 });

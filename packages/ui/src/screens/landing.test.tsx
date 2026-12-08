@@ -163,7 +163,9 @@ const overviewCopy: OverviewCopy = {
   identityRead: (at: string) => `read ${at}`,
   projectsHeading: "Projects",
   projectsMeta: (total: number) => `${total} ${total === 1 ? "project" : "projects"} · this read's collaboration scope`,
+  projectsTruncated: (shown: number, total: number) => `Showing ${shown} of ${total} projects`,
   projectOpenIssues: (open: number) => `${open} open`,
+  noDescription: "—",
   noLifecycle: "no lifecycle",
   trendHeading: "Issue flow trend",
   trendRange: (from, to) => `${from} → ${to}`,
@@ -299,20 +301,38 @@ describe("Overview — what it shows, in the IA §3.1 order", () => {
   });
 
   test("a project row carries its lifecycle dot, description and open count", () => {
-    expect(html).toContain('class="status tone-neutral" aria-label="active"');
-    expect(html).toContain("the engine");
-    // The open count is the row's own read, singular-aware through the model.
+    // The row is the shared `ProjectListRow`: the lifecycle rides the dot's accessible
+    // name, the description fills the row's flexible seat, and the count is the screen's
+    // own wording over the row's number.
+    expect(html).toContain('class="dot tone-neutral" role="img" aria-label="active"');
+    expect(html).toContain('class="rm-project-desc trunc" title="the engine"');
     expect(html).toContain('class="mono t-12">4 open</span>');
   });
 
-  test("a truncated projects member discloses the store's total", () => {
+  test("a project without a description says so rather than rendering an empty seat", () => {
+    const undescribed = overview({ projects: read<ProjectListDTO>({ items: [projectItem({ description: null })], total: 1 }) });
+    expect(undescribed).toContain('class="rm-project-desc trunc" title="—">—</span>');
+  });
+
+  test("a truncated projects member states how many rows this page shows of the store", () => {
     const truncated = overview({ projects: read<ProjectListDTO>({ items: [projectItem()], total: 9 }) });
-    expect(truncated).toContain("9 projects \u00b7 this read&#x27;s collaboration scope");
+    expect(truncated).toContain('data-ms-truncated="9"');
+    expect(truncated).toContain("Showing 1 of 9 projects");
     expect((truncated.match(/data-ms-overview-project=/g) ?? []).length).toBe(1);
   });
 
+  test("a complete projects member states no truncation", () => {
+    expect(html).not.toContain("data-ms-truncated");
+    expect(html).not.toContain("Showing");
+  });
+
   test("the project link appears only when the host can honour it", () => {
+    // Without a destination the row states no affordance at all: no link role, no
+    // arrow, and the `is-static` marker that drops the pointer cursor and hover wash
+    // `.rm-project-row` would otherwise carry (`product.css`).
     expect(html).not.toContain('role="link"');
+    expect(html).toContain("rm-project-row is-static");
+    expect(html).not.toContain('aria-hidden="true">→</span>');
     const hosted = renderToStaticMarkup(
       <Overview
         model={overviewModel(overviewRead(), { projection })}
@@ -321,6 +341,7 @@ describe("Overview — what it shows, in the IA §3.1 order", () => {
       />,
     );
     expect(hosted).toContain('role="link"');
+    expect(hosted).toContain('aria-hidden="true">→</span>');
   });
 
   test("five severity rows, zeros included, with the prototype's grouping meta", () => {

@@ -37,8 +37,6 @@ export type RuntimeCopy = {
   totalMeta: (n: number) => string;
   /** The read's own clock: `read 13:58:04`. */
   readAt: (clock: string) => string;
-  /** `showing N of M` — the graph is paged and `total` is the unpaged size. */
-  pagedMeta: (shown: number, total: number) => string;
   /** The plural form of `plan`, beside the count in a workflow's head. */
   plansLabel: (n: number) => string;
   /** The workflow header line's type label. */
@@ -92,9 +90,10 @@ function planColumns(copy: RuntimeCopy): DataTableColumn<RuntimePlanRow>[] {
     {
       key: "plan",
       header: copy.planColumns.plan,
-      // The plan id is the row's identifier and absorbs the width the title would
-      // have taken on the overview's table, so it survives at every container width.
-      width: "60%",
+      // The plan id is the row's identifier and the table's one flexible column: it
+      // declares no width, so it absorbs the slack above the floor and scrolls with
+      // the declared columns below it (`DataTable`'s floor is the declared set plus
+      // this column's measure).
       render: (plan) => (
         <span className="mono">
           <TruncatedText text={plan.planId} />
@@ -218,17 +217,22 @@ function RuntimeWorkflowView(props: {
 
 export function Runtime(props: RuntimeProps) {
   const { model, copy } = props;
+  // The head's count is a summary of the read, so it is stated only when the read
+  // produced a graph or an idle one: "0 workflows" while the read is pending or after
+  // it failed would be a claim about the store, not a summary of this read.
+  const counted = model.workflows.kind === "populated" || model.workflows.kind === "empty";
   return (
     <article className="screen" data-ms-screen="runtime">
       <div className="screen-head">
         <h1>{copy.pageTitle}</h1>
         {/* The prototype states the read's own count and clock under the title. The
-            clock is this read's, omitted when the envelope carried none. */}
+            clock is this read's, omitted when the envelope carried none — a fact about
+            the read even while its rows are still pending. */}
         <div className="screen-meta">
-          <span data-ms-count="">{copy.totalMeta(model.total)}</span>
+          {counted ? <span data-ms-count="">{copy.totalMeta(model.total)}</span> : null}
           {model.checkedAt === "" ? null : (
             <>
-              <span aria-hidden="true">·</span>
+              {counted ? <span aria-hidden="true">·</span> : null}
               <span data-ms-read-at="">{copy.readAt(formatClock(model.checkedAt))}</span>
             </>
           )}

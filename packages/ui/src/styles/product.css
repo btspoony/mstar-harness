@@ -478,6 +478,13 @@
 
 .ms-container .rm-project-row:hover { background: var(--ms-bg-hover); }
 
+/* A row the host cannot open states no affordance. The prototype's rows are all links,
+   so its cursor and hover wash live on the row itself; here the same markup also draws
+   a read-only row, and those two cues would promise a control that does nothing. */
+.ms-container .rm-project-row.is-static { cursor: default; }
+
+.ms-container .rm-project-row.is-static:hover { background: transparent; }
+
 .ms-container .rm-project-row .dot { flex: none; }
 
 .ms-container .rm-project-name { font-size: var(--ms-fs-13); font-weight: 500; flex: none; }

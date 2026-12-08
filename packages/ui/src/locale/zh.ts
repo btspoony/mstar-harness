@@ -86,7 +86,9 @@ export const zh: Copy = {
     /** 如实标注范围：本读取的 projects 成员按读取通道限定，并非完整目录。 */
     projectsMeta: (total) =>
       `${total} 个项目 · 本次读取的协作范围`,
+    projectsTruncated: (shown, total) => `显示 ${shown} / ${total} 个项目`,
     projectOpenIssues: (open) => `${open} 项未关闭`,
+    noDescription: "—",
     noLifecycle: "无生命周期",
     trendHeading: "问题走势",
     trendRange: (from, to) => `${from} → ${to}`,
@@ -160,7 +162,6 @@ export const zh: Copy = {
     pageTitle: "运行时",
     totalMeta: (n) => `${n} 个工作流`,
     readAt: (clock) => `读取于 ${clock}`,
-    pagedMeta: (shown, total) => `显示 ${shown} / ${total}`,
     plansLabel: () => "个计划",
     typeLabel: "类型",
     openWorkflow: "打开工作流",

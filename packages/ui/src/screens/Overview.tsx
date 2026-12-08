@@ -31,9 +31,9 @@ import { IssueFlowChart } from "../components/IssueFlowChart.tsx";
 import { Notice } from "../components/Notice.tsx";
 import { Panel, PanelBody, PanelHead } from "../components/Panel.tsx";
 import { ProgressBar } from "../components/ProgressBar.tsx";
+import { ProjectListRow } from "../components/ProjectListRow.tsx";
 import { StatusDot } from "../components/StatusDot.tsx";
 import { TruncatedText } from "../components/TruncatedText.tsx";
-import type { ProjectRow } from "../view-model/projects.ts";
 import type { IssueFlowSeries, MilestoneRow, OverviewModel } from "../view-model/overview.ts";
 
 /** Every visible string this screen needs. Task 5 supplies them. */
@@ -56,8 +56,12 @@ export type OverviewCopy = {
   projectsHeading: string;
   /** `3 projects · this read's collaboration scope` — never a full-catalogue claim. */
   projectsMeta: (total: number) => string;
+  /** `Showing 1 of 9 projects` — the rows are capped upstream, so a short page says so. */
+  projectsTruncated: (shown: number, total: number) => string;
   /** `N open` beside a project row. */
   projectOpenIssues: (open: number) => string;
+  /** Where a project has no description: the shared row prints this, never a blank cell. */
+  noDescription: string;
   /** A project whose lifecycle the read does not carry. */
   noLifecycle: string;
   /** The trend card's title and the range its head states. */
@@ -113,9 +117,9 @@ export type OverviewProps = {
   identity?: { packageName: string; version: string; harnessDir?: string };
   /**
    * The host's own height budget. When it is short, IA §3.1 fixes the drop
-   * order: milestones become one summary line first, then the plan table pages.
-   * Height is host knowledge, so it arrives as a prop rather than as a viewport
-   * media query the product layout must not use.
+   * order: the milestones panel becomes one summary line. Height is host knowledge,
+   * so it arrives as a prop rather than as a viewport media query the product
+   * layout must not use.
    */
   compact?: boolean;
   /**
@@ -176,56 +180,6 @@ function Absence(props: {
       pointer={arm === "absent" ? copy.absence.absent.pointer : undefined}
       hint={arm === "empty" ? copy.absence.empty.hint : undefined}
     />
-  );
-}
-
-/**
- * One project row of the collaboration panel.
- *
- * The collaboration read's `projects` member lists project identity and its open
- * issue count; the row reuses the project list's own `ProjectRow` shape and the
- * `.rm-project-row` markup, so the overview and the projects screen cannot
- * disagree about a project's name, lifecycle dot or open count.
- */
-function ProjectRowView(props: {
-  row: ProjectRow;
-  copy: OverviewCopy;
-  onOpenProject?: (projectId: string) => void;
-}) {
-  const { row, copy } = props;
-  const open = props.onOpenProject;
-  return (
-    <div
-      className="rm-project-row"
-      data-ms-overview-project={row.projectId}
-      {...(open === undefined
-        ? {}
-        : {
-            role: "link",
-            tabIndex: 0,
-            onClick: () => open(row.projectId),
-            onKeyDown: (event: KeyboardEvent) => {
-              if (event.key === "Enter" || event.key === " ") {
-                event.preventDefault();
-                open(row.projectId);
-              }
-            },
-          })}
-    >
-      <span className={`status tone-${row.lifecycleTone}`} aria-label={row.lifecycle === "" ? copy.noLifecycle : row.lifecycle}>
-        <span className="dot" aria-hidden="true" />
-      </span>
-      <span className="rm-project-name">
-        <TruncatedText text={row.title} />
-      </span>
-      {row.description === null ? null : (
-        <span className="muted t-12">
-          <TruncatedText text={row.description} />
-        </span>
-      )}
-      <span className="mono t-12 muted">{row.projectId}</span>
-      <span className="mono t-12">{copy.projectOpenIssues(row.openIssues)}</span>
-    </div>
   );
 }
 
@@ -330,9 +284,9 @@ export function Overview(props: OverviewProps) {
       </div>
 
       <div className="overview-grid">
-        {/* The prototype's wide form is two columns (`prototype.html:317-318`): work and
-            its trend left, residuals and milestones right, the iteration across both.
-            Below the 900px floor the same sections stack in that reading order. */}
+        {/* The prototype's wide form is two columns (`prototype.html:317-318`): the
+            projects and their trend left, residuals and milestones right. Below the
+            900px floor the same sections stack in that reading order. */}
         <div className="ov-col" data-ms-ov-column="">
         {/* 1 — the collaboration read's projects. Never dropped, at any height.
             The member is scoped by the reading lane (local: all projects; remote:
@@ -349,14 +303,27 @@ export function Overview(props: OverviewProps) {
             <>
               <div data-ms-overview-projects="">
                 {model.projects.value.map((row) => (
-                  <ProjectRowView key={row.projectId} row={row} copy={copy} onOpenProject={props.onOpenProject} />
+                  <ProjectListRow
+                    key={row.projectId}
+                    row={row}
+                    openIssues={copy.projectOpenIssues(row.openIssues)}
+                    noDescription={copy.noDescription}
+                    noLifecycle={copy.noLifecycle}
+                    dataAttributes={{ "data-ms-overview-project": row.projectId }}
+                    onOpen={
+                      props.onOpenProject === undefined
+                        ? undefined
+                        : () => props.onOpenProject?.(row.projectId)
+                    }
+                  />
                 ))}
               </div>
-              {/* The member is capped upstream, so a truncated set says so: rows
-                  that stop look like all of them. */}
+              {/* The member is capped upstream, so a truncated set says how many rows
+                  this page carries against the store's total: the head's count alone
+                  would let the list read as all of them. */}
               {model.projects.truncated ? (
                 <p data-ms-truncated={model.projects.total}>
-                  {copy.projectsMeta(model.projects.total)}
+                  {copy.projectsTruncated(model.projects.shown, model.projects.total)}
                 </p>
               ) : null}
             </>

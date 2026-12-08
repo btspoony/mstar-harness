@@ -104,7 +104,9 @@ export const en = {
      */
     projectsMeta: (total: number) =>
       `${total} ${total === 1 ? "project" : "projects"} · this read's collaboration scope`,
+    projectsTruncated: (shown: number, total: number) => `Showing ${shown} of ${total} projects`,
     projectOpenIssues: (open: number) => `${open} open`,
+    noDescription: "—",
     noLifecycle: "no lifecycle",
     trendHeading: "Issue flow trend",
     trendRange: (from: string, to: string) => `${from} → ${to}`,
@@ -188,7 +190,6 @@ export const en = {
     pageTitle: "Runtime",
     totalMeta: (n: number) => `${n} ${n === 1 ? "workflow" : "workflows"}`,
     readAt: (clock: string) => `read ${clock}`,
-    pagedMeta: (shown: number, total: number) => `Showing ${shown} of ${total}`,
     plansLabel: (n: number): string => (n === 1 ? "plan" : "plans"),
     typeLabel: "Type",
     openWorkflow: "Open workflow",

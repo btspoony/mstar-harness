@@ -51,8 +51,8 @@ describe("the two dictionaries declare the same key set", () => {
     // representative arguments instead. This is the only place the test knows a
     // signature, and it uses the narrowest argument every template accepts.
     const probes: Array<[string, () => string]> = [
-      ["runtime.pagedMeta", () => en.runtime.pagedMeta(1, 50)],
       ["overview.milestonesSummary", () => en.overview.milestonesSummary(3, 4)],
+      ["overview.projectsTruncated", () => en.overview.projectsTruncated(1, 50)],
       ["focus.bindingBound", () => en.focus.bindingBound("w")],
       ["focus.groupHeading", () => en.focus.groupHeading("InProgress", 2)],
       ["focus.deliveryLine", () => en.focus.deliveryLine("iter", 2, 5)],
@@ -65,7 +65,8 @@ describe("the two dictionaries declare the same key set", () => {
     ];
     for (const [name, probe] of probes) expect(`${name}: ${probe()}`.length).toBeGreaterThan(name.length + 3);
     for (const [name, probe] of [
-      ["zh.runtime.pagedMeta", () => zh.runtime.pagedMeta(1, 50)],
+      ["zh.overview.projectsTruncated", () => zh.overview.projectsTruncated(1, 50)],
+      ["zh.runtime.truncated", () => zh.runtime.truncated(1, 50)],
       ["zh.focus.deliveryLine", () => zh.focus.deliveryLine("iter", 2, 5)],
       ["zh.issues.range", () => zh.issues.range(1, 50, 120)],
     ] as Array<[string, () => string]>) {

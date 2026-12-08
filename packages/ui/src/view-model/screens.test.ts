@@ -150,17 +150,16 @@ describe("Overview — the fact set of §8.2", () => {
     expect(model.projects.kind).toBe("populated");
     if (model.projects.kind !== "populated") return;
     expect(model.projects.value).toHaveLength(1);
-    // The whole row the panel draws: the collaboration read's list item reduced to
-    // identity + open count. A field the screen needs and this does not carry would
-    // be filled in by the screen, which is what this pins.
-    expect(model.projects.value[0]).toEqual({
+    // The facts the panel and the row draw. `openIssues` is the number those surfaces
+    // count; the row's `openIssuesText` is not asserted here because no screen renders
+    // it — each states the count in its own copy family.
+    expect(model.projects.value[0]).toMatchObject({
       projectId: "engine",
       title: "Engine",
       description: "the engine",
       lifecycle: "active",
       lifecycleTone: "neutral",
       openIssues: 4,
-      openIssuesText: "4 open issues",
     });
     expect(model.projects.total).toBe(1);
     expect(model.projects.truncated).toBe(false);

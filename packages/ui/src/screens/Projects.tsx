@@ -12,8 +12,8 @@
  */
 import { Panel, PanelBody, PanelFoot, PanelHead } from "../components/Panel.tsx";
 import { EmptyState, type AbsenceArm } from "../components/EmptyState.tsx";
+import { ProjectListRow } from "../components/ProjectListRow.tsx";
 import type { ProjectListModel } from "../view-model/projects.ts";
-import type { KeyboardEvent } from "react";
 
 /** The project list card's own head. */
 const LIST_HEAD_ID = "ms-projects-list";
@@ -79,48 +79,20 @@ export function Projects(props: ProjectsProps) {
               `.panel-body`, so the rows keep their own rhythm. */}
           <div data-ms-projects="">
             {/* The prototype lists projects as rows, not as a table: a dot, the name,
-                the store's id, the description, then the open count and the arrow. */}
-            {model.rows.value.map((row) => {
-              const activate = props.onOpen === undefined ? undefined : () => props.onOpen?.(row.projectId);
-              return (
-                <div
-                  key={row.projectId}
-                  className="rm-project-row"
-                  data-ms-project={row.projectId}
-                  {...(activate === undefined
-                    ? {}
-                    : {
-                        role: "link",
-                        tabIndex: 0,
-                        onClick: activate,
-                        onKeyDown: (event: KeyboardEvent) => {
-                          if (event.key === "Enter" || event.key === " ") {
-                            event.preventDefault();
-                            activate();
-                          }
-                        },
-                      })}
-                >
-                  {/* The prototype's row leads with the dot alone. Its own markup puts
-                      the lifecycle on the dot (`class="dot tone-active"`) while its sheet
-                      only styles the descendent form (`.tone-active .dot`), so that pair
-                      resolves to the neutral default there too. The word rides the
-                      aria-label, never a second visible label beside the name. */}
-                  <span
-                    className={`dot tone-${row.lifecycleTone}`}
-                    role="img"
-                    aria-label={row.lifecycle === "" ? copy.noLifecycle : row.lifecycle}
-                  />
-                  <span className="rm-project-name">{row.title}</span>
-                  <span className="mono t-11 muted">{row.projectId}</span>
-                  <span className="rm-project-desc trunc" title={row.description ?? copy.noDescription}>
-                    {row.description ?? copy.noDescription}
-                  </span>
-                  <span className="mono t-12">{copy.openIssues(row.openIssues)}</span>
-                  <span className="muted" aria-hidden="true">→</span>
-                </div>
-              );
-            })}
+                the store's id, the description, then the open count and the arrow. The
+                row is the shared `ProjectListRow`, which the overview's collaboration
+                panel draws too, so the two screens cannot disagree about a project. */}
+            {model.rows.value.map((row) => (
+              <ProjectListRow
+                key={row.projectId}
+                row={row}
+                openIssues={copy.openIssues(row.openIssues)}
+                noDescription={copy.noDescription}
+                noLifecycle={copy.noLifecycle}
+                dataAttributes={{ "data-ms-project": row.projectId }}
+                onOpen={props.onOpen === undefined ? undefined : () => props.onOpen?.(row.projectId)}
+              />
+            ))}
           </div>
           <PanelFoot>
             <span className="muted t-11" data-ms-project-note="">{copy.lifecycleNote}</span>
