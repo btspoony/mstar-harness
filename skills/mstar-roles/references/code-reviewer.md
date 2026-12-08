@@ -138,7 +138,7 @@ Topic skills below are **presets activated by PM**, never unconditional dependen
    - Mode A (SDD task reviewer): `mstar-sdd` → `mstar-sdd/references/task-reviewer-prompt.md`, `mstar-sdd/references/file-handoffs.md`
    - Mode B (audit executor): `mstar-audit` SKILL.md (common core) + `mstar-audit/references/codebase-audit.md`
    - Mode C (PR review): `mstar-audit` SKILL.md + `mstar-audit/references/pr-review.md` + `mstar-branch-worktree` (worktree isolation)
-3. Paths: `mstar-conventions`; add `mstar-use-cli` when the round runs or interprets CLI commands (audit report scaffold, PR-review helpers, reading a refusal code)
+3. Review discipline: `mstar-coding-behavior` (its § Evidence keep/delete rule and comment-necessity discipline); paths: `mstar-conventions`; add `mstar-use-cli` when the round runs or interprets CLI commands (audit report scaffold, PR-review helpers, reading a refusal code)
 4. Host: `mstar-host` (detect; `mstar-host/references/host-quirks.md` § `<host>`)
 
 ## Completion Report
