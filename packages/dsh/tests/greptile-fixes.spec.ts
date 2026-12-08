@@ -51,6 +51,49 @@ describe('P1 — the Iterations destination answers without a binding', () => {
     // Only the session landing asks for nothing.
     expect(destinationReadView('focus', null)).toBeNull()
   })
+
+  it('renders its rows for a session with no workflow binding', () => {
+    // see packages/dsh/src/client/panel/destinations.tsx - the pre-fix request was the
+    // DELIVERY read, which the engine refuses unless a workflow is bound (see the file
+    // header); the destination now answers from its own list, so an unbound session
+    // still gets rows rather than a refusal.
+    const { createElement } = require('react') as typeof import('react')
+    const { renderToStaticMarkup } = require('react-dom/server') as typeof import('react-dom/server')
+    const { PanelShell } = require('../src/client/panel/panel-shell.tsx') as typeof import('../src/client/panel/panel-shell.tsx')
+    const markup = renderToStaticMarkup(createElement(PanelShell, {
+      // see packages/dsh/src/client/panel/panel-shell.tsx - an unbound session: no
+      // selection, and the workflow member is the not-applicable arm.
+      snapshot: {
+        enforcement: { hard: false, source: 'compass' },
+        knowledge: null,
+        selection: null,
+        iteration: { state: 'not-applicable', reason: 'standalone' },
+      },
+      workflow: { state: 'not-applicable', reason: 'no workflow is bound to this session' },
+      destination: 'runtime',
+      browser: 'iterations',
+      locale: 'en',
+      navLabel: 'Morning Star Workflow',
+      onSelect: () => {},
+      select: null,
+      body: {
+        kind: 'ok',
+        envelope: {
+          data: {
+            items: [{
+              iterationId: 'iter-1', document: null, compass: null, workflow: null,
+              executionLifecycle: 'active', plans: [], gateStep: 2, badges: [],
+            }],
+            total: 1,
+            attribution: 'absent',
+          },
+          projection: { generation: 1, freshness: 'current', builtAt: null, checkedAt: '', diagnostics: [] },
+        },
+      },
+    } as never))
+    expect(markup).toContain('data-ms-screen="iterations"')
+    expect(markup).toContain('iter-1')
+  })
 })
 
 describe('P2 — a failed enforcement read is a member, not a fatal payload', () => {

@@ -35,7 +35,14 @@ import { bindUseSessions, gatewayOk, SESSION, settleRender, stubGateway, visible
 import { en, NS, zh } from '../src/client/panel/locale.ts'
 import { MstarPanelSnapshotClient } from '../src/client/panel/panel-snapshot-client.ts'
 import { PanelView } from '../src/client/panel/PanelView.tsx'
-import { PANEL_DESTINATIONS, PanelShell, productLocale } from '../src/client/panel/panel-shell.tsx'
+import {
+  assignableWalkStep,
+  initialAssignableWalk,
+  PANEL_DESTINATIONS,
+  PanelShell,
+  productLocale,
+} from '../src/client/panel/panel-shell.tsx'
+import { refusalState, requiredCollaborationRefusal } from '../src/client/panel/read-envelope.ts'
 import type { PanelSnapshot } from '../src/panel/panel-snapshot.ts'
 
 type LocaleClientExports = typeof import('@deepseek-ai/dsh-client-locale/client')
@@ -173,6 +180,30 @@ function currentItem(markup: string): string | null {
     if (tag.includes('aria-current="page"')) return tag.match(/data-ms-nav-item="([a-z]+)"/)?.[1] ?? null
   }
   return null
+}
+
+/** see packages/dsh/src/client/panel/panel-shell.tsx - one element of a tree built by CALLING a component function (no rendering, no hooks). */
+type BuiltElement = { readonly type: unknown; readonly props: Record<string, unknown> }
+
+/**
+ * Every element of such a tree, depth-first.
+ *
+ * `PanelShell` takes no hooks, so calling it builds the composition without a
+ * renderer and hands back the exact props it passes down - the only way a
+ * server-rendered suite can reach a click handler (`renderToStaticMarkup`
+ * serializes handlers away). see packages/dsh/src/client/panel/panel-shell.tsx
+ */
+function builtElements(node: unknown, found: BuiltElement[] = []): BuiltElement[] {
+  if (Array.isArray(node)) {
+    for (const child of node) builtElements(child, found)
+    return found
+  }
+  if (node === null || typeof node !== 'object') return found
+  const element = node as { type?: unknown; props?: Record<string, unknown> }
+  if (element.props === undefined) return found
+  found.push({ type: element.type, props: element.props })
+  builtElements(element.props.children, found)
+  return found
 }
 
 /** A locale runtime bound to the panel's namespace, as the host composition does. */
@@ -330,6 +361,55 @@ describe('sidebar shell — four destinations, the lists nested under Runtime', 
     // see packages/dsh/src/client/panel/panel-shell.tsx - the record did not replace
     // the destination: the sub-nav sits above it.
     expect(markup.indexOf('data-ms-runtime-nav')).toBeLessThan(markup.indexOf('data-ms-screen="workflow-detail"'))
+  })
+
+  it('a sub-nav click clears the open record BEFORE it changes the page', () => {
+    // see packages/dsh/src/client/panel/panel-shell.tsx - setting `browser` alone
+    // does not close a record whose own browser already matched, so the handler
+    // must run `onBack` first. Without that call the browser changes while the
+    // record stays on screen: the trap, minus the vanished nav.
+    const order: string[] = []
+    const tree = PanelShell({
+      snapshot: snapshot(),
+      workflow: { state: 'read', data: WORKFLOW } as never,
+      destination: 'runtime',
+      browser: 'workflows',
+      locale: 'en',
+      navLabel: 'Morning Star Workflow',
+      onSelect: () => {},
+      select: null,
+      body: destinationRead('workflows') as never,
+      detail: {
+        view: 'workflow-detail',
+        id: 'wf-1',
+        state: {
+          kind: 'ok',
+          envelope: {
+            data: {
+              id: 'wf-1', type: 'plan', status: 'running', phase: null,
+              branch: { base: 'main', source: 's', target: 'main' },
+              startedAt: null, updatedAt: null, plans: [], document: null, badges: [],
+            },
+            projection: { generation: 1, freshness: 'current', builtAt: null, checkedAt: '', diagnostics: [] },
+          },
+        },
+      },
+      onOpen: () => {},
+      onBack: () => { order.push('back') },
+      onBrowse: (next: string | null) => { order.push(`browse:${String(next)}`) },
+    } as never)
+    const subNav = builtElements(tree).find(
+      (element) => 'browser' in element.props && typeof element.props.onSelect === 'function',
+    )
+    if (subNav === undefined) throw new Error('the shell rendered no Runtime sub-nav')
+    const select = subNav.props.onSelect as (next: 'workflows' | 'iterations' | null) => void
+    select('iterations')
+    expect(order).toEqual(['back', 'browse:iterations'])
+    order.length = 0
+    // see packages/dsh/src/client/panel/panel-shell.tsx - the Runtime sub-nav clears
+    // any open record BEFORE it names the next page, and the graph is the null browser.
+    select(null)
+    expect(order).toEqual(['back', 'browse:null'])
   })
 })
 
@@ -618,5 +698,38 @@ describe('the dsh assign picker — pending reads show loading, only a refusal i
     expect(markup).toContain('data-ms-assign-error=""')
     expect(markup).toContain('the project issues read did not answer')
     expect(markup).toContain('data-ms-assign-retry=""')
+  })
+
+  it('the collaboration gate refuses a gapped read instead of showing an empty picker', () => {
+    // see packages/dsh/src/client/panel/panel-shell.tsx - the seat folds the
+    // picker's OWN read through `refusalState` before the walk. Ungated, an empty
+    // page completes the walk and the picker renders NOTHING (the shared screen
+    // hides an empty offer list), so a non-authoritative observation would reach
+    // the operator as "nothing to assign".
+    const gapped = {
+      kind: 'ok' as const,
+      envelope: {
+        data: { items: [], total: 0, projectCount: 1 },
+        projection,
+        collaboration: { completeness: 'partial' as const, code: 'test.partial-catalog' },
+      },
+    }
+    const ungated = assignableWalkStep(initialAssignableWalk(), gapped)
+    expect(ungated).toMatchObject({ kind: 'complete', pages: [] })
+    // see packages/dsh/src/client/panel/panel-shell.tsx - `assignableWalkStep` is what
+    // turns an ungated read into the empty success this gate prevents: no refusal, and
+    // no picker at all.
+    expect(render([])).not.toContain('data-ms-assign-error')
+
+    const gated = assignableWalkStep(initialAssignableWalk(), refusalState(gapped as never))
+    if (gated.kind !== 'failed') throw new Error(`expected a failed walk, got ${gated.kind}`)
+    expect(gated.reason).toBe(requiredCollaborationRefusal(gapped.envelope as never) as string)
+    const markup = render({ kind: 'failed', reason: gated.reason })
+    expect(markup).toContain('data-ms-assign-error=""')
+    expect(markup).toContain('test.partial-catalog')
+    expect(markup).toContain('data-ms-assign-retry=""')
+    // see packages/ui/src/screens/ProjectDetail.tsx - a partial observation offers none
+    // of these rows, so the failed arm carries no offer list at all.
+    expect(markup).not.toContain('data-ms-assign-issue')
   })
 })
