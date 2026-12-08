@@ -24,7 +24,7 @@
   "files": ["dist"],
   "scripts": {
     "build": "bun run ../cli/scripts/build-web.ts && rm -rf dist && bun run scripts/build.ts && bunx tsc",
-    "test": "bun run ../cli/scripts/build-web.ts && bun test"
+    "test": "bun run ../cli/scripts/build-web.ts && bun test --parallel"
   },
   "dependencies": {
     "@mstar-harness/engine": "workspace:*",
