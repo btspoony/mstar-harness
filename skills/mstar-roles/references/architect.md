@@ -75,7 +75,9 @@ Write inapplicable sections as `N/A — <one-line reason>` instead of invented f
 - Gate Decision: go | blocked
 
 ### Plan
-- Solutions A/B/C: minimal complete | best practice | most ambitious — includes, excludes, impact, risks, implementation cost
+- Solutions A — minimal complete, on its own line with its own includes, excludes, impact, risks and implementation cost
+- Solutions B — best practice, on its own line with its own includes, excludes, impact, risks and implementation cost
+- Solutions C — most ambitious, on its own line with its own includes, excludes, impact, risks and implementation cost
 - Recommendation: the tier you would pick and why — its own line
 - Owner Choice: the selected tier and date (pending until the owner names one)
 - Long-term Target State
