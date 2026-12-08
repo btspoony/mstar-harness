@@ -35,7 +35,8 @@ function navLabel(copy: Copy, id: NavDestination): string {
  * The crumb is that page's own entry label, never a fixed one: a workflow is linked from
  * the Runtime graph, from its own browser, from the Overview card and from an iteration's
  * page, so a crumb that always read "Workflows" would name a page the click no longer
- * lands on.
+ * lands on. A record target reads as the record it is — its own singular name — never as
+ * the browser that happens to list it.
  */
 export function returnLabel(copy: Copy, route: Route): string {
   switch (route.name) {
@@ -52,9 +53,9 @@ export function returnLabel(copy: Copy, route: Route): string {
     case "project":
       return copy.shell.nav.projects;
     case "workflow":
-      return copy.shell.nav.workflows;
+      return copy.workflowDetail.breadcrumb.current;
     case "iteration":
-      return copy.shell.nav.iterations;
+      return copy.iterationDetail.breadcrumb.current;
   }
 }
 

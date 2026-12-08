@@ -46,7 +46,10 @@ describe("F5: Escape means one step out, only where there is a step out", () => 
     expect(escapeTarget(parseRoute("#overview"))).toBeNull();
   });
 
-  test("the shell's handler only navigates when a target exists", () => {
+  test("the shell's Escape handler delegates to `escapeTarget` and guards a null target (source pin)", () => {
+    // see packages/cli/web/route.ts - the step-out rule is that module's; this suite has
+    // no DOM host, so it pins main.tsx's call into `escapeTarget` rather than driving a
+    // key event through a rendered shell.
     expect(mainSource).toMatch(/escapeTarget\(address,\s*openedFrom\(\)\)/);
     expect(mainSource).toContain("if (target === null) return;");
   });

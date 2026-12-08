@@ -485,11 +485,14 @@ its own (`prototype.html:1515-1660`): one panel per workflow, each carrying its 
 branch chain and the plans under it, with the two browsers as the screen's own `.app-nav`
 rather than destinations beside it.
 
-The nesting is address, not decoration. A workflow or iteration **returns to the view it was
-opened from** — the graph, one of the two browsers, or the page that linked the record — so
-Back steps out one level rather than sideways. Where nothing recorded an origin (a reload, a
-bookmarked hash, a link from outside the product) the record falls back to the browser that
-lists its kind. The retired `#workflows` and `#iterations` hashes are not aliased: like every
+The nesting is address, not decoration. A workflow or iteration **returns to the browser it
+was opened from** — the graph, one of the two browsers, or the browser page that linked the
+record — so Back steps out one level rather than sideways. A record never returns to another
+record: a workflow opened from an iteration's page records no origin and steps out to the
+browser that lists workflows, so repeated Back always moves outward instead of bouncing
+between the two records. Where nothing recorded an origin (a reload, a bookmarked hash, a
+link from outside the product) the record falls back to the browser that lists its kind. The
+retired `#workflows` and `#iterations` hashes are not aliased: like every
 retired destination they are unrecognised input and land on Overview. The change is
 navigation plus the one screen the destination needs — the frame, tokens, density,
 responsive behaviour and light/dark do not move, which is why `snapshot.json`'s scalars are

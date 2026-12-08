@@ -134,6 +134,7 @@ import {
   initialAddress,
   parentAddress,
   parseRoute,
+  recordedOrigin,
   routeFilters,
   routeHash,
   RUNTIME,
@@ -152,15 +153,21 @@ import {
 } from "./shell-chrome";
 
 /**
- * see packages/cli/web/route.ts (`detailReturnTarget`) — a record address does not say
- * which page linked it, so the history entry carries the hash it was pushed from and
- * `openedFrom` hands it back. A `push` steps Back through destinations; a filter change
- * `replace`s, so Back does not step through keystrokes.
+ * see packages/cli/web/route.ts (`recordedOrigin`) — a record address does not say
+ * which page linked it, so opening a record from a browser records the hash it was
+ * pushed from and `openedFrom` hands it back. A record opened from another record
+ * records nothing, so Back steps out one level rather than bouncing sideways. A `push`
+ * steps through destinations; a filter change `replace`s, so Back does not step through
+ * keystrokes.
  */
 function navigate(route: Route, query: string, mode: "push" | "replace"): void {
   const hash = routeHash(route, query);
-  if (mode === "push") window.history.pushState({ from: window.location.hash }, "", hash);
-  else window.history.replaceState(window.history.state, "", hash);
+  if (mode === "push") {
+    const origin = recordedOrigin(route, parseRoute(window.location.hash).route);
+    window.history.pushState(origin === null ? null : { from: window.location.hash }, "", hash);
+  } else {
+    window.history.replaceState(window.history.state, "", hash);
+  }
   // `pushState`/`replaceState` do not fire `hashchange`; the listener below only
   // sees Back/Forward and hand-edited hashes.
   window.dispatchEvent(new HashChangeEvent("hashchange"));

@@ -11,9 +11,12 @@ import { issueQuery, parseIssueQuery } from "@mstar-harness/ui";
 import {
   PRIMARY_DESTINATIONS,
   RUNTIME_BROWSERS,
+  detailReturnTarget,
+  isDetailRoute,
   parentAddress,
   parentOf,
   parseRoute,
+  recordedOrigin,
   routeFilters,
   routeHash,
 } from "./route";
@@ -210,5 +213,58 @@ describe("Escape and the breadcrumb are the same move, from two controls", () =>
 
   test("at the landing destination there is no parent, so Escape does nothing", () => {
     expect(parentAddress(parseRoute("#overview"))).toBeNull();
+  });
+});
+
+describe("a record's Back steps out one level, never to another record", () => {
+  test("a detail opened from a browser returns to that browser", () => {
+    expect(detailReturnTarget(parseRoute("#workflow/w1"), { name: "runtime", browser: "workflows" })).toEqual({
+      route: { name: "runtime", browser: "workflows" },
+      query: "",
+    });
+    expect(detailReturnTarget(parseRoute("#workflow/w1"), { name: "runtime", browser: null })).toEqual({
+      route: { name: "runtime", browser: null },
+      query: "",
+    });
+  });
+
+  test("a record origin is rejected, so a detail falls back to the browser that lists it", () => {
+    expect(detailReturnTarget(parseRoute("#workflow/w1"), { name: "iteration", id: "i1" })).toEqual({
+      route: { name: "runtime", browser: "workflows" },
+      query: "",
+    });
+  });
+
+  test("only a forward navigation into a record from a browser records an origin", () => {
+    expect(recordedOrigin({ name: "workflow", id: "w1" }, { name: "runtime", browser: "workflows" })).toEqual({
+      name: "runtime",
+      browser: "workflows",
+    });
+    expect(recordedOrigin({ name: "workflow", id: "w1" }, { name: "iteration", id: "i1" })).toBeNull();
+    expect(recordedOrigin({ name: "runtime", browser: "workflows" }, { name: "workflow", id: "w1" })).toBeNull();
+  });
+
+  test("iteration detail, open workflow, Back twice: the record pair is exited, not cycled", () => {
+    // see packages/cli/web/route.ts (recordedOrigin, detailReturnTarget) - opening a workflow from the
+    // iteration records no origin, so Back #1 lands on the workflows browser and Back #2 steps out again.
+    const onIteration = parseRoute("#iteration/i1");
+    const iterationOrigin = recordedOrigin(onIteration.route, parseRoute("#runtime/iterations").route);
+    expect(iterationOrigin).toEqual({ name: "runtime", browser: "iterations" });
+
+    const onWorkflow = parseRoute("#workflow/w1");
+    const workflowOrigin = recordedOrigin(onWorkflow.route, onIteration.route);
+    expect(workflowOrigin).toBeNull();
+
+    const first = detailReturnTarget(onWorkflow, workflowOrigin);
+    expect(first).not.toBeNull();
+    expect(isDetailRoute(first!.route)).toBe(false);
+    expect(first!.route).not.toEqual({ name: "iteration", id: "i1" });
+
+    const second = detailReturnTarget(
+      { route: first!.route, query: first!.query },
+      recordedOrigin(first!.route, onWorkflow.route),
+    );
+    expect(second).not.toBeNull();
+    expect(isDetailRoute(second!.route)).toBe(false);
   });
 });

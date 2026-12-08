@@ -18,6 +18,7 @@ import {
   isNavDestination,
   navItemFor,
   navRoute,
+  returnLabel,
   scopedIssuesTarget,
   shellChrome,
   skipToMain,
@@ -117,6 +118,22 @@ describe("the navigation entries are the product's, in the product's language", 
       // A Chinese string must carry no Latin letters beyond the product name.
       expect(/^[A-Za-z\s·|]+$/.test(zhStrings[index]!)).toBe(false);
     }
+  });
+});
+
+describe("a record's crumb names the record, not the browser that lists it", () => {
+  test("a workflow and an iteration target read as the record's own singular name", () => {
+    const copy = copyFor("en");
+    expect(returnLabel(copy, { name: "workflow", id: "w1" })).toBe(copy.workflowDetail.breadcrumb.current);
+    expect(returnLabel(copy, { name: "iteration", id: "i1" })).toBe(copy.iterationDetail.breadcrumb.current);
+    expect(returnLabel(copy, { name: "workflow", id: "w1" })).not.toBe(copy.shell.nav.workflows);
+    expect(returnLabel(copy, { name: "iteration", id: "i1" })).not.toBe(copy.shell.nav.iterations);
+  });
+
+  test("a browser target still reads as the destination it is", () => {
+    const copy = copyFor("en");
+    expect(returnLabel(copy, { name: "runtime", browser: "workflows" })).toBe(copy.shell.nav.workflows);
+    expect(returnLabel(copy, { name: "runtime", browser: null })).toBe(copy.runtime.pageTitle);
   });
 });
 

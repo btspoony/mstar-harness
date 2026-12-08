@@ -1,4 +1,3 @@
-/** see packages/cli/web/route.ts - The URL contract (compass D27) — one grammar for the dashboard and for any link the product emits. It extends the hash grammar the Preact dashboard already shipped rather than inventing a second one: destination segments, singular detail segments with an id, and a query string that belongs to the filters. Four rules carry the semantics, and each is a decision rather than a parsing detail: - **The product has four primary destinations** — `#overview`, `#issues`, `#projects`, `#runtime` — and two list browsers nested under Runtime: `#runtime/workflows` and `#runtime/iterations`. Nesting is address, not decoration: a workflow or iteration detail returns to the view it was opened from — the graph, one of its browsers, or the page that linked the record — so Back steps out one level. - **A retired destination is removed, not aliased.** `#roadmap` and the old top-level `#workflows` / `#iterations` lists are retired; an alias or a redirect would keep a dead vocabulary alive. Their hashes are absent from the model, so they land on `#overview` like any other unrecognised input. - **The query string belongs to the filters.** The screens never see a URL, so this module is where the filter keys are read and written; it delegates to the shared `parseIssueQuery` / `issueQuery` pair rather than re-deriving keys, and the round-trip is therefore the same one the panel uses. - **One authority per page.** A project feature page scopes the API call with `project=<id>`; a `project` key in the address bar would scope it twice, so it is dropped on the way in. */
 import {
   DEFAULT_PROJECT_FEATURE,
   PROJECT_FEATURES,
@@ -55,6 +54,16 @@ type DetailSegment = keyof typeof DETAIL_PARENT;
 
 function isDetailSegment(value: string): value is DetailSegment {
   return value === "issue" || value === "workflow" || value === "iteration";
+}
+
+/**
+ * Whether a route names a single record.
+ *
+ * The record routes are the only ones with a Back that steps out to the page that
+ * linked them; every other route is a page a record can be opened from and return to.
+ */
+export function isDetailRoute(route: Route): boolean {
+  return isDetailSegment(route.name);
 }
 
 function isRuntimeBrowser(value: string): value is RuntimeBrowser {
@@ -220,7 +229,7 @@ export function parentAddress(address: Address): Address | null {
 }
 
 /**
- * Where a detail returns: the view it was opened from, or its address parent.
+ * Where a detail returns: the browser it was opened from, or its address parent.
  *
  * A record can be opened from more than the list that owns it — the Runtime graph
  * links its workflows, the Overview card links the active one, an iteration's page
@@ -233,9 +242,12 @@ export function parentAddress(address: Address): Address | null {
  *  1. a `project` filter in the query — a record opened inside a project returns to that
  *     project's Issues feature, which is the only surviving trace of the page it was
  *     opened from (`#issue/<id>` drops the project from the route);
- *  2. a recorded origin, when it is not this record;
+ *  2. a recorded browser origin — the page that linked the record. Only a route that is
+ *     not itself a record qualifies (`isDetailRoute`), so a record never becomes another
+ *     record's, or its own, return target; an accepted origin can never equal this record,
+ *     which rules out a bounce between two linked records;
  *  3. the static parent — the browser that owns the record — for a reload, a hand-typed
- *     hash, or a link from outside the product, where nothing was recorded.
+ *     hash, a record opened from another record, or a link from outside the product.
  */
 export function detailReturnTarget(address: Address, origin?: Route | null): Address | null {
   const project = parseIssueQuery(address.query).filters.project;
@@ -248,10 +260,28 @@ export function detailReturnTarget(address: Address, origin?: Route | null): Add
       query,
     };
   }
-  if (origin !== undefined && origin !== null && routeHash(origin) !== routeHash(address.route)) {
+  if (
+    origin !== undefined &&
+    origin !== null &&
+    !isDetailRoute(origin) &&
+    routeHash(origin) !== routeHash(address.route)
+  ) {
     return { route: origin, query: address.query };
   }
   return parentAddress(address);
+}
+
+/**
+ * The origin a forward navigation records, or `null`.
+ *
+ * The history entry's origin is what lets Back return to the page that linked a record.
+ * Only a record opened from a page that is not itself a record records one: a record
+ * opened from another record records nothing, so Back from it steps out one level to the
+ * browser that owns it instead of bouncing between the two records. `detailReturnTarget`
+ * applies the same rule when it reads the origin back.
+ */
+export function recordedOrigin(next: Route, current: Route): Route | null {
+  return isDetailRoute(next) && !isDetailRoute(current) ? current : null;
 }
 
 /**
