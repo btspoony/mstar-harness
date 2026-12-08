@@ -12,8 +12,8 @@ import type { MilestoneRead } from "@mstar-harness/engine/kernel";
 import type {
   IterationDTO,
   OverviewDTO,
+  ProjectListDTO,
   WorkflowDTO,
-  WorkflowListDTO,
 } from "@mstar-harness/engine/application";
 
 
@@ -113,14 +113,32 @@ const milestoneRead = (milestoneCount: number): MilestoneRead => ({
 
 const read = <T>(data: T) => ({ state: "read" as const, data });
 
+/** One project list item, as the collaboration read's `projects` member carries it. */
+const projectItem = (over: Partial<{ projectId: string; title: string; description: string | null; lifecycle: string; openIssues: number }> = {}) => ({
+  projectId: over.projectId ?? "engine",
+  project: {
+    id: over.projectId ?? "engine",
+    title: over.title ?? "Engine",
+    description: over.description === undefined ? "the engine" : over.description,
+    lifecycle: (over.lifecycle ?? "active") as "active",
+    relativePath: null,
+  },
+  openIssues: over.openIssues ?? 4,
+});
+
+/**
+ * The collaboration-only overview read: `projects` replaces the retired
+ * `workflows` member. `projectId: null` is the all-project mode the local lane
+ * answers (a remote lane scopes `projects` to its collaboration projects).
+ */
 const overviewRead = (over: Partial<OverviewDTO> = {}): OverviewDTO => ({
-  workflows: read<WorkflowListDTO>({ items: [workflow()], total: 1 }),
+  projectId: null,
+  projects: read<ProjectListDTO>({ items: [projectItem()], total: 1 }),
   residuals: read({
     open: 26,
     bySeverity: { critical: 2, high: 5, medium: 9, low: 7, nit: 3 },
   }),
   milestones: read(milestoneRead(5)),
-  latestIteration: read(iteration()),
   issueFlow: read({ buckets: [], unknownCaptureDates: 0, unknownClosureDates: 0, currentOpen: 26, incompleteHistory: false }),
   ...over,
 });
@@ -128,75 +146,35 @@ const overviewRead = (over: Partial<OverviewDTO> = {}): OverviewDTO => ({
 describe("Overview — the fact set of §8.2", () => {
   const model = overviewModel(overviewRead(), { projection });
 
-  test("all active workflows, one compact row each", () => {
-    expect(model.workflows.kind).toBe("populated");
-    if (model.workflows.kind !== "populated") return;
-    expect(model.workflows.value).toHaveLength(1);
-    // The whole row, including the header facts and the plan table's inputs: the
-    // five columns read this and nothing else, so a field the screen needs and this
-    // does not carry would be filled in by the screen — which is what this pins.
-    expect(model.workflows.value[0]).toEqual({
-      id: "issue-project-move",
-      type: "plan",
-      phase: "phase-2-execute",
-      status: "running",
-      statusTone: "accent",
-      plansDone: 1,
-      plansTotal: 2,
-      branch: {
-        base: "main",
-        source: "issue-project-move",
-        target: "main",
-      },
-      plans: [
-        {
-          planId: "20261025-issue-project-move",
-          title: null,
-          status: "InProgress",
-          statusTone: "neutral",
-          phase: "implement",
-          // The note is prose, so there is no fraction to draw and no bar invented.
-          progress: null,
-          progressNote: "wiring the store read",
-          doneAt: null,
-        },
-        {
-          planId: "20261018-panel-retirement",
-          title: null,
-          status: "Done",
-          statusTone: "success",
-          phase: "close",
-          progress: null,
-          progressNote: null,
-          // The prototype prints month-day, not the timestamp: `10-19`.
-          doneAt: "10-19",
-        },
-      ],
+  test("the projects member maps to one identity row each", () => {
+    expect(model.projects.kind).toBe("populated");
+    if (model.projects.kind !== "populated") return;
+    expect(model.projects.value).toHaveLength(1);
+    // The whole row the panel draws: the collaboration read's list item reduced to
+    // identity + open count. A field the screen needs and this does not carry would
+    // be filled in by the screen, which is what this pins.
+    expect(model.projects.value[0]).toEqual({
+      projectId: "engine",
+      title: "Engine",
+      description: "the engine",
+      lifecycle: "active",
+      lifecycleTone: "neutral",
+      openIssues: 4,
+      openIssuesText: "4 open issues",
     });
+    expect(model.projects.total).toBe(1);
+    expect(model.projects.truncated).toBe(false);
   });
 
-  test("a plan whose note is a fraction carries done/total; prose stays prose", () => {
-    const rows = overviewModel(
-      overviewRead({
-        workflows: read<WorkflowListDTO>({
-          items: [
-            workflow({
-              plans: [
-                { ...workflow().plans[0], progress: "3/6" },
-                { ...workflow().plans[0], planId: "p-2", progress: "reviewed source" },
-                { ...workflow().plans[0], planId: "p-3", progress: "7/6" },
-              ],
-            }),
-          ],
-          total: 1,
-        }),
-      }),
+  test("a truncated projects member carries the store's total beside the rows", () => {
+    const truncated = overviewModel(
+      overviewRead({ projects: read<ProjectListDTO>({ items: [projectItem()], total: 9 }) }),
       { projection },
     );
-    if (rows.workflows.kind !== "populated") throw new Error("expected populated");
-    const plans = rows.workflows.value[0]?.plans ?? [];
-    expect(plans.map((plan) => plan.progress)).toEqual([{ done: 3, total: 6 }, null, null]);
-    expect(plans.map((plan) => plan.progressNote)).toEqual([null, "reviewed source", "7/6"]);
+    if (truncated.projects.kind !== "populated") throw new Error("expected populated");
+    expect(truncated.projects.shown).toBe(1);
+    expect(truncated.projects.total).toBe(9);
+    expect(truncated.projects.truncated).toBe(true);
   });
 
   test("five severity rows including zeros, with a reconciling total", () => {
@@ -240,7 +218,7 @@ describe("Overview — the fact set of §8.2", () => {
       { projection },
     );
     expect(partial.residuals).toEqual({ kind: "unavailable", reason: "no such table" });
-    expect(partial.workflows.kind).toBe("populated");
+    expect(partial.projects.kind).toBe("populated");
     expect(partial.milestones.kind).toBe("populated");
   });
 
@@ -347,7 +325,7 @@ describe("Overview — the fact set of §8.2", () => {
       { projection },
     );
     expect(failed.issueFlow).toEqual({ kind: "unavailable", reason: "no such table: issue_transitions" });
-    expect(failed.workflows.kind).toBe("populated");
+    expect(failed.projects.kind).toBe("populated");
   });
 
   test("NEGATIVE: no identity-line member and no counter is exposed (IA §8.1)", () => {

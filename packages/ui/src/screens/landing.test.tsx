@@ -10,7 +10,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { IterationDTO, WorkflowDTO, WorkflowListDTO } from "@mstar-harness/engine/application";
+import type { IterationDTO, ProjectListDTO, WorkflowDTO } from "@mstar-harness/engine/application";
 
 import type { OverviewDTO } from "@mstar-harness/engine/application";
 import { copyFor } from "../locale/index.ts";
@@ -131,11 +131,24 @@ const FLOW: OverviewDTO["issueFlow"] = {
   },
 };
 
+/** One project list item, as the collaboration read's `projects` member carries it. */
+const projectItem = (over: Partial<{ projectId: string; title: string; description: string | null; lifecycle: string; openIssues: number }> = {}) => ({
+  projectId: over.projectId ?? "engine",
+  project: {
+    id: over.projectId ?? "engine",
+    title: over.title ?? "Engine",
+    description: over.description === undefined ? "the engine" : over.description,
+    lifecycle: (over.lifecycle ?? "active") as "active",
+    relativePath: null,
+  },
+  openIssues: over.openIssues ?? 4,
+});
+
 const overviewRead = (over: Partial<OverviewDTO> = {}): OverviewDTO => ({
-  workflows: read<WorkflowListDTO>({ items: [workflow()], total: 1 }),
+  projectId: null,
+  projects: read<ProjectListDTO>({ items: [projectItem()], total: 1 }),
   residuals: read({ open: 26, bySeverity: { critical: 2, high: 5, medium: 9, low: 7, nit: 3 } }),
   milestones: read(milestones(5)),
-  latestIteration: read(iteration()),
   issueFlow: FLOW,
   ...over,
 });
@@ -148,22 +161,10 @@ const overviewCopy: OverviewCopy = {
   identityBuilt: (at: string) => `built ${at}`,
   identityBuiltUnknown: "never built",
   identityRead: (at: string) => `read ${at}`,
-  workflowsHeading: "Active workflows",
-  workflowsEmpty: "Active workflows",
-  workflowsTruncated: (shown: number, total: number) => `showing ${shown} of ${total}`,
-  plansProgress: (done, total) => `${done}/${total} plans`,
-  planColumns: { plan: "Plan", title: "Title", status: "Status", progress: "Progress", done: "Completed" },
-  plansLabel: (n) => (n === 1 ? "plan" : "plans"),
-  workflowMeta: (plans, status) => `${plans} plans \u00b7 ${status}`,
-  planTableCaption: "Plans under this workflow",
-  planStatusAbsent: "Status not recorded",
-  planProgressAbsent: "Records no progress.",
-  typeLabel: "Type",
-  openWorkflow: "Open workflow",
-  branchBase: "Base",
-  branchSource: "Source",
-  branchTarget: "Target",
-  dash: "\u2014",
+  projectsHeading: "Projects",
+  projectsMeta: (total: number) => `${total} ${total === 1 ? "project" : "projects"} · this read's collaboration scope`,
+  projectOpenIssues: (open: number) => `${open} open`,
+  noLifecycle: "no lifecycle",
   trendHeading: "Issue flow trend",
   trendRange: (from, to) => `${from} → ${to}`,
   trendChartTitle: (from, to) => `Cumulative captured and retired issues, ${from} to ${to}`,
@@ -287,92 +288,39 @@ const focus = (input: {
 describe("Overview — what it shows, in the IA §3.1 order", () => {
   const html = overview();
 
-  test("the workflow's header line: id, type, phase, and its own count", () => {
-    expect(html).toContain("issue-project-move");
-    expect(html).toContain("phase-2-execute");
-    // The count line is the workflow's own plan total and status, not the page's.
-    // The count and status sit in the panel head beside the title, where the prototype has
-    // them (`span.panel-meta`), not as a paragraph in the body.
-    // The head is structured, as the prototype's is: the count in `.num.mono`, a
-    // separator, then a `.status` carrying its own dot and the literal enum.
-    expect(html).toContain('class="num mono">2</span>');
-    expect(html).toContain(">plans</span>");
-    // Scoped to this head's own meta: an unscoped `toContain("is-strong")` passes if any
-    // element anywhere in the page carries it.
-    const headStart = html.indexOf('id="ms-overview-workflows"');
-    const metaOpen = html.indexOf('<span class="panel-meta"', headStart);
-    // `panel-meta` closes where its own nesting returns to zero.
-    let depth = 0;
-    let headMeta = "";
-    for (let i = metaOpen; i < html.length; i += 1) {
-      if (html.startsWith("<span", i)) depth += 1;
-      if (html.startsWith("</span>", i)) {
-        depth -= 1;
-        if (depth === 0) {
-          headMeta = html.slice(metaOpen, i + "</span>".length);
-          break;
-        }
-      }
-    }
-    expect(headMeta).toContain('class="num mono">2</span>');
-    expect(headMeta).toContain(">plans</span>");
-    expect(headMeta).toContain("is-strong");
-    expect(headMeta).toContain('<span class="label">running</span>');
-    expect(html).toContain('<span class="label">running</span>');
-    expect(html).not.toContain("data-ms-workflow-meta");
+  test("the projects panel: heading, honest scope meta, one identity row per project", () => {
+    expect(html).toContain('id="ms-overview-projects"');
+    expect(html).toContain(">Projects</h2>");
+    // The meta states the total WITH the scope, so a remote lane's scoped rows are
+    // never presented as the full catalogue (`/api/projects` is that list).
+    expect(html).toContain("1 project \u00b7 this read&#x27;s collaboration scope");
+    expect(html).toContain('data-ms-overview-project="engine"');
+    expect(html).toContain("Engine");
   });
 
-  test("the branch chain is drawn when the workflow records one", () => {
-    for (const anchor of ["Base", "Source", "Target"]) expect(html).toContain(`<span>${anchor}</span>`);
-    expect(html).toContain("<b>main</b>");
-    // Exactly one arrow between each adjacent pair; the trend's head states its own
-    // range with the same glyph, so the count is taken on the chain's own arrows.
-    expect(html).toContain("data-ms-branch");
-    expect((html.match(/class="branch-arrow" aria-hidden="true">\u2192</g) ?? []).length).toBe(2);
+  test("a project row carries its lifecycle dot, description and open count", () => {
+    expect(html).toContain('class="status tone-neutral" aria-label="active"');
+    expect(html).toContain("the engine");
+    // The open count is the row's own read, singular-aware through the model.
+    expect(html).toContain('class="mono t-12">4 open</span>');
   });
 
-  test("the plan table: five columns, one row per plan, the prototype's cells", () => {
-    // `prototype.html`, the plan table's `<th>` header row: Plan | Title | Status | Progress | Done.
-    for (const key of ["plan", "title", "status", "progress", "done"]) {
-      expect(html).toContain(`data-ms-col-key="${key}"`);
-    }
-    // One row per plan the DTO carries — two in this fixture.
-    expect((html.match(/data-ms-row-key=/g) ?? []).length).toBe(2);
-    expect(html).toContain("20261025-unified-ui-shared-layer");
-    // Status is a dot and its word; a plan with no status would say so instead.
-    expect(html).toContain('data-ms-tone="success"');
-    // Progress: the note as prose, and the absent line when there is none.
-    expect(html).toContain("primitives are landing");
-    expect(html).toContain("Records no progress.");
-    // Done: month-day, the prototype's short form.
-    expect(html).toContain('<span class="t-num">10-19</span>');
+  test("a truncated projects member discloses the store's total", () => {
+    const truncated = overview({ projects: read<ProjectListDTO>({ items: [projectItem()], total: 9 }) });
+    expect(truncated).toContain("9 projects \u00b7 this read&#x27;s collaboration scope");
+    expect((truncated.match(/data-ms-overview-project=/g) ?? []).length).toBe(1);
   });
 
-  test("a plan whose status the store does not record says so, never an empty cell", () => {
-    // The shared absent treatment, not a blank `<td>`: a cell with nothing in it reads
-    // as a rendering failure, while a sentence says the store carries no status.
-    const plan = workflow().plans[0];
-    const absent = overview({
-      workflows: read<WorkflowListDTO>({
-        items: [workflow({ plans: [{ ...plan, status: null }] })],
-        total: 1,
-      }),
-    });
-    expect(absent).toContain("Status not recorded");
-    expect(absent).toContain('data-ms-row-key="20261025-unified-ui-shared-layer"');
-    expect(absent).not.toMatch(/<td[^>]*>\s*<\/td>/);
-  });
-
-  test("the Open workflow link appears only when the host can honour it", () => {
-    expect(html).not.toContain("Open workflow");
+  test("the project link appears only when the host can honour it", () => {
+    expect(html).not.toContain('role="link"');
     const hosted = renderToStaticMarkup(
       <Overview
         model={overviewModel(overviewRead(), { projection })}
         copy={overviewCopy}
-        onOpenWorkflow={() => undefined}
+        onOpenProject={() => undefined}
       />,
     );
-    expect(hosted).toContain("Open workflow");
+    expect(hosted).toContain('role="link"');
   });
 
   test("five severity rows, zeros included, with the prototype's grouping meta", () => {
@@ -463,7 +411,6 @@ describe("Overview — the absence notice is bounded (I-001078)", () => {
     const copy = copyFor(locale);
     return {
       ...copy.overview,
-      workflowsEmpty: copy.overview.workflowsHeading,
       gateStepLabels: copy.iterationDetail.gateStepLabels,
       absence: {
         "not-applicable": copy.state["not-applicable"],
@@ -669,7 +616,7 @@ describe("Overview — the four absence arms, and the short-container order", ()
       "not-applicable": overview({
         milestones: { state: "not-applicable", reason: "no project resolves for this read" },
       }),
-      empty: overview({ workflows: read<WorkflowListDTO>({ items: [], total: 0 }) }),
+      empty: overview({ projects: read<ProjectListDTO>({ items: [], total: 0 }) }),
       unavailable: overview({ residuals: { state: "unavailable", reason: "no such table" } }),
     };
     expect(pages["not-applicable"]).toContain('data-ms-absence="not-applicable"');
@@ -695,7 +642,7 @@ describe("Overview — the four absence arms, and the short-container order", ()
   test("a degraded member leaves its neighbours rendered (per-member, not per-page)", () => {
     const page = overview({ residuals: { state: "unavailable", reason: "read failed" } });
     expect(page).toContain('data-ms-absence="unavailable"');
-    expect(page).toContain("issue-project-move"); // workflows still there
+    expect(page).toContain("Engine"); // the projects panel is still there
     expect(page).toContain("Milestone 0");
   });
 
@@ -704,7 +651,7 @@ describe("Overview — the four absence arms, and the short-container order", ()
     expect(compact).toContain('data-ms-milestone-summary=""');
     expect(compact).toContain("3 milestones");
     // Nothing else is dropped: the panels IA §3.1 says are never dropped stay.
-    expect(compact).toContain("issue-project-move");
+    expect(compact).toContain("Engine");
     expect(compact).toContain('data-ms-severity="critical"');
     expect(compact).toContain('data-ms-projection="current"');
   });
