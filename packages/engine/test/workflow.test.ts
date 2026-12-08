@@ -629,6 +629,31 @@ describe("consultDeliveryEvidence — pure delivery rules", () => {
     expect(validateWorkflowSnapshot(development({})).violations.map((entry) => entry.code)).not.toContain(code);
   });
 
+  test("a stored landing list the write refuses stays readable history with an open repair", () => {
+    // see packages/engine/src/domains/workflow/workflow.ts (deliveryEvidenceViolations) — the cardinality rule is a
+    // RECORD rule. A header an earlier release wrote with one entry or a repeated one must still read, because the
+    // same read serves `mstar workflow evidence`, which is how an operator replaces the list.
+    const code = "workflow.snapshot.invalid-delivery-evidence";
+    const development = (merge: unknown) => validSnapshot({
+      type: "plan",
+      delivery_kind: "development",
+      branch: { work: "feature/fixture", target: "main" },
+      delivery: { compound: { outcome: "created" }, merge },
+    });
+    const one = "1".repeat(40);
+    const two = "2".repeat(40);
+    expect(validateWorkflowSnapshot(development({ commits: [one] })).violations).toEqual([]);
+    expect(validateWorkflowSnapshot(development({ commits: [one, one, two] })).violations).toEqual([]);
+    // see packages/engine/src/domains/workflow/workflow.ts (deliveryEvidenceViolations) — the same shapes are refused
+    // on a delivery patch, so the tolerance never becomes a recorder.
+    expect(deliveryEvidenceViolations({ merge: { commits: [one] } }, "patch").length).toBeGreaterThan(0);
+    expect(deliveryEvidenceViolations({ merge: { commits: [one, one, two] } }, "patch").length).toBeGreaterThan(0);
+    // see packages/engine/src/domains/workflow/workflow.ts (deliveryEvidenceViolations) — the read keeps every other
+    // defect: an empty list records nothing, and a malformed entry is named in either mode.
+    expect(validateWorkflowSnapshot(development({ commits: [] })).violations.map((entry) => entry.code)).toContain(code);
+    expect(validateWorkflowSnapshot(development({ commits: [one, "nope"] })).violations.map((entry) => entry.code)).toContain(code);
+  });
+
   test("a terminal plan header without a registered kind is accepted history, never an actionable violation", () => {
     for (const status of ["completed", "failed", "stopped"] as const) {
       expect(consultDeliveryEvidence(validSnapshot({ type: "plan", status }) as never)).toEqual([]);

@@ -814,13 +814,16 @@ function deliveryRef(cwd: string, branch: string, remoteFirst: boolean): string 
  *    target, the LAST one carries the delivery's changed paths (for every path
  *    `git diff --name-only <fork> <tip>` names, that commit's content equals the
  *    tip's), and NO listed commit changed a path outside the delivery's own content
- *    (`<first landing>^..<tip>`). Several landings are an aggregate no single patch id
+ *    (`fork..tip` together with the paths the delivery's own commits changed). Several
+ *    landings are an aggregate no single patch id
  *    shows, so the paths are compared instead — in both directions, because paths
  *    the delivery never changed prove nothing while content of its own makes a
- *    landing a landing of another change, and the aggregate's base rather than the
- *    fork is what a delivery that updated from the target mid-landing is measured
- *    against. A one-entry list, and a list that repeats an entry, are refused at
- *    the evidence write in favour of the single-commit form, whose
+ *    landing a landing of another change. The delivery's own commits, not a two-tree
+ *    diff against a target-side commit, are what the second direction reads: a path
+ *    only the target advanced is never the delivery's, and one the delivery landed
+ *    before updating from the target still belongs to it even though `fork..tip` no
+ *    longer names it. A one-entry list, and a list that repeats an entry, are refused
+ *    at the evidence write in favour of the single-commit form, whose
  *    patch-id comparison is stronger, and a delivery with no changed path is
  *    refused: every landing would satisfy a per-path rule that had no path to check.
  *
@@ -942,6 +945,28 @@ function nulSeparated(output: Buffer): string[] {
 /** see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a refusal names at most five paths and counts the rest, so a wide aggregate stays readable. */
 function namedPaths(paths: readonly string[]): string {
   return paths.length <= 5 ? paths.join(", ") : `${paths.slice(0, 5).join(", ")} and ${paths.length - 5} more`;
+}
+
+/**
+ * see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the paths the DELIVERY's own
+ * commits changed, read from its own line: `--not <target>` drops the commits it merged in from the target, so the
+ * target's own advances are never attributed to it, and a delivery that updated from the target before its earlier
+ * landings still supplies those paths. `undefined` when the line could not be read, so an unreadable walk is never
+ * reported as an empty delivery.
+ */
+function deliveryOwnPaths(checkout: string, tip: string, target: string): Set<string> | undefined {
+  const commits = gitRead(checkout, ["rev-list", "--no-merges", tip, "--not", target]);
+  if (commits === undefined) return undefined;
+  const paths = new Set<string>();
+  for (const commit of commits.split("\n")) {
+    if (commit === "") continue;
+    // see packages/engine/src/kernel/git-probe.ts (gitOutput) — `--root` reads a root commit's whole tree as its own
+    // change, so a delivery whose first commit has no parent never reads as path-less.
+    const own = gitOutput(checkout, ["diff-tree", "-r", "--root", "--no-commit-id", "--name-only", "-z", "--no-renames", commit]);
+    if (own === undefined) return undefined;
+    for (const path of nulSeparated(own)) paths.add(path);
+  }
+  return paths;
 }
 
 function deliveryMergeViolations(snapshot: WorkflowSnapshot): ValidationResult[] {
@@ -1082,31 +1107,27 @@ function deliveryMergeViolations(snapshot: WorkflowSnapshot): ValidationResult[]
             );
           }
           // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the mirror of the rule
-          // above: what a landing put on the target is its own first-parent diff, and the delivery's own content is
-          // what its tip carries over the state the aggregate started from (the first landing's parent). A path a
-          // landing changed that the delivery never changed is content of another change riding along with the list.
-          // The fork point is the WRONG base here: a delivery that updated from the target mid-landing has its
-          // earlier landings inside the fork, so its own paths would read as foreign.
-          const base = `${recordedCommits[0]!}^`;
-          const delivered = gitObjectExists(checkout, base)
-            ? gitOutput(checkout, ["diff", "--name-only", "-z", "--no-renames", base, tip])
-            : undefined;
-          if (delivered === undefined) {
+          // above: what a landing put on the target is its own first-parent diff, and the paths the delivery ever had
+          // are the ones its OWN commits changed. Comparing two trees instead — the first landing's parent against the
+          // tip — names every path whose content differs, so a path only the target advanced enters the allowed set
+          // and a landing of another change reads as this delivery's; a delivery that updated from the target keeps
+          // its earlier landings inside the fork, which is why the delivery's own commits supply those paths rather
+          // than `fork..tip` alone.
+          const ownPaths = deliveryOwnPaths(checkout, tip, target);
+          if (ownPaths === undefined) {
             unproven.push(
-              `the recorded delivery.merge.commits cannot be associated: the state the aggregate started from (${base}) is not a readable commit in ${checkout}, so the content the delivery ever had is unknown`,
+              `the recorded delivery.merge.commits cannot be associated: the paths the delivery's own commits changed could not be read in ${checkout}, so the content the delivery ever had is unknown`,
             );
           }
-          const carried = delivered === undefined ? undefined : new Set(nulSeparated(delivered));
           // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a landing may carry a
-          // path the delivery still owes the target (`atTip`) or one the delivery already had before the aggregate
-          // started (`carried`); anything else rode in with the recorded list.
-          const allowed = carried === undefined ? atTip : new Set([...atTip, ...carried]);
+          // path the delivery still owes the target (`atTip`) or one its own history changed earlier (`ownPaths`);
+          // anything else rode in with the recorded list.
+          const allowed = ownPaths === undefined ? atTip : new Set([...atTip, ...ownPaths]);
           const beyond: string[] = [];
           recordedCommits.forEach((commit, index) => {
-            const own =
-              gitObjectExists(checkout, `${commit}^`)
-                ? gitOutput(checkout, ["diff", "--name-only", "-z", "--no-renames", `${commit}^`, commit])
-                : undefined;
+            const own = gitObjectExists(checkout, `${commit}^`)
+              ? gitOutput(checkout, ["diff", "--name-only", "-z", "--no-renames", `${commit}^`, commit])
+              : undefined;
             if (own === undefined) {
               beyond.push(
                 `the recorded delivery.merge.commits[${index}] ${commit} has no readable diff in ${checkout}, so the content it landed cannot be associated with the delivery`,
@@ -1116,7 +1137,7 @@ function deliveryMergeViolations(snapshot: WorkflowSnapshot): ValidationResult[]
             const foreign = [...new Set(nulSeparated(own).filter((path) => !allowed.has(path)))].sort();
             if (foreign.length > 0) {
               beyond.push(
-                `the recorded delivery.merge.commits[${index}] ${commit} carries content the delivery never had: ${namedPaths(foreign)} ${foreign.length === 1 ? "is a path" : "are paths"} ${base}..${tip} never changed`,
+                `the recorded delivery.merge.commits[${index}] ${commit} carries content the delivery never had: ${namedPaths(foreign)} ${foreign.length === 1 ? "is a path" : "are paths"} the delivery never changed`,
               );
             }
           });

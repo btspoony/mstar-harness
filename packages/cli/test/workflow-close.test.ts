@@ -514,6 +514,45 @@ describe("mstar status workflow-close — the multiple-squash delivery", () => {
     expect(await storedHeader(fixture)).toEqual(before);
     expect(await servedRoot(fixture)).toHaveLength(1);
   }, 30_000);
+  test("a stored aggregate an earlier release wrote stays readable and is replaceable through the evidence verb", async () => {
+    const fixture = await activeFixture("mstar-close-stored-one-entry");
+    await registerAndBind(fixture, "development");
+    const { first, tip, last } = landTwoSquashes(fixture);
+    await driveToDone(fixture, tip);
+    // see packages/engine/src/domains/workflow/workflow.ts (deliveryEvidenceViolations) — the cardinality rule is a
+    // RECORD rule, so a header carrying one entry is history an earlier release could have written: seed that shape
+    // directly, then require the public surfaces to read it AND to replace it.
+    const handle = await openStore(fixture.context, "write");
+    try {
+      handle.db.prepare(
+        "update execution_workflows set state_json = json_set(state_json, '$.delivery', json(?)) where workflow_id = ?",
+      ).run(JSON.stringify({ compound: { outcome: "created" }, merge: { commits: [first] } }), WORKFLOW_ID);
+    } finally {
+      handle.close();
+    }
+
+    // see packages/engine/src/domains/workflow/execution-store.ts (readWorkflowView) — the read surface must serve a
+    // stored header, otherwise the repair it names is unreachable.
+    const readable = runCli(["status", "validate", "--harness", fixture.harness], { cwd: fixture.root, env: identityEnv() });
+    expect(readable.exitCode, readable.stdout).toBe(0);
+
+    // see packages/commands/src/families/workflow.ts (workflow.evidence) — the repair is the public evidence verb,
+    // recording the several form the delivery actually landed as.
+    const evidence = join(fixture.root, "stored-repair-evidence.json");
+    writeJson(evidence, { merge: { commits: [first, last] } });
+    const repaired = runCli(
+      ["workflow", "evidence", "--workflow", WORKFLOW_ID, "--file", evidence, "--operation", "dev-evidence-repair", "--harness", fixture.harness],
+      { cwd: fixture.root, env: identityEnv() },
+    );
+    expect(repaired.exitCode, repaired.stdout).toBe(0);
+    expect(await storedDelivery(fixture)).toEqual({ compound: { outcome: "created" }, merge: { commits: [first, last] } });
+
+    // see packages/engine/src/domains/workflow/coordination.ts (deliveryMergeViolations) — the replaced record proves
+    // the delivery, so the close the stored shape blocked completes.
+    const closed = runCli(closeArgs(fixture, ["--reason", "repaired and proven"]), { cwd: fixture.root, env: identityEnv() });
+    expect(closed.exitCode, closed.stdout).toBe(0);
+    expect((await storedHeader(fixture)).status).toBe("completed");
+  }, 30_000);
 });
 
 describe("mstar status workflow-close — prerequisite refusals", () => {

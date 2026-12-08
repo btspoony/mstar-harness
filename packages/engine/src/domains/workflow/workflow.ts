@@ -271,8 +271,21 @@ const DELIVERY_COMMIT_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
  * Exported (pure, read-only) for the ACTIVE transport's workflow-level `delivery`
  * transition. The transport applies this shared structural rule before recording
  * evidence, preventing the accepted evidence shape from drifting.
+ *
+ * `mode` separates the two readers of one rule. `record` (the default) is every
+ * write: a one-entry `commits` list and a repeated entry are refused there,
+ * because both take the weaker per-path proof where `merge.commit` applies the
+ * patch-id comparison. `stored` is the snapshot read: a header an earlier
+ * release wrote with such a list is history, so refusing it would lock the
+ * operator out of the workflow that records the repair — the read keeps every
+ * other defect (unknown members, a wrong type, an empty list, a malformed entry)
+ * and leaves the list cardinality to `mstar workflow evidence`.
  */
-export function deliveryEvidenceViolations(value: unknown, what: string): ValidationResult[] {
+export function deliveryEvidenceViolations(
+  value: unknown,
+  what: string,
+  mode: "record" | "stored" = "record",
+): ValidationResult[] {
   const violations: ValidationResult[] = [];
   const invalid = (message: string): void => {
     violations.push(violation("medium", "workflow.snapshot.invalid-delivery-evidence", `${what}: ${message}`));
@@ -352,14 +365,14 @@ export function deliveryEvidenceViolations(value: unknown, what: string): Valida
       } else {
         if (merge.commits.length === 0) {
           invalid("merge.commits must record at least one commit \u2014 omit the member when the delivery branch tip is contained in the registered target");
-        } else if (merge.commits.length === 1) {
+        } else if (mode === "record" && merge.commits.length === 1) {
           // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — one landing is the
           // single-commit form's job: its patch-id comparison refuses a landing that carries extra content, while a
           // one-entry list only checks the paths the delivery changed.
           invalid(
             "merge.commits must record at least two landings \u2014 for one landing record merge.commit, whose patch-id comparison proves the whole delivery diff; keep the several form for a delivery that landed as more than one squash",
           );
-        } else {
+        } else if (mode === "record") {
           // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the several form is the
           // aggregate of landings that are each a different commit: the same commit listed twice records ONE landing,
           // which the list then proves by the weaker path rule instead of merge.commit's patch-id comparison.
@@ -672,7 +685,10 @@ export function validateWorkflowSnapshot(doc: unknown): GateResult {
   // per-kind completeness rule lives in `consultDeliveryEvidence`, shared by
   // the close path and the read-only phase-6 gate.
   if (doc.delivery !== undefined) {
-    violations.push(...deliveryEvidenceViolations(storedDeliveryEvidence(doc.delivery), "delivery"));
+    // see packages/engine/src/domains/workflow/workflow.ts (deliveryEvidenceViolations) — the snapshot read is the
+    // STORED mode: a header an earlier release wrote with a one-entry or repeated landing list must stay readable,
+    // because the same read is what serves the operator the `mstar workflow evidence` repair.
+    violations.push(...deliveryEvidenceViolations(storedDeliveryEvidence(doc.delivery), "delivery", "stored"));
   }
 
   // see skills/mstar-harness-core/SKILL.md - Terminal invariants (): ended_at present, no dangling leases.

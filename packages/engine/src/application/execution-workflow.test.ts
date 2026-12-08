@@ -1416,6 +1416,53 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expect(await workflowFootprint(fixture.context)).toEqual(before);
   });
 
+  test("a path only the target advanced is never the delivery's own content", async () => {
+    const fixture = await workflowFixture("merge-aggregate-target-only-path");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    await workflowMutation(fixture, "op-target-only-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
+    const { last } = landTwoSquashes(fixture);
+    // see packages/engine/src/domains/workflow/coordination.ts (deliveryMergeViolations) — the target moves on a
+    // path this delivery never touches, after the delivery last read it: the two trees differ there by the TARGET's
+    // work alone, so a comparison that reads that difference as the delivery's own content would admit this landing.
+    commitMain(fixture, "the target moves on");
+    const foreign = commitMain(fixture, "target-side work riding along");
+    await workflowMutation(fixture, "op-target-only-commits", {
+      kind: "delivery",
+      delivery: { merge: { commits: [foreign, last] } },
+    });
+    const before = await workflowFootprint(fixture.context);
+    const refused = await refusalOf(() =>
+      workflowMutation(fixture, "op-target-only-close", { kind: "lifecycle", status: "completed", reason: "done" }),
+    );
+    expect(refused.code).toBe("coordination.invalid-transition");
+    expect(refused.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
+    const stated = JSON.stringify(refused.details);
+    expect(stated).toContain(`the recorded delivery.merge.commits[0] ${foreign} carries content the delivery never had`);
+    expect(stated).toContain("main.txt");
+    expect(stated).toContain("never changed");
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+  });
+
+  test("a delivery that updated from the target still owns what it landed earlier", async () => {
+    const fixture = await workflowFixture("merge-aggregate-updated-from-target");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    await workflowMutation(fixture, "op-updated-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
+    const { first, last } = landTwoSquashes(fixture);
+    // see packages/engine/src/domains/workflow/coordination.ts (deliveryMergeViolations) — `landTwoSquashes` updates
+    // the delivery from the landed state, so the first landing sits inside the fork point and `fork..tip` no longer
+    // names its path: the delivery's own commits are what keep that landing a landing of this delivery.
+    await workflowMutation(fixture, "op-updated-commits", {
+      kind: "delivery",
+      delivery: { merge: { commits: [first, last] } },
+    });
+    const closed = await workflowMutation(fixture, "op-updated-close", {
+      kind: "lifecycle",
+      status: "completed",
+      reason: "the two landings are proven",
+    });
+    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+  });
+
   test("a delivery that changed no path refuses a recorded aggregate instead of proving it vacuously", async () => {
     const fixture = await workflowFixture("merge-aggregate-empty-diff");
     setRowStatus(fixture.context, PLAN_ID, "Done");
