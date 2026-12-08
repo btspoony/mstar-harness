@@ -24,6 +24,7 @@ Read `mstar-harness-core` first. `{PLAN_DIR}` and plan-file placement → `mstar
     2. **每问带推荐**：每个仍需用户确认的问题，须给出**推荐答案**（及简短理由），便于快速对齐。
     3. **收口摘要 + ADR 候选**：`clarify` 结束前列出：已决事项、仍 open 的假设、对 `plan` 的约束；对每个已决事项判定是否满足 ADR 准入（`mstar-doc-corpus/references/adr.md` § When a record is required），满足的标 `ADR-candidate: <topic>`（多条逐条列），都不满足写 `ADR: none`。**此处只判定、不落盘**：本轮是否实施要等 `plan` 裁剪范围才确定，`proposed/` 与 `implemented/` 的分野依赖那个结果。
   - **批量边界（风格/惯例分叉）**：**风格或惯例分叉**——现有实践中接近对半的分歧，或核心维度上的语义分叉——**不是** frontier 问题：单独提问并等答复，期间不与其后任何问题合并成批；批量只用于前置条件已定的设计树问题，从不用于裁决惯例冲突。
+  - **方案呈现（owner-facing solutions）**：向 owner 提出待实施的方案时，A 最小完整 / B 最佳实践 / C 最激进三档一并呈现，每档写明 include / exclude / 影响 / 风险 / 实现成本；推荐单独一行、与 owner 的选择分开记录，提案以「请选择方向」收尾而非请求批准某一档；已定方向除非出现实质新权衡否则不重开。契约、边界与证据 → **`references/solution-options.md`**。
 - **`plan`** — 技术方案、长期目标状态、模块边界/接口契约、风险与回滚点、验证计划。
   - **意图门禁**：锁 plan 前须能书面写清**真实目标 / 成功判据 / 非目标**三项；否则 Prepare 未通过。
   - **长期方案优先**：默认先设计目标状态，再裁剪本轮可交付切片；不得以“临时方案 / 混合方案 / 以后再说”替代目标设计。
@@ -118,6 +119,7 @@ Prepare（specify→clarify→plan，意图/clarify/Roadmap/Recall）→ lock �
 ## References
 
 - plan 文件落盘与路径符号 → **`mstar-conventions`**
+- 方案呈现（A/B/C 三档字段、推荐与选择分离、重开判据、探索面排除）→ **`references/solution-options.md`**：向 owner 提方案、或判断某个已定方向是否须重开时打开
 - UI 验证模式（声明、最终 visual 取证 task、本地/外部边界）→ **`references/ui-verification-mode.md`**：写 plan 声明、编排前端最终取证或判定外部环境归属时打开
 - 多 task 默认 `execution_mode: sdd` 的 implement 波次 → **`mstar-sdd`**
 - QC / PM Acceptance 审查链与 residual 登记 → **`mstar-review-qc`**
