@@ -330,7 +330,7 @@ function probePhase(request: { argv: readonly string[] }): string | undefined {
   return marker?.slice("mstar-cleanup.phase=".length);
 }
 
-async function orderingFixture(opts: { lateRemote?: boolean } = {}) {
+async function orderingFixture(opts: { lateRemote?: boolean; dependentBranch?: boolean } = {}) {
   const ctx = context();
   const origin = path.join(ctx.cwd, "origin-repo");
   git(["init", "-q", "-b", "main", origin], ctx.cwd);
@@ -348,6 +348,10 @@ async function orderingFixture(opts: { lateRemote?: boolean } = {}) {
   git(["add", "-A"], repo);
   git(["commit", "-q", "-m", "feature a"], repo);
   git(["push", "-q", "-u", "origin", "feature/a"], repo);
+  // see skills/mstar-branch-worktree/references/worktree-cleanup.md — a dependent branch with no upstream of its own is
+  // merged only into the evidence base, so `git branch -d` accepts it from the checkout on that base and refuses it from
+  // the main checkout.
+  if (opts.dependentBranch) git(["branch", "feature/dependent", "feature/a"], repo);
   git(["checkout", "-q", "main"], repo);
   const attached = path.join(ctx.cwd, "worktrees", "attached");
   mkdirSync(path.dirname(attached), { recursive: true });
@@ -362,6 +366,9 @@ async function orderingFixture(opts: { lateRemote?: boolean } = {}) {
     branch: { base: "main", target: "refs/remotes/origin/feature/a" },
     plans: [
       { id: "plan-a", title: "Plan A", file: "plans/plan-a.md", status: "Done", metadata: { working_branch: "feature/a", worktree_path: attached } },
+      ...(opts.dependentBranch
+        ? [{ id: "plan-dependent", title: "Plan dependent", file: "plans/plan-dependent.md", status: "Done", metadata: { working_branch: "feature/dependent" } }]
+        : []),
       ...(opts.lateRemote
         ? [{ id: "plan-late", title: "Plan late", file: "plans/plan-late.md", status: "Done", metadata: { working_branch: "feature/late" } }]
         : []),
@@ -893,6 +900,70 @@ describe("process command family", () => {
     expect(() => git(["show-ref", "--verify", "refs/heads/feature/a"], repo)).toThrow();
     expect(() => git(["rev-parse", "--verify", "refs/remotes/origin/feature/a"], repo)).toThrow();
     expect(() => git(["-C", origin, "show-ref", "--verify", "refs/heads/feature/a"], repo)).toThrow();
+  });
+
+  test("cleanup retains an ordinary detached checkout whose commit no ref contains before the opening plan", async () => {
+    const { ctx, worktree } = await cleanupFixture(true);
+    let detachedTip = "";
+    let detached = false;
+    let plainLists = 0;
+    ctx.effects.spawn = async (request) => {
+      // see packages/commands/src/families/process.ts (cleanupWorktrees detached-tip proof) — the invocation's first read
+      // sees the checkout attached on its merged branch; it is detached at a new unreferenced commit before the opening
+      // plan reads it and stays that way, so only an ordinary-path reachability proof can retain it.
+      if (request.argv[0] === "git" && request.argv[1] === "worktree" && request.argv[2] === "list") {
+        plainLists += 1;
+        if (plainLists === 2) {
+          git(["checkout", "-q", "--detach"], worktree);
+          git(["-c", "user.email=process@example.invalid", "-c", "user.name=Process Test", "commit", "-q", "--allow-empty", "-m", "unpublished"], worktree);
+          detachedTip = git(["rev-parse", "HEAD"], worktree);
+          detached = true;
+        }
+      }
+      return spawnProcess(request);
+    };
+    const result = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", harness: path.join(ctx.cwd, ".mstar"), apply: true }, ctx);
+    expect(detached, `plain inventory reads: ${plainLists}`).toBe(true);
+    expect(result.status, JSON.stringify(result)).toBe("ok");
+    expect(cleanupRows(result.data)).toContainEqual(expect.objectContaining({ kind: "worktree", ref: realpathSync(worktree), verdict: "refuse", reason: "cleanup.refuse.unreferenced-commit" }));
+    expect(cleanupNotes(result.data).some((note) => note.includes("no surviving ref contains"))).toBe(true);
+    expect(existsSync(worktree)).toBe(true);
+    expect(git(["rev-parse", "HEAD"], worktree)).toBe(detachedTip);
+  });
+
+  test("cleanup deletes a dependent branch from the checkout the branch wave finds on its evidence base", async () => {
+    const { ctx, repo, attached, harness } = await orderingFixture({ dependentBranch: true });
+    // see packages/commands/src/families/process.ts (deleteBranchRow) — the owned checkout starts on a side branch at the
+    // evidence-base tip and switches onto the base before the opening plan reads it, so only that plan's inventory
+    // identifies the checkout the dependent deletion needs.
+    git(["worktree", "remove", attached], repo);
+    git(["branch", "feature/side", "feature/a"], repo);
+    git(["worktree", "add", "-q", attached, "feature/side"], repo);
+    const attachedRef = realpathSync(attached);
+    let switched = false;
+    let plainLists = 0;
+    let deletionCwd = "";
+    let deletionSawCheckout = false;
+    ctx.effects.spawn = async (request) => {
+      if (request.argv[0] === "git" && request.argv[1] === "worktree" && request.argv[2] === "list") {
+        plainLists += 1;
+        if (plainLists === 2) {
+          git(["checkout", "-q", "feature/a"], attached);
+          switched = true;
+        }
+      }
+      if (request.argv[0] === "git" && request.argv[1] === "branch" && request.argv[2] === "-d" && request.argv[3] === "feature/dependent") {
+        deletionCwd = realpathSync(request.cwd);
+        deletionSawCheckout = existsSync(attached);
+      }
+      return spawnProcess(request);
+    };
+    const result = await definition("worktree.cleanup").execute({ workflow: "wf-b", harness, allWorkflows: true, remote: true, apply: true }, { ...ctx, cwd: repo });
+    expect(switched, `plain inventory reads: ${plainLists}`).toBe(true);
+    expect(result.status, JSON.stringify(result)).toBe("ok");
+    expect(deletionCwd).toBe(attachedRef);
+    expect(deletionSawCheckout).toBe(true);
+    expect(() => git(["show-ref", "--verify", "refs/heads/feature/dependent"], repo)).toThrow();
   });
 
   test("cleanup refuses branch deletion from a clone replacing the recorded delivery checkout", async () => {
