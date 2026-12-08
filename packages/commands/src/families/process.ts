@@ -999,8 +999,8 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
     const detachedOwnerDoc = snapshots.find((snapshot) => snapshot.id === detachedOwner.workflowId);
     if (detachedOwnerDoc !== undefined && !isTerminalSnapshot(detachedOwnerDoc)) continue;
     probeNotes.push(head === ""
-      ? `detached checkout "${record.path}" HEAD could not be read, so cleanup retained it; verify it with git -C ${record.path} rev-parse --verify HEAD, then rerun mstar worktree cleanup.`
-      : `detached checkout "${record.path}" holds commit ${head} that no surviving ref contains, so cleanup retained it; publish it on a surviving ref (git -C ${main.root} branch <branch-name> ${head}) or merge it into the target branch, then rerun mstar worktree cleanup.`);
+      ? `detached checkout "${record.path}" HEAD could not be read, so cleanup retained it; verify it with git -C ${shellQuote(record.path)} rev-parse --verify HEAD, then rerun mstar worktree cleanup.`
+      : `detached checkout "${record.path}" holds commit ${head} that no surviving ref contains, so cleanup retained it; publish it on a surviving ref (git -C ${shellQuote(main.root)} branch <branch-name> ${head}) or merge it into the target branch, then rerun mstar worktree cleanup.`);
   }
   // see skills/mstar-branch-worktree/references/worktree-cleanup.md — each retention names the row or workflow that
   // owns it AND the sequence that clears it in the claiming lifecycle's own state: a plan operation is admitted only on

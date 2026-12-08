@@ -18,7 +18,7 @@ const retryOf = (workflow: string, harness: string) => `then rerun mstar worktre
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 function context(overrides: Partial<InvocationContext> = {}): InvocationContext {
-  const cwd = mkdtempSync(path.join(os.tmpdir(), "process-family-"));
+  const cwd = overrides.cwd ?? mkdtempSync(path.join(os.tmpdir(), "process-family-"));
   roots.push(cwd);
   const effects: CommandEffects = {
     async readInput() { return ""; },
@@ -109,8 +109,8 @@ async function cleanupFixture(merge = true, opts: { origin?: boolean; layer?: bo
   return { ctx, worktree, branch };
 }
 
-async function iterationCleanupFixture(opts: { unreferenced?: boolean; onlyDelivery?: boolean } = {}) {
-  const ctx = context();
+async function iterationCleanupFixture(opts: { unreferenced?: boolean; onlyDelivery?: boolean; root?: string } = {}) {
+  const ctx = context(opts.root === undefined ? {} : { cwd: opts.root });
   git(["init", "-q", "-b", "main"], ctx.cwd);
   git(["config", "user.name", "Process Test"], ctx.cwd);
   git(["config", "user.email", "process@example.invalid"], ctx.cwd);
@@ -881,6 +881,43 @@ describe("process command family", () => {
     expect(appliedRows).toContainEqual(expect.objectContaining({ kind: "worktree", ref: deliveryRef, verdict: "refuse", reason: "cleanup.refuse.unreferenced-commit" }));
     const appliedNotes = ((applied.data as { probeNotes?: unknown }).probeNotes as unknown[]).filter((note): note is string => typeof note === "string");
     expect(appliedNotes.some((note) => note.includes("no surviving ref contains"))).toBe(true);
+  });
+
+  test("detached recovery commands survive a checkout and repository path containing spaces", async () => {
+    // see packages/commands/src/families/process.ts (cleanupWorktrees detached-tip proof) — each recovery is an operator
+    // command, so a spaced checkout or repository path must still arrive as one shell argument in the intended repository.
+    const base = mkdtempSync(path.join(os.tmpdir(), "process family-"));
+    roots.push(base);
+    const repo = path.join(base, "repo with space");
+    mkdirSync(repo, { recursive: true });
+    const { ctx, delivery } = await iterationCleanupFixture({ unreferenced: true, root: repo });
+    const repoRoot = realpathSync(repo);
+    const deliveryPath = realpathSync(delivery);
+    const harness = path.join(repo, ".mstar");
+    const tip = git(["rev-parse", "HEAD"], delivery);
+
+    const dry = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", harness }, ctx);
+    expect(dry.status, JSON.stringify(dry)).toBe("ok");
+    const publish = /\(git -C [^)]*\)/.exec(cleanupNotes(dry.data).find((note) => note.includes("no surviving ref contains")) ?? "")?.[0];
+    expect(publish).toBe(`(git -C ${q(repoRoot)} branch <branch-name> ${tip})`);
+    const branch = "keep/spaced-tip";
+    execFileSync("sh", ["-c", publish!.slice(1, -1).replace("<branch-name>", branch)], { cwd: base, encoding: "utf8" });
+    expect(git(["show-ref", "--verify", `refs/heads/${branch}`], repo)).toBe(`${tip} refs/heads/${branch}`);
+
+    const spawn = ctx.effects.spawn;
+    ctx.effects.spawn = async (request) => {
+      // see packages/commands/src/families/process.ts (gitProbe) — a failed HEAD read leaves the fact empty, which is the
+      // unreadable-HEAD recovery; only that probe fails, so the emitted verification still runs against the real checkout.
+      if (request.argv[0] === "git" && request.argv[1] === "rev-parse" && request.argv[2] === "--verify" && request.argv[3] === "HEAD^{commit}" && realpathSync(request.cwd) === deliveryPath) {
+        return { exitCode: 128, signal: null, stdout: "", stderr: "fatal: not a git repository" };
+      }
+      return spawn(request);
+    };
+    const unreadable = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", harness }, ctx);
+    expect(unreadable.status, JSON.stringify(unreadable)).toBe("ok");
+    const verify = /git -C '[^']*' rev-parse --verify HEAD/.exec(cleanupNotes(unreadable.data).find((note) => note.includes("HEAD could not be read")) ?? "")?.[0];
+    expect(verify).toBe(`git -C ${q(deliveryPath)} rev-parse --verify HEAD`);
+    expect(execFileSync("sh", ["-c", verify!], { cwd: base, encoding: "utf8" }).trim()).toBe(tip);
   });
 
   test("cleanup proves a detached delivery tip only after the branch waves its attached deferred checkout unlocks", async () => {
