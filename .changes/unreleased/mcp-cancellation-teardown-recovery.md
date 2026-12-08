@@ -3,7 +3,7 @@ category: Fixed
 packages: cli
 ---
 
-- **Cancellation regressions exercise the real MCP path.** The final-tree cancellation coverage now runs `worktree.check` through the production MCP registration, and a surviving process group must surface as a `worktree.delivery.cleanup-failed` refusal with no signal sent to a historical group. The three fixture-helper probes whose assertions no product regression could falsify are replaced by product-outcome cases.
+- **Cancellation regressions exercise real MCP cancellation and teardown recovery.** `worktree.check --delivery-check` is driven through the production MCP registration, so the refusal codes, the engine's own checkout cleanup, and the restored process-global state are asserted against the product result. A surviving process group must surface as `worktree.delivery.cleanup-failed` with no signal sent to a historical group, and the same cancellation is covered when the temporary directory path contains spaces.
 
 <!-- CN -->
-- **取消回归测试走真实 MCP 路径。** 最终树取消覆盖现在通过生产 MCP 注册调用 `worktree.check`；存活进程组必须以 `worktree.delivery.cleanup-failed` 拒绝呈现，且不给历史进程组发送信号。三个无法被任何产品回归证伪的夹具自测探针已被产品结果用例取代。
+- **取消回归测试走真实 MCP 取消与 teardown 恢复路径。** `worktree.check --delivery-check` 通过生产 MCP 注册调用，因此拒绝码、引擎自身的 checkout 清理以及已恢复的进程全局状态都针对产品结果断言。存活进程组必须以 `worktree.delivery.cleanup-failed` 呈现，且不给历史进程组发送信号；临时目录路径含空格时同样覆盖。
