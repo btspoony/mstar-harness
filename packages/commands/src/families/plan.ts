@@ -85,6 +85,12 @@ type PlanInput = z.infer<typeof inputSchema>;
 
 const optionKeys = Object.keys(inputSchema.shape);
 const bindOptionKeys = optionKeys.filter((key) => key !== "plan");
+// see packages/commands/src/families/plan.ts (executePrepareOnlyOptionRefusal) — the keep-claim pair is published on every verb
+// because the CLI syntax and the input schema must agree, and every verb but `prepare` refuses it in its own refusal.
+const PREPARE_ONLY_HELP: Readonly<Record<string, string>> = {
+  protectWorktreePath: "Cleanup keep-claim member: only mstar plan prepare consumes it, and this verb refuses it as its own prepare call.",
+  unprotectWorktreePath: "Cleanup keep-claim release: only mstar plan prepare consumes it, and this verb refuses it as its own prepare call.",
+};
 class PlanInputError extends Error {}
 
 // The row statuses a plan admits are the engine's own progress set.
@@ -616,6 +622,21 @@ function fileOperation(id: string, input: PlanInput): PlanCoordinationOperation 
 async function execute(id: string, input: PlanInput, context: InvocationContext): Promise<CommandEnvelope<unknown>> {
   const call: Call = { context, input };
   try {
+    // see packages/engine/src/application/execution-coordination.ts (protectionEdit) — the keep-claim edit belongs to
+    // `prepare` alone, so a verb that would otherwise ignore it refuses it and names the call that consumes it.
+    if (id !== "plan.prepare" && (input.protectWorktreePath !== undefined || input.unprotectWorktreePath !== undefined)) {
+      const keep = input.protectWorktreePath !== undefined;
+      return refusalEnvelope({
+        command: id,
+        status: "usage",
+        code: "command.invalid-input",
+        exitCode: 2,
+        message: `${keep ? "--protect-worktree-path" : "--unprotect-worktree-path"} edits the addressed row's cleanup keep-claim and only plan prepare consumes it; this verb refused it rather than ignoring it.`,
+        recovery: keep
+          ? "The keep-claim edit is consumed by prepare alone: `mstar plan prepare --workflow <workflow-id> --plan <plan-id> --protect-worktree-path <absolute-path>`."
+          : "The keep-claim release is consumed by prepare alone: `mstar plan prepare --workflow <workflow-id> --plan <plan-id> --unprotect-worktree-path <absolute-path>`.",
+      });
+    }
     if (id === "plan.bind") {
       if (input.plan !== undefined) {
         return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "coordinator bind accepts no plan" });
@@ -859,12 +880,15 @@ export function getPlanCommandDefinitions(): readonly CommandDefinition[] {
         aliases: [],
         arguments: [],
         options: [
-          ...(verb === "bind" ? bindOptionKeys : optionKeys).map((key) => ({
-            key,
-            flags: `--${key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)} <value>`,
-            required: false,
-            ...(help[key] === undefined ? {} : { help: help[key] }),
-          })),
+          ...(verb === "bind" ? bindOptionKeys : optionKeys).map((key) => {
+            const optionHelp = help[key] ?? (verb === "prepare" ? undefined : PREPARE_ONLY_HELP[key]);
+            return {
+              key,
+              flags: `--${key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)} <value>`,
+              required: false,
+              ...(optionHelp === undefined ? {} : { help: optionHelp }),
+            };
+          }),
           { key: "sessionId", flags: "--session-id <value>", required: false, context: "sessionId" as const },
         ],
       },

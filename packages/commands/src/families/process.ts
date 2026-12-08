@@ -398,6 +398,23 @@ function cleanupClaims(snapshot: WorkflowSnapshot, field: "branch" | "path", val
   return claims;
 }
 
+/**
+ * see packages/engine/src/application/execution-workflow.ts (applyWorkflowOperation) — a workflow operation is admitted on
+ * every non-terminal lifecycle and refused on a closed one, `workflow reopen` is the only transition back from
+ * `stopped`/`failed`, and `completed` has none: the release a retention names follows the claiming lifecycle's own status.
+ */
+function operationReleaseSequence(workflowId: string, checkout: string, snapshots: readonly WorkflowSnapshot[]): string {
+  const release = `release it with mstar workflow checkout --workflow ${workflowId} --path ${checkout} --status released --reason <text>, then rerun mstar worktree cleanup`;
+  const status = snapshots.find((snapshot) => snapshot.id === workflowId)?.status;
+  if (status === "stopped" || status === "failed") {
+    return `reopen that lifecycle with mstar workflow reopen --workflow ${workflowId} --reason <text>, then ${release}`;
+  }
+  if (status === "completed") {
+    return `a completed lifecycle is never reopened, so that record has no release of its own; it leaves with the workflow's execution rows through mstar workflow discard --workflow ${workflowId} --reason <text>, then rerun mstar worktree cleanup`;
+  }
+  return release;
+}
+
 function cleanupOwner(claims: CleanupClaim[], snapshots: readonly WorkflowSnapshot[]): CleanupClaim | null {
   const owners = new Map(claims.map((claim) => [JSON.stringify(claim), claim]));
   if (owners.size === 1) return [...owners.values()][0]!;
@@ -741,30 +758,39 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
       ? `detached checkout "${record.path}" HEAD could not be read, so cleanup retained it; verify it with git -C ${record.path} rev-parse --verify HEAD, then rerun mstar worktree cleanup.`
       : `detached checkout "${record.path}" holds commit ${head} that no surviving ref contains, so cleanup retained it; publish it on a surviving ref (git -C ${main.root} branch <branch-name> ${head}) or merge it into the target branch, then rerun mstar worktree cleanup.`);
   }
+  // see skills/mstar-branch-worktree/references/worktree-cleanup.md — each retention names the row or workflow that
+  // owns it AND the sequence that clears it in the claiming lifecycle's own state: a plan operation is admitted only on
+  // a running lifecycle, so a paused claim is resumed before its row is released, and a recorded operation checkout is
+  // released only by a non-terminal holder, so a stopped or failed one is reopened first. A protection is reported as the
+  // cause only while it decides; a closed lifecycle's claim retains nothing and is attributed after the plan decides
+  // whether the checkout stays at all.
+  const attributions: Array<{ path: string; note: string }> = [];
   for (const record of records) {
     const operation = record.operation;
     if (operation === undefined) continue;
-    // see skills/mstar-branch-worktree/references/worktree-cleanup.md — each retention names the row or workflow that
-    // owns it AND the sequence that clears it in the claiming lifecycle's own state: a plan operation is admitted only on
-    // a running lifecycle, so a paused claim is resumed before its row is released. A protection is reported as the cause
-    // only while it decides; a closed lifecycle's claim retains nothing and is attributed on its own.
     const protections = operation.protective.filter((claim) => claim.revisable);
     if (protections.length > 0) {
       const lead = protections[0]!;
       const resume = snapshots.find((snapshot) => snapshot.id === lead.workflowId)?.status === "paused"
         ? `resume that lifecycle with mstar workflow lifecycle --workflow ${lead.workflowId} --status running --reason <text>, then `
         : "";
-      // see packages/commands/src/families/plan.ts (plan.prepare) — the release addresses the row by its recorded id; a
-      // row that records none names the read that publishes it instead of an unrunnable placeholder.
+      // see packages/commands/src/families/status.ts (status.validate) — the release addresses the row by its recorded id;
+      // a row that records none names the read that publishes the ids of the addressed workflow, never an unrunnable command.
       const release = lead.planId === undefined
-        ? `read the row id with mstar plan show --workflow ${lead.workflowId}, then release that claim with mstar plan prepare --workflow ${lead.workflowId} --plan <plan-id> --unprotect-worktree-path ${record.path}`
+        ? `read the row ids with mstar status validate (data.authority.workflows[].planTokens), then release that claim with mstar plan prepare --workflow ${lead.workflowId} --plan <plan-id> --unprotect-worktree-path ${record.path}`
         : `release that claim with mstar plan prepare --workflow ${lead.workflowId} --plan ${lead.planId} --unprotect-worktree-path ${record.path}`;
       probeNotes.push(`checkout "${record.path}" is listed in metadata.cleanup_protective_worktree_paths by ${protections.map((claim) => `plan ${claim.planId ?? "(unnamed)"} of workflow ${claim.workflowId}`).join(", ")}, so cleanup retained it; ${resume}${release}, then rerun mstar worktree cleanup.`);
-    } else if (operation.active.length > 0) probeNotes.push(`checkout "${record.path}" still holds an active operation record for workflow ${operation.active.join(", ")}, so cleanup retained it; release it with mstar workflow checkout --workflow <workflow-id> --path <path> --status released --reason <text>, then rerun mstar worktree cleanup.`);
+    } else if (operation.active.length > 0) probeNotes.push(`checkout "${record.path}" still holds an active operation record for workflow ${operation.active.join(", ")}, so cleanup retained it; ${operationReleaseSequence(operation.active[0]!, record.path, snapshots)}.`);
     else if (operation.changed.length > 0) probeNotes.push(`checkout "${record.path}" moved since workflow ${operation.changed.join(", ")} released it, so cleanup retained it as a reused checkout; reactivate it with mstar workflow checkout --workflow <workflow-id> --path <path> --status active --reason <text> and release it again, or restore the released head and branch, then rerun mstar worktree cleanup.`);
-    else if (operation.protective.length > 0) probeNotes.push(`checkout "${record.path}" is also listed in metadata.cleanup_protective_worktree_paths by ${operation.protective.map((claim) => `plan ${claim.planId ?? "(unnamed)"} of workflow ${claim.workflowId}`).join(", ")}, whose lifecycle is closed; a closed lifecycle cannot revise that record, so cleanup decided this checkout without it.`);
+    else if (operation.protective.length > 0) attributions.push({ path: record.path, note: `checkout "${record.path}" is also listed in metadata.cleanup_protective_worktree_paths by ${operation.protective.map((claim) => `plan ${claim.planId ?? "(unnamed)"} of workflow ${claim.workflowId}`).join(", ")}, whose lifecycle is closed; a closed lifecycle cannot revise that record, so cleanup decided this checkout without it.` });
   }
   const plan = planWorktreeCleanup(selected, facts);
+  // see packages/commands/src/families/process.ts (planWorktreeCleanup rule 4) — a closed lifecycle's claim decides
+  // nothing, so its attribution is commentary on a retention and is withheld for a checkout this plan removes.
+  for (const attribution of attributions) {
+    if (plan.some((row) => row.kind === "worktree" && row.verdict === "remove" && pathKey(row.ref) === pathKey(attribution.path))) continue;
+    probeNotes.push(attribution.note);
+  }
   if (!input.apply) return ok("worktree.cleanup", { workflow: input.workflow, dryRun: true, decisions: plan, probeNotes });
   const evidenceBaseBranches = new Set(snapshots.flatMap((snapshot) => [snapshot.delivery?.head_ref, snapshot.branch?.target]).filter((value): value is string => Boolean(value)).map(shortBranchName));
   // see skills/mstar-branch-worktree/references/worktree-cleanup.md — the first destructive wave re-plans from a fresh read,
