@@ -2280,12 +2280,10 @@ type SurvivorOutcome = {
   envelope: CommandEnvelope;
   /** see packages/engine/src/domains/workflow/delivery-check.ts (preserveCheckout): the preserved checkout path the engine itself named. */
   checkout: string;
-  recorded: { pid: number; pgid: number };
   /** see packages/engine/src/domains/workflow/delivery-check.ts (runProcess): every nonzero signal observed across the whole case, cleanup included. */
   signaled: unknown[];
   /** see packages/engine/src/domains/workflow/delivery-check.ts (preserveCheckout): the preserved checkout was on disk just before reclaiming. */
   checkoutPreserved: boolean;
-  reclaimed: boolean;
 };
 
 /**
@@ -2311,7 +2309,6 @@ async function runSurvivorScenario(): Promise<SurvivorOutcome> {
   let recorded: { pid: number; pgid: number } | undefined;
   let checkout: string | undefined;
   let envelope: CommandEnvelope | undefined;
-  let reclaimed = false;
   let checkoutPreserved = false;
   let signaled: unknown[] = [];
   let settled: unknown;
@@ -2329,6 +2326,8 @@ async function runSurvivorScenario(): Promise<SurvivorOutcome> {
     await waitForPath(survivor, Promise.withResolvers<string>().promise, 5_000);
     [recorded] = recordedProcesses(survivor);
     expect(recorded).toBeDefined();
+    // see packages/engine/src/domains/workflow/delivery-check.ts (runProcess):
+    // the refusal only means anything while the group it reports is still alive.
     expect(processAlive(recorded!.pid)).toBe(true);
     expect(processGroupAlive(recorded!.pgid)).toBe(true);
   } catch (error) {
@@ -2350,6 +2349,8 @@ async function runSurvivorScenario(): Promise<SurvivorOutcome> {
         quiescent = true;
       }
       signaled = kill.mock.calls.filter(([, signal]) => signal !== 0);
+    } catch (error) {
+      settled = settled === undefined ? error : new AggregateError([settled, error], "the survivor fixture failed and its teardown did not settle");
     } finally {
       kill.mockRestore();
     }
@@ -2363,11 +2364,16 @@ async function runSurvivorScenario(): Promise<SurvivorOutcome> {
         rmSync(path.dirname(checkout), { recursive: true, force: true });
       }
       rmSync(root, { recursive: true, force: true });
-      reclaimed = true;
+    } else {
+      // see packages/engine/src/domains/workflow/delivery-check.ts (preserveCheckout):
+      // unproven quiescence keeps the paths on disk, and the fixture must fail rather
+      // than leave a live group behind unremarked.
+      const preserved = new Error(`preserved ${[root, ...(checkout === undefined ? [] : [checkout, path.dirname(checkout)])].join(", ")} because survivor quiescence could not be proven`);
+      settled = settled === undefined ? preserved : new AggregateError([settled, preserved], "the survivor fixture failed and its teardown did not settle");
     }
   }
   if (settled !== undefined) throw settled;
-  return { envelope: envelope!, checkout: checkout!, recorded: recorded!, signaled, checkoutPreserved, reclaimed };
+  return { envelope: envelope!, checkout: checkout!, signaled, checkoutPreserved };
 }
 
 describe("MCP worktree check final PR tree", () => {
@@ -2469,8 +2475,6 @@ describe("MCP worktree check final PR tree", () => {
     // engine never signals a group whose leader has exited, and neither does the fixture.
     expect(outcome.signaled).toEqual([]);
     expect(outcome.checkoutPreserved).toBe(true);
-    expect(processAlive(outcome.recorded.pid)).toBe(false);
-    expect(outcome.reclaimed).toBe(true);
   }, 60_000);
 
   test("a surviving process group is preserved and reclaimed under a spaced temporary path", async () => {
@@ -2483,7 +2487,7 @@ describe("MCP worktree check final PR tree", () => {
     let quiescent = false;
     try {
       const outcome = await runSurvivorScenario();
-      quiescent = outcome.reclaimed;
+      quiescent = true;
       expect(outcome.envelope).toMatchObject({ status: "refused", code: "worktree.delivery.cleanup-failed" });
       // see packages/engine/src/domains/workflow/delivery-check.ts (preserveCheckout):
       // a space in the engine's own path must survive the shell boundary and extraction.
@@ -2491,8 +2495,6 @@ describe("MCP worktree check final PR tree", () => {
       expect(outcome.checkout).toContain(" ");
       expect(outcome.signaled).toEqual([]);
       expect(outcome.checkoutPreserved).toBe(true);
-      expect(processAlive(outcome.recorded.pid)).toBe(false);
-      expect(outcome.reclaimed).toBe(true);
     } finally {
       // see packages/cli/src/mcp/register.ts (registerMcpCommands): the ambient
       // TMPDIR is restored first and unconditionally, so cleanup cannot strand it.
