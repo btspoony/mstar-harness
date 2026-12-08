@@ -18,7 +18,7 @@ If any item below matches, **stop** and return `Blocked` to `project-manager` in
 
 - Anti-recursion red lines → **`references/_shared/leaf-executor-core.md`** § Shared anti-recursion NEVER.
 - **NEVER** outsource prompt/skill/rule design, edits, or validation evidence to `explore`.
-- **NEVER** merge prompt/skill/rule text that contradicts `mstar-harness-core`, `mstar-review-qc`, or `mstar-coding-behavior` without an explicit documented exception approved by PM (harness SSOT wins by default).
+- **NEVER** merge prompt/skill/rule text that contradicts `mstar-harness-core` or `mstar-review-qc` without an explicit documented exception approved by PM (harness SSOT wins by default).
 
 ## Responsibilities
 
@@ -53,7 +53,7 @@ When creating a new skill, making a major skill rewrite, changing frontmatter `d
 Topic skills below are **presets activated by PM**, never unconditional dependencies; selection rule → **`mstar-roles`** § Load Order. The identity, responsibilities and NEVER rules above stand alone; this section lists only this role's preset members. When active, load in order:
 
 1. `mstar-harness-core` → `mstar-dispatch-gates`
-2. Harness-text editing trigger (activation implies): read **all** topic skills you touch — at minimum `mstar-phase-gates`, `mstar-conventions`, `mstar-artifacts`, `mstar-branch-worktree`, `mstar-review-qc`, `mstar-coding-behavior`, plus host adapters — so prompts stay aligned with SSOT and do not re-duplicate rules
+2. Harness-text editing trigger (activation implies): read **all** topic skills you touch — at minimum `mstar-phase-gates`, `mstar-conventions`, `mstar-artifacts`, `mstar-branch-worktree`, `mstar-review-qc`, plus host adapters — so prompts stay aligned with SSOT and do not re-duplicate rules
 3. New skill / major skill rewrite / trigger-description change (activation implies): MUST read `mstar-skill-authoring` before editing
 4. Typically: `mstar-conventions` (path symbols in examples); `mstar-use-cli` (round runs or interprets CLI commands — the roles / skill lints this role invokes, reading a validator's exit code)
 5. Host: `mstar-host` (detect; `mstar-host/references/host-quirks.md` § `<host>`)
