@@ -1,4 +1,4 @@
-/** see packages/cli/web/route.ts - The URL contract (compass D27) — one grammar for the dashboard and for any link the product emits. It extends the hash grammar the Preact dashboard already shipped rather than inventing a second one: plural destination segments, singular detail segments with an id, and a query string that belongs to the filters. Three rules carry the semantics, and each is a decision rather than a parsing detail: - **`#roadmap` is removed, not aliased.** The roadmap domain is retired; an alias would keep a dead vocabulary alive. The route is absent from the model, so unrecognised input — including it — lands on `#overview`. - **The query string belongs to the filters.** The screens never see a URL, so this module is where the filter keys are read and written; it delegates to the shared `parseIssueQuery` / `issueQuery` pair rather than re-deriving keys, and the round-trip is therefore the same one the panel uses. - **One authority per page.** A project feature page scopes the API call with `project=<id>`; a `project` key in the address bar would scope it twice, so it is dropped on the way in. */
+/** see packages/cli/web/route.ts - The URL contract (compass D27) — one grammar for the dashboard and for any link the product emits. It extends the hash grammar the Preact dashboard already shipped rather than inventing a second one: destination segments, singular detail segments with an id, and a query string that belongs to the filters. Four rules carry the semantics, and each is a decision rather than a parsing detail: - **The product has four primary destinations** — `#overview`, `#issues`, `#projects`, `#runtime` — and two list browsers nested under Runtime: `#runtime/workflows` and `#runtime/iterations`. Nesting is address, not decoration: a workflow detail's parent is the browser it was opened from, so Back returns there. - **A retired destination is removed, not aliased.** `#roadmap` and the old top-level `#workflows` / `#iterations` lists are retired; an alias or a redirect would keep a dead vocabulary alive. Their hashes are absent from the model, so they land on `#overview` like any other unrecognised input. - **The query string belongs to the filters.** The screens never see a URL, so this module is where the filter keys are read and written; it delegates to the shared `parseIssueQuery` / `issueQuery` pair rather than re-deriving keys, and the round-trip is therefore the same one the panel uses. - **One authority per page.** A project feature page scopes the API call with `project=<id>`; a `project` key in the address bar would scope it twice, so it is dropped on the way in. */
 import {
   DEFAULT_PROJECT_FEATURE,
   PROJECT_FEATURES,
@@ -11,9 +11,19 @@ import {
 // caller of the route model does not have to reach into the screen layer for it.
 export { DEFAULT_PROJECT_FEATURE, PROJECT_FEATURES, type ProjectFeature };
 
-/** The four list destinations, in navigation order. */
-export const LIST_DESTINATIONS = ["issues", "workflows", "iterations", "projects"] as const;
-export type ListDestination = (typeof LIST_DESTINATIONS)[number];
+/** The four primary destinations, in navigation order. */
+export const PRIMARY_DESTINATIONS = ["overview", "issues", "projects", "runtime"] as const;
+export type PrimaryDestination = (typeof PRIMARY_DESTINATIONS)[number];
+
+/**
+ * The two list browsers nested under Runtime, in navigation order.
+ *
+ * They are the lists the Runtime destination owns: the execution graph is what the
+ * screen shows first, and the stored workflow and iteration records are its drilldowns.
+ * They are not primary destinations, so they have no navigation entry of their own.
+ */
+export const RUNTIME_BROWSERS = ["workflows", "iterations"] as const;
+export type RuntimeBrowser = (typeof RUNTIME_BROWSERS)[number];
 
 /** A destination and the query string it arrived with. */
 export type Address = { readonly route: Route; readonly query: string };
@@ -21,7 +31,9 @@ export type Address = { readonly route: Route; readonly query: string };
 /** One addressable route. The union is the contract: a route not here cannot be emitted. */
 export type Route =
   | { name: "overview" }
-  | { name: ListDestination }
+  | { name: "issues" }
+  | { name: "projects" }
+  | { name: "runtime"; browser: RuntimeBrowser | null }
   | { name: "issue"; id: string }
   | { name: "workflow"; id: string }
   | { name: "iteration"; id: string }
@@ -30,12 +42,20 @@ export type Route =
 /** The landing route: `#`, `#/` and anything unrecognised. */
 export const OVERVIEW: Route = { name: "overview" };
 
-/** Detail segment → the destination it belongs to. Singular in, plural out. */
+/** The Runtime graph itself: the destination's first screen, and the browsers' parent. */
+export const RUNTIME: Route = { name: "runtime", browser: null };
+
+/**
+ * Detail segment → the destination it belongs to, so Back returns where it came from.
+ *
+ * A workflow and an iteration return to the browser that lists their kind, which is
+ * nested under Runtime; the graph is one step further out.
+ */
 const DETAIL_PARENT = {
-  issue: "issues",
-  workflow: "workflows",
-  iteration: "iterations",
-} as const;
+  issue: { name: "issues" },
+  workflow: { name: "runtime", browser: "workflows" },
+  iteration: { name: "runtime", browser: "iterations" },
+} as const satisfies Record<string, Route>;
 
 type DetailSegment = keyof typeof DETAIL_PARENT;
 
@@ -43,8 +63,8 @@ function isDetailSegment(value: string): value is DetailSegment {
   return value === "issue" || value === "workflow" || value === "iteration";
 }
 
-function isListDestination(value: string): value is ListDestination {
-  return (LIST_DESTINATIONS as readonly string[]).includes(value);
+function isRuntimeBrowser(value: string): value is RuntimeBrowser {
+  return (RUNTIME_BROWSERS as readonly string[]).includes(value);
 }
 
 function isProjectFeature(value: string): value is ProjectFeature {
@@ -100,7 +120,14 @@ function parseSegments(segments: readonly string[]): Route {
   if (first === undefined) return OVERVIEW;
 
   if (first === "overview") return OVERVIEW;
-  if (isListDestination(first)) return { name: first };
+  if (first === "issues" || first === "projects") return { name: first };
+
+  if (first === "runtime") {
+    const second = segments[1];
+    // A segment that is not a browser is not a route: `#runtime/anything` is the graph,
+    // the same answer `#issues/extra` gives for a destination's stray tail.
+    return second !== undefined && isRuntimeBrowser(second) ? { name: "runtime", browser: second } : RUNTIME;
+  }
 
   if (first === "project") {
     const rawId = segments[1];
@@ -135,6 +162,8 @@ export function routeHash(route: Route, query = ""): string {
     switch (route.name) {
       case "overview":
         return "#overview";
+      case "runtime":
+        return route.browser === null ? "#runtime" : `#runtime/${route.browser}`;
       case "issue":
       case "workflow":
       case "iteration":
@@ -223,11 +252,10 @@ export function detailReturnTarget(address: Address): Address | null {
 /**
  * What Escape does at one address.
  *
- * It means "one step out", which exists only on a detail — the four routes that name
- * a single record or a project's feature. On a list or the landing destination there
- * is nothing to step out of, and the key must do nothing: in a search box the
- * reader's intent is to clear the input, and navigating away discarded the filters
- * they were typing.
+ * It means "one step out", which exists only on a detail — the routes that name a single
+ * record or a project's feature. On a destination, a browser or the landing page there is
+ * nothing to step out of, and the key must do nothing: in a search box the reader's intent
+ * is to clear the input, and navigating away discarded the filters they were typing.
  */
 export function escapeTarget(address: Address): Address | null {
   switch (address.route.name) {
@@ -247,9 +275,11 @@ export function routeFilters(address: Address): IssueQuery {
 }
 
 /**
- * The parent a detail returns to — Escape and the breadcrumb — or `null` at the
+ * The parent a record returns to — Escape and the breadcrumb — or `null` at the
  * landing destination.
  *
+ * A workflow and an iteration return to the browser they were opened from, which is
+ * nested under Runtime; the Runtime graph itself returns to the landing destination.
  * A project feature goes back to the project's default feature before leaving
  * the project, so leaving is always one step further out rather than one step
  * sideways.
@@ -261,7 +291,9 @@ export function parentOf(route: Route): Route | null {
     case "issue":
     case "workflow":
     case "iteration":
-      return { name: DETAIL_PARENT[route.name] };
+      return DETAIL_PARENT[route.name];
+    case "runtime":
+      return route.browser === null ? OVERVIEW : RUNTIME;
     case "project":
       return route.feature === DEFAULT_PROJECT_FEATURE
         ? { name: "projects" }

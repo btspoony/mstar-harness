@@ -475,6 +475,19 @@ a squeezed head set a two-glyph title as one glyph per line (measured: a 30.4px,
 - Breakpoints are inherited: a new component reuses these five constants or it is a
   review defect.
 
+## The shell's four destinations, and where the two lists live
+
+The primary chrome's navigation lists **four destinations** — Overview, Issues, Projects,
+Runtime (`prototype.html:808-812`, and the dsh full-page chrome at `:2302-2306`). Workflows
+and Iterations are no longer top-level entries: they are the two **browsers nested under
+Runtime**, the execution graph's own drilldowns. The nesting is address, not decoration — a
+workflow or iteration detail returns to the browser it was opened from, and that browser
+returns to the Runtime graph, so Back always steps out one level. The retired `#workflows`
+and `#iterations` hashes are not aliased: like every retired destination they are
+unrecognised input and land on Overview. The change is navigation only — the destination set
+moves, but the frame, tokens, density, responsive behaviour and light/dark do not, which is
+why `snapshot.json`'s scalars are unchanged.
+
 ## Focus is the prototype's plan board, not a stack of panels
 
 The session-focus screen follows the prototype's `session-focus-template`: a

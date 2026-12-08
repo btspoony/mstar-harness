@@ -5,7 +5,7 @@
  * Two defects live here rather than in `main.tsx`, because both are cheaper to pin
  * as data and behaviour than to re-derive by reading markup:
  *
- *  - The navigation entries are **copy**, from `shell.nav.*`. They were derived by
+ *  - The navigation entries are **copy**, from the dictionary. They were derived by
  *    capitalising the route id, which produced English labels in every locale —
  *    the same class of defect as an `aria-label` literal, since nothing paints the
  *    source of a label and so nothing went red when Chinese shipped.
@@ -16,12 +16,10 @@
  */
 import { issueQuery, type Copy, type IssueQuery } from "@mstar-harness/ui";
 
-import { LIST_DESTINATIONS, type Route } from "./route";
+import { PRIMARY_DESTINATIONS, RUNTIME, type Route } from "./route";
 
-/** The entries the navigation shows, Overview first: it is the landing
- * destination, and the four lists follow in their own order.
- */
-export const NAV_DESTINATIONS = ["overview", ...LIST_DESTINATIONS] as const;
+/** The entries the navigation shows: the four primary destinations, in product order. */
+export const NAV_DESTINATIONS = PRIMARY_DESTINATIONS;
 export type NavDestination = (typeof NAV_DESTINATIONS)[number];
 
 /**
@@ -43,10 +41,21 @@ export type ShellChrome = {
   openIssueCount: (n: number) => string;
 };
 
+/**
+ * One navigation label.
+ *
+ * `shell.nav` publishes the three list words; Runtime is the fourth destination and
+ * the dictionary already spells its title, so the screen's own title is its nav label
+ * rather than a second copy of the same word that could drift from it.
+ */
+function navLabel(copy: Copy, id: NavDestination): string {
+  return id === "runtime" ? copy.runtime.pageTitle : copy.shell.nav[id];
+}
+
 /** Every string the shell itself shows, read from one dictionary. */
 export function shellChrome(copy: Copy): ShellChrome {
   return {
-    navItems: NAV_DESTINATIONS.map((id) => ({ id, label: copy.shell.nav[id] })),
+    navItems: NAV_DESTINATIONS.map((id) => ({ id, label: navLabel(copy, id) })),
     skipLink: copy.shell.skipLink,
     footer: copy.shell.footer,
     storeRevision: copy.shell.storeRevision,
@@ -73,9 +82,8 @@ export function skipToMain(
 const NAV_ROUTE: Record<NavDestination, Route> = {
   overview: { name: "overview" },
   issues: { name: "issues" },
-  workflows: { name: "workflows" },
-  iterations: { name: "iterations" },
   projects: { name: "projects" },
+  runtime: RUNTIME,
 };
 
 /** The route one navigation entry addresses. */
@@ -83,7 +91,13 @@ export function navRoute(id: NavDestination): Route {
   return NAV_ROUTE[id];
 }
 
-/** The nav entry a route belongs to, or `null` for a destination-less route. */
+/**
+ * The nav entry a route belongs to, or `null` for a destination-less route.
+ *
+ * A workflow and an iteration are reached through the Runtime destination's browsers,
+ * so they light Runtime: the record is execution data, which is what that destination
+ * is about.
+ */
 export function navItemFor(route: Route | { name: string }): NavDestination | null {
   switch (route.name) {
     case "overview":
@@ -91,14 +105,12 @@ export function navItemFor(route: Route | { name: string }): NavDestination | nu
     case "issue":
       return "issues";
     case "workflow":
-      return "workflows";
     case "iteration":
-      return "iterations";
+    case "runtime":
+      return "runtime";
     case "project":
       return "projects";
     case "issues":
-    case "workflows":
-    case "iterations":
     case "projects":
       return route.name;
     default:

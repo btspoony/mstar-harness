@@ -8,18 +8,41 @@ import { describe, expect, test } from "bun:test";
 
 import { issueQuery, parseIssueQuery } from "@mstar-harness/ui";
 
-import { parentAddress, parentOf, parseRoute, routeFilters, routeHash } from "./route";
+import {
+  PRIMARY_DESTINATIONS,
+  RUNTIME_BROWSERS,
+  parentAddress,
+  parentOf,
+  parseRoute,
+  routeFilters,
+  routeHash,
+} from "./route";
 
 describe("every destination in the table", () => {
   test("#overview is the landing destination", () => {
     expect(parseRoute("#overview").route).toEqual({ name: "overview" });
   });
 
-  test("the four list destinations keep their plural segments", () => {
+  test("the four primary destinations are overview, issues, projects and runtime", () => {
     expect(parseRoute("#issues").route).toEqual({ name: "issues" });
-    expect(parseRoute("#workflows").route).toEqual({ name: "workflows" });
-    expect(parseRoute("#iterations").route).toEqual({ name: "iterations" });
     expect(parseRoute("#projects").route).toEqual({ name: "projects" });
+    expect(parseRoute("#runtime").route).toEqual({ name: "runtime", browser: null });
+    // The set is the exported one, so a destination added to the model without a
+    // parser case (or the reverse) fails here rather than in a rendered shell.
+    for (const name of PRIMARY_DESTINATIONS) {
+      expect(routeHash(parseRoute(`#${name}`).route)).toBe(`#${name}`);
+    }
+    expect(PRIMARY_DESTINATIONS).toEqual(["overview", "issues", "projects", "runtime"]);
+  });
+
+  test("the two list browsers are nested under Runtime, not destinations of their own", () => {
+    for (const browser of RUNTIME_BROWSERS) {
+      expect(parseRoute(`#runtime/${browser}`).route).toEqual({ name: "runtime", browser });
+      expect(routeHash(parseRoute(`#runtime/${browser}`).route)).toBe(`#runtime/${browser}`);
+    }
+    // A segment under Runtime that names no browser is the graph, the same answer
+    // a destination gives for a stray tail rather than a guessed route.
+    expect(parseRoute("#runtime/plans").route).toEqual({ name: "runtime", browser: null });
   });
 
   test("a retired destination's address is unrecognised input, not a route", () => {
@@ -70,6 +93,18 @@ describe("unknown input lands on the documented default", () => {
   });
 });
 
+describe("the retired top-level lists are removed, not aliased", () => {
+  test("their hashes are unrecognised input, like any other dead destination", () => {
+    // see packages/cli/web/route.test.ts - // The workflow and iteration lists moved under Runtime. An alias would keep
+    // a second address for one screen alive, so the retired hashes are simply
+    // absent from the model and land on the landing destination.
+    for (const hash of ["#workflows", "#iterations"]) {
+      expect(parseRoute(hash).route).toEqual({ name: "overview" });
+      expect(parseRoute(hash).route).toEqual(parseRoute("#not-a-route").route);
+    }
+  });
+});
+
 describe("#roadmap is removed, not aliased", () => {
   test("it resolves to the landing destination", () => {
     // see packages/cli/web/route.test.ts - // The roadmap domain is retired. A compatibility alias would keep a dead
@@ -80,8 +115,11 @@ describe("#roadmap is removed, not aliased", () => {
   test("no route in the model can produce a roadmap destination", () => {
     // A stronger statement than the one above: the union has no such member, so
     // round-tripping every reachable destination never emits a bare `#roadmap`.
-    for (const hash of ["#overview", "#issues", "#workflows", "#iterations", "#projects", "#issue/I-1"]) {
+    for (const hash of ["#overview", "#issues", "#runtime", "#runtime/workflows", "#runtime/iterations", "#projects", "#issue/I-1"]) {
       expect(routeHash(parseRoute(hash).route)).not.toBe("#roadmap");
+      // The retired top-level lists are not emitted by any route either.
+      expect(routeHash(parseRoute(hash).route)).not.toBe("#workflows");
+      expect(routeHash(parseRoute(hash).route)).not.toBe("#iterations");
     }
     // see packages/cli/web/route.test.ts - // A project page's default feature is a different, nested address and must
     // not be confused with the removed destination.
@@ -127,8 +165,16 @@ describe("the query string is the filters' home", () => {
 describe("parents, for Escape and the breadcrumb", () => {
   test("a detail returns to its list", () => {
     expect(parentOf({ name: "issue", id: "I-1" })).toEqual({ name: "issues" });
-    expect(parentOf({ name: "workflow", id: "w" })).toEqual({ name: "workflows" });
-    expect(parentOf({ name: "iteration", id: "i" })).toEqual({ name: "iterations" });
+    // The workflow and iteration lists live under Runtime, so a record returns to
+    // the browser that listed its kind rather than to a retired top-level list.
+    expect(parentOf({ name: "workflow", id: "w" })).toEqual({ name: "runtime", browser: "workflows" });
+    expect(parentOf({ name: "iteration", id: "i" })).toEqual({ name: "runtime", browser: "iterations" });
+  });
+
+  test("a browser returns to the Runtime graph, which is one step from the landing destination", () => {
+    expect(parentOf({ name: "runtime", browser: "workflows" })).toEqual({ name: "runtime", browser: null });
+    expect(parentOf({ name: "runtime", browser: "iterations" })).toEqual({ name: "runtime", browser: null });
+    expect(parentOf({ name: "runtime", browser: null })).toEqual({ name: "overview" });
   });
 
   test("a project feature returns to the project's default feature, then to the list", () => {
