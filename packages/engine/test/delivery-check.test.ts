@@ -601,6 +601,15 @@ describe("deliveryTreeCheck", () => {
       expect(inspectStatus).toBeLessThan(remove);
       expect(inspectCommits).toBeLessThan(remove);
       expect(durableRef).toBeLessThan(remove);
+      // A branch or tag preserves commits only; modified and untracked files need
+      // their own preservation step before the suggested removal runs.
+      const preserveWorktree = cleanup.fix.indexOf("preserves commits only");
+      expect(preserveWorktree).toBeGreaterThanOrEqual(0);
+      expect(preserveWorktree).toBeLessThan(remove);
+      expect(cleanup.fix).toContain("add -A");
+      const status = /git -C '[^']+' status --porcelain/.exec(cleanup.fix)?.[0];
+      expect(status).toBeDefined();
+      expect(execFileSync("sh", ["-c", status!], { encoding: "utf8" })).toContain("kept.txt");
       expect(cleanup.fix).toContain("worktree list --porcelain");
       expect(cleanup.fix).toContain("worktree prune");
       expect(cleanup.fix).toContain("both were preserved");
