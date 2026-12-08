@@ -5,7 +5,7 @@
  * Execution state is disposable: this build creates one version-1 base schema
  * with no document catalog, and a store written by an earlier generation is
  * refused as `store.schema-unsupported` rather than upgraded. Run with
- * `bun test packages/engine/src/store-db-schema-reset.test.ts`.
+ * `bun test packages/engine/src/kernel/store-db-schema-reset.test.ts`.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";

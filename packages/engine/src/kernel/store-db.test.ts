@@ -1,6 +1,6 @@
 /**
  * store-db.test.ts - proof for the issue-store runtime boundary.
- * Run with `bun test packages/engine/src/store-db.test.ts`.
+ * Run with `bun test packages/engine/src/kernel/store-db.test.ts`.
  *
  * The suite below runs against the REAL store-db.ts implementation and the
  * REAL node:sqlite driver: in-process under the Bun test runner, and - for the

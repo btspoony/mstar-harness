@@ -8,7 +8,7 @@
  * observation that predates the snapshot contract refuses the read instead of
  * serving it as current until a re-observe replaces it.
  *
- * Run with `bun test packages/engine/src/remote-read-identity.test.ts`.
+ * Run with `bun test packages/engine/src/domains/collaboration/remote-read-identity.test.ts`.
  */
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

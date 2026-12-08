@@ -94,7 +94,7 @@ const PREPARE_ONLY_HELP: Readonly<Record<string, string>> = {
 class PlanInputError extends Error {}
 
 // The row statuses a plan admits are the engine's own progress set.
-// see packages/engine/src/coordination-write.ts
+// see packages/engine/src/domains/workflow/coordination-transitions.ts
 function rowNext(workflowId: string, planId: string, status: unknown, delivery: boolean): string[][] | undefined {
   const address = ["mstar", "plan"];
   switch (status) {
@@ -131,7 +131,7 @@ function scopeOf(call: Call): NavigationScope {
   };
 }
 
-// see packages/engine/src/coordination-write.ts (PROGRESS_TRANSITIONS: the receipt's own row decides the verb)
+// see packages/engine/src/domains/workflow/coordination-transitions.ts (PROGRESS_TRANSITIONS: the receipt's own row decides the verb)
 function planOkNext(id: string, data: unknown, call: Call): string[][] | undefined {
   const view = (data as { data?: { workflowId?: unknown; workflow?: { id?: unknown }; plan?: { id?: unknown; status?: unknown }; deliveryRoute?: unknown } } | null)?.data;
   if (view === undefined) return undefined;

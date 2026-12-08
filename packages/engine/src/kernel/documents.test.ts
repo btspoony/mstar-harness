@@ -4,7 +4,7 @@
  * The suite runs against the real module, the real path resolvers and real Git
  * checkouts in per-test temporary workspaces. No store, no mock filesystem.
  *
- * Run with `bun test packages/engine/src/documents.test.ts`.
+ * Run with `bun test packages/engine/src/kernel/documents.test.ts`.
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";

@@ -23,7 +23,7 @@
  * - Terminal invariants: terminal set = `completed|failed|stopped` ⇒
  *   `ended_at` is present and `integration_merge_lease` is absent.
  * - Integration-mutex shape delegation: `validateIntegrationMergeLease`
- *   (`packages/engine/src/workflow.ts`).
+ *   (`packages/engine/src/domains/workflow/workflow.ts`).
  * - `WORKFLOW_SNAPSHOT_FILE = "snapshot.json"` names the legacy document.
  */
 import { afterEach, describe, expect, test } from "bun:test";

@@ -2,7 +2,7 @@ import type { Severity } from "../../../kernel/core.js";
 /**
  * field-mapping.test.ts -- the ONE correspondence between local issue fields
  * and Linear's, used by import and push through two directional function sets.
- * Run with `bun test packages/engine/src/issue-sync/field-mapping.test.ts`.
+ * Run with `bun test packages/engine/src/domains/issue/issue-sync/field-mapping.test.ts`.
  */
 import { describe, expect, test } from "bun:test";
 import { ISSUE_DISPOSITIONS, type Disposition } from "../../../kernel/contracts.js";

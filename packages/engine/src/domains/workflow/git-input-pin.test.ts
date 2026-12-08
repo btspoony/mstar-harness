@@ -6,7 +6,7 @@
  * actually stored. Checks are relational (pins differ / replay identical), so
  * no expected digest is computed or hard-coded here.
  *
- * Run with `bun test packages/engine/src/git-input-pin.test.ts`.
+ * Run with `bun test packages/engine/src/domains/workflow/git-input-pin.test.ts`.
  */
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
