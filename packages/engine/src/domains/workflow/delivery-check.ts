@@ -516,24 +516,30 @@ async function runDeliveryTreeCheck(input: DeliveryTreeInput, opts: DeliveryTree
         signal?.aborted && !outcome.some((item) => item.code === "worktree.delivery.cancelled") ? [...outcome, cancelled()] : outcome,
       );
     }
-    rmSync(temp, { recursive: true, force: true });
-    if (signal?.aborted) {
-      if (addAttempted && !registrationKnown) {
+    // An unproven registration keeps both directories: deleting the temp parent
+    // would strand a Git registration without its checkout.
+    // see packages/engine/src/domains/workflow/delivery-check.ts (deliveryTreeCheck)
+    if (addAttempted && !registrationKnown) {
+      const preserved = existsSync(checkout)
+        ? `Delete ${shellQuote(checkout)} and ${shellQuote(temp)} yourself once nothing in them is needed; both were preserved.`
+        : `Delete ${shellQuote(temp)} yourself once nothing in it is needed; it was preserved.`;
+      const recovery = `Inspect git -C ${shellQuote(repo)} worktree list --porcelain. If ${shellQuote(checkout)} is registered, remove it with git -C ${shellQuote(repo)} worktree remove --force ${shellQuote(checkout)}; otherwise run git -C ${shellQuote(repo)} worktree prune. ${preserved} Then rerun.`;
+      const detail = registrationDetail === "" ? "" : `: ${registrationDetail}`;
+      if (signal?.aborted) {
         throw new DeliveryCleanupUnknownCancelled(
-          `The final-tree check was cancelled and temporary checkout ${checkout} under ${root} may still be registered because the registration probe failed${registrationDetail === "" ? "" : `: ${registrationDetail}`}.`,
-          `Inspect git -C ${shellQuote(repo)} worktree list --porcelain. If ${shellQuote(checkout)} is registered, remove it with git -C ${shellQuote(repo)} worktree remove --force ${shellQuote(checkout)}; otherwise run git -C ${shellQuote(repo)} worktree prune. Delete ${shellQuote(temp)} if it remains, then rerun.`,
+          `The final-tree check was cancelled and temporary checkout ${checkout} under ${root} may still be registered because the registration probe failed${detail}; the registration is unproven, so no directory was deleted`,
+          recovery,
           outcome,
         );
       }
-      throw new DeliveryCleanupCancelled(outcome);
-    }
-    if (addAttempted && !registrationKnown) {
       throw new DeliveryCleanupError(
-        `cannot determine whether temporary checkout ${checkout} under ${root} is still registered${registrationDetail === "" ? "" : `: ${registrationDetail}`}`,
-        `Inspect git -C ${shellQuote(repo)} worktree list --porcelain. If ${shellQuote(checkout)} is registered, remove it with git -C ${shellQuote(repo)} worktree remove --force ${shellQuote(checkout)}; otherwise run git -C ${shellQuote(repo)} worktree prune. Delete ${shellQuote(temp)} if it remains, then rerun.`,
+        `cannot determine whether temporary checkout ${checkout} under ${root} is still registered${detail}; the registration is unproven, so no directory was deleted`,
+        recovery,
         outcome,
       );
     }
+    rmSync(temp, { recursive: true, force: true });
+    if (signal?.aborted) throw new DeliveryCleanupCancelled(outcome);
     }
   }
 }

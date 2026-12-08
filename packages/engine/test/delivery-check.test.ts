@@ -554,11 +554,19 @@ describe("deliveryTreeCheck", () => {
       const result = await deliveryTreeCheck(input(repo, "true"), { gitPath });
       expect(result.ok).toBe(false);
       expect(result.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cleanup-failed"]);
-      expect(result.violations[0]?.message).toContain("cannot determine whether temporary checkout");
-      expect(result.violations[0]?.fix).toContain("worktree list --porcelain");
-      expect(result.violations[0]?.fix).toContain("worktree remove --force");
-      expect(result.violations[0]?.fix).toContain("worktree prune");
+      const cleanup = result.violations[0]!;
+      expect(cleanup.message).toContain("cannot determine whether temporary checkout");
+      const checkout = /temporary checkout (\S+) under/.exec(cleanup.message)?.[1];
+      expect(checkout).toBeDefined();
+      expect(existsSync(checkout!)).toBe(true);
+      expect(worktreeCount(repo)).toBe(2);
       expect(existsSync(marker)).toBe(false);
+      expect(cleanup.fix).toContain("worktree list --porcelain");
+      expect(cleanup.fix).toContain("worktree remove --force");
+      expect(cleanup.fix).toContain("worktree prune");
+      expect(cleanup.fix).toContain("both were preserved");
+      forceCleanup(repo, checkout!);
+      expect(worktreeCount(repo)).toBe(1);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -628,8 +636,15 @@ describe("deliveryTreeCheck", () => {
       expect(result?.violations.map((entry) => entry.code)).toEqual(["worktree.delivery.cancelled", "worktree.delivery.cleanup-failed"]);
       const cleanup = result?.violations[1];
       expect(cleanup?.message).toContain("may still be registered");
+      const checkout = /temporary checkout (\S+) under/.exec(cleanup?.message ?? "")?.[1];
+      expect(checkout).toBeDefined();
+      expect(existsSync(checkout!)).toBe(true);
+      expect(worktreeCount(repo)).toBe(2);
       expect(cleanup?.fix).toContain("worktree list --porcelain");
       expect(cleanup?.fix).toContain("worktree prune");
+      expect(cleanup?.fix).toContain("both were preserved");
+      forceCleanup(repo, checkout!);
+      expect(worktreeCount(repo)).toBe(1);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
