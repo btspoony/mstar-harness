@@ -35,7 +35,7 @@ Root-discovery helpers (`resolveScaffoldDirs`) used to consult `MSTAR_HARNESS_DI
 
 ## Test the production assembly, and mutate to prove the regression
 
-The defects survived earlier waves because tests called `registerMcpCommands`/helpers directly. Drive `createMcpServer(createContextResolver({ harnessRoot }), getCommandDefinitions())` (the real wrapper chain; import the full catalogue from `@mstar-harness/commands`), use two roots that each own a `.mstar`, and assert product results plus untouched bytes in the non-target root. For each regression, temporarily restore the old behavior (mutation) and confirm exactly the new cases fail; a regression that has never been red proves nothing.
+The defects survived earlier waves because tests called `registerMcpCommands`/helpers directly. Drive `createMcpServer(createContextResolver(), getCommandDefinitions())` (the real wrapper chain; import the full catalogue from `@mstar-harness/commands`). The resolver takes no root: each admitted call selects its fixed control root through `call.harness`, which must be absolute and equal that root. Use two roots that each own a `.mstar`, address them with the per-call selector, and assert product results plus untouched bytes in the non-target root. For each regression, temporarily restore the old behavior (mutation) and confirm exactly the new cases fail; a regression that has never been red proves nothing.
 
 ## Release archives are immutable history
 
