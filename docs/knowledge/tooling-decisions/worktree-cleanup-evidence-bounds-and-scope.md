@@ -1,7 +1,7 @@
 ---
 module: mstar worktree cleanup — evidence probing bounds and candidate scope (packages/commands/src/families/process.ts probe + packages/engine/src/cleanup.ts planner)
 date: 2026-09-17
-last_updated: 2026-11-09
+last_updated: 2026-12-09
 problem_type: tooling_decision
 category: tooling-decisions
 severity: medium
@@ -38,6 +38,12 @@ The pre-change probe resolved evidence the expensive way: for every remote ref i
 4. **Prune, then batch, then attest per candidate.** Per resolved base: one positive sweep (`git for-each-ref --merged <oid>`) attests reachability; the residual pairs are answered by one negative sweep (`--no-merged <oid>`). Decide **every candidate from its own ref incarnation** — present as `refs/remotes/origin/<branch>` with the exact inventory tip in the positive sweep ⇒ `true`; else that way in the negative sweep ⇒ `false`; else no row. Do **not** memoize the graph answer across candidates or ref names: a cache keyed on `(tipOid, baseOid)` answers the same reachability question but skips the ref attestation, so two refs sharing a tip inherit each other's verdict and a branch whose ref moved can receive positive evidence — an external review caught exactly that as a delete-an-unmerged-branch path. The sweeps are already per resolved base, so per-candidate map lookups cost nothing extra.
 5. **A failed sweep is indeterminate, never negative.** `ancestor: false` requires an explicit successful `--no-merged` attestation; partial stdout from a failed process is unusable; no per-pair fallback that reintroduces the quadratic path.
 6. **Bound the notes by candidates + bases.** Default output carries one aggregated line per candidate (separating `not-an-ancestor` from `indeterminate`); per-pair detail lives behind `--verbose`, which adds diagnostics only — no extra Git work, no decision change.
+
+**Bind each destructive proof to the inventory its authorizing plan read.**
+
+- A cleanup invocation's first inventory is candidate-discovery context, not the authority for a later removal. Each destructive wave re-plans immediately before deletion; pass that recursion's own inventory into the identity guard and compare it with the immediately preceding live probe. An invocation-to-plan move is legitimate and must not be refused, while a plan-to-probe move still refuses with the tuple the plan observed.
+- Deferral and branch-deletion checkout selection use the same wave inventory. A checkout that switches onto a merge-evidence base before the opening plan must remain available until dependent branch deletion finishes; classifying it from the invocation's earlier branch can delete the only checkout from which `git branch -d` can prove the merge.
+- Every detached non-main checkout needs surviving-ref reachability, not only recorded delivery/operation paths. A stable plan/live tuple proves consistency, not that the commit survives removal. Prove containment outside refs planned for deletion; otherwise retain the checkout and name the ref-publication recovery.
 
 **Keep candidate scoping and ownership separate.**
 
