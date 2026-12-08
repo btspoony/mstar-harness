@@ -2125,6 +2125,26 @@ describe("workflow.evidence — the published iteration close-delta payload", ()
     }).success).toBe(true);
     expect(payload.safeParse({ delivery_close: { base_sha: "a", result_sha: "b".repeat(40), layer_ref: "x" } }).success).toBe(false);
   });
+
+  test("accepts either recorded merge form and refuses a mixed, empty or short record", () => {
+    const payload = getWorkflowCommandDefinitions()
+      .find(({ id }) => id === "workflow.evidence")
+      ?.payloads?.delivery?.schema;
+    if (payload === undefined) throw new Error("workflow.evidence publishes no delivery payload schema");
+    const first = "a".repeat(40);
+    const last = "b".repeat(40);
+    // see packages/cli/AGENTS.md (self-describing payloads) — one landing, or several in landing
+    // order, is buildable from the published schema alone.
+    expect(payload.safeParse({ merge: { commit: first } }).success).toBe(true);
+    expect(payload.safeParse({ merge: { commits: [first] } }).success).toBe(true);
+    expect(payload.safeParse({ merge: { commits: [first, last] } }).success).toBe(true);
+    // see packages/engine/src/domains/workflow/workflow.ts (deliveryEvidenceViolations) — one shape per
+    // delivery, at least one landing, full object ids only.
+    expect(payload.safeParse({ merge: { commit: first, commits: [last] } }).success).toBe(false);
+    expect(payload.safeParse({ merge: { commits: [] } }).success).toBe(false);
+    expect(payload.safeParse({ merge: { commits: [first.slice(0, 12)] } }).success).toBe(false);
+    expect(payload.safeParse({ merge: {} }).success).toBe(false);
+  });
 });
 
 describe("workflow checkout — the operation-checkout record", () => {

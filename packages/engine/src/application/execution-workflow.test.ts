@@ -974,6 +974,49 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
     );
     expect(emptyMerge.code).toBe("coordination.invalid-input");
     expect(JSON.stringify(emptyMerge.details)).toContain("merge must record its commit");
+
+    // see packages/engine/src/domains/workflow/workflow.ts (deliveryEvidenceViolations) — several landings record in order.
+    const delivered = headOf(fixture.planPath);
+    const many = await workflowMutation(fixture, "op-delivery-commits", {
+      kind: "delivery",
+      delivery: { merge: { commits: [delivered, delivered] } },
+    });
+    const manyDelivery = (many.data.workflows[0]!.state as unknown as Record<string, unknown>).delivery;
+    expect(manyDelivery).toMatchObject({ merge: { commits: [delivered, delivered] } });
+    expect(JSON.stringify(manyDelivery)).not.toContain('"commit":');
+
+    // see packages/engine/src/domains/workflow/workflow.ts (deliveryEvidenceViolations) — one landing shape per delivery.
+    const bothForms = await refusalOf(() =>
+      workflowMutation(fixture, "op-delivery-both-forms", {
+        kind: "delivery",
+        delivery: { merge: { commit: delivered, commits: [delivered] } } as never,
+      }),
+    );
+    expect(bothForms.code).toBe("coordination.invalid-input");
+    expect(JSON.stringify(bothForms.details)).toContain("not both");
+
+    // see packages/engine/src/domains/workflow/workflow.ts (deliveryEvidenceViolations) — an empty list records no landing.
+    const emptyList = await refusalOf(() =>
+      workflowMutation(fixture, "op-delivery-empty-list", {
+        kind: "delivery",
+        delivery: { merge: { commits: [] } } as never,
+      }),
+    );
+    expect(emptyList.code).toBe("coordination.invalid-input");
+    expect(JSON.stringify(emptyList.details)).toContain("at least one commit");
+
+    // see packages/cli/AGENTS.md (aggregated validation) — one response names every bad entry, so a
+    // caller fixing a mistyped list is never sent back for them one refusal at a time.
+    const badEntries = await refusalOf(() =>
+      workflowMutation(fixture, "op-delivery-bad-entries", {
+        kind: "delivery",
+        delivery: { merge: { commits: ["not-a-commit", delivered.slice(0, 12)] } } as never,
+      }),
+    );
+    expect(badEntries.code).toBe("coordination.invalid-input");
+    const badStated = JSON.stringify(badEntries.details);
+    expect(badStated).toContain("merge.commits[0] must be a full lowercase");
+    expect(badStated).toContain("merge.commits[1] must be a full lowercase");
   });
 
   test("a terminal close refuses an unfinished row, incomplete evidence and outstanding ownership", async () => {
@@ -1034,6 +1077,30 @@ function commitMain(fixture: Fixture, message: string): string {
   runGit(["add", "-A"], fixture.repoRoot);
   runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", message], fixture.repoRoot);
   return headOf(fixture.repoRoot);
+}
+
+/** see packages/engine/src/domains/workflow/coordination.ts (deliveryMergeViolations) — one provider squash, as its full id. */
+function squashIntoMain(fixture: Fixture, message: string): string {
+  runGit(["merge", "--squash", "-q", SOURCE_BRANCH], fixture.repoRoot);
+  runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", message], fixture.repoRoot);
+  return headOf(fixture.repoRoot);
+}
+
+/**
+ * see packages/engine/src/domains/workflow/coordination.ts (deliveryMergeViolations): the two-squash
+ * delivery — a reviewed slice lands as one squash, the delivery branch continues FROM that
+ * landed state (a fix-forward commit), and the fix lands as a second squash on the same
+ * branch, so no single commit carries the whole delivery diff and only the pair proves it.
+ */
+function landTwoSquashes(fixture: Fixture): { first: string; last: string } {
+  commitDelivery(fixture, "the reviewed slice");
+  const first = squashIntoMain(fixture, "land the reviewed slice");
+  // see packages/engine/src/domains/workflow/coordination.ts (deliveryMergeViolations) — updating FROM the
+  // landed state is what keeps the second squash a delta, the way a provider's "update branch" does.
+  runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "-m", "update from the target", "main"], fixture.planPath);
+  commitDelivery(fixture, "the fix-forward slice");
+  const last = squashIntoMain(fixture, "land the fix-forward slice");
+  return { first, last };
 }
 
 /** Record each plan row's checkout, the way `mstar plan prepare` writes it. */
@@ -1259,6 +1326,143 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
       kind: "lifecycle",
       status: "completed",
       reason: "the squash was verified",
+    });
+    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+  });
+
+  test("a recorded aggregate proves the two-squash delivery through its last landing", async () => {
+    const fixture = await workflowFixture("merge-recorded-aggregate");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    await workflowMutation(fixture, "op-aggregate-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
+    const { first, last } = landTwoSquashes(fixture);
+    expect(last).not.toBe(first);
+    // see packages/engine/src/domains/workflow/coordination.ts (deliveryMergeViolations) — the tip stays on
+    // the branch, so reachability proves nothing here and the recorded commits carry the proof.
+    expect(gitStatus(["merge-base", "--is-ancestor", headOf(fixture.planPath), "main"], fixture.repoRoot)).not.toBe(0);
+    expect(gitStatus(["merge-base", "--is-ancestor", last, "main"], fixture.repoRoot)).toBe(0);
+
+    // see packages/engine/src/domains/workflow/coordination.ts (deliveryMergeViolations) — the single-commit
+    // form compares ONE squash against the whole delivery diff, so the first landing differs.
+    await workflowMutation(fixture, "op-aggregate-single", { kind: "delivery", delivery: { merge: { commit: first } } });
+    const single = await refusalOf(() =>
+      workflowMutation(fixture, "op-aggregate-single-close", { kind: "lifecycle", status: "completed", reason: "done" }),
+    );
+    expect(single.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
+    expect(JSON.stringify(single.details)).toContain("carries different content");
+
+    // see packages/engine/src/domains/workflow/coordination.ts (deliveryMergeViolations) — both landings, in order.
+    await workflowMutation(fixture, "op-aggregate-commits", { kind: "delivery", delivery: { merge: { commits: [first, last] } } });
+    const closed = await workflowMutation(fixture, "op-aggregate-close", {
+      kind: "lifecycle",
+      status: "completed",
+      reason: "both landings were verified",
+    });
+    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+  });
+
+  test("a recorded aggregate that stops before the last landing proves only part of the delivery", async () => {
+    const fixture = await workflowFixture("merge-aggregate-partial");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    await workflowMutation(fixture, "op-partial-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
+    const { first } = landTwoSquashes(fixture);
+    // see packages/engine/src/domains/workflow/coordination.ts (deliveryMergeViolations) — a list is not a
+    // bag of proofs: its LAST entry must carry every path the delivery changed.
+    await workflowMutation(fixture, "op-partial-commits", { kind: "delivery", delivery: { merge: { commits: [first] } } });
+    const before = await workflowFootprint(fixture.context);
+    const refused = await refusalOf(() =>
+      workflowMutation(fixture, "op-partial-close", { kind: "lifecycle", status: "completed", reason: "done" }),
+    );
+    expect(refused.code).toBe("coordination.invalid-transition");
+    expect(refused.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
+    const stated = JSON.stringify(refused.details);
+    // see packages/engine/src/domains/workflow/coordination.ts (deliveryMergeViolations) — the cause names the
+    // commit it read, the paths it lacks, and the fix.
+    expect(stated).toContain(`the last recorded delivery.merge.commits[0] ${first}`);
+    expect(stated).toContain("does not carry the delivery's changed paths");
+    expect(stated).toContain("delivery.txt");
+    expect(stated).toContain("in landing order");
+    expect(stated).toContain("mstar workflow evidence");
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+  });
+
+  test("unrelated recorded commits prove nothing, however many are recorded", async () => {
+    const fixture = await workflowFixture("merge-aggregate-unrelated");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    await workflowMutation(fixture, "op-unrelated-set-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
+    commitDelivery(fixture, "work the target never received");
+    const firstTargetSide = commitMain(fixture, "target-side work");
+    const secondTargetSide = commitMain(fixture, "more target-side work");
+    // see packages/engine/src/domains/workflow/coordination.ts (deliveryMergeViolations) — both entries landed
+    // in the target, but neither carries the paths the delivery changed, so the set associates with nothing.
+    await workflowMutation(fixture, "op-unrelated-set", {
+      kind: "delivery",
+      delivery: { merge: { commits: [firstTargetSide, secondTargetSide] } },
+    });
+    const refused = await refusalOf(() =>
+      workflowMutation(fixture, "op-unrelated-set-close", { kind: "lifecycle", status: "completed", reason: "done" }),
+    );
+    expect(refused.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
+    const stated = JSON.stringify(refused.details);
+    expect(stated).toContain(`the last recorded delivery.merge.commits[1] ${secondTargetSide}`);
+    expect(stated).toContain("delivery.txt");
+  });
+
+  test("a recorded aggregate names every entry that is missing or never landed, in one refusal", async () => {
+    const fixture = await workflowFixture("merge-aggregate-unlanded");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    await workflowMutation(fixture, "op-unlanded-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
+    const unmerged = commitDelivery(fixture, "work the target never received");
+    const absent = "0".repeat(40);
+    await workflowMutation(fixture, "op-unlanded-commits", {
+      kind: "delivery",
+      delivery: { merge: { commits: [absent, unmerged] } },
+    });
+    const before = await workflowFootprint(fixture.context);
+    const refused = await refusalOf(() =>
+      workflowMutation(fixture, "op-unlanded-close", { kind: "lifecycle", status: "completed", reason: "done" }),
+    );
+    expect(refused.code).toBe("coordination.invalid-transition");
+    expect(refused.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
+    const stated = JSON.stringify(refused.details);
+    // see packages/engine/src/domains/workflow/coordination.ts (deliveryMergeViolations) — each entry keeps its
+    // own cause: absent from the checkout, or present but outside the target.
+    expect(stated).toContain(`records delivery.merge.commits[0] ${absent}, which is not a commit in the plan checkout`);
+    expect(stated).toContain(`delivery.merge.commits[1] ${unmerged} is not contained in main`);
+    expect(stated).toContain("mstar workflow evidence");
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+  });
+
+  test("a recorded aggregate with no delivery ref refuses and names the ref to restore", async () => {
+    const fixture = await workflowFixture("merge-aggregate-no-ref");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    await workflowMutation(fixture, "op-no-ref-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
+    const { first, last } = landTwoSquashes(fixture);
+    // see packages/engine/src/domains/workflow/coordination.ts (deliveryMergeViolations) — the recorded
+    // checkout is a target-only clone: the provider commits are there, but the delivery branch has no ref.
+    const targetOnly = realpathSync(mkdtempSync(join(ROOT, "merge-no-ref-clone-")));
+    runGit(["clone", "-q", "--single-branch", "--branch", "main", fixture.repoRoot, targetOnly], ROOT);
+    plantWorktreePaths(fixture.context, { [PLAN_ID]: targetOnly });
+    await workflowMutation(fixture, "op-no-ref-commits", { kind: "delivery", delivery: { merge: { commits: [first, last] } } });
+    const refused = await refusalOf(() =>
+      workflowMutation(fixture, "op-no-ref-close", { kind: "lifecycle", status: "completed", reason: "done" }),
+    );
+    expect(refused.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
+    const stated = JSON.stringify(refused.details);
+    expect(stated).toContain(`${SOURCE_BRANCH} has no ref in ${targetOnly}`);
+    expect(stated).toContain(`restore or fetch refs/heads/${SOURCE_BRANCH}`);
+  });
+
+  test("one recorded commit in the several form proves the same single landing", async () => {
+    const fixture = await workflowFixture("merge-aggregate-single-entry");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    await workflowMutation(fixture, "op-single-entry-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
+    commitDelivery(fixture, "the whole delivery in one commit");
+    const squash = squashIntoMain(fixture, "squash the delivery");
+    await workflowMutation(fixture, "op-single-entry-commits", { kind: "delivery", delivery: { merge: { commits: [squash] } } });
+    const closed = await workflowMutation(fixture, "op-single-entry-close", {
+      kind: "lifecycle",
+      status: "completed",
+      reason: "the single landing was verified",
     });
     expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
   });

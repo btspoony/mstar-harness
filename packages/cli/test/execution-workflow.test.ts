@@ -1209,13 +1209,19 @@ describe("mstar workflow \u2014 published payload contracts", () => {
 
     const delivery = descriptorOf("workflow.evidence").payloadSchemas.delivery as Record<string, any>;
     const members = JSON.stringify(delivery.anyOf);
-    // §4d the PR identity is the registered anchors, so no `pr` member exists;
-    // §4f `merge` carries only the optional provider commit; a report-only
-    // workflow records no delivery evidence, so no `completion` member exists.
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4d/§4f — the PR identity is the
+    // registered anchors (no `pr` member), `merge` carries the optional provider commit(s), and a
+    // report-only workflow records no delivery evidence (no `completion` member).
     for (const member of ["compound", "merge"]) expect(members).toContain(`"${member}"`);
     expect(members).not.toContain('"pr"');
     expect(members).not.toContain('"completion"');
     expect(members).toContain('"commit"');
+    // see packages/cli/AGENTS.md (self-describing payloads) — both landing spellings are published and
+    // the help names them, so a caller builds the several-squash payload from the CLI alone.
+    expect(members).toContain('"commits"');
+    const evidenceHelp = readOnly(["workflow", "evidence", "--help"]).stdout.replace(/\s+/g, " ");
+    expect(evidenceHelp).toContain("commits");
+    expect(evidenceHelp).toContain("landing order");
   });
 
   test("the published document shape refuses an out-of-set plan_parallelism instead of recording it", async () => {

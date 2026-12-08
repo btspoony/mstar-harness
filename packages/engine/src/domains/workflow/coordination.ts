@@ -807,7 +807,13 @@ function deliveryRef(cwd: string, branch: string, remoteFirst: boolean): string 
  * 4. otherwise a recorded `delivery.merge.commit` proves a squash when it exists
  *    as a commit, is an ancestor of the target, AND carries the delivery's own
  *    diff: `git patch-id --stable` of `<commit>^..<commit>` equals that of
- *    `fork..tip` (`fork` = `git merge-base <target> <tip>`).
+ *    `fork..tip` (`fork` = `git merge-base <target> <tip>`);
+ * 5. otherwise a recorded `delivery.merge.commits` list proves the delivery when
+ *    every listed commit exists and is an ancestor of the target, and the LAST
+ *    one carries the delivery's changed paths: for every path
+ *    `git diff --name-only <fork> <tip>` names, that commit's content equals the
+ *    tip's. Several landings are an aggregate no single patch id shows, so the
+ *    paths are compared instead; paths the delivery never changed prove nothing.
  *
  * Reachability alone is NOT proof. The fork point of an unmerged delivery is an
  * ancestor of the target too, so "some ancestor was recorded" is exactly the
@@ -930,7 +936,7 @@ function deliveryMergeViolations(snapshot: WorkflowSnapshot): ValidationResult[]
   // once so every message and ref composition reads the short name.
   const deliveryBranch = shortBranchName(deliveryBranchOf(branch) as string);
   const targetBranch = shortBranchName(branch.target as string);
-  const record = `record the provider merge/squash commit with 'mstar workflow evidence --workflow ${workflowId} --file <absolute-json>' using {"merge":{"commit":"<full commit id>"}}`;
+  const record = `record the provider merge/squash commit with 'mstar workflow evidence --workflow ${workflowId} --file <absolute-json>' using {"merge":{"commit":"<full commit id>"}}, or {"merge":{"commits":["<first squash>","<last squash>"]}} in landing order when the delivery landed as several squashes`;
   const base = deliveryCheckoutOf(snapshot, workflowId, deliveryBranch, targetBranch, {
     record,
     checkout: "plan checkout",
@@ -942,10 +948,11 @@ function deliveryMergeViolations(snapshot: WorkflowSnapshot): ValidationResult[]
   const tip = deliveryRef(checkout, deliveryBranch, false);
   if (tip !== undefined && gitIsAncestor(checkout, tip, target)) return [];
 
-  const recordedCommit = isPlainObject(snapshot.delivery) && isPlainObject(snapshot.delivery.merge)
-    ? snapshot.delivery.merge.commit
+  const recordedMerge = isPlainObject(snapshot.delivery) && isPlainObject(snapshot.delivery.merge) ? snapshot.delivery.merge : undefined;
+  const recordedCommit = isNonEmptyString(recordedMerge?.commit) ? recordedMerge.commit : undefined;
+  const recordedCommits = Array.isArray(recordedMerge?.commits)
+    ? recordedMerge.commits.filter((commit): commit is string => isNonEmptyString(commit))
     : undefined;
-  const mergeCommit = isNonEmptyString(recordedCommit) ? recordedCommit : undefined;
   // see docs/specs/architecture/store-authority.md - The delivery's own diff is what any association is measured against, so a
   // delivery branch with no surviving ref leaves nothing to associate.
   const fork = tip === undefined ? undefined : gitRead(checkout, ["merge-base", target, tip]);
@@ -982,30 +989,74 @@ function deliveryMergeViolations(snapshot: WorkflowSnapshot): ValidationResult[]
     }
   }
 
-  // see docs/specs/architecture/store-authority.md - A recorded squash commit proves the delivery only by carrying its content.
-  if (mergeCommit === undefined) {
+  // see docs/specs/architecture/store-authority.md - A recorded squash proves the delivery only by carrying its content.
+  if (recordedCommit === undefined && recordedCommits === undefined) {
     unproven.push("no delivery.merge.commit is recorded");
-  } else if (!gitObjectExists(checkout, mergeCommit)) {
-    unproven.push(`the workflow records delivery.merge.commit ${mergeCommit}, which is not a commit in the plan checkout ${checkout}`);
-  } else if (!gitIsAncestor(checkout, mergeCommit, target)) {
-    unproven.push(`the recorded delivery.merge.commit ${mergeCommit} is not contained in ${targetBranch} (${target})`);
-  } else if (tip === undefined || fork === undefined || deliveryPatch === undefined) {
-    unproven.push(
-      `the recorded delivery.merge.commit ${mergeCommit} cannot be associated: ${deliveryBranch} supplies no delivery diff in ${checkout} to compare it with`,
-    );
-  } else {
-    const mergedPatch = gitPatchId(checkout, `${mergeCommit}^`, mergeCommit);
-    if (mergedPatch !== undefined && mergedPatch === deliveryPatch) return [];
-    unproven.push(
-      mergedPatch === undefined
-        ? `the recorded delivery.merge.commit ${mergeCommit} has no readable diff in ${checkout}`
-        : `the recorded delivery.merge.commit ${mergeCommit} is an ancestor of ${targetBranch} (${target}) but carries different content (patch id ${mergedPatch}) than the delivery ${fork}..${tip} (patch id ${deliveryPatch})`,
-    );
+  } else if (recordedCommit !== undefined) {
+    if (!gitObjectExists(checkout, recordedCommit)) {
+      unproven.push(`the workflow records delivery.merge.commit ${recordedCommit}, which is not a commit in the plan checkout ${checkout}`);
+    } else if (!gitIsAncestor(checkout, recordedCommit, target)) {
+      unproven.push(`the recorded delivery.merge.commit ${recordedCommit} is not contained in ${targetBranch} (${target})`);
+    } else if (tip === undefined || fork === undefined || deliveryPatch === undefined) {
+      unproven.push(
+        `the recorded delivery.merge.commit ${recordedCommit} cannot be associated: ${deliveryBranch} supplies no delivery diff in ${checkout} to compare it with`,
+      );
+    } else {
+      const mergedPatch = gitPatchId(checkout, `${recordedCommit}^`, recordedCommit);
+      if (mergedPatch !== undefined && mergedPatch === deliveryPatch) return [];
+      unproven.push(
+        mergedPatch === undefined
+          ? `the recorded delivery.merge.commit ${recordedCommit} has no readable diff in ${checkout}`
+          : `the recorded delivery.merge.commit ${recordedCommit} is an ancestor of ${targetBranch} (${target}) but carries different content (patch id ${mergedPatch}) than the delivery ${fork}..${tip} (patch id ${deliveryPatch})`,
+      );
+    }
+  } else if (recordedCommits !== undefined) {
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — several recorded
+    // commits are the aggregate: no single squash carries the whole delivery diff,
+    // so the proof reads the paths the delivery changed (`fork..tip`) and requires
+    // the LAST recorded commit to carry them.
+    // see docs/specs/architecture/store-authority.md - Every recorded commit must have landed: a
+    // listed commit that is absent, or outside the target, made no landing to aggregate.
+    const causes: string[] = [];
+    recordedCommits.forEach((commit, index) => {
+      if (!gitObjectExists(checkout, commit)) {
+        causes.push(`the workflow records delivery.merge.commits[${index}] ${commit}, which is not a commit in the plan checkout ${checkout}`);
+      } else if (!gitIsAncestor(checkout, commit, target)) {
+        causes.push(`the recorded delivery.merge.commits[${index}] ${commit} is not contained in ${targetBranch} (${target})`);
+      }
+    });
+    const last = recordedCommits[recordedCommits.length - 1]!;
+    if (causes.length > 0) {
+      unproven.push(...causes);
+    } else if (tip === undefined || fork === undefined) {
+      unproven.push(
+        `the recorded delivery.merge.commits cannot be associated: ${deliveryBranch} supplies no delivery diff in ${checkout} to compare them with`,
+      );
+    } else {
+      // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the aggregate is per PATH,
+      // not per commit: the last landing carries the delivery tip's final content for
+      // every path the delivery changed, and unrelated paths prove nothing.
+      const changed = gitRead(checkout, ["diff", "--name-only", "--no-renames", fork, tip]);
+      const differs = gitRead(checkout, ["diff", "--name-only", "--no-renames", last, tip]);
+      if (changed === undefined || differs === undefined) {
+        unproven.push(
+          `the recorded delivery.merge.commits cannot be associated: the delivery's changed paths could not be read in ${checkout}, so whether ${last} carries them is unknown`,
+        );
+      } else {
+        const atTip = new Set(changed.split("\n").filter((path) => path !== ""));
+        const missed = [...new Set(differs.split("\n").filter((path) => atTip.has(path)))].sort();
+        if (missed.length === 0) return [];
+        const listed = missed.length <= 5 ? missed.join(", ") : `${missed.slice(0, 5).join(", ")} and ${missed.length - 5} more`;
+        unproven.push(
+          `the last recorded delivery.merge.commits[${recordedCommits.length - 1}] ${last} is contained in ${targetBranch} (${target}) but does not carry the delivery's changed paths: ${listed} differ between it and the delivery tip ${tip}`,
+        );
+      }
+    }
   }
 
   return mergeUnproven(
     `Workflow '${workflowId}' cannot prove its delivery merge: ${unproven.join("; ")}`,
-    `Fetch the target branch into the plan checkout and retry the close; if ${deliveryBranch} has no ref there, restore or fetch refs/heads/${deliveryBranch} first, then ${record}. A recorded commit must carry the delivery's own diff, and a squash that resolved conflicts differently has no local proof \u2014 record that outcome instead with 'mstar workflow lifecycle --workflow ${workflowId} --status stopped --reason <why>'.`,
+    `Fetch the target branch into the plan checkout and retry the close; if ${deliveryBranch} has no ref there, restore or fetch refs/heads/${deliveryBranch} first, then ${record}. A recorded commit must carry the delivery's own diff \u2014 with several recorded commits the last one must carry every path the delivery changed \u2014 and a squash that resolved conflicts differently has no local proof \u2014 record that outcome instead with 'mstar workflow lifecycle --workflow ${workflowId} --status stopped --reason <why>'.`,
   );
 }
 
