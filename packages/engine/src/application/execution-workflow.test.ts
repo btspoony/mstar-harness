@@ -1360,14 +1360,15 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
   });
 
-  test("a recorded aggregate that stops before the last landing proves only part of the delivery", async () => {
+  test("a recorded aggregate that ends at an earlier landing proves only part of the delivery", async () => {
     const fixture = await workflowFixture("merge-aggregate-partial");
     setRowStatus(fixture.context, PLAN_ID, "Done");
     await workflowMutation(fixture, "op-partial-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
-    const { first } = landTwoSquashes(fixture);
+    const { first, last } = landTwoSquashes(fixture);
     // see packages/engine/src/domains/workflow/coordination.ts (deliveryMergeViolations) — a list is not a
-    // bag of proofs: its LAST entry must carry every path the delivery changed.
-    await workflowMutation(fixture, "op-partial-commits", { kind: "delivery", delivery: { merge: { commits: [first] } } });
+    // bag of proofs: its LAST entry must carry every path the delivery changed, so a list ending at the
+    // earlier landing lacks the fix-forward content however many entries it holds.
+    await workflowMutation(fixture, "op-partial-commits", { kind: "delivery", delivery: { merge: { commits: [last, first] } } });
     const before = await workflowFootprint(fixture.context);
     const refused = await refusalOf(() =>
       workflowMutation(fixture, "op-partial-close", { kind: "lifecycle", status: "completed", reason: "done" }),
@@ -1377,11 +1378,67 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     const stated = JSON.stringify(refused.details);
     // see packages/engine/src/domains/workflow/coordination.ts (deliveryMergeViolations) — the cause names the
     // commit it read, the paths it lacks, and the fix.
-    expect(stated).toContain(`the last recorded delivery.merge.commits[0] ${first}`);
+    expect(stated).toContain(`the last recorded delivery.merge.commits[1] ${first}`);
     expect(stated).toContain("does not carry the delivery's changed paths");
     expect(stated).toContain("delivery.txt");
     expect(stated).toContain("in landing order");
     expect(stated).toContain("mstar workflow evidence");
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+  });
+
+  test("a recorded landing that carries content the delivery never had is refused", async () => {
+    const fixture = await workflowFixture("merge-aggregate-foreign-content");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    await workflowMutation(fixture, "op-foreign-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
+    const { last } = landTwoSquashes(fixture);
+    // see packages/engine/src/domains/workflow/coordination.ts (deliveryMergeViolations) — this landing is on the
+    // target line and carries the delivery's path, but it also carries a path the delivery never changed: the
+    // list is not a landing of THIS delivery, so the aggregate refuses it as the single-commit form does.
+    const foreign = commitMain(fixture, "target-side work riding along");
+    expect(gitStatus(["merge-base", "--is-ancestor", foreign, "main"], fixture.repoRoot)).toBe(0);
+    await workflowMutation(fixture, "op-foreign-commits", {
+      kind: "delivery",
+      delivery: { merge: { commits: [foreign, last] } },
+    });
+    const before = await workflowFootprint(fixture.context);
+    const refused = await refusalOf(() =>
+      workflowMutation(fixture, "op-foreign-close", { kind: "lifecycle", status: "completed", reason: "done" }),
+    );
+    expect(refused.code).toBe("coordination.invalid-transition");
+    expect(refused.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
+    const stated = JSON.stringify(refused.details);
+    expect(stated).toContain(`the recorded delivery.merge.commits[0] ${foreign} carries content the delivery never had`);
+    expect(stated).toContain("main.txt");
+    expect(stated).toContain("never changed");
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+  });
+
+  test("a delivery that changed no path refuses a recorded aggregate instead of proving it vacuously", async () => {
+    const fixture = await workflowFixture("merge-aggregate-empty-diff");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    await workflowMutation(fixture, "op-empty-diff-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
+    commitDelivery(fixture, "the reviewed slice");
+    // see packages/engine/src/domains/workflow/coordination.ts (deliveryMergeViolations) — the slice is withdrawn, so
+    // the delivery tip's tree equals its fork point: it names no changed path at all.
+    runGit(["rm", "-q", "delivery.txt"], fixture.planPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "withdraw the slice"], fixture.planPath);
+    const firstTargetSide = commitMain(fixture, "target-side work");
+    const secondTargetSide = commitMain(fixture, "more target-side work");
+    await workflowMutation(fixture, "op-empty-diff-commits", {
+      kind: "delivery",
+      delivery: { merge: { commits: [firstTargetSide, secondTargetSide] } },
+    });
+    const before = await workflowFootprint(fixture.context);
+    const refused = await refusalOf(() =>
+      workflowMutation(fixture, "op-empty-diff-close", { kind: "lifecycle", status: "completed", reason: "done" }),
+    );
+    expect(refused.code).toBe("coordination.invalid-transition");
+    expect(refused.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
+    const stated = JSON.stringify(refused.details);
+    // see packages/engine/src/domains/workflow/coordination.ts (deliveryMergeViolations) — a per-path rule with no
+    // path proves any landed commit, so the refusal names the empty diff itself.
+    expect(stated).toContain("changes no path, so any recorded commit would prove it vacuously");
+    expect(stated).toContain("mstar workflow lifecycle");
     expect(await workflowFootprint(fixture.context)).toEqual(before);
   });
 
@@ -1407,7 +1464,10 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expect(stated).toContain("delivery.txt");
   });
 
-  test("a delivery path whose name carries boundary whitespace is compared exactly", async () => {
+  // see packages/engine/src/domains/workflow/coordination.ts (deliveryMergeViolations) — Win32 path
+  // normalization strips a name's boundary spaces, so this name cannot exist there: Windows must
+  // report a SKIP, not a pass, and the spaced-name comparison stays proven on POSIX.
+  test.skipIf(process.platform === "win32")("a delivery path whose name carries boundary whitespace is compared exactly", async () => {
     const fixture = await workflowFixture("merge-aggregate-boundary-space");
     setRowStatus(fixture.context, PLAN_ID, "Done");
     await workflowMutation(fixture, "op-space-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
@@ -1486,13 +1546,27 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expect(stated).toContain(`restore or fetch refs/heads/${SOURCE_BRANCH}`);
   });
 
-  test("one recorded commit in the several form proves the same single landing", async () => {
+  test("a one-entry aggregate is refused in favour of the single-commit form", async () => {
     const fixture = await workflowFixture("merge-aggregate-single-entry");
     setRowStatus(fixture.context, PLAN_ID, "Done");
     await workflowMutation(fixture, "op-single-entry-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
     commitDelivery(fixture, "the whole delivery in one commit");
     const squash = squashIntoMain(fixture, "squash the delivery");
-    await workflowMutation(fixture, "op-single-entry-commits", { kind: "delivery", delivery: { merge: { commits: [squash] } } });
+    // see packages/engine/src/domains/workflow/workflow.ts (deliveryEvidenceViolations) — one landing is the
+    // single-commit form's job: its patch-id comparison also refuses a landing that carries extra content,
+    // which a one-entry list never looks at. The refusal is at the write, not at the close.
+    const before = await workflowFootprint(fixture.context);
+    const refused = await refusalOf(() =>
+      workflowMutation(fixture, "op-single-entry-commits", { kind: "delivery", delivery: { merge: { commits: [squash] } } }),
+    );
+    expect(refused.code).toBe("coordination.invalid-input");
+    const stated = JSON.stringify(refused.details);
+    expect(stated).toContain("merge.commits must record at least two landings");
+    expect(stated).toContain("record merge.commit");
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+    // see packages/engine/src/domains/workflow/workflow.ts (deliveryEvidenceViolations) — the recorded single
+    // landing still proves the delivery through that stronger form.
+    await workflowMutation(fixture, "op-single-entry-commit", { kind: "delivery", delivery: { merge: { commit: squash } } });
     const closed = await workflowMutation(fixture, "op-single-entry-close", {
       kind: "lifecycle",
       status: "completed",

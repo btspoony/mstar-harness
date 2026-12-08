@@ -809,12 +809,19 @@ function deliveryRef(cwd: string, branch: string, remoteFirst: boolean): string 
  *    as a commit, is an ancestor of the target, AND carries the delivery's own
  *    diff: `git patch-id --stable` of `<commit>^..<commit>` equals that of
  *    `fork..tip` (`fork` = `git merge-base <target> <tip>`);
- * 5. otherwise a recorded `delivery.merge.commits` list proves the delivery when
- *    every listed commit exists and is an ancestor of the target, and the LAST
- *    one carries the delivery's changed paths: for every path
+ * 5. otherwise a recorded `delivery.merge.commits` list of TWO OR MORE landings
+ *    proves the delivery when every listed commit exists and is an ancestor of the
+ *    target, the LAST one carries the delivery's changed paths (for every path
  *    `git diff --name-only <fork> <tip>` names, that commit's content equals the
- *    tip's. Several landings are an aggregate no single patch id shows, so the
- *    paths are compared instead; paths the delivery never changed prove nothing.
+ *    tip's), and NO listed commit changed a path outside the delivery's own content
+ *    (`<first landing>^..<tip>`). Several landings are an aggregate no single patch id
+ *    shows, so the paths are compared instead — in both directions, because paths
+ *    the delivery never changed prove nothing while content of its own makes a
+ *    landing a landing of another change, and the aggregate's base rather than the
+ *    fork is what a delivery that updated from the target mid-landing is measured
+ *    against. A one-entry list is refused in favour of the single-commit form, whose
+ *    patch-id comparison is stronger, and a delivery with no changed path is
+ *    refused: every landing would satisfy a per-path rule that had no path to check.
  *
  * Reachability alone is NOT proof. The fork point of an unmerged delivery is an
  * ancestor of the target too, so "some ancestor was recorded" is exactly the
@@ -931,6 +938,11 @@ function nulSeparated(output: Buffer): string[] {
   return text === "" ? [] : text.split("\0").filter((path) => path !== "");
 }
 
+/** see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a refusal names at most five paths and counts the rest, so a wide aggregate stays readable. */
+function namedPaths(paths: readonly string[]): string {
+  return paths.length <= 5 ? paths.join(", ") : `${paths.slice(0, 5).join(", ")} and ${paths.length - 5} more`;
+}
+
 function deliveryMergeViolations(snapshot: WorkflowSnapshot): ValidationResult[] {
   const workflowId = isNonEmptyString(snapshot.id) ? snapshot.id : "<unknown>";
   const branch = isPlainObject(snapshot.branch) ? snapshot.branch : {};
@@ -942,7 +954,7 @@ function deliveryMergeViolations(snapshot: WorkflowSnapshot): ValidationResult[]
   // once so every message and ref composition reads the short name.
   const deliveryBranch = shortBranchName(deliveryBranchOf(branch) as string);
   const targetBranch = shortBranchName(branch.target as string);
-  const record = `record the provider merge/squash commit with 'mstar workflow evidence --workflow ${workflowId} --file <absolute-json>' using {"merge":{"commit":"<full commit id>"}}, or {"merge":{"commits":["<first squash>","<last squash>"]}} in landing order when the delivery landed as several squashes`;
+  const record = `record the provider merge/squash commit with 'mstar workflow evidence --workflow ${workflowId} --file <absolute-json>' using {"merge":{"commit":"<full commit id>"}} for one landing, or {"merge":{"commits":["<first squash>","<last squash>"]}} in landing order (two or more) when the delivery landed as several squashes`;
   const base = deliveryCheckoutOf(snapshot, workflowId, deliveryBranch, targetBranch, {
     record,
     checkout: "plan checkout",
@@ -1041,31 +1053,82 @@ function deliveryMergeViolations(snapshot: WorkflowSnapshot): ValidationResult[]
     } else {
       // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the aggregate is per PATH,
       // not per commit: the last landing carries the delivery tip's final content for
-      // every path the delivery changed, and unrelated paths prove nothing.
+      // every path the delivery changed, and no landing changes a path outside the
+      // delivery's own content, so every recorded commit is a landing OF THIS delivery.
       // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — NUL-separated and never
       // trimmed on either side: Git does not quote an ordinary space, so a name such as ` delivery.txt ` is a real
       // path and the boundary whitespace is data, not padding.
       const changed = gitOutput(checkout, ["diff", "--name-only", "-z", "--no-renames", fork, tip]);
-      const differs = gitOutput(checkout, ["diff", "--name-only", "-z", "--no-renames", last, tip]);
+      const differs = changed === undefined ? undefined : gitOutput(checkout, ["diff", "--name-only", "-z", "--no-renames", last, tip]);
       if (changed === undefined || differs === undefined) {
         unproven.push(
           `the recorded delivery.merge.commits cannot be associated: the delivery's changed paths could not be read in ${checkout}, so whether ${last} carries them is unknown`,
         );
       } else {
         const atTip = new Set(nulSeparated(changed));
-        const missed = [...new Set(nulSeparated(differs).filter((path) => atTip.has(path)))].sort();
-        if (missed.length === 0) return [];
-        const listed = missed.length <= 5 ? missed.join(", ") : `${missed.slice(0, 5).join(", ")} and ${missed.length - 5} more`;
-        unproven.push(
-          `the last recorded delivery.merge.commits[${recordedCommits.length - 1}] ${last} is contained in ${targetBranch} (${target}) but does not carry the delivery's changed paths: ${listed} differ between it and the delivery tip ${tip}`,
-        );
+        // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — an EMPTY delivery diff
+        // names no path, so every recorded commit satisfies the per-path rule for free: the aggregate would
+        // prove any landed commit and proves nothing about this delivery.
+        if (atTip.size === 0) {
+          unproven.push(
+            `the delivery ${fork}..${tip} changes no path, so any recorded commit would prove it vacuously: ${last} carries an empty delivery diff`,
+          );
+        } else {
+          const missed = [...new Set(nulSeparated(differs).filter((path) => atTip.has(path)))].sort();
+          if (missed.length > 0) {
+            unproven.push(
+              `the last recorded delivery.merge.commits[${recordedCommits.length - 1}] ${last} is contained in ${targetBranch} (${target}) but does not carry the delivery's changed paths: ${namedPaths(missed)} differ between it and the delivery tip ${tip}`,
+            );
+          }
+          // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the mirror of the rule
+          // above: what a landing put on the target is its own first-parent diff, and the delivery's own content is
+          // what its tip carries over the state the aggregate started from (the first landing's parent). A path a
+          // landing changed that the delivery never changed is content of another change riding along with the list.
+          // The fork point is the WRONG base here: a delivery that updated from the target mid-landing has its
+          // earlier landings inside the fork, so its own paths would read as foreign.
+          const base = `${recordedCommits[0]!}^`;
+          const delivered = gitObjectExists(checkout, base)
+            ? gitOutput(checkout, ["diff", "--name-only", "-z", "--no-renames", base, tip])
+            : undefined;
+          if (delivered === undefined) {
+            unproven.push(
+              `the recorded delivery.merge.commits cannot be associated: the state the aggregate started from (${base}) is not a readable commit in ${checkout}, so the content the delivery ever had is unknown`,
+            );
+          }
+          const carried = delivered === undefined ? undefined : new Set(nulSeparated(delivered));
+          // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a landing may carry a
+          // path the delivery still owes the target (`atTip`) or one the delivery already had before the aggregate
+          // started (`carried`); anything else rode in with the recorded list.
+          const allowed = carried === undefined ? atTip : new Set([...atTip, ...carried]);
+          const beyond: string[] = [];
+          recordedCommits.forEach((commit, index) => {
+            const own =
+              gitObjectExists(checkout, `${commit}^`)
+                ? gitOutput(checkout, ["diff", "--name-only", "-z", "--no-renames", `${commit}^`, commit])
+                : undefined;
+            if (own === undefined) {
+              beyond.push(
+                `the recorded delivery.merge.commits[${index}] ${commit} has no readable diff in ${checkout}, so the content it landed cannot be associated with the delivery`,
+              );
+              return;
+            }
+            const foreign = [...new Set(nulSeparated(own).filter((path) => !allowed.has(path)))].sort();
+            if (foreign.length > 0) {
+              beyond.push(
+                `the recorded delivery.merge.commits[${index}] ${commit} carries content the delivery never had: ${namedPaths(foreign)} ${foreign.length === 1 ? "is a path" : "are paths"} ${base}..${tip} never changed`,
+              );
+            }
+          });
+          unproven.push(...beyond);
+          if (missed.length === 0 && beyond.length === 0) return [];
+        }
       }
     }
   }
 
   return mergeUnproven(
     `Workflow '${workflowId}' cannot prove its delivery merge: ${unproven.join("; ")}`,
-    `Fetch the target branch into the plan checkout and retry the close; if ${deliveryBranch} has no ref there, restore or fetch refs/heads/${deliveryBranch} first, then ${record}. A recorded commit must carry the delivery's own diff \u2014 with several recorded commits the last one must carry every path the delivery changed \u2014 and a squash that resolved conflicts differently has no local proof \u2014 record that outcome instead with 'mstar workflow lifecycle --workflow ${workflowId} --status stopped --reason <why>'.`,
+    `Fetch the target branch into the plan checkout and retry the close; if ${deliveryBranch} has no ref there, restore or fetch refs/heads/${deliveryBranch} first, then ${record}. A recorded commit must carry the delivery's own diff \u2014 with several recorded commits the last one must carry every path the delivery changed and every recorded landing must carry only those paths \u2014 and a delivery that changed no path cannot be proven by a recorded landing, while a squash that resolved conflicts differently has no local proof \u2014 record that outcome instead with 'mstar workflow lifecycle --workflow ${workflowId} --status stopped --reason <why>'.`,
   );
 }
 

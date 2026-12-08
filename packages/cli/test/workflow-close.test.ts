@@ -442,15 +442,37 @@ describe("mstar status workflow-close — the multiple-squash delivery", () => {
     expect(await servedRoot(fixture)).toHaveLength(0);
   }, 30_000);
 
-  test("an aggregate that stops before the last landing refuses the close with the paths it lacks", async () => {
-    const fixture = await activeFixture("mstar-close-partial-aggregate");
+  test("a one-entry aggregate is refused at the evidence write with the single-commit recovery", async () => {
+    const fixture = await activeFixture("mstar-close-one-entry-aggregate");
     await registerAndBind(fixture, "development");
     const { first, tip } = landTwoSquashes(fixture);
     await driveToDone(fixture, tip);
     const before = await storedHeader(fixture);
 
-    const evidence = join(fixture.root, "partial-evidence.json");
+    const evidence = join(fixture.root, "one-entry-evidence.json");
     writeJson(evidence, { compound: { outcome: "created" }, merge: { commits: [first] } });
+    const refused = runCli(
+      ["workflow", "evidence", "--workflow", WORKFLOW_ID, "--file", evidence, "--operation", "dev-evidence-one-entry", "--harness", fixture.harness],
+      { cwd: fixture.root, env: identityEnv() },
+    );
+    // see packages/engine/src/domains/workflow/workflow.ts (deliveryEvidenceViolations) — one landing is the
+    // single-commit form's job, and the refusal is at the write, before any lifecycle state moves.
+    expect(refused.exitCode, refused.stdout).toBe(1);
+    const stated = JSON.stringify(envelope(refused).details);
+    expect(stated).toContain("merge.commits must record at least two landings");
+    expect(stated).toContain("record merge.commit");
+    expect(await storedHeader(fixture)).toEqual(before);
+  }, 30_000);
+
+  test("an aggregate that ends at an earlier landing refuses the close with the paths it lacks", async () => {
+    const fixture = await activeFixture("mstar-close-partial-aggregate");
+    await registerAndBind(fixture, "development");
+    const { first, tip, last } = landTwoSquashes(fixture);
+    await driveToDone(fixture, tip);
+    const before = await storedHeader(fixture);
+
+    const evidence = join(fixture.root, "partial-evidence.json");
+    writeJson(evidence, { compound: { outcome: "created" }, merge: { commits: [last, first] } });
     const recorded = runCli(
       ["workflow", "evidence", "--workflow", WORKFLOW_ID, "--file", evidence, "--operation", "dev-evidence-partial", "--harness", fixture.harness],
       { cwd: fixture.root, env: identityEnv() },

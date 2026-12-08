@@ -348,9 +348,17 @@ export function deliveryEvidenceViolations(value: unknown, what: string): Valida
         }
       } else if (!Array.isArray(merge.commits)) {
         invalid("merge.commits must be an array of full lowercase 40- or 64-hex Git object ids, in landing order");
-      } else if (merge.commits.length === 0) {
-        invalid("merge.commits must record at least one commit \u2014 omit the member when the delivery branch tip is contained in the registered target");
       } else {
+        if (merge.commits.length === 0) {
+          invalid("merge.commits must record at least one commit \u2014 omit the member when the delivery branch tip is contained in the registered target");
+        } else if (merge.commits.length === 1) {
+          // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — one landing is the
+          // single-commit form's job: its patch-id comparison refuses a landing that carries extra content, while a
+          // one-entry list only checks the paths the delivery changed.
+          invalid(
+            "merge.commits must record at least two landings \u2014 for one landing record merge.commit, whose patch-id comparison proves the whole delivery diff; keep the several form for a delivery that landed as more than one squash",
+          );
+        }
         // see packages/cli/AGENTS.md (aggregated validation) — every bad entry is named in the SAME
         // response, so an agent correcting a mistyped id never rediscovers the list one refusal at a time.
         merge.commits.forEach((commit: unknown, index: number) => {
@@ -390,13 +398,11 @@ export function storedDeliveryEvidence(value: unknown): unknown {
   // to name instead of silently discarding structured state.
   if (!isPlainObject(merge)) return merge === undefined ? members : { ...members, merge };
   // see skills/mstar-harness-core/SKILL.md - The pre-§4f member was free text (`{provider, evidence}`) and an empty one
-  // carries nothing, so both are history without the facts this member records:
-  // read them as absent (the member is optional). Both current spellings survive.
-  const recorded = {
-    ...(typeof merge.commit === "string" ? { commit: merge.commit } : {}),
-    ...(Array.isArray(merge.commits) ? { commits: merge.commits } : {}),
-  };
-  return Object.keys(recorded).length === 0 ? members : { ...members, merge: recorded };
+  // carries nothing, so both are history without the facts this member records: read them as absent (the member is
+  // optional). Every other spelling is kept as stored, because a member holding something the shape rule does not
+  // accept (`{hash: ...}`, a non-string `commit`, a non-array `commits`) must be NAMED by that rule, not read as absent.
+  const retired = Object.keys(merge).every((key) => key === "provider" || key === "evidence");
+  return retired ? members : { ...members, merge };
 }
 
 /**

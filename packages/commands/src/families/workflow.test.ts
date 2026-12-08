@@ -2136,10 +2136,14 @@ describe("workflow.evidence — the published iteration close-delta payload", ()
     // see packages/cli/AGENTS.md (self-describing payloads) — one landing, or several in landing
     // order, is buildable from the published schema alone.
     expect(payload.safeParse({ merge: { commit: first } }).success).toBe(true);
-    expect(payload.safeParse({ merge: { commits: [first] } }).success).toBe(true);
     expect(payload.safeParse({ merge: { commits: [first, last] } }).success).toBe(true);
+    // see packages/engine/src/domains/workflow/workflow.ts (deliveryEvidenceViolations) — a one-entry list is
+    // refused by name, with the stronger single-commit form as its recovery.
+    const oneEntry = payload.safeParse({ merge: { commits: [first] } });
+    expect(oneEntry.success).toBe(false);
+    expect(JSON.stringify(oneEntry.error?.issues)).toContain("record merge.commit");
     // see packages/engine/src/domains/workflow/workflow.ts (deliveryEvidenceViolations) — one shape per
-    // delivery, at least one landing, full object ids only.
+    // delivery, at least two landings, full object ids only.
     expect(payload.safeParse({ merge: { commit: first, commits: [last] } }).success).toBe(false);
     expect(payload.safeParse({ merge: { commits: [] } }).success).toBe(false);
     expect(payload.safeParse({ merge: { commits: [first.slice(0, 12)] } }).success).toBe(false);

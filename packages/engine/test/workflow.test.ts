@@ -549,6 +549,15 @@ describe("consultDeliveryEvidence — pure delivery rules", () => {
     // An EMPTY merge records nothing: the member exists to carry its commit.
     expect(deliveryEvidenceViolations({ merge: {} }, "patch").map((entry) => entry.code)).toContain(code);
     expect(deliveryEvidenceViolations({ merge: { commit: "1".repeat(40) } }, "patch")).toEqual([]);
+    // see packages/engine/src/domains/workflow/workflow.ts (deliveryEvidenceViolations) — the several form is
+    // for more than one landing: a one-entry list takes the weaker proof, so it is refused with the stronger
+    // form as its recovery, and every bad entry is still named in the same response.
+    const oneEntry = deliveryEvidenceViolations({ merge: { commits: ["1".repeat(40)] } }, "patch");
+    expect(oneEntry.map((entry) => entry.code)).toEqual([code]);
+    expect(oneEntry[0]?.message).toContain("merge.commits must record at least two landings");
+    expect(oneEntry[0]?.message).toContain("record merge.commit");
+    expect(deliveryEvidenceViolations({ merge: { commit: "1".repeat(40), commits: ["2".repeat(40)] } }, "patch")
+      .map((entry) => entry.message).join("\n")).toContain("not both");
 
     // The report-only completion fulfilment is retired the same way: a stored
     // block stays readable, and a write of the member is refused.
@@ -581,6 +590,34 @@ describe("consultDeliveryEvidence — pure delivery rules", () => {
     expect(validateWorkflowSnapshot(storedProof).violations).toEqual([]);
     // And the direct member rule refuses the same member on a delivery patch.
     expect(deliveryEvidenceViolations({ proof: legacyProof }, "patch").map((entry) => entry.code)).toContain(code);
+  });
+
+  test("a stored merge member in any other spelling stays for the shape rule to refuse by name", () => {
+    // see packages/engine/src/domains/workflow/workflow.ts (storedDeliveryEvidence) — the read tolerance covers
+    // the RETIRED spellings only: a member that records something the shape rule does not accept must stay as
+    // stored, because dropping it reads the member as absent and turns a malformed record into a clean snapshot.
+    const code = "workflow.snapshot.invalid-delivery-evidence";
+    const development = (merge: unknown) => validSnapshot({
+      type: "plan",
+      delivery_kind: "development",
+      branch: { work: "feature/fixture", target: "main" },
+      delivery: { compound: { outcome: "created" }, merge },
+    });
+    // see packages/engine/src/domains/workflow/workflow.ts (deliveryEvidenceViolations) — a spelling this contract
+    // never had, and a current member holding the wrong type.
+    expect(validateWorkflowSnapshot(development({ hash: "a".repeat(40) })).violations.map((entry) => entry.code)).toContain(code);
+    expect(validateWorkflowSnapshot(development({ commit: 7 })).violations.map((entry) => entry.code)).toContain(code);
+    expect(validateWorkflowSnapshot(development({ commits: "a".repeat(40) })).violations.map((entry) => entry.code)).toContain(code);
+    // see packages/engine/src/domains/workflow/workflow.ts (deliveryEvidenceViolations) — the refusal names the
+    // member it read, so the operator repairs that record instead of the whole header.
+    const named = validateWorkflowSnapshot(development({ hash: "a".repeat(40) })).violations
+      .filter((entry) => entry.code === code)
+      .map((entry) => entry.message).join("\n");
+    expect(named).toContain("merge has unknown key(s) hash");
+    // see packages/engine/src/domains/workflow/workflow.ts (storedDeliveryEvidence) — the retired free-text member
+    // and an empty one stay history, exactly as before.
+    expect(validateWorkflowSnapshot(development({ provider: "synthetic", evidence: "fixture" })).violations.map((entry) => entry.code)).not.toContain(code);
+    expect(validateWorkflowSnapshot(development({})).violations.map((entry) => entry.code)).not.toContain(code);
   });
 
   test("a terminal plan header without a registered kind is accepted history, never an actionable violation", () => {
