@@ -1,16 +1,9 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { z } from "zod";
-import { randomUUID } from "node:crypto";
-import { PLAN_PARALLELISM_VALUES, WORKFLOW_COMPOUND_OUTCOMES, WORKFLOW_DELIVERY_KINDS, WORKFLOW_LIFECYCLE_STATUSES, WORKFLOW_OPERATION_CHECKOUT_PURPOSES, WORKFLOW_OPERATION_CHECKOUT_STATES } from "@mstar-harness/engine/kernel";
-import type { ActivationAttestation, ExecutionIdentity, ExecutionToken, WorkflowCompoundOutcome, WorkflowDeliveryEvidence, WorkflowExecutionOperation, WorkflowExecutionPolicy } from "@mstar-harness/engine/kernel";
+import { PLAN_PARALLELISM_VALUES, WORKFLOW_COMPOUND_OUTCOMES, WORKFLOW_DELIVERY_KINDS, WORKFLOW_OPERATION_CHECKOUT_PURPOSES, WORKFLOW_OPERATION_CHECKOUT_STATES } from "@mstar-harness/engine/kernel";
+import type { WorkflowCompoundOutcome, WorkflowDeliveryEvidence } from "@mstar-harness/engine/kernel";
 import { activationAttestationDocumentConstraints, activationAttestationDocumentSchema } from "../activation-attestation.js";
 import { commandEnvelopeSchema } from "../envelope.js";
-import { unexpectedThrowFailure } from "./family-refusal.js";
-import { refusalEnvelope } from "../envelope.js";
-import { IDENTITY_SUPPLIES, SESSION_REF_SUPPLIES, TOKEN_SUPPLIES, withLeafSeat } from "../identity-supplies.js";
-import { closedReplacementFacts, registerArgv, replacementRegistrationArgv, type RegisterFacts, type ReplacementFacts } from "../replacement-registration.js";
-import { bindArgv, recoverArgv, scopedNext, statusRead, statusReadThen, terminalRepairStep, type NavigationScope } from "./navigation.js";
+import { SESSION_REF_SUPPLIES, TOKEN_SUPPLIES } from "../identity-supplies.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 
 export const transitions = [

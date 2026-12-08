@@ -1,32 +1,20 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import { mutateExecutionWorkflow, reopenExecutionWorkflow } from "@mstar-harness/engine/application";
-import { WORKFLOW_COMPOUND_OUTCOMES, WORKFLOW_DELIVERY_KINDS, WORKFLOW_LIFECYCLE_STATUSES, WORKFLOW_OPERATION_CHECKOUT_STATES, resolveProcessHarnessDir, redactSecrets } from "@mstar-harness/engine/kernel";
-import type { ActivationAttestation, ExecutionIdentity, ExecutionToken, WorkflowCompoundOutcome, WorkflowDeliveryEvidence, WorkflowExecutionOperation, WorkflowExecutionPolicy, WorkflowOperationCheckoutState } from "@mstar-harness/engine/kernel";
-import { PLAN_PARALLELISM_VALUES, adoptTerminalWorkflow, createFsStore, decodeExecutionSessionRef, derivePlanRegistration, discardExecutionWorkflow, executionContextFor, readExecutionAuthority, readInactiveCoordinatorSessions, promotionGapDisposition, registerShippedExecution, repairTerminalDeliveryEvidence, setArtifactStore } from "@mstar-harness/engine/workflow";
+import { WORKFLOW_DELIVERY_KINDS, WORKFLOW_LIFECYCLE_STATUSES, WORKFLOW_OPERATION_CHECKOUT_STATES, resolveProcessHarnessDir, redactSecrets } from "@mstar-harness/engine/kernel";
+import type { ActivationAttestation, ExecutionIdentity, ExecutionToken, WorkflowDeliveryEvidence, WorkflowExecutionOperation, WorkflowExecutionPolicy, WorkflowOperationCheckoutState } from "@mstar-harness/engine/kernel";
+import { adoptTerminalWorkflow, createFsStore, decodeExecutionSessionRef, derivePlanRegistration, discardExecutionWorkflow, executionContextFor, readExecutionAuthority, readInactiveCoordinatorSessions, promotionGapDisposition, registerShippedExecution, repairTerminalDeliveryEvidence, setArtifactStore } from "@mstar-harness/engine/workflow";
 import type { RegistrationWorkflow } from "@mstar-harness/engine/workflow";
 import { activationAttestationDocumentConstraints, activationAttestationDocumentSchema } from "../activation-attestation.js";
-import { commandEnvelopeSchema } from "../envelope.js";
 import { unexpectedThrowFailure } from "./family-refusal.js";
 import { refusalEnvelope } from "../envelope.js";
-import { IDENTITY_SUPPLIES, SESSION_REF_SUPPLIES, TOKEN_SUPPLIES, withLeafSeat } from "../identity-supplies.js";
+import { IDENTITY_SUPPLIES, withLeafSeat } from "../identity-supplies.js";
 import { closedReplacementFacts, registerArgv, replacementRegistrationArgv, type RegisterFacts, type ReplacementFacts } from "../replacement-registration.js";
 import { bindArgv, recoverArgv, scopedNext, statusRead, statusReadThen, terminalRepairStep, type NavigationScope } from "./navigation.js";
-import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
+import type { CommandEnvelope, InvocationContext } from "../types.js";
 import {
-  attestationRules,
-  compoundEvidenceSchema,
-  deliveryCloseSchema,
-  deliveryEvidenceFields,
-  deliveryEvidenceSchema,
   IDENTITY_RECOVERY,
-  makeDefinition,
-  mergeEvidenceSchema,
-  nonBlankEvidenceText,
-  nonSkippedCompoundOutcomes,
-  schema,
   transitions,
   workflowExecutionPolicySchema,
   type WorkflowInput,
