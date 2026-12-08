@@ -152,7 +152,8 @@
  * executable while every subcommand path still validated.
  *
  * Engine symbols are imported from the engine source subpath entries
- * (../packages/engine/src/{kernel,domains/*,application}/index.ts), NOT the
+ * (../packages/engine/src/{kernel,domains/*,application}/index.ts plus
+ * ../packages/engine/src/application/issue.ts), NOT the
  * "@mstar-harness/engine" package specifier: its package export resolves to
  * the gitignored dist build, which is not available in a fresh checkout
  * until dependencies are installed and built. The engine source is loaded
