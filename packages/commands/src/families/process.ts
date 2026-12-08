@@ -492,7 +492,12 @@ function shortBranchName(branch: string): string {
   return branch.replace(/^refs\/(heads|remotes\/origin)\//, "");
 }
 type CleanupClaim = { workflowId: string; planId?: string };
-function cleanupClaims(snapshot: WorkflowSnapshot, field: "branch" | "path", value: string): CleanupClaim[] {
+function cleanupClaims(
+  snapshot: WorkflowSnapshot,
+  field: "branch" | "path",
+  value: string,
+  currentOperationOwner: (pathKey: string) => boolean,
+): CleanupClaim[] {
   const claims: CleanupClaim[] = [];
   const pathKey = (candidate: string) => {
     try { return fs.realpathSync(candidate); } catch { return path.resolve(candidate); }
@@ -502,8 +507,12 @@ function cleanupClaims(snapshot: WorkflowSnapshot, field: "branch" | "path", val
   if (field === "branch" && LAYER_REF.exec(value)?.[1] === snapshot.id) claims.push({ workflowId: snapshot.id });
   if (field === "path" && typeof snapshot.delivery_worktree_path === "string" && pathKey(snapshot.delivery_worktree_path) === pathKey(value)) claims.push({ workflowId: snapshot.id });
   // see skills/mstar-branch-worktree/references/worktree-cleanup.md — a recorded operation checkout is the workflow's own claim
-  // on that exact path, attributed by path rather than by the branch it happens to carry.
-  if (field === "path" && (snapshot.operation_checkouts ?? []).some((entry) => pathKey(entry.path) === pathKey(value))) claims.push({ workflowId: snapshot.id });
+  // on that exact path, attributed by path rather than by the branch it happens to carry, while the record is current: an
+  // older released record is superseded history and no longer owns the path.
+  if (field === "path" && (snapshot.operation_checkouts ?? []).some((entry) => {
+    const key = pathKey(entry.path);
+    return key === pathKey(value) && currentOperationOwner(key);
+  })) claims.push({ workflowId: snapshot.id });
   for (const row of snapshot.plans as unknown as Record<string, unknown>[]) {
     const meta = row.metadata as Record<string, unknown> | undefined;
     const matches = field === "branch"
@@ -544,6 +553,30 @@ function cleanupOwner(claims: CleanupClaim[], snapshots: readonly WorkflowSnapsh
     return status !== "stopped" && status !== "failed";
   });
   return eligible.length === 1 ? eligible[0]! : null;
+}
+
+type RecordedCheckout = { workflowId: string; state: "active" | "released"; head: string; branch: string | null; recordedAt: string };
+/**
+ * see skills/mstar-branch-worktree/references/worktree-cleanup.md — the current operation cohort of one checkout path:
+ * every active record, or else the greatest `recorded_at` released cohort. A strictly later release supersedes every
+ * earlier one, while an equal timestamp stays one cohort so a tie is never resolved by array order, `released_at` or
+ * lifecycle status.
+ */
+function currentCheckoutRecords(entries: readonly RecordedCheckout[]): RecordedCheckout[] {
+  const active = entries.filter((entry) => entry.state === "active");
+  if (active.length > 0) return active;
+  const released = entries.filter((entry) => entry.state === "released");
+  const latest = released.reduce((max, entry) => (entry.recordedAt > max ? entry.recordedAt : max), "");
+  return released.filter((entry) => entry.recordedAt === latest);
+}
+
+/** see skills/mstar-branch-worktree/references/worktree-cleanup.md — the older released records of one path are history that owns nothing; `undefined` when the path releases once. */
+function supersededReleases(entries: readonly RecordedCheckout[]): { workflowIds: string[]; later: string } | undefined {
+  const released = entries.filter((entry) => entry.state === "released");
+  const later = released.reduce((max, entry) => (entry.recordedAt > max ? entry.recordedAt : max), "");
+  const older = released.filter((entry) => entry.recordedAt !== later);
+  if (older.length === 0) return undefined;
+  return { workflowIds: [...new Set(older.map((entry) => entry.workflowId))], later };
 }
 
 /**
@@ -596,7 +629,7 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
     else if (current && line.startsWith("locked")) current.locked = true;
   }
   if (current) records.push({ ...current, isMain: records.length === 0, clean: (await cleanupGit(invocation, ["status", "--porcelain"], current.path)) === "" });
-  const claimsFor = (field: "branch" | "path", value: string) => snapshots.flatMap((snapshot) => cleanupClaims(snapshot, field, value));
+  const claimsFor = (field: "branch" | "path", value: string) => snapshots.flatMap((snapshot) => cleanupClaims(snapshot, field, value, (key) => currentOperationOwners.get(key)?.has(snapshot.id) === true));
   const targets: CleanupTarget[] = [];
   const pathKey = (value: string) => {
     try { return fs.realpathSync(value); } catch { return path.resolve(value); }
@@ -605,12 +638,12 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
   // see skills/mstar-branch-worktree/references/worktree-cleanup.md — a recorded operation checkout keeps the head and branch
   // it last observed, so one live checkout resolves either to an untouched release (`released`) or to a path that moved
   // since (`changed`); a row's explicit protective path is an independent claim while its workflow can still revise it.
-  const recordedCheckouts = new Map<string, { workflowId: string; state: "active" | "released"; head: string; branch: string | null }[]>();
+  const recordedCheckouts = new Map<string, RecordedCheckout[]>();
   const protectiveClaims = new Map<string, { workflowId: string; planId?: string; revisable: boolean }[]>();
   for (const snapshot of snapshots) {
     for (const entry of snapshot.operation_checkouts ?? []) {
       const key = pathKey(entry.path);
-      recordedCheckouts.set(key, [...(recordedCheckouts.get(key) ?? []), { workflowId: snapshot.id, state: entry.state, head: entry.head, branch: entry.branch ?? null }]);
+      recordedCheckouts.set(key, [...(recordedCheckouts.get(key) ?? []), { workflowId: snapshot.id, state: entry.state, head: entry.head, branch: entry.branch ?? null, recordedAt: typeof entry.recorded_at === "string" ? entry.recorded_at : "" }]);
     }
     // see packages/engine/src/domains/workflow/cleanup.ts (CleanupOperationClaims) — a closed lifecycle is frozen, so its
     // rows cannot release the claim through any supported verb and it never becomes a refusal.
@@ -626,13 +659,17 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
       }
     }
   }
+  // see skills/mstar-branch-worktree/references/worktree-cleanup.md — ownership and the changed/released classification
+  // read the SAME current cohort: two copies of that predicate would drift and recreate #1054 through one of them.
+  const currentOperationOwners = new Map<string, ReadonlySet<string>>();
+  for (const [key, entries] of recordedCheckouts) currentOperationOwners.set(key, new Set(currentCheckoutRecords(entries).map((entry) => entry.workflowId)));
   const operationClaimsAt = (record: { path: string; tip: string; branch: string | null }): CleanupOperationClaims | undefined => {
     const key = pathKey(record.path);
-    const recorded = recordedCheckouts.get(key) ?? [];
+    const current = currentCheckoutRecords(recordedCheckouts.get(key) ?? []);
     const protective = protectiveClaims.get(key) ?? [];
-    if (recorded.length === 0 && protective.length === 0) return undefined;
+    if (current.length === 0 && protective.length === 0) return undefined;
     const names = (state: "active" | "released", matches: (entry: { head: string; branch: string | null }) => boolean) =>
-      [...new Set(recorded.filter((entry) => entry.state === state && matches(entry)).map((entry) => entry.workflowId))];
+      [...new Set(current.filter((entry) => entry.state === state && matches(entry)).map((entry) => entry.workflowId))];
     return {
       active: names("active", () => true),
       released: names("released", (entry) => entry.head === record.tip && entry.branch === record.branch),
@@ -921,6 +958,13 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
     } else if (row.reason === "cleanup.refuse.dirty-worktree") {
       probeNotes.push(`checkout "${row.ref}" is not clean, so cleanup retained it; commit or stash its changes (or discard them), then rerun mstar worktree cleanup.`);
     }
+  }
+  // see skills/mstar-branch-worktree/references/worktree-cleanup.md — an older released record is history, not ownership,
+  // and the note is emitted even when this plan removes the checkout so the stale record is never read as a retention.
+  for (const record of records) {
+    const superseded = supersededReleases(recordedCheckouts.get(pathKey(record.path)) ?? []);
+    if (superseded === undefined) continue;
+    probeNotes.push(`checkout "${record.path}" carries released operation records from workflow ${superseded.workflowIds.join(", ")}, superseded by the later released record at ${superseded.later}, so those older records neither own nor retain the checkout.`);
   }
   // see packages/commands/src/families/process.ts (planWorktreeCleanup rule 4) — a closed lifecycle's claim decides
   // nothing, so its attribution is commentary on a retention and is withheld for a checkout this plan removes.

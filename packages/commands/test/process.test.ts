@@ -203,6 +203,75 @@ async function seedTerminalWorkflow(storeContext: StoreContext, workflowId: stri
   });
 }
 
+type PriorOwnerStatus = "running" | "stopped" | "completed";
+/**
+ * see packages/engine/src/application/execution-workflow.ts (applyWorkflowOperation) — an earlier checkout owner reaches its
+ * status through the same public writers the runtime uses: a report-only plan close for `completed`, and the existing
+ * terminal seed only for `stopped`. A hand-written terminal snapshot would prove nothing about the lifecycle a record
+ * outlives.
+ */
+async function seedPriorOwner(storeContext: StoreContext, opts: {
+  workflowId: string;
+  status: PriorOwnerStatus;
+  path: string;
+  head: string;
+  state: "active" | "released";
+  recordedAt: string;
+}): Promise<void> {
+  const record = {
+    path: opts.path,
+    purpose: "validation",
+    state: opts.state,
+    head: opts.head,
+    branch: null,
+    reason: "fixture earlier owner checkout",
+    recorded_at: opts.recordedAt,
+    ...(opts.state === "released" ? { released_at: "2026-09-27T00:35:00.000Z" } : {}),
+  };
+  if (opts.status === "stopped") {
+    await seedTerminalWorkflow(storeContext, opts.workflowId, "plan", {
+      branch: { base: "main", target: "main" },
+      operation_checkouts: [record],
+      plans: [],
+    });
+    return;
+  }
+  const execution = executionContextFor(storeContext, { source: "local", sessionId: `coordinator-${opts.workflowId}`, role: "coordinator", workflowId: opts.workflowId });
+  const created = await createExecutionWorkflow(execution, {
+    entry: { id: opts.workflowId, type: "plan", started_at: "2026-09-27T00:00:00.000Z", dir: `workflows/${opts.workflowId}` } as never,
+    snapshot: {
+      schema_version: 1, id: opts.workflowId, type: "plan", status: "running",
+      started_at: "2026-09-27T00:00:00.000Z", updated_at: "2026-09-27T00:00:00.000Z",
+      // see packages/engine/src/domains/workflow/coordination.ts (verifyDeliveryEvidence) — a report-only plan closes on its
+      // declared completion policy alone, so `completed` is reachable without inventing delivery evidence.
+      ...(opts.status === "completed"
+        ? { delivery_kind: "verification/report-only", completion_policy: "acceptance report" }
+        : { delivery_kind: "development", branch: { base: "main", target: "main" } }),
+      operation_checkouts: [record],
+      plans: [],
+    } as never,
+    expected: (await readExecutionState(storeContext)).token,
+    operationId: `create-${opts.workflowId}`,
+  });
+  const data: unknown = created.data;
+  if (data === null || typeof data !== "object" || !("workflows" in data) || !Array.isArray(data.workflows)) {
+    throw new Error("createExecutionWorkflow returned no workflows array");
+  }
+  const entry = (data.workflows as Array<{ state?: { id?: string }; workflowToken?: ExecutionToken }>).find((candidate) => candidate.state?.id === opts.workflowId);
+  if (entry?.workflowToken === undefined) throw new Error(`createExecutionWorkflow returned no token for ${opts.workflowId}`);
+  const token = entry.workflowToken;
+  const bound = await bindExecutionSession(execution, { workflowId: opts.workflowId, planId: null, role: "coordinator", expected: token, operationId: `bind-${opts.workflowId}` });
+  if (opts.status === "completed") {
+    await mutateExecutionWorkflow(execution, {
+      operationId: `complete-${opts.workflowId}`,
+      session: bound.data,
+      expected: token,
+      workflowId: opts.workflowId,
+      operation: { kind: "lifecycle", status: "completed", reason: "fixture report-only close" },
+    });
+  }
+}
+
 /**
  * see packages/commands/src/families/process.ts (probeWorktreeBranches) — each inventory probe serves one named removal
  * phase and records it as `-c mstar-cleanup.phase=<phase>`, so a fault is addressed to the phase that owns it rather
@@ -292,7 +361,7 @@ async function attachedDeliveryFixture() {
   return { ctx, delivery, layer, harness };
 }
 
-async function operationCheckoutFixture(opts: { state?: "active" | "released"; moved?: boolean; stopped?: boolean; failed?: boolean; paused?: boolean; completed?: boolean; protective?: boolean; unreferenced?: boolean; closedProtective?: boolean } = {}) {
+async function operationCheckoutFixture(opts: { state?: "active" | "released"; moved?: boolean; stopped?: boolean; failed?: boolean; paused?: boolean; completed?: boolean; protective?: boolean; unreferenced?: boolean; closedProtective?: boolean; prior?: { status: PriorOwnerStatus; state?: "active" | "released" }; tie?: { head: "live" | "stale"; status: "running" | "stopped" } } = {}) {
   const ctx = context();
   git(["init", "-q", "-b", "main"], ctx.cwd);
   git(["config", "user.name", "Process Test"], ctx.cwd);
@@ -307,6 +376,7 @@ async function operationCheckoutFixture(opts: { state?: "active" | "released"; m
   git(["commit", "-q", "-m", "layer"], ctx.cwd);
   const layerHead = git(["rev-parse", "HEAD"], ctx.cwd);
   git(["checkout", "-q", "main"], ctx.cwd);
+  const baseHead = git(["rev-parse", "HEAD"], ctx.cwd);
   const checkout = path.join(ctx.cwd, "worktrees", "validation");
   mkdirSync(path.dirname(checkout), { recursive: true });
   git(["worktree", "add", "-q", "--detach", checkout, layer], ctx.cwd);
@@ -438,6 +508,28 @@ async function operationCheckoutFixture(opts: { state?: "active" | "released"; m
       expected: workflowToken,
       workflowId,
       operation: { kind: "lifecycle", status: "paused", reason: "fixture pause" },
+    });
+  }
+  // see packages/commands/src/families/process.ts (cleanupWorktrees) — an earlier released owner on the same path is the
+  // handoff history #1054 reports, and a same-timestamp second release is the tie that must stay fail-closed.
+  if (opts.prior !== undefined) {
+    await seedPriorOwner(storeContext, {
+      workflowId: "wf-prior",
+      status: opts.prior.status,
+      path: checkout,
+      head: baseHead,
+      state: opts.prior.state ?? "released",
+      recordedAt: "2026-09-27T00:30:00.000Z",
+    });
+  }
+  if (opts.tie !== undefined) {
+    await seedPriorOwner(storeContext, {
+      workflowId: "wf-tie",
+      status: opts.tie.status,
+      path: checkout,
+      head: opts.tie.head === "live" ? layerHead : baseHead,
+      state: "released",
+      recordedAt: "2026-09-27T01:00:00.000Z",
     });
   }
   return { ctx, checkout, layer, harness, head, completionRefusal };
@@ -1058,6 +1150,91 @@ describe("process command family", () => {
     const applied = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness, apply: true }, ctx);
     expect(applied.status, JSON.stringify(applied)).toBe("ok");
     expect(existsSync(checkout)).toBe(true);
+  });
+
+  test("cleanup ignores a superseded released owner after a later handoff", async () => {
+    // see packages/commands/src/families/process.ts (cleanupWorktrees current-record cohort) — #1054: an earlier owner
+    // released this path, a later owner released it again at the head the checkout now carries, so the earlier record is
+    // plain history whether its lifecycle is running, stopped or completed.
+    for (const status of ["running", "stopped", "completed"] as const) {
+      const { ctx, checkout, harness } = await operationCheckoutFixture({ prior: { status } });
+      const checkoutRef = realpathSync(checkout);
+      const dry = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness }, ctx);
+      expect(dry.status, JSON.stringify(dry)).toBe("ok");
+      const dryRows = (dry.data as { decisions: { kind: string; verdict: string; ref: string; reason: string }[] }).decisions;
+      expect(dryRows).toContainEqual(expect.objectContaining({ kind: "worktree", ref: checkoutRef, verdict: "remove", reason: "cleanup.remove.merged" }));
+      expect(dryRows.some((row) => row.kind === "worktree" && row.ref === checkoutRef && (row.reason === "cleanup.refuse.operation-changed" || row.reason === "cleanup.refuse.foreign-worktree"))).toBe(false);
+      const dryNotes = ((dry.data as { probeNotes?: unknown }).probeNotes as unknown[]).filter((note): note is string => typeof note === "string");
+      const note = dryNotes.find((candidate) => candidate.includes("superseded") && candidate.includes("wf-prior"));
+      expect(note, dryNotes.join(" || ")).toBeDefined();
+      expect(note, note!).toContain("2026-09-27T01:00:00.000Z");
+
+      // see packages/commands/src/families/process.ts (cleanupWorktrees --all-workflows) — inventory scope lists every
+      // checkout, and the superseded owner must not create an ambiguity there either.
+      const all = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness, allWorkflows: true }, ctx);
+      expect(all.status, JSON.stringify(all)).toBe("ok");
+      const allRows = (all.data as { decisions: { kind: string; verdict: string; ref: string; reason: string }[] }).decisions;
+      expect(allRows).toContainEqual(expect.objectContaining({ kind: "worktree", ref: checkoutRef, verdict: "remove", reason: "cleanup.remove.merged" }));
+
+      // see packages/commands/src/families/process.ts (cleanupClaims) — the older record alone does not make wf-prior an
+      // owner of the path, so an explicit cleanup for wf-prior never puts the checkout in scope.
+      const priorScoped = await definition("worktree.cleanup").execute({ workflow: "wf-prior", harness }, ctx);
+      expect(priorScoped.status, JSON.stringify(priorScoped)).toBe("ok");
+      const priorRows = (priorScoped.data as { decisions: { kind: string; ref: string }[] }).decisions;
+      expect(priorRows.some((row) => row.kind === "worktree" && row.ref === checkoutRef)).toBe(false);
+
+      const applied = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness, apply: true }, ctx);
+      expect(applied.status, JSON.stringify(applied)).toBe("ok");
+      expect(existsSync(checkout)).toBe(false);
+    }
+  });
+
+  test("cleanup keeps an active earlier claim ahead of a later released handoff", async () => {
+    // see packages/commands/src/families/process.ts (cleanupWorktrees current-record cohort) — an active record is current
+    // whatever its age, so an earlier active claim outranks the later release; the history need not be producible by the
+    // sibling-claim writer for that precedence to hold.
+    const { ctx, checkout, harness } = await operationCheckoutFixture({ prior: { status: "running", state: "active" } });
+    const checkoutRef = realpathSync(checkout);
+    const dry = await definition("worktree.cleanup").execute({ workflow: "wf-prior", harness }, ctx);
+    expect(dry.status, JSON.stringify(dry)).toBe("ok");
+    const dryRows = (dry.data as { decisions: { kind: string; verdict: string; ref: string; reason: string }[] }).decisions;
+    expect(dryRows).toContainEqual(expect.objectContaining({ kind: "worktree", ref: checkoutRef, verdict: "refuse", reason: "cleanup.refuse.operation-active" }));
+    const applied = await definition("worktree.cleanup").execute({ workflow: "wf-prior", harness, apply: true }, ctx);
+    expect(applied.status, JSON.stringify(applied)).toBe("ok");
+    expect(existsSync(checkout)).toBe(true);
+  });
+
+  test("cleanup keeps tied latest released records fail-closed", async () => {
+    // see packages/commands/src/families/process.ts (cleanupWorktrees current-record cohort) — an equal latest timestamp is
+    // one cohort, never an ordering: a member whose recorded tuple no longer matches keeps the checkout residue.
+    const changed = await operationCheckoutFixture({ tie: { head: "stale", status: "running" } });
+    const changedRef = realpathSync(changed.checkout);
+    const changedDry = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness: changed.harness }, changed.ctx);
+    expect(changedDry.status, JSON.stringify(changedDry)).toBe("ok");
+    const changedRows = (changedDry.data as { decisions: { kind: string; verdict: string; ref: string; reason: string }[] }).decisions;
+    expect(changedRows).toContainEqual(expect.objectContaining({ kind: "worktree", ref: changedRef, verdict: "refuse", reason: "cleanup.refuse.operation-changed" }));
+    const changedApplied = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness: changed.harness, apply: true }, changed.ctx);
+    expect(changedApplied.status, JSON.stringify(changedApplied)).toBe("ok");
+    expect(existsSync(changed.checkout)).toBe(true);
+
+    // see packages/commands/src/families/process.ts (cleanupOwner) — with two matching tuples both holders stay eligible,
+    // so the ownership is ambiguous rather than resolved by the record cohort.
+    const ambiguous = await operationCheckoutFixture({ tie: { head: "live", status: "running" } });
+    const ambiguousRef = realpathSync(ambiguous.checkout);
+    const ambiguousDry = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness: ambiguous.harness }, ambiguous.ctx);
+    expect(ambiguousDry.status, JSON.stringify(ambiguousDry)).toBe("ok");
+    const ambiguousRows = (ambiguousDry.data as { decisions: { kind: string; verdict: string; ref: string; reason: string }[] }).decisions;
+    expect(ambiguousRows).toContainEqual(expect.objectContaining({ kind: "worktree", ref: ambiguousRef, verdict: "refuse", reason: "cleanup.refuse.foreign-worktree" }));
+
+    // see packages/commands/src/families/process.ts (cleanupOwner) — lifecycle status breaks the ownership ambiguity only:
+    // the stopped holder is ineligible, so the running owner is selected while the record cohort is unchanged.
+    const eligible = await operationCheckoutFixture({ tie: { head: "live", status: "stopped" } });
+    const eligibleRef = realpathSync(eligible.checkout);
+    const eligibleDry = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness: eligible.harness }, eligible.ctx);
+    expect(eligibleDry.status, JSON.stringify(eligibleDry)).toBe("ok");
+    const eligibleRows = (eligibleDry.data as { decisions: { kind: string; verdict: string; ref: string; reason: string }[] }).decisions;
+    expect(eligibleRows).toContainEqual(expect.objectContaining({ kind: "worktree", ref: eligibleRef, verdict: "remove", reason: "cleanup.remove.merged" }));
+    expect(eligibleRows.some((row) => row.ref === eligibleRef && (row.reason === "cleanup.refuse.operation-changed" || row.reason === "cleanup.refuse.foreign-worktree"))).toBe(false);
   });
 
   test("cleanup retains a protective path on a Done row in dry-run and apply", async () => {
