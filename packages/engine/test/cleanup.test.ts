@@ -609,7 +609,36 @@ describe("recorded checkout retention", () => {
     ]);
   });
 
-  test("an explicit protective path outlives its row's Done status and its workflow's state, before ownership", () => {
+  test("an explicit protective path outlives its row's Done status while its workflow can still revise it, before ownership", () => {
+    const iterLive = snap({
+      id: "iter-live",
+      type: "iteration",
+      status: "running",
+      branch: { base: "main", target: "main" },
+      plans: [
+        {
+          id: "plan-a",
+          status: "Done",
+          metadata: { working_branch: "feature/plan-a", cleanup_protective_worktree_paths: [OP_WT] },
+        },
+      ],
+    });
+    const facts: CleanupFacts = {
+      ...lane1Facts([
+        worktree(MAIN_WT, "main", { isMain: true }),
+        worktree(OP_WT, "feature/plan-a", { operation: none({ protective: [{ workflowId: "iter-live", planId: "plan-a", revisable: true }] }) }),
+      ]),
+      snapshots: [iterLive],
+      targets: [
+        target({ kind: "worktree", ref: OP_WT, branch: "feature/plan-a", owner: null }),
+      ],
+    };
+    expect(planWorktreeCleanup(iterLive, facts)).toEqual([
+      { kind: "worktree", ref: OP_WT, verdict: "refuse", reason: "cleanup.refuse.protective-path" },
+    ]);
+  });
+
+  test("a closed workflow's protective claim is not a refusal: its rows hold no supported clear path, so ownership decides", () => {
     const iterDone = snap({
       id: "iter-done",
       type: "iteration",
@@ -627,7 +656,7 @@ describe("recorded checkout retention", () => {
     const facts: CleanupFacts = {
       ...lane1Facts([
         worktree(MAIN_WT, "main", { isMain: true }),
-        worktree(OP_WT, "feature/plan-a", { operation: none({ protective: [{ workflowId: "iter-done", planId: "plan-a" }] }) }),
+        worktree(OP_WT, "feature/plan-a", { operation: none({ protective: [{ workflowId: "iter-done", planId: "plan-a", revisable: false }] }) }),
       ]),
       snapshots: [iterDone],
       targets: [
@@ -635,7 +664,7 @@ describe("recorded checkout retention", () => {
       ],
     };
     expect(planWorktreeCleanup(iterDone, facts)).toEqual([
-      { kind: "worktree", ref: OP_WT, verdict: "refuse", reason: "cleanup.refuse.protective-path" },
+      { kind: "worktree", ref: OP_WT, verdict: "refuse", reason: "cleanup.refuse.foreign-worktree" },
     ]);
   });
 

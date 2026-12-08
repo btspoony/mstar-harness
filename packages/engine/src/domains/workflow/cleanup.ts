@@ -54,7 +54,10 @@
  * Rule 4 reads the recorded-checkout facts the CLI attributed to each live
  * path (`CleanupFacts.worktrees[].operation`): an explicit row protection, a
  * still-active operation record, or a released record whose checkout moved
- * each retain it. A released record that still matches the live head and
+ * each retain it. A protection refuses only while the protecting workflow can
+ * still revise it (`revisable`): the clear path is that workflow's own row
+ * metadata edit, and a closed lifecycle offers none, so it never refuses. A
+ * released record that still matches the live head and
  * branch releases ONLY its own workflow's non-terminal obstacle in rule 6 —
  * never another row's protection, another workflow's claim, or a branch
  * candidate (see skills/mstar-branch-worktree/references/worktree-cleanup.md).
@@ -87,7 +90,13 @@ export type CleanupOperationClaims = {
   active: readonly string[];
   released: readonly string[];
   changed: readonly string[];
-  protective: readonly { workflowId: string; planId?: string }[];
+  /**
+   * see packages/engine/src/application/execution-coordination.ts (protectionEdit) — one row's
+   * `metadata.cleanup_protective_worktree_paths` claim on this path. `revisable` says whether the protecting
+   * workflow can still revise that metadata: a closed lifecycle is frozen by the engine, so its rows hold no
+   * supported way to release the claim and it must not become a refusal.
+   */
+  protective: readonly { workflowId: string; planId?: string; revisable: boolean }[];
 };
 export type CleanupFacts = {
   targets: readonly CleanupTarget[];
@@ -293,11 +302,11 @@ export function planWorktreeCleanup(snapshot: WorkflowSnapshot, facts: CleanupFa
     // see skills/mstar-branch-worktree/SKILL.md - 3. an active workflow integration merge mutex, across all snapshots.
     if (integrationMutexRefusesTarget(snapshots, target)) return decide("refuse", REASON.refuseActiveLease);
     // see skills/mstar-branch-worktree/references/worktree-cleanup.md - 4. recorded checkout retention: an explicit row
-    // protection outlives its row's status, an active operation record still owns the checkout, and a released record's
-    // moved checkout is residue. Each is independent of ownership ambiguity pruning.
+    // protection outlives its row's status while its workflow can still revise it, an active operation record still owns
+    // the checkout, and a released record's moved checkout is residue. Each is independent of ownership ambiguity pruning.
     const operation = target.kind === "worktree" ? facts.worktrees.find((wt) => wt.path === target.ref)?.operation : undefined;
     if (operation !== undefined) {
-      if (operation.protective.length > 0) return decide("refuse", REASON.refuseProtectivePath);
+      if (operation.protective.some((claim) => claim.revisable)) return decide("refuse", REASON.refuseProtectivePath);
       if (operation.active.length > 0) return decide("refuse", REASON.refuseOperationActive);
       if (operation.changed.length > 0) return decide("refuse", REASON.refuseOperationChanged);
     }

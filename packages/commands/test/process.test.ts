@@ -822,7 +822,9 @@ describe("process command family", () => {
   });
 
   test("cleanup retains a protective path on a Done row in dry-run and apply", async () => {
-    const { ctx, checkout, harness } = await operationCheckoutFixture({ protective: true, stopped: true });
+    // see packages/engine/src/domains/workflow/cleanup.ts (CleanupOperationClaims) — the claim refuses while its
+    // workflow can still revise the row, so the fixture stays running and the row's Done status is the point.
+    const { ctx, checkout, harness } = await operationCheckoutFixture({ protective: true });
     const checkoutRef = realpathSync(checkout);
     const dry = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness }, ctx);
     expect(dry.status, JSON.stringify(dry)).toBe("ok");
@@ -830,11 +832,47 @@ describe("process command family", () => {
     expect(dryRows).toContainEqual(expect.objectContaining({ kind: "worktree", ref: checkoutRef, verdict: "refuse", reason: "cleanup.refuse.protective-path" }));
     const dryNotes = ((dry.data as { probeNotes?: unknown }).probeNotes as unknown[]).filter((note): note is string => typeof note === "string");
     expect(dryNotes.some((note) => note.includes("cleanup_protective_worktree_paths") && note.includes("plan plan-op of workflow wf-op"))).toBe(true);
+    // see packages/engine/src/application/execution-coordination.ts (protectionEdit) — the retention names the exact
+    // prepare call that clears the claim, so the retained checkout is never a dead end.
+    expect(dryNotes).toContainEqual(expect.stringContaining(`mstar plan prepare --workflow wf-op --plan plan-op --unprotect-worktree-path ${checkoutRef}`));
     const applied = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness, apply: true }, ctx);
     expect(applied.status, JSON.stringify(applied)).toBe("ok");
     expect(existsSync(checkout)).toBe(true);
     const appliedRows = (applied.data as { decisions: { kind: string; verdict: string; ref: string; reason: string }[] }).decisions;
     expect(appliedRows).toContainEqual(expect.objectContaining({ kind: "worktree", ref: checkoutRef, verdict: "refuse", reason: "cleanup.refuse.protective-path" }));
+  });
+
+  test("cleanup retains a checkout whose head becomes unreadable after the plan", async () => {
+    const { ctx, repo, attached, harness } = await orderingFixture();
+    const attachedRef = realpathSync(attached);
+    let inventories = 0;
+    ctx.effects.spawn = async (request) => {
+      const reply = await spawnProcess(request);
+      if (request.argv[0] !== "git" || request.argv[1] !== "worktree" || request.argv[2] !== "list" || request.argv[3] !== "--porcelain") return reply;
+      // see packages/commands/src/families/process.ts (assertRemovalIdentity) — a checkout whose head this invocation can
+      // no longer read is refused before removal. The first inventory stays intact, so the invocation holds facts to
+      // compare the later, unreadable answer against.
+      const lines = reply.stdout.split("\n");
+      const isCheckout = (line: string) => line.startsWith("worktree ") && line.endsWith("/worktrees/attached");
+      if (!lines.some(isCheckout)) return reply;
+      inventories += 1;
+      if (inventories === 1) return reply;
+      const kept: string[] = [];
+      let withinCheckout = false;
+      for (const line of lines) {
+        if (line.startsWith("worktree ")) withinCheckout = isCheckout(line);
+        if (withinCheckout && line.startsWith("HEAD ")) continue;
+        kept.push(line);
+      }
+      return { ...reply, stdout: kept.join("\n") };
+    };
+    const result = await definition("worktree.cleanup").execute({ workflow: "wf-b", harness, allWorkflows: true, remote: true, apply: true }, { ...ctx, cwd: repo });
+    expect(inventories).toBeGreaterThan(1);
+    expect(result.status, JSON.stringify(result)).toBe("refused");
+    expect(result.message).toContain("no longer matches the facts the plan decided on");
+    expect(result.message).toContain("unreadable");
+    expect(existsSync(attached)).toBe(true);
+    expect(git(["show-ref", "--verify", "refs/heads/feature/a"], repo)).toBeTruthy();
   });
 
   test("a cancelled probe aborts the cleanup instead of deciding", async () => {
