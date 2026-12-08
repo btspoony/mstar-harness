@@ -23,7 +23,7 @@
  *   prior holder and never replaces a live owner; on success it invalidates the
  *   old reference, binds the caller, and replays idempotently.
  */
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, setSystemTime, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -6193,15 +6193,32 @@ function commitInCheckout(path: string, message: string): string {
   return headOf(path);
 }
 
-async function storedCheckout(fixture: Fixture, path: string): Promise<Record<string, unknown> | undefined> {
+async function storedCheckout(fixture: Fixture, path: string, workflowId = WORKFLOW_ID): Promise<Record<string, unknown> | undefined> {
   const state = (await readExecutionState(fixture.context)).data.workflows
-    .find((candidate) => candidate.state.id === WORKFLOW_ID)!.state as unknown as Record<string, unknown>;
+    .find((candidate) => candidate.state.id === workflowId)!.state as unknown as Record<string, unknown>;
   const records = Array.isArray(state.operation_checkouts) ? state.operation_checkouts : [];
   return records.find((entry): entry is Record<string, unknown> =>
     typeof entry === "object" && entry !== null && (entry as { path?: unknown }).path === path);
 }
 
-async function plantSiblingClaim(fixture: Fixture, siblingId: string, path: string): Promise<void> {
+/** The released cohort a path's cleanup ownership resolves to (see packages/commands/src/families/process.ts `currentCheckoutRecords`). */
+async function checkoutCohort(fixture: Fixture, path: string): Promise<string[]> {
+  const released = (await readExecutionState(fixture.context)).data.workflows.flatMap((workflow) =>
+    (workflow.state.operation_checkouts ?? [])
+      .filter((entry) => entry.path === path && entry.state === "released")
+      .map((entry) => ({ workflowId: workflow.state.id, recordedAt: entry.recorded_at })));
+  const latest = released.reduce((max, entry) => (entry.recordedAt > max ? entry.recordedAt : max), "");
+  return [...new Set(released.filter((entry) => entry.recordedAt === latest).map((entry) => entry.workflowId))];
+}
+
+async function workflowTokenOf(fixture: Fixture, workflowId: string): Promise<ExecutionToken> {
+  const state = await readExecutionState(fixture.context);
+  const workflow = state.data.workflows.find((candidate) => candidate.state.id === workflowId);
+  if (workflow === undefined) throw new Error(`fixture: no workflow ${workflowId}`);
+  return workflow.workflowToken;
+}
+
+async function createSiblingWorkflow(fixture: Fixture, siblingId: string): Promise<ExecutionSessionRef> {
   const initialized = await readExecutionState(fixture.context);
   await createExecutionWorkflow(domainContext(fixture.context, { ...fixture.coordinatorCaller, workflowId: siblingId }), {
     entry: { id: siblingId, type: "plan", started_at: TS, dir: `workflows/${siblingId}` } as WorkflowEntry,
@@ -6218,6 +6235,32 @@ async function plantSiblingClaim(fixture: Fixture, siblingId: string, path: stri
     expected: initialized.token,
     operationId: `create-${siblingId}`,
   });
+  const bound = await bindExecutionSession(domainContext(fixture.context, { ...fixture.coordinatorCaller, workflowId: siblingId }), {
+    workflowId: siblingId,
+    expected: await workflowTokenOf(fixture, siblingId),
+    operationId: `bind-${siblingId}`,
+  });
+  return bound.data;
+}
+
+async function siblingMutation(
+  fixture: Fixture,
+  siblingId: string,
+  session: ExecutionSessionRef,
+  operationId: string,
+  operation: WorkflowExecutionOperation,
+): Promise<void> {
+  await mutateExecutionWorkflow(domainContext(fixture.context, { ...fixture.coordinatorCaller, workflowId: siblingId }), {
+    operationId,
+    session,
+    expected: await workflowTokenOf(fixture, siblingId),
+    workflowId: siblingId,
+    operation,
+  });
+}
+
+async function plantSiblingClaim(fixture: Fixture, siblingId: string, path: string): Promise<void> {
+  await createSiblingWorkflow(fixture, siblingId);
   withRaw(fixture.context, (db) => {
     const row = db.prepare("select state_json from execution_workflows where workflow_id = ?").get(siblingId) as { state_json: string };
     const state = parsedJson(row.state_json);
@@ -6511,6 +6554,85 @@ describe("execution-workflow: \u00A73 the operation-checkout record", () => {
         kind: "checkout", path, state: "released", reason: "the operation stopped",
       });
       expect(await storedCheckout(fixture, path)).toMatchObject({ state: "released" });
+    }
+  });
+
+  test("a superseded holder replaying its unchanged release keeps its cohort timestamp, so the later holder stays current", async () => {
+    const fixture = await workflowFixture("checkout-superseded-retry");
+    const path = reviewCheckout(fixture, "superseded-retry");
+    const siblingId = "wf-superseded";
+    const base = Date.parse("2027-01-01T00:00:00.000Z");
+    setSystemTime(new Date(base));
+    try {
+      await workflowMutation(fixture, "op-handoff-a-record", { kind: "checkout", path, purpose: "review", reason: "A's review" });
+      await workflowMutation(fixture, "op-handoff-a-release", { kind: "checkout", path, state: "released", reason: "A released the checkout" });
+      const original = await storedCheckout(fixture, path);
+      expect(original).toMatchObject({ state: "released", recorded_at: new Date(base).toISOString() });
+
+      setSystemTime(new Date(base + 3_600_000));
+      const session = await createSiblingWorkflow(fixture, siblingId);
+      await siblingMutation(fixture, siblingId, session, "op-handoff-b-record", { kind: "checkout", path, purpose: "review", reason: "B took the checkout over" });
+      await siblingMutation(fixture, siblingId, session, "op-handoff-b-release", { kind: "checkout", path, state: "released", reason: "B released it" });
+      expect(await storedCheckout(fixture, path, siblingId)).toMatchObject({
+        state: "released", recorded_at: new Date(base + 3_600_000).toISOString(),
+      });
+
+      setSystemTime(new Date(base + 7_200_000));
+      await workflowMutation(fixture, "op-handoff-a-retry", { kind: "checkout", path, state: "released", reason: "A released the checkout" });
+
+      expect(await storedCheckout(fixture, path)).toMatchObject({
+        state: "released",
+        recorded_at: original!.recorded_at,
+        released_at: original!.released_at,
+      });
+      expect(await checkoutCohort(fixture, path)).toEqual([siblingId]);
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  test("a reactivated holder and a checkout that moved each release under a fresh cohort timestamp", async () => {
+    const base = Date.parse("2027-02-01T00:00:00.000Z");
+    setSystemTime(new Date(base));
+    try {
+      const reactivated = await workflowFixture("checkout-cohort-reactivate");
+      const reactivatedPath = reviewCheckout(reactivated, "cohort-reactivate");
+      await workflowMutation(reactivated, "op-cohort-reactivate-record", {
+        kind: "checkout", path: reactivatedPath, purpose: "review", reason: "a review checkout",
+      });
+      await workflowMutation(reactivated, "op-cohort-reactivate-release", {
+        kind: "checkout", path: reactivatedPath, state: "released", reason: "the review stopped",
+      });
+      setSystemTime(new Date(base + 3_600_000));
+      await workflowMutation(reactivated, "op-cohort-reactivate-active", {
+        kind: "checkout", path: reactivatedPath, state: "active", reason: "a fix round reuses it",
+      });
+      setSystemTime(new Date(base + 7_200_000));
+      await workflowMutation(reactivated, "op-cohort-reactivate-release-2", {
+        kind: "checkout", path: reactivatedPath, state: "released", reason: "the fix round finished",
+      });
+      expect(await storedCheckout(reactivated, reactivatedPath)).toMatchObject({
+        state: "released",
+        recorded_at: new Date(base + 7_200_000).toISOString(),
+        released_at: new Date(base + 7_200_000).toISOString(),
+      });
+
+      const moved = await workflowFixture("checkout-cohort-moved");
+      const movedPath = reviewCheckout(moved, "cohort-moved");
+      await workflowMutation(moved, "op-cohort-moved-record", {
+        kind: "checkout", path: movedPath, purpose: "review", reason: "a review checkout",
+      });
+      const advanced = commitInCheckout(movedPath, "work while recorded active");
+      setSystemTime(new Date(base + 10_800_000));
+      await workflowMutation(moved, "op-cohort-moved-release", {
+        kind: "checkout", path: movedPath, state: "released", reason: "the review stopped",
+      });
+      expect(await storedCheckout(moved, movedPath)).toMatchObject({
+        head: advanced,
+        recorded_at: new Date(base + 10_800_000).toISOString(),
+      });
+    } finally {
+      setSystemTime();
     }
   });
 });
