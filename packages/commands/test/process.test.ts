@@ -1358,14 +1358,21 @@ describe("process command family", () => {
     // see packages/commands/src/families/process.ts (changedCheckoutSequence) — the exact current-cohort tuple is printed, and the restore leads the recovery
     expect(note!).toContain(`detached head ${head}`);
     const restoreAt = note!.indexOf(`git -C ${q(checkoutRef)} checkout --detach ${q(head)}`);
+    // see packages/commands/src/families/process.ts (changedCheckoutSequence) — the retry runs while the holder still
+    // exists, so it precedes the optional discard rather than following it with the id that discard deletes.
+    const retryAt = note!.indexOf(retryOf("wf-op", harness));
     const discardAt = note!.indexOf(`mstar workflow discard --workflow ${q("wf-op")} --reason <text> --harness ${q(harness)}`);
     expect(restoreAt, note!).toBeGreaterThanOrEqual(0);
-    expect(discardAt, note!).toBeGreaterThan(restoreAt);
+    expect(retryAt, note!).toBeGreaterThan(restoreAt);
+    expect(discardAt, note!).toBeGreaterThan(retryAt);
     // see packages/engine/src/domains/workflow/execution-discard.ts (discardExecution) — this holder is the path's only
     // current claim, so discard is never presented as the way to reclaim the checkout.
     expect(note!).toContain("that released record is the checkout's only claim");
     expect(note!).toContain("discard them only once another current owner exists or the checkout no longer needs workflow");
-    expect(note!).toContain(retryOf("wf-op", harness));
+    // see packages/engine/src/domains/workflow/execution-store.ts (selected header read) — nothing after the discard
+    // command reuses the handing-holder id, and a later cleanup is scoped to a surviving claim holder.
+    expect(note!).toContain("must select a surviving workflow whose claims cover the checkout, never");
+    expect(note!.slice(discardAt), note!).not.toContain("mstar worktree cleanup");
 
     // see packages/commands/src/families/workflow.impl.ts (workflow.reopen) — the note's claim that reopen is unavailable
     // is proven against the engine's refusal, not asserted from the prose alone.

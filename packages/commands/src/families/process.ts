@@ -551,7 +551,7 @@ function operationReleaseSequence(workflowId: string, checkout: string, snapshot
     return `reopen that lifecycle with mstar workflow reopen --workflow ${workflow} --reason <text>${harnessArgument}, then ${release}`;
   }
   if (status === "completed") {
-    return `a completed lifecycle is never reopened, so that record has no release of its own; ${completedDiscardClause(workflowId, harnessArgument, soleCurrentHolder, selectedWorkflow)}`;
+    return `a completed lifecycle is never reopened, so that record has no release of its own; rerun ${cleanupRetryCommand(selectedWorkflow, harnessArgument)} while that holder still exists; ${completedDiscardClause(workflowId, harnessArgument, soleCurrentHolder)}`;
   }
   return release;
 }
@@ -561,13 +561,15 @@ function operationReleaseSequence(workflowId: string, checkout: string, snapshot
  * terminal execution rows removes its operation records too, so it is conditional housekeeping, never the way to reclaim
  * a checkout whose released record is the only claim on it.
  */
-function completedDiscardClause(workflowId: string, harnessArgument: string, soleCurrentHolder: boolean, selectedWorkflow: string): string {
+function completedDiscardClause(workflowId: string, harnessArgument: string, soleCurrentHolder: boolean): string {
   const workflow = shellQuote(workflowId);
   const discard = `mstar workflow discard --workflow ${workflow} --reason <text>${harnessArgument}`;
-  const retry = cleanupRetryCommand(selectedWorkflow, harnessArgument);
+  // see packages/engine/src/domains/workflow/execution-store.ts (selected header read) — discard deletes the header a
+  // retry naming it would read, so cleanup after that discard must select a workflow whose claim still covers the path.
+  const afterDiscard = `a cleanup that follows that discard must select a surviving workflow whose claims cover the checkout, never ${workflow}`;
   return soleCurrentHolder
-    ? `do not discard its terminal execution rows to clear this checkout: that released record is the checkout's only claim, so removing it would leave the path ownerless and unremovable; discard them only once another current owner exists or the checkout no longer needs workflow ${workflow} (${discard}), then rerun ${retry}`
-    : `its terminal execution rows are housekeeping, not a way to reclaim this checkout; discard them only once another current owner exists or the checkout no longer needs workflow ${workflow} (${discard}), then rerun ${retry}`;
+    ? `do not discard its terminal execution rows to clear this checkout: that released record is the checkout's only claim, so removing it would leave the path ownerless and unremovable; discard them only once another current owner exists or the checkout no longer needs workflow ${workflow} (${discard}; ${afterDiscard})`
+    : `its terminal execution rows are housekeeping, not a way to reclaim this checkout; discard them only once another current owner exists or the checkout no longer needs workflow ${workflow} (${discard}; ${afterDiscard})`;
 }
 
 /**
@@ -589,7 +591,7 @@ function changedCheckoutSequence(workflowId: string, checkout: string, recorded:
   const tuple = recorded.branch === null ? `detached head ${recorded.head}` : `branch ${recorded.branch} at head ${recorded.head}`;
   const status = snapshots.find((snapshot) => snapshot.id === workflowId)?.status;
   if (status === "completed") {
-    return `a completed lifecycle is never reopened, so its released record at ${tuple} cannot be reactivated; ${restore}; ${completedDiscardClause(workflowId, harnessArgument, soleCurrentHolder, selectedWorkflow)}`;
+    return `a completed lifecycle is never reopened, so its released record at ${tuple} cannot be reactivated; ${restore}, then rerun ${retry}; ${completedDiscardClause(workflowId, harnessArgument, soleCurrentHolder)}`;
   }
   const release = `release it with mstar workflow checkout --workflow ${workflow} --path ${path} --status released --reason <text>${harnessArgument}`;
   const reactivate = `reactivate it with mstar workflow checkout --workflow ${workflow} --path ${path} --status active --reason <text>${harnessArgument}, then ${release}`;
