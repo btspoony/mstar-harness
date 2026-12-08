@@ -287,6 +287,50 @@ describe('sidebar shell — four destinations, the lists nested under Runtime', 
     expect(shellBrowsing(snapshot(), 'iterations')).toContain('data-ms-screen="iterations"')
     expect(currentItem(shellWith(snapshot(), 'runtime'))).toBe('runtime')
   })
+
+  it('keeps the sub-nav while a record is open, so the lists and the graph stay reachable', () => {
+    // see packages/cli/web/route.ts - the body is the open record, so a sub-nav
+    // nested inside it would vanish and leave the OTHER list and the graph reachable
+    // only through Back. The shell renders it, above the record.
+    const markup = renderToStaticMarkup(createElement(PanelShell, {
+      snapshot: snapshot(),
+      workflow: { state: 'read', data: WORKFLOW } as never,
+      destination: 'runtime',
+      browser: 'workflows',
+      locale: 'en',
+      navLabel: 'Morning Star Workflow',
+      onSelect: () => {},
+      select: null,
+      body: destinationRead('workflows') as never,
+      detail: {
+        view: 'workflow-detail',
+        id: 'wf-1',
+        state: {
+          kind: 'ok',
+          envelope: {
+            data: {
+              id: 'wf-1', type: 'plan', status: 'running', phase: null,
+              branch: { base: 'main', source: 's', target: 'main' },
+              startedAt: null, updatedAt: null, plans: [], document: null, badges: [],
+            },
+            projection: { generation: 1, freshness: 'current', builtAt: null, checkedAt: '', diagnostics: [] },
+          },
+        },
+      },
+      onOpen: () => {},
+      onBack: () => {},
+    } as never))
+    expect(markup).toContain('data-ms-screen="workflow-detail"')
+    expect(markup).toContain('data-ms-runtime-nav')
+    // see packages/dsh/src/client/panel/panel-shell.tsx - all three Runtime pages, not
+    // only the browser the record came from.
+    for (const label of [uiEn.runtime.pageTitle, uiEn.shell.nav.workflows, uiEn.shell.nav.iterations]) {
+      expect(markup).toContain(`>${label}<`)
+    }
+    // see packages/dsh/src/client/panel/panel-shell.tsx - the record did not replace
+    // the destination: the sub-nav sits above it.
+    expect(markup.indexOf('data-ms-runtime-nav')).toBeLessThan(markup.indexOf('data-ms-screen="workflow-detail"'))
+  })
 })
 
 /* ------------------------- 3. the removed surfaces ------------------------- */

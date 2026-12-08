@@ -99,7 +99,7 @@ describe('the Iterations destination never caps silently', () => {
     } as never))
   }
 
-  it('discloses the truncation with the same shape as the workflows list', () => {
+  it('discloses its own page cap from the store total', () => {
     // A page of 50 out of 120: the reader shows a count, never a silent cap.
     const markup = renderIterations(50, 120)
     expect(markup).toContain('data-ms-truncated="120"')
@@ -113,7 +113,57 @@ describe('the Iterations destination never caps silently', () => {
 
   it('the destination read carries an explicit limit', () => {
     expect(destinationReadParams('runtime', 'iterations')).toEqual({ limit: '200' })
-    // The engine's default page is 50; no destination may rely on it.
+    // see packages/engine/src/application/store-read.ts - the workflows read carries no
+    // limit of its own, so the engine's default page applies; the `Workflows` screen
+    // discloses the truncation from the store total (the sibling below), which is what
+    // keeps that default honest.
     expect(destinationReadParams('runtime', 'workflows')).toEqual({})
+  })
+})
+
+describe('the Workflows browser discloses the page the engine default caps it at', () => {
+  // see packages/dsh/src/client/panel/panel-shell.tsx - the Workflows destination sends
+  // no `limit`, so the engine answers one default page; the shared screen states the
+  // truncation from the store's own `total`, and this pins that disclosure instead of
+  // a silent cap.
+  const projection = { generation: 1, freshness: 'current', builtAt: null, checkedAt: '', diagnostics: [] }
+  const envelope = (data: unknown) => ({ kind: 'ok' as const, envelope: { data, projection } })
+  const row = {
+    id: 'wf-1',
+    type: 'plan',
+    status: 'running',
+    phase: null,
+    branch: { base: 'main', source: 's', target: 'main' },
+    startedAt: null,
+    updatedAt: null,
+    plans: [],
+    document: null,
+    badges: [],
+  }
+
+  function renderWorkflows(items: number, total: number): string {
+    return renderToStaticMarkup(createElement(PanelShell, {
+      snapshot: SNAPSHOT,
+      workflow: { state: 'read', data: WORKFLOW as never },
+      destination: 'runtime',
+      browser: 'workflows',
+      locale: 'en',
+      navLabel: 'Morning Star Workflow',
+      onSelect: () => {},
+      select: null,
+      body: envelope({ items: Array.from({ length: items }, (_, index) => ({ ...row, id: `wf-${index + 1}` })), total }) as never,
+    } as never))
+  }
+
+  it('states the truncation in the reader, from the store total', () => {
+    const markup = renderWorkflows(50, 120)
+    expect(markup).toContain('data-ms-truncated="120"')
+    expect(markup).toContain('Showing 50 of 120')
+  })
+
+  it('says nothing when the whole store fits one page', () => {
+    const markup = renderWorkflows(3, 3)
+    expect(markup).toContain('data-ms-screen="workflows"')
+    expect(markup).not.toContain('data-ms-truncated')
   })
 })

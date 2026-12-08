@@ -18,7 +18,7 @@ import { clientExports } from './client-bundles.ts'
 import { gatewayOk, SESSION, settleRender, stubGateway } from './gateway-stub.ts'
 import { PanelSeat } from '../src/client/panel/panel-shell.tsx'
 import { MstarPanelSnapshotClient } from '../src/client/panel/panel-snapshot-client.ts'
-import { PANEL_SNAPSHOT_ENDPOINT } from '../src/engine-status-wire.ts'
+import { DASHBOARD_VIEW_ENDPOINT, PANEL_SNAPSHOT_ENDPOINT } from '../src/engine-status-wire.ts'
 import { en, NS, zh } from '../src/client/panel/locale.ts'
 
 type LocaleClientExports = typeof import('@deepseek-ai/dsh-client-locale/client')
@@ -119,6 +119,105 @@ describe('failure reasons render as human sentences, never as tokens', () => {
         expect({ key, value }).not.toMatchObject({ value: expect.stringContaining('{reason}') })
       }
     }
+  })
+})
+
+describe('the digest gates Focus alone', () => {
+  // see packages/dsh/src/client/panel/panel-shell.tsx - THE HEADLINE CHANGE: Focus's
+  // subject is the bound workflow, so it is built from the digest; the four product
+  // destinations read the store through their own view and must render while the
+  // digest is missing, failed or unbound. Gating them on it took every destination
+  // down with a session fact they do not consume.
+  const PROJECTION = { generation: 1, freshness: 'current', builtAt: null, checkedAt: '', diagnostics: [] }
+
+  // see packages/dsh/src/client/panel/destinations.tsx - the bundle's build-time
+  // identity defines, as the bundler substitutes them. Synthetic values: nothing
+  // here compares them against the package.
+  Object.assign(globalThis, { __MSTAR_PACKAGE__: '@mstar-harness/dsh', __MSTAR_VERSION__: '0.0.0-test' })
+
+  /** see packages/engine/src/application/dashboard-view.ts - the smallest payload each view's screen reads. */
+  function viewPayload(view: string): unknown {
+    switch (view) {
+      case 'overview':
+        return {
+          projectId: null,
+          projects: { state: 'read', data: { items: [], total: 0 } },
+          residuals: { state: 'read', data: { open: 0, bySeverity: { critical: 0, high: 0, medium: 0, low: 0, nit: 0 } } },
+          milestones: { state: 'not-applicable', reason: 'no project resolves' },
+          issueFlow: { state: 'not-applicable', reason: 'no dated history' },
+        }
+      case 'issues':
+        return { items: [], total: 0, projectCount: 0 }
+      case 'projects':
+      case 'workflows':
+        return { items: [], total: 0 }
+      case 'iterations':
+        return { items: [], total: 0, attribution: 'absent' }
+      default:
+        return null
+    }
+  }
+
+  /** see packages/dsh/tests/gateway-stub.ts - settle one destination's render while the digest answers `digest` and every view read answers. */
+  async function renderDestination(
+    destination: 'overview' | 'issues' | 'projects' | 'runtime',
+    browser: 'workflows' | null,
+    digest: unknown,
+  ): Promise<string> {
+    const locale = localeRuntime('en')
+    const gateway = stubGateway()
+    gateway.replyFor(PANEL_SNAPSHOT_ENDPOINT, gatewayOk(digest))
+    // see packages/dsh/src/engine-status-wire.ts - the per-view reads: the dashboard
+    // view endpoint, answered by the view it names.
+    gateway.replyWith((_sessionId, _cwd, payload) => {
+      const view = (payload as { args?: { view?: string } } | null)?.args?.view ?? ''
+      return gatewayOk({ kind: 'ok', envelope: { data: viewPayload(view), projection: PROJECTION } })
+    })
+    const client = new MstarPanelSnapshotClient(gateway.connection)
+    let markup = ''
+    for (let pass = 0; pass < 3; pass += 1) {
+      markup = await settleRender(() =>
+        renderToStaticMarkup(createElement(PanelSeat, {
+          visible: true,
+          destination,
+          browser,
+          onSelect: () => {},
+          onBrowse: () => {},
+          t: locale.bind(NS),
+          sessionId: SESSION,
+          useSessions: ((selector: (state: unknown) => unknown) =>
+            selector({ byId: { [SESSION]: { id: SESSION, cwd: SESSION_CWD } } })) as never,
+          panelSnapshot: client,
+          localeFace: locale,
+        } as never)))
+    }
+    // see packages/dsh/tests/gateway-stub.ts - the seat really asked the view
+    // endpoint: the render is a read, not a blank.
+    expect(gateway.calls.some((call) => call.endpoint === DASHBOARD_VIEW_ENDPOINT)).toBe(true)
+    return markup
+  }
+
+  const FAILED = { kind: 'unavailable', reason: 'malformed-answer' }
+  const DESTINATIONS = [
+    ['overview', 'overview', null],
+    ['issues', 'issues', null],
+    ['projects', 'projects', null],
+    ['runtime', 'workflows', 'workflows'],
+  ] as const
+
+  for (const [destination, anchor, browser] of DESTINATIONS) {
+    it(`${destination} renders its own read while the digest is failed`, async () => {
+      const markup = await renderDestination(destination, browser as 'workflows' | null, FAILED)
+      expect(markup).toContain(`data-ms-destination-body="${anchor}"`)
+      expect(markup).not.toContain('data-mstar-panel="unavailable"')
+      expect(markup).not.toContain(en['state.failure.malformed-answer'])
+    })
+  }
+
+  it('the same failed digest still takes Focus down: its subject IS the digest', async () => {
+    const markup = await renderSeat(FAILED, 'en')
+    expect(markup).toContain('data-mstar-panel="unavailable"')
+    expect(markup).toContain(en['state.failure.malformed-answer'])
   })
 })
 

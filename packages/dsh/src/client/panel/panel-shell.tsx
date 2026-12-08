@@ -45,6 +45,8 @@ import {
 import type {
   IterationGateStep,
   IterationListDTO,
+  OverviewDTO,
+  ReadEnvelope,
   WorkflowDTO,
 } from '@mstar-harness/engine/application'
 import css from './panel.module.css'
@@ -66,7 +68,7 @@ import {
 } from './destinations.tsx'
 import { useMstarDashboardView, type MstarDashboardViewState } from './use-mstar-dashboard-view.ts'
 import { useMstarWorkflowPicker, type UseSessions } from './use-mstar-workflow-picker.ts'
-import { issueFlowSeriesOf } from './read-envelope.ts'
+import { issueFlowSeriesOf, overviewPayload, refusalState } from './read-envelope.ts'
 import type { PanelDestination, RuntimeBrowser } from './panel-store.ts'
 import type { PanelKey } from './locale.ts'
 import type { ColorScheme, HostThemeFace } from './theme.ts'
@@ -183,14 +185,23 @@ export function workflowMemberOf(state: MstarDashboardViewState): {
 /**
  * Map one per-view read of `overview` onto the member Focus's three project
  * panels take (the dashboard alignment change, contract C3).
+ *
+ * The payload goes through the same downgrade the Overview destination applies
+ * (see `read-envelope.ts`): one observation must not answer two ways, and Focus
+ * and Overview read the same view.
  */
 export function overviewMemberOf(state: MstarDashboardViewState): {
   readonly member: FocusOverviewInput
   readonly phase: 'loading' | 'loaded'
 } {
   switch (state.kind) {
-    case 'ok':
-      return { member: { state: 'read', data: state.envelope.data as never }, phase: 'loaded' }
+    case 'ok': {
+      // see packages/ui/src/view-model/focus.ts - a null payload carries no member
+      // to downgrade: `focusModel` owns that absence.
+      const payload = state.envelope.data
+      const downgraded = payload === null ? null : overviewPayload(state.envelope as ReadEnvelope<OverviewDTO>)
+      return { member: { state: 'read', data: downgraded as never }, phase: 'loaded' }
+    }
     case 'unavailable':
       return { member: { state: 'unavailable', reason: state.reason }, phase: 'loaded' }
     case 'no-harness':
@@ -333,6 +344,19 @@ export function PanelShell(props: {
             class goes on the PRODUCT scroller, not on the whole shell, so the host's
             own nav band keeps its chrome. */}
         <div className={`${css.scroll} ${MS_CONTAINER_CLASS} ${MS_PANE_BODY_CLASS}`} data-mstar-scroll data-ms-pane-body="">
+          {props.destination === 'runtime' ? (
+            <RuntimeSubNav
+              locale={props.locale}
+              browser={props.browser ?? null}
+              onSelect={(next) => {
+                // see packages/cli/web/route.ts - a Runtime page is a NAVIGATION, so it
+                // leaves any open record for the page it names: a record must not trap
+                // the two lists or the graph.
+                props.onBack?.()
+                props.onBrowse?.(next)
+              }}
+            />
+          ) : null}
           {props.detail === null || props.detail === undefined ? null : (
             <DetailBody
               view={props.detail.view}
@@ -365,7 +389,6 @@ export function PanelShell(props: {
               state={props.body ?? { kind: 'waiting' }}
               locale={props.locale}
               browser={props.browser ?? null}
-              {...(props.onBrowse === undefined ? {} : { onBrowse: props.onBrowse })}
               issueQuery={props.issueQuery}
               onIssueQueryChange={props.onIssueQueryChange}
               issueTrend={props.issueTrend}
@@ -404,20 +427,44 @@ export function FocusUnread({ locale }: { locale: Locale }): React.ReactElement 
 }
 
 /**
+ * The Runtime destination's sub-nav: the graph first, then the two list browsers
+ * nested under it, so a browser is a drilldown of this destination rather than a
+ * primary entry.
+ *
+ * The SHELL renders it, not the destination body: while a record is open the body
+ * is the record, and a nav nested inside it would vanish — leaving the two lists
+ * and the graph unreachable without pressing Back.
+ *
+ * see packages/cli/web/route.ts
+ */
+function RuntimeSubNav(props: {
+  locale: Locale
+  browser: RuntimeBrowser | null
+  onSelect: (browser: RuntimeBrowser | null) => void
+}): React.ReactElement {
+  const copy = copyFor(props.locale)
+  return (
+    <div className={css.nav} data-ms-runtime-nav="">
+      <Nav
+        items={runtimeBrowserItems(copy)}
+        activeId={props.browser ?? 'graph'}
+        label={copy.runtime.pageTitle}
+        onSelect={(id) => props.onSelect(id === 'graph' ? null : (id as RuntimeBrowser))}
+      />
+    </div>
+  )
+}
+
+/**
  * see packages/cli/web/route.ts - the Runtime browsers are the graph's drilldowns.
  *
  * One destination's body: its shared screen, or its own read state.
- *
- * Runtime renders its own nav first — the graph, then the two list browsers
- * nested under it — so a browser is a drilldown of this destination rather than
- * a primary entry.
  */
 function DestinationBody(props: {
   destination: Exclude<PanelDestination, 'focus'>
   state: MstarDashboardViewState
   locale: Locale
   browser: RuntimeBrowser | null
-  onBrowse?: (browser: RuntimeBrowser | null) => void
   issueQuery?: IssueQuery
   onIssueQueryChange?: (query: IssueQuery) => void
   issueTrend?: IssueFlowSeries | null
@@ -427,7 +474,6 @@ function DestinationBody(props: {
   /** Open one record from its destination's list (the shell owns the open record). */
   onOpen?: (view: DetailView, id: string) => void
 }): React.ReactElement {
-  const copy = copyFor(props.locale)
   const shared = { state: props.state, locale: props.locale }
   const open = props.onOpen
   switch (props.destination) {
@@ -448,14 +494,6 @@ function DestinationBody(props: {
     case 'runtime':
       return (
         <div data-ms-destination-body="runtime">
-          <div className={css.nav} data-ms-runtime-nav="">
-            <Nav
-              items={runtimeBrowserItems(copy)}
-              activeId={props.browser ?? 'graph'}
-              label={copy.runtime.pageTitle}
-              onSelect={(id) => props.onBrowse?.(id === 'graph' ? null : (id as RuntimeBrowser))}
-            />
-          </div>
           {props.browser === null ? (
             <RuntimeDestination
               {...shared}
@@ -1074,7 +1112,10 @@ export function PanelSeat(props: PanelSeatProps): React.ReactElement | null {
   }, [detail, walkNonce])
   React.useEffect(() => {
     if (detail === null || detail.view !== 'project-detail') return
-    setWalk((current) => assignableWalkStep(current, assignableView.state))
+    // see packages/cli/web/issues-data.ts - `readAssignableIssues` refuses on a gap: the
+    // picker offers collaboration rows, so an incomplete observation ends the walk as a
+    // stated refusal rather than as an offer list.
+    setWalk((current) => assignableWalkStep(current, refusalState(assignableView.state)))
   }, [assignableView.state, detail])
   const restartAssignableWalk = () => {
     setWalkNonce((nonce) => nonce + 1)

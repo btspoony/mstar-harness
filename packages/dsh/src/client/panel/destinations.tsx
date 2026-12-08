@@ -54,7 +54,13 @@ import type {
   WorkflowListDTO,
 } from '@mstar-harness/engine/application'
 import type { MstarDashboardViewState } from './use-mstar-dashboard-view.ts'
-import { collaborationGap, issueFlowSeriesOf, overviewPayload, refusalState } from './read-envelope.ts'
+import {
+  collaborationGap,
+  issueFlowSeriesOf,
+  overviewPayload,
+  refusalState,
+  type CollaborationGap,
+} from './read-envelope.ts'
 import css from './panel.module.css'
 
 /** A destination whose read has no answer yet (or failed) says so, never blank. */
@@ -131,6 +137,19 @@ const ISSUE_OPTIONS = {
   severity: SEVERITIES,
 }
 
+/**
+ * The disclosure for an OPTIONAL catalog gap: what the host says above the
+ * execution rows that are still there. One composition for the Workflows list
+ * and the record it opens, so a row and its detail cannot disclose differently.
+ *
+ * see packages/cli/web/workflows-data.ts - `catalogNoticeText` is the CLI host's
+ * copy of this sentence.
+ */
+function catalogGapNotice(gap: CollaborationGap | null, copy: Copy): { lead: string; reason: string } | null {
+  if (gap === null) return null
+  return { lead: copy.state.unavailable.labelWord, reason: `${copy.state.unavailable.body} (${gap.code})` }
+}
+
 /** One destination's props: its read state, the locale and its interactive seat. */
 export type DestinationProps = {
   readonly state: MstarDashboardViewState
@@ -194,12 +213,10 @@ export function WorkflowsDestination({ state, locale, onOpen }: DestinationProps
   if (state.kind !== 'ok') return <ReadState state={state} copy={copy} />
   const data = state.envelope.data
   if (data === null) return <ReadState state={{ kind: 'unavailable', reason: 'no workflow list' }} copy={copy} />
-  const gap = collaborationGap(state.envelope)
+  const notice = catalogGapNotice(collaborationGap(state.envelope), copy)
   return (
     <div data-ms-destination-body="workflows">
-      {gap === null ? null : (
-        <Notice lead={copy.state.unavailable.labelWord} reason={`${copy.state.unavailable.body} (${gap.code})`} />
-      )}
+      {notice === null ? null : <Notice lead={notice.lead} reason={notice.reason} />}
       <Workflows
         model={workflowListModel({ data: data as WorkflowListDTO, projection: state.envelope.projection, filters })}
         copy={screenCopy}
@@ -390,6 +407,11 @@ export function DetailBody({
   const data = envelope.data
   switch (view) {
     case 'issue-detail': {
+      // see packages/cli/web/issues-data.ts - `readIssueDetail` refuses on a gap: an
+      // issue's rows require the collaboration observation, so an incomplete one is
+      // a refusal, never a record.
+      const refusal = refusalState(state)
+      if (refusal.kind !== 'ok') return <ReadState state={refusal} copy={copy} />
       const issueCopy = {
         ...copy.issueDetail,
         absence: {
@@ -400,8 +422,8 @@ export function DetailBody({
       return (
         <IssueDetail
           read={{
-            data: data === null ? null : issueDetailModel(data as IssueDetailDTO),
-            projection: envelope.projection,
+            data: refusal.envelope.data === null ? null : issueDetailModel(refusal.envelope.data as IssueDetailDTO),
+            projection: refusal.envelope.projection,
           }}
           copy={issueCopy}
           onBack={onBack}
@@ -410,15 +432,28 @@ export function DetailBody({
     }
     case 'workflow-detail': {
       const model = workflowDetailModel({ data: data as WorkflowDTO | null, projection: envelope.projection })
-      return <WorkflowDetail model={model} copy={{ ...copy.workflowDetail, absence: {
-        'not-applicable': { ...copy.state['not-applicable'], heading: copy.workflowDetail.documentHeading },
-        absent: { ...copy.state.absent, heading: copy.workflowDetail.documentHeading },
-        empty: { ...copy.state.empty, heading: copy.workflowDetail.documentHeading },
-        unavailable: { ...copy.state.unavailable, heading: copy.workflowDetail.documentHeading },
-      } }} onBack={onBack} />
+      // see packages/cli/web/workflows-data.ts (`workflowDetailCatalogNotice`) - the record
+      // discloses the same optional catalog gap its list row did, so a join column the
+      // observation could not answer never reads as "nothing to link".
+      const notice = catalogGapNotice(collaborationGap(envelope), copy)
+      return (
+        <>
+          {notice === null ? null : <Notice lead={notice.lead} reason={notice.reason} />}
+          <WorkflowDetail model={model} copy={{ ...copy.workflowDetail, absence: {
+            'not-applicable': { ...copy.state['not-applicable'], heading: copy.workflowDetail.documentHeading },
+            absent: { ...copy.state.absent, heading: copy.workflowDetail.documentHeading },
+            empty: { ...copy.state.empty, heading: copy.workflowDetail.documentHeading },
+            unavailable: { ...copy.state.unavailable, heading: copy.workflowDetail.documentHeading },
+          } }} onBack={onBack} />
+        </>
+      )
     }
     case 'iteration-detail': {
-      const model = iterationDetailModel({ data: data as IterationDTO | null, projection: envelope.projection })
+      // see packages/cli/web/iterations-data.ts - `readIterationDetail` refuses on a gap,
+      // the same gate its list read carries.
+      const refusal = refusalState(state)
+      if (refusal.kind !== 'ok') return <ReadState state={refusal} copy={copy} />
+      const model = iterationDetailModel({ data: refusal.envelope.data as IterationDTO | null, projection: refusal.envelope.projection })
       return (
         <IterationDetail
           model={model}
