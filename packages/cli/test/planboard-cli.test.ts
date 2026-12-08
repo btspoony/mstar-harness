@@ -6,18 +6,10 @@ import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import {
-  bindRemoteAuthority,
-  captureIssue,
-  closeIssue,
-  ensureCollaborationAuthority,
-  initializeCollaborationStore,
-  initializeStore,
-  resolveCollaborationLocation,
-  type CaptureInput,
-  type MutationContext,
-  type StoreContext,
-} from "@mstar-harness/engine";
+import { bindRemoteAuthority } from "@mstar-harness/engine/collaboration";
+import { captureIssue, closeIssue } from "@mstar-harness/engine/application/issue";
+import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
+import { initializeCollaborationStore, initializeStore, resolveCollaborationLocation, type CaptureInput, type MutationContext, type StoreContext } from "@mstar-harness/engine/kernel";
 import { createRemoteScope, REMOTE_IDS } from "../../engine/src/remote-scope.fixture.js";
 import { z } from "zod";
 import { runCli, writeFixtureRepoId } from "./harness";

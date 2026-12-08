@@ -31,16 +31,17 @@ import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { ToolExecutionResult } from '@deepseek-ai/dsh-tools'
+import { initializeStore } from '@mstar-harness/engine/kernel'
+import type { ExecutionCaller, ExecutionContext, StoreHandle } from '@mstar-harness/engine/kernel'
+import { ensureCollaborationAuthority } from '@mstar-harness/engine/application'
 import {
   bindExecutionSession,
   createExecutionWorkflow,
   decodeExecutionSessionRef,
   encodeExecutionSessionRef,
-  ensureCollaborationAuthority,
-  initializeStore,
   readExecutionState,
-} from '@mstar-harness/engine'
-import type { ExecutionCaller, ExecutionContext, ExecutionSessionRef, StoreHandle } from '@mstar-harness/engine'
+} from '@mstar-harness/engine/workflow'
+import type { ExecutionSessionRef } from '@mstar-harness/engine/workflow'
 import { adoptExecutionBinding, resolveExecutionLedgerTarget } from '../src/gates/workflow-selection.ts'
 import {
   clearExecutionBindingRoot,

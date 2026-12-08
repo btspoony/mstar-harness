@@ -1,18 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { redactSessionIds } from "../session-redaction.js";
-import {
-  decodeExecutionSessionRef,
-  executionContextFor,
-  findingsCleanupGate,
-  mutateExecutionWorkflow,
-  queryOpenIssueRollup,
-  readExecutionAuthority,
-  resolveCurrentAuthority,
-  resolveProcessHarnessDir,
-  withStoreRead,
-  type ExecutionToken,
-  type ExecutionIdentity,
-} from "@mstar-harness/engine";
+import { mutateExecutionWorkflow, queryOpenIssueRollup, withStoreRead } from "@mstar-harness/engine/application";
+import { findingsCleanupGate } from "@mstar-harness/engine/collaboration";
+import { resolveCurrentAuthority, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
+import type { ExecutionToken, ExecutionIdentity } from "@mstar-harness/engine/kernel";
+import { decodeExecutionSessionRef, executionContextFor, readExecutionAuthority } from "@mstar-harness/engine/workflow";
 import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
 import { refusalEnvelope } from "../envelope.js";

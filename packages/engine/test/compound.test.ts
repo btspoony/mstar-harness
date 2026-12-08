@@ -25,10 +25,10 @@ import {
   referenceExists,
   scopeGuard,
   validateSchemaYaml,
-} from "../src/compound.js";
-import { resolveKnowledgeDir } from "../src/path.js";
-import { createFsStore } from "../src/store.js";
-import { initializeStore, type StoreContext } from "../src/store-db.js";
+} from "../src/domains/lint/compound.js";
+import { resolveKnowledgeDir } from "../src/kernel/path.js";
+import { createFsStore } from "../src/domains/workflow/store.js";
+import { initializeStore, type StoreContext } from "../src/kernel/store-db.js";
 
 const hasCode = (g: { violations: { code: string }[] }, code: string) =>
   g.violations.some((v) => v.code === code);

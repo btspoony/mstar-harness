@@ -46,12 +46,16 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
-import { AUDIT_CATEGORIES } from "../packages/engine/src/index.ts";
+import { AUDIT_CATEGORIES } from "../packages/engine/src/domains/review-qc/index.ts";
 import { checkAdrTree, summarizeAdrCheck } from "./adr-check.ts";
 import {
   AUDIT_CATEGORY_DOC,
   ENGINE_CHECK_MARKER,
   buildCanonicalCommandInventory,
+  buildEngineExportIndex,
+  buildEngineExportNames,
+  readEngineNamedImports,
+  unknownEngineImports,
   checkBilingualContentParity,
   checkBilingualPairing,
   checkCalloutDuplication,
@@ -245,6 +249,12 @@ describe("checkEngineCallouts — Guard 1 CLI citation binary-prefix check", () 
   const callout = (body: string) =>
     `> ${ENGINE_CHECK_MARKER} ${body}`;
 
+ /** see scripts/drift-lint.ts (EngineExportIndex) — the entries a case does not name export nothing. */
+  const subpathIndex = (bySubpath: Record<string, string[]>) => ({
+    union: new Set(Object.values(bySubpath).flat()),
+    forSubpath: (subpath: string) => new Set(bySubpath[subpath] ?? []),
+  }) as const;
+
   test("both declared bin names pass — `mstar …` and `mstar-harness …` citations (load-bearing)", () => {
     const binNames = declaredBins();
     expect(binNames).toEqual(expect.arrayContaining(["mstar", "mstar-harness"]));
@@ -255,7 +265,7 @@ describe("checkEngineCallouts — Guard 1 CLI citation binary-prefix check", () 
       ],
       {
         cliCommands: new Set(["status validate", "dispatch validate"]),
-        engineExports: new Set(["validateStatus"]),
+        engineExports: subpathIndex({}),
         binNames,
       },
     );
@@ -268,7 +278,7 @@ describe("checkEngineCallouts — Guard 1 CLI citation binary-prefix check", () 
     const binNames = declaredBins();
     const { failures } = checkEngineCallouts(
       [{ rel: "skills/mstar-foo/SKILL.md", text: callout("run `mstarr status validate <path>`") }],
-      { cliCommands: new Set(["status validate"]), engineExports: new Set(), binNames },
+      { cliCommands: new Set(["status validate"]), engineExports: subpathIndex({}), binNames },
     );
     expect(failures).toEqual([
       `skills/mstar-foo/SKILL.md:1 citation binary "mstarr" is not a declared CLI bin (${binNames.join(" | ")})`,
@@ -280,7 +290,7 @@ describe("checkEngineCallouts — Guard 1 CLI citation binary-prefix check", () 
       [{ rel: "skills/mstar-foo/SKILL.md", text: callout("run `mstar bogus validate <path>`") }],
       {
         cliCommands: new Set(["status validate"]),
-        engineExports: new Set(),
+        engineExports: subpathIndex({}),
         binNames: declaredBins(),
       },
     );
@@ -294,7 +304,7 @@ describe("checkEngineCallouts — Guard 1 CLI citation binary-prefix check", () 
       [{ rel: "skills/mstar-foo/SKILL.md", text: "run `mstarr status validate` in prose" }],
       {
         cliCommands: new Set(["status validate"]),
-        engineExports: new Set(),
+        engineExports: subpathIndex({}),
         binNames: declaredBins(),
       },
     );
@@ -306,7 +316,7 @@ describe("checkEngineCallouts — Guard 1 CLI citation binary-prefix check", () 
     const body = "run `mstar status validate <path>`";
     const collapsed = checkEngineCallouts(
       [{ rel: "skills/mstar-foo/SKILL.md", text: callout(body) }],
-      { cliCommands: new Set(["status validate"]), engineExports: new Set(), binNames: declaredBins() },
+      { cliCommands: new Set(["status validate"]), engineExports: subpathIndex({}), binNames: declaredBins() },
     );
     expect(collapsed.calloutsChecked).toBe(1);
     expect(collapsed.cliCitationsChecked).toBe(1);
@@ -318,7 +328,7 @@ describe("checkEngineCallouts — Guard 1 CLI citation binary-prefix check", () 
           text: `> ${RETIRED_CALLOUT_MARKER} ${body}\n> On \`fail\` -> do not proceed.`,
         },
       ],
-      { cliCommands: new Set(["status validate"]), engineExports: new Set(), binNames: declaredBins() },
+      { cliCommands: new Set(["status validate"]), engineExports: subpathIndex({}), binNames: declaredBins() },
     );
     expect(legacy.calloutsChecked).toBe(0);
   });
@@ -326,7 +336,7 @@ describe("checkEngineCallouts — Guard 1 CLI citation binary-prefix check", () 
   test("named engine symbols in a collapsed callout are checked like imports", () => {
     const opts = {
       cliCommands: new Set(["status validate"]),
-      engineExports: new Set(["assertQcAlignment", "singleReviewSnapshot"]),
+      engineExports: subpathIndex({ kernel: ["assertQcAlignment", "singleReviewSnapshot"] }),
       binNames: declaredBins(),
     };
     const known = checkEngineCallouts(
@@ -342,6 +352,145 @@ describe("checkEngineCallouts — Guard 1 CLI citation binary-prefix check", () 
     expect(unknown.failures).toEqual([
       'skills/mstar-foo/SKILL.md:1 callout names unknown engine export "assertQcAlignmnt"',
     ]);
+  });
+});
+
+describe("engine named imports are validated against the entry they select", () => {
+  const index = {
+    union: new Set(["validateQcReport", "assertQcAlignment"]),
+    forSubpath: (subpath: string) => new Set(subpath === "review-qc" ? ["validateQcReport"] : ["assertQcAlignment"]),
+  };
+
+  test("a name the selected subpath does not export fails, even when another subpath exports it", () => {
+    expect(unknownEngineImports('import { validateQcReport } from "@mstar-harness/engine/lint";', index)).toEqual([
+      { specifier: "@mstar-harness/engine/lint", subpath: "lint", name: "validateQcReport" },
+    ]);
+    expect(unknownEngineImports('import { validateQcReport } from "@mstar-harness/engine/review-qc";', index)).toEqual([]);
+  });
+
+  test("an explicit import from the retired root specifier names nothing — even a name another entry exports", () => {
+    // see scripts/drift-lint.ts (EngineExportIndex) — the union serves only the
+    // bare-symbol callout form; a real import names a specifier.
+    const root = mkdtempSync(join(tmpdir(), "drift-root-import-"));
+    try {
+      // see scripts/drift-lint.ts (ENGINE_SUBPATH_ENTRIES) — the entry lives at
+      // its published source path, so the real index resolves it.
+      mkdirSync(join(root, "packages/engine/src/kernel"), { recursive: true });
+      writeFileSync(join(root, "packages/engine/src/kernel/index.ts"), "export const validateQcReport = 1;\n");
+      const built = buildEngineExportIndex(root);
+      expect([...built.union]).toEqual(["validateQcReport"]);
+      expect([...built.forSubpath("")]).toEqual([]);
+      expect(unknownEngineImports('import { validateQcReport } from "@mstar-harness/engine";', built)).toEqual([
+        { specifier: "@mstar-harness/engine", subpath: "", name: "validateQcReport" },
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a declaration-level `import type` is validated like a value import", () => {
+    expect(unknownEngineImports('import type { validateQcReport } from "@mstar-harness/engine/lint";', index)).toEqual([
+      { specifier: "@mstar-harness/engine/lint", subpath: "lint", name: "validateQcReport" },
+    ]);
+    expect(unknownEngineImports('import type { validateQcReport } from "@mstar-harness/engine/review-qc";', index)).toEqual([]);
+  });
+
+  test("the compact `import{…}from\"…\"` form is read, as a value or a type import", () => {
+    expect(readEngineNamedImports('import{validateQcReport}from"@mstar-harness/engine/review-qc";')).toEqual([
+      { specifier: "@mstar-harness/engine/review-qc", subpath: "review-qc", name: "validateQcReport" },
+    ]);
+    expect(unknownEngineImports('import type{validateQcReport}from"@mstar-harness/engine/lint";', index)).toEqual([
+      { specifier: "@mstar-harness/engine/lint", subpath: "lint", name: "validateQcReport" },
+    ]);
+  });
+
+  test("a prototype-key subpath is unknown, not a thrown lookup", () => {
+    const root = mkdtempSync(join(tmpdir(), "drift-subpath-key-"));
+    try {
+      mkdirSync(join(root, "packages/engine/src/kernel"), { recursive: true });
+      writeFileSync(join(root, "packages/engine/src/kernel/index.ts"), "export const realExport = 1;\n");
+      const built = buildEngineExportIndex(root);
+      expect([...built.forSubpath("constructor")]).toEqual([]);
+      // see scripts/drift-lint.ts (buildEngineExportIndex) — the retired root
+      // specifier and an unknown one both answer empty for an import.
+      expect([...built.forSubpath("")]).toEqual([]);
+      expect(unknownEngineImports('import { whatever } from "@mstar-harness/engine/constructor";', built)).toEqual([
+        { specifier: "@mstar-harness/engine/constructor", subpath: "constructor", name: "whatever" },
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("type modifiers and aliases resolve to the imported name", () => {
+    expect(readEngineNamedImports('import { type validateQcReport, assertQcAlignment as check } from "@mstar-harness/engine/review-qc";')).toEqual([
+      { specifier: "@mstar-harness/engine/review-qc", subpath: "review-qc", name: "validateQcReport" },
+      { specifier: "@mstar-harness/engine/review-qc", subpath: "review-qc", name: "assertQcAlignment" },
+    ]);
+  });
+
+  test("a local named export block publishes its names", () => {
+    const root = mkdtempSync(join(tmpdir(), "drift-local-export-"));
+    try {
+      mkdirSync(join(root, "src/application"), { recursive: true });
+      writeFileSync(
+        join(root, "src/application/dashboard-view.ts"),
+        "function refuse(message: string): never { throw new Error(message); }\nfunction requireSafeId(label: string, value: string): string { return value; }\nexport { refuse, requireSafeId };\n",
+      );
+      writeFileSync(join(root, "src/application/index.ts"), 'export * from "./dashboard-view.js";\n');
+      const names = buildEngineExportNames(root, ["src/application/index.ts"]);
+      expect(names.has("refuse")).toBe(true);
+      expect(names.has("requireSafeId")).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("buildEngineExportNames — export inventory scope", () => {
+  test("a named re-export contributes only its named exports; the target's internal helpers stay out", () => {
+    const root = mkdtempSync(join(tmpdir(), "drift-engine-exports-"));
+    try {
+      mkdirSync(join(root, "src/kernel"), { recursive: true });
+      // see packages/engine/src — the target declares one real export and one helper.
+      writeFileSync(
+        join(root, "src/kernel/impl.ts"),
+        "export function realExport() {}\nexport function internalHelper() {}\n",
+      );
+      // see packages/engine/src — a named re-export publishes only `realExport`.
+      writeFileSync(join(root, "src/kernel/index.ts"), 'export { realExport } from "./impl.js";\n');
+
+      const names = buildEngineExportNames(root, ["src/kernel/index.ts"]);
+
+      expect([...names].sort()).toEqual(["realExport"]);
+      expect(names.has("internalHelper")).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("`export *` still recurses, and a selective star re-export keeps only what it names", () => {
+    const root = mkdtempSync(join(tmpdir(), "drift-engine-exports-star-"));
+    try {
+      mkdirSync(join(root, "src/kernel"), { recursive: true });
+      writeFileSync(
+        join(root, "src/kernel/impl.ts"),
+        "export const starred = 1;\nexport const hidden = 2;\n",
+      );
+      writeFileSync(join(root, "src/kernel/index.ts"), 'export * from "./impl.js";\n');
+      expect([...buildEngineExportNames(root, ["src/kernel/index.ts"])].sort()).toEqual(["hidden", "starred"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("the shipped engine inventory is non-empty and names real exports only", () => {
+    const root = join(import.meta.dir, "..");
+    const names = buildEngineExportNames(root);
+    expect(names.size).toBeGreaterThan(0);
+    expect(names.has("readDeclaredNodeFloor")).toBe(true);
+    // see packages/engine/src/kernel — an internal helper is not a re-exported symbol.
+    expect(names.has("resolveEngineModule")).toBe(false);
   });
 });
 
@@ -553,7 +702,14 @@ describe("drift-lint executable — use-cli scan wiring (Task 3 fix round)", () 
     const dir = mkdtempSync(join(tmpdir(), "drift-use-cli-fixture-"));
     try {
       for (const rel of [
-        "packages/engine/src/index.ts",
+        "packages/engine/src/kernel/index.ts",
+        "packages/engine/src/domains/workflow/index.ts",
+        "packages/engine/src/domains/issue/index.ts",
+        "packages/engine/src/domains/collaboration/index.ts",
+        "packages/engine/src/domains/review-qc/index.ts",
+        "packages/engine/src/domains/lint/index.ts",
+        "packages/engine/src/application/index.ts",
+        "packages/engine/src/application/issue.ts",
         "packages/cli/package.json",
         "packages/cli/src/command-adapter.ts",
         "skills/mstar-use-cli/SKILL.md",

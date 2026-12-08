@@ -1,10 +1,4 @@
-import {
-  ACTIVATION_PROTOCOL_VERSION,
-  CONSUMER_KINDS,
-  DISPOSITIONS,
-  SESSION_STATES,
-  readDeclaredNodeFloor,
-} from "@mstar-harness/engine";
+import { ACTIVATION_PROTOCOL_VERSION, CONSUMER_KINDS, DISPOSITIONS, SESSION_STATES, readDeclaredNodeFloor } from "@mstar-harness/engine/kernel";
 import { z } from "zod";
 
 /**

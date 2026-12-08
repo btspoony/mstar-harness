@@ -1,21 +1,8 @@
 import { randomUUID } from "node:crypto";
-import {
-  bindExecutionSession,
-  createFsStore,
-  readExecutionAuthority,
-  decodeExecutionSessionRef,
-  executionContextFor,
-  mutateExecutionPlan,
-  readExecutionPlan,
-  resolveProcessHarnessDir,
-  resumeExecutionSession,
-  setArtifactStore,
-  type ExecutionIdentity,
-  type ExecutionToken,
-  TERMINAL_DISPOSITIONS,
-  issuePayloadSchema,
-  type PlanCoordinationOperation,
-} from "@mstar-harness/engine";
+import { mutateExecutionPlan } from "@mstar-harness/engine/application";
+import { resolveProcessHarnessDir, TERMINAL_DISPOSITIONS, issuePayloadSchema } from "@mstar-harness/engine/kernel";
+import type { ExecutionIdentity, ExecutionToken, PlanCoordinationOperation } from "@mstar-harness/engine/kernel";
+import { bindExecutionSession, createFsStore, readExecutionAuthority, decodeExecutionSessionRef, executionContextFor, readExecutionPlan, resumeExecutionSession, setArtifactStore } from "@mstar-harness/engine/workflow";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -105,7 +92,7 @@ function rowNext(workflowId: string, planId: string, status: unknown, delivery: 
   switch (status) {
     case "InReview":
       // The integration route's completion also states the performed serial merge and its layer ref.
-      // see packages/engine/src/execution-coordination.ts (captureCompletionWitnesses)
+      // see packages/engine/src/application/execution-coordination.ts (captureCompletionWitnesses)
       return [[...address, "complete", "--workflow", workflowId, "--plan", planId, "--file", "<absolute-evidence.json>",
         ...(delivery ? ["--delivery-base-sha", "<delivery-base-sha>", "--delivery-result-sha", "<delivery-result-sha>", "--delivery-layer-ref", "<delivery-layer-ref>"] : [])]];
     case "Done":
@@ -123,7 +110,7 @@ function showNext(workflowId: unknown): string[][] {
 /** `delivery` is the route a receipt-less plan.complete refusal could not read itself;
  * `workflowId` is the workflow this call resolved from its reference, its minted
  * identity or --workflow, so a continuation never has to re-derive it.
- * see packages/engine/src/execution-coordination.ts (deliveryRouteOf) */
+ * see packages/engine/src/application/execution-coordination.ts (deliveryRouteOf) */
 type Call = { context: InvocationContext; input: PlanInput; delivery?: boolean; workflowId?: string };
 
 /** The invocation facts every continuation is scoped with; see packages/commands/src/families/navigation.ts (NavigationScope). */
@@ -151,7 +138,7 @@ function planOkNext(id: string, data: unknown, call: Call): string[][] | undefin
  * The route a `plan complete` reaches, read from the authority when the refusal
  * carried no receipt: on the integration route the performed merge must be
  * restated by any retry, and the caller's own request is not the authority.
- * see packages/engine/src/execution-coordination.ts (deliveryRouteOf)
+ * see packages/engine/src/application/execution-coordination.ts (deliveryRouteOf)
  */
 async function completionIsDeliveryRoute(call: Call): Promise<boolean> {
   const root = resolveProcessHarnessDir(call.context.cwd, call.input.harness);
@@ -167,7 +154,7 @@ async function completionIsDeliveryRoute(call: Call): Promise<boolean> {
   }
 }
 
-// see packages/engine/src/execution-store.ts (sessionBindRefusal, liveSession, readCommittedOperation, assertExecutionToken) and packages/engine/src/coordination-transitions.ts: the continuation keys on the structured cause, and undefined means the repair is not argv — the refusal's recovery states it.
+// see packages/engine/src/domains/workflow/execution-store.ts (sessionBindRefusal, liveSession, readCommittedOperation, assertExecutionToken) and packages/engine/src/domains/workflow/coordination-transitions.ts: the continuation keys on the structured cause, and undefined means the repair is not argv — the refusal's recovery states it.
 function planRefusedNext(
   id: string,
   code: string,
@@ -185,10 +172,10 @@ function planRefusedNext(
   // a placeholder the operator fills.
   // One recovery shape for every cause that replaces or installs a coordinator:
   // --prior-session names a RECORDED row, and --unowned is lawful only when none exists.
-  // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
+  // see packages/engine/src/application/execution-workflow.ts (recoverExecutionCoordinator)
   // The operator's own stop/reload document is the trust boundary: naming the
   // file keeps the engine from generating the proof the gate requires.
-  // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
+  // see packages/engine/src/application/execution-workflow.ts (recoverExecutionCoordinator)
   const recover = (prior: string | undefined): string[][] => [prior === undefined
     ? ["mstar", "session", "recover", "--workflow", workflow, "--unowned",
       "--reason", "<text>", "--operation", "<id>", "--session-id", "<new-session-id>",
@@ -196,7 +183,7 @@ function planRefusedNext(
     : recoverArgv(workflow, prior)];
   // The operation-conflict retry selects one argv per verb: command and flag positions are
   // literal per arm, and delivery operands are caller values in proven value slots.
-  // see packages/engine/src/execution-coordination.ts (captureCompletionWitnesses)
+  // see packages/engine/src/application/execution-coordination.ts (captureCompletionWitnesses)
   const retryOperationNext = (): string[][] | undefined => {
     switch (id) {
       case "plan.show":
@@ -223,28 +210,28 @@ function planRefusedNext(
   // A recovery naming a revoked predecessor is refused while a DIFFERENT live
   // holder owns the workflow: that holder's own audited recovery is the way back,
   // and no bind replays here.
-  // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
+  // see packages/engine/src/application/execution-workflow.ts (recoverExecutionCoordinator)
   if (typeof details?.holder === "string" && details.holder !== "") return scopedNext(recover(details.holder), scope);
   if (id === "plan.bind") {
     if (code === "execution.session-unavailable") {
       // A revoked predecessor names its own row here: the workflow's live holder,
       // when one exists, was answered above and is never rebound.
-      // see packages/engine/src/execution-store.ts (liveSession)
+      // see packages/engine/src/domains/workflow/execution-store.ts (liveSession)
       const prior = typeof details?.row_state === "string" && typeof details?.session_id === "string" ? details.session_id : undefined;
       if (prior !== undefined) return scopedNext(recover(prior), scope);
       // A creator-recorded workflow with no coordinator row is the one ownerless case.
-      // see packages/engine/src/execution-store.ts (sessionBindRefusal)
+      // see packages/engine/src/domains/workflow/execution-store.ts (sessionBindRefusal)
       if (typeof details?.creator_session_id === "string" && details?.recorded_coordinator_rows === 0) return scopedNext(recover(undefined), scope);
       return scopedNext([bindArgv(workflow)], scope);
     }
     // Only a running lifecycle binds; a completed one is superseded, never bound.
-    // see packages/engine/src/execution-workflow.ts (the reopen guard)
+    // see packages/engine/src/application/execution-workflow.ts (the reopen guard)
     if (code === "coordination.invalid-transition") {
       switch (details?.status) {
         case "completed":
           // The kind and its required evidence are registration-fixed, so the
           // replacement restates the closed header's own route.
-          // see packages/engine/src/workflow.ts (assertDeliveryRegistrationCoherence)
+          // see packages/engine/src/domains/workflow/workflow.ts (assertDeliveryRegistrationCoherence)
           return scopedNext([replacementRegistrationArgv("<new-workflow-id>", replacement)], scope);
         case "failed":
         case "stopped":
@@ -256,7 +243,7 @@ function planRefusedNext(
       }
     }
     if (code === "execution.stale-token") return scopedNext([["mstar", "plan", "bind", "--workflow", workflow, "--expect", "<current-token>"]], scope);
-    // see packages/engine/src/execution-store.ts (assertExecutionToken)
+    // see packages/engine/src/domains/workflow/execution-store.ts (assertExecutionToken)
     if (code === "execution.token-kind") {
       return scopedNext([["mstar", "status", "validate"],
         ["mstar", "plan", "bind", "--workflow", workflow, "--expect", "<current-token>"]], scope);
@@ -273,20 +260,20 @@ function planRefusedNext(
     return read.length === 0 ? undefined : scopedNext(read, scope);
   }
   // Every plan read/write resolves the caller's own live row first.
-  // see packages/engine/src/execution-store.ts (liveSession)
+  // see packages/engine/src/domains/workflow/execution-store.ts (liveSession)
   if (code === "execution.session-unavailable") {
     const prior = typeof details?.row_state === "string" && typeof details?.session_id === "string" ? details.session_id : undefined;
     return scopedNext(prior === undefined ? [bindArgv(workflow)] : recover(prior), scope);
   }
-  // see packages/engine/src/execution-store.ts (assertExecutionToken, readCommittedOperation)
+  // see packages/engine/src/domains/workflow/execution-store.ts (assertExecutionToken, readCommittedOperation)
   if (code === "execution.stale-token") return scopedNext([["mstar", "plan", "show", "--workflow", workflow, "--plan", plan]], scope);
   // A token from another address names no current plan revision; the read is the repair.
-  // see packages/engine/src/execution-store.ts (assertExecutionToken)
+  // see packages/engine/src/domains/workflow/execution-store.ts (assertExecutionToken)
   if (code === "execution.token-kind") return scopedNext([["mstar", "plan", "show", "--workflow", workflow, "--plan", plan]], scope);
   if (code === "execution.operation-conflict") return scopedNext(retryOperationNext(), scope);
   if (code === "coordination.progress-transition") return scopedNext([["mstar", "plan", "show", "--workflow", workflow, "--plan", plan]], scope);
   // A plan write lands only while the lifecycle runs; the refusal's own status names the way back.
-  // see packages/engine/src/execution-coordination.ts (assertRunningWorkflow)
+  // see packages/engine/src/application/execution-coordination.ts (assertRunningWorkflow)
   if (code === "coordination.workflow-not-running") {
     switch (details?.status) {
       case "failed":
@@ -296,12 +283,12 @@ function planRefusedNext(
         return scopedNext([["mstar", "workflow", "lifecycle", "--workflow", workflow, "--status", "running", "--reason", "<text>"]], scope);
       default:
         // A completed lifecycle is superseded, never resumed: reading the row is the only lawful step.
-        // see packages/engine/src/execution-coordination.ts (assertRunningWorkflow)
+        // see packages/engine/src/application/execution-coordination.ts (assertRunningWorkflow)
         return scopedNext([["mstar", "plan", "show", "--workflow", workflow, "--plan", plan]], scope);
     }
   }
   // A completion needs the reviewed state; the row's own status names the verb that reaches it.
-  // see packages/engine/src/execution-coordination.ts (requireCompletableStatus)
+  // see packages/engine/src/application/execution-coordination.ts (requireCompletableStatus)
   if (id === "plan.complete" && code === "coordination.plan-status") {
     return details?.status === "Done"
       ? scopedNext([["mstar", "plan", "show", "--workflow", workflow, "--plan", plan]], scope)
@@ -311,7 +298,7 @@ function planRefusedNext(
     const read = statusRead(scope, ["mstar", "plan", "show", "--workflow", workflow, "--plan", plan]);
     return read.length === 0 ? undefined : scopedNext(read, scope);
   }
-  // see packages/engine/src/execution-coordination.ts (planScopeOf)
+  // see packages/engine/src/application/execution-coordination.ts (planScopeOf)
   if (code === "coordination.scope-mismatch") {
     return details !== undefined && "expected" in details && "actual" in details
       ? scopedNext([["mstar", "workflow", "delivery-anchors", "--workflow", workflow, "--branch-work", "<branch>", "--reason", "<text>"]], scope)
@@ -319,14 +306,14 @@ function planRefusedNext(
         "--worktree-path", "<absolute-path>", "--working-branch", "<branch>"]], scope);
   }
   // The integration route refuses a completion that does not state the merge it performed.
-  // see packages/engine/src/execution-coordination.ts (captureCompletionWitnesses)
+  // see packages/engine/src/application/execution-coordination.ts (captureCompletionWitnesses)
   if (id === "plan.complete" && code === "coordination.invalid-input" && details?.missing === "delivery") {
     return scopedNext([["mstar", "plan", "complete", "--workflow", workflow, "--plan", plan, "--file", "<absolute-evidence.json>",
       "--delivery-base-sha", "<delivery-base-sha>", "--delivery-result-sha", "<delivery-result-sha>", "--delivery-layer-ref", "<delivery-layer-ref>"]], scope);
   }
   // The delivery-evidence consultation gates the workflow close, never a plan
   // verb, so its PHASE6 details are the workflow family's continuations.
-  // see packages/engine/src/execution-workflow.ts (applyLifecycleTransition)
+  // see packages/engine/src/application/execution-workflow.ts (applyLifecycleTransition)
   if (id === "plan.complete" && code === "coordination.invalid-transition") {
     if (typeof details?.required === "string") {
       return scopedNext([["mstar", "plan", "prepare", "--workflow", workflow, "--plan", plan,
@@ -335,7 +322,7 @@ function planRefusedNext(
     return undefined;
   }
   // Open findings block a completion until each is closed; the refusal names the issues to close.
-  // see packages/engine/src/execution-coordination.ts (findingsOpenRefusal)
+  // see packages/engine/src/application/execution-coordination.ts (findingsOpenRefusal)
   if (id === "plan.complete" && code === "coordination.findings-open") {
     const findings = Array.isArray(details?.findings)
       ? details.findings.filter((finding): finding is string => typeof finding === "string" && finding !== "")
@@ -368,13 +355,13 @@ function planRefusedNext(
       ...(root === null ? [] : ["--harness", root])]], scopeOf({ ...call, input: { ...call.input, harness: root ?? call.input.harness } }));
   }
   // The provider lane settles the effect; no plan argv repeats it.
-  // see packages/engine/src/execution-coordination.ts (runCollaborationComposite)
+  // see packages/engine/src/application/execution-coordination.ts (runCollaborationComposite)
   if (code.startsWith("collaboration.")) return undefined;
   // A compass row is coordination.layer-unpublished's prerequisite, and an
   // unrecognized cause's repair is whatever its refusal states: no unknown
   // non-bind cause defaults to a retry of the refused write, which would only
   // recreate the refusal.
-  // see packages/engine/src/execution-coordination.ts (assertEarlierLayersPublished)
+  // see packages/engine/src/application/execution-coordination.ts (assertEarlierLayersPublished)
   return undefined;
 }
 
@@ -466,7 +453,7 @@ async function failure(id: string, error: unknown, call: Call): Promise<CommandE
                 // is to record the row's worktree and branch, not to re-register one.
                 : "The plan records no worktree/branch scope. Record the plan worktree and feature branch with mstar plan prepare --workflow <workflow-id> --plan <plan-id> --worktree-path <absolute-path> --working-branch <branch>, then retry."
               : id === "plan.bind" && code === "coordination.invalid-transition"
-                // see packages/engine/src/execution-store.ts (the running-lifecycle guard)
+                // see packages/engine/src/domains/workflow/execution-store.ts (the running-lifecycle guard)
                 ? details?.status === "completed"
                   ? "A completed lifecycle is never reopened or bound. Register a new workflow for further work with mstar workflow register, then bind the new workflow."
                   : details?.status === "failed"
@@ -476,16 +463,16 @@ async function failure(id: string, error: unknown, call: Call): Promise<CommandE
                     : "The workflow lifecycle is paused, and only a running lifecycle binds. Return it to running with mstar workflow lifecycle --workflow <workflow-id> --status running --reason <text>, then retry the same bind."
                 : id === "plan.bind" && code === "execution.session-unavailable"
                 // The engine throws this one code for every bind refusal and puts
-                // the cause in `details`; see packages/engine/src/execution-store.ts.
+                // the cause in `details`; see packages/engine/src/domains/workflow/execution-store.ts.
                 // Every recovery that replaces a holder first requires that holder
                 // stopped or reloaded: the audited recovery records the operator
                 // attestation naming it gone, which is the trust boundary the engine
-                // cannot observe itself (packages/engine/src/execution-workflow.ts).
+                // cannot observe itself (packages/engine/src/application/execution-workflow.ts).
                 ? typeof details?.holder === "string" && typeof details?.row_state === "string" && details.holder !== details?.session_id
                   // A revoked/preceding row named alongside a DIFFERENT live
                   // holder: the recovery names that live holder, because
                   // recoverExecutionCoordinator replaces only the holder it names.
-                  // see packages/engine/src/execution-store.ts (coordinatorRecoveryWork)
+                  // see packages/engine/src/domains/workflow/execution-store.ts (coordinatorRecoveryWork)
                   ? `The reference you supplied names a coordinator row that is no longer live, while the ACTIVE coordinator session <holder-session-id> now holds the workflow; recovering over your row is refused because the recovery replaces only the holder it names. First stop or reload the live holder session <holder-session-id> so nothing of it outlives the recovery, then from a distinct acquired replacement session under explicit operator authorization run mstar session recover --workflow <workflow-id> --prior-session <holder-session-id> --reason <text> --operation <id> --session-id <new-session-id> --attestation <absolute-attestation.json>; your attestation document is that authorization and the recovery records it and installs the replacement as the coordinator, so continue with mstar plan show --workflow <workflow-id> --plan <plan-id>.`
                 : typeof details?.creator_session_id === "string"
                   ? typeof details?.holder === "string"
@@ -502,16 +489,16 @@ async function failure(id: string, error: unknown, call: Call): Promise<CommandE
                         : "The registered workflow and current coordinator identity must match; a first bind is mstar plan bind --workflow <workflow-id>, and an existing binding is resumed through its active session reference with mstar plan bind --resume-ref <session-ref>."
                 : id === "plan.bind" && code === "execution.operation-conflict"
                   // The id is committed on this store epoch with a different request
-                  // fingerprint; see packages/engine/src/execution-store.ts (readCommittedOperation).
+                  // fingerprint; see packages/engine/src/domains/workflow/execution-store.ts (readCommittedOperation).
                   ? "This operation id is already committed on this store epoch for a different request, so nothing was bound. An operation id is an idempotency key: repeat the committed request unchanged, or express the new effect under a fresh id with mstar plan bind --workflow <workflow-id> --operation <new-operation-id>."
                 : id === "plan.bind" && code === "execution.stale-token"
                   // The supplied --expect is not the workflow header's CURRENT token;
-                  // see packages/engine/src/execution-store.ts (assertExecutionToken).
+                  // see packages/engine/src/domains/workflow/execution-store.ts (assertExecutionToken).
                   ? "The presented --expect token is not the workflow header's current token, so nothing was bound. Read the current token with mstar status validate and retry mstar plan bind --workflow <workflow-id> --expect <current-token>."
                 : id === "plan.bind" && code === "execution.token-kind"
                   // The supplied --expect names another address, so no session
                   // exists to resume yet; the repair is this workflow's own token.
-                  // see packages/engine/src/execution-store.ts (assertExecutionToken)
+                  // see packages/engine/src/domains/workflow/execution-store.ts (assertExecutionToken)
                   ? "The presented --expect token belongs to a different address, so nothing was bound and no session reference exists yet. Read this workflow's current token with mstar status validate, then retry mstar plan bind --workflow <workflow-id> --expect <current-token>."
                 : id === "plan.bind"
                   ? "The registered workflow and current coordinator identity must match; a first bind is mstar plan bind --workflow <workflow-id>, and an existing binding is resumed through its active session reference with mstar plan bind --resume-ref <session-ref>."
@@ -664,7 +651,7 @@ async function execute(id: string, input: PlanInput, context: InvocationContext)
         }) satisfies ExecutionIdentity,
         context,
       );
-      // see packages/engine/src/execution-store.ts (bindSessionRequestHash: omitted freshness stays omitted)
+      // see packages/engine/src/domains/workflow/execution-store.ts (bindSessionRequestHash: omitted freshness stays omitted)
       const receipt = await bindExecutionSession(executionContextFor({ harnessDir: root }, identity), {
         workflowId: input.workflow,
         ...(input.expect === undefined ? {} : { expected: input.expect as ExecutionToken }),
@@ -879,6 +866,10 @@ export function getPlanCommandDefinitions(): readonly CommandDefinition[] {
       ),
       output: commandEnvelopeSchema,
       effects: writeCommands[verb] === true ? ["write"] : ["read"],
+      // see packages/commands/src/admission.ts (admitCommandInput): the usage refusal
+      // states the family's own recovery for these two verbs.
+      ...(verb === "progress" ? { usageRecovery: PROGRESS_RECOVERY } : {}),
+      ...(verb === "bind" ? { usageRecovery: BIND_RECOVERY } : {}),
       description: verb === "complete"
         ? "Record Done after verified delivery proof"
         : verb === "prepare"

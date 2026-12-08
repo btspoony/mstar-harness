@@ -14,17 +14,17 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { prepareExecutionPlan } from "../src/execution-coordination.js";
+import { prepareExecutionPlan } from "../src/application/execution-coordination.js";
 import {
   bindExecutionSession,
   createExecutionWorkflow,
   readExecutionState,
   type ExecutionCaller,
   type ExecutionContext,
-} from "../src/execution-store.js";
-import { ensureCollaborationAuthority } from "../src/store-activation.js";
-import { initializeStore, type StoreContext } from "../src/store-db.js";
-import type { WorkflowSnapshot } from "../src/workflow.js";
+} from "../src/domains/workflow/execution-store.js";
+import { ensureCollaborationAuthority } from "../src/application/store-activation.js";
+import { initializeStore, type StoreContext } from "../src/kernel/store-db.js";
+import type { WorkflowSnapshot } from "../src/domains/workflow/workflow.js";
 import {
   FIXTURE_COORDINATOR_ID,
   PLAN_ID,

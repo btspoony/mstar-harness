@@ -20,7 +20,10 @@
  * see packages/commands/src/families/plan.ts (the active bind arm)
  */
 import { describe, expect, test } from "bun:test";
-import { ensureCollaborationAuthority, initializeStore, openStore, readExecutionState, registerProject, type ExecutionState } from "@mstar-harness/engine";
+import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
+import { initializeStore, openStore } from "@mstar-harness/engine/kernel";
+import { readExecutionState, type ExecutionState } from "@mstar-harness/engine/workflow";
+import { registerProject } from "@mstar-harness/engine/collaboration";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

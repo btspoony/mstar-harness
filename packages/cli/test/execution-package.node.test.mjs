@@ -66,21 +66,12 @@ import { DatabaseSync } from "node:sqlite";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-/* The BUILT engine generation, through the package's declared `exports` map
- * (`default: ./dist/engine.js`). Importing the package name — never a source
- * path — is what keeps this a package-level regression rather than a
- * source-level test. */
-import {
-  bindExecutionSession,
-  createExecutionWorkflow,
-  encodeExecutionSessionRef,
-  ensureCollaborationAuthority,
-  initializeExecutionAuthority,
-  initializeStore,
-  mutateExecutionPlan,
-  readExecutionAuthority,
-  serializeExecutionValue,
-} from "@mstar-harness/engine";
+/* see docs/specs/architecture/store-authority.md — exercise the built engine
+ * through its declared package subpath exports, not source paths, so this
+ * remains a package-level regression. */
+import { bindExecutionSession, createExecutionWorkflow, encodeExecutionSessionRef, initializeExecutionAuthority, readExecutionAuthority } from "@mstar-harness/engine/workflow";
+import { ensureCollaborationAuthority, mutateExecutionPlan } from "@mstar-harness/engine/application";
+import { initializeStore, serializeExecutionValue } from "@mstar-harness/engine/kernel";
 
 // `packages/cli/test` -> `packages/cli` -> `packages` -> the repository root.
 const TEST_DIR = dirname(fileURLToPath(import.meta.url));
@@ -298,11 +289,25 @@ test("built CLI, built engine generation and committed ZCode hook are present no
   assert.equal(cliPkg.bin["mstar-harness"], "dist/mstar-harness.js");
   assert.equal(cliPkg.bin.mstar, "dist/mstar-harness.js");
 
-  // The engine generation resolves through the declared `exports` map.
+  // see packages/engine/package.json — the engine resolves through its declared
+  // `exports` subpaths, one built entry per domain. This regression proves only
+  // that every subpath it imports through the package name resolves to a real
+  // artifact: the declared target exists on disk, and the imported readers and
+  // producers are callable. The dist layout itself is the build's business.
   const enginePkg = JSON.parse(readFileSync(join(REPO, "packages", "engine", "package.json"), "utf8"));
-  assert.equal(enginePkg.exports["."].default, "./dist/engine.js");
-  const engineEntry = resolve(REPO, "packages/engine/dist/engine.js");
-  assert.ok(existsSync(engineEntry), "built engine generation missing");
+  for (const specifier of ["./kernel", "./workflow", "./application"]) {
+    const target = enginePkg.exports?.[specifier];
+    // see packages/engine/package.json — runtime target only, never the `types` entry.
+    const declared =
+      typeof target === "string"
+        ? target
+        : typeof target === "object" && target !== null
+          ? (target.default ?? target.import ?? target.require)
+          : undefined;
+    assert.equal(typeof declared, "string", `engine package.json declares no runtime target for ${specifier}`);
+    const entry = resolve(join(REPO, "packages", "engine"), declared);
+    assert.ok(existsSync(entry), `declared engine artifact for ${specifier} is missing: ${declared}`);
+  }
   // The exported readers/producers this regression drives really exist on it.
   for (const exported of [
     readExecutionAuthority,

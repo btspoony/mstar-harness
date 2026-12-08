@@ -101,7 +101,8 @@ function writeSnapshot(dir: string, doc: Record<string, unknown>, workflowId: st
   };
   const setup = `
     import { existsSync } from "node:fs";
-    import { initializeStore, readExecutionAuthority, createExecutionWorkflow } from "@mstar-harness/engine";
+    import { initializeStore } from "@mstar-harness/engine/kernel";
+import { createExecutionWorkflow, readExecutionAuthority } from "@mstar-harness/engine/workflow";
     const context = { harnessDir: ${JSON.stringify(dir)} };
     if (!existsSync(context.harnessDir + "/store.db")) {
       const store = await initializeStore(context); store.close();

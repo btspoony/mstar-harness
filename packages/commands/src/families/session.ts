@@ -2,17 +2,10 @@ import { readFileSync } from "node:fs";
 import { constants } from "node:os";
 import { dirname, isAbsolute } from "node:path";
 import { z } from "zod";
-import {
-  executionContextFor,
-  readExecutionState,
-  recoverExecutionCoordinator,
-  resolveProcessHarnessDir,
-  serializeExecutionValue,
-  type ActivationAttestation,
-  type ExecutionIdentity,
-  type ExecutionSessionRef,
-} from "@mstar-harness/engine";
-import { redactSecrets } from "@mstar-harness/engine/src/audit";
+import { recoverExecutionCoordinator } from "@mstar-harness/engine/application";
+import { resolveProcessHarnessDir, serializeExecutionValue, redactSecrets } from "@mstar-harness/engine/kernel";
+import type { ActivationAttestation, ExecutionIdentity, ExecutionSessionRef } from "@mstar-harness/engine/kernel";
+import { executionContextFor, readExecutionState } from "@mstar-harness/engine/workflow";
 import { refusalEnvelope, type RefusalDiagnostic } from "../envelope.js";
 import { withLeafSeat } from "../identity-supplies.js";
 import { commandEnvelopeSchema } from "../envelope.js";
@@ -39,20 +32,20 @@ function engineRefusal(id: string, error: unknown, harness?: string): CommandEnv
     : "Correct the workflow or recovery inputs, then rerun mstar session recover.";
   // A recovery refused because a DIFFERENT session holds the workflow continues at
   // that holder's own audited recovery; this call never reaches it.
-  // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
+  // see packages/engine/src/application/execution-workflow.ts (recoverExecutionCoordinator)
   const holder = typeof details?.holder === "string" && details.holder !== "" ? details.holder : undefined;
   const workflowId = typeof details?.workflow_id === "string" && details.workflow_id !== "" ? details.workflow_id : undefined;
   // The stop/reload proof is the operator's: naming the document keeps this
   // continuation from letting the engine generate one. The retry restates the
   // root this call resolved, so it reaches the same authority from any cwd.
-  // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
+  // see packages/engine/src/application/execution-workflow.ts (recoverExecutionCoordinator)
   const recoverTarget = id === "session.recover" && holder !== undefined && workflowId !== undefined
     ? { workflowId, holder }
     : undefined;
   // A recovery replaces an observed-dead holder: the stop and the operator's
   // authorization are callers' preconditions, not facts this route can produce,
   // and the named attestation file is where that authorization is recorded.
-  // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
+  // see packages/engine/src/application/execution-workflow.ts (recoverExecutionCoordinator)
   const gate = recoverTarget === undefined
     ? ""
     : "Precondition: the prior holder must already be stopped or reloaded, and the recovery must run under explicit operator authorization recorded in the --attestation document you supply — the engine validates that document and never generates the stop proof for you. ";

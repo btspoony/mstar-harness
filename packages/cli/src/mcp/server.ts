@@ -1,13 +1,12 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import cliManifest from "../../package.json" with { type: "json" };
 import {
-  getCommandDefinitions,
-  isCoordinatorSeatCommand,
+  isSeatDefinition,
   refusalEnvelope,
   type CommandDefinition,
   type CommandEnvelope,
   type InvocationContext,
-} from "@mstar-harness/commands";
+} from "@mstar-harness/commands/lazy";
 import { registerMcpCommands, type ResolveContext } from "./register.js";
 import type { McpSeat } from "./stdio.js";
 
@@ -34,10 +33,11 @@ function leafSeatRefusal(command: string): CommandEnvelope<never> {
  * any engine round-trip or credential adoption — the shared admission still
  * validates the published input first, and nothing mutates.
  *
- * The refused set is NOT listed here: `isCoordinatorSeatCommand` derives it from
- * the command layer, the same authority the dsh host's `tools/pre-execute`
- * boundary reads (`coordinatorSeatCommandFor`), so the two layers cannot
- * refuse different commands.
+ * The refused set is NOT listed here: `isSeatDefinition` is the command layer's
+ * one rule, the same authority the dsh host's `tools/pre-execute` boundary
+ * reads (`coordinatorSeatCommandFor`), so the two layers cannot refuse
+ * different commands.
+ * see packages/commands/src/coordinator-seat.ts (isSeatDefinition)
  */
 function seatDefinitions(
   definitions: readonly CommandDefinition[],
@@ -45,7 +45,7 @@ function seatDefinitions(
 ): readonly CommandDefinition[] {
   if (seat !== "leaf") return definitions;
   return definitions.map((definition) =>
-    isCoordinatorSeatCommand(definition.id)
+    isSeatDefinition(definition)
       ? { ...definition, execute: async () => leafSeatRefusal(definition.id) }
       : definition,
   );
@@ -53,7 +53,7 @@ function seatDefinitions(
 
 export function createMcpServer(
   resolveContext: ResolveContext,
-  definitions: readonly CommandDefinition[] = getCommandDefinitions(),
+  definitions: readonly CommandDefinition[],
   onToolsRegistered?: (names: readonly string[]) => void,
   seat?: McpSeat,
 ): McpServer {

@@ -24,15 +24,15 @@ import { tmpdir } from "node:os";
 import * as nodeOs from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { resolveCollaborationLocation } from "../src/collaboration-identity.js";
+import { resolveCollaborationLocation } from "../src/kernel/collaboration-identity.js";
 import {
   bindRemoteAuthority,
   ingestRemoteObservation,
   prepareRemoteIntent,
   setRemoteWriteScopeGapForTest,
   type RemoteSnapshot,
-} from "../src/collaboration-remote.js";
-import { assignIssueMilestone, captureIssue, closeIssue, showIssue, type CaptureInput, type ClosureEvidence } from "../src/issue.js";
+} from "../src/domains/collaboration/collaboration-remote.js";
+import { assignIssueMilestone, captureIssue, closeIssue, showIssue, type CaptureInput, type ClosureEvidence } from "../src/application/issue-use-cases.js";
 import {
   completeSnapshot,
   confirmFrozenIntent,
@@ -50,11 +50,11 @@ import {
   type ExecutionCaller,
   type ExecutionSessionRef,
   type ExecutionToken,
-} from "../src/execution-store.js";
-import { mutateExecutionPlan } from "../src/execution-coordination.js";
-import type { WorkflowSnapshot } from "../src/workflow.js";
-import type { WorkflowEntry } from "../src/status.js";
-import { initializeStore, openStore, type StoreContext } from "../src/store-db.js";
+} from "../src/domains/workflow/execution-store.js";
+import { mutateExecutionPlan } from "../src/application/execution-coordination.js";
+import type { WorkflowSnapshot } from "../src/domains/workflow/workflow.js";
+import type { WorkflowEntry } from "../src/domains/workflow/status.js";
+import { initializeStore, openStore, type StoreContext } from "../src/kernel/store-db.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-issue-remote-"));
 const HOME = join(ROOT, "home");

@@ -16,8 +16,8 @@
  * frontmatter key line is document line 2.
  */
 import { describe, expect, test } from "bun:test";
-import { documentSchema, validateDocumentFrontmatter } from "../src/document-schema.js";
-import type { GateResult, ValidationResult } from "../src/core.js";
+import { documentSchema, validateDocumentFrontmatter } from "../src/kernel/document-schema.js";
+import type { GateResult, ValidationResult } from "../src/kernel/core.js";
 
 function doc(fm: string, body = "# Body\n"): string {
   return `---\n${fm}\n---\n${body}`;

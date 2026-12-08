@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { HARNESS_MARKERS } from "@mstar-harness/commands";
+import { HARNESS_MARKERS } from "@mstar-harness/commands/lazy";
 import { runCliCommand } from "../exec";
 import { resolveProjectRoot } from "../utils";
 

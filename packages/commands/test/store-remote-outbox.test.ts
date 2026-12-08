@@ -4,12 +4,8 @@ import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import {
-  bindRemoteAuthority,
-  ingestRemoteObservation,
-  remoteEventHead,
-  type RemoteEvent,
-} from "@mstar-harness/engine";
+import { bindRemoteAuthority, ingestRemoteObservation, remoteEventHead } from "@mstar-harness/engine/collaboration";
+import type { RemoteEvent } from "@mstar-harness/engine/collaboration";
 import { getCommandDefinitions } from "../src/index.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../src/types.js";
 

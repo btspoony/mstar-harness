@@ -1,5 +1,5 @@
 import { isAbsolute } from "node:path";
-import { resolveProcessHarnessDir } from "@mstar-harness/engine";
+import { resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import type { InvocationContext } from "../types.js";
 
 /**

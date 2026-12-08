@@ -44,16 +44,9 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as nodeOs from "node:os";
 import { dirname, join } from "node:path";
-import {
-  bindExecutionSession,
-  createExecutionWorkflow,
-  encodeExecutionSessionRef,
-  ensureCollaborationAuthority,
-  initializeStore,
-  openStore,
-  readExecutionState,
-  type StoreContext,
-} from "@mstar-harness/engine";
+import { bindExecutionSession, createExecutionWorkflow, encodeExecutionSessionRef, readExecutionState } from "@mstar-harness/engine/workflow";
+import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
+import { initializeStore, openStore, type StoreContext } from "@mstar-harness/engine/kernel";
 import { planFrontMatter } from "../../engine/src/plan-frontmatter.test-support.js";
 import { readDashboardView } from "../../commands/src/dashboard/store-read";
 import { cliEnv, runCli as harnessRunCli, writeFixtureRepoId, type RunResult } from "./harness";

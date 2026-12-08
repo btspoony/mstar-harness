@@ -172,7 +172,7 @@ describe("MCP tool correction", () => {
 
   test("suggests from the real command catalog through the production stdio assembly", async () => {
     const { serverTransport, clientTransport } = linkedTransports();
-    const handle = serveMcpStdioOver(serverTransport);
+    const handle = await serveMcpStdioOver(serverTransport);
     try {
       let nextId = 0;
       const responseHandlers = new Map<string | number, (message: Message) => void>();

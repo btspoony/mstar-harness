@@ -10,7 +10,9 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { ensureCollaborationAuthority, initializeStore, readExecutionAuthority, serializeExecutionValue, type ExecutionIdentity, type StoreContext } from "@mstar-harness/engine";
+import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
+import { initializeStore, serializeExecutionValue, type ExecutionIdentity, type StoreContext } from "@mstar-harness/engine/kernel";
+import { readExecutionAuthority } from "@mstar-harness/engine/workflow";
 import { receiptStable, runCli, writeFixtureRepoId } from "./harness";
 import { planFrontMatter } from "./support/plan-frontmatter.mjs";
 

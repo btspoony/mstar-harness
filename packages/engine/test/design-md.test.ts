@@ -14,7 +14,7 @@ import {
   completenessLevel,
   parseDesignFrontmatter,
   validateDesignTokenFrontmatter,
-} from "../src/design-md.js";
+} from "../src/domains/lint/design-md.js";
 
 // ---------------------------------------------------------------------------
 // Fixtures

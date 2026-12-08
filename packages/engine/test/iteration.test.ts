@@ -44,22 +44,22 @@ import {
   pushCadenceProbe,
   validateCompassFrontmatter,
   type CompassDoc,
-} from "../src/iteration.js";
-import type { SnapshotDoc } from "../src/iteration.js";
-import { readDeclaredNodeFloor, readJson } from "../src/core.js";
-import { ensureCollaborationAuthority } from "../src/store-activation.js";
-import { initializeStore, openStore, type StoreContext } from "../src/store-db.js";
+} from "../src/domains/workflow/iteration.js";
+import type { SnapshotDoc } from "../src/domains/workflow/iteration.js";
+import { readDeclaredNodeFloor, readJson } from "../src/kernel/core.js";
+import { ensureCollaborationAuthority } from "../src/application/store-activation.js";
+import { initializeStore, openStore, type StoreContext } from "../src/kernel/store-db.js";
 import {
   bindExecutionSession,
   createExecutionWorkflow,
   executionToken,
   readExecutionState,
   type ExecutionToken,
-} from "../src/execution-store.js";
-import { executionContextFor } from "../src/execution-session.js";
-import { mutateExecutionWorkflow, recoverExecutionCoordinator } from "../src/execution-workflow.js";
-import { ACTIVATION_PROTOCOL_VERSION, type ActivationAttestation } from "../src/store-activation.js";
-import type { WorkflowSnapshot } from "../src/workflow.js";
+} from "../src/domains/workflow/execution-store.js";
+import { executionContextFor } from "../src/domains/workflow/execution-session.js";
+import { mutateExecutionWorkflow, recoverExecutionCoordinator } from "../src/application/execution-workflow.js";
+import { ACTIVATION_PROTOCOL_VERSION, type ActivationAttestation } from "../src/application/store-activation.js";
+import type { WorkflowSnapshot } from "../src/domains/workflow/workflow.js";
 
 const REAL_STATUS_PATH = join(import.meta.dir, "fixtures", "status.real-shape.json");
 

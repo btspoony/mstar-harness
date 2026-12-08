@@ -5,22 +5,10 @@ import os from "node:os";
 import * as nodeOs from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import {
-  createExecutionWorkflow,
-  encodeExecutionSessionRef,
-  executionContextFor,
-  getIssue,
-  initializeCollaborationStore,
-  initializeStore,
-  listIssues,
-  mutateExecutionWorkflow,
-  openStore,
-  readCollaborationAuthority,
-  readExecutionAuthority,
-  resolveCollaborationLocation,
-  storeDbPath,
-  writeCollaborationBinding,
-} from "@mstar-harness/engine";
+import { mutateExecutionWorkflow } from "@mstar-harness/engine/application";
+import { getIssue, listIssues } from "@mstar-harness/engine/application/issue";
+import { initializeCollaborationStore, initializeStore, openStore, readCollaborationAuthority, resolveCollaborationLocation, storeDbPath, writeCollaborationBinding } from "@mstar-harness/engine/kernel";
+import { createExecutionWorkflow, encodeExecutionSessionRef, executionContextFor, readExecutionAuthority } from "@mstar-harness/engine/workflow";
 import { executeCommand, getCommandDefinitions, getCommandSchemas } from "../src/index.js";
 import { getPlanCommandDefinitions } from "../src/families/plan.js";
 import { IDENTITY_SUPPLIES } from "../src/identity-supplies.js";
@@ -157,7 +145,7 @@ async function navigationWorld() {
   return { ...data, storeContext, identity, created, ctx, bindInput, bound };
 }
 
-/** A single-row report-only workflow; see packages/engine/src/workflow.ts (isStandaloneReportOnlyWorkflow). */
+/** A single-row report-only workflow; see packages/engine/src/domains/workflow/workflow.ts (isStandaloneReportOnlyWorkflow). */
 async function reportOnlyWorld(status: "Todo" | "Done") {
   const data = activeFixture();
   execFileSync("git", ["remote", "add", "origin", `https://github.com/acme/report-only-${status.toLowerCase()}.git`], { cwd: data.root });
@@ -442,13 +430,13 @@ describe("plan command family", () => {
 
     const staleToken = await definition("plan.bind").execute({ ...bind, operation: "bind-stale" } as never, ctx);
     expect(staleToken).toMatchObject({ status: "refused", code: "execution.stale-token", exitCode: 1 });
-    // see packages/engine/src/execution-store.ts (assertExecutionToken): a stale token is repaired by re-reading.
+    // see packages/engine/src/domains/workflow/execution-store.ts (assertExecutionToken): a stale token is repaired by re-reading.
     expect(recoveryOf(staleToken)).toContain("mstar status validate");
     expect(recoveryOf(staleToken)).toContain("--expect <current-token>");
     expect(recoveryOf(staleToken)).toContain("mstar plan bind --workflow <workflow-id>");
     expect(recoveryOf(staleToken)).not.toContain("--resume-ref");
 
-    // see packages/engine/src/execution-store.ts (readCommittedOperation): a reused id with a new request conflicts.
+    // see packages/engine/src/domains/workflow/execution-store.ts (readCommittedOperation): a reused id with a new request conflicts.
     const conflict = await definition("plan.bind").execute({ ...bind, expect: undefined, operation: "bind-coordinator" } as never, ctx);
     expect(conflict).toMatchObject({ status: "refused", code: "execution.operation-conflict", exitCode: 1 });
     expect(recoveryOf(conflict)).toContain("idempotency key");
@@ -466,7 +454,7 @@ describe("plan command family", () => {
     expect(foreignHolder).toMatchObject({ status: "refused", code: "execution.session-unavailable", details: { holder: "coordinator-a" } });
     expect(recoveryOf(foreignHolder)).toContain("mstar session recover");
     expect(recoveryOf(foreignHolder)).toContain("--prior-session <holder-session-id>");
-    // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator): stop evidence precedes the recovery.
+    // see packages/engine/src/application/execution-workflow.ts (recoverExecutionCoordinator): stop evidence precedes the recovery.
     expect(recoveryOf(foreignHolder)).toContain("stop or reload");
 
     const suspended = new DatabaseSync(storeDbPath(storeContext));
@@ -703,7 +691,7 @@ describe("plan command family", () => {
     );
     if (bound.status !== "ok") throw new Error(`bind failed: ${JSON.stringify(bound)}`);
     const sessionRef = encodeExecutionSessionRef((bound.data as { data: never }).data);
-    // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator: --prior-session names a recorded row)
+    // see packages/engine/src/application/execution-workflow.ts (recoverExecutionCoordinator: --prior-session names a recorded row)
     const revoked = new DatabaseSync(storeDbPath(storeContext));
     try {
       revoked.prepare("update execution_sessions set state = 'revoked' where workflow_id = ?").run(data.workflow);
@@ -720,7 +708,7 @@ describe("plan command family", () => {
   test("resuming a revoked reference while a different holder is live names that holder, never a bind", async () => {
     // A stale reference to a replaced predecessor is refused by the live holder's
     // own recovery, and the caller's flag identity is not appended a second time.
-    // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
+    // see packages/engine/src/application/execution-workflow.ts (recoverExecutionCoordinator)
     const data = activeFixture();
     const storeContext = { harnessDir: data.harness };
     (await initializeStore(storeContext)).close();
@@ -745,7 +733,7 @@ describe("plan command family", () => {
     const predecessor = encodeExecutionSessionRef((bound.data as { data: never }).data);
     // The recorded predecessor is revoked and a DIFFERENT session now holds the
     // workflow: the live holder is a fact of the store, not of this reference.
-    // see packages/engine/src/execution-store.ts (liveSession)
+    // see packages/engine/src/domains/workflow/execution-store.ts (liveSession)
     const replaced = new DatabaseSync(storeDbPath(storeContext));
     try {
       replaced.prepare("update execution_sessions set state = 'revoked' where workflow_id = ?").run(data.workflow);
@@ -760,7 +748,7 @@ describe("plan command family", () => {
     );
     expect(refused).toMatchObject({ status: "refused", code: "execution.session-unavailable", details: { holder: "coordinator-b", row_state: "revoked" } });
     // The audited recovery names the LIVE holder, never the revoked row it replaced.
-    // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
+    // see packages/engine/src/application/execution-workflow.ts (recoverExecutionCoordinator)
     expect(refused.next?.[0]).toEqual(expect.arrayContaining(["--prior-session", "coordinator-b"]));
     expect(refused.next?.[0]).not.toContain("coordinator-a");
     // The recovery states its own replacement identity; the caller's flag id is not a second one.
@@ -771,7 +759,7 @@ describe("plan command family", () => {
   test("a revoked reference beside a live holder points at that holder's own recovery", async () => {
     // The recovery replaces only the holder it NAMES, so a continuation over the
     // revoked predecessor would be refused by the live holder.
-    // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
+    // see packages/engine/src/application/execution-workflow.ts (recoverExecutionCoordinator)
     const data = activeFixture();
     const storeContext = { harnessDir: data.harness };
     (await initializeStore(storeContext)).close();
@@ -808,12 +796,12 @@ describe("plan command family", () => {
     );
     expect(refused).toMatchObject({ status: "refused", code: "execution.session-unavailable", details: { holder: "coordinator-b", row_state: "revoked" } });
     const recovery = recoveryOf(refused);
-    // see packages/engine/src/execution-store.ts (coordinatorRecoveryWork: the recovery names the live holder)
+    // see packages/engine/src/domains/workflow/execution-store.ts (coordinatorRecoveryWork: the recovery names the live holder)
     expect(recovery).toContain("live holder session <holder-session-id>");
     expect(recovery).toContain("--prior-session <holder-session-id>");
     expect(recovery).toContain("--attestation <absolute-attestation.json>");
     expect(recovery).not.toContain("--unowned");
-    // see packages/engine/src/execution-workflow.ts (the caller-supplied attestation is the stop evidence)
+    // see packages/engine/src/application/execution-workflow.ts (the caller-supplied attestation is the stop evidence)
     expect(recovery).toContain("your attestation document is that authorization");
     expect(recovery).not.toContain("the recovery records the operator authorization");
     const read = await definition("plan.show").execute(
@@ -880,14 +868,14 @@ describe("plan command family", () => {
   test("a complete invoked through --session-ref still restates the delivery values", async () => {
     // A public call may address the workflow only through its session reference;
     // the operation-conflict retry still has to name the workflow it retries.
-    // see packages/engine/src/execution-coordination.ts (captureCompletionWitnesses)
+    // see packages/engine/src/application/execution-coordination.ts (captureCompletionWitnesses)
     const data = await residualFixture("conflict-by-session-ref");
     const authority = await readExecutionAuthority({ harnessDir: data.harness }, { workflowId: data.workflow });
     if (!("workflows" in authority.data)) throw new Error("fixture: registration produced no workflow view");
     const view = authority.data.workflows.find((entry) => entry.state.id === data.workflow);
     if (view?.coordinator === undefined || view.coordinator === null) throw new Error("fixture: coordinator never bound");
     const sessionRef = encodeExecutionSessionRef(view.coordinator);
-    // see packages/engine/src/execution-store.ts (readOperationReplay: the committed id conflicts before evidence is read)
+    // see packages/engine/src/domains/workflow/execution-store.ts (readOperationReplay: the committed id conflicts before evidence is read)
     const conflicted = await definition("plan.complete").execute({
       sessionRef, plan: data.plan, harness: data.harness, operation: `create-conflict-by-session-ref`,
       evidence: { qc: { decision: "Approve", reports: [], consolidated: "x" }, acceptance: { gate: "pm-acceptance", decision: "pass", report: "y" } },
@@ -905,11 +893,11 @@ describe("plan command family", () => {
     // The route is read from the authority, not from the refused request: a
     // receipt-first conflict returns before the missing-pair refusal, and the
     // retry must still state the performed merge.
-    // see packages/engine/src/execution-coordination.ts (captureCompletionWitnesses)
+    // see packages/engine/src/application/execution-coordination.ts (captureCompletionWitnesses)
     const data = await residualFixture("conflict-integration-route");
     // The fixture's own creation id is committed for a different request, so this
     // completion conflicts on the READ route before any evidence is consulted.
-    // see packages/engine/src/execution-store.ts (readOperationReplay)
+    // see packages/engine/src/domains/workflow/execution-store.ts (readOperationReplay)
     const conflicted = await definition("plan.complete").execute({
       workflow: data.workflow, plan: data.plan, harness: data.harness, operation: "create-conflict-integration-route",
       evidence: { qc: { decision: "Approve", reports: [], consolidated: "x" }, acceptance: { gate: "pm-acceptance", decision: "pass", report: "y" } },
@@ -1008,7 +996,7 @@ describe("plan command family", () => {
     if (reviewed.status !== "ok") throw new Error(`review progress failed: ${JSON.stringify(reviewed)}`);
     expect(reviewed.next?.[0]?.slice(0, 3)).toEqual(["mstar", "plan", "complete"]);
     expect(reviewed.next?.[0]).toEqual(expect.arrayContaining(["--workflow", data.workflow, "--plan", data.plan]));
-    // see packages/engine/src/execution-coordination.ts (deliveryRouteOf: an iteration completes on the integration route)
+    // see packages/engine/src/application/execution-coordination.ts (deliveryRouteOf: an iteration completes on the integration route)
     expect(reviewed.next?.[0]).toEqual(expect.arrayContaining([
       "--delivery-base-sha", "<delivery-base-sha>", "--delivery-result-sha", "<delivery-result-sha>", "--delivery-layer-ref", "<delivery-layer-ref>",
     ]));
@@ -1410,7 +1398,7 @@ describe("plan command family", () => {
     expect(missing).toMatchObject({ code: "collaboration.not-initialized" });
     expect(missing.next).toEqual([["mstar", "store", "upgrade", "--operator", "<name>", "--harness", absent.harness]]);
 
-    // see packages/engine/src/coordination.ts (resolveProcessHarnessDir): the call
+    // see packages/engine/src/domains/workflow/coordination.ts (resolveProcessHarnessDir): the call
     // names no harness at all, so the activation target is the root its own cwd
     // resolves, stated absolutely for the next process.
     const activated = await definition("plan.issue-add").execute({
@@ -1424,7 +1412,7 @@ describe("plan command family", () => {
       "--attestation", "<absolute-attestation.json>", "--harness", realpathSync(staged.harness),
     ]]);
 
-    // see packages/engine/src/coordination.ts (resolveProcessHarnessDir): an unreadable
+    // see packages/engine/src/domains/workflow/coordination.ts (resolveProcessHarnessDir): an unreadable
     // linked main worktree throws coordination.not-in-git, and that throw must stay a
     // structured refusal with a recovery, never command.internal.
     const linked = mkdtempSync(path.join(os.tmpdir(), "plan-linked-command-"));
@@ -1484,17 +1472,21 @@ let uncodedThrowFlag = false;
  */
 async function installContinuationResolverProbe(): Promise<void> {
   if (continuationProbeInstalled) return;
-  const engine = await import("@mstar-harness/engine");
-  const realResolve = engine.resolveProcessHarnessDir;
-  const realReadPlan = engine.readExecutionPlan;
-  mock.module("@mstar-harness/engine", () => ({
-    ...engine,
+  const planEngine = await import("@mstar-harness/engine/workflow");
+  const kernelEngine = await import("@mstar-harness/engine/kernel");
+  const realResolve = kernelEngine.resolveProcessHarnessDir;
+  const realReadPlan = planEngine.readExecutionPlan;
+  mock.module("@mstar-harness/engine/workflow", () => ({
+    ...planEngine,
     readExecutionPlan: (...args: Parameters<typeof realReadPlan>) => {
       // An engine read that throws an uncoded Error exercises the family's own catch.
       // see packages/commands/src/families/plan.ts (failure)
       if (uncodedThrowFlag) throw new Error("boom");
       return realReadPlan(...args);
     },
+  }));
+  mock.module("@mstar-harness/engine/kernel", () => ({
+    ...kernelEngine,
     resolveProcessHarnessDir: (cwd?: string, harness?: string) => {
       if (continuationResolverThrows && (new Error().stack ?? "").includes("planRefusedNext")) {
         continuationThrowCount += 1;
@@ -1729,7 +1721,7 @@ describe("plan residual-add / residual-close composite commands", () => {
   test("a complete on the integration route states the performed delivery values, and no unknown cause retries the same write", async () => {
     // An unrecognized cause's repair is whatever its refusal states; the old
     // default repeated the refused write, which only recreated the refusal.
-    // see packages/engine/src/execution-coordination.ts (captureCompletionWitnesses)
+    // see packages/engine/src/application/execution-coordination.ts (captureCompletionWitnesses)
     const data = await residualFixture("unknown-cause-next");
     const refused = await definition("plan.complete").execute({
       workflow: data.workflow,
@@ -1742,7 +1734,7 @@ describe("plan residual-add / residual-close composite commands", () => {
       },
     } as never, data.ctx);
     expect(refused).toMatchObject({ status: "refused", code: "coordination.invalid-input", details: { missing: "delivery" } });
-    // see packages/engine/src/execution-coordination.ts (captureCompletionWitnesses)
+    // see packages/engine/src/application/execution-coordination.ts (captureCompletionWitnesses)
     expect(refused.next?.[0]).toEqual(expect.arrayContaining([
       "mstar", "plan", "complete", "--workflow", data.workflow, "--plan", data.plan,
       "--delivery-base-sha", "<delivery-base-sha>", "--delivery-result-sha", "<delivery-result-sha>", "--delivery-layer-ref", "<delivery-layer-ref>",

@@ -1,4 +1,4 @@
-import { commandEnvelopeSchema, refusalEnvelope, refusalMessageBody, type CommandDefinition, type CommandEnvelope, type RefusalDiagnostic } from "@mstar-harness/commands";
+import { commandEnvelopeSchema, refusalEnvelope, refusalMessageBody, type CommandDefinition, type CommandEnvelope, type RefusalDiagnostic } from "@mstar-harness/commands/lazy";
 
 export function validateCommandOutcome(
   definition: CommandDefinition,

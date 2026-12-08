@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { planWorktreeCleanup, type CleanupFacts, type CleanupTarget } from "../src/cleanup.js";
-import type { WorkflowSnapshot } from "../src/workflow.js";
+import { planWorktreeCleanup, type CleanupFacts, type CleanupTarget } from "../src/domains/workflow/cleanup.js";
+import type { WorkflowSnapshot } from "../src/domains/workflow/workflow.js";
 
 const TIP_MERGED = "1111111111111111111111111111111111111111";
 const TIP_OTHER = "2222222222222222222222222222222222222222";

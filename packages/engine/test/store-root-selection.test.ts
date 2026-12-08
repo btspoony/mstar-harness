@@ -3,11 +3,11 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { listDocuments } from "../src/documents.js";
-import { resolveProcessHarnessDir } from "../src/coordination.js";
-import { readExecutionState } from "../src/execution-store.js";
-import { ensureCollaborationAuthority } from "../src/store-activation.js";
-import { initializeStore, openStore, type StoreContext } from "../src/store-db.js";
+import { listDocuments } from "../src/kernel/documents.js";
+import { resolveProcessHarnessDir } from "../src/domains/workflow/coordination.js";
+import { readExecutionState } from "../src/domains/workflow/execution-store.js";
+import { ensureCollaborationAuthority } from "../src/application/store-activation.js";
+import { initializeStore, openStore, type StoreContext } from "../src/kernel/store-db.js";
 import { planFrontMatter } from "../src/plan-frontmatter.test-support.js";
 
 const roots: string[] = [];

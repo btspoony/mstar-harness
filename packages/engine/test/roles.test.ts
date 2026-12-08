@@ -45,8 +45,8 @@ import {
   type DevTrackParam,
   type QcReviewerParam,
   type RoleMappingEntry,
-} from "../src/roles.js";
-import type { GateResult } from "../src/core.js";
+} from "../src/domains/lint/roles.js";
+import type { GateResult } from "../src/kernel/core.js";
 
 // ---------------------------------------------------------------------------
 // Fixtures / helpers

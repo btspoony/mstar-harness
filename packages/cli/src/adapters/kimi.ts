@@ -1,4 +1,4 @@
-import { diagnoseKimiHost, kimiManagedRoot } from "@mstar-harness/commands";
+import { diagnoseKimiHost, kimiManagedRoot } from "@mstar-harness/commands/lazy";
 import type { AgentAdapter, Scope } from "../types";
 import { ensureHostPresent } from "./host-presence";
 

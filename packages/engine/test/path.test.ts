@@ -52,14 +52,15 @@ import {
   trackedDirCandidates,
   resolveWorkflowDir,
   reviewRunDirName,
-  scaffoldHarness,
   validateGitignore,
-} from "../src/path.js";
-import type { ReviewRunLevel } from "../src/path.js";
-import { readJson } from "../src/core.js";
+} from "../src/kernel/path.js";
+import type { ReviewRunLevel } from "../src/kernel/path.js";
+import { readJson } from "../src/kernel/core.js";
 import { analyzeEngineDeps } from "../../../scripts/lint-engine-deps.js";
-import { parseMstarc } from "../src/mstarc.js";
-import { initializeStore, openStore, resolveProcessHarnessDir } from "../src/index.js";
+import { parseMstarc } from "../src/kernel/mstarc.js";
+import { initializeStore, openStore } from "../src/kernel/store-db.js";
+import { resolveProcessHarnessDir } from "../src/kernel/path.js";
+import { scaffoldHarness } from "../src/application/scaffold.js";
 import {
   resolveProcessHarnessDir as resolveKernelProcessHarnessDir,
   storeDbPath as kernelStoreDbPath,
@@ -75,10 +76,10 @@ import {
   terminalReopenRoute,
   validateResidual,
 } from "../src/kernel/contracts.js";
-import { readProjectIdentity } from "../src/project.js";
-import { readStoreAuthority } from "../src/store-db.js";
-import { ensureCollaborationAuthority } from "../src/store-activation.js";
-import { createFsStore, setArtifactStore } from "../src/store.js";
+import { readProjectIdentity } from "../src/domains/collaboration/project.js";
+import { readStoreAuthority } from "../src/kernel/store-db.js";
+import { ensureCollaborationAuthority } from "../src/application/store-activation.js";
+import { createFsStore, setArtifactStore } from "../src/domains/workflow/store.js";
 
 const ENV_KEY = "MSTAR_HARNESS_DIR";
 

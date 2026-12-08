@@ -54,8 +54,8 @@ import {
   lintStrategySections,
   planQualityBar,
   sourceDialect,
-} from "../src/lint.js";
-import { DocumentFrontmatterError } from "../src/document-frontmatter.js";
+} from "../src/domains/lint/lint.js";
+import { DocumentFrontmatterError } from "../src/kernel/document-frontmatter.js";
 import { planFrontMatter } from "../src/plan-frontmatter.test-support.js";
 
 /**

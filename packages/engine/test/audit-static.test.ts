@@ -24,7 +24,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { createJwt, createOpenSshPrivateKey } from "./fixtures/credentials.js";
-import { scanSecrets, supplyChainChecks, WHOLE_MATCH_PATTERNS } from "../src/audit.js";
+import { scanSecrets, supplyChainChecks, WHOLE_MATCH_PATTERNS } from "../src/domains/review-qc/audit.js";
 
 // ---------------------------------------------------------------------------
 // Fixtures — synthetic provider tokens (inert filler tails, right-shaped)
@@ -101,7 +101,7 @@ describe("scanSecrets provider key shapes", () => {
     // spawnSync below (legacy scanner SHELL_INJECTION_PATTERN heuristic
     // flags any `${}` template within 30 chars of spawn/exec words).
     const credentialsModule = JSON.stringify(join(import.meta.dir, "fixtures/credentials.ts"));
-    const auditModule = JSON.stringify(join(import.meta.dir, "../src/audit.ts"));
+    const auditModule = JSON.stringify(join(import.meta.dir, "../src/domains/review-qc/audit.ts"));
     const script = [
       "import { createOpenSshPrivateKey } from " + credentialsModule + ";",
       "import { redactSecrets } from " + auditModule + ";",

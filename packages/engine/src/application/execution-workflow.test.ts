@@ -3,7 +3,7 @@
  * the explicit coordinator recovery bootstrap (primary spec §2.3/§3/§4.1/§4.2).
  *
  * Run with
- * `bun test packages/engine/src/execution-workflow.test.ts --test-name-pattern 'execution-workflow|execution-coordinator-recovery'`.
+ * `bun test packages/engine/src/application/execution-workflow.test.ts --test-name-pattern 'execution-workflow|execution-coordinator-recovery'`.
  *
  * Every fixture is a real Git control harness in its own temporary directory:
  * the compass a phase transition reads is a real `delivery-compass.md`, the
@@ -30,7 +30,7 @@ import { existsSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { WorkflowExecutionOperation } from "../../src/index.js";
+import type { WorkflowExecutionOperation } from "../kernel/contracts.js";
 import {
   bindExecutionSession,
   createExecutionWorkflow,
@@ -42,25 +42,25 @@ import {
   type ExecutionPlanWitness,
   type ExecutionSessionRef,
   type ExecutionToken,
-} from "../../src/execution-store.js";
+} from "../domains/workflow/execution-store.js";
 import {
   mutateExecutionPlan,
   withExecutionPlanAuthority,
-} from "../../src/execution-coordination.js";
+} from "./execution-coordination.js";
 import {
   mutateExecutionWorkflow,
   recoverExecutionCoordinator,
   reopenExecutionWorkflow,
   setWorkflowWitnessGapForTest,
-} from "../../src/execution-workflow.js";
-import { evaluatePostMergeCloseFromExecutionAuthority } from "../../src/iteration.js";
-import { initializeStore, storeDbPath, type StoreContext, type StoreDb } from "../../src/store-db.js";
-import type { CompletionEvidence, PlanProgress } from "../../src/coordination-write.js";
-import { assertDetachedDeliveryCheckout } from "../../src/coordination.js";
-import { ACTIVATION_PROTOCOL_VERSION, ensureCollaborationAuthority, validateActivationAttestation, type ActivationAttestation } from "../../src/store-activation.js";
-import type { WorkflowEntry } from "../../src/status.js";
-import type { WorkflowSnapshot } from "../../src/workflow.js";
-import { deliveryBranchOf } from "../../src/workflow.js";
+} from "./execution-workflow.js";
+import { evaluatePostMergeCloseFromExecutionAuthority } from "../domains/workflow/iteration.js";
+import { initializeStore, storeDbPath, type StoreContext, type StoreDb } from "../kernel/store-db.js";
+import type { CompletionEvidence, PlanProgress } from "../kernel/coordination-primitives.js";
+import { assertDetachedDeliveryCheckout } from "../domains/workflow/coordination.js";
+import { ACTIVATION_PROTOCOL_VERSION, ensureCollaborationAuthority, validateActivationAttestation, type ActivationAttestation } from "./store-activation.js";
+import type { WorkflowEntry } from "../domains/workflow/status.js";
+import type { WorkflowSnapshot } from "../domains/workflow/workflow.js";
+import { deliveryBranchOf } from "../domains/workflow/workflow.js";
 import { deliveryAnchors } from "../domains/workflow/coordination-transitions.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-execution-workflow-"));

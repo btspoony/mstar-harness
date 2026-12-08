@@ -51,6 +51,10 @@ When one package exposes independent subpath bundles, build every entry in **one
 
 The non-Node probe must cover the **whole emitted tree**, not only entry files. Shared chunks can contain the CommonJS preamble or `import.meta.url` access even when every entry looks clean, so scan and import entries plus `chunks/*.js` with `import.meta.url` rewritten to `undefined`. A subpath isolation test should also trace a fresh subprocess and reject initialization of unrelated domains; a green root-barrel import does not prove lazy domain boundaries.
 
+### Single-file CLI isolation needs implementation-owner evidence
+
+A CLI bundled into one file hides domain module paths, and shared chunks can initialize a domain implementation without evaluating that domain's public `index.js` facade. Marking only facade files therefore under-reports initialization. Instrument emitted modules by the domain-owned declarations they contain, and pair the negative `issue list` trace with a positive control that reaches a forbidden domain indirectly through the full application entry. Keep the probe on the published Node runtime, with a test-owned temporary home for any collaboration database. Discovery and MCP may still load the complete canonical catalogue; the isolation claim belongs to the specific invoked command path that was measured.
+
 ## Where this bites again
 
 - Any host/plugin bundle that must load where `import.meta.url` is undefined (workerd, some edge runtimes, `import.meta` stripped by a browser-platform bundler). Node-only bundles (the CLI, host plugins running under Node) do not fail at startup, but the same banner still means a builtin `require` at init.

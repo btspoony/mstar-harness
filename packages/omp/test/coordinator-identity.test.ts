@@ -27,14 +27,14 @@ import {
   type CoordinatorIdentityFacts,
   type CoordinatorAuthorityDeps,
 } from "../src/coordinator-identity";
-import {
-  initializeStore,
-  type ExecutionPlanView,
-  type ExecutionRead,
-  type ExecutionReceipt,
-  type ExecutionSessionRef,
-  type ExecutionState,
-} from "@mstar-harness/engine";
+import { initializeStore } from "@mstar-harness/engine/kernel";
+import type {
+  ExecutionPlanView,
+  ExecutionRead,
+  ExecutionReceipt,
+  ExecutionSessionRef,
+  ExecutionState,
+} from "@mstar-harness/engine/workflow";
 
 const FACTS: CoordinatorIdentityFacts = {
   sessionId: "native-session-a",

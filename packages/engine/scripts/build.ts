@@ -30,7 +30,7 @@
  * into an indented `__esm(...)` init body where a column-0 line scan would not
  * see it.
  */
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -39,8 +39,6 @@ const PACKAGE_ROOT = join(import.meta.dir, "..");
 const DIST = join(PACKAGE_ROOT, "dist");
 
 const ENTRY_SPECS: Array<{ entrypoint: string; distRel: string }> = [
-  { entrypoint: "src/index.ts", distRel: "engine.js" },
-  { entrypoint: "src/audit.ts", distRel: "audit.js" },
   { entrypoint: "src/kernel/index.ts", distRel: "kernel/index.js" },
   { entrypoint: "src/domains/workflow/index.ts", distRel: "domains/workflow/index.js" },
   { entrypoint: "src/domains/issue/index.ts", distRel: "domains/issue/index.js" },
@@ -91,16 +89,8 @@ if (!result.success) {
   process.exit(1);
 }
 
-const rawIndexArtifact = join(DIST, "index.js");
-const engineArtifact = join(DIST, "engine.js");
-if (!existsSync(rawIndexArtifact)) {
-  console.error("dist/index.js: missing after Bun.build (needed for rename to dist/engine.js)");
-  process.exit(1);
-}
-renameSync(rawIndexArtifact, engineArtifact);
-
 for (const output of result.outputs) {
-  const rel = output.path === rawIndexArtifact ? "engine.js" : relative(DIST, output.path);
+  const rel = relative(DIST, output.path);
   console.log(`  ${rel}  ${(output.size / 1024).toFixed(2)} KB`);
 }
 

@@ -6,25 +6,9 @@ import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import {
-  ACTIVATION_PROTOCOL_VERSION,
-  COLLABORATION_MIGRATIONS,
-  WORKFLOW_SNAPSHOT_FILE,
-  activateStore,
-  applyStoreMigration,
-  initializeCollaborationStore,
-  initializeStore,
-  planStoreMigration,
-  listIssues,
-  MIGRATIONS,
-  migrationChecksum,
-  openStore,
-  readCollaborationBinding,
-  readLegacyRetirement,
-  resolveCollaborationLocation,
-  SCHEMA_VERSION_TABLE_SQL,
-  writeCollaborationBinding,
-} from "@mstar-harness/engine";
+import { activateStore, applyStoreMigration, planStoreMigration, readLegacyRetirement } from "@mstar-harness/engine/application";
+import { listIssues } from "@mstar-harness/engine/application/issue";
+import { ACTIVATION_PROTOCOL_VERSION, COLLABORATION_MIGRATIONS, WORKFLOW_SNAPSHOT_FILE, initializeCollaborationStore, initializeStore, MIGRATIONS, migrationChecksum, openStore, readCollaborationBinding, resolveCollaborationLocation, SCHEMA_VERSION_TABLE_SQL, writeCollaborationBinding } from "@mstar-harness/engine/kernel";
 import type { CommandEnvelope, InvocationContext } from "../types.js";
 import { executeCommand, getCommandDefinitions } from "../definitions.js";
 import { getStoreCommandDefinitions } from "../index.js";

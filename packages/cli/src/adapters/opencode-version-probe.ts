@@ -6,7 +6,7 @@ import {
  parseOpencodeVersionOutput,
  type OpencodeGeneration,
  type OpencodeProbeFailureMode,
-} from "@mstar-harness/commands";
+} from "@mstar-harness/commands/lazy";
 import type { ProbeCommandRunner } from "../types";
 import { withProbeAbort } from "./probe-timeout";
 

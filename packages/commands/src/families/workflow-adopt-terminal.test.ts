@@ -1,11 +1,12 @@
 import { afterAll, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { readDeclaredNodeFloor } from "@mstar-harness/engine";
+import { readDeclaredNodeFloor, initializeStore, openStore } from "@mstar-harness/engine/kernel";
+import type { StoreDb } from "@mstar-harness/engine/kernel";
+import { readExecutionState } from "@mstar-harness/engine/workflow";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import { initializeStore, openStore, readExecutionState, type StoreDb } from "@mstar-harness/engine";
 import { activationAttestationDocumentSchema } from "../activation-attestation.js";
 import { executeCommand } from "../definitions.js";
 import { shellWord } from "../envelope.js";

@@ -1,4 +1,4 @@
-import { diagnoseCursorHost, globalInstallPath, projectInstallPath } from "@mstar-harness/commands";
+import { diagnoseCursorHost, globalInstallPath, projectInstallPath } from "@mstar-harness/commands/lazy";
 import type { AgentAdapter } from "../types";
 import {
   REPO_URL,

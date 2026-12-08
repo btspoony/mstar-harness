@@ -1,13 +1,12 @@
 #!/usr/bin/env node
 import fs from "node:fs";
-import { getCommandDefinitions } from "@mstar-harness/commands";
-import { resolveProcessHarnessDir } from "@mstar-harness/engine";
+import { resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import { Command, CommanderError, Option } from "commander";
 import path from "node:path";
 import pc from "picocolors";
 import { getAdapter } from "./adapters";
 import { buildModelAssignments } from "./assignment";
-import { mapParserError, registerCliCommands } from "./command-adapter";
+import { cliDefinitionsFor, mapParserError, registerCliCommands } from "./command-adapter";
 import {
   chooseCliVersion,
   detectPublishedLatest,
@@ -270,7 +269,10 @@ const invocationCwd = process.env.MSTAR_CLI_PROJECT_ROOT === undefined || proces
 // an old `.mstarc` key.
 const controlRoot = resolveProcessHarnessDir(invocationCwd);
 
-registerCliCommands(program, getCommandDefinitions(), {
+// see packages/cli/src/command-adapter.ts (cliDefinitionsFor): only the invoked
+// family registers, so an unrelated read does not initialize every domain.
+const definitions = await cliDefinitionsFor(process.argv);
+registerCliCommands(program, definitions, {
   cwd: invocationCwd,
   controlRoot,
   versions: reportSurfaceVersions,
@@ -278,7 +280,7 @@ registerCliCommands(program, getCommandDefinitions(), {
 registerMcpCommand(program);
 
 program.parseAsync(process.argv).catch((error: unknown) => {
-  const usage = mapParserError(error, process.argv);
+  const usage = mapParserError(error, process.argv, definitions);
   if (usage !== null) {
     console.log(JSON.stringify(usage));
     process.exitCode = usage.exitCode;

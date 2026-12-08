@@ -1,4 +1,5 @@
-import { readExecutionCleanupState, resolveProcessHarnessDir } from "@mstar-harness/engine";
+import { resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
+import { readExecutionCleanupState } from "@mstar-harness/engine/workflow";
 
 /**
  * The registration facts a completed lifecycle's replacement must restate: the

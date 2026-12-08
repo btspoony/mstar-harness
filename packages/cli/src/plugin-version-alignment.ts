@@ -14,7 +14,7 @@ import {
   PLUGIN_VERSION_SHAPE_RE,
   globalInstallPath as cursorGlobalInstallPath,
   projectInstallPath as cursorProjectInstallPath,
-} from "@mstar-harness/commands";
+} from "@mstar-harness/commands/lazy";
 import { detectAgyPluginVersion } from "./adapters/agy";
 import { detectCodexPluginVersion } from "./adapters/codex";
 import { listInstalledPlugins } from "./adapters/omp";

@@ -48,7 +48,7 @@ import {
   type ExecutionContext,
   type ExecutionToken,
 } from "./execution-store.js";
-import * as engineIndex from "../../index.js";
+import * as engineIndex from "./index.js";
 import { initializeStore, openStore, type StoreContext } from "../../kernel/store-db.js";
 import { derivePlanRegistration, PREPARE_PHASE, type RegisterIterationWorkflowOptions, type RegisterPlanWorkflowOptions } from "./workflow.js";
 import { planFrontMatter } from "../../plan-frontmatter.test-support.js";

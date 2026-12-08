@@ -1,5 +1,5 @@
 import type { z, ZodType } from "zod";
-import type { CommandFailureFacts, ExecutionIdentity, RecoveryProblem } from "@mstar-harness/engine";
+import type { CommandFailureFacts, ExecutionIdentity, RecoveryProblem } from "@mstar-harness/engine/kernel";
 
 export type CommandStatus = "ok" | "refused" | "usage" | "error";
 
@@ -179,6 +179,12 @@ export interface CommandDefinition<I = unknown, O = unknown> {
    * see packages/cli/src/mcp/register.ts (mcpInputContract)
    */
   readonly optionalRoot?: true;
+  /**
+   * The recovery an admission refusal for this command states, so the shared
+   * admission reads it from the family's definition instead of naming a
+   * command id. see packages/commands/src/admission.ts (admitCommandInput)
+   */
+  readonly usageRecovery?: string;
   readonly payloads?: Readonly<Record<string, PayloadDescriptor>>;
   readonly requirements?: readonly CommandRequirement[];
   readonly inputDependencies?: Readonly<{

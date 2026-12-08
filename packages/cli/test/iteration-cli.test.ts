@@ -12,7 +12,8 @@
  * Each case runs the real CLI as a subprocess against a temp ACTIVE store.
  */
 import { describe, expect, test } from "bun:test";
-import { createExecutionWorkflow, initializeStore, openStore, readExecutionAuthority } from "@mstar-harness/engine";
+import { createExecutionWorkflow, readExecutionAuthority } from "@mstar-harness/engine/workflow";
+import { initializeStore, openStore } from "@mstar-harness/engine/kernel";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

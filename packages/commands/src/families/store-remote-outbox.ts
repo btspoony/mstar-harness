@@ -1,18 +1,10 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import {
-  SddScriptError,
-  classifyUnexpectedCommandError,
-  abandonRemoteIntent,
-  dispatchRemoteIntent,
-  prepareRemoteResolution,
-  readPendingIntents,
-  readRemoteIntent,
-  recordRemoteReceipt,
-  reconcileRemoteIntent,
-  type RemoteResolution,
-  type StoreContext,
-} from "@mstar-harness/engine";
+import { abandonRemoteIntent, dispatchRemoteIntent, prepareRemoteResolution, readPendingIntents, readRemoteIntent, recordRemoteReceipt, reconcileRemoteIntent } from "@mstar-harness/engine/collaboration";
+import type { RemoteResolution } from "@mstar-harness/engine/collaboration";
+import { classifyUnexpectedCommandError } from "@mstar-harness/engine/kernel";
+import type { StoreContext } from "@mstar-harness/engine/kernel";
+import { SddScriptError } from "@mstar-harness/engine/kernel";
 import { unexpectedThrowFailure } from "./family-refusal.js";
 import { z } from "zod";
 import { commandEnvelopeSchema, refusalEnvelope } from "../envelope.js";

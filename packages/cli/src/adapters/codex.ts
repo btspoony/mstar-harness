@@ -6,7 +6,7 @@ import {
   diagnoseCodexHost,
   detectCodexPluginVersion as detectCodexPluginVersionFromHealth,
   parseCodexMarketplaceNames,
-} from "@mstar-harness/commands";
+} from "@mstar-harness/commands/lazy";
 import { ensureCodexAgentFile, retireCodexQaAgent, validateCodexAgentFile, validateRetiredCodexQaAgent } from "./codex-agent-files";
 import type { AgentAdapter, Scope } from "../types";
 import { resolveProjectRoot } from "../utils";

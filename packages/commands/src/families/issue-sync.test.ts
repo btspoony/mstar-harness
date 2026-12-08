@@ -5,20 +5,10 @@ import * as nodeOs from "node:os";
 import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import {
-  initializeCollaborationStore,
-  openCollaborationStore,
-  readCollaborationAuthority,
-  readItem,
-  readRun,
-  resolveCollaborationLocation,
-  withCollaborationWrite,
-  writeCollaborationBinding,
-  PUSH_DIRECTION,
-  normalizeRepoRemote,
-  type ProviderItem,
-  type StoreDb,
-} from "@mstar-harness/engine";
+import { readItem, readRun, PUSH_DIRECTION, normalizeRepoRemote } from "@mstar-harness/engine/issue";
+import type { ProviderItem } from "@mstar-harness/engine/issue";
+import { initializeCollaborationStore, openCollaborationStore, readCollaborationAuthority, resolveCollaborationLocation, withCollaborationWrite, writeCollaborationBinding } from "@mstar-harness/engine/kernel";
+import type { StoreDb } from "@mstar-harness/engine/kernel";
 import { executeCommand } from "../definitions.js";
 import type { InvocationContext } from "../types.js";
 
@@ -256,9 +246,9 @@ describe("pending", () => {
     // observing a call that must never happen.
     const files = [
       join(import.meta.dir, "issue-sync.ts"),
-      ...readdirSync(join(import.meta.dir, "../../../engine/src/issue-sync"))
+      ...readdirSync(join(import.meta.dir, "../../../engine/src/domains/issue/issue-sync"))
         .filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"))
-        .map((name) => join(import.meta.dir, "../../../engine/src/issue-sync", name)),
+        .map((name) => join(import.meta.dir, "../../../engine/src/domains/issue/issue-sync", name)),
     ];
     for (const file of files) {
       const source = readFileSync(file, "utf8");

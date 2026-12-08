@@ -30,20 +30,11 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import {
-
-  ensureCollaborationAuthority,
-  encodeExecutionSessionRef,
-  initializeStore,
-  openStore,
-  readCollaborationAuthority,
-  readExecutionAuthority,
-  serializeExecutionValue,
-  type ExecutionIdentity,
-  type StoreContext,
-} from "@mstar-harness/engine";
-import { semanticRequestHash } from "../../engine/src/execution-store.js";
-import { PLAN_OPERATION_SEMANTICS, selectSemanticFields } from "../../engine/src/recovery-intent.js";
+import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
+import { encodeExecutionSessionRef, readExecutionAuthority } from "@mstar-harness/engine/workflow";
+import { initializeStore, openStore, readCollaborationAuthority, serializeExecutionValue, type ExecutionIdentity, type StoreContext } from "@mstar-harness/engine/kernel";
+import { semanticRequestHash } from "../../engine/src/domains/workflow/execution-store.js";
+import { PLAN_OPERATION_SEMANTICS, selectSemanticFields } from "../../engine/src/kernel/recovery-intent.js";
 
 import { receiptStable, runCli, writeFixtureRepoId, type RunResult } from "./harness";
 import { planFrontMatter } from "./support/plan-frontmatter.mjs";

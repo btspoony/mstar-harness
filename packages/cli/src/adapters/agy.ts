@@ -8,7 +8,7 @@ import {
   agyPluginInstallPath,
   detectAgyPluginVersion as detectAgyPluginVersionFromHealth,
   diagnoseAgyHost,
-} from "@mstar-harness/commands";
+} from "@mstar-harness/commands/lazy";
 import { runCliCommand } from "../exec";
 import type { AgentAdapter, InstallInitFlags, Scope } from "../types";
 import { readHarnessVersion, resolveProjectRoot } from "../utils";

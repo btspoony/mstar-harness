@@ -35,7 +35,7 @@ import {
   resolveDshProfileDir,
   validateAgentPlugin,
 } from "../src/index.js";
-import { detectHost, resolveHarnessDir, resolveWorkflowDir } from "@mstar-harness/engine";
+import { detectHost, resolveHarnessDir, resolveWorkflowDir } from "@mstar-harness/engine/kernel";
 import { getLocalCommandDefinitions } from "../src/index.js";
 import { linkedWorktreeOf } from "../src/families/local.js";
 

@@ -17,7 +17,8 @@ import { describe, expect, test } from "bun:test";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { ACTIVATION_PROTOCOL_VERSION, validateStatusV2 } from "@mstar-harness/engine";
+import { ACTIVATION_PROTOCOL_VERSION } from "@mstar-harness/engine/kernel";
+import { validateStatusV2 } from "@mstar-harness/engine/workflow";
 import { runCli as spawnCli, type RunResult } from "./harness";
 
 /** Reuse the engine's committed v1 snapshot fixture (single v1 source). */

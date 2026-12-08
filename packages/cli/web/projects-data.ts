@@ -1,5 +1,6 @@
 /** see packages/cli/web/projects-data.ts - The host's half of the Projects pair, plus the one read the whole shell shares. Two obligations converge here: - **The project list is host-supplied data.** `@mstar-harness/ui`'s README makes the host responsible for it (obligation 2), because a component cannot know how a host enumerates projects. One read feeds both consumers — the Issues filter bar and this destination — instead of each fetching its own copy. - **The project screen's default body is the milestone rollup.** It comes from the project-scoped `overview` read's `milestones` member; `milestonesArm` makes the absence judgement and the host adds nothing to it. */
-import type { IssuePage, IterationListDTO, MilestoneRead as MilestoneReadDTO, ProjectListDTO } from "@mstar-harness/engine";
+import type { IssuePage, MilestoneRead as MilestoneReadDTO } from "@mstar-harness/engine/kernel";
+import type { IterationListDTO, ProjectListDTO } from "@mstar-harness/engine/application";
 import {
   ASSIGNABLE_ISSUE_LIMIT,
   createMilestoneDraftStore,

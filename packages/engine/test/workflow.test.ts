@@ -31,7 +31,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { GateResult } from "../src/core.js";
+import type { GateResult } from "../src/kernel/core.js";
 import {
 
   CLOSE_PHASE,
@@ -46,9 +46,9 @@ import {
   WORKFLOW_SNAPSHOT_FILE,
   readWorkflowSnapshot,
   validateWorkflowSnapshot,
-} from "../src/workflow.js";
-import { PlanPathError } from "../src/plan-path.js";
-import { createFsStore, setArtifactStore } from "../src/store.js";
+} from "../src/domains/workflow/workflow.js";
+import { PlanPathError } from "../src/domains/workflow/plan-path.js";
+import { createFsStore, setArtifactStore } from "../src/domains/workflow/store.js";
 import { planFrontMatter } from "../src/plan-frontmatter.test-support.js";
 
 function tmpRoot(prefix: string): string {

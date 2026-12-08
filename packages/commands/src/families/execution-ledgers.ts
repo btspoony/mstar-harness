@@ -41,18 +41,10 @@
 import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import {
-  ExecutionLedgerError,
-  WORKFLOW_NOTES_LEDGER_READ_BYTES,
-  appendWorkflowNote,
-  decodeExecutionSessionRef,
-  executionContextFor,
-  normalizeWorkflowNotesCoverage,
-  resolveProcessHarnessDir,
-  workflowNotesLedgerPath,
-  type ExecutionIdentity,
-  type WorkflowNotesReadWindow,
-} from "@mstar-harness/engine";
+import { resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
+import type { ExecutionIdentity } from "@mstar-harness/engine/kernel";
+import { ExecutionLedgerError, WORKFLOW_NOTES_LEDGER_READ_BYTES, appendWorkflowNote, decodeExecutionSessionRef, executionContextFor, normalizeWorkflowNotesCoverage, workflowNotesLedgerPath } from "@mstar-harness/engine/workflow";
+import type { WorkflowNotesReadWindow } from "@mstar-harness/engine/workflow";
 import { commandEnvelopeSchema } from "../envelope.js";
 import { redactSessionIds } from "../session-redaction.js";
 import { refusalEnvelope } from "../envelope.js";

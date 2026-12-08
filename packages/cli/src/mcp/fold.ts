@@ -1,4 +1,4 @@
-import type { CommandDefinition } from "@mstar-harness/commands";
+import type { CommandDefinition } from "@mstar-harness/commands/lazy";
 import { inputFields } from "../schema-branches.js";
 
 /**

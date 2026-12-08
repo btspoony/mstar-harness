@@ -7,7 +7,10 @@ import path from "node:path";
 import { Command } from "commander";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { McpServer } from "@modelcontextprotocol/server";
-import { captureIssue, ensureCollaborationAuthority, initializeStore, openCollaborationStore, readExecutionAuthority } from "@mstar-harness/engine";
+import { captureIssue } from "@mstar-harness/engine/application/issue";
+import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
+import { initializeStore, openCollaborationStore } from "@mstar-harness/engine/kernel";
+import { readExecutionAuthority } from "@mstar-harness/engine/workflow";
 import { getCommandDefinitions, getCommandSchemas, type CommandDefinition, type CommandEnvelope } from "@mstar-harness/commands";
 import { mapParserError } from "../src/command-adapter";
 import { registerMcpCommand } from "../src/mcp/command";
@@ -648,7 +651,7 @@ describe("MCP harness root", () => {
     } catch (error) {
       caught = error;
     }
-    const envelope = mapParserError(caught, argv);
+    const envelope = mapParserError(caught, argv, []);
     expect(envelope).toMatchObject({ command: "mcp", status: "usage", exitCode: 2 });
     // why: The launch pin is gone, not merely restricted: the flag is refused as
     // unrecognized, and only `mstar mcp --workspace` survives as a launcher

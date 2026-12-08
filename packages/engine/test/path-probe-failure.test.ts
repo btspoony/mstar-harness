@@ -8,7 +8,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resolveHarnessDir, resolveScaffoldDirs } from "../src/path.js";
+import { resolveHarnessDir, resolveScaffoldDirs } from "../src/kernel/path.js";
 
 const roots: string[] = [];
 

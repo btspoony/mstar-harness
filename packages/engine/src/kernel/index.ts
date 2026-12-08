@@ -5,6 +5,9 @@ export * from "./document-frontmatter.js";
 export * from "./redaction.js";
 export * from "./composite-identity.js";
 export * from "./coordination-primitives.js";
+export * from "./workflow-policy.js";
+export * from "./sdd-script-error.js";
+export * from "./move-handoff-document.js";
 export * from "./qcreview-schema.js";
 export * from "./contracts.js";
 export * from "./path.js";
@@ -30,6 +33,7 @@ export * from "./store-db.js";
 export * from "./store-backup.js";
 export * from "./collaboration-identity.js";
 export * from "./collaboration-store.js";
+export * from "./error-taxonomy.js";
 export * from "./uow.js";
 export {
   PLAN_OPERATION_SEMANTICS,

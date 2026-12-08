@@ -6,7 +6,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
-import { COLLABORATION_MIGRATIONS, SCHEMA_VERSION_TABLE_SQL, captureIssue, createExecutionWorkflow, initializeStore, migrationChecksum, openStore, readExecutionState, resolveCollaborationLocation } from "@mstar-harness/engine";
+import { captureIssue } from "@mstar-harness/engine/application/issue";
+import { COLLABORATION_MIGRATIONS, SCHEMA_VERSION_TABLE_SQL, initializeStore, migrationChecksum, openStore, resolveCollaborationLocation } from "@mstar-harness/engine/kernel";
+import { createExecutionWorkflow, readExecutionState } from "@mstar-harness/engine/workflow";
 import { getCommandDefinitions, getStoreCommandDefinitions } from "../src/index.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../src/types.js";
 

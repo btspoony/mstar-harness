@@ -25,12 +25,12 @@ import {
   resolveIntentRoot,
   resolveIntentTarget,
   resolveProcessHarnessDir,
-} from "../src/coordination.js";
-import { commitExecutionRegistration } from "../src/execution-registration.js";
-import { readExecutionAuthority } from "../src/execution-read.js";
-import { ensureCollaborationAuthority } from "../src/store-activation.js";
-import { initializeStore, openStore } from "../src/store-db.js";
-import { createFsStore, setArtifactStore } from "../src/store.js";
+} from "../src/domains/workflow/coordination.js";
+import { commitExecutionRegistration } from "../src/domains/workflow/execution-registration.js";
+import { readExecutionAuthority } from "../src/domains/workflow/execution-read.js";
+import { ensureCollaborationAuthority } from "../src/application/store-activation.js";
+import { initializeStore, openStore } from "../src/kernel/store-db.js";
+import { createFsStore, setArtifactStore } from "../src/domains/workflow/store.js";
 import {
   WORKFLOW_ID, PLAN_ID, PEER_PLAN_ID, FIXTURE_COORDINATOR_ID,
   git, writeText, writeJson, readJson, makeFixture, errorCodeOf, failureCode, failureOf,
@@ -292,7 +292,7 @@ describe("intent resolution — trusted root, explicit target", () => {
     mkdirSync(binDir);
     const script = join(fixture.root, "resolve-roots.ts");
     writeText(script, [
-      `import { resolveProcessHarnessDir } from ${JSON.stringify(join(import.meta.dir, "..", "src", "coordination.ts"))};`,
+      `import { resolveProcessHarnessDir } from ${JSON.stringify(join(import.meta.dir, "..", "src", "domains", "workflow", "coordination.ts"))};`,
       `const results = process.argv.slice(2).map((cwd) => {`,
       `  try { return { root: resolveProcessHarnessDir(cwd) }; }`,
       `  catch (error) {`,

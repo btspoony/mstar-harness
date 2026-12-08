@@ -8,14 +8,18 @@
  */
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import * as nodeOs from "node:os";
-import * as storeDb from "@mstar-harness/engine";
+import * as storeDb from "@mstar-harness/engine/kernel";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { RemoteCollaborationFixture, REMOTE_PROJECT, TRACKED_BRANCH } from "./support/remote-collaboration-fixture";
-import { applyStoreMigration, activateStore, captureIssue, closeIssue, ensureCollaborationAuthority, getIssue, initializeCollaborationStore, initializeStore, listIssues, openCollaborationStore, openStore, planStoreMigration, readExecutionAuthority, refreshProjections, registerProject, resolveCollaborationLocation, withStoreRead, ACTIVATION_PROTOCOL_VERSION, type ActivationAttestation, type CaptureInput, type IssueDetail, type IssueFlow, type IssuePage, type IterationListDTO, type StoreContext, type StoreDb, type WorkflowListDTO } from "@mstar-harness/engine";
+import { activateStore, applyStoreMigration, ensureCollaborationAuthority, planStoreMigration, refreshProjections, withStoreRead, type IssueFlow, type IterationListDTO, type WorkflowListDTO } from "@mstar-harness/engine/application";
+import { captureIssue, closeIssue, getIssue, listIssues } from "@mstar-harness/engine/application/issue";
+import { ACTIVATION_PROTOCOL_VERSION, initializeCollaborationStore, initializeStore, openCollaborationStore, openStore, resolveCollaborationLocation, type ActivationAttestation, type CaptureInput, type IssueDetail, type IssuePage, type StoreContext, type StoreDb } from "@mstar-harness/engine/kernel";
+import { readExecutionAuthority } from "@mstar-harness/engine/workflow";
+import { registerProject } from "@mstar-harness/engine/collaboration";
 import {
   dashboardFailure,
   dashboardFilters,

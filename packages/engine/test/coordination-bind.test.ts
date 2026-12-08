@@ -13,7 +13,7 @@
  * and `execution-session.test.ts`); this file no longer drives them.
  */
 import { describe, expect, test } from "bun:test";
-import { validateSnapshotCoordination } from "../src/coordination-write.js";
+import { validateSnapshotCoordination } from "../src/kernel/coordination-primitives.js";
 import { WORKFLOW_ID } from "./support/coordination-fixtures.js";
 
 describe("historical coordination snapshots", () => {

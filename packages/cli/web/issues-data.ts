@@ -19,7 +19,8 @@
  * The address-bar query is the shared pair's, imported rather than re-derived; this
  * module only decides *which path* a query produces.
  */
-import type { IssueDetail, IssuePage, ReadEnvelope } from "@mstar-harness/engine";
+import type { IssueDetail, IssuePage } from "@mstar-harness/engine/kernel";
+import type { ReadEnvelope } from "@mstar-harness/engine/application";
 import { ASSIGNABLE_ISSUE_LIMIT } from "@mstar-harness/ui";
 
 import { UNREACHABLE, asEnvelope, readAllListPages, refusalMessage, requiredCollaborationRefusal } from "./read-envelope";

@@ -9,7 +9,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { ensureCollaborationAuthority, initializeStore } from "@mstar-harness/engine";
+import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
+import { initializeStore } from "@mstar-harness/engine/kernel";
 import { writeFixtureRepoId } from "./harness";
 
 const CLI_ROOT = resolve(import.meta.dir, "..");
@@ -277,7 +278,6 @@ describe("mstar issue CLI bundle", () => {
   // The budget covers ~11 bundle spawns; the default 5s bound kills the case
   // on a loaded CI shard (reproduced at 5.08s under CPU contention) — same
   // reason the reopen case above declares 30s.
-  // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
   test("obsolete closes a removed subject end to end: show, list, export, reopen", { timeout: 30_000 }, async () => {
     const { root, harness } = await makeHarness();
     const captureFile = join(root, "obsolete-capture.json");
@@ -359,7 +359,6 @@ describe("mstar issue CLI bundle", () => {
 
   // The case spawns the built bundle seven times; the default 5s bound fails
   // under loaded shard contention without an assertion or product failure.
-  // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
   test("link creates a relation against an existing issue at the reviewed revision", { timeout: 30_000 }, async () => {
     const { root, harness } = await makeHarness();
     const firstFile = join(root, "issue.json");

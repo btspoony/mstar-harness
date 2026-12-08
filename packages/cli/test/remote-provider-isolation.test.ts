@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
 import type { RunResult } from "./harness";
 import {
@@ -24,12 +24,12 @@ const REMOTE = ["store", "collaboration", "remote"] as const;
 const SECOND_ISSUE_ID = "88888888-8888-4888-8888-888888888888";
 
 const REMOTE_ROOTS = [
-  "packages/engine/src/collaboration-remote.ts",
-  "packages/engine/src/collaboration-remote-read.ts",
-  "packages/engine/src/collaboration-store.ts",
-  "packages/engine/src/collaboration-operations.ts",
-  "packages/engine/src/collaboration-identity.ts",
-  "packages/engine/src/store-activation.ts",
+  "packages/engine/src/domains/collaboration/collaboration-remote.ts",
+  "packages/engine/src/domains/collaboration/collaboration-remote-read.ts",
+  "packages/engine/src/kernel/collaboration-store.ts",
+  "packages/engine/src/application/collaboration-operations.ts",
+  "packages/engine/src/kernel/collaboration-identity.ts",
+  "packages/engine/src/application/store-activation.ts",
   "packages/commands/src/families/store.ts",
   "packages/commands/src/families/store-remote-outbox.ts",
 ] as const;
@@ -56,10 +56,6 @@ const CODE_TARGET = /\.(?:[cm]?[jt]sx?)$/;
 
 const DECLARATION_TARGET = /\.d\.[cm]?[jt]s$/;
 
-const BUILD_ENTRIES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-  engine: { "dist/engine": "src/index" },
-};
-
 function runtimeTargets(value: unknown): string[] {
   if (typeof value === "string") {
     return CODE_TARGET.test(value) && !DECLARATION_TARGET.test(value) ? [value] : [];
@@ -73,8 +69,7 @@ function runtimeTargets(value: unknown): string[] {
 function sourceFor(root: string, target: string): string | null {
   const base = target.replace(/^\.\//, "").replace(/(?:\.d)?\.[cm]?[jt]sx?$/, "");
   const parts = base.split("/");
-  const renamed = BUILD_ENTRIES[basename(root)]?.[base];
-  const probes = renamed === undefined ? [base] : [base, renamed];
+  const probes = [base];
   parts.forEach((part, index) => {
     if (part === "dist") probes.push([...parts.slice(0, index), "src", ...parts.slice(index + 1)].join("/"));
     if (part === "src") probes.push(parts.slice(index).join("/"));
@@ -301,10 +296,10 @@ describe("provider isolation: the shipped remote path", () => {
 
   test("the walk crosses a workspace package boundary and would reject a provider import behind it", () => {
     const files = walkRemoteImports();
-    expect([...files.keys()]).toContain(join(REPO_ROOT, "packages/engine/src/index.ts"));
+    expect([...files.keys()]).toContain(join(REPO_ROOT, "packages/engine/src/kernel/index.ts"));
     expect(
-      resolveProductionFile("@mstar-harness/engine/src/audit", join(REPO_ROOT, "packages/cli/src/index.ts"), workspacePackages()),
-    ).toEqual([join(REPO_ROOT, "packages/engine/src/audit.ts")]);
+      resolveProductionFile("@mstar-harness/engine/kernel", join(REPO_ROOT, "packages/cli/src/index.ts"), workspacePackages()),
+    ).toEqual([join(REPO_ROOT, "packages/engine/src/kernel/index.ts")]);
 
     const root = mkdtempSync(join(tmpdir(), "mstar-static-boundary-"));
     try {

@@ -30,13 +30,8 @@ import {
   type CommandDefinition,
   type CommandEnvelope,
 } from "@mstar-harness/commands";
-import {
-  bindExecutionSession,
-  createExecutionWorkflow,
-  executionContextFor,
-  initializeStore,
-  readExecutionState,
-} from "@mstar-harness/engine";
+import { bindExecutionSession, createExecutionWorkflow, executionContextFor, readExecutionState } from "@mstar-harness/engine/workflow";
+import { initializeStore } from "@mstar-harness/engine/kernel";
 import { familyOf, familyToolName } from "../src/mcp/fold";
 import { createMcpServer } from "../src/mcp/server";
 import { createContextResolver, type McpStdioOptions } from "../src/mcp/stdio";

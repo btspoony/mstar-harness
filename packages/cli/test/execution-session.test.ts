@@ -27,29 +27,17 @@
  *   and passes the phase-6 projection.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { readDeclaredNodeFloor } from "@mstar-harness/engine";
+import { initializeStore, openStore, readCollaborationAuthority, readDeclaredNodeFloor, serializeExecutionValue, type ExecutionIdentity, type StoreContext } from "@mstar-harness/engine/kernel";
 import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { executeCommand } from "@mstar-harness/commands";
 import { receiptStable, runCli as runCliProcess, SRC_ENTRY, writeFixtureRepoId, type RunResult } from "./harness";
-import {
-  captureIssue,
-  encodeExecutionSessionRef,
-  ensureCollaborationAuthority,
-  initializeStore,
-  openStore,
-  readCollaborationAuthority,
-  readExecutionAuthority,
-  registerProject,
-  serializeExecutionValue,
-  type ExecutionIdentity,
-  type ExecutionPlanView,
-  type ExecutionSessionRef,
-  type ExecutionState,
-  type StoreContext,
-} from "@mstar-harness/engine";
+import { captureIssue } from "@mstar-harness/engine/application/issue";
+import { encodeExecutionSessionRef, readExecutionAuthority, type ExecutionPlanView, type ExecutionSessionRef, type ExecutionState } from "@mstar-harness/engine/workflow";
+import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
+import { registerProject } from "@mstar-harness/engine/collaboration";
 import { planFrontMatter } from "./support/plan-frontmatter.mjs";
 
 /** Injected current runtime for a `node` consumer: at/above the declared floor. */

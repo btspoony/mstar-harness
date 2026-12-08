@@ -93,7 +93,7 @@ describe("analyzeEngineDeps — layer rules and SCC detection", () => {
           'export async function b() { return await import("./a.js"); }\n',
       },
       (root) => {
-        const report = analyzeEngineDeps(root, { strict: false });
+        const report = analyzeEngineDeps(root);
         expect(report.ok).toBe(false);
         expect(report.layeredSccs).toEqual([["kernel/a.ts", "kernel/b.ts"]]);
         expect(report.violations.some((v) => v.kind === "scc-cycle")).toBe(true);
@@ -113,7 +113,7 @@ describe("analyzeEngineDeps — layer rules and SCC detection", () => {
         "packages/engine/src/legacy.ts": "export const z = 1;\n",
       },
       (root) => {
-        const report = analyzeEngineDeps(root, { strict: false });
+        const report = analyzeEngineDeps(root);
         expect(report.ok).toBe(false);
         const outward = report.violations.filter((v) => v.kind === "kernel-outward-import");
         expect(outward.map((v) => v.target).sort()).toEqual([
@@ -138,7 +138,7 @@ describe("analyzeEngineDeps — layer rules and SCC detection", () => {
         "packages/cli/src/index.ts": "export const cli = 1;\n",
       },
       (root) => {
-        const report = analyzeEngineDeps(root, { strict: false });
+        const report = analyzeEngineDeps(root);
         expect(report.ok).toBe(false);
 
         const kernelOutward = report.violations.filter((v) => v.kind === "kernel-outward-import");
@@ -173,7 +173,7 @@ describe("analyzeEngineDeps — layer rules and SCC detection", () => {
         "packages/engine/src/application/move.ts": "export const M = 3;\n",
       },
       (root) => {
-        const report = analyzeEngineDeps(root, { strict: false });
+        const report = analyzeEngineDeps(root);
         expect(report.ok).toBe(false);
         expect(
           report.violations.some(
@@ -212,7 +212,7 @@ describe("analyzeEngineDeps — layer rules and SCC detection", () => {
         ].join("\n"),
       },
       (root) => {
-        const report = analyzeEngineDeps(root, { strict: false });
+        const report = analyzeEngineDeps(root);
         expect(report.ok).toBe(false);
         const forbidden = report.violations.filter((v) => v.kind === "application-issue-forbidden-domain");
         expect(forbidden.map((v) => v.target)).toEqual(["domains/workflow/index.ts"]);
@@ -220,7 +220,7 @@ describe("analyzeEngineDeps — layer rules and SCC detection", () => {
     );
   });
 
-  test("skips packages/engine/src in scanRootBarrelImports and tracks @mstar-harness/engine/src/audit", () => {
+  test("scans production engine files too while the graph pass owns their violation", () => {
     withTempRepo(
       {
         "packages/engine/src/kernel/bad.ts": 'import { x } from "@mstar-harness/engine"; export const y = x;\n',
@@ -228,21 +228,21 @@ describe("analyzeEngineDeps — layer rules and SCC detection", () => {
         "packages/cli/src/main.ts": 'import { core } from "@mstar-harness/engine"; export { core };\n',
       },
       (root) => {
-        const staged = analyzeEngineDeps(root, { strict: false });
+        const staged = analyzeEngineDeps(root);
         expect(staged.ok).toBe(false);
         expect(staged.violations.filter((v) => v.kind === "self-package-import")).toHaveLength(1);
         expect(staged.rootBarrelImports.map((r) => [r.file, r.specifier]).sort()).toEqual([
           ["packages/cli/src/main.ts", "@mstar-harness/engine"],
           ["packages/commands/src/cmd.ts", "@mstar-harness/engine/src/audit"],
+          ["packages/engine/src/kernel/bad.ts", "@mstar-harness/engine"],
         ]);
 
-        const strict = analyzeEngineDeps(root, { strict: true });
-        expect(strict.violations.filter((v) => v.kind === "root-barrel-import")).toHaveLength(2);
+        expect(staged.violations.filter((v) => v.kind === "root-barrel-import")).toHaveLength(2);
       },
     );
   });
 
-  test("staged mode rejects legacy-flat SCCs and non-bridge flat modules while allowing temporary entrypoints, pure bridges, and roles carve-out", () => {
+  test("rejects legacy-flat modules, bridges, entrypoints, cycles, and root imports", () => {
     withTempRepo(
       {
         "packages/engine/src/kernel/core.ts": "export const core = 1;\n",
@@ -254,16 +254,13 @@ describe("analyzeEngineDeps — layer rules and SCC detection", () => {
         "packages/cli/src/cmd.ts": 'import { core } from "@mstar-harness/engine"; export { core };\n',
       },
       (root) => {
-        const staged = analyzeEngineDeps(root, { strict: false });
-        expect(staged.ok).toBe(true);
-        expect(staged.violations).toEqual([]);
-        expect(staged.rootBarrelImports.map((r) => r.file)).toEqual(["packages/cli/src/cmd.ts"]);
-
-        const strict = analyzeEngineDeps(root, { strict: true });
-        expect(strict.ok).toBe(false);
-        expect(strict.violations.some((v) => v.kind === "domain-to-legacy-import")).toBe(true);
-        expect(strict.violations.some((v) => v.kind === "legacy-flat-module")).toBe(true);
-        expect(strict.violations.some((v) => v.kind === "root-barrel-import")).toBe(true);
+        const report = analyzeEngineDeps(root);
+        expect(report.ok).toBe(false);
+        expect(report.violations.some((v) => v.kind === "domain-to-legacy-import")).toBe(true);
+        expect(report.violations.filter((v) => v.kind === "legacy-flat-module").map((v) => v.file).sort()).toEqual([
+          "core.ts", "index.ts", "recovery-intent.ts", "roles.ts",
+        ]);
+        expect(report.violations.some((v) => v.kind === "root-barrel-import")).toBe(true);
       },
     );
 
@@ -277,7 +274,7 @@ describe("analyzeEngineDeps — layer rules and SCC detection", () => {
         "packages/engine/src/index.ts": 'export * from "./core.js";\n',
       },
       (root) => {
-        const staged = analyzeEngineDeps(root, { strict: false });
+        const staged = analyzeEngineDeps(root);
         expect(staged.ok).toBe(false);
         expect(staged.legacySccs).toEqual([["legacy-a.ts", "legacy-b.ts"]]);
         expect(staged.violations.some((v) => v.kind === "scc-cycle")).toBe(true);
@@ -286,7 +283,7 @@ describe("analyzeEngineDeps — layer rules and SCC detection", () => {
             .filter((v) => v.kind === "legacy-flat-module")
             .map((v) => v.file)
             .sort(),
-        ).toEqual(["legacy-a.ts", "legacy-b.ts", "stale-bridge.ts"]);
+        ).toEqual(["core.ts", "index.ts", "legacy-a.ts", "legacy-b.ts", "stale-bridge.ts"]);
       },
     );
   });
@@ -305,7 +302,7 @@ describe("analyzeEngineDeps — layer rules and SCC detection", () => {
         "packages/cli/src/cmd.ts": 'import { app } from "@mstar-harness/engine/application/issue"; export { app };\n',
       },
       (root) => {
-        const strict = analyzeEngineDeps(root, { strict: true });
+        const strict = analyzeEngineDeps(root);
         expect(strict.ok).toBe(true);
         expect(strict.violations).toEqual([]);
         expect(strict.multiNodeSccs).toEqual([]);
@@ -327,7 +324,7 @@ describe("analyzeEngineDeps — layer rules and SCC detection", () => {
         "packages/engine/src/kernel/sample.fixture.ts": "export const fix = 2;\n",
       },
       (root) => {
-        const report = analyzeEngineDeps(root, { strict: false });
+        const report = analyzeEngineDeps(root);
         expect(report.ok).toBe(false);
         const unresolved = report.violations.filter((v) => v.kind === "unresolved-internal-import");
         expect(unresolved.map((v) => v.specifier)).toEqual([
@@ -339,7 +336,7 @@ describe("analyzeEngineDeps — layer rules and SCC detection", () => {
     );
   });
 
-  test("staged mode fails on non-reserved root-barrel and relative src/index imports while preserving reserved advisories", () => {
+  test("rejects root-barrel imports in all consumer paths", () => {
     withTempRepo(
       {
         "packages/engine/src/kernel/core.ts": "export const core = 1;\n",
@@ -354,12 +351,12 @@ describe("analyzeEngineDeps — layer rules and SCC detection", () => {
         "scripts/skill-eval/closure.test.ts": 'import { core } from "@mstar-harness/engine"; export { core };\n',
         "scripts/lint-refusal-quality.ts": 'import { core } from "@mstar-harness/engine"; export { core };\n',
         "scripts/lint-help-reachability.ts": 'import { core } from "@mstar-harness/engine"; export { core };\n',
+        ".qoder-plugin/hooks/session-context.mjs": 'import { core } from "@mstar-harness/engine"; export { core };\n',
       },
       (root) => {
-        const reservedOnly = analyzeEngineDeps(root, { strict: false });
-        expect(reservedOnly.ok).toBe(true);
-        expect(reservedOnly.violations).toEqual([]);
-        expect(reservedOnly.advisories).toHaveLength(11);
+        const reservedOnly = analyzeEngineDeps(root);
+        expect(reservedOnly.ok).toBe(false);
+        expect(reservedOnly.violations.filter((v) => v.kind === "root-barrel-import")).toHaveLength(12);
       },
     );
 
@@ -371,7 +368,7 @@ describe("analyzeEngineDeps — layer rules and SCC detection", () => {
         "scripts/dsh-contract-lint.ts": 'import { core } from "../packages/engine/src/index.ts"; export { core };\n',
       },
       (root) => {
-        const report = analyzeEngineDeps(root, { strict: false });
+        const report = analyzeEngineDeps(root);
         expect(report.ok).toBe(false);
         expect(
           report.violations
@@ -387,20 +384,69 @@ describe("analyzeEngineDeps — layer rules and SCC detection", () => {
     );
   });
 
-  test("staged mode excludes relative root-barrel imports from packages/engine/** but flags the same shape in a non-engine consumer", () => {
+  test("rejects relative root-barrel imports inside and outside engine", () => {
     withTempRepo(
       {
         "packages/engine/src/kernel/core.ts": "export const core = 1;\n",
         "packages/engine/test/domain-isolation.test.ts":
           'import { core } from "../src/index.js"; export const c = core;\n',
+        "packages/engine/src/application/issue.test.ts":
+          'import { core } from "../index.js"; export const c = core;\n',
         "packages/ui/src/view.ts": 'import { core } from "../../engine/src/index.js"; export const v = core;\n',
       },
       (root) => {
-        const report = analyzeEngineDeps(root, { strict: false });
-        expect(report.rootBarrelImports.map((r) => r.file)).toEqual(["packages/ui/src/view.ts"]);
-        expect(report.violations.filter((v) => v.kind === "root-barrel-import").map((v) => v.file)).toEqual([
+        const report = analyzeEngineDeps(root);
+        expect(report.rootBarrelImports.map((r) => r.file)).toEqual([
+          "packages/engine/src/application/issue.test.ts",
+          "packages/engine/test/domain-isolation.test.ts",
           "packages/ui/src/view.ts",
         ]);
+        expect(report.violations.filter((v) => v.kind === "root-barrel-import").map((v) => v.file)).toEqual([
+          "packages/engine/src/application/issue.test.ts",
+          "packages/engine/test/domain-isolation.test.ts",
+          "packages/ui/src/view.ts",
+        ]);
+        expect(report.engineFileCount).toBe(1);
+      },
+    );
+  });
+
+  test("rejects a retired audit import in a colocated engine test", () => {
+    withTempRepo(
+      {
+        "packages/engine/src/kernel/core.ts": "export const core = 1;\n",
+        "packages/engine/src/kernel/core.test.ts": 'import { core } from "@mstar-harness/engine/src/audit"; export const c = core;\n',
+      },
+      (root) => {
+        const report = analyzeEngineDeps(root);
+        expect(report.violations.filter((v) => v.kind === "root-barrel-import").map((v) => [v.file, v.specifier])).toEqual([
+          ["packages/engine/src/kernel/core.test.ts", "@mstar-harness/engine/src/audit"],
+        ]);
+      },
+    );
+  });
+
+  test("rejects a directory spelling of the retired root from a colocated test", () => {
+    withTempRepo(
+      {
+        "packages/engine/src/application/issue.ts": "export const issue = 1;\n",
+        "packages/engine/src/application/issue.test.ts":
+          'import { issue } from ".."; export const c = issue;\n',
+        "packages/engine/src/application/trailing.test.ts":
+          'import { issue } from "../"; export const c = issue;\n',
+        "packages/engine/test/case.ts": 'import { issue } from "../src"; export const c = issue;\n',
+        "packages/engine/test/trailing-slash.ts": 'import { issue } from "../src/"; export const c = issue;\n',
+      },
+      (root) => {
+        const report = analyzeEngineDeps(root);
+        expect(report.violations.filter((v) => v.kind === "root-barrel-import").map((v) => [v.file, v.specifier])).toEqual([
+          ["packages/engine/src/application/issue.test.ts", ".."],
+          ["packages/engine/src/application/trailing.test.ts", "../"],
+          ["packages/engine/test/case.ts", "../src"],
+          ["packages/engine/test/trailing-slash.ts", "../src/"],
+        ]);
+        // see packages/engine/package.json — test files stay out of the production graph.
+        expect(report.engineFileCount).toBe(1);
       },
     );
   });
@@ -414,14 +460,13 @@ describe("lint-engine-deps CLI", () => {
         "packages/cli/src/cmd.ts": 'import { core } from "@mstar-harness/engine/kernel"; export { core };\n',
       },
       (root) => {
-        const proc = Bun.spawnSync([process.execPath, SCRIPT, "--root", root, "--strict", "--json"], {
+        const proc = Bun.spawnSync([process.execPath, SCRIPT, "--root", root, "--json"], {
           stdout: "pipe",
           stderr: "pipe",
         });
         expect(proc.exitCode).toBe(0);
         const parsed = JSON.parse(proc.stdout.toString());
         expect(parsed.ok).toBe(true);
-        expect(parsed.mode).toBe("strict");
       },
     );
 
@@ -431,7 +476,7 @@ describe("lint-engine-deps CLI", () => {
         "packages/cli/src/cmd.ts": 'import { core } from "@mstar-harness/engine"; export { core };\n',
       },
       (root) => {
-        const proc = Bun.spawnSync([process.execPath, SCRIPT, "--root", root, "--strict"], {
+        const proc = Bun.spawnSync([process.execPath, SCRIPT, "--root", root], {
           stdout: "pipe",
           stderr: "pipe",
         });

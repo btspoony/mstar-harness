@@ -3,10 +3,10 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { registerShippedExecution } from "../src/execution-registration.js";
-import { readExecutionState, type ExecutionContext } from "../src/execution-store.js";
-import { ensureCollaborationAuthority } from "../src/store-activation.js";
-import { initializeStore, type StoreContext } from "../src/store-db.js";
+import { registerShippedExecution } from "../src/domains/workflow/execution-registration.js";
+import { readExecutionState, type ExecutionContext } from "../src/domains/workflow/execution-store.js";
+import { ensureCollaborationAuthority } from "../src/application/store-activation.js";
+import { initializeStore, type StoreContext } from "../src/kernel/store-db.js";
 import { planFrontMatter } from "../src/plan-frontmatter.test-support.js";
 
 const root = mkdtempSync(join(tmpdir(), "mstar-coordinator-registration-"));

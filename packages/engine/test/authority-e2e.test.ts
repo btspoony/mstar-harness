@@ -20,10 +20,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, describe, expect, test } from "bun:test";
-import type { DocumentDetail, DocumentSummary } from "../src/documents.js";
-import type { GitInputPin, GitInputPinCheck } from "../src/git-input-pin.js";
-import { PLANBOARD_FILE, parsePlanboard, type PlanboardFindings } from "../src/planboard.js";
-import type { StoreContext } from "../src/store-db.js";
+import type { DocumentDetail, DocumentSummary } from "../src/kernel/documents.js";
+import type { GitInputPin, GitInputPinCheck } from "../src/domains/workflow/git-input-pin.js";
+import { PLANBOARD_FILE, parsePlanboard, type PlanboardFindings } from "../src/application/planboard.js";
+import type { StoreContext } from "../src/kernel/store-db.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-authority-e2e-"));
 const HOME_DIR = join(ROOT, "home");
@@ -44,9 +44,9 @@ const GIT_ENV: NodeJS.ProcessEnv = {
 
 writeFileSync(
   RUNNER,
-  `import { getDocument, listDocuments } from ${JSON.stringify(sourceUrl("documents.ts"))};
-import { freezeGitInputs, verifyGitInputPin } from ${JSON.stringify(sourceUrl("git-input-pin.ts"))};
-import { checkPlanboard } from ${JSON.stringify(sourceUrl("planboard.ts"))};
+  `import { getDocument, listDocuments } from ${JSON.stringify(sourceUrl("kernel/documents.ts"))};
+import { freezeGitInputs, verifyGitInputPin } from ${JSON.stringify(sourceUrl("domains/workflow/git-input-pin.ts"))};
+import { checkPlanboard } from ${JSON.stringify(sourceUrl("application/planboard.ts"))};
 
 const request = JSON.parse(process.argv[2]);
 let result;

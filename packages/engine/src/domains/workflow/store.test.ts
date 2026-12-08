@@ -56,10 +56,10 @@ import {
   type ArtifactKind,
   type ArtifactRef,
   type ArtifactStore,
-} from "../../../src/store.js";
-import { withProtectedWrite } from "../../../src/coordination-write.js";
-import { initializeStore } from "../../../src/store-db.js";
-import { PERSIST_PAYLOAD_CONTRACTS } from "../../../src/coordination.js";
+} from "./store.js";
+import { withProtectedWrite } from "../../kernel/coordination-primitives.js";
+import { initializeStore } from "../../kernel/store-db.js";
+import { PERSIST_PAYLOAD_CONTRACTS } from "./coordination.js";
 
 const ENV_KEY = "MSTAR_HARNESS_DIR";
 

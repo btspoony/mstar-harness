@@ -13,7 +13,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { parseCompassFrontmatter } from "@mstar-harness/engine";
+import { parseCompassFrontmatter } from "@mstar-harness/engine/workflow";
 
 /** Shared compass fixtures/golden asserted by BOTH the CLI and dsh suites. */
 const FIXTURES = resolve(import.meta.dir, "../../dsh/tests/fixtures/compass");

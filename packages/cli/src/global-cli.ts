@@ -1,4 +1,4 @@
-import { compareSemver } from "@mstar-harness/commands";
+import { compareSemver } from "@mstar-harness/commands/lazy";
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";

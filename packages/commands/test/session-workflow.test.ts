@@ -3,19 +3,10 @@ import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import {
-  adoptTerminalWorkflow,
-  bindExecutionSession,
-  createExecutionWorkflow,
-  encodeExecutionSessionRef,
-  executionContextFor,
-  initializeStore,
-  mutateExecutionWorkflow,
-  openStore,
-  readExecutionState,
-  type ExecutionIdentity,
-  type ExecutionToken,
-} from "@mstar-harness/engine";
+import { mutateExecutionWorkflow } from "@mstar-harness/engine/application";
+import { initializeStore, openStore } from "@mstar-harness/engine/kernel";
+import type { ExecutionIdentity, ExecutionToken } from "@mstar-harness/engine/kernel";
+import { adoptTerminalWorkflow, bindExecutionSession, createExecutionWorkflow, encodeExecutionSessionRef, executionContextFor, readExecutionState } from "@mstar-harness/engine/workflow";
 import { getCommandDefinitions } from "../src/index.js";
 import type { CommandEffects, InvocationContext } from "../src/types.js";
 import { executeCommand } from "../src/definitions.js";
@@ -134,14 +125,14 @@ describe("session and workflow command families", () => {
     // that named no attestation would let the engine generate that proof from the
     // request's own facts, which is exactly the silent takeover the transition
     // must not perform.
-    // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
+    // see packages/engine/src/application/execution-workflow.ts (recoverExecutionCoordinator)
     const { harness } = await runFixture("recovery-gate", { bind: RUN_HOLDER });
     const holder = executionContextFor(
       { harnessDir: harness },
       { source: "local", sessionId: RUN_HOLDER, workflowId: RUN_WORKFLOW, role: "coordinator" },
     );
     await bindExecutionSession(holder, { workflowId: RUN_WORKFLOW, operationId: "gate-holder-bind" });
-    // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator replaces only the holder it names)
+    // see packages/engine/src/application/execution-workflow.ts (recoverExecutionCoordinator replaces only the holder it names)
     const store = await openStore({ harnessDir: harness }, "write");
     try {
       store.db.prepare("update execution_sessions set state = 'revoked' where workflow_id = ?").run(RUN_WORKFLOW);

@@ -16,7 +16,7 @@
  *    payload with no generation is `unavailable` — the same distinction the
  *    Workflows pair pinned, expressed through the same `ABSENT_PROJECTION`.
  */
-import type { IterationDTO, IterationListDTO, ReadEnvelope } from "@mstar-harness/engine";
+import type { IterationDTO, IterationListDTO, ReadEnvelope } from "@mstar-harness/engine/application";
 
 import { UNREACHABLE, asEnvelope, readAllListPages, refusalMessage, requiredCollaborationRefusal } from "./read-envelope";
 import {

@@ -305,7 +305,14 @@ describe("Guard 10 blocking (drift-lint executable)", () => {
   const SCRIPT = join(REPO_ROOT, "scripts/drift-lint.ts");
   /** Inputs the executable reads before Guard 10 runs; a missing one aborts the run. */
   const REQUIRED_INPUTS = [
-    "packages/engine/src/index.ts",
+    "packages/engine/src/kernel/index.ts",
+    "packages/engine/src/domains/workflow/index.ts",
+    "packages/engine/src/domains/issue/index.ts",
+    "packages/engine/src/domains/collaboration/index.ts",
+    "packages/engine/src/domains/review-qc/index.ts",
+    "packages/engine/src/domains/lint/index.ts",
+    "packages/engine/src/application/index.ts",
+    "packages/engine/src/application/issue.ts",
     "packages/cli/package.json",
     "packages/cli/src/command-adapter.ts",
     "README.md",

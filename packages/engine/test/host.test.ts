@@ -34,8 +34,8 @@ import {
   type HostAdapter,
   type HostId,
   type ToolSignal,
-} from "../src/host.js";
-import type { GateResult, ValidationResult } from "../src/core.js";
+} from "../src/kernel/host.js";
+import type { GateResult, ValidationResult } from "../src/kernel/core.js";
 
 // ---------------------------------------------------------------------------
 // detectHost — ordered detection table (cursor → opencode → omp → kimi →

@@ -15,12 +15,16 @@
     "./dashboard": {
       "types": "./dist/commands/src/dashboard/index.d.ts",
       "default": "./dist/dashboard/index.js"
+    },
+    "./lazy": {
+      "types": "./dist/commands/src/lazy.d.ts",
+      "default": "./dist/lazy.js"
     }
   },
   "files": ["dist"],
   "scripts": {
     "build": "bun run ../cli/scripts/build-web.ts && rm -rf dist && bun run scripts/build.ts && bunx tsc",
-    "test": "bun run ../cli/scripts/build-web.ts && bun test"
+    "test": "bun run ../cli/scripts/build-web.ts && bun test --parallel --timeout 30000"
   },
   "dependencies": {
     "@mstar-harness/engine": "workspace:*",

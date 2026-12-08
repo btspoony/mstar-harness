@@ -36,7 +36,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, readFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import type { GateResult } from "../src/core.js";
+import type { GateResult } from "../src/kernel/core.js";
 import {
   assertBranchAlignment,
   assertControlClean,
@@ -50,8 +50,8 @@ import {
   singleReviewSnapshot,
   workflowEntryPreDispatchCheck,
   type MainWorktreeInfo,
-} from "../src/worktree.js";
-import { HarnessRootRetiredError } from "../src/index.js";
+} from "../src/domains/workflow/worktree.js";
+import { HarnessRootRetiredError } from "../src/kernel/path.js";
 
 function tmpRoot(prefix: string): string {
   return mkdtempSync(join(tmpdir(), prefix));

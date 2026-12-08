@@ -10,6 +10,11 @@ afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: 
 
 let uncodedFlag = false;
 let probeInstalled = false;
+// see packages/commands/package.json — mock.module replaces the module for the
+// whole runner process; the suite isolates that with one registry per file
+// (`bun test --parallel`), so the probe stays installed for this file only and
+// `mock.restore()` is not used: it does not undo a module replacement.
+afterEach(() => { uncodedFlag = false; });
 
 /**
  * The families' own failure adapters call these engine functions; a delegating
@@ -19,24 +24,27 @@ let probeInstalled = false;
  * already-loaded engine namespace (a static import cannot be replaced).
  * see packages/commands/src/families/family-refusal.ts (unexpectedThrowFailure)
  */
+const PROBED: Record<string, readonly string[]> = {
+  "@mstar-harness/engine/application": ["ensureCollaborationAuthority"],
+  "@mstar-harness/engine/application/issue": ["listIssues"],
+  "@mstar-harness/engine/collaboration": ["findingsCleanupGate", "readPendingIntents"],
+  "@mstar-harness/engine/kernel": ["readRepoLinearBinding"],
+  "@mstar-harness/engine/review-qc": ["prReviewSeatPrompt", "validateQcReport"],
+};
+
 async function installUncodedProbe(): Promise<void> {
   if (probeInstalled) return;
-  const engine = await import("@mstar-harness/engine");
-  const real: Record<string, (...args: never[]) => unknown> = {
-    findingsCleanupGate: engine.findingsCleanupGate,
-    listIssues: engine.listIssues,
-    readRepoLinearBinding: engine.readRepoLinearBinding,
-    ensureCollaborationAuthority: engine.ensureCollaborationAuthority,
-    readPendingIntents: engine.readPendingIntents,
-    prReviewSeatPrompt: engine.prReviewSeatPrompt,
-    collaborationBinding: engine.collaborationBinding,
-    validateQcReport: engine.validateQcReport,
-  };
-  const wrapped = Object.fromEntries(Object.entries(real).map(([name, fn]) => [name, (...args: never[]) => {
-    if (uncodedFlag) throw new Error("boom");
-    return fn(...args);
-  }]));
-  mock.module("@mstar-harness/engine", () => ({ ...engine, ...wrapped }));
+  for (const [specifier, names] of Object.entries(PROBED)) {
+    const engine: Record<string, (...args: never[]) => unknown> = await import(specifier);
+    const wrapped = Object.fromEntries(names.map((name) => {
+      const original = engine[name]!;
+      return [name, (...args: never[]) => {
+        if (uncodedFlag) throw new Error("boom");
+        return original(...args);
+      }];
+    }));
+    mock.module(specifier, () => ({ ...engine, ...wrapped }));
+  }
   probeInstalled = true;
 }
 

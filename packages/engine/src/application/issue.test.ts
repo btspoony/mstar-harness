@@ -55,7 +55,7 @@ import {
   closeIssue as closeIssueFromIndex,
   linkIssue as linkIssueFromIndex,
   triageIssue as triageIssueFromIndex,
-} from "../index.js";
+} from "./issue.js";
 import { parseIssuePayload } from "../domains/issue/issue-payload-schema.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-issue-test-"));
@@ -1525,7 +1525,7 @@ describe("issue dispositions, revisions, and relations", () => {
     expect(pmTransition.transitions[0]?.evidence).not.toEqual(qaTransition.transitions[0]?.evidence);
   });
 
-  test("C3 verbs are reachable through the engine entrypoint", async () => {
+  test("C3 verbs are reachable through the issue application entrypoint", async () => {
     expect(typeof triageIssueFromIndex).toBe("function");
     expect(typeof closeIssueFromIndex).toBe("function");
     expect(typeof linkIssueFromIndex).toBe("function");

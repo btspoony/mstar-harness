@@ -24,23 +24,10 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  bindExecutionSession,
-  createExecutionWorkflow,
-  createFsStore,
-  encodeExecutionSessionRef,
-  ensureCollaborationAuthority,
-  executionContextFor,
-  initializeStore,
-  openStore,
-  readExecutionState,
-  setArtifactStore,
-  WORKFLOW_SNAPSHOT_FILE,
-  type ExecutionIdentity,
-  type ExecutionSessionRef,
-  type ExecutionToken,
-  type IntegrationMergeLease,
-} from "@mstar-harness/engine";
+import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
+import { initializeStore, openStore, WORKFLOW_SNAPSHOT_FILE } from "@mstar-harness/engine/kernel";
+import type { ExecutionIdentity, ExecutionSessionRef, ExecutionToken, IntegrationMergeLease } from "@mstar-harness/engine/kernel";
+import { bindExecutionSession, createExecutionWorkflow, createFsStore, encodeExecutionSessionRef, executionContextFor, readExecutionState, setArtifactStore } from "@mstar-harness/engine/workflow";
 import { executeCommand, getPayloadSchema } from "../src/index.js";
 import type { CommandEnvelope, InvocationContext } from "../src/types.js";
 

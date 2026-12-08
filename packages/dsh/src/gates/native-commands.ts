@@ -66,15 +66,15 @@ import { resolve } from 'node:path'
 import { type Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
+import { resolveProcessHarnessDir } from '@mstar-harness/engine/kernel'
 import {
   decodeExecutionSessionRef,
   encodeExecutionSessionRef,
   executionContextFor,
   readDshSessionBinding,
-  resolveProcessHarnessDir,
   resumeExecutionSession,
-} from '@mstar-harness/engine'
-import type { ExecutionSessionRef } from '@mstar-harness/engine'
+} from '@mstar-harness/engine/workflow'
+import type { ExecutionSessionRef } from '@mstar-harness/engine/workflow'
 import { executeCommand, getCommandDefinitions, getCommandSchemas, refusalEnvelope } from '@mstar-harness/commands'
 import type {
   CommandDefinition,
