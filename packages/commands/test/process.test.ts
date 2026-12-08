@@ -188,7 +188,7 @@ async function iterationCleanupFixture(opts: { unreferenced?: boolean; onlyDeliv
   return { ctx, worktree, delivery, layer, branch };
 }
 
-async function seedTerminalWorkflow(storeContext: StoreContext, workflowId: string, type: "plan" | "iteration", snapshotExtra: Record<string, unknown>) {
+async function seedTerminalWorkflow(storeContext: StoreContext, workflowId: string, type: "plan" | "iteration", snapshotExtra: Record<string, unknown>, status: "stopped" | "completed" = "stopped") {
   const execution = executionContextFor(storeContext, { source: "local", sessionId: `coordinator-${workflowId}`, role: "coordinator", workflowId });
   const created = await createExecutionWorkflow(execution, {
     entry: { id: workflowId, type, started_at: "2026-09-27T00:00:00.000Z", dir: `workflows/${workflowId}` } as never,
@@ -208,11 +208,11 @@ async function seedTerminalWorkflow(storeContext: StoreContext, workflowId: stri
   if (entry?.workflowToken === undefined) throw new Error(`createExecutionWorkflow returned no token for ${workflowId}`);
   const bound = await bindExecutionSession(execution, { workflowId, planId: null, role: "coordinator", expected: entry.workflowToken, operationId: `bind-${workflowId}` });
   await mutateExecutionWorkflow(execution, {
-    operationId: `stop-${workflowId}`,
+    operationId: `${status === "completed" ? "complete" : "stop"}-${workflowId}`,
     session: bound.data,
     expected: entry.workflowToken,
     workflowId,
-    operation: { kind: "lifecycle", status: "stopped", reason: "fixture terminal close" },
+    operation: { kind: "lifecycle", status, reason: "fixture terminal close" },
   });
 }
 
@@ -1390,9 +1390,10 @@ describe("process command family", () => {
     expect(existsSync(checkout)).toBe(false);
   });
 
-  test("cleanup's completed-holder note keeps discard housekeeping when another workflow claims the path", async () => {
-    // see packages/commands/src/families/process.ts (cleanupClaims) — a sibling workflow's delivery claim survives this
-    // completed holder's discard, so the path stays owned and the note never calls its release the only claim.
+  test("cleanup's completed-holder note keeps discard housekeeping when a live workflow claims the path", async () => {
+    // see packages/commands/src/families/process.ts (cleanupClaims) — a stopped lifecycle is reopened before it releases,
+    // so its delivery claim survives this completed holder's discard: the path stays owned and the note never calls the
+    // released record the only claim.
     const { ctx, checkout, harness, storeContext } = await operationCheckoutFixture({ moved: true, completed: true });
     const checkoutRef = realpathSync(checkout);
     await seedTerminalWorkflow(storeContext, "wf-other", "iteration", {
@@ -1410,6 +1411,36 @@ describe("process command family", () => {
     expect(note!).not.toContain("only claim");
     expect(note!).not.toContain("ownerless");
     expect(checkoutRef).toBe(realpathSync(checkout));
+  });
+
+  test("cleanup's completed-holder note calls the released record the only claim when every other claim is frozen", async () => {
+    // see packages/engine/src/domains/workflow/cleanup.ts (planWorktreeCleanup rules 4 and 6) — a completed sibling is
+    // never reopened and a terminal one cannot revise a protection, so neither claim decides anything after this holder's
+    // discard: the released record is the checkout's only surviving claim and the note must warn against discarding it.
+    const { ctx, checkout, harness, storeContext, completionRefusal } = await operationCheckoutFixture({ moved: true, completed: true });
+    expect(completionRefusal).toBeUndefined();
+    const checkoutRef = realpathSync(checkout);
+    await seedTerminalWorkflow(storeContext, "wf-closed", "plan", {
+      delivery_kind: "verification/report-only",
+      completion_policy: "acceptance report",
+      branch: { base: "main", target: "main" },
+      delivery_worktree_path: checkout,
+      plans: [],
+    }, "completed");
+    await seedTerminalWorkflow(storeContext, "wf-frozen", "plan", {
+      branch: { base: "main", target: "main" },
+      plans: [{ id: "plan-frozen", title: "Frozen plan", file: "plans/plan-frozen.md", status: "Done", metadata: { cleanup_protective_worktree_paths: [checkout] } }],
+    });
+    const dry = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness }, ctx);
+    expect(dry.status, JSON.stringify(dry)).toBe("ok");
+    // see packages/commands/src/families/process.ts (operationClaimsAt) — the frozen claims never decide the checkout, so
+    // the classification row is the same recorded-checkout refusal it always was.
+    expect(cleanupRows(dry.data)).toContainEqual(expect.objectContaining({ kind: "worktree", ref: checkoutRef, verdict: "refuse", reason: "cleanup.refuse.operation-changed" }));
+    const notes = cleanupNotes(dry.data);
+    const note = notes.find((candidate) => candidate.includes("moved since workflow wf-op released it"));
+    expect(note, notes.join(" || ")).toBeDefined();
+    expect(note!).toContain("that released record is the checkout's only claim");
+    expect(note!).not.toContain("its terminal execution rows are housekeeping");
   });
 
   test("cleanup names a completed changed holder's named-branch recovery", async () => {

@@ -491,7 +491,13 @@ const LAYER_REF = /^iteration-stack\/([^/]+)\/s\d+(?:\/|$)/;
 function shortBranchName(branch: string): string {
   return branch.replace(/^refs\/(heads|remotes\/origin)\//, "");
 }
-type CleanupClaim = { workflowId: string; planId?: string };
+/**
+ * `survivesDiscard` marks a claim that still keeps its candidate after another holder's execution rows are discarded:
+ * see packages/engine/src/domains/workflow/cleanup.ts (planWorktreeCleanup rules 4 and 6) — `completed` has no
+ * transition back, so its delivery and plan-row claims decide nothing, while a stopped or failed lifecycle is reopened
+ * before it releases. A recorded operation record and a branch claim are untouched by that discard either way.
+ */
+type CleanupClaim = { workflowId: string; planId?: string; survivesDiscard: boolean };
 function cleanupClaims(
   snapshot: WorkflowSnapshot,
   field: "branch" | "path",
@@ -504,24 +510,28 @@ function cleanupClaims(
   };
   // see skills/mstar-iteration/references/pr-stack.md — a layer ref names its
   // owning workflow; no planId, so merged evidence reads branch.target.
-  if (field === "branch" && LAYER_REF.exec(value)?.[1] === snapshot.id) claims.push({ workflowId: snapshot.id });
-  if (field === "path" && typeof snapshot.delivery_worktree_path === "string" && pathKey(snapshot.delivery_worktree_path) === pathKey(value)) claims.push({ workflowId: snapshot.id });
+  if (field === "branch" && LAYER_REF.exec(value)?.[1] === snapshot.id) claims.push({ workflowId: snapshot.id, survivesDiscard: true });
+  if (field === "path" && typeof snapshot.delivery_worktree_path === "string" && pathKey(snapshot.delivery_worktree_path) === pathKey(value)) claims.push({ workflowId: snapshot.id, survivesDiscard: snapshot.status !== "completed" });
   // see skills/mstar-branch-worktree/references/worktree-cleanup.md — a recorded operation checkout is the workflow's own claim
   // on that exact path, attributed by path rather than by the branch it happens to carry, while the record is current: an
   // older released record is superseded history and no longer owns the path.
   if (field === "path" && (snapshot.operation_checkouts ?? []).some((entry) => {
     const key = pathKey(entry.path);
     return key === pathKey(value) && currentOperationOwner(key);
-  })) claims.push({ workflowId: snapshot.id });
+  })) claims.push({ workflowId: snapshot.id, survivesDiscard: true });
   for (const row of snapshot.plans as unknown as Record<string, unknown>[]) {
     const meta = row.metadata as Record<string, unknown> | undefined;
-    const matches = field === "branch"
+    const branch = field === "branch"
       ? meta?.working_branch === value || (Array.isArray(meta?.track_branches) && meta.track_branches.includes(value))
-      : (typeof meta?.worktree_path === "string" && pathKey(meta.worktree_path) === pathKey(value)) ||
-        (Array.isArray(meta?.cleanup_protective_worktree_paths) && meta.cleanup_protective_worktree_paths.some((candidate) => typeof candidate === "string" && pathKey(candidate) === pathKey(value)));
-    if (matches) {
+      : false;
+    const worktree = field === "path" && typeof meta?.worktree_path === "string" && pathKey(meta.worktree_path) === pathKey(value);
+    const protective = field === "path" && Array.isArray(meta?.cleanup_protective_worktree_paths) && meta.cleanup_protective_worktree_paths.some((candidate) => typeof candidate === "string" && pathKey(candidate) === pathKey(value));
+    if (branch || worktree || protective) {
       const planId = typeof row.id === "string" ? row.id : typeof row.plan_id === "string" ? row.plan_id : undefined;
-      claims.push({ workflowId: snapshot.id, ...(planId ? { planId } : {}) });
+      // see packages/engine/src/domains/workflow/cleanup.ts (planWorktreeCleanup rule 4) — a protection refuses only while
+      // its workflow can still revise the row, so a terminal lifecycle's protective-only claim decides nothing.
+      const survivesDiscard = field === "branch" || (worktree ? snapshot.status !== "completed" : !isTerminalSnapshot(snapshot));
+      claims.push({ workflowId: snapshot.id, ...(planId ? { planId } : {}), survivesDiscard });
     }
   }
   return claims;
@@ -602,7 +612,9 @@ function changedCheckoutSequence(workflowId: string, checkout: string, recorded:
 }
 
 function cleanupOwner(claims: CleanupClaim[], snapshots: readonly WorkflowSnapshot[]): CleanupClaim | null {
-  const owners = new Map(claims.map((claim) => [JSON.stringify(claim), claim]));
+  // see packages/commands/src/families/process.ts (cleanupClaims) — ownership is the claimant pair, so two claims from one
+  // workflow (its delivery path, its operation record, its rows) stay one owner whatever each claim reports about itself.
+  const owners = new Map(claims.map((claim) => [JSON.stringify([claim.workflowId, claim.planId ?? null]), claim]));
   if (owners.size === 1) return [...owners.values()][0]!;
   if (owners.size < 2) return null;
   const eligible = [...owners.values()].filter((owner) => {
@@ -818,7 +830,7 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
     return true;
   };
   const assertedPaths = new Set((input.worktree ?? []).map(pathKey));
-  const ownerKey = (owner: { workflowId: string; planId?: string | null }) => JSON.stringify(owner);
+  const ownerKey = (owner: { workflowId: string; planId?: string | null }) => JSON.stringify([owner.workflowId, owner.planId ?? null]);
   const assertedOwnerKeys = retainedOwnerKeys ?? new Set(records
     .filter((wt) => assertedPaths.has(pathKey(wt.path)))
     .flatMap((wt) => {
@@ -1009,10 +1021,12 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
     const cohort = currentRecordsByPath.get(pathKey(record.path)) ?? [];
     // see packages/commands/src/families/process.ts (cleanupClaims) — the checkout's ownership is the FULL path claim set,
     // not the operation cohort alone: a delivery, plan-row or protective claim that survives the discard keeps the path
-    // owned, so discard is only presented as leaving it ownerless when no other workflow claims it.
+    // owned, so discard is only presented as leaving it ownerless when no other workflow holds a surviving claim. A claim
+    // its lifecycle can no longer act on decides nothing (see cleanupClaims `survivesDiscard`), so it never suppresses the
+    // sole-claim warning.
     const solePathClaim = (workflowId: string) => {
       const claims = claimsFor("path", record.path);
-      return claims.length > 0 && claims.every((claim) => claim.workflowId === workflowId);
+      return claims.length > 0 && claims.every((claim) => claim.workflowId === workflowId || !claim.survivesDiscard);
     };
     const protections = operation.protective.filter((claim) => claim.revisable);
     if (protections.length > 0) {
