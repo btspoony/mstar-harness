@@ -434,14 +434,11 @@ function IssueListScreen(props: {
  * The issues screen's trend panel strings.
  *
  * The chart's own words are the Overview's trend vocabulary: one series, one set of
- * names, wherever it is drawn. The dated-history table's five column labels are the
- * exception. The shared dictionary publishes no family for them — the Overview's own
- * table disclosure was dropped while the Issues screen kept its table — so each label
- * is taken from the section that already states that concept. That keeps the panel
- * translated in both locales instead of carrying English literals; an `issueFlow` label
- * family in `packages/ui/src/locale` would let all five read straight from it.
+ * names, wherever it is drawn. The dated-history table's five column labels read that
+ * family's `flow*` keys too — the table states each dated bucket's own numbers, so it
+ * does not borrow the chart's cumulative series names.
  */
-function issuesTrendCopy(copy: ReturnType<typeof useCopy>) {
+export function issuesTrendCopy(copy: ReturnType<typeof useCopy>) {
   return {
     heading: copy.overview.trendHeading,
     range: copy.overview.trendRange,
@@ -452,11 +449,11 @@ function issuesTrendCopy(copy: ReturnType<typeof useCopy>) {
     tableSummary: copy.issues.trendTableSummary,
     table: {
       columns: {
-        date: copy.issueDetail.historyColumns.recorded,
-        captured: copy.overview.trendCaptured,
-        retired: copy.overview.trendRetired,
-        open: copy.projectDetail.milestones.countLabels.open,
-        origin: copy.issueDetail.provenanceColumns.origin,
+        date: copy.overview.flowDate,
+        captured: copy.overview.flowCaptured,
+        retired: copy.overview.flowRetired,
+        open: copy.overview.flowOpen,
+        origin: copy.overview.flowOrigin,
       },
     },
   };

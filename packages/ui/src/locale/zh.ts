@@ -100,6 +100,12 @@ export const zh: Copy = {
       undated === 0
         ? `有日期历史收在 ${datedOpen} 项未关闭。`
         : `有日期历史收在 ${datedOpen} 项未关闭；${undated} 个事件没有记录日期。`,
+    /** 有日期历史表格自己的列名（`flow.thCaptured` 一族）；上方曲线是累计值 — see packages/ui/src/components/IssueFlowTable.tsx */
+    flowDate: "日期",
+    flowCaptured: "捕获",
+    flowRetired: "退役",
+    flowOpen: "未解决差额",
+    flowOrigin: "来源",
     residualsHeading: "未关闭的遗留项",
     residualsTotal: () => "按严重度",
     residualsScope: "全部项目",

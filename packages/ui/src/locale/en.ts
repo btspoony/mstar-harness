@@ -119,6 +119,12 @@ export const en = {
       undated === 0
         ? `Dated history closes at ${datedOpen} open.`
         : `Dated history closes at ${datedOpen} open; ${undated} events carry no recorded date.`,
+    /** The dated-history table's own column labels (the prototype's `flow.thCaptured` family); the series above is cumulative — see packages/ui/src/components/IssueFlowTable.tsx */
+    flowDate: "Date",
+    flowCaptured: "Captured",
+    flowRetired: "Retired",
+    flowOpen: "Open difference",
+    flowOrigin: "Origin",
     residualsHeading: "Open residual issues",
     /**
      * The prototype's panel meta is a grouping descriptor, not a count: the tally inside the
