@@ -1,16 +1,3 @@
-/**
- * The host's half of the Runtime destination.
- *
- * One read, two facts kept apart: the rows this page carries, and the store's unpaged
- * graph size. The page window is the host's, so the request names exactly `limit` and
- * `offset` — the view accepts no other parameter, and a filter or a scope would be a
- * query the engine refuses.
- *
- * The envelope is a display read of the current execution graph: `storeRevision` is
- * `null` by contract, which is why this destination states no store revision in the
- * footer. Nothing here unwraps a row or decides an absence — the shared model does that
- * from the DTO, and the screen chooses the copy.
- */
 import type { ReadEnvelope, RuntimeDTO } from "@mstar-harness/engine/application";
 
 import { UNREACHABLE, asEnvelope, refusalMessage } from "./read-envelope";
@@ -62,9 +49,6 @@ export async function readRuntime(
       ...(signal === undefined ? {} : { signal }),
     });
     const body: unknown = await response.json().catch(() => null);
-    // A store without an execution handle refuses the view (`execution.not-active`,
-    // `store.not-initialized`); that is a whole-read failure with the store's own
-    // reason, never an idle graph.
     if (!response.ok) return { status: "error", message: refusalMessage(body, response.status) };
     const envelope = asEnvelope<RuntimeDTO>(body);
     if (envelope === null) {
@@ -91,8 +75,6 @@ export function runtimeOutcome(
         kind: "ready",
         model: runtimeModel({
           data: result.envelope.data,
-          // The read's own clock is the only projection fact this page states; the
-          // graph's rows are the committed graph, not a projection of it.
           projection: { generation: result.envelope.projection.generation, checkedAt: result.envelope.projection.checkedAt },
         }),
       };

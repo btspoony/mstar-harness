@@ -1,20 +1,8 @@
 /**
- * The host's half of the Issues screen's dated history.
- *
- * The trend panel is the Issues page's own read: the list it sits above answers
- * `/api/issues`, the aggregated page answers `/api/overview`, and neither carries the
- * series this panel draws for the list's current scope. Asking the overview for it (the
- * shape this replaced) meant every filter change fetched a whole five-member page to
- * draw one chart, and a project tab read the store-wide series instead of its own.
- *
- * Two rules, both the shared layer's and neither re-derived here:
- *
- *  - **The series is optional.** A store with fewer than two dated buckets has no line to
- *    draw, and a series the read refuses is not drawn at all — the panel is absent rather
- *    than a chart making a claim the read did not stand behind.
- *  - **An explicitly incomplete collaboration observation discloses nothing.** The
- *    counts are collaboration data, so a partial or unavailable observation hides the
- *    panel; drawing them would present a degraded read as a healthy one.
+ * see packages/cli/web/read-envelope.ts (`collaborationGap`) and
+ * packages/ui/src/view-model/overview.ts (`flowModel`) — the two refusals that leave
+ * this panel absent: an explicitly incomplete collaboration observation, and a history
+ * too short to be a trend.
  */
 import type { IssueFlow, ReadEnvelope } from "@mstar-harness/engine/application";
 

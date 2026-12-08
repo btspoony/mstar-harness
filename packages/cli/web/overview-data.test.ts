@@ -36,7 +36,6 @@ const projection = {
   diagnostics: [],
 };
 
-/** One collaboration project row: the page's first member, and its only list. */
 const project = {
   projectId: "engine",
   project: {
@@ -233,8 +232,6 @@ describe("dashboard collaboration disclosure", () => {
     expect(outcome.revision).toBeNull();
     if (outcome.model.residuals.kind !== "unavailable") throw new Error("expected unavailable residuals");
     expect(outcome.model.residuals.reason).toContain("catalog.discovery.missing-plan");
-    // The projects member is a collaboration member too, so the same downgrade applies:
-    // a partial observation must not leave one member claiming a complete read.
     if (outcome.model.projects.kind !== "unavailable") throw new Error("expected unavailable projects");
     expect(outcome.model.projects.reason).toContain("catalog.discovery.missing-plan");
     const html = render(overviewFromEnvelope(partial));
@@ -280,9 +277,6 @@ describe("outcome 3 — a whole-read failure mounts no page", () => {
   });
 
   test("the read is one path with no scope parameter", async () => {
-    // The Overview is the all-project destination, and its `projects` member states that
-    // scope honestly. Naming a project here would silently promote one to "the" project,
-    // so the request carries no `project` key at all and the read answers for the store.
     const seen: string[] = [];
     const recording = (async (input: RequestInfo | URL) => {
       seen.push(String(input));
@@ -323,9 +317,6 @@ describe("outcome 3 — a whole-read failure mounts no page", () => {
     // ...and the two `ready` ones render differently: a member's arm, not a page error.
     const okHtml = render(overviewFromEnvelope(envelope()));
     const partialHtml = render(overviewFromEnvelope(envelope(empty)));
-    // Scoped: a healthy page shows no member's "nothing here" outside the trend card,
-    // and the partial one does — the empty projects member, which is the difference being
-    // asserted. Counting is what keeps the trend's own arm from blurring the two.
     expect(pageOutsideTrend(okHtml)).not.toContain('data-ms-absence="empty"');
     expect(pageOutsideTrend(partialHtml)).toContain('data-ms-absence="empty"');
     expect(emptyArms(partialHtml)).toBe(emptyArms(okHtml) + 1);

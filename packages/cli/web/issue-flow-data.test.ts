@@ -1,10 +1,6 @@
 /**
- * The Issues screen's own dated history.
- *
- * The screen draws a series; the host owns two decisions ahead of that: which read
- * answers (this page's scope, not the aggregated page's) and when the read does not
- * stand behind a line. Both are asserted here as behaviour — the path a scope
- * produces, and the `null` a short or undisclosed read becomes.
+ * see packages/cli/web/issue-flow-data.ts - the Issues screen's own dated history:
+ * which read answers, and when that read does not stand behind a line.
  */
 import { describe, expect, test } from "bun:test";
 import type { IssueFlow, ReadEnvelope } from "@mstar-harness/engine/application";
@@ -80,20 +76,15 @@ describe("the series is the read's own numbers", () => {
     expect(series.points[1]).toMatchObject({ captured: 838, retired: 312, open: 526 });
     expect(series.datedOpen).toBe(526);
     expect(series.recordedOpen).toBe(530);
-    // Captures and closures with no usable date are counted together, never placed.
     expect(series.undatedEvents).toBe(5);
   });
 
   test("one bucket is no line at all", () => {
-    // A one-point line is a dot pretending to be a trend, so the panel is absent
-    // rather than drawn from a single day.
     const oneBucket: IssueFlow = { ...flow, buckets: flow.buckets.slice(0, 1) };
     expect(issueFlowSeries(envelope(oneBucket))).toBeNull();
   });
 
   test("an undisclosed observation draws nothing", () => {
-    // The counts are collaboration data: a partial or unavailable observation is
-    // disclosed instead of drawn as a healthy series.
     const partial = {
       ...envelope(flow),
       collaboration: {
@@ -106,8 +97,6 @@ describe("the series is the read's own numbers", () => {
       },
     };
     expect(issueFlowSeries(partial)).toBeNull();
-    // A complete observation of the same buckets is a line: the refusal above comes
-    // from the observation, not from the series.
     const complete = {
       ...partial,
       collaboration: { ...partial.collaboration, completeness: "complete" as const, code: undefined },

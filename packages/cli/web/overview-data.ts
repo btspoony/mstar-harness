@@ -1,24 +1,3 @@
-/**
- * The host's half of the Overview page: fetch `/api/overview`, hand the envelope
- * to the shared model, and say what happened when it did not answer.
- *
- * Three outcomes, three presentations, and the distinction between them is the
- * whole job — the screen, its fact set and its absence arms are the shared
- * layer's and are not re-derived here:
- *
- *  - **ok** — the envelope is a `ReadEnvelope<OverviewDTO>`; its four members are
- *    `OverviewMember<T>` wrappers the model unwraps. The host unwraps nothing.
- *  - **a degraded member** — one member answers `unavailable` while the other three
- *    are readable. The page still renders; that member shows its own arm with the
- *    store's reason. It must never be drawn as "nothing here".
- *  - **a whole-read failure** — no envelope at all (transport error, timeout,
- *    refused store). There is nothing to render, so the host says so once instead
- *    of mounting a page whose every panel would lie.
- *
- * `issueFlow` is the page's own dated history: the shared model maps it into the trend
- * card, and the host neither recomputes nor re-scopes it. The Issues screen's trend is a
- * different read (`/api/issue-flow`), because that page is not this one.
- */
 import type { OverviewDTO, OverviewMember, ReadEnvelope, ReadProjection } from "@mstar-harness/engine/application";
 
 import { asEnvelope, collaborationGap, refusalMessage } from "./read-envelope";

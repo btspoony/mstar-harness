@@ -27,8 +27,6 @@ describe("every destination in the table", () => {
     expect(parseRoute("#issues").route).toEqual({ name: "issues" });
     expect(parseRoute("#projects").route).toEqual({ name: "projects" });
     expect(parseRoute("#runtime").route).toEqual({ name: "runtime", browser: null });
-    // The set is the exported one, so a destination added to the model without a
-    // parser case (or the reverse) fails here rather than in a rendered shell.
     for (const name of PRIMARY_DESTINATIONS) {
       expect(routeHash(parseRoute(`#${name}`).route)).toBe(`#${name}`);
     }
@@ -40,8 +38,6 @@ describe("every destination in the table", () => {
       expect(parseRoute(`#runtime/${browser}`).route).toEqual({ name: "runtime", browser });
       expect(routeHash(parseRoute(`#runtime/${browser}`).route)).toBe(`#runtime/${browser}`);
     }
-    // A segment under Runtime that names no browser is the graph, the same answer
-    // a destination gives for a stray tail rather than a guessed route.
     expect(parseRoute("#runtime/plans").route).toEqual({ name: "runtime", browser: null });
   });
 
@@ -117,7 +113,6 @@ describe("#roadmap is removed, not aliased", () => {
     // round-tripping every reachable destination never emits a bare `#roadmap`.
     for (const hash of ["#overview", "#issues", "#runtime", "#runtime/workflows", "#runtime/iterations", "#projects", "#issue/I-1"]) {
       expect(routeHash(parseRoute(hash).route)).not.toBe("#roadmap");
-      // The retired top-level lists are not emitted by any route either.
       expect(routeHash(parseRoute(hash).route)).not.toBe("#workflows");
       expect(routeHash(parseRoute(hash).route)).not.toBe("#iterations");
     }
@@ -165,8 +160,6 @@ describe("the query string is the filters' home", () => {
 describe("parents, for Escape and the breadcrumb", () => {
   test("a detail returns to its list", () => {
     expect(parentOf({ name: "issue", id: "I-1" })).toEqual({ name: "issues" });
-    // The workflow and iteration lists live under Runtime, so a record returns to
-    // the browser that listed its kind rather than to a retired top-level list.
     expect(parentOf({ name: "workflow", id: "w" })).toEqual({ name: "runtime", browser: "workflows" });
     expect(parentOf({ name: "iteration", id: "i" })).toEqual({ name: "runtime", browser: "iterations" });
   });

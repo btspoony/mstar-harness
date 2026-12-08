@@ -1,10 +1,6 @@
 /**
- * The Runtime destination's host half.
- *
- * The shared model and the screen were reviewed where they live; what this suite
- * asserts is what the *host* owes: the page window is named by exactly `limit` and
- * `offset`, a page past the end is a truncated page rather than an idle graph, and a
- * refusal keeps the store's own reason instead of borrowing a generic sentence.
+ * see packages/cli/web/runtime-data.ts - the Runtime destination's host half: the page
+ * window, the settled outcome, and a refusal that keeps the store's own reason.
  */
 import { describe, expect, test } from "bun:test";
 import type { ReadEnvelope, RuntimeDTO, RuntimeWorkflowDTO } from "@mstar-harness/engine/application";
@@ -52,7 +48,6 @@ const envelope = (data: RuntimeDTO): ReadEnvelope<RuntimeDTO> => ({
   execution: null,
 });
 
-/** A fetch stand-in that records the path it was asked for. */
 function recording(response: () => Response) {
   const seen: string[] = [];
   const impl = (async (input: RequestInfo | URL) => {
@@ -102,8 +97,6 @@ describe("a settled read becomes the page's outcome", () => {
   });
 
   test("a page past the end is truncated, not an empty graph", () => {
-    // The rows ran out before the offset did. `empty` would claim the store has no
-    // graph at all, which is a different fact from "this window is past the end".
     const outcome = runtimeOutcome({ status: "ready", envelope: envelope(page([], 41)) });
     if (outcome.kind !== "ready") throw new Error("expected a ready outcome");
     expect(outcome.model.workflows.kind).not.toBe("empty");
@@ -144,7 +137,6 @@ describe("the screen's copy is composed from one dictionary", () => {
       expect(composed.empty.heading).toBe(copy.runtime.pageTitle);
       expect(composed.unavailable.heading).toBe(copy.runtime.pageTitle);
       expect(composed.absent.heading).toBe(copy.runtime.pageTitle);
-      // The bodies are the shared families, not a second translation of them.
       expect(composed.empty.body).toBe(copy.state.empty.body);
       expect(composed.unavailable.body).toBe(copy.state.unavailable.body);
     }

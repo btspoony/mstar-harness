@@ -40,9 +40,6 @@ describe("F5: Escape means one step out, only where there is a step out", () => 
   });
 
   test("in a list's search box it does nothing", () => {
-    // The reader's intent there is to clear the input. Navigating discarded the
-    // filters they were typing. The two Runtime browsers are lists too: one step
-    // out of them is the graph, not the landing destination, so the key stays put.
     expect(escapeTarget(parseRoute("#issues?q=tone"))).toBeNull();
     expect(escapeTarget(parseRoute("#runtime/workflows"))).toBeNull();
     expect(escapeTarget(parseRoute("#runtime/iterations"))).toBeNull();

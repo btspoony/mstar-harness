@@ -45,12 +45,6 @@ export const OVERVIEW: Route = { name: "overview" };
 /** The Runtime graph itself: the destination's first screen, and the browsers' parent. */
 export const RUNTIME: Route = { name: "runtime", browser: null };
 
-/**
- * Detail segment → the destination it belongs to, so Back returns where it came from.
- *
- * A workflow and an iteration return to the browser that lists their kind, which is
- * nested under Runtime; the graph is one step further out.
- */
 const DETAIL_PARENT = {
   issue: { name: "issues" },
   workflow: { name: "runtime", browser: "workflows" },
@@ -124,8 +118,6 @@ function parseSegments(segments: readonly string[]): Route {
 
   if (first === "runtime") {
     const second = segments[1];
-    // A segment that is not a browser is not a route: `#runtime/anything` is the graph,
-    // the same answer `#issues/extra` gives for a destination's stray tail.
     return second !== undefined && isRuntimeBrowser(second) ? { name: "runtime", browser: second } : RUNTIME;
   }
 

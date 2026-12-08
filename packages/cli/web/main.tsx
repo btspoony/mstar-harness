@@ -167,19 +167,6 @@ function navigate(route: Route, query: string, mode: "push" | "replace"): void {
   window.dispatchEvent(new HashChangeEvent("hashchange"));
 }
 
-/**
- * The aggregated read, once per mount of the Overview destination.
- *
- * The outcome is the host's, the model is the shared layer's: this hook never
- * unwraps a member or decides an absence — it fetches, hands the envelope over and
- * keeps the three outcomes apart.
- *
- * It runs where the page is: the shell used to make this read on EVERY navigation and
- * once more for "the first project", so opening Issues fetched a five-member aggregate
- * nobody displayed and the Overview's milestones were answered by a project the reader
- * never chose. The Overview is now its own destination's read, and no other page reads
- * it.
- */
 function useOverview(): OverviewOutcome {
   const [outcome, setOutcome] = useState<OverviewOutcome>({ kind: "loading" });
   useEffect(() => {
@@ -196,30 +183,12 @@ function useOverview(): OverviewOutcome {
   return outcome;
 }
 
-/**
- * What the footer may state, established by the page it is under.
- *
- * The footer has two facts and one sentence: the store-wide open-issue count and the
- * revision the read was served at. Only the Overview's aggregate establishes both, and
- * only there can the two halves of that sentence come from one read — a filtered list or
- * one project's rows are a narrower authority, so a count beside their revision would
- * state two different scopes as one.
- */
 type FooterFacts = { openIssues: number | null; revision: number | null };
 
-/** The nothing-reported value: a page that established neither fact. */
 const NO_FOOTER_FACTS: FooterFacts = { openIssues: null, revision: null };
 
-/** A destination's report of the facts its own read established. */
 type FooterReport = (addressKey: string, facts: FooterFacts) => void;
 
-/**
- * Report this page's own facts for the footer.
- *
- * The report is keyed by the address that produced it, so a fact never survives onto a
- * page that did not read it: the next destination's key differs, and the footer shows
- * nothing until that page's own read answers.
- */
 function useFooterFacts(addressKey: string, report: FooterReport, facts: FooterFacts): void {
   const { openIssues, revision } = facts;
   useEffect(() => {
@@ -232,7 +201,6 @@ function issueScope(address: Address): string {
   return address.route.name === "issues" ? parseIssueQuery(address.query).filters.project : "";
 }
 
-/** The landing page: the shared Overview behind its own aggregated read. */
 function OverviewDestination(props: {
   query: string;
   addressKey: string;
@@ -243,7 +211,6 @@ function OverviewDestination(props: {
   const copy = useCopy();
   const residuals = outcome.kind === "ready" ? outcome.model.residuals : null;
   useFooterFacts(props.addressKey, props.reportFacts, {
-    // The panel's own total, not a second read: the footer repeats what the page shows.
     openIssues: residuals !== null && residuals.kind === "populated" ? residuals.value.total : null,
     revision: outcome.kind === "ready" ? outcome.revision : null,
   });
@@ -385,10 +352,6 @@ function IssueListScreen(props: {
   const ownOutcome = useIssues(query, props.outcome === undefined);
   const outcome = props.outcome ?? ownOutcome;
   const copy = useCopy();
-  // The prototype's issues screen carries the flow trend above its table, drawn from the
-  // page's own series. It reads `/api/issue-flow` — the view that answers the series and
-  // nothing else — instead of the whole aggregated page: one chart is not a reason to read
-  // five members, and the aggregate's `issueFlow` was the store's, not a project tab's.
   const [trend, setTrend] = useState<IssueFlowSeries | null>(null);
   const scope = props.scope;
   useEffect(() => {
@@ -680,14 +643,6 @@ function IterationsDestination(props: { address: Address }) {
   );
 }
 
-/**
- * The Runtime destination's own navigation: the graph, then its two list browsers.
- *
- * A destination set nested under Runtime is still a destination set, so it is the same
- * `Nav` the header mounts — same markup, same `aria-current`, same keyboard behaviour —
- * rather than a second widget that would have to re-earn both. The active entry is the
- * browser the address names, or the graph when it names none.
- */
 function RuntimeNav(props: { browser: RuntimeBrowser | null }) {
   const copy = useCopy();
   return (
@@ -707,14 +662,6 @@ function RuntimeNav(props: { browser: RuntimeBrowser | null }) {
   );
 }
 
-/**
- * The execution graph, behind its own page read.
- *
- * The offset is host state, so the screen takes the pager control and the host owns the
- * arithmetic. A page past the end is a truncated page disclosed from `total`, never an
- * idle graph — the shared model draws that distinction, this host only asks for the
- * window.
- */
 function RuntimeDestination(props: { address: Address }) {
   const copy = useCopy();
   const [offset, setOffset] = useState(0);
@@ -1054,13 +1001,6 @@ const DEFAULT_ISSUES: IssueQuery = {
   offset: 0,
 };
 
-/**
- * The one destination the address names.
- *
- * One component per route, mounted only for that route: a destination that is not here
- * does not run its read, which is what makes the shell's traffic demand-driven rather
- * than one fetch fan-out per navigation.
- */
 function Destination(props: {
   address: Address;
   addressKey: string;
@@ -1089,8 +1029,6 @@ function Destination(props: {
     case "runtime":
       return (
         <>
-          {/* The nested browsers are addressable and share Runtime's navigation entry:
-              the graph is the destination, the two lists are its drilldowns. */}
           <RuntimeNav browser={route.browser} />
           {route.browser === "workflows" ? (
             <WorkflowsDestination address={props.address} />
@@ -1132,19 +1070,7 @@ function Shell(props: {
     initialAddress(window.location.hash, window.location.search),
   );
   const copy = useCopy();
-  /**
-   * The project vocabulary the header's scope control and the Issues filter bar need.
-   *
-   * One read for two consumers, and the same read the Projects destination displays, so
-   * the three cannot disagree about which projects exist. It is the ONLY read the shell
-   * makes on its own: it depends on nothing the reader navigates to, so it does not repeat.
-   */
   const projects = useProjects();
-  /**
-   * The project ids two consumers ask for: the header's scope control here, and the
-   * Issues filter vocabulary below. One derivation from the single project read, so a
-   * destination and the chrome it sits under cannot disagree about which projects exist.
-   */
   const projectIds = projects.kind === "ready" ? projectOptions(projects.model) : [];
   const addressKey = routeHash(address.route);
   // see packages/cli/web/main.tsx - The footer states the facts of the page it is under: each destination reports what its own read established, and the report is keyed by the address that produced it, so a fact never survives onto a page that did not read it.
@@ -1275,8 +1201,6 @@ function Shell(props: {
           {props.persisted ? null : <p className="app-controls-note">{copy.shell.store.sessionOnly}</p>}
         </div>
       </header>
-      {/* One destination per address: the mounted component is the only thing that reads,
-          so navigating never fetches a page the reader is not looking at. */}
       {/* `tabIndex={-1}` makes the landmark a focus target; without it the skip
           link's focus() call is a no-op and the affordance silently does nothing. */}
       <main
@@ -1295,9 +1219,8 @@ function Shell(props: {
         />
       </main>
       <footer className="app-footer">
-        {/* Two segments, as the prototype has them: the count and the revision on the
-            left, the read-only note on the right. Both left-hand facts are the displayed
-            page's own read — no request exists to fill this line. */}
+        {/* see packages/ui/design-system/prototype.html:2254 — two segments: the count
+            and the revision left, the read-only note right. */}
         <span>
           {facts.openIssues === null ? null : `${chrome.openIssueCount(facts.openIssues)} · `}
           <span data-ms-store-revision={facts.revision === null ? undefined : facts.revision}>

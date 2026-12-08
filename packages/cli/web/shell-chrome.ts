@@ -1,19 +1,3 @@
-/**
- * The shell's chrome — its navigation entries, its skip link, its footer — and the
- * one behaviour the skip link owes.
- *
- * Two defects live here rather than in `main.tsx`, because both are cheaper to pin
- * as data and behaviour than to re-derive by reading markup:
- *
- *  - The navigation entries are **copy**, from the dictionary. They were derived by
- *    capitalising the route id, which produced English labels in every locale —
- *    the same class of defect as an `aria-label` literal, since nothing paints the
- *    source of a label and so nothing went red when Chinese shipped.
- *  - The skip link must **move focus, not navigate**. The hash is the routing
- *    channel: `#main` resolves to Overview and `hashchange` scrolls to top, so the
- *    affordance threw the reader back to the landing page, discarded their filters,
- *    and never moved focus.
- */
 import { issueQuery, type Copy, type IssueQuery } from "@mstar-harness/ui";
 
 import { PRIMARY_DESTINATIONS, RUNTIME, type Route } from "./route";
@@ -41,13 +25,6 @@ export type ShellChrome = {
   openIssueCount: (n: number) => string;
 };
 
-/**
- * One navigation label.
- *
- * `shell.nav` publishes the three list words; Runtime is the fourth destination and
- * the dictionary already spells its title, so the screen's own title is its nav label
- * rather than a second copy of the same word that could drift from it.
- */
 function navLabel(copy: Copy, id: NavDestination): string {
   return id === "runtime" ? copy.runtime.pageTitle : copy.shell.nav[id];
 }
