@@ -56,7 +56,7 @@ Full codebase audit: nine-category fan-out across **`references/audit-playbook.m
 
 Investigate correctness, security, and data-loss paths before reliability at expected load, risky untested behavior, performance, and leanness. This is an investigation order, not a replacement for the existing leverage rubric, severity, merge classes, or verdict derivation.
 
-**Test assertions (all variants, including `pr`):** apply `mstar-coding-behavior` § Evidence keep/delete rule. On finding a non-product assertion, the auditor must report its non-product-assertion class and conclude **"delete, or replace with a product-behaviour assertion"**. Detailed candidate evidence and retention safeguards → **`references/test-audit.md`** §§ 2–7.
+**Test assertions (all variants, including `pr`; judging seats only — the audit executor, a `pr`-variant domain review seat and the independent cross-domain security seat, never a Stage 1 collect seat):** apply `mstar-coding-behavior` § Evidence keep/delete rule. On finding a non-product assertion, the auditor must report its non-product-assertion class and conclude **"delete, or replace with a product-behaviour assertion"**. Detailed candidate evidence and retention safeguards → **`references/test-audit.md`** §§ 2–7.
 
 ### Phase 3 — Vet, prioritize, confirm
 

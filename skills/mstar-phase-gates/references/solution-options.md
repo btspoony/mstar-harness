@@ -34,7 +34,7 @@ Reuse a settlement already recorded for the same problem; do not re-present a de
 
 ## Honest bounds
 
-When the tiers cannot differ meaningfully, say so and state the real bound instead of dressing one change in three labels: for a two-line fix, A and B may be the same diff and C may only add cost. Naming that bound is the deliverable; padding a tier with invented scope is worse than a short set, and the owner may still ask for C. Minimality governs work **inside** the selected tier — `mstar-coding-behavior` § Decision Rules and the architect's ablation discipline still decide how small the implementation is, and neither licenses withholding alternatives at selection time.
+When the tiers cannot differ meaningfully, say so and state the real bound instead of dressing one change in three labels: for a two-line fix, A and B may be the same diff and C may only add cost. Naming that bound is the deliverable; padding a tier with invented scope is worse than a short set, and the owner may still ask for C. Minimality governs work **inside** the selected tier — the architect's `Design Minimality (Ablation Discipline)` (`mstar-roles/references/architect.md`) still decides how small the implementation is, and it does not license withholding alternatives at selection time.
 
 ## Not this contract
 
