@@ -12,7 +12,7 @@ var __esm = (fn, res, err) => () => {
   return res;
 };
 
-// packages/engine/dist/chunks/index-v50029ke.js
+// packages/engine/dist/chunks/index-kb769aqf.js
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -4130,7 +4130,7 @@ var CoordinationError2, writeAuthorizations, PLAN_PROGRESS_STATUSES2, SHA256_HEX
 # Tracked results live under .agents/ and .mstarc declares the layout.
 .mstar/
 `, GITIGNORE_PROCESS_ENTRIES;
-var init_index_v50029ke = __esm(() => {
+var init_index_kb769aqf = __esm(() => {
   CoordinationError2 = class CoordinationError2 extends Error {
     code;
     details;
@@ -6662,7 +6662,7 @@ var init_index_v50029ke = __esm(() => {
 `).filter((line) => line.startsWith(".mstar/") || line.startsWith("!.mstar/")).map((line) => line.trim());
 });
 
-// packages/engine/dist/chunks/index-qysxep8y.js
+// packages/engine/dist/chunks/index-x79qy360.js
 import { createRequire } from "node:module";
 import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -9426,8 +9426,8 @@ update remote_observations
       code = 'remote.reobserve-required', snapshot_json = null
   where snapshot_json is not null;
 `, COLLABORATION_CATALOG_FREE_SCHEMA, COLLABORATION_MIGRATIONS2, COLLABORATION_REMOTE_TABLES, COLLABORATION_OUTBOX_TABLES, COLLABORATION_V7_TABLES, COLLABORATION_CATALOG_TABLES, COLLABORATION_V8_TABLES, COLLABORATION_TABLES, COLLABORATION_V1_COLUMNS2, COLLABORATION_COLUMNS2, COLLABORATION_V2_COLUMNS, COLLABORATION_OUTBOX_COLUMNS, COLLABORATION_MOVE_COLUMNS, COLLABORATION_ROUTE_COLUMNS, COLLABORATION_V3_COLUMNS, COLLABORATION_V4_COLUMNS, COLLABORATION_V5_ROUTE_COLUMNS, COLLABORATION_V6_COLUMNS, COLLABORATION_V7_COLUMNS, COLLABORATION_V8_COLUMNS, COLLABORATION_V9_COLUMNS, COLLABORATION_V10_COLUMNS, COLLABORATION_CURRENT_COLUMNS2, COLLABORATION_KEY_LAYOUT_V2, COLLABORATION_KEY_LAYOUT_OUTBOX, COLLABORATION_KEY_LAYOUT, COLLABORATION_KEY_LAYOUT_MOVE, COLLABORATION_KEY_LAYOUT_ROUTE, COLLABORATION_KEY_LAYOUT_CURRENT, COLLABORATION_KEY_LAYOUT_PROJECTS, COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS, COLLABORATION_KEY_LAYOUT_CATALOG_HOME, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH, COLLABORATION_MOVE_TABLES, COLLABORATION_V6_TABLES, COLLABORATION_V3_TABLES, COLLABORATION_V2_TABLES, COLLABORATION_V1_TABLES, COLLABORATION_CUTOVER_TABLES2, COLLABORATION_SOURCE_DROP_TABLES2, PASS_THROUGH_STORE_CODES, TRANSACTION_CONTROL_KEYWORDS, CARRIED_BINDING_COLUMNS, CARRIED_INTENT_COLUMNS, REMOTE_CACHE_REBUILD_ROUTE2, SELECTOR_COMMIT, REMOTE_CACHE_RECOVERY_TABLES, RECOVERY_FORBIDDEN_FORM, RECOVERY_FORBIDDEN_REPLACE;
-var init_index_qysxep8y = __esm(() => {
-  init_index_v50029ke();
+var init_index_x79qy360 = __esm(() => {
+  init_index_kb769aqf();
   RUNTIME_GLOBAL = globalThis;
   SCHEMA_VERSION_TABLE_SQL2 = "create table schema_version(" + "version integer primary key," + "name text not null unique," + "checksum text not null," + "applied_at text not null)";
   MIGRATIONS2 = [
@@ -10233,7 +10233,7 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
   RECOVERY_FORBIDDEN_REPLACE = /(?:^|;)\s*replace\s+into\b/;
 });
 
-// packages/engine/dist/chunks/index-xzkrkttt.js
+// packages/engine/dist/chunks/index-tny312r4.js
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 function corruptExecution(detail) {
   return new StoreError2("store.corrupt", `${detail}; the execution authority cannot be verified`);
@@ -10341,9 +10341,9 @@ function createUnitOfWork2() {
   };
 }
 var ownedTransactions, unitOfWork2, STORED_COMPOSITE_KINDS;
-var init_index_xzkrkttt = __esm(() => {
-  init_index_v50029ke();
-  init_index_qysxep8y();
+var init_index_tny312r4 = __esm(() => {
+  init_index_kb769aqf();
+  init_index_x79qy360();
   ownedTransactions = new AsyncLocalStorage2;
   unitOfWork2 = createUnitOfWork2();
   STORED_COMPOSITE_KINDS = new Set([
@@ -10355,22 +10355,22 @@ var init_index_xzkrkttt = __esm(() => {
   ]);
 });
 
-// packages/engine/dist/chunks/index-mwsk4wjn.js
-var init_index_mwsk4wjn = __esm(() => {
-  init_index_v50029ke();
+// packages/engine/dist/chunks/index-mqpytxgc.js
+var init_index_mqpytxgc = __esm(() => {
+  init_index_kb769aqf();
 });
 
-// packages/engine/dist/chunks/index-z168q7ee.js
-var init_index_z168q7ee = __esm(() => {
-  init_index_v50029ke();
+// packages/engine/dist/chunks/index-p1bx4r69.js
+var init_index_p1bx4r69 = __esm(() => {
+  init_index_kb769aqf();
 });
 
-// packages/engine/dist/chunks/index-s1qh50pe.js
-var init_index_s1qh50pe = __esm(() => {
-  init_index_v50029ke();
+// packages/engine/dist/chunks/index-hmykbfha.js
+var init_index_hmykbfha = __esm(() => {
+  init_index_kb769aqf();
 });
 
-// packages/engine/dist/chunks/index-zvam10gg.js
+// packages/engine/dist/chunks/index-2tv95e01.js
 import { basename as basename6, isAbsolute as isAbsolute2, join as join33, relative as relative3, resolve as resolve23, sep as sep3 } from "node:path";
 function violation2(severity, code, message, fix) {
   return { ok: false, severity, code, message, fix };
@@ -10942,13 +10942,13 @@ async function readExecutionAuthority2(context, selection = {}) {
   return { data: view, token, storeId: state.storeId, epoch: state.epoch };
 }
 var DELIVERY_COMMIT_RE, GitInputPinError2, COMMIT_PATTERN, SHA256_PATTERN, SESSION_DECODER, GIT_CAPTURE_MAX_BYTES2;
-var init_index_zvam10gg = __esm(() => {
-  init_index_v50029ke();
-  init_index_qysxep8y();
-  init_index_xzkrkttt();
-  init_index_mwsk4wjn();
-  init_index_z168q7ee();
-  init_index_s1qh50pe();
+var init_index_2tv95e01 = __esm(() => {
+  init_index_kb769aqf();
+  init_index_x79qy360();
+  init_index_tny312r4();
+  init_index_mqpytxgc();
+  init_index_p1bx4r69();
+  init_index_hmykbfha();
   DELIVERY_COMMIT_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
   GitInputPinError2 = class GitInputPinError2 extends Error {
     code;
@@ -10965,15 +10965,17 @@ var init_index_zvam10gg = __esm(() => {
 });
 
 // packages/engine/dist/domains/workflow/index.js
-var MAX_OUTPUT_BYTES, MAX_STATUS_CONTENT_LENGTH, STORE_AUTHORITY_FILES, STORE_AUTHORITY_NAMES, fsStoreInstances, NOTE_KEYS, NOTE_KEY_ORDER, MARKER_KEYS, MARKER_KEY_ORDER, DROPPED_KEYS, DROPPED_KEY_ORDER;
+import { AsyncLocalStorage as AsyncLocalStorage3 } from "node:async_hooks";
+var invocation, MAX_OUTPUT_BYTES, MAX_STATUS_CONTENT_LENGTH, STORE_AUTHORITY_FILES, STORE_AUTHORITY_NAMES, fsStoreInstances, NOTE_KEYS, NOTE_KEY_ORDER, MARKER_KEYS, MARKER_KEY_ORDER, DROPPED_KEYS, DROPPED_KEY_ORDER;
 var init_workflow = __esm(() => {
-  init_index_v50029ke();
-  init_index_qysxep8y();
-  init_index_xzkrkttt();
-  init_index_zvam10gg();
-  init_index_mwsk4wjn();
-  init_index_z168q7ee();
-  init_index_s1qh50pe();
+  init_index_kb769aqf();
+  init_index_x79qy360();
+  init_index_tny312r4();
+  init_index_2tv95e01();
+  init_index_mqpytxgc();
+  init_index_p1bx4r69();
+  init_index_hmykbfha();
+  invocation = new AsyncLocalStorage3;
   MAX_OUTPUT_BYTES = 1024 * 1024;
   MAX_STATUS_CONTENT_LENGTH = 2 * 1024 * 1024;
   STORE_AUTHORITY_FILES = [
