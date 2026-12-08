@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, fstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, fstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { getCommandDefinitions, spawnProcess } from "../src/index.js";
@@ -8,9 +8,11 @@ import { failure } from "../src/families/process.js";
 import { mutateExecutionWorkflow } from "@mstar-harness/engine/application";
 import { initializeStore, openStore } from "@mstar-harness/engine/kernel";
 import type { ExecutionToken, StoreContext } from "@mstar-harness/engine/kernel";
-import { bindExecutionSession, createExecutionWorkflow, executionContextFor, readExecutionState } from "@mstar-harness/engine/workflow";
+import { bindExecutionSession, createExecutionWorkflow, executionContextFor, readExecutionState, shellQuote } from "@mstar-harness/engine/workflow";
 import type { CommandEffects, InvocationContext } from "../src/types.js";
 const roots: string[] = [];
+/** see packages/commands/src/families/process.ts (changedCheckoutSequence) — every dynamic recovery value is one shell argument. */
+const q = shellQuote;
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 function context(overrides: Partial<InvocationContext> = {}): InvocationContext {
@@ -370,7 +372,7 @@ async function attachedDeliveryFixture() {
   return { ctx, delivery, layer, harness };
 }
 
-async function operationCheckoutFixture(opts: { state?: "active" | "released"; moved?: boolean; stopped?: boolean; failed?: boolean; paused?: boolean; completed?: boolean; protective?: boolean; unreferenced?: boolean; closedProtective?: boolean; namedBranch?: string; prior?: { status: PriorOwnerStatus; state?: "active" | "released" }; tie?: { head: "live" | "stale"; status: "running" | "stopped" } } = {}) {
+async function operationCheckoutFixture(opts: { state?: "active" | "released"; moved?: boolean; stopped?: boolean; failed?: boolean; paused?: boolean; completed?: boolean; protective?: boolean; unreferenced?: boolean; closedProtective?: boolean; namedBranch?: string; spaced?: boolean; blocked?: string; prior?: { status: PriorOwnerStatus; state?: "active" | "released" }; tie?: { head: "live" | "stale"; status: "running" | "stopped" } } = {}) {
   const ctx = context();
   git(["init", "-q", "-b", "main"], ctx.cwd);
   git(["config", "user.name", "Process Test"], ctx.cwd);
@@ -386,7 +388,7 @@ async function operationCheckoutFixture(opts: { state?: "active" | "released"; m
   const layerHead = git(["rev-parse", "HEAD"], ctx.cwd);
   git(["checkout", "-q", "main"], ctx.cwd);
   const baseHead = git(["rev-parse", "HEAD"], ctx.cwd);
-  const checkout = path.join(ctx.cwd, "worktrees", "validation");
+  const checkout = path.join(ctx.cwd, "worktrees", opts.spaced === true ? "review worktrees" : "validation");
   mkdirSync(path.dirname(checkout), { recursive: true });
   // see packages/commands/src/families/process.ts (operationClaimsAt) — a named-branch record is the supported released
   // state a completed holder outlives, so the checkout starts on that branch (at a merged commit, which cleanup may
@@ -395,6 +397,12 @@ async function operationCheckoutFixture(opts: { state?: "active" | "released"; m
   else {
     git(["worktree", "add", "-q", "-b", opts.namedBranch, checkout, "main"], ctx.cwd);
     git(["checkout", "-q", "--detach", layer], checkout);
+  }
+  // see packages/engine/src/application/execution-workflow.ts (assertCheckoutClaimAvailable) — an unfinished plan's branch
+  // claim outlives the checkout it ran in, so this moves the released checkout onto a branch a sibling plan reserves.
+  if (opts.blocked !== undefined) {
+    git(["branch", opts.blocked, "main"], ctx.cwd);
+    git(["checkout", "-q", opts.blocked], checkout);
   }
   // see packages/commands/src/families/process.ts (cleanupWorktrees detached-tip proof) — an unreferenced checkout holds a
   // commit no surviving ref contains, so its removal would discard the only record of it.
@@ -518,6 +526,23 @@ async function operationCheckoutFixture(opts: { state?: "active" | "released"; m
       expected: closedToken,
       workflowId: closedId,
       operation: { kind: "lifecycle", status: "stopped", reason: "fixture closed holder" },
+    });
+  }
+  // see packages/engine/src/application/execution-workflow.ts (assertCheckoutClaimAvailable) — the branch claim belongs to
+  // an unfinished plan row, which the sibling lifecycle records without naming any checkout path.
+  if (opts.blocked !== undefined) {
+    const siblingId = "wf-plan";
+    const sibling = executionContextFor(storeContext, { source: "local", sessionId: "coordinator-plan", role: "coordinator", workflowId: siblingId });
+    await createExecutionWorkflow(sibling, {
+      entry: { id: siblingId, type: "plan", started_at: "2026-09-27T00:00:00.000Z", dir: `workflows/${siblingId}` } as never,
+      snapshot: {
+        schema_version: 1, id: siblingId, type: "plan", status: "running",
+        started_at: "2026-09-27T00:00:00.000Z", updated_at: "2026-09-27T00:00:00.000Z",
+        branch: { base: "main", target: "main" },
+        plans: [{ id: "plan-reserved", title: "Reserved plan", file: "plans/plan-reserved.md", status: "Todo", metadata: { working_branch: opts.blocked } }],
+      } as never,
+      expected: (await readExecutionState(storeContext)).token,
+      operationId: `create-${siblingId}`,
     });
   }
   // see packages/engine/src/application/execution-workflow.ts (applyLifecycleTransition) — running and paused are both
@@ -1054,8 +1079,8 @@ describe("process command family", () => {
     const dryNotes = ((dry.data as { probeNotes?: unknown }).probeNotes as unknown[]).filter((note): note is string => typeof note === "string");
     const note = dryNotes.find((candidate) => candidate.includes("active operation record for workflow wf-op"));
     expect(note, dryNotes.join(" || ")).toBeDefined();
-    const reopenAt = note!.indexOf("mstar workflow reopen --workflow wf-op --reason <text>");
-    const releaseAt = note!.indexOf(`mstar workflow checkout --workflow wf-op --path ${checkoutRef} --status released --reason <text>`);
+    const reopenAt = note!.indexOf(`mstar workflow reopen --workflow ${q("wf-op")} --reason <text> --harness ${q(harness)}`);
+    const releaseAt = note!.indexOf(`mstar workflow checkout --workflow ${q("wf-op")} --path ${q(checkoutRef)} --status released --reason <text> --harness ${q(harness)}`);
     expect(reopenAt, `the retention must name "mstar workflow reopen"; note: ${note}`).toBeGreaterThanOrEqual(0);
     expect(releaseAt, `the release must follow the reopen step; note: ${note}`).toBeGreaterThan(reopenAt);
 
@@ -1085,8 +1110,8 @@ describe("process command family", () => {
     const dryNotes = ((dry.data as { probeNotes?: unknown }).probeNotes as unknown[]).filter((note): note is string => typeof note === "string");
     const note = dryNotes.find((candidate) => candidate.includes("active operation record for workflow wf-op"));
     expect(note, dryNotes.join(" || ")).toBeDefined();
-    const reopenAt = note!.indexOf("mstar workflow reopen --workflow wf-op --reason <text>");
-    const releaseAt = note!.indexOf(`mstar workflow checkout --workflow wf-op --path ${checkoutRef} --status released --reason <text>`);
+    const reopenAt = note!.indexOf(`mstar workflow reopen --workflow ${q("wf-op")} --reason <text> --harness ${q(harness)}`);
+    const releaseAt = note!.indexOf(`mstar workflow checkout --workflow ${q("wf-op")} --path ${q(checkoutRef)} --status released --reason <text> --harness ${q(harness)}`);
     expect(reopenAt, `the retention must name "mstar workflow reopen"; note: ${note}`).toBeGreaterThanOrEqual(0);
     expect(releaseAt, `the release must follow the reopen step; note: ${note}`).toBeGreaterThan(reopenAt);
 
@@ -1113,7 +1138,7 @@ describe("process command family", () => {
     const dryNotes = ((dry.data as { probeNotes?: unknown }).probeNotes as unknown[]).filter((note): note is string => typeof note === "string");
     const note = dryNotes.find((candidate) => candidate.includes("active operation record for workflow wf-op"));
     expect(note, dryNotes.join(" || ")).toBeDefined();
-    expect(note).toContain(`mstar workflow checkout --workflow wf-op --path ${checkoutRef} --status released --reason <text>`);
+    expect(note).toContain(`mstar workflow checkout --workflow ${q("wf-op")} --path ${q(checkoutRef)} --status released --reason <text> --harness ${q(harness)}`);
     expect(note).not.toContain("mstar workflow reopen");
   });
 
@@ -1136,7 +1161,7 @@ describe("process command family", () => {
     const dryNotes = ((dry.data as { probeNotes?: unknown }).probeNotes as unknown[]).filter((note): note is string => typeof note === "string");
     const note = dryNotes.find((candidate) => candidate.includes("active operation record for workflow wf-op"));
     expect(note, dryNotes.join(" || ")).toBeDefined();
-    expect(note, note!).toContain(`mstar workflow checkout --workflow wf-op --path ${checkoutRef} --status released`);
+    expect(note, note!).toContain(`mstar workflow checkout --workflow ${q("wf-op")} --path ${q(checkoutRef)} --status released`);
     expect(existsSync(checkout)).toBe(true);
   });
 
@@ -1170,9 +1195,9 @@ describe("process command family", () => {
     const notes = cleanupNotes(dry.data);
     const note = notes.find((candidate) => candidate.includes("moved since workflow wf-op released it"));
     expect(note, notes.join(" || ")).toBeDefined();
-    const reopenAt = note!.indexOf("mstar workflow reopen --workflow wf-op --reason <text>");
-    const activeAt = note!.indexOf(`mstar workflow checkout --workflow wf-op --path ${checkoutRef} --status active --reason <text>`);
-    const releaseAt = note!.indexOf(`mstar workflow checkout --workflow wf-op --path ${checkoutRef} --status released --reason <text>`);
+    const reopenAt = note!.indexOf(`mstar workflow reopen --workflow ${q("wf-op")} --reason <text> --harness ${q(harness)}`);
+    const activeAt = note!.indexOf(`mstar workflow checkout --workflow ${q("wf-op")} --path ${q(checkoutRef)} --status active --reason <text> --harness ${q(harness)}`);
+    const releaseAt = note!.indexOf(`mstar workflow checkout --workflow ${q("wf-op")} --path ${q(checkoutRef)} --status released --reason <text> --harness ${q(harness)}`);
     expect(reopenAt, note!).toBeGreaterThanOrEqual(0);
     expect(activeAt, note!).toBeGreaterThan(reopenAt);
     expect(releaseAt, note!).toBeGreaterThan(activeAt);
@@ -1204,8 +1229,8 @@ describe("process command family", () => {
     const notes = cleanupNotes(dry.data);
     const note = notes.find((candidate) => candidate.includes("moved since workflow wf-op released it"));
     expect(note, notes.join(" || ")).toBeDefined();
-    const reopenAt = note!.indexOf("mstar workflow reopen --workflow wf-op --reason <text>");
-    const activeAt = note!.indexOf(`mstar workflow checkout --workflow wf-op --path ${checkoutRef} --status active --reason <text>`);
+    const reopenAt = note!.indexOf(`mstar workflow reopen --workflow ${q("wf-op")} --reason <text> --harness ${q(harness)}`);
+    const activeAt = note!.indexOf(`mstar workflow checkout --workflow ${q("wf-op")} --path ${q(checkoutRef)} --status active --reason <text> --harness ${q(harness)}`);
     expect(reopenAt, note!).toBeGreaterThanOrEqual(0);
     expect(activeAt, note!).toBeGreaterThan(reopenAt);
 
@@ -1233,8 +1258,8 @@ describe("process command family", () => {
     const notes = cleanupNotes(dry.data);
     const note = notes.find((candidate) => candidate.includes("moved since workflow wf-op released it"));
     expect(note, notes.join(" || ")).toBeDefined();
-    expect(note!).toContain(`mstar workflow checkout --workflow wf-op --path ${checkoutRef} --status active --reason <text>`);
-    expect(note!).toContain(`mstar workflow checkout --workflow wf-op --path ${checkoutRef} --status released --reason <text>`);
+    expect(note!).toContain(`mstar workflow checkout --workflow ${q("wf-op")} --path ${q(checkoutRef)} --status active --reason <text> --harness ${q(harness)}`);
+    expect(note!).toContain(`mstar workflow checkout --workflow ${q("wf-op")} --path ${q(checkoutRef)} --status released --reason <text> --harness ${q(harness)}`);
     expect(note!).not.toContain("mstar workflow reopen");
 
     const recover = { ...ctx, sessionId: "coordinator-op" };
@@ -1259,7 +1284,7 @@ describe("process command family", () => {
     const notes = cleanupNotes(dry.data);
     const note = notes.find((candidate) => candidate.includes("moved since workflow wf-op released it"));
     expect(note, notes.join(" || ")).toBeDefined();
-    expect(note!).toContain(`mstar workflow checkout --workflow wf-op --path ${checkoutRef} --status active --reason <text>`);
+    expect(note!).toContain(`mstar workflow checkout --workflow ${q("wf-op")} --path ${q(checkoutRef)} --status active --reason <text> --harness ${q(harness)}`);
     expect(note!).not.toContain("mstar workflow reopen");
 
     const recover = { ...ctx, sessionId: "coordinator-op" };
@@ -1276,7 +1301,7 @@ describe("process command family", () => {
   test("cleanup names a completed changed holder's non-reactivation recovery", async () => {
     // see packages/engine/src/application/execution-workflow.ts (applyWorkflowOperation) — a completed lifecycle is never
     // amended and reopen refuses it, so reactivation and reopen are not executable recoveries; the record clears by
-    // restoring its released head or by discarding the terminal execution rows.
+    // restoring its released tuple, while discard is only conditional terminal-row housekeeping.
     const { ctx, checkout, harness, head, completionRefusal } = await operationCheckoutFixture({ moved: true, completed: true });
     expect(completionRefusal).toBeUndefined();
     const checkoutRef = realpathSync(checkout);
@@ -1289,8 +1314,16 @@ describe("process command family", () => {
     expect(note!).toContain("never reopened");
     expect(note!).not.toContain("--status active");
     expect(note!).not.toContain("mstar workflow reopen");
-    expect(note!).toContain("restore the released head");
-    expect(note!).toContain("mstar workflow discard --workflow wf-op --reason <text>");
+    // see packages/commands/src/families/process.ts (changedCheckoutSequence) — the exact current-cohort tuple is printed, and the restore leads the recovery
+    expect(note!).toContain(`detached head ${head}`);
+    const restoreAt = note!.indexOf(`git -C ${q(checkoutRef)} checkout --detach ${q(head)}`);
+    const discardAt = note!.indexOf(`mstar workflow discard --workflow ${q("wf-op")} --reason <text> --harness ${q(harness)}`);
+    expect(restoreAt, note!).toBeGreaterThanOrEqual(0);
+    expect(discardAt, note!).toBeGreaterThan(restoreAt);
+    // see packages/engine/src/domains/workflow/execution-discard.ts (discardExecution) — this holder is the path's only
+    // current claim, so discard is never presented as the way to reclaim the checkout.
+    expect(note!).toContain("that released record is the checkout's only claim");
+    expect(note!).toContain("discard them only once another current owner exists or the checkout no longer needs workflow");
 
     // see packages/commands/src/families/workflow.impl.ts (workflow.reopen) — the note's claim that reopen is unavailable
     // is proven against the engine's refusal, not asserted from the prose alone.
@@ -1299,8 +1332,8 @@ describe("process command family", () => {
     expect(reopen.status, JSON.stringify(reopen)).toBe("refused");
     expect(reopen.code, JSON.stringify(reopen)).toBe("workflow.reopen-completed");
 
-    // see packages/commands/src/families/process.ts (operationClaimsAt) — the restored head clears the changed claim, so
-    // the same cleanup removes the checkout without executing the discard alternative.
+    // see packages/commands/src/families/process.ts (operationClaimsAt) — the restored tuple clears the changed claim, so
+    // the same cleanup removes the checkout while the execution rows are left in place.
     git(["checkout", "-q", "--detach", head], checkout);
     const applied = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness, apply: true }, ctx);
     expect(applied.status, JSON.stringify(applied)).toBe("ok");
@@ -1322,6 +1355,9 @@ describe("process command family", () => {
     const note = notes.find((candidate) => candidate.includes("moved since workflow wf-op released it"));
     expect(note, notes.join(" || ")).toBeDefined();
     expect(note!).not.toContain("--detach");
+    // see packages/commands/src/families/process.ts (changedCheckoutSequence) — the recorded branch and its expected head are printed, so the operator can tell whether the tuple was restored
+    expect(note!).toContain(`branch ${branch} at head ${head}`);
+    expect(note!).toContain("the claim clears only when that branch still sits at");
 
     // see packages/commands/src/families/process.ts (changedCheckoutSequence) — the pre-fix recovery named only the
     // recorded head: checking that commit out detaches and leaves the changed claim in place.
@@ -1335,6 +1371,91 @@ describe("process command family", () => {
     expect(emitted, note!).toBeDefined();
     execFileSync("sh", ["-c", emitted!], { cwd: ctx.cwd, encoding: "utf8" });
     expect(git(["rev-parse", "--abbrev-ref", "HEAD"], checkout)).toBe(branch);
+    const applied = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness, apply: true }, ctx);
+    expect(applied.status, JSON.stringify(applied)).toBe("ok");
+    expect(cleanupRows(applied.data)).toContainEqual(expect.objectContaining({ kind: "worktree", ref: checkoutRef, verdict: "remove", reason: "cleanup.remove.merged" }));
+    expect(existsSync(checkout)).toBe(false);
+  });
+
+  test("cleanup's completed-holder restore executes through a shell for a checkout path containing spaces", async () => {
+    // see packages/commands/src/families/process.ts (changedCheckoutSequence) — an ordinary checkout under a directory with
+    // a space must stay one shell argument, so the emitted restore is executed exactly as printed.
+    const { ctx, checkout, harness, head } = await operationCheckoutFixture({ moved: true, completed: true, spaced: true });
+    expect(checkout).toContain(" ");
+    const checkoutRef = realpathSync(checkout);
+    const dry = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness }, ctx);
+    expect(dry.status, JSON.stringify(dry)).toBe("ok");
+    expect(cleanupRows(dry.data)).toContainEqual(expect.objectContaining({ kind: "worktree", ref: checkoutRef, verdict: "refuse", reason: "cleanup.refuse.operation-changed" }));
+    const notes = cleanupNotes(dry.data);
+    const note = notes.find((candidate) => candidate.includes(`moved since workflow wf-op released it`));
+    expect(note, notes.join(" || ")).toBeDefined();
+    const emitted = /\((git -C [^();]+ checkout --detach [^();]+)\)/.exec(note!)?.[1];
+    expect(emitted, note!).toBeDefined();
+    execFileSync("sh", ["-c", emitted!], { cwd: ctx.cwd, encoding: "utf8" });
+    expect(git(["rev-parse", "HEAD"], checkout)).toBe(head);
+    expect(git(["rev-parse", "--abbrev-ref", "HEAD"], checkout)).toBe("HEAD");
+
+    const applied = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness, apply: true }, ctx);
+    expect(applied.status, JSON.stringify(applied)).toBe("ok");
+    expect(cleanupRows(applied.data)).toContainEqual(expect.objectContaining({ kind: "worktree", ref: checkoutRef, verdict: "remove", reason: "cleanup.remove.merged" }));
+    expect(existsSync(checkout)).toBe(false);
+  });
+
+  test("cleanup's emitted workflow recovery keeps a spaced checkout path and the explicit harness as single arguments", async () => {
+    // see packages/commands/src/families/process.ts (changedCheckoutSequence) — the reactivation the note names must address
+    // the same store and the same path the refusal read, so a shell boundary never splits either one.
+    const { ctx, checkout, harness } = await operationCheckoutFixture({ moved: true, spaced: true });
+    const checkoutRef = realpathSync(checkout);
+    const dry = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness }, ctx);
+    expect(dry.status, JSON.stringify(dry)).toBe("ok");
+    const notes = cleanupNotes(dry.data);
+    const note = notes.find((candidate) => candidate.includes("moved since workflow wf-op released it"));
+    expect(note, notes.join(" || ")).toBeDefined();
+    const emitted = /mstar workflow checkout [^]*?--status active [^]*?--harness '[^']*'/.exec(note!)?.[0];
+    expect(emitted, note!).toBeDefined();
+
+    // see packages/commands/src/families/process.ts (operationReleaseSequence) — the executor observes the argv the shell
+    // builds from the printed text, so a quoting regression surfaces as a split argument rather than as prose.
+    const bin = path.join(ctx.cwd, "bin");
+    mkdirSync(bin, { recursive: true });
+    const argvFile = path.join(ctx.cwd, "argv.txt");
+    const stub = path.join(bin, "mstar");
+    writeFileSync(stub, `#!/bin/sh\nprintf '%s\\n' "$@" > ${q(argvFile)}\n`);
+    chmodSync(stub, 0o755);
+    execFileSync("sh", ["-c", emitted!.replace("<text>", "fixture-reason")], { cwd: ctx.cwd, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, encoding: "utf8" });
+    const argv = readFileSync(argvFile, "utf8").trim().split("\n");
+    expect(argv[argv.indexOf("--path") + 1]).toBe(checkoutRef);
+    expect(argv[argv.indexOf("--status") + 1]).toBe("active");
+    expect(argv[argv.indexOf("--reason") + 1]).toBe("fixture-reason");
+    expect(argv[argv.indexOf("--harness") + 1]).toBe(harness);
+  });
+
+  test("cleanup's restore alternative clears a checkout whose reactivation an unfinished plan's branch claim refuses", async () => {
+    // see packages/engine/src/application/execution-workflow.ts (assertCheckoutClaimAvailable) — an unfinished plan's branch
+    // claim refuses reactivation, so the retention must keep the recorded-tuple restore available in every state.
+    const reserved = "feature/reserved";
+    const { ctx, checkout, harness, head } = await operationCheckoutFixture({ blocked: reserved });
+    const checkoutRef = realpathSync(checkout);
+    expect(git(["rev-parse", "--abbrev-ref", "HEAD"], checkout)).toBe(reserved);
+    const dry = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness }, ctx);
+    expect(dry.status, JSON.stringify(dry)).toBe("ok");
+    expect(cleanupRows(dry.data)).toContainEqual(expect.objectContaining({ kind: "worktree", ref: checkoutRef, verdict: "refuse", reason: "cleanup.refuse.operation-changed" }));
+    const notes = cleanupNotes(dry.data);
+    const note = notes.find((candidate) => candidate.includes("moved since workflow wf-op released it"));
+    expect(note, notes.join(" || ")).toBeDefined();
+    expect(note!).toContain(`git -C ${q(checkoutRef)} checkout --detach ${q(head)}`);
+
+    // see packages/engine/src/application/execution-workflow.ts (assertCheckoutClaimAvailable) — the reactivation the note leads with is refused while the plan branch claim stands
+    const recover = { ...ctx, sessionId: "coordinator-op" };
+    const refused = await definition("workflow.checkout").execute({ workflow: "wf-op", path: checkoutRef, status: "active", reason: "reactivate a branch-blocked checkout", harness } as never, recover);
+    expect(refused.status, JSON.stringify(refused)).toBe("refused");
+    expect(refused.message, JSON.stringify(refused)).toContain("unfinished and records that branch as its own");
+
+    // see packages/commands/src/families/process.ts (operationClaimsAt) — the restore clears the released claim without a lifecycle write, so the next apply removes the checkout
+    const emitted = /\((git -C [^();]+ checkout --detach [^();]+)\)/.exec(note!)?.[1];
+    expect(emitted, note!).toBeDefined();
+    execFileSync("sh", ["-c", emitted!], { cwd: ctx.cwd, encoding: "utf8" });
+    expect(git(["rev-parse", "HEAD"], checkout)).toBe(head);
     const applied = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness, apply: true }, ctx);
     expect(applied.status, JSON.stringify(applied)).toBe("ok");
     expect(cleanupRows(applied.data)).toContainEqual(expect.objectContaining({ kind: "worktree", ref: checkoutRef, verdict: "remove", reason: "cleanup.remove.merged" }));
@@ -1439,7 +1560,7 @@ describe("process command family", () => {
     expect(dryNotes.some((note) => note.includes("cleanup_protective_worktree_paths") && note.includes("plan plan-op of workflow wf-op"))).toBe(true);
     // see packages/engine/src/application/execution-coordination.ts (protectionEdit) — the retention names the exact
     // prepare call that clears the claim, so the retained checkout is never a dead end.
-    expect(dryNotes).toContainEqual(expect.stringContaining(`mstar plan prepare --workflow wf-op --plan plan-op --unprotect-worktree-path ${checkoutRef}`));
+    expect(dryNotes).toContainEqual(expect.stringContaining(`mstar plan prepare --workflow ${q("wf-op")} --plan ${q("plan-op")} --unprotect-worktree-path ${q(checkoutRef)} --harness ${q(harness)}`));
     const applied = await definition("worktree.cleanup").execute({ workflow: "wf-op", harness, apply: true }, ctx);
     expect(applied.status, JSON.stringify(applied)).toBe("ok");
     expect(existsSync(checkout)).toBe(true);
@@ -1459,8 +1580,8 @@ describe("process command family", () => {
     const dryNotes = ((dry.data as { probeNotes?: unknown }).probeNotes as unknown[]).filter((note): note is string => typeof note === "string");
     const note = dryNotes.find((candidate) => candidate.includes("cleanup_protective_worktree_paths") && candidate.includes("plan plan-op of workflow wf-op"));
     expect(note, dryNotes.join(" || ")).toBeDefined();
-    const resumeAt = note!.indexOf("mstar workflow lifecycle --workflow wf-op --status running --reason <text>");
-    const releaseAt = note!.indexOf(`mstar plan prepare --workflow wf-op --plan plan-op --unprotect-worktree-path ${checkoutRef}`);
+    const resumeAt = note!.indexOf(`mstar workflow lifecycle --workflow ${q("wf-op")} --status running --reason <text> --harness ${q(harness)}`);
+    const releaseAt = note!.indexOf(`mstar plan prepare --workflow ${q("wf-op")} --plan ${q("plan-op")} --unprotect-worktree-path ${q(checkoutRef)} --harness ${q(harness)}`);
     expect(resumeAt, `the retention must name the resume step; note: ${note}`).toBeGreaterThanOrEqual(0);
     expect(releaseAt, `the release must follow the resume step; note: ${note}`).toBeGreaterThan(resumeAt);
 
