@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import * as nodeOs from "node:os";
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -1914,11 +1914,11 @@ function deliveryCheckFixture(root: string): { repo: string; harness: string } {
   return { repo, harness: path.join(repo, ".mstar") };
 }
 
-type WorktreeAddHold = { bin: string; ready: string; checkout: string; pid: string; pids: string; release: string; finished: string; listRelease: string };
+type WorktreeAddHold = { bin: string; ready: string; checkout: string; pid: string; pids: string; release: string; finished: string };
 
 // see packages/cli/src/mcp/register.ts (registerMcpCommands): the command's
 // signal is the MCP request signal, so holding the add keeps cancellation in flight.
-function holdWorktreeAdd(root: string, options: { holdWorktreeList?: boolean } = {}): WorktreeAddHold {
+function holdWorktreeAdd(root: string): WorktreeAddHold {
   const bin = path.join(root, "git-hold");
   mkdirSync(bin, { recursive: true });
   const ready = path.join(root, "worktree-add.ready");
@@ -1927,20 +1927,11 @@ function holdWorktreeAdd(root: string, options: { holdWorktreeList?: boolean } =
   const pids = path.join(root, "worktree-add.pids");
   const release = path.join(root, "worktree-add.release");
   const finished = path.join(root, "worktree-add.finished");
-  const listRelease = path.join(root, "worktree-list.release");
   const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
-  const listHold = options.holdWorktreeList === true
-    ? [
-      'if [ "$3" = "worktree" ] && [ "$4" = "list" ]; then',
-      `  while [ ! -e "${listRelease}" ]; do sleep 0.05; done`,
-      "fi",
-    ]
-    : [];
   const wrapper = path.join(bin, "git");
   writeFileSync(wrapper, [
     "#!/bin/sh",
     `printf '%s %s\\n' "$$" "$(ps -o pgid= -p $$ | tr -d ' ')" >> "${pids}"`,
-    ...listHold,
     'if [ "$3" = "worktree" ] && [ "$4" = "add" ]; then',
     `  "${realGit}" "$@" || exit $?`,
     `  printf '%s' "$6" > "${checkout}"`,
@@ -1954,55 +1945,7 @@ function holdWorktreeAdd(root: string, options: { holdWorktreeList?: boolean } =
     "",
   ].join("\n"));
   chmodSync(wrapper, 0o755);
-  return { bin, ready, checkout, pid, pids, release, finished, listRelease };
-}
-
-type RecordedProcess = { pid: number; pgid: number };
-
-function recordedProcesses(hold: WorktreeAddHold): RecordedProcess[] {
-  if (!existsSync(hold.pids)) return [];
-  return readFileSync(hold.pids, "utf8").split("\n").flatMap((line) => {
-    const [pid, pgid] = line.trim().split(/\s+/).map(Number);
-    return Number.isSafeInteger(pid) && pid > 0 && Number.isSafeInteger(pgid) && pgid > 0 ? [{ pid, pgid }] : [];
-  });
-}
-
-function detachedGroups(hold: WorktreeAddHold): number[] {
-  return [...new Set(
-    recordedProcesses(hold)
-      .filter(({ pid, pgid }) => pid === pgid)
-      .map(({ pid }) => pid),
-  )];
-}
-
-function processGroupAlive(pgid: number): boolean {
-  try {
-    process.kill(-pgid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
-
-// see packages/engine/src/domains/workflow/delivery-check.ts (runProcess): the
-// engine signals its own live children; the fixture only verifies liveness and
-// never signals a historical group number.
-function assertNoDetachedGroupsAlive(hold: WorktreeAddHold): void {
-  const alive = detachedGroups(hold).filter(processGroupAlive);
-  if (alive.length > 0) {
-    throw new Error(`detached fixture-owned process groups still alive: ${alive.join(", ")}; no signal was sent`);
-  }
-}
-
-// see packages/engine/src/domains/workflow/delivery-check.ts (runProcess): a
-// bounded join followed by liveness verification is the only teardown authority.
-async function joinFixtureInvocation(
-  hold: WorktreeAddHold,
-  invocation: Promise<unknown>,
-  options: { joinMs: number },
-): Promise<void> {
-  await settleWithin(invocation, options.joinMs, "the cancellation command");
-  assertNoDetachedGroupsAlive(hold);
+  return { bin, ready, checkout, pid, pids, release, finished };
 }
 
 // shortcut: 10ms bounded polling on a subprocess marker; upgrade: use an event
@@ -2046,6 +1989,200 @@ async function settleWithin<T>(promise: Promise<T>, timeoutMs: number, label: st
   }
 }
 
+function recordedProcesses(pids: string): Array<{ pid: number; pgid: number }> {
+  if (!existsSync(pids)) return [];
+  return readFileSync(pids, "utf8").split("\n").flatMap((line) => {
+    const [pid, pgid] = line.trim().split(/\s+/).map(Number);
+    return Number.isSafeInteger(pid) && pid > 0 && Number.isSafeInteger(pgid) && pgid > 0 ? [{ pid, pgid }] : [];
+  });
+}
+
+function processGroupAlive(pgid: number): boolean {
+  try {
+    process.kill(-pgid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+// see packages/engine/src/domains/workflow/delivery-check.ts (runProcess): the
+// engine signals its own live children; the fixture only proves quiescence and
+// never signals a historical group number.
+function assertNoFixtureGroupsAlive(hold: WorktreeAddHold): void {
+  const alive = [...new Set(recordedProcesses(hold.pids).filter(({ pid, pgid }) => pid === pgid).map(({ pid }) => pid))]
+    .filter(processGroupAlive);
+  if (alive.length > 0) {
+    throw new Error(`detached fixture-owned process groups still alive: ${alive.join(", ")}; no signal was sent`);
+  }
+}
+
+type CancellationFixture = {
+  root: string;
+  repo: string;
+  checkout: string;
+  previousPath: string | undefined;
+  client: Client;
+  failure?: unknown;
+  teardownFailure?: unknown;
+  envelope?: CommandEnvelope;
+  requestSignal?: AbortSignal;
+  requestRejected: boolean;
+  abortedAtEntry: boolean;
+  finishedBeforeAbort: boolean;
+  releasedMarker: boolean;
+  wrapperExited: boolean;
+};
+
+/**
+ * see packages/cli/src/mcp/register.ts (registerMcpCommands): the command's
+ * signal is the MCP request signal, so one cancellation runs the whole path.
+ * `teardownFault` is a cleanup step that throws after the held command was
+ * released, so a caller can hold the restoration and preservation obligations.
+ */
+async function runCancellationFixture(options: { teardownFault?: unknown } = {}): Promise<CancellationFixture> {
+  const deadlineMs = 5_000;
+  const commandJoinMs = 20_000;
+  const root = mkdtempSync(path.join(os.tmpdir(), "mcp-delivery-check-cancel-"));
+  const fixture = deliveryCheckFixture(root);
+  const hold = holdWorktreeAdd(root);
+  const definition = getCommandDefinitions().find((entry) => entry.id === "worktree.check");
+  if (definition === undefined) throw new Error("missing command: worktree.check");
+  const captured = Promise.withResolvers<CommandEnvelope>();
+  captured.promise.catch(() => undefined);
+  let commandStarted = false;
+  let requestSignal: AbortSignal | undefined;
+  let abortedAtEntry = false;
+  let finished = false;
+  // see packages/cli/src/mcp/register.ts (registerMcpCommands): no local
+  // controller exists, so the MCP request signal is the only abort source.
+  const instrumented: CommandDefinition = {
+    ...definition,
+    execute: async (input, context) => {
+      commandStarted = true;
+      requestSignal = context.signal;
+      abortedAtEntry = context.signal.aborted;
+      try {
+        const envelope = await definition.execute(input, context);
+        finished = true;
+        captured.resolve(envelope);
+        return envelope;
+      } catch (error) {
+        finished = true;
+        captured.reject(error);
+        throw error;
+      }
+    },
+  };
+  const server = new McpServer({ name: "delivery-check-cancel-server", version: "1.0.0" });
+  const client = new Client({ name: "delivery-check-cancel-client", version: "1.0.0" });
+  const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
+  const cancellation = new AbortController();
+  const previousPath = process.env.PATH;
+  process.env.PATH = `${hold.bin}${path.delimiter}${previousPath ?? ""}`;
+  const result: CancellationFixture = {
+    root, repo: fixture.repo, checkout: "", previousPath, client,
+    requestRejected: false, abortedAtEntry: false, finishedBeforeAbort: false,
+    releasedMarker: false, wrapperExited: false,
+  };
+  let checkout: string | undefined;
+  let wrapperPid: number | undefined;
+  let requestSettled: Promise<string> | undefined;
+  try {
+    registerMcpCommands(server, [instrumented], createContextResolver());
+    await server.connect(serverEnd);
+    await client.connect(clientEnd);
+    requestSettled = client.callTool({
+      name: "mstar_worktree",
+      arguments: withAction("worktree.check", {
+        harness: fixture.harness,
+        deliveryCheck: { repo: fixture.repo, head: "HEAD", testCommand: "true" },
+      }),
+    }, { signal: cancellation.signal }).then(
+      () => "returned a result",
+      (error: unknown) => {
+        result.requestRejected = true;
+        return `rejected: ${error instanceof Error ? error.message : String(error)}`;
+      },
+    );
+    await waitForPath(hold.ready, requestSettled, deadlineMs);
+    checkout = readFileSync(hold.checkout, "utf8").trim();
+    wrapperPid = Number(readFileSync(hold.pid, "utf8"));
+    result.checkout = checkout;
+    result.abortedAtEntry = abortedAtEntry;
+    result.finishedBeforeAbort = finished;
+    cancellation.abort();
+    await requestSettled;
+    await waitForProcessExit(wrapperPid, deadlineMs);
+    result.wrapperExited = true;
+    result.releasedMarker = existsSync(hold.finished);
+    result.requestSignal = requestSignal;
+    result.envelope = await captured.promise;
+  } catch (error) {
+    result.failure = error;
+  }
+  const aggregate = (error: unknown): void => {
+    result.teardownFailure = result.teardownFailure === undefined
+      ? error
+      : new AggregateError([result.teardownFailure, error], "the cancellation fixture teardown failed");
+  };
+  // see packages/engine/src/domains/workflow/delivery-check.ts (preserveCheckout):
+  // unproven cleanup keeps every path it may still own instead of deleting it.
+  const preserve = (): void => {
+    aggregate(new Error(
+      `preserved ${[root, ...(checkout === undefined ? [] : [checkout, path.dirname(checkout)])].join(", ")} because fixture quiescence could not be proven`,
+    ));
+  };
+  let quiescent = false;
+  try {
+    try {
+      if (!cancellation.signal.aborted) cancellation.abort();
+      writeFileSync(hold.release, "release\n");
+      if (commandStarted) {
+        await settleWithin(captured.promise.catch(() => undefined), commandJoinMs, "the cancellation command");
+      } else if (requestSettled !== undefined) {
+        await settleWithin(requestSettled, deadlineMs, "the MCP request before the command started");
+      }
+      if (wrapperPid !== undefined) await waitForProcessExit(wrapperPid, deadlineMs);
+      assertNoFixtureGroupsAlive(hold);
+      quiescent = true;
+    } catch (error) {
+      aggregate(error);
+    }
+    if (checkout === undefined && existsSync(hold.checkout)) checkout = readFileSync(hold.checkout, "utf8").trim();
+    if (options.teardownFault !== undefined) throw options.teardownFault;
+    if (!quiescent) {
+      preserve();
+      return result;
+    }
+    if (checkout !== undefined) {
+      if (existsSync(checkout)) execFileSync("git", ["-C", fixture.repo, "worktree", "remove", "--force", checkout], { stdio: "ignore" });
+      rmSync(path.dirname(checkout), { recursive: true, force: true });
+    }
+    roots.push(root);
+  } catch (error) {
+    aggregate(error);
+    preserve();
+  } finally {
+    // see packages/cli/src/mcp/register.ts (registerMcpCommands): PATH and the
+    // MCP pair outlive one case, so no cleanup exception may leak either.
+    if (previousPath === undefined) delete process.env.PATH;
+    else process.env.PATH = previousPath;
+    try {
+      await client.close();
+      await server.close();
+    } catch (error) {
+      aggregate(error);
+    }
+  }
+  return result;
+}
+
+async function expectRestoredTransport(fixture: CancellationFixture): Promise<void> {
+  expect(process.env.PATH).toBe(fixture.previousPath);
+  await expect(fixture.client.callTool({ name: "mstar_worktree", arguments: {} })).rejects.toThrow(/not connected/i);
+}
+
 describe("MCP worktree check final PR tree", () => {
   test("an unpinned call executes the final-tree check with typed payload", async () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "mcp-delivery-check-unpinned-"));
@@ -2071,236 +2208,67 @@ describe("MCP worktree check final PR tree", () => {
   });
 
   test("a cancelled MCP request stops an in-flight worktree add, returns worktree.delivery.cancelled and removes its checkout", async () => {
-    const deadlineMs = 5_000;
-    const commandJoinMs = 20_000;
-    const root = mkdtempSync(path.join(os.tmpdir(), "mcp-delivery-check-cancel-"));
-    const fixture = deliveryCheckFixture(root);
-    const hold = holdWorktreeAdd(root);
-    const definition = getCommandDefinitions().find((entry) => entry.id === "worktree.check");
-    if (definition === undefined) throw new Error("missing command: worktree.check");
-    const captured = Promise.withResolvers<CommandEnvelope>();
-    captured.promise.catch(() => undefined);
-    let commandStarted = false;
-    let requestSignal: AbortSignal | undefined;
-    let abortedAtEntry = false;
-    let finished = false;
-    // see packages/cli/src/mcp/register.ts (registerMcpCommands): no local
-    // controller exists here, so the MCP request signal is the only abort source.
-    const instrumented: CommandDefinition = {
-      ...definition,
-      execute: async (input, context) => {
-        commandStarted = true;
-        requestSignal = context.signal;
-        abortedAtEntry = context.signal.aborted;
-        try {
-          const envelope = await definition.execute(input, context);
-          finished = true;
-          captured.resolve(envelope);
-          return envelope;
-        } catch (error) {
-          finished = true;
-          captured.reject(error);
-          throw error;
-        }
-      },
-    };
-    const server = new McpServer({ name: "delivery-check-cancel-server", version: "1.0.0" });
-    const client = new Client({ name: "delivery-check-cancel-client", version: "1.0.0" });
-    const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
-    const cancellation = new AbortController();
-    const previousPath = process.env.PATH;
-    process.env.PATH = `${hold.bin}${path.delimiter}${previousPath ?? ""}`;
-    let checkout: string | undefined;
-    let wrapperPid: number | undefined;
-    let requestSettled: Promise<string> | undefined;
-    let failure: unknown;
-    try {
-      registerMcpCommands(server, [instrumented], createContextResolver());
-      await server.connect(serverEnd);
-      await client.connect(clientEnd);
-      let requestRejected = false;
-      requestSettled = client.callTool({
-        name: "mstar_worktree",
-        arguments: withAction("worktree.check", {
-          harness: fixture.harness,
-          deliveryCheck: { repo: fixture.repo, head: "HEAD", testCommand: "true" },
-        }),
-      }, { signal: cancellation.signal }).then(
-        () => "returned a result",
-        (error: unknown) => {
-          requestRejected = true;
-          return `rejected: ${error instanceof Error ? error.message : String(error)}`;
-        },
-      );
-      await waitForPath(hold.ready, requestSettled, deadlineMs);
-      checkout = readFileSync(hold.checkout, "utf8").trim();
-      wrapperPid = Number(readFileSync(hold.pid, "utf8"));
-      expect(abortedAtEntry).toBe(false);
-      expect(finished).toBe(false);
-      cancellation.abort();
-      await requestSettled;
-      expect(requestRejected).toBe(true);
-      await waitForProcessExit(wrapperPid, deadlineMs);
-      expect(existsSync(hold.finished)).toBe(false);
-      const envelope = await captured.promise;
-      expect(requestSignal?.aborted).toBe(true);
-      expect(envelope).toMatchObject({ status: "refused", code: "worktree.delivery.cancelled" });
-      expect(existsSync(checkout)).toBe(false);
-      expect(existsSync(path.dirname(checkout))).toBe(false);
-      const worktrees = execFileSync("git", ["worktree", "list", "--porcelain"], { cwd: fixture.repo, encoding: "utf8" })
-        .split("\n").filter((line) => line.startsWith("worktree "));
-      expect(worktrees).toHaveLength(1);
-      expect(realpathSync(worktrees[0]!.slice("worktree ".length))).toBe(fixture.repo);
-    } catch (error) {
-      failure = error;
-    }
-    let teardownFailure: unknown;
-    let quiescent = false;
-    try {
-      if (!cancellation.signal.aborted) cancellation.abort();
-      writeFileSync(hold.release, "release\n");
-      try {
-        if (commandStarted) {
-          await joinFixtureInvocation(hold, captured.promise.catch(() => undefined), { joinMs: commandJoinMs });
-        } else if (requestSettled !== undefined) {
-          await settleWithin(requestSettled, deadlineMs, "the MCP request before the command started");
-          if (commandStarted) {
-            await joinFixtureInvocation(hold, captured.promise.catch(() => undefined), { joinMs: commandJoinMs });
-          } else {
-            assertNoDetachedGroupsAlive(hold);
-          }
-        } else {
-          assertNoDetachedGroupsAlive(hold);
-        }
-        quiescent = true;
-      } catch (error) {
-        teardownFailure = error;
-      }
-      if (checkout === undefined && existsSync(hold.checkout)) checkout = readFileSync(hold.checkout, "utf8").trim();
-      // shortcut: best-effort teardown after the assertion phase; upgrade: make
-      // fallback cleanup assertion-checked when the engine exposes a teardown receipt.
-      if (quiescent && checkout !== undefined) {
-        try {
-          if (existsSync(checkout)) execFileSync("git", ["-C", fixture.repo, "worktree", "remove", "--force", checkout], { stdio: "ignore" });
-        } catch {}
-        try {
-          rmSync(path.dirname(checkout), { recursive: true, force: true });
-        } catch {}
-      }
-      if (quiescent) {
-        roots.push(root);
-      } else {
-        const preserved = [root, ...(checkout === undefined ? [] : [checkout, path.dirname(checkout)])].join(", ");
-        const preservedError = new Error(`preserved ${preserved} because fixture quiescence could not be proven`);
-        teardownFailure = teardownFailure === undefined
-          ? preservedError
-          : new AggregateError([teardownFailure, preservedError], "the cancellation fixture teardown failed");
-      }
-      if (previousPath === undefined) delete process.env.PATH;
-      else process.env.PATH = previousPath;
-      await client.close();
-      await server.close();
-    } catch (error) {
-      teardownFailure = teardownFailure === undefined
-        ? error
-        : new AggregateError([teardownFailure, error], "the cancellation fixture teardown failed");
-    }
-    if (failure !== undefined && teardownFailure !== undefined) {
-      throw new AggregateError([failure, teardownFailure], "the cancellation fixture failed and its teardown did not settle");
-    }
-    if (failure !== undefined) throw failure;
-    if (teardownFailure !== undefined) throw teardownFailure;
+    const fixture = await runCancellationFixture();
+    expect(fixture.failure).toBeUndefined();
+    expect(fixture.teardownFailure).toBeUndefined();
+    expect(fixture.abortedAtEntry).toBe(false);
+    expect(fixture.finishedBeforeAbort).toBe(false);
+    expect(fixture.requestRejected).toBe(true);
+    expect(fixture.wrapperExited).toBe(true);
+    expect(fixture.releasedMarker).toBe(false);
+    expect(fixture.requestSignal?.aborted).toBe(true);
+    expect(fixture.envelope).toMatchObject({ status: "refused", code: "worktree.delivery.cancelled" });
+    expect(existsSync(fixture.checkout)).toBe(false);
+    expect(existsSync(path.dirname(fixture.checkout))).toBe(false);
+    const worktrees = execFileSync("git", ["worktree", "list", "--porcelain"], { cwd: fixture.repo, encoding: "utf8" })
+      .split("\n").filter((line) => line.startsWith("worktree "));
+    expect(worktrees).toHaveLength(1);
+    expect(realpathSync(worktrees[0]!.slice("worktree ".length))).toBe(fixture.repo);
+    await expectRestoredTransport(fixture);
   }, 60_000);
 
-  test("a join timeout never signals a surviving fixture probe", async () => {
-    const root = mkdtempSync(path.join(os.tmpdir(), "mcp-delivery-check-timeout-probe-"));
-    roots.push(root);
-    const repo = gitMainWorktree(root, "repo");
-    const hold = holdWorktreeAdd(root, { holdWorktreeList: true });
-    const probe = spawn("git", ["-C", repo, "worktree", "list", "--porcelain"], {
-      env: { ...process.env, PATH: `${hold.bin}${path.delimiter}${process.env.PATH ?? ""}` },
-      detached: true,
-      stdio: "ignore",
-    });
-    let probeExited = false;
-    let probeSignal: NodeJS.Signals | null = null;
-    const exited = Promise.withResolvers<void>();
-    probe.once("exit", (_code, signal) => {
-      probeExited = true;
-      probeSignal = signal;
-      exited.resolve();
-    });
-    try {
-      await waitForPath(hold.pids, Promise.withResolvers<string>().promise, 5_000);
-      const invocation = Promise.withResolvers<void>();
-      await expect(joinFixtureInvocation(hold, invocation.promise, { joinMs: 200 })).rejects.toThrow(/did not settle/);
-      expect(probeExited).toBe(false);
-      expect(processGroupAlive(probe.pid!)).toBe(true);
-    } finally {
-      writeFileSync(hold.listRelease, "release\n");
-      await settleWithin(exited.promise, 5_000, "the timed-out fixture probe");
-    }
-    expect(probeSignal).toBeNull();
-  }, 30_000);
+  test("a throwing teardown step cannot skip PATH restoration, MCP pair disposal or fixture preservation", async () => {
+    const fault = new Error("fixture checkout cleanup failed");
+    const fixture = await runCancellationFixture({ teardownFault: fault });
+    expect(fixture.teardownFailure).toBeInstanceOf(AggregateError);
+    const reported = (fixture.teardownFailure as AggregateError).errors as unknown[];
+    expect(reported).toContain(fault);
+    expect(reported.some((error) => error instanceof Error && error.message.includes("quiescence could not be proven"))).toBe(true);
+    expect(existsSync(fixture.root)).toBe(true);
+    await expectRestoredTransport(fixture);
+  }, 60_000);
 
-  test("a surviving fixture-owned group fails liveness verification instead of being signalled", async () => {
+  test("a surviving process group fails the MCP call closed and preserves its checkout without signalling it", async () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "mcp-delivery-check-survivor-"));
-    roots.push(root);
-    const repo = gitMainWorktree(root, "repo");
-    const hold = holdWorktreeAdd(root, { holdWorktreeList: true });
-    const probe = spawn("git", ["-C", repo, "worktree", "list", "--porcelain"], {
-      env: { ...process.env, PATH: `${hold.bin}${path.delimiter}${process.env.PATH ?? ""}` },
-      detached: true,
-      stdio: "ignore",
-    });
-    let probeExited = false;
-    let probeSignal: NodeJS.Signals | null = null;
-    const exited = Promise.withResolvers<void>();
-    probe.once("exit", (_code, signal) => {
-      probeExited = true;
-      probeSignal = signal;
-      exited.resolve();
-    });
+    const fixture = deliveryCheckFixture(root);
+    const kill = spyOn(process, "kill");
+    let envelope: CommandEnvelope | undefined;
+    let signaled: unknown[] = [];
     try {
-      await waitForPath(hold.pids, Promise.withResolvers<string>().promise, 5_000);
-      await expect(joinFixtureInvocation(hold, Promise.resolve(), { joinMs: 100 })).rejects.toThrow(/still alive/);
-      expect(probeExited).toBe(false);
-      expect(processGroupAlive(probe.pid!)).toBe(true);
+      envelope = await callWorktreeCheck(createContextResolver(), {
+        harness: fixture.harness,
+        deliveryCheck: { repo: fixture.repo, head: "HEAD", testCommand: "nohup sleep 30 >/dev/null 2>&1 & echo $! > bg.pid" },
+      });
+      signaled = kill.mock.calls.filter(([, signal]) => signal !== 0);
     } finally {
-      writeFileSync(hold.listRelease, "release\n");
-      await settleWithin(exited.promise, 5_000, "the surviving fixture probe");
+      kill.mockRestore();
     }
-    expect(probeSignal).toBeNull();
-  }, 30_000);
-
-  test("liveness verification ignores a non-detached probe that inherits another process group", async () => {
-    const root = mkdtempSync(path.join(os.tmpdir(), "mcp-delivery-check-inherited-"));
-    roots.push(root);
-    const repo = gitMainWorktree(root, "repo");
-    const hold = holdWorktreeAdd(root, { holdWorktreeList: true });
-    const probe = spawn("git", ["-C", repo, "worktree", "list", "--porcelain"], {
-      env: { ...process.env, PATH: `${hold.bin}${path.delimiter}${process.env.PATH ?? ""}` },
-      detached: false,
-      stdio: "ignore",
-    });
-    const exited = Promise.withResolvers<void>();
-    probe.once("exit", () => exited.resolve());
+    expect(envelope).toMatchObject({ status: "refused", code: "worktree.delivery.cleanup-failed" });
+    // see packages/engine/src/domains/workflow/delivery-check.ts (runProcess): the
+    // engine never signals a group whose leader has exited.
+    expect(signaled).toEqual([]);
+    const violations = (envelope?.details as { violations?: Array<{ message: string }> } | undefined)?.violations ?? [];
+    const checkout = /temporary checkout (\S+) was preserved/.exec(violations[0]?.message ?? "")?.[1];
+    expect(checkout).toBeDefined();
+    expect(existsSync(checkout!)).toBe(true);
+    const survivor = Number(readFileSync(path.join(checkout!, "bg.pid"), "utf8").trim());
     try {
-      await waitForPath(hold.pids, Promise.withResolvers<string>().promise, 5_000);
-      const [recorded] = recordedProcesses(hold);
-      const ownPgid = Number(execFileSync("ps", ["-o", "pgid=", "-p", String(process.pid)], { encoding: "utf8" }).trim());
-      expect(recorded).toBeDefined();
-      expect(recorded!.pid).toBe(probe.pid);
-      expect(recorded!.pgid).toBe(ownPgid);
-      expect(recorded!.pgid).not.toBe(recorded!.pid);
-      expect(detachedGroups(hold)).toEqual([]);
-      expect(processAlive(recorded!.pid)).toBe(true);
-      assertNoDetachedGroupsAlive(hold);
-      expect(processAlive(recorded!.pid)).toBe(true);
+      expect(() => process.kill(survivor, 0)).not.toThrow();
     } finally {
-      writeFileSync(hold.listRelease, "release\n");
-      await settleWithin(exited.promise, 5_000, "the non-detached probe");
+      try { process.kill(survivor, "SIGKILL"); } catch {}
+      execFileSync("git", ["-C", fixture.repo, "worktree", "remove", "--force", checkout!]);
+      rmSync(path.dirname(checkout!), { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
     }
-    expect(probe.signalCode).toBeNull();
-  }, 20_000);
+  }, 60_000);
 });
