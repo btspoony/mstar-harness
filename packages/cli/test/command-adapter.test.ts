@@ -718,8 +718,8 @@ test("workflow registration discloses missing plan identity and succeeds after t
   // just-closed writer's deferred cleanup can still remove the WAL sidecars
   // WHILE that read-only open runs, so its first open intermittently refuses
   // `store.corrupt` (`SQLITE_CANTOPEN`). One read in this process settles the
-  // file into its readable shape before the adapter runs, exactly as the
-  // sibling fixture helper `sealStoreForReaders` does.
+  // file into its readable shape before the adapter runs — see
+  // packages/engine/src/kernel/store-db.ts.
   (await openStore({ harnessDir: harness }, "read")).close();
   const args = [
     "workflow", "register",
