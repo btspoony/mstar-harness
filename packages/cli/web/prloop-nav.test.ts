@@ -47,6 +47,7 @@ describe("F5: Escape means one step out, only where there is a step out", () => 
   });
 
   test("the shell's handler only navigates when a target exists", () => {
-    expect(mainSource).toContain("const target = escapeTarget(address)");
+    expect(mainSource).toMatch(/escapeTarget\(address,\s*openedFrom\(\)\)/);
+    expect(mainSource).toContain("if (target === null) return;");
   });
 });

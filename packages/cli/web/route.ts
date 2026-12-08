@@ -1,4 +1,4 @@
-/** see packages/cli/web/route.ts - The URL contract (compass D27) — one grammar for the dashboard and for any link the product emits. It extends the hash grammar the Preact dashboard already shipped rather than inventing a second one: destination segments, singular detail segments with an id, and a query string that belongs to the filters. Four rules carry the semantics, and each is a decision rather than a parsing detail: - **The product has four primary destinations** — `#overview`, `#issues`, `#projects`, `#runtime` — and two list browsers nested under Runtime: `#runtime/workflows` and `#runtime/iterations`. Nesting is address, not decoration: a workflow detail's parent is the browser it was opened from, so Back returns there. - **A retired destination is removed, not aliased.** `#roadmap` and the old top-level `#workflows` / `#iterations` lists are retired; an alias or a redirect would keep a dead vocabulary alive. Their hashes are absent from the model, so they land on `#overview` like any other unrecognised input. - **The query string belongs to the filters.** The screens never see a URL, so this module is where the filter keys are read and written; it delegates to the shared `parseIssueQuery` / `issueQuery` pair rather than re-deriving keys, and the round-trip is therefore the same one the panel uses. - **One authority per page.** A project feature page scopes the API call with `project=<id>`; a `project` key in the address bar would scope it twice, so it is dropped on the way in. */
+/** see packages/cli/web/route.ts - The URL contract (compass D27) — one grammar for the dashboard and for any link the product emits. It extends the hash grammar the Preact dashboard already shipped rather than inventing a second one: destination segments, singular detail segments with an id, and a query string that belongs to the filters. Four rules carry the semantics, and each is a decision rather than a parsing detail: - **The product has four primary destinations** — `#overview`, `#issues`, `#projects`, `#runtime` — and two list browsers nested under Runtime: `#runtime/workflows` and `#runtime/iterations`. Nesting is address, not decoration: a workflow or iteration detail returns to the view it was opened from — the graph, one of its browsers, or the page that linked the record — so Back steps out one level. - **A retired destination is removed, not aliased.** `#roadmap` and the old top-level `#workflows` / `#iterations` lists are retired; an alias or a redirect would keep a dead vocabulary alive. Their hashes are absent from the model, so they land on `#overview` like any other unrecognised input. - **The query string belongs to the filters.** The screens never see a URL, so this module is where the filter keys are read and written; it delegates to the shared `parseIssueQuery` / `issueQuery` pair rather than re-deriving keys, and the round-trip is therefore the same one the panel uses. - **One authority per page.** A project feature page scopes the API call with `project=<id>`; a `project` key in the address bar would scope it twice, so it is dropped on the way in. */
 import {
   DEFAULT_PROJECT_FEATURE,
   PROJECT_FEATURES,
@@ -220,14 +220,24 @@ export function parentAddress(address: Address): Address | null {
 }
 
 /**
- * Where a detail opened *inside a project* returns to.
+ * Where a detail returns: the view it was opened from, or its address parent.
  *
- * A record opened from `#project/<id>/issues` navigates to `#issue/<id>`, which drops
- * the project from the route — so the breadcrumb and Escape landed on the store-wide
- * list and the project was lost. The `project` filter the page scoped the list with is
- * the only surviving trace, so it names the way back.
+ * A record can be opened from more than the list that owns it — the Runtime graph
+ * links its workflows, the Overview card links the active one, an iteration's page
+ * links the workflow running it. All of those are the *same* record address, so the
+ * route alone cannot say which page the reader came from; the caller passes the route
+ * of the entry it navigated away from (`origin`), and that is where Back goes.
+ *
+ * Three cases, in order:
+ *
+ *  1. a `project` filter in the query — a record opened inside a project returns to that
+ *     project's Issues feature, which is the only surviving trace of the page it was
+ *     opened from (`#issue/<id>` drops the project from the route);
+ *  2. a recorded origin, when it is not this record;
+ *  3. the static parent — the browser that owns the record — for a reload, a hand-typed
+ *     hash, or a link from outside the product, where nothing was recorded.
  */
-export function detailReturnTarget(address: Address): Address | null {
+export function detailReturnTarget(address: Address, origin?: Route | null): Address | null {
   const project = parseIssueQuery(address.query).filters.project;
   if (project !== "") {
     const params = new URLSearchParams(address.query);
@@ -237,6 +247,9 @@ export function detailReturnTarget(address: Address): Address | null {
       route: { name: "project", id: project, feature: "issues" },
       query,
     };
+  }
+  if (origin !== undefined && origin !== null && routeHash(origin) !== routeHash(address.route)) {
+    return { route: origin, query: address.query };
   }
   return parentAddress(address);
 }
@@ -248,12 +261,17 @@ export function detailReturnTarget(address: Address): Address | null {
  * record or a project's feature. On a destination, a browser or the landing page there is
  * nothing to step out of, and the key must do nothing: in a search box the reader's intent
  * is to clear the input, and navigating away discarded the filters they were typing.
+ *
+ * On a detail it is the same move the breadcrumb makes, through the same function: two
+ * controls that answer "one step out" from the same page must not disagree about where
+ * that is.
  */
-export function escapeTarget(address: Address): Address | null {
+export function escapeTarget(address: Address, origin?: Route | null): Address | null {
   switch (address.route.name) {
     case "issue":
     case "workflow":
     case "iteration":
+      return detailReturnTarget(address, origin);
     case "project":
       return parentAddress(address);
     default:
@@ -270,11 +288,11 @@ export function routeFilters(address: Address): IssueQuery {
  * The parent a record returns to — Escape and the breadcrumb — or `null` at the
  * landing destination.
  *
- * A workflow and an iteration return to the browser they were opened from, which is
- * nested under Runtime; the Runtime graph itself returns to the landing destination.
- * A project feature goes back to the project's default feature before leaving
- * the project, so leaving is always one step further out rather than one step
- * sideways.
+ * The static fallback of `detailReturnTarget`: a workflow and an iteration are owned by
+ * the browser nested under Runtime, so that is where a record with no recorded origin
+ * returns. The Runtime graph itself returns to the landing destination. A project
+ * feature goes back to the project's default feature before leaving the project, so
+ * leaving is always one step further out rather than one step sideways.
  */
 export function parentOf(route: Route): Route | null {
   switch (route.name) {

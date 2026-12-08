@@ -29,6 +29,35 @@ function navLabel(copy: Copy, id: NavDestination): string {
   return id === "runtime" ? copy.runtime.pageTitle : copy.shell.nav[id];
 }
 
+/**
+ * What a detail's breadcrumb calls the page it returns to.
+ *
+ * The crumb is that page's own entry label, never a fixed one: a workflow is linked from
+ * the Runtime graph, from its own browser, from the Overview card and from an iteration's
+ * page, so a crumb that always read "Workflows" would name a page the click no longer
+ * lands on.
+ */
+export function returnLabel(copy: Copy, route: Route): string {
+  switch (route.name) {
+    case "runtime":
+      if (route.browser === null) return copy.runtime.pageTitle;
+      return route.browser === "workflows" ? copy.shell.nav.workflows : copy.shell.nav.iterations;
+    case "overview":
+      return copy.overview.pageTitle;
+    case "issues":
+    case "issue":
+      return copy.issues.pageTitle;
+    case "projects":
+      return copy.projects.pageTitle;
+    case "project":
+      return copy.shell.nav.projects;
+    case "workflow":
+      return copy.shell.nav.workflows;
+    case "iteration":
+      return copy.shell.nav.iterations;
+  }
+}
+
 /** Every string the shell itself shows, read from one dictionary. */
 export function shellChrome(copy: Copy): ShellChrome {
   return {

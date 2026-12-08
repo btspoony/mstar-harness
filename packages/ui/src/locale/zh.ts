@@ -99,7 +99,12 @@ export const zh: Copy = {
       undated === 0
         ? `有日期历史收在 ${datedOpen} 项未关闭。`
         : `有日期历史收在 ${datedOpen} 项未关闭；${undated} 个事件没有记录日期。`,
-    /** 有日期历史表格自己的列名（`flow.thCaptured` 一族）；上方曲线是累计值 — see packages/ui/src/components/IssueFlowTable.tsx */
+    /**
+     * see packages/ui/src/components/IssueFlowTable.tsx（表头单元格）与
+     * packages/ui/src/view-model/overview.ts（`flowModel`）— 原型 `.mini-table` 表头的短
+     * 形式；该表打印的正是上方曲线所画的同一组累计列，所以「累计」的限定留在图例里，
+     * 不在五个表头上重复。
+     */
     flowDate: "日期",
     flowCaptured: "捕获",
     flowRetired: "退役",

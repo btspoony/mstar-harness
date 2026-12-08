@@ -56,12 +56,19 @@ export function iterationsCopy(copy: Copy): IterationsCopy {
   };
 }
 
-/** The detail screen's copy: complete in the dictionary except its two absence arms. */
-export function iterationDetailCopy(copy: Copy): IterationDetailCopy {
+/** The detail's copy, with the three absence arms and the breadcrumb's root.
+ *
+ * An iteration is linked from its own browser and from the Runtime graph, so the crumb
+ * names the page the click returns to; the dictionary's default ("Iterations") is what a
+ * reader who arrived with no recorded origin sees.
+ */
+export function iterationDetailCopy(copy: Copy, crumbRoot?: string): IterationDetailCopy {
+  const own = copy.iterationDetail;
   return {
-    ...copy.iterationDetail,
-    unavailable: { ...copy.state.unavailable, heading: copy.iterationDetail.compassHeading },
-    absent: { ...copy.state.absent, heading: copy.iterationDetail.compassHeading },
+    ...own,
+    ...(crumbRoot === undefined ? {} : { breadcrumb: { ...own.breadcrumb, root: crumbRoot } }),
+    unavailable: { ...copy.state.unavailable, heading: own.compassHeading },
+    absent: { ...copy.state.absent, heading: own.compassHeading },
   };
 }
 

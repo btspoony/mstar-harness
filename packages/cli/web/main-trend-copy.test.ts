@@ -2,11 +2,12 @@
  * see packages/ui/src/components/IssueFlowTable.tsx — the dated-history table's header cells, rendered.
  *
  * The table's five column labels are the one part of the trend panel the host composes:
- * the chart's words are the Overview's series vocabulary, the table states each dated
- * bucket's own numbers. When a label's family is missing from the dictionary the host
- * still compiles by borrowing a neighbouring one, and the header then states a different
- * fact ("Recorded" where the column is the date). Only a render catches that, so this
- * page is mounted and its header cells are read.
+ * the chart's words are the Overview's series vocabulary, and the table takes that same
+ * family's `flow*` keys in their short `.mini-table` form — the table prints the same
+ * cumulative series the chart draws. When a label's family is missing from the dictionary
+ * the host still compiles by borrowing a neighbouring one, and the header then states a
+ * different fact ("Recorded" where the column is the date). Only a render catches that, so
+ * this page is mounted and its header cells are read.
  */
 import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
@@ -68,7 +69,8 @@ function headerCells(locale: Locale): string[] {
       }),
     ),
   );
-  // Scoped to this table: the issue list's own table renders above it — see packages/ui/src/screens/Issues.tsx
+  // see packages/ui/src/components/IssueFlowTable.tsx - it is the page's only `.mini-table`,
+  // so naming the class is what keeps the list's own table out of the match.
   const table = html.match(/<table class="mini-table"[^>]*>[\s\S]*?<\/table>/)?.[0] ?? "";
   return [...table.matchAll(/<th scope="col">([^<]*)<\/th>/g)].map((match) => match[1] ?? "");
 }

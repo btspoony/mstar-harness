@@ -91,9 +91,7 @@ describe("unknown input lands on the documented default", () => {
 
 describe("the retired top-level lists are removed, not aliased", () => {
   test("their hashes are unrecognised input, like any other dead destination", () => {
-    // see packages/cli/web/route.test.ts - // The workflow and iteration lists moved under Runtime. An alias would keep
-    // a second address for one screen alive, so the retired hashes are simply
-    // absent from the model and land on the landing destination.
+    // see packages/cli/web/route.ts - a retired destination is removed, not aliased.
     for (const hash of ["#workflows", "#iterations"]) {
       expect(parseRoute(hash).route).toEqual({ name: "overview" });
       expect(parseRoute(hash).route).toEqual(parseRoute("#not-a-route").route);
@@ -103,8 +101,7 @@ describe("the retired top-level lists are removed, not aliased", () => {
 
 describe("#roadmap is removed, not aliased", () => {
   test("it resolves to the landing destination", () => {
-    // see packages/cli/web/route.test.ts - // The roadmap domain is retired. A compatibility alias would keep a dead
-    // vocabulary alive, so the route is simply not in the table.
+    // see packages/cli/web/route.ts - a retired destination is removed, not aliased.
     expect(parseRoute("#roadmap").route).toEqual({ name: "overview" });
   });
 
@@ -116,8 +113,6 @@ describe("#roadmap is removed, not aliased", () => {
       expect(routeHash(parseRoute(hash).route)).not.toBe("#workflows");
       expect(routeHash(parseRoute(hash).route)).not.toBe("#iterations");
     }
-    // see packages/cli/web/route.test.ts - // A project page's default feature is a different, nested address and must
-    // not be confused with the removed destination.
     expect(routeHash(parseRoute("#project/engine").route)).toBe("#project/engine/issues");
   });
 });

@@ -80,6 +80,15 @@ describe("the navigation entries are the product's, in the product's language", 
     );
   });
 
+  test("Runtime's entry wears its screen's own title", () => {
+    for (const locale of ["en", "zh"] as const) {
+      const copy = copyFor(locale);
+      const runtime = shellChrome(copy).navItems.find((item) => item.id === "runtime");
+      expect(runtime?.label).toBe(copy.runtime.pageTitle);
+      expect(runtime?.label.trim()).not.toBe("");
+    }
+  });
+
   test("every entry routes to its own destination", () => {
     // The regression: the entry was cast to a list destination, so `overview`
     // was emitted as a route named after a list id.

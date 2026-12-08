@@ -113,7 +113,12 @@ export const en = {
       undated === 0
         ? `Dated history closes at ${datedOpen} open.`
         : `Dated history closes at ${datedOpen} open; ${undated} events carry no recorded date.`,
-    /** The dated-history table's own column labels (the prototype's `flow.thCaptured` family); the series above is cumulative — see packages/ui/src/components/IssueFlowTable.tsx */
+    /**
+     * see packages/ui/src/components/IssueFlowTable.tsx (the header cells) and
+     * packages/ui/src/view-model/overview.ts (`flowModel`) — the prototype's short
+     * `.mini-table` form of the same cumulative columns the chart draws, so the
+     * "(cumulative)" qualifier stays in the legend instead of repeating in five headers.
+     */
     flowDate: "Date",
     flowCaptured: "Captured",
     flowRetired: "Retired",

@@ -369,7 +369,7 @@ agrees, and a cell that drills two levels deep does not.
 | Band (container) | What the list does |
 | --- | --- |
 | **≥ 900px** | All columns, including the wide-only milestone column. Declared widths; the flexible title column gets the remainder (measured at 1900: 786px of title in an 1398px table, no scroll). |
-| **620–899px** | The prototype's seven columns — the *wide-only* milestone column is hidden by rule (`@container (max-width: 899px)`), and the table keeps a floor of `declared widths + 88px` for the flexible column. Below `reflow-table` the collapse is the prototype's own mechanism: the table carries `data-narrow-cols="2"` (or `3`), and `@container` hides `:nth-child(n+3)` on both the header and the body, while the facts the hidden columns carried move into `.row-meta` **inside the record's first cell**. That is one record in one `<tr>`, not a spanning second row — the prototype never adds one, and neither does the product. The prototype's sidebar at 720px shows seven columns and no milestone (`prototype.html:2551`), and the eighth column is exactly what pushed the table past its card. At 720 the card holds 678px (663px on a classic-scrollbar platform), and every list's floor sits above it — Issues floors at 646px of declared widths + 88 = 734px — so the **card body scrolls sideways** rather than squeezing: every prototype column stays whole and reachable while the card and the page never overflow (`render-gate.test.ts` pins that scroll for Issues, Workflows and Iterations at 720, and for Issues at 620).
+| **620–899px** | The prototype's seven columns — the *wide-only* milestone column is hidden by rule (`@container (max-width: 899px)`), and the table keeps a floor of `declared widths + 88px` for the flexible column. Below `reflow-table` the collapse is the prototype's own mechanism: the table carries `data-narrow-cols="2"` (or `3`), and `@container` hides `:nth-child(n+3)` on both the header and the body, while the facts the hidden columns carried move into `.row-meta` **inside the record's first cell**. That is one record in one `<tr>`, not a spanning second row — the prototype never adds one, and neither does the product. The prototype's sidebar at 720px shows seven columns and no milestone (`prototype.html:2698`), and the eighth column is exactly what pushed the table past its card. At 720 the card holds 678px (663px on a classic-scrollbar platform), and every list's floor sits above it — Issues floors at 646px of declared widths + 88 = 734px — so the **card body scrolls sideways** rather than squeezing: every prototype column stays whole and reachable while the card and the page never overflow (`render-gate.test.ts` pins that scroll for Issues, Workflows and Iterations at 720, and for Issues at 620).
   The floor is `declared + 88`: the 88 is the flexible column's own measure (~13 characters at
   13px — a title's first words rather than its first letter), not a per-list scroll margin, and
   the card it keeps a margin against is the **classic-scrollbar** one: the dsh seat scrolls with
@@ -465,7 +465,7 @@ a squeezed head set a two-glyph title as one glyph per line (measured: a 30.4px,
 - **The residual tally is a compact two-column grid, not a list.** The five severities flow
   two per row — critical/high, medium/low, nit — severity on the left with its tone dot and a
   fixed 88px label measure, count right-aligned (`margin-inline-start: auto`), one hairline per
-  row; below the 480px stack floor it is one column (`prototype.html:2424-2434`). Its heading
+  row; below the 480px stack floor it is one column (`prototype.html:2571-2581`). Its heading
   carries the reconciling total in the panel's meta slot — `26 open · all projects` — instead of
   a title line of its own.
 - A component that cannot degrade below a floor **states the floor** rather than squeezing
@@ -478,15 +478,22 @@ a squeezed head set a two-glyph title as one glyph per line (measured: a 30.4px,
 ## The shell's four destinations, and where the two lists live
 
 The primary chrome's navigation lists **four destinations** — Overview, Issues, Projects,
-Runtime (`prototype.html:808-812`, and the dsh full-page chrome at `:2302-2306`). Workflows
+Runtime (`prototype.html:808-812`, and the dsh full-page chrome at `:2449-2453`). Workflows
 and Iterations are no longer top-level entries: they are the two **browsers nested under
-Runtime**, the execution graph's own drilldowns. The nesting is address, not decoration — a
-workflow or iteration detail returns to the browser it was opened from, and that browser
-returns to the Runtime graph, so Back always steps out one level. The retired `#workflows`
-and `#iterations` hashes are not aliased: like every retired destination they are
-unrecognised input and land on Overview. The change is navigation only — the destination set
-moves, but the frame, tokens, density, responsive behaviour and light/dark do not, which is
-why `snapshot.json`'s scalars are unchanged.
+Runtime**, the execution graph's own drilldowns. The graph is a destination with a screen of
+its own (`prototype.html:1515-1660`): one panel per workflow, each carrying its delivery
+branch chain and the plans under it, with the two browsers as the screen's own `.app-nav`
+rather than destinations beside it.
+
+The nesting is address, not decoration. A workflow or iteration **returns to the view it was
+opened from** — the graph, one of the two browsers, or the page that linked the record — so
+Back steps out one level rather than sideways. Where nothing recorded an origin (a reload, a
+bookmarked hash, a link from outside the product) the record falls back to the browser that
+lists its kind. The retired `#workflows` and `#iterations` hashes are not aliased: like every
+retired destination they are unrecognised input and land on Overview. The change is
+navigation plus the one screen the destination needs — the frame, tokens, density,
+responsive behaviour and light/dark do not move, which is why `snapshot.json`'s scalars are
+unchanged.
 
 ## Focus is the prototype's plan board, not a stack of panels
 
@@ -668,7 +675,7 @@ two answers. Those two numbers are both *correct* for `height: auto` on a
 The prototype has one height at every width, and the reason is not in its CSS:
 
 ```js
-// prototype.html:3229
+// prototype.html:3367
 var compact = el.dataset.flowChart === "compact";
 var height = compact ? 88 : 132;
 ```

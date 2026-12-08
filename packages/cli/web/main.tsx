@@ -67,9 +67,9 @@ import {
   readIterations,
   type IterationDetailOutcome,
 } from "./iterations-data";
+import { keepPreviousOnLoad, startRead } from "./keep-previous";
 import {
   ISSUE_FILTER_OPTIONS,
-  keepPreviousOnLoad,
   issueDetailCopy,
   issueDetailOutcome,
   issuesCopy,
@@ -79,7 +79,6 @@ import {
   readAssignableIssues,
   readIssueDetail,
   readIssues,
-  startRead,
   type IssueDetailOutcome,
   type IssuesOutcome,
 } from "./issues-data";
@@ -146,25 +145,32 @@ import {
   isNavDestination,
   navItemFor,
   navRoute,
+  returnLabel,
   scopedIssuesTarget,
   shellChrome,
   skipToMain,
 } from "./shell-chrome";
 
 /**
- * Push a destination, or replace the current entry when only the filters changed.
- *
- * A route change pushes so Back steps through destinations; a filter change
- * replaces so Back does not step through keystrokes (the Preact dashboard's
- * behaviour, kept).
+ * see packages/cli/web/route.ts (`detailReturnTarget`) — a record address does not say
+ * which page linked it, so the history entry carries the hash it was pushed from and
+ * `openedFrom` hands it back. A `push` steps Back through destinations; a filter change
+ * `replace`s, so Back does not step through keystrokes.
  */
 function navigate(route: Route, query: string, mode: "push" | "replace"): void {
   const hash = routeHash(route, query);
-  if (mode === "push") window.history.pushState(null, "", hash);
-  else window.history.replaceState(null, "", hash);
+  if (mode === "push") window.history.pushState({ from: window.location.hash }, "", hash);
+  else window.history.replaceState(window.history.state, "", hash);
   // `pushState`/`replaceState` do not fire `hashchange`; the listener below only
   // sees Back/Forward and hand-edited hashes.
   window.dispatchEvent(new HashChangeEvent("hashchange"));
+}
+
+function openedFrom(): Route | null {
+  const state: unknown = window.history.state;
+  if (typeof state !== "object" || state === null) return null;
+  const from = (state as { from?: unknown }).from;
+  return typeof from === "string" ? parseRoute(from).route : null;
 }
 
 function useOverview(): OverviewOutcome {
@@ -353,12 +359,15 @@ function IssueListScreen(props: {
   const outcome = props.outcome ?? ownOutcome;
   const copy = useCopy();
   const [trend, setTrend] = useState<IssueFlowSeries | null>(null);
-  const scope = props.scope;
+  // see packages/cli/web/issue-flow-data.ts (`issueFlowPath`) — the endpoint scopes by
+  // `project` and nothing else, so the panel takes the effective query's project (the
+  // project page's own scope included) and no other filter key.
+  const trendScope = query.filters.project === "" ? null : query.filters.project;
   useEffect(() => {
     const controller = new AbortController();
     let current = true;
     setTrend(null);
-    void readIssueFlow(fetch, scope, controller.signal).then((result) => {
+    void readIssueFlow(fetch, trendScope, controller.signal).then((result) => {
       if (!current || result.status !== "ready") return;
       setTrend(issueFlowSeries(result.envelope));
     });
@@ -366,7 +375,7 @@ function IssueListScreen(props: {
       current = false;
       controller.abort();
     };
-  }, [scope]);
+  }, [trendScope]);
   if (outcome.kind === "loading") return null;
   if (outcome.kind === "failed") {
     return (
@@ -397,9 +406,11 @@ function IssueListScreen(props: {
  * The issues screen's trend panel strings.
  *
  * The chart's own words are the Overview's trend vocabulary: one series, one set of
- * names, wherever it is drawn. The dated-history table's five column labels read that
- * family's `flow*` keys too — the table states each dated bucket's own numbers, so it
- * does not borrow the chart's cumulative series names.
+ * names, wherever it is drawn. The dated-history table's five column labels come from
+ * that family's `flow*` keys as well, in the prototype's shorter `.mini-table` header
+ * form ("Captured", where the legend says "Captured (cumulative)"). The table prints the
+ * same cumulative series the chart plots, and the panel's legend above it has already
+ * said so, so the qualifier is not repeated in five headers.
  */
 export function issuesTrendCopy(copy: ReturnType<typeof useCopy>) {
   return {
@@ -492,7 +503,7 @@ function IssueDetailDestination(props: { id: string }) {
       }
       copy={issueDetailCopy(copy)}
       onBack={() => {
-        const target = detailReturnTarget(parseRoute(window.location.hash));
+        const target = detailReturnTarget(parseRoute(window.location.hash), openedFrom());
         if (target !== null) navigate(target.route, target.query, "push");
       }}
     />
@@ -582,16 +593,18 @@ function WorkflowDetailDestination(props: { id: string }) {
   }
 
   const catalogNotice = workflowDetailCatalogNotice(outcome, copy);
+  // see packages/cli/web/route.ts (`detailReturnTarget`) — a record has one address
+  // whichever page linked it, so the entry the reader left is what Back follows.
+  const back = detailReturnTarget(parseRoute(window.location.hash), openedFrom());
 
   return (
     <>
       {catalogNotice === null ? null : <Notice lead={catalogNotice.lead} reason={catalogNotice.reason} />}
       <WorkflowDetail
         model={outcome.model}
-        copy={workflowDetailCopy(copy)}
+        copy={workflowDetailCopy(copy, back === null ? undefined : returnLabel(copy, back.route))}
         onBack={() => {
-          const target = detailReturnTarget(parseRoute(window.location.hash));
-          if (target !== null) navigate(target.route, target.query, "push");
+          if (back !== null) navigate(back.route, back.query, "push");
         }}
       />
     </>
@@ -669,9 +682,11 @@ function RuntimeDestination(props: { address: Address }) {
   useEffect(() => {
     const controller = new AbortController();
     let current = true;
-    setOutcome({ kind: "loading" });
+    // see packages/cli/web/keep-previous.ts - the graph pages under the dashboard's one
+    // paged-read rule, so Next/Previous keeps the page in hand painted.
+    setOutcome(startRead);
     void readRuntime(fetch, offset, controller.signal).then((result) => {
-      if (current) setOutcome(runtimeOutcome(result));
+      if (current) setOutcome((previous) => keepPreviousOnLoad(previous, runtimeOutcome(result)));
     });
     return () => {
       current = false;
@@ -742,13 +757,14 @@ function IterationDetailDestination(props: { id: string; address: Address }) {
     );
   }
 
+  const back = detailReturnTarget(parseRoute(window.location.hash), openedFrom());
+
   return (
     <IterationDetail
       model={outcome.model}
-      copy={iterationDetailCopy(copy)}
+      copy={iterationDetailCopy(copy, back === null ? undefined : returnLabel(copy, back.route))}
       onBack={() => {
-        const target = detailReturnTarget(parseRoute(window.location.hash));
-        if (target !== null) navigate(target.route, target.query, "push");
+        if (back !== null) navigate(back.route, back.query, "push");
       }}
       onOpenWorkflow={(id) => {
         navigate({ name: "workflow", id }, props.address.query, "push");
@@ -1073,7 +1089,6 @@ function Shell(props: {
   const projects = useProjects();
   const projectIds = projects.kind === "ready" ? projectOptions(projects.model) : [];
   const addressKey = routeHash(address.route);
-  // see packages/cli/web/main.tsx - The footer states the facts of the page it is under: each destination reports what its own read established, and the report is keyed by the address that produced it, so a fact never survives onto a page that did not read it.
   const [footerFacts, setFooterFacts] = useState<{ addressKey: string; facts: FooterFacts }>({
     addressKey: "",
     facts: NO_FOOTER_FACTS,
@@ -1092,25 +1107,21 @@ function Shell(props: {
   useEffect(() => {
     const onHashChange = (): void => {
       setAddress(parseRoute(window.location.hash));
+      setFooterFacts({ addressKey: "", facts: NO_FOOTER_FACTS });
       window.scrollTo({ top: 0 });
     };
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
 
-  /**
-   * Escape goes to the parent destination with the query preserved: a reader who
-   * filtered a list and opened a record returns to the same filtered list, not to
-   * an unfiltered one. At the landing destination there is no parent and the key
-   * does nothing, which is the honest answer rather than a no-op that looks like
-   * a bug.
-   */
+  // see packages/cli/web/route.ts (`escapeTarget`) — one step out, through the same
+  // function the breadcrumb uses, and nothing at a destination that has no step out.
   const onKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLElement>) => {
       if (event.key !== "Escape") return;
       // Only a detail has somewhere to go; in a list's search box the reader wants
       // the input cleared, not the page changed under them.
-      const target = escapeTarget(address);
+      const target = escapeTarget(address, openedFrom());
       if (target === null) return;
       event.preventDefault();
       navigate(target.route, target.query, "push");
@@ -1219,7 +1230,7 @@ function Shell(props: {
         />
       </main>
       <footer className="app-footer">
-        {/* see packages/ui/design-system/prototype.html:2254 — two segments: the count
+        {/* see packages/ui/design-system/prototype.html:2401 — two segments: the count
             and the revision left, the read-only note right. */}
         <span>
           {facts.openIssues === null ? null : `${chrome.openIssueCount(facts.openIssues)} · `}
