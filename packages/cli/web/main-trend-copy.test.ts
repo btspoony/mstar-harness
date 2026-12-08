@@ -23,7 +23,7 @@ import {
 import { issuesCopy } from "./issues-data";
 import { issuesTrendCopy } from "./main";
 
-/** Two dated buckets: the fewest the panel draws (a one-point line is not a trend). */
+/** Two dated buckets: the fewest the panel draws, since a one-point line is no trend — see packages/ui/src/view-model/overview.ts */
 const series: IssueFlowSeries = {
   points: [
     { date: "2026-10-20", captured: 812, retired: 305, open: 507, origin: "store" },
@@ -37,7 +37,7 @@ const series: IssueFlowSeries = {
   undatedEvents: 5,
 };
 
-/** The trend panel renders above the rows, so the list itself can be empty. */
+/** An empty list: the trend panel is above the rows — see packages/ui/src/screens/Issues.tsx */
 const model: IssueListModel = {
   rows: { kind: "empty" },
   total: 0,
@@ -51,7 +51,6 @@ const model: IssueListModel = {
 
 const query = { filters: { project: "", disposition: "open", kind: "", severity: "", q: "" }, offset: 0 };
 
-/** The five header cells of the dated-history table, as the issues screen renders them. */
 function headerCells(locale: Locale): string[] {
   const copy = copyFor(locale);
   const html = renderToStaticMarkup(
@@ -69,7 +68,7 @@ function headerCells(locale: Locale): string[] {
       }),
     ),
   );
-  // Scoped to this table: the issue list's own table carries more columns above it.
+  // Scoped to this table: the issue list's own table renders above it — see packages/ui/src/screens/Issues.tsx
   const table = html.match(/<table class="mini-table"[^>]*>[\s\S]*?<\/table>/)?.[0] ?? "";
   return [...table.matchAll(/<th scope="col">([^<]*)<\/th>/g)].map((match) => match[1] ?? "");
 }
