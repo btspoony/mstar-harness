@@ -1,6 +1,6 @@
 # UI verification mode（phase gates）
 
-> **Load when:** a plan needs its `ui_verification_mode` declaration, a frontend plan's final visual-evidence task or its delivery tail, or the boundary between local capture and external-environment verification. This file is the mode's single policy; every other surface points here.
+> **Load when:** a plan needs its `ui_verification_mode` declaration, a frontend plan's final local-capture task, publication of that evidence on its PR, or the boundary between local capture and external-environment verification. This file is the mode's single policy; every other surface points here.
 
 ## Declaration
 
@@ -8,29 +8,29 @@ A plan's front matter carries `ui_verification_mode` with exactly one value. A f
 
 | Value | Plan | Obligation |
 |---|---|---|
-| `visual-e2e` | carries a frontend deliverable | the final task below for initial publication or existing-PR recapture, and the delivery tail after it |
+| `visual-e2e` | carries a frontend deliverable | the local capture task below, then publication of its evidence on the PR |
 | `unit-lint` | carries a frontend deliverable | existing unit/component/integration tests and lint, unchanged |
 | `N/A` | no frontend deliverable | none |
 
-- A frontend plan also declares `ui_verification_confirmation: owner-confirmed`. A missing declaration or confirmation blocks `plan(locked)`.
-- Changing the mode after lock is a plan rewrite with fresh owner confirmation.
+- A frontend plan also declares `ui_verification_confirmation: owner-confirmed`; a missing declaration or confirmation blocks `plan(locked)`, and changing the mode after lock is a plan rewrite with fresh owner confirmation.
 - A failed, flaky or unavailable capture is repaired or `Blocked`; it never downgrades the mode or ships as `unit-lint`.
 - `unit-lint` and `N/A` add no task and remove no check the change would otherwise owe.
 
-## The final `visual-e2e` task
+## Phase 1 — local capture (final task, accepted source head)
 
-The plan's last task runs on the accepted source head — the commit review and acceptance observe — and completes before a PR exists:
+The plan's last task runs on the accepted source head — the commit review and acceptance observe — and completes before a PR exists. It owes local records and local artifacts only: no issue, PR or URL belongs to this phase's evidence.
 
 1. Build and serve the changed surface locally and deterministically.
-2. Run each named scenario; capture a screenshot for a simple display and a short video for a flow.
-3. Record per scenario: build/ref, command, capture tool and version, viewport and theme, expected result, actual result, outcome (`passed | failed | blocked`), artifact path.
-4. Upload to a **fresh** carrier issue — never append to an earlier one — pinned to the PR's repository: `gh issue create -R <owner/repo> --attach <file>`. `--attach` is verified on GitHub CLI 2.104.0 (manual: https://cli.github.com/manual/gh_issue_create): probe `--help` on `gh issue create`, `gh issue edit`, `gh pr edit` and `gh pr comment` before any use, upgrade an older CLI, else `Blocked`. Captures exclude secrets, credentials, and personal data.
-5. Read the carrier body back with `gh issue view -R <owner/repo> <n> --json body` and keep only the URLs it shows; the command's exit code is not the check.
-6. Prepare the PR body's `## Visual evidence` section from those URLs. Steps 3–6 are the task's completion evidence; acceptance reads the completed read-back URLs (step 5) and never waits for PR publication or a later refresh.
+2. Run each named scenario and capture its artifact — a still for a static display or an interactive form, a concise video for a meaningful interactive flow — excluding secrets, credentials and personal data from what is captured and stored.
+3. Record per scenario the actual head it ran on, the build/serve command, capture tool and version, environment, viewport and theme, the steps driven, expected and actual result, outcome (`passed | failed | blocked`), and the artifact path.
+4. Carry the before state — a before/after pair for a changed surface, or the reason a before state is unavailable (a new surface, no reachable baseline) — and state the scenario's coverage: what the capture proves and what it leaves unverified, so acceptance judges the gap instead of inferring it.
+5. Retain every artifact at its recorded path — the resolved absolute control-root path, since the SDD tree is one shared control root rather than a per-worktree one (`mstar-sdd/references/file-handoffs.md`) — until phase 2 verifies its publication; deletion is phase 2's, and the publisher confirms the retained artifact is still readable before it publishes it.
 
-**Head handoff.** The handoff is publisher-owned and sits outside this task, before PR creation. PM Acceptance observes the accepted source head; the first publishable head can differ after an iteration delivery merge, a post-`Done` compound commit, or a further layer advance. The publisher reconciles the capture's ref with that head: unchanged verified build inputs keep the original capture and record its applicability; changed inputs recapture only the affected scenarios on the new head through this task's steps in a fresh carrier and refresh the prepared section. A capture is never relabeled.
+Task completion and PM Acceptance read these records and artifacts on the accepted head; a published URL is never a precondition for either.
 
-**Hotfix.** Owner-confirmed `visual-e2e` work never enters the compressed hotfix lane or opens a draft ahead of the ordinary route. A standalone hotfix completes this task on the accepted source head, then follows review/acceptance, `Done`, compound, the publisher's head handoff, and its own PR delivery. An iteration-owned hotfix keeps layer delivery: it creates no separate target PR, and its evidence — fresh carrier, read-back, updated section — is ready before the layer ref is published, with the publisher handoff applied to that layer head. Immediate draft creation belongs only to the compressed route.
+**Head handoff.** Publication is publisher-owned and sits outside this task. PM Acceptance observes the accepted source head; the first publishable head can differ after an iteration delivery merge, a post-`Done` compound commit, or a further layer advance. The publisher keeps each record's actual capture head, reconciles the capture with that head, and either records why it still applies (verified build inputs unchanged) or recaptures only the affected scenarios on the new head through this phase. A capture is never relabeled.
+
+**Hotfix.** Owner-confirmed `visual-e2e` work never enters the compressed hotfix lane or opens a draft ahead of the ordinary route. A standalone hotfix completes this phase on the accepted source head, then follows review/acceptance, `Done`, compound, the publisher's head handoff, and its own PR delivery. An iteration-owned hotfix keeps layer delivery: it creates no separate target PR, and its evidence is published on the layer PR before that layer reaches merge-ready, with the publisher handoff applied to that layer head. Immediate draft creation belongs only to the compressed route.
 
 ## Capture tooling
 
@@ -39,22 +39,20 @@ Each scenario declares its evidence kind before any action — a still screensho
 - **A still of a display or interactive form — `ego-browser`.** It drives the authorized session and captures the still; an interactive surface stays with it rather than forcing a recorder.
 - **A declared flow video — the independent Playwright Chromium context, end to end.** That context drives the flow and records it: Playwright owns its own CDP session, acknowledges the screencast frames and encodes the clip, so `ego-browser` never pre-drives a scenario declared as a flow video and none of that capability transfers to another tool. The verified `ego-browser` 2.2.1 runtime exposes no stable continuous-recording API, and its restricted CDP bridge does not route screencast acknowledgements, so it is a stills and interaction helper: never attach Playwright to it and never present it as a video recorder.
 - **Recordly — optional, GUI only, manual operator use.** The investigated release ships no official CLI and no official agent skill, so an operator may manually record and edit a flow that needs polish; it is never an agent-invoked fallback, never an automation dependency and never a load-order member, and the GUI probe above is for that manual operator use.
-- **Remaining fallbacks — declared stills only.** `agent-browser` and headless Chromium may cover a still when `ego-browser` is unavailable or refuses the surface, and a scenario `ego-browser` already drove keeps that capture as evidence only when the scenario was declared as a still; a declared flow video has no alternate automated recorder in this policy.
+- **Remaining fallbacks — declared stills only, and one order per scenario.** `agent-browser` and headless Chromium may cover a still when `ego-browser` is unavailable or refuses the surface, and a scenario `ego-browser` already drove keeps that capture as evidence only when the scenario was declared as a still. Helpers apply primary by evidence kind → sanctioned same-kind fallback → repair → `Blocked` naming the exact missing capability; a declared flow video has no alternate automated recorder, a screenshot never stands in for it, and the mode never changes to `unit-lint`.
 
-Helpers apply in one order per scenario: primary by evidence kind → sanctioned same-kind fallback, stills only → repair → `Blocked` naming the exact missing capability. The mode never changes to `unit-lint`; a screenshot never stands in for a declared flow video, and a flow whose Playwright context is unavailable is repaired or `Blocked`, never recaptured by a still helper.
+## Phase 2 — publication on the PR (publisher, after acceptance)
 
-## Delivery tail (after the PR exists)
+The delivery step that publishes the PR owns this phase; the plan's final task does not. Every surface it publishes — the body, each linked comment and an approved hosted copy alike — carries only artifacts that passed phase 1's content exclusion.
 
-The delivery step that publishes the PR owns the tail — the plan's final task does not:
-
-- Publish the prepared `## Visual evidence` section; for an iteration layer PR it rides the layer body.
-- Verify every URL in the published body (or the linked comment) resolves; repair a failed link with `gh pr edit --attach` plus a body refresh, or `gh pr comment --attach` read back from `gh pr view --json comments`, or `Blocked`.
-- On a surface-changing push to a published PR, invalidate the affected rows, recapture them on the new head through this policy in a fresh carrier, read the URLs back, refresh the PR's `## Visual evidence` section, and re-verify before merge-ready.
-- Close every carrier that supplied published links once they resolve, and close an earlier carrier once the published links entirely replace its captures; the attachment assets persist.
-- Delete the local artifacts last.
+- Publish the evidence on the PR itself: the body's `## Visual evidence` section carries the scenario summary and the key screenshots, while the long material — flow video, console or log output, reproduction steps, environment details — lives in linked PR comments (body shape → **`mstar-roles/references/project-manager/pr-description.md`** § Visual evidence).
+- Attach through the forge CLI's own capability, discovered from `--help` on the entry that publishes (`gh pr create`, `gh pr edit`, `gh pr comment`): use the attachment option that entry actually documents, never an assumed `--attach`, and count an upgrade as a remedy only where a documented version or flag actually provides it — an entry without one is missing a capability, not awaiting a version. When no supported attachment option exists, or the entry refuses the media, the publisher takes the owner-approved route below; `Blocked` follows only when that route cannot run either, naming the exact missing capability or approval. This policy adds no artifact host, service or SDK and fixes no upload limit.
+- Oversized or refused media: trim, re-encode or compress it without changing the observed result and retry that artifact — that is the remedy for a size refusal, and a missing attachment capability is not one. When the media still cannot be published, or no supported attachment exists, the owner explicitly approves an accessible hosting location: the publisher — or the owner, when no authorized upload tool is available — transfers only the retained media that passed phase 1's content exclusion through that destination's own supported tool or UI, builds no uploader for it, records the URL it actually returned with its access and retention beside the scenario, and embeds or links it on the PR for the same read-back below. An invented or private URL is never presented as published evidence.
+- Read the published body and each comment back, confirm every link resolves and is reachable without a credential the reviewer lacks, and record that read-back before merge-ready; a partial upload is not publication.
+- A surface-changing push invalidates the affected scenarios: recapture them on the new head through phase 1, publish, and re-verify before merge-ready, while an unaffected push records why the prior capture still applies.
+- Delete the local artifacts last, once their published counterparts are verified.
+- No issue is required to transport evidence; a separate issue carries durable context or follow-up work only.
 
 ## Boundary
 
-`visual-e2e` authorizes local deterministic capture and nothing more: devices, deployed environments, live providers, named or authenticated accounts and installed artifacts stay exclusive to an independently requested `mstar-e2e` workflow, and browser helpers stay optional and outside the `mstar-*` load order, with their selection procedure owned by § Capture tooling above. Before uploading, check each artifact against the repository's current limits and, on a size or format refusal, trim or re-encode that clip or compress that screenshot without changing the observed result, retry only that artifact, and `Blocked` when it still cannot upload; no provider limit is fixed here.
-
-Consumers: `mstar-artifacts/templates/plan.main.md` (declaration slots and final-task branch), `mstar-phase-gates` (Prepare gate and minimum evidence), `mstar-harness-core/references/execution-contract.md` (scope authority), `mstar-artifacts/references/plan-quality-bar.md` §2, `mstar-e2e` (external environments).
+`visual-e2e` authorizes local deterministic capture and its publication on the change's own PR, and nothing more: devices, deployed environments, live providers, named or authenticated accounts and installed artifacts stay exclusive to an independently requested `mstar-e2e` workflow, and browser helpers stay optional and outside the `mstar-*` load order, with their selection procedure owned by § Capture tooling. Consumers: `mstar-artifacts/templates/plan.main.md` (declaration slots and final-task branch), `mstar-phase-gates` (Prepare gate and minimum evidence), `mstar-harness-core/references/execution-contract.md` (scope authority), `mstar-artifacts/references/plan-quality-bar.md` §2, `mstar-sdd/references/file-handoffs.md` (task report blocks), `mstar-roles/references/project-manager/pr-description.md` (published body shape), `mstar-e2e` (external environments).

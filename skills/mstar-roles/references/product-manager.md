@@ -61,6 +61,7 @@ If writing files to business repo, use only PM-assigned `Working branch` / `Bran
 ### Clarify
 - Open Questions
 - Decisions
+- Owner Solutions: A minimal complete / B best practice / C most ambitious, one recommendation line separate from the owner's choice (`mstar-phase-gates/references/solution-options.md`)
 - Still Blocked (if any)
 ```
 

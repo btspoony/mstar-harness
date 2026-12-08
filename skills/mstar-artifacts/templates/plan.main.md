@@ -94,12 +94,13 @@ Reuse unaffected evidence with its original range and applicability; do not repe
 
 ### Visual-evidence alternative (frontend plan, `ui_verification_mode: visual-e2e`)
 
-The plan's final task captures on the accepted source head; the publisher head handoff, recapture, carrier closure and cleanup follow `mstar-phase-gates/references/ui-verification-mode.md`:
+The plan's final task captures on the accepted source head and owes local records plus retained local artifacts; the publisher's head reconciliation, publication on the PR, link read-back and cleanup follow `mstar-phase-gates/references/ui-verification-mode.md`:
 
 - [ ] Build and serve the changed surface locally and deterministically.
-- [ ] Run each named scenario; screenshot a simple display, record a short video for a flow.
-- [ ] Record per scenario build/ref, command, viewport/theme, expected result, actual result, outcome (`passed | failed | blocked`), artifact path.
-- [ ] Upload and verify through the canonical carrier procedure, then prepare the PR body's `## Visual evidence` section from the read-back URLs; this plus the records above completes the task — no PR or pending upload is required.
+- [ ] Run each named scenario; capture a still for a static display or interactive form and a concise video for a meaningful interactive flow, excluding secrets, credentials and personal data.
+- [ ] Record per scenario the capture head, command, tool and environment, viewport/theme, steps, expected result, actual result, outcome (`passed | failed | blocked`) and artifact path.
+- [ ] Carry the before state (a before/after pair, or why it is unavailable) and state what the capture proves and what it leaves unverified.
+- [ ] Retain the artifacts at their recorded paths until publication is verified; this plus the records above completes the task — no PR, issue or published URL is required.
 - [ ] A failing or indeterminate scenario is a finding or `Blocked`, never a silent downgrade to `unit-lint`.
 
 ## Plan self-review (PM before locked)
