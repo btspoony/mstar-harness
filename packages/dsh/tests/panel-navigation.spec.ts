@@ -7,7 +7,8 @@
  * the event log is deleted rather than hidden. What it must prove now:
  *
  * 1. `Focus` is the LANDING view and renders the IA §3.2 facts in order;
- * 2. the five product destinations are reachable from the shared nav;
+ * 2. the four product destinations are reachable from the shared nav, with the two
+ *    list browsers nested under Runtime (see `packages/cli/web/route.ts`);
  * 3. no event-log section and no meta dock/freshness/digest survives anywhere
  *    in the shell;
  * 4. `Focus` renders none of the project-scoped set (no residuals, no
@@ -103,8 +104,9 @@ function shell(
   )
 }
 
+type ReadId = (typeof PANEL_DESTINATIONS)[number] | 'workflows' | 'iterations'
 /** The per-view payload of one destination (the smallest shape its screen reads). */
-function destinationRead(id: (typeof PANEL_DESTINATIONS)[number]): unknown {
+function destinationRead(id: ReadId): unknown {
   const envelope = (data: unknown) => ({
     kind: 'ok',
     envelope: {
@@ -115,10 +117,10 @@ function destinationRead(id: (typeof PANEL_DESTINATIONS)[number]): unknown {
   switch (id) {
     case 'overview':
       return envelope({
-        workflows: { state: 'read', data: { items: [], total: 0 } },
+        projectId: null,
+        projects: { state: 'read', data: { items: [], total: 0 } },
         residuals: { state: 'read', data: { open: 0, bySeverity: { critical: 0, high: 0, medium: 0, low: 0, nit: 0 } } },
         milestones: { state: 'not-applicable', reason: 'no project' },
-        latestIteration: { state: 'read', data: null },
         issueFlow: { state: 'read', data: { buckets: [], unknownCaptureDates: 0, unknownClosureDates: 0, currentOpen: 0, incompleteHistory: false } },
       })
     case 'issues':
@@ -129,11 +131,12 @@ function destinationRead(id: (typeof PANEL_DESTINATIONS)[number]): unknown {
       return envelope({ items: [], total: 0, attribution: 'absent' })
     case 'projects':
       return envelope({ items: [], total: 0 })
+    case 'runtime':
+      return envelope({ items: [], total: 0, terminalUnregistered: [], terminalAdoptions: [] })
   }
 }
 
-/** Render the shell for one destination with its read answered. */
-function shellWith(snap: PanelSnapshot, id: (typeof PANEL_DESTINATIONS)[number]): string {
+function shellWith(snap: PanelSnapshot, id: ReadId): string {
   return renderToStaticMarkup(
     createElement(PanelShell, {
       snapshot: snap,
@@ -143,7 +146,23 @@ function shellWith(snap: PanelSnapshot, id: (typeof PANEL_DESTINATIONS)[number])
       navLabel: 'Morning Star Workflow',
       onSelect: () => {},
       select: null,
-      reads: { [id]: destinationRead(id) as never },
+      body: destinationRead(id) as never,
+    } as never),
+  )
+}
+
+function shellBrowsing(snap: PanelSnapshot, browser: 'workflows' | 'iterations'): string {
+  return renderToStaticMarkup(
+    createElement(PanelShell, {
+      snapshot: snap,
+      workflow: { state: 'read', data: WORKFLOW } as never,
+      destination: 'runtime',
+      browser,
+      locale: 'en',
+      navLabel: 'Morning Star Workflow',
+      onSelect: () => {},
+      select: null,
+      body: destinationRead(browser) as never,
     } as never),
   )
 }
@@ -236,12 +255,13 @@ describe('sidebar shell — Focus is the landing view', () => {
 
 /* --------------------------- 2. nav / destinations --------------------------- */
 
-describe('sidebar shell — the five destinations are reachable from the shared nav', () => {
-  it('renders the five product destinations plus the session landing, in order', () => {
+describe('sidebar shell — four destinations, the lists nested under Runtime', () => {
+  it('renders the four product destinations plus the session landing, in order', () => {
     const markup = shell()
     const ids = Array.from(markup.matchAll(/data-ms-nav-item="([a-z]+)"/g), (match) => match[1])
     expect(ids).toEqual(['focus', ...PANEL_DESTINATIONS])
-    expect(PANEL_DESTINATIONS).toEqual(['overview', 'issues', 'workflows', 'iterations', 'projects'])
+    // see packages/cli/web/route.ts - four primaries, no retired list entry.
+    expect(PANEL_DESTINATIONS).toEqual(['overview', 'issues', 'projects', 'runtime'])
     // Labels come from the shared dictionary, never from host-local strings.
     for (const id of PANEL_DESTINATIONS) expect(markup).toContain(`>${uiEn[id].pageTitle}<`)
   })
@@ -256,6 +276,16 @@ describe('sidebar shell — the five destinations are reachable from the shared 
       const markup = shellWith(snapshot(), id)
       expect(markup).toContain(`data-ms-screen="${id}"`)
     }
+  })
+
+  it('nests the two list browsers under Runtime, which owns the sub-nav', () => {
+    const graph = shell(snapshot(), 'runtime')
+    for (const label of [uiEn.runtime.pageTitle, uiEn.shell.nav.workflows, uiEn.shell.nav.iterations]) {
+      expect(graph).toContain(`>${label}<`)
+    }
+    expect(shellBrowsing(snapshot(), 'workflows')).toContain('data-ms-screen="workflows"')
+    expect(shellBrowsing(snapshot(), 'iterations')).toContain('data-ms-screen="iterations"')
+    expect(currentItem(shellWith(snapshot(), 'runtime'))).toBe('runtime')
   })
 })
 
@@ -380,7 +410,8 @@ describe('detail routes — a record read, not a landmark', () => {
     renderToStaticMarkup(createElement(PanelShell, {
       snapshot: snapshot(),
       workflow: { state: 'read', data: WORKFLOW } as never,
-      destination: 'workflows',
+      destination: 'runtime',
+      browser: 'workflows',
       locale: 'en',
       navLabel: 'Morning Star Workflow',
       onSelect: () => {},
@@ -438,7 +469,7 @@ describe('the shell holds the open record and the project detail mounts', () => 
       navLabel: 'Morning Star Workflow',
       onSelect: () => {},
       select: null,
-      reads: { issues: envelope({ items: [], total: 0, storeRevision: 1 }) as never },
+      body: envelope({ items: [], total: 0, storeRevision: 1 }) as never,
       detail,
       onOpen: () => {},
       onBack: () => {},
@@ -523,7 +554,7 @@ describe('the dsh assign picker — pending reads show loading, only a refusal i
       navLabel: 'Morning Star Workflow',
       onSelect: () => {},
       select: null,
-      reads: { issues: envelope({ items: [], total: 0, storeRevision: 1 }) as never },
+      body: envelope({ items: [], total: 0, storeRevision: 1 }) as never,
       detail: { view: 'project-detail', id: 'proj-1', state: envelope(OVERVIEW) },
       onOpen: () => {},
       onBack: () => {},

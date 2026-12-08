@@ -1,6 +1,5 @@
 /**
- * The five product destinations, mounted by this host (plan dsh-panel-unification
- * Task 8).
+ * The four product destinations, mounted by this host.
  *
  * Each one is a THIN adapter: the shared screen renders, the host only
  * (1) resolves the screen's own copy object from the shared dictionary, (2) maps
@@ -9,8 +8,10 @@
  * markup, no local state beyond what the screen's props need.
  *
  * The per-view read happens in the seat (`panel-shell.tsx`): one
- * `mstar/dashboardView` per ACTIVE destination, so mounting a destination costs
- * one request and nothing polls.
+ * `mstar/dashboardView` per ACTIVE view, so mounting a destination costs one
+ * request and nothing polls.
+ *
+ * see packages/cli/web/main.tsx
  */
 
 import * as React from 'react'
@@ -22,7 +23,9 @@ import {
   Iterations,
   Notice,
   Overview,
+  Pager,
   Projects,
+  Runtime,
   Workflows,
   copyFor,
   DEFAULT_ITERATION_FILTERS,
@@ -34,18 +37,24 @@ import {
   overviewModel,
   parseIssueQuery,
   projectListModel,
+  runtimeModel,
   workflowListModel,
   type Copy,
+  type IssueFlowSeries,
   type IssueQuery,
   type Locale,
 } from '@mstar-harness/ui'
 import type { IssuePage } from '@mstar-harness/engine/kernel'
 import type {
   IterationListDTO,
+  OverviewDTO,
   ProjectListDTO,
+  ReadEnvelope,
+  RuntimeDTO,
   WorkflowListDTO,
 } from '@mstar-harness/engine/application'
 import type { MstarDashboardViewState } from './use-mstar-dashboard-view.ts'
+import { collaborationGap, issueFlowSeriesOf, overviewPayload, refusalState } from './read-envelope.ts'
 import css from './panel.module.css'
 
 /** A destination whose read has no answer yet (or failed) says so, never blank. */
@@ -54,6 +63,51 @@ function ReadState({ state, copy }: { state: MstarDashboardViewState; copy: Copy
   if (state.kind === 'no-harness') return <Notice reason={copy.state.absent.body} />
   if (state.kind === 'loading' || state.kind === 'waiting') return <p className={css.destinationState} data-ms-destination-state="loading" />
   return <Notice reason={state.reason} lead={copy.state.unavailable.body} />
+}
+
+/** The Overview screen's copy: the dictionary section plus the four absence arms. */
+export function overviewCopy(copy: Copy) {
+  return {
+    ...copy.overview,
+    absence: {
+      'not-applicable': copy.state['not-applicable'],
+      absent: copy.state.absent,
+      empty: copy.state.empty,
+      unavailable: copy.state.unavailable,
+    },
+  }
+}
+
+/** The Runtime screen's copy: the dictionary section plus the three absence arms, headed by its own title. */
+export function runtimeCopy(copy: Copy) {
+  return {
+    ...copy.runtime,
+    empty: { ...copy.state.empty, heading: copy.runtime.pageTitle },
+    unavailable: { ...copy.state.unavailable, heading: copy.runtime.pageTitle },
+    absent: { ...copy.state.absent, heading: copy.runtime.pageTitle },
+  }
+}
+
+/** The Issues screen's trend panel copy: the Overview screen's trend vocabulary and that family's column labels. */
+export function issuesTrendCopy(copy: Copy) {
+  return {
+    heading: copy.overview.trendHeading,
+    range: copy.overview.trendRange,
+    chartTitle: copy.overview.trendChartTitle,
+    captured: copy.overview.trendCaptured,
+    retired: copy.overview.trendRetired,
+    legend: copy.overview.trendLegend,
+    tableSummary: copy.issues.trendTableSummary,
+    table: {
+      columns: {
+        date: copy.overview.flowDate,
+        captured: copy.overview.flowCaptured,
+        retired: copy.overview.flowRetired,
+        open: copy.overview.flowOpen,
+        origin: copy.overview.flowOrigin,
+      },
+    },
+  }
 }
 
 /** `Issues`' copy object (the screen's own absence families). */
@@ -85,52 +139,43 @@ export type DestinationProps = {
   readonly onQueryChange?: (query: IssueQuery) => void
   /** Open one record from the list (the shell owns the open record). */
   readonly onOpen?: (id: string) => void
+  /** see packages/dsh/src/client/panel/read-envelope.ts - the series, or null when this read stands behind no panel. */
+  readonly trend?: IssueFlowSeries | null
 }
 
 export function OverviewDestination({ state, locale }: DestinationProps): React.ReactElement {
   const copy = copyFor(locale)
-  const screenCopy = {
-    ...copy.overview,
-    // The gate step names live in the iteration detail's block; the overview's track prints
-    // the same five words.
-    gateStepLabels: copy.iterationDetail.gateStepLabels,
-    workflowsEmpty: copy.overview.workflowsHeading,
-    absence: {
-      'not-applicable': copy.state['not-applicable'],
-      absent: copy.state.absent,
-      empty: copy.state.empty,
-      unavailable: copy.state.unavailable,
-    },
-  }
   if (state.kind !== 'ok') return <ReadState state={state} copy={copy} />
-  const data = state.envelope.data
-  if (data === null) return <ReadState state={{ kind: 'unavailable', reason: 'no overview payload' }} copy={copy} />
+  const envelope = state.envelope as ReadEnvelope<OverviewDTO>
+  if (envelope.data === null) return <ReadState state={{ kind: 'unavailable', reason: 'no overview payload' }} copy={copy} />
   return (
     <div data-ms-destination-body="overview">
       <Overview
-        model={overviewModel(data as never, { projection: state.envelope.projection })}
-        copy={screenCopy}
+        model={overviewModel(overviewPayload(envelope), { projection: envelope.projection })}
+        copy={overviewCopy(copy)}
         identity={{ packageName: __MSTAR_PACKAGE__, version: __MSTAR_VERSION__ }}
       />
     </div>
   )
 }
 
-export function IssuesDestination({ state, locale, query, onQueryChange, onOpen }: DestinationProps): React.ReactElement {
+export function IssuesDestination({ state, locale, query, onQueryChange, onOpen, trend }: DestinationProps): React.ReactElement {
   const copy = copyFor(locale)
+  const refusal = refusalState(state)
   const activeQuery = query ?? parseIssueQuery('')
-  if (state.kind !== 'ok') return <ReadState state={state} copy={copy} />
-  const data = state.envelope.data
+  if (refusal.kind !== 'ok') return <ReadState state={refusal} copy={copy} />
+  const data = refusal.envelope.data
   if (data === null) return <ReadState state={{ kind: 'unavailable', reason: 'no issue page' }} copy={copy} />
   return (
     <div data-ms-destination-body="issues">
       <Issues
-        model={issueListModel({ data: data as IssuePage, projection: state.envelope.projection }, activeQuery)}
+        model={issueListModel({ data: data as IssuePage, projection: refusal.envelope.projection }, activeQuery)}
         query={activeQuery}
         copy={issuesCopy(copy)}
         options={ISSUE_OPTIONS}
         onQueryChange={(next) => onQueryChange?.(next)}
         {...(onOpen === undefined ? {} : { onOpen })}
+        {...(trend === null || trend === undefined ? {} : { trend, trendCopy: issuesTrendCopy(copy) })}
       />
     </div>
   )
@@ -138,16 +183,10 @@ export function IssuesDestination({ state, locale, query, onQueryChange, onOpen 
 
 export function WorkflowsDestination({ state, locale, onOpen }: DestinationProps): React.ReactElement {
   const copy = copyFor(locale)
-  // The pane owns its filter state, as the iterations destination does: without it the
-  // screen painted controls that no model consumed.
   const [filters, setFilters] = React.useState<WorkflowFilters>(DEFAULT_WORKFLOW_FILTERS)
   const screenCopy = {
     ...copy.workflows,
-    // The pane keeps the prototype's filter row: the table's own status and type, plus
-    // a search over the id and the catalog title.
-    filters: {
-      ...copy.workflows.filters,
-    },
+    filters: copy.workflows.filters,
     empty: { ...copy.state.empty, heading: copy.workflows.pageTitle },
     unavailable: { ...copy.state.unavailable, heading: copy.workflows.pageTitle },
     absent: { ...copy.state.absent, heading: copy.workflows.pageTitle },
@@ -155,8 +194,12 @@ export function WorkflowsDestination({ state, locale, onOpen }: DestinationProps
   if (state.kind !== 'ok') return <ReadState state={state} copy={copy} />
   const data = state.envelope.data
   if (data === null) return <ReadState state={{ kind: 'unavailable', reason: 'no workflow list' }} copy={copy} />
+  const gap = collaborationGap(state.envelope)
   return (
     <div data-ms-destination-body="workflows">
+      {gap === null ? null : (
+        <Notice lead={copy.state.unavailable.labelWord} reason={`${copy.state.unavailable.body} (${gap.code})`} />
+      )}
       <Workflows
         model={workflowListModel({ data: data as WorkflowListDTO, projection: state.envelope.projection, filters })}
         copy={screenCopy}
@@ -170,40 +213,33 @@ export function WorkflowsDestination({ state, locale, onOpen }: DestinationProps
 
 export function IterationsDestination({ state, locale, onOpen }: DestinationProps): React.ReactElement {
   const copy = copyFor(locale)
-  // The pane owns its filter state, so the control filters the rows it renders.
   const [filters, setFilters] = React.useState<IterationFilters>(DEFAULT_ITERATION_FILTERS)
+  const refusal = refusalState(state)
   const screenCopy = {
     ...copy.iterations,
-    // The pane keeps the prototype's filter row over the iteration list.
     filters: copy.iterations.filters,
     notStarted: copy.workflowDetail.fields.notStarted,
     empty: { ...copy.state.empty, heading: copy.iterations.pageTitle },
     absent: { ...copy.state.absent, heading: copy.iterations.pageTitle },
     unavailable: { ...copy.state.unavailable, heading: copy.iterations.pageTitle },
   }
-  if (state.kind !== 'ok') return <ReadState state={state} copy={copy} />
-  const data = state.envelope.data
+  if (refusal.kind !== 'ok') return <ReadState state={refusal} copy={copy} />
+  const data = refusal.envelope.data
   if (data === null) return <ReadState state={{ kind: 'unavailable', reason: 'no iteration list' }} copy={copy} />
+  const list = data as IterationListDTO
   return (
     <div data-ms-destination-body="iterations">
       <>
         <Iterations
-          model={iterationListModel({
-            data: data as IterationListDTO,
-            projection: state.envelope.projection,
-            filters,
-          })}
+          model={iterationListModel({ data: list, projection: refusal.envelope.projection, filters })}
           copy={screenCopy}
           filters={filters}
           onFiltersChange={setFilters}
           {...(onOpen === undefined ? {} : { onOpen })}
         />
-        {/* Same disclosure shape as the Workflows list and the Overview members:
-            the reader keeps an explicit page and the screen says how much of the
-            store it is showing, so a cap is never silent. */}
-        {(data as IterationListDTO).total > (data as IterationListDTO).items.length ? (
-          <p className={css.truncated} data-ms-truncated={(data as IterationListDTO).total}>
-            {copy.workflows.truncated((data as IterationListDTO).items.length, (data as IterationListDTO).total)}
+        {list.total > list.items.length ? (
+          <p className={css.truncated} data-ms-truncated={list.total}>
+            {copy.workflows.truncated(list.items.length, list.total)}
           </p>
         ) : null}
       </>
@@ -213,21 +249,66 @@ export function IterationsDestination({ state, locale, onOpen }: DestinationProp
 
 export function ProjectsDestination({ state, locale, onOpen }: DestinationProps): React.ReactElement {
   const copy = copyFor(locale)
+  const refusal = refusalState(state)
   const screenCopy = {
     ...copy.projects,
     empty: { ...copy.state.empty, heading: copy.projects.pageTitle },
     unavailable: { ...copy.state.unavailable, heading: copy.projects.pageTitle },
     absent: { ...copy.state.absent, heading: copy.projects.pageTitle },
   }
-  if (state.kind !== 'ok') return <ReadState state={state} copy={copy} />
-  const data = state.envelope.data
+  if (refusal.kind !== 'ok') return <ReadState state={refusal} copy={copy} />
+  const data = refusal.envelope.data
   if (data === null) return <ReadState state={{ kind: 'unavailable', reason: 'no project list' }} copy={copy} />
   return (
     <div data-ms-destination-body="projects">
       <Projects
-        model={projectListModel({ data: data as ProjectListDTO, projection: state.envelope.projection })}
+        model={projectListModel({ data: data as ProjectListDTO, projection: refusal.envelope.projection })}
         copy={screenCopy}
         {...(onOpen === undefined ? {} : { onOpen })}
+      />
+    </div>
+  )
+}
+
+/** The Runtime destination's props: the graph's own page window. */
+export type RuntimeDestinationProps = DestinationProps & {
+  readonly offset: number
+  readonly pageSize: number
+  readonly onOffsetChange: (offset: number) => void
+}
+
+/**
+ * The Runtime destination: the current execution graph, one page at a time.
+ *
+ * The graph reads the live execution store rather than the projection, so a
+ * null `generation` is not a veto here and no collaboration member is involved.
+ */
+export function RuntimeDestination({ state, locale, offset, pageSize, onOffsetChange, onOpen }: RuntimeDestinationProps): React.ReactElement {
+  const copy = copyFor(locale)
+  if (state.kind !== 'ok') return <ReadState state={state} copy={copy} />
+  const envelope = state.envelope as ReadEnvelope<RuntimeDTO>
+  if (envelope.data === null) return <ReadState state={{ kind: 'unavailable', reason: 'no runtime graph' }} copy={copy} />
+  const model = runtimeModel({
+    data: envelope.data,
+    projection: { generation: envelope.projection.generation, checkedAt: envelope.projection.checkedAt },
+  })
+  return (
+    <div data-ms-destination-body="runtime">
+      <Runtime
+        model={model}
+        copy={runtimeCopy(copy)}
+        {...(onOpen === undefined ? {} : { onOpenWorkflow: onOpen })}
+        pager={
+          <Pager
+            total={model.total}
+            offset={offset}
+            pageSize={pageSize}
+            onOffsetChange={onOffsetChange}
+            previousLabel={copy.common.previous}
+            nextLabel={copy.common.next}
+            rangeLabel={copy.issues.range}
+          />
+        }
       />
     </div>
   )
@@ -269,7 +350,7 @@ export type DetailProps = {
   readonly onOpenWorkflow?: (id: string) => void
   /** A project detail's scoped Issues read (`project` enforced on the request). */
   readonly projectIssues?: MstarDashboardViewState
-  /** see packages/dsh/src/client/panel/destinations.tsx - The projects list read — the project page's identity comes from the same rows the list renders. */
+  /** see packages/dsh/src/client/panel/destinations.tsx - `projectIdentityOf` reads the page's identity from these rows. */
   readonly projects?: MstarDashboardViewState
   /**
    * The milestone write channel, alive only while a project page is open. This
@@ -279,7 +360,6 @@ export type DetailProps = {
   readonly writes?: MilestoneWriteSurface
   /** The project's open unassigned issues, as the assign picker's options. */
   readonly assignableIssues?: AssignableIssuesRead
-  /** see packages/dsh/src/client/panel/destinations.tsx - Re-issue the picker's read after a failure. */
   readonly onRetryAssignable?: () => void
   readonly drafts?: MilestoneDraftStore
 }
@@ -329,15 +409,6 @@ export function DetailBody({
       )
     }
     case 'workflow-detail': {
-      // `data: null` has two causes: the record does not exist (absent) and the
-      // workflow could not be read (a projection with no generation →
-      // unavailable). `resolveRead` owns that split; bypassing it collapsed the
-      // two arms.
-      // `null` has two causes and the projection tells them apart: no published
-      // generation means the read could not be made (`unavailable`), a published
-      // one means the record does not exist (`absent`).
-      // One absence authority: the shared model resolves a null record by the
-      // projection generation (no generation → `unavailable` with its own cause).
       const model = workflowDetailModel({ data: data as WorkflowDTO | null, projection: envelope.projection })
       return <WorkflowDetail model={model} copy={{ ...copy.workflowDetail, absence: {
         'not-applicable': { ...copy.state['not-applicable'], heading: copy.workflowDetail.documentHeading },
@@ -347,8 +418,6 @@ export function DetailBody({
       } }} onBack={onBack} />
     }
     case 'iteration-detail': {
-      // Same for the iteration: a null record is NOT `absent` when the execution
-      // projection has no generation — the shared model answers `unavailable`.
       const model = iterationDetailModel({ data: data as IterationDTO | null, projection: envelope.projection })
       return (
         <IterationDetail
@@ -364,11 +433,13 @@ export function DetailBody({
       )
     }
     case 'project-detail': {
+      const refusal = refusalState(state)
+      if (refusal.kind !== 'ok') return <ReadState state={refusal} copy={copy} />
       return (
         <ProjectDetailDestination
           key={id}
           id={id}
-          state={state}
+          state={refusal}
           locale={locale}
           onBack={onBack}
           {...(projectIssues === undefined ? {} : { issues: projectIssues })}
@@ -424,7 +495,7 @@ export function ProjectDetailDestination(props: {
   onBack: () => void
 
   issues?: MstarDashboardViewState
-  /** see packages/dsh/src/client/panel/destinations.tsx - The projects list read — the head's identity comes from the same rows the list renders. */
+  /** see packages/dsh/src/client/panel/destinations.tsx - `projectIdentityOf` reads the head's identity from these rows. */
   projects?: MstarDashboardViewState
   /**
    * The milestone write channel and the assign picker's options. Carried here
@@ -433,19 +504,18 @@ export function ProjectDetailDestination(props: {
    */
   writes?: MilestoneWriteSurface
   assignableIssues?: AssignableIssuesRead
-  /** see packages/dsh/src/client/panel/destinations.tsx - Re-issue the picker's read after a failure. */
   onRetryAssignable?: () => void
   drafts?: MilestoneDraftStore
-  /** see packages/dsh/src/client/panel/destinations.tsx - Test seam: the tab the page opens on. Production always starts at the default. */
+  /** simplify: a test seam only — production opens on `DEFAULT_PROJECT_FEATURE`, upgrade: when the feature is addressable. */
   initialFeature?: ProjectFeature
 }): React.ReactElement {
   const copy = copyFor(props.locale)
   const [feature, setFeature] = React.useState<ProjectFeature>(props.initialFeature ?? DEFAULT_PROJECT_FEATURE)
   if (props.state.kind !== 'ok') return <ReadState state={props.state} copy={copy} />
   const data = props.state.envelope.data
-  // see packages/dsh/src/client/panel/destinations.tsx - // The shared arm owns the decision (a degraded member keeps its own state and
-  // reason), so both hosts answer a project the same way. The read answers the
-  // milestone grouping directly, so it is wrapped as the member it used to ride.
+  // see packages/ui/src/view-model/projects.ts - `milestonesArm` owns the arm decision (a
+  // degraded member keeps its own state and reason), so both hosts answer a project the same
+  // way; the read answers the grouping directly and is wrapped as the member it used to ride.
   const milestones =
     data === null
       ? milestonesArm({ state: 'unavailable', reason: 'no milestone payload' })
@@ -459,7 +529,7 @@ export function ProjectDetailDestination(props: {
     absent: { ...copy.state.absent, heading: copy.issues.pageTitle },
     unavailable: { ...copy.state.unavailable, heading: copy.issues.pageTitle },
   }
-  const issuesState = props.issues ?? ({ kind: 'waiting' } as const)
+  const issuesState = refusalState(props.issues ?? ({ kind: 'waiting' } as const))
   // One model for the tab and the head's open-issue count: they are the same read, and
   // its default `open` total is the count the head means.
   const issuesModel =

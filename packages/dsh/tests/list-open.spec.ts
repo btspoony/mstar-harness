@@ -2,15 +2,18 @@
  * Every list opens its own record type (plan dsh-panel-unification, final round).
  *
  * The lists' `onOpen` props were already on the shared screens; this suite pins
- * that the shell's `onOpen` wiring reaches Workflows and Iterations, and that an
+ * that the shell's `onOpen` wiring reaches the two Runtime browsers and that an
  * open record replaces the list body.
+ *
+ * Both lists are BROWSERS of the Runtime destination (`packages/cli/web/route.ts`):
+ * they are reached through `browser`, never as a primary destination.
  */
 
 import { describe, expect, it } from 'bun:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { WorkflowDTO } from '@mstar-harness/engine/application'
-import { PanelShell } from '../src/client/panel/panel-shell.tsx'
+import { PanelShell, destinationReadParams } from '../src/client/panel/panel-shell.tsx'
 import type { PanelSnapshot } from '../src/panel/panel-snapshot.ts'
 
 const projection = { generation: 1, freshness: 'current', builtAt: null, checkedAt: '', diagnostics: [] }
@@ -32,19 +35,19 @@ const WORKFLOW = {
   plans: [],
 }
 
-function render(destination: string, detail: unknown): string {
+function render(browser: 'workflows' | 'iterations', detail: unknown): string {
   return renderToStaticMarkup(createElement(PanelShell, {
     snapshot: SNAPSHOT,
     workflow: { state: 'read', data: WORKFLOW as never },
-    destination,
+    destination: 'runtime',
+    browser,
     locale: 'en',
     navLabel: 'Morning Star Workflow',
     onSelect: () => {},
     select: null,
-    reads: {
-      workflows: envelope({ items: [], total: 0 }),
-      iterations: envelope({ items: [], total: 0 }),
-    } as never,
+    body: envelope(browser === 'workflows'
+      ? { items: [], total: 0 }
+      : { items: [], total: 0, attribution: 'absent' }) as never,
     detail,
     onOpen: () => {},
     onBack: () => {},
@@ -86,12 +89,13 @@ describe('the Iterations destination never caps silently', () => {
     return renderToStaticMarkup(createElement(PanelShell, {
       snapshot: SNAPSHOT,
       workflow: { state: 'read', data: WORKFLOW as never },
-      destination: 'iterations',
+      destination: 'runtime',
+      browser: 'iterations',
       locale: 'en',
       navLabel: 'Morning Star Workflow',
       onSelect: () => {},
       select: null,
-      reads: { iterations: envelope({ items: Array.from({ length: items }, (_, index) => ({ ...one, iterationId: `iter-${index + 1}` })), total }) } as never,
+      body: envelope({ items: Array.from({ length: items }, (_, index) => ({ ...one, iterationId: `iter-${index + 1}` })), total, attribution: 'absent' }) as never,
     } as never))
   }
 
@@ -108,9 +112,8 @@ describe('the Iterations destination never caps silently', () => {
   })
 
   it('the destination read carries an explicit limit', () => {
-    const { destinationReadParams } = require('../src/client/panel/panel-shell.tsx') as typeof import('../src/client/panel/panel-shell.tsx')
-    expect(destinationReadParams('iterations')).toEqual({ limit: '200' })
+    expect(destinationReadParams('runtime', 'iterations')).toEqual({ limit: '200' })
     // The engine's default page is 50; no destination may rely on it.
-    expect(destinationReadParams('workflows')).toEqual({})
+    expect(destinationReadParams('runtime', 'workflows')).toEqual({})
   })
 })

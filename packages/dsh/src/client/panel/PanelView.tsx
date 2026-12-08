@@ -20,7 +20,7 @@ import css from './panel.module.css'
 import type { MstarWorkflowPickerClient } from './workflow-picker-client.ts'
 import type { MstarPanelSnapshotClient } from './panel-snapshot-client.ts'
 import type { UseSessions } from './use-mstar-workflow-picker.ts'
-import { createPanelStore, isPanelDestination, type PanelDestination } from './panel-store.ts'
+import { createPanelStore, isPanelDestination, isRuntimeBrowser, type PanelDestination, type RuntimeBrowser } from './panel-store.ts'
 import { PanelSeat, type HostLocaleFace } from './panel-shell.tsx'
 import type { HostThemeFace } from './theme.ts'
 
@@ -54,6 +54,8 @@ export function PanelView(props: MstarPanelBodyProps) {
   const tabId = tabInfo.tab.id
   const stored = useStore((s) => s.byTab[tabId])
   const destination: PanelDestination = isPanelDestination(stored) ? stored : 'focus'
+  const storedBrowser = useStore((s) => s.browserByTab[tabId])
+  const browser: RuntimeBrowser | null = isRuntimeBrowser(storedBrowser) ? storedBrowser : null
   // Hooks above, early return below: a collapsed column renders nothing at all.
   if (!tabInfo.tab.visible) return null
   return (
@@ -61,7 +63,9 @@ export function PanelView(props: MstarPanelBodyProps) {
       <PanelSeat
         visible={tabInfo.tab.visible}
         destination={destination}
+        browser={browser}
         onSelect={(next) => actions.select(tabId, next as PanelDestination)}
+        onBrowse={(next) => actions.browse(tabId, next)}
         t={t}
         {...(sessionId === undefined ? {} : { sessionId })}
         {...(useSessions === undefined ? {} : { useSessions })}
