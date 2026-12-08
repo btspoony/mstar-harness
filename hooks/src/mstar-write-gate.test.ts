@@ -4,7 +4,7 @@
  * ENTRY SOURCE with a synthetic PreToolUse envelope and pins the process
  * contract: exit 0 + EMPTY STDOUT on every pass path; exit 2 + stderr-only
  * reason on a hard-mode block. tmp-dir harness fixtures follow
- * packages/engine/src/gates.test.ts (default layout; `.mstarc`
+ * packages/engine/src/domains/workflow/gates.test.ts (default layout; `.mstarc`
  * `[config] enforcement=hard` for hard mode). The committed BUNDLE is
  * exercised under node separately (scripts/build-zcode-hooks.test.ts).
  */
