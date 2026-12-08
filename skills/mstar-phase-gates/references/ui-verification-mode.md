@@ -21,7 +21,7 @@ A plan's front matter carries `ui_verification_mode` with exactly one value. A f
 The plan's last task runs on the accepted source head — the commit review and acceptance observe — and completes before a PR exists. It owes local records and local artifacts only: no issue, PR or URL belongs to this phase's evidence.
 
 1. Build and serve the changed surface locally and deterministically.
-2. Run each named scenario and capture its artifact: a still for a static display or an interactive form, and a concise video for a meaningful interactive flow.
+2. Run each named scenario and capture its artifact — a still for a static display or an interactive form, a concise video for a meaningful interactive flow — excluding secrets, credentials and personal data from what is captured and stored.
 3. Record per scenario the actual head it ran on, the build/serve command, capture tool and version, environment, viewport and theme, the steps driven, expected and actual result, outcome (`passed | failed | blocked`), and the artifact path.
 4. Carry the before state — a before/after pair for a changed surface, or the reason a before state is unavailable (a new surface, no reachable baseline) — and state the scenario's coverage: what the capture proves and what it leaves unverified, so acceptance judges the gap instead of inferring it.
 5. Retain every artifact at its recorded path until phase 2 verifies its publication; deletion is phase 2's.
@@ -43,7 +43,7 @@ Each scenario declares its evidence kind before any action — a still screensho
 
 ## Phase 2 — publication on the PR (publisher, after acceptance)
 
-The delivery step that publishes the PR owns this phase; the plan's final task does not.
+The delivery step that publishes the PR owns this phase; the plan's final task does not. Every surface it publishes — the body, each linked comment and an approved hosted copy alike — carries only artifacts that passed phase 1's content exclusion.
 
 - Publish the evidence on the PR itself: the body's `## Visual evidence` section carries the scenario summary and the key screenshots, while the long material — flow video, console or log output, reproduction steps, environment details — lives in linked PR comments (body shape → **`mstar-roles/references/project-manager/pr-description.md`** § Visual evidence).
 - Attach through the forge CLI's own capability, discovered from `--help` on the entry that publishes (`gh pr create`, `gh pr edit`, `gh pr comment`): an entry offering no attachment option is upgraded or `Blocked`, an assumed `--attach` is never used, and this policy adds no artifact host, service or SDK and fixes no upload limit.

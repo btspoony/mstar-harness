@@ -97,7 +97,7 @@ Reuse unaffected evidence with its original range and applicability; do not repe
 The plan's final task captures on the accepted source head and owes local records plus retained local artifacts; the publisher's head reconciliation, publication on the PR, link read-back and cleanup follow `mstar-phase-gates/references/ui-verification-mode.md`:
 
 - [ ] Build and serve the changed surface locally and deterministically.
-- [ ] Run each named scenario; capture a still for a static display or interactive form and a concise video for a meaningful interactive flow.
+- [ ] Run each named scenario; capture a still for a static display or interactive form and a concise video for a meaningful interactive flow, excluding secrets, credentials and personal data.
 - [ ] Record per scenario the capture head, command, tool and environment, viewport/theme, steps, expected result, actual result, outcome (`passed | failed | blocked`) and artifact path.
 - [ ] Carry the before state (a before/after pair, or why it is unavailable) and state what the capture proves and what it leaves unverified.
 - [ ] Retain the artifacts at their recorded paths until publication is verified; this plus the records above completes the task — no PR, issue or published URL is required.
