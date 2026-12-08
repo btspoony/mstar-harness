@@ -437,7 +437,7 @@ describe("remote outbox commands", () => {
     expect(dataOf(confirmed)).toMatchObject({ state: "confirmed" });
   });
 
-  test("an unconfirmed send blocks the next dispatch and is abandoned only with recorded proof", { timeout: 30_000 }, async () => {
+  test("an unconfirmed send blocks the next dispatch and is abandoned only with recorded proof", async () => {
     const { fixture, permit } = await adoptAndDispatch("blocking");
     const queued = await invoke("store.collaboration.remote.adopt-issue", {
       harness: fixture.harness,

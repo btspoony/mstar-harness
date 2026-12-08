@@ -36,10 +36,13 @@ async function installUncodedProbe(): Promise<void> {
   if (probeInstalled) return;
   for (const [specifier, names] of Object.entries(PROBED)) {
     const engine: Record<string, (...args: never[]) => unknown> = await import(specifier);
-    const wrapped = Object.fromEntries(names.map((name) => [name, (...args: never[]) => {
-      if (uncodedFlag) throw new Error("boom");
-      return engine[name]!(...args);
-    }]));
+    const wrapped = Object.fromEntries(names.map((name) => {
+      const original = engine[name]!;
+      return [name, (...args: never[]) => {
+        if (uncodedFlag) throw new Error("boom");
+        return original(...args);
+      }];
+    }));
     mock.module(specifier, () => ({ ...engine, ...wrapped }));
   }
   probeInstalled = true;

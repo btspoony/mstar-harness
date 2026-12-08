@@ -1026,7 +1026,7 @@ describe("plan command family", () => {
     expect(refused.next?.[0]).not.toContain("mstar plan progress");
   });
 
-  test("every plan navigation branch carries a top-level next or a named no-argv reason", { timeout: 30_000 }, async () => {
+  test("every plan navigation branch carries a top-level next or a named no-argv reason", async () => {
     const world = await navigationWorld();
     const currentToken = (await readExecutionAuthority(world.storeContext, { workflowId: world.workflow })).token;
     const unreviewed = await reportOnlyWorld("Todo");
