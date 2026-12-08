@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import * as nodeOs from "node:os";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Command } from "commander";
@@ -2473,13 +2473,17 @@ describe("MCP worktree check final PR tree", () => {
     expect(outcome.reclaimed).toBe(true);
   }, 60_000);
 
-  test("the same cancellation holds when the temporary directory contains spaces", async () => {
+  test("a surviving process group is preserved and reclaimed under a spaced temporary path", async () => {
     const previousTmpdir = process.env.TMPDIR;
     const spaced = mkdtempSync(path.join(os.tmpdir(), "mstar space "));
+    // see packages/engine/src/domains/workflow/delivery-check.ts (preserveCheckout):
+    // the engine resolves its own path, so compare against the canonical parent.
     const canonicalSpaced = realpathSync(spaced);
     process.env.TMPDIR = spaced;
+    let quiescent = false;
     try {
       const outcome = await runSurvivorScenario();
+      quiescent = outcome.reclaimed;
       expect(outcome.envelope).toMatchObject({ status: "refused", code: "worktree.delivery.cleanup-failed" });
       // see packages/engine/src/domains/workflow/delivery-check.ts (preserveCheckout):
       // a space in the engine's own path must survive the shell boundary and extraction.
@@ -2490,9 +2494,14 @@ describe("MCP worktree check final PR tree", () => {
       expect(processAlive(outcome.recorded.pid)).toBe(false);
       expect(outcome.reclaimed).toBe(true);
     } finally {
+      // see packages/cli/src/mcp/register.ts (registerMcpCommands): the ambient
+      // TMPDIR is restored first and unconditionally, so cleanup cannot strand it.
       if (previousTmpdir === undefined) delete process.env.TMPDIR;
       else process.env.TMPDIR = previousTmpdir;
-      rmSync(spaced, { recursive: true, force: true });
+      // see packages/engine/src/domains/workflow/delivery-check.ts (preserveCheckout):
+      // drop this fixture-owned parent only once quiescence is proven and it holds
+      // nothing; otherwise leave it on disk for inspection.
+      if (quiescent && readdirSync(spaced).length === 0) rmdirSync(spaced);
     }
   }, 60_000);
 });
