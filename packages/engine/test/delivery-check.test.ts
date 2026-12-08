@@ -601,7 +601,7 @@ describe("deliveryTreeCheck", () => {
       expect(inspectStatus).toBeLessThan(remove);
       expect(inspectCommits).toBeLessThan(remove);
       expect(durableRef).toBeLessThan(remove);
-      // A branch or tag created without switching preserves commits only;
+      // see packages/engine/src/domains/workflow/delivery-check.ts (deliveryTreeCheck) - a branch or tag created without switching preserves commits only;
       // modified and untracked files need the branch and commit sequence.
       const preserveWorktree = cleanup.fix.indexOf("preserves commits only");
       expect(preserveWorktree).toBeGreaterThanOrEqual(0);
@@ -678,7 +678,7 @@ describe("deliveryTreeCheck", () => {
       expect(git(["-C", repo, "show", `${branch}:kept.txt`])).toContain("keep");
       execFileSync("sh", ["-c", remove!]);
       expect(existsSync(checkout!)).toBe(false);
-      // The commit and the untracked file it captured survive the checkout removal
+      // see packages/engine/src/domains/workflow/delivery-check.ts (deliveryTreeCheck) - the commit and the untracked file it captured survive the checkout removal
       // because a durable branch, not the detached checkout, now holds them.
       expect(git(["-C", repo, "log", "--oneline", branch])).toContain("preserve kept.txt");
       expect(git(["-C", repo, "show", `${branch}:kept.txt`])).toContain("keep");
