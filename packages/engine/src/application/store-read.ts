@@ -712,15 +712,7 @@ function readProjectionBlock(db: StoreDb): ReadProjection {
 // Entry points (store-authority.md, dashboard view reads)
 // ---------------------------------------------------------------------------
 
-/**
- * see docs/specs/architecture/document-corpus.md - one corpus discovery serves one
- * document view: its document facts and the envelope's `documentToken` come
- * from the same scan, so a paged reader cannot pair rows with a set they were
- * not read from. A second scan after the view detects movement; a one-shot
- * edit settles on one retry, and a set that keeps moving is refused rather
- * than answered. Discovery also reads each actively registered iteration's
- * recorded compass pointer, which the iterations root may not hold.
- */
+/** see docs/specs/architecture/document-corpus.md - Document discovery: one corpus scan serves one view. */
 export async function withStoreRead<T>(context: StoreContext, query: StoreReadQuery<T>): Promise<ReadEnvelope<T>> {
   // see packages/engine/src/store-read.ts - discovery never runs for a query that declares no document need.
   if (query?.documents !== "required") return withStoreReadOnce(context, query, NO_DOCUMENTS);
