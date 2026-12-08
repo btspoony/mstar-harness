@@ -10,7 +10,7 @@ Read `mstar-harness-core` first. Design-contract authority → `mstar-design-md`
 | Also Read | When |
 |-----------|------|
 | `mstar-design-md` | any difference touches tokens, completeness levels, light/dark, or the baseline-vs-document authority rule |
-| `mstar-coding-behavior` | the round ends in code changes rather than document changes |
+| `mstar-coding-behavior` | the round is an implementer role's (`fullstack-dev*`, `frontend-dev`, `ops-engineer`) and ends in code changes rather than document changes |
 
 On conflict, `mstar-harness-core` wins; on a design-contract question, `mstar-design-md` wins.
 

@@ -12,7 +12,7 @@ Read `mstar-harness-core` first; load only the action-specific prerequisites bel
 | `mstar-phase-gates` | Prepare gate / DESIGN.md readiness |
 | `mstar-conventions` | `{HARNESS_DIR}` / `{SPECS_DIR}` resolution |
 | `mstar-roles` | role boundaries / PM acceptance |
-| `mstar-coding-behavior` | implementation constraints |
+| `mstar-coding-behavior` | implementation constraints, when the role is an implementer (`fullstack-dev*` / `frontend-dev` / `ops-engineer`) |
 | `mstar-design-system` | baseline convergence / parity / triage |
 
 ## Scope (DESIGN.md lifecycle)
