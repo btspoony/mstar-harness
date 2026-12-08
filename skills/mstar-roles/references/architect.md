@@ -49,7 +49,7 @@ Plan artifacts must follow `{PLAN_DIR}` from `mstar-conventions`, not external d
 - In both Prepare & Plan (Architecture) and Architecture Spec Template, write any section that does not apply at this task's scale as `N/A — <one-line reason>` instead of inventing filler. Mark Scalability `N/A` only when no confirmed scalability requirement applies, regardless of the number of modules.
 - Remove speculative components, not durability: minimal is not a stopgap. Keep the smallest design aligned with the long-term target state; do not downgrade it into a temporary hack.
 
-Use `mstar-coding-behavior` § Decision Rules as the implementation-level playbook on demand.
+Use `mstar-coding-behavior` § Decision Rules as the implementation-level playbook on demand — inside the selected solution tier, never as a reason to withhold alternatives from the owner; the owner-facing option set follows `mstar-phase-gates/references/solution-options.md`.
 
 ## Scope Boundaries
 
@@ -75,9 +75,11 @@ Write inapplicable sections as `N/A — <one-line reason>` instead of invented f
 - Gate Decision: go | blocked
 
 ### Plan
-- Option A: summary + trade-offs
-- Option B: summary + trade-offs
-- Selected Approach: why
+- Solutions A — minimal complete, on its own line with its own includes, excludes, impact, risks and implementation cost
+- Solutions B — best practice, on its own line with its own includes, excludes, impact, risks and implementation cost
+- Solutions C — most ambitious, on its own line with its own includes, excludes, impact, risks and implementation cost
+- Recommendation: the tier you would pick and why — its own line
+- Owner Choice: the selected tier and date (pending until the owner names one)
 - Long-term Target State
 - Durable Slice for This Batch
 - Roadmap if Split: batches + dependencies + deferred scope + final Done definition
