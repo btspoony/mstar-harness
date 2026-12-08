@@ -491,11 +491,7 @@ const LAYER_REF = /^iteration-stack\/([^/]+)\/s\d+(?:\/|$)/;
 function shortBranchName(branch: string): string {
   return branch.replace(/^refs\/(heads|remotes\/origin)\//, "");
 }
-/**
- * see packages/engine/src/domains/workflow/cleanup.ts (planWorktreeCleanup rule 4) — only a protective-only claim
- * whose lifecycle cannot currently revise it is excluded when resolving ownership after another holder's discard.
- */
-type CleanupClaim = { workflowId: string; planId?: string; survivesDiscard: boolean };
+type CleanupClaim = { workflowId: string; planId?: string };
 function cleanupClaims(
   snapshot: WorkflowSnapshot,
   field: "branch" | "path",
@@ -508,15 +504,15 @@ function cleanupClaims(
   };
   // see skills/mstar-iteration/references/pr-stack.md — a layer ref names its
   // owning workflow; no planId, so merged evidence reads branch.target.
-  if (field === "branch" && LAYER_REF.exec(value)?.[1] === snapshot.id) claims.push({ workflowId: snapshot.id, survivesDiscard: true });
-  if (field === "path" && typeof snapshot.delivery_worktree_path === "string" && pathKey(snapshot.delivery_worktree_path) === pathKey(value)) claims.push({ workflowId: snapshot.id, survivesDiscard: true });
+  if (field === "branch" && LAYER_REF.exec(value)?.[1] === snapshot.id) claims.push({ workflowId: snapshot.id });
+  if (field === "path" && typeof snapshot.delivery_worktree_path === "string" && pathKey(snapshot.delivery_worktree_path) === pathKey(value)) claims.push({ workflowId: snapshot.id });
   // see skills/mstar-branch-worktree/references/worktree-cleanup.md — a recorded operation checkout is the workflow's own claim
   // on that exact path, attributed by path rather than by the branch it happens to carry, while the record is current: an
   // older released record is superseded history and no longer owns the path.
   if (field === "path" && (snapshot.operation_checkouts ?? []).some((entry) => {
     const key = pathKey(entry.path);
     return key === pathKey(value) && currentOperationOwner(key);
-  })) claims.push({ workflowId: snapshot.id, survivesDiscard: true });
+  })) claims.push({ workflowId: snapshot.id });
   for (const row of snapshot.plans as unknown as Record<string, unknown>[]) {
     const meta = row.metadata as Record<string, unknown> | undefined;
     const branch = field === "branch"
@@ -526,10 +522,7 @@ function cleanupClaims(
     const protective = field === "path" && Array.isArray(meta?.cleanup_protective_worktree_paths) && meta.cleanup_protective_worktree_paths.some((candidate) => typeof candidate === "string" && pathKey(candidate) === pathKey(value));
     if (branch || worktree || protective) {
       const planId = typeof row.id === "string" ? row.id : typeof row.plan_id === "string" ? row.plan_id : undefined;
-      // see packages/engine/src/domains/workflow/cleanup.ts (planWorktreeCleanup rule 4) — a protection refuses only while
-      // its workflow can still revise the row, so a terminal lifecycle's protective-only claim decides nothing.
-      const survivesDiscard = field === "branch" || worktree || !isTerminalSnapshot(snapshot);
-      claims.push({ workflowId: snapshot.id, ...(planId ? { planId } : {}), survivesDiscard });
+      claims.push({ workflowId: snapshot.id, ...(planId ? { planId } : {}) });
     }
   }
   return claims;
@@ -564,24 +557,28 @@ function operationReleaseSequence(workflowId: string, checkout: string, snapshot
   return release;
 }
 
-type SurvivingOwner = { kind: "none" } | { kind: "ambiguous"; workflowIds: string[] } | { kind: "owner"; workflowId: string };
+type SurvivingOwner = { kind: "none" } | { kind: "ambiguous"; workflowIds: string[] } | { kind: "advisory"; workflowId: string } | { kind: "owner"; workflowId: string };
 
 /**
  * see packages/engine/src/domains/workflow/execution-discard.ts (discardExecution) — discarding a completed holder's
  * terminal execution rows removes its operation records too, so it is conditional housekeeping, never the way to reclaim
- * a checkout whose released record is the only claim on it. A zero-owner and a contested checkout need different
- * recoveries: restoring or establishing an owner is wrong while live claimants already exist.
+ * a checkout whose released record is the only claim on it. A zero-owner, a contested and a single-workflow-multiple-
+ * claimant checkout need different recoveries.
  */
 function completedDiscardClause(workflowId: string, harnessArgument: string, survivingOwner: SurvivingOwner): string {
   const workflow = shellQuote(workflowId);
   const discard = `mstar workflow discard --workflow ${workflow} --reason <text>${harnessArgument}`;
   if (survivingOwner.kind === "none") {
-    return `do not discard its terminal execution rows to clear this checkout: under current records no unambiguous owner remains after excluding non-revisable protections, so restore the recorded tuple or establish another owner before discarding (${discard})`;
+    return `do not discard its terminal execution rows to clear this checkout: under current records no workflow claims it, so restore the recorded tuple or establish another owner before discarding (${discard})`;
   }
   const housekeeping = "its terminal execution rows are housekeeping, not a way to reclaim this checkout";
   if (survivingOwner.kind === "ambiguous") {
     const claimants = survivingOwner.workflowIds.map((id) => shellQuote(id)).join(", ");
     return `${housekeeping}; under current records workflows ${claimants} still claim it, so cleanup refuses ambiguous ownership until one of them releases its claim (${discard})`;
+  }
+  if (survivingOwner.kind === "advisory") {
+    const owner = shellQuote(survivingOwner.workflowId);
+    return `its terminal execution rows are housekeeping only after ownership is unambiguous, not a way to reclaim this checkout; under current records workflow ${owner} is the only remaining claimant, but its multiple claim identities may be refused as foreign or ambiguous; run ${cleanupRetryCommand(survivingOwner.workflowId, harnessArgument)} and, if it refuses, select that workflow's own supported release path for its extra claims — this note cannot prescribe a release for claims it does not own; discard ${workflow} only after that ownership is unambiguous, as optional housekeeping (${discard})`;
   }
   return `${housekeeping}; under current records the post-discard owner is workflow ${shellQuote(survivingOwner.workflowId)}; after ${discard}, select that workflow for cleanup and recheck the result, never ${workflow}`;
 }
@@ -626,28 +623,6 @@ function cleanupOwner(claims: CleanupClaim[], snapshots: readonly WorkflowSnapsh
     return status !== "stopped" && status !== "failed";
   });
   return eligible.length === 1 ? eligible[0]! : null;
-}
-
-/**
- * see packages/commands/src/families/process.ts (cleanupOwner) — ownership asks one question per workflow: a workflow's
- * delivery path, operation record and plan rows are its own claims, so a target resolves against one candidate per
- * workflow instead of one per claimant pair.
- */
-function perWorkflowClaims(claims: readonly CleanupClaim[]): CleanupClaim[] {
-  const byWorkflow = new Map<string, CleanupClaim>();
-  for (const claim of claims) if (!byWorkflow.has(claim.workflowId)) byWorkflow.set(claim.workflowId, claim);
-  return [...byWorkflow.values()];
-}
-
-/**
- * see packages/commands/src/families/process.ts (cleanupOwner) — a stopped or failed lifecycle is ineligible for the
- * post-discard ownership the note names, so it decides nothing there.
- */
-function eligibleOwnerClaims(claims: readonly CleanupClaim[], snapshots: readonly WorkflowSnapshot[]): CleanupClaim[] {
-  return perWorkflowClaims(claims).filter((claim) => {
-    const status = snapshots.find((snapshot) => snapshot.id === claim.workflowId)?.status;
-    return status !== "stopped" && status !== "failed";
-  });
 }
 
 type RecordedCheckout = { workflowId: string; state: "active" | "released"; head: string; branch: string | null; recordedAt: string };
@@ -1051,13 +1026,15 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
       const remaining = snapshots.filter((snapshot) => snapshot.id !== workflowId);
       const current = new Set(currentCheckoutRecords((recordedCheckouts.get(pathKey(record.path)) ?? []).filter((entry) => entry.workflowId !== workflowId)).map((entry) => entry.workflowId));
       const claims = remaining.flatMap((snapshot) => cleanupClaims(snapshot, "path", record.path, () => current.has(snapshot.id)));
-      // see packages/commands/src/families/process.ts (cleanupOwner) — the note resolves one candidate per eligible
-      // workflow, while the command's own attribution still keys by claimant pair, so this clause is advisory where one
-      // workflow holds several claim identities.
-      const eligible = eligibleOwnerClaims(claims.filter((claim) => claim.survivesDiscard), remaining);
-      const owner = cleanupOwner(eligible, remaining);
+      // see packages/commands/src/families/process.ts (cleanupOwner) — the note reports that function's actual post-discard
+      // answer: a claimant, no owner across several workflows, or one workflow whose several claimant pairs it cannot
+      // resolve, which the command's own attribution will refuse the same way.
+      const claimants = [...new Set(claims.map((claim) => claim.workflowId))];
+      if (claimants.length === 0) return { kind: "none" };
+      const owner = cleanupOwner(claims, remaining);
       if (owner !== null) return { kind: "owner", workflowId: owner.workflowId };
-      return eligible.length > 1 ? { kind: "ambiguous", workflowIds: eligible.map((claim) => claim.workflowId) } : { kind: "none" };
+      if (claimants.length > 1) return { kind: "ambiguous", workflowIds: claimants };
+      return { kind: "advisory", workflowId: claimants[0]! };
     };
     const protections = operation.protective.filter((claim) => claim.revisable);
     if (protections.length > 0) {
