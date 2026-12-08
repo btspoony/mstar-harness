@@ -1,4 +1,4 @@
-/** see packages/engine/src/store-read.test.ts - store-read.test.ts -- proof for the issue-store read boundary (contract §6). Every case runs against the real read boundary, the real issue/collaboration modules, the real projection refresh, the real migration runner and the real `node:sqlite` driver in a per-test temporary harness root. No mock database exists anywhere in this proof. Covered here: - one request = one read handle and ONE read transaction: a concurrent writer (its own connection, committing during the transaction) cannot change what the envelope's view data or revisions report; - the issue views answer exactly what the issue domain's own readers answer, with stable ordering and pagination; - old-generation disclosure survives current issue edits, and an issue-only read never triggers the refresh; - unknown historical dates are counted and disclosed, never imputed into a bucket; - every terminal disposition counts as retired (no "fixed"/"resolved" metric), with the authoritative current open count reported separately; - projected workflow/iteration DTOs join the catalog by id and disclose a missing link or pin as a badge instead of guessing; - an unavailable projection is disclosed as unavailable, not as zero work; - a store that cannot be served (missing, staged) fails instead of returning an empty result set. */
+/** see packages/engine/src/application/store-read.test.ts - store-read.test.ts -- proof for the issue-store read boundary (contract §6). Every case runs against the real read boundary, the real issue/collaboration modules, the real projection refresh, the real migration runner and the real `node:sqlite` driver in a per-test temporary harness root. No mock database exists anywhere in this proof. Covered here: - one request = one read handle and ONE read transaction: a concurrent writer (its own connection, committing during the transaction) cannot change what the envelope's view data or revisions report; - the issue views answer exactly what the issue domain's own readers answer, with stable ordering and pagination; - old-generation disclosure survives current issue edits, and an issue-only read never triggers the refresh; - unknown historical dates are counted and disclosed, never imputed into a bucket; - every terminal disposition counts as retired (no "fixed"/"resolved" metric), with the authoritative current open count reported separately; - projected workflow/iteration DTOs join the catalog by id and disclose a missing link or pin as a badge instead of guessing; - an unavailable projection is disclosed as unavailable, not as zero work; - a store that cannot be served (missing, staged) fails instead of returning an empty result set. */
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import * as nodeFs from "node:fs";
@@ -596,7 +596,7 @@ describe("milestone views", () => {
     ]);
     expect(present.data.unassignedIssues).toBe(1);
 
-    // see packages/engine/src/store-read.test.ts - // invariant: The grouping is collaboration data read from the committed rows, and
+    // see packages/engine/src/application/store-read.test.ts - // invariant: The grouping is collaboration data read from the committed rows, and
     // the view never opens the disposable execution projection at all.
     expect(existsSync(join(harness, "projects/proj-a/roadmap.md"))).toBe(false);
     const again = await withStoreRead(context, queryMilestones("proj-a"));
@@ -606,7 +606,7 @@ describe("milestone views", () => {
     expect(againProjection).toEqual(presentProjection);
     expect(again.projection.observed).toBe(false);
 
-    // see packages/engine/src/store-read.test.ts - // A registered project with no milestones still answers empty grouping -- never null.
+    // see packages/engine/src/application/store-read.test.ts - // A registered project with no milestones still answers empty grouping -- never null.
     await registerProjectIdentity(
       context,
       { projectId: "proj-known-empty", title: "Known empty", relativePath: "proj-known-empty" },
@@ -833,7 +833,7 @@ describe("document discovery snapshot", () => {
     writeFileSync(join(dir, ".mstarc"), "[collaboration]\nmode=local\n[config]\nknowledge_dir=docs/knowledge\n");
     symlinkSync(join(dir, "docs"), join(dir, "docs", "knowledge"));
 
-    // see packages/engine/src/store-read.ts - a view that asks for no document fact never walks the corpus.
+    // see packages/engine/src/application/store-read.ts - a view that asks for no document fact never walks the corpus.
     const issues = await withStoreRead(context, queryDashboard("issues"));
     expect(issues.data).toMatchObject({ total: 0 });
     expect(issues.documentToken).toBeUndefined();
@@ -1841,7 +1841,7 @@ describe("remote read boundary", () => {
     const document = JSON.parse(
       JSON.stringify(submission(commit, check, completeSnapshot(check), 1)),
     ) as Record<string, unknown>;
-    // see packages/engine/src/store-read.test.ts - // invariant: The retired member is refused by name at its own path, and the published
+    // see packages/engine/src/application/store-read.test.ts - // invariant: The retired member is refused by name at its own path, and the published
     // descriptor refuses it too - the shape was revised in place, so `version` stays 1.
     expect(document.version).toBe(1);
     const withRoadmap = JSON.parse(JSON.stringify(document)) as {
@@ -1853,7 +1853,7 @@ describe("remote read boundary", () => {
       code: "remote.input-invalid",
       message: expect.stringContaining("submission.snapshot.project.roadmap: is not a contract field"),
     });
-    // see packages/engine/src/store-read.test.ts - // invariant: Without the member the same document is accepted.
+    // see packages/engine/src/application/store-read.test.ts - // invariant: Without the member the same document is accepted.
     expect(remoteObserveDocumentSchema.safeParse(document).success).toBe(true);
     expect(await ingestRemoteObservation(context, document as never)).toBeDefined();
   });

@@ -562,7 +562,7 @@ export type DashboardViewData = {
   runtime: RuntimeDTO;
   projects: ProjectListDTO;
   "issue-flow": IssueFlow;
-  /** see packages/engine/src/store-read.ts - collaboration-only: no execution store needed. */
+  /** see packages/engine/src/application/store-read.ts - collaboration-only: no execution store needed. */
   milestones: MilestoneRead;
   overview: OverviewDTO;
 };
@@ -577,7 +577,7 @@ const DASHBOARD_VIEWS: Record<DashboardView, { needsProjection: boolean }> = {
   "iteration-detail": { needsProjection: true },
   projects: { needsProjection: false },
   "issue-flow": { needsProjection: false },
-  // see packages/engine/src/store-read.ts - purely collaboration, so no projection and no execution store.
+  // see packages/engine/src/application/store-read.ts - purely collaboration, so no projection and no execution store.
   milestones: { needsProjection: false },
   // see docs/specs/architecture/store-authority.md - Reads the live execution graph inside the transaction the handle already
   // owns, so it never refreshes the projection it does not serve.
@@ -718,7 +718,7 @@ function readProjectionBlock(db: StoreDb): ReadProjection {
 
 /** see docs/specs/architecture/document-corpus.md - Document discovery: one corpus scan serves one view. */
 export async function withStoreRead<T>(context: StoreContext, query: StoreReadQuery<T>): Promise<ReadEnvelope<T>> {
-  // see packages/engine/src/store-read.ts - discovery never runs for a query that declares no document need.
+  // see packages/engine/src/application/store-read.ts - discovery never runs for a query that declares no document need.
   if (query?.documents !== "required") return withStoreReadOnce(context, query, NO_DOCUMENTS);
   let snapshot = await discoverDocuments(context);
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -940,7 +940,7 @@ function viewSources(view: DashboardView, filters: DashboardFilters): ViewSource
     case "issue-flow":
       return { documents: "not-requested", collaboration: { scope: { kind: "query", key: `issue-flow:${projectId ?? "*"}` }, required: true, projectIds: narrowed(projectId) }, execution: "not-requested" };
     case "milestones": {
-      // see packages/engine/src/store-read.ts - a milestone grouping belongs to one project.
+      // see packages/engine/src/application/store-read.ts - a milestone grouping belongs to one project.
       if (projectId === null) usage("the milestones view requires a project");
       return {
         documents: "not-requested",
@@ -1711,7 +1711,7 @@ export async function readProjectRow(
   return envelope.data;
 }
 
-/** see packages/engine/src/store-read.ts - a single-project read: collaboration only. */
+/** see packages/engine/src/application/store-read.ts - a single-project read: collaboration only. */
 function queryProjectRow(projectId: string): StoreReadQuery<ProjectListDTO["items"][number] | null> {
   return {
     view: "projects",
@@ -1728,7 +1728,7 @@ function queryProjectRow(projectId: string): StoreReadQuery<ProjectListDTO["item
   };
 }
 
-/** see packages/engine/src/store-read.ts - `null` when no project row backs the id. */
+/** see packages/engine/src/application/store-read.ts - `null` when no project row backs the id. */
 function projectRowOn(db: StoreDb, projectId: string): ProjectListDTO["items"][number] | null {
   const row = db
     .prepare(

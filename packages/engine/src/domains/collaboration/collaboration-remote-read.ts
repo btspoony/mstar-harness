@@ -1154,7 +1154,7 @@ export function remoteMilestones(view: RemoteReadView, projectId: string, milest
 }
 
 /**
- * see packages/engine/src/store-read.ts - the remote arm of the milestone-name
+ * see packages/engine/src/application/store-read.ts - the remote arm of the milestone-name
  * read. Milestone names come from the admitted EVIDENCE of each selected
  * project, keyed by the project id the selection and the snapshot agree on: a
  * collaboration `projects` row is identity, not evidence, so its absence must

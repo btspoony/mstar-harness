@@ -241,13 +241,13 @@ describe("milestone store", () => {
       db.prepare("insert into issues(id,project_id,title,kind,severity,impact,acceptance,created_at,updated_at,identity_key,milestone_id,disposition,issue_ref) values(?,?,'Issue','bug','high','impact','acceptance','now','now',?,null,'open',?)").run(id, absent, id, mintIssueRef());
     insertIssue("I-NAMES-ABSENT-1");
     try {
-      // see packages/engine/src/store-read.ts - issue-only project, no milestones: the per-project read this names read replaces refused `milestone.project-not-found`, so the joined read refuses instead of answering with an empty list.
+      // see packages/engine/src/application/store-read.ts - issue-only project, no milestones: the per-project read this names read replaces refused `milestone.project-not-found`, so the joined read refuses instead of answering with an empty list.
       await expect(withStoreRead(context, queryMilestoneNames())).rejects.toMatchObject({ code: "milestone.project-not-found", message: `[milestone.project-not-found] Project ${absent} does not exist.` });
       // see packages/engine/src/store-db.ts - foreign_keys=ON is applied by the opener, so staging this legacy row needs the pragma off on this raw connection.
       db.exec("pragma foreign_keys=OFF");
       db.prepare("insert into project_milestones(milestone_id,project_id,name,ordinal,created_at,updated_at) values('M-NAMES-ABSENT',?,'Absent milestone',0,'now','now')").run(absent);
       db.exec("pragma foreign_keys=ON");
-      // see packages/engine/src/store-read.ts - issue-only project carrying a milestone: the same refusal, never a silent omission of the row.
+      // see packages/engine/src/application/store-read.ts - issue-only project carrying a milestone: the same refusal, never a silent omission of the row.
       await expect(withStoreRead(context, queryMilestoneNames())).rejects.toMatchObject({ code: "milestone.project-not-found", message: `[milestone.project-not-found] Project ${absent} does not exist.` });
     } finally {
       db.prepare("delete from project_milestones where milestone_id='M-NAMES-ABSENT'").run();

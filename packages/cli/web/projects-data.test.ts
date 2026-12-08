@@ -120,7 +120,7 @@ const overviewEnvelope = (data: OverviewDTO, extra: Record<string, unknown> = {}
   ...extra,
 });
 
-/** see packages/engine/src/store-read.ts - the standalone milestone view's envelope. */
+/** see packages/engine/src/application/store-read.ts - the standalone milestone view's envelope. */
 const milestonesEnvelope = (data: MilestoneRead, extra: Record<string, unknown> = {}) => ({
   data,
   projection,

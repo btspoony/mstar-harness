@@ -970,7 +970,7 @@ describe("the milestone write route", () => {
   });
 
   test("the milestone read answers without an execution store", async () => {
-    // see packages/engine/src/store-read.ts - the milestone body renders with no execution store.
+    // see packages/engine/src/application/store-read.ts - the milestone body renders with no execution store.
     const { dir, context } = await workspace("milestone-read-no-execution-");
     await registerProject(
       context,
@@ -983,7 +983,7 @@ describe("the milestone write route", () => {
       { projectId: "proj-solo", name: "Ships alone", effortSessions: null, ordinal: 0 },
       { operationId: "solo-milestone", expectedStoreRevision: revision },
     );
-    // see packages/engine/src/store-read.ts - nothing about the milestone body may depend on the execution authority.
+    // see packages/engine/src/application/store-read.ts - nothing about the milestone body may depend on the execution authority.
     rmSync(join(dir, ".mstar", "store.db"), { force: true });
     const server = await start(dir);
     try {
@@ -1055,7 +1055,7 @@ describe("the milestone write route", () => {
     );
     const server = await start(dir);
     try {
-      // see packages/engine/src/store-read.ts - GET on the milestone path is the read half and needs no execution store.
+      // see packages/engine/src/application/store-read.ts - GET on the milestone path is the read half and needs no execution store.
       const read = await raw(new URL("/api/milestones?project=proj", server.url).href);
       const body = JSON.parse(read.body) as { data?: { projectId?: string } };
       expect([read.status, body.data?.projectId]).toEqual([200, "proj"]);
