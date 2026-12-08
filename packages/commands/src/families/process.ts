@@ -785,6 +785,13 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
     else if (operation.protective.length > 0) attributions.push({ path: record.path, note: `checkout "${record.path}" is also listed in metadata.cleanup_protective_worktree_paths by ${operation.protective.map((claim) => `plan ${claim.planId ?? "(unnamed)"} of workflow ${claim.workflowId}`).join(", ")}, whose lifecycle is closed; a closed lifecycle cannot revise that record, so cleanup decided this checkout without it.` });
   }
   const plan = planWorktreeCleanup(selected, facts);
+  // see packages/engine/src/domains/workflow/cleanup.ts (planWorktreeCleanup rule 10) — a locked checkout refuses before any
+  // removal is attempted, so the unlock the removal proof (assertRemovalIdentity) would print is never reached on this path;
+  // the operator reads the cause here instead of a bare machine code.
+  for (const row of plan) {
+    if (row.kind !== "worktree" || row.reason !== "cleanup.refuse.locked-worktree") continue;
+    probeNotes.push(`checkout "${row.ref}" is locked, so cleanup retained it; unlock it with git -C ${main.root} worktree unlock ${row.ref}, then rerun mstar worktree cleanup.`);
+  }
   // see packages/commands/src/families/process.ts (planWorktreeCleanup rule 4) — a closed lifecycle's claim decides
   // nothing, so its attribution is commentary on a retention and is withheld for a checkout this plan removes.
   for (const attribution of attributions) {
