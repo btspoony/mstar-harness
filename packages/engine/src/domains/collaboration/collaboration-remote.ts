@@ -4064,6 +4064,18 @@ type ParsedMigration = Readonly<{
   issues: readonly Readonly<{ issueRef: IssueRef; subject: Record<string, unknown> }>[];
 }>;
 
+function parseManifestText(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch (error) {
+    throw new StoreError(
+      "remote.input-invalid",
+      `The manifest text is not valid JSON (${error instanceof Error ? error.message : String(error)}). Nothing was ` +
+        "admitted. Pass the text `migrate-export` published, or pass the parsed document instead.",
+    );
+  }
+}
+
 function migrationDocument(raw: unknown): ParsedMigration {
   const errors: string[] = [];
   const body = collected(errors, () => record(raw, "manifest"), {} as Record<string, unknown>);
@@ -4253,7 +4265,9 @@ export async function admitRemoteBatch(
   from?: number,
   projectId?: string,
 ): Promise<RemoteBatchAdmission> {
-  const manifest = migrationDocument(rawManifest);
+  const manifestText = typeof rawManifest === "string" ? rawManifest : null;
+  const document: unknown = manifestText === null ? rawManifest : parseManifestText(manifestText);
+  const manifest = migrationDocument(document);
   if (projectId !== undefined && projectId !== manifest.projectId) {
     throw new StoreError(
       "remote.input-invalid",
@@ -4309,7 +4323,8 @@ export async function admitRemoteBatch(
   const keyOf = (part: string): string => `${manifest.migrationId}:${part}`;
   const windowKeys = [...slice.map((item) => keyOf(item.issueRef)), ...(milestoneWindow ? [keyOf("milestones")] : [])];
   const originJson = canonicalJson({ migrationId: manifest.migrationId });
-  const manifestDigest = manifestDigestOf(rawManifest as RemoteMigrationManifest);
+  const digestSource: RemoteMigrationManifest | string = manifestText ?? (document as RemoteMigrationManifest);
+  const manifestDigest = manifestDigestOf(digestSource);
 
   return withRemoteCacheWrite(context, (handle) => {
     const db = handle.db;

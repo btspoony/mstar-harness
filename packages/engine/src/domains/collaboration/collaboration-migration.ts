@@ -309,12 +309,12 @@ export function manifestCanonicalText(manifest: RemoteMigrationManifest): string
   return `${JSON.stringify(manifest, null, 2)}\n`;
 }
 
-/** note: The digest of a manifest's exact published text: what `migrate-export` declares and a reviewer recomputes from `--out`. */
-export function manifestTextDigestOf(text: string): string {
-  return createHash("sha256").update(text, "utf8").digest("hex");
-}
-
-/** note: The digest a reviewer recomputes from the written manifest file: SHA-256 of its canonical text. */
-export function manifestDigestOf(manifest: RemoteMigrationManifest): string {
-  return manifestTextDigestOf(manifestCanonicalText(manifest));
+/**
+ * note: The digest of a manifest's canonical text. A parsed manifest is re-serialized canonically; a string is
+ * the published text already in hand, hashed verbatim.
+ */
+export function manifestDigestOf(source: RemoteMigrationManifest | string): string {
+  return createHash("sha256")
+    .update(typeof source === "string" ? source : manifestCanonicalText(source), "utf8")
+    .digest("hex");
 }

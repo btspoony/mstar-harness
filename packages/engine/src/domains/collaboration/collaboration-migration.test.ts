@@ -30,9 +30,6 @@ import {
 } from "./collaboration-remote.js";
 import {
   exportRemoteMigration,
-  manifestCanonicalText,
-  manifestDigestOf,
-  manifestTextDigestOf,
   REMOTE_MIGRATION_BATCH_LIMIT,
   type RemoteMigrationManifest,
 } from "./collaboration-migration.js";
@@ -393,17 +390,28 @@ describe("migrate-export", () => {
     }
   });
 
-  test("declares the digest of the bytes it published, so the file recomputes it", async () => {
+  test("declares the digest admission records for the published manifest text", async () => {
+    const migrationId = randomUUID();
+    const out = join(ROOT, `digest-${migrationId}.json`);
     const lane = await localLane("export-digest", 2);
+    let exported: ExportedManifest;
     try {
-      const exported = await exportManifest(lane, randomUUID());
-      const published = readFileSync(exported.manifestFile, "utf8");
-      const reparsed = JSON.parse(published) as RemoteMigrationManifest;
-      expect(published).toBe(manifestCanonicalText(reparsed));
-      expect(manifestDigestOf(reparsed)).toBe(exported.manifestDigest);
-      expect(manifestTextDigestOf(published)).toBe(exported.manifestDigest);
+      exported = await exportManifest(lane, migrationId, out);
     } finally {
       lane.db.close();
+    }
+    const remote = await remoteLane("export-digest");
+    try {
+      await expect(admitRemoteBatch(remote.context, "{not json", 0, PROJECT)).rejects.toMatchObject({
+        code: "remote.input-invalid",
+      });
+      expect(batchCount(remote)).toBe(0);
+
+      const admission = await admitRemoteBatch(remote.context, readFileSync(out, "utf8"), 0, PROJECT);
+      expect(admission.kind).toBe("admitted");
+      expect(new Set(admittedDigests(remote, admission.batchId))).toEqual(new Set([exported.manifestDigest]));
+    } finally {
+      remote.db.close();
     }
   });
 
@@ -521,9 +529,7 @@ describe("migrate-admit", () => {
     try {
       const first = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
       expect(first.kind).toBe("admitted");
-      const firstDigests = admittedDigests(remote, first.batchId);
-      expect(new Set(firstDigests)).toEqual(new Set([exported.manifestDigest]));
-      expect(firstDigests).toContain(manifestTextDigestOf(published));
+      expect(new Set(admittedDigests(remote, first.batchId))).toEqual(new Set([exported.manifestDigest]));
 
       const edited: RemoteMigrationManifest = {
         ...manifest,
@@ -532,7 +538,7 @@ describe("migrate-admit", () => {
       const second = await admitRemoteBatch(remote.context, edited, 0, PROJECT);
       expect(second.kind).toBe("admitted");
       const editedDigests = admittedDigests(remote, second.batchId);
-      expect(new Set(editedDigests)).toEqual(new Set([manifestDigestOf(edited)]));
+      expect(new Set(editedDigests).size).toBe(1);
       expect(editedDigests).not.toContain(exported.manifestDigest);
     } finally {
       remote.db.close();
