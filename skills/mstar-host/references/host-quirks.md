@@ -5,7 +5,7 @@ Per-host runtime traps, payloads, hooks, and delivery limits not inferable from 
 ## stepcode
 
 - **Entry & resources:** the declarative plugin mounts `skills/` and `commands/`; enter with `/skill:mstar-harness-core`, then `/skill:pm` or `/skill:drt`. Plugin commands are discovered from `commands/`; verify the loaded list after installation rather than inferring it from the manifest.
-- **Dispatch:** inspect the live `subagent` schema. A declared `agents/` path does not prove role-profile discovery; when a Morning Star role is exposed, bind it through the live role field, otherwise use the host's generic subagent plus **C5b** prompt binding (`execute_as` front matter + `Act as <role-id>` + `mstar-roles` load list). Detect with explicit `stepcode` identity or the StepCode-only `cron_create` / `create_goal` tools; a shape-only `subagent` + `goal` pair is ambiguous with dsh and must not be guessed.
+- **Dispatch:** inspect the live `subagent` schema. A declared `agents/` path does not prove role-profile discovery; when a Morning Star role is exposed, bind it through the live role field, otherwise use the host's generic subagent plus **C5b** prompt binding (`execute_as` front matter + `Use the drt skill and act as <role-id>.`). Detect with explicit `stepcode` identity or the StepCode-only `cron_create` / `create_goal` tools; a shape-only `subagent` + `goal` pair is ambiguous with dsh and must not be guessed.
 - **Runtime boundary:** StepCode plugin `entry` is record-only and the host has no file-style hooks. The manifest installs skills, commands, and MCP; it does **not** provide a runtime refusal channel. Keep engine enforcement advisory unless a separately installed StepCode extension supplies a verified gate, and never claim hard blocking from this manifest.
 - **MCP & plans:** restart after installing or removing the plugin, then check `/mcp`. Follow the shared Plan-mode bridge for `/plan`; host plan and `/goal` state remain UX projections, not Morning Star authority.
 
@@ -51,12 +51,12 @@ Per-host runtime traps, payloads, hooks, and delivery limits not inferable from 
 
 ## kimi
 
-- **Built-in `subagent_type` only:** `Agent` accepts `explore`, `plan`, and `coder` only (Morning Star role ids are invalid `subagent_type` values), so **C5b** prompt binding (`execute_as` front matter + `Act as <role-id>` + `mstar-roles` load list) is mandatory on every invoke.
+- **Built-in `subagent_type` only:** `Agent` accepts `explore`, `plan`, and `coder` only (Morning Star role ids are invalid `subagent_type` values), so **C5b** prompt binding (`execute_as` front matter + `Use the drt skill and act as <role-id>.`) is mandatory on every invoke.
 - **`AgentSwarm` & startup:** reserve `AgentSwarm` for homogeneous same-role slices only; issue `N` `Agent` calls for mixed-role waves such as QC tri-review. `sessionStart.skill: pm` auto-loads PM on new sessions (without promoting `drt`); commands invoke as `/morning-star-harness:<name>`.
 
 ## zcode
 
-- **Role subagents (`subagent_type`):** `agents/*.md` register in bare (`fullstack-dev`) and qualified (`morning-star-harness:fullstack-dev`) forms — **prefer the bare role id** (qualified forms can fall back to the default prompt, with `general-purpose` / `Explore` as fallback) and keep C5b prompt binding on every invoke because role shells are thin and ZCode's flat parser drops block scalars and nested permission maps.
+- **Role subagents (`subagent_type`):** `agents/*.md` register in bare (`fullstack-dev`) and qualified (`morning-star-harness:fullstack-dev`) forms — **prefer the bare role id** (qualified forms can fall back to the default prompt, with `general-purpose` / `Explore` as fallback) and keep C5b prompt binding (`execute_as` front matter + `Use the drt skill and act as <role-id>.`) on every invoke because role shells are thin and ZCode's flat parser drops block scalars and nested permission maps.
 - **Hooks & entry:** `hooks/hooks.json` (`SessionStart`, `PreToolUse` Bash / Write|Edit; opt-outs `MSTAR_BRANCH_GUARD=off` / `MSTAR_WRITE_GATE=off`) runs in **CLI sessions only** (not desktop). No `sessionStart.skill`; enter via `/morning-star-harness:pm` or `/skill:drt`.
 
 ## codex

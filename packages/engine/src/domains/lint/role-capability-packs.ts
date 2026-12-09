@@ -846,6 +846,27 @@ export function resolveRoleBinding(
   return { ok: true, roleId: distinct[0], source: "inferred" };
 }
 
+/** Map an Assignment's `Skill presets:` decision to the direct selector's
+ * preset: explicit none selects `none`; an ordinary leaf baseline (omitted or
+ * `standard`) selects `direct`; the lead's standard baseline stays `standard`
+ * and a direct unit refuses it. An unknown token refuses with the accepted
+ * values. */
+export function resolveAssignmentPreset(
+  roleId: string,
+  skillPresets: string | undefined,
+): { ok: true; preset: PresetDecision } | Refusal {
+  const token = skillPresets?.trim().toLowerCase() ?? "";
+  if (token === "none") return { ok: true, preset: "none" };
+  if (token === "standard" || token === "") {
+    return { ok: true, preset: roleId === LEAD_ROLE_ID ? "standard" : "direct" };
+  }
+  return refuse(
+    "roles.direct.preset.unknown",
+    `Assignment Skill presets "${skillPresets}" is not a recognized direct preset decision`,
+    'use Skill presets: none, standard, or omit it for the leaf direct baseline',
+  );
+}
+
 /** Ordered closure: identity-owned targets, then task-selected targets whose
  * observable trigger holds. `standard` is the lead/PM preset; `direct` is the
  * drt default and drops the lifecycle/role-hub startup targets in

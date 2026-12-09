@@ -27,13 +27,17 @@ function operativeLine(body: string, file: string): string {
 
 const NEGATION = /\b(?:do not|don't|never|avoid|instead of|not use|without)\b/i;
 
-function parseBinding(line: string): { skill: string; roleId: string | null } | null {
-  if (NEGATION.test(line)) return null;
-  const use = /\buse\s+(?:the\s+)?`?([a-z0-9-]+)`?\s+skill\b/i.exec(line);
-  if (use === null) return null;
-  const act = /\bact\s+as\s+`?([a-z0-9]+(?:-[a-z0-9]+)*)`?/i.exec(line);
-  if (act !== null && use.index > act.index) return null;
-  return { skill: use[1]!, roleId: act === null ? null : act[1]! };
+function parseDirective(body: string): { roleId: string | null } | null {
+  const text = body.trim();
+  if (!text.endsWith(".")) return null;
+  const sentence = text.slice(0, -1);
+  if (sentence.includes(".") || /["'`]/.test(sentence)) return null;
+  const tokens = sentence.toLowerCase().split(/\s+/);
+  if (tokens[0] !== "use" || tokens[1] !== "the" || tokens[2] !== "drt" || tokens[3] !== "skill") return null;
+  if (tokens.length === 4) return { roleId: null };
+  if (tokens.length !== 8 || tokens[4] !== "and" || tokens[5] !== "act" || tokens[6] !== "as") return null;
+  const roleId = tokens[7]!;
+  return CANONICAL_ROLE_IDS.includes(roleId) ? { roleId } : null;
 }
 
 function namedRoleIds(text: string): string[] {
@@ -65,13 +69,27 @@ function record(value: unknown, file: string): Record<string, unknown> {
 }
 
 describe("binding parser", () => {
-  test("requires a positive use-then-act directive", () => {
-    expect(parseBinding("Use the drt skill and act as code-reviewer.")).toEqual({ skill: "drt", roleId: "code-reviewer" });
-    expect(parseBinding("Use the drt skill.")).toEqual({ skill: "drt", roleId: null });
-    expect(parseBinding("Do not use drt or act as code-reviewer.")).toBeNull();
-    expect(parseBinding("Never use the drt skill and act as code-reviewer.")).toBeNull();
-    expect(parseBinding("Act as code-reviewer and use the drt skill.")).toBeNull();
-    expect(parseBinding("Use the mstar-sdd skill and act as code-reviewer.")?.skill).toBe("mstar-sdd");
+  test("accepts one complete affirmative directive", () => {
+    expect(parseDirective("Use the drt skill and act as code-reviewer.")).toEqual({ roleId: "code-reviewer" });
+    expect(parseDirective("Use the drt skill.")).toEqual({ roleId: null });
+  });
+
+  test("rejects wrappers, disjunction, conditionals, suffixes and extra directives", () => {
+    for (const rejected of [
+      "Use the drt skill or act as architect.",
+      "Use the drt skill and act as code-reviewer. Use the pm skill.",
+      'Example: "Use the drt skill and act as code-reviewer."',
+      "Use the drt skill and act as code-reviewer, then act as unknown-role.",
+      "If the request is UI work, use the drt skill and act as code-reviewer.",
+      "Do not use the drt skill and act as code-reviewer.",
+      "Act as code-reviewer and use the drt skill.",
+      "Use the mstar-sdd skill and act as code-reviewer.",
+      "Use the drt skill and act as qa-engineer.",
+      "Use the drt skill and act as code-reviewer",
+      "He said: Use the drt skill and act as code-reviewer.",
+    ]) {
+      expect(parseDirective(rejected)).toBeNull();
+    }
   });
 });
 
@@ -92,7 +110,7 @@ describe("canonical root leaf shells", () => {
       expect(String(frontmatter.description).trim()).not.toBe("");
       expect(record(record(frontmatter.permission, roleId).task, roleId)["*"]).toBe("deny");
       const line = operativeLine(body, roleId);
-      expect(parseBinding(line)).toEqual({ skill: "drt", roleId });
+      expect(parseDirective(line)).toEqual({ roleId });
       expect(namedRoleIds(line)).toEqual([roleId]);
       expect(line).not.toMatch(ROUTING_PROCEDURE);
     });
@@ -114,7 +132,7 @@ describe("Codex custom agent definitions", () => {
       expect(String(parsed.description).trim()).not.toBe("");
       const instructions = String(parsed.developer_instructions);
       const line = operativeLine(instructions, file);
-      expect(parseBinding(line)).toEqual({ skill: "drt", roleId });
+      expect(parseDirective(line)).toEqual({ roleId });
       expect(namedRoleIds(line)).toEqual([roleId]);
       expect(line).not.toMatch(ROUTING_PROCEDURE);
     });
@@ -138,7 +156,7 @@ describe("Antigravity custom agent definitions", () => {
       const tools = frontmatter.tools;
       if (!Array.isArray(tools) || tools.length === 0) throw new Error(`${roleId}: explicit tools declaration missing`);
       const line = operativeLine(body, roleId);
-      expect(parseBinding(line)).toEqual({ skill: "drt", roleId });
+      expect(parseDirective(line)).toEqual({ roleId });
       expect(namedRoleIds(line)).toEqual([roleId]);
       expect(line).not.toMatch(ROUTING_PROCEDURE);
     });
@@ -160,7 +178,7 @@ describe("OpenCode primary direct overlays", () => {
       expect(frontmatter.tools).toEqual({ write: true, edit: true, bash: true });
       expect(record(frontmatter.permission, file).task).toEqual({ "*": "deny" });
       const line = operativeLine(body, file);
-      expect(parseBinding(line)).toEqual({ skill: "drt", roleId: null });
+      expect(parseDirective(line)).toEqual({ roleId: null });
       expect(namedRoleIds(line)).toEqual([]);
       expect(line).not.toMatch(ROUTING_PROCEDURE);
     });
@@ -196,6 +214,11 @@ const MIRRORS = [
   "packages/opencode-v2/harness-agents",
 ] as const;
 
+function generatedFailure(mirror: string, packageName: string, error: unknown): never {
+  const detail = error instanceof Error ? error.message : String(error);
+  throw new Error(`${mirror} generated output is partial or stale — run bun run --cwd packages/${packageName} bundle-assets. ${detail}`);
+}
+
 describe("generated host mirrors", () => {
   for (const mirror of MIRRORS) {
     const packageName = mirror.split("/")[1]!;
@@ -209,39 +232,51 @@ describe("generated host mirrors", () => {
     });
 
     test(`${mirror}: exposes every canonical role id`, () => {
-      expect(stems(mirror, ".md")).toEqual(expected);
+      try {
+        expect(stems(mirror, ".md")).toEqual(expected);
+      } catch (error) {
+        generatedFailure(mirror, packageName, error);
+      }
     });
 
     for (const roleId of LEAF_ROLE_IDS) {
       test(`${mirror}: ${roleId} keeps its binding, mode and permissions`, () => {
-        const canonical = readShell(`agents/${roleId}.md`);
-        const published = readShell(`${mirror}/${roleId}.md`);
-        expect(published.frontmatter).toEqual(canonical.frontmatter);
-        const line = operativeLine(published.body, `${mirror}/${roleId}.md`);
-        expect(parseBinding(line)).toEqual({ skill: "drt", roleId });
-        expect(namedRoleIds(line)).toEqual([roleId]);
-        expect(line).not.toMatch(ROUTING_PROCEDURE);
+        try {
+          const canonical = readShell(`agents/${roleId}.md`);
+          const published = readShell(`${mirror}/${roleId}.md`);
+          expect(published.frontmatter).toEqual(canonical.frontmatter);
+          const line = operativeLine(published.body, `${mirror}/${roleId}.md`);
+          expect(parseDirective(line)).toEqual({ roleId });
+          expect(namedRoleIds(line)).toEqual([roleId]);
+          expect(line).not.toMatch(ROUTING_PROCEDURE);
+        } catch (error) {
+          generatedFailure(mirror, packageName, error);
+        }
       });
     }
 
     if (mirror.startsWith("packages/opencode")) {
       test(`${mirror}: carries positive primary overlays`, () => {
-        const direct = readShell(`${mirror}/drt.md`);
-        expect(direct.frontmatter).toEqual(readShell(DIRECT_OVERLAYS[0]).frontmatter);
-        const directLine = operativeLine(direct.body, `${mirror}/drt.md`);
-        expect(parseBinding(directLine)).toEqual({ skill: "drt", roleId: null });
-        expect(namedRoleIds(directLine)).toEqual([]);
-        expect(directLine).not.toMatch(ROUTING_PROCEDURE);
+        try {
+          const direct = readShell(`${mirror}/drt.md`);
+          expect(direct.frontmatter).toEqual(readShell(DIRECT_OVERLAYS[0]).frontmatter);
+          const directLine = operativeLine(direct.body, `${mirror}/drt.md`);
+          expect(parseDirective(directLine)).toEqual({ roleId: null });
+          expect(namedRoleIds(directLine)).toEqual([]);
+          expect(directLine).not.toMatch(ROUTING_PROCEDURE);
 
-        const lead = readShell(`${mirror}/project-manager.md`);
-        expect(lead.frontmatter).toEqual(readShell(LEAD_OVERLAYS[0]).frontmatter);
-        expect(lead.frontmatter.name).toBe(LEAD_ROLE_ID);
-        expect(lead.frontmatter.mode).toBe("primary");
-        expect(record(lead.frontmatter.permission, "project-manager").task).toEqual({ "*": "allow" });
-        expect(namedLeadIdentity(lead.body)).toBe(LEAD_ROLE_ID);
-        expect(namedRoleIds(lead.body)).toEqual([LEAD_ROLE_ID]);
-        expect(lead.body).toMatch(/\bmstar-roles\b/);
-        expect(lead.body).not.toMatch(NEGATION);
+          const lead = readShell(`${mirror}/project-manager.md`);
+          expect(lead.frontmatter).toEqual(readShell(LEAD_OVERLAYS[0]).frontmatter);
+          expect(lead.frontmatter.name).toBe(LEAD_ROLE_ID);
+          expect(lead.frontmatter.mode).toBe("primary");
+          expect(record(lead.frontmatter.permission, "project-manager").task).toEqual({ "*": "allow" });
+          expect(namedLeadIdentity(lead.body)).toBe(LEAD_ROLE_ID);
+          expect(namedRoleIds(lead.body)).toEqual([LEAD_ROLE_ID]);
+          expect(lead.body).toMatch(/\bmstar-roles\b/);
+          expect(lead.body).not.toMatch(NEGATION);
+        } catch (error) {
+          generatedFailure(mirror, packageName, error);
+        }
       });
     }
   }

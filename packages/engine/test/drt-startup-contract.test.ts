@@ -17,6 +17,7 @@ import {
   DIRECT_STARTUP_EXCLUSIONS,
   ROLE_CAPABILITY_DECLARATIONS,
   resolveDirectRequest,
+  resolveAssignmentPreset,
   resolveRoleBinding,
   runBoundedUnit,
   selectCapabilityClosure,
@@ -28,6 +29,7 @@ import {
   type SelectedCapability,
 } from "../src/domains/lint/role-capability-packs.js";
 import { LEAD_ROLE_ID, ROLE_MAPPING, SHARED_FAMILIES } from "../src/domains/lint/role-inventory.js";
+import { extractFrontmatterAndBody, parseSimpleFrontmatter } from "../src/kernel/document-frontmatter.js";
 
 const ROOT = resolve(import.meta.dir, "../../..");
 const SKILLS_ROOT = join(ROOT, "skills");
@@ -96,7 +98,7 @@ describe("thin direct protocol", () => {
     const protocol = section(DR_T, "## Direct protocol");
     expect(protocol).toContain("capability declarations");
     expect(protocol).toContain("validate");
-    expect(protocol).toContain("drops the lifecycle startup targets");
+    expect(protocol).toContain("drops `mstar-harness-core`");
     for (const excluded of Object.keys(DIRECT_STARTUP_EXCLUSIONS)) {
       expect(protocol).not.toContain(`→ ${excluded}`);
     }
@@ -315,13 +317,45 @@ describe("dispatched review context", () => {
     }
   });
 
-  test("the protocol documents dispatched seats while direct stays the default", () => {
-    const protocol = section(DR_T, "## Direct protocol");
-    expect(protocol).toContain("dispatched context");
-    expect(protocol).toContain("PM Assignment");
-    expect(protocol).toContain("`direct` preset");
-    expect(section(DR_T, "## Entry")).toContain("QC tri ownership");
-    expect(DR_T).not.toContain("is not a direct request");
+  function assignmentFacts(roleId: string, skillPresets?: string): { roleId: string; skillPresets?: string } {
+    const presetLine = skillPresets === undefined ? "" : `skill_presets: ${skillPresets}\n`;
+    const raw = `---\nexecute_as: ${roleId}\ndelegation: forbidden\ntask_category: logic\n${presetLine}---\n\nAssignment body\n`;
+    const parsed = parseSimpleFrontmatter(extractFrontmatterAndBody(raw).frontmatter);
+    const executeAs = parsed.execute_as;
+    if (typeof executeAs !== "string") throw new Error("Assignment fixture lost execute_as");
+    return typeof parsed.skill_presets === "string"
+      ? { roleId: executeAs, skillPresets: parsed.skill_presets }
+      : { roleId: executeAs };
+  }
+
+  test("an Assignment's Skill presets maps to the selector decision", () => {
+    for (const [field, expected] of [["none", "none"], ["standard", "direct"], [undefined, "direct"]] as const) {
+      const facts = assignmentFacts("fullstack-dev", field);
+      const mapped = resolveAssignmentPreset(facts.roleId, facts.skillPresets);
+      expect(mapped).toEqual({ ok: true, preset: expected });
+      const loaded = targets(closure(facts.roleId, [], expected));
+      expect(loaded).toContain("references/fullstack-dev-shared.md");
+      expect(loaded).toContain("references/_shared/leaf-executor-core.md");
+      for (const excluded of Object.keys(DIRECT_STARTUP_EXCLUSIONS)) expect(loaded).not.toContain(excluded);
+      if (expected === "none") {
+        expect(loaded).not.toContain("mstar-coding-behavior");
+        expect(loaded).not.toContain("mstar-conventions");
+      } else {
+        expect(loaded).toContain("mstar-coding-behavior");
+        expect(loaded).toContain("mstar-conventions");
+      }
+    }
+  });
+
+  test("the PM baseline stays lead-only and an unknown Assignment token refuses", () => {
+    const lead = assignmentFacts(LEAD_ROLE_ID, "standard");
+    expect(resolveAssignmentPreset(lead.roleId, lead.skillPresets)).toEqual({ ok: true, preset: "standard" });
+    const leaf = assignmentFacts("fullstack-dev", "none");
+    const unknown = resolveAssignmentPreset(leaf.roleId, "everything");
+    expect(unknown.ok).toBe(false);
+    if (unknown.ok) return;
+    expect(unknown.refusal.code).toBe("roles.direct.preset.unknown");
+    expect(unknown.refusal.fix).toContain("none");
   });
 });
 
