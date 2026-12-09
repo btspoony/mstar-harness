@@ -5,7 +5,7 @@ description: "Use when aligning work to an existing baseline (prototype, design 
 
 ## Load Order
 
-Read `mstar-harness-core` first. Design-contract authority → `mstar-design-md`; load only the action-specific prerequisites below.
+Read `mstar-harness-core` first on `lead`/`standard` startup; a `direct` unit takes Mode/Authority/Evidence from `drt` § Direct protocol. Design-contract authority → `mstar-design-md`; load only the action-specific prerequisites below.
 
 | Also Read | When |
 |-----------|------|

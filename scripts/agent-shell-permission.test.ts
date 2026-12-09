@@ -47,6 +47,18 @@ describe("QC seat shell permission parity", () => {
     for (const permission of rest) expect(permission).toEqual(first);
   });
 
+  test("L2/QC bash allowlists admit only the Assignment selector for mstar", () => {
+    for (const file of [...QC_SHELLS, SUPERSET_SHELL]) {
+      const permission = permissionOf(ROOT, file);
+      const bash = permission.bash as Record<string, string>;
+      expect(bash["*"]).toBe("deny");
+      expect(bash["mstar roles direct*"]).toBe("allow");
+      for (const forbidden of ["mstar*", "mstar-harness*", "mstar roles validate*", "mstar plan*", "mstar issue*", "mstar workflow*"]) {
+        expect(bash[forbidden]).toBeUndefined();
+      }
+    }
+  });
+
   test("every QC permission key path is present in code-reviewer with the same value", () => {
     const qc = flattenPermission(permissionOf(ROOT, QC_SHELLS[0]));
     const superset = flattenPermission(permissionOf(ROOT, SUPERSET_SHELL));

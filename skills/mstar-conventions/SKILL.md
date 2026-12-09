@@ -5,7 +5,7 @@ description: harness 路径约定：`{HARNESS_DIR}`/`{PLAN_DIR}`/`{SDD_DIR}`/`{A
 
 ## Load order（必读顺序）
 
-Read `mstar-harness-core` first. Optional by action: `mstar-artifacts`, `mstar-project-governance`, `mstar-branch-worktree`, `mstar-review-qc`, `mstar-sdd`.
+Read `mstar-harness-core` first on `lead`/`standard` startup; a `direct` unit loads this skill from the selected closure and takes Mode/Authority/Evidence from `drt` § Direct protocol. Optional by action: `mstar-artifacts`, `mstar-project-governance`, `mstar-branch-worktree`, `mstar-review-qc`, `mstar-sdd`.
 
 ## Workflow
 

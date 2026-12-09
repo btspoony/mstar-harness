@@ -17,11 +17,18 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
+  CAPABILITY_PRESET_RULES,
   CAPABILITY_TRIGGER_FACTS,
+  DIRECT_REQUEST_KINDS,
+  DIRECT_STARTUP_EXCLUSIONS,
   ROLE_CAPABILITY_DECLARATIONS,
+  ROLE_OWNED_PREFIX,
+  TRIGGER_IMPLICATIONS,
+  resolveDirectRequest,
   resolveRoleBinding,
   runBoundedUnit,
   selectCapabilityClosure,
+  validateCapabilityAsset,
   validateCapabilityDeclarations,
   validateClosure,
   type BoundedUnitRequest,
@@ -145,6 +152,56 @@ describe("canonical inventory and declarations", () => {
       skillsRoot: SKILLS_ROOT,
     });
     expect(refusalCodes(result)).toEqual([]);
+  });
+
+  test("the shipped capability asset matches the engine source of truth", () => {
+    const asset = JSON.parse(
+      readFileSync(join(ROLES_DIR, "references", "capability-declarations.json"), "utf8"),
+    ) as {
+      declarations: CapabilityDeclaration[];
+      triggers: Record<string, string>;
+      requestKinds: Record<string, unknown>;
+      directExclusions: string[];
+      presetRules: unknown;
+      roleOwnedPrefix: string;
+      triggerImplications: unknown;
+    };
+    expect(asset.declarations).toEqual(ROLE_CAPABILITY_DECLARATIONS);
+    expect(asset.triggers).toEqual(CAPABILITY_TRIGGER_FACTS);
+    expect(asset.requestKinds).toEqual(DIRECT_REQUEST_KINDS);
+    expect(asset.directExclusions).toEqual(Object.keys(DIRECT_STARTUP_EXCLUSIONS));
+    expect(asset.presetRules).toEqual(CAPABILITY_PRESET_RULES);
+    expect(asset.roleOwnedPrefix).toBe(ROLE_OWNED_PREFIX);
+    expect(asset.triggerImplications).toEqual(TRIGGER_IMPLICATIONS);
+  });
+
+  test("asset comparison ignores object key order but keeps array order", () => {
+    const asset = JSON.parse(
+      readFileSync(join(ROLES_DIR, "references", "capability-declarations.json"), "utf8"),
+    ) as Record<string, unknown> & {
+      declarations: unknown[];
+      triggerImplications: Record<string, unknown>;
+    };
+    const reordered = {
+      ...asset,
+      triggerImplications: Object.fromEntries(Object.entries(asset.triggerImplications).reverse()),
+    };
+    expect(refusalCodes(validateCapabilityAsset(reordered, { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT }))).toEqual([]);
+
+    const reorderedArray = { ...asset, declarations: [...asset.declarations].reverse() };
+    expect(
+      refusalCodes(validateCapabilityAsset(reorderedArray, { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT })),
+    ).toContain("roles.capability.asset.stale");
+  });
+
+  test("inherited names are not accepted as trigger or request-kind facts", () => {
+    const trigger = resolveDirectRequest("code-reviewer", [], ["toString"]);
+    expect(trigger.ok).toBe(false);
+    if (!trigger.ok) expect(trigger.refusal.code).toBe("roles.direct.trigger.unknown");
+
+    const kind = resolveDirectRequest(undefined, ["constructor"]);
+    expect(kind.ok).toBe(false);
+    if (!kind.ok) expect(kind.refusal.code).toBe("roles.direct.requestKind.unknown");
   });
 
   test("every task-selected declaration names a documented observable trigger", () => {
@@ -276,12 +333,15 @@ describe("canonical inventory and declarations", () => {
     expect(implicit).toContain("mstar-harness-core");
     expect(implicit).toContain("mstar-dispatch-gates");
     expect(implicit).toContain("mstar-host");
-    expect(implicit).toContain("mstar-phase-gates");
+    expect(implicit).not.toContain("mstar-phase-gates");
     expect(implicit).toContain("mstar-doc-corpus");
     expect(implicit).not.toContain("mstar-branch-worktree");
 
     const explicit = selectedClosure("architect", [], "standard").map((row) => row.target);
     expect(explicit).toEqual(implicit);
+
+    const gated = selectedClosure("architect", ["phase-gate"]).map((row) => row.target);
+    expect(gated).toContain("mstar-phase-gates");
 
     const none = selectedClosure("architect", [], "none").map((row) => row.target);
     expect(none).not.toContain("mstar-harness-core");
@@ -355,12 +415,14 @@ describe("canonical inventory and declarations", () => {
       "fullstack-dev",
       "fullstack-dev-2",
       "frontend-dev",
+      "ops-engineer",
     ] as const;
     for (const roleId of proposing) {
       expect(selectedClosure(roleId, []).map((row) => row.target)).not.toContain("mstar-solution-options");
 
       const advice = selectedClosure(roleId, ["owner-choice"]);
       expect(advice.map((row) => row.target)).toContain("mstar-solution-options");
+      expect(advice.map((row) => row.target)).not.toContain("mstar-phase-gates");
       expect(
         refusalCodes(validateClosure(roleId, advice, { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT })),
       ).toEqual([]);
@@ -938,6 +1000,95 @@ describe("validateClosure", () => {
     const result = validateClosure("architect-2", []);
     expect(refusalCodes(result)).toContain("roles.capability.role.unknown");
   });
+
+  test("a selected unchaptered identity must be a readable regular document", () => {
+    withFixture(({ rolesDir, skillsRoot }) => {
+      const identityFile = join(rolesDir, CODE_REVIEWER_REFERENCE);
+      rmSync(identityFile);
+      mkdirSync(identityFile);
+      const result = validateClosure("code-reviewer", [identityEntry], {
+        rolesDir,
+        skillsRoot,
+        declarations: declaredFixture(),
+      });
+      expect(refusalCodes(result)).toContain("roles.closure.target.unreadable");
+    });
+  });
+
+  test("a chapter heading inside a fence or another heading does not match", () => {
+    withFixture(({ rolesDir, skillsRoot }) => {
+      writeFileSync(
+        join(skillsRoot, "fixture-skill", "SKILL.md"),
+        "# Fixture skill\n\n```md\n## Evidence keep/delete rule\n```\n\n## Evidence keep/delete rule extension\n",
+      );
+      const result = validateClosure("code-reviewer", [identityEntry, chapterEntry], {
+        rolesDir,
+        skillsRoot,
+        declarations: declaredFixture(),
+      });
+      expect(refusalCodes(result)).toContain("roles.closure.chapter.missing");
+    });
+  });
+
+  test("nested and mixed fence markers never expose an inner heading", () => {
+    withFixture(({ rolesDir, skillsRoot }) => {
+      const skill = join(skillsRoot, "fixture-skill", "SKILL.md");
+      const check = (text: string): string[] => {
+        writeFileSync(skill, text);
+        return refusalCodes(
+          validateClosure("code-reviewer", [identityEntry, chapterEntry], {
+            rolesDir,
+            skillsRoot,
+            declarations: declaredFixture(),
+          }),
+        );
+      };
+      expect(
+        check("# Fixture\n\n````md\n```md\n## Evidence keep/delete rule\n```\n````\n"),
+      ).toContain("roles.closure.chapter.missing");
+      expect(
+        check("# Fixture\n\n~~~md\n```md\n## Evidence keep/delete rule\n```\n~~~\n"),
+      ).toContain("roles.closure.chapter.missing");
+      expect(
+        check("# Fixture\n\n````md\n```md\nbody\n```\n## Evidence keep/delete rule\n````\n"),
+      ).toContain("roles.closure.chapter.missing");
+      expect(check("# Fixture\n\n````md\nbody\n````\n\n## Evidence keep/delete rule\n")).toEqual([]);
+    });
+  });
+
+  test("only one trailing parenthesized qualifier is accepted", () => {
+    withFixture(({ rolesDir, skillsRoot }) => {
+      const skill = join(skillsRoot, "fixture-skill", "SKILL.md");
+      const check = (heading: string): string[] => {
+        writeFileSync(skill, `# Fixture\n\n## ${heading}\n`);
+        return refusalCodes(
+          validateClosure("code-reviewer", [identityEntry, chapterEntry], {
+            rolesDir,
+            skillsRoot,
+            declarations: declaredFixture(),
+          }),
+        );
+      };
+      expect(check("Evidence keep/delete rule (archived)")).toEqual([]);
+      expect(check("Evidence keep/delete rule (archived) alternatives")).toContain("roles.closure.chapter.missing");
+      expect(check("Evidence keep/delete rule: archived")).toContain("roles.closure.chapter.missing");
+    });
+  });
+
+  test("an unselected missing declaration does not fail a selected closure", () => {
+    withFixture(({ rolesDir, skillsRoot }) => {
+      rmSync(join(rolesDir, "references", "other.md"));
+      const result = validateClosure("code-reviewer", [identityEntry, fullSkillEntry], {
+        rolesDir,
+        skillsRoot,
+        declarations: declaredFixture(),
+      });
+      expect(refusalCodes(result)).toEqual([]);
+
+      const corpus = validateCapabilityDeclarations(declaredFixture(), { rolesDir, skillsRoot });
+      expect(refusalCodes(corpus)).toContain("roles.capability.target.unknown");
+    });
+  });
 });
 
 describe("runBoundedUnit", () => {
@@ -946,7 +1097,7 @@ describe("runBoundedUnit", () => {
       const result = runBoundedUnit(
         "code-reviewer",
         [identityEntry, fullSkillEntry, chapterEntry],
-        { mode: "verification", taskFacts: { triggers: ["cli", "sdd"] }, presetDecision: "standard" },
+        { mode: "verification", taskFacts: { triggers: ["cli", "sdd"] }, presetDecision: "direct" },
         { rolesDir, skillsRoot, declarations: declaredFixture() },
       );
       expect(result.ok).toBe(true);
@@ -964,7 +1115,7 @@ describe("runBoundedUnit", () => {
         const result = runBoundedUnit(
           "code-reviewer",
           [identityEntry],
-          { mode: "writable", intent, taskFacts: {}, presetDecision: "standard" },
+          { mode: "writable", intent, taskFacts: {}, presetDecision: "direct" },
           options,
         );
         expect(result.ok).toBe(false);
@@ -976,7 +1127,7 @@ describe("runBoundedUnit", () => {
       const iteration = runBoundedUnit(
         "code-reviewer",
         [identityEntry],
-        { mode: "writable", intent: "iteration", taskFacts: {}, presetDecision: "standard" },
+        { mode: "writable", intent: "iteration", taskFacts: {}, presetDecision: "direct" },
         options,
       );
       expect(iteration.ok).toBe(false);
@@ -989,7 +1140,7 @@ describe("runBoundedUnit", () => {
     const result = runBoundedUnit("code-reviewer", [identityEntry], {
       mode: "admin" as "writable",
       taskFacts: {},
-      presetDecision: "standard",
+      presetDecision: "direct",
     });
     expect(result.ok).toBe(false);
     if (result.ok) return;
@@ -1028,7 +1179,7 @@ describe("runBoundedUnit", () => {
         const result = runBoundedUnit(
           "code-reviewer",
           closure,
-          { mode: "writable", taskFacts: {}, presetDecision: "standard" },
+          { mode: "writable", taskFacts: {}, presetDecision: "direct" },
           options,
         );
         expect(result.ok).toBe(false);
@@ -1042,7 +1193,7 @@ describe("runBoundedUnit", () => {
     const result = runBoundedUnit(
       "code-reviewer",
       [identityEntry, chapterEntry],
-      { mode: "verification", taskFacts: { triggers: ["sdd"] }, presetDecision: "standard" },
+      { mode: "verification", taskFacts: { triggers: ["sdd"] }, presetDecision: "direct" },
       { declarations: declaredFixture() },
     );
     expect(result.ok).toBe(false);
@@ -1053,35 +1204,39 @@ describe("runBoundedUnit", () => {
   test("task-selected entries cannot bypass trigger and preset selection", () => {
     withFixture(({ rolesDir, skillsRoot }) => {
       const options = { rolesDir, skillsRoot, declarations: declaredFixture() };
-      const bypasses: Array<{ request: BoundedUnitRequest; closure: SelectedCapability[] }> = [
+      const bypasses: Array<{ request: BoundedUnitRequest; closure: SelectedCapability[]; code: string }> = [
         {
           request: { mode: "writable", taskFacts: {}, presetDecision: "standard" },
           closure: [identityEntry, fullSkillEntry],
+          code: "roles.direct.preset.lead-only",
         },
         {
           request: { mode: "writable", taskFacts: {}, presetDecision: "none" },
           closure: [identityEntry, fullSkillEntry],
+          code: "roles.direct.closure.unselected",
         },
         {
           request: { mode: "writable", taskFacts: { triggers: ["cli"] }, presetDecision: "none" },
           closure: [identityEntry, fullSkillEntry],
+          code: "roles.direct.closure.unselected",
         },
         {
-          request: { mode: "writable", taskFacts: { triggers: ["ui"] }, presetDecision: "standard" },
+          request: { mode: "writable", taskFacts: { triggers: ["ui"] }, presetDecision: "direct" },
           closure: [identityEntry, fullSkillEntry],
+          code: "roles.direct.closure.unselected",
         },
       ];
-      for (const { request, closure } of bypasses) {
+      for (const { request, closure, code } of bypasses) {
         const result = runBoundedUnit("code-reviewer", closure, request, options);
         expect(result.ok).toBe(false);
         if (result.ok) continue;
-        expect(result.refusal.code).toBe("roles.direct.closure.unselected");
+        expect(result.refusal.code).toBe(code);
       }
 
       const omitted = runBoundedUnit(
         "code-reviewer",
         [identityEntry],
-        { mode: "writable", taskFacts: { triggers: ["cli"] }, presetDecision: "standard" },
+        { mode: "writable", taskFacts: { triggers: ["cli"] }, presetDecision: "direct" },
         options,
       );
       expect(omitted.ok).toBe(false);
@@ -1091,16 +1246,43 @@ describe("runBoundedUnit", () => {
       const permitted = runBoundedUnit(
         "code-reviewer",
         [identityEntry, fullSkillEntry],
-        { mode: "writable", taskFacts: { triggers: ["cli"] }, presetDecision: "standard" },
+        { mode: "writable", taskFacts: { triggers: ["cli"] }, presetDecision: "direct" },
         options,
       );
       expect(permitted.ok).toBe(true);
     });
   });
 
+  test("unknown, misspelled and inherited presets refuse before any rule lookup", () => {
+    for (const preset of ["toString", "constructor", "standerd", ""]) {
+      let selected: ReturnType<typeof selectCapabilityClosure> | undefined;
+      expect(() => {
+        selected = selectCapabilityClosure("code-reviewer", {}, preset as "direct");
+      }).not.toThrow();
+      expect(selected?.ok).toBe(false);
+      if (selected !== undefined && !selected.ok) {
+        expect(selected.refusal.code).toBe("roles.direct.preset.unknown");
+      }
+
+      let bounded: ReturnType<typeof runBoundedUnit> | undefined;
+      expect(() => {
+        bounded = runBoundedUnit(
+          "code-reviewer",
+          [identityEntry],
+          { mode: "read-only", taskFacts: {}, presetDecision: preset as "direct" },
+          { declarations: declaredFixture() },
+        );
+      }).not.toThrow();
+      expect(bounded?.ok).toBe(false);
+      if (bounded !== undefined && !bounded.ok) {
+        expect(bounded.refusal.code).toBe("roles.direct.preset.unknown");
+      }
+    }
+  });
+
   test("unknown, typo and inherited triggers refuse before selection", () => {
     for (const trigger of ["typo", "toString", "constructor"]) {
-      const result = selectCapabilityClosure("code-reviewer", { triggers: [trigger] }, "standard");
+      const result = selectCapabilityClosure("code-reviewer", { triggers: [trigger] }, "direct");
       expect(result.ok).toBe(false);
       if (!result.ok) expect(result.refusal.code).toBe("roles.direct.trigger.unknown");
     }
@@ -1112,14 +1294,9 @@ describe("runBoundedUnit", () => {
       const request = {
         mode: "verification" as const,
         taskFacts: { triggers: ["cli", "sdd"] },
-        presetDecision: "standard" as const,
+        presetDecision: "direct" as const,
       };
-      const selected = selectCapabilityClosure(
-        "code-reviewer",
-        request.taskFacts,
-        request.presetDecision,
-        declaredFixture(),
-      );
+      const selected = selectCapabilityClosure("code-reviewer", request.taskFacts, request.presetDecision, declaredFixture());
       expect(selected.ok).toBe(true);
       if (!selected.ok) return;
 
@@ -1136,6 +1313,28 @@ describe("runBoundedUnit", () => {
       const canonical = runBoundedUnit("code-reviewer", selected.closure, request, options);
       expect(canonical.ok).toBe(true);
       if (canonical.ok) expect(canonical.exit.closure).toEqual(selected.closure);
+    });
+  });
+
+  test("the lead role and the standard preset are refused at the direct runner", () => {
+    withFixture(({ rolesDir, skillsRoot }) => {
+      const lead = runBoundedUnit(
+        LEAD_ROLE_ID,
+        [{ role_id: LEAD_ROLE_ID, load_class: "identity-owned", target: `references/${LEAD_ROLE_ID}.md` }],
+        { mode: "read-only", taskFacts: {}, presetDecision: "direct" },
+        { rolesDir, skillsRoot },
+      );
+      expect(lead.ok).toBe(false);
+      if (!lead.ok) expect(lead.refusal.code).toBe("roles.direct.lead-role");
+
+      const standard = runBoundedUnit(
+        "code-reviewer",
+        [identityEntry],
+        { mode: "read-only", taskFacts: {}, presetDecision: "standard" },
+        { rolesDir, skillsRoot, declarations: declaredFixture() },
+      );
+      expect(standard.ok).toBe(false);
+      if (!standard.ok) expect(standard.refusal.code).toBe("roles.direct.preset.lead-only");
     });
   });
 });

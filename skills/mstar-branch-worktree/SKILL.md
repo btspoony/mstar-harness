@@ -5,7 +5,7 @@ description: Branch authorization, control/delivery/source checkout isolation, L
 
 ## Load order（必读顺序）
 
-Read `mstar-harness-core` first. Spec naming → `mstar-conventions`; L1/L2 isolation and cleanup → the sections below.
+Read `mstar-harness-core` first on `lead`/`standard` startup; a `direct` unit loads this skill from the selected closure and takes Mode/Authority/Evidence from `drt` § Direct protocol. Spec naming → `mstar-conventions`; L1/L2 isolation and cleanup → the sections below.
 
 ## Scope（摘要）
 

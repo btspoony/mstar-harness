@@ -9,7 +9,7 @@ input: "[path|subsystem] [dry-run] [rounds N]"
 
 - Work mode: `direct · writable`
 - View: `fullstack-dev`
-- Boot: `drt` → `mstar-harness-core` → `references/entry-contract.md` → `mstar-roles` → `references/fullstack-dev-shared.md` → `mstar-coding-behavior`
+- Boot: `drt` direct protocol (preset `direct`) → bind `fullstack-dev` with `repo-write` → `mstar-coding-behavior` command entry; no lifecycle core, role hub or host reference.
 - Exit: AC evidence report
 
 Procedure → skill `mstar-coding-behavior` → `command-entries/codebase-arch-governance`; fallback: read `skills/mstar-coding-behavior/references/command-entries/codebase-arch-governance.md` from the installed plugin/repo.
