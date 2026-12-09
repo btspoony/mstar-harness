@@ -27,7 +27,7 @@ import { Context, Service, type Fiber } from '@deepseek-ai/cordis'
 import { load as parseYaml } from 'js-yaml'
 import { createScope } from '@deepseek-ai/dsh-scope'
 import type { PromptContext, PromptSection } from '@deepseek-ai/dsh-system-prompt'
-import { SessionId, SessionSeq, type Session } from '@deepseek-ai/dsh-session'
+import { SESSION_FORMAT_VERSION, SessionId, SessionSeq, type Session } from '@deepseek-ai/dsh-session'
 import { MessageId, type ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import {
@@ -768,7 +768,13 @@ export function seededSession(id: SessionId, prompt: string): Session {
   // see docs/knowledge/architecture-patterns/dsh-corridor-upgrade-adaptation-seams.md.
   return withSessionView({
     id,
-    header: { id, cwd: process.cwd() },
+    header: {
+      version: SESSION_FORMAT_VERSION,
+      id,
+      createdAt: 1_700_000_000_000,
+      cwd: process.cwd(),
+      isSeeded: false,
+    },
     log: [event],
     seq: 1,
     eventAt: (seq: SessionSeq) => (seq === SessionSeq(0) ? event : undefined),

@@ -7,7 +7,7 @@ description: "Use when asked to mirror this repository's local issues to Linear,
 
 ## Load Order
 
-Read `mstar-harness-core` first. This skill requires the host's Linear MCP tools; a list showing only `mcp__linear__load_tools` is connected but unloaded — load them first. Missing connector → Decision Rules / `references/linear-mcp.md`.
+Read `mstar-harness-core` first. This skill requires the host's Linear MCP tools; when the live tool list exposes none, configure the host's Linear connector first. Missing connector → Decision Rules / `references/linear-mcp.md`.
 
 ## Workflow
 
