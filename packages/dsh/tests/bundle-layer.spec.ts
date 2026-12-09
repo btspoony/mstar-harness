@@ -67,9 +67,9 @@ function bundleRows(): EntryRow[] {
   const patches = loadBundlePatch()
   expect(patches).toHaveLength(1)
   const rows = patches[0]?.insert
-  // Two mounts by default plus the disabled Linear provider row. A scoped or
-  // per-agent mount would still show up here as an unexpected id.
-  expect(rows?.map((entry) => entry.id)).toEqual(['mstar', 'mstar-mcp', 'linear-mcp'])
+  // Exactly the two mstar mounts. Linear is the host's native connector now,
+  // never a bundle row: a second `linear` server would collide with it.
+  expect(rows?.map((entry) => entry.id)).toEqual(['mstar', 'mstar-mcp'])
   return rows!
 }
 
@@ -115,29 +115,18 @@ describe('profile bundle layer (Task 4)', () => {
     expect(args[2]).toBe('mcp')
   })
 
-  it('ships exactly one ENABLED MCP row: the shared mstar-mcp channel, plus disabled provider rows', () => {
+  it('ships exactly one MCP row — the shared mstar-mcp channel — and no mstar-owned Linear row', () => {
     const pkg = JSON.parse(readFileSync(join(PKG_DIR, 'package.json'), 'utf8'))
-    // The shared `mstar-mcp` row is the whole mstar MCP channel. A second
-    // ENABLED row naming the client — a scoped/per-agent mount — would mean two
-    // channels; a disabled provider row (Linear) carries the provider's tools,
-    // never mstar's, and must stay disabled because only an operator can hold
-    // the credential it needs.
+    // The shared `mstar-mcp` row is the whole mstar MCP channel. Linear is the
+    // host's native `@deepseek-ai/dsh-linear` connector: the bundle must not
+    // declare a second `linear` server (the MCP manager refuses a duplicate
+    // name) and carries no Linear credential of its own.
     const mcpRows = bundleRows().filter((entry) => JSON.stringify(entry).includes('@deepseek-ai/dsh-mcp-client'))
-    expect(mcpRows.filter((entry) => entry.disabled !== true).map((entry) => entry.id)).toEqual(['mstar-mcp'])
-    const linear = mcpRows.find((entry) => entry.id === 'linear-mcp')
-    expect(linear?.disabled).toBe(true)
-    const linearConfig = linear?.config as Record<string, unknown>
-    expect(linearConfig.serverName).toBe('linear')
-    expect(linearConfig.transport).toBe('streamable-http')
-    expect(String(linearConfig.url)).toBe('https://mcp.linear.app/mcp')
-    // why: The row takes a static bearer from dsh's OWN credential store: the loader
-    // resolves the `${credential:…}` template on every mount
-    // (`expandTemplates`), so the shipped config carries the template and never
-    // a literal token. It injects no service — the credential seam is the
-    // host's, and the row holds no plugin of its own.
-    expect(linear?.inject).toBeUndefined()
-    expect(linearConfig.expandTemplates).toBe(true)
-    expect(linearConfig.headers).toEqual({ Authorization: 'Bearer ${credential:MSTAR_LINEAR_TOKEN}' })
+    expect(mcpRows.map((entry) => entry.id)).toEqual(['mstar-mcp'])
+    expect(mcpRows[0]?.disabled).not.toBe(true)
+    expect(JSON.stringify(bundleRows())).not.toContain('linear-mcp')
+    expect(JSON.stringify(bundleRows())).not.toContain('MSTAR_LINEAR_TOKEN')
+    expect(bundleRows().some((entry) => (entry.config as Record<string, unknown> | undefined)?.serverName === 'linear')).toBe(false)
     // The plugin never declares the client as its own dependency: it mounts no
     // MCP instance, the Loader mounts the row.
     expect(pkg.dependencies?.['@deepseek-ai/dsh-mcp-client']).toBeUndefined()

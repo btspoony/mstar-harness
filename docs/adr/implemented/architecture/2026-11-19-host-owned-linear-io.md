@@ -6,7 +6,7 @@ Date: 2026-11-19
 
 Supersedes: 2026-11-03-one-way-linear-push.md
 
-Scope: the issue-sync surface in `packages/engine/src/issue-sync`, `packages/commands/src/families/issue-sync.ts`, the `[linear]` config block, and the dsh `linear-mcp` component row.
+Scope: the issue-sync surface in `packages/engine/src/issue-sync`, `packages/commands/src/families/issue-sync.ts`, and the `[linear]` config block.
 
 ## Problem
 
