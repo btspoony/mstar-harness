@@ -32,11 +32,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import SystemPromptPlugin from '@deepseek-ai/dsh-system-prompt'
+import SessionProjectionPlugin from '@deepseek-ai/dsh-session-projection'
 import { renderContextSnapshot, renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
+import { SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
 import { assembleContextFor, type Agent } from '@deepseek-ai/dsh-agent'
 import * as plugin from '../src/index.ts'
-import { bootApp, fakeChild, FakeLoaderRegistry, seedActiveWorkflow, seedHarness, type BootResult } from './harness.ts'
+import { bootApp, fakeChild, FakeLoaderRegistry, seedActiveWorkflow, seedHarness, withSessionView, type BootResult } from './harness.ts'
 import { PERSONA_INTERPOLATION_HAZARD, stripInterpolationHazard } from '../src/gates/_shared.ts'
 import { updateWorkflowSessionBinding } from '../src/engine-status-store.ts'
 import { HarnessResolver } from '../src/index.ts'
@@ -108,10 +110,18 @@ async function assembleWithEngineStatus(ctx: BootResult['ctx']) {
 const inboxMessage = (): UserMessage =>
   createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'inbox' }] })
 
+const sessionHeader = (id: string, cwd: string) => ({
+  version: SESSION_FORMAT_VERSION,
+  id,
+  createdAt: 1_700_000_000_000,
+  cwd,
+  isSeeded: false,
+})
+
 /** One `agent/pre-step` payload carrying a real session identity. */
 function stepPayloadOf(app: BootResult, sessionId: string, messages: UserMessage[], turn: number) {
   return {
-    agent: { session: { header: { id: sessionId, cwd: app.root } } },
+    agent: { session: { header: sessionHeader(sessionId, app.root) } },
     messages,
     turn,
     step: turn,
@@ -255,7 +265,7 @@ describe('mstar:harness-rules global section + mstar:engine-status context ', ()
     // A session-keyed assembly: its cache key carries the id + cwd, so the boot
     // prime never matches it and the first assembly is a miss.
     const assemblyContext = assembleContextFor({
-      session: { header: { id: 'ses-idle', cwd: booted.root } },
+      session: withSessionView({ header: sessionHeader('ses-idle', booted.root), log: [] }),
     } as never)
     const first = await booted.ctx.systemPrompt.assemble(assemblyContext)
     // The miss keeps the PRE-GATE content for that one assembly — this is what
@@ -301,7 +311,7 @@ describe('mstar:harness-rules global section + mstar:engine-status context ', ()
       excludedBeforeSeq: 0,
     }).kind).toBe('written')
     const assemblyContext = assembleContextFor({
-      session: { header: { id: 'ses-pick', cwd: booted.root } },
+      session: withSessionView({ header: sessionHeader('ses-pick', booted.root), log: [] }),
     } as never)
     // The per-session cache entry starts as a miss (the background read fills
     // it); the next assembly follows the pick — the SAME selection the
@@ -447,7 +457,11 @@ describe('mstar:harness-rules global section + mstar:engine-status context ', ()
 
   it('(f) service-present direct call — registerHarnessPrompt returns true and the registrations land globally', async () => {
     const ctx = new Context()
+    const { default: SessionProjectionPlugin } = await import('@deepseek-ai/dsh-session-projection')
     const { default: SystemPromptPlugin } = await import('@deepseek-ai/dsh-system-prompt')
+    // alpha.4's SystemPrompt injects `sessionProjections` (section admission).
+    // See docs/knowledge/architecture-patterns/dsh-corridor-upgrade-adaptation-seams.md.
+    await ctx.plugin(SessionProjectionPlugin)
     await ctx.plugin(SystemPromptPlugin, {})
     try {
       const result = registerHarnessPrompt(ctx, { resolver: new HarnessResolver(undefined) })
@@ -629,6 +643,7 @@ describe('mstar:harness-rules global section + mstar:engine-status context ', ()
     ], {}, 'seed-other-workflow', otherRoot)
 
     const ctx = new Context()
+    await ctx.plugin(SessionProjectionPlugin)
     await ctx.plugin(SystemPromptPlugin, {})
     try {
       expect(registerHarnessPrompt(ctx, { resolver: new HarnessResolver(undefined) })).toBe(true)
@@ -636,7 +651,7 @@ describe('mstar:harness-rules global section + mstar:engine-status context ', ()
       // so `resolver.forAgent` answers a harness dir the boot await never primed.
       const agent = {
         id: 'ses-first-render',
-        session: { header: { id: 'ses-first-render', cwd: otherRoot } },
+        session: withSessionView({ header: sessionHeader('ses-first-render', otherRoot), log: [] }),
       } as unknown as Agent
       const assemblyContext = assembleContextFor(agent)
       // Let the inject child land the registration (the (f) pattern).

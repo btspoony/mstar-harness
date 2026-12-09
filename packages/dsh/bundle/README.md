@@ -61,14 +61,11 @@ config:
 2. `@deepseek-ai/dsh-web-app` — the shipped web app layer (the `web` profile
    template the install targets; absent from a hand-made profile).
 3. This bundle — inserts the `mstar` plugin row (`id: mstar`,
-   `name: @mstar-harness/dsh`), the `mstar-mcp` MCP client row
+   `name: @mstar-harness/dsh`) and the `mstar-mcp` MCP client row
    (`id: mstar-mcp`, `name: @deepseek-ai/dsh-mcp-client`, stdio launch of
    `npx @mstar-harness/cli mcp`; requires the bridge plugin
    `@deepseek-ai/dsh-mcp-client` in the profile's dependencies — see the
-   patch header), and a **disabled** `linear-mcp` row pointed at Linear's
-   hosted server, authenticated by a `${credential:MSTAR_LINEAR_TOKEN}`
-   template over dsh's own credential store (`id: linear-mcp`,
-   `transport: streamable-http`, `url: https://mcp.linear.app/mcp`).
+   patch header).
 4. The profile's own `cordis.patch.yml`, then `$DSH_HOME/cordis.patch.yml`
    (the home-level layer outranks the per-profile layer).
 
@@ -77,31 +74,33 @@ the targeted row's whole `config` — no deep merge** — so a user-level
 override must restate every field it keeps (the dsh-bundle whole-row-config
 semantics, not a merge).
 
-## Linear MCP row (shipped disabled)
+## Linear connector (host-owned)
 
-`linear-mcp` is the same bridge pointed at `https://mcp.linear.app/mcp`, authenticated by a static bearer that
-dsh resolves from **its own** credential store. It ships with `disabled: true` because the token is the
-operator's: an enabled row without a credential spends a startup probe on a 401 and logs a failed connection on
-every boot.
+mstar carries no Linear transport and no Linear credential. The mirror runs
+entirely through dsh's native Linear connector, `@deepseek-ai/dsh-linear`,
+which registers the `linear` server through the shared MCP manager with OAuth
+and logs in and out from the Plugins page. This bundle deliberately does not
+insert it or depend on it: a profile that already installs the plugin would
+otherwise get a duplicate row or a duplicate `linear` registration, and the
+mstar release would be coupled to the plugin's version.
 
-Two operator steps:
+Three operator steps:
 
-1. **Provide the credential `MSTAR_LINEAR_TOKEN`** — the Linear MCP/API key the row's
-   `Authorization: Bearer ${credential:MSTAR_LINEAR_TOKEN}` template resolves. The credential seam reads
-   `$DSH_HOME/.credentials.yaml` (`~/.dsh/.credentials.yaml` by default; the document dsh's settings pages write
-   and the provider watches), and — only while that document stores no value for the reference — the launch
-   environment, then the `.env` fallback layers (the invocation cwd's `.env`, then `$DSH_HOME/.env`). So either
-   store the reference in the credential document's `refs` map, or export `MSTAR_LINEAR_TOKEN` for the host /
-   put it in `$DSH_HOME/.env`. The key never belongs in tracked config: the shipped row carries the template,
-   never a token, and a literal `Authorization` value in a profile patch copies a bearer token into it.
-2. **Enable the row** by overriding it in the profile (or home) layer with `disabled: false`.
+1. **Install it into the profile** —
+   `dsh plugin --profile <profile> add @deepseek-ai/dsh-linear`.
+2. **Enable it** in that profile's layer stack.
+3. **Connect Linear** on the Plugins page and finish the OAuth flow there.
 
-The row sets `expandTemplates: true`, so the template is resolved on every mount and the resolved value is
-redacted from diagnostics. A credential stored in the credential document reconnects the row by itself
-(`credentials/reference-updated`); a change made through the environment or a `.env` file is ambient and needs a
-host restart. Tools appear as `mcp__linear__<tool>`. This row is **not** part of the mstar channel above: it
-carries the provider's tools, never mstar's, and disabling or removing it changes nothing about the mstar
-surface.
+The connector defaults to `toolLoading: on-demand`: the live tool list then
+shows only `mcp__linear__load_tools`, and the Linear tools appear as
+`mcp__linear__<tool>` after an agent loads them through that tool. Only an
+absent or disabled plugin means Linear is unconfigured; a profile holding the
+plugin but no loaded tools is connected, and the mirror loads them first. A
+headless profile does not activate the connector (it needs the `mcpManager`
+service), so the mirror is unavailable there without a UI to authorize it.
+
+See `mstar-issue-mirror/references/linear-mcp.md` for the mirror-side
+recovery.
 
 ## MCP mount contract
 

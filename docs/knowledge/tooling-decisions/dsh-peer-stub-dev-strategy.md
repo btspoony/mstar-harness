@@ -49,7 +49,7 @@ The REAL packages are built for Node/V8 + the dsh web loader; under bun the test
 
 - `Function.prototype.toString` native-code normalization (`packages/dsh/tests/harness.ts:80`): the real packages' lossless-JSON guards (`snapshotJsonValue`, schema validation) detect intrinsic prototypes by comparing against V8's exact `function Object() { [native code] }`; JavaScriptCore (bun) prints newlines, so every plain object would be rejected.
 - tools/post-execute delegation (the `SETTLE_SEAM` listener in `packages/dsh/src/gates/agent-flow.ts:2021,2176` — SHIPPED code, not a test shim): the real registry ALWAYS dispatches the seam; a listener that returns without calling `next()` bails the waterfall and breaks every tool call — the defensive settle listener delegates via `next()` on every path.
-- Browser client bundles: the real client packages' `/client` subpaths are window.__ModuleLoader__ browser bundles, not Node ESM — `packages/dsh/tests/client-bundles.ts` installs a minimal loader, captures the factories, and executes them with a `require` shim (plus navigator/localStorage stubs).
+- Browser client bundles: the real client packages' `/client` subpaths are window.__ModuleLoader__ browser bundles, not Node ESM — `packages/dsh/tests/client-bundles.ts` installs a minimal loader, captures the factories, and executes them with a `require` shim (plus an English navigator face, localStorage, and an inert document whose `timeline` the `ui-primitives` animation clock reads). Since alpha.4 a main factory may require a chunk-named factory (`<package id>#<chunk>`), so the loader records main and chunk entries separately and resolves relative `./<chunk>.js` requires through the requiring package's chunks.
 
 ## What Didn't Work (history)
 

@@ -37,4 +37,4 @@ A correct cycle leaves all of: a binding `remote status` reports with checks cov
 
 - `references/host-lane.md` — open when executing a lane step, discovering which schema command publishes one verb's input document, or mapping a refusal to its recovering verb.
 - `references/batch-migration.md` — open when running the export/admit/receipt window loop, or when a window bound, replay attempt or per-item recovery needs the exact rules.
-- `mstar-issue-mirror/references/linear-mcp.md` — open when the host lists no Linear MCP tools, or that server, its auth and the DSH `linear-mcp` row must be configured.
+- `mstar-issue-mirror/references/linear-mcp.md` — open when the host lists no Linear MCP tools, or the DSH `@deepseek-ai/dsh-linear` connector and its authorization must be configured (enable it, then Connect Linear on the Plugins page).

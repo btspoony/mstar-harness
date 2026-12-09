@@ -23,24 +23,42 @@ const nodeRequire = createRequire(import.meta.url)
 
 type BundleRequire = ((id: string) => unknown) & { asset(reference: string): string }
 type BundleFactory = (require: BundleRequire) => { exports: unknown }
+interface BundleEntry {
+  id: string
+  chunk?: string
+  deps?: readonly string[]
+  factory: BundleFactory
+}
 
 const factories = new Map<string, BundleFactory>()
+/**
+ * Chunk-named factories (`<package id>#<chunk file>`) a main bundle requires
+ * relatively; see docs/knowledge/tooling-decisions/dsh-peer-stub-dev-strategy.md.
+ */
+const chunkFactories = new Map<string, BundleFactory>()
+const chunkExports = new Map<string, unknown>()
 
 ;(globalThis as unknown as Record<string, unknown>).window = globalThis
-const windowObj = globalThis as unknown as { __ModuleLoader__: { load(entry: { id: string; factory: BundleFactory }): void } }
+const windowObj = globalThis as unknown as { __ModuleLoader__: { load(entry: BundleEntry): void } }
 windowObj.__ModuleLoader__ = {
-  load(entry: { id: string; factory: BundleFactory }) {
-    factories.set(entry.id, entry.factory)
+  load(entry: BundleEntry) {
+    if (entry.chunk === undefined) factories.set(entry.id, entry.factory)
+    else chunkFactories.set(`${entry.id}#${entry.chunk.replace(/^\.\//, '')}`, entry.factory)
   },
 }
 // The real LocaleRuntime resolves the initial locale from the browser
-// `navigator` (bun exposes a global navigator whose `language` is undefined)
-// and persists the preference to `localStorage` — provide both so the
-// browser bundles run headless. zh-CN matches the panel specs' initial-locale
-// expectations (the removed peer-stub LocaleRuntime defaulted to the
-// first-registered locale, zh; the real one follows the browser).
+// `navigator` (bun exposes a global navigator whose `language` is undefined,
+// which `localeKey()` cannot read). Install an English browser face on top of
+// bun's navigator: the panel specs select their active locale explicitly, and
+// other suites' locale defaults stay English as in a bare bun process.
+// See docs/knowledge/tooling-decisions/dsh-peer-stub-dev-strategy.md.
+const navigatorBase = (globalThis as unknown as { navigator?: object }).navigator
+const browserNavigator = Object.assign(Object.create(navigatorBase ?? null) as object, {
+  language: 'en',
+  languages: ['en'],
+})
 Object.defineProperty(globalThis, 'navigator', {
-  value: { language: 'zh-CN', languages: ['zh-CN'] },
+  value: browserNavigator,
   configurable: true,
   writable: true,
 })
@@ -53,6 +71,36 @@ if ((globalThis as unknown as Record<string, unknown>).localStorage === undefine
     clear: () => { store.clear() },
     key: (index: number) => [...store.keys()][index] ?? null,
     get length() { return store.size },
+  }
+}
+// The alpha.4 `ui-primitives` bundle reads `document.timeline` (animation
+// clock) and attaches composition listeners at module init. The specs render
+// static markup, so a minimal inert document is enough to execute the module.
+// See docs/knowledge/tooling-decisions/dsh-peer-stub-dev-strategy.md.
+if ((globalThis as unknown as Record<string, unknown>).document === undefined) {
+  const noop = (): void => {}
+  const element = (): Record<string, unknown> => ({
+    style: {},
+    dataset: {},
+    setAttribute: noop,
+    removeAttribute: noop,
+    appendChild: noop,
+    removeChild: noop,
+    addEventListener: noop,
+    removeEventListener: noop,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  })
+  ;(globalThis as unknown as Record<string, unknown>).document = {
+    timeline: { currentTime: 0 },
+    addEventListener: noop,
+    removeEventListener: noop,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    createElement: element,
+    body: element(),
+    documentElement: element(),
+    defaultView: globalThis,
   }
 }
 
@@ -72,16 +120,39 @@ if ((globalThis as unknown as Record<string, unknown>).localStorage === undefine
 export function clientExports(id: string, overrides?: Readonly<Record<string, unknown>>): Record<string, unknown> {
   const factory = factories.get(id)
   if (factory === undefined) throw new Error(`no captured client bundle for ${id} (import the bundle through this module first)`)
-  const requireShim = ((dep: string) => bundleRequire(dep, overrides)) as BundleRequire
+  const requireShim = ((dep: string) => bundleRequire(dep, overrides, id)) as BundleRequire
   // dsh's loader resolves a package-asset reference through its carrier, defaulting to the reference unchanged.
   requireShim.asset = (reference: string) => reference
   return factory(requireShim) as unknown as Record<string, unknown>
 }
 
 /** Resolve one browser-bundle dependency: bundles recurse, everything else resolves as Node ESM. */
-function bundleRequire(id: string, overrides?: Readonly<Record<string, unknown>>): unknown {
+function bundleRequire(id: string, overrides?: Readonly<Record<string, unknown>>, ownerId?: string): unknown {
   if (overrides !== undefined && id in overrides) return overrides[id]
+  // A relative `./<chunk>.js` names a chunk of the REQUIRING package's bundle
+  // (alpha.4 splits `ui-primitives` into the main factory + language/runtime
+  // chunks that the npm package does not ship as separate files). The chunk
+  // factories are captured from the same `client.js`, so execute them here.
+  // See docs/knowledge/tooling-decisions/dsh-peer-stub-dev-strategy.md.
+  if (id.startsWith('./') && ownerId !== undefined) {
+    const key = `${ownerId}#${id.slice(2)}`
+    if (chunkFactories.has(key)) {
+      if (!chunkExports.has(key)) {
+        const chunkRequire = ((dep: string) => bundleRequire(dep, overrides, ownerId)) as BundleRequire
+        chunkRequire.asset = (reference: string) => reference
+        chunkExports.set(key, chunkFactories.get(key)!(chunkRequire))
+      }
+      return chunkExports.get(key)
+    }
+  }
   if (factories.has(id)) return clientExports(id, overrides)
+  // A `/client` subpath names the package's browser bundle: resolve it through
+  // the captured factory (its `module.exports` is what the web loader serves).
+  // See docs/knowledge/tooling-decisions/dsh-peer-stub-dev-strategy.md.
+  if (id.endsWith('/client')) {
+    const packageId = id.slice(0, -'/client'.length)
+    if (factories.has(packageId)) return clientExports(packageId, overrides)
+  }
   // The vendor cordis (shim), the client packages' Node-ESM main entries
   // (ui-slots, ui-primitives), and npm react — all resolvable via the repo's
   // node_modules (bun's require() of an ESM module returns its namespace).
@@ -89,6 +160,13 @@ function bundleRequire(id: string, overrides?: Readonly<Record<string, unknown>>
 }
 
 // Self-registering browser bundles (the /client subpath files run
-// `window.__ModuleLoader__.load(...)` at import time).
+// `window.__ModuleLoader__.load(...)` at import time). `ui-slots` became an
+// `immediately: true` dynamic plugin in dsh 0.2.3-alpha.3: its browser values
+// (`SlotCore`, registry helpers) live only in the `/client` bundle, so the
+// renderer's `require('@deepseek-ai/dsh-client-ui-slots/client')` must resolve
+// through the captured factory.
+// See docs/knowledge/tooling-decisions/dsh-peer-stub-dev-strategy.md.
+await import('@deepseek-ai/dsh-client-ui-slots/client')
 await import('@deepseek-ai/dsh-client-ui-renderer/client')
 await import('@deepseek-ai/dsh-client-locale/client')
+await import('@deepseek-ai/dsh-client-ui-primitives/client')

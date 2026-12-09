@@ -25,18 +25,11 @@
 # argument-rewrite arm), so it would buy nothing but one Node process per
 # agent. Everything a caller needs is on this connection.
 #
-# The `linear-mcp` row is the same bridge pointed at Linear's hosted MCP
-# server, authenticated by a static bearer taken from DSH's OWN credential
-# store: `expandTemplates: true` resolves `${credential:MSTAR_LINEAR_TOKEN}` at
-# runtime and redacts the resolved value from diagnostics, so the shipped
-# config carries a template, never a token. The row ships DISABLED: it needs a
-# Linear MCP/API key that only the operator can supply, and an
-# enabled-but-unauthenticated row would spend a startup probe on a 401 and log
-# a connection failure every boot. Enable it by overriding the row in the
-# profile (or home) layer with `disabled: false`. A non-blank `serverName` is
-# required: it namespaces the tools as `mcp__linear__<tool>`. The row is not
-# part of the mstar MCP channel above — it carries the provider's tools, never
-# mstar's. Operator steps: bundle/README.md.
+# Linear is the HOST's connector, not this bundle's: dsh's native
+# `@deepseek-ai/dsh-linear` plugin registers the `linear` server through the
+# shared MCP manager with OAuth. This bundle declares no Linear row and no
+# Linear credential, so a profile holds exactly one `linear` server. Operator
+# steps: bundle/README.md.
 #
 # Control root: every command that needs a harness root must be TOLD one. The
 # server never infers it from the launch cwd — that directory is the HOST's,
@@ -80,13 +73,3 @@
         transport: stdio
         command: npx
         args: ['-y', '@mstar-harness/cli', 'mcp', '--trust-caller-session-id']
-    - id: linear-mcp
-      name: '@deepseek-ai/dsh-mcp-client'
-      disabled: true
-      config:
-        serverName: linear
-        transport: streamable-http
-        url: https://mcp.linear.app/mcp
-        expandTemplates: true
-        headers:
-          Authorization: 'Bearer ${credential:MSTAR_LINEAR_TOKEN}'

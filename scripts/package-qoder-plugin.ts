@@ -95,7 +95,7 @@ export function qoderSkillDocument(file: string, source: string): string {
   } else if (file === "skills/mstar-issue-mirror/references/linear-mcp.md") {
     result = replaceRequired(result, /\n## DSH specifics\n[\s\S]*$/, "\n");
   } else if (file === "skills/mstar-remote-collaboration/SKILL.md") {
-    result = result.replace("that server, its auth and the DSH `linear-mcp` row must be configured", "the Linear server and its authorization must be configured");
+    result = result.replace("or the DSH `@deepseek-ai/dsh-linear` connector and its authorization must be configured (enable it, then Connect Linear on the Plugins page)", "or the Linear server and its authorization must be configured");
   } else if (file === "skills/mstar-pr-loop/references/terminal-agent-channel.md") {
     result = replaceRequired(result, /## Agent target mapping\n[\s\S]*?(?=## Carrier adapters)/, "## Agent target mapping\n\nUse a Qoder-compatible target only when the loaded carrier exposes it. If none is available, report that the external review-seat channel is unavailable and use the ordinary in-session path. Never guess a target.\n\n");
   } else if (file === "skills/mstar-audit/references/pr-review.md") {

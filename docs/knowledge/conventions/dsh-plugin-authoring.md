@@ -22,9 +22,9 @@ Conventions verified against dsh-private (read-only) while building `@mstar-harn
 
 ## Guidance
 
-**Plugin shape**: function plugin with named exports `name` / `inject` / `Config` (schemastery `z.object`) / `apply(ctx, config)` — NO default export (service packages default-export a `Service` subclass). Registrations via `ctx.effect()` (exact disposer) / `ctx.on()` / `ctx.waterfall()`; `inject` names required services for declarative load order. `@deepseek-ai/cordis` is ALWAYS peer + dev (currently `~4.1.0`).
+**Plugin shape**: function plugin with named exports `name` / `inject` / `Config` (schemastery `z.object`) / `apply(ctx, config)` — NO default export (service packages default-export a `Service` subclass). Registrations via `ctx.effect()` (exact disposer) / `ctx.on()` / `ctx.waterfall()`; `inject` names required services for declarative load order. `@deepseek-ai/cordis` is ALWAYS peer + dev (currently `~4.2.0-alpha.3`).
 
-**Dependency model**: dsh seams only in `peerDependencies` (currently the `^0.2.2-rc.1` train — one shared caret range across the whole set, re-pin every peer together on a train move); devDependencies carry workspace/file copies for tests; never dsh packages in `dependencies`.
+**Dependency model**: dsh seams only in `peerDependencies` (currently the `^0.2.3-alpha.4` train — one shared caret range across the whole set, re-pin every peer together on a train move); devDependencies carry workspace/file copies for tests; never dsh packages in `dependencies`.
 
 **Key seam contracts** (verified at dsh-private source):
 - `fs/write-intent` + `fs/edit-intent`: single-decision-slot `@mode` waterfalls; payload = (target, actor, next) — content-blind; veto = **throw**, allow = `next()`; `fs/observed` is emit-only.
