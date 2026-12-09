@@ -112,9 +112,11 @@ describe("agy/agents shell corpus", () => {
       expect(parsed.commandExecutionPolicy).toBeUndefined();
       expect(Array.isArray(parsed.tools) && parsed.tools.includes("send_message")).toBe(false);
       expect(Array.isArray(parsed.tools) && parsed.tools.includes("manage_task")).toBe(false);
-      expect(body).toContain("mstar-harness-core");
-      expect(body).toContain("mstar-host");
-      expect(body).toContain("mstar-roles");
+      expect(body).toMatch(/\bdrt\b/);
+      expect(body).toContain(roleName);
+      expect(body).not.toContain("mstar-harness-core");
+      expect(body).not.toContain("mstar-host");
+      expect(body).not.toContain("mstar-roles");
     }
   });
 });
