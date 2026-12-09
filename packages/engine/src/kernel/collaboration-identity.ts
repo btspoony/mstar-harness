@@ -258,12 +258,13 @@ function selectorUnavailable(cause: string): never {
   );
 }
 
+const DEFAULT_STALE_BINDING_RECOVERY =
+  "Inspect the published selector and this checkout's binding with mstar path resolve, then complete the reviewed " +
+  "remote bind for this checkout; nothing was read as collaboration authority";
+
 function selectorStale(cause: string, recovery?: string): never {
-  throw new CollaborationIdentityError(
-    "collaboration.stale-binding",
-    `${cause}. ${recovery ?? "Inspect the published selector and this checkout's binding with mstar path resolve, then " +
-      "complete the reviewed remote bind for this checkout; nothing was read as collaboration authority"}`,
-  );
+  const supported = recovery ?? DEFAULT_STALE_BINDING_RECOVERY;
+  throw new CollaborationIdentityError("collaboration.stale-binding", `${cause}. ${supported}`, supported);
 }
 
 const SELECTOR_OBSERVED_ABSENT_RECOVERY =

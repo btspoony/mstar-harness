@@ -124,7 +124,7 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
                       : code === "collaboration.unreadable" || code === "collaboration.stale-binding"
                         ? "Resolve the scope again with mstar path resolve and correct the configured origin or .mstarc mode; a checkout that must bind an already published authority uses mstar store collaboration adopt --harness <abs> --expect-store <store-id>, and store init is never the binding route; a bound checkout is never retargeted by editing its mode."
         : code === "remote.selector-unavailable"
-          ? "Restore Git access to the canonical origin and confirm the protected selector ref is published there as reviewed, then rerun the same store verb — for example mstar store init --harness <abs> or mstar path resolve. A selector this command cannot read is never replaced by a local lane."
+          ? "The protected selector ref could not be read from the canonical origin, so no selector was available to this command. Restore Git access to that origin and confirm the reviewed selector is published there as reviewed, then rerun the same store verb — for example mstar store init --harness <abs> or mstar path resolve."
         : code === "remote.unavailable" || code === "collaboration.observation-incomplete" || code === "collaboration.observation-stale"
           ? "Restore Git access to the canonical origin and the protected selector ref, then inspect mstar store collaboration remote status --harness <abs>; the Host Agent refreshes the scope and resubmits mstar store collaboration remote observe --input <file|->. A required read is never answered from local rows."
           : code === "migration.output-exists"
