@@ -2037,6 +2037,13 @@ function applyWorkflowOperation(input: {
       const retained = recorded.filter(
         (entry) => !(isPlainObject(entry) && isNonEmptyString(entry.path) && canonicalTarget(entry.path) === checkout.path),
       );
+      // A superseded holder repeating its own release without reactivation observes
+      // the tuple it already released: keeping its cohort position stops cleanup
+      // ownership moving back to it (see packages/commands/src/families/process.ts
+      // `currentCheckoutRecords`).
+      const unchangedRelease =
+        checkout.state === "released" && previous !== undefined && previous.state === "released" &&
+        previous.head === checkout.head && (previous.branch ?? null) === checkout.branch;
       const releasedAt =
         checkout.state === "released"
           ? previous !== undefined && previous.state === "released" && isNonEmptyString(previous.released_at)
@@ -2050,7 +2057,7 @@ function applyWorkflowOperation(input: {
         head: checkout.head,
         branch: checkout.branch,
         reason: operation.reason,
-        recorded_at: at,
+        recorded_at: unchangedRelease ? previous.recorded_at : at,
         ...(releasedAt === undefined ? {} : { released_at: releasedAt }),
       };
       header.operation_checkouts = [...retained, record];
