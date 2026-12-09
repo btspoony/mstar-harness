@@ -32,90 +32,46 @@
  * `mergeLegacyArchiveReferences` (or `collectLegacyArchiveReferenceTexts`
  * for a skills root).
  *
- * The parameter tables live here as machine data (roadmap §4.3:
- * "parameter tables → data"); `validateRoleMapping` checks the tables'
- * integrity against the on-disk skill layout and the parameter contract.
+ * The parameter tables live in `role-inventory.ts` as machine data
+ * (roadmap §4.3: "parameter tables → data"); `validateRoleMapping` checks
+ * the tables' integrity against the on-disk skill layout and the parameter
+ * contract.
  *
  * see skills/mstar-roles/SKILL.md
  */
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { GateResult, Severity, ValidationResult } from "../../kernel/core.js";
+import {
+  DEV_TRACK_PARAMS,
+  QC_REVIEWER_PARAMS,
+  ROLE_MAPPING,
+  SHARED_FAMILIES,
+  type DevTrackParam,
+  type QcReviewerParam,
+  type RoleFamily,
+  type RoleMappingEntry,
+} from "./role-inventory.js";
+
+export {
+  CANONICAL_ROLE_IDS,
+  DEV_TRACK_PARAMS,
+  LEAD_ROLE_ID,
+  QC_REVIEWER_PARAMS,
+  ROLE_MAPPING,
+  SHARED_FAMILIES,
+  type DevTrackParam,
+  type QcReviewerParam,
+  type RoleFamily,
+  type RoleMappingEntry,
+} from "./role-inventory.js";
 
 function violation(severity: Severity, code: string, message: string, fix?: string): ValidationResult {
   return { ok: false, severity, code, message, fix };
 }
 
-/** One row of the role reference mapping (mstar-roles § Role Reference
- * Mapping): `agentId` → skill-relative reference file. */
-export type RoleMappingEntry = { agentId: string; reference: string };
-
-/** Role ids → `references/<role>.md` mapping, embedded as data
- * (mstar-roles § Role Reference Mapping; shared families point at the
- * shared reference files). */
-export const ROLE_MAPPING: readonly RoleMappingEntry[] = [
-  { agentId: "project-manager", reference: "references/project-manager.md" },
-  { agentId: "product-manager", reference: "references/product-manager.md" },
-  { agentId: "architect", reference: "references/architect.md" },
-  { agentId: "code-reviewer", reference: "references/code-reviewer.md" },
-  { agentId: "fullstack-dev", reference: "references/fullstack-dev-shared.md" },
-  { agentId: "fullstack-dev-2", reference: "references/fullstack-dev-shared.md" },
-  { agentId: "frontend-dev", reference: "references/frontend-dev.md" },
-  { agentId: "qc-specialist", reference: "references/qc-specialist-shared.md" },
-  { agentId: "qc-specialist-2", reference: "references/qc-specialist-shared.md" },
-  { agentId: "qc-specialist-3", reference: "references/qc-specialist-shared.md" },
-  { agentId: "ops-engineer", reference: "references/ops-engineer.md" },
-  { agentId: "writing-specialist", reference: "references/writing-specialist.md" },
-  { agentId: "prompt-engineer", reference: "references/prompt-engineer.md" },
-];
-
-/** A role family that MUST resolve to one shared reference file
- * (mstar-roles § Maintenance Rules: "Keep shared-family roles
- * (`fullstack-dev*`, `qc-specialist*`) on one shared reference file"). */
-export type RoleFamily = { family: string; memberIds: readonly string[] };
-
-export const SHARED_FAMILIES: readonly RoleFamily[] = [
-  { family: "fullstack-dev", memberIds: ["fullstack-dev", "fullstack-dev-2"] },
-  { family: "qc-specialist", memberIds: ["qc-specialist", "qc-specialist-2", "qc-specialist-3"] },
-];
-
-/** Dev-track parameter row (mstar-roles § Parameter Table (SSOT) — dev
- * track): `primary` (backend-led) or `parallel_secondary` (second track). */
-export type DevTrackParam = { roleId: string; track: "primary" | "parallel_secondary" };
-
-export const DEV_TRACK_PARAMS: readonly DevTrackParam[] = [
-  { roleId: "fullstack-dev", track: "primary" },
-  { roleId: "fullstack-dev-2", track: "parallel_secondary" },
-];
-
-/** QC reviewer parameter row (mstar-roles § Parameter Table (SSOT) — QC
- * reviewer): seat index, review focus, and the `qc<index>` report suffix
- * that lands at `{SDD_DIR}/review/qc<index>.md`. */
-export type QcReviewerParam = { roleId: string; reviewerIndex: number; focus: string; reportSuffix: string };
-
-export const QC_REVIEWER_PARAMS: readonly QcReviewerParam[] = [
-  {
-    roleId: "qc-specialist",
-    reviewerIndex: 1,
-    focus: "Architecture coherence and maintainability risk",
-    reportSuffix: "qc1",
-  },
-  {
-    roleId: "qc-specialist-2",
-    reviewerIndex: 2,
-    focus: "Security and correctness risk",
-    reportSuffix: "qc2",
-  },
-  {
-    roleId: "qc-specialist-3",
-    reviewerIndex: 3,
-    focus: "Performance and reliability risk",
-    reportSuffix: "qc3",
-  },
-];
-
 /** Override point for tests / future role-table extensions; every slot
- * defaults to the embedded SSOT tables above. */
+ * defaults to the canonical tables in `role-inventory.ts`. */
 export type RoleMappingOptions = {
   mapping?: readonly RoleMappingEntry[];
   families?: readonly RoleFamily[];
