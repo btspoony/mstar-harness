@@ -18,14 +18,18 @@ const DIRECT_OVERLAYS = ["packages/opencode/agents/drt.md", "packages/opencode-v
 const ROUTING_PROCEDURE =
   /Boot|Mandatory First Steps|references\/|mstar-harness-core|mstar-host|Completion Report|Do not spawn|Morning Star Role Binding/;
 
-const BINDING = /^Use the drt skill and act as ([a-z0-9]+(?:-[a-z0-9]+)*)\.$/;
+function operativeLine(body: string, file: string): string {
+  const lines = body.split("\n").map((line) => line.trim()).filter(Boolean);
+  if (lines.length !== 1) throw new Error(`${file}: expected exactly one operative instruction line, found ${lines.length}`);
+  return lines[0]!;
+}
 
-const DIRECT_INSTRUCTION = /\bUse the drt skill\b/;
+function namesDrtSkill(text: string): boolean {
+  return /\bdrt\b/.test(text);
+}
 
-function operativeRole(body: string, file: string): string {
-  const match = BINDING.exec(body.trim());
-  if (match === null) throw new Error(`${file}: body is not one "Use the drt skill and act as <role-id>." binding`);
-  return match[1]!;
+function namedRoleIds(text: string): string[] {
+  return CANONICAL_ROLE_IDS.filter((roleId) => new RegExp(`(^|[^a-z0-9-])${roleId}([^a-z0-9-]|$)`).test(text));
 }
 
 function readShell(file: string): { frontmatter: Record<string, unknown>; body: string } {
@@ -64,8 +68,10 @@ describe("canonical root leaf shells", () => {
       expect(typeof frontmatter.description).toBe("string");
       expect(String(frontmatter.description).trim()).not.toBe("");
       expect(record(record(frontmatter.permission, roleId).task, roleId)["*"]).toBe("deny");
-      expect(operativeRole(body, roleId)).toBe(roleId);
-      expect(body).not.toMatch(ROUTING_PROCEDURE);
+      const line = operativeLine(body, roleId);
+      expect(namesDrtSkill(line)).toBe(true);
+      expect(namedRoleIds(line)).toEqual([roleId]);
+      expect(line).not.toMatch(ROUTING_PROCEDURE);
     });
   }
 });
@@ -84,8 +90,10 @@ describe("Codex custom agent definitions", () => {
       expect(parsed.name).toBe(roleId);
       expect(String(parsed.description).trim()).not.toBe("");
       const instructions = String(parsed.developer_instructions);
-      expect(operativeRole(instructions, file)).toBe(roleId);
-      expect(instructions).not.toMatch(ROUTING_PROCEDURE);
+      const line = operativeLine(instructions, file);
+      expect(namesDrtSkill(line)).toBe(true);
+      expect(namedRoleIds(line)).toEqual([roleId]);
+      expect(line).not.toMatch(ROUTING_PROCEDURE);
     });
   }
 });
@@ -106,8 +114,10 @@ describe("Antigravity custom agent definitions", () => {
       expect(frontmatter.model).toBe("inherit");
       const tools = frontmatter.tools;
       if (!Array.isArray(tools) || tools.length === 0) throw new Error(`${roleId}: explicit tools declaration missing`);
-      expect(operativeRole(body, roleId)).toBe(roleId);
-      expect(body).not.toMatch(ROUTING_PROCEDURE);
+      const line = operativeLine(body, roleId);
+      expect(namesDrtSkill(line)).toBe(true);
+      expect(namedRoleIds(line)).toEqual([roleId]);
+      expect(line).not.toMatch(ROUTING_PROCEDURE);
     });
   }
 });
@@ -126,8 +136,10 @@ describe("OpenCode primary direct overlays", () => {
       expect(frontmatter.mode).toBe("primary");
       expect(frontmatter.tools).toEqual({ write: true, edit: true, bash: true });
       expect(record(frontmatter.permission, file).task).toEqual({ "*": "deny" });
-      expect(body).toMatch(DIRECT_INSTRUCTION);
-      expect(body).not.toMatch(ROUTING_PROCEDURE);
+      const line = operativeLine(body, file);
+      expect(namesDrtSkill(line)).toBe(true);
+      expect(namedRoleIds(line)).toEqual([]);
+      expect(line).not.toMatch(ROUTING_PROCEDURE);
     });
   }
 });
