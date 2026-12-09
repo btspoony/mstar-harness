@@ -1418,6 +1418,32 @@ describe("Assignment dispatch hardening", () => {
 
 
 describe("closure chapter type", () => {
+  test("a malformed identity-owned declaration refuses before closure interpolation", () => {
+    const declared = declaredFixture().map((row) =>
+      row.role_id === "code-reviewer" && row.load_class === "identity-owned"
+        ? ({ ...row, chapter: { toString: null } } as unknown as CapabilityDeclaration)
+        : row,
+    );
+    let checked: ReturnType<typeof validateClosure> | undefined;
+    expect(() => {
+      checked = validateClosure("code-reviewer", [identityEntry], { declarations: declared });
+    }).not.toThrow();
+    expect(checked?.ok).toBe(false);
+    if (checked !== undefined) expect(refusalCodes(checked)).toContain("roles.capability.chapter.type");
+
+    let unit: ReturnType<typeof runBoundedUnit> | undefined;
+    expect(() => {
+      unit = runBoundedUnit(
+        "code-reviewer",
+        [identityEntry],
+        { mode: "read-only", taskFacts: {}, presetDecision: "direct" },
+        { declarations: declared },
+      );
+    }).not.toThrow();
+    expect(unit?.ok).toBe(false);
+    if (unit !== undefined && !unit.ok) expect(unit.refusal.code).toBe("roles.capability.chapter.type");
+  });
+
   test("selected closure chapters must be strings before any lookup", () => {
     for (const chapter of [null, 42, { toString: null }]) {
       const malformed = { ...identityEntry, chapter } as unknown as SelectedCapability;
