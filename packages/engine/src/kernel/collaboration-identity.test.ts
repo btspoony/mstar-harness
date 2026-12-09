@@ -785,12 +785,15 @@ describe("remote selector resolution", () => {
       expect(gone.code).toBe("collaboration.stale-binding");
       expect(gone.message).toContain(commit);
       expect(gone.message).toContain("could not be asked");
+      expect(gone.message).toContain("Restore Git access");
+      expect(gone.message).not.toContain("Re-publish the reviewed");
 
       const fence = refusal(() =>
         assertSelectionUnchanged(contextAt(repo), collaborationLocationOfRepoKey(CANONICAL_REPO_KEY, mode)),
       );
       expect(fence.code).toBe("collaboration.stale-binding");
       expect(fence.message).toContain(commit);
+      expect(fence.message).toContain("Restore Git access");
     }
 
     const boundOrigin = makeSelectorOrigin();
@@ -800,6 +803,8 @@ describe("remote selector resolution", () => {
     const boundGone = refusal(() => resolveAt(bound));
     expect(boundGone.code).toBe("collaboration.stale-binding");
     expect(boundGone.message).toContain("recorded remote binding");
+    expect(boundGone.message).toContain("Restore Git access");
+    expect(boundGone.message).not.toContain("Re-publish the reviewed");
     expect(boundGone.message).not.toContain("keeps the observation");
   });
 
@@ -817,6 +822,7 @@ describe("remote selector resolution", () => {
       const gone = refusal(() => resolveAt(observed));
       expect(gone.code).toBe("collaboration.stale-binding");
       expect(gone.message).toContain(commit);
+      expect(gone.message).toContain("Re-publish the reviewed");
 
       expect(resolveAt(remoteRepo(origin.bare, mode)).mode).toBe(mode);
     }

@@ -268,6 +268,16 @@ const SELECTOR_BINDING_ABSENT_RECOVERY =
   `binding keeps the fence, so a mode change alone does not clear it and the reviewed and observe verbs cannot bind ` +
   `a ref the origin does not publish`;
 
+const SELECTOR_OBSERVED_UNAVAILABLE_RECOVERY =
+  `Restore Git access to the canonical origin and re-run; this checkout keeps the observation it recorded, so a mode ` +
+  `change alone does not clear the fence, and a publication is justified only once the origin is reachable and ` +
+  `confirmed to publish no ${AUTHORITY_REF}`;
+
+const SELECTOR_BINDING_UNAVAILABLE_RECOVERY =
+  `Restore Git access to the canonical origin and re-run; this checkout's recorded remote binding keeps the fence, so ` +
+  `a mode change alone does not clear it, and a publication is justified only once the origin is reachable and ` +
+  `confirmed to publish no ${AUTHORITY_REF}`;
+
 type SelectorLookup =
   | Readonly<{ state: "found"; commit: string }>
   | Readonly<{ state: "absent" }>
@@ -521,21 +531,26 @@ function remoteBindingRecorded(context: StoreContext): boolean {
 /**
  * see docs/specs/architecture/collaboration-authority.md for the observation evidence this
  * enforces: a checkout that already saw a selector, or recorded a remote binding, never reads a
- * ref it cannot see now as a fresh absence, and `unseen` says why the lookup could not name it.
+ * ref it cannot see now as a fresh absence. The recovery follows `unseen`: only a confirmed
+ * absence justifies re-publication.
  */
-function assertSelectorNotGone(context: StoreContext, repoKey: string, unseen: string): void {
+function assertSelectorNotGone(context: StoreContext, repoKey: string, unseen: "absent" | "unavailable"): void {
+  const detail =
+    unseen === "absent"
+      ? `the origin now publishes no ${AUTHORITY_REF}`
+      : `the origin could not be asked for ${AUTHORITY_REF}`;
   const seen = observedSelector(context);
   if (seen !== null && seen.repoKey === repoKey) {
     selectorStale(
       `This checkout observed selector ${seen.selectorCommit}` +
-        `${seen.generation === undefined ? "" : ` (generation ${seen.generation})`}, but ${unseen}`,
-      SELECTOR_OBSERVED_ABSENT_RECOVERY,
+        `${seen.generation === undefined ? "" : ` (generation ${seen.generation})`}, but ${detail}`,
+      unseen === "absent" ? SELECTOR_OBSERVED_ABSENT_RECOVERY : SELECTOR_OBSERVED_UNAVAILABLE_RECOVERY,
     );
   }
   if (remoteBindingRecorded(context)) {
     selectorStale(
-      `This checkout is recorded as bound to a remote selector, but ${unseen}`,
-      SELECTOR_BINDING_ABSENT_RECOVERY,
+      `This checkout is recorded as bound to a remote selector, but ${detail}`,
+      unseen === "absent" ? SELECTOR_BINDING_ABSENT_RECOVERY : SELECTOR_BINDING_UNAVAILABLE_RECOVERY,
     );
   }
 }
@@ -550,13 +565,7 @@ function resolvePublishedSelector(
   const lookup = lookupSelector(mainRoot);
   if (lookup.state !== "found") {
     if (lookup.state === "unavailable" && mode === "remote") selectorUnavailable(lookup.cause);
-    assertSelectorNotGone(
-      context,
-      repoKey,
-      lookup.state === "absent"
-        ? `the origin now publishes no ${AUTHORITY_REF}`
-        : `the origin could not be asked for ${AUTHORITY_REF}`,
-    );
+    assertSelectorNotGone(context, repoKey, lookup.state);
     return null;
   }
   const commit = lookup.commit;
@@ -726,17 +735,11 @@ export function assertSelectionUnchanged(context: StoreContext, location: Collab
   }
   if (live.state === "found") {
     selectorStale(
-      `The origin's ${AUTHORITY_REF} now names ${live.commit}, but this mutation was admitted under a confirmed absence of it`,
+      `The origin's ${AUTHORITY_REF} now names ${live.commit}, but this mutation was admitted without a live selector`,
     );
   }
   if (live.state === "unavailable" && location.mode === "remote") selectorUnavailable(live.cause);
-  assertSelectorNotGone(
-    context,
-    location.repoKey,
-    live.state === "absent"
-      ? `the origin now publishes no ${AUTHORITY_REF}`
-      : `the origin could not be asked for ${AUTHORITY_REF}`,
-  );
+  assertSelectorNotGone(context, location.repoKey, live.state);
 }
 
 /**
