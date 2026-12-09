@@ -990,6 +990,25 @@ describe("validateClosure", () => {
     });
   });
 
+  test("only one trailing parenthesized qualifier is accepted", () => {
+    withFixture(({ rolesDir, skillsRoot }) => {
+      const skill = join(skillsRoot, "fixture-skill", "SKILL.md");
+      const check = (heading: string): string[] => {
+        writeFileSync(skill, `# Fixture\n\n## ${heading}\n`);
+        return refusalCodes(
+          validateClosure("code-reviewer", [identityEntry, chapterEntry], {
+            rolesDir,
+            skillsRoot,
+            declarations: declaredFixture(),
+          }),
+        );
+      };
+      expect(check("Evidence keep/delete rule (archived)")).toEqual([]);
+      expect(check("Evidence keep/delete rule (archived) alternatives")).toContain("roles.closure.chapter.missing");
+      expect(check("Evidence keep/delete rule: archived")).toContain("roles.closure.chapter.missing");
+    });
+  });
+
   test("an unselected missing declaration does not fail a selected closure", () => {
     withFixture(({ rolesDir, skillsRoot }) => {
       rmSync(join(rolesDir, "references", "other.md"));
@@ -1166,6 +1185,19 @@ describe("runBoundedUnit", () => {
       );
       expect(permitted.ok).toBe(true);
     });
+  });
+
+  test("unknown, misspelled and inherited presets refuse before any rule lookup", () => {
+    for (const preset of ["toString", "constructor", "standerd", ""]) {
+      const result = runBoundedUnit(
+        "code-reviewer",
+        [identityEntry],
+        { mode: "read-only", taskFacts: {}, presetDecision: preset as "direct" },
+        { declarations: declaredFixture() },
+      );
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.refusal.code).toBe("roles.direct.preset.unknown");
+    }
   });
 
   test("the lead role and the standard preset are refused at the direct runner", () => {

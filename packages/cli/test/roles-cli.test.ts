@@ -81,6 +81,44 @@ A topic skill body without a Load Order heading.
     });
   });
 
+  test("full scope rejects a nonempty stale asset missing declarations or metadata", () => {
+    withTempDir("mstar-roles-stale-", (dir) => {
+      const skillsRoot = join(dir, "skills");
+      cpSync(join(REPO_ROLES_DIR, ".."), skillsRoot, { recursive: true });
+      const rolesDir = join(skillsRoot, "mstar-roles");
+      const assetPath = join(rolesDir, "references", "capability-declarations.json");
+      const original = JSON.parse(readFileSync(assetPath, "utf8")) as {
+        declarations: Array<{ role_id: string; target: string; chapter?: string }>;
+        leadRoleId?: string;
+      };
+
+      const checklist = join(rolesDir, "references", "qc-specialist", "reviewer-checklist.md");
+      writeFileSync(
+        checklist,
+        readFileSync(checklist, "utf8").replace("## High-risk ops (when", "## High-risk operations (when"),
+      );
+      const omitted = {
+        ...original,
+        declarations: original.declarations.filter(
+          (row) => !(row.role_id === "ops-engineer" && row.target.endsWith("reviewer-checklist.md")),
+        ),
+      };
+      writeFileSync(assetPath, JSON.stringify(omitted));
+      const missingMethod = runCli(["roles", "validate", "--roles-dir", rolesDir, "--skills-dir", skillsRoot]);
+      expect(missingMethod.exitCode).toBe(1);
+      const methodRows = (cliEnvelope(missingMethod, "refused").details as { violations?: Array<{ code: string }> }).violations ?? [];
+      expect(methodRows.some((row) => row.code === "roles.capability.asset.stale")).toBe(true);
+      expect(methodRows.some((row) => row.code === "roles.capability.chapter.missing")).toBe(true);
+
+      writeFileSync(checklist, readFileSync(checklist, "utf8").replace("## High-risk operations (when", "## High-risk ops (when"));
+      writeFileSync(assetPath, JSON.stringify({ ...original, leadRoleId: undefined }));
+      const missingMetadata = runCli(["roles", "validate", "--roles-dir", rolesDir, "--skills-dir", skillsRoot]);
+      expect(missingMetadata.exitCode).toBe(1);
+      const metadataRows = (cliEnvelope(missingMetadata, "refused").details as { violations?: Array<{ code: string }> }).violations ?? [];
+      expect(metadataRows.some((row) => row.code === "roles.capability.asset.stale")).toBe(true);
+    });
+  });
+
   test("--roles-dir / --skills-dir overrides; load-order violation exits 1 with one row each", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
       const skillsRoot = join(dir, "skills");

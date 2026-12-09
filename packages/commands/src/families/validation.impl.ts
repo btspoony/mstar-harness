@@ -5,9 +5,9 @@ import { homedir } from "node:os";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveKnowledgeDir, resolveSpecsDir, DocumentFrontmatterError, extractFrontmatterAndBody, parseDocumentFrontmatterEntries, validateIntegrationMergeLease, isReadOnlyAssignmentRole, readMainWorktree, resolveHarnessDir, validateDocumentFrontmatter, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import type { GateResult } from "@mstar-harness/engine/kernel";
-import { assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, classifySkillLint, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, collectLegacyArchiveReferenceTexts, mergeLegacyArchiveReferences, lintSpecsDoc, lintSpecsTree, lintStrategySections, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateCapabilityDeclarations, validateRoleMapping, validateSchemaYaml, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
+import { assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, classifySkillLint, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, collectLegacyArchiveReferenceTexts, mergeLegacyArchiveReferences, lintSpecsDoc, lintSpecsTree, lintStrategySections, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateCapabilityAsset, validateCapabilityDeclarations, validateRoleMapping, validateSchemaYaml, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
 import type { AdrLintFailure, MarkdownLinkDiagnostic, LintProfile } from "@mstar-harness/engine/lint";
-import { CAPABILITY_TRIGGER_FACTS, DIRECT_REQUEST_KINDS, DIRECT_STARTUP_EXCLUSIONS, resolveAssignmentPreset, resolveDirectRequest, runBoundedUnit, selectCapabilityClosure } from "@mstar-harness/engine/lint";
+import { CAPABILITY_TRIGGER_FACTS, DIRECT_REQUEST_KINDS, DIRECT_STARTUP_EXCLUSIONS, ROLE_CAPABILITY_DECLARATIONS, resolveAssignmentPreset, resolveDirectRequest, runBoundedUnit, selectCapabilityClosure } from "@mstar-harness/engine/lint";
 import type { DirectMode, PresetDecision, UnitIntent } from "@mstar-harness/engine/lint";
 import { validateFindingDoc, validateQcReport } from "@mstar-harness/engine/review-qc";
 import { assertDefaultBranchProtected, assertQcAlignment, assertTriIdentity, activeLifecyclePlanId, declaredAssignmentBranches, executionModeToN, workflowEntryPreDispatchCheck, assertControlClean, deliveryTreeCheck, hasHarnessRoot, l1PreDispatchCheck, l2PreDispatchCheck, legacyAssignmentShape, legacyFormatViolation, probeCheckoutRoot, parseAssignmentBranchForms, parseAssignmentFields, parseBranchPolicyDirectOnBranch, SddScriptError, readAssignmentSource, validateAssignmentFields, validateControlWriteAssignment } from "@mstar-harness/engine/workflow";
@@ -1473,23 +1473,15 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             });
           } else {
             try {
-              const asset = JSON.parse(readFileSync(declarationAsset, "utf8")) as { declarations?: unknown };
-              if (!Array.isArray(asset.declarations)) {
-                violations.push({
-                  ok: false,
-                  severity: "high",
-                  code: "roles.capability.asset.invalid",
-                  message: `capability declaration asset ${declarationAsset} has no declarations array`,
-                  fix: assetFix,
-                });
-              } else {
-                violations.push(
-                  ...validateCapabilityDeclarations(
-                    asset.declarations as Parameters<typeof validateCapabilityDeclarations>[0],
-                    { rolesDir, skillsRoot, requireCanonicalIdentities: true },
-                  ).violations,
-                );
-              }
+              const asset: unknown = JSON.parse(readFileSync(declarationAsset, "utf8"));
+              violations.push(...validateCapabilityAsset(asset, { rolesDir, skillsRoot }).violations);
+              violations.push(
+                ...validateCapabilityDeclarations(ROLE_CAPABILITY_DECLARATIONS, {
+                  rolesDir,
+                  skillsRoot,
+                  requireCanonicalIdentities: true,
+                }).violations,
+              );
             } catch (error) {
               violations.push({
                 ok: false,

@@ -94,6 +94,10 @@ describe("skill-only capability asset", () => {
     roleOwnedPrefix: string;
     triggerImplications: Record<string, string[]>;
     directExclusions: string[];
+    leadRoleId: string;
+    sharedFamilies: Array<{ family: string; memberIds: string[] }>;
+    devTrackParams: Array<{ roleId: string; track: string }>;
+    qcReviewerParams: Array<{ roleId: string; reviewerIndex: number; focus: string; reportSuffix: string }>;
   };
   const asset = JSON.parse(
     readFileSync(join(ROLES_DIR, "references", "capability-declarations.json"), "utf8"),
@@ -102,6 +106,7 @@ describe("skill-only capability asset", () => {
   /** A model-only selector: every rule comes from the published asset.
    * see scripts/export-role-capabilities.ts */
   const select = (roleId: string, explicitTriggers: string[], preset: "direct" | "none"): SelectedCapability[] => {
+    if (roleId === asset.leadRoleId) throw new Error("lead identity is refused for direct work");
     const rules = asset.presetRules[preset];
     const triggers = new Set(explicitTriggers);
     for (const token of [...triggers]) for (const implied of asset.triggerImplications[token] ?? []) triggers.add(implied);
@@ -138,6 +143,31 @@ describe("skill-only capability asset", () => {
           expect(select(agentId, triggers, preset).map(key).sort()).toEqual(expected.closure.map(key).sort());
         }
       }
+    }
+  });
+
+  test("the asset declares the lead refusal for direct and none", () => {
+    expect(asset.leadRoleId).toBe(LEAD_ROLE_ID);
+    for (const preset of ["direct", "none"] as const) {
+      expect(() => select(asset.leadRoleId, [], preset)).toThrow("lead identity is refused");
+    }
+  });
+
+  test("the asset resolves the shared family parameters without the role hub", () => {
+    expect(asset.qcReviewerParams.map((row) => row.reviewerIndex).sort()).toEqual([1, 2, 3]);
+    for (const row of asset.qcReviewerParams) {
+      expect(row.reportSuffix).toBe(`qc${row.reviewerIndex}`);
+      expect(row.focus.trim()).not.toBe("");
+    }
+    expect(asset.devTrackParams.map((row) => row.track).sort()).toEqual(["parallel_secondary", "primary"]);
+    for (const family of asset.sharedFamilies) {
+      const refs = family.memberIds.map((member) => {
+        const identity = asset.declarations.find(
+          (row) => row.role_id === member && row.load_class === "identity-owned" && row.chapter === undefined,
+        );
+        return identity?.target;
+      });
+      expect(new Set(refs).size).toBe(1);
     }
   });
 

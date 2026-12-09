@@ -141,43 +141,77 @@ function hubViolations(
   qcReviewers: readonly QcReviewerParam[],
 ): ValidationResult[] {
   const violations: ValidationResult[] = [];
-  const compare = (kind: string, expected: Map<string, string>, actual: Map<string, string>): void => {
-    for (const [id, value] of expected) {
-      if (actual.get(id) === value) continue;
-      violations.push(
-        violation(
-          "medium",
-          "roles.hub.mapping.mismatch",
-          `mstar-roles hub ${kind} row "${id}" says "${actual.get(id) ?? "(missing)"}" but the canonical inventory says "${value}"`,
-          `make the hub row a checked projection of the canonical inventory: "${id}" \u2192 "${value}"`,
-        ),
-      );
+  const compareRows = (
+    kind: string,
+    expected: Map<string, string>,
+    rows: string[][],
+    valueOf: (cells: string[]) => string,
+  ): void => {
+    const seen = new Set<string>();
+    for (const cells of rows) {
+      const id = plainCell(cells[0] ?? "");
+      const value = valueOf(cells);
+      if (seen.has(id)) {
+        violations.push(
+          violation(
+            "medium",
+            "roles.hub.mapping.duplicate",
+            `mstar-roles hub ${kind} table repeats role id "${id}"`,
+            "keep one hub row per role id; the table is a projection of the canonical inventory",
+          ),
+        );
+      }
+      seen.add(id);
+      const wanted = expected.get(id);
+      if (wanted === undefined) {
+        violations.push(
+          violation(
+            "medium",
+            "roles.hub.mapping.mismatch",
+            `mstar-roles hub ${kind} row "${id}" is not in the canonical inventory`,
+            "remove the hub row or add the matching canonical role mapping",
+          ),
+        );
+      } else if (wanted !== value) {
+        violations.push(
+          violation(
+            "medium",
+            "roles.hub.mapping.mismatch",
+            `mstar-roles hub ${kind} row "${id}" says "${value || "(empty)"}" but the canonical inventory says "${wanted}"`,
+            `make the hub row a checked projection of the canonical inventory: "${id}" \u2192 "${wanted}"`,
+          ),
+        );
+      }
     }
-    for (const id of actual.keys()) {
-      if (expected.has(id)) continue;
+    for (const [id, value] of expected) {
+      if (seen.has(id)) continue;
       violations.push(
         violation(
           "medium",
           "roles.hub.mapping.mismatch",
-          `mstar-roles hub ${kind} row "${id}" is not in the canonical inventory`,
-          "remove the hub row or add the matching canonical role mapping",
+          `mstar-roles hub ${kind} table has no row for "${id}" which the canonical inventory declares as "${value}"`,
+          `add the hub row: "${id}" \u2192 "${value}"`,
         ),
       );
     }
   };
-  compare("role reference", new Map(mapping.map((row) => [row.agentId, row.reference])), new Map(
-    hubTableRows(text, "Role Reference Mapping").map((cells) => [plainCell(cells[0]), plainCell(cells[1])]),
-  ));
-  compare("dev track parameter", new Map(devTrack.map((row) => [row.roleId, row.track])), new Map(
-    hubTableRows(text, "Dev track").map((cells) => [plainCell(cells[0]), plainCell(cells[1])]),
-  ));
-  compare(
+  compareRows(
+    "role reference",
+    new Map(mapping.map((row) => [row.agentId, row.reference])),
+    hubTableRows(text, "Role Reference Mapping"),
+    (cells) => plainCell(cells[1] ?? ""),
+  );
+  compareRows(
+    "dev track parameter",
+    new Map(devTrack.map((row) => [row.roleId, row.track])),
+    hubTableRows(text, "Dev track"),
+    (cells) => plainCell(cells[1] ?? ""),
+  );
+  compareRows(
     "QC parameter",
     new Map(qcReviewers.map((row) => [row.roleId, `${row.reviewerIndex} | ${row.focus} | ${row.reportSuffix}`])),
-    new Map(hubTableRows(text, "QC reviewer").map((cells) => [
-      plainCell(cells[0]),
-      `${plainCell(cells[1])} | ${plainCell(cells[2])} | ${plainCell(cells[3]).split(/\s|\u2192/)[0]}`,
-    ])),
+    hubTableRows(text, "QC reviewer"),
+    (cells) => `${plainCell(cells[1] ?? "")} | ${plainCell(cells[2] ?? "")} | ${plainCell(cells[3] ?? "").split(/\s|\u2192/)[0]}`,
   );
   return violations;
 }

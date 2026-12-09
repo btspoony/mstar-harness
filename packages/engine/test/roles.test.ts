@@ -154,6 +154,40 @@ describe("validateRoleMapping", () => {
     }
   });
 
+  test.skipIf(CORPUS === null)("duplicate hub rows are rejected before map collapse", () => {
+    const cases = [
+      { name: "role reference", section: "## Role Reference Mapping", anchor: "| `architect` |", row: "| `architect` | `references/product-manager.md` |" },
+      { name: "dev track parameter", section: "### Dev track", anchor: "| `fullstack-dev` |", row: "| `fullstack-dev` | `parallel_secondary` |" },
+      { name: "QC parameter", section: "### QC reviewer", anchor: "| `qc-specialist` |", row: "| `qc-specialist` | `9` | Wrong focus | `qc9` |" },
+    ];
+    for (const fixture of cases) {
+      const dir = tmpRoot("roles-hub-duplicate-");
+      try {
+        cpSync(join(CORPUS as string, "mstar-roles"), join(dir, "mstar-roles"), { recursive: true });
+        const hub = join(dir, "mstar-roles", "SKILL.md");
+        const lines = readFileSync(hub, "utf8").split("\n");
+        const sectionIndex = lines.findIndex((line) => line.startsWith(fixture.section));
+        expect(sectionIndex).toBeGreaterThanOrEqual(0);
+        const relativeIndex = lines.slice(sectionIndex + 1).findIndex((line) => line.startsWith(fixture.anchor));
+        expect(relativeIndex).toBeGreaterThanOrEqual(0);
+        const index = sectionIndex + 1 + relativeIndex;
+        lines.splice(index, 0, fixture.row);
+        writeFileSync(hub, lines.join("\n"));
+        const result = validateRoleMapping(join(dir, "mstar-roles"));
+        const codes = violationsOf(result);
+        expect(codes).toContain("roles.hub.mapping.duplicate");
+        expect(codes).toContain("roles.hub.mapping.mismatch");
+        expect(
+          result.violations.some(
+            (violation) => violation.code === "roles.hub.mapping.duplicate" && violation.message.includes(fixture.name),
+          ),
+        ).toBe(true);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
   test("missing references directory → reference.missing for every mapped role", () => {
     const dir = tmpRoot("roles-empty-");
     try {

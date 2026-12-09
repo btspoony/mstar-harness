@@ -5,7 +5,7 @@
     "skill": "<skillsRoot>/<target>/SKILL.md",
     "reference": "<rolesDir>/<target>",
     "role": "<rolesDir>/<id>.md",
-    "chapter": "exact section heading; a trailing (qualifier) or : label is accepted"
+    "chapter": "exact section heading or one trailing parenthesized qualifier; text after the qualifier is rejected"
   },
   "presets": {
     "direct": "identity-owned and triggered task-selected targets; lifecycle startup targets excluded",
@@ -51,6 +51,54 @@
     "mstar-roles",
     "mstar-host",
     "mstar-dispatch-gates"
+  ],
+  "leadRoleId": "project-manager",
+  "sharedFamilies": [
+    {
+      "family": "fullstack-dev",
+      "memberIds": [
+        "fullstack-dev",
+        "fullstack-dev-2"
+      ]
+    },
+    {
+      "family": "qc-specialist",
+      "memberIds": [
+        "qc-specialist",
+        "qc-specialist-2",
+        "qc-specialist-3"
+      ]
+    }
+  ],
+  "devTrackParams": [
+    {
+      "roleId": "fullstack-dev",
+      "track": "primary"
+    },
+    {
+      "roleId": "fullstack-dev-2",
+      "track": "parallel_secondary"
+    }
+  ],
+  "qcReviewerParams": [
+    {
+      "roleId": "qc-specialist",
+      "reviewerIndex": 1,
+      "focus": "Architecture coherence and maintainability risk",
+      "reportSuffix": "qc1"
+    },
+    {
+      "roleId": "qc-specialist-2",
+      "reviewerIndex": 2,
+      "focus": "Security and correctness risk",
+      "reportSuffix": "qc2"
+    },
+    {
+      "roleId": "qc-specialist-3",
+      "reviewerIndex": 3,
+      "focus": "Performance and reliability risk",
+      "reportSuffix": "qc3"
+    }
   ],
   "triggers": {
     "standard": "Assignment `Skill presets` is `standard` (implied by the standard preset decision; no token is required)",

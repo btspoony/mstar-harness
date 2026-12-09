@@ -16,7 +16,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { GateResult, Severity, ValidationResult } from "../../kernel/core.js";
-import { CANONICAL_ROLE_IDS, LEAD_ROLE_ID, ROLE_MAPPING } from "./role-inventory.js";
+import { CANONICAL_ROLE_IDS, DEV_TRACK_PARAMS, LEAD_ROLE_ID, QC_REVIEWER_PARAMS, ROLE_MAPPING, SHARED_FAMILIES } from "./role-inventory.js";
 
 export type LoadClass = "identity-owned" | "task-selected" | "escalation-only";
 
@@ -206,7 +206,7 @@ export const CAPABILITY_ASSET_RESOLUTION = {
   skill: "<skillsRoot>/<target>/SKILL.md",
   reference: "<rolesDir>/<target>",
   role: "<rolesDir>/<id>.md",
-  chapter: "exact section heading; a trailing (qualifier) or : label is accepted",
+  chapter: "exact section heading or one trailing parenthesized qualifier; text after the qualifier is rejected",
 } as const;
 
 export const CAPABILITY_PRESET_RULES = {
@@ -593,7 +593,7 @@ function hasChapter(text: string, chapter: string): boolean {
     const heading = line.match(/^#{1,6}\s+(.*?)\s*#*\s*$/);
     if (heading === null) continue;
     const title = heading[1].replace(/\s+/g, " ").trim();
-    if (title === wanted || (title.startsWith(wanted) && /^[\s]*[(:]/.test(title.slice(wanted.length)))) return true;
+    if (title === wanted || (title.startsWith(wanted) && /^\s*\([^()]*\)$/.test(title.slice(wanted.length)))) return true;
   }
   return false;
 }
@@ -1049,6 +1049,73 @@ export function resolveAssignmentPreset(
   );
 }
 
+/** The model-readable asset contract: every field below is compared by the
+ * full validation gate, so a stale nonempty asset cannot pass.
+ * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+export const CAPABILITY_ASSET_METADATA = {
+  schemaVersion: 1,
+  source: "packages/engine/src/domains/lint/role-capability-packs.ts",
+  resolution: CAPABILITY_ASSET_RESOLUTION,
+  presets: CAPABILITY_PRESET_DESCRIPTIONS,
+  presetRules: CAPABILITY_PRESET_RULES,
+  roleOwnedPrefix: ROLE_OWNED_PREFIX,
+  triggerImplications: TRIGGER_IMPLICATIONS,
+  directExclusions: Object.keys(DIRECT_STARTUP_EXCLUSIONS),
+  leadRoleId: LEAD_ROLE_ID,
+  sharedFamilies: SHARED_FAMILIES,
+  devTrackParams: DEV_TRACK_PARAMS,
+  qcReviewerParams: QC_REVIEWER_PARAMS,
+  triggers: CAPABILITY_TRIGGER_FACTS,
+  requestKinds: DIRECT_REQUEST_KINDS,
+} as const;
+
+const ASSET_FIELDS = Object.keys(CAPABILITY_ASSET_METADATA) as Array<keyof typeof CAPABILITY_ASSET_METADATA>;
+
+/** Validate a parsed capability asset: metadata and declarations must equal
+ * the engine inventory, and the declarations must resolve against the corpus. */
+export function validateCapabilityAsset(
+  asset: unknown,
+  options: DeclarationValidationOptions = {},
+): GateResult {
+  if (typeof asset !== "object" || asset === null || !Array.isArray((asset as { declarations?: unknown }).declarations)) {
+    return {
+      ok: false,
+      violations: [
+        violation(
+          "high",
+          "roles.capability.asset.invalid",
+          "the capability declaration asset has no declarations array",
+          "regenerate the asset with bun scripts/export-role-capabilities.ts --write",
+        ),
+      ],
+    };
+  }
+  const record = asset as Record<string, unknown>;
+  const violations: ValidationResult[] = [];
+  const actual = JSON.stringify({
+    ...Object.fromEntries(ASSET_FIELDS.map((field) => [field, record[field]])),
+    declarations: record["declarations"],
+  });
+  const expected = JSON.stringify({ ...CAPABILITY_ASSET_METADATA, declarations: ROLE_CAPABILITY_DECLARATIONS });
+  if (actual !== expected) {
+    violations.push(
+      violation(
+        "high",
+        "roles.capability.asset.stale",
+        "the capability declaration asset differs from the engine inventory (metadata, declarations or both)",
+        "regenerate the asset with bun scripts/export-role-capabilities.ts --write",
+      ),
+    );
+  }
+  violations.push(
+    ...validateCapabilityDeclarations(
+      record["declarations"] as readonly CapabilityDeclaration[],
+      { ...options, requireCanonicalIdentities: true },
+    ).violations,
+  );
+  return { ok: violations.length === 0, violations };
+}
+
 /** Ordered closure: identity-owned targets, then task-selected targets whose
  * observable trigger holds. `standard` is the lead/PM preset; `direct` is the
  * drt default and drops the lifecycle/role-hub startup targets in
@@ -1295,6 +1362,13 @@ export function runBoundedUnit(
       "roles.direct.lead-role",
       `a direct unit cannot bind the lead role "${LEAD_ROLE_ID}"`,
       `bind a leaf role, or use the "${LEAD_ROLE_ID === "project-manager" ? "pm" : LEAD_ROLE_ID}" entry for plan and delivery work`,
+    );
+  }
+  if (!Object.hasOwn(CAPABILITY_PRESET_RULES, request.presetDecision)) {
+    return refuse(
+      "roles.direct.preset.unknown",
+      `preset "${String(request.presetDecision)}" is not a direct preset decision`,
+      'use the direct or none preset for a direct unit; standard is lead/PM only',
     );
   }
   if (CAPABILITY_PRESET_RULES[request.presetDecision].leadOnly) {
