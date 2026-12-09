@@ -182,7 +182,7 @@ describe("canonical inventory and declarations", () => {
   });
 
   test("code-reviewer Mode C loads the audit skill and its PR-review branch contract", () => {
-    const closure = selectedClosure("code-reviewer", ["standard", "review-audit", "pr-review"]);
+    const closure = selectedClosure("code-reviewer", ["pr-review"]);
     const targets = closure.map((row) => row.target);
     expect(targets).toContain("mstar-audit");
     expect(targets).toContain("mstar-branch-worktree");
@@ -207,8 +207,8 @@ describe("canonical inventory and declarations", () => {
     expect(targets).not.toContain("mstar-sdd");
   });
 
-  test("PM first-dispatch work adds its dispatch contracts on top of the route boundary", () => {
-    const closure = selectedClosure("project-manager", ["route", "dispatch"]);
+  test("PM first dispatch implies the route boundary and its dispatch contracts", () => {
+    const closure = selectedClosure("project-manager", ["dispatch"]);
     const targets = closure.map((row) => row.target);
     expect(targets).toContain("references/project-manager/plan-management.md");
     expect(targets).toContain("mstar-artifacts");
@@ -218,6 +218,13 @@ describe("canonical inventory and declarations", () => {
       target: "references/project-manager/operating-contract.md",
       chapter: "Dispatch preconditions",
     });
+    expect(closure).toContainEqual({
+      role_id: "project-manager",
+      load_class: "task-selected",
+      target: "references/project-manager/operating-contract.md",
+      chapter: "Host Dispatch Rule",
+    });
+    expect(targets).not.toContain("mstar-sdd");
   });
 
   test("dev capabilities follow their trigger facts and stay absent otherwise", () => {

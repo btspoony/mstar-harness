@@ -126,8 +126,8 @@ function selectionKey(row: SelectedCapability): string {
 }
 
 /** Observable request or Assignment fact behind each capability trigger, and
- * the token a caller passes in `TaskFacts.triggers`. The preset decision is
- * a separate axis: under `none` every task-selected row is dropped.
+ * the token a caller passes in `TaskFacts.triggers`. Under `none` optional
+ * topic-skill rows drop while a triggered role-owned method stays selected.
  * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
 export const CAPABILITY_TRIGGER_FACTS: Readonly<Record<string, string>> = {
   standard: "Assignment `Skill presets` is `standard` (implied by the standard preset decision; no token is required)",
@@ -159,6 +159,16 @@ export const CAPABILITY_TRIGGER_FACTS: Readonly<Record<string, string>> = {
 };
 
 type TaskCapability = { target: string; trigger: string; chapter?: string };
+
+/** Tokens that also satisfy another observable fact: a PR-review request
+ * always needs the audit method, and a first dispatch is a route boundary.
+ * Selection expands these before matching, so callers pass only the
+ * directly applicable token.
+ * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+const TRIGGER_IMPLICATIONS: Readonly<Record<string, readonly string[]>> = {
+  "pr-review": ["review-audit"],
+  dispatch: ["route"],
+};
 
 const OPTIONAL_LEAF = "references/_shared/leaf-optional-contracts.md";
 
@@ -211,8 +221,8 @@ const QC_CAPABILITIES: readonly TaskCapability[] = [
   { target: "references/qc-specialist/deep-review-lenses.md", trigger: "deep-lens" },
 ];
 
-/** Per-role task-selected capabilities. The final `options.none` decision
- * still drops every row here; identity rows carry `none`.
+/** Per-role task-selected capabilities. Under `none` the rows targeting
+ * optional topic skills drop; role-owned methods still require their trigger.
  * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
 const TASK_CAPABILITIES: Record<string, readonly TaskCapability[]> = {
   "project-manager": [
@@ -775,6 +785,10 @@ export function selectCapabilityClosure(
     );
   }
   const triggers = new Set(taskFacts.triggers ?? []);
+  for (const [token, implied] of Object.entries(TRIGGER_IMPLICATIONS)) {
+    if (!triggers.has(token)) continue;
+    for (const next of implied) triggers.add(next);
+  }
   const closure: SelectedCapability[] = [];
   const escalations: SelectedCapability[] = [];
   for (const row of declarations) {
