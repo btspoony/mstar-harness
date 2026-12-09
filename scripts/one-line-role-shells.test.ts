@@ -14,6 +14,7 @@ import { CANONICAL_ROLE_IDS, LEAD_ROLE_ID } from "../packages/engine/src/domains
 const ROOT = join(import.meta.dir, "..");
 const LEAF_ROLE_IDS = CANONICAL_ROLE_IDS.filter((roleId) => roleId !== LEAD_ROLE_ID).sort();
 const DIRECT_OVERLAYS = ["packages/opencode/agents/drt.md", "packages/opencode-v2/agents/drt.md"] as const;
+const LEAD_OVERLAYS = ["packages/opencode/agents/project-manager.md", "packages/opencode-v2/agents/project-manager.md"] as const;
 
 const ROUTING_PROCEDURE =
   /Boot|Mandatory First Steps|references\/|mstar-harness-core|mstar-host|Completion Report|Do not spawn|Morning Star Role Binding/;
@@ -24,12 +25,23 @@ function operativeLine(body: string, file: string): string {
   return lines[0]!;
 }
 
-function namesDrtSkill(text: string): boolean {
-  return /\bdrt\b/.test(text);
+const NEGATION = /\b(?:do not|don't|never|avoid|instead of|not use|without)\b/i;
+
+function parseBinding(line: string): { skill: string; roleId: string | null } | null {
+  if (NEGATION.test(line)) return null;
+  const use = /\buse\s+(?:the\s+)?`?([a-z0-9-]+)`?\s+skill\b/i.exec(line);
+  if (use === null) return null;
+  const act = /\bact\s+as\s+`?([a-z0-9]+(?:-[a-z0-9]+)*)`?/i.exec(line);
+  if (act !== null && use.index > act.index) return null;
+  return { skill: use[1]!, roleId: act === null ? null : act[1]! };
 }
 
 function namedRoleIds(text: string): string[] {
   return CANONICAL_ROLE_IDS.filter((roleId) => new RegExp(`(^|[^a-z0-9-])${roleId}([^a-z0-9-]|$)`).test(text));
+}
+
+function namedLeadIdentity(body: string): string | undefined {
+  return /\byou\s+are\s+`?([a-z0-9]+(?:-[a-z0-9]+)*)`?/i.exec(body)?.[1];
 }
 
 function readShell(file: string): { frontmatter: Record<string, unknown>; body: string } {
@@ -52,6 +64,17 @@ function record(value: unknown, file: string): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+describe("binding parser", () => {
+  test("requires a positive use-then-act directive", () => {
+    expect(parseBinding("Use the drt skill and act as code-reviewer.")).toEqual({ skill: "drt", roleId: "code-reviewer" });
+    expect(parseBinding("Use the drt skill.")).toEqual({ skill: "drt", roleId: null });
+    expect(parseBinding("Do not use drt or act as code-reviewer.")).toBeNull();
+    expect(parseBinding("Never use the drt skill and act as code-reviewer.")).toBeNull();
+    expect(parseBinding("Act as code-reviewer and use the drt skill.")).toBeNull();
+    expect(parseBinding("Use the mstar-sdd skill and act as code-reviewer.")?.skill).toBe("mstar-sdd");
+  });
+});
+
 describe("canonical root leaf shells", () => {
   const shells = stems("agents", ".md");
 
@@ -69,7 +92,7 @@ describe("canonical root leaf shells", () => {
       expect(String(frontmatter.description).trim()).not.toBe("");
       expect(record(record(frontmatter.permission, roleId).task, roleId)["*"]).toBe("deny");
       const line = operativeLine(body, roleId);
-      expect(namesDrtSkill(line)).toBe(true);
+      expect(parseBinding(line)).toEqual({ skill: "drt", roleId });
       expect(namedRoleIds(line)).toEqual([roleId]);
       expect(line).not.toMatch(ROUTING_PROCEDURE);
     });
@@ -91,7 +114,7 @@ describe("Codex custom agent definitions", () => {
       expect(String(parsed.description).trim()).not.toBe("");
       const instructions = String(parsed.developer_instructions);
       const line = operativeLine(instructions, file);
-      expect(namesDrtSkill(line)).toBe(true);
+      expect(parseBinding(line)).toEqual({ skill: "drt", roleId });
       expect(namedRoleIds(line)).toEqual([roleId]);
       expect(line).not.toMatch(ROUTING_PROCEDURE);
     });
@@ -115,7 +138,7 @@ describe("Antigravity custom agent definitions", () => {
       const tools = frontmatter.tools;
       if (!Array.isArray(tools) || tools.length === 0) throw new Error(`${roleId}: explicit tools declaration missing`);
       const line = operativeLine(body, roleId);
-      expect(namesDrtSkill(line)).toBe(true);
+      expect(parseBinding(line)).toEqual({ skill: "drt", roleId });
       expect(namedRoleIds(line)).toEqual([roleId]);
       expect(line).not.toMatch(ROUTING_PROCEDURE);
     });
@@ -137,9 +160,30 @@ describe("OpenCode primary direct overlays", () => {
       expect(frontmatter.tools).toEqual({ write: true, edit: true, bash: true });
       expect(record(frontmatter.permission, file).task).toEqual({ "*": "deny" });
       const line = operativeLine(body, file);
-      expect(namesDrtSkill(line)).toBe(true);
+      expect(parseBinding(line)).toEqual({ skill: "drt", roleId: null });
       expect(namedRoleIds(line)).toEqual([]);
       expect(line).not.toMatch(ROUTING_PROCEDURE);
+    });
+  }
+});
+
+describe("OpenCode primary lead overlays", () => {
+  const shells = LEAD_OVERLAYS.map((file) => ({ file, ...readShell(file) }));
+
+  test("the two surfaces project the same lead metadata", () => {
+    const [first, second] = shells;
+    expect(second!.frontmatter).toEqual(first!.frontmatter);
+  });
+
+  for (const { file, frontmatter, body } of shells) {
+    test(`${file}: positive lead identity and delegation profile`, () => {
+      expect(frontmatter.name).toBe(LEAD_ROLE_ID);
+      expect(frontmatter.mode).toBe("primary");
+      expect(record(frontmatter.permission, file).task).toEqual({ "*": "allow" });
+      expect(namedLeadIdentity(body)).toBe(LEAD_ROLE_ID);
+      expect(namedRoleIds(body)).toEqual([LEAD_ROLE_ID]);
+      expect(body).toMatch(/\bmstar-roles\b/);
+      expect(body).not.toMatch(NEGATION);
     });
   }
 });
@@ -154,35 +198,50 @@ const MIRRORS = [
 
 describe("generated host mirrors", () => {
   for (const mirror of MIRRORS) {
-    const built = existsSync(join(ROOT, mirror));
+    const packageName = mirror.split("/")[1]!;
     const overlays = mirror.startsWith("packages/opencode") ? ["drt", "project-manager"] : [];
     const expected = [...LEAF_ROLE_IDS, ...overlays].sort();
 
-    test.skipIf(!built)(`${mirror}: exposes every canonical role id`, () => {
+    test(`${mirror}: generated mirror is present`, () => {
+      if (!existsSync(join(ROOT, mirror))) {
+        throw new Error(`${mirror} is absent; run bun run --cwd packages/${packageName} bundle-assets before this suite`);
+      }
+    });
+
+    test(`${mirror}: exposes every canonical role id`, () => {
       expect(stems(mirror, ".md")).toEqual(expected);
     });
 
     for (const roleId of LEAF_ROLE_IDS) {
-      test.skipIf(!built)(`${mirror}: ${roleId} keeps its binding, mode and permissions`, () => {
+      test(`${mirror}: ${roleId} keeps its binding, mode and permissions`, () => {
         const canonical = readShell(`agents/${roleId}.md`);
         const published = readShell(`${mirror}/${roleId}.md`);
         expect(published.frontmatter).toEqual(canonical.frontmatter);
         const line = operativeLine(published.body, `${mirror}/${roleId}.md`);
-        expect(namesDrtSkill(line)).toBe(true);
+        expect(parseBinding(line)).toEqual({ skill: "drt", roleId });
         expect(namedRoleIds(line)).toEqual([roleId]);
         expect(line).not.toMatch(ROUTING_PROCEDURE);
       });
     }
 
     if (mirror.startsWith("packages/opencode")) {
-      test.skipIf(!built)(`${mirror}: carries the primary overlays`, () => {
+      test(`${mirror}: carries positive primary overlays`, () => {
         const direct = readShell(`${mirror}/drt.md`);
         expect(direct.frontmatter).toEqual(readShell(DIRECT_OVERLAYS[0]).frontmatter);
+        const directLine = operativeLine(direct.body, `${mirror}/drt.md`);
+        expect(parseBinding(directLine)).toEqual({ skill: "drt", roleId: null });
+        expect(namedRoleIds(directLine)).toEqual([]);
+        expect(directLine).not.toMatch(ROUTING_PROCEDURE);
+
         const lead = readShell(`${mirror}/project-manager.md`);
+        expect(lead.frontmatter).toEqual(readShell(LEAD_OVERLAYS[0]).frontmatter);
         expect(lead.frontmatter.name).toBe(LEAD_ROLE_ID);
         expect(lead.frontmatter.mode).toBe("primary");
         expect(record(lead.frontmatter.permission, "project-manager").task).toEqual({ "*": "allow" });
-        expect(lead.body).not.toContain("act as");
+        expect(namedLeadIdentity(lead.body)).toBe(LEAD_ROLE_ID);
+        expect(namedRoleIds(lead.body)).toEqual([LEAD_ROLE_ID]);
+        expect(lead.body).toMatch(/\bmstar-roles\b/);
+        expect(lead.body).not.toMatch(NEGATION);
       });
     }
   }
