@@ -67,6 +67,14 @@ export type PhaseGateOptions = {
   deliveryHeadRef?: string;
   /** see skills/mstar-iteration/SKILL.md - Resolved PR base branch for Phase 4 (§3.5 exit item 6). */
   prBaseBranch?: string;
+  /**
+   * see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md -
+   * Caller-owned §3.1 entry findings the engine cannot derive (iteration layer
+   * publication). They join `entry`; `unverifiable` marks a set that proves
+   * nothing at all, so it blocks in every window rather than only under
+   * `phase-3-close`.
+   */
+  entryFindings?: { violations: readonly ValidationResult[]; unverifiable?: boolean };
 };
 
 /**
@@ -431,8 +439,8 @@ function exitPrBaseCheck(compassDoc: CompassDoc, opts: PhaseGateOptions): Valida
  * `findingsCleanupGate(register, planId)` — the snapshot carries no
  * residuals (residual close is a project-register state change).
  *
- * Pure function — git probes (`prBaseBranch`) come from the
- * caller via `opts`.
+ * Pure function — git probes (`prBaseBranch`) and caller-owned entry findings
+ * come from the caller via `opts`.
  */
 export function evaluatePhaseGate(
   snapshotDoc: SnapshotDoc,
@@ -443,6 +451,7 @@ export function evaluatePhaseGate(
   const entryViolations: ValidationResult[] = [
     ...entryPlansAllDone(snapshotDoc, registered),
     ...entryFrontmatterComplete(compassDoc),
+    ...(opts.entryFindings?.violations ?? []),
   ];
   const exitViolations: ValidationResult[] = [
     ...exitFrontmatterClosed(compassDoc),
@@ -458,7 +467,9 @@ export function evaluatePhaseGate(
   const entry: GateResult = { ok: entryViolations.length === 0, violations: entryViolations };
   const exit: GateResult = { ok: exitViolations.length === 0, violations: exitViolations };
   const transition: PhaseTransition = allPlansDone ? "phase-3-close" : "phase-2-execute";
-  const gateBlocking = allPlansDone ? [...entryViolations, ...exitViolations] : [];
+  const gateBlocking = allPlansDone || opts.entryFindings?.unverifiable === true
+    ? [...entryViolations, ...exitViolations]
+    : [];
   return {
     transition,
     allPlansDone,
