@@ -927,6 +927,8 @@ describe("remote selector resolution", () => {
       expect(moved.message).not.toContain("Re-publish the reviewed");
       expect(moved.recovery).not.toContain("remote bind");
       expect(moved.recovery).toContain("mstar path resolve");
+      expect(moved.recovery).toContain("collaboration-binding.json");
+      expect(moved.recovery).not.toContain("disagree");
     }
 
     const remoteOrigin = makeSelectorOrigin();
@@ -937,9 +939,9 @@ describe("remote selector resolution", () => {
     rmSync(remoteOrigin.bare, { recursive: true, force: true });
     const bindStage = refusal(() => assertSelectionUnchanged(contextAt(remoteRepoAt), remoteLocation));
     expect(bindStage.code).toBe("remote.selector-unavailable");
-    expect(bindStage.message).toContain("staged a remote cache");
-    expect(bindStage.message).toContain("has not been published");
-    expect(bindStage.message).toContain("re-proves");
+    expect(bindStage.message).toContain("did not commit");
+    expect(bindStage.message).not.toContain("staged");
+    expect(bindStage.message).not.toContain("cache");
     expect(bindStage.recovery).toContain("Restore Git access");
   });
 

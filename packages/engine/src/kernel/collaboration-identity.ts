@@ -259,9 +259,10 @@ function selectorUnavailable(cause: string): never {
 }
 
 const DEFAULT_STALE_BINDING_RECOVERY =
-  `The published selector, this checkout's recorded binding and its declared [${COLLABORATION_SECTION}] mode disagree ` +
-  `with what this operation was admitted under: inspect those three with mstar path resolve, correct whichever fact is ` +
-  `wrong, then re-run; nothing further was read as collaboration authority`;
+  `This operation was admitted under selector facts the origin no longer confirms: inspect the published selector and ` +
+  `the declared [${COLLABORATION_SECTION}] mode with mstar path resolve, and this checkout's recorded binding in ` +
+  `${COLLABORATION_BINDING_FILE} beside the control harness, correct whichever is wrong, then re-run; nothing further ` +
+  `was read as collaboration authority`;
 
 function selectorStale(cause: string, recovery?: string): never {
   const supported = recovery ?? DEFAULT_STALE_BINDING_RECOVERY;
@@ -756,9 +757,7 @@ export function assertSelectionUnchanged(context: StoreContext, location: Collab
     if (live.state === "unavailable") {
       selectorUnavailable(
         location.mode === "remote"
-          ? `This command staged a remote cache, but Git could not re-check ${AUTHORITY_REF} at the canonical origin, ` +
-              `so that cache has not been published as this checkout's binding and re-running the bind re-proves the ` +
-              `selector before it publishes`
+          ? `This remote write could not re-prove ${AUTHORITY_REF} at the canonical origin, so it did not commit`
           : `Git could not re-check ${AUTHORITY_REF} at the canonical origin for this ${location.mode} write`,
       );
     }
