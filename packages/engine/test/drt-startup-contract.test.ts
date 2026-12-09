@@ -27,7 +27,7 @@ import {
   type PresetDecision,
   type SelectedCapability,
 } from "../src/domains/lint/role-capability-packs.js";
-import { LEAD_ROLE_ID, ROLE_MAPPING } from "../src/domains/lint/role-inventory.js";
+import { LEAD_ROLE_ID, ROLE_MAPPING, SHARED_FAMILIES } from "../src/domains/lint/role-inventory.js";
 
 const ROOT = resolve(import.meta.dir, "../../..");
 const SKILLS_ROOT = join(ROOT, "skills");
@@ -271,6 +271,57 @@ describe("role binding and request kinds", () => {
     expect(unknown.ok).toBe(false);
     if (unknown.ok) return;
     expect(unknown.refusal.code).toBe("roles.binding.explicit.unknown");
+  });
+});
+
+describe("dispatched review context", () => {
+  test("an Assignment-bound L2 reviewer selects the SDD method under the direct preset", () => {
+    const bound = resolveDirectRequest("code-reviewer", [], ["sdd"]);
+    expect(bound.ok).toBe(true);
+    if (!bound.ok) return;
+    expect(bound.source).toBe("explicit");
+    const rows = closure("code-reviewer", bound.triggers);
+    const loaded = targets(rows);
+    expect(loaded).toContain("mstar-sdd");
+    expect(loaded).not.toContain("mstar-audit");
+    for (const excluded of Object.keys(DIRECT_STARTUP_EXCLUSIONS)) expect(loaded).not.toContain(excluded);
+    checked("code-reviewer", rows);
+  });
+
+  test("an Assignment-bound QC seat selects its reviewer-owned method", () => {
+    const qc = SHARED_FAMILIES.find((family) => family.family === "qc-specialist");
+    expect(qc).toBeDefined();
+    for (const roleId of qc?.memberIds ?? []) {
+      const rows = closure(roleId, ["sdd"]);
+      const loaded = targets(rows);
+      expect(loaded).toContain("references/qc-specialist/reviewer-workflow.md");
+      for (const excluded of Object.keys(DIRECT_STARTUP_EXCLUSIONS)) expect(loaded).not.toContain(excluded);
+      checked(roleId, rows);
+    }
+  });
+
+  test("a dispatched review or QC unit keeps the direct authority boundary", () => {
+    const rows = closure("code-reviewer", ["sdd"]);
+    for (const intent of ["plan", "iteration", "done", "delivery"] as const) {
+      const result = runBoundedUnit(
+        "code-reviewer",
+        rows,
+        { mode: "read-only", intent, taskFacts: { triggers: ["sdd"] }, presetDecision: "direct" },
+        { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT },
+      );
+      expect(result.ok).toBe(false);
+      if (result.ok) continue;
+      expect(result.refusal.code).toBe("roles.direct.escalate");
+    }
+  });
+
+  test("the protocol documents dispatched seats while direct stays the default", () => {
+    const protocol = section(DR_T, "## Direct protocol");
+    expect(protocol).toContain("dispatched context");
+    expect(protocol).toContain("PM Assignment");
+    expect(protocol).toContain("`direct` preset");
+    expect(section(DR_T, "## Entry")).toContain("QC tri ownership");
+    expect(DR_T).not.toContain("is not a direct request");
   });
 });
 
