@@ -83,12 +83,18 @@ function parseFindings(text: string): { findings: AuditFinding[]; needsVerificat
     }
     const trace = row.trace;
     if (trace !== undefined && !Array.isArray(trace)) throw new SddScriptError(`findings[${index}].trace must be an array`, 2);
+    // see skills/mstar-audit/references/finding-format.md — proposedDiff keeps its whitespace/newlines, so only visible-non-empty validation applies.
+    const proposedDiff = row.proposedDiff;
+    if (proposedDiff !== undefined && (typeof proposedDiff !== "string" || proposedDiff.trim() === "")) {
+      throw new SddScriptError(`findings[${index}].proposedDiff must be a non-empty string`, 2);
+    }
     return {
       title, impact, priority, effort, risk, category, confidence, evidence: normalizedEvidence as AuditFinding["evidence"],
       ...(fingerprint !== undefined ? { fingerprint } : {}), ...(severity !== undefined ? { severity } : {}),
       ...(trace !== undefined ? { trace: trace as AuditFinding["trace"] } : {}),
       ...(optionalText("fixSketch") !== undefined ? { fixSketch: optionalText("fixSketch") } : {}),
       ...(optionalText("verification") !== undefined ? { verification: optionalText("verification") } : {}),
+      ...(proposedDiff !== undefined ? { proposedDiff: proposedDiff as string } : {}),
     };
   });
   const needsVerification = raw.needsVerification;

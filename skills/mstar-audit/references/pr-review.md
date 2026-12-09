@@ -176,6 +176,7 @@ Conditional lenses:
 - `types` — invariants, escape hatches (`any` / `as` / `unknown`), schema drift, parse-don't-validate. Apply when types carry meaning (API / data layer / migration).
 - `cleanup` — dead code, duplicate logic, indirection without value. Apply for refactors and added-then-removed surfaces.
 - `comments` — comment rot, docstring truthfulness. Apply when docs changed.
+- `model-fit` — dated prompt/tool/harness structure introduced or worsened by the diff. Apply when changed text, tool descriptions, request settings, delegation or review gates affect model behavior; load `references/model-fit-audit.md` and the matching variant. Existing admissibility and introduced/worsened rules still apply.
 
 **Smell baseline** (under `general`): twelve labelled smells — one line each, what it is → remedy direction:
 

@@ -435,6 +435,34 @@ describe("mstar audit scaffold — review run dir from findings JSON", () => {
     });
   });
 
+  test("proposedDiff is rendered through the real CLI without changing the findings table", () => {
+    withTempDir("mstar-audit-diff-", (dir) => {
+      const findingsFile = join(dir, "findings.json");
+      const outDir = join(dir, "out");
+      const proposedDiff = ["--- a/AGENTS.md", "+++ b/AGENTS.md", "@@ -1 +1 @@", "-Be careful.", "+Preserve the recovery path."].join("\n");
+      writeFileSync(findingsFile, JSON.stringify([{ title: "Rewrite booster", description: "State the constraint.", priority: "P2", effort: "XS", risk: "LOW", category: "docs", proposedDiff }]));
+      const result = runCli(["audit", "scaffold", findingsFile, "--dir", outDir, "--date", "2026-12-10"]);
+      expect(result.exitCode).toBe(0);
+      const report = readFileSync(join(outDir, "README.md"), "utf8");
+      expect(report).toContain(`**Proposed diff**\n\n${"```"}diff\n${proposedDiff}\n${"```"}`);
+      expect(report.split("\n").find((line) => line.startsWith("| # |"))).toBe(
+        "| # | Finding | Category | Impact | Effort | Risk | Confidence | Evidence |",
+      );
+    });
+  });
+
+  test("invalid proposedDiff exits 2 through the real CLI before creating output", () => {
+    withTempDir("mstar-audit-diff-invalid-", (dir) => {
+      const findingsFile = join(dir, "findings.json");
+      const outDir = join(dir, "out");
+      writeFileSync(findingsFile, JSON.stringify([{ title: "X", description: "d", priority: "P2", effort: "XS", risk: "LOW", category: "dx", proposedDiff: "  \n" }]));
+      const result = runCli(["audit", "scaffold", findingsFile, "--dir", outDir]);
+      expect(result.exitCode).toBe(2);
+      expect(cliEnvelope(result, "usage", "command.invalid-input").message).toContain("findings[0].proposedDiff");
+      expect(existsSync(outDir)).toBe(false);
+    });
+  });
+
   test("rejected batch leaves an existing README untouched", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
       const outDir = join(dir, "audit-2026-08-08");

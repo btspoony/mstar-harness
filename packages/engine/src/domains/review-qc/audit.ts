@@ -496,6 +496,8 @@ export type AuditFinding = {
   priority: AuditPriority;
   fixSketch?: string;
   verification?: string;
+  /** see skills/mstar-audit/SKILL.md - Verbatim proposed change (unified diff), rendered in its own fenced block. */
+  proposedDiff?: string;
   /** see skills/mstar-audit/SKILL.md - Source-derived root-cause identity (audit-finding-contract.md §4).
    * Optional; never invented by the engine. */
   fingerprint?: string;
@@ -772,11 +774,12 @@ export function validateAuditFindingGates(findings: readonly AuditFinding[]): Ga
     });
 
  // see skills/mstar-audit/SKILL.md - §3 visible-text predicate on finding text fields (title, impact, supplied
- // fixSketch / verification).
+ // fixSketch / verification / proposedDiff).
     textViolation("title", finding.title);
     textViolation("impact", finding.impact);
     textViolation("fixSketch", finding.fixSketch);
     textViolation("verification", finding.verification);
+    textViolation("proposedDiff", finding.proposedDiff);
     // see skills/mstar-audit/SKILL.md - trace step text fields are validated in the §5 loop above — no
     // duplicate pass (one bad field must yield one violation).
   });
@@ -797,9 +800,9 @@ function redactText(text: string): string {
 
 /** see skills/mstar-audit/SKILL.md
  * Redact credential patterns from a finding's free-text fields (title /
- * impact / evidence / fixSketch / verification) before rendering, making
- * the codebase-audit.md Engine-check promise literal: the review report
- * README never carries raw credential values (mstar-audit Hard
+ * impact / evidence / fixSketch / verification / proposedDiff) before
+ * rendering, making the codebase-audit.md Engine-check promise literal: the
+ * review report README never carries raw credential values (mstar-audit Hard
  * Rule 4). Enum fields (category/effort/risk/priority/confidence) are
  * machine-checked enums and pass through untouched.
  */
@@ -819,6 +822,7 @@ function redactFinding(finding: AuditFinding): AuditFinding {
       : {}),
     ...(finding.fixSketch !== undefined ? { fixSketch: redactText(finding.fixSketch) } : {}),
     ...(finding.verification !== undefined ? { verification: redactText(finding.verification) } : {}),
+    ...(finding.proposedDiff !== undefined ? { proposedDiff: redactText(finding.proposedDiff) } : {}),
   };
 }
 
@@ -846,8 +850,16 @@ function extractSecurityDispositionSections(text: string): { needsVerification: 
   };
   return { needsVerification: grab("Needs verification"), hardeningChecked: grab("Hardening & checked notes") };
 }
+/** see skills/mstar-audit/SKILL.md - Render a proposed diff verbatim: the fence outruns any backtick run in the
+ * body, so diff content can never close its own block early. */
+const fencedDiff = (body: string): string => {
+  const longestRun = Math.max(0, ...(body.match(/`+/g) ?? []).map((run) => run.length));
+  const fence = "`".repeat(Math.max(3, longestRun + 1));
+  return `${fence}diff\n${body}\n${fence}`;
+};
+
 /** see skills/mstar-audit/SKILL.md - Render one finding's detail block — assessment fields, Impact, the full
- * Evidence list, the Trace table, Fix sketch and Verification. Prose and
+ * Evidence list, the Trace table, Fix sketch, Proposed diff and Verification. Prose and
  * multi-line text stay verbatim (only the heading is collapsed to one line).
  * Carries no plan concepts (no Status block, no depends-on, no planned-at):
  * the run's README is its only artifact and must hold each finding in full. */
@@ -885,6 +897,7 @@ function renderFindingDetail(num: string, finding: AuditFinding): string {
     );
   }
   if (finding.fixSketch !== undefined) sections.push("", "**Fix sketch**", "", finding.fixSketch);
+  if (finding.proposedDiff !== undefined) sections.push("", "**Proposed diff**", "", fencedDiff(finding.proposedDiff));
   if (finding.verification !== undefined) sections.push("", "**Verification**", "", finding.verification);
   return sections.join("\n");
 }

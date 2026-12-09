@@ -44,6 +44,7 @@ Every finding follows **`references/finding-format.md`** — read it before the 
 | `branch` | Current branch changes only | Files changed since merge-base with default branch + their direct importers. Tag every finding `introduced` or `pre-existing` |
 | `next` / `roadmap` | Direction category only, in depth | 4–6 grounded suggestions, each with evidence and trade-offs |
 | `simplify` | DEBT-focused deep pass: dead / duplicated / speculative / over-built / added-then-removed / hand-rolled-where-a-dependency-exists surfaces | Prove-or-reject per playbook §5; findings use Category DEBT; tiny-real items → "considered and rejected" rows, never inline TODOs (Hard Rule 1); the report states behavior-preservation gates (Phase 4) |
+| `prompt` / `harness` | Agent-visible text or runtime structure for target-model fit | Load `model-fit-audit.md` and the matching variant; use the normal report with Assumptions, Coverage and Proposed change list |
 
 ## Phase 4 — Write the report
 

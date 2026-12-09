@@ -1167,6 +1167,77 @@ describe("scaffoldAuditReport — gate integration + report columns", () => {
     expect(readme).not.toContain("AKIAIOSFODNN7EXAMPLE");
     expect(readme).toContain("src/config.ts:3 —");
   });
+
+  test("proposedDiff renders verbatim in its own fenced block and adds no table column", () => {
+    const reviews = join(tmp, "reviews-diff");
+    mkdirSync(reviews, { recursive: true });
+    const proposedDiff = [
+      "--- a/src/export.ts",
+      "+++ b/src/export.ts",
+      "@@ -88,3 +88,3 @@",
+      "  const q = build();",
+      "-  return run(q);",
+      "+  return run(parameterize(q));",
+    ].join("\n");
+    scaffoldAuditReport([legacyFinding({ proposedDiff })], { reviewsDir: reviews, date: "2026-09-09", repoShortSha: "deadbee" });
+    const readme = readFileSync(join(runDir(reviews, "2026-09-09"), "README.md"), "utf8");
+    // The diff is its own detail section, body byte-for-byte (context-line spacing included).
+    expect(readme).toContain(`**Proposed diff**\n\n${"```"}diff\n${proposedDiff}\n${"```"}`);
+    // The overview table keeps the documented columns — the diff never becomes a column.
+    expect(readme.split("\n").find((line) => line.startsWith("| # |"))).toBe(
+      "| # | Finding | Category | Impact | Effort | Risk | Confidence | Evidence |",
+    );
+  });
+
+  test("a diff body carrying a backtick fence gets a longer fence and keeps every line", () => {
+    const reviews = join(tmp, "reviews-diff-fence");
+    mkdirSync(reviews, { recursive: true });
+    const proposedDiff = ["+```ts", "+const a = 1;", "+```"].join("\n");
+    scaffoldAuditReport([legacyFinding({ proposedDiff })], { reviewsDir: reviews, date: "2026-09-12" });
+    const readme = readFileSync(join(runDir(reviews, "2026-09-12"), "README.md"), "utf8");
+    expect(readme).toContain(`**Proposed diff**\n\n${"````"}diff\n${proposedDiff}\n${"````"}`);
+  });
+
+  test("a finding without proposedDiff has no Proposed diff section (legacy report unchanged)", () => {
+    const reviews = join(tmp, "reviews-diff-legacy");
+    mkdirSync(reviews, { recursive: true });
+    scaffoldAuditReport([legacyFinding()], { reviewsDir: reviews, date: "2026-09-11" });
+    const readme = readFileSync(join(runDir(reviews, "2026-09-11"), "README.md"), "utf8");
+    expect(readme).not.toContain("**Proposed diff**");
+  });
+
+  test("supplied proposedDiff: blank / null / non-string are gate violations before any write", () => {
+    const cases = [
+      { value: "   \n\t", code: "audit.finding.text.invisible" },
+      { value: null, code: "audit.finding.text.type" },
+      { value: 42, code: "audit.finding.text.type" },
+    ];
+    cases.forEach(({ value, code }, index) => {
+      const reviews = join(tmp, `reviews-diff-invalid-${index}`);
+      mkdirSync(reviews, { recursive: true });
+      let thrown: unknown;
+      try {
+        scaffoldAuditReport([{ ...legacyFinding(), proposedDiff: value } as unknown as AuditFinding], { reviewsDir: reviews, date: "2026-09-10" });
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown).toBeInstanceOf(TypeError);
+      expect((thrown as TypeError).message).toContain(code);
+      expect((thrown as TypeError).message).toContain("findings[0].proposedDiff");
+      expect(readdirSync(reviews)).toEqual([]);
+    });
+  });
+
+  test("credential material inside proposedDiff is redacted before the report is written", () => {
+    const reviews = join(tmp, "reviews-diff-redaction");
+    mkdirSync(reviews, { recursive: true });
+    const leak = "sk_live_" + "C1d2E3f4G5h6I7j8K9l0M1n2";
+    scaffoldAuditReport([legacyFinding({ proposedDiff: `+const key = "${leak}";` })], { reviewsDir: reviews, date: "2026-09-13" });
+    const readme = readFileSync(join(runDir(reviews, "2026-09-13"), "README.md"), "utf8");
+    expect(readme).not.toContain(leak);
+    expect(readme).toContain("[REDACTED stripe-live-key@");
+    expect(readme).toContain("**Proposed diff**");
+  });
 });
 
 

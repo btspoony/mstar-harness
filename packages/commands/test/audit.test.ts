@@ -138,6 +138,36 @@ describe("audit command family", () => {
     ]) });
   });
 
+  test("proposedDiff reaches the report detail verbatim and stays out of the table", async () => {
+    const root = tempRoot();
+    const findings = path.join(root, "findings.json");
+    const outDir = path.join(root, "diff-run");
+    const proposedDiff = ["--- a/src/a.ts", "+++ b/src/a.ts", "@@ -1 +1 @@", "-const a = 1;", "+const a = 2;"].join("\n");
+    writeFileSync(
+      findings,
+      JSON.stringify([{ title: "Bump a", description: "one", priority: "P2", effort: "XS", risk: "LOW", category: "tech-debt", proposedDiff }]),
+    );
+    const result = await command("audit.scaffold").execute({ findings, dir: outDir, sha: "deadbee", date: "2026-09-28" }, context(root));
+    expect(result.status).toBe("ok");
+    const report = readFileSync(path.join(outDir, "README.md"), "utf8");
+    expect(report).toContain(`**Proposed diff**\n\n${"```"}diff\n${proposedDiff}\n${"```"}`);
+    expect(report.split("\n").find((line) => line.startsWith("| # |"))).toBe(
+      "| # | Finding | Category | Impact | Effort | Risk | Confidence | Evidence |",
+    );
+  });
+
+  test("blank, null or non-string proposedDiff refuses by usage and writes nothing", async () => {
+    for (const bad of [{ proposedDiff: "" }, { proposedDiff: "   \n" }, { proposedDiff: null }, { proposedDiff: 42 }]) {
+      const root = tempRoot();
+      const findings = path.join(root, "findings.json");
+      const outDir = path.join(root, "out");
+      writeFileSync(findings, JSON.stringify([{ title: "X", description: "d", priority: "P1", effort: "M", risk: "LOW", category: "perf", ...bad }]));
+      const result = await command("audit.scaffold").execute({ findings, dir: outDir, date: "2026-09-28" }, context(root));
+      expect({ input: bad, status: result.status, exitCode: result.exitCode }).toEqual({ input: bad, status: "usage", exitCode: 2 });
+      expect(existsSync(outDir)).toBe(false);
+    }
+  });
+
   test("an uncoded secret-scan throw publishes the classifier failure facts", async () => {
     const ctx = context(tempRoot());
     const throwing = { ...ctx, effects: { ...ctx.effects, async spawn(): Promise<never> { throw new Error("boom"); } } };
