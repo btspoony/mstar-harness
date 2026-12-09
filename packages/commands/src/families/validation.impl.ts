@@ -1588,6 +1588,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             taskCategory: field("task_category"),
             qcMode: field("qc_mode"),
             reviewPackagePath: field("review_package_path"),
+            reviewReportPath: field("review_report_path"),
             qcReportPath: field("qc_report_path"),
             skillPresets: field("skill_presets"),
           });

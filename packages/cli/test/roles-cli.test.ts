@@ -253,15 +253,24 @@ describe("mstar roles direct — thin direct startup closure", () => {
       const review = join(dir, "review.md");
       writeFileSync(
         review,
-        "---\nexecute_as: code-reviewer\nexecution_mode: sdd\nreview_package_path: /tmp/branch.diff\nqc_report_path: N/A\n---\n",
+        "---\nexecute_as: code-reviewer\nexecution_mode: sdd\nreview_package_path: /tmp/branch.diff\nreview_report_path: /tmp/review/l2.md\nqc_report_path: N/A\n---\n",
       );
       const reviewed = runCli(["roles", "direct", "--assignment", review, ...roots], { cwd: REPO_ROOT });
       expect(reviewed.exitCode).toBe(0);
       const reviewData = cliEnvelope(reviewed, "ok", "roles.direct.ok").data as typeof data;
       expect(reviewData).toMatchObject({ roleId: "code-reviewer", source: "assignment", mode: "read-only" });
-      expect(reviewData.assignment).toMatchObject({ method: "sdd-review", writable: false, reportPath: "/tmp/branch.diff" });
+      expect(reviewData.assignment).toMatchObject({ method: "sdd-review", writable: false, reportPath: "/tmp/review/l2.md" });
       expect(reviewData.exit.mode).toBe("read-only");
       expect(reviewData.closure.map((row) => row.target)).toContain("mstar-sdd");
+
+      const missingReport = join(dir, "review-missing-report.md");
+      writeFileSync(
+        missingReport,
+        "---\nexecute_as: code-reviewer\nexecution_mode: sdd\nreview_package_path: /tmp/branch.diff\nqc_report_path: N/A\n---\n",
+      );
+      const refused = runCli(["roles", "direct", "--assignment", missingReport, ...roots], { cwd: REPO_ROOT });
+      expect(refused.exitCode).toBe(1);
+      cliEnvelope(refused, "refused", "roles.assignment.review.report.missing");
     });
   });
 

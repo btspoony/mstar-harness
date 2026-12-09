@@ -382,6 +382,7 @@ describe("structured Assignment dispatch", () => {
         executeAs: "code-reviewer",
         executionMode: "sdd",
         reviewPackagePath: "/tmp/branch.diff",
+        reviewReportPath: "/tmp/review/l2.md",
         qcReportPath: "N/A",
         qcMode: "full tri-review",
         skillPresets: "standard",
@@ -394,7 +395,7 @@ describe("structured Assignment dispatch", () => {
         executionMode: "sdd",
         method: "sdd-review",
         writable: false,
-        reportPath: "/tmp/branch.diff",
+        reportPath: "/tmp/review/l2.md",
       },
     });
     expect(
@@ -451,6 +452,7 @@ describe("structured Assignment dispatch", () => {
       [{ executeAs: "fullstack-dev", qcMode: "everything" }, "roles.assignment.qcMode.unknown"],
       [{ executeAs: "fullstack-dev", qcReportPath: "/tmp/qc.md" }, "roles.assignment.qcReport.role"],
       [{ executeAs: "qc-specialist", reviewPackagePath: "/tmp/d.diff" }, "roles.assignment.review.role"],
+      [{ executeAs: "code-reviewer", reviewPackagePath: "/tmp/d.diff" }, "roles.assignment.review.report.missing"],
     ] as const;
     for (const [fields, code] of cases) {
       const result = resolveAssignmentDispatch(fields);
@@ -471,6 +473,7 @@ describe("structured Assignment dispatch", () => {
         taskCategory: field("task_category"),
         qcMode: field("qc_mode"),
         reviewPackagePath: field("review_package_path"),
+        reviewReportPath: field("review_report_path"),
         qcReportPath: field("qc_report_path"),
         skillPresets: field("skill_presets"),
       });
@@ -502,10 +505,10 @@ describe("structured Assignment dispatch", () => {
     ]);
 
     const review = exitOf(
-      "---\nexecute_as: code-reviewer\nexecution_mode: sdd\nreview_package_path: /tmp/branch.diff\nqc_report_path: N/A\n---\n",
+      "---\nexecute_as: code-reviewer\nexecution_mode: sdd\nreview_package_path: /tmp/branch.diff\nreview_report_path: /tmp/review/l2.md\nqc_report_path: N/A\n---\n",
       ["sdd"],
     );
-    expect(review.dispatch).toMatchObject({ method: "sdd-review", writable: false, reportPath: "/tmp/branch.diff" });
+    expect(review.dispatch).toMatchObject({ method: "sdd-review", writable: false, reportPath: "/tmp/review/l2.md" });
     expect(review.exit.mode).toBe("read-only");
     expect(review.targets).toContain("mstar-sdd");
     expect(review.targets).not.toContain("references/_shared/leaf-optional-contracts.md");

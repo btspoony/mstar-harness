@@ -1056,6 +1056,7 @@ export type AssignmentDispatchInput = {
   taskCategory?: string;
   qcMode?: string;
   reviewPackagePath?: string;
+  reviewReportPath?: string;
   qcReportPath?: string;
   skillPresets?: string;
 };
@@ -1074,7 +1075,8 @@ export type AssignmentDispatch = {
 /** Resolve a parsed Assignment into the dispatch decision a seat consumes:
  * role, preset, method, writable authority and report path. Request wording is
  * not an input. `qc_report_path` selects a read-only QC report at that path;
- * otherwise `review_package_path` selects a read-only SDD task review; an
+ * otherwise `review_package_path` (the diff input) selects a read-only SDD
+ * task review whose required `review_report_path` names the L2 report; an
  * explicit `sdd` execution without a review package is a writable
  * implementation; `inline` preserves its method; no mode is a bounded unit.
  * Unknown or contradictory fields refuse with a named recovery.
@@ -1154,6 +1156,14 @@ export function resolveAssignmentDispatch(
         "bind code-reviewer for an SDD task review",
       );
     }
+    const reviewReportPath = text(fields.reviewReportPath);
+    if (reviewReportPath === undefined) {
+      return refuse(
+        "roles.assignment.review.report.missing",
+        "Assignment review_package_path is a diff input, not the reviewer output; the L2 report path is missing",
+        "set review_report_path to the L2 review report path the seat writes",
+      );
+    }
     return {
       ok: true,
       dispatch: {
@@ -1162,7 +1172,7 @@ export function resolveAssignmentDispatch(
         executionMode: "sdd",
         method: "sdd-review",
         writable: false,
-        reportPath: reviewPackagePath,
+        reportPath: reviewReportPath,
       },
     };
   }
