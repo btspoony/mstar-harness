@@ -1664,7 +1664,8 @@ export function validateClosure(
     };
   }
   const declarations = options.declarations ?? ROLE_CAPABILITY_DECLARATIONS;
-  violations.push(...structuralViolations(declarations));
+  const structural = structuralViolations(declarations);
+  if (structural.length > 0) return { ok: false, violations: [...violations, ...structural] };
 
   const owned = declarations.filter((row) => row.role_id === roleId);
   const identityOwned = owned.filter((row) => row.load_class === "identity-owned");
