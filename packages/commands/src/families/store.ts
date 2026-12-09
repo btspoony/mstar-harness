@@ -752,6 +752,13 @@ async function readRemoteDocument(
     } catch (error) {
       throw new SddScriptError(`${flag} ${value} cannot be read: ${error instanceof Error ? error.message : String(error)}`, 2);
     }
+    if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+      throw new SddScriptError(
+        `${flag} ${value} begins with a UTF-8 byte-order mark, so its text cannot be reproduced byte-for-byte. ` +
+          "Nothing was read; re-encode the document without a BOM and pass it again.",
+        2,
+      );
+    }
     try {
       raw = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     } catch (error) {

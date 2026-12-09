@@ -845,7 +845,15 @@ export function readStdinPayload(stream: StdinSource = process.stdin, idleTimeou
   const onEnd = () => {
     detach();
     try {
-      resolve(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
+      const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks));
+      if (text.startsWith("\uFEFF")) {
+        reject(Object.assign(new Error(
+          "the stdin payload begins with a UTF-8 byte-order mark, so it cannot be read byte-for-byte; " +
+            "re-encode the payload without a BOM and pipe it again, or pass it through the command's own file argument",
+        ), { code: "command.stdin-bom" }));
+        return;
+      }
+      resolve(text);
     } catch (error) {
       reject(Object.assign(new Error(
         `the stdin payload is not valid UTF-8 (${error instanceof Error ? error.message : String(error)}), so it cannot be ` +

@@ -4269,6 +4269,15 @@ export async function admitRemoteBatch(
   return admitManifest(context, manifest, rawManifest as RemoteMigrationManifest, from, projectId);
 }
 
+function assertManifestTextReproducible(text: string): void {
+  if (!text.startsWith("\uFEFF")) return;
+  throw new StoreError(
+    "remote.input-invalid",
+    "The manifest text begins with a UTF-8 byte-order mark, so the bytes an exporter published cannot be reproduced " +
+      "from it. Nothing was admitted. Re-encode the manifest without a BOM and retry; do not strip it in place.",
+  );
+}
+
 /**
  * `migrate-admit` over an already-parsed document plus the exact text it was parsed from: one read and
  * one parse at the command boundary, with that text as the digest source.
@@ -4280,6 +4289,7 @@ export async function admitRemoteBatchDocument(
   from?: number,
   projectId?: string,
 ): Promise<RemoteBatchAdmission> {
+  assertManifestTextReproducible(text);
   return admitManifest(context, migrationDocument(document), text, from, projectId);
 }
 
@@ -4293,6 +4303,7 @@ export async function admitRemoteBatchText(
   from?: number,
   projectId?: string,
 ): Promise<RemoteBatchAdmission> {
+  assertManifestTextReproducible(text);
   return admitRemoteBatchDocument(context, parseManifestText(text), text, from, projectId);
 }
 

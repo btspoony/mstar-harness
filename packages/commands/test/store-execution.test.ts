@@ -346,4 +346,17 @@ describe("remote migrate-admit", () => {
     expect(result).toMatchObject({ status: "usage", code: "usage", exitCode: 2 });
     expect(result.status === "usage" ? result.message : "").toContain("UTF-8");
   });
+
+  test("refuses an input file that begins with a UTF-8 byte-order mark", async () => {
+    const root = fixture("migrate-admit-bom");
+    const input = join(root, "manifest-bom.json");
+    writeFileSync(input, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('{"version":1}')]));
+    const result = await invoke(
+      definition("store.collaboration.remote.migrate-admit"),
+      { harness: join(root, ".mstar"), input, project: REMOTE_IDS.projectId },
+      root,
+    );
+    expect(result).toMatchObject({ status: "usage", code: "usage", exitCode: 2 });
+    expect(result.status === "usage" ? result.message : "").toContain("byte-order mark");
+  });
 });

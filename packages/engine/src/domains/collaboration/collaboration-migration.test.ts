@@ -586,6 +586,22 @@ describe("migrate-admit", () => {
     }
   });
 
+  test("refuses manifest text that begins with a byte-order mark", async () => {
+    const manifest = await exportedManifest("manifest-bom", 1);
+    const remote = await remoteLane("manifest-bom");
+    try {
+      await expect(admitRemoteBatchText(remote.context, `\uFEFF${JSON.stringify(manifest)}`, 0, PROJECT)).rejects.toMatchObject({
+        code: "remote.input-invalid",
+      });
+      await expect(
+        admitRemoteBatchDocument(remote.context, manifest, `\uFEFF${JSON.stringify(manifest)}`, 0, PROJECT),
+      ).rejects.toMatchObject({ code: "remote.input-invalid" });
+      expect(batchCount(remote)).toBe(0);
+    } finally {
+      remote.db.close();
+    }
+  });
+
   test("runs 206 issues over three windows while earlier windows' effects are present", async () => {
     const manifest = await exportedManifest("admit-multi-window", 206);
     const remote = await remoteLane("admit-multi-window");
