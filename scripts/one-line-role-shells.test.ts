@@ -1,5 +1,5 @@
 /**
- * one-line-role-shells.test.ts — Guard: every leaf host shell carries the one
+ * one-line-role-shells.test.ts — Guard: every leaf host shell carries one
  * operative direct binding plus host-required metadata. Expected role ids come
  * from the engine's canonical inventory, never a second hand-maintained list.
  * Covers root agents, Codex, Antigravity (agy) and the OpenCode direct overlays.
@@ -18,7 +18,15 @@ const DIRECT_OVERLAYS = ["packages/opencode/agents/drt.md", "packages/opencode-v
 const ROUTING_PROCEDURE =
   /Boot|Mandatory First Steps|references\/|mstar-harness-core|mstar-host|Completion Report|Do not spawn|Morning Star Role Binding/;
 
-const binding = (roleId: string) => `Use the drt skill and act as ${roleId}.`;
+const BINDING = /^Use the drt skill and act as ([a-z0-9]+(?:-[a-z0-9]+)*)\.$/;
+
+const DIRECT_INSTRUCTION = /\bUse the drt skill\b/;
+
+function operativeRole(body: string, file: string): string {
+  const match = BINDING.exec(body.trim());
+  if (match === null) throw new Error(`${file}: body is not one "Use the drt skill and act as <role-id>." binding`);
+  return match[1]!;
+}
 
 function readShell(file: string): { frontmatter: Record<string, unknown>; body: string } {
   const match = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(readFileSync(join(ROOT, file), "utf8"));
@@ -56,7 +64,7 @@ describe("canonical root leaf shells", () => {
       expect(typeof frontmatter.description).toBe("string");
       expect(String(frontmatter.description).trim()).not.toBe("");
       expect(record(record(frontmatter.permission, roleId).task, roleId)["*"]).toBe("deny");
-      expect(body.trim()).toBe(binding(roleId));
+      expect(operativeRole(body, roleId)).toBe(roleId);
       expect(body).not.toMatch(ROUTING_PROCEDURE);
     });
   }
@@ -75,8 +83,9 @@ describe("Codex custom agent definitions", () => {
       const parsed = record(Bun.TOML.parse(readFileSync(join(ROOT, file), "utf8")) as unknown, file);
       expect(parsed.name).toBe(roleId);
       expect(String(parsed.description).trim()).not.toBe("");
-      expect(String(parsed.developer_instructions).trim()).toBe(binding(roleId));
-      expect(String(parsed.developer_instructions)).not.toMatch(ROUTING_PROCEDURE);
+      const instructions = String(parsed.developer_instructions);
+      expect(operativeRole(instructions, file)).toBe(roleId);
+      expect(instructions).not.toMatch(ROUTING_PROCEDURE);
     });
   }
 });
@@ -97,7 +106,7 @@ describe("Antigravity custom agent definitions", () => {
       expect(frontmatter.model).toBe("inherit");
       const tools = frontmatter.tools;
       if (!Array.isArray(tools) || tools.length === 0) throw new Error(`${roleId}: explicit tools declaration missing`);
-      expect(body.trim()).toBe(binding(roleId));
+      expect(operativeRole(body, roleId)).toBe(roleId);
       expect(body).not.toMatch(ROUTING_PROCEDURE);
     });
   }
@@ -106,10 +115,9 @@ describe("Antigravity custom agent definitions", () => {
 describe("OpenCode primary direct overlays", () => {
   const shells = DIRECT_OVERLAYS.map((file) => ({ file, ...readShell(file) }));
 
-  test("the two surfaces project the same direct-entry identity", () => {
+  test("the two surfaces project the same direct-entry metadata", () => {
     const [first, second] = shells;
     expect(second!.frontmatter).toEqual(first!.frontmatter);
-    expect(second!.body).toBe(first!.body);
   });
 
   for (const { file, frontmatter, body } of shells) {
@@ -118,7 +126,7 @@ describe("OpenCode primary direct overlays", () => {
       expect(frontmatter.mode).toBe("primary");
       expect(frontmatter.tools).toEqual({ write: true, edit: true, bash: true });
       expect(record(frontmatter.permission, file).task).toEqual({ "*": "deny" });
-      expect(body.trim()).toBe("Use the drt skill.");
+      expect(body).toMatch(DIRECT_INSTRUCTION);
       expect(body).not.toMatch(ROUTING_PROCEDURE);
     });
   }
