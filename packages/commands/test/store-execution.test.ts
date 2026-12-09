@@ -333,4 +333,17 @@ describe("remote migrate-admit", () => {
     expect(compact.digests.length).toBeGreaterThan(0);
     for (const digest of compact.digests) expect(digest).toMatch(/^[0-9a-f]{64}$/);
   }, 60_000);
+
+  test("refuses an input file that is not valid UTF-8", async () => {
+    const root = fixture("migrate-admit-bytes");
+    const input = join(root, "manifest-bytes.json");
+    writeFileSync(input, Buffer.from([0x7b, 0x22, 0xff, 0x22, 0x7d]));
+    const result = await invoke(
+      definition("store.collaboration.remote.migrate-admit"),
+      { harness: join(root, ".mstar"), input, project: REMOTE_IDS.projectId },
+      root,
+    );
+    expect(result).toMatchObject({ status: "usage", code: "usage", exitCode: 2 });
+    expect(result.status === "usage" ? result.message : "").toContain("UTF-8");
+  });
 });

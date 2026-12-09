@@ -11,6 +11,7 @@ import { resolveCollaborationLocation } from "../../kernel/collaboration-identit
 import {
   abandonRemoteIntent,
   admitRemoteBatch,
+  admitRemoteBatchDocument,
   admitRemoteBatchText,
   bindRemoteAuthority,
   conflictMerged,
@@ -548,6 +549,40 @@ describe("migrate-admit", () => {
       expectRecordedDigests(remote, second.batchId);
     } finally {
       remote.db.close();
+    }
+  });
+
+  test("the object entry refuses a JSON string that the text and document entries admit", async () => {
+    const migrationId = randomUUID();
+    const out = join(ROOT, `digest-${migrationId}.json`);
+    const lane = await localLane("object-entry-refusal", 2);
+    try {
+      await exportManifest(lane, migrationId, out);
+    } finally {
+      lane.db.close();
+    }
+    const text = readFileSync(out, "utf8");
+
+    const remote = await remoteLane("object-entry-refusal");
+    try {
+      await expect(admitRemoteBatch(remote.context, text, 0, PROJECT)).rejects.toMatchObject({
+        code: "remote.input-invalid",
+      });
+      expect(batchCount(remote)).toBe(0);
+      const admitted = await admitRemoteBatchText(remote.context, text, 0, PROJECT);
+      expect(admitted.kind).toBe("admitted");
+      expectRecordedDigests(remote, admitted.batchId);
+    } finally {
+      remote.db.close();
+    }
+
+    const documentRemote = await remoteLane("object-entry-document");
+    try {
+      const admitted = await admitRemoteBatchDocument(documentRemote.context, JSON.parse(text), text, 0, PROJECT);
+      expect(admitted.kind).toBe("admitted");
+      expectRecordedDigests(documentRemote, admitted.batchId);
+    } finally {
+      documentRemote.db.close();
     }
   });
 

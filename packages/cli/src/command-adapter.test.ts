@@ -232,6 +232,14 @@ describe("stdin payload reader", () => {
     stream.emit("error", new Error("a late stream error"));
   });
 
+  test("a payload that is not valid UTF-8 refuses instead of decoding replacement characters", async () => {
+    const stream = new PassThrough();
+    const read = readStdinPayload(stream, 1_000);
+    stream.write(Buffer.from([0x7b, 0x22, 0xff, 0x22, 0x7d]));
+    stream.end();
+    await expect(read).rejects.toMatchObject({ code: "command.stdin-invalid-utf8" });
+  });
+
   test("a settled read never waits: the documented bound holds for non-interactive streams", async () => {
     const stream = new PassThrough();
     stream.end("payload\n");

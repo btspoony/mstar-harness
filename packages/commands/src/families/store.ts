@@ -6,7 +6,7 @@ import path from "node:path";
 import { activateStore, activationReceiptFor, appliedReceiptFor, applyStoreMigration, backupRepositoryStores, ensureCollaborationAuthority, assertDiscardLegacyApplicable, planLegacyRetirement, readLegacyRetirement, retireLegacyInputs, planStoreMigration, restoreCollaborationBackup, retireStoreSources } from "@mstar-harness/engine/application";
 import type { LegacyRetirementRow, MigrationManifest, RepositoryBackupReceipt } from "@mstar-harness/engine/application";
 import { abandonCompositeReservation } from "@mstar-harness/engine/application/issue";
-import { activateCollaborationCutover, applyCollaborationCutover, planCollaborationCutover, admitRemoteBatchText, dispatchRemoteBatch, exportRemoteMigration, recordRemoteBatchReceipt, bindRemoteAuthority, ingestRemoteObservation, prepareRemoteAdoption, readRemoteStatus } from "@mstar-harness/engine/collaboration";
+import { activateCollaborationCutover, applyCollaborationCutover, planCollaborationCutover, admitRemoteBatchDocument, dispatchRemoteBatch, exportRemoteMigration, recordRemoteBatchReceipt, bindRemoteAuthority, ingestRemoteObservation, prepareRemoteAdoption, readRemoteStatus } from "@mstar-harness/engine/collaboration";
 import type { CutoverManifest } from "@mstar-harness/engine/collaboration";
 import { classifyUnexpectedCommandError, StoreError, assertCollaborationUpgradeReady, initializeStore, openStore, storeDbPath, resolveProcessHarnessDir, adoptCollaborationBinding, upgradeExistingCollaborationStore } from "@mstar-harness/engine/kernel";
 import type { ActivationAttestation, StoreContext } from "@mstar-harness/engine/kernel";
@@ -746,10 +746,20 @@ async function readRemoteDocument(
   if (value === "-") {
     raw = await invocation.effects.readInput();
   } else {
+    let bytes: Buffer;
     try {
-      raw = readFileSync(value, "utf8");
+      bytes = readFileSync(value);
     } catch (error) {
       throw new SddScriptError(`${flag} ${value} cannot be read: ${error instanceof Error ? error.message : String(error)}`, 2);
+    }
+    try {
+      raw = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch (error) {
+      throw new SddScriptError(
+        `${flag} ${value} is not valid UTF-8 (${error instanceof Error ? error.message : String(error)}), so it cannot be ` +
+          "read byte-for-byte. Nothing was read; re-export the document and pass that file, or pass a UTF-8 document.",
+        2,
+      );
     }
   }
   if (raw.trim() === "") throw new SddScriptError(`${flag} received no content; pass a JSON document`, 2);
@@ -791,7 +801,7 @@ async function executeRemote(id: string, input: StoreInput, invocation: Invocati
     }
     if (verb === "migrate-admit") {
       const manifest = await readRemoteDocument(invocation, input.input, "--input");
-      return ok(id, await admitRemoteBatchText(context, manifest.text, input.from, required(input.project, "--project")));
+      return ok(id, await admitRemoteBatchDocument(context, manifest.document, manifest.text, input.from, required(input.project, "--project")));
     }
     if (verb === "migrate-dispatch") {
       if (input.operation !== undefined) {

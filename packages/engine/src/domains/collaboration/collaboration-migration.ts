@@ -234,8 +234,9 @@ export async function exportRemoteMigration(
       }
       throw error;
     }
-    const manifestDigest = manifestDigestOf(manifest);
-    const manifestFile = publishManifest(out, manifest);
+    const manifestText = manifestCanonicalText(manifest);
+    const manifestDigest = manifestDigestOf(manifestText);
+    const manifestFile = publishManifest(out, manifestText);
     return {
       manifestDigest,
       issues: manifest.issues.length,
@@ -248,7 +249,7 @@ export async function exportRemoteMigration(
   }
 }
 
-function publishManifest(out: string, manifest: RemoteMigrationManifest): string {
+function publishManifest(out: string, manifestText: string): string {
   if (existsSync(out)) {
     throw new StoreError(
       "migration.output-exists",
@@ -262,7 +263,19 @@ function publishManifest(out: string, manifest: RemoteMigrationManifest): string
     mkdirSync(dir, { recursive: true });
     const fd = openSync(tmp, "wx", 0o600);
     try {
-      writeSync(fd, manifestCanonicalText(manifest));
+      const bytes = Buffer.from(manifestText, "utf8");
+      let offset = 0;
+      while (offset < bytes.length) {
+        const written = writeSync(fd, bytes, offset, bytes.length - offset);
+        if (written <= 0) {
+          throw new StoreError(
+            "migration.publish-failed",
+            `The manifest could not be published at ${out}: the file accepted no bytes at offset ${String(offset)}. ` +
+              "The temp file was removed and any existing file is unchanged.",
+          );
+        }
+        offset += written;
+      }
       fsyncSync(fd);
     } finally {
       closeSync(fd);

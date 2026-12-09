@@ -4270,6 +4270,20 @@ export async function admitRemoteBatch(
 }
 
 /**
+ * `migrate-admit` over an already-parsed document plus the exact text it was parsed from: one read and
+ * one parse at the command boundary, with that text as the digest source.
+ */
+export async function admitRemoteBatchDocument(
+  context: StoreContext,
+  document: unknown,
+  text: string,
+  from?: number,
+  projectId?: string,
+): Promise<RemoteBatchAdmission> {
+  return admitManifest(context, migrationDocument(document), text, from, projectId);
+}
+
+/**
  * `migrate-admit` over the exact text `migrate-export` published: the digest is that text, and the window
  * is the same admission. Invalid JSON refuses `remote.input-invalid` and admits nothing.
  */
@@ -4279,7 +4293,7 @@ export async function admitRemoteBatchText(
   from?: number,
   projectId?: string,
 ): Promise<RemoteBatchAdmission> {
-  return admitManifest(context, migrationDocument(parseManifestText(text)), text, from, projectId);
+  return admitRemoteBatchDocument(context, parseManifestText(text), text, from, projectId);
 }
 
 async function admitManifest(
