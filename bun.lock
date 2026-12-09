@@ -8,7 +8,7 @@
         "@mstar-harness/engine": "^5.5.0",
       },
       "devDependencies": {
-        "@oh-my-pi/pi-coding-agent": "^19.4.8",
+        "@oh-my-pi/pi-coding-agent": "^19.4.9",
         "@types/hast": "^3.0.0",
         "@types/mdast": "^4.0.0",
         "@types/node": "^26.6.11",
@@ -210,10 +210,10 @@
       "version": "5.5.0",
       "devDependencies": {
         "@mstar-harness/engine": "workspace:*",
-        "@oh-my-pi/pi-coding-agent": "19.4.8",
+        "@oh-my-pi/pi-coding-agent": "19.4.9",
       },
       "peerDependencies": {
-        "@oh-my-pi/pi-coding-agent": "^19.4.8",
+        "@oh-my-pi/pi-coding-agent": "^19.4.9",
       },
       "optionalPeers": [
         "@oh-my-pi/pi-coding-agent",
@@ -590,41 +590,41 @@
 
     "@npmcli/run-script": ["@npmcli/run-script@10.0.4", "", { "dependencies": { "@npmcli/node-gyp": "^5.0.0", "@npmcli/package-json": "^7.0.0", "@npmcli/promise-spawn": "^9.0.0", "node-gyp": "^12.1.0", "proc-log": "^6.0.0" } }, "sha512-mGUWr1uMnf0le2TwfOZY4SFxZGXGfm4Jtay/nwAa2FLNAKXUoUwaGwBMNH36UHPtinWfTSJ3nqFQr0091CxVGg=="],
 
-    "@oh-my-pi/omp-stats": ["@oh-my-pi/omp-stats@19.4.8", "", { "dependencies": { "@oh-my-pi/pi-ai": "19.4.8", "@oh-my-pi/pi-catalog": "19.4.8", "@oh-my-pi/pi-utils": "19.4.8", "lucide-react": "^1.79.0", "react": "19.3.1", "react-dom": "19.3.1" }, "bin": { "omp-stats": "src/index.ts" } }, "sha512-gUIoDDzKAlu9+puKn1bgLQd8YY8EupmYUZbnI36F0BUDfDqJyaytzOLJnRXFfJPgpOaE+H2v8WqibLtLTLV9XQ=="],
+    "@oh-my-pi/omp-stats": ["@oh-my-pi/omp-stats@19.4.9", "", { "dependencies": { "@oh-my-pi/pi-ai": "19.4.9", "@oh-my-pi/pi-catalog": "19.4.9", "@oh-my-pi/pi-utils": "19.4.9", "lucide-react": "^1.79.0", "react": "19.3.1", "react-dom": "19.3.1" }, "bin": { "omp-stats": "src/index.ts" } }, "sha512-rmUhvULS0BEbXLepAxVGLg9sLYnDX4H4hQ9X+wX56xo64+HKb8D1ILpQ80e6VBbNvuf/1ypQsZvaxRJIs4f9Kw=="],
 
-    "@oh-my-pi/omptype": ["@oh-my-pi/omptype@19.4.8", "", {}, "sha512-UVNRvddeyzVkn/0oDBCAmolV9NM2VYMpCBUNgscP04U8H8yXKIdCW5pVstJgUe4u4RhgqgKJEsGZWSHPDoHzHw=="],
+    "@oh-my-pi/omptype": ["@oh-my-pi/omptype@19.4.9", "", {}, "sha512-nD3/m7Ua77s14qpn2AEHOXUVkrMFblqCpWD+hyc40QM2dIIms4NnQqi8wSvMbwz7em8SvLdBlF4ExB/ceS9/Ew=="],
 
-    "@oh-my-pi/pi-agent-core": ["@oh-my-pi/pi-agent-core@19.4.8", "", { "dependencies": { "@oh-my-pi/pi-ai": "19.4.8", "@oh-my-pi/pi-catalog": "19.4.8", "@oh-my-pi/pi-natives": "19.4.8", "@oh-my-pi/pi-utils": "19.4.8", "@oh-my-pi/pi-wire": "19.4.8", "@oh-my-pi/snapcompact": "19.4.8", "@opentelemetry/api": "^1.10.0" } }, "sha512-C9UOZOM8eGcySbSawBCGgq/JBxXaQZg8IZcGZxAm3B7eglS7dgaLfBMTT776zgTTO4korBEE6E5XFEo3ehROeg=="],
+    "@oh-my-pi/pi-agent-core": ["@oh-my-pi/pi-agent-core@19.4.9", "", { "dependencies": { "@oh-my-pi/pi-ai": "19.4.9", "@oh-my-pi/pi-catalog": "19.4.9", "@oh-my-pi/pi-natives": "19.4.9", "@oh-my-pi/pi-utils": "19.4.9", "@oh-my-pi/pi-wire": "19.4.9", "@oh-my-pi/snapcompact": "19.4.9", "@opentelemetry/api": "^1.10.0" } }, "sha512-LJkvamdROhlGl7UJVvYvHUzKqtVA7IEStVb+S6o3xqHYme8JKaIYzvQhSW/WdAmnFN4HxybESF4+S8C9TCl45Q=="],
 
-    "@oh-my-pi/pi-ai": ["@oh-my-pi/pi-ai@19.4.8", "", { "dependencies": { "@oh-my-pi/omptype": "19.4.8", "@oh-my-pi/pi-catalog": "19.4.8", "@oh-my-pi/pi-natives": "19.4.8", "@oh-my-pi/pi-utils": "19.4.8", "@oh-my-pi/pi-wire": "19.4.8" } }, "sha512-eqoOqnyXPYIb1AHBuuZsBBKB6px4XEvXtM5leHka225hj8Qo2Jl8979tx2o5+aiUI8nGvhxpLJ5j4qDizoTsGA=="],
+    "@oh-my-pi/pi-ai": ["@oh-my-pi/pi-ai@19.4.9", "", { "dependencies": { "@oh-my-pi/omptype": "19.4.9", "@oh-my-pi/pi-catalog": "19.4.9", "@oh-my-pi/pi-natives": "19.4.9", "@oh-my-pi/pi-utils": "19.4.9", "@oh-my-pi/pi-wire": "19.4.9" } }, "sha512-kYzYhJjJgFn/GZivbKcr4q+uLOAvGOMHb0L6eJ/plD5GF0GWsKeSWcFTH68SYxBNxWPovgffZjhlBrxU37ttVA=="],
 
-    "@oh-my-pi/pi-catalog": ["@oh-my-pi/pi-catalog@19.4.8", "", { "dependencies": { "@oh-my-pi/omptype": "19.4.8", "@oh-my-pi/pi-utils": "19.4.8" } }, "sha512-TbUWkeMWE4B9B4ovap9hniq/627wxqfkYODk2hM70KkiNKPWdq/P5sfyZHDB0nPt86OVLPjGH2pEsPBY53JosQ=="],
+    "@oh-my-pi/pi-catalog": ["@oh-my-pi/pi-catalog@19.4.9", "", { "dependencies": { "@oh-my-pi/omptype": "19.4.9", "@oh-my-pi/pi-utils": "19.4.9" } }, "sha512-4vUMgRr6EEuFGDnT/HzzcbBI/jILMUQodnHUNVNNM6FeCjhW+tYCuLAxNSeMIgY0Y4QTyxc9a1hIAXwHxMD2AA=="],
 
-    "@oh-my-pi/pi-coding-agent": ["@oh-my-pi/pi-coding-agent@19.4.8", "", { "dependencies": { "@babel/parser": "^8.1.3", "@oh-my-pi/omp-stats": "19.4.8", "@oh-my-pi/omptype": "19.4.8", "@oh-my-pi/pi-agent-core": "19.4.8", "@oh-my-pi/pi-ai": "19.4.8", "@oh-my-pi/pi-catalog": "19.4.8", "@oh-my-pi/pi-mnemopi": "19.4.8", "@oh-my-pi/pi-natives": "19.4.8", "@oh-my-pi/pi-tui": "19.4.8", "@oh-my-pi/pi-utils": "19.4.8", "@oh-my-pi/pi-wire": "19.4.8", "@oh-my-pi/snapcompact": "19.4.8", "@opentelemetry/api": "^1.10.0", "@opentelemetry/context-async-hooks": "3.1.1", "@opentelemetry/exporter-logs-otlp-proto": "^0.301.2", "@opentelemetry/exporter-metrics-otlp-proto": "^0.301.2", "@opentelemetry/exporter-trace-otlp-proto": "^0.301.2", "@opentelemetry/resources": "3.1.1", "@opentelemetry/sdk-logs": "3.1.1", "@opentelemetry/sdk-metrics": "3.1.1", "@opentelemetry/sdk-trace": "3.1.1", "axe-core": "4.14.1", "puppeteer-core": "25.18.1", "yaml": "^2.9.1" }, "bin": { "omp": "dist/cli.js" } }, "sha512-ptedAr5GYxlKJl+2u90nbai3VI0EbhGPsvaOgC28ltcj7aZ9RQGD07HbhT41sAbJwuULQXBm/9x9+YNYhT10ZQ=="],
+    "@oh-my-pi/pi-coding-agent": ["@oh-my-pi/pi-coding-agent@19.4.9", "", { "dependencies": { "@babel/parser": "^8.1.3", "@oh-my-pi/omp-stats": "19.4.9", "@oh-my-pi/omptype": "19.4.9", "@oh-my-pi/pi-agent-core": "19.4.9", "@oh-my-pi/pi-ai": "19.4.9", "@oh-my-pi/pi-catalog": "19.4.9", "@oh-my-pi/pi-mnemopi": "19.4.9", "@oh-my-pi/pi-natives": "19.4.9", "@oh-my-pi/pi-tui": "19.4.9", "@oh-my-pi/pi-utils": "19.4.9", "@oh-my-pi/pi-wire": "19.4.9", "@oh-my-pi/snapcompact": "19.4.9", "@opentelemetry/api": "^1.10.0", "@opentelemetry/context-async-hooks": "3.1.1", "@opentelemetry/exporter-logs-otlp-proto": "^0.301.2", "@opentelemetry/exporter-metrics-otlp-proto": "^0.301.2", "@opentelemetry/exporter-trace-otlp-proto": "^0.301.2", "@opentelemetry/resources": "3.1.1", "@opentelemetry/sdk-logs": "3.1.1", "@opentelemetry/sdk-metrics": "3.1.1", "@opentelemetry/sdk-trace": "3.1.1", "axe-core": "4.14.1", "puppeteer-core": "25.18.1", "yaml": "^2.9.1" }, "bin": { "omp": "dist/cli.js" } }, "sha512-qf/bQB3OM4cPIhOIsI7aeGDWV4o2kz4jKGH5nvJUOHgXjQDbkSI89upCVtH12iF0IeVhQo6zKqL2ZXZwVVipBw=="],
 
-    "@oh-my-pi/pi-mnemopi": ["@oh-my-pi/pi-mnemopi@19.4.8", "", { "dependencies": { "@oh-my-pi/pi-ai": "19.4.8", "@oh-my-pi/pi-catalog": "19.4.8", "@oh-my-pi/pi-natives": "19.4.8", "@oh-my-pi/pi-utils": "19.4.8" }, "peerDependencies": { "fastembed": "3.0.0", "onnxruntime-node": "1.21.0" }, "optionalPeers": ["fastembed", "onnxruntime-node"], "bin": { "mnemopi": "src/cli.ts" } }, "sha512-lukJ2oRRAbbW7elJjoRgXdidivRxipwAUvMMoPjVoM/cdFnSWmC6cR4+4ldfvLzf5eEBL+5d0rMrLFRcT6UPoQ=="],
+    "@oh-my-pi/pi-mnemopi": ["@oh-my-pi/pi-mnemopi@19.4.9", "", { "dependencies": { "@oh-my-pi/pi-ai": "19.4.9", "@oh-my-pi/pi-catalog": "19.4.9", "@oh-my-pi/pi-natives": "19.4.9", "@oh-my-pi/pi-utils": "19.4.9" }, "peerDependencies": { "fastembed": "3.0.0", "onnxruntime-node": "1.21.0" }, "optionalPeers": ["fastembed", "onnxruntime-node"], "bin": { "mnemopi": "src/cli.ts" } }, "sha512-lW5roS2dZab+jJidbofRNNCL26qy4un5rz4iiM/IFMHXv02e6Kf5a8pTA1xpUtsCXA+rVfDbFRNQkLAP+ANnMQ=="],
 
-    "@oh-my-pi/pi-natives": ["@oh-my-pi/pi-natives@19.4.8", "", { "optionalDependencies": { "@oh-my-pi/pi-natives-darwin-arm64": "19.4.8", "@oh-my-pi/pi-natives-darwin-x64": "19.4.8", "@oh-my-pi/pi-natives-linux-arm64": "19.4.8", "@oh-my-pi/pi-natives-linux-x64": "19.4.8", "@oh-my-pi/pi-natives-win32-arm64": "19.4.8", "@oh-my-pi/pi-natives-win32-x64": "19.4.8" } }, "sha512-0XXd/JAfzQw3eaxDUb+OuO8KVAb983bb9xrqFKhcCZahtRVGmbsrAzn7ZfvTzk49XNqcBqhle6yPkQMT9jqQgA=="],
+    "@oh-my-pi/pi-natives": ["@oh-my-pi/pi-natives@19.4.9", "", { "optionalDependencies": { "@oh-my-pi/pi-natives-darwin-arm64": "19.4.9", "@oh-my-pi/pi-natives-darwin-x64": "19.4.9", "@oh-my-pi/pi-natives-linux-arm64": "19.4.9", "@oh-my-pi/pi-natives-linux-x64": "19.4.9", "@oh-my-pi/pi-natives-win32-arm64": "19.4.9", "@oh-my-pi/pi-natives-win32-x64": "19.4.9" } }, "sha512-tPurcj4olLRtvTRsS+ouKbHVlOp1VqER5ZGpF3bNV5GhaHwg3/iVnPQyL/F269YBa5Ih56rdRBCmKTSUa67/Pg=="],
 
-    "@oh-my-pi/pi-natives-darwin-arm64": ["@oh-my-pi/pi-natives-darwin-arm64@19.4.8", "", { "os": "darwin", "cpu": "arm64" }, "sha512-szXZKbeXlxBoJReLzCtat6xnJtR6+NORDlHJFoHRPX65r4z7KIyhPM0GLr6bJamzDDCRtLw/vDdc1KjqL1FRfw=="],
+    "@oh-my-pi/pi-natives-darwin-arm64": ["@oh-my-pi/pi-natives-darwin-arm64@19.4.9", "", { "os": "darwin", "cpu": "arm64" }, "sha512-uv+YlgRy8rVbGIFOEzorO8vE3ujlGlTwV4jbBy/J0ghkjsRdtfhNeKQpZjLX9UKqCmM29LJW3zdNluekB0wtrQ=="],
 
-    "@oh-my-pi/pi-natives-darwin-x64": ["@oh-my-pi/pi-natives-darwin-x64@19.4.8", "", { "os": "darwin", "cpu": "x64" }, "sha512-ut5ZmLCO93n4EIF24yJnXUEw7RDlaGms3SZwNiJFConwrLGTs1Oy5EFlX8m9CtwRXZ6QTpWWeCGFywyq3xMqPA=="],
+    "@oh-my-pi/pi-natives-darwin-x64": ["@oh-my-pi/pi-natives-darwin-x64@19.4.9", "", { "os": "darwin", "cpu": "x64" }, "sha512-Rl7p//iSyCqpdlPgZz8oyOZuMdFWDbcncKFBJBUujeCbEIpCHC/mS4eoV4ARJJdW0q499iQCmKxnC8p88R+VBg=="],
 
-    "@oh-my-pi/pi-natives-linux-arm64": ["@oh-my-pi/pi-natives-linux-arm64@19.4.8", "", { "os": "linux", "cpu": "arm64" }, "sha512-eID7MioCCoytfiiOV7fZ2cYq3ht1fhpp573KiuHHM2fBBiWoQEYBszxyBi6brA7ZmB3NMP6JmmGFZ7zVWBjKGg=="],
+    "@oh-my-pi/pi-natives-linux-arm64": ["@oh-my-pi/pi-natives-linux-arm64@19.4.9", "", { "os": "linux", "cpu": "arm64" }, "sha512-NpITXNcQO3rkRGCypFJYtxoslAV2oVLWWH6MB6l32+nCiac1dVoH+D0rz9avna5TmYGlZaJv7A3AkNAszWtw2w=="],
 
-    "@oh-my-pi/pi-natives-linux-x64": ["@oh-my-pi/pi-natives-linux-x64@19.4.8", "", { "os": "linux", "cpu": "x64" }, "sha512-QzjLlrbfMtDiA8U2CU0wjjZ4hXcRl3HDDW7AbQpWc7jU8EutzLCZKpeqo/5AVYIh6UvSLzXqiH53dG6CduJ3dA=="],
+    "@oh-my-pi/pi-natives-linux-x64": ["@oh-my-pi/pi-natives-linux-x64@19.4.9", "", { "os": "linux", "cpu": "x64" }, "sha512-+inGeEf6h1TbUoV+O8TcOZNN0RKVMIEa4t1vcgH3gSGg7v/EX7khgvsY8lqj5C8y1OuXqHbJXRUPYwg/46Qymg=="],
 
-    "@oh-my-pi/pi-natives-win32-arm64": ["@oh-my-pi/pi-natives-win32-arm64@19.4.8", "", { "os": "win32", "cpu": "arm64" }, "sha512-EcuAA2q8od/6YgRXKCeEeVaz1NjJa+i8t9js6iS71bBcCtm1k5H1HZDiZ0AYMU6RHorHQ08Eo5kdN5ItK0PIJA=="],
+    "@oh-my-pi/pi-natives-win32-arm64": ["@oh-my-pi/pi-natives-win32-arm64@19.4.9", "", { "os": "win32", "cpu": "arm64" }, "sha512-xma3Kof8DqAP8Bjq+g0mOSbMkUmqBR58JY0dBqcfc3/xsz8V/gvR7KHyqGGQv14O6jF0fsrTOVPKLkdAcbqlAQ=="],
 
-    "@oh-my-pi/pi-natives-win32-x64": ["@oh-my-pi/pi-natives-win32-x64@19.4.8", "", { "os": "win32", "cpu": "x64" }, "sha512-+IbogubvBoF0JP2Bz8xQLEqrQALHwt5boVbAVF5YIpEGRTjMz8/IqTIGOT/DMrw6lyN1Ekj9mRx40CRjh7Ie9w=="],
+    "@oh-my-pi/pi-natives-win32-x64": ["@oh-my-pi/pi-natives-win32-x64@19.4.9", "", { "os": "win32", "cpu": "x64" }, "sha512-PNbdJVdcBZLlqe72hMC5HGTmySISio9H7HephN1UhV7Chr27ucE+oZ5PM3/V9Et1E2BM6my360JaDIWb2it02g=="],
 
-    "@oh-my-pi/pi-tui": ["@oh-my-pi/pi-tui@19.4.8", "", { "dependencies": { "@oh-my-pi/pi-natives": "19.4.8", "@oh-my-pi/pi-utils": "19.4.8", "@oh-my-pi/pi-wire": "19.4.8" } }, "sha512-XnYqxG/+M0djmXFG8woB0QsgUrgp3dzB/N8ro9hkC3kSFFRxqNkYZhSo3WQQ2dyL9jvQul6SJS2UqvaEoRTjUA=="],
+    "@oh-my-pi/pi-tui": ["@oh-my-pi/pi-tui@19.4.9", "", { "dependencies": { "@oh-my-pi/pi-natives": "19.4.9", "@oh-my-pi/pi-utils": "19.4.9", "@oh-my-pi/pi-wire": "19.4.9" } }, "sha512-nuA79nxbQV0ekRWx5sAXAZbA3Dq5jxVNhZ9bC5OpxsVREwHsH96ZKRAdc41HW9YHoDoBwdOe9Ovmx2LjESNwFA=="],
 
-    "@oh-my-pi/pi-utils": ["@oh-my-pi/pi-utils@19.4.8", "", { "dependencies": { "@oh-my-pi/omptype": "19.4.8", "@oh-my-pi/pi-natives": "19.4.8" } }, "sha512-R3Evf3K0cWrFlA7ic7Q00QeuhYYLN/ikdH7/QpXUdRMusXQALXrYTEpLCaDpfnJ/LtPD/oWV54AxqvBcgp5EVA=="],
+    "@oh-my-pi/pi-utils": ["@oh-my-pi/pi-utils@19.4.9", "", { "dependencies": { "@oh-my-pi/omptype": "19.4.9", "@oh-my-pi/pi-natives": "19.4.9" } }, "sha512-S36KWg/cuDYfZWZoqdPyptPuM2SoCyxA29uyhyrsS6GT9UTsWsIMmUo//Ju3PfV+UaD1l3Y7CpEUOTVyw+fAzw=="],
 
-    "@oh-my-pi/pi-wire": ["@oh-my-pi/pi-wire@19.4.8", "", {}, "sha512-rx3MykFtkvv/jHGKv3SS4zXtg2bBwc3OXsJ45boyJbKTN+XTKVza2yjM9gmWyydC/8FMkOIAdz7TKm+hxixwhw=="],
+    "@oh-my-pi/pi-wire": ["@oh-my-pi/pi-wire@19.4.9", "", {}, "sha512-gCtmtlOjMREZRmrr1EoaENCDTUlIu3d1FsgJFPJmspEya0p3H32AjNOBWUBcVm1Zc/sU3C4XuaitAp7vMeGdLw=="],
 
-    "@oh-my-pi/snapcompact": ["@oh-my-pi/snapcompact@19.4.8", "", { "dependencies": { "@oh-my-pi/omptype": "19.4.8", "@oh-my-pi/pi-ai": "19.4.8", "@oh-my-pi/pi-catalog": "19.4.8", "@oh-my-pi/pi-natives": "19.4.8", "@oh-my-pi/pi-utils": "19.4.8", "@oh-my-pi/pi-wire": "19.4.8" } }, "sha512-fIoPUU5pZFCV32UJUbPyzH7xiWTbT/hsMbWLnB7dkJqjVquj/2QqhHJqMeVPR0wssWuMwYVUIBfPiX2+WUyHhg=="],
+    "@oh-my-pi/snapcompact": ["@oh-my-pi/snapcompact@19.4.9", "", { "dependencies": { "@oh-my-pi/omptype": "19.4.9", "@oh-my-pi/pi-ai": "19.4.9", "@oh-my-pi/pi-catalog": "19.4.9", "@oh-my-pi/pi-natives": "19.4.9", "@oh-my-pi/pi-utils": "19.4.9", "@oh-my-pi/pi-wire": "19.4.9" } }, "sha512-gYXTcSvtsMEfiFJZNjCMmnVPoawv1sw5FPH7kFGB3clyfrocbVeA5lFnxVwFU6u15epgQtuDlKBsfcW87jj6+A=="],
 
     "@opencode-ai/plugin": ["@opencode-ai/plugin@1.19.6", "", { "dependencies": { "@ai-sdk/provider": "3.0.8", "@opencode-ai/sdk": "1.19.6", "effect": "4.0.0-beta.83", "zod": "4.1.8" }, "peerDependencies": { "@opentui/core": ">=0.4.5", "@opentui/keymap": ">=0.4.5", "@opentui/solid": ">=0.4.5" }, "optionalPeers": ["@opentui/core", "@opentui/keymap", "@opentui/solid"] }, "sha512-eq1+T75FdIwPTiB8WQLV3Kii0TDAqHsC0baQtbpPS5bzgSc2UhGouy10FxedwKXbC/Prm2FgDhoARwwKDd3yhw=="],
 
