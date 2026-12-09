@@ -1,15 +1,6 @@
 import { createHash } from "node:crypto";
 
-export type RemoteMilestone = Readonly<{
-  milestoneId: string;
-  name: string;
-  effortSessions: number | null;
-  status: "planned" | "active" | "delivered" | "dropped";
-  ordinal: number;
-  revision: number;
-  createdAt: string;
-  updatedAt: string;
-}>;
+export type { RemoteMilestone } from "../../kernel/contracts.js";
 
 export function manifestCanonicalText(manifest: object): string {
   return `${JSON.stringify(manifest, null, 2)}\n`;
