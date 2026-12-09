@@ -90,4 +90,21 @@ describe("paragraph anchoring", () => {
       { file: FILE, startLine: 6, endLine: 7 },
     ]);
   });
+
+  test("a handed source text is judged instead of reopening the file", () => {
+    // see packages/engine/src/domains/lint/markdown-wrap.ts checkParagraphAnchoring —
+    // the text the link scan already read decides; reopening the wrapped file
+    // on disk would report a paragraph this caller proved is one line.
+    const root = mkdtempSync(join(tmpdir(), "markdown-wrap-handed-"));
+    try {
+      const target = join(root, FILE);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, ["# Title", "", "A paragraph that", "continues on the next line.", ""].join("\n"));
+      const handed = new Map([[FILE, ["# Title", "", "One physical line.", ""].join("\n")]]);
+      expect(checkParagraphAnchoring(root, [FILE], handed)).toEqual({ filesChecked: 1, violations: [] });
+      expect(checkParagraphAnchoring(root, [FILE]).violations).toEqual([{ file: FILE, startLine: 3, endLine: 4 }]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

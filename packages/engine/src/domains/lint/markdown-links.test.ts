@@ -184,6 +184,19 @@ describe("markdown-links behavior groups", () => {
       finally { rmSync(noGit, { recursive: true, force: true }); }
     } finally { repo.close(); }
   });
+
+  test("markdown-links hands the text of every accepted source to a second pass", () => {
+    // see packages/engine/src/domains/lint/markdown-links.ts checkMarkdownLinks — the
+    // wrap pass consumes this text, so the map must cover exactly the
+    // accepted sources, with the bytes that were parsed.
+    const repo = fixture({ "index.md": "# Title\n", "docs/extra.md": "# Other\n" });
+    try {
+      const result = checkMarkdownLinks(repo.root, repo.tracked);
+      expect(result.sourceText.get("index.md")).toBe("# Title\n");
+      expect([...result.sourceText.keys()]).toEqual(result.readSources);
+      expect(result.readSources).toEqual(["docs/extra.md", "index.md"]);
+    } finally { repo.close(); }
+  });
 });
 
 function outsidePath(): string {

@@ -1213,6 +1213,25 @@ describe("resolvers — `repoRoot` anchors the `.agents/` default to a checkout"
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  test("a supplied fact is the resolution, so `.mstarc` is not read a second time", () => {
+    // see packages/engine/src/kernel/path.ts resolveTrackedDirFact — the caller's
+    // read is authoritative: resolving from a fresh read would follow the
+    // `.mstarc` declaration here instead of the fact the run already reported.
+    const root = tmpRoot("path-supplied-fact-");
+    try {
+      const harness = join(root, ".mstar");
+      mkdirSync(join(root, ".agents", "specs"), { recursive: true });
+      writeFileSync(join(root, ".agents", "specs", "spec.md"), "# spec\n");
+      writeFileSync(join(root, ".mstarc"), "[config]\nspecs_dir=docs/specs\n");
+      const fact = { declared: null, candidates: [join(root, ".agents", "specs")] };
+      expect(resolveSpecsDir(harness, { create: false, repoRoot: root, fact })).toBe(join(root, ".agents", "specs"));
+      const declaredFact = { declared: join(root, "docs", "knowledge"), candidates: [join(root, "docs", "knowledge")] };
+      expect(resolveKnowledgeDir(harness, { create: false, fact: declaredFact })).toBe(join(root, "docs", "knowledge"));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("scaffoldHarness", () => {
