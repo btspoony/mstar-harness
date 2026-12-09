@@ -259,9 +259,9 @@ function selectorUnavailable(cause: string): never {
 }
 
 const DEFAULT_STALE_BINDING_RECOVERY =
-  `Inspect the published selector and this checkout's binding with mstar path resolve, correct the checkout's origin ` +
-  `or its [${COLLABORATION_SECTION}] mode in ${MSTARC_FILE} so the two agree, then re-run; nothing further was read as ` +
-  `collaboration authority`;
+  `The published selector, this checkout's recorded binding and its declared [${COLLABORATION_SECTION}] mode disagree ` +
+  `with what this operation was admitted under: inspect those three with mstar path resolve, correct whichever fact is ` +
+  `wrong, then re-run; nothing further was read as collaboration authority`;
 
 function selectorStale(cause: string, recovery?: string): never {
   const supported = recovery ?? DEFAULT_STALE_BINDING_RECOVERY;
@@ -754,7 +754,13 @@ export function assertSelectionUnchanged(context: StoreContext, location: Collab
   const live = lookupSelector(mainRoot);
   if (location.selection !== undefined) {
     if (live.state === "unavailable") {
-      selectorUnavailable(`Git could not re-check ${AUTHORITY_REF} at the canonical origin for this ${location.mode} write`);
+      selectorUnavailable(
+        location.mode === "remote"
+          ? `This command staged a remote cache, but Git could not re-check ${AUTHORITY_REF} at the canonical origin, ` +
+              `so that cache has not been published as this checkout's binding and re-running the bind re-proves the ` +
+              `selector before it publishes`
+          : `Git could not re-check ${AUTHORITY_REF} at the canonical origin for this ${location.mode} write`,
+      );
     }
     if (live.state === "absent") {
       selectorStale(
@@ -822,6 +828,8 @@ export function resolveCollaborationLocation(
       if (published.phase === "draining") {
         selectorStale(
           `The origin publishes a draining ${AUTHORITY_REF} for this repository, so no local or mirror authority is selected`,
+          `Complete the reviewed transition that draining selector records, or have the origin publish an active ` +
+            `${AUTHORITY_REF}, then re-run`,
         );
       }
       selection = published;

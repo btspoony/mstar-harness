@@ -775,6 +775,11 @@ describe("remote selector resolution", () => {
       }),
     );
     expect(refusal(() => resolveAt(remoteRepo(origin.bare, "local"))).code).toBe("collaboration.stale-binding");
+    const draining = refusal(() => resolveAt(remoteRepo(origin.bare, "local")));
+    expect(draining.code).toBe("collaboration.stale-binding");
+    expect(draining.message).toContain("draining");
+    expect(draining.recovery).toContain("reviewed transition");
+    expect(draining.recovery).not.toContain("mstar path resolve");
   });
 
   test("an origin-backed local or mirror lane keeps its declared authority when the origin cannot be asked", () => {
@@ -921,7 +926,21 @@ describe("remote selector resolution", () => {
       expect(moved.message).toContain(`it now names ${successor}`);
       expect(moved.message).not.toContain("Re-publish the reviewed");
       expect(moved.recovery).not.toContain("remote bind");
+      expect(moved.recovery).toContain("mstar path resolve");
     }
+
+    const remoteOrigin = makeSelectorOrigin();
+    remoteOrigin.publish(selectorPayload({ generation: 3 }));
+    const remoteRepoAt = remoteRepo(remoteOrigin.bare);
+    const remoteLocation = resolveAt(remoteRepoAt);
+    expect(remoteLocation.selection).toBeDefined();
+    rmSync(remoteOrigin.bare, { recursive: true, force: true });
+    const bindStage = refusal(() => assertSelectionUnchanged(contextAt(remoteRepoAt), remoteLocation));
+    expect(bindStage.code).toBe("remote.selector-unavailable");
+    expect(bindStage.message).toContain("staged a remote cache");
+    expect(bindStage.message).toContain("has not been published");
+    expect(bindStage.message).toContain("re-proves");
+    expect(bindStage.recovery).toContain("Restore Git access");
   });
 
   test("a selector deleted after this checkout observed it is never a fresh absence", () => {
