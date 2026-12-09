@@ -9,13 +9,14 @@
  * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md
  */
 import { describe, expect, test } from "bun:test";
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   CAPABILITY_TRIGGER_FACTS,
   DIRECT_REQUEST_KINDS,
   DIRECT_STARTUP_EXCLUSIONS,
   ROLE_CAPABILITY_DECLARATIONS,
+  resolveAssignmentPreset,
   resolveDirectRequest,
   resolveRoleBinding,
   runBoundedUnit,
@@ -81,26 +82,70 @@ function actualRows(rows: readonly SelectedCapability[]): SelectedCapability[] {
 }
 
 describe("skill-only capability asset", () => {
-  test("the shipped asset alone selects and checks a direct closure", () => {
-    const asset = JSON.parse(
-      readFileSync(join(ROLES_DIR, "references", "capability-declarations.json"), "utf8"),
-    ) as {
-      declarations: Array<{ role_id: string; load_class: string; target: string; chapter?: string; trigger?: string }>;
-      requestKinds: Record<string, { roleId: string; triggers: string[] }>;
-      directExclusions: string[];
-    };
+  type Asset = {
+    declarations: Array<{ role_id: string; load_class: string; target: string; chapter?: string; trigger?: string }>;
+    requestKinds: Record<string, { roleId: string; triggers: string[] }>;
+    presetRules: Record<"direct" | "none" | "standard", {
+      leadOnly: boolean;
+      excludes: string[];
+      standardTag: "implicit" | "excluded";
+      roleOwnedOnly: boolean;
+    }>;
+    roleOwnedPrefix: string;
+    triggerImplications: Record<string, string[]>;
+    directExclusions: string[];
+  };
+  const asset = JSON.parse(
+    readFileSync(join(ROLES_DIR, "references", "capability-declarations.json"), "utf8"),
+  ) as Asset;
+
+  /** A model-only selector: every rule comes from the published asset.
+   * see scripts/export-role-capabilities.ts */
+  const select = (roleId: string, explicitTriggers: string[], preset: "direct" | "none"): SelectedCapability[] => {
+    const rules = asset.presetRules[preset];
+    const triggers = new Set(explicitTriggers);
+    for (const token of [...triggers]) for (const implied of asset.triggerImplications[token] ?? []) triggers.add(implied);
+    return asset.declarations
+      .filter((row) => row.role_id === roleId && row.load_class !== "escalation-only")
+      .filter((row) => !rules.excludes.includes(row.target))
+      .filter((row) => {
+        if (row.load_class !== "task-selected") return true;
+        const triggered =
+          row.trigger === "standard"
+            ? rules.standardTag === "implicit"
+            : row.trigger !== undefined && triggers.has(row.trigger);
+        if (!triggered) return false;
+        return !rules.roleOwnedOnly || row.target.startsWith(asset.roleOwnedPrefix);
+      })
+      .map((row) => ({
+        role_id: row.role_id,
+        load_class: row.load_class as LoadClass,
+        target: row.target,
+        ...(row.chapter === undefined ? {} : { chapter: row.chapter }),
+      }));
+  };
+
+  const key = (row: SelectedCapability): string => `${row.target}\u0000${row.chapter ?? ""}`;
+
+  test("the shipped asset alone reproduces the engine closure under direct and none", () => {
+    for (const { agentId } of ROLE_MAPPING) {
+      if (agentId === LEAD_ROLE_ID) continue;
+      for (const triggers of [[], ["review"], ["sdd", "repo-write"], ["no-tested-rollback"], ["ui"]]) {
+        for (const preset of ["direct", "none"] as const) {
+          const expected = selectCapabilityClosure(agentId, { triggers }, preset);
+          expect(expected.ok).toBe(true);
+          if (!expected.ok) continue;
+          expect(select(agentId, triggers, preset).map(key).sort()).toEqual(expected.closure.map(key).sort());
+        }
+      }
+    }
+  });
+
+  test("the high-risk request selects ops identity and its checklist chapter", () => {
     const request = asset.requestKinds["no-tested-rollback"];
     expect(request).toBeDefined();
     if (request === undefined) return;
-    const triggers = new Set(request.triggers);
-    const excluded = new Set(asset.directExclusions);
-    const closure = asset.declarations.filter(
-      (row) =>
-        row.role_id === request.roleId &&
-        row.load_class !== "escalation-only" &&
-        !excluded.has(row.target) &&
-        (row.load_class === "identity-owned" || (row.trigger !== undefined && (row.trigger === "standard" || triggers.has(row.trigger)))),
-    );
+    const closure = select(request.roleId, request.triggers, "direct");
     expect(closure).toContainEqual(
       expect.objectContaining({ load_class: "identity-owned", target: "references/ops-engineer.md" }),
     );
@@ -110,17 +155,53 @@ describe("skill-only capability asset", () => {
         chapter: "High-risk ops",
       }),
     );
-    for (const row of closure) {
-      if (row.target.startsWith("role:")) continue;
-      const file = row.target.includes("/")
-        ? join(ROLES_DIR, row.target)
-        : join(SKILLS_ROOT, row.target, "SKILL.md");
-      expect(statSync(file).isFile()).toBe(true);
-      if (row.chapter === undefined) continue;
-      const text = readFileSync(file, "utf8");
-      const heading = text.split(/\r?\n/).find((line) => line === `## ${row.chapter}` || line.startsWith(`## ${row.chapter} (`));
-      expect(heading).toBeDefined();
+  });
+});
+
+describe("Assignment preset mapping", () => {
+  test("none selects none, the leaf baseline selects direct, and PM standard stays refusable", () => {
+    const baseline = resolveAssignmentPreset("code-reviewer", undefined);
+    expect(baseline).toEqual({ ok: true, preset: "direct" });
+    const standardLeaf = resolveAssignmentPreset("code-reviewer", "standard");
+    expect(standardLeaf).toEqual({ ok: true, preset: "direct" });
+    const none = resolveAssignmentPreset("code-reviewer", "none");
+    expect(none).toEqual({ ok: true, preset: "none" });
+    expect(resolveAssignmentPreset(LEAD_ROLE_ID, undefined)).toEqual({ ok: true, preset: "standard" });
+    const unknown = resolveAssignmentPreset("code-reviewer", "everything");
+    expect(unknown.ok).toBe(false);
+    if (!unknown.ok) expect(unknown.refusal.code).toBe("roles.direct.preset.unknown");
+  });
+
+  test("the mapped preset produces the matching loader closure", () => {
+    const nonePreset = resolveAssignmentPreset("code-reviewer", "none");
+    const directPreset = resolveAssignmentPreset("code-reviewer", undefined);
+    expect(nonePreset.ok && directPreset.ok).toBe(true);
+    if (!nonePreset.ok || !directPreset.ok) return;
+    for (const preset of [nonePreset.preset, directPreset.preset]) {
+      const selection = selectCapabilityClosure("code-reviewer", { triggers: ["review"] }, preset);
+      expect(selection.ok).toBe(true);
+      if (!selection.ok) continue;
+      const targets = selection.closure.map((row) => row.target);
+      expect(targets).toContain("references/_shared/leaf-executor-core.md");
+      if (preset === "none") expect(targets).not.toContain("mstar-coding-behavior");
+      else expect(targets).toContain("mstar-coding-behavior");
+      const unit = runBoundedUnit("code-reviewer", selection.closure, {
+        mode: "read-only",
+        taskFacts: { triggers: ["review"] },
+        presetDecision: preset,
+      }, { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT });
+      expect(unit.ok).toBe(true);
     }
+
+    const pm = resolveAssignmentPreset(LEAD_ROLE_ID, "standard");
+    expect(pm.ok).toBe(true);
+    if (!pm.ok) return;
+    const refused = runBoundedUnit(LEAD_ROLE_ID, [], {
+      mode: "read-only",
+      taskFacts: {},
+      presetDecision: pm.preset,
+    });
+    expect(refused.ok).toBe(false);
   });
 });
 

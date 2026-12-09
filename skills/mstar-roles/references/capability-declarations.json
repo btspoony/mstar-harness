@@ -9,8 +9,42 @@
   },
   "presets": {
     "direct": "identity-owned and triggered task-selected targets; lifecycle startup targets excluded",
-    "none": "triggered role-owned targets only",
+    "none": "mandatory identity plus triggered role-owned methods only",
     "standard": "lead/PM engine use only; direct consumers must refuse it"
+  },
+  "presetRules": {
+    "direct": {
+      "leadOnly": false,
+      "excludes": [
+        "mstar-harness-core",
+        "mstar-roles",
+        "mstar-host",
+        "mstar-dispatch-gates"
+      ],
+      "standardTag": "implicit",
+      "roleOwnedOnly": false
+    },
+    "none": {
+      "leadOnly": false,
+      "excludes": [],
+      "standardTag": "excluded",
+      "roleOwnedOnly": true
+    },
+    "standard": {
+      "leadOnly": true,
+      "excludes": [],
+      "standardTag": "implicit",
+      "roleOwnedOnly": false
+    }
+  },
+  "roleOwnedPrefix": "references/",
+  "triggerImplications": {
+    "pr-review": [
+      "review-audit"
+    ],
+    "dispatch": [
+      "route"
+    ]
   },
   "directExclusions": [
     "mstar-harness-core",

@@ -9,10 +9,15 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  CAPABILITY_ASSET_RESOLUTION,
+  CAPABILITY_PRESET_DESCRIPTIONS,
+  CAPABILITY_PRESET_RULES,
   CAPABILITY_TRIGGER_FACTS,
   DIRECT_REQUEST_KINDS,
   DIRECT_STARTUP_EXCLUSIONS,
   ROLE_CAPABILITY_DECLARATIONS,
+  ROLE_OWNED_PREFIX,
+  TRIGGER_IMPLICATIONS,
 } from "../packages/engine/src/domains/lint/role-capability-packs.ts";
 
 const ASSET = join(import.meta.dir, "..", "skills", "mstar-roles", "references", "capability-declarations.json");
@@ -21,17 +26,11 @@ export function renderCapabilityAsset(): string {
   const payload = {
     schemaVersion: 1,
     source: "packages/engine/src/domains/lint/role-capability-packs.ts",
-    resolution: {
-      skill: "<skillsRoot>/<target>/SKILL.md",
-      reference: "<rolesDir>/<target>",
-      role: "<rolesDir>/<id>.md",
-      chapter: "exact section heading; a trailing (qualifier) or : label is accepted",
-    },
-    presets: {
-      direct: "identity-owned and triggered task-selected targets; lifecycle startup targets excluded",
-      none: "triggered role-owned targets only",
-      standard: "lead/PM engine use only; direct consumers must refuse it",
-    },
+    resolution: CAPABILITY_ASSET_RESOLUTION,
+    presets: CAPABILITY_PRESET_DESCRIPTIONS,
+    presetRules: CAPABILITY_PRESET_RULES,
+    roleOwnedPrefix: ROLE_OWNED_PREFIX,
+    triggerImplications: TRIGGER_IMPLICATIONS,
     directExclusions: Object.keys(DIRECT_STARTUP_EXCLUSIONS),
     triggers: CAPABILITY_TRIGGER_FACTS,
     requestKinds: DIRECT_REQUEST_KINDS,

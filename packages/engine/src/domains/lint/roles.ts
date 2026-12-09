@@ -105,6 +105,83 @@ export type RoleMappingOptions = {
  * - `roles.param.qc.focus.missing` — QC seat without a focus
  * - `roles.param.qc.suffix` — report_suffix ≠ qc<reviewer_index>
  */
+/** Parse the pipe table under the first heading whose text starts with
+ * `prefix`; header and separator rows are skipped.
+ * see skills/mstar-roles/SKILL.md */
+function hubTableRows(text: string, prefix: string): string[][] {
+  const rows: string[][] = [];
+  let active = false;
+  for (const line of text.split(/\r?\n/)) {
+    const heading = line.match(/^#{2,3}\s+(.*)$/);
+    if (heading !== null) {
+      active = heading[1].trim().startsWith(prefix);
+      continue;
+    }
+    if (!active || !line.trim().startsWith("|")) continue;
+    const cells = line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim());
+    if (cells.length < 2) continue;
+    const first = cells[0].toLowerCase();
+    if (first === "agent id" || first === "role_id" || /^:?-{2,}:?$/.test(cells[0])) continue;
+    rows.push(cells);
+  }
+  return rows;
+}
+
+function plainCell(value: string): string {
+  return value.replace(/`/g, "").trim();
+}
+
+/** The hub's shared mapping/parameter tables are a checked projection of the
+ * canonical inventory, never a second authority.
+ * see skills/mstar-roles/SKILL.md */
+function hubViolations(
+  text: string,
+  mapping: readonly RoleMappingEntry[],
+  devTrack: readonly DevTrackParam[],
+  qcReviewers: readonly QcReviewerParam[],
+): ValidationResult[] {
+  const violations: ValidationResult[] = [];
+  const compare = (kind: string, expected: Map<string, string>, actual: Map<string, string>): void => {
+    for (const [id, value] of expected) {
+      if (actual.get(id) === value) continue;
+      violations.push(
+        violation(
+          "medium",
+          "roles.hub.mapping.mismatch",
+          `mstar-roles hub ${kind} row "${id}" says "${actual.get(id) ?? "(missing)"}" but the canonical inventory says "${value}"`,
+          `make the hub row a checked projection of the canonical inventory: "${id}" \u2192 "${value}"`,
+        ),
+      );
+    }
+    for (const id of actual.keys()) {
+      if (expected.has(id)) continue;
+      violations.push(
+        violation(
+          "medium",
+          "roles.hub.mapping.mismatch",
+          `mstar-roles hub ${kind} row "${id}" is not in the canonical inventory`,
+          "remove the hub row or add the matching canonical role mapping",
+        ),
+      );
+    }
+  };
+  compare("role reference", new Map(mapping.map((row) => [row.agentId, row.reference])), new Map(
+    hubTableRows(text, "Role Reference Mapping").map((cells) => [plainCell(cells[0]), plainCell(cells[1])]),
+  ));
+  compare("dev track parameter", new Map(devTrack.map((row) => [row.roleId, row.track])), new Map(
+    hubTableRows(text, "Dev track").map((cells) => [plainCell(cells[0]), plainCell(cells[1])]),
+  ));
+  compare(
+    "QC parameter",
+    new Map(qcReviewers.map((row) => [row.roleId, `${row.reviewerIndex} | ${row.focus} | ${row.reportSuffix}`])),
+    new Map(hubTableRows(text, "QC reviewer").map((cells) => [
+      plainCell(cells[0]),
+      `${plainCell(cells[1])} | ${plainCell(cells[2])} | ${plainCell(cells[3]).split(/\s|\u2192/)[0]}`,
+    ])),
+  );
+  return violations;
+}
+
 export function validateRoleMapping(rolesDir: string, options: RoleMappingOptions = {}): GateResult {
   const mapping = options.mapping ?? ROLE_MAPPING;
   const families = options.families ?? SHARED_FAMILIES;
@@ -234,6 +311,22 @@ export function validateRoleMapping(rolesDir: string, options: RoleMappingOption
           "roles.param.qc.suffix",
           `QC seat "${row.roleId}" report_suffix "${row.reportSuffix}" must equal qc${row.reviewerIndex} \u2014 tri reports land at {SDD_DIR}/review/qc1.md\u2026qc3.md (mstar-roles \u00a7 Parameter Table (SSOT))`,
           `set report_suffix to qc${row.reviewerIndex}`,
+        ),
+      );
+    }
+  }
+
+  const hubFile = join(rolesDir, "SKILL.md");
+  if (existsSync(hubFile)) {
+    try {
+      violations.push(...hubViolations(readFileSync(hubFile, "utf8"), mapping, devTrack, qcReviewers));
+    } catch (error) {
+      violations.push(
+        violation(
+          "medium",
+          "roles.hub.unreadable",
+          `mstar-roles hub ${hubFile} cannot be read: ${error instanceof Error ? error.message : String(error)}`,
+          "make the hub readable or fix the roles directory",
         ),
       );
     }

@@ -190,9 +190,14 @@ import {
   lintLoadOrder,
   mergeLegacyArchiveReferences,
   stripFrontmatter,
+  CAPABILITY_ASSET_RESOLUTION,
+  CAPABILITY_PRESET_DESCRIPTIONS,
+  CAPABILITY_PRESET_RULES,
   CAPABILITY_TRIGGER_FACTS,
   DIRECT_REQUEST_KINDS,
   DIRECT_STARTUP_EXCLUSIONS,
+  ROLE_OWNED_PREFIX,
+  TRIGGER_IMPLICATIONS,
   validateCapabilityDeclarations,
   ROLE_CAPABILITY_DECLARATIONS,
   validateRoleMapping,
@@ -729,6 +734,7 @@ export function checkRolesCorpus(
   const capability = validateCapabilityDeclarations(ROLE_CAPABILITY_DECLARATIONS, {
     rolesDir,
     skillsRoot: dirname(rolesDir),
+    requireCanonicalIdentities: true,
   });
   for (const v of capability.violations) {
     failures.push(`roles: capability ${v.code} - ${v.message}`);
@@ -736,14 +742,35 @@ export function checkRolesCorpus(
   const assetFile = join(rolesDir, "references", "capability-declarations.json");
   try {
     const asset = JSON.parse(readFileSync(assetFile, "utf8")) as Record<string, unknown>;
-    const expected = JSON.stringify({
+    const fields = {
       declarations: ROLE_CAPABILITY_DECLARATIONS,
+      presets: CAPABILITY_PRESET_DESCRIPTIONS,
+      presetRules: CAPABILITY_PRESET_RULES,
+      resolution: CAPABILITY_ASSET_RESOLUTION,
+      roleOwnedPrefix: ROLE_OWNED_PREFIX,
+      triggerImplications: TRIGGER_IMPLICATIONS,
       triggers: CAPABILITY_TRIGGER_FACTS,
       requestKinds: DIRECT_REQUEST_KINDS,
       directExclusions: Object.keys(DIRECT_STARTUP_EXCLUSIONS),
+    };
+    const expected = JSON.stringify({
+      declarations: fields.declarations,
+      presets: fields.presets,
+      resolution: fields.resolution,
+      presetRules: fields.presetRules,
+      roleOwnedPrefix: fields.roleOwnedPrefix,
+      triggerImplications: fields.triggerImplications,
+      triggers: fields.triggers,
+      requestKinds: fields.requestKinds,
+      directExclusions: fields.directExclusions,
     });
     const actual = JSON.stringify({
       declarations: asset["declarations"],
+      presets: asset["presets"],
+      resolution: asset["resolution"],
+      presetRules: asset["presetRules"],
+      roleOwnedPrefix: asset["roleOwnedPrefix"],
+      triggerImplications: asset["triggerImplications"],
       triggers: asset["triggers"],
       requestKinds: asset["requestKinds"],
       directExclusions: asset["directExclusions"],

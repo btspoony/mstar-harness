@@ -58,12 +58,35 @@ A topic skill body without a Load Order heading.
     });
   });
 
+  test("full scope refuses a missing declaration asset", () => {
+    withTempDir("mstar-roles-asset-missing-", (dir) => {
+      const rolesDir = copyRolesWithoutAsset(dir);
+      const result = runCli(["roles", "validate", "--roles-dir", rolesDir, "--skills-dir", join(REPO_ROLES_DIR, "..")]);
+      expect(result.exitCode).toBe(1);
+      cliEnvelope(result, "refused", "roles.capability.asset.missing");
+    });
+  });
+
+  test("full scope refuses an empty declaration asset and names missing identities", () => {
+    withTempDir("mstar-roles-asset-empty-", (dir) => {
+      const skillsRoot = join(dir, "skills");
+      cpSync(join(REPO_ROLES_DIR, ".."), skillsRoot, { recursive: true });
+      writeFileSync(join(skillsRoot, "mstar-roles", "references", "capability-declarations.json"), '{"declarations":[]}');
+      const result = runCli(["roles", "validate", "--roles-dir", join(skillsRoot, "mstar-roles"), "--skills-dir", skillsRoot]);
+      expect(result.exitCode).toBe(1);
+      const envelope = cliEnvelope(result, "refused");
+      const rows = (envelope.details as { violations?: Array<{ code: string }> }).violations ?? [];
+      expect(rows.some((row) => row.code === "roles.capability.declarations.empty")).toBe(true);
+      expect(rows.some((row) => row.code === "roles.capability.identity.missing")).toBe(true);
+    });
+  });
+
   test("--roles-dir / --skills-dir overrides; load-order violation exits 1 with one row each", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
       const skillsRoot = join(dir, "skills");
       mkdirSync(join(skillsRoot, "mstar-foo"), { recursive: true });
       writeFileSync(join(skillsRoot, "mstar-foo", "SKILL.md"), SIBLING_NO_LOAD_ORDER);
-      const result = runCli(["roles", "validate", "--roles-dir", copyRolesWithoutAsset(dir), "--skills-dir", skillsRoot]);
+      const result = runCli(["roles", "validate", "--roles-dir", copyRolesWithoutAsset(dir), "--skills-dir", skillsRoot, "--scope", "mapping"]);
       expect(result.exitCode).toBe(1);
       // Mapping still passes on the real roles dir — the failure is isolated to
       // the load-order lint so the row contract is asserted exactly.
@@ -89,7 +112,7 @@ A topic skill body without a Load Order heading.
       // deterministically — exercises the best-effort skip without
       // root-dependent chmod semantics.
       mkdirSync(join(skillsRoot, "mstar-foo", "SKILL.md"), { recursive: true });
-      const result = runCli(["roles", "validate", "--roles-dir", copyRolesWithoutAsset(dir), "--skills-dir", skillsRoot]);
+      const result = runCli(["roles", "validate", "--roles-dir", copyRolesWithoutAsset(dir), "--skills-dir", skillsRoot, "--scope", "mapping"]);
       expect(result.exitCode).toBe(0);
       expect(cliEnvelope(result, "ok", "roles.validate.ok").data).toMatchObject({ siblingCount: 0, loadOrderChecked: 0 });
     });
@@ -103,7 +126,7 @@ A topic skill body without a Load Order heading.
       rmSync(join(dir, "skills", "mstar-roles", "references", "capability-declarations.json"), { force: true });
       const nested = join(dir, "nested", "deep");
       mkdirSync(nested, { recursive: true });
-      const result = runCli(["roles", "validate", "--roles-dir", "skills/mstar-roles", "--skills-dir", join(dir, "skills")], {
+      const result = runCli(["roles", "validate", "--roles-dir", "skills/mstar-roles", "--skills-dir", join(dir, "skills"), "--scope", "mapping"], {
         cwd: nested,
         env: { MSTAR_CLI_PROJECT_ROOT: dir },
       });
@@ -348,18 +371,37 @@ describe("mstar roles direct — thin direct startup closure", () => {
     });
   });
 
-  test("a Codex harness checkout resolves the documented shared corpus", () => {
+  test("Codex resolves only the installed harness corpus, never the workspace", () => {
     withTempDir("mstar-direct-codex-", (dir) => {
       const home = join(dir, "home");
-      installSkills(join(home, ".mstar", "harness", "skills"));
+      const installed = join(home, ".mstar", "harness", "skills");
+      installSkills(installed);
       const project = join(dir, "project");
-      mkdirSync(project, { recursive: true });
+      installSkills(join(project, "skills"));
       const result = runCli(["roles", "direct", "--role", "code-reviewer", "--host", "codex"], {
         cwd: project,
         env: { HOME: home },
       });
-      const data = cliEnvelope(result, "ok", "roles.direct.ok").data as { roleId: string };
+      const data = cliEnvelope(result, "ok", "roles.direct.ok").data as {
+        roleId: string;
+        corpus: { skillsRoot: string; source: string };
+      };
       expect(data.roleId).toBe("code-reviewer");
+      expect(data.corpus).toEqual({ rolesDir: join(installed, "mstar-roles"), skillsRoot: installed, source: "host:codex" });
+    });
+  });
+
+  test("Codex refuses when the installed harness corpus is absent even with workspace skills", () => {
+    withTempDir("mstar-direct-codex-missing-", (dir) => {
+      const home = join(dir, "home");
+      const project = join(dir, "project");
+      installSkills(join(project, "skills"));
+      const result = runCli(["roles", "direct", "--role", "code-reviewer", "--host", "codex"], {
+        cwd: project,
+        env: { HOME: home },
+      });
+      expect(result.exitCode).toBe(1);
+      cliEnvelope(result, "refused", "roles.direct.corpus.unresolved");
     });
   });
 
@@ -440,6 +482,46 @@ describe("mstar roles direct — thin direct startup closure", () => {
       expect(result.exitCode).toBe(1);
       cliEnvelope(result, "refused", "roles.direct.corpus.unresolved");
     });
+  });
+
+  test("the Assignment Skill presets decision selects the matching preset", () => {
+    const none = runCli(
+      ["roles", "direct", "--role", "code-reviewer", "--skill-presets", "none"],
+      { cwd: REPO_ROOT },
+    );
+    const noneData = cliEnvelope(none, "ok", "roles.direct.ok").data as {
+      presetDecision: string;
+      closure: Array<{ target: string }>;
+    };
+    expect(noneData.presetDecision).toBe("none");
+    expect(noneData.closure.map((row) => row.target)).not.toContain("mstar-coding-behavior");
+
+    const standard = runCli(
+      ["roles", "direct", "--role", "code-reviewer", "--skill-presets", "standard"],
+      { cwd: REPO_ROOT },
+    );
+    const standardData = cliEnvelope(standard, "ok", "roles.direct.ok").data as {
+      presetDecision: string;
+      closure: Array<{ target: string }>;
+    };
+    expect(standardData.presetDecision).toBe("direct");
+    expect(standardData.closure.map((row) => row.target)).toContain("mstar-coding-behavior");
+  });
+
+  test("PM standard stays lead-only and conflicting preset flags refuse", () => {
+    const pm = runCli(
+      ["roles", "direct", "--role", "project-manager", "--skill-presets", "standard"],
+      { cwd: REPO_ROOT },
+    );
+    expect(pm.exitCode).toBe(1);
+    cliEnvelope(pm, "refused", "roles.direct.lead-role");
+
+    const conflict = runCli(
+      ["roles", "direct", "--role", "code-reviewer", "--skill-presets", "standard", "--preset", "none"],
+      { cwd: REPO_ROOT },
+    );
+    expect(conflict.exitCode).toBe(1);
+    cliEnvelope(conflict, "refused", "roles.direct.preset.conflict");
   });
 
   test("inherited property names are refused as unknown facts", () => {

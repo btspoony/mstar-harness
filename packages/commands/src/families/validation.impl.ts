@@ -7,7 +7,7 @@ import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveKnowledgeDir,
 import type { GateResult } from "@mstar-harness/engine/kernel";
 import { assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, classifySkillLint, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, collectLegacyArchiveReferenceTexts, mergeLegacyArchiveReferences, lintSpecsDoc, lintSpecsTree, lintStrategySections, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateCapabilityDeclarations, validateRoleMapping, validateSchemaYaml, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
 import type { AdrLintFailure, MarkdownLinkDiagnostic, LintProfile } from "@mstar-harness/engine/lint";
-import { CAPABILITY_TRIGGER_FACTS, DIRECT_REQUEST_KINDS, DIRECT_STARTUP_EXCLUSIONS, resolveDirectRequest, runBoundedUnit, selectCapabilityClosure } from "@mstar-harness/engine/lint";
+import { CAPABILITY_TRIGGER_FACTS, DIRECT_REQUEST_KINDS, DIRECT_STARTUP_EXCLUSIONS, resolveAssignmentPreset, resolveDirectRequest, runBoundedUnit, selectCapabilityClosure } from "@mstar-harness/engine/lint";
 import type { DirectMode, PresetDecision, UnitIntent } from "@mstar-harness/engine/lint";
 import { validateFindingDoc, validateQcReport } from "@mstar-harness/engine/review-qc";
 import { assertDefaultBranchProtected, assertQcAlignment, assertTriIdentity, activeLifecyclePlanId, declaredAssignmentBranches, executionModeToN, workflowEntryPreDispatchCheck, assertControlClean, deliveryTreeCheck, hasHarnessRoot, l1PreDispatchCheck, l2PreDispatchCheck, legacyAssignmentShape, legacyFormatViolation, probeCheckoutRoot, parseAssignmentBranchForms, parseAssignmentFields, parseBranchPolicyDirectOnBranch, SddScriptError, readAssignmentSource, validateAssignmentFields, validateControlWriteAssignment } from "@mstar-harness/engine/workflow";
@@ -191,7 +191,7 @@ function installedCorpusRoot(host: string, cwd: string): { rolesDir: string; ski
     case "agy":
       return corpusAt(path.join(home, ".gemini/config/plugins/morning-star-harness/skills"));
     case "codex":
-      return corpusAt(path.join(cwd, "skills")) ?? corpusAt(path.join(home, ".mstar/harness/skills"));
+      return corpusAt(path.join(home, ".mstar/harness/skills"));
     case "qoder": {
       const pluginRoot = process.env["QODER_PLUGIN_ROOT"];
       return pluginRoot === undefined || pluginRoot === "" ? undefined : corpusAt(path.join(pluginRoot, "skills"));
@@ -1458,35 +1458,47 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         // a clean verdict about the host's repository is a silent wrong answer.
         const rolesDir = absolute(context.cwd, input.rolesDir ?? "skills/mstar-roles");
         const skillsRoot = absolute(context.cwd, input.skillsDir ?? path.dirname(rolesDir));
+        const scope = input.scope ?? "full";
         const violations: Violation[] = [...validateRoleMapping(rolesDir).violations];
         const declarationAsset = path.join(rolesDir, "references", "capability-declarations.json");
-        if (existsSync(declarationAsset)) {
-          try {
-            const asset = JSON.parse(readFileSync(declarationAsset, "utf8")) as { declarations?: unknown };
-            if (!Array.isArray(asset.declarations)) {
+        const assetFix = "regenerate the asset with bun scripts/export-role-capabilities.ts --write";
+        if (scope === "full") {
+          if (!existsSync(declarationAsset)) {
+            violations.push({
+              ok: false,
+              severity: "high",
+              code: "roles.capability.asset.missing",
+              message: `full-corpus roles validate requires the capability declaration asset ${declarationAsset}`,
+              fix: assetFix,
+            });
+          } else {
+            try {
+              const asset = JSON.parse(readFileSync(declarationAsset, "utf8")) as { declarations?: unknown };
+              if (!Array.isArray(asset.declarations)) {
+                violations.push({
+                  ok: false,
+                  severity: "high",
+                  code: "roles.capability.asset.invalid",
+                  message: `capability declaration asset ${declarationAsset} has no declarations array`,
+                  fix: assetFix,
+                });
+              } else {
+                violations.push(
+                  ...validateCapabilityDeclarations(
+                    asset.declarations as Parameters<typeof validateCapabilityDeclarations>[0],
+                    { rolesDir, skillsRoot, requireCanonicalIdentities: true },
+                  ).violations,
+                );
+              }
+            } catch (error) {
               violations.push({
                 ok: false,
                 severity: "high",
                 code: "roles.capability.asset.invalid",
-                message: `capability declaration asset ${declarationAsset} has no declarations array`,
-                fix: "regenerate the asset with bun scripts/export-role-capabilities.ts --write",
+                message: `capability declaration asset ${declarationAsset} cannot be read: ${error instanceof Error ? error.message : String(error)}`,
+                fix: assetFix,
               });
-            } else {
-              violations.push(
-                ...validateCapabilityDeclarations(
-                  asset.declarations as Parameters<typeof validateCapabilityDeclarations>[0],
-                  { rolesDir, skillsRoot },
-                ).violations,
-              );
             }
-          } catch (error) {
-            violations.push({
-              ok: false,
-              severity: "high",
-              code: "roles.capability.asset.invalid",
-              message: `capability declaration asset ${declarationAsset} cannot be read: ${error instanceof Error ? error.message : String(error)}`,
-              fix: "regenerate the asset with bun scripts/export-role-capabilities.ts --write",
-            });
           }
         }
         const skillTexts: Record<string, string> = {};
@@ -1504,7 +1516,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         );
         violations.push(...loadOrder.violations);
         const gate = { ok: violations.length === 0, violations };
-        return gate.ok ? ok(id, { ...gateData(gate), siblingCount: Object.keys(skillTexts).length, loadOrderChecked: Object.keys(skillTexts).filter((name) => name !== "mstar-harness-core").length }) : rejected(id, gate, "roles.invalid");
+        return gate.ok ? ok(id, { ...gateData(gate), scope, capabilityChecked: scope === "full", siblingCount: Object.keys(skillTexts).length, loadOrderChecked: Object.keys(skillTexts).filter((name) => name !== "mstar-harness-core").length }) : rejected(id, gate, "roles.invalid");
       }
       case "roles.direct": {
         if (input.facts === true) {
@@ -1555,18 +1567,31 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             "Run mstar roles direct with --roles-dir <absolute mstar-roles root> --skills-dir <its parent>; the ~/.mstar/harness checkout (maintained by host init) and an extracted Qoder release ZIP both contain skills/mstar-roles.",
           );
         }
-        const preset = (input.preset ?? "direct") as PresetDecision;
+        const resolved = resolveDirectRequest(input.role, input.requestKind ?? [], input.trigger ?? []);
+        if (!resolved.ok) return refusal(id, resolved.refusal.code, resolved.refusal.message, { fix: resolved.refusal.fix }, "Run mstar roles direct --help and pass --role <role-id> or --request-kind <kind>.");
+        const assignmentPreset = input.skillPresets === undefined ? undefined : resolveAssignmentPreset(resolved.roleId, input.skillPresets);
+        if (assignmentPreset !== undefined && !assignmentPreset.ok) {
+          return refusal(id, assignmentPreset.refusal.code, assignmentPreset.refusal.message, { fix: assignmentPreset.refusal.fix }, "Run mstar roles direct --skill-presets none, or omit --skill-presets for the leaf direct baseline.");
+        }
+        if (input.preset !== undefined && assignmentPreset?.ok === true && input.preset !== assignmentPreset.preset) {
+          return refusal(
+            id,
+            "roles.direct.preset.conflict",
+            `--preset ${input.preset} conflicts with the Assignment Skill presets decision "${input.skillPresets}" which selects ${assignmentPreset.preset}`,
+            { preset: input.preset, assignmentPreset: assignmentPreset.preset },
+            "Run mstar roles direct with --skill-presets matching --preset, or pass only one of them.",
+          );
+        }
+        const preset = (input.preset ?? (assignmentPreset?.ok === true ? assignmentPreset.preset : "direct")) as PresetDecision;
         if (preset === "standard") {
           return refusal(
             id,
             "roles.direct.preset.lead-only",
             "the standard preset is lead/PM engine use only; a direct unit cannot select the lifecycle startup targets",
             { preset },
-            "Run mstar roles direct with --preset direct (default) or --preset none for a direct unit.",
+            "Run mstar roles direct with --preset direct (default) or --preset none; a PM standard preset stays on the lead entry.",
           );
         }
-        const resolved = resolveDirectRequest(input.role, input.requestKind ?? [], input.trigger ?? []);
-        if (!resolved.ok) return refusal(id, resolved.refusal.code, resolved.refusal.message, { fix: resolved.refusal.fix }, "Run mstar roles direct --help and pass --role <role-id> or --request-kind <kind>.");
         const mode = (input.mode ?? "read-only") as DirectMode;
         const intent = (input.intent ?? "bounded-unit") as UnitIntent;
         const selection = selectCapabilityClosure(resolved.roleId, { triggers: resolved.triggers }, preset);

@@ -52,7 +52,11 @@ export type BoundedUnitRequest = {
   presetDecision: PresetDecision;
 };
 
-export type DeclarationValidationOptions = { rolesDir?: string; skillsRoot?: string };
+export type DeclarationValidationOptions = {
+  rolesDir?: string;
+  skillsRoot?: string;
+  requireCanonicalIdentities?: boolean;
+};
 
 export type ClosureValidationOptions = DeclarationValidationOptions & {
   declarations?: readonly CapabilityDeclaration[];
@@ -96,7 +100,7 @@ const AUTHORITY_FIELDS: Record<string, true> = {
   delegation_grant: true,
 };
 const ROLE_TARGET_PREFIX = "role:";
-const ROLE_OWNED_PREFIX = "references/";
+export const ROLE_OWNED_PREFIX = "references/";
 const ROLE_ID_SHAPE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const SHARED_LEAF = "references/_shared/leaf-executor-core.md";
 const INVENTORY_FIX = `use one of: ${CANONICAL_ROLE_IDS.join(", ")}`;
@@ -176,7 +180,7 @@ export const DIRECT_STARTUP_EXCLUSIONS: Readonly<Record<string, true>> = {
  * Selection expands these before matching, so callers pass only the
  * directly applicable token.
  * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
-const TRIGGER_IMPLICATIONS: Readonly<Record<string, readonly string[]>> = {
+export const TRIGGER_IMPLICATIONS: Readonly<Record<string, readonly string[]>> = {
   "pr-review": ["review-audit"],
   dispatch: ["route"],
 };
@@ -186,6 +190,46 @@ const OPTIONAL_LEAF = "references/_shared/leaf-optional-contracts.md";
 /** Observable request-kind facts for an unbound direct request: one token names
  * the work kind, the role it binds and the capability facts it implies.
  * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+/** Published preset-selection semantics shared by the engine selector and the
+ * skill-only capability asset. `standard` is lead/PM only: direct consumers
+ * refuse it instead of selecting its closure.
+ * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+/** Human-readable versions of the same semantics, published with the asset. */
+export const CAPABILITY_PRESET_DESCRIPTIONS = {
+  direct: "identity-owned and triggered task-selected targets; lifecycle startup targets excluded",
+  none: "mandatory identity plus triggered role-owned methods only",
+  standard: "lead/PM engine use only; direct consumers must refuse it",
+} as const;
+
+/** Target-resolution contract published with the asset. */
+export const CAPABILITY_ASSET_RESOLUTION = {
+  skill: "<skillsRoot>/<target>/SKILL.md",
+  reference: "<rolesDir>/<target>",
+  role: "<rolesDir>/<id>.md",
+  chapter: "exact section heading; a trailing (qualifier) or : label is accepted",
+} as const;
+
+export const CAPABILITY_PRESET_RULES = {
+  direct: {
+    leadOnly: false,
+    excludes: Object.keys(DIRECT_STARTUP_EXCLUSIONS),
+    standardTag: "implicit",
+    roleOwnedOnly: false,
+  },
+  none: {
+    leadOnly: false,
+    excludes: [],
+    standardTag: "excluded",
+    roleOwnedOnly: true,
+  },
+  standard: {
+    leadOnly: true,
+    excludes: [],
+    standardTag: "implicit",
+    roleOwnedOnly: false,
+  },
+} as const;
+
 export const DIRECT_REQUEST_KINDS: Readonly<
   Record<string, { roleId: string; triggers: readonly string[] }>
 > = {
@@ -532,13 +576,20 @@ function readTargetFile(file: string): TargetRead {
 function hasChapter(text: string, chapter: string): boolean {
   const wanted = chapter.replace(/\s+/g, " ").trim();
   if (wanted === "") return false;
-  let fenced = false;
+  let fence: { marker: "`" | "~"; length: number } | null = null;
   for (const line of text.split(/\r?\n/)) {
-    if (/^\s*(```|~~~)/.test(line)) {
-      fenced = !fenced;
+    const run = line.match(/^\s*(`{3,}|~{3,})(.*)$/);
+    if (fence !== null) {
+      // Only the same marker, at least as long, with no info string closes it; see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md
+      if (run !== null && run[1][0] === fence.marker && run[1].length >= fence.length && run[2].trim() === "") {
+        fence = null;
+      }
       continue;
     }
-    if (fenced) continue;
+    if (run !== null) {
+      fence = { marker: run[1][0] as "`" | "~", length: run[1].length };
+      continue;
+    }
     const heading = line.match(/^#{1,6}\s+(.*?)\s*#*\s*$/);
     if (heading === null) continue;
     const title = heading[1].replace(/\s+/g, " ").trim();
@@ -882,6 +933,37 @@ export function validateCapabilityDeclarations(
   options: DeclarationValidationOptions = {},
 ): GateResult {
   const violations = [...structuralViolations(declarations), ...corpusViolations(declarations, options)];
+  if (options.requireCanonicalIdentities === true) {
+    if (declarations.length === 0) {
+      violations.push(
+        violation(
+          "high",
+          "roles.capability.declarations.empty",
+          "the capability declaration asset declares no capabilities",
+          "regenerate the asset from the engine SSOT with bun scripts/export-role-capabilities.ts --write",
+        ),
+      );
+    }
+    for (const roleId of CANONICAL_ROLE_IDS) {
+      const present = declarations.some(
+        (row) =>
+          row.role_id === roleId &&
+          row.load_class === "identity-owned" &&
+          row.chapter === undefined &&
+          row.target === ROLE_REFERENCE[roleId],
+      );
+      if (!present) {
+        violations.push(
+          violation(
+            "high",
+            "roles.capability.identity.missing",
+            `capability declarations have no canonical identity-owned target for role "${roleId}"`,
+            `declare { role_id: "${roleId}", load_class: "identity-owned", target: "${ROLE_REFERENCE[roleId]}" }`,
+          ),
+        );
+      }
+    }
+  }
   return { ok: violations.length === 0, violations };
 }
 
@@ -945,6 +1027,28 @@ export function resolveRoleBinding(
   return { ok: true, roleId: distinct[0], source: "inferred" };
 }
 
+/** Map an Assignment's `Skill presets:` decision to the direct selector's
+ * preset: explicit none selects `none`; an ordinary leaf baseline (omitted or
+ * `standard`) selects `direct`; the lead's standard baseline stays `standard`
+ * and a direct unit refuses it. An unknown token refuses with the accepted
+ * values.
+ * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+export function resolveAssignmentPreset(
+  roleId: string,
+  skillPresets: string | undefined,
+): { ok: true; preset: PresetDecision } | Refusal {
+  const token = skillPresets?.trim().toLowerCase() ?? "";
+  if (token === "none") return { ok: true, preset: "none" };
+  if (token === "standard" || token === "") {
+    return { ok: true, preset: roleId === LEAD_ROLE_ID ? "standard" : "direct" };
+  }
+  return refuse(
+    "roles.direct.preset.unknown",
+    `Assignment Skill presets "${skillPresets}" is not a recognized direct preset decision`,
+    'use Skill presets: none, standard, or omit it for the leaf direct baseline',
+  );
+}
+
 /** Ordered closure: identity-owned targets, then task-selected targets whose
  * observable trigger holds. `standard` is the lead/PM preset; `direct` is the
  * drt default and drops the lifecycle/role-hub startup targets in
@@ -1003,14 +1107,16 @@ export function selectCapabilityClosure(
       });
       continue;
     }
-    if (presetDecision === "direct" && DIRECT_STARTUP_EXCLUSIONS[row.target] === true) continue;
+    const rules = CAPABILITY_PRESET_RULES[presetDecision];
+    const excludes: readonly string[] = rules.excludes;
+    if (excludes.includes(row.target)) continue;
     if (row.load_class === "task-selected") {
       const triggered =
         row.trigger === "standard"
-          ? presetDecision !== "none"
+          ? rules.standardTag === "implicit"
           : row.trigger !== undefined && triggers.has(row.trigger);
       if (!triggered) continue;
-      if (presetDecision === "none" && !row.target.startsWith(ROLE_OWNED_PREFIX)) continue;
+      if (rules.roleOwnedOnly && !row.target.startsWith(ROLE_OWNED_PREFIX)) continue;
     }
     closure.push({
       role_id: row.role_id,
@@ -1191,7 +1297,7 @@ export function runBoundedUnit(
       `bind a leaf role, or use the "${LEAD_ROLE_ID === "project-manager" ? "pm" : LEAD_ROLE_ID}" entry for plan and delivery work`,
     );
   }
-  if (request.presetDecision !== "direct" && request.presetDecision !== "none") {
+  if (CAPABILITY_PRESET_RULES[request.presetDecision].leadOnly) {
     return refuse(
       "roles.direct.preset.lead-only",
       `the ${request.presetDecision} preset is lead/PM engine use only; a direct unit admits only direct or none`,

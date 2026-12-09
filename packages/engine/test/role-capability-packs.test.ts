@@ -17,10 +17,13 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
+  CAPABILITY_PRESET_RULES,
   CAPABILITY_TRIGGER_FACTS,
   DIRECT_REQUEST_KINDS,
   DIRECT_STARTUP_EXCLUSIONS,
   ROLE_CAPABILITY_DECLARATIONS,
+  ROLE_OWNED_PREFIX,
+  TRIGGER_IMPLICATIONS,
   resolveDirectRequest,
   resolveRoleBinding,
   runBoundedUnit,
@@ -158,11 +161,17 @@ describe("canonical inventory and declarations", () => {
       triggers: Record<string, string>;
       requestKinds: Record<string, unknown>;
       directExclusions: string[];
+      presetRules: unknown;
+      roleOwnedPrefix: string;
+      triggerImplications: unknown;
     };
     expect(asset.declarations).toEqual(ROLE_CAPABILITY_DECLARATIONS);
     expect(asset.triggers).toEqual(CAPABILITY_TRIGGER_FACTS);
     expect(asset.requestKinds).toEqual(DIRECT_REQUEST_KINDS);
     expect(asset.directExclusions).toEqual(Object.keys(DIRECT_STARTUP_EXCLUSIONS));
+    expect(asset.presetRules).toEqual(CAPABILITY_PRESET_RULES);
+    expect(asset.roleOwnedPrefix).toBe(ROLE_OWNED_PREFIX);
+    expect(asset.triggerImplications).toEqual(TRIGGER_IMPLICATIONS);
   });
 
   test("inherited names are not accepted as trigger or request-kind facts", () => {
@@ -952,6 +961,32 @@ describe("validateClosure", () => {
         declarations: declaredFixture(),
       });
       expect(refusalCodes(result)).toContain("roles.closure.chapter.missing");
+    });
+  });
+
+  test("nested and mixed fence markers never expose an inner heading", () => {
+    withFixture(({ rolesDir, skillsRoot }) => {
+      const skill = join(skillsRoot, "fixture-skill", "SKILL.md");
+      const check = (text: string): string[] => {
+        writeFileSync(skill, text);
+        return refusalCodes(
+          validateClosure("code-reviewer", [identityEntry, chapterEntry], {
+            rolesDir,
+            skillsRoot,
+            declarations: declaredFixture(),
+          }),
+        );
+      };
+      expect(
+        check("# Fixture\n\n````md\n```md\n## Evidence keep/delete rule\n```\n````\n"),
+      ).toContain("roles.closure.chapter.missing");
+      expect(
+        check("# Fixture\n\n~~~md\n```md\n## Evidence keep/delete rule\n```\n~~~\n"),
+      ).toContain("roles.closure.chapter.missing");
+      expect(
+        check("# Fixture\n\n````md\n```md\nbody\n```\n## Evidence keep/delete rule\n````\n"),
+      ).toContain("roles.closure.chapter.missing");
+      expect(check("# Fixture\n\n````md\nbody\n````\n\n## Evidence keep/delete rule\n")).toEqual([]);
     });
   });
 
