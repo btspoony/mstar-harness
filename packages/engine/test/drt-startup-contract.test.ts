@@ -429,6 +429,13 @@ describe("structured Assignment dispatch", () => {
     });
   });
 
+  test("an explicit no-plan conversation-only QC has no report path", () => {
+    expect(resolveAssignmentDispatch({ executeAs: "qc-specialist", qcMode: "single", qcReportPath: "N/A" })).toEqual({
+      ok: true,
+      dispatch: { roleId: "qc-specialist", preset: "direct", executionMode: "qc", method: "qc-report", writable: false },
+    });
+  });
+
   test("an SDD implementation is writable, inline keeps its method, no mode is a bounded unit", () => {
     expect(
       resolveAssignmentDispatch({
