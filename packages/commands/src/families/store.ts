@@ -96,7 +96,7 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
       code,
       exitCode: 1,
       message,
-      recovery: facts.recovery ?? (id === "store.init" && (code === "remote.unavailable" || code === "remote.selector-unavailable")
+      recovery: facts.recovery ?? (id === "store.init" && code === "remote.unavailable"
         ? "Store init never creates a remote cache: access to the canonical origin and the protected selector ref is the prerequisite, and the checkout is inspected with mstar path resolve. Then check mstar store collaboration remote status --harness <abs>, have the Host Agent verify the selected scope, complete the reviewed bind with mstar store collaboration remote bind --harness <abs> --input <file|->, and retry mstar store init --harness <abs>."
         : id === "store.init" && code === "collaboration.stale-binding"
         ? "Store init never creates or adopts an authority this checkout is not bound to: inspect the checkout with mstar path resolve and correct its origin or .mstarc mode. A remote checkout whose selector moved or whose binding is stale re-establishes its cache with mstar store collaboration remote bind --harness <abs> --input <file|->, then retries mstar store init --harness <abs>. A local or mirror checkout that holds no finalized binding for its own published authority adopts it with mstar store collaboration adopt --harness <abs> --expect-store <store-id>; a checkout that now resolves to another repository starts a new checkout instead."
@@ -123,7 +123,9 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
                       ? "This checkout has no collaboration authority yet: run mstar store init for a fresh scope, mstar store init --discard-legacy --harness <abs> to retire file-era inputs, or mstar store collaboration restore --backup <abs-manifest> for a verified backup."
                       : code === "collaboration.unreadable" || code === "collaboration.stale-binding"
                         ? "Resolve the scope again with mstar path resolve and correct the configured origin or .mstarc mode; a checkout that must bind an already published authority uses mstar store collaboration adopt --harness <abs> --expect-store <store-id>, and store init is never the binding route; a bound checkout is never retargeted by editing its mode."
-        : code === "remote.selector-unavailable" || code === "remote.unavailable" || code === "collaboration.observation-incomplete" || code === "collaboration.observation-stale"
+        : code === "remote.selector-unavailable"
+          ? "Restore Git access to the canonical origin and confirm the protected selector ref is published there as reviewed, then rerun the same store verb — for example mstar store init --harness <abs> or mstar path resolve. A selector this command cannot read is never replaced by a local lane."
+        : code === "remote.unavailable" || code === "collaboration.observation-incomplete" || code === "collaboration.observation-stale"
           ? "Restore Git access to the canonical origin and the protected selector ref, then inspect mstar store collaboration remote status --harness <abs>; the Host Agent refreshes the scope and resubmits mstar store collaboration remote observe --input <file|->. A required read is never answered from local rows."
           : code === "migration.output-exists"
             ? "Choose a new absolute --out path: a migration manifest is create-only and never overwrites an existing file. The existing file is unchanged."

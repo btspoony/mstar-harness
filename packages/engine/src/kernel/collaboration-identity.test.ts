@@ -80,11 +80,15 @@ function activateStaged(dbPath: string): void {
   }
 }
 
-function refusal(run: () => unknown): { code: string; message: string } {
+type Refusal = Readonly<{ code: string; message: string; recovery: string | undefined }>;
+
+function refusal(run: () => unknown): Refusal {
   try {
     run();
   } catch (error) {
-    if (error instanceof CollaborationIdentityError) return { code: error.code, message: error.message };
+    if (error instanceof CollaborationIdentityError) {
+      return { code: error.code, message: error.message, recovery: error.recovery };
+    }
     throw error;
   }
   throw new Error("expected a collaboration identity refusal");
@@ -484,6 +488,27 @@ function writeRemoteBinding(root: string, commit: string, generation: number): v
   );
 }
 
+function withFailingConfirmationProbe(root: string, run: () => void): void {
+  const bin = join(root, "probe-shim");
+  mkdirSync(bin, { recursive: true });
+  const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  const attempts = join(root, "probe-attempts");
+  writeFileSync(
+    join(bin, "git"),
+    `#!/bin/sh\ncase " $* " in\n  *" ls-remote "*)\n    n=$(cat "${attempts}" 2>/dev/null || echo 0)\n` +
+      `    n=$((n+1))\n    echo "$n" > "${attempts}"\n    [ "$n" -ge 2 ] && exit 128\n    ;;\nesac\n` +
+      `exec "${realGit}" "$@"\n`,
+    { mode: 0o755 },
+  );
+  const previous = process.env.PATH;
+  process.env.PATH = `${bin}:${previous ?? ""}`;
+  try {
+    run();
+  } finally {
+    process.env.PATH = previous;
+  }
+}
+
 describe("remote selector resolution", () => {
   test("a remote selection with no published selector refuses instead of selecting local authority", () => {
     const origin = makeSelectorOrigin();
@@ -764,6 +789,8 @@ describe("remote selector resolution", () => {
       resolveAt(makeRepo("ssh://git@127.0.0.1:1/acme/widgets.git", "[collaboration]\nmode=remote\n", false)),
     );
     expect(remote.code).toBe("remote.selector-unavailable");
+    expect(remote.message).toContain("declares remote collaboration");
+    expect(remote.recovery).toContain("Restore Git access");
   });
 
   test("a local or mirror lane with an unreachable origin commits a collaboration-backed write", async () => {
@@ -806,6 +833,83 @@ describe("remote selector resolution", () => {
     expect(boundGone.message).toContain("Restore Git access");
     expect(boundGone.message).not.toContain("Re-publish the reviewed");
     expect(boundGone.message).not.toContain("keeps the observation");
+  });
+
+  test("a selector seen before a failed confirmation still fences an offline retry", () => {
+    for (const mode of ["local", "mirror"] as const) {
+      const origin = makeSelectorOrigin();
+      const commit = origin.publish(selectorPayload({ mode, projects: [], generation: 3 }));
+      const repo = remoteRepo(origin.bare, mode);
+
+      const first = (() => {
+        let refused: Refusal | undefined;
+        withFailingConfirmationProbe(repo, () => {
+          refused = refusal(() => resolveAt(repo));
+        });
+        if (refused === undefined) throw new Error("expected the confirmation probe to refuse");
+        return refused;
+      })();
+      expect(first.code).toBe("remote.selector-unavailable");
+      expect(first.recovery).toContain("Restore Git access");
+      expect(
+        JSON.parse(readFileSync(join(repo, ".mstar", "collaboration-selector-observation.json"), "utf8")),
+      ).toMatchObject({ repoKey: CANONICAL_REPO_KEY, selectorCommit: commit });
+
+      rmSync(origin.bare, { recursive: true, force: true });
+      const offline = refusal(() => resolveAt(repo));
+      expect(offline.code).toBe("collaboration.stale-binding");
+      expect(offline.message).toContain(commit);
+      const fence = refusal(() =>
+        assertSelectionUnchanged(contextAt(repo), collaborationLocationOfRepoKey(CANONICAL_REPO_KEY, mode)),
+      );
+      expect(fence.code).toBe("collaboration.stale-binding");
+      expect(fence.message).toContain(commit);
+    }
+  });
+
+  test("a selector appearing at the commit boundary is recorded and fences the offline retry", () => {
+    for (const mode of ["local", "mirror"] as const) {
+      const origin = makeSelectorOrigin();
+      const repo = remoteRepo(origin.bare, mode);
+      const location = resolveAt(repo);
+      expect("selection" in location).toBe(false);
+
+      const commit = origin.publish(selectorPayload({ mode, projects: [], generation: 3 }));
+      const fence = refusal(() => assertSelectionUnchanged(contextAt(repo), location));
+      expect(fence.code).toBe("collaboration.stale-binding");
+      expect(fence.message).toContain(commit);
+
+      rmSync(origin.bare, { recursive: true, force: true });
+      const offline = refusal(() => resolveAt(repo));
+      expect(offline.code).toBe("collaboration.stale-binding");
+      expect(offline.message).toContain(commit);
+    }
+  });
+
+  test("a held selection keeps deletion and movement on separate recoveries", () => {
+    for (const mode of ["local", "mirror"] as const) {
+      const origin = makeSelectorOrigin();
+      const commit = origin.publish(selectorPayload({ mode, projects: [], generation: 3 }));
+      const repo = remoteRepo(origin.bare, mode);
+      const location = resolveAt(repo);
+      expect(location.selection?.commit).toBe(commit);
+      git(origin.bare, "update-ref", "-d", SELECTOR_REF);
+      const deleted = refusal(() => assertSelectionUnchanged(contextAt(repo), location));
+      expect(deleted.code).toBe("collaboration.stale-binding");
+      expect(deleted.message).toContain("the ref was deleted");
+      expect(deleted.message).toContain("Re-publish the reviewed");
+
+      const movedOrigin = makeSelectorOrigin();
+      movedOrigin.publish(selectorPayload({ mode, projects: [], generation: 3 }));
+      const movedRepo = remoteRepo(movedOrigin.bare, mode);
+      const movedLocation = resolveAt(movedRepo);
+      expect(movedLocation.selection).toBeDefined();
+      const successor = movedOrigin.publish(selectorPayload({ mode, projects: [], generation: 4 }));
+      const moved = refusal(() => assertSelectionUnchanged(contextAt(movedRepo), movedLocation));
+      expect(moved.code).toBe("collaboration.stale-binding");
+      expect(moved.message).toContain(`it now names ${successor}`);
+      expect(moved.message).not.toContain("Re-publish the reviewed");
+    }
   });
 
   test("a selector deleted after this checkout observed it is never a fresh absence", () => {

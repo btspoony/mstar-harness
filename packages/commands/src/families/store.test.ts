@@ -136,6 +136,46 @@ test("a store engine refusal keeps its code, exit 1 and message through the fact
   }
 });
 
+test("store init on a local lane recovers by restoring origin access, never by a remote bind", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mstar-store-init-local-selector-"));
+  try {
+    const bare = join(root, "origin.git");
+    execFileSync("git", ["init", "-q", "--bare", bare]);
+    const publisher = join(root, "publisher");
+    mkdirSync(publisher, { recursive: true });
+    execFileSync("git", ["init", "-q"], { cwd: publisher });
+    execFileSync("git", ["config", "user.name", "Selector Test"], { cwd: publisher });
+    execFileSync("git", ["config", "user.email", "selector@example.test"], { cwd: publisher });
+    writeFileSync(join(publisher, "authority.json"), '{"version":1}\n');
+    execFileSync("git", ["add", "authority.json"], { cwd: publisher });
+    execFileSync("git", ["commit", "-q", "-m", "publish selector"], { cwd: publisher });
+    execFileSync("git", ["push", "-q", "--force", bare, "HEAD:refs/heads/mstar-collaboration-authority"], {
+      cwd: publisher,
+    });
+
+    const repo = join(root, "checkout");
+    mkdirSync(repo, { recursive: true });
+    execFileSync("git", ["init", "-q"], { cwd: repo });
+    execFileSync("git", ["config", "remote.origin.url", "https://github.com/acme/local-lane.git"], { cwd: repo });
+    execFileSync("git", ["config", `url.${bare}.insteadOf`, "https://github.com/acme/local-lane.git"], { cwd: repo });
+    execFileSync("git", ["config", "fetch.parallel", "bogus"], { cwd: repo });
+    writeFileSync(join(repo, ".mstarc"), "[collaboration]\nmode=local\n");
+    const harness = join(repo, ".mstar");
+    mkdirSync(harness, { recursive: true });
+
+    const refused = await executeCommand("store.init", { harness }, invocation(repo));
+    expect(refused.status).toBe("refused");
+    if (refused.status === "ok" || refused.status === "usage") throw new Error(`expected a refusal, got ${refused.status}`);
+    expect(refused.code).toBe("remote.selector-unavailable");
+    const recovery = typeof refused.details?.recovery === "string" ? refused.details.recovery : "";
+    expect(recovery).toContain("Restore Git access");
+    expect(recovery).not.toContain("remote bind");
+    expect(recovery).not.toContain("remote status");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 for (const legacySurface of ["status.json", "workflows/workflow-only/snapshot.json"] as const) {
   test(`store.init refuses legacy ${legacySurface} without creating a store`, async () => {
     const root = mkdtempSync(join(tmpdir(), "mstar-store-init-legacy-"));

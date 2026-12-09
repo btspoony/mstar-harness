@@ -91,11 +91,13 @@ export type CollaborationIdentityCode =
 /** Named refusal: a stable code plus the exact supported recovery. */
 export class CollaborationIdentityError extends Error {
   readonly code: CollaborationIdentityCode;
+  readonly recovery: string | undefined;
 
-  constructor(code: CollaborationIdentityCode, message: string) {
+  constructor(code: CollaborationIdentityCode, message: string, recovery?: string) {
     super(`[${code}] ${message}`);
     this.name = "CollaborationIdentityError";
     this.code = code;
+    this.recovery = recovery;
   }
 }
 
@@ -241,12 +243,18 @@ function gitProbe(mainRoot: string, args: readonly string[]): string {
   });
 }
 
+const SELECTOR_UNAVAILABLE_RECOVERY =
+  `Restore Git access to the canonical origin and re-run; publish the reviewed ${AUTHORITY_REF} only when the origin ` +
+  `genuinely publishes none, never as a substitute for a reachable origin. Nothing was selected and no authority was ` +
+  `changed`;
+
 function selectorUnavailable(cause: string): never {
   throw new CollaborationIdentityError(
     "remote.selector-unavailable",
     `${cause}. A selector is authority only as read from a live lookup of ${AUTHORITY_REF} at the canonical origin, so ` +
       `no authority was selected: restore Git access to that origin (publishing the reviewed selector when it is ` +
       `genuinely missing), then re-run`,
+    SELECTOR_UNAVAILABLE_RECOVERY,
   );
 }
 
@@ -277,6 +285,10 @@ const SELECTOR_BINDING_UNAVAILABLE_RECOVERY =
   `Restore Git access to the canonical origin and re-run; this checkout's recorded remote binding keeps the fence, so ` +
   `a mode change alone does not clear it, and a publication is justified only once the origin is reachable and ` +
   `confirmed to publish no ${AUTHORITY_REF}`;
+
+const SELECTOR_SELECTION_ABSENT_RECOVERY =
+  `Re-publish the reviewed ${AUTHORITY_REF} at the canonical origin and re-run; the checked commit is the only ` +
+  `selection this mutation was admitted under, so a mode change or a new bind does not re-admit it`;
 
 type SelectorLookup =
   | Readonly<{ state: "found"; commit: string }>
@@ -555,6 +567,25 @@ function assertSelectorNotGone(context: StoreContext, repoKey: string, unseen: "
   }
 }
 
+/**
+ * see docs/specs/architecture/collaboration-authority.md — a refused selection is recorded too, so a
+ * confirmation that fails after the first probe still leaves the commit this checkout saw.
+ */
+function confirmSelector(context: StoreContext, mainRoot: string, repoKey: string, commit: string): void {
+  let confirmed: SelectorLookup;
+  try {
+    confirmed = lookupSelector(mainRoot);
+  } catch (error) {
+    recordObservedSelector(context, { repoKey, selectorCommit: commit });
+    throw error;
+  }
+  if (confirmed.state === "found" && confirmed.commit === commit) return;
+  recordObservedSelector(context, { repoKey, selectorCommit: commit });
+  selectorUnavailable(
+    confirmed.state === "unavailable" ? confirmed.cause : `The origin's ${AUTHORITY_REF} changed while it was being read`,
+  );
+}
+
 function resolvePublishedSelector(
   context: StoreContext,
   mainRoot: string,
@@ -564,7 +595,11 @@ function resolvePublishedSelector(
 ): CollaborationSelection | null {
   const lookup = lookupSelector(mainRoot);
   if (lookup.state !== "found") {
-    if (lookup.state === "unavailable" && mode === "remote") selectorUnavailable(lookup.cause);
+    if (lookup.state === "unavailable" && mode === "remote") {
+      selectorUnavailable(
+        `${lookup.cause}, and this checkout declares remote collaboration, which has no local authority to fall back to`,
+      );
+    }
     assertSelectorNotGone(context, repoKey, lookup.state);
     return null;
   }
@@ -576,14 +611,7 @@ function resolvePublishedSelector(
     recordObservedSelector(context, { repoKey, selectorCommit: commit });
     throw error;
   }
-  const confirmed = lookupSelector(mainRoot);
-  if (confirmed.state !== "found" || confirmed.commit !== commit) {
-    selectorUnavailable(
-      confirmed.state === "unavailable"
-        ? confirmed.cause
-        : `The origin's ${AUTHORITY_REF} changed while it was being read`,
-    );
-  }
+  confirmSelector(context, mainRoot, repoKey, commit);
   let selector: CollaborationSelector;
   try {
     selector = parseSelector(payload, repoKey, mode, declaredMode);
@@ -725,20 +753,32 @@ export function assertSelectionUnchanged(context: StoreContext, location: Collab
     if (live.state === "unavailable") {
       selectorUnavailable(`Git could not re-check ${AUTHORITY_REF} at the canonical origin for this ${location.mode} write`);
     }
-    if (live.state === "absent" || live.commit !== location.selection.commit) {
+    if (live.state === "absent") {
+      selectorStale(
+        `The origin's ${AUTHORITY_REF} no longer names the checked commit ${location.selection.commit} (the ref was deleted)`,
+        SELECTOR_SELECTION_ABSENT_RECOVERY,
+      );
+    }
+    if (live.commit !== location.selection.commit) {
       selectorStale(
         `The origin's ${AUTHORITY_REF} no longer names the checked commit ${location.selection.commit} ` +
-          `(${live.state === "absent" ? "the ref was deleted" : `it now names ${live.commit}`})`,
+          `(it now names ${live.commit})`,
       );
     }
     return;
   }
   if (live.state === "found") {
+    recordObservedSelector(context, { repoKey: location.repoKey, selectorCommit: live.commit });
     selectorStale(
       `The origin's ${AUTHORITY_REF} now names ${live.commit}, but this mutation was admitted without a live selector`,
     );
   }
-  if (live.state === "unavailable" && location.mode === "remote") selectorUnavailable(live.cause);
+  if (live.state === "unavailable" && location.mode === "remote") {
+    selectorUnavailable(
+      `This checkout declares remote collaboration and Git could not re-check the collaboration selector at the origin ` +
+        `remote`,
+    );
+  }
   assertSelectorNotGone(context, location.repoKey, live.state);
 }
 
