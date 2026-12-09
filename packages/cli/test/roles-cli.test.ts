@@ -1,5 +1,6 @@
 /** Command-owned CLI subprocess coverage; fixture and assertion contracts are preserved. */
 import { describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { CLI_ROOT, runCli, withTempDir } from "./harness";
@@ -226,7 +227,12 @@ describe("mstar roles direct — thin direct startup closure", () => {
       mkdirSync(project, { recursive: true });
       const result = runCli(["roles", "direct", "--role", "code-reviewer", "--host", "qoder"], {
         cwd: project,
-        env: { HOME: home },
+        env: {
+          HOME: home,
+          QODER_PLUGIN_ROOT: undefined,
+          DSH_BUNDLED_SKILL_DIR: undefined,
+          XDG_DATA_HOME: undefined,
+        },
       });
       expect(result.exitCode).toBe(1);
       const envelope = cliEnvelope(result, "refused", "roles.direct.corpus.unresolved");
@@ -342,6 +348,55 @@ describe("mstar roles direct — thin direct startup closure", () => {
       });
       const data = cliEnvelope(result, "ok", "roles.direct.ok").data as { roleId: string };
       expect(data.roleId).toBe("code-reviewer");
+    });
+  });
+
+  test("an extracted Qoder release ZIP feeds concrete roots end to end", () => {
+    withTempDir("mstar-direct-qoder-zip-", (dir) => {
+      const stage = join(dir, "stage");
+      installSkills(join(stage, "skills"));
+      const archive = join(dir, "morning-star-harness-qoder.zip");
+      execFileSync("zip", ["-q", "-r", archive, "skills"], { cwd: stage, stdio: "pipe" });
+      const extracted = join(dir, "extracted");
+      mkdirSync(extracted, { recursive: true });
+      execFileSync("unzip", ["-q", archive, "-d", extracted], { stdio: "pipe" });
+
+      const archiveRoot = join(extracted, "skills");
+      const extractedArgs = ["--roles-dir", join(archiveRoot, "mstar-roles"), "--skills-dir", archiveRoot];
+
+      const review = runCli(
+        ["roles", "direct", "--role", "code-reviewer", "--request-kind", "pr-review", ...extractedArgs],
+        { cwd: dir, env: { HOME: join(dir, "home"), QODER_PLUGIN_ROOT: undefined } },
+      );
+      const reviewData = cliEnvelope(review, "ok", "roles.direct.ok").data as {
+        closure: Array<{ role_id: string; load_class: string; target: string; chapter?: string }>;
+      };
+      expect(reviewData.closure).toEqual([
+        { role_id: "code-reviewer", load_class: "identity-owned", target: "references/code-reviewer.md" },
+        {
+          role_id: "code-reviewer",
+          load_class: "identity-owned",
+          target: "references/_shared/leaf-executor-core.md",
+        },
+        { role_id: "code-reviewer", load_class: "task-selected", target: "mstar-coding-behavior" },
+        { role_id: "code-reviewer", load_class: "task-selected", target: "mstar-conventions" },
+        { role_id: "code-reviewer", load_class: "task-selected", target: "mstar-audit" },
+        { role_id: "code-reviewer", load_class: "task-selected", target: "mstar-branch-worktree" },
+      ]);
+
+      const rollback = runCli(
+        ["roles", "direct", "--request-kind", "no-tested-rollback", ...extractedArgs],
+        { cwd: dir, env: { HOME: join(dir, "home"), QODER_PLUGIN_ROOT: undefined } },
+      );
+      const rollbackData = cliEnvelope(rollback, "ok", "roles.direct.ok").data as {
+        closure: Array<{ role_id: string; load_class: string; target: string; chapter?: string }>;
+      };
+      expect(rollbackData.closure).toContainEqual({
+        role_id: "ops-engineer",
+        load_class: "task-selected",
+        target: "references/qc-specialist/reviewer-checklist.md",
+        chapter: "High-risk ops",
+      });
     });
   });
 
