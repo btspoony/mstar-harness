@@ -611,6 +611,54 @@ describe("declaration schema", () => {
     expect(refusalCodes(cyclicInput)).toContain("roles.capability.target.missing");
   });
 
+  test("a non-string chapter refuses structurally and never throws under corpus roots", () => {
+    withFixture(({ rolesDir, skillsRoot }) => {
+      for (const chapter of [42, null]) {
+        const declaration = {
+          ...base,
+          load_class: "task-selected",
+          target: "fixture-skill",
+          chapter,
+          trigger: "cli",
+        } as unknown as CapabilityDeclaration;
+
+        const rootless = validateCapabilityDeclarations([declaration]);
+        expect(refusalCodes(rootless)).toContain("roles.capability.chapter.type");
+
+        const rooted = validateCapabilityDeclarations([declaration], { rolesDir, skillsRoot });
+        expect(refusalCodes(rooted)).toContain("roles.capability.chapter.type");
+        expect(rooted.ok).toBe(false);
+      }
+
+      const valid = validateCapabilityDeclarations(
+        [
+          {
+            ...base,
+            load_class: "task-selected",
+            target: "fixture-skill",
+            chapter: "Evidence keep/delete rule",
+            trigger: "cli",
+          },
+        ],
+        { rolesDir, skillsRoot },
+      );
+      expect(refusalCodes(valid)).toEqual([]);
+    });
+  });
+
+  test("an undocumented task-selected trigger refuses while the canonical table stays clean", () => {
+    const typo = validateCapabilityDeclarations([
+      { ...base, load_class: "task-selected", target: "mstar-fixture", trigger: "repo-writ" },
+    ]);
+    expect(refusalCodes(typo)).toContain("roles.capability.trigger.unknown");
+
+    const canonical = validateCapabilityDeclarations(ROLE_CAPABILITY_DECLARATIONS, {
+      rolesDir: ROLES_DIR,
+      skillsRoot: SKILLS_ROOT,
+    });
+    expect(refusalCodes(canonical)).toEqual([]);
+  });
+
   test("cyclic cross-role loads fail closed", () => {
     const declarations: CapabilityDeclaration[] = [
       { ...base, role_id: "fullstack-dev", target: "role:frontend-dev" },
