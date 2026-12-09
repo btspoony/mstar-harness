@@ -71,6 +71,16 @@ function refusalCodes(result: { violations: readonly { code: string }[] }): stri
   return result.violations.map((v) => v.code);
 }
 
+function selectedClosure(
+  roleId: string,
+  triggers: string[],
+  presetDecision: "none" | "standard" = "standard",
+): SelectedCapability[] {
+  const selection = selectCapabilityClosure(roleId, { triggers }, presetDecision);
+  if (!selection.ok) throw new Error(`${roleId}: ${selection.refusal.message}`);
+  return selection.closure;
+}
+
 const CODE_REVIEWER_REFERENCE = canonicalReference("code-reviewer");
 const identityEntry: SelectedCapability = {
   role_id: "code-reviewer",
@@ -147,21 +157,203 @@ describe("canonical inventory and declarations", () => {
     }
   });
 
-  test("every role loads its full declared capability set for its own trigger facts", () => {
-    for (const roleId of ROLE_IDS) {
-      const declared = ROLE_CAPABILITY_DECLARATIONS.filter(
-        (row) => row.role_id === roleId && row.load_class !== "escalation-only",
-      );
-      const triggers = [...new Set(declared.filter((row) => row.trigger !== undefined).map((row) => row.trigger))];
-      const selection = selectCapabilityClosure(roleId, { triggers }, "standard");
-      if (!selection.ok) throw new Error(`${roleId}: ${selection.refusal.message}`);
-      expect(selection.closure.map((row) => row.target)).toEqual(declared.map((row) => row.target));
-      const checked = validateClosure(roleId, selection.closure, {
-        rolesDir: ROLES_DIR,
-        skillsRoot: SKILLS_ROOT,
-      });
-      expect(refusalCodes(checked)).toEqual([]);
+  test("trigger facts state the canonical condition they stand for", () => {
+    expect(CAPABILITY_TRIGGER_FACTS["skill-authoring"]).toContain("behavior-shaping");
+    expect(CAPABILITY_TRIGGER_FACTS.ui).toContain("planning");
+    expect(CAPABILITY_TRIGGER_FACTS["high-risk"]).toContain("no tested rollback");
+    expect(CAPABILITY_TRIGGER_FACTS.standard).toContain("implied");
+  });
+
+  test("code-reviewer Mode A loads the SDD review method and never the audit method", () => {
+    const targets = selectedClosure("code-reviewer", ["standard", "sdd"]).map((row) => row.target);
+    expect(targets).toContain("references/code-reviewer.md");
+    expect(targets).toContain("references/_shared/leaf-executor-core.md");
+    expect(targets).toContain("mstar-sdd");
+    expect(targets).toContain("mstar-coding-behavior");
+    expect(targets).not.toContain("mstar-audit");
+    expect(targets).not.toContain("mstar-branch-worktree");
+  });
+
+  test("code-reviewer Mode B loads the audit method without the PR-review branch contract", () => {
+    const targets = selectedClosure("code-reviewer", ["standard", "review-audit"]).map((row) => row.target);
+    expect(targets).toContain("mstar-audit");
+    expect(targets).not.toContain("mstar-sdd");
+    expect(targets).not.toContain("mstar-branch-worktree");
+  });
+
+  test("code-reviewer Mode C loads the audit skill and its PR-review branch contract", () => {
+    const closure = selectedClosure("code-reviewer", ["standard", "review-audit", "pr-review"]);
+    const targets = closure.map((row) => row.target);
+    expect(targets).toContain("mstar-audit");
+    expect(targets).toContain("mstar-branch-worktree");
+    expect(targets).not.toContain("mstar-sdd");
+    expect(
+      refusalCodes(validateClosure("code-reviewer", closure, { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT })),
+    ).toEqual([]);
+  });
+
+  test("PM route selection already loads the dispatch preconditions chapter", () => {
+    const closure = selectedClosure("project-manager", ["route"]);
+    const targets = closure.map((row) => row.target);
+    expect(targets).toContain("mstar-dispatch-gates");
+    expect(closure).toContainEqual({
+      role_id: "project-manager",
+      load_class: "task-selected",
+      target: "references/project-manager/operating-contract.md",
+      chapter: "Dispatch preconditions",
+    });
+    expect(targets).not.toContain("references/project-manager/plan-management.md");
+    expect(targets).not.toContain("mstar-artifacts");
+    expect(targets).not.toContain("mstar-sdd");
+  });
+
+  test("PM first-dispatch work adds its dispatch contracts on top of the route boundary", () => {
+    const closure = selectedClosure("project-manager", ["route", "dispatch"]);
+    const targets = closure.map((row) => row.target);
+    expect(targets).toContain("references/project-manager/plan-management.md");
+    expect(targets).toContain("mstar-artifacts");
+    expect(closure).toContainEqual({
+      role_id: "project-manager",
+      load_class: "task-selected",
+      target: "references/project-manager/operating-contract.md",
+      chapter: "Dispatch preconditions",
+    });
+  });
+
+  test("dev capabilities follow their trigger facts and stay absent otherwise", () => {
+    const base = selectedClosure("fullstack-dev", ["standard"]).map((row) => row.target);
+    expect(base).toContain("references/fullstack-dev-shared.md");
+    expect(base).toContain("references/_shared/leaf-executor-core.md");
+    expect(base).toContain("mstar-coding-behavior");
+    expect(base).not.toContain("mstar-branch-worktree");
+    expect(base).not.toContain("mstar-design-md");
+    expect(base).not.toContain("mstar-phase-gates");
+    expect(base).not.toContain("mstar-use-cli");
+
+    const writable = selectedClosure("fullstack-dev", ["standard", "repo-write", "ui", "phase-gate", "cli"]).map(
+      (row) => row.target,
+    );
+    expect(writable).toContain("mstar-branch-worktree");
+    expect(writable).toContain("mstar-design-md");
+    expect(writable).toContain("mstar-phase-gates");
+    expect(writable).toContain("mstar-use-cli");
+  });
+
+  test("QC identity reads load with the role while optional lenses need their trigger", () => {
+    const base = selectedClosure("qc-specialist", ["standard"]).map((row) => row.target);
+    expect(base).toContain("references/qc-specialist/reviewer-workflow.md");
+    expect(base).toContain("references/qc-specialist/reviewer-checklist.md");
+    expect(base).toContain("references/qc-specialist/report-template.md");
+    expect(base).toContain("mstar-artifacts");
+    expect(base).not.toContain("references/qc-specialist/deep-review-lenses.md");
+    expect(base).not.toContain("mstar-design-md");
+
+    const deep = selectedClosure("qc-specialist", ["standard", "deep-lens", "ui"]).map((row) => row.target);
+    expect(deep).toContain("references/qc-specialist/deep-review-lenses.md");
+    expect(deep).toContain("mstar-design-md");
+  });
+
+  test("ops E2E and writing prose stay unselected without their own facts", () => {
+    const ops = selectedClosure("ops-engineer", []).map((row) => row.target);
+    expect(ops).not.toContain("mstar-e2e");
+    expect(ops).toContain("mstar-coding-behavior");
+
+    const opsE2e = selectedClosure("ops-engineer", ["e2e"]).map((row) => row.target);
+    expect(opsE2e).toContain("mstar-e2e");
+
+    const writing = selectedClosure("writing-specialist", []).map((row) => row.target);
+    expect(writing).not.toContain("mstar-prose");
+    expect(writing).not.toContain("mstar-doc-corpus");
+    expect(writing).not.toContain("mstar-use-cli");
+
+    const documentation = selectedClosure("writing-specialist", ["doc-corpus", "cli"]).map((row) => row.target);
+    expect(documentation).toContain("mstar-doc-corpus");
+    expect(documentation).toContain("mstar-use-cli");
+  });
+
+  test("the standard preset is selected without a standard trigger token", () => {
+    const implicit = selectedClosure("architect", []).map((row) => row.target);
+    expect(implicit).toContain("mstar-harness-core");
+    expect(implicit).toContain("mstar-dispatch-gates");
+    expect(implicit).toContain("mstar-host");
+    expect(implicit).toContain("mstar-phase-gates");
+    expect(implicit).toContain("mstar-doc-corpus");
+    expect(implicit).not.toContain("mstar-branch-worktree");
+
+    const explicit = selectedClosure("architect", [], "standard").map((row) => row.target);
+    expect(explicit).toEqual(implicit);
+
+    const none = selectedClosure("architect", [], "none").map((row) => row.target);
+    expect(none).not.toContain("mstar-harness-core");
+    expect(none).not.toContain("mstar-doc-corpus");
+    expect(none).toContain("references/architect.md");
+  });
+
+  test("UI planning selects design guidance without an implementation fact", () => {
+    for (const roleId of ["product-manager", "architect"] as const) {
+      const targets = selectedClosure(roleId, ["ui"]).map((row) => row.target);
+      expect(targets).toContain("mstar-design-md");
     }
+  });
+
+  test("ops high-risk controls load for unmarked high-risk work and under none", () => {
+    const checklist = {
+      role_id: "ops-engineer",
+      load_class: "task-selected" as const,
+      target: "references/qc-specialist/reviewer-checklist.md",
+      chapter: "High-risk ops",
+    };
+    const unmarked = selectedClosure("ops-engineer", ["high-risk"]);
+    expect(unmarked).toContainEqual(checklist);
+    expect(selectedClosure("ops-engineer", [])).not.toContainEqual(checklist);
+
+    const identityOnly = selectedClosure("ops-engineer", ["high-risk"], "none");
+    expect(identityOnly).toContainEqual(checklist);
+    expect(identityOnly.map((row) => row.target)).not.toContain("mstar-coding-behavior");
+  });
+
+  test("assigned review contracts stay selected under none while topic presets drop", () => {
+    const audit = selectedClosure("fullstack-dev", ["audit-mode"], "none");
+    expect(audit).toContainEqual({
+      role_id: "fullstack-dev",
+      load_class: "task-selected",
+      target: "references/_shared/leaf-optional-contracts.md",
+      chapter: "Audit mode",
+    });
+    expect(audit.map((row) => row.target)).not.toContain("mstar-audit");
+
+    const plan = selectedClosure("writing-specialist", ["plan-documentation"], "none");
+    expect(plan).toContainEqual({
+      role_id: "writing-specialist",
+      load_class: "task-selected",
+      target: "references/_shared/leaf-optional-contracts.md",
+      chapter: "Plan and documentation",
+    });
+
+    const lens = selectedClosure("qc-specialist", ["deep-lens"], "none");
+    expect(lens.map((row) => row.target)).toContain("references/qc-specialist/deep-review-lenses.md");
+  });
+
+  test("prompt-engineer selects authoring and conventions on their own facts", () => {
+    const authoring = selectedClosure("prompt-engineer", ["skill-authoring"]).map((row) => row.target);
+    expect(authoring).toContain("mstar-skill-authoring");
+
+    const paths = selectedClosure("prompt-engineer", ["paths"]).map((row) => row.target);
+    expect(paths).toContain("mstar-conventions");
+    expect(paths).not.toContain("mstar-phase-gates");
+
+    const harnessText = selectedClosure("prompt-engineer", ["harness-text"]).map((row) => row.target);
+    expect(harnessText).toContain("mstar-phase-gates");
+    expect(harnessText).not.toContain("mstar-conventions");
+  });
+
+  test("the none preset drops review topic presets while identity stays", () => {
+    const closure = selectedClosure("code-reviewer", ["standard", "review-audit", "pr-review"], "none");
+    expect(closure.every((row) => row.load_class === "identity-owned")).toBe(true);
+    const targets = closure.map((row) => row.target);
+    expect(targets).toContain("references/code-reviewer.md");
+    expect(targets).not.toContain("mstar-audit");
+    expect(targets).not.toContain("references/_shared/leaf-optional-contracts.md");
   });
 
   test("shared leaf invariants always load while optional contracts need their trigger", () => {
@@ -184,7 +376,20 @@ describe("canonical inventory and declarations", () => {
 
     const none = selectCapabilityClosure(roleId, { triggers: ["plan-documentation", "audit-mode"] }, "none");
     if (!none.ok) throw new Error(none.refusal.message);
-    expect(none.closure.every((row) => row.load_class === "identity-owned")).toBe(true);
+    expect(none.closure).toContainEqual({
+      role_id: roleId,
+      load_class: "task-selected",
+      target: "references/_shared/leaf-optional-contracts.md",
+      chapter: "Plan and documentation",
+    });
+    expect(none.closure).toContainEqual({
+      role_id: roleId,
+      load_class: "task-selected",
+      target: "references/_shared/leaf-optional-contracts.md",
+      chapter: "Audit mode",
+    });
+    expect(none.closure.map((row) => row.target)).not.toContain("mstar-harness-core");
+    expect(none.closure.map((row) => row.target)).not.toContain("mstar-coding-behavior");
   });
 
   test("a declared cross-role chapter is the only legal way to load another role's reference", () => {

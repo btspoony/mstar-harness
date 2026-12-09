@@ -96,6 +96,7 @@ const AUTHORITY_FIELDS: Record<string, true> = {
   delegation_grant: true,
 };
 const ROLE_TARGET_PREFIX = "role:";
+const ROLE_OWNED_PREFIX = "references/";
 const ROLE_ID_SHAPE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const SHARED_LEAF = "references/_shared/leaf-executor-core.md";
 const INVENTORY_FIX = `use one of: ${CANONICAL_ROLE_IDS.join(", ")}`;
@@ -129,23 +130,23 @@ function selectionKey(row: SelectedCapability): string {
  * a separate axis: under `none` every task-selected row is dropped.
  * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
 export const CAPABILITY_TRIGGER_FACTS: Readonly<Record<string, string>> = {
-  standard: "Assignment `Skill presets` is `standard`, or omitted on a substantive round",
+  standard: "Assignment `Skill presets` is `standard` (implied by the standard preset decision; no token is required)",
   "repo-write": "the unit writes tracked repository files",
   "phase-gate": "the Assignment carries Prepare or Execute gate fields",
-  ui: "the task includes styled UI implementation or design-token work",
+  ui: "the task involves UI work: planning, implementation, design tokens or UI review",
   "design-system": "the round converges an implementation onto an existing baseline",
   cli: "the round runs or interprets CLI commands",
   sdd: "`Execution mode: sdd`",
-  audit: "`Task category: audit` (audit executor mode)",
+  "review-audit": "the assignment runs the audit-executor or PR-review variant (`Task category: audit`, or the `pr` review variant)",
   "pr-review": "the `pr` review variant",
-  "high-risk": "the Assignment is marked `high-risk`",
+  "high-risk": "the request is high-risk: marked, or a production deploy, destructive production config/data change, or no tested rollback",
   e2e: "a separately requested E2E, browser or device verification",
   "plan-documentation": "the unit performs a plan or documentation action",
   "audit-mode": "the Assignment is a read-only audit or review seat",
   "doc-corpus": "the deliverable is a knowledge, specs or ADR document",
   artifacts: "the round writes plan or review artifacts",
   prose: "the deliverable's prose is judged against HEAD",
-  "skill-authoring": "a new skill, major rewrite or trigger-description change",
+  "skill-authoring": "a new skill, major rewrite, trigger-description change or behavior-shaping skill-text edit",
   "harness-text": "the round edits harness topic skills",
   "deep-lens": "QC deep-review lenses are requested",
   paths: "path symbols are needed for the assignment",
@@ -229,7 +230,7 @@ const TASK_CAPABILITIES: Record<string, readonly TaskCapability[]> = {
     },
     { target: "mstar-artifacts", trigger: "dispatch" },
     { target: "references/project-manager/plan-management.md", trigger: "dispatch" },
-    { target: "references/project-manager/operating-contract.md", chapter: "Dispatch preconditions", trigger: "dispatch" },
+    { target: "references/project-manager/operating-contract.md", chapter: "Dispatch preconditions", trigger: "route" },
     { target: "mstar-sdd", trigger: "sdd" },
     { target: "mstar-review-qc", trigger: "qc" },
     {
@@ -276,7 +277,7 @@ const TASK_CAPABILITIES: Record<string, readonly TaskCapability[]> = {
     { target: "mstar-coding-behavior", trigger: "standard" },
     { target: "mstar-conventions", trigger: "standard" },
     { target: "mstar-sdd", trigger: "sdd" },
-    { target: "mstar-audit", trigger: "audit" },
+    { target: "mstar-audit", trigger: "review-audit" },
     { target: "mstar-branch-worktree", trigger: "pr-review" },
     { target: "mstar-use-cli", trigger: "cli" },
   ],
@@ -303,11 +304,12 @@ const TASK_CAPABILITIES: Record<string, readonly TaskCapability[]> = {
     { target: "mstar-artifacts", trigger: "artifacts" },
     { target: "mstar-prose", trigger: "prose" },
     { target: "mstar-skill-authoring", trigger: "skill-authoring" },
+    { target: "mstar-use-cli", trigger: "cli" },
   ],
   "prompt-engineer": [
     ...CORE_STANDARD,
     { target: "mstar-phase-gates", trigger: "harness-text" },
-    { target: "mstar-conventions", trigger: "harness-text" },
+    { target: "mstar-conventions", trigger: "paths" },
     { target: "mstar-artifacts", trigger: "harness-text" },
     { target: "mstar-branch-worktree", trigger: "harness-text" },
     { target: "mstar-review-qc", trigger: "harness-text" },
@@ -734,7 +736,10 @@ export function resolveRoleBinding(
 }
 
 /** Ordered closure: identity-owned targets, then task-selected targets whose
- * observable trigger holds. Escalation-only targets are handoff hints.
+ * observable trigger holds. `standard` is implied by the standard preset
+ * decision, and a triggered role-owned method (a target under
+ * `references/`) stays selected under `none`; only optional topic-skill
+ * presets are dropped there. Escalation-only targets are handoff hints.
  * Selection validates declaration structure and the mandatory identity
  * declaration first; target existence and chapters are verified by
  * `validateClosure` / `runBoundedUnit` when the corpus roots are supplied. */
@@ -784,7 +789,9 @@ export function selectCapabilityClosure(
       continue;
     }
     if (row.load_class === "task-selected") {
-      if (presetDecision === "none" || row.trigger === undefined || !triggers.has(row.trigger)) continue;
+      const triggered = row.trigger === "standard" ? presetDecision === "standard" : row.trigger !== undefined && triggers.has(row.trigger);
+      if (!triggered) continue;
+      if (presetDecision === "none" && !row.target.startsWith(ROLE_OWNED_PREFIX)) continue;
     }
     closure.push({
       role_id: row.role_id,
