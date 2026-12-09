@@ -67,8 +67,9 @@ function bundleRows(): EntryRow[] {
   const patches = loadBundlePatch()
   expect(patches).toHaveLength(1)
   const rows = patches[0]?.insert
-  // Exactly the two mstar mounts. Linear is the host's native connector now,
-  // never a bundle row: a second `linear` server would collide with it.
+  // see packages/dsh/bundle/cordis.patch.yml — exactly the two mstar mounts;
+  // Linear is the host's native connector, never a bundle row: a second
+  // `linear` server would collide with it.
   expect(rows?.map((entry) => entry.id)).toEqual(['mstar', 'mstar-mcp'])
   return rows!
 }
@@ -117,10 +118,11 @@ describe('profile bundle layer (Task 4)', () => {
 
   it('ships exactly one MCP row — the shared mstar-mcp channel — and no mstar-owned Linear row', () => {
     const pkg = JSON.parse(readFileSync(join(PKG_DIR, 'package.json'), 'utf8'))
-    // The shared `mstar-mcp` row is the whole mstar MCP channel. Linear is the
-    // host's native `@deepseek-ai/dsh-linear` connector: the bundle must not
-    // declare a second `linear` server (the MCP manager refuses a duplicate
-    // name) and carries no Linear credential of its own.
+    // see packages/dsh/bundle/cordis.patch.yml — the shared `mstar-mcp` row is
+    // the whole mstar MCP channel; Linear is the host's native
+    // `@deepseek-ai/dsh-linear` connector, so the bundle must not declare a
+    // second `linear` server (the MCP manager refuses a duplicate name) and
+    // carries no Linear credential of its own.
     const mcpRows = bundleRows().filter((entry) => JSON.stringify(entry).includes('@deepseek-ai/dsh-mcp-client'))
     expect(mcpRows.map((entry) => entry.id)).toEqual(['mstar-mcp'])
     expect(mcpRows[0]?.disabled).not.toBe(true)
