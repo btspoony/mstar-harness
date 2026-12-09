@@ -20,7 +20,7 @@ Every leaf role shell carries one operative instruction:
 Use the drt skill and act as <role-id>.
 ```
 
-The shell retains only host-required metadata such as name, description, mode, tools and permissions. Those fields configure the host; they do not restate Morning Star behavior. No shell contains a Boot chain, role reference path, host detection procedure, completion template or duplicated NEVER rules.
+The shell retains only host-required metadata such as name, description, mode, tools and permissions. Those fields configure the host; they do not restate Morning Star behavior. No leaf shell contains a Boot chain, role reference path, host detection procedure, completion template or duplicated NEVER rules. The OpenCode project-manager lead overlay (`packages/opencode/agents/project-manager.md` and its `packages/opencode-v2/` counterpart) is explicitly outside this claim: it is a lead entry, not a leaf shell, and keeps the PM Boot.
 
 The binding has three properties:
 
