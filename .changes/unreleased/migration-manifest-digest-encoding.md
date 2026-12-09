@@ -1,6 +1,6 @@
 ---
 category: Fixed
-packages: engine
+packages: engine, commands
 ---
 
 - **A migration manifest's digest is recomputable from the file it published.** `migrate-export` now hashes the exact text it writes (pretty JSON, two-space indent, trailing newline), and `migrate-admit` records that same digest for the same published content instead of one derived from a different encoding, so an operator or reviewer can recompute the declared digest from `--out`.

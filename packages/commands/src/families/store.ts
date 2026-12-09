@@ -6,7 +6,7 @@ import path from "node:path";
 import { activateStore, activationReceiptFor, appliedReceiptFor, applyStoreMigration, backupRepositoryStores, ensureCollaborationAuthority, assertDiscardLegacyApplicable, planLegacyRetirement, readLegacyRetirement, retireLegacyInputs, planStoreMigration, restoreCollaborationBackup, retireStoreSources } from "@mstar-harness/engine/application";
 import type { LegacyRetirementRow, MigrationManifest, RepositoryBackupReceipt } from "@mstar-harness/engine/application";
 import { abandonCompositeReservation } from "@mstar-harness/engine/application/issue";
-import { activateCollaborationCutover, applyCollaborationCutover, planCollaborationCutover, admitRemoteBatch, dispatchRemoteBatch, exportRemoteMigration, recordRemoteBatchReceipt, bindRemoteAuthority, ingestRemoteObservation, prepareRemoteAdoption, readRemoteStatus } from "@mstar-harness/engine/collaboration";
+import { activateCollaborationCutover, applyCollaborationCutover, planCollaborationCutover, admitRemoteBatchText, dispatchRemoteBatch, exportRemoteMigration, recordRemoteBatchReceipt, bindRemoteAuthority, ingestRemoteObservation, prepareRemoteAdoption, readRemoteStatus } from "@mstar-harness/engine/collaboration";
 import type { CutoverManifest } from "@mstar-harness/engine/collaboration";
 import { classifyUnexpectedCommandError, StoreError, assertCollaborationUpgradeReady, initializeStore, openStore, storeDbPath, resolveProcessHarnessDir, adoptCollaborationBinding, upgradeExistingCollaborationStore } from "@mstar-harness/engine/kernel";
 import type { ActivationAttestation, StoreContext } from "@mstar-harness/engine/kernel";
@@ -736,7 +736,11 @@ function collaborationDefinition(verb: (typeof collaborationVerbs)[number]): Com
   };
 }
 
-async function readRemoteJson(invocation: InvocationContext, value: string | undefined, flag: string): Promise<unknown> {
+async function readRemoteDocument(
+  invocation: InvocationContext,
+  value: string | undefined,
+  flag: string,
+): Promise<Readonly<{ text: string; document: unknown }>> {
   if (value === undefined || value.trim() === "") throw new SddScriptError(`${flag} is required`, 2);
   let raw: string;
   if (value === "-") {
@@ -750,10 +754,14 @@ async function readRemoteJson(invocation: InvocationContext, value: string | und
   }
   if (raw.trim() === "") throw new SddScriptError(`${flag} received no content; pass a JSON document`, 2);
   try {
-    return JSON.parse(raw);
+    return { text: raw, document: JSON.parse(raw) };
   } catch (error) {
     throw new SddScriptError(`${flag} is not valid JSON: ${error instanceof Error ? error.message : String(error)}`, 2);
   }
+}
+
+async function readRemoteJson(invocation: InvocationContext, value: string | undefined, flag: string): Promise<unknown> {
+  return (await readRemoteDocument(invocation, value, flag)).document;
 }
 
 async function executeRemote(id: string, input: StoreInput, invocation: InvocationContext): Promise<CommandEnvelope> {
@@ -782,8 +790,8 @@ async function executeRemote(id: string, input: StoreInput, invocation: Invocati
       }));
     }
     if (verb === "migrate-admit") {
-      const manifest = await readRemoteJson(invocation, input.input, "--input");
-      return ok(id, await admitRemoteBatch(context, manifest, input.from, required(input.project, "--project")));
+      const manifest = await readRemoteDocument(invocation, input.input, "--input");
+      return ok(id, await admitRemoteBatchText(context, manifest.text, input.from, required(input.project, "--project")));
     }
     if (verb === "migrate-dispatch") {
       if (input.operation !== undefined) {

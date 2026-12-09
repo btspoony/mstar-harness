@@ -4265,9 +4265,30 @@ export async function admitRemoteBatch(
   from?: number,
   projectId?: string,
 ): Promise<RemoteBatchAdmission> {
-  const manifestText = typeof rawManifest === "string" ? rawManifest : null;
-  const document: unknown = manifestText === null ? rawManifest : parseManifestText(manifestText);
-  const manifest = migrationDocument(document);
+  const manifest = migrationDocument(rawManifest);
+  return admitManifest(context, manifest, rawManifest as RemoteMigrationManifest, from, projectId);
+}
+
+/**
+ * `migrate-admit` over the exact text `migrate-export` published: the digest is that text, and the window
+ * is the same admission. Invalid JSON refuses `remote.input-invalid` and admits nothing.
+ */
+export async function admitRemoteBatchText(
+  context: StoreContext,
+  text: string,
+  from?: number,
+  projectId?: string,
+): Promise<RemoteBatchAdmission> {
+  return admitManifest(context, migrationDocument(parseManifestText(text)), text, from, projectId);
+}
+
+async function admitManifest(
+  context: StoreContext,
+  manifest: ParsedMigration,
+  manifestSource: RemoteMigrationManifest | string,
+  from: number | undefined,
+  projectId: string | undefined,
+): Promise<RemoteBatchAdmission> {
   if (projectId !== undefined && projectId !== manifest.projectId) {
     throw new StoreError(
       "remote.input-invalid",
@@ -4323,8 +4344,7 @@ export async function admitRemoteBatch(
   const keyOf = (part: string): string => `${manifest.migrationId}:${part}`;
   const windowKeys = [...slice.map((item) => keyOf(item.issueRef)), ...(milestoneWindow ? [keyOf("milestones")] : [])];
   const originJson = canonicalJson({ migrationId: manifest.migrationId });
-  const digestSource: RemoteMigrationManifest | string = manifestText ?? (document as RemoteMigrationManifest);
-  const manifestDigest = manifestDigestOf(digestSource);
+  const manifestDigest = manifestDigestOf(manifestSource);
 
   return withRemoteCacheWrite(context, (handle) => {
     const db = handle.db;

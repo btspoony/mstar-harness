@@ -11,6 +11,7 @@ import { resolveCollaborationLocation } from "../../kernel/collaboration-identit
 import {
   abandonRemoteIntent,
   admitRemoteBatch,
+  admitRemoteBatchText,
   bindRemoteAuthority,
   conflictMerged,
   dispatchRemoteBatch,
@@ -402,12 +403,15 @@ describe("migrate-export", () => {
     }
     const remote = await remoteLane("export-digest");
     try {
+      await expect(admitRemoteBatchText(remote.context, "{not json", 0, PROJECT)).rejects.toMatchObject({
+        code: "remote.input-invalid",
+      });
       await expect(admitRemoteBatch(remote.context, "{not json", 0, PROJECT)).rejects.toMatchObject({
         code: "remote.input-invalid",
       });
       expect(batchCount(remote)).toBe(0);
 
-      const admission = await admitRemoteBatch(remote.context, readFileSync(out, "utf8"), 0, PROJECT);
+      const admission = await admitRemoteBatchText(remote.context, readFileSync(out, "utf8"), 0, PROJECT);
       expect(admission.kind).toBe("admitted");
       expect(new Set(admittedDigests(remote, admission.batchId))).toEqual(new Set([exported.manifestDigest]));
     } finally {
