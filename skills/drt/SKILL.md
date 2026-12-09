@@ -16,9 +16,14 @@ description: "Direct work entry: one View completes one bounded unit and ends, w
 ## Direct protocol
 
 1. Resolve one role: an explicit binding wins; otherwise infer it from the request shape. An unknown, malformed or ambiguous identity stops and names the canonical role list as recovery.
-2. Derive the request's observable facts and preset decision: `standard` is implicit unless the request says `none`; `pr-review` implies the audit method; `dispatch` implies the route boundary; high-risk and owner-choice follow their actual conditions.
+2. Derive the request's observable facts and preset decision: `direct` is the default and drops the lifecycle startup targets `mstar-harness-core`, `mstar-roles`, `mstar-host` and `mstar-dispatch-gates`; `standard` is the lead/PM baseline; `none` keeps identity plus triggered role-owned methods. `pr-review` implies the audit method; `dispatch` implies the route boundary; high-risk and owner-choice follow their actual conditions.
 3. Select the role's closure from the capability declarations and validate it. Identity, anti-recursion NEVER rules and evidence obligations always load; role-owned methods stay available under `none` when their action trigger holds; optional topic presets do not. Stop on an unknown role, undeclared target or chapter, escalation-only load, relabeled class or authority-widening declaration.
 4. Execute exactly one bounded unit under the loaded identity, publish the Mode's artifact and stop. Lifecycle, Done, plan/iteration mutation, delivery or merge authority ends the unit and names the lead route; this session never becomes a coordinator and dispatches no second role seat.
+
+## Selecting a closure
+
+`mstar roles direct --role <id>|--request-kind <kind> [--trigger <token>] [--preset direct|standard|none] [--mode read-only|writable|verification] [--intent bounded-unit|plan|iteration|done|delivery] [--roles-dir <dir>] [--skills-dir <dir>]` resolves the role, prints the loaded entries with chapters, escalation hints and the exit artifact, or refuses with recovery. Pass the corpus roots when the checkout is not the default; `--preset` defaults to `direct`, `--mode` to `read-only`.
+Request kinds: `ui`→`frontend-dev`+`ui`; `implementation`→`fullstack-dev`+`repo-write`; `architecture`/`decision-record`→`architect`+`plan-documentation`; `audit`→`code-reviewer`+`review-audit`; `review`→`code-reviewer`+`sdd`; `pr-review`→`code-reviewer`+`pr-review`; `ops`→`ops-engineer`; `e2e`→`ops-engineer`+`e2e`; `documentation`→`writing-specialist`+`doc-corpus`; `harness-text`→`prompt-engineer`+`harness-text`.
 
 ## Standalone packs
 

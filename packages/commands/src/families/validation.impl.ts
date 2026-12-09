@@ -6,6 +6,8 @@ import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveKnowledgeDir,
 import type { GateResult } from "@mstar-harness/engine/kernel";
 import { assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, classifySkillLint, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, collectLegacyArchiveReferenceTexts, mergeLegacyArchiveReferences, lintSpecsDoc, lintSpecsTree, lintStrategySections, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateRoleMapping, validateSchemaYaml, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
 import type { AdrLintFailure, MarkdownLinkDiagnostic, LintProfile } from "@mstar-harness/engine/lint";
+import { resolveDirectRequest, runBoundedUnit, selectCapabilityClosure } from "@mstar-harness/engine/lint";
+import type { DirectMode, PresetDecision, UnitIntent } from "@mstar-harness/engine/lint";
 import { validateFindingDoc, validateQcReport } from "@mstar-harness/engine/review-qc";
 import { assertDefaultBranchProtected, assertQcAlignment, assertTriIdentity, activeLifecyclePlanId, declaredAssignmentBranches, executionModeToN, workflowEntryPreDispatchCheck, assertControlClean, deliveryTreeCheck, hasHarnessRoot, l1PreDispatchCheck, l2PreDispatchCheck, legacyAssignmentShape, legacyFormatViolation, probeCheckoutRoot, parseAssignmentBranchForms, parseAssignmentFields, parseBranchPolicyDirectOnBranch, SddScriptError, readAssignmentSource, validateAssignmentFields, validateControlWriteAssignment } from "@mstar-harness/engine/workflow";
 import type { AssignmentSourceResult, ActiveLifecycleBranch, QcAlignmentAssignment, ExecutionState } from "@mstar-harness/engine/workflow";
@@ -200,6 +202,10 @@ const pathInputs: Record<(typeof verbs)[number], readonly PathInput[]> = {
     { field: "rolesDir", subject: "the role corpus directory" },
     // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — An omitted skillsDir is the roles dir's PARENT, i.e. derived from the
     // directory the caller named above, so only a relative value is refused.
+    { field: "skillsDir", subject: "the skills root", optional: true },
+  ],
+  "roles.direct": [
+    { field: "rolesDir", subject: "the role corpus directory" },
     { field: "skillsDir", subject: "the skills root", optional: true },
   ],
   "qc.validate-report": [{ field: "reportFile", subject: "the report file" }],
@@ -1410,6 +1416,35 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         violations.push(...loadOrder.violations);
         const gate = { ok: violations.length === 0, violations };
         return gate.ok ? ok(id, { ...gateData(gate), siblingCount: Object.keys(skillTexts).length, loadOrderChecked: Object.keys(skillTexts).filter((name) => name !== "mstar-harness-core").length }) : rejected(id, gate, "roles.invalid");
+      }
+      case "roles.direct": {
+        const rolesDir = absolute(context.cwd, input.rolesDir ?? "skills/mstar-roles");
+        const skillsRoot = absolute(context.cwd, input.skillsDir ?? path.dirname(rolesDir));
+        const resolved = resolveDirectRequest(input.role, input.requestKind ?? [], input.trigger ?? []);
+        if (!resolved.ok) return refusal(id, resolved.refusal.code, resolved.refusal.message, { fix: resolved.refusal.fix }, "Run mstar roles direct --help and pass --role <role-id> or --request-kind <kind>.");
+        const preset = (input.preset ?? "direct") as PresetDecision;
+        const mode = (input.mode ?? "read-only") as DirectMode;
+        const intent = (input.intent ?? "bounded-unit") as UnitIntent;
+        const selection = selectCapabilityClosure(resolved.roleId, { triggers: resolved.triggers }, preset);
+        if (!selection.ok) return refusal(id, selection.refusal.code, selection.refusal.message, { fix: selection.refusal.fix }, "Run mstar roles direct --help and correct the reported closure problem.");
+        const unit = runBoundedUnit(
+          resolved.roleId,
+          selection.closure,
+          { mode, intent, taskFacts: { triggers: resolved.triggers }, presetDecision: preset },
+          { rolesDir, skillsRoot },
+        );
+        if (!unit.ok) return refusal(id, unit.refusal.code, unit.refusal.message, { violations: [unit.refusal], fix: unit.refusal.fix }, "Run mstar roles direct --help and correct the reported mode or intent.");
+        return ok(id, {
+          roleId: resolved.roleId,
+          source: resolved.source,
+          presetDecision: preset,
+          mode,
+          intent,
+          triggers: resolved.triggers,
+          closure: selection.closure,
+          escalations: selection.escalations,
+          exit: unit.exit,
+        });
       }
       case "qc.validate-report": {
         // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — The report path is required but may still be relative: the shared rule

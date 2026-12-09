@@ -283,12 +283,15 @@ describe("canonical inventory and declarations", () => {
     expect(implicit).toContain("mstar-harness-core");
     expect(implicit).toContain("mstar-dispatch-gates");
     expect(implicit).toContain("mstar-host");
-    expect(implicit).toContain("mstar-phase-gates");
+    expect(implicit).not.toContain("mstar-phase-gates");
     expect(implicit).toContain("mstar-doc-corpus");
     expect(implicit).not.toContain("mstar-branch-worktree");
 
     const explicit = selectedClosure("architect", [], "standard").map((row) => row.target);
     expect(explicit).toEqual(implicit);
+
+    const gated = selectedClosure("architect", ["phase-gate"]).map((row) => row.target);
+    expect(gated).toContain("mstar-phase-gates");
 
     const none = selectedClosure("architect", [], "none").map((row) => row.target);
     expect(none).not.toContain("mstar-harness-core");
@@ -362,12 +365,14 @@ describe("canonical inventory and declarations", () => {
       "fullstack-dev",
       "fullstack-dev-2",
       "frontend-dev",
+      "ops-engineer",
     ] as const;
     for (const roleId of proposing) {
       expect(selectedClosure(roleId, []).map((row) => row.target)).not.toContain("mstar-solution-options");
 
       const advice = selectedClosure(roleId, ["owner-choice"]);
       expect(advice.map((row) => row.target)).toContain("mstar-solution-options");
+      expect(advice.map((row) => row.target)).not.toContain("mstar-phase-gates");
       expect(
         refusalCodes(validateClosure(roleId, advice, { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT })),
       ).toEqual([]);

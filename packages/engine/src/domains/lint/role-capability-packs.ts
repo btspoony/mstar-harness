@@ -64,7 +64,7 @@ export type RoleBinding = { ok: true; roleId: string; source: "explicit" | "infe
 
 export type RoleBindingFacts = { namedRoleIds?: readonly string[] };
 
-export type PresetDecision = "none" | "standard";
+export type PresetDecision = "none" | "standard" | "direct";
 
 export type TaskFacts = { triggers?: readonly string[] };
 
@@ -161,6 +161,16 @@ export const CAPABILITY_TRIGGER_FACTS: Readonly<Record<string, string>> = {
 
 type TaskCapability = { target: string; trigger: string; chapter?: string };
 
+/** Unconditional lifecycle and role-hub startup targets: a direct unit never
+ * loads these, whatever their trigger. `standard` keeps them for lead use.
+ * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+export const DIRECT_STARTUP_EXCLUSIONS: Readonly<Record<string, true>> = {
+  "mstar-harness-core": true,
+  "mstar-roles": true,
+  "mstar-host": true,
+  "mstar-dispatch-gates": true,
+};
+
 /** Tokens that also satisfy another observable fact: a PR-review request
  * always needs the audit method, and a first dispatch is a route boundary.
  * Selection expands these before matching, so callers pass only the
@@ -172,6 +182,88 @@ const TRIGGER_IMPLICATIONS: Readonly<Record<string, readonly string[]>> = {
 };
 
 const OPTIONAL_LEAF = "references/_shared/leaf-optional-contracts.md";
+
+/** Observable request-kind facts for an unbound direct request: one token names
+ * the work kind, the role it binds and the capability facts it implies.
+ * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+export const DIRECT_REQUEST_KINDS: Readonly<
+  Record<string, { roleId: string; triggers: readonly string[] }>
+> = {
+  ui: { roleId: "frontend-dev", triggers: ["ui"] },
+  implementation: { roleId: "fullstack-dev", triggers: ["repo-write"] },
+  architecture: { roleId: "architect", triggers: ["plan-documentation"] },
+  "decision-record": { roleId: "architect", triggers: ["plan-documentation"] },
+  audit: { roleId: "code-reviewer", triggers: ["review-audit"] },
+  review: { roleId: "code-reviewer", triggers: ["sdd"] },
+  "pr-review": { roleId: "code-reviewer", triggers: ["pr-review"] },
+  ops: { roleId: "ops-engineer", triggers: [] },
+  e2e: { roleId: "ops-engineer", triggers: ["e2e"] },
+  documentation: { roleId: "writing-specialist", triggers: ["doc-corpus"] },
+  "harness-text": { roleId: "prompt-engineer", triggers: ["harness-text"] },
+};
+
+export type DirectRequestResolution =
+  | { ok: true; roleId: string; source: "explicit" | "inferred"; triggers: string[] }
+  | Refusal;
+
+/** Resolve a direct request: an explicit binding wins; otherwise one request
+ * kind selects one role. Request-kind and explicit trigger facts merge; a
+ * multi-role request or the lead role refuses. */
+export function resolveDirectRequest(
+  explicitBinding: string | undefined | null,
+  requestKinds: readonly string[] = [],
+  explicitTriggers: readonly string[] = [],
+): DirectRequestResolution {
+  const acceptedKinds = Object.keys(DIRECT_REQUEST_KINDS);
+  const triggers = new Set<string>(explicitTriggers);
+  const kindRoles = new Set<string>();
+  for (const kind of requestKinds) {
+    const entry = DIRECT_REQUEST_KINDS[kind];
+    if (entry === undefined) {
+      return refuse(
+        "roles.direct.requestKind.unknown",
+        `request kind "${kind}" is not a direct request kind`,
+        `use --request-kind with one of: ${acceptedKinds.join(", ")}`,
+      );
+    }
+    kindRoles.add(entry.roleId);
+    for (const trigger of entry.triggers) triggers.add(trigger);
+  }
+  const unknownTrigger = [...triggers].find((trigger) => CAPABILITY_TRIGGER_FACTS[trigger] === undefined);
+  if (unknownTrigger !== undefined) {
+    return refuse(
+      "roles.direct.trigger.unknown",
+      `direct trigger "${unknownTrigger}" is not a documented capability fact`,
+      `use --trigger with one of: ${Object.keys(CAPABILITY_TRIGGER_FACTS).join(", ")}`,
+    );
+  }
+
+  const binding =
+    explicitBinding === undefined || explicitBinding === null
+      ? kindRoles.size === 0
+        ? refuse(
+            "roles.direct.binding.missing",
+            "a direct request supplies neither an explicit role nor a request kind",
+            `pass --role <role-id> or --request-kind with one of: ${acceptedKinds.join(", ")}`,
+          )
+        : kindRoles.size > 1
+          ? refuse(
+              "roles.direct.binding.ambiguous",
+              `the request kinds select several roles (${[...kindRoles].join(", ")})`,
+              `pass --role <role-id> to bind one of: ${[...kindRoles].join(", ")}`,
+            )
+          : resolveRoleBinding(undefined, { namedRoleIds: [...kindRoles] })
+      : resolveRoleBinding(explicitBinding);
+  if (!binding.ok) return binding;
+  if (binding.roleId === LEAD_ROLE_ID) {
+    return refuse(
+      "roles.direct.lead-role",
+      `direct work cannot bind the lead role "${LEAD_ROLE_ID}"`,
+      `bind a leaf role, or use the "${LEAD_ROLE_ID === "project-manager" ? "pm" : LEAD_ROLE_ID}" entry for plan and delivery work`,
+    );
+  }
+  return { ok: true, roleId: binding.roleId, source: binding.source, triggers: [...triggers] };
+}
 
 const LEAF_OPTIONAL_CAPABILITIES: readonly TaskCapability[] = [
   { target: OPTIONAL_LEAF, chapter: "Plan and documentation", trigger: "plan-documentation" },
@@ -268,7 +360,7 @@ const TASK_CAPABILITIES: Record<string, readonly TaskCapability[]> = {
   ],
   "product-manager": [
     ...CORE_STANDARD,
-    { target: "mstar-phase-gates", trigger: "standard" },
+    { target: "mstar-phase-gates", trigger: "phase-gate" },
     { target: "mstar-conventions", trigger: "standard" },
     { target: "mstar-doc-corpus", trigger: "standard" },
     { target: "mstar-artifacts", trigger: "standard" },
@@ -278,7 +370,7 @@ const TASK_CAPABILITIES: Record<string, readonly TaskCapability[]> = {
   ],
   architect: [
     ...CORE_STANDARD,
-    { target: "mstar-phase-gates", trigger: "standard" },
+    { target: "mstar-phase-gates", trigger: "phase-gate" },
     { target: "mstar-conventions", trigger: "standard" },
     { target: "mstar-doc-corpus", trigger: "standard" },
     { target: "mstar-artifacts", trigger: "standard" },
@@ -752,10 +844,11 @@ export function resolveRoleBinding(
 }
 
 /** Ordered closure: identity-owned targets, then task-selected targets whose
- * observable trigger holds. `standard` is implied by the standard preset
- * decision, and a triggered role-owned method (a target under
- * `references/`) stays selected under `none`; only optional topic-skill
- * presets are dropped there. Escalation-only targets are handoff hints.
+ * observable trigger holds. `standard` is the lead/PM preset; `direct` is the
+ * drt default and drops the lifecycle/role-hub startup targets in
+ * `DIRECT_STARTUP_EXCLUSIONS`; under `none` a triggered role-owned method (a
+ * target under `references/`) stays selected while optional topic-skill
+ * presets drop. Escalation-only targets are handoff hints.
  * Selection validates declaration structure and the mandatory identity
  * declaration first; target existence and chapters are verified by
  * `validateClosure` / `runBoundedUnit` when the corpus roots are supplied. */
@@ -808,8 +901,12 @@ export function selectCapabilityClosure(
       });
       continue;
     }
+    if (presetDecision === "direct" && DIRECT_STARTUP_EXCLUSIONS[row.target] === true) continue;
     if (row.load_class === "task-selected") {
-      const triggered = row.trigger === "standard" ? presetDecision === "standard" : row.trigger !== undefined && triggers.has(row.trigger);
+      const triggered =
+        row.trigger === "standard"
+          ? presetDecision !== "none"
+          : row.trigger !== undefined && triggers.has(row.trigger);
       if (!triggered) continue;
       if (presetDecision === "none" && !row.target.startsWith(ROLE_OWNED_PREFIX)) continue;
     }

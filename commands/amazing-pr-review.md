@@ -9,7 +9,7 @@ input: "[pr|branch|scope] [quick|default|deep]"
 
 - Work mode: `direct · read-only`
 - View: `code-reviewer`
-- Boot: `drt` → `mstar-harness-core` → `references/entry-contract.md` → `mstar-roles` → `references/code-reviewer.md` → `mstar-audit` → `mstar-host` → active host reference (invoke capability)
+- Boot: `drt` direct protocol (preset `direct`) → bind `code-reviewer` and select `pr-review` → `mstar-audit` PR-review entry; no lifecycle core, role hub or host reference.
 - Exit: verdict + report
 
 Procedure → skill `mstar-audit` → `command-entries/amazing-pr-review`; fallback: read `skills/mstar-audit/references/command-entries/amazing-pr-review.md` from the installed plugin/repo.

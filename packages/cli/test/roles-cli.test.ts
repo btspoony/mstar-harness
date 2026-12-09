@@ -84,3 +84,96 @@ A topic skill body without a Load Order heading.
     });
   });
 });
+
+describe("mstar roles direct — thin direct startup closure", () => {
+  const REPO_ROOT = resolve(CLI_ROOT, "..", "..");
+  const ROLES_ROOT = join(REPO_ROOT, "skills", "mstar-roles");
+  const SKILLS_ROOT = join(REPO_ROOT, "skills");
+  const roots = ["--roles-dir", ROLES_ROOT, "--skills-dir", SKILLS_ROOT];
+
+  test("unbound request-kind inference returns the direct closure with chapters and escalations", () => {
+    const result = runCli(["roles", "direct", "--request-kind", "pr-review", ...roots], { cwd: REPO_ROOT });
+    expect(result.exitCode).toBe(0);
+    const data = cliEnvelope(result, "ok", "roles.direct.ok").data as {
+      roleId: string;
+      source: string;
+      presetDecision: string;
+      closure: Array<{ target: string; chapter?: string }>;
+      escalations: Array<{ target: string }>;
+      exit: { mode: string };
+    };
+    expect(data).toMatchObject({ roleId: "code-reviewer", source: "inferred", presetDecision: "direct" });
+    const targets = data.closure.map((row) => row.target);
+    expect(targets).toContain("mstar-audit");
+    expect(targets).toContain("mstar-branch-worktree");
+    expect(targets).not.toContain("mstar-harness-core");
+    expect(targets).not.toContain("mstar-roles");
+    expect(targets).not.toContain("mstar-host");
+    expect(targets).not.toContain("mstar-dispatch-gates");
+    expect(data.escalations.map((row) => row.target)).toContain("role:project-manager");
+    expect(data.exit.mode).toBe("read-only");
+  });
+
+  test("an explicit binding wins and a chaptered role-owned method is returned exactly", () => {
+    const result = runCli(
+      ["roles", "direct", "--role", "ops-engineer", "--request-kind", "ui", "--trigger", "high-risk", ...roots],
+      { cwd: REPO_ROOT },
+    );
+    expect(result.exitCode).toBe(0);
+    const data = cliEnvelope(result, "ok", "roles.direct.ok").data as {
+      roleId: string;
+      source: string;
+      closure: Array<{ role_id: string; load_class: string; target: string; chapter?: string }>;
+    };
+    expect(data.roleId).toBe("ops-engineer");
+    expect(data.source).toBe("explicit");
+    expect(data.closure).toContainEqual({
+      role_id: "ops-engineer",
+      load_class: "task-selected",
+      target: "references/qc-specialist/reviewer-checklist.md",
+      chapter: "High-risk ops",
+    });
+  });
+
+  test("standard keeps the lifecycle startup targets while direct drops them", () => {
+    const direct = runCli(["roles", "direct", "--role", "code-reviewer", "--trigger", "sdd", ...roots], {
+      cwd: REPO_ROOT,
+    });
+    const directTargets = (
+      cliEnvelope(direct, "ok", "roles.direct.ok").data as { closure: Array<{ target: string }> }
+    ).closure.map((row) => row.target);
+    expect(directTargets).not.toContain("mstar-harness-core");
+
+    const standard = runCli(
+      ["roles", "direct", "--role", "code-reviewer", "--trigger", "sdd", "--preset", "standard", ...roots],
+      { cwd: REPO_ROOT },
+    );
+    const standardTargets = (
+      cliEnvelope(standard, "ok", "roles.direct.ok").data as { closure: Array<{ target: string }> }
+    ).closure.map((row) => row.target);
+    expect(standardTargets).toContain("mstar-harness-core");
+  });
+
+  test("the lead role and lifecycle intents refuse with the lead recovery", () => {
+    const lead = runCli(["roles", "direct", "--role", "project-manager", "--trigger", "route", ...roots], {
+      cwd: REPO_ROOT,
+    });
+    expect(lead.exitCode).toBe(1);
+    expect(((cliEnvelope(lead, "refused", "roles.direct.lead-role").details as { fix?: string }).fix)).toContain("pm");
+
+    const lifecycle = runCli(
+      ["roles", "direct", "--role", "architect", "--trigger", "phase-gate", "--intent", "plan", ...roots],
+      { cwd: REPO_ROOT },
+    );
+    expect(lifecycle.exitCode).toBe(1);
+    const envelope = cliEnvelope(lifecycle, "refused", "roles.direct.escalate");
+    expect(((envelope.details as { fix?: string }).fix)).toContain("project-manager");
+  });
+
+  test("an unknown request kind refuses with the accepted kind list", () => {
+    const result = runCli(["roles", "direct", "--request-kind", "marketing", ...roots], { cwd: REPO_ROOT });
+    expect(result.exitCode).toBe(1);
+    const envelope = cliEnvelope(result, "refused", "roles.direct.requestKind.unknown");
+    expect(((envelope.details as { fix?: string }).fix)).toContain("documentation");
+  });
+});
