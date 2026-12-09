@@ -68,7 +68,7 @@ export type CapabilitySelection =
   | Refusal;
 
 export type BoundedUnitResult =
-  | { ok: true; exit: { mode: DirectMode; targets: string[] } }
+  | { ok: true; exit: { mode: DirectMode; closure: SelectedCapability[] } }
   | Refusal;
 
 const LOAD_CLASSES: readonly string[] = ["identity-owned", "task-selected", "escalation-only"];
@@ -96,6 +96,12 @@ const SHARED_LEAF = "references/_shared/leaf-executor-core.md";
 const INVENTORY_FIX = `use one of: ${CANONICAL_ROLE_IDS.join(", ")}`;
 
 const ROLE_ID_SET = new Set(CANONICAL_ROLE_IDS);
+/** Canonical reference file per role — the identity-owned target every role
+ * package must declare and every closure must load.
+ * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+const ROLE_REFERENCE: Record<string, string> = Object.fromEntries(
+  ROLE_MAPPING.map((row) => [row.agentId, row.reference]),
+);
 
 function violation(severity: Severity, code: string, message: string, fix: string): ValidationResult {
   return { ok: false, severity, code, message, fix };
@@ -138,18 +144,24 @@ export const ROLE_CAPABILITY_DECLARATIONS: readonly CapabilityDeclaration[] = [
 ];
 
 /** Target resolution is path-based on purpose: a validator may read the
- * corpus, while model startup only needs the inventory data. */
+ * corpus, while model startup only needs the inventory data. `missingRoot`
+ * names the corpus root the target needs but the caller did not supply.
+ * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
 function resolveTarget(
   target: string,
   options: DeclarationValidationOptions,
-): { roleId?: string; file?: string } {
+): { roleId?: string; file?: string; missingRoot?: "rolesDir" | "skillsRoot" } {
   if (target.startsWith(ROLE_TARGET_PREFIX)) {
     return { roleId: target.slice(ROLE_TARGET_PREFIX.length) };
   }
   if (target.includes("/")) {
-    return options.rolesDir === undefined ? {} : { file: join(options.rolesDir, target) };
+    return options.rolesDir === undefined
+      ? { missingRoot: "rolesDir" }
+      : { file: join(options.rolesDir, target) };
   }
-  return options.skillsRoot === undefined ? {} : { file: join(options.skillsRoot, target, "SKILL.md") };
+  return options.skillsRoot === undefined
+    ? { missingRoot: "skillsRoot" }
+    : { file: join(options.skillsRoot, target, "SKILL.md") };
 }
 
 function hasChapter(text: string, chapter: string): boolean {
@@ -164,7 +176,7 @@ function hasChapter(text: string, chapter: string): boolean {
 function cycleViolation(declarations: readonly CapabilityDeclaration[]): ValidationResult | null {
   const edges = new Map<string, string[]>();
   for (const { role_id, load_class, target } of declarations) {
-    if (load_class === "escalation-only" || !target.startsWith(ROLE_TARGET_PREFIX)) continue;
+    if (load_class === "escalation-only" || typeof target !== "string" || !target.startsWith(ROLE_TARGET_PREFIX)) continue;
     const next = target.slice(ROLE_TARGET_PREFIX.length);
     edges.set(role_id, [...(edges.get(role_id) ?? []), next]);
   }
@@ -198,12 +210,10 @@ function cycleViolation(declarations: readonly CapabilityDeclaration[]): Validat
   return null;
 }
 
-/** Validate declarations against the canonical inventory and, when corpus
- * roots are supplied, against the files and chapters they name. */
-export function validateCapabilityDeclarations(
-  declarations: readonly CapabilityDeclaration[],
-  options: DeclarationValidationOptions = {},
-): GateResult {
+/** Structural rules — checkable from the declaration data and the canonical
+ * inventory alone, with no corpus read.
+ * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+function structuralViolations(declarations: readonly CapabilityDeclaration[]): ValidationResult[] {
   const violations: ValidationResult[] = [];
   const seen = new Set<string>();
 
@@ -304,38 +314,62 @@ export function validateCapabilityDeclarations(
     seen.add(key);
 
     if (typeof row.target !== "string" || row.target.trim() === "") continue;
-    const resolved = resolveTarget(row.target, options);
-    if (row.target.startsWith(ROLE_TARGET_PREFIX)) {
-      if (resolved.roleId === undefined || !ROLE_ID_SET.has(resolved.roleId)) {
-        violations.push(
-          violation(
-            "medium",
-            "roles.capability.target.unknown",
-            `declaration for "${row.role_id}" loads role "${String(resolved.roleId)}" which is not in the canonical inventory`,
-            INVENTORY_FIX,
-          ),
-        );
-      }
-      if (row.chapter !== undefined) {
-        violations.push(
-          violation(
-            "medium",
-            "roles.capability.chapter.target",
-            `declaration for "${row.role_id}" selects chapter "${row.chapter}" on a role target`,
-            "select chapters only on skill or reference targets",
-          ),
-        );
-      }
-      continue;
-    }
-    if (resolved.file === undefined) continue;
-    if (!existsSync(resolved.file)) {
+    if (!row.target.startsWith(ROLE_TARGET_PREFIX)) continue;
+    const roleTarget = row.target.slice(ROLE_TARGET_PREFIX.length);
+    if (!ROLE_ID_SET.has(roleTarget)) {
       violations.push(
         violation(
           "medium",
           "roles.capability.target.unknown",
-          `declaration for "${row.role_id}" targets "${row.target}" which does not resolve to ${resolved.file}`,
-          `create the target or fix the declaration (mstar-roles \u00a7 Role Reference Mapping)`,
+          `declaration for "${row.role_id}" loads role "${roleTarget}" which is not in the canonical inventory`,
+          INVENTORY_FIX,
+        ),
+      );
+    }
+    if (row.chapter !== undefined) {
+      violations.push(
+        violation(
+          "medium",
+          "roles.capability.chapter.target",
+          `declaration for "${row.role_id}" selects chapter "${row.chapter}" on a role target`,
+          "select chapters only on skill or reference targets",
+        ),
+      );
+    }
+  }
+
+  const cycle = cycleViolation(declarations);
+  if (cycle !== null) violations.push(cycle);
+  return violations;
+}
+
+/** Corpus rules — target existence and chapter headings. A root a target
+ * needs but the caller did not supply yields an incomplete refusal, never a
+ * silent pass.
+ * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+function corpusViolations(
+  declarations: readonly CapabilityDeclaration[],
+  options: DeclarationValidationOptions,
+): ValidationResult[] {
+  const violations: ValidationResult[] = [];
+  const missingRoots = new Set<string>();
+  for (const row of declarations) {
+    if (typeof row.target !== "string" || row.target.trim() === "") continue;
+    if (row.target.startsWith(ROLE_TARGET_PREFIX)) continue;
+    const resolved = resolveTarget(row.target, options);
+    if (resolved.missingRoot !== undefined) {
+      missingRoots.add(resolved.missingRoot);
+      continue;
+    }
+    const file = resolved.file;
+    if (file === undefined) continue;
+    if (!existsSync(file)) {
+      violations.push(
+        violation(
+          "medium",
+          "roles.capability.target.unknown",
+          `declaration for "${row.role_id}" targets "${row.target}" which does not resolve to ${file}`,
+          "create the target or fix the declaration (mstar-roles Role Reference Mapping)",
         ),
       );
       continue;
@@ -343,13 +377,13 @@ export function validateCapabilityDeclarations(
     if (row.chapter === undefined) continue;
     let text: string;
     try {
-      text = readFileSync(resolved.file, "utf8");
+      text = readFileSync(file, "utf8");
     } catch {
       violations.push(
         violation(
           "medium",
           "roles.capability.chapter.missing",
-          `declaration for "${row.role_id}" selects chapter "${row.chapter}" but ${resolved.file} is unreadable`,
+          `declaration for "${row.role_id}" selects chapter "${row.chapter}" but ${file} is unreadable`,
           "fix the file permissions or drop the chapter selector",
         ),
       );
@@ -360,15 +394,34 @@ export function validateCapabilityDeclarations(
         violation(
           "medium",
           "roles.capability.chapter.missing",
-          `declaration for "${row.role_id}" selects chapter "${row.chapter}" which is not a heading in ${resolved.file}`,
+          `declaration for "${row.role_id}" selects chapter "${row.chapter}" which is not a heading in ${file}`,
           "select an existing chapter heading or update the target",
         ),
       );
     }
   }
+  if (missingRoots.size > 0) {
+    const roots = [...missingRoots].join(" and ");
+    violations.push(
+      violation(
+        "medium",
+        "roles.corpus.incomplete",
+        `target existence and chapter headings were not verified because ${roots} was not supplied`,
+        `pass ${roots} to verify these declarations against the loaded corpus; only role:<id> targets are verifiable from the inventory alone`,
+      ),
+    );
+  }
+  return violations;
+}
 
-  const cycle = cycleViolation(declarations);
-  if (cycle !== null) violations.push(cycle);
+/** Validate declarations: structural rules always, corpus rules only when
+ * the roots they need are supplied. Rootless validation of a file target or
+ * chapter refuses as incomplete instead of claiming it exists. */
+export function validateCapabilityDeclarations(
+  declarations: readonly CapabilityDeclaration[],
+  options: DeclarationValidationOptions = {},
+): GateResult {
+  const violations = [...structuralViolations(declarations), ...corpusViolations(declarations, options)];
   return { ok: violations.length === 0, violations };
 }
 
@@ -397,34 +450,46 @@ export function resolveRoleBinding(
     return { ok: true, roleId: id, source: "explicit" };
   }
 
-  const [named] = facts.namedRoleIds ?? [];
-  if (named === undefined) {
+  const namedRoleIds = (facts.namedRoleIds ?? []).map((id) => String(id).trim());
+  if (namedRoleIds.length === 0) {
     return refuse(
       "roles.binding.inferred.missing",
       "no explicit role binding and the request names no role, so no identity can be resolved",
       `pass an explicit binding (role=<id>) or name the role in the request; ${INVENTORY_FIX}`,
     );
   }
-  const id = named.trim();
-  if (!ROLE_ID_SHAPE.test(id)) {
+  for (const named of namedRoleIds) {
+    if (!ROLE_ID_SHAPE.test(named)) {
+      return refuse(
+        "roles.binding.malformed",
+        `the request names "${named}" which is not a role id (lowercase letters, digits and hyphens)`,
+        INVENTORY_FIX,
+      );
+    }
+    if (!ROLE_ID_SET.has(named)) {
+      return refuse(
+        "roles.binding.inferred.unknown",
+        `the request names role "${named}" which is not in the canonical role inventory`,
+        INVENTORY_FIX,
+      );
+    }
+  }
+  const distinct = [...new Set(namedRoleIds)];
+  if (distinct.length > 1) {
     return refuse(
-      "roles.binding.malformed",
-      `the request names "${named}" which is not a role id (lowercase letters, digits and hyphens)`,
-      INVENTORY_FIX,
+      "roles.binding.inferred.ambiguous",
+      `the request names several roles (${distinct.join(", ")}), so the identity and its authority boundary are ambiguous`,
+      `pass an explicit binding (role=<id>) naming one of: ${distinct.join(", ")}`,
     );
   }
-  if (!ROLE_ID_SET.has(id)) {
-    return refuse(
-      "roles.binding.inferred.unknown",
-      `the request names role "${id}" which is not in the canonical role inventory`,
-      INVENTORY_FIX,
-    );
-  }
-  return { ok: true, roleId: id, source: "inferred" };
+  return { ok: true, roleId: distinct[0], source: "inferred" };
 }
 
 /** Ordered closure: identity-owned targets, then task-selected targets whose
- * observable trigger holds. Escalation-only targets are handoff hints. */
+ * observable trigger holds. Escalation-only targets are handoff hints.
+ * Selection validates declaration structure and the mandatory identity
+ * declaration first; target existence and chapters are verified by
+ * `validateClosure` / `runBoundedUnit` when the corpus roots are supplied. */
 export function selectCapabilityClosure(
   roleId: string,
   taskFacts: TaskFacts = {},
@@ -436,6 +501,19 @@ export function selectCapabilityClosure(
       "roles.capability.role.unknown",
       `cannot select capabilities for role "${roleId}" which is not in the canonical inventory`,
       INVENTORY_FIX,
+    );
+  }
+  const [invalid] = structuralViolations(declarations);
+  if (invalid !== undefined) return { ok: false, refusal: invalid };
+  const reference = ROLE_REFERENCE[roleId];
+  const identityTargets = declarations
+    .filter((row) => row.role_id === roleId && row.load_class === "identity-owned")
+    .map((row) => row.target);
+  if (!identityTargets.includes(reference)) {
+    return refuse(
+      "roles.capability.identity.missing",
+      `role package for "${roleId}" has no identity-owned declaration for its canonical reference "${reference}"`,
+      `declare { role_id: "${roleId}", load_class: "identity-owned", target: "${reference}", delegation: "forbidden" }`,
     );
   }
   const triggers = new Set(taskFacts.triggers ?? []);
@@ -492,6 +570,18 @@ export function validateClosure(
   violations.push(...dependency.violations);
 
   const owned = declarations.filter((row) => row.role_id === roleId);
+  const identityOwned = owned.filter((row) => row.load_class === "identity-owned");
+  const reference = ROLE_REFERENCE[roleId];
+  if (!identityOwned.some((row) => row.target === reference)) {
+    violations.push(
+      violation(
+        "high",
+        "roles.capability.identity.missing",
+        `role package for "${roleId}" has no identity-owned declaration for its canonical reference "${reference}"`,
+        `declare { role_id: "${roleId}", load_class: "identity-owned", target: "${reference}", delegation: "forbidden" }`,
+      ),
+    );
+  }
   for (const item of closure) {
     for (const key of Object.keys(item)) {
       if (DECLARATION_FIELDS[key] === true) continue;
@@ -542,6 +632,16 @@ export function validateClosure(
       );
       continue;
     }
+    if (item.load_class !== match.load_class) {
+      violations.push(
+        violation(
+          "high",
+          "roles.closure.loadClass.mismatch",
+          `closure for "${roleId}" presents "${item.target}" as ${String(item.load_class)} but it is declared ${match.load_class}`,
+          `present the target as ${match.load_class}, matching its declaration`,
+        ),
+      );
+    }
     if (match.load_class === "escalation-only") {
       violations.push(
         violation(
@@ -553,14 +653,37 @@ export function validateClosure(
       );
     }
   }
+  for (const row of identityOwned) {
+    const present = closure.some(
+      (item) =>
+        item.role_id === roleId &&
+        item.load_class === "identity-owned" &&
+        item.target === row.target &&
+        (item.chapter ?? "") === (row.chapter ?? ""),
+    );
+    if (!present) {
+      violations.push(
+        violation(
+          "high",
+          "roles.closure.identity.missing",
+          `closure for "${roleId}" omits its identity-owned target "${row.target}"${row.chapter === undefined ? "" : ` chapter "${row.chapter}"`}`,
+          `load every identity-owned declaration of "${roleId}" before the unit runs`,
+        ),
+      );
+    }
+  }
   return { ok: violations.length === 0, violations };
 }
 
-/** One bounded direct unit: returns its exit artifact, or stops for a lead
- * route when the request needs lifecycle, Done or delivery authority. */
+/** One bounded direct unit: validates the role-bound closure against the
+ * corpus, then returns its exit artifact, or stops for a lead route when the
+ * request needs lifecycle, Done or delivery authority. An unvalidated or
+ * unverifiable closure can never produce a successful exit. */
 export function runBoundedUnit(
+  roleId: string,
   closure: readonly SelectedCapability[],
   request: BoundedUnitRequest,
+  options: ClosureValidationOptions = {},
 ): BoundedUnitResult {
   if (!DIRECT_MODES.includes(request.mode)) {
     return refuse(
@@ -584,5 +707,18 @@ export function runBoundedUnit(
       `stop the unit and hand off to ${LEAD_ROLE_ID}`,
     );
   }
-  return { ok: true, exit: { mode: request.mode, targets: closure.map((row) => row.target) } };
+  const [invalid] = validateClosure(roleId, closure, options).violations;
+  if (invalid !== undefined) return { ok: false, refusal: invalid };
+  return {
+    ok: true,
+    exit: {
+      mode: request.mode,
+      closure: closure.map(({ role_id, load_class, target, chapter }) => ({
+        role_id,
+        load_class,
+        target,
+        ...(chapter === undefined ? {} : { chapter }),
+      })),
+    },
+  };
 }
