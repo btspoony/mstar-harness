@@ -403,7 +403,6 @@ describe("structured Assignment dispatch", () => {
       resolveAssignmentDispatch({
         executeAs: "qc-specialist",
         executionMode: "sdd",
-        reviewPackagePath: "/tmp/branch.diff",
         qcReportPath: "/tmp/review/qc1.md",
         qcMode: "full tri-review",
       }),
@@ -452,8 +451,17 @@ describe("structured Assignment dispatch", () => {
       [{ executeAs: "fullstack-dev", executionMode: "turbo" }, "roles.assignment.executionMode.unknown"],
       [{ executeAs: "fullstack-dev", qcMode: "everything" }, "roles.assignment.qcMode.unknown"],
       [{ executeAs: "fullstack-dev", qcReportPath: "/tmp/qc.md" }, "roles.assignment.qcReport.role"],
-      [{ executeAs: "qc-specialist", reviewPackagePath: "/tmp/d.diff" }, "roles.assignment.review.role"],
+      [{ executeAs: "qc-specialist", reviewPackagePath: "/tmp/d.diff", qcReportPath: "/tmp/qc.md" }, "roles.assignment.qc.evidence"],
+      [{ executeAs: "qc-specialist", executionMode: "sdd" }, "roles.assignment.qcReport.missing"],
+      [{ executeAs: "qc-specialist", executionMode: "inline", qcReportPath: "/tmp/qc.md" }, "roles.assignment.report.mode"],
+      [{ executeAs: "code-reviewer", executionMode: "sdd" }, "roles.assignment.review.package.missing"],
+      [{ executeAs: "code-reviewer", executionMode: "inline" }, "roles.assignment.review.mode"],
+      [{ executeAs: "code-reviewer", qcReportPath: "/tmp/qc.md" }, "roles.assignment.qcReport.role"],
       [{ executeAs: "code-reviewer", reviewPackagePath: "/tmp/d.diff" }, "roles.assignment.review.report.missing"],
+      [{ executeAs: "code-reviewer", reviewReportPath: "/tmp/review/l2.md" }, "roles.assignment.review.report.orphan"],
+      [{ executeAs: "code-reviewer", executionMode: "sdd", reviewPackagePath: "/tmp/d.diff", reviewReportPath: "relative/l2.md" }, "roles.assignment.review.report.absolute"],
+      [{ executeAs: "code-reviewer", executionMode: "sdd", reviewPackagePath: "/tmp/d.diff", reviewReportPath: "/tmp/d.diff" }, "roles.assignment.review.report.alias"],
+      [{ executeAs: "fullstack-dev", executionMode: "inline", reviewPackagePath: "/tmp/d.diff" }, "roles.assignment.report.mode"],
     ] as const;
     for (const [fields, code] of cases) {
       const result = resolveAssignmentDispatch(fields);
@@ -465,13 +473,6 @@ describe("structured Assignment dispatch", () => {
   });
 
   test("a standard L2 reviewer Assignment resolves the canonical report path", () => {
-    const template = readFileSync(join(ROLES_DIR, "references/project-manager/dispatch-and-assignment.md"), "utf8");
-    expect(template).toContain("review_package_path: <branch-review diff file>");
-    expect(template).toContain("review_report_path: <abs SDD dir>/task-N-review.md");
-    const drt = readFileSync(join(SKILLS_ROOT, "drt", "SKILL.md"), "utf8");
-    expect(drt).toContain("materialized normalized Assignment file at an absolute path");
-    expect(drt).not.toContain("--stdin");
-    expect(drt).not.toContain("--assignment-text");
     const dir = mkdtempSync(join(tmpdir(), "mstar-l2-assignment-"));
     try {
       const file = join(dir, "task-1-assignment.md");
@@ -548,7 +549,7 @@ describe("structured Assignment dispatch", () => {
     expect(review.targets).not.toContain("references/_shared/leaf-optional-contracts.md");
 
     const qc = exitOf(
-      "---\nexecute_as: qc-specialist\nexecution_mode: sdd\nreview_package_path: /tmp/branch.diff\nqc_report_path: /tmp/review/qc1.md\nqc_mode: full tri-review\n---\n",
+      "---\nexecute_as: qc-specialist\nexecution_mode: sdd\nqc_report_path: /tmp/review/qc1.md\nqc_mode: full tri-review\n---\n",
       [],
     );
     expect(qc.dispatch).toMatchObject({ method: "qc-report", writable: false, reportPath: "/tmp/review/qc1.md" });

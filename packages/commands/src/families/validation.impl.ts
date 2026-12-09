@@ -1566,6 +1566,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         let preset: PresetDecision;
         let mode: DirectMode;
         let triggers: string[];
+        let skills: string[] | undefined;
         let assignment: AssignmentDispatch | undefined;
 
         if (input.assignment !== undefined) {
@@ -1576,6 +1577,15 @@ export async function executeValidation(id: string, input: Input, context: Invoc
               "an Assignment dispatch selects its method from the parsed Assignment, not from request kinds",
               { assignment: input.assignment },
               "Run mstar roles direct --assignment <file> and omit --request-kind; request wording is not an input to the Assignment dispatch resolver.",
+            );
+          }
+          if (!path.isAbsolute(input.assignment)) {
+            return refusal(
+              id,
+              "roles.direct.assignment.path",
+              `--assignment "${input.assignment}" is not an absolute path`,
+              { assignment: input.assignment },
+              "Run mstar roles direct --assignment <file> after materializing the Assignment at an absolute path.",
             );
           }
           const file = absolute(context.cwd, input.assignment);
@@ -1605,6 +1615,16 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             return refusal(id, "roles.direct.assignment.mode-conflict", `--mode "${input.mode}" contradicts the Assignment method "${assignment.method}" which is ${expectedMode}`, { mode: input.mode }, "Run mstar roles direct --assignment <file>; the Assignment method fixes the authority mode.");
           }
           const facts = new Set(input.trigger ?? []);
+          for (const trigger of facts) {
+            if (Object.hasOwn(CAPABILITY_TRIGGER_FACTS, trigger)) continue;
+            return refusal(
+              id,
+              "roles.direct.trigger.unknown",
+              `direct trigger "${trigger}" is not a documented capability fact`,
+              { trigger },
+              "Run mstar roles direct --help and pass --trigger with a documented capability fact.",
+            );
+          }
           if (assignment.method === "sdd-review" || assignment.method === "repo-write") facts.add("sdd");
           if (assignment.writable) facts.add("repo-write");
           roleId = assignment.roleId;
@@ -1612,6 +1632,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           preset = assignment.preset;
           mode = expectedMode;
           triggers = [...facts];
+          skills = assignment.skills;
         } else {
           const resolved = resolveDirectRequest(input.role, input.requestKind ?? [], input.trigger ?? []);
           if (!resolved.ok) return refusal(id, resolved.refusal.code, resolved.refusal.message, { fix: resolved.refusal.fix }, "Run mstar roles direct --help and pass --role <role-id> or --request-kind <kind>.");
@@ -1642,14 +1663,16 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           source = resolved.source;
           mode = (input.mode ?? "read-only") as DirectMode;
           triggers = resolved.triggers;
+          skills = undefined;
         }
+        const taskFacts = { triggers, ...(skills === undefined ? {} : { skills }) };
 
-        const selection = selectCapabilityClosure(roleId, { triggers }, preset);
+        const selection = selectCapabilityClosure(roleId, taskFacts, preset);
         if (!selection.ok) return refusal(id, selection.refusal.code, selection.refusal.message, { fix: selection.refusal.fix }, "Run mstar roles direct --help and correct the reported closure problem.");
         const unit = runBoundedUnit(
           roleId,
           selection.closure,
-          { mode, intent, taskFacts: { triggers }, presetDecision: preset },
+          { mode, intent, taskFacts, presetDecision: preset },
           { rolesDir, skillsRoot },
         );
         if (!unit.ok) return refusal(id, unit.refusal.code, unit.refusal.message, { violations: [unit.refusal], fix: unit.refusal.fix }, "Run mstar roles direct --help and correct the reported mode or intent.");

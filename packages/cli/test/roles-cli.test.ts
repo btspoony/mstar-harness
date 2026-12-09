@@ -271,7 +271,45 @@ describe("mstar roles direct — thin direct startup closure", () => {
       const refused = runCli(["roles", "direct", "--assignment", missingReport, ...roots], { cwd: REPO_ROOT });
       expect(refused.exitCode).toBe(1);
       cliEnvelope(refused, "refused", "roles.assignment.review.report.missing");
+
+      const relative = runCli(["roles", "direct", "--assignment", "assignment.md", ...roots], { cwd: dir });
+      expect(relative.exitCode).toBe(1);
+      cliEnvelope(relative, "refused", "roles.direct.assignment.path");
+
+      const unknownTrigger = runCli(
+        ["roles", "direct", "--assignment", implementation, "--trigger", "toString", ...roots],
+        { cwd: REPO_ROOT },
+      );
+      expect(unknownTrigger.exitCode).toBe(1);
+      cliEnvelope(unknownTrigger, "refused", "roles.direct.trigger.unknown");
     });
+  });
+
+  test("a named skill list narrows the Assignment closure", () => {
+    withTempDir("mstar-role-skill-list-", (dir) => {
+      const assignment = join(dir, "listed.md");
+      writeFileSync(
+        assignment,
+        "---\nexecute_as: code-reviewer\nexecution_mode: sdd\nreview_package_path: /tmp/branch.diff\nreview_report_path: /tmp/review/l2.md\nskill_presets: mstar-sdd, mstar-audit\n---\n",
+      );
+      const result = runCli(["roles", "direct", "--assignment", assignment, ...roots], { cwd: REPO_ROOT });
+      const data = cliEnvelope(result, "ok", "roles.direct.ok").data as {
+        assignment: { skills: string[] };
+        closure: Array<{ target: string }>;
+      };
+      expect(data.assignment.skills).toEqual(["mstar-sdd", "mstar-audit"]);
+      const targets = data.closure.map((row) => row.target);
+      expect(targets).toContain("mstar-sdd");
+      expect(targets).toContain("mstar-audit");
+      expect(targets).not.toContain("mstar-coding-behavior");
+    });
+  });
+
+  test("unsupported Assignment input flags refuse through the public CLI", () => {
+    for (const flag of ["--stdin", "--assignment-text"]) {
+      const result = runCli(["roles", "direct", flag, "unused"], { cwd: REPO_ROOT });
+      expect(result.exitCode).toBe(2);
+    }
   });
 
   test("the direct preset drops lifecycle startup targets and the CLI refuses the standard preset", () => {
