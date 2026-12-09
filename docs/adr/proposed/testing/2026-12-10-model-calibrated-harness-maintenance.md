@@ -12,7 +12,7 @@ Those controls establish honesty, but they do not choose the experiment. A befor
 
 Large-scale deletion is therefore risky in both directions. Keeping every rule preserves obsolete workarounds and repeated verification. Deleting by character count removes context, fragile scripts and safety controls that the model cannot reconstruct. The article's guidance is explicitly model-relative: a harness setting is a hypothesis to measure, not a universal truth.
 
-The existing zero-ceremony ADR sets token and success goals. This record owns how any future change earns adoption against those goals. It does not repeat the module split, task-pack design or startup-loading decisions.
+The zero-ceremony intent-kernel ADR owns the implementation proposals and their token/success goals. This record owns how those proposals and any future harness change earn adoption against those goals. It does not repeat the module split, task-pack design, startup-loading, review, delegation, tool-admission, or resource decisions.
 
 ## Proposal
 
@@ -68,3 +68,4 @@ The first implementation deliverable is an attributable comparison, not a mass r
 - [Claude API harness-audit guide](https://github.com/anthropics/skills/blob/main/skills/claude-api/shared/harness-audit.md) — per-model settings, measured values and experiment protocol.
 - [Claude API model migration guide](https://github.com/anthropics/skills/blob/main/skills/claude-api/shared/model-migration.md) — effort calibration and prompt re-testing.
 - `docs/specs/tooling/skill-eval-measurement.md` — current attribution and identity contract.
+- `docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md` — implementation proposals governed by this adoption policy.
