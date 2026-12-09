@@ -525,6 +525,16 @@ function structuralViolations(declarations: readonly CapabilityDeclaration[]): V
         ),
       );
     }
+    if (row.chapter !== undefined && typeof row.chapter !== "string") {
+      violations.push(
+        violation(
+          "medium",
+          "roles.capability.chapter.type",
+          `declaration for "${row.role_id}" has a non-string chapter "${String(row.chapter)}"`,
+          "name the chapter heading as a string, or drop the chapter selector",
+        ),
+      );
+    }
     if (row.trigger !== undefined && (typeof row.trigger !== "string" || row.trigger.trim() === "")) {
       violations.push(
         violation(
@@ -542,6 +552,16 @@ function structuralViolations(declarations: readonly CapabilityDeclaration[]): V
           "roles.capability.trigger.missing",
           `task-selected declaration "${row.target}" for "${row.role_id}" has no observable trigger`,
           "add the trigger fact that selects this target, or make the target identity-owned",
+        ),
+      );
+    }
+    if (row.load_class === "task-selected" && typeof row.trigger === "string" && !Object.hasOwn(CAPABILITY_TRIGGER_FACTS, row.trigger)) {
+      violations.push(
+        violation(
+          "medium",
+          "roles.capability.trigger.unknown",
+          `task-selected declaration "${row.target}" for "${row.role_id}" uses trigger "${row.trigger}" which is not a documented capability fact`,
+          `use one of: ${Object.keys(CAPABILITY_TRIGGER_FACTS).join(", ")}`,
         ),
       );
     }
@@ -640,7 +660,7 @@ function corpusViolations(
       );
       continue;
     }
-    if (row.chapter === undefined) continue;
+    if (typeof row.chapter !== "string") continue;
     let text: string;
     try {
       text = readFileSync(file, "utf8");

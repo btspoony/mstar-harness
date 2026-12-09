@@ -21,7 +21,7 @@ Completion criterion: the owner answers a choice between compared scopes. A mini
 
 ## Decision Rules
 
-Every solution set starts from one problem statement and offers three tiers, all visible before the owner is asked anything:
+Every solution set starts from one problem statement and offers the tiers the problem actually has — one, two, or three, subject to Honest bounds — all visible before the owner is asked anything:
 
 - **A — minimal complete**: the smallest change that fully solves the stated problem, and nothing outside it.
 - **B — best practice**: the recommended durable approach built from established patterns, without scope the problem does not yet need.
@@ -50,7 +50,7 @@ When the tiers cannot differ meaningfully, say so and state the real bound inste
 
 ## Evidence
 
-- Proposal side: the set names all three tiers with their five fields, the recommendation stands apart from the recorded choice, and when the tiers differ materially no tier is a relabelled neighbour of another — a collapsed set states its real bound instead.
+- Proposal side: the set names the meaningful one/two/three tiers, each present tier with its five fields; the recommendation stands apart from the recorded choice, and when the tiers differ materially no tier is a relabelled neighbour of another — a collapsed set states its real bound instead.
 - Selection side: the recorded confirmation names the chosen tier, its date and the problem it answers — the conversation's own answer where no artifact exists, the architect output's `Owner Choice` line, or the plan's `Goal`/`Architecture` prose where its template carries no such line; a later round that re-presents a decided direction quotes the tradeoff that reopened it.
 - These are checks on the record. Whether a given model actually surfaces alternatives in conversation is model behavior: pressure scenarios observe it, and static lint does not establish it.
 
