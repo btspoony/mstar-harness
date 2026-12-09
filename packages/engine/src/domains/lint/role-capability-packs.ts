@@ -16,7 +16,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { GateResult, Severity, ValidationResult } from "../../kernel/core.js";
-import { CANONICAL_ROLE_IDS, LEAD_ROLE_ID, ROLE_MAPPING } from "./role-inventory.js";
+import { CANONICAL_ROLE_IDS, LEAD_ROLE_ID, ROLE_MAPPING, SHARED_FAMILIES } from "./role-inventory.js";
 
 export type LoadClass = "identity-owned" | "task-selected" | "escalation-only";
 
@@ -108,6 +108,7 @@ const ROLE_ID_SET = new Set(CANONICAL_ROLE_IDS);
 const ROLE_REFERENCE: Record<string, string> = Object.fromEntries(
   ROLE_MAPPING.map((row) => [row.agentId, row.reference]),
 );
+const QC_SEAT_IDS = new Set(SHARED_FAMILIES.find((family) => family.family === "qc-specialist")?.memberIds ?? []);
 
 function violation(severity: Severity, code: string, message: string, fix: string): ValidationResult {
   return { ok: false, severity, code, message, fix };
@@ -865,6 +866,140 @@ export function resolveAssignmentPreset(
     `Assignment Skill presets "${skillPresets}" is not a recognized direct preset decision`,
     'use Skill presets: none, standard, or omit it for the leaf direct baseline',
   );
+}
+
+export type AssignmentDispatchInput = {
+  executeAs?: string;
+  executionMode?: string;
+  taskCategory?: string;
+  qcMode?: string;
+  reviewPackagePath?: string;
+  qcReportPath?: string;
+  skillPresets?: string;
+};
+
+export type AssignmentMethod = "sdd-review" | "qc-report" | "repo-write" | "inline" | "bounded-unit";
+
+export type AssignmentDispatch = {
+  roleId: string;
+  preset: PresetDecision;
+  executionMode: "sdd" | "inline" | "qc" | "none";
+  method: AssignmentMethod;
+  writable: boolean;
+  reportPath?: string;
+};
+
+/** Resolve a parsed Assignment into the dispatch decision a seat consumes:
+ * role, preset, method, writable authority and report path. Request wording is
+ * not an input. `qc_report_path` selects a read-only QC report at that path;
+ * otherwise `review_package_path` selects a read-only SDD task review; an
+ * explicit `sdd` execution without a review package is a writable
+ * implementation; `inline` preserves its method; no mode is a bounded unit.
+ * Unknown or contradictory fields refuse with a named recovery. */
+export function resolveAssignmentDispatch(
+  fields: AssignmentDispatchInput,
+): { ok: true; dispatch: AssignmentDispatch } | Refusal {
+  const text = (value: string | undefined): string | undefined => {
+    const trimmed = value?.trim();
+    return trimmed === undefined || trimmed === "" || trimmed.toLowerCase() === "n/a" ? undefined : trimmed;
+  };
+  const executeAs = text(fields.executeAs);
+  if (executeAs === undefined) {
+    return refuse(
+      "roles.assignment.execute.missing",
+      "Assignment has no execute_as role binding",
+      "set execute_as to one canonical leaf role id",
+    );
+  }
+  const binding = resolveRoleBinding(executeAs);
+  if (!binding.ok) return binding;
+  if (binding.roleId === LEAD_ROLE_ID) {
+    return refuse(
+      "roles.assignment.lead",
+      `Assignment execute_as "${LEAD_ROLE_ID}" is the lead role, not a dispatched seat`,
+      'bind a leaf role; lead work runs through the "pm" entry',
+    );
+  }
+  const preset = resolveAssignmentPreset(binding.roleId, text(fields.skillPresets));
+  if (!preset.ok) return preset;
+
+  const executionMode = text(fields.executionMode)?.toLowerCase();
+  if (executionMode !== undefined && executionMode !== "sdd" && executionMode !== "inline") {
+    return refuse(
+      "roles.assignment.executionMode.unknown",
+      `Assignment execution_mode "${executionMode}" is not an execution mode`,
+      "use sdd, inline, or N/A",
+    );
+  }
+  const qcMode = text(fields.qcMode)?.toLowerCase();
+  if (qcMode !== undefined && qcMode !== "full tri-review" && qcMode !== "single") {
+    return refuse(
+      "roles.assignment.qcMode.unknown",
+      `Assignment qc_mode "${qcMode}" is not a QC mode`,
+      "use full tri-review, single, or N/A",
+    );
+  }
+
+  const qcReportPath = text(fields.qcReportPath);
+  if (qcReportPath !== undefined) {
+    if (!QC_SEAT_IDS.has(binding.roleId)) {
+      return refuse(
+        "roles.assignment.qcReport.role",
+        `Assignment qc_report_path is supplied to "${binding.roleId}" which is not a QC seat`,
+        `bind one of: ${[...QC_SEAT_IDS].join(", ")}`,
+      );
+    }
+    return {
+      ok: true,
+      dispatch: {
+        roleId: binding.roleId,
+        preset: preset.preset,
+        executionMode: "qc",
+        method: "qc-report",
+        writable: false,
+        reportPath: qcReportPath,
+      },
+    };
+  }
+
+  const reviewPackagePath = text(fields.reviewPackagePath);
+  if (reviewPackagePath !== undefined) {
+    if (binding.roleId !== "code-reviewer") {
+      return refuse(
+        "roles.assignment.review.role",
+        `Assignment review_package_path is supplied to "${binding.roleId}" which is not the task reviewer`,
+        "bind code-reviewer for an SDD task review",
+      );
+    }
+    return {
+      ok: true,
+      dispatch: {
+        roleId: binding.roleId,
+        preset: preset.preset,
+        executionMode: "sdd",
+        method: "sdd-review",
+        writable: false,
+        reportPath: reviewPackagePath,
+      },
+    };
+  }
+
+  if (executionMode === "inline") {
+    return {
+      ok: true,
+      dispatch: { roleId: binding.roleId, preset: preset.preset, executionMode: "inline", method: "inline", writable: true },
+    };
+  }
+  if (executionMode === "sdd") {
+    return {
+      ok: true,
+      dispatch: { roleId: binding.roleId, preset: preset.preset, executionMode: "sdd", method: "repo-write", writable: true },
+    };
+  }
+  return {
+    ok: true,
+    dispatch: { roleId: binding.roleId, preset: preset.preset, executionMode: "none", method: "bounded-unit", writable: false },
+  };
 }
 
 /** Ordered closure: identity-owned targets, then task-selected targets whose

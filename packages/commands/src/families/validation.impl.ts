@@ -3,12 +3,12 @@ import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "n
 import path from "node:path";
 import { homedir } from "node:os";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
-import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveKnowledgeDir, resolveSpecsDir, DocumentFrontmatterError, extractFrontmatterAndBody, parseDocumentFrontmatterEntries, validateIntegrationMergeLease, isReadOnlyAssignmentRole, readMainWorktree, resolveHarnessDir, validateDocumentFrontmatter, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
+import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveKnowledgeDir, resolveSpecsDir, DocumentFrontmatterError, extractFrontmatterAndBody, parseDocumentFrontmatterEntries, parseSimpleFrontmatter, validateIntegrationMergeLease, isReadOnlyAssignmentRole, readMainWorktree, resolveHarnessDir, validateDocumentFrontmatter, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import type { GateResult } from "@mstar-harness/engine/kernel";
 import { assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, classifySkillLint, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, collectLegacyArchiveReferenceTexts, mergeLegacyArchiveReferences, lintSpecsDoc, lintSpecsTree, lintStrategySections, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateRoleMapping, validateSchemaYaml, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
 import type { AdrLintFailure, MarkdownLinkDiagnostic, LintProfile } from "@mstar-harness/engine/lint";
-import { CAPABILITY_TRIGGER_FACTS, DIRECT_REQUEST_KINDS, DIRECT_STARTUP_EXCLUSIONS, resolveDirectRequest, runBoundedUnit, selectCapabilityClosure } from "@mstar-harness/engine/lint";
-import type { DirectMode, PresetDecision, UnitIntent } from "@mstar-harness/engine/lint";
+import { CAPABILITY_TRIGGER_FACTS, DIRECT_REQUEST_KINDS, DIRECT_STARTUP_EXCLUSIONS, resolveAssignmentDispatch, resolveDirectRequest, runBoundedUnit, selectCapabilityClosure } from "@mstar-harness/engine/lint";
+import type { AssignmentDispatch, DirectMode, PresetDecision, UnitIntent } from "@mstar-harness/engine/lint";
 import { validateFindingDoc, validateQcReport } from "@mstar-harness/engine/review-qc";
 import { assertDefaultBranchProtected, assertQcAlignment, assertTriIdentity, activeLifecyclePlanId, declaredAssignmentBranches, executionModeToN, workflowEntryPreDispatchCheck, assertControlClean, deliveryTreeCheck, hasHarnessRoot, l1PreDispatchCheck, l2PreDispatchCheck, legacyAssignmentShape, legacyFormatViolation, probeCheckoutRoot, parseAssignmentBranchForms, parseAssignmentFields, parseBranchPolicyDirectOnBranch, SddScriptError, readAssignmentSource, validateAssignmentFields, validateControlWriteAssignment } from "@mstar-harness/engine/workflow";
 import type { AssignmentSourceResult, ActiveLifecycleBranch, QcAlignmentAssignment, ExecutionState } from "@mstar-harness/engine/workflow";
@@ -1515,36 +1515,94 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             "Run mstar roles direct with --roles-dir <absolute mstar-roles root> --skills-dir <its parent>; the ~/.mstar/harness checkout (maintained by host init) and an extracted Qoder release ZIP both contain skills/mstar-roles.",
           );
         }
-        const preset = (input.preset ?? "direct") as PresetDecision;
-        if (preset === "standard") {
-          return refusal(
-            id,
-            "roles.direct.preset.lead-only",
-            "the standard preset is lead/PM engine use only; a direct unit cannot select the lifecycle startup targets",
-            { preset },
-            "Run mstar roles direct with --preset direct (default) or --preset none for a direct unit.",
-          );
-        }
-        const resolved = resolveDirectRequest(input.role, input.requestKind ?? [], input.trigger ?? []);
-        if (!resolved.ok) return refusal(id, resolved.refusal.code, resolved.refusal.message, { fix: resolved.refusal.fix }, "Run mstar roles direct --help and pass --role <role-id> or --request-kind <kind>.");
-        const mode = (input.mode ?? "read-only") as DirectMode;
         const intent = (input.intent ?? "bounded-unit") as UnitIntent;
-        const selection = selectCapabilityClosure(resolved.roleId, { triggers: resolved.triggers }, preset);
+        let roleId: string;
+        let source: string;
+        let preset: PresetDecision;
+        let mode: DirectMode;
+        let triggers: string[];
+        let assignment: AssignmentDispatch | undefined;
+
+        if (input.assignment !== undefined) {
+          if ((input.requestKind ?? []).length > 0) {
+            return refusal(
+              id,
+              "roles.direct.assignment.request-kind",
+              "an Assignment dispatch selects its method from the parsed Assignment, not from request kinds",
+              { assignment: input.assignment },
+              "Run mstar roles direct --assignment <file> and omit --request-kind; request wording is not an input to the Assignment dispatch resolver.",
+            );
+          }
+          const file = absolute(context.cwd, input.assignment);
+          if (!existsSync(file)) throw new ValidationInputError(`assignment file not found: ${file}`);
+          const parsed = parseSimpleFrontmatter(extractFrontmatterAndBody(readFileSync(file, "utf8")).frontmatter);
+          const field = (key: string): string | undefined => (typeof parsed[key] === "string" ? (parsed[key] as string) : undefined);
+          const dispatch = resolveAssignmentDispatch({
+            executeAs: field("execute_as"),
+            executionMode: field("execution_mode"),
+            taskCategory: field("task_category"),
+            qcMode: field("qc_mode"),
+            reviewPackagePath: field("review_package_path"),
+            qcReportPath: field("qc_report_path"),
+            skillPresets: field("skill_presets"),
+          });
+          if (!dispatch.ok) return refusal(id, dispatch.refusal.code, dispatch.refusal.message, { fix: dispatch.refusal.fix }, "Run mstar roles direct --assignment <file> after correcting the Assignment fields, or pass explicit flags without --assignment.");
+          assignment = dispatch.dispatch;
+          if (input.role !== undefined && input.role !== assignment.roleId) {
+            return refusal(id, "roles.direct.assignment.role-conflict", `--role "${input.role}" contradicts the Assignment execute_as "${assignment.roleId}"`, { role: input.role }, "Run mstar roles direct --assignment <file> --role <role-id> with the execute_as id.");
+          }
+          if (input.preset !== undefined && input.preset !== assignment.preset) {
+            return refusal(id, "roles.direct.assignment.preset-conflict", `--preset "${input.preset}" contradicts the Assignment Skill presets decision "${assignment.preset}"`, { preset: input.preset }, "Run mstar roles direct --assignment <file>; the Assignment Skill presets decision is authoritative.");
+          }
+          const expectedMode: DirectMode = assignment.writable ? "writable" : "read-only";
+          if (input.mode !== undefined && input.mode !== expectedMode) {
+            return refusal(id, "roles.direct.assignment.mode-conflict", `--mode "${input.mode}" contradicts the Assignment method "${assignment.method}" which is ${expectedMode}`, { mode: input.mode }, "Run mstar roles direct --assignment <file>; the Assignment method fixes the authority mode.");
+          }
+          const facts = new Set(input.trigger ?? []);
+          if (assignment.method === "sdd-review" || assignment.method === "repo-write") facts.add("sdd");
+          if (assignment.writable) facts.add("repo-write");
+          roleId = assignment.roleId;
+          source = "assignment";
+          preset = assignment.preset;
+          mode = expectedMode;
+          triggers = [...facts];
+        } else {
+          const presetInput = (input.preset ?? "direct") as PresetDecision;
+          if (presetInput === "standard") {
+            return refusal(
+              id,
+              "roles.direct.preset.lead-only",
+              "the standard preset is lead/PM engine use only; a direct unit cannot select the lifecycle startup targets",
+              { preset: presetInput },
+              "Run mstar roles direct with --preset direct (default) or --preset none for a direct unit.",
+            );
+          }
+          const resolved = resolveDirectRequest(input.role, input.requestKind ?? [], input.trigger ?? []);
+          if (!resolved.ok) return refusal(id, resolved.refusal.code, resolved.refusal.message, { fix: resolved.refusal.fix }, "Run mstar roles direct --help and pass --role <role-id> or --request-kind <kind>.");
+          roleId = resolved.roleId;
+          source = resolved.source;
+          preset = presetInput;
+          mode = (input.mode ?? "read-only") as DirectMode;
+          triggers = resolved.triggers;
+        }
+
+        const selection = selectCapabilityClosure(roleId, { triggers }, preset);
         if (!selection.ok) return refusal(id, selection.refusal.code, selection.refusal.message, { fix: selection.refusal.fix }, "Run mstar roles direct --help and correct the reported closure problem.");
         const unit = runBoundedUnit(
-          resolved.roleId,
+          roleId,
           selection.closure,
-          { mode, intent, taskFacts: { triggers: resolved.triggers }, presetDecision: preset },
+          { mode, intent, taskFacts: { triggers }, presetDecision: preset },
           { rolesDir, skillsRoot },
         );
         if (!unit.ok) return refusal(id, unit.refusal.code, unit.refusal.message, { violations: [unit.refusal], fix: unit.refusal.fix }, "Run mstar roles direct --help and correct the reported mode or intent.");
         return ok(id, {
-          roleId: resolved.roleId,
-          source: resolved.source,
+          roleId,
+          source,
           presetDecision: preset,
           mode,
           intent,
-          triggers: resolved.triggers,
+          triggers,
+          ...(assignment === undefined ? {} : { assignment }),
           closure: selection.closure,
           escalations: selection.escalations,
           exit: unit.exit,

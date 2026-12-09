@@ -136,6 +136,47 @@ describe("mstar roles direct — thin direct startup closure", () => {
     });
   });
 
+  test("--assignment parses front matter and returns the structured dispatch decision", () => {
+    withTempDir("mstar-role-dispatch-", (dir) => {
+      const implementation = join(dir, "assignment.md");
+      writeFileSync(
+        implementation,
+        "---\nexecute_as: fullstack-dev\nexecution_mode: sdd\nskill_presets: none\nqc_mode: full tri-review\nreview_package_path: N/A\nqc_report_path: N/A\n---\n\nBody\n",
+      );
+      const dispatched = runCli(["roles", "direct", "--assignment", implementation, ...roots], { cwd: REPO_ROOT });
+      expect(dispatched.exitCode).toBe(0);
+      const data = cliEnvelope(dispatched, "ok", "roles.direct.ok").data as {
+        roleId: string;
+        source: string;
+        presetDecision: string;
+        mode: string;
+        assignment: { method: string; writable: boolean; reportPath?: string };
+        closure: Array<{ target: string }>;
+        exit: { mode: string };
+      };
+      expect(data).toMatchObject({ roleId: "fullstack-dev", source: "assignment", presetDecision: "none", mode: "writable" });
+      expect(data.assignment).toMatchObject({ method: "repo-write", writable: true });
+      expect(data.closure.map((row) => row.target).sort()).toEqual([
+        "references/_shared/leaf-executor-core.md",
+        "references/fullstack-dev-shared.md",
+      ]);
+      expect(data.exit.mode).toBe("writable");
+
+      const review = join(dir, "review.md");
+      writeFileSync(
+        review,
+        "---\nexecute_as: code-reviewer\nexecution_mode: sdd\nreview_package_path: /tmp/branch.diff\nqc_report_path: N/A\n---\n",
+      );
+      const reviewed = runCli(["roles", "direct", "--assignment", review, ...roots], { cwd: REPO_ROOT });
+      expect(reviewed.exitCode).toBe(0);
+      const reviewData = cliEnvelope(reviewed, "ok", "roles.direct.ok").data as typeof data;
+      expect(reviewData).toMatchObject({ roleId: "code-reviewer", source: "assignment", mode: "read-only" });
+      expect(reviewData.assignment).toMatchObject({ method: "sdd-review", writable: false, reportPath: "/tmp/branch.diff" });
+      expect(reviewData.exit.mode).toBe("read-only");
+      expect(reviewData.closure.map((row) => row.target)).toContain("mstar-sdd");
+    });
+  });
+
   test("the direct preset drops lifecycle startup targets and the CLI refuses the standard preset", () => {
     const direct = runCli(["roles", "direct", "--role", "code-reviewer", "--trigger", "sdd", ...roots], {
       cwd: REPO_ROOT,
