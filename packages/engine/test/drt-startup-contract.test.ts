@@ -16,6 +16,7 @@ import {
   DIRECT_REQUEST_KINDS,
   DIRECT_STARTUP_EXCLUSIONS,
   ROLE_CAPABILITY_DECLARATIONS,
+  resolveAssignmentDispatch,
   resolveAssignmentPreset,
   resolveDirectRequest,
   resolveRoleBinding,
@@ -29,6 +30,7 @@ import {
   type SelectedCapability,
 } from "../src/domains/lint/role-capability-packs.js";
 import { LEAD_ROLE_ID, ROLE_MAPPING, SHARED_FAMILIES } from "../src/domains/lint/role-inventory.js";
+import { extractFrontmatterAndBody, parseSimpleFrontmatter } from "../src/kernel/document-frontmatter.js";
 
 const ROOT = resolve(import.meta.dir, "../../..");
 const SKILLS_ROOT = join(ROOT, "skills");
@@ -371,6 +373,151 @@ describe("dispatched review context", () => {
     }
   });
 
+});
+
+describe("structured Assignment dispatch", () => {
+  test("a review package or QC report selects a read-only method at the supplied path", () => {
+    expect(
+      resolveAssignmentDispatch({
+        executeAs: "code-reviewer",
+        executionMode: "sdd",
+        reviewPackagePath: "/tmp/branch.diff",
+        qcReportPath: "N/A",
+        qcMode: "full tri-review",
+        skillPresets: "standard",
+      }),
+    ).toEqual({
+      ok: true,
+      dispatch: {
+        roleId: "code-reviewer",
+        preset: "direct",
+        executionMode: "sdd",
+        method: "sdd-review",
+        writable: false,
+        reportPath: "/tmp/branch.diff",
+      },
+    });
+    expect(
+      resolveAssignmentDispatch({
+        executeAs: "qc-specialist",
+        executionMode: "sdd",
+        reviewPackagePath: "/tmp/branch.diff",
+        qcReportPath: "/tmp/review/qc1.md",
+        qcMode: "full tri-review",
+      }),
+    ).toEqual({
+      ok: true,
+      dispatch: {
+        roleId: "qc-specialist",
+        preset: "direct",
+        executionMode: "qc",
+        method: "qc-report",
+        writable: false,
+        reportPath: "/tmp/review/qc1.md",
+      },
+    });
+  });
+
+  test("an SDD implementation is writable, inline keeps its method, no mode is a bounded unit", () => {
+    expect(
+      resolveAssignmentDispatch({
+        executeAs: "fullstack-dev",
+        executionMode: "sdd",
+        taskCategory: "logic",
+        qcMode: "full tri-review",
+        reviewPackagePath: "N/A",
+        qcReportPath: "N/A",
+        skillPresets: "none",
+      }),
+    ).toEqual({
+      ok: true,
+      dispatch: { roleId: "fullstack-dev", preset: "none", executionMode: "sdd", method: "repo-write", writable: true },
+    });
+    expect(resolveAssignmentDispatch({ executeAs: "fullstack-dev", executionMode: "inline" })).toEqual({
+      ok: true,
+      dispatch: { roleId: "fullstack-dev", preset: "direct", executionMode: "inline", method: "inline", writable: true },
+    });
+    expect(resolveAssignmentDispatch({ executeAs: "prompt-engineer" })).toEqual({
+      ok: true,
+      dispatch: { roleId: "prompt-engineer", preset: "direct", executionMode: "none", method: "bounded-unit", writable: false },
+    });
+  });
+
+  test("unknown and contradictory fields refuse with named recoveries", () => {
+    const cases = [
+      [{}, "roles.assignment.execute.missing"],
+      [{ executeAs: LEAD_ROLE_ID, executionMode: "sdd" }, "roles.assignment.lead"],
+      [{ executeAs: "fullstack-dev", executionMode: "turbo" }, "roles.assignment.executionMode.unknown"],
+      [{ executeAs: "fullstack-dev", qcMode: "everything" }, "roles.assignment.qcMode.unknown"],
+      [{ executeAs: "fullstack-dev", qcReportPath: "/tmp/qc.md" }, "roles.assignment.qcReport.role"],
+      [{ executeAs: "qc-specialist", reviewPackagePath: "/tmp/d.diff" }, "roles.assignment.review.role"],
+    ] as const;
+    for (const [fields, code] of cases) {
+      const result = resolveAssignmentDispatch(fields);
+      expect(result.ok).toBe(false);
+      if (result.ok) continue;
+      expect(result.refusal.code).toBe(code);
+      expect(result.refusal.fix.length).toBeGreaterThan(0);
+    }
+  });
+
+  test("parsed Assignment -> resolver -> selector -> exit", () => {
+    const parse = (raw: string) => {
+      const parsed = parseSimpleFrontmatter(extractFrontmatterAndBody(raw).frontmatter);
+      const field = (key: string): string | undefined => (typeof parsed[key] === "string" ? (parsed[key] as string) : undefined);
+      return resolveAssignmentDispatch({
+        executeAs: field("execute_as"),
+        executionMode: field("execution_mode"),
+        taskCategory: field("task_category"),
+        qcMode: field("qc_mode"),
+        reviewPackagePath: field("review_package_path"),
+        qcReportPath: field("qc_report_path"),
+        skillPresets: field("skill_presets"),
+      });
+    };
+    const exitOf = (raw: string, triggers: string[]) => {
+      const resolved = parse(raw);
+      if (!resolved.ok) throw new Error(`dispatch refused: ${resolved.refusal.code}`);
+      const mode = resolved.dispatch.writable ? "writable" : "read-only";
+      const rows = closure(resolved.dispatch.roleId, triggers, resolved.dispatch.preset);
+      const unit = runBoundedUnit(
+        resolved.dispatch.roleId,
+        rows,
+        { mode, taskFacts: { triggers }, presetDecision: resolved.dispatch.preset },
+        { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT },
+      );
+      if (!unit.ok) throw new Error(`unit refused: ${unit.refusal.code}`);
+      return { dispatch: resolved.dispatch, targets: targets(rows), exit: unit.exit };
+    };
+
+    const implementation = exitOf(
+      "---\nexecute_as: fullstack-dev\nexecution_mode: sdd\nskill_presets: none\nqc_mode: full tri-review\nreview_package_path: N/A\nqc_report_path: N/A\n---\n",
+      ["sdd", "repo-write"],
+    );
+    expect(implementation.dispatch).toMatchObject({ method: "repo-write", writable: true, preset: "none" });
+    expect(implementation.exit.mode).toBe("writable");
+    expect([...implementation.targets].sort()).toEqual([
+      "references/_shared/leaf-executor-core.md",
+      "references/fullstack-dev-shared.md",
+    ]);
+
+    const review = exitOf(
+      "---\nexecute_as: code-reviewer\nexecution_mode: sdd\nreview_package_path: /tmp/branch.diff\nqc_report_path: N/A\n---\n",
+      ["sdd"],
+    );
+    expect(review.dispatch).toMatchObject({ method: "sdd-review", writable: false, reportPath: "/tmp/branch.diff" });
+    expect(review.exit.mode).toBe("read-only");
+    expect(review.targets).toContain("mstar-sdd");
+    expect(review.targets).not.toContain("references/_shared/leaf-optional-contracts.md");
+
+    const qc = exitOf(
+      "---\nexecute_as: qc-specialist\nexecution_mode: sdd\nreview_package_path: /tmp/branch.diff\nqc_report_path: /tmp/review/qc1.md\nqc_mode: full tri-review\n---\n",
+      [],
+    );
+    expect(qc.dispatch).toMatchObject({ method: "qc-report", writable: false, reportPath: "/tmp/review/qc1.md" });
+    expect(qc.exit.mode).toBe("read-only");
+    expect(qc.targets).toContain("references/qc-specialist/reviewer-workflow.md");
+  });
 });
 
 describe("direct preset boundary", () => {
