@@ -171,6 +171,23 @@ describe("mstar roles direct — thin direct startup closure", () => {
     expect(data.presets).not.toContain("standard");
   });
 
+  test("a direct frontend unit runs from caller scope without a plan", () => {
+    const result = runCli(
+      ["roles", "direct", "--role", "frontend-dev", "--request-kind", "ui", "--trigger", "repo-write", ...roots],
+      { cwd: REPO_ROOT },
+    );
+    const data = cliEnvelope(result, "ok", "roles.direct.ok").data as {
+      roleId: string;
+      closure: Array<{ target: string }>;
+    };
+    expect(data.roleId).toBe("frontend-dev");
+    const targets = data.closure.map((row) => row.target);
+    expect(targets).toContain("references/frontend-dev.md");
+    expect(targets).toContain("mstar-design-md");
+    expect(targets).toContain("mstar-branch-worktree");
+    expect(targets).not.toContain("mstar-harness-core");
+  });
+
   test("generic review selects the direct audit mode, not the SDD task review", () => {
     const review = runCli(["roles", "direct", "--request-kind", "review", ...roots], { cwd: REPO_ROOT });
     const reviewTargets = (
@@ -196,7 +213,12 @@ describe("mstar roles direct — thin direct startup closure", () => {
     });
   });
 
-  test("a consumer project without a resolvable corpus refuses with the host skill-root recovery", () => {
+  const installSkills = (target: string): void => {
+    mkdirSync(target, { recursive: true });
+    cpSync(join(REPO_ROOT, "skills"), target, { recursive: true });
+  };
+
+  test("a consumer project without a resolvable corpus refuses with concrete flag recovery", () => {
     withTempDir("mstar-direct-consumer-", (dir) => {
       const home = join(dir, "home");
       const project = join(dir, "project");
@@ -208,31 +230,101 @@ describe("mstar roles direct — thin direct startup closure", () => {
       });
       expect(result.exitCode).toBe(1);
       const envelope = cliEnvelope(result, "refused", "roles.direct.corpus.unresolved");
-      expect((envelope.details as { recovery?: string }).recovery).toContain(
-        "mstar host skill-root --host <id> --skill mstar-roles",
-      );
+      const recovery = (envelope.details as { recovery?: string }).recovery ?? "";
+      expect(recovery).toContain("--roles-dir");
+      expect(recovery).toContain("--skills-dir");
+      expect(recovery).not.toContain("skill://");
     });
+  });
+
+  test("a checkout consumer resolves the local skills default end to end", () => {
+    const result = runCli(["roles", "direct", "--role", "code-reviewer", "--request-kind", "review"], {
+      cwd: REPO_ROOT,
+    });
+    const data = cliEnvelope(result, "ok", "roles.direct.ok").data as {
+      roleId: string;
+      closure: Array<{ target: string }>;
+    };
+    expect(data.roleId).toBe("code-reviewer");
+    expect(data.closure.map((row) => row.target)).toContain("mstar-audit");
   });
 
   test("a consumer project resolves an installed host skill root", () => {
     withTempDir("mstar-direct-installed-", (dir) => {
       const home = join(dir, "home");
       const project = join(dir, "project");
-      const installed = join(home, ".cursor", "plugins", "local", "morning-star-harness", "skills");
-      mkdirSync(installed, { recursive: true });
-      cpSync(join(REPO_ROOT, "skills"), installed, { recursive: true });
+      installSkills(join(home, ".cursor", "plugins", "local", "morning-star-harness", "skills"));
       mkdirSync(project, { recursive: true });
       const result = runCli(["roles", "direct", "--role", "code-reviewer", "--request-kind", "review"], {
         cwd: project,
         env: { HOME: home },
       });
-      expect(result.exitCode).toBe(0);
       const data = cliEnvelope(result, "ok", "roles.direct.ok").data as {
         roleId: string;
         closure: Array<{ target: string }>;
       };
       expect(data.roleId).toBe("code-reviewer");
       expect(data.closure.map((row) => row.target)).toContain("mstar-audit");
+    });
+  });
+
+  test("an omp project install resolves to its bundled corpus and feeds explicit roots", () => {
+    withTempDir("mstar-direct-omp-", (dir) => {
+      const project = join(dir, "project");
+      const skillsRoot = join(project, ".omp", "plugins", "node_modules", "@mstar-harness", "omp", "skills");
+      installSkills(skillsRoot);
+      const env = { HOME: join(dir, "home") };
+
+      const discovered = runCli(["roles", "direct", "--role", "code-reviewer", "--host", "omp"], {
+        cwd: project,
+        env,
+      });
+      const discoveredData = cliEnvelope(discovered, "ok", "roles.direct.ok").data as { roleId: string };
+      expect(discoveredData.roleId).toBe("code-reviewer");
+
+      const explicit = runCli(
+        [
+          "roles",
+          "direct",
+          "--role",
+          "code-reviewer",
+          "--roles-dir",
+          join(skillsRoot, "mstar-roles"),
+          "--skills-dir",
+          skillsRoot,
+        ],
+        { cwd: project, env },
+      );
+      const explicitData = cliEnvelope(explicit, "ok", "roles.direct.ok").data as { roleId: string };
+      expect(explicitData.roleId).toBe(discoveredData.roleId);
+    });
+  });
+
+  test("an OpenCode project install resolves its harness-skills mirror", () => {
+    withTempDir("mstar-direct-opencode-", (dir) => {
+      const project = join(dir, "project");
+      installSkills(join(project, "node_modules", "@mstar-harness", "opencode", "harness-skills"));
+      const result = runCli(["roles", "direct", "--role", "code-reviewer", "--host", "opencode"], {
+        cwd: project,
+        env: { HOME: join(dir, "home") },
+      });
+      const data = cliEnvelope(result, "ok", "roles.direct.ok").data as { roleId: string };
+      expect(data.roleId).toBe("code-reviewer");
+    });
+  });
+
+  test("a dsh bundled skill directory resolves through its documented environment", () => {
+    withTempDir("mstar-direct-dsh-", (dir) => {
+      const bundled = join(dir, "bundled-skills");
+      installSkills(bundled);
+      const project = join(dir, "project");
+      mkdirSync(project, { recursive: true });
+      const result = runCli(
+        ["roles", "direct", "--role", "code-reviewer", "--host", "dsh"],
+        { cwd: project, env: { HOME: join(dir, "home"), DSH_BUNDLED_SKILL_DIR: bundled } },
+      );
+      const data = cliEnvelope(result, "ok", "roles.direct.ok").data as { roleId: string };
+      expect(data.roleId).toBe("code-reviewer");
     });
   });
 

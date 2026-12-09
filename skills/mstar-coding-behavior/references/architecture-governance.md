@@ -71,3 +71,5 @@ A candidate whose behaviour baseline cannot be established is not a round stop: 
 ## Progress carriers
 
 Do not invent a new ledger. A batch is a normal plan row: the main plan carries the batch list and status, `{ADR_DIR}` carries each accepted structural decision (`mstar-doc-corpus/references/adr.md`), the issue store is the optimisation pool, and the branch/worktree rules for each batch are `mstar-branch-worktree`. When the round runs under an iteration, batch plans are its business plans and its normal close applies.
+
+**Direct stop path:** a direct writable unit cannot capture candidates: when a migration or decision needs issue capture, keep the candidate and its evidence, stop that item, and return a capture handoff (batch, caller/path, reason, proposed issue text) to the caller/lead; lead capture is unchanged.

@@ -142,6 +142,60 @@ function activeGraphLifecycleBranches(graph: ExecutionState): ActiveLifecycleBra
  * walk-up behavior is unchanged.
  */
 function absolute(cwd: string, input: string): string { return resolveCliPath(input, cwd); }
+
+function corpusAt(root: string): { rolesDir: string; skillsRoot: string } | undefined {
+  const rolesDir = path.join(root, "mstar-roles");
+  return existsSync(path.join(rolesDir, "SKILL.md")) ? { rolesDir, skillsRoot: root } : undefined;
+}
+
+/** Checkout convenience: the repository's own `skills/`, then the documented
+ * home installs. Used only when no host is named.
+ * see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md */
+function checkoutCorpusRoot(cwd: string): { rolesDir: string; skillsRoot: string } | undefined {
+  return (
+    corpusAt(path.join(cwd, "skills")) ??
+    corpusAt(path.join(homedir(), ".cursor/plugins/local/morning-star-harness/skills")) ??
+    corpusAt(path.join(homedir(), ".gemini/config/plugins/morning-star-harness/skills"))
+  );
+}
+
+/** Concrete installed corpus for a named host. Host layouts are the plugin
+ * manager's documented install destinations or the host's bundled-skill
+ * environment variable; a symbolic skill root is never treated as a path.
+ * see packages/cli/src/adapters/omp.ts */
+function installedCorpusRoot(host: string, cwd: string): { rolesDir: string; skillsRoot: string } | undefined {
+  const home = homedir();
+  const dataHome = process.env["XDG_DATA_HOME"];
+  switch (host) {
+    case "omp":
+      return (
+        corpusAt(path.join(cwd, ".omp/plugins/node_modules/@mstar-harness/omp/skills")) ??
+        corpusAt(
+          path.join(
+            dataHome === undefined || dataHome === "" ? path.join(home, ".omp/plugins") : path.join(dataHome, "omp/plugins"),
+            "node_modules/@mstar-harness/omp/skills",
+          ),
+        )
+      );
+    case "opencode":
+      return corpusAt(path.join(cwd, "node_modules/@mstar-harness/opencode/harness-skills"));
+    case "dsh": {
+      const bundled = process.env["DSH_BUNDLED_SKILL_DIR"];
+      return (
+        (bundled === undefined || bundled === "" ? undefined : corpusAt(bundled)) ??
+        corpusAt(path.join(cwd, "node_modules/@mstar-harness/dsh/harness-skills"))
+      );
+    }
+    case "cursor":
+      return corpusAt(path.join(home, ".cursor/plugins/local/morning-star-harness/skills"));
+    case "agy":
+      return corpusAt(path.join(home, ".gemini/config/plugins/morning-star-harness/skills"));
+    case "codex":
+      return corpusAt(path.join(cwd, "skills"));
+    default:
+      return undefined;
+  }
+}
 /** see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — Physical path when the target exists, lexical `resolve` otherwise — a caller may name a directory that is not created yet, and a symlinked or `./`-spelled equal path must compare equal. */
 function canonicalPath(target: string): string {
   try { return realpathSync(target); } catch { return path.resolve(target); }
@@ -1438,30 +1492,21 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           const candidate = path.join(skillsRoot, "mstar-roles");
           if (existsSync(candidate)) rolesDir = candidate;
         } else {
-          const localSkills = path.join(context.cwd, "skills");
-          const localRoles = path.join(localSkills, "mstar-roles");
-          if (existsSync(localRoles)) {
-            rolesDir = localRoles;
-            skillsRoot = localSkills;
-          } else {
-            for (const installed of [
-              path.join(homedir(), ".cursor/plugins/local/morning-star-harness/skills/mstar-roles"),
-              path.join(homedir(), ".gemini/config/plugins/morning-star-harness/skills/mstar-roles"),
-            ]) {
-              if (!existsSync(installed)) continue;
-              rolesDir = installed;
-              skillsRoot = path.dirname(installed);
-              break;
-            }
+          const found = input.host === undefined ? checkoutCorpusRoot(context.cwd) : installedCorpusRoot(input.host, context.cwd);
+          if (found !== undefined) {
+            rolesDir = found.rolesDir;
+            skillsRoot = found.skillsRoot;
           }
         }
         if (rolesDir === undefined || skillsRoot === undefined) {
           return refusal(
             id,
             "roles.direct.corpus.unresolved",
-            "no role corpus was found from the invocation directory, and no installed skill root resolved it",
+            input.host === undefined
+              ? "no role corpus was found from the invocation directory, and no installed skill root resolved it"
+              : `no installed role corpus was found for host "${input.host}"`,
             undefined,
-            "Run `mstar host skill-root --host <id> --skill mstar-roles`, then pass `--roles-dir <returned root>` and `--skills-dir <its parent>`.",
+            "Run mstar roles direct with --roles-dir <absolute mstar-roles root> --skills-dir <its parent>, or install the host plugin so its bundled skills resolve.",
           );
         }
         const preset = (input.preset ?? "direct") as PresetDecision;

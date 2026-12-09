@@ -61,3 +61,7 @@ The equivalent already ships — the ratchet fails an unclassified comment on an
 - Rewording or reflowing a comment until it passes the gate while the false, stale or excusing content stays; that converts a finding into a survivor.
 - Touching another repository's comment policy, or the vocabulary and shapes `comments.md` owns; this pass consumes both.
 - Changing the gate thresholds or the ratchet's range.
+
+## Direct stop path
+
+A direct writable unit cannot capture issues: when an Excuse, Decision Record or other mandatory preservation needs capture, stop that item before any deletion, keep the comment and its evidence, and return a capture handoff (path:line, reason, proposed issue text) to the caller/lead. Lead capture is unchanged (`mstar-project-governance` § Issue capture).
