@@ -3,14 +3,14 @@
  * validation and the direct loader operations.
  *
  * Spec sources:
- * - `docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md`
+ * - `docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md`
  *   (load classes, declarations, fail-closed closure, delegation default).
  * - `skills/mstar-roles/SKILL.md` (canonical role ids and family parameters —
  *   every fixture derives its ids from the inventory, never a literal list).
  * - `skills/mstar-harness-core/references/entry-contract.md` (direct Mode /
  *   escalation boundary).
  *
- * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md
+ * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md
  */
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -55,7 +55,7 @@ function canonicalReference(roleId: string): string {
 /** Fixture corpus: one role reference plus one skill carrying a shared
  * chapter, enough to exercise path/chapter resolution without touching the
  * shipped corpus.
- * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+ * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
 function withFixture(dir: (paths: { rolesDir: string; skillsRoot: string }) => void): void {
   const root = mkdtempSync(join(tmpdir(), "mstar-role-packs-"));
   try {

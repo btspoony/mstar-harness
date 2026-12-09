@@ -6,7 +6,7 @@
  * `skills/mstar-roles/references/`, not a projection of the declaration
  * table; the shipped corpus supplies the targets and chapters.
  *
- * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md
+ * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md
  */
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";

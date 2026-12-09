@@ -1,6 +1,6 @@
 # ADR: Host agent shells carry only a direct role binding
 
-Status: implemented — every canonical leaf shell and its host projections carry the one-line binding, and the dispatched loader contract is in place.
+Status: implemented — canonical and generated leaf shells carry the one-line binding and semantic parity is verified; live-host behavior is not.
 Date: 2026-12-09
 Scope: root agent definitions, Codex, OpenCode and Antigravity agent definitions, and host asset generation.
 
@@ -42,7 +42,7 @@ A shell's permission map is a host control, not a capability grant. Denying task
 
 ### Primary versus subagent profiles
 
-PM remains a lead profile and is not bound through `drt`. The pure communication entry `orche` owns its separate profile. Leaf roles, including those invoked directly by a user, use the one-line direct binding.
+PM remains a lead profile and is not bound through `drt`. A distinct communication entry `orche` is reserved/proposed as its own profile, not a shipped role binding in this decision. Leaf roles, including those invoked directly by a user, use the one-line direct binding.
 
 Where a host has no custom primary-agent overlay, direct use loads the `drt` skill and supplies the role binding in the request. No extra host-specific prompt is required.
 
@@ -58,10 +58,12 @@ Where a host has no custom primary-agent overlay, direct use loads the `drt` ski
 
 - Every leaf shell uses the one-line binding and only host-required metadata; no canonical or generated shell restates Boot, role loading, host detection, Completion Report or role NEVER rules.
 - Explicit shell identity overrides request-shaped inference. A dispatched seat consumes the structured `mstar roles direct --assignment <file>` result for role, preset, method and report path; file-backed QC and L2 reviews write the supplied absolute report file, while an explicit no-plan conversation-only QC returns its report in conversation with no report path.
-- PM and `orche` keep distinct entry identities and are not routed through a leaf binding. Lifecycle, Done, merge authorization and delivery stay with the lead.
-- Every existing role id remains discoverable on every supported host, and canonical-to-generated checks compare role id, binding, mode and permissions without hand-edited generated copies.
+- PM keeps the lead entry and is not routed through a leaf binding. A distinct `orche` communication entry is reserved/proposed, not shipped here, and is not routed through a leaf binding. Lifecycle, Done, merge authorization and delivery stay with the lead.
+- Canonical and generated surfaces declare every existing role id; semantic-parity checks compare role id, binding, mode and permissions without hand-edited generated copies. Host discovery is covered by isolated loader and installed-layout fixtures, not live hosts.
 - Shell bytes and full startup closure are measured and reported separately.
-- **Hosts may treat the short shell as insufficient instruction.** Installation and startup regressions exercise each host's actual resolution path; equivalence is not assumed.
+- **Hosts may treat the short shell as insufficient instruction.** Isolated loader and installed-layout fixtures cover each documented resolution path; live-host execution and model compliance were not verified.
 - **Role identity may leak into metadata semantics.** Validation compares the binding with the canonical role inventory and refuses unknown or mismatched ids.
 - **Permission behavior differs by host.** Host permission configuration stays where supported, and the identity-level anti-recursion rule remains the portable boundary.
-- **One-line shells can hide a dependency on former boilerplate.** Behavioral scenarios run against the loader, not against source-text assertions alone.
+- **One-line shells can hide a dependency on former boilerplate.** Behavioral scenarios run against the loader, not against source-text assertions alone; they are isolated decision observations, not live-host proof.
+
+Live-host execution, real account/tool behavior and general model compliance were not verified. The evidence here is canonical/generated semantic parity plus isolated loader and installed-layout fixtures.

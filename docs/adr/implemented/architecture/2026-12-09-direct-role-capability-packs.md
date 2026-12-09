@@ -1,6 +1,6 @@
 # ADR: Direct role startup loads identity and task-selected capabilities
 
-Status: implemented — the capability-pack loader, thin direct entry, role declarations and host shells are shipped and validated.
+Status: implemented — the reviewed capability-pack loader/closure and isolated decision observations establish this direct-startup decision; live-host and general model behavior remain unverified.
 Date: 2026-12-09
 Scope: direct entry startup, role identity loading, capability selection and lifecycle escalation.
 
@@ -66,15 +66,16 @@ Every shipped role and every host shell uses this loader; no alternate legacy lo
 
 ## Consequences
 
-The project is committed to the identity/capability/lifecycle boundary as the direct-startup contract, with the capability declaration as the machine-checkable authority for selected targets and chapters. The following guarantees hold and are covered by closure or behavioral regressions:
+The project is committed to the identity/capability/lifecycle boundary as the direct-startup contract, with the capability declaration as the machine-checkable authority for selected targets and chapters.
 
-- A direct session with an explicit role loads only that role's identity and the capabilities selected for its current task.
-- An unbound direct request still resolves a valid View from its request shape.
+The reviewed loader and closure tests establish these selection and authority rules for the shipped corpus:
+
+- An explicit role selects only that role's identity and the capabilities selected for its current task; an unbound request still resolves a valid View from its request shape.
 - Role capabilities, chapter selections and triggers are machine-checkable; undeclared or cyclic loads fail closed.
-- Direct Mode, Authority, Exit, anti-recursion and escalation semantics remain unchanged.
-- Lifecycle, Done and delivery-chain work cannot be performed by a direct role and names the lead route when requested.
-- Every shipped role and host shell uses the new loader; no legacy unconditional startup path remains.
-- Startup closure and behavioral regressions demonstrate reduced loading without losing role-specific constraints.
+- Direct Mode, Authority, Exit, anti-recursion and escalation semantics remain unchanged; lifecycle, Done and delivery-chain work cannot be performed by a direct role and names the lead route when requested.
+- Every shipped role and host shell uses this loader; no legacy unconditional startup path remains.
+
+Isolated decision observations sample bounded-unit behavior: identity and permissions were explicit, and lifecycle escalation was refused in those scenarios. They are decision-point observations, not execution proof, and they do not establish that every constraint was behaviorally exercised. Live-host execution, general model compliance and token efficacy remain unverified; closure measurements show reduced loaded bytes, not proven token savings.
 
 Risks and how each is borne:
 
@@ -82,4 +83,4 @@ Risks and how each is borne:
 - **A machine-readable declaration can drift from prose identity.** Validation compares declarations with canonical role references and rejects unknown targets; review remains responsible for semantic completeness.
 - **Chapter-level selection may be too coarse for some skills.** Only sections with materially different role consumers are split; skills that are already narrow receive no new abstraction.
 - **Direct sessions may over-escalate to recover a missing local rule.** Refusal text names the missing input or lead prerequisite, and regression cases cover ordinary bounded work that remains direct.
-- **Token savings may be overstated by counting files alone.** Loaded bytes and observed usage are reported separately; a smaller closure is not equated with proven token efficacy.
+- **Token savings may be overstated by counting files alone.** Loaded bytes and observed usage are reported separately; a smaller closure is not equated with proven token efficacy, and no token-saving claim is made.

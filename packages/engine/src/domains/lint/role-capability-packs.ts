@@ -3,7 +3,7 @@
  * and the direct loader operations for role capability selection.
  *
  * Contract sources (this module implements their deterministic rules):
- * - `docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md`
+ * - `docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md`
  *   (three load classes, declaration fields, fail-closed closure, delegation
  *   forbidden by default).
  * - `skills/mstar-harness-core/references/entry-contract.md` (direct Mode /
@@ -11,7 +11,7 @@
  * - `skills/mstar-roles/SKILL.md` (canonical role ids and family parameters \u2014
  *   every role id here derives from `role-inventory.ts`).
  *
- * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md
+ * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md
  */
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, normalize, resolve } from "node:path";
@@ -108,7 +108,7 @@ const INVENTORY_FIX = `use one of: ${CANONICAL_ROLE_IDS.join(", ")}`;
 const ROLE_ID_SET = new Set(CANONICAL_ROLE_IDS);
 /** Canonical reference file per role — the identity-owned target every role
  * package must declare and every closure must load.
- * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+ * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
 const ROLE_REFERENCE: Record<string, string> = Object.fromEntries(
   ROLE_MAPPING.map((row) => [row.agentId, row.reference]),
 );
@@ -125,7 +125,7 @@ function refuse(code: string, message: string, fix: string): Refusal {
 /** One selected or supplied closure entry, compared by the fields selection
  * emits. A duplicate declaration cannot produce the same key twice
  * (`roles.capability.duplicate`), so a set comparison is exact.
- * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+ * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
 function selectionKey(row: SelectedCapability): string {
   return `${row.role_id}\u0000${row.load_class}\u0000${row.target}\u0000${row.chapter ?? ""}`;
 }
@@ -133,7 +133,7 @@ function selectionKey(row: SelectedCapability): string {
 /** Observable request or Assignment fact behind each capability trigger, and
  * the token a caller passes in `TaskFacts.triggers`. Under `none` optional
  * topic-skill rows drop while a triggered role-owned method stays selected.
- * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+ * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
 export const CAPABILITY_TRIGGER_FACTS: Readonly<Record<string, string>> = {
   standard: "Assignment `Skill presets` is `standard` (implied by the standard preset decision; no token is required)",
   "repo-write": "the unit writes tracked repository files",
@@ -168,7 +168,7 @@ type TaskCapability = { target: string; trigger: string; chapter?: string };
 
 /** Unconditional lifecycle and role-hub startup targets: a direct unit never
  * loads these, whatever their trigger. `standard` keeps them for lead use.
- * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+ * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
 export const DIRECT_STARTUP_EXCLUSIONS: Readonly<Record<string, true>> = {
   "mstar-harness-core": true,
   "mstar-roles": true,
@@ -180,7 +180,7 @@ export const DIRECT_STARTUP_EXCLUSIONS: Readonly<Record<string, true>> = {
  * always needs the audit method, and a first dispatch is a route boundary.
  * Selection expands these before matching, so callers pass only the
  * directly applicable token.
- * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+ * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
 export const TRIGGER_IMPLICATIONS: Readonly<Record<string, readonly string[]>> = {
   "pr-review": ["review-audit"],
   dispatch: ["route"],
@@ -190,11 +190,11 @@ const OPTIONAL_LEAF = "references/_shared/leaf-optional-contracts.md";
 
 /** Observable request-kind facts for an unbound direct request: one token names
  * the work kind, the role it binds and the capability facts it implies.
- * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+ * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
 /** Published preset-selection semantics shared by the engine selector and the
  * skill-only capability asset. `standard` is lead/PM only: direct consumers
  * refuse it instead of selecting its closure.
- * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+ * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
 /** Human-readable versions of the same semantics, published with the asset. */
 export const CAPABILITY_PRESET_DESCRIPTIONS = {
   direct: "identity-owned and triggered task-selected targets; lifecycle startup targets excluded",
@@ -332,7 +332,7 @@ const QC_OWNED = [
 ] as const;
 
 /** Role-owned references that load with the identity under every preset.
- * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+ * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
 const ROLE_OWNED_IDENTITY: Record<string, readonly string[]> = {
   "project-manager": ["mstar-harness-core"],
   "qc-specialist": [...QC_OWNED],
@@ -372,7 +372,7 @@ const QC_CAPABILITIES: readonly TaskCapability[] = [
 
 /** Per-role task-selected capabilities. Under `none` the rows targeting
  * optional topic skills drop; role-owned methods still require their trigger.
- * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+ * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
 const TASK_CAPABILITIES: Record<string, readonly TaskCapability[]> = {
   "project-manager": [
     { target: "mstar-dispatch-gates", trigger: "route" },
@@ -484,7 +484,7 @@ const TASK_CAPABILITIES: Record<string, readonly TaskCapability[]> = {
 /** Canonical declarations for every shipped role: identity and escalation
  * rows, the shared-leaf split, role-owned references and task-selected
  * capabilities with observable triggers.
- * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+ * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
 export const ROLE_CAPABILITY_DECLARATIONS: readonly CapabilityDeclaration[] = [
   ...ROLE_MAPPING.map(
     ({ agentId, reference }): CapabilityDeclaration => ({
@@ -549,7 +549,7 @@ export const ROLE_CAPABILITY_DECLARATIONS: readonly CapabilityDeclaration[] = [
 /** Target resolution is path-based on purpose: a validator may read the
  * corpus, while model startup only needs the inventory data. `missingRoot`
  * names the corpus root the target needs but the caller did not supply.
- * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+ * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
 function resolveTarget(
   target: string,
   options: DeclarationValidationOptions,
@@ -571,7 +571,7 @@ type TargetRead = { ok: true; text: string } | { ok: false; reason: "missing" | 
 
 /** A target is loadable only as a readable regular file; a symlink resolving
  * to one is fine, a directory or an unreadable file is not.
- * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+ * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
 function readTargetFile(file: string): TargetRead {
   try {
     if (!statSync(file).isFile()) return { ok: false, reason: "unreadable" };
@@ -588,7 +588,7 @@ function hasChapter(text: string, chapter: string): boolean {
   for (const line of text.split(/\r?\n/)) {
     const run = line.match(/^\s*(`{3,}|~{3,})(.*)$/);
     if (fence !== null) {
-      // Only the same marker, at least as long, with no info string closes it; see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md
+      // Only the same marker, at least as long, with no info string closes it; see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md
       if (run !== null && run[1][0] === fence.marker && run[1].length >= fence.length && run[2].trim() === "") {
         fence = null;
       }
@@ -645,7 +645,7 @@ function cycleViolation(declarations: readonly CapabilityDeclaration[]): Validat
 
 /** Structural rules — checkable from the declaration data and the canonical
  * inventory alone, with no corpus read.
- * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+ * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
 function structuralViolations(declarations: readonly CapabilityDeclaration[]): ValidationResult[] {
   const violations: ValidationResult[] = [];
   const seen = new Set<string>();
@@ -789,7 +789,7 @@ function structuralViolations(declarations: readonly CapabilityDeclaration[]): V
 /** Corpus rules — target existence and chapter headings. A root a target
  * needs but the caller did not supply yields an incomplete refusal, never a
  * silent pass.
- * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+ * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
 function corpusViolations(
   declarations: readonly CapabilityDeclaration[],
   options: DeclarationValidationOptions,
@@ -863,7 +863,7 @@ function corpusViolations(
 /** Selected-target checks for one closure: readable target documents and
  * declared chapters only, so an unrelated unselected declaration cannot fail
  * a direct lookup.
- * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+ * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
 function selectedTargetViolations(
   roleId: string,
   closure: readonly SelectedCapability[],
@@ -1040,7 +1040,7 @@ export function resolveRoleBinding(
  * `standard`) selects `direct`; the lead's standard baseline stays `standard`
  * and a direct unit refuses it. An unknown token refuses with the accepted
  * values.
- * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+ * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
 export function resolveAssignmentPreset(
   roleId: string,
   skillPresets: string | undefined,
@@ -1097,19 +1097,19 @@ function roleTaskSkills(roleId: string): ReadonlySet<string> {
 
 /** Existing paths are the same file when their real paths or dev/ino agree;
  * non-existing outputs fall back to the lexical checks at the call site.
- * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+ * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
 function filesystemIdentity(left: string, right: string): boolean {
   try {
     if (realpathSync(left) === realpathSync(right)) return true;
   } catch {
-    // non-existing output falls back to lexical checks; see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md
+    // non-existing output falls back to lexical checks; see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md
   }
   try {
     const a = statSync(left);
     const b = statSync(right);
     if (a.dev === b.dev && a.ino === b.ino) return true;
   } catch {
-    // non-existing output falls back to lexical checks; see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md
+    // non-existing output falls back to lexical checks; see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md
   }
   return false;
 }
@@ -1120,7 +1120,7 @@ function filesystemIdentity(left: string, right: string): boolean {
  * evidence and report paths; a named skill list intersects the role's
  * declared task capabilities. Unknown or contradictory fields refuse with a
  * named recovery.
- * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+ * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
 export function resolveAssignmentDispatch(
   fields: AssignmentDispatchInput,
 ): { ok: true; dispatch: AssignmentDispatch } | Refusal {
@@ -1405,7 +1405,7 @@ export function resolveAssignmentDispatch(
 
 /** The model-readable asset contract: every field below is compared by the
  * full validation gate, so a stale nonempty asset cannot pass.
- * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+ * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
 export const CAPABILITY_ASSET_METADATA = {
   schemaVersion: 1,
   source: "packages/engine/src/domains/lint/role-capability-packs.ts",
@@ -1428,7 +1428,7 @@ const ASSET_FIELDS = Object.keys(CAPABILITY_ASSET_METADATA) as Array<keyof typeo
 
 /** Plain-object semantic equality: object key order is irrelevant, array
  * order and primitive types are significant.
- * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+ * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
 function semanticEqual(left: unknown, right: unknown): boolean {
   if (left === right) return true;
   if (Array.isArray(left) || Array.isArray(right)) {
