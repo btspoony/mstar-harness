@@ -1,8 +1,8 @@
-# ADR: Zero-ceremony intent kernel and task-pack skills
+# ADR: Zero-ceremony intent kernel with risk-tiered execution and capability tools
 
-Status: proposed — navigation and one `/amazing-wish` task-pack slice are implemented; domain extraction, risk-tiered gates, tool-profile changes and the ≥80% token gate remain unproven
+Status: proposed — navigation and one `/amazing-wish` task-pack slice are implemented; domain extraction, risk-tiered execution/review, tool admission, resource signals and the ≥80% token gate remain unproven
 Date: 2026-12-06
-Scope: engine, commands, CLI/MCP adapters, runtime skills, and host tool profiles
+Scope: engine, commands, CLI/MCP adapters, runtime skills and roles, host tool profiles, and agent resource/run outcomes
 
 ## Problem
 
@@ -16,7 +16,9 @@ Morning Star's original goals remain valid: a complete workflow, accurate proces
 
 The result is a repeated loop: a command refuses, the agent reads a skill or help surface, re-derives parameters, retries, and often refuses again. The workflow is not missing rules; it is using model context as a runtime navigation and coordination layer.
 
-This proposal builds on `docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md`. That record owns the four self-navigation rules, now delivered and specified in `docs/specs/architecture/agent-navigation.md`. This record owns the surrounding module boundaries, skill-loading model, risk-tiered gates, and token-efficiency target. It does not supersede the earlier record.
+This proposal builds on `docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md`. That record owns the four self-navigation rules, now delivered and specified in `docs/specs/architecture/agent-navigation.md`. This record owns the surrounding module boundaries, skill-loading model, risk-tiered execution and review policy, capability-tool admission, resource signals, and token-efficiency target. It does not supersede the earlier record. The experiment and adoption protocol is owned by `docs/adr/proposed/testing/2026-12-10-model-calibrated-harness-maintenance.md`.
+
+The implemented bounded-review and PM Acceptance records remain current until this proposal is implemented. The implementing change must update their mandatory per-task L2 and fixed tri-review rules in place while preserving seat budgets, truncated-coverage semantics, and PM-owned acceptance. No proposed record carries a live `Supersedes:` claim before that promotion.
 
 ## Proposal
 
@@ -54,7 +56,7 @@ Direct entries are standalone. They do not load the lifecycle core, role hub, or
 
 Command grammar remains owned by command definitions; state-machine rules remain owned by the engine. Skills link to those owners instead of restating them.
 
-### 4. Tier gates by real risk
+### 4. Tier execution, review, and resources by real risk
 
 Gates protect read, reversible local writes, and destructive or privileged operations differently:
 
@@ -62,15 +64,51 @@ Gates protect read, reversible local writes, and destructive or privileged opera
 - Reversible local writes use schema validation, transactions, and audit records.
 - Destructive, unauthorized, publishing, and merging operations retain explicit gates.
 
-Every gate records an owner, trigger, protected risk, recovery path, and test. A gate whose recovery is "read a skill" or "find out why" is a defect. No new hard refusal ships without an executable recovery.
+Completion and review follow the same risk boundary:
 
-### 5. Bound tool discovery and output
+The current baseline is one L2 review per completed SDD task and one three-seat plan QC wave after all tasks and their L2 reviews complete, not a three-seat wave per task. The proposal removes fixed seat requirements and moves independent review toward the integrated deliverable; it does not claim that per-task tri-review exists today.
 
-Preserve the existing MCP family fold. Runtime host profiles expose only high-frequency tools; maintenance, migration, and store-level capabilities are enabled on demand. Results default to identifiers, counts, state, and `next[]`; complete details require a follow-up read. Tool selection must not require loading every command schema.
+- A task meets its acceptance criteria through the smallest discriminating checks. Generic double-check or re-verify instructions without a named failure or criterion are removal candidates.
+- Independent review defaults to the integrated deliverable. Task-level review remains available for a substantial interface handoff, an expensive downstream decision, or a protected risk.
+- Plan QC uses one reviewer by default. Additional lenses are selected for named risks such as concurrency, authorization, data migration, public API compatibility, or a large cross-domain change; three seats are not the definition of SDD.
+- Re-review covers the finding and fix delta, not unchanged scope. A full three-seat wave requires a stated reason.
+- Security, permission, destructive-action, and compliance controls remain independent controls; they are not collapsed into final quality review or removed as verification rituals.
+- PM Acceptance remains the sole completion gate. It checks declared scope and evidence, including what a reviewer did not cover, rather than treating seat count as assurance.
+- An explicitly declared repository review policy remains an override with an owner and reason.
+
+Delegation follows context boundaries rather than standing roles:
+
+- The active agent performs a bounded unit directly when the needed facts are already in context, isolation is unnecessary, and no independent control must review it.
+- Delegate for a genuinely separate context, parallel work, fresh inspection, or narrower permissions. Partition by owned information and interface boundaries, not organization-chart roles.
+- Prefer one agent with task-selected skills when splitting would only move the same context between specialists. A child receives the smallest complete handoff and returns a result the lead can consume without replaying the repository.
+- PM-only dispatch, anti-recursion, worktree isolation, ownership, and acceptance authority remain governance boundaries. Direct execution is permitted only where the active role's policy and host permissions allow it; it is not an authorization expansion.
+
+Resource settings are measured per-model configuration, not universal constants:
+
+- Every run-ending limit names its owner, protected purpose, measurement source, observable outcome, and recovery operation. A limit with no recovery path is a defect.
+- Long-running leads and children receive elapsed time from one run start; time-budgeted work also receives remaining time. A presence-only `task_budget` is a capacity declaration, not a fabricated token counter.
+- Review caps stop expansion and preserve the earned verdict with truncated coverage. A run that reaches a turn, time, spend, or output cap is `capped`; a process timeout is `timed_out`. Neither is counted as a normal success or an ordinary quality failure.
+- Capped work retains completed units, current position, unfinished scope, and earned evidence so resume does not replay completed work. If a host cannot resume, the result says so.
+- Resource signals use host-supported append-only mechanisms. Limit values change only with target-model evidence or because the target platform rejects them.
+
+Every gate or retained intermediate stage records an owner, trigger, protected risk, recovery path, and test. A gate whose recovery is "read a skill" or "find out why" is a defect. No new hard refusal ships without an executable recovery.
+
+### 5. Prefer general capability tools and bound discovery/output
+
+Use the most general tool that safely expresses the action. Keep a narrow tool when it enforces a permission boundary, preserves a durable host protocol, or has measured evidence that specialization improves the task.
+
+- Shell, file, database, and other host-provided general primitives are the default for open-ended work. A workflow does not predeclare every sequence the agent may need.
+- One capability has one primary interface. A second interface must serve a distinct permission boundary, UI, protocol, or measured use case, not merely offer an alternative spelling or fixed route through the same operation.
+- Preserve the existing MCP family fold. Fold stateful harness operations by domain capability, not by creating one tool per command verb. Command definitions remain the grammar and state-machine owners.
+- A narrow wrapper stays when it checks authorization, protects destructive effects, maintains a cross-host durable protocol, or makes a fragile operation safe. Its description names the boundary it enforces.
+- Tool descriptions state behavior, applicability, parameter semantics, result shape, failures, and exclusions. Worked protocols and generic behavioral steering move to skills.
+- Results default to identifiers, counts, state, and `next[]` or another retrieval handle. Large results are paged or stored with an explicit truncation marker; silent truncation is not completeness.
+- Runtime host profiles expose high-frequency tools; maintenance, migration, store-level, and other rare capabilities load on demand where supported. Critical permission and destructive-effect constraints remain visible before the action they govern.
+- Every new single-purpose tool names the general primitive it complements and the boundary, protocol, or measured gain that justifies specialization. Generality never expands permissions.
 
 ### 6. Measure total work before claiming success
 
-The primary metric is total input plus output tokens per successful task, with cached input reported separately. The measurement pipeline now supports attributable per-turn aggregation and same-configuration comparison, as specified in `docs/specs/tooling/skill-eval-measurement.md`. The ≥80% `/amazing-wish` reduction and the `baseline / 10` target remain unproven until a real same-configuration run establishes them. Static bytes and file counts are leading indicators, not substitutes for model usage.
+The primary metric is total input plus output tokens per successful task, with cached input reported separately. The measurement pipeline now supports attributable per-turn aggregation and same-configuration comparison, as specified in `docs/specs/tooling/skill-eval-measurement.md`. The ≥80% `/amazing-wish` reduction and the `baseline / 10` target remain unproven until a real same-configuration run establishes them. Static bytes and file counts are leading indicators, not substitutes for model usage. Review, delegation, tool, and resource changes follow the model-calibrated maintenance ADR; each finding is measured separately against the current implemented baseline.
 
 ## Alternatives considered
 
@@ -78,6 +116,9 @@ The primary metric is total input plus output tokens per successful task, with c
 - **Harden the monolith and slim the Boot chain without splitting domains.** This is the lowest-risk first step and can remove some diagnosis loops. It is not the lead because the 41-module cycle and root-barrel coupling remain, making the 10× target structurally unlikely.
 - **Compile one workflow specification into engine, CLI, MCP, skills, and tests.** This would eliminate drift between prose and executable contracts, but the compiler, generated diffs, host differences, and migration path become a second complex system. Rejected as the lead; reconsider after the intent kernel is stable.
 - **Rewrite every skill and engine module in one change.** This maximizes theoretical consistency but makes regressions impossible to isolate and forces simultaneous changes across authority, transport, and prompt surfaces. Rejected in favor of measured vertical slices.
+- **Keep mandatory per-task L2 review, fixed tri-review, and standing specialist stages.** Preserves predictable routing but pays for intermediate review and cold-start handoffs before the integrated result exists. Rejected as the universal default; declared review policies and protected controls remain overrides.
+- **Keep resource limits hidden and treat every cap as a generic failure.** Avoids prompt changes but prevents pacing and conflates recoverable resource stops with wrong results. Rejected in favor of visible, measured, resumable limits.
+- **Expose one tool per workflow action or only raw general primitives.** The former fixes the solution space and multiplies schemas; the latter loses host-aware authorization and durable protocols. Rejected in favor of general primitives plus boundary-justified narrow tools.
 
 ## Acceptance criteria
 
@@ -89,6 +130,11 @@ The primary metric is total input plus output tokens per successful task, with c
 - Engine domain packages have no import cycles or cross-domain imports, and each domain builds and tests independently.
 - **Delivered for `/amazing-wish`:** a direct task closure stays within four files and 12 KB and no longer loads the former 11-file chain. This static result does not establish the token target.
 - **Delivered:** the earlier self-navigation ADR is promoted after its four rules and executable-recovery criteria held.
+- Review selection follows declared risk and handoff criteria rather than requiring per-task L2 plus three plan-QC seats solely because execution is SDD. Protected controls and PM Acceptance remain enforced.
+- Direct, parallel, review, and protected-risk scenarios show why work stayed in the lead or moved to a child; every removed specialist permission or control has a surviving owner.
+- Each enforced run-ending limit exposes truthful outcome and recovery state; capped or timed-out units do not count as verified passes, and resume skips verified completed units.
+- Specialized tools name the boundary, protocol, or measured gain that justifies them; descriptions match behavior and bounded results disclose truncation and retrieval handles.
+- Before/after evidence covers success, protected-risk failures, review/sub-agent calls, repeated reads, cap outcomes, total usage, and latency on comparable model/host configurations.
 
 ## Risks
 
@@ -98,3 +144,15 @@ The primary metric is total input plus output tokens per successful task, with c
 - **Task packs can hide necessary constraints.** Critical permission and destructive-effect rules stay in the task card before the action they govern; only variant detail moves behind references.
 - **Host tool profiles may not be uniformly supported.** Adapters that cannot filter tools keep the folded surface and bounded outputs; they do not invent a new discovery mechanism.
 - **Token reduction can be gamed by shifting work to the user or hiding failures.** Success rate, refusal count, retry count, wrong-state writes, and operator comprehension are guardrails alongside token usage.
+- **Fewer reviewers or mandatory specialists can miss a blind spot or omit a handoff fact.** Use risk-selected independent lenses, protected controls, compact handoffs, and failure cases that each removed stage originally caught.
+- **Direct execution can overreach authority.** Keep destructive, privileged, publishing, and merging boundaries in code; a role's capability declaration and host policy determine what may run directly.
+- **Visible budgets can cause early stopping, and resume can duplicate side effects.** Size budgets from observed demand, record capped outcomes honestly, and resume only verified completed units with operation identity.
+- **General tools can expose actions a narrow tool deliberately prevented.** Keep authorization and destructive-effect checks enforced, and retain narrow adapters where a host protocol cannot be preserved by a general primitive.
+- **One model's cleanup can regress another.** Keep evidence model- and host-specific, inspect failing transcripts, and restore the smallest effective structure after a real regression.
+
+## References
+
+- [Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/) — verification, delegation, tools, and resource signals.
+- [Claude API prompt-audit guide](https://github.com/anthropics/skills/blob/main/skills/claude-api/shared/prompt-audit.md) — dated prompt patterns and keep list.
+- [Claude API harness-audit guide](https://github.com/anthropics/skills/blob/main/skills/claude-api/shared/harness-audit.md) — harness components and experiment protocol.
+- `docs/adr/proposed/testing/2026-12-10-model-calibrated-harness-maintenance.md` — adoption and re-evaluation policy.
