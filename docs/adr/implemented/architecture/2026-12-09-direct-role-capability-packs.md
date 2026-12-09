@@ -54,7 +54,7 @@ The declaration is encoded as the shipped machine-readable capability asset (`sk
 
 The direct contract still owns Mode, Authority, Exit and escalation semantics. Role packages cannot override them. The loader fails closed when a role declaration contradicts the direct contract.
 
-Every shipped role and every host shell uses this loader; no alternate legacy loader preserves the old unconditional startup path. Existing role ids remain stable. Shared leaf boundaries are split into always-loaded identity invariants and task-selected optional material rather than copied into each role.
+Every shipped leaf/direct route uses this loader; the OpenCode PM lead Boot is explicitly outside this direct-startup decision. No alternate legacy loader preserves the old unconditional direct startup path. Existing role ids remain stable. Shared leaf boundaries are split into always-loaded identity invariants and task-selected optional material rather than copied into each role.
 
 ## Alternatives considered
 
@@ -73,7 +73,7 @@ The reviewed loader and closure tests establish these selection and authority ru
 - An explicit role selects only that role's identity and the capabilities selected for its current task; an unbound request still resolves a valid View from its request shape.
 - Role capabilities, chapter selections and triggers are machine-checkable; undeclared or cyclic loads fail closed.
 - Direct Mode, Authority, Exit, anti-recursion and escalation semantics remain unchanged; lifecycle, Done and delivery-chain work cannot be performed by a direct role and names the lead route when requested.
-- Every shipped role and host shell uses this loader; no legacy unconditional startup path remains.
+- Every shipped leaf/direct route uses this loader, while the OpenCode PM lead Boot is excluded as a separate lead profile; no legacy unconditional direct/leaf startup path remains.
 
 Isolated decision observations sample bounded-unit behavior: identity and permissions were explicit, and lifecycle escalation was refused in those scenarios. They are decision-point observations, not execution proof, and they do not establish that every constraint was behaviorally exercised. Live-host execution, general model compliance and token efficacy remain unverified; closure measurements show reduced loaded bytes, not proven token savings.
 
