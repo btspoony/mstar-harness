@@ -20,9 +20,9 @@ tags:
 
 ## Context
 
-`packages/commands` type-checks its sources with `tsc`, and its imports of `@mstar-harness/engine` resolve through the workspace link to `packages/engine`'s published entry points — that is, to the **ignored** `packages/engine/dist` declarations, not to `packages/engine/src`. `packages/cli` builds the commands package as its first build step.
+`packages/commands` type-checks its sources with `tsc`, and its imports of `@mstar-harness/engine` resolve through the workspace link to `packages/engine`'s published entry points — that is, to the **ignored** `packages/engine/dist` declarations, not to `packages/engine/src`.
 
-So a checkout with current sources but an older `packages/engine/dist` failed inside `packages/cli`'s build with errors in files the CLI build does not own:
+Before this pattern was applied, `packages/cli` ran the commands build as its first build step and never built the engine itself. So a checkout with current sources but an older `packages/engine/dist` failed inside `packages/cli`'s build with errors in files the CLI build does not own:
 
 ```text
 src/families/coordination-checks.impl.ts(3,10): error TS2305: Module '"@mstar-harness/engine/lint"' has no exported member 'lintIterationCompass'.

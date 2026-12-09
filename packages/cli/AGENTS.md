@@ -17,7 +17,7 @@ This `packages/cli` directory hosts the standalone `@mstar-harness/cli` package 
 ## Commands
 
 - `bun run dev` -> run CLI from source.
-- `bun run build` -> build `packages/engine` declarations, then `packages/commands`, then bundle the distributable CLI entry. The engine step is part of this command: it typechecks against `packages/engine/dist`, so a stale ignored engine build otherwise fails as missing-export errors.
+- `bun run build` -> build `packages/engine` declarations, then `packages/commands`, then bundle the distributable CLI entry. The engine step is part of this command: the engine build deletes and rebuilds `packages/engine/dist`, and the commands build type-checks against those declarations, so a stale ignored engine build otherwise fails there as missing-export errors.
 - `bun run check` -> quick help command smoke check.
 
 ## Tests
