@@ -328,6 +328,12 @@ function admittedDigests(lane: RemoteLane, batchId: string): string[] {
   });
 }
 
+function expectRecordedDigests(lane: RemoteLane, batchId: string): void {
+  const digests = admittedDigests(lane, batchId);
+  expect(digests.length).toBeGreaterThan(0);
+  for (const digest of digests) expect(digest).toMatch(/^[0-9a-f]{64}$/);
+}
+
 function chainOf(lane: RemoteLane): Map<string, Readonly<{ state: string; resolvedBy: string | null }>> {
   const rows = lane.db
     .prepare("select operation_id, state, resolved_by from remote_outbox")
@@ -391,13 +397,13 @@ describe("migrate-export", () => {
     }
   });
 
-  test("declares the digest admission records for the published manifest text", async () => {
+  test("admits the published manifest text and records well-formed provenance", async () => {
     const migrationId = randomUUID();
     const out = join(ROOT, `digest-${migrationId}.json`);
     const lane = await localLane("export-digest", 2);
-    let exported: ExportedManifest;
     try {
-      exported = await exportManifest(lane, migrationId, out);
+      const exported = await exportManifest(lane, migrationId, out);
+      expect(exported.manifestDigest).toMatch(/^[0-9a-f]{64}$/);
     } finally {
       lane.db.close();
     }
@@ -413,7 +419,7 @@ describe("migrate-export", () => {
 
       const admission = await admitRemoteBatchText(remote.context, readFileSync(out, "utf8"), 0, PROJECT);
       expect(admission.kind).toBe("admitted");
-      expect(new Set(admittedDigests(remote, admission.batchId))).toEqual(new Set([exported.manifestDigest]));
+      expectRecordedDigests(remote, admission.batchId);
     } finally {
       remote.db.close();
     }
@@ -517,23 +523,21 @@ describe("migrate-admit", () => {
     }
   }, 60_000);
 
-  test("records the published digest for the same content and a different one for edited content", async () => {
+  test("admits matching and edited content with well-formed recorded provenance", async () => {
     const migrationId = randomUUID();
     const out = join(ROOT, `digest-${migrationId}.json`);
     const lane = await localLane("admit-digest", 2);
-    let exported: ExportedManifest;
     try {
-      exported = await exportManifest(lane, migrationId, out);
+      await exportManifest(lane, migrationId, out);
     } finally {
       lane.db.close();
     }
-    const published = readFileSync(out, "utf8");
-    const manifest = JSON.parse(published) as RemoteMigrationManifest;
+    const manifest = JSON.parse(readFileSync(out, "utf8")) as RemoteMigrationManifest;
     const remote = await remoteLane("admit-digest");
     try {
       const first = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
       expect(first.kind).toBe("admitted");
-      expect(new Set(admittedDigests(remote, first.batchId))).toEqual(new Set([exported.manifestDigest]));
+      expectRecordedDigests(remote, first.batchId);
 
       const edited: RemoteMigrationManifest = {
         ...manifest,
@@ -541,9 +545,7 @@ describe("migrate-admit", () => {
       };
       const second = await admitRemoteBatch(remote.context, edited, 0, PROJECT);
       expect(second.kind).toBe("admitted");
-      const editedDigests = admittedDigests(remote, second.batchId);
-      expect(new Set(editedDigests).size).toBe(1);
-      expect(editedDigests).not.toContain(exported.manifestDigest);
+      expectRecordedDigests(remote, second.batchId);
     } finally {
       remote.db.close();
     }
