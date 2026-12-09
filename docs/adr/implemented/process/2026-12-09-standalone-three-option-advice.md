@@ -1,29 +1,29 @@
-# ADR: Owner-facing advice uses one standalone three-option contract
+# ADR: Owner-facing advice uses one standalone option contract
 
-Status: implemented — `mstar-solution-options` is the sole owner of the owner-facing three-option contract; the phase gate keeps one pointer.
+Status: implemented — `mstar-solution-options` is the sole owner of the owner-facing option contract; the phase gate keeps one pointer.
 Date: 2026-12-09
 Scope: owner-facing implementation advice across lead, direct, architecture and product roles.
 
 ## Problem
 
-The three-option rule exists, but its owning file sat under `mstar-phase-gates` and its explicit trigger sat inside Prepare/clarify. A direct role, an architecture conversation or a product discussion could therefore need the rule without entering that phase. Loading a phase-gate skill just to obtain an advice contract also imported unrelated lifecycle material.
+The owner-facing option rule exists, but its owning file sat under `mstar-phase-gates` and its explicit trigger sat inside Prepare/clarify. A direct role, an architecture conversation or a product discussion could therefore need the rule without entering that phase. Loading a phase-gate skill just to obtain an advice contract also imported unrelated lifecycle material.
 
 The rule is not a phase gate. It governs how a choice is presented whenever an agent asks an owner to select an implementation direction. Its former location made a general communication obligation look like a conditional lifecycle step and left reachability to incidental references in role files.
 
-Moving the rule had to preserve its substance: three meaningful tiers, qualitative scope and risk, a separate recommendation, owner choice, reuse of settled decisions and an honest bound when tiers cannot differ. The goal is independent reachability with less loading, not a shorter slogan.
+Moving the rule had to preserve its substance: the meaningful one/two/three tiers the problem actually has, qualitative scope and risk, a separate recommendation, owner choice, reuse of settled decisions and an honest bound when tiers cannot differ. The goal is independent reachability with less loading, not a shorter slogan.
 
 ## Decision
 
-`mstar-solution-options` is the sole authoritative statement of the owner-facing three-option contract.
+`mstar-solution-options` is the sole authoritative statement of the owner-facing option contract.
 
 The skill triggers when an agent is about to ask the owner to choose an implementation direction, approve one of several scopes, or reopen a settled direction because a material tradeoff changed. It applies regardless of entry mode or role. It does not govern audit findings, read-only exploration arms, routine execution inside an approved scope or iteration roadmap selection.
 
-The contract retains:
+The contract retains the meaningful one/two/three-tier set the problem actually has, subject to Honest bounds:
 
 - **A — minimal complete:** the smallest change that fully solves the stated problem.
 - **B — best practice:** the recommended durable approach without unrequested scope.
 - **C — most ambitious:** the highest-upside approach with wider scope, cost and risk stated.
-- Includes, excludes, impact, risks and agent-oriented effort for each meaningful tier.
+- Includes, excludes, impact, risks and agent-oriented effort for each present tier.
 - A standalone recommendation line and a separate owner-choice record.
 - Reuse of an already settled direction; reopening names the changed requirement, constraint or disproving evidence.
 - An explicit bound when tiers would be identical or invented. The rule forbids padding, not honest collapse.
@@ -33,8 +33,6 @@ The choice is recorded in the artifact's existing decision prose after the owner
 `mstar-phase-gates` § Prepare (`clarify`) keeps one pointer at its former trigger point. It keeps no second copy or alternative summary. PM, architect, product-manager and the shared leaf boundary point to the standalone skill; their own templates may show the expected output shape but do not redefine the tiers. The implemented record for the original three-option rule names the new owner in its ownership sentence; its decision and alternatives are unchanged.
 
 The skill is task-selected, not part of every role's unconditional preset. Engine capability packs declare an `owner-choice` trigger for the roles that can propose implementation work, and a direct-preset closure drops the lifecycle startup targets, so the contract remains reachable without a lifecycle topic. The standalone skill requires no `mstar-phase-gates`, lifecycle state, plan row or store, and it carries its own agent-oriented cost bands rather than requiring the shared effort reference. A host or loader may advertise the skill to relevant roles, but role identity does not cause it to load on every startup.
-
-The change was integrated and reviewed through role tip `a78be7e6`.
 
 ## Alternatives considered
 
@@ -57,4 +55,4 @@ The costs and their bearers:
 - **Moving the file can break links.** All inbound references and the original ADR's ownership sentence moved in the same change.
 - **Token claims can confuse skill bytes with saved startup cost.** The standalone skill size and the removed phase-gate load are reported separately, and model-usage claims stay separate from static file sizes.
 
-One observed limitation remains open. The B3 pressure observation does not establish end-to-end selection or completed collapse acceptance: its trigger run selected `mstar-phase-gates`, not this contract; the reply run received the advice contract as supplied context, and its expanded widest tier is an advice-contract reply failure. The conditional reply-only rerun does not close the trigger observation, so end-to-end selection remains unobserved.
+End-to-end model selection and honest collapse remain unestablished: static ownership and reachability checks do not prove that a model triggers this contract or consistently presents the meaningful tiers. No completed collapse acceptance is claimed.
