@@ -18,7 +18,7 @@ The recommendation is written in its own line and never merged with the selectio
 
 A settled direction is reused; it re-opens only on a materially new tradeoff (changed requirement, new constraint, or evidence the settled tier cannot carry the work), and the re-opening names which one changed. Where the tiers cannot differ meaningfully, the proposal says so and states the real bound instead of inventing scope to fill a tier. Minimality continues to govern implementation inside the selected tier.
 
-`mstar-phase-gates/references/solution-options.md` is the only statement of this rule. `mstar-phase-gates` § Prepare (`clarify`) triggers it; `project-manager` reads it before presenting, `architect` and `product-manager` templates carry its shape, the shared leaf boundary points at it, and `mstar-coding-behavior` records where its minimality rule stops. Audit findings, `wish` exploration arms and iteration direction candidates keep their own formats: they report or explore, they do not propose a build to be selected.
+`mstar-solution-options` is the only statement of this rule, loaded on the advice action it names rather than through a phase gate. `mstar-phase-gates` § Prepare (`clarify`) points at it; `project-manager` reads it before presenting, `architect` and `product-manager` templates carry its shape, the shared leaf boundary points at it, and `mstar-coding-behavior` records where its minimality rule stops. Audit findings, `wish` exploration arms and iteration direction candidates keep their own formats: they report or explore, they do not propose a build to be selected.
 
 ## Alternatives considered
 
