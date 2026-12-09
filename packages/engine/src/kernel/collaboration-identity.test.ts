@@ -16,8 +16,10 @@ import {
   initializeCollaborationStore,
   openCollaborationStore,
   readCollaborationBinding,
+  withCollaborationWrite,
 } from "./collaboration-store.js";
 import { parseMstarc } from "./mstarc.js";
+import { ensureCollaborationAuthority } from "../application/store-activation.js";
 
 const ROOT = realpathSync(mkdtempSync(join(tmpdir(), "mstar-collab-identity-")));
 const HOME = join(ROOT, "home");
@@ -742,7 +744,7 @@ describe("remote selector resolution", () => {
     expect(refusal(() => resolveAt(remoteRepo(origin.bare, "local"))).code).toBe("collaboration.stale-binding");
   });
 
-  test("an origin-backed local or mirror lane continues only after a live lookup confirms absence", () => {
+  test("an origin-backed local or mirror lane keeps its declared authority when the origin cannot be asked", () => {
     const origin = makeSelectorOrigin();
     for (const mode of ["local", "mirror"] as const) {
       const location = resolveAt(remoteRepo(origin.bare, mode));
@@ -750,10 +752,55 @@ describe("remote selector resolution", () => {
       expect("selection" in location).toBe(false);
     }
 
-    const unreachable = refusal(() =>
-      resolveAt(makeRepo("ssh://git@127.0.0.1:1/acme/widgets.git", "[collaboration]\nmode=local\n", false)),
+    for (const mode of ["local", "mirror"] as const) {
+      const unreachable = resolveAt(
+        makeRepo("ssh://git@127.0.0.1:1/acme/widgets.git", `[collaboration]\nmode=${mode}\n`, false),
+      );
+      expect(unreachable.mode).toBe(mode);
+      expect("selection" in unreachable).toBe(false);
+    }
+
+    const remote = refusal(() =>
+      resolveAt(makeRepo("ssh://git@127.0.0.1:1/acme/widgets.git", "[collaboration]\nmode=remote\n", false)),
     );
-    expect(unreachable.code).toBe("remote.selector-unavailable");
+    expect(remote.code).toBe("remote.selector-unavailable");
+  });
+
+  test("a local or mirror lane with an unreachable origin commits a collaboration-backed write", async () => {
+    for (const mode of ["local", "mirror"] as const) {
+      const repo = makeRepo(`ssh://git@127.0.0.1:1/acme/widgets-${mode}.git`, `[collaboration]\nmode=${mode}\n`, false);
+      expect((await ensureCollaborationAuthority(contextAt(repo))).state).toBe("active");
+      expect(await withCollaborationWrite(contextAt(repo), () => "committed")).toBe("committed");
+    }
+  });
+
+  test("an origin that cannot be asked never turns a seen selector into a fresh absence", () => {
+    for (const mode of ["local", "mirror"] as const) {
+      const origin = makeSelectorOrigin();
+      const commit = origin.publish(selectorPayload({ mode, projects: [], generation: 3 }));
+      const repo = remoteRepo(origin.bare, mode);
+      expect(resolveAt(repo).selection?.commit).toBe(commit);
+      rmSync(origin.bare, { recursive: true, force: true });
+      const gone = refusal(() => resolveAt(repo));
+      expect(gone.code).toBe("collaboration.stale-binding");
+      expect(gone.message).toContain(commit);
+      expect(gone.message).toContain("could not be asked");
+
+      const fence = refusal(() =>
+        assertSelectionUnchanged(contextAt(repo), collaborationLocationOfRepoKey(CANONICAL_REPO_KEY, mode)),
+      );
+      expect(fence.code).toBe("collaboration.stale-binding");
+      expect(fence.message).toContain(commit);
+    }
+
+    const boundOrigin = makeSelectorOrigin();
+    const bound = remoteRepo(boundOrigin.bare, "local");
+    writeRemoteBinding(bound, "c".repeat(40), 2);
+    rmSync(boundOrigin.bare, { recursive: true, force: true });
+    const boundGone = refusal(() => resolveAt(bound));
+    expect(boundGone.code).toBe("collaboration.stale-binding");
+    expect(boundGone.message).toContain("recorded remote binding");
+    expect(boundGone.message).not.toContain("keeps the observation");
   });
 
   test("a selector deleted after this checkout observed it is never a fresh absence", () => {
