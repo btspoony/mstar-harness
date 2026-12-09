@@ -16,7 +16,7 @@ Moving the rule had to preserve its substance: the meaningful one/two/three tier
 
 `mstar-solution-options` is the sole authoritative statement of the owner-facing option contract.
 
-The skill triggers when an agent is about to ask the owner to choose an implementation direction, approve one of several scopes, or reopen a settled direction because a material tradeoff changed. It applies regardless of entry mode or role. It does not govern audit findings, read-only exploration arms, routine execution inside an approved scope or iteration roadmap selection.
+The skill triggers when an agent is preparing or presenting owner-facing implementation advice — a single implementation recommendation or a choice between scopes — or is reopening a settled direction because a material tradeoff changed. It applies regardless of entry mode or role. It does not govern audit findings, read-only exploration arms, routine execution inside an approved scope or iteration roadmap selection.
 
 The contract retains the meaningful one/two/three-tier set the problem actually has, subject to Honest bounds:
 
@@ -24,7 +24,7 @@ The contract retains the meaningful one/two/three-tier set the problem actually 
 - **B — best practice:** the recommended durable approach without unrequested scope.
 - **C — most ambitious:** the highest-upside approach with wider scope, cost and risk stated.
 - Includes, excludes, impact, risks and agent-oriented effort for each present tier.
-- A standalone recommendation line and a separate owner-choice record.
+- A standalone recommendation line and a separate owner-choice record — written `Owner choice: N/A — no alternatives; recommendation is not authorization` when only one tier exists.
 - Reuse of an already settled direction; reopening names the changed requirement, constraint or disproving evidence.
 - An explicit bound when tiers would be identical or invented. The rule forbids padding, not honest collapse.
 
@@ -32,7 +32,7 @@ The choice is recorded in the artifact's existing decision prose after the owner
 
 `mstar-phase-gates` § Prepare (`clarify`) keeps one pointer at its former trigger point. It keeps no second copy or alternative summary. PM, architect, product-manager and the shared leaf boundary point to the standalone skill; their own templates may show the expected output shape but do not redefine the tiers. The implemented record for the original three-option rule names the new owner in its ownership sentence; its decision and alternatives are unchanged.
 
-The skill is task-selected, not part of every role's unconditional preset. Engine capability packs declare an `owner-choice` trigger for the roles that can propose implementation work, and a direct-preset closure drops the lifecycle startup targets, so the contract remains reachable without a lifecycle topic. The standalone skill requires no `mstar-phase-gates`, lifecycle state, plan row or store, and it carries its own agent-oriented cost bands rather than requiring the shared effort reference. A host or loader may advertise the skill to relevant roles, but role identity does not cause it to load on every startup.
+The skill is task-selected, not part of every role's unconditional preset. The selector declarations for roles that can propose implementation work carry an `owner-choice` trigger, so the contract is reachable without a lifecycle topic once a loader consumes them. The standalone skill requires no `mstar-phase-gates`, lifecycle state, plan row or store, and it carries its own agent-oriented cost bands rather than requiring the shared effort reference. Role identity does not cause it to load on every startup.
 
 ## Alternatives considered
 
@@ -44,7 +44,7 @@ The skill is task-selected, not part of every role's unconditional preset. Engin
 
 ## Consequences
 
-One canonical file now owns the contract. The phase gate keeps only a pointer, the former phase-gate copy and its skill-budget entry are retired, and inbound role references follow the standalone path. Every implementation-proposing role can select the skill from the `owner-choice` capability fact without loading phase gates; direct units do not load the lifecycle core. The engine capability declarations and `validation:drift` enforce those declarations.
+One canonical file now owns the contract. The phase gate keeps only a pointer, the former phase-gate copy and its skill-budget entry are retired, and inbound role references follow the standalone path. What this layer delivers is that ownership and reachability: the skill, its role and phase-gate pointers, and the selector declarations that name an `owner-choice` trigger. No drift check and no direct-unit loader consumes those declarations here, so nothing is enforced at runtime yet; the enforcement that selects the closure belongs to the next startup-contract layer.
 
 Later changes must keep the retained semantics — meaningful tiers, recommendation separation, settled-direction reuse, material reopening and honest collapse. A change that drops one of them needs its own decision record. The choice stays a record in existing prose, never a new section, store object or approval state.
 
