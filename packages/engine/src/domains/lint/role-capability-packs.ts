@@ -1071,6 +1071,29 @@ export const CAPABILITY_ASSET_METADATA = {
 
 const ASSET_FIELDS = Object.keys(CAPABILITY_ASSET_METADATA) as Array<keyof typeof CAPABILITY_ASSET_METADATA>;
 
+/** Plain-object semantic equality: object key order is irrelevant, array
+ * order and primitive types are significant.
+ * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+function semanticEqual(left: unknown, right: unknown): boolean {
+  if (left === right) return true;
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
+    return left.every((value, index) => semanticEqual(value, right[index]));
+  }
+  if (typeof left !== "object" || left === null || typeof right !== "object" || right === null) return false;
+  const leftKeys = Object.keys(left as Record<string, unknown>);
+  const rightKeys = Object.keys(right as Record<string, unknown>);
+  if (leftKeys.length !== rightKeys.length) return false;
+  return leftKeys.every(
+    (key) =>
+      Object.hasOwn(right as Record<string, unknown>, key) &&
+      semanticEqual(
+        (left as Record<string, unknown>)[key],
+        (right as Record<string, unknown>)[key],
+      ),
+  );
+}
+
 /** Validate a parsed capability asset: metadata and declarations must equal
  * the engine inventory, and the declarations must resolve against the corpus. */
 export function validateCapabilityAsset(
@@ -1092,12 +1115,12 @@ export function validateCapabilityAsset(
   }
   const record = asset as Record<string, unknown>;
   const violations: ValidationResult[] = [];
-  const actual = JSON.stringify({
+  const actual = {
     ...Object.fromEntries(ASSET_FIELDS.map((field) => [field, record[field]])),
     declarations: record["declarations"],
-  });
-  const expected = JSON.stringify({ ...CAPABILITY_ASSET_METADATA, declarations: ROLE_CAPABILITY_DECLARATIONS });
-  if (actual !== expected) {
+  };
+  const expected = { ...CAPABILITY_ASSET_METADATA, declarations: ROLE_CAPABILITY_DECLARATIONS };
+  if (!semanticEqual(actual, expected)) {
     violations.push(
       violation(
         "high",
@@ -1131,6 +1154,13 @@ export function selectCapabilityClosure(
   presetDecision: PresetDecision = "standard",
   declarations: readonly CapabilityDeclaration[] = ROLE_CAPABILITY_DECLARATIONS,
 ): CapabilitySelection {
+  if (!Object.hasOwn(CAPABILITY_PRESET_RULES, presetDecision)) {
+    return refuse(
+      "roles.direct.preset.unknown",
+      `preset "${String(presetDecision)}" is not a capability preset decision`,
+      'use the direct or none preset for a direct unit; standard is lead/PM only',
+    );
+  }
   if (!ROLE_ID_SET.has(roleId)) {
     return refuse(
       "roles.capability.role.unknown",

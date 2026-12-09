@@ -28,6 +28,7 @@ import {
   resolveRoleBinding,
   runBoundedUnit,
   selectCapabilityClosure,
+  validateCapabilityAsset,
   validateCapabilityDeclarations,
   validateClosure,
   type BoundedUnitRequest,
@@ -172,6 +173,25 @@ describe("canonical inventory and declarations", () => {
     expect(asset.presetRules).toEqual(CAPABILITY_PRESET_RULES);
     expect(asset.roleOwnedPrefix).toBe(ROLE_OWNED_PREFIX);
     expect(asset.triggerImplications).toEqual(TRIGGER_IMPLICATIONS);
+  });
+
+  test("asset comparison ignores object key order but keeps array order", () => {
+    const asset = JSON.parse(
+      readFileSync(join(ROLES_DIR, "references", "capability-declarations.json"), "utf8"),
+    ) as Record<string, unknown> & {
+      declarations: unknown[];
+      triggerImplications: Record<string, unknown>;
+    };
+    const reordered = {
+      ...asset,
+      triggerImplications: Object.fromEntries(Object.entries(asset.triggerImplications).reverse()),
+    };
+    expect(refusalCodes(validateCapabilityAsset(reordered, { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT }))).toEqual([]);
+
+    const reorderedArray = { ...asset, declarations: [...asset.declarations].reverse() };
+    expect(
+      refusalCodes(validateCapabilityAsset(reorderedArray, { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT })),
+    ).toContain("roles.capability.asset.stale");
   });
 
   test("inherited names are not accepted as trigger or request-kind facts", () => {
@@ -1189,14 +1209,28 @@ describe("runBoundedUnit", () => {
 
   test("unknown, misspelled and inherited presets refuse before any rule lookup", () => {
     for (const preset of ["toString", "constructor", "standerd", ""]) {
-      const result = runBoundedUnit(
-        "code-reviewer",
-        [identityEntry],
-        { mode: "read-only", taskFacts: {}, presetDecision: preset as "direct" },
-        { declarations: declaredFixture() },
-      );
-      expect(result.ok).toBe(false);
-      if (!result.ok) expect(result.refusal.code).toBe("roles.direct.preset.unknown");
+      let selected: ReturnType<typeof selectCapabilityClosure> | undefined;
+      expect(() => {
+        selected = selectCapabilityClosure("code-reviewer", {}, preset as "direct");
+      }).not.toThrow();
+      expect(selected?.ok).toBe(false);
+      if (selected !== undefined && !selected.ok) {
+        expect(selected.refusal.code).toBe("roles.direct.preset.unknown");
+      }
+
+      let bounded: ReturnType<typeof runBoundedUnit> | undefined;
+      expect(() => {
+        bounded = runBoundedUnit(
+          "code-reviewer",
+          [identityEntry],
+          { mode: "read-only", taskFacts: {}, presetDecision: preset as "direct" },
+          { declarations: declaredFixture() },
+        );
+      }).not.toThrow();
+      expect(bounded?.ok).toBe(false);
+      if (bounded !== undefined && !bounded.ok) {
+        expect(bounded.refusal.code).toBe("roles.direct.preset.unknown");
+      }
     }
   });
 
