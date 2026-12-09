@@ -27,7 +27,7 @@ Every solution set starts from one problem statement and offers three tiers, all
 - **B — best practice**: the recommended durable approach built from established patterns, without scope the problem does not yet need.
 - **C — most ambitious**: the highest-upside option, with its wider scope, cost and risk stated rather than implied.
 
-Each tier names what it **includes**, what it **excludes**, its **impact** (behavior, contracts, consumers, migration), its **risks** and how each would be borne, and its **implementation cost** as the agent-oriented effort band of `mstar-conventions/references/effort-estimation.md`. A field that genuinely does not apply is written `N/A — <one-line reason>`, the same rule the architect applies to inapplicable sections (`mstar-roles/references/architect.md`).
+Each tier names what it **includes**, what it **excludes**, its **impact** (behavior, contracts, consumers, migration), its **risks** and how each would be borne, and its **implementation cost** as an agent-oriented size `XS|S|M|L|XL` with a standard agent-session band: `XS`/`S` = 1 session, `M` = 1–3, `L` = 3–8 (split the work), `XL` = spike first — a session is one coherent agent run closing a task's files and verification gate; cost is never human or calendar time, FTE, person-days, meetings or review waiting, and an unsettled spec or external dependency is `blocked`/`spike required`. A field that genuinely does not apply is written `N/A — <one-line reason>`, the same rule the architect applies to inapplicable sections (`mstar-roles/references/architect.md`).
 
 ### Recommendation and choice
 
@@ -56,5 +56,5 @@ When the tiers cannot differ meaningfully, say so and state the real bound inste
 
 ## References
 
-- When a tier's implementation cost must use this harness's effort bands → `mstar-conventions/references/effort-estimation.md`.
+- Optional background only when it is already loaded for another reason: the shared effort-estimation reference (`mstar-conventions/references/effort-estimation.md`); it is never required to fill a cost field — the inline bands above are complete.
 - When an inapplicable tier field, or the recorded `Owner Choice` line, must be written in the architect's shape → `mstar-roles/references/architect.md`.

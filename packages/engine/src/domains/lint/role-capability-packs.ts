@@ -311,6 +311,7 @@ const TASK_CAPABILITIES: Record<string, readonly TaskCapability[]> = {
     { target: "mstar-use-cli", trigger: "cli" },
     { target: "references/qc-specialist/reviewer-checklist.md", chapter: "High-risk ops", trigger: "high-risk" },
     { target: "mstar-e2e", trigger: "e2e" },
+    { target: "mstar-solution-options", trigger: "owner-choice" },
   ],
   "writing-specialist": [
     ...CORE_STANDARD,
