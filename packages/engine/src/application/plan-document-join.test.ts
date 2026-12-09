@@ -7,7 +7,7 @@
  * input names the real one; without a pin only an unambiguous id may answer, and
  * a shared file name is never proof.
  *
- * Run with `bun test packages/engine/src/plan-document-join.test.ts`.
+ * Run with `bun test packages/engine/src/application/plan-document-join.test.ts`.
  */
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";

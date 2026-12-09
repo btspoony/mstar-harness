@@ -7,7 +7,7 @@
  * itself must stay read-only, and a dedicated case asserts that fact from the
  * filesystem rather than from a returned value.
  *
- * Run with `bun test packages/engine/src/store-migrate.test.ts --test-name-pattern 'preview|mapping'`.
+ * Run with `bun test packages/engine/src/application/store-migrate.test.ts --test-name-pattern 'preview|mapping'`.
  */
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import * as nodeOs from "node:os";

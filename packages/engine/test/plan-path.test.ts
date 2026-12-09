@@ -1,7 +1,7 @@
 /**
  * Registered plan-path resolver — contract §4 of
  * `{SPECS_DIR}/prerequisite-identity-path-contract.md` (one plan-path
- * contract), enforced against `packages/engine/src/plan-path.ts`.
+ * contract), enforced against `packages/engine/src/domains/workflow/plan-path.ts`.
  *
  * Every fixture is a temporary harness root: no live `.mstar` state is read or
  * written. Cases cover both accepted input forms (canonical absolute /

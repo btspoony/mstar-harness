@@ -1,7 +1,7 @@
 /**
  * issue-sync.test.ts — transitions, replay, transaction atomicity and read-path
  * proof for the sync ledger state machine.
- * Run with `bun test packages/engine/src/issue-sync.test.ts`.
+ * Run with `bun test packages/engine/src/domains/issue/issue-sync.test.ts`.
  */
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";

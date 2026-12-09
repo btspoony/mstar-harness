@@ -16,12 +16,12 @@
  * - Findings cleanup modes (zero-residual vs allow-residual): § Findings
  * cleanup modes. Issue-governance cutover G2a moved `findingsCleanupGate` off
  * the register onto the issue store (open issues linked to the plan), so its
- * cases live in `src/issue-cutover.test.ts`; this file keeps the register
+ * cases live in `src/application/issue-cutover.test.ts`; this file keeps the register
  * VALIDATOR. The legacy register-walking rollup (`techDebtRollup`) is deleted
  * (plan QC fix wave FW-5) — the register authority is retired and the findings
  * rollup computes from the issue store (`readIssueRollup`, CLI-side).
  * - `ValidationResult`/`GateResult` shapes + severity machine SSOT:
- * `packages/engine/src/core.ts` (roadmap §8.5 C2/C4).
+ * `packages/engine/src/kernel/core.ts` (roadmap §8.5 C2/C4).
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";

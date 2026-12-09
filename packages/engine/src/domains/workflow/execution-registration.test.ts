@@ -1,7 +1,7 @@
 /**
  * execution-registration.test.ts — proof for the ACTIVE registration route
  * (primary spec §7). Run with
- * `bun test packages/engine/src/execution-registration.test.ts`.
+ * `bun test packages/engine/src/domains/workflow/execution-registration.test.ts`.
  *
  * Every case runs the REAL modules against a REAL `node:sqlite` store in a
  * per-test temporary control root: `commitExecutionRegistration` itself, the

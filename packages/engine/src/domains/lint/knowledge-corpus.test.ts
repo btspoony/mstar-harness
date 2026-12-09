@@ -8,7 +8,7 @@
  * instead of passing it with zero violations. The suite runs against real
  * temporary Git workspaces.
  *
- * Run with `bun test packages/engine/src/knowledge-corpus.test.ts`.
+ * Run with `bun test packages/engine/src/domains/lint/knowledge-corpus.test.ts`.
  */
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";

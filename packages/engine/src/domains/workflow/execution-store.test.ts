@@ -4,7 +4,7 @@
  * canonical tokens, create-only initialization, workflow creation with sealed
  * inputs, the authoritative read and the composite reservation ledger.
  *
- * Run with `bun test packages/engine/src/execution-store.test.ts`, or narrow it
+ * Run with `bun test packages/engine/src/domains/workflow/execution-store.test.ts`, or narrow it
  * with `--test-name-pattern 'execution-schema'` (base-schema refusals),
  * `--test-name-pattern 'execution-tokens|execution-initialize'` (canonical
  * tokens, transaction ownership, initialization) or

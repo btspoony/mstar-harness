@@ -3,7 +3,7 @@
  * reservation frame that composes them across the two authorities.
  *
  * Run with
- * `bun test packages/engine/src/issue-execution-atomicity.test.ts -t 'collaboration composite residual'`.
+ * `bun test packages/engine/src/application/issue-execution-atomicity.test.ts -t 'collaboration composite residual'`.
  *
  * The combined store is gone: issue rows live in the collaboration lane, plan
  * rows and operation receipts in the execution lane. The composer cases below

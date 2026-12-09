@@ -8,7 +8,7 @@
  * fixtures, so a lane without the table (empty row map) and a lane without the
  * row are the same contract: no identity.
  *
- * Run with `bun test packages/engine/src/remote-project-identity.test.ts`.
+ * Run with `bun test packages/engine/src/domains/collaboration/remote-project-identity.test.ts`.
  */
 import { describe, expect, test } from "bun:test";
 import { remoteObserveDocumentSchema } from "./remote-documents.js";

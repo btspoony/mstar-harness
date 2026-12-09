@@ -5,7 +5,7 @@
  * carries for S6).
  *
  * Run with
- * `bun test packages/engine/src/execution-consumers.test.ts --test-name-pattern 'execution-authority-read'`
+ * `bun test packages/engine/src/application/execution-consumers.test.ts --test-name-pattern 'execution-authority-read'`
  * (the retained-evidence proof is selected by `-t "retained evidence"`).
  *
  * Every case runs the REAL modules against a REAL `node:sqlite` store in a

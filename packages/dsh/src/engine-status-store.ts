@@ -11,7 +11,7 @@
  *
  * Every piece of state lives in the control-root `store.db` through the
  * engine's typed synchronous host-state domain operations
- * (`packages/engine/src/host-state-store.ts`): one transaction per operation,
+ * (`packages/engine/src/domains/workflow/host-state-store.ts`): one transaction per operation,
  * SQLite's own `BEGIN IMMEDIATE` serializing concurrent writers. There is no
  * plugin-owned file, no directory lock, and no shared read-modify-write
  * envelope:
