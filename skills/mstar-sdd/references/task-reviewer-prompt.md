@@ -6,7 +6,7 @@ One reviewer per task: spec compliance + code quality (`mstar-sdd`).
 Dispatch:
   Role: code-reviewer                 # L2 SDD task reviewer; NOT qc-specialist*
                                       # omp: agent = "code-reviewer" (when listed) or "reviewer"/"task" + C5b; Cursor: subagent_type = "generalPurpose" fallback → mstar-host C5
-  Name: <CamelCaseId>                 # omp/Cursor name
+  Name: <CamelCaseId>                 # omp/Cursor name; Assignment = materialized normalized file at an absolute path (`mstar roles direct --assignment <file>`); inline text is not a selector input
   Prompt body:
     <SUBAGENT-STOP> Skip PM orchestration. Read-only review.</SUBAGENT-STOP>
 
