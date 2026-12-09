@@ -55,4 +55,4 @@ The costs and their bearers:
 - **Moving the file can break links.** All inbound references and the original ADR's ownership sentence moved in the same change.
 - **Token claims can confuse skill bytes with saved startup cost.** The standalone skill size and the removed phase-gate load are reported separately, and model-usage claims stay separate from static file sizes.
 
-One observed limitation remains open. The B3 pressure observation does not establish end-to-end selection or completed collapse acceptance: its trigger run selected `mstar-phase-gates`, not this contract; the reply run received the advice contract as supplied context, and its expanded widest tier is an advice-contract reply failure. The conditional reply-only rerun does not close the trigger observation, so end-to-end selection remains unobserved.
+End-to-end model selection and honest collapse remain unestablished: static ownership and reachability checks do not prove that a model triggers this contract or consistently presents the meaningful tiers. No completed collapse acceptance is claimed.

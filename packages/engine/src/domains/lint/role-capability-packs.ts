@@ -127,7 +127,7 @@ function refuse(code: string, message: string, fix: string): Refusal {
  * (`roles.capability.duplicate`), so a set comparison is exact.
  * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
 function selectionKey(row: SelectedCapability): string {
-  return `${row.role_id}\u0000${row.load_class}\u0000${row.target}\u0000${row.chapter ?? ""}`;
+  return `${row.role_id}\u0000${row.load_class}\u0000${row.target}\u0000${typeof row.chapter === "string" ? row.chapter : ""}`;
 }
 
 /** Observable request or Assignment fact behind each capability trigger, and
@@ -707,7 +707,7 @@ function structuralViolations(declarations: readonly CapabilityDeclaration[]): V
         violation(
           "medium",
           "roles.capability.chapter.type",
-          `declaration for "${row.role_id}" has a non-string chapter "${String(row.chapter)}"`,
+          `declaration for "${row.role_id}" has a non-string chapter (${typeof row.chapter})`,
           "name the chapter heading as a string, or drop the chapter selector",
         ),
       );
@@ -752,7 +752,8 @@ function structuralViolations(declarations: readonly CapabilityDeclaration[]): V
         ),
       );
     }
-    if (row.load_class === "identity-owned" && row.target === ROLE_REFERENCE[row.role_id] && row.chapter !== undefined) {
+    const chapterIsString = typeof row.chapter === "string";
+    if (row.load_class === "identity-owned" && row.target === ROLE_REFERENCE[row.role_id] && chapterIsString) {
       violations.push(
         violation(
           "high",
@@ -763,18 +764,21 @@ function structuralViolations(declarations: readonly CapabilityDeclaration[]): V
       );
     }
 
-    const key = `${row.role_id}\u0000${row.target}\u0000${row.chapter ?? ""}`;
-    if (seen.has(key)) {
-      violations.push(
-        violation(
-          "medium",
-          "roles.capability.duplicate",
-          `declaration for "${row.role_id}" repeats target "${row.target}"${row.chapter ? ` chapter "${row.chapter}"` : ""}`,
-          "keep one declaration per role, target and chapter",
-        ),
-      );
+    if (row.chapter === undefined || chapterIsString) {
+      const chapterKey = chapterIsString ? row.chapter : "";
+      const key = `${row.role_id}\u0000${row.target}\u0000${chapterKey}`;
+      if (seen.has(key)) {
+        violations.push(
+          violation(
+            "medium",
+            "roles.capability.duplicate",
+            `declaration for "${row.role_id}" repeats target "${row.target}"${chapterIsString ? ` chapter "${row.chapter}"` : ""}`,
+            "keep one declaration per role, target and chapter",
+          ),
+        );
+      }
+      seen.add(key);
     }
-    seen.add(key);
 
     if (typeof row.target !== "string" || row.target.trim() === "") continue;
     if (!row.target.startsWith(ROLE_TARGET_PREFIX)) continue;
@@ -789,7 +793,7 @@ function structuralViolations(declarations: readonly CapabilityDeclaration[]): V
         ),
       );
     }
-    if (row.chapter !== undefined) {
+    if (chapterIsString) {
       violations.push(
         violation(
           "medium",
@@ -1645,6 +1649,20 @@ export function validateClosure(
     return { ok: false, violations };
   }
 
+  const malformedChapter = closure.find((item) => item.chapter !== undefined && typeof item.chapter !== "string");
+  if (malformedChapter !== undefined) {
+    return {
+      ok: false,
+      violations: [
+        violation(
+          "medium",
+          "roles.capability.chapter.type",
+          `closure for "${roleId}" presents a non-string chapter for "${malformedChapter.target}"`,
+          "name the chapter heading as a string, or omit the chapter selector",
+        ),
+      ],
+    };
+  }
   const declarations = options.declarations ?? ROLE_CAPABILITY_DECLARATIONS;
   violations.push(...structuralViolations(declarations));
 

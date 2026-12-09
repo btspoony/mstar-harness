@@ -679,7 +679,7 @@ describe("declaration schema", () => {
 
   test("a non-string chapter refuses structurally and never throws under corpus roots", () => {
     withFixture(({ rolesDir, skillsRoot }) => {
-      for (const chapter of [42, null]) {
+      for (const chapter of [42, null, { toString: null }]) {
         const declaration = {
           ...base,
           load_class: "task-selected",
@@ -695,6 +695,16 @@ describe("declaration schema", () => {
         expect(refusalCodes(rooted)).toContain("roles.capability.chapter.type");
         expect(rooted.ok).toBe(false);
       }
+
+      const asset = JSON.parse(
+        readFileSync(join(ROLES_DIR, "references", "capability-declarations.json"), "utf8"),
+      ) as { declarations: Array<Record<string, unknown>> };
+      const checklist = asset.declarations.find((row) => row["target"] === "references/qc-specialist/reviewer-checklist.md");
+      expect(checklist).toBeDefined();
+      if (checklist !== undefined) checklist["chapter"] = { toString: null };
+      const assetResult = validateCapabilityAsset(asset, { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT });
+      expect(refusalCodes(assetResult)).toContain("roles.capability.chapter.type");
+      expect(refusalCodes(assetResult)).not.toContain("roles.capability.asset.invalid");
 
       const valid = validateCapabilityDeclarations(
         [
@@ -1403,5 +1413,27 @@ describe("Assignment dispatch hardening", () => {
     const absent = selectCapabilityClosure("fullstack-dev", { skills: ["mstar-use-cli"] }, "direct");
     expect(absent.ok).toBe(true);
     if (absent.ok) expect(absent.closure.map((row) => row.target)).not.toContain("mstar-solution-options");
+  });
+});
+
+
+describe("closure chapter type", () => {
+  test("selected closure chapters must be strings before any lookup", () => {
+    for (const chapter of [null, 42, { toString: null }]) {
+      const malformed = { ...identityEntry, chapter } as unknown as SelectedCapability;
+      const declared = declaredFixture();
+      const checked = validateClosure("code-reviewer", [malformed], { declarations: declared });
+      expect(checked.ok).toBe(false);
+      expect(refusalCodes(checked)).toContain("roles.capability.chapter.type");
+
+      const unit = runBoundedUnit(
+        "code-reviewer",
+        [malformed],
+        { mode: "read-only", taskFacts: {}, presetDecision: "direct" },
+        { declarations: declared },
+      );
+      expect(unit.ok).toBe(false);
+      if (!unit.ok) expect(unit.refusal.code).toBe("roles.capability.chapter.type");
+    }
   });
 });
