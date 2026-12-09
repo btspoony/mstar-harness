@@ -1197,6 +1197,7 @@ export function resolveAssignmentDispatch(
   }
 
   const qcReportPath = text(fields.qcReportPath);
+  const conversationOnlyQc = fields.qcReportPath?.trim().toLowerCase() === "n/a";
   const reviewPackagePath = text(fields.reviewPackagePath);
   const reviewReportPath = text(fields.reviewReportPath);
   const qcSeat = QC_SEAT_IDS.has(binding.roleId);
@@ -1255,11 +1256,18 @@ export function resolveAssignmentDispatch(
   }
 
   if (qcSeat) {
-    if (qcReportPath === undefined && qcMode === undefined) {
+    if (executionMode === "sdd" && qcReportPath !== undefined && reviewPackagePath === undefined) {
+      return refuse(
+        "roles.assignment.qc.reviewPackage.missing",
+        `SDD QC seat "${binding.roleId}" has qc_report_path but no review_package_path diff input`,
+        "set review_package_path to the branch review diff, or use execution_mode inline for file-backed QC",
+      );
+    }
+    if (qcReportPath === undefined && !conversationOnlyQc) {
       return refuse(
         "roles.assignment.qcReport.missing",
-        `QC seat "${binding.roleId}" has neither qc_report_path nor an explicit conversation-only qc_mode`,
-        "set qc_report_path to the QC report file, or declare qc_mode single/full tri-review for conversation-only review",
+        `QC seat "${binding.roleId}" has no qc_report_path`,
+        "set qc_report_path to the QC report file, or N/A for explicit conversation-only review with no plan row",
       );
     }
     return {
