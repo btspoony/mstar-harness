@@ -66,6 +66,8 @@ Gates protect read, reversible local writes, and destructive or privileged opera
 
 Completion and review follow the same risk boundary:
 
+The current baseline is one L2 review per completed SDD task and one three-seat plan QC wave after all tasks and their L2 reviews complete, not a three-seat wave per task. The proposal removes fixed seat requirements and moves independent review toward the integrated deliverable; it does not claim that per-task tri-review exists today.
+
 - A task meets its acceptance criteria through the smallest discriminating checks. Generic double-check or re-verify instructions without a named failure or criterion are removal candidates.
 - Independent review defaults to the integrated deliverable. Task-level review remains available for a substantial interface handoff, an expensive downstream decision, or a protected risk.
 - Plan QC uses one reviewer by default. Additional lenses are selected for named risks such as concurrency, authorization, data migration, public API compatibility, or a large cross-domain change; three seats are not the definition of SDD.
