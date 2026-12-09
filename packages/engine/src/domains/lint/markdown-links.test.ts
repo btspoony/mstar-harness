@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
 import GithubSlugger from "github-slugger";
 import { checkMarkdownLinks, readTrackedMarkdown } from "./markdown-links.js";
+import { checkParagraphAnchoring } from "./markdown-wrap.js";
 
 function fixture(files: Record<string, string>): { root: string; tracked: Set<string>; close: () => void } {
   const root = mkdtempSync(join(tmpdir(), "markdown-links-"));
@@ -187,14 +188,20 @@ describe("markdown-links behavior groups", () => {
 
   test("markdown-links hands the text of every accepted source to a second pass", () => {
     // see packages/engine/src/domains/lint/markdown-links.ts checkMarkdownLinks — the
-    // wrap pass consumes this text, so the map must cover exactly the
-    // accepted sources, with the bytes that were parsed.
-    const repo = fixture({ "index.md": "# Title\n", "docs/extra.md": "# Other\n" });
+    // wrap pass consumes this text instead of reopening the file, so the map must
+    // cover exactly the accepted sources, with the bytes each parse read.
+    const wrapped = ["A wrapped paragraph", "continues on the next line."];
+    const repo = fixture({ "index.md": ["# Title", "", ...wrapped, ""].join("\n"), "docs/extra.md": "# Other\n" });
     try {
       const result = checkMarkdownLinks(repo.root, repo.tracked);
       expect([...result.sourceText.keys()]).toEqual(result.readSources);
-      expect([...result.sourceText.values()].every((text) => text.length > 0)).toBe(true);
       expect(result.readSources).toEqual(["docs/extra.md", "index.md"]);
+      // see packages/engine/src/domains/lint/markdown-wrap.ts checkParagraphAnchoring — the handed text decides, so a disk copy holding that paragraph on one line no longer reports it while a reopen reports nothing.
+      writeFileSync(join(repo.root, "index.md"), ["# Title", "", wrapped.join(" "), ""].join("\n"));
+      expect(checkParagraphAnchoring(repo.root, result.readSources, result.sourceText).violations).toEqual([
+        { file: "index.md", startLine: 3, endLine: 4 },
+      ]);
+      expect(checkParagraphAnchoring(repo.root, result.readSources).violations).toEqual([]);
     } finally { repo.close(); }
   });
 });
