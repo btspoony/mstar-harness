@@ -328,22 +328,24 @@ describe("dispatched review context", () => {
       : { roleId: executeAs };
   }
 
-  test("an Assignment's Skill presets maps to the selector decision", () => {
+  const EXACT_LEAF_CLOSURES = {
+    none: ["references/_shared/leaf-executor-core.md", "references/fullstack-dev-shared.md"],
+    direct: [
+      "references/_shared/leaf-executor-core.md",
+      "references/fullstack-dev-shared.md",
+      "mstar-coding-behavior",
+      "mstar-conventions",
+    ],
+  } as const;
+
+  test("an Assignment's Skill presets maps to the selector decision and exact closure", () => {
     for (const [field, expected] of [["none", "none"], ["standard", "direct"], [undefined, "direct"]] as const) {
       const facts = assignmentFacts("fullstack-dev", field);
       const mapped = resolveAssignmentPreset(facts.roleId, facts.skillPresets);
-      expect(mapped).toEqual({ ok: true, preset: expected });
-      const loaded = targets(closure(facts.roleId, [], expected));
-      expect(loaded).toContain("references/fullstack-dev-shared.md");
-      expect(loaded).toContain("references/_shared/leaf-executor-core.md");
-      for (const excluded of Object.keys(DIRECT_STARTUP_EXCLUSIONS)) expect(loaded).not.toContain(excluded);
-      if (expected === "none") {
-        expect(loaded).not.toContain("mstar-coding-behavior");
-        expect(loaded).not.toContain("mstar-conventions");
-      } else {
-        expect(loaded).toContain("mstar-coding-behavior");
-        expect(loaded).toContain("mstar-conventions");
-      }
+      if (!mapped.ok) throw new Error(`preset mapping refused: ${mapped.refusal.code}`);
+      expect(mapped.preset).toBe(expected);
+      const loaded = [...targets(closure(facts.roleId, [], mapped.preset))].sort();
+      expect(loaded).toEqual([...EXACT_LEAF_CLOSURES[expected]].sort());
     }
   });
 
