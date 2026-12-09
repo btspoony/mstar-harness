@@ -514,6 +514,8 @@ describe("resolveXDir — `.mstarc` [config] sub-directory keys (plan-convention
       writeFileSync(join(root, ".mstarc"), "[config]\nspecs_dir=specs/custom\n");
  // The declared dir wins even though other candidates are non-empty.
       expect(resolveSpecsDir(join(root, ".mstar"))).toBe(join(root, "specs", "custom"));
+ // see skills/mstar-conventions/references/path-resolution.md § Specs directory — a default call creates the declared dir.
+      expect(existsSync(join(root, "specs", "custom"))).toBe(true);
  // create: false still returns the declared dir (no candidate fallback).
       expect(resolveSpecsDir(join(root, ".mstar"), { create: false })).toBe(join(root, "specs", "custom"));
     } finally {
@@ -1025,6 +1027,20 @@ describe("resolveKnowledgeDir (plan-conventions § 路径符号 / tracked-result
       rmSync(root, { recursive: true, force: true });
     }
   });
+  test("`.mstarc knowledge_dir` — a default call creates nothing and never throws", () => {
+    const root = tmpRoot("path-knowledge-declared-default-");
+    try {
+      writeFileSync(join(root, ".mstarc"), "[config]\nknowledge_dir=docs/knowledge\n");
+      expect(resolveKnowledgeDir(join(root, ".mstar"))).toBe(join(root, "docs", "knowledge"));
+      expect(existsSync(join(root, "docs", "knowledge"))).toBe(false);
+      // see skills/mstar-conventions/references/path-resolution.md § Knowledge and ADR directories — a file at the declared path must not make resolution throw.
+      mkdirSync(join(root, "docs"), { recursive: true });
+      writeFileSync(join(root, "docs", "knowledge"), "not a directory\n");
+      expect(resolveKnowledgeDir(join(root, ".mstar"))).toBe(join(root, "docs", "knowledge"));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("resolveAdrDir (tracked-results chain)", () => {
@@ -1110,6 +1126,21 @@ describe("resolveAdrDir (tracked-results chain)", () => {
       mkdirSync(join(root, "docs", "adr"), { recursive: true });
       writeFileSync(join(root, "docs", "adr", "0001.md"), "# adr\n");
       expect(resolveAdrDir(join(root, ".mstar"), { create: false })).toBe(join(root, "docs", "decisions"));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("`.mstarc adr_dir` — a default call creates nothing and never throws", () => {
+    const root = tmpRoot("path-adr-declared-default-");
+    try {
+      writeFileSync(join(root, ".mstarc"), "[config]\nadr_dir=docs/decisions\n");
+      expect(resolveAdrDir(join(root, ".mstar"))).toBe(join(root, "docs", "decisions"));
+      expect(existsSync(join(root, "docs", "decisions"))).toBe(false);
+      // see skills/mstar-conventions/references/path-resolution.md § Knowledge and ADR directories — a file at the declared path must not make resolution throw.
+      mkdirSync(join(root, "docs"), { recursive: true });
+      writeFileSync(join(root, "docs", "decisions"), "not a directory\n");
+      expect(resolveAdrDir(join(root, ".mstar"))).toBe(join(root, "docs", "decisions"));
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

@@ -225,7 +225,9 @@ export function resolveTrackedDirFact(
   create = true,
 ): string {
   const { declared, candidates } = fact;
-  if (declared !== null) return create ? ensureDir(declared) : declared;
+  // see skills/mstar-conventions/references/path-resolution.md § Knowledge and ADR directories —
+  // only the fallback and a declared specs dir are created; a declared knowledge/adr path is returned untouched.
+  if (declared !== null) return key === "specsDir" && create ? ensureDir(declared) : declared;
   for (const candidate of candidates) {
     if (isDirectory(candidate) && hasFiles(candidate)) return candidate;
   }
