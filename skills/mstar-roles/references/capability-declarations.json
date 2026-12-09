@@ -9,7 +9,7 @@
   },
   "presets": {
     "direct": "identity-owned and triggered task-selected targets; lifecycle startup targets excluded",
-    "none": "mandatory identity plus triggered role-owned methods only",
+    "none": "mandatory identity, triggered role-owned methods, and the preset-independent owner-choice advice target",
     "standard": "lead/PM engine use only; direct consumers must refuse it"
   },
   "presetRules": {

@@ -1508,7 +1508,14 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           mergeLegacyArchiveReferences(skillTexts, collectLegacyArchiveReferenceTexts(skillsRoot)),
         );
         violations.push(...loadOrder.violations);
-        const gate = { ok: violations.length === 0, violations };
+        const seenViolations = new Set<string>();
+        const uniqueViolations = violations.filter((row) => {
+          const key = JSON.stringify(row);
+          if (seenViolations.has(key)) return false;
+          seenViolations.add(key);
+          return true;
+        });
+        const gate = { ok: uniqueViolations.length === 0, violations: uniqueViolations };
         return gate.ok ? ok(id, { ...gateData(gate), scope, capabilityChecked: scope === "full", siblingCount: Object.keys(skillTexts).length, loadOrderChecked: Object.keys(skillTexts).filter((name) => name !== "mstar-harness-core").length }) : rejected(id, gate, "roles.invalid");
       }
       case "roles.direct": {
@@ -1641,6 +1648,21 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           if (input.preset !== undefined && input.preset !== assignment.preset) {
             return refusal(id, "roles.direct.assignment.preset-conflict", `--preset "${input.preset}" contradicts the Assignment Skill presets decision "${assignment.preset}"`, { preset: input.preset }, "Run mstar roles direct --assignment <file>; the Assignment Skill presets decision is authoritative.");
           }
+          if (input.skillPresets !== undefined) {
+            const flagPreset = resolveAssignmentPreset(assignment.roleId, input.skillPresets);
+            if (!flagPreset.ok) {
+              return refusal(id, flagPreset.refusal.code, flagPreset.refusal.message, { fix: flagPreset.refusal.fix }, "Run mstar roles direct --assignment <file>; omit --skill-presets or use the Assignment decision.");
+            }
+            if (flagPreset.preset !== assignment.preset) {
+              return refusal(
+                id,
+                "roles.direct.assignment.skillPresets-conflict",
+                `--skill-presets "${input.skillPresets}" contradicts the Assignment Skill presets decision which selects ${assignment.preset}`,
+                { skillPresets: input.skillPresets },
+                "Run mstar roles direct --assignment <file>; the Assignment Skill presets decision is authoritative.",
+              );
+            }
+          }
           const expectedMode: DirectMode = assignment.writable ? "writable" : "read-only";
           if (input.mode !== undefined && input.mode !== expectedMode) {
             return refusal(id, "roles.direct.assignment.mode-conflict", `--mode "${input.mode}" contradicts the Assignment method "${assignment.method}" which is ${expectedMode}`, { mode: input.mode }, "Run mstar roles direct --assignment <file>; the Assignment method fixes the authority mode.");
@@ -1656,6 +1678,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
               "Run mstar roles direct --help and pass --trigger with a documented capability fact.",
             );
           }
+          for (const trigger of assignment.triggers ?? []) facts.add(trigger);
           if (assignment.method === "sdd-review" || assignment.method === "repo-write") facts.add("sdd");
           if (assignment.writable) facts.add("repo-write");
           roleId = assignment.roleId;

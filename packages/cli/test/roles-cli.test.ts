@@ -55,6 +55,8 @@ A topic skill body without a Load Order heading.
       expect(result.exitCode).toBe(1);
       const envelope = cliEnvelope(result, "refused", "roles.capability.chapter.missing");
       expect(envelope.message).toContain("High-risk ops");
+      const duplicateChapter = envelope.details?.violations?.filter((row) => row.code === "roles.capability.chapter.missing") ?? [];
+      expect(duplicateChapter).toHaveLength(1);
     });
   });
 
@@ -341,6 +343,34 @@ describe("mstar roles direct — thin direct startup closure", () => {
       expect(targets).toContain("mstar-sdd");
       expect(targets).not.toContain("mstar-audit");
       expect(targets).not.toContain("mstar-coding-behavior");
+    });
+  });
+
+  test("an audit Assignment loads the audit method and an explicit --skill-presets must agree", () => {
+    withTempDir("mstar-role-dispatch-audit-", (dir) => {
+      const audit = join(dir, "audit.md");
+      writeFileSync(audit, "---\nexecute_as: code-reviewer\ntask_category: audit\n---\n");
+      const result = runCli(["roles", "direct", "--assignment", audit, ...roots], { cwd: REPO_ROOT });
+      const data = cliEnvelope(result, "ok", "roles.direct.ok").data as {
+        assignment: { method: string; triggers?: string[] };
+        closure: Array<{ target: string }>;
+      };
+      expect(data.assignment).toMatchObject({ method: "bounded-unit", triggers: ["review-audit"] });
+      expect(data.closure.map((row) => row.target)).toContain("mstar-audit");
+
+      const conflict = runCli(
+        ["roles", "direct", "--assignment", audit, "--skill-presets", "none", ...roots],
+        { cwd: REPO_ROOT },
+      );
+      expect(conflict.exitCode).toBe(1);
+      cliEnvelope(conflict, "refused", "roles.direct.assignment.skillPresets-conflict");
+
+      const agreeing = runCli(
+        ["roles", "direct", "--assignment", audit, "--skill-presets", "standard", ...roots],
+        { cwd: REPO_ROOT },
+      );
+      expect(agreeing.exitCode).toBe(0);
+      cliEnvelope(agreeing, "ok", "roles.direct.ok");
     });
   });
 

@@ -21,6 +21,7 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, normalize, resolve } from "node:path";
 import type { GateResult, Severity, ValidationResult } from "../../kernel/core.js";
+import { isAuditTaskCategory } from "../../kernel/contracts.js";
 import { CANONICAL_ROLE_IDS, DEV_TRACK_PARAMS, LEAD_ROLE_ID, QC_REVIEWER_PARAMS, ROLE_MAPPING, SHARED_FAMILIES } from "./role-inventory.js";
 
 export type LoadClass = "identity-owned" | "task-selected" | "escalation-only";
@@ -203,7 +204,7 @@ const OPTIONAL_LEAF = "references/_shared/leaf-optional-contracts.md";
 /** Human-readable versions of the same semantics, published with the asset. */
 export const CAPABILITY_PRESET_DESCRIPTIONS = {
   direct: "identity-owned and triggered task-selected targets; lifecycle startup targets excluded",
-  none: "mandatory identity plus triggered role-owned methods only",
+  none: "mandatory identity, triggered role-owned methods, and the preset-independent owner-choice advice target",
   standard: "lead/PM engine use only; direct consumers must refuse it",
 } as const;
 
@@ -1126,6 +1127,10 @@ export type AssignmentDispatch = {
   writable: boolean;
   reportPath?: string;
   skills?: string[];
+  /** Observable capability facts the Assignment itself supplies beyond method
+   * and write authority — an audit round carries `review-audit`.
+   * see skills/drt/SKILL.md § Direct protocol */
+  triggers?: string[];
 };
 
 const KNOWN_SKILL_TARGETS: ReadonlySet<string> = new Set(
@@ -1226,6 +1231,13 @@ export function resolveAssignmentDispatch(
     if (!resolvedPreset.ok) return resolvedPreset;
     preset = resolvedPreset.preset;
   }
+
+  // `Task category` is dispatched context, not routing decoration: an audit
+  // round supplies the same observable fact as the `audit` request kind, so
+  // the assigned seat loads the audit method from the capability closure.
+  // see skills/drt/SKILL.md § Direct protocol
+  const assignmentTriggers: string[] =
+    fields.taskCategory !== undefined && isAuditTaskCategory(fields.taskCategory) ? ["review-audit"] : [];
 
   const executionMode = text(fields.executionMode)?.toLowerCase();
   if (executionMode !== undefined && executionMode !== "sdd" && executionMode !== "inline") {
@@ -1336,6 +1348,7 @@ export function resolveAssignmentDispatch(
         writable: false,
         ...(qcReportPath === undefined ? {} : { reportPath: qcReportPath }),
         ...(skills === undefined ? {} : { skills }),
+        ...(assignmentTriggers.length === 0 ? {} : { triggers: assignmentTriggers }),
       },
     };
   }
@@ -1372,6 +1385,7 @@ export function resolveAssignmentDispatch(
           method: "bounded-unit",
           writable: false,
           ...(skills === undefined ? {} : { skills }),
+          ...(assignmentTriggers.length === 0 ? {} : { triggers: assignmentTriggers }),
         },
       };
     }
@@ -1392,6 +1406,7 @@ export function resolveAssignmentDispatch(
         writable: false,
         reportPath: reviewReportPath,
         ...(skills === undefined ? {} : { skills }),
+        ...(assignmentTriggers.length === 0 ? {} : { triggers: assignmentTriggers }),
       },
     };
   }
@@ -1421,6 +1436,7 @@ export function resolveAssignmentDispatch(
         method: "inline",
         writable: true,
         ...(skills === undefined ? {} : { skills }),
+        ...(assignmentTriggers.length === 0 ? {} : { triggers: assignmentTriggers }),
       },
     };
   }
@@ -1434,6 +1450,7 @@ export function resolveAssignmentDispatch(
         method: "repo-write",
         writable: true,
         ...(skills === undefined ? {} : { skills }),
+        ...(assignmentTriggers.length === 0 ? {} : { triggers: assignmentTriggers }),
       },
     };
   }
@@ -1446,6 +1463,7 @@ export function resolveAssignmentDispatch(
       method: "bounded-unit",
       writable: false,
       ...(skills === undefined ? {} : { skills }),
+      ...(assignmentTriggers.length === 0 ? {} : { triggers: assignmentTriggers }),
     },
   };
 }
@@ -1546,7 +1564,9 @@ export function validateCapabilityAsset(
  * drt default and drops the lifecycle/role-hub startup targets in
  * `DIRECT_STARTUP_EXCLUSIONS`; under `none` a triggered role-owned method (a
  * target under `references/`) stays selected while optional topic-skill
- * presets drop. Escalation-only targets are handoff hints.
+ * presets drop — except `PRESET_INDEPENDENT_CAPABILITIES`, whose
+ * `owner-choice` advice target selects under every preset. Escalation-only
+ * targets are handoff hints.
  * Selection validates declaration structure and the mandatory identity
  * declaration first; target existence and chapters are verified by
  * `validateClosure` / `runBoundedUnit` when the corpus roots are supplied. */

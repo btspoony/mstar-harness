@@ -1435,6 +1435,23 @@ describe("Assignment dispatch hardening", () => {
     expect(absent.ok).toBe(true);
     if (absent.ok) expect(absent.closure.map((row) => row.target)).not.toContain("mstar-solution-options");
   });
+
+  test("an audit Task category supplies the review-audit fact to the dispatch", () => {
+    const audit = resolveAssignmentDispatch({ executeAs: "code-reviewer", taskCategory: "audit" });
+    expect(audit.ok).toBe(true);
+    if (!audit.ok) return;
+    expect(audit.dispatch.triggers).toEqual(["review-audit"]);
+    expect(audit.dispatch.method).toBe("bounded-unit");
+    expect(audit.dispatch.writable).toBe(false);
+
+    const suffixed = resolveAssignmentDispatch({ executeAs: "code-reviewer", taskCategory: "audit (secondary)" });
+    expect(suffixed.ok).toBe(true);
+    if (suffixed.ok) expect(suffixed.dispatch.triggers).toEqual(["review-audit"]);
+
+    const ordinary = resolveAssignmentDispatch({ executeAs: "fullstack-dev", taskCategory: "docs" });
+    expect(ordinary.ok).toBe(true);
+    if (ordinary.ok) expect(ordinary.dispatch.triggers).toBeUndefined();
+  });
 });
 
 
