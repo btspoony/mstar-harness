@@ -71,7 +71,7 @@ The counterfactual shape, independent of the implementation:
 
 ```ts
 // The disk copy stays wrapped, so a reopening implementation reports a violation.
-checkParagraphAnchoring(root, ["index.md"]).violations; // [{ startLine: 3, endLine: 4 }]
+checkParagraphAnchoring(root, ["index.md"]).violations; // [{ file: "index.md", startLine: 3, endLine: 4 }]
 
 // The accepted source is handed as joined text; only a consumer of the map reports none.
 const handed = new Map(sourceText);
