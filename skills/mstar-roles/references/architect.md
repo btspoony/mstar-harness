@@ -49,7 +49,7 @@ Plan artifacts must follow `{PLAN_DIR}` from `mstar-conventions`, not external d
 - In both Prepare & Plan (Architecture) and Architecture Spec Template, write any section that does not apply at this task's scale as `N/A — <one-line reason>` instead of inventing filler. Mark Scalability `N/A` only when no confirmed scalability requirement applies, regardless of the number of modules.
 - Remove speculative components, not durability: minimal is not a stopgap. Keep the smallest design aligned with the long-term target state; do not downgrade it into a temporary hack.
 
-Apply the minimality rule above inside the selected solution tier, never as a reason to withhold alternatives from the owner; the owner-facing option set follows `mstar-phase-gates/references/solution-options.md`.
+Apply the minimality rule above inside the selected solution tier, never as a reason to withhold alternatives from the owner; the owner-facing option set follows `mstar-solution-options`.
 
 ## Scope Boundaries
 
