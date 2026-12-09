@@ -259,10 +259,10 @@ function selectorUnavailable(cause: string): never {
 }
 
 const DEFAULT_STALE_BINDING_RECOVERY =
-  `This operation was admitted under selector facts the origin no longer confirms: inspect the published selector and ` +
-  `the declared [${COLLABORATION_SECTION}] mode with mstar path resolve, and this checkout's recorded binding in ` +
-  `${COLLABORATION_BINDING_FILE} beside the control harness, correct whichever is wrong, then re-run; nothing further ` +
-  `was read as collaboration authority`;
+  `The selector facts this operation depends on cannot be confirmed: inspect the published selector at the canonical ` +
+  `origin, this checkout's recorded binding in ${COLLABORATION_BINDING_FILE} beside the control harness, and the ` +
+  `declared [${COLLABORATION_SECTION}] mode; correct whichever is wrong, then re-run; nothing was read as collaboration ` +
+  `authority`;
 
 function selectorStale(cause: string, recovery?: string): never {
   const supported = recovery ?? DEFAULT_STALE_BINDING_RECOVERY;
@@ -756,9 +756,8 @@ export function assertSelectionUnchanged(context: StoreContext, location: Collab
   if (location.selection !== undefined) {
     if (live.state === "unavailable") {
       selectorUnavailable(
-        location.mode === "remote"
-          ? `This remote write could not re-prove ${AUTHORITY_REF} at the canonical origin, so it did not commit`
-          : `Git could not re-check ${AUTHORITY_REF} at the canonical origin for this ${location.mode} write`,
+        `This ${location.mode} operation could not re-prove ${AUTHORITY_REF} at the canonical origin, so it stopped ` +
+          `without publishing further state under that selector`,
       );
     }
     if (live.state === "absent") {
