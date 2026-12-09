@@ -16,10 +16,11 @@
  * entry / Boot resolution; the role-selection authority is `mstar-roles`
  * (Spec A2: single role-selection authority, no second mandatory-role
  * table). Direct topics declare core first in their Load Order / First
- * action section, except three exemptions keyed on exact names, each of
+ * action section, except four exemptions keyed on exact names, each of
  * which skips both the section and the core-first check: standalone
  * `mstar-coding-behavior`, the standalone `mstar-doc-corpus` corpus
- * contract, and the inbound-only `mstar-engine-legacy` archive. The
+ * contract, the standalone `mstar-solution-options` advice contract, and the
+ * inbound-only `mstar-engine-legacy` archive. The
  * `mstar-roles` hub keeps its section and declares its identity→preset
  * decision matrix there (identity-first, `Skill presets:` none/standard
  * arms, role-owned methods, unknown-preset refusal) plus the conditional
@@ -32,90 +33,46 @@
  * `mergeLegacyArchiveReferences` (or `collectLegacyArchiveReferenceTexts`
  * for a skills root).
  *
- * The parameter tables live here as machine data (roadmap §4.3:
- * "parameter tables → data"); `validateRoleMapping` checks the tables'
- * integrity against the on-disk skill layout and the parameter contract.
+ * The parameter tables live in `role-inventory.ts` as machine data
+ * (roadmap §4.3: "parameter tables → data"); `validateRoleMapping` checks
+ * the tables' integrity against the on-disk skill layout and the parameter
+ * contract.
  *
  * see skills/mstar-roles/SKILL.md
  */
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { GateResult, Severity, ValidationResult } from "../../kernel/core.js";
+import {
+  DEV_TRACK_PARAMS,
+  QC_REVIEWER_PARAMS,
+  ROLE_MAPPING,
+  SHARED_FAMILIES,
+  type DevTrackParam,
+  type QcReviewerParam,
+  type RoleFamily,
+  type RoleMappingEntry,
+} from "./role-inventory.js";
+
+export {
+  CANONICAL_ROLE_IDS,
+  DEV_TRACK_PARAMS,
+  LEAD_ROLE_ID,
+  QC_REVIEWER_PARAMS,
+  ROLE_MAPPING,
+  SHARED_FAMILIES,
+  type DevTrackParam,
+  type QcReviewerParam,
+  type RoleFamily,
+  type RoleMappingEntry,
+} from "./role-inventory.js";
 
 function violation(severity: Severity, code: string, message: string, fix?: string): ValidationResult {
   return { ok: false, severity, code, message, fix };
 }
 
-/** One row of the role reference mapping (mstar-roles § Role Reference
- * Mapping): `agentId` → skill-relative reference file. */
-export type RoleMappingEntry = { agentId: string; reference: string };
-
-/** Role ids → `references/<role>.md` mapping, embedded as data
- * (mstar-roles § Role Reference Mapping; shared families point at the
- * shared reference files). */
-export const ROLE_MAPPING: readonly RoleMappingEntry[] = [
-  { agentId: "project-manager", reference: "references/project-manager.md" },
-  { agentId: "product-manager", reference: "references/product-manager.md" },
-  { agentId: "architect", reference: "references/architect.md" },
-  { agentId: "code-reviewer", reference: "references/code-reviewer.md" },
-  { agentId: "fullstack-dev", reference: "references/fullstack-dev-shared.md" },
-  { agentId: "fullstack-dev-2", reference: "references/fullstack-dev-shared.md" },
-  { agentId: "frontend-dev", reference: "references/frontend-dev.md" },
-  { agentId: "qc-specialist", reference: "references/qc-specialist-shared.md" },
-  { agentId: "qc-specialist-2", reference: "references/qc-specialist-shared.md" },
-  { agentId: "qc-specialist-3", reference: "references/qc-specialist-shared.md" },
-  { agentId: "ops-engineer", reference: "references/ops-engineer.md" },
-  { agentId: "writing-specialist", reference: "references/writing-specialist.md" },
-  { agentId: "prompt-engineer", reference: "references/prompt-engineer.md" },
-];
-
-/** A role family that MUST resolve to one shared reference file
- * (mstar-roles § Maintenance Rules: "Keep shared-family roles
- * (`fullstack-dev*`, `qc-specialist*`) on one shared reference file"). */
-export type RoleFamily = { family: string; memberIds: readonly string[] };
-
-export const SHARED_FAMILIES: readonly RoleFamily[] = [
-  { family: "fullstack-dev", memberIds: ["fullstack-dev", "fullstack-dev-2"] },
-  { family: "qc-specialist", memberIds: ["qc-specialist", "qc-specialist-2", "qc-specialist-3"] },
-];
-
-/** Dev-track parameter row (mstar-roles § Parameter Table (SSOT) — dev
- * track): `primary` (backend-led) or `parallel_secondary` (second track). */
-export type DevTrackParam = { roleId: string; track: "primary" | "parallel_secondary" };
-
-export const DEV_TRACK_PARAMS: readonly DevTrackParam[] = [
-  { roleId: "fullstack-dev", track: "primary" },
-  { roleId: "fullstack-dev-2", track: "parallel_secondary" },
-];
-
-/** QC reviewer parameter row (mstar-roles § Parameter Table (SSOT) — QC
- * reviewer): seat index, review focus, and the `qc<index>` report suffix
- * that lands at `{SDD_DIR}/review/qc<index>.md`. */
-export type QcReviewerParam = { roleId: string; reviewerIndex: number; focus: string; reportSuffix: string };
-
-export const QC_REVIEWER_PARAMS: readonly QcReviewerParam[] = [
-  {
-    roleId: "qc-specialist",
-    reviewerIndex: 1,
-    focus: "Architecture coherence and maintainability risk",
-    reportSuffix: "qc1",
-  },
-  {
-    roleId: "qc-specialist-2",
-    reviewerIndex: 2,
-    focus: "Security and correctness risk",
-    reportSuffix: "qc2",
-  },
-  {
-    roleId: "qc-specialist-3",
-    reviewerIndex: 3,
-    focus: "Performance and reliability risk",
-    reportSuffix: "qc3",
-  },
-];
-
 /** Override point for tests / future role-table extensions; every slot
- * defaults to the embedded SSOT tables above. */
+ * defaults to the canonical tables in `role-inventory.ts`. */
 export type RoleMappingOptions = {
   mapping?: readonly RoleMappingEntry[];
   families?: readonly RoleFamily[];
@@ -420,6 +377,9 @@ export function collectLegacyArchiveReferenceTexts(skillsRoot: string): string[]
  * - `mstar-doc-corpus` is the standalone document-corpus contract: exempt by
  * exact name from both checks, because corpus authoring precedes — and
  * never requires — lifecycle loading.
+ * - `mstar-solution-options` is the standalone owner-facing advice contract:
+ * exempt by exact name from both checks, because presenting advice must not
+ * require a lifecycle topic, a phase gate, a plan row or a store.
  * - `mstar-engine-legacy` is exempt by exact name from both checks (the
  * engine-absent condition archive declares its own conditional-load
  * boundary) and is inbound-only: its text must not contain any other
@@ -464,6 +424,8 @@ export function lintLoadOrder(skillTexts: Record<string, string>): GateResult {
     // Standalone corpus skill: skips both the Load Order section and the
     // core-first check — it owns document shape and loads no lifecycle topic.
     if (name === "mstar-doc-corpus") continue;
+    // Standalone advice contract: it owns no lifecycle topic, so it skips both checks — see skills/mstar-solution-options/SKILL.md.
+    if (name === "mstar-solution-options") continue;
     if (name === "mstar-engine-legacy") {
       // Inbound-only archive: core-first-exempt by exact name, and its text
       // must never name another mstar-* skill of the linted corpus.
@@ -489,7 +451,7 @@ export function lintLoadOrder(skillTexts: Record<string, string>): GateResult {
         violation(
           "medium",
           "roles.loadorder.section.missing",
-          `skill "${name}" has no Load Order / First action section \u2014 mstar-* topics require a load declaration except the exact-name exemptions mstar-coding-behavior, mstar-doc-corpus and mstar-engine-legacy (mstar-harness-core load contract; mstar-roles \u00a7 Load Order)`,
+          `skill "${name}" has no Load Order / First action section \u2014 mstar-* topics require a load declaration except the exact-name exemptions mstar-coding-behavior, mstar-doc-corpus, mstar-solution-options and mstar-engine-legacy (mstar-harness-core load contract; mstar-roles \u00a7 Load Order)`,
           `add a "## Load Order" section: topics name mstar-harness-core first; mstar-roles declares the Skill presets decision matrix`,
         ),
       );
@@ -585,7 +547,7 @@ export function lintLoadOrder(skillTexts: Record<string, string>): GateResult {
         violation(
           "medium",
           "roles.loadorder.core.missing",
-          `skill "${name}" Load Order section does not declare mstar-harness-core as its first dependency (mstar-harness-core load contract: exceptions are the mstar-roles hub bootstrap, the exact standalone mstar-coding-behavior and mstar-doc-corpus, and the inbound-only mstar-engine-legacy archive)`,
+          `skill "${name}" Load Order section does not declare mstar-harness-core as its first dependency (mstar-harness-core load contract: exceptions are the mstar-roles hub bootstrap, the exact standalone mstar-coding-behavior, mstar-doc-corpus and mstar-solution-options, and the inbound-only mstar-engine-legacy archive)`,
           "name mstar-harness-core first in the Load Order section",
         ),
       );
