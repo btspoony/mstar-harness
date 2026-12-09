@@ -581,7 +581,7 @@ describe("declaration schema", () => {
     withFixture(({ rolesDir, skillsRoot }) => {
       const options = { rolesDir, skillsRoot };
       const unknownTarget = validateCapabilityDeclarations(
-        [{ ...base, load_class: "task-selected", target: "missing-skill", trigger: "review" }],
+        [{ ...base, load_class: "task-selected", target: "missing-skill", trigger: "cli" }],
         options,
       );
       expect(refusalCodes(unknownTarget)).toContain("roles.capability.target.unknown");
@@ -675,6 +675,54 @@ describe("declaration schema", () => {
       { role_id: "frontend-dev", load_class: "identity-owned", target: 7 } as unknown as CapabilityDeclaration,
     ]);
     expect(refusalCodes(cyclicInput)).toContain("roles.capability.target.missing");
+  });
+
+  test("a non-string chapter refuses structurally and never throws under corpus roots", () => {
+    withFixture(({ rolesDir, skillsRoot }) => {
+      for (const chapter of [42, null]) {
+        const declaration = {
+          ...base,
+          load_class: "task-selected",
+          target: "fixture-skill",
+          chapter,
+          trigger: "cli",
+        } as unknown as CapabilityDeclaration;
+
+        const rootless = validateCapabilityDeclarations([declaration]);
+        expect(refusalCodes(rootless)).toContain("roles.capability.chapter.type");
+
+        const rooted = validateCapabilityDeclarations([declaration], { rolesDir, skillsRoot });
+        expect(refusalCodes(rooted)).toContain("roles.capability.chapter.type");
+        expect(rooted.ok).toBe(false);
+      }
+
+      const valid = validateCapabilityDeclarations(
+        [
+          {
+            ...base,
+            load_class: "task-selected",
+            target: "fixture-skill",
+            chapter: "Evidence keep/delete rule",
+            trigger: "cli",
+          },
+        ],
+        { rolesDir, skillsRoot },
+      );
+      expect(refusalCodes(valid)).toEqual([]);
+    });
+  });
+
+  test("an undocumented task-selected trigger refuses while the canonical table stays clean", () => {
+    const typo = validateCapabilityDeclarations([
+      { ...base, load_class: "task-selected", target: "mstar-fixture", trigger: "repo-writ" },
+    ]);
+    expect(refusalCodes(typo)).toContain("roles.capability.trigger.unknown");
+
+    const canonical = validateCapabilityDeclarations(ROLE_CAPABILITY_DECLARATIONS, {
+      rolesDir: ROLES_DIR,
+      skillsRoot: SKILLS_ROOT,
+    });
+    expect(refusalCodes(canonical)).toEqual([]);
   });
 
   test("cyclic cross-role loads fail closed", () => {
@@ -808,7 +856,7 @@ describe("selectCapabilityClosure", () => {
     expect(empty.refusal.fix).toContain(CODE_REVIEWER_REFERENCE);
 
     const taskOnly = selectCapabilityClosure("code-reviewer", {}, "standard", [
-      { role_id: "code-reviewer", load_class: "task-selected", target: "fixture-skill", trigger: "review" },
+      { role_id: "code-reviewer", load_class: "task-selected", target: "fixture-skill", trigger: "cli" },
     ]);
     expect(taskOnly.ok).toBe(false);
     if (taskOnly.ok) return;
