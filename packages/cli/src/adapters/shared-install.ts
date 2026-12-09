@@ -156,29 +156,6 @@ export function ensureGitCheckout(repoUrl: string, checkoutPath: string, dryRun:
   return notes;
 }
 
-export function validateGitCheckout(checkoutPath: string, markerRelativePath: string) {
-  const errors: string[] = [];
-  if (!pathOrSymlinkExists(checkoutPath)) {
-    errors.push(`Missing checkout directory: ${checkoutPath}`);
-    return errors;
-  }
-  const stat = fs.lstatSync(checkoutPath);
-  if (stat.isSymbolicLink()) {
-    errors.push(
-      `Path must be a real directory, not a symlink: ${checkoutPath}. Run: mstar-harness init --target cursor`,
-    );
-    return errors;
-  }
-  if (!fs.existsSync(path.join(checkoutPath, ".git"))) {
-    errors.push(`Path is not a git checkout: ${checkoutPath}`);
-  }
-  const marker = path.join(checkoutPath, markerRelativePath);
-  if (!fs.existsSync(marker)) {
-    errors.push(`Missing marker file: ${marker}`);
-  }
-  return errors;
-}
-
 export function ensureSymlink(target: string, linkPath: string, dryRun: boolean) {
   if (pathOrSymlinkExists(linkPath)) {
     const stat = fs.lstatSync(linkPath);
