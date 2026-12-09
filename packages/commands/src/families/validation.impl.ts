@@ -1613,6 +1613,15 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           }
           const parsed = parseSimpleFrontmatter(extractFrontmatterAndBody(readFileSync(file, "utf8")).frontmatter);
           const field = (key: string): string | undefined => (typeof parsed[key] === "string" ? (parsed[key] as string) : undefined);
+          if (Object.hasOwn(parsed, "plan_id") && (typeof parsed["plan_id"] !== "string" || (parsed["plan_id"] as string).trim() === "")) {
+            return refusal(
+              id,
+              "roles.direct.assignment.planId",
+              "Assignment plan_id is present but is not a non-empty string",
+              { planId: parsed["plan_id"] },
+              "Run mstar roles direct --assignment <file> after setting plan_id to a plan id string, or omit plan_id.",
+            );
+          }
           const dispatch = resolveAssignmentDispatch({
             executeAs: field("execute_as"),
             executionMode: field("execution_mode"),
@@ -1621,6 +1630,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             reviewPackagePath: field("review_package_path"),
             reviewReportPath: field("review_report_path"),
             qcReportPath: field("qc_report_path"),
+            planId: field("plan_id"),
             skillPresets: field("skill_presets"),
           });
           if (!dispatch.ok) return refusal(id, dispatch.refusal.code, dispatch.refusal.message, { fix: dispatch.refusal.fix }, "Run mstar roles direct --assignment <file> after correcting the Assignment fields, or pass explicit flags without --assignment.");

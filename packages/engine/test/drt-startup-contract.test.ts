@@ -463,6 +463,7 @@ describe("structured Assignment dispatch", () => {
       [{ executeAs: "fullstack-dev", qcReportPath: "/tmp/qc.md" }, "roles.assignment.qcReport.role"],
       [{ executeAs: "qc-specialist", executionMode: "sdd", qcMode: "full tri-review" }, "roles.assignment.qcReport.missing"],
       [{ executeAs: "qc-specialist", executionMode: "sdd", qcReportPath: "/tmp/qc.md" }, "roles.assignment.qc.reviewPackage.missing"],
+      [{ executeAs: "qc-specialist", qcReportPath: "N/A", planId: "plan-1" }, "roles.assignment.qcReport.planRow"],
       [{ executeAs: "qc-specialist", reviewPackagePath: "/tmp/d.diff", reviewReportPath: "/tmp/l2.md", qcReportPath: "/tmp/qc.md" }, "roles.assignment.qc.reviewReport"],
       [{ executeAs: "code-reviewer", executionMode: "sdd" }, "roles.assignment.review.package.missing"],
       [{ executeAs: "code-reviewer", executionMode: "inline" }, "roles.assignment.review.mode"],

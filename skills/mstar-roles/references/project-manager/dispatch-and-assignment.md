@@ -86,7 +86,8 @@ review_package_path: <branch-review diff file>
 review_report_path: <abs SDD dir>/task-N-review.md
 # the concrete report file the seat itself writes (e.g. {SDD_DIR}/review/qc.md) for ALL QC seats whatever
 # the execution_mode; N/A is the ONLY explicit conversation-only marker and applies only with no plan row.
-# qc_mode selects seat count, never the report decision — an omitted qc_report_path refuses.
+# qc_mode selects seat count, never the report decision — an omitted qc_report_path refuses, and N/A is
+# invalid when plan_id names a plan row (a concrete qc_report_path is required).
 # A seat never returns its report in conversation for later coordinator transcription
 qc_report_path: N/A
 # executor lock: only the execute_as role acts on this message

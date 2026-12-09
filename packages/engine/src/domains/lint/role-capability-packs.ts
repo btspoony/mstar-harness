@@ -1065,6 +1065,7 @@ export type AssignmentDispatchInput = {
   reviewPackagePath?: string;
   reviewReportPath?: string;
   qcReportPath?: string;
+  planId?: string;
   skillPresets?: string;
 };
 
@@ -1198,6 +1199,7 @@ export function resolveAssignmentDispatch(
 
   const qcReportPath = text(fields.qcReportPath);
   const conversationOnlyQc = fields.qcReportPath?.trim().toLowerCase() === "n/a";
+  const planId = text(fields.planId);
   const reviewPackagePath = text(fields.reviewPackagePath);
   const reviewReportPath = text(fields.reviewReportPath);
   const qcSeat = QC_SEAT_IDS.has(binding.roleId);
@@ -1256,6 +1258,13 @@ export function resolveAssignmentDispatch(
   }
 
   if (qcSeat) {
+    if (conversationOnlyQc && planId !== undefined) {
+      return refuse(
+        "roles.assignment.qcReport.planRow",
+        `QC seat "${binding.roleId}" belongs to plan "${planId}" and cannot use qc_report_path N/A`,
+        "set qc_report_path to the concrete QC report file for a plan row",
+      );
+    }
     if (executionMode === "sdd" && qcReportPath !== undefined && reviewPackagePath === undefined) {
       return refuse(
         "roles.assignment.qc.reviewPackage.missing",

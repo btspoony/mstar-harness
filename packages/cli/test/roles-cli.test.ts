@@ -294,6 +294,33 @@ describe("mstar roles direct — thin direct startup closure", () => {
         expect(stream.exitCode).toBe(1);
         cliEnvelope(stream, "refused", "roles.direct.assignment.file");
       }
+
+      const malformedPlan = join(dir, "assignment-plan.md");
+      writeFileSync(malformedPlan, "---\nexecute_as: fullstack-dev\nplan_id: 123\n---\n");
+      const badPlan = runCli(["roles", "direct", "--assignment", malformedPlan, ...roots], { cwd: REPO_ROOT });
+      expect(badPlan.exitCode).toBe(1);
+      cliEnvelope(badPlan, "refused", "roles.direct.assignment.planId");
+
+      const planQc = join(dir, "assignment-plan-qc.md");
+      writeFileSync(
+        planQc,
+        "---\nexecute_as: qc-specialist\nqc_mode: single\nqc_report_path: N/A\nplan_id: plan-1\n---\n",
+      );
+      const planned = runCli(["roles", "direct", "--assignment", planQc, ...roots], { cwd: REPO_ROOT });
+      expect(planned.exitCode).toBe(1);
+      cliEnvelope(planned, "refused", "roles.assignment.qcReport.planRow");
+
+      const noPlanQc = join(dir, "assignment-no-plan-qc.md");
+      writeFileSync(
+        noPlanQc,
+        "---\nexecute_as: qc-specialist\nqc_mode: single\nqc_report_path: N/A\n---\n",
+      );
+      const noPlan = runCli(["roles", "direct", "--assignment", noPlanQc, ...roots], { cwd: REPO_ROOT });
+      const noPlanData = cliEnvelope(noPlan, "ok", "roles.direct.ok").data as {
+        assignment: { method: string; reportPath?: string };
+      };
+      expect(noPlanData.assignment).toMatchObject({ method: "qc-report" });
+      expect(noPlanData.assignment.reportPath).toBeUndefined();
     });
   });
 
