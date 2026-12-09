@@ -1,7 +1,7 @@
 /** Command-owned CLI subprocess coverage; fixture and assertion contracts are preserved. */
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { CLI_ROOT, runCli, withTempDir } from "./harness";
 import { cliEnvelope } from "./support/cli-assertions";
@@ -282,6 +282,45 @@ describe("mstar roles direct — thin direct startup closure", () => {
       );
       expect(unknownTrigger.exitCode).toBe(1);
       cliEnvelope(unknownTrigger, "refused", "roles.direct.trigger.unknown");
+
+      const directory = join(dir, "assignment-dir");
+      mkdirSync(directory);
+      const notFile = runCli(["roles", "direct", "--assignment", directory, ...roots], { cwd: REPO_ROOT });
+      expect(notFile.exitCode).toBe(1);
+      cliEnvelope(notFile, "refused", "roles.direct.assignment.file");
+
+      if (existsSync("/dev/stdin")) {
+        const stream = runCli(["roles", "direct", "--assignment", "/dev/stdin", ...roots], { cwd: REPO_ROOT });
+        expect(stream.exitCode).toBe(1);
+        cliEnvelope(stream, "refused", "roles.direct.assignment.file");
+      }
+
+      const malformedPlan = join(dir, "assignment-plan.md");
+      writeFileSync(malformedPlan, "---\nexecute_as: fullstack-dev\nplan_id: 123\n---\n");
+      const badPlan = runCli(["roles", "direct", "--assignment", malformedPlan, ...roots], { cwd: REPO_ROOT });
+      expect(badPlan.exitCode).toBe(1);
+      cliEnvelope(badPlan, "refused", "roles.direct.assignment.planId");
+
+      const planQc = join(dir, "assignment-plan-qc.md");
+      writeFileSync(
+        planQc,
+        "---\nexecute_as: qc-specialist\nqc_mode: single\nqc_report_path: N/A\nplan_id: plan-1\n---\n",
+      );
+      const planned = runCli(["roles", "direct", "--assignment", planQc, ...roots], { cwd: REPO_ROOT });
+      expect(planned.exitCode).toBe(1);
+      cliEnvelope(planned, "refused", "roles.assignment.qcReport.planRow");
+
+      const noPlanQc = join(dir, "assignment-no-plan-qc.md");
+      writeFileSync(
+        noPlanQc,
+        "---\nexecute_as: qc-specialist\nqc_mode: single\nqc_report_path: N/A\n---\n",
+      );
+      const noPlan = runCli(["roles", "direct", "--assignment", noPlanQc, ...roots], { cwd: REPO_ROOT });
+      const noPlanData = cliEnvelope(noPlan, "ok", "roles.direct.ok").data as {
+        assignment: { method: string; reportPath?: string };
+      };
+      expect(noPlanData.assignment).toMatchObject({ method: "qc-report" });
+      expect(noPlanData.assignment.reportPath).toBeUndefined();
     });
   });
 
@@ -300,7 +339,7 @@ describe("mstar roles direct — thin direct startup closure", () => {
       expect(data.assignment.skills).toEqual(["mstar-sdd", "mstar-audit"]);
       const targets = data.closure.map((row) => row.target);
       expect(targets).toContain("mstar-sdd");
-      expect(targets).toContain("mstar-audit");
+      expect(targets).not.toContain("mstar-audit");
       expect(targets).not.toContain("mstar-coding-behavior");
     });
   });
@@ -657,6 +696,13 @@ describe("mstar roles direct — thin direct startup closure", () => {
     );
     expect(trigger.exitCode).toBe(1);
     cliEnvelope(trigger, "refused", "roles.direct.trigger.unknown");
+
+    const typo = runCli(
+      ["roles", "direct", "--role", "code-reviewer", "--trigger", "typo"],
+      { cwd: REPO_ROOT },
+    );
+    expect(typo.exitCode).toBe(1);
+    cliEnvelope(typo, "refused", "roles.direct.trigger.unknown");
 
     const kind = runCli(
       ["roles", "direct", "--request-kind", "constructor"],

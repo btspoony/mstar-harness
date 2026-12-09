@@ -52,7 +52,7 @@ The **`**You are a leaf executor. You MUST NOT:**`** section (previously just pr
 
 An Assignment is **one document with two parts**: a `---`-fenced **YAML front matter** block carrying every field, and the markdown body that opens with the IDENTITY → GUARD block and continues with the task narrative. Front matter is the **only** field contract — each key below is the schema's snake_case name.
 
-**Hand-off form.** Name the document with an `Assignment file: <absolute path>` line on its own under an accepted assignment home — `<base>/<identity>/assignments` of the sdd / iteration / workflow base (the write homes) — or pass the front-matter document inline. The flat `{HARNESS_DIR}/assignments` home is a read-only resolver destination: accepted when reading, never a place the PM writes. The pointer is a carrier, not a parser input: the file it names must itself be a front-matter document. With no control harness root there is no home to containment-check against, so a pointer cannot resolve — keep that Assignment inline (no pointer) and pass the front-matter document itself.
+**Hand-off form.** Name the document with an `Assignment file: <absolute path>` line on its own under an accepted assignment home — `<base>/<identity>/assignments` of the sdd / iteration / workflow base (the write homes) — or pass the front-matter document inline. The flat `{HARNESS_DIR}/assignments` home is a read-only resolver destination: accepted when reading, never a place the PM writes. The pointer is a carrier, not a parser input: the file it names must itself be a front-matter document. With no control harness root there is no home to containment-check against, so a host `Assignment file:` pointer cannot resolve; the host carrier keeps the front-matter document itself. For dispatched startup, materialize the same front-matter document at an absolute caller artifact path (for example `$TMPDIR/mstar-assignments/<id>.md`) and use one of two supported paths: (a) dispatch it to the named leaf through the active host delegation channel, and the seat runs `mstar roles direct --assignment <absolute file>`; or (b) when no delegation channel exists, the caller assumes the named leaf role itself and runs the same selector before performing that single review. Path (b) is only for a bounded direct review or implementation unit the caller is authorized to perform as that leaf; it excludes formal plan QC, PM Acceptance and any independent-review requirement. If the work needs independent QC or another seat and no delegation channel exists, stop and name the missing independent seat — the caller must not self-certify. Selector output is closure metadata — never the review report and never a substitute for the seat; lifecycle, Done and merge stay with the lead. Never hand off inline-only text as a selector input.
 
 **Retired format (D16).** A document carrying its fields as `**Label**: value` body lines declares nothing: an inline one is refused `dispatch.assignment.legacy-format`, and a pointer at such a file resolves the file and then refuses the same `dispatch.assignment.legacy-format` (`dispatch.assignment.shape` is the code for a pointed document that is not an Assignment at all). Recover by rewriting the document as front matter, or by pointing `Assignment file: <absolute path>` at that rewritten document — do not append a fence to the old labels.
 
@@ -85,8 +85,10 @@ review_package_path: <branch-review diff file>
 # path, which stays the read-only input.
 review_report_path: <abs SDD dir>/task-N-review.md
 # the concrete report file the seat itself writes (e.g. {SDD_DIR}/review/qc.md) for ALL QC seats whatever
-# the execution_mode; N/A only when the Assignment explicitly declares conversation-only review with no
-# plan row — a seat never returns its report in conversation for later coordinator transcription
+# the execution_mode; N/A is the ONLY explicit conversation-only marker and applies only with no plan row.
+# qc_mode selects seat count, never the report decision — an omitted qc_report_path refuses, and N/A is
+# invalid when plan_id names a plan row (a concrete qc_report_path is required).
+# A seat never returns its report in conversation for later coordinator transcription
 qc_report_path: N/A
 # executor lock: only the execute_as role acts on this message
 who_runs_this_turn: <role-id>

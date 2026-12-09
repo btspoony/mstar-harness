@@ -3,7 +3,7 @@
  * operative direct binding plus host-required metadata. Expected role ids come
  * from the engine's canonical inventory, never a second hand-maintained list.
  * Covers root agents, Codex, Antigravity (agy) and the OpenCode direct overlays.
- * see docs/adr/proposed/architecture/2026-12-09-one-line-agent-role-binding.md
+ * see docs/adr/implemented/architecture/2026-12-09-one-line-agent-role-binding.md
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
