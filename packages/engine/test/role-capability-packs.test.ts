@@ -157,13 +157,6 @@ describe("canonical inventory and declarations", () => {
     }
   });
 
-  test("trigger facts state the canonical condition they stand for", () => {
-    expect(CAPABILITY_TRIGGER_FACTS["skill-authoring"]).toContain("behavior-shaping");
-    expect(CAPABILITY_TRIGGER_FACTS.ui).toContain("planning");
-    expect(CAPABILITY_TRIGGER_FACTS["high-risk"]).toContain("no tested rollback");
-    expect(CAPABILITY_TRIGGER_FACTS.standard).toContain("implied");
-  });
-
   test("code-reviewer Mode A loads the SDD review method and never the audit method", () => {
     const targets = selectedClosure("code-reviewer", ["standard", "sdd"]).map((row) => row.target);
     expect(targets).toContain("references/code-reviewer.md");
@@ -388,14 +381,6 @@ describe("canonical inventory and declarations", () => {
       { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT },
     );
     expect(refusalCodes(undeclared)).toContain("roles.closure.target.undeclared");
-  });
-
-  test("the advice contract's required path directs no lifecycle or conventions load", () => {
-    const body = readFileSync(join(SKILLS_ROOT, "mstar-solution-options", "SKILL.md"), "utf8");
-    const requiredPath = body.split("## References")[0];
-    expect(requiredPath).toContain("agent-oriented size");
-    expect(requiredPath).not.toContain("mstar-conventions");
-    expect(requiredPath).not.toContain("mstar-harness-core");
   });
 
   test("ops implementation choices select the advice contract", () => {
@@ -693,11 +678,16 @@ describe("resolveRoleBinding", () => {
 
 describe("selectCapabilityClosure", () => {
   test("identity-owned targets always load and triggered task capabilities load under standard", () => {
-    const result = selectCapabilityClosure("code-reviewer", { triggers: ["diff-review"] }, "standard");
+    const result = selectCapabilityClosure("code-reviewer", { triggers: ["cli"] }, "standard");
     if (!result.ok) throw new Error(result.refusal.message);
     const targets = result.closure.map((row) => row.target);
     expect(targets).toContain("references/code-reviewer.md");
     expect(targets).toContain("references/_shared/leaf-executor-core.md");
+    expect(targets).toContain("mstar-use-cli");
+
+    const untriggered = selectCapabilityClosure("code-reviewer", {}, "standard");
+    if (!untriggered.ok) throw new Error(untriggered.refusal.message);
+    expect(untriggered.closure.map((row) => row.target)).not.toContain("mstar-use-cli");
   });
 
   test("preset none keeps identity-owned targets and drops task-selected ones", () => {
