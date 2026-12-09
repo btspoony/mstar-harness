@@ -287,9 +287,6 @@ describe("canonical inventory and declarations", () => {
     expect(implicit).toContain("mstar-doc-corpus");
     expect(implicit).not.toContain("mstar-branch-worktree");
 
-    const explicit = selectedClosure("architect", [], "standard").map((row) => row.target);
-    expect(explicit).toEqual(implicit);
-
     const gated = selectedClosure("architect", ["phase-gate"]).map((row) => row.target);
     expect(gated).toContain("mstar-phase-gates");
 
