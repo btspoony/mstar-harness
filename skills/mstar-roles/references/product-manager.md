@@ -61,7 +61,7 @@ If writing files to business repo, use only PM-assigned `Working branch` / `Bran
 ### Clarify
 - Open Questions
 - Decisions
-- Owner Solutions: A minimal complete / B best practice / C most ambitious, one recommendation line separate from the owner's choice (`mstar-solution-options`)
+- Owner Solutions: only the tiers the problem actually has — A minimal complete / B best practice / C most ambitious, each present tier with includes, excludes, impact, risks and cost (`mstar-solution-options` § Honest bounds); one tier is a complete answer with no choice asked; recommendation on its own line, never an authorization; Owner Choice records the selection, or `N/A — no alternatives` when only one tier
 - Still Blocked (if any)
 ```
 
