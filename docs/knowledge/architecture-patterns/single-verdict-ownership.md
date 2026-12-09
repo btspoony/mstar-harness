@@ -108,9 +108,12 @@ Three properties make this a single owner rather than a second one in disguise:
 ### Why patching the caller instead of moving the fact fails
 
 Adding the finding to the caller's copy of the verdict keeps every other caller wrong. The gate has
-more than one consumer — the post-merge close path and a standalone workflow with no layers both call
-the same evaluator — so a rule fixed in one command is a rule the next command will silently lack,
-and the disagreement surfaces only when the shapes differ, never as an error. Rebuilding the verdict
+more than one consumer — `applyPhaseTransition` in
+`packages/engine/src/application/execution-workflow.ts` and the dsh read-only gate view in
+`packages/dsh/src/gates/catalog.ts` both call the same evaluator — so a rule fixed in one command is
+a rule the next command will silently lack, and the disagreement surfaces only when the shapes
+differ, never as an error. The post-merge close path does not call this evaluator at all, and
+`applyPhaseTransition` passes no `entryFindings`; both stay outside the layer rule. Rebuilding the verdict
 also duplicates details nobody wants two of: which window is active, whether entry or exit produced
 the blocking list, and whether an empty `violations` means "passes" or "nothing checked". A second
 owner can only ever produce a *different* answer; it cannot detect that it did.
