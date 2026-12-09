@@ -5,7 +5,7 @@
  * Covers root agents, Codex, Antigravity (agy) and the OpenCode direct overlays.
  * see docs/adr/proposed/architecture/2026-12-09-one-line-agent-role-binding.md
  */
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
 import { parseDocument } from "yaml";
@@ -141,5 +141,49 @@ describe("OpenCode primary direct overlays", () => {
       expect(namedRoleIds(line)).toEqual([]);
       expect(line).not.toMatch(ROUTING_PROCEDURE);
     });
+  }
+});
+
+const MIRRORS = [
+  "packages/omp/harness-agents",
+  "packages/omp/agents",
+  "packages/dsh/harness-agents",
+  "packages/opencode/harness-agents",
+  "packages/opencode-v2/harness-agents",
+] as const;
+
+describe("generated host mirrors", () => {
+  for (const mirror of MIRRORS) {
+    const built = existsSync(join(ROOT, mirror));
+    const overlays = mirror.startsWith("packages/opencode") ? ["drt", "project-manager"] : [];
+    const expected = [...LEAF_ROLE_IDS, ...overlays].sort();
+
+    test.skipIf(!built)(`${mirror}: exposes every canonical role id`, () => {
+      expect(stems(mirror, ".md")).toEqual(expected);
+    });
+
+    for (const roleId of LEAF_ROLE_IDS) {
+      test.skipIf(!built)(`${mirror}: ${roleId} keeps its binding, mode and permissions`, () => {
+        const canonical = readShell(`agents/${roleId}.md`);
+        const published = readShell(`${mirror}/${roleId}.md`);
+        expect(published.frontmatter).toEqual(canonical.frontmatter);
+        const line = operativeLine(published.body, `${mirror}/${roleId}.md`);
+        expect(namesDrtSkill(line)).toBe(true);
+        expect(namedRoleIds(line)).toEqual([roleId]);
+        expect(line).not.toMatch(ROUTING_PROCEDURE);
+      });
+    }
+
+    if (mirror.startsWith("packages/opencode")) {
+      test.skipIf(!built)(`${mirror}: carries the primary overlays`, () => {
+        const direct = readShell(`${mirror}/drt.md`);
+        expect(direct.frontmatter).toEqual(readShell(DIRECT_OVERLAYS[0]).frontmatter);
+        const lead = readShell(`${mirror}/project-manager.md`);
+        expect(lead.frontmatter.name).toBe(LEAD_ROLE_ID);
+        expect(lead.frontmatter.mode).toBe("primary");
+        expect(record(lead.frontmatter.permission, "project-manager").task).toEqual({ "*": "allow" });
+        expect(lead.body).not.toContain("act as");
+      });
+    }
   }
 });
