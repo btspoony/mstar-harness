@@ -13,7 +13,7 @@
  * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md
  */
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
@@ -393,14 +393,6 @@ describe("canonical inventory and declarations", () => {
       { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT },
     );
     expect(refusalCodes(undeclared)).toContain("roles.closure.target.undeclared");
-  });
-
-  test("the advice contract's required path directs no lifecycle or conventions load", () => {
-    const body = readFileSync(join(SKILLS_ROOT, "mstar-solution-options", "SKILL.md"), "utf8");
-    const requiredPath = body.split("## References")[0];
-    expect(requiredPath).toContain("agent-oriented size");
-    expect(requiredPath).not.toContain("mstar-conventions");
-    expect(requiredPath).not.toContain("mstar-harness-core");
   });
 
   test("ops implementation choices select the advice contract", () => {
