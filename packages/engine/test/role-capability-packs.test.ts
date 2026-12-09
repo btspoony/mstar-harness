@@ -17,6 +17,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
+  CAPABILITY_TRIGGER_FACTS,
   ROLE_CAPABILITY_DECLARATIONS,
   resolveRoleBinding,
   runBoundedUnit,
@@ -134,6 +135,77 @@ describe("canonical inventory and declarations", () => {
       skillsRoot: SKILLS_ROOT,
     });
     expect(refusalCodes(result)).toEqual([]);
+  });
+
+  test("every task-selected declaration names a documented observable trigger", () => {
+    const triggers = new Set(Object.keys(CAPABILITY_TRIGGER_FACTS));
+    const taskRows = ROLE_CAPABILITY_DECLARATIONS.filter((row) => row.load_class === "task-selected");
+    expect(taskRows.length).toBeGreaterThan(0);
+    for (const row of taskRows) {
+      expect(typeof row.trigger).toBe("string");
+      expect(triggers.has(row.trigger as string)).toBe(true);
+    }
+  });
+
+  test("every role loads its full declared capability set for its own trigger facts", () => {
+    for (const roleId of ROLE_IDS) {
+      const declared = ROLE_CAPABILITY_DECLARATIONS.filter(
+        (row) => row.role_id === roleId && row.load_class !== "escalation-only",
+      );
+      const triggers = [...new Set(declared.filter((row) => row.trigger !== undefined).map((row) => row.trigger))];
+      const selection = selectCapabilityClosure(roleId, { triggers }, "standard");
+      if (!selection.ok) throw new Error(`${roleId}: ${selection.refusal.message}`);
+      expect(selection.closure.map((row) => row.target)).toEqual(declared.map((row) => row.target));
+      const checked = validateClosure(roleId, selection.closure, {
+        rolesDir: ROLES_DIR,
+        skillsRoot: SKILLS_ROOT,
+      });
+      expect(refusalCodes(checked)).toEqual([]);
+    }
+  });
+
+  test("shared leaf invariants always load while optional contracts need their trigger", () => {
+    const roleId = "fullstack-dev";
+    const base = selectCapabilityClosure(roleId, {}, "standard");
+    if (!base.ok) throw new Error(base.refusal.message);
+    const targets = base.closure.map((row) => row.target);
+    expect(targets).toContain("references/_shared/leaf-executor-core.md");
+    expect(targets).not.toContain("references/_shared/leaf-optional-contracts.md");
+
+    const plan = selectCapabilityClosure(roleId, { triggers: ["plan-documentation"] }, "standard");
+    if (!plan.ok) throw new Error(plan.refusal.message);
+    expect(plan.closure).toContainEqual({
+      role_id: roleId,
+      load_class: "task-selected",
+      target: "references/_shared/leaf-optional-contracts.md",
+      chapter: "Plan and documentation",
+    });
+    expect(plan.closure.some((row) => row.chapter === "Audit mode")).toBe(false);
+
+    const none = selectCapabilityClosure(roleId, { triggers: ["plan-documentation", "audit-mode"] }, "none");
+    if (!none.ok) throw new Error(none.refusal.message);
+    expect(none.closure.every((row) => row.load_class === "identity-owned")).toBe(true);
+  });
+
+  test("a declared cross-role chapter is the only legal way to load another role's reference", () => {
+    const highRisk = {
+      role_id: "ops-engineer",
+      load_class: "task-selected" as const,
+      target: "references/qc-specialist/reviewer-checklist.md",
+      chapter: "High-risk ops",
+    };
+    const selection = selectCapabilityClosure("ops-engineer", { triggers: ["high-risk"] }, "standard");
+    if (!selection.ok) throw new Error(selection.refusal.message);
+    expect(selection.closure).toContainEqual(highRisk);
+    const checked = validateClosure("ops-engineer", selection.closure, {
+      rolesDir: ROLES_DIR,
+      skillsRoot: SKILLS_ROOT,
+    });
+    expect(refusalCodes(checked)).toEqual([]);
+
+    const qcDeclarations = ROLE_CAPABILITY_DECLARATIONS.filter((row) => row.role_id === "qc-specialist");
+    const reviewerLoad = validateClosure("ops-engineer", [highRisk], { declarations: qcDeclarations });
+    expect(refusalCodes(reviewerLoad)).toContain("roles.closure.target.undeclared");
   });
 });
 

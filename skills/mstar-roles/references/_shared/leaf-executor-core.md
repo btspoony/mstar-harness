@@ -10,7 +10,7 @@ Applies under every preset, including explicit `none`. Canonical policy when loa
 - Never run local full suites without explicit user authorization identifying the permitted scope; PM wording, risk, missing evidence, and fixes cannot supply it. Full suites belong to CI by default. Do not disguise a full suite as unrelated small checks.
 - Reuse unaffected evidence; verify only changed behavior or the assigned finding/fix delta. QC runs no test/build/install. PM alone accepts evidence; device, deployment, live-provider and authenticated-account E2E belongs to an explicitly requested independent workflow, never routine development acceptance — a plan's owner-confirmed `visual-e2e` local capture is its own final task → `mstar-phase-gates/references/ui-verification-mode.md`.
 - Stop when the assigned result is evidenced. Do not over-analyze settled questions, invent extra checks, expand into downstream tasks, or repair unrelated findings. Report the concrete missing input/permission to PM if scope is insufficient; preserve completed work.
-- A solution the owner will choose is presented through the canonical three-option contract (`mstar-phase-gates/references/solution-options.md`), with the choice left to the owner; a preset that omits that topic leaves the contract to the Assignment.
+- A solution the owner will choose is presented through the canonical three-option contract (`mstar-solution-options`), with the choice left to the owner; a preset that omits that topic leaves the contract to the Assignment.
 
 ## Completion Report
 
