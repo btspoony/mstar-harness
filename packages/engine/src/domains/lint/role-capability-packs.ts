@@ -1056,6 +1056,7 @@ export type AssignmentDispatchInput = {
   taskCategory?: string;
   qcMode?: string;
   reviewPackagePath?: string;
+  reviewReportPath?: string;
   qcReportPath?: string;
   skillPresets?: string;
 };
@@ -1154,6 +1155,14 @@ export function resolveAssignmentDispatch(
         "bind code-reviewer for an SDD task review",
       );
     }
+    const reviewReportPath = text(fields.reviewReportPath);
+    if (reviewReportPath === undefined) {
+      return refuse(
+        "roles.assignment.review.report.missing",
+        `Assignment reviews "${reviewPackagePath}" but supplies no review_report_path`,
+        "set review_report_path to the canonical L2 report file the seat writes",
+      );
+    }
     return {
       ok: true,
       dispatch: {
@@ -1162,7 +1171,7 @@ export function resolveAssignmentDispatch(
         executionMode: "sdd",
         method: "sdd-review",
         writable: false,
-        reportPath: reviewPackagePath,
+        reportPath: reviewReportPath,
       },
     };
   }
