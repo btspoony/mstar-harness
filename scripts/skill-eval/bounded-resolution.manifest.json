@@ -1320,6 +1320,9 @@
       "skill.lint": {
         "excluded": "spawns processes or needs a report corpus; explicit unverified route"
       },
+      "roles.direct": {
+        "excluded": "deterministic direct-loader selection covered by engine and CLI unit tests; no model-resolution scenario authored"
+      },
       "roles.validate": {
         "excluded": "spawns processes or needs a report corpus; explicit unverified route"
       },
