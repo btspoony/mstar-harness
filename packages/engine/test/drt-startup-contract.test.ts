@@ -16,6 +16,7 @@ import {
   CAPABILITY_TRIGGER_FACTS,
   DIRECT_REQUEST_KINDS,
   DIRECT_STARTUP_EXCLUSIONS,
+  PRESET_INDEPENDENT_CAPABILITIES,
   ROLE_CAPABILITY_DECLARATIONS,
   resolveAssignmentDispatch,
   resolveAssignmentPreset,
@@ -97,6 +98,7 @@ describe("skill-only capability asset", () => {
     roleOwnedPrefix: string;
     triggerImplications: Record<string, string[]>;
     directExclusions: string[];
+    presetIndependent: Array<{ target: string; trigger: string }>;
     leadRoleId: string;
     sharedFamilies: Array<{ family: string; memberIds: string[] }>;
     devTrackParams: Array<{ roleId: string; track: string }>;
@@ -113,8 +115,15 @@ describe("skill-only capability asset", () => {
     const rules = asset.presetRules[preset];
     const triggers = new Set(explicitTriggers);
     for (const token of [...triggers]) for (const implied of asset.triggerImplications[token] ?? []) triggers.add(implied);
-    return asset.declarations
+    const independent = asset.declarations.filter(
+      (row) =>
+        row.role_id === roleId &&
+        row.load_class === "task-selected" &&
+        asset.presetIndependent.some((entry) => entry.target === row.target && entry.trigger === row.trigger && triggers.has(entry.trigger)),
+    );
+    return [...independent, ...asset.declarations
       .filter((row) => row.role_id === roleId && row.load_class !== "escalation-only")
+      .filter((row) => !independent.some((entry) => entry.target === row.target))
       .filter((row) => !rules.excludes.includes(row.target))
       .filter((row) => {
         if (row.load_class !== "task-selected") return true;
@@ -130,7 +139,7 @@ describe("skill-only capability asset", () => {
         load_class: row.load_class as LoadClass,
         target: row.target,
         ...(row.chapter === undefined ? {} : { chapter: row.chapter }),
-      }));
+      }))];
   };
 
   const key = (row: SelectedCapability): string => `${row.target}\u0000${row.chapter ?? ""}`;
@@ -138,7 +147,7 @@ describe("skill-only capability asset", () => {
   test("the shipped asset alone reproduces the engine closure under direct and none", () => {
     for (const { agentId } of ROLE_MAPPING) {
       if (agentId === LEAD_ROLE_ID) continue;
-      for (const triggers of [[], ["review"], ["sdd", "repo-write"], ["no-tested-rollback"], ["ui"]]) {
+      for (const triggers of [[], ["review"], ["sdd", "repo-write"], ["no-tested-rollback"], ["ui"], ["owner-choice"]]) {
         for (const preset of ["direct", "none"] as const) {
           const expected = selectCapabilityClosure(agentId, { triggers }, preset);
           expect(expected.ok).toBe(true);
@@ -403,6 +412,7 @@ describe("structured Assignment dispatch", () => {
       resolveAssignmentDispatch({
         executeAs: "qc-specialist",
         executionMode: "sdd",
+        reviewPackagePath: "/tmp/branch.diff",
         qcReportPath: "/tmp/review/qc1.md",
         qcMode: "full tri-review",
       }),
@@ -451,9 +461,8 @@ describe("structured Assignment dispatch", () => {
       [{ executeAs: "fullstack-dev", executionMode: "turbo" }, "roles.assignment.executionMode.unknown"],
       [{ executeAs: "fullstack-dev", qcMode: "everything" }, "roles.assignment.qcMode.unknown"],
       [{ executeAs: "fullstack-dev", qcReportPath: "/tmp/qc.md" }, "roles.assignment.qcReport.role"],
-      [{ executeAs: "qc-specialist", reviewPackagePath: "/tmp/d.diff", qcReportPath: "/tmp/qc.md" }, "roles.assignment.qc.evidence"],
       [{ executeAs: "qc-specialist", executionMode: "sdd" }, "roles.assignment.qcReport.missing"],
-      [{ executeAs: "qc-specialist", executionMode: "inline", qcReportPath: "/tmp/qc.md" }, "roles.assignment.report.mode"],
+      [{ executeAs: "qc-specialist", reviewPackagePath: "/tmp/d.diff", reviewReportPath: "/tmp/l2.md", qcReportPath: "/tmp/qc.md" }, "roles.assignment.qc.reviewReport"],
       [{ executeAs: "code-reviewer", executionMode: "sdd" }, "roles.assignment.review.package.missing"],
       [{ executeAs: "code-reviewer", executionMode: "inline" }, "roles.assignment.review.mode"],
       [{ executeAs: "code-reviewer", qcReportPath: "/tmp/qc.md" }, "roles.assignment.qcReport.role"],
@@ -549,7 +558,7 @@ describe("structured Assignment dispatch", () => {
     expect(review.targets).not.toContain("references/_shared/leaf-optional-contracts.md");
 
     const qc = exitOf(
-      "---\nexecute_as: qc-specialist\nexecution_mode: sdd\nqc_report_path: /tmp/review/qc1.md\nqc_mode: full tri-review\n---\n",
+      "---\nexecute_as: qc-specialist\nexecution_mode: sdd\nreview_package_path: /tmp/branch.diff\nqc_report_path: /tmp/review/qc1.md\nqc_mode: full tri-review\n---\n",
       [],
     );
     expect(qc.dispatch).toMatchObject({ method: "qc-report", writable: false, reportPath: "/tmp/review/qc1.md" });

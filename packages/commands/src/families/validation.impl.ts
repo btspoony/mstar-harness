@@ -1590,6 +1590,27 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           }
           const file = absolute(context.cwd, input.assignment);
           if (!existsSync(file)) throw new ValidationInputError(`assignment file not found: ${file}`);
+          let assignmentStat;
+          try {
+            assignmentStat = statSync(file);
+          } catch {
+            return refusal(
+              id,
+              "roles.direct.assignment.file",
+              `--assignment "${input.assignment}" cannot be inspected as a file`,
+              { assignment: input.assignment },
+              "Run mstar roles direct --assignment <file> with a materialized regular Assignment file.",
+            );
+          }
+          if (!assignmentStat.isFile()) {
+            return refusal(
+              id,
+              "roles.direct.assignment.file",
+              `--assignment "${input.assignment}" is not a regular file`,
+              { assignment: input.assignment },
+              "Run mstar roles direct --assignment <file> with a materialized regular Assignment file.",
+            );
+          }
           const parsed = parseSimpleFrontmatter(extractFrontmatterAndBody(readFileSync(file, "utf8")).frontmatter);
           const field = (key: string): string | undefined => (typeof parsed[key] === "string" ? (parsed[key] as string) : undefined);
           const dispatch = resolveAssignmentDispatch({

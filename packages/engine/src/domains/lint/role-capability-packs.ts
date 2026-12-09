@@ -13,7 +13,7 @@
  *
  * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md
  */
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, normalize, resolve } from "node:path";
 import type { GateResult, Severity, ValidationResult } from "../../kernel/core.js";
 import { CANONICAL_ROLE_IDS, DEV_TRACK_PARAMS, LEAD_ROLE_ID, QC_REVIEWER_PARAMS, ROLE_MAPPING, SHARED_FAMILIES } from "./role-inventory.js";
@@ -209,6 +209,13 @@ export const CAPABILITY_ASSET_RESOLUTION = {
   role: "<rolesDir>/<id>.md",
   chapter: "exact section heading or one trailing parenthesized qualifier; text after the qualifier is rejected",
 } as const;
+
+/** Triggered advice that loads under every preset and is not narrowed by a
+ * named skill list; the trigger, not the preset, owns it.
+ * see skills/mstar-roles/references/_shared/leaf-executor-core.md */
+export const PRESET_INDEPENDENT_CAPABILITIES = [
+  { target: "mstar-solution-options", trigger: "owner-choice" },
+] as const;
 
 export const CAPABILITY_PRESET_RULES = {
   direct: {
@@ -1073,15 +1080,6 @@ export type AssignmentDispatch = {
   skills?: string[];
 };
 
-/** Resolve a parsed Assignment into the dispatch decision a seat consumes:
- * role, preset, method, writable authority and report path. Request wording is
- * not an input. `qc_report_path` selects a read-only QC report at that path;
- * otherwise `review_package_path` (the diff input) selects a read-only SDD
- * task review whose required `review_report_path` names the L2 report; an
- * explicit `sdd` execution without a review package is a writable
- * implementation; `inline` preserves its method; no mode is a bounded unit.
- * Unknown or contradictory fields refuse with a named recovery.
- * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
 const KNOWN_SKILL_TARGETS: ReadonlySet<string> = new Set(
   ROLE_CAPABILITY_DECLARATIONS.filter(
     (row) => row.load_class === "task-selected" && !row.target.includes("/") && !row.target.startsWith("role:"),
@@ -1094,6 +1092,25 @@ function roleTaskSkills(roleId: string): ReadonlySet<string> {
       (row) => row.role_id === roleId && row.load_class === "task-selected" && KNOWN_SKILL_TARGETS.has(row.target),
     ).map((row) => row.target),
   );
+}
+
+/** Existing paths are the same file when their real paths or dev/ino agree;
+ * non-existing outputs fall back to the lexical checks at the call site.
+ * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+function filesystemIdentity(left: string, right: string): boolean {
+  try {
+    if (realpathSync(left) === realpathSync(right)) return true;
+  } catch {
+    // non-existing output falls back to lexical checks; see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md
+  }
+  try {
+    const a = statSync(left);
+    const b = statSync(right);
+    if (a.dev === b.dev && a.ino === b.ino) return true;
+  } catch {
+    // non-existing output falls back to lexical checks; see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md
+  }
+  return false;
 }
 
 /** Resolve a parsed Assignment into the dispatch decision a seat consumes:
@@ -1184,6 +1201,13 @@ export function resolveAssignmentDispatch(
   const reviewReportPath = text(fields.reviewReportPath);
   const qcSeat = QC_SEAT_IDS.has(binding.roleId);
 
+  if (qcSeat && reviewReportPath !== undefined) {
+    return refuse(
+      "roles.assignment.qc.reviewReport",
+      `QC seat "${binding.roleId}" cannot carry review_report_path, which is the L2 reviewer output`,
+      "use qc_report_path for the QC report and omit review_report_path",
+    );
+  }
   if (reviewReportPath !== undefined && reviewPackagePath === undefined) {
     return refuse(
       "roles.assignment.review.report.orphan",
@@ -1204,7 +1228,8 @@ export function resolveAssignmentDispatch(
       reviewPackagePath !== undefined &&
       (report === reviewPackagePath ||
         normalize(report) === normalize(reviewPackagePath) ||
-        resolve(report) === resolve(reviewPackagePath))
+        resolve(report) === resolve(reviewPackagePath) ||
+        filesystemIdentity(report, reviewPackagePath))
     ) {
       return refuse(
         `roles.assignment.${code}.alias`,
@@ -1217,7 +1242,11 @@ export function resolveAssignmentDispatch(
   const invalidReport = alias(reviewReportPath, "review.report") ?? alias(qcReportPath, "qcReport");
   if (invalidReport !== null) return invalidReport;
 
-  if (executionMode === "inline" && (reviewPackagePath !== undefined || reviewReportPath !== undefined || qcReportPath !== undefined)) {
+  if (
+    !qcSeat &&
+    executionMode === "inline" &&
+    (reviewPackagePath !== undefined || reviewReportPath !== undefined || qcReportPath !== undefined)
+  ) {
     return refuse(
       "roles.assignment.report.mode",
       "Assignment execution_mode inline contradicts a supplied review/QC report path",
@@ -1226,18 +1255,11 @@ export function resolveAssignmentDispatch(
   }
 
   if (qcSeat) {
-    if (reviewPackagePath !== undefined) {
-      return refuse(
-        "roles.assignment.qc.evidence",
-        `Assignment review evidence is supplied to QC seat "${binding.roleId}"; the assigned method is a QC report`,
-        "supply qc_report_path for the QC seat and omit review_package_path/review_report_path",
-      );
-    }
-    if (qcReportPath === undefined) {
+    if (qcReportPath === undefined && qcMode === undefined) {
       return refuse(
         "roles.assignment.qcReport.missing",
-        `QC seat "${binding.roleId}" has no qc_report_path`,
-        "set qc_report_path to the QC report file the seat writes",
+        `QC seat "${binding.roleId}" has neither qc_report_path nor an explicit conversation-only qc_mode`,
+        "set qc_report_path to the QC report file, or declare qc_mode single/full tri-review for conversation-only review",
       );
     }
     return {
@@ -1248,7 +1270,7 @@ export function resolveAssignmentDispatch(
         executionMode: "qc",
         method: "qc-report",
         writable: false,
-        reportPath: qcReportPath,
+        ...(qcReportPath === undefined ? {} : { reportPath: qcReportPath }),
         ...(skills === undefined ? {} : { skills }),
       },
     };
@@ -1380,6 +1402,7 @@ export const CAPABILITY_ASSET_METADATA = {
   sharedFamilies: SHARED_FAMILIES,
   devTrackParams: DEV_TRACK_PARAMS,
   qcReviewerParams: QC_REVIEWER_PARAMS,
+  presetIndependent: PRESET_INDEPENDENT_CAPABILITIES,
   triggers: CAPABILITY_TRIGGER_FACTS,
   requestKinds: DIRECT_REQUEST_KINDS,
 } as const;
@@ -1520,19 +1543,31 @@ export function selectCapabilityClosure(
       });
       continue;
     }
+    if (
+      row.load_class === "task-selected" &&
+      PRESET_INDEPENDENT_CAPABILITIES.some(
+        (entry) => entry.target === row.target && row.trigger === entry.trigger && triggers.has(entry.trigger),
+      )
+    ) {
+      closure.push({
+        role_id: row.role_id,
+        load_class: row.load_class,
+        target: row.target,
+        ...(row.chapter === undefined ? {} : { chapter: row.chapter }),
+      });
+      continue;
+    }
     const rules = CAPABILITY_PRESET_RULES[presetDecision];
     const excludes: readonly string[] = rules.excludes;
     if (excludes.includes(row.target)) continue;
     if (row.load_class === "task-selected") {
-      if (skills !== undefined) {
-        if (!skills.has(row.target)) continue;
-      } else {
-        const triggered =
-          row.trigger === "standard"
-            ? rules.standardTag === "implicit"
-            : row.trigger !== undefined && triggers.has(row.trigger);
-        if (!triggered) continue;
-      }
+      const optionalTopic = !row.target.startsWith(ROLE_OWNED_PREFIX);
+      if (skills !== undefined && optionalTopic && !skills.has(row.target)) continue;
+      const triggered =
+        row.trigger === "standard"
+          ? rules.standardTag === "implicit"
+          : row.trigger !== undefined && triggers.has(row.trigger);
+      if (!triggered) continue;
       if (rules.roleOwnedOnly && !row.target.startsWith(ROLE_OWNED_PREFIX)) continue;
     }
     closure.push({

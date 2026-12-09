@@ -13,7 +13,7 @@
  * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md
  */
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
@@ -23,7 +23,9 @@ import {
   DIRECT_STARTUP_EXCLUSIONS,
   ROLE_CAPABILITY_DECLARATIONS,
   ROLE_OWNED_PREFIX,
+  PRESET_INDEPENDENT_CAPABILITIES,
   TRIGGER_IMPLICATIONS,
+  resolveAssignmentDispatch,
   resolveDirectRequest,
   resolveRoleBinding,
   runBoundedUnit,
@@ -165,6 +167,7 @@ describe("canonical inventory and declarations", () => {
       presetRules: unknown;
       roleOwnedPrefix: string;
       triggerImplications: unknown;
+      presetIndependent: unknown;
     };
     expect(asset.declarations).toEqual(ROLE_CAPABILITY_DECLARATIONS);
     expect(asset.triggers).toEqual(CAPABILITY_TRIGGER_FACTS);
@@ -173,6 +176,7 @@ describe("canonical inventory and declarations", () => {
     expect(asset.presetRules).toEqual(CAPABILITY_PRESET_RULES);
     expect(asset.roleOwnedPrefix).toBe(ROLE_OWNED_PREFIX);
     expect(asset.triggerImplications).toEqual(TRIGGER_IMPLICATIONS);
+    expect(asset.presetIndependent).toEqual(PRESET_INDEPENDENT_CAPABILITIES);
   });
 
   test("asset comparison ignores object key order but keeps array order", () => {
@@ -427,7 +431,7 @@ describe("canonical inventory and declarations", () => {
         refusalCodes(validateClosure(roleId, advice, { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT })),
       ).toEqual([]);
 
-      expect(selectedClosure(roleId, ["owner-choice"], "none").map((row) => row.target)).not.toContain(
+      expect(selectedClosure(roleId, ["owner-choice"], "none").map((row) => row.target)).toContain(
         "mstar-solution-options",
       );
     }
@@ -454,7 +458,7 @@ describe("canonical inventory and declarations", () => {
       refusalCodes(validateClosure("ops-engineer", advice, { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT })),
     ).toEqual([]);
 
-    expect(selectedClosure("ops-engineer", ["owner-choice"], "none").map((row) => row.target)).not.toContain(
+    expect(selectedClosure("ops-engineer", ["owner-choice"], "none").map((row) => row.target)).toContain(
       "mstar-solution-options",
     );
   });
@@ -1252,5 +1256,68 @@ describe("runBoundedUnit", () => {
       expect(standard.ok).toBe(false);
       if (!standard.ok) expect(standard.refusal.code).toBe("roles.direct.preset.lead-only");
     });
+  });
+});
+
+
+describe("Assignment dispatch hardening", () => {
+  test("existing report paths aliasing the diff refuse by filesystem identity", () => {
+    const dir = mkdtempSync(join(tmpdir(), "mstar-alias-"));
+    try {
+      const diff = join(dir, "branch.diff");
+      writeFileSync(diff, "diff");
+      const link = join(dir, "report.md");
+      symlinkSync(diff, link);
+      const linked = resolveAssignmentDispatch({
+        executeAs: "code-reviewer",
+        executionMode: "sdd",
+        reviewPackagePath: diff,
+        reviewReportPath: link,
+      });
+      expect(linked.ok).toBe(false);
+      if (!linked.ok) expect(linked.refusal.code).toBe("roles.assignment.review.report.alias");
+
+      const privatePath = `/private${diff}`;
+      if (existsSync(privatePath)) {
+        const aliased = resolveAssignmentDispatch({
+          executeAs: "code-reviewer",
+          executionMode: "sdd",
+          reviewPackagePath: diff,
+          reviewReportPath: privatePath,
+        });
+        expect(aliased.ok).toBe(false);
+        if (!aliased.ok) expect(aliased.refusal.code).toBe("roles.assignment.review.report.alias");
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("named lists filter optional topics but keep triggered role-owned methods", () => {
+    const e2eAbsent = selectCapabilityClosure("ops-engineer", { triggers: ["high-risk"], skills: ["mstar-e2e"] }, "direct");
+    expect(e2eAbsent.ok).toBe(true);
+    if (!e2eAbsent.ok) return;
+    const absentTargets = e2eAbsent.closure.map((row) => row.target);
+    expect(absentTargets).not.toContain("mstar-e2e");
+    expect(absentTargets).toContain("references/qc-specialist/reviewer-checklist.md");
+
+    const e2ePresent = selectCapabilityClosure("ops-engineer", { triggers: ["e2e"], skills: ["mstar-e2e"] }, "direct");
+    expect(e2ePresent.ok).toBe(true);
+    if (e2ePresent.ok) expect(e2ePresent.closure.map((row) => row.target)).toContain("mstar-e2e");
+  });
+
+  test("owner-choice advice is preset-independent and survives an omitting named list", () => {
+    for (const preset of ["direct", "none"] as const) {
+      const triggered = selectCapabilityClosure(
+        "fullstack-dev",
+        { triggers: ["owner-choice"], skills: ["mstar-use-cli"] },
+        preset,
+      );
+      expect(triggered.ok).toBe(true);
+      if (triggered.ok) expect(triggered.closure.map((row) => row.target)).toContain("mstar-solution-options");
+    }
+    const absent = selectCapabilityClosure("fullstack-dev", { skills: ["mstar-use-cli"] }, "direct");
+    expect(absent.ok).toBe(true);
+    if (absent.ok) expect(absent.closure.map((row) => row.target)).not.toContain("mstar-solution-options");
   });
 });

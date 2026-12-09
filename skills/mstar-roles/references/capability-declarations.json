@@ -100,6 +100,12 @@
       "reportSuffix": "qc3"
     }
   ],
+  "presetIndependent": [
+    {
+      "target": "mstar-solution-options",
+      "trigger": "owner-choice"
+    }
+  ],
   "triggers": {
     "standard": "Assignment `Skill presets` is `standard` (implied by the standard preset decision; no token is required)",
     "repo-write": "the unit writes tracked repository files",

@@ -1,7 +1,7 @@
 /** Command-owned CLI subprocess coverage; fixture and assertion contracts are preserved. */
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { CLI_ROOT, runCli, withTempDir } from "./harness";
 import { cliEnvelope } from "./support/cli-assertions";
@@ -282,6 +282,18 @@ describe("mstar roles direct — thin direct startup closure", () => {
       );
       expect(unknownTrigger.exitCode).toBe(1);
       cliEnvelope(unknownTrigger, "refused", "roles.direct.trigger.unknown");
+
+      const directory = join(dir, "assignment-dir");
+      mkdirSync(directory);
+      const notFile = runCli(["roles", "direct", "--assignment", directory, ...roots], { cwd: REPO_ROOT });
+      expect(notFile.exitCode).toBe(1);
+      cliEnvelope(notFile, "refused", "roles.direct.assignment.file");
+
+      if (existsSync("/dev/stdin")) {
+        const stream = runCli(["roles", "direct", "--assignment", "/dev/stdin", ...roots], { cwd: REPO_ROOT });
+        expect(stream.exitCode).toBe(1);
+        cliEnvelope(stream, "refused", "roles.direct.assignment.file");
+      }
     });
   });
 
@@ -300,7 +312,7 @@ describe("mstar roles direct — thin direct startup closure", () => {
       expect(data.assignment.skills).toEqual(["mstar-sdd", "mstar-audit"]);
       const targets = data.closure.map((row) => row.target);
       expect(targets).toContain("mstar-sdd");
-      expect(targets).toContain("mstar-audit");
+      expect(targets).not.toContain("mstar-audit");
       expect(targets).not.toContain("mstar-coding-behavior");
     });
   });
