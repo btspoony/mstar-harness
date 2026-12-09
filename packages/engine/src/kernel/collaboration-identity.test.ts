@@ -926,9 +926,12 @@ describe("remote selector resolution", () => {
       expect(moved.message).toContain(`it now names ${successor}`);
       expect(moved.message).not.toContain("Re-publish the reviewed");
       expect(moved.recovery).not.toContain("remote bind");
+      expect(moved.recovery).toContain("cannot be confirmed");
       expect(moved.recovery).toContain("collaboration-binding.json");
+      expect(moved.recovery).toContain("stopped instead of continuing");
       expect(moved.recovery).not.toContain("admitted");
       expect(moved.recovery).not.toContain("disagree");
+      expect(moved.recovery).not.toContain("nothing was read");
     }
 
     const remoteOrigin = makeSelectorOrigin();

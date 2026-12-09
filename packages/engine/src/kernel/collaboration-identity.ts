@@ -261,8 +261,8 @@ function selectorUnavailable(cause: string): never {
 const DEFAULT_STALE_BINDING_RECOVERY =
   `The selector facts this operation depends on cannot be confirmed: inspect the published selector at the canonical ` +
   `origin, this checkout's recorded binding in ${COLLABORATION_BINDING_FILE} beside the control harness, and the ` +
-  `declared [${COLLABORATION_SECTION}] mode; correct whichever is wrong, then re-run; nothing was read as collaboration ` +
-  `authority`;
+  `declared [${COLLABORATION_SECTION}] mode; correct whichever is wrong, then re-run; the operation stopped instead of ` +
+  `continuing under an unconfirmed selector`;
 
 function selectorStale(cause: string, recovery?: string): never {
   const supported = recovery ?? DEFAULT_STALE_BINDING_RECOVERY;
