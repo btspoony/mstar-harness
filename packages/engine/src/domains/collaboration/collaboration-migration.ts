@@ -262,7 +262,7 @@ function publishManifest(out: string, manifest: RemoteMigrationManifest): string
     mkdirSync(dir, { recursive: true });
     const fd = openSync(tmp, "wx", 0o600);
     try {
-      writeSync(fd, `${JSON.stringify(manifest, null, 2)}\n`);
+      writeSync(fd, manifestCanonicalText(manifest));
       fsyncSync(fd);
     } finally {
       closeSync(fd);
@@ -301,7 +301,20 @@ function publishManifest(out: string, manifest: RemoteMigrationManifest): string
   }
 }
 
-/** note: The digest a reviewer recomputes from the written manifest file: SHA-256 of its compact JSON. */
+/**
+ * note: The one manifest encoding: the exact bytes `migrate-export` publishes and the text every
+ * manifest digest hashes. Pretty JSON, two-space indent, trailing newline.
+ */
+export function manifestCanonicalText(manifest: RemoteMigrationManifest): string {
+  return `${JSON.stringify(manifest, null, 2)}\n`;
+}
+
+/** note: The digest of a manifest's exact published text: what `migrate-export` declares and a reviewer recomputes from `--out`. */
+export function manifestTextDigestOf(text: string): string {
+  return createHash("sha256").update(text, "utf8").digest("hex");
+}
+
+/** note: The digest a reviewer recomputes from the written manifest file: SHA-256 of its canonical text. */
 export function manifestDigestOf(manifest: RemoteMigrationManifest): string {
-  return createHash("sha256").update(JSON.stringify(manifest), "utf8").digest("hex");
+  return manifestTextDigestOf(manifestCanonicalText(manifest));
 }

@@ -30,6 +30,9 @@ import {
 } from "./collaboration-remote.js";
 import {
   exportRemoteMigration,
+  manifestCanonicalText,
+  manifestDigestOf,
+  manifestTextDigestOf,
   REMOTE_MIGRATION_BATCH_LIMIT,
   type RemoteMigrationManifest,
 } from "./collaboration-migration.js";
@@ -315,6 +318,18 @@ function batchCount(lane: RemoteLane): number {
   return Number((lane.db.prepare("select count(*) as n from remote_outbox_batches").get() as { n: number }).n);
 }
 
+function admittedDigests(lane: RemoteLane, batchId: string): string[] {
+  const rows = lane.db
+    .prepare("select request_json from remote_outbox where batch_id = ?")
+    .all(batchId) as Array<Record<string, unknown>>;
+  return rows.map((row) => {
+    const request = JSON.parse(String(row.request_json)) as {
+      origin?: { request?: { manifestDigest?: unknown } };
+    };
+    return String(request.origin?.request?.manifestDigest);
+  });
+}
+
 function chainOf(lane: RemoteLane): Map<string, Readonly<{ state: string; resolvedBy: string | null }>> {
   const rows = lane.db
     .prepare("select operation_id, state, resolved_by from remote_outbox")
@@ -373,6 +388,20 @@ describe("migrate-export", () => {
       expect(manifest.issues[1]!.fields).toMatchObject({ milestoneId: null, revision: 7 });
       expect(remoteMigrationManifestSchema.safeParse(manifest).error?.issues ?? []).toEqual([]);
       expect(JSON.stringify(manifest)).not.toContain("catalogEntities");
+    } finally {
+      lane.db.close();
+    }
+  });
+
+  test("declares the digest of the bytes it published, so the file recomputes it", async () => {
+    const lane = await localLane("export-digest", 2);
+    try {
+      const exported = await exportManifest(lane, randomUUID());
+      const published = readFileSync(exported.manifestFile, "utf8");
+      const reparsed = JSON.parse(published) as RemoteMigrationManifest;
+      expect(published).toBe(manifestCanonicalText(reparsed));
+      expect(manifestDigestOf(reparsed)).toBe(exported.manifestDigest);
+      expect(manifestTextDigestOf(published)).toBe(exported.manifestDigest);
     } finally {
       lane.db.close();
     }
@@ -475,6 +504,40 @@ describe("migrate-admit", () => {
       remote.db.close();
     }
   }, 60_000);
+
+  test("records the published digest for the same content and a different one for edited content", async () => {
+    const migrationId = randomUUID();
+    const out = join(ROOT, `digest-${migrationId}.json`);
+    const lane = await localLane("admit-digest", 2);
+    let exported: ExportedManifest;
+    try {
+      exported = await exportManifest(lane, migrationId, out);
+    } finally {
+      lane.db.close();
+    }
+    const published = readFileSync(out, "utf8");
+    const manifest = JSON.parse(published) as RemoteMigrationManifest;
+    const remote = await remoteLane("admit-digest");
+    try {
+      const first = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      expect(first.kind).toBe("admitted");
+      const firstDigests = admittedDigests(remote, first.batchId);
+      expect(new Set(firstDigests)).toEqual(new Set([exported.manifestDigest]));
+      expect(firstDigests).toContain(manifestTextDigestOf(published));
+
+      const edited: RemoteMigrationManifest = {
+        ...manifest,
+        issues: manifest.issues.map((item) => ({ ...item, fields: { ...item.fields, title: "Issue 1 (edited)" } })),
+      };
+      const second = await admitRemoteBatch(remote.context, edited, 0, PROJECT);
+      expect(second.kind).toBe("admitted");
+      const editedDigests = admittedDigests(remote, second.batchId);
+      expect(new Set(editedDigests)).toEqual(new Set([manifestDigestOf(edited)]));
+      expect(editedDigests).not.toContain(exported.manifestDigest);
+    } finally {
+      remote.db.close();
+    }
+  });
 
   test("runs 206 issues over three windows while earlier windows' effects are present", async () => {
     const manifest = await exportedManifest("admit-multi-window", 206);

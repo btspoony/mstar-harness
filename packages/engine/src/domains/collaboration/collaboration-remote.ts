@@ -60,6 +60,7 @@ import {
   type StoreErrorCode,
 } from "../../kernel/store-db.js";
 import { derivedOperationUuid, remoteCompositeEntryOperationId, remoteCompositeOperationId } from "../../kernel/composite-identity.js";
+import { manifestDigestOf, type RemoteMigrationManifest } from "./collaboration-migration.js";
 
 let remoteBindTransitionGapForTest: (() => void) | undefined;
 export function setRemoteBindTransitionGapForTest(callback: (() => void) | undefined): void {
@@ -4308,9 +4309,7 @@ export async function admitRemoteBatch(
   const keyOf = (part: string): string => `${manifest.migrationId}:${part}`;
   const windowKeys = [...slice.map((item) => keyOf(item.issueRef)), ...(milestoneWindow ? [keyOf("milestones")] : [])];
   const originJson = canonicalJson({ migrationId: manifest.migrationId });
-  const manifestDigest = createHash("sha256")
-    .update(typeof rawManifest === "string" ? rawManifest : JSON.stringify(rawManifest), "utf8")
-    .digest("hex");
+  const manifestDigest = manifestDigestOf(rawManifest as RemoteMigrationManifest);
 
   return withRemoteCacheWrite(context, (handle) => {
     const db = handle.db;
