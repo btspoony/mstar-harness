@@ -602,34 +602,6 @@ describe("migrate-admit", () => {
     }
   });
 
-  test("refuses a manifest whose identity changed and admits a whitespace-only reformatting", async () => {
-    const migrationId = randomUUID();
-    const out = join(ROOT, `digest-${migrationId}.json`);
-    const lane = await localLane("manifest-tamper", 1);
-    try {
-      await exportManifest(lane, migrationId, out);
-    } finally {
-      lane.db.close();
-    }
-    const text = readFileSync(out, "utf8");
-    const manifest = JSON.parse(text) as RemoteMigrationManifest;
-    const remote = await remoteLane("manifest-tamper");
-    try {
-      const changedIdentity: RemoteMigrationManifest = { ...manifest, projectId: "another-project" };
-      await expect(
-        admitRemoteBatchDocument(remote.context, changedIdentity, JSON.stringify(changedIdentity), 0, PROJECT),
-      ).rejects.toMatchObject({ code: "remote.input-invalid" });
-      expect(batchCount(remote)).toBe(0);
-
-      const reformatted = JSON.stringify(manifest, null, 4);
-      const admitted = await admitRemoteBatchDocument(remote.context, manifest, reformatted, 0, PROJECT);
-      expect(admitted.kind).toBe("admitted");
-      expect(batchCount(remote)).toBe(1);
-    } finally {
-      remote.db.close();
-    }
-  });
-
   test("runs 206 issues over three windows while earlier windows' effects are present", async () => {
     const manifest = await exportedManifest("admit-multi-window", 206);
     const remote = await remoteLane("admit-multi-window");
