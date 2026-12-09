@@ -1668,7 +1668,7 @@ describe('mstar-engine-status catalog — knowledge digest unavailability', () =
     const harnessDir = join(root, '.mstar')
     await mkdir(harnessDir, { recursive: true })
     await seedStore(harnessDir)
-    // see packages/engine/src/documents.ts — discovery never follows a symlinked root, so a refused corpus is
+    // see packages/engine/src/kernel/documents.ts — discovery never follows a symlinked root, so a refused corpus is
     // UNAVAILABLE (null), never an empty one.
     const source = join(root, 'knowledge-source')
     await mkdir(source, { recursive: true })

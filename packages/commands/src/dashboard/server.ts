@@ -163,7 +163,7 @@ function requireField<T>(body: Record<string, unknown>, field: string, test: (va
 const isText = (value: unknown): value is string => typeof value === "string" && value !== "";
 const isCount = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
-/** see packages/engine/src/milestone-store.ts - the route is a transport; the engine owns validation. */
+/** see packages/engine/src/domains/issue/milestone-store.ts - the route is a transport; the engine owns validation. */
 async function writeMilestoneRequest(
   context: StoreContext,
   body: Record<string, unknown>,

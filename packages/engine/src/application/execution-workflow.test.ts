@@ -5794,7 +5794,7 @@ function writeLayerCompass(
 /** The semantic state a refused completion must leave untouched: row statuses,
  * the merge lease and the receipt ledger — never raw `state_json` bytes, whose
  * serialized form is a storage detail rather than the guarded fact.
- * see packages/engine/src/execution-coordination.ts */
+ * see packages/engine/src/application/execution-coordination.ts */
 function refusalFootprint(context: StoreContext): unknown {
   return {
     plans: rows(

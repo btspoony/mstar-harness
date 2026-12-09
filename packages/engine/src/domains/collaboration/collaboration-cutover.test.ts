@@ -1101,7 +1101,7 @@ values ('I-000009', 'p-one', 'Unannounced finding', 'bug', 'low', 'open', 'late'
       `collaboration-cutover-${manifest.manifestId}.db`,
     );
 
-    // see packages/engine/src/store-db.ts - the store opener enforces foreign keys, so this raw fixture connection disables them.
+    // see packages/engine/src/kernel/store-db.ts - the store opener enforces foreign keys, so this raw fixture connection disables them.
     const raw = new DatabaseSync(join(source.context.harnessDir, "store.db"));
     try {
       raw.exec("pragma foreign_keys=OFF");
@@ -1548,7 +1548,7 @@ values ('I-000010', 'p-one', 'Orphaned finding', 'bug', 'low', 'i', 'a', '2026-1
       "backups",
       `collaboration-cutover-${manifest.manifestId}.db`,
     );
-    // see packages/engine/src/store-db.ts - the live open tolerates a missing base authority table while the snapshot inspection refuses it.
+    // see packages/engine/src/kernel/store-db.ts - the live open tolerates a missing base authority table while the snapshot inspection refuses it.
     const raw = new DatabaseSync(join(source.context.harnessDir, "store.db"));
     try {
       raw.exec("drop table dsh_scan_bounds");

@@ -64,7 +64,7 @@ const esmAliasPlugin: Bun.BunPlugin = {
   name: "engine-esm-aliases",
   setup(build) {
     build.onResolve({ filter: /^debug$/ }, () => ({ path: join(PACKAGE_ROOT, "scripts", "debug-esm.ts") }));
-    // see packages/engine/src/markdown-links.ts — `yaml`'s `node` export
+    // see packages/engine/src/domains/lint/markdown-links.ts — `yaml`'s `node` export
     // condition is the CommonJS build; its `default` (browser) build is ESM
     // and parses identically for the document reader.
     build.onResolve({ filter: /^yaml$/ }, () => ({ path: join(dirname(Bun.resolveSync("yaml/package.json", PACKAGE_ROOT)), "browser", "index.js") }));

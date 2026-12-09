@@ -106,7 +106,7 @@ function fixtureStore(prefix: string): Fixture {
   return { root, scratch, harness, planFile };
 }
 
-/** see packages/engine/src/execution-store.ts (sessionBindRefusal): a recorded
+/** see packages/engine/src/domains/workflow/execution-store.ts (sessionBindRefusal): a recorded
  * creator makes the ownerless recovery arm the only lawful route for a later
  * caller, so the creator id the fixture pins decides which arm a case reaches. */
 function registerFixtureWorkflow(fixture: Fixture, workflowId: string, creator: string): void {

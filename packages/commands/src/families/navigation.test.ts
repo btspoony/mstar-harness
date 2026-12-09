@@ -105,11 +105,11 @@ describe("terminalRepairStep", () => {
   test("never advertises a terminal write when the gap facts are unknown", () => {
     // A command commit integrated before its engine publication sees no
     // `promotionGaps`: unknown admissibility is not permission to write.
-    // see packages/engine/src/execution-discard.ts (already-recorded promotionGaps)
+    // see packages/engine/src/domains/workflow/execution-discard.ts (already-recorded promotionGaps)
     expect(terminalRepairStep(undefined)).toBe("escalate");
     expect(terminalRepairStep({ cause: "already-recorded", members: ["merge"] })).toBe("escalate");
     expect(terminalRepairStep({ members: ["compound"] })).toBe("escalate");
-    // see packages/engine/src/execution-discard.ts (already-recorded promotionGaps):
+    // see packages/engine/src/domains/workflow/execution-discard.ts (already-recorded promotionGaps):
     // malformed gap facts are not an empty (repairable) list.
     expect(terminalRepairStep({ members: ["merge"], promotionGaps: "none" })).toBe("escalate");
   });
@@ -117,7 +117,7 @@ describe("terminalRepairStep", () => {
   test("advertises the repair its recorded members and remaining gaps allow", () => {
     expect(terminalRepairStep({ members: ["merge"], promotionGaps: [] })).toBe("retry");
     expect(terminalRepairStep({ members: ["compound"], promotionGaps: [] })).toBe("discard");
-    // see packages/engine/src/execution-discard.ts (promotionGapDisposition):
+    // see packages/engine/src/domains/workflow/execution-discard.ts (promotionGapDisposition):
     // a remaining non-delivery gap blocks every write, including the discard.
     expect(terminalRepairStep({ members: ["merge"], promotionGaps: ["plans[row-a].status is 'Todo', not 'Done'"] })).toBe("escalate");
     expect(terminalRepairStep({ members: ["compound"], promotionGaps: ["plans[row-a].status is 'Todo', not 'Done'"] })).toBe("escalate");

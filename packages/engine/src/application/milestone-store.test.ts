@@ -214,7 +214,7 @@ describe("milestone store", () => {
     const rows = db
       .prepare("select project_id, name, ordinal, milestone_id from project_milestones where project_id in (?, ?) order by milestone_id")
       .all(projectId, otherProjectId) as Array<{ project_id: string; name: string; ordinal: number; milestone_id: string }>;
-    // see packages/engine/src/milestone-store.test.ts - The shared fixture already carries milestones, so the expectation derives them from the same ordering contract: project title first, then ordinal, then milestone_id.
+    // see packages/engine/src/application/milestone-store.test.ts - The shared fixture already carries milestones, so the expectation derives them from the same ordering contract: project title first, then ordinal, then milestone_id.
     const expected = [
       ...rows.filter((row) => row.project_id === otherProjectId).sort((a, b) => a.ordinal - b.ordinal || (a.milestone_id < b.milestone_id ? -1 : 1)),
       ...rows.filter((row) => row.project_id === projectId).sort((a, b) => a.ordinal - b.ordinal || (a.milestone_id < b.milestone_id ? -1 : 1)),
@@ -243,7 +243,7 @@ describe("milestone store", () => {
     try {
       // see packages/engine/src/application/store-read.ts - issue-only project, no milestones: the per-project read this names read replaces refused `milestone.project-not-found`, so the joined read refuses instead of answering with an empty list.
       await expect(withStoreRead(context, queryMilestoneNames())).rejects.toMatchObject({ code: "milestone.project-not-found", message: `[milestone.project-not-found] Project ${absent} does not exist.` });
-      // see packages/engine/src/store-db.ts - foreign_keys=ON is applied by the opener, so staging this legacy row needs the pragma off on this raw connection.
+      // see packages/engine/src/kernel/store-db.ts - foreign_keys=ON is applied by the opener, so staging this legacy row needs the pragma off on this raw connection.
       db.exec("pragma foreign_keys=OFF");
       db.prepare("insert into project_milestones(milestone_id,project_id,name,ordinal,created_at,updated_at) values('M-NAMES-ABSENT',?,'Absent milestone',0,'now','now')").run(absent);
       db.exec("pragma foreign_keys=ON");

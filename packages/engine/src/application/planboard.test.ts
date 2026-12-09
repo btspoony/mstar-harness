@@ -50,7 +50,7 @@ afterAll(() => {
   rmSync(ROOT, { recursive: true, force: true });
 });
 
-/** see packages/engine/src/planboard.test.ts - A fixture harness directory; `board` is written when given. */
+/** see packages/engine/src/application/planboard.test.ts - A fixture harness directory; `board` is written when given. */
 function board(harnessDir: string, text: string): StoreContext {
   mkdirSync(harnessDir, { recursive: true });
   writeFileSync(join(harnessDir, PLANBOARD_FILE), text);
@@ -150,7 +150,7 @@ describe("planboard grammar", () => {
       expect(pairs(parsed.findings)).toEqual([{ code: "malformed", line: 3 }]);
       expect(parsed.candidates).toEqual([]);
     }
-    // see packages/engine/src/planboard.test.ts - // invariant: No punctuation exception exists — the validated value is the
+    // see packages/engine/src/application/planboard.test.ts - // invariant: No punctuation exception exists — the validated value is the
     // emitted value, so a suffixed token is malformed rather than normalized.
     expect(pairs(parse(["review_after: 2026-12-10", "## Candidates", "- ? ok \u2014 I-000001;"]).findings)).toEqual([
       { code: "malformed", line: 3 },
@@ -172,7 +172,7 @@ describe("planboard grammar", () => {
     const entries = Array.from({ length: 21 }, (_, index) => `- I-${String(index + 1).padStart(6, "0")} \u2014 order ${index}`);
     const parsed = parse(["review_after: 2026-12-10", "## Captured", ...entries]);
     expect(parsed.issues).toHaveLength(20);
-    // see packages/engine/src/planboard.test.ts - // One section-level finding, not one per excess line.
+    // see packages/engine/src/application/planboard.test.ts - // One section-level finding, not one per excess line.
     expect(pairs(parsed.findings)).toEqual([{ code: "malformed", line: 23 }]);
   });
 
@@ -182,7 +182,7 @@ describe("planboard grammar", () => {
       { code: "malformed", line: 3 },
       { code: "malformed", line: 4 },
     ]);
-    // see packages/engine/src/planboard.test.ts - // invariant: The pointer under the unknown heading is never looked up.
+    // see packages/engine/src/application/planboard.test.ts - // invariant: The pointer under the unknown heading is never looked up.
     expect(parsed.issues).toEqual([]);
   });
 
@@ -228,7 +228,7 @@ describe("planboard grammar", () => {
       "- ? a candidate \u2014 docs/specs/example.md",
     ]);
     expect(pairs(parsed.findings)).toEqual([{ code: "malformed", line: null }]);
-    // see packages/engine/src/planboard.test.ts - // invariant: No valid date, so nothing is overdue.
+    // see packages/engine/src/application/planboard.test.ts - // invariant: No valid date, so nothing is overdue.
     expect(parsed.reviewAfter).toBeNull();
   });
 
@@ -283,7 +283,7 @@ describe("planboard findings against a store", () => {
   });
 
   test("a malformed line is not looked up, and a refused store leaves it unread", async () => {
-    // see packages/engine/src/planboard.test.ts - // No collaboration lane exists at this harness, so an issue lookup would refuse.
+    // see packages/engine/src/application/planboard.test.ts - // No collaboration lane exists at this harness, so an issue lookup would refuse.
     const context = board(join(ROOT, "malformed", ".mstar"), [
       "review_after: 2099-01-01",
       "## Captured",
@@ -302,7 +302,7 @@ describe("planboard findings against a store", () => {
     const result = await checkPlanboard(context);
     expect(codes(result.findings)).toEqual(["unverified", "unverified"]);
     expect(result.findings.map((finding) => finding.line)).toEqual([3, 4]);
-    // see packages/engine/src/planboard.test.ts - // Every issue line carries the store's own refusal code; none is read as open.
+    // see packages/engine/src/application/planboard.test.ts - // Every issue line carries the store's own refusal code; none is read as open.
     for (const finding of result.findings) expect(finding.storeCode).toMatch(/^collaboration\./);
   });
 
@@ -379,12 +379,12 @@ describe("planboard findings against a store", () => {
       context.harnessDir,
       ["review_after: 2099-01-01", "## Captured", `- ${issueRef} \u2014 written in remote mode, read locally`].join("\n"),
     );
-    // see packages/engine/src/planboard.test.ts - // invariant: A completed local read that DID look at `issue_ref` reports the
+    // see packages/engine/src/application/planboard.test.ts - // invariant: A completed local read that DID look at `issue_ref` reports the
     // disposition, never `missing` — a board written under a remote selection must
     // survive the selection returning to local.
     expect((await checkPlanboard(context)).findings).toEqual([]);
 
-    // see packages/engine/src/planboard.test.ts - // A reference the lane does not hold is a completed answer: missing.
+    // see packages/engine/src/application/planboard.test.ts - // A reference the lane does not hold is a completed answer: missing.
     board(
       context.harnessDir,
       ["review_after: 2099-01-01", "## Captured", `- ${REMOTE_IDS.secondIssueRef} \u2014 not in this lane`].join("\n"),
@@ -400,7 +400,7 @@ describe("planboard findings against a store", () => {
       context.harnessDir,
       ["review_after: 2099-01-01", "## Captured", `- ${first.issueId} \u2014 first`, `- ${second.issueId} \u2014 second`].join("\n"),
     );
-    // see packages/engine/src/planboard.test.ts - // note: A staged lane is the reachable lane-level refusal on a local store.
+    // see packages/engine/src/application/planboard.test.ts - // note: A staged lane is the reachable lane-level refusal on a local store.
     const location = resolveCollaborationLocation(context);
     const db = new DatabaseSync(location.dbPath);
     try {
@@ -420,7 +420,7 @@ describe("planboard findings against a store", () => {
     const commit = fixture.publish();
     const context = fixture.context();
     await bindRemoteAuthority(context, fixture.batch(commit));
-    // see packages/engine/src/planboard.test.ts - // A published selector with no admitted observation: opening the view refuses.
+    // see packages/engine/src/application/planboard.test.ts - // A published selector with no admitted observation: opening the view refuses.
     board(
       context.harnessDir,
       [
@@ -432,7 +432,7 @@ describe("planboard findings against a store", () => {
       ].join("\n"),
     );
     const findings = (await checkPlanboard(context)).findings;
-    // see packages/engine/src/planboard.test.ts - // invariant: The lane-level cause answers all three, so nothing reopened and
+    // see packages/engine/src/application/planboard.test.ts - // invariant: The lane-level cause answers all three, so nothing reopened and
     // no line was re-decided against a cache that never answered.
     expect(findings.map(({ code, line }) => ({ code, line }))).toEqual([
       { code: "unverified", line: 3 },
@@ -460,10 +460,10 @@ describe("planboard findings against a store", () => {
         `- ${REMOTE_IDS.issueRef} \u2014 open in the admitted snapshot`,
       ].join("\n"),
     );
-    // see packages/engine/src/planboard.test.ts - // The admitted issue is open, so the line reports nothing — not `unverified`.
+    // see packages/engine/src/application/planboard.test.ts - // The admitted issue is open, so the line reports nothing — not `unverified`.
     expect((await checkPlanboard(context)).findings).toEqual([]);
 
-    // see packages/engine/src/planboard.test.ts - // A reference the snapshot does not carry is a completed answer: missing.
+    // see packages/engine/src/application/planboard.test.ts - // A reference the snapshot does not carry is a completed answer: missing.
     board(
       context.harnessDir,
       ["review_after: 2099-01-01", "## Captured", `- ${REMOTE_IDS.secondIssueRef} \u2014 absent from this snapshot`].join("\n"),
@@ -520,7 +520,7 @@ describe("planboard findings against a store", () => {
     await bindRemoteAuthority(context, fixture.batch(commit, 3, [secondCheck()]));
     const checkA = positiveCheck();
     await ingestRemoteObservation(context, submission(commit, checkA, completeSnapshot(checkA), 0));
-    // see packages/engine/src/planboard.test.ts - // note: Project B declares a stream gap, so a reference that must read every
+    // see packages/engine/src/application/planboard.test.ts - // note: Project B declares a stream gap, so a reference that must read every
     // selected project refuses for its own line only; a display id refuses on its own rule.
     const checkB = secondCheck();
     await ingestRemoteObservation(context, submission(commit, checkB, secondSnapshot(checkB, "partial"), 0));
@@ -535,7 +535,7 @@ describe("planboard findings against a store", () => {
       ].join("\n"),
     );
     const findings = (await checkPlanboard(context)).findings;
-    // see packages/engine/src/planboard.test.ts - // invariant: A per-id refusal is that line's own answer; the loop keeps going,
+    // see packages/engine/src/application/planboard.test.ts - // invariant: A per-id refusal is that line's own answer; the loop keeps going,
     // so the next line reports the cause it actually hit rather than the previous line's.
     expect(findings.map(({ code, line, issueId, storeCode }) => ({ code, line, issueId, storeCode }))).toEqual([
       { code: "unverified", line: 3, issueId: REMOTE_IDS.issueRef, storeCode: "collaboration.observation-incomplete" },
@@ -550,7 +550,7 @@ describe("planboard findings against a store", () => {
     await bindRemoteAuthority(context, fixture.batch(commit));
     const check = positiveCheck();
     await ingestRemoteObservation(context, submission(commit, check, completeSnapshot(check), 0));
-    // see packages/engine/src/planboard.test.ts - // note: TEST-ONLY seam: `issue.ambiguous-identity` is a per-id refusal the public
+    // see packages/engine/src/application/planboard.test.ts - // note: TEST-ONLY seam: `issue.ambiguous-identity` is a per-id refusal the public
     // fixture cannot stage after a resolvable line, so only the first line's read is replaced;
     // the second and third lines read the real admitted snapshot.
     const refusal = new IssueError("issue.ambiguous-identity", "the observer's identity does not own this issue");
@@ -570,7 +570,7 @@ describe("planboard findings against a store", () => {
         ].join("\n"),
       );
       const findings = (await checkPlanboard(context)).findings;
-      // see packages/engine/src/planboard.test.ts - // invariant: The refusal decides one line only: the open line resolves to no
+      // see packages/engine/src/application/planboard.test.ts - // invariant: The refusal decides one line only: the open line resolves to no
       // finding and the absent line reports its own completed answer, never the refusal above them.
       expect(findings.map(({ code, line, issueId, storeCode }) => ({ code, line, issueId, storeCode }))).toEqual([
         { code: "unverified", line: 3, issueId: "I-000001", storeCode: "issue.ambiguous-identity" },
@@ -609,7 +609,7 @@ describe("planboard findings against a store", () => {
     await bindRemoteAuthority(context, fixture.batch(commit, 3, [secondCheck()]));
     const checkA = positiveCheck();
     await ingestRemoteObservation(context, submission(commit, checkA, completeSnapshot(checkA), 0));
-    // see packages/engine/src/planboard.test.ts - // note: The second selected project is bound but no observation was ever
+    // see packages/engine/src/application/planboard.test.ts - // note: The second selected project is bound but no observation was ever
     // admitted for it, so the view opens and a reference read refuses the whole lane from
     // inside the loop (that read spans every selected project, and one has no snapshot).
     board(
@@ -623,7 +623,7 @@ describe("planboard findings against a store", () => {
       ].join("\n"),
     );
     const findings = (await checkPlanboard(context)).findings;
-    // see packages/engine/src/planboard.test.ts - // invariant: Line 3 answers per-id, so the loop ran and the view was open;
+    // see packages/engine/src/application/planboard.test.ts - // invariant: Line 3 answers per-id, so the loop ran and the view was open;
     // the lane refusal raised on line 4 then answers the remaining line with the same cause
     // and without reading it again — a further read of a display id would answer
     // `issue.scope-refused` instead.
@@ -659,7 +659,7 @@ function mutation(operationId: string): MutationContext {
   return { operationId, actor: "project-manager" };
 }
 
-/** see packages/engine/src/planboard.test.ts - A fixture harness with one active collaboration lane, as real activation writes it. */
+/** see packages/engine/src/application/planboard.test.ts - A fixture harness with one active collaboration lane, as real activation writes it. */
 async function liveStore(name: string): Promise<StoreContext> {
   const checkoutRoot = join(ROOT, name);
   mkdirSync(checkoutRoot, { recursive: true });

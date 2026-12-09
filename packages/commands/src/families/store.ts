@@ -138,7 +138,7 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
               : code === "store.runtime-unsupported"
           ? "This command needs a runtime that provides native node:sqlite: install or select Node.js >=24.18.0 on PATH, then rerun the store verb you invoked with the same options — mstar store init, mstar store upgrade --operator <name> --harness <control-root>, mstar store backup --out <path>, mstar store migrate --manifest <path> --apply, mstar store activate --manifest <path> --operator <name>, or mstar store retire --manifest <path>. An existing store is untouched by this refusal, so nothing needs repair first."
           : code === "store.schema-unsupported"
-          // see packages/engine/src/store-db.ts — the engine names the generation and whether the store still holds
+          // see packages/engine/src/kernel/store-db.ts — the engine names the generation and whether the store still holds
           // collaboration rows; this fallback runs only without a recovery sidecar, so it prescribes the
           // disposable-execution route rather than an impossible upgrade.
           ? "Preserve the store file. When the refusal says it still holds collaboration rows, publish them with the release that wrote the store and verify that handoff, then initialize a fresh execution store and recover work items from Git and collaboration; use a newer mstar release only when the refusal names this build as older than the store."
@@ -428,7 +428,7 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
             // Plan from the CURRENT inputs, not the ledger count: a resumed
             // bootstrap must also retire an execution-era input that appeared
             // after the interrupted attempt. Recorded rows reconcile by ledger.
-            // see packages/engine/src/store-activation.ts
+            // see packages/engine/src/application/store-activation.ts
             needsPlan = (preflighted ?? []).length > 0;
           } else {
             ({ epoch: laneEpoch, resumed, needsPlan } = await assertDiscardLegacyApplicable(context));
@@ -447,7 +447,7 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
             // after the interrupted attempt: record it in the same ledger before
             // retirement so the replay retires it too. Existing rows are left
             // untouched by the insert-or-ignore plan.
-            // see packages/engine/src/store-activation.ts
+            // see packages/engine/src/application/store-activation.ts
             if (plan !== null && resumed) {
               await planLegacyRetirement(
                 context,
@@ -540,7 +540,7 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
           // Never open the disposable execution store here - a lane beside an
           // earlier execution generation is not a reason to refuse, and the
           // combined-source safeguard belongs only to establishing a missing lane.
-          // see packages/engine/src/collaboration-store.ts
+          // see packages/engine/src/kernel/collaboration-store.ts
           return ok(id, { authorityState: "active", collaboration: collaborationUpgrade });
         }
         const authority = await ensureCollaborationAuthority(context);

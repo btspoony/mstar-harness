@@ -34,14 +34,14 @@ export type RefusalInput = RefusalInputFields & (
 
 const NEXT_SCHEMA = z.array(z.array(z.string().min(1)).min(1)).min(1).optional();
 
-// see packages/engine/src/error-taxonomy.ts (the engine taxonomy owns these vocabularies;
+// see packages/engine/src/kernel/error-taxonomy.ts (the engine taxonomy owns these vocabularies;
 // `satisfies` keeps this runtime copy from drifting into a value the type does not accept)
 const FAILURE_CATEGORIES = ["input", "authorization", "state", "conflict", "unavailable", "internal"] as const satisfies readonly CommandErrorCategory[];
 const COMMIT_STATES = ["none", "committed", "partial", "unknown"] as const satisfies readonly CommandCommitState[];
 
 const optionalFailureFactsSchema = {
   category: z.enum(FAILURE_CATEGORIES).optional(),
-  // see packages/engine/src/error-taxonomy.ts (classifyUnexpectedCommandError preserves
+  // see packages/engine/src/kernel/error-taxonomy.ts (classifyUnexpectedCommandError preserves
   // every string the thrown value carries, including an explicit empty one; only a
   // missing identity is minted)
   cause: z.string().optional(),

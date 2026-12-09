@@ -155,7 +155,7 @@ describe("markdown-links behavior groups", () => {
   });
 
   test("markdown-links uses tracked canonical inputs and rejects unreadable sources and untracked targets", () => {
-    // see packages/engine/src/markdown-links.ts readTrackedMarkdown — the
+    // see packages/engine/src/domains/lint/markdown-links.ts readTrackedMarkdown — the
     // module excludes nothing; a caller passes its own generated-tree rule.
     const excludeGenerated = (path: string): boolean => path.startsWith("packages/omp/skills/");
     const repo = fixture({

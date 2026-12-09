@@ -211,7 +211,7 @@ export class ExecutionLedgerError extends Error {
  * from the store's own path (never from a caller-supplied root) and
  * canonicalized, exactly as `execution-store.ts`
  * resolves theirs, so every recorded path and every comparison is one spelling.
- * see packages/engine/src/execution-store.ts
+ * see packages/engine/src/domains/workflow/execution-store.ts
  */
 function controlRootOf(context: StoreContext): string {
   return canonicalTarget(dirname(storeDbPath(context)));

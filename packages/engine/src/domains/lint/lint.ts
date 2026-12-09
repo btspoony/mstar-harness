@@ -2192,7 +2192,7 @@ export function lintSpecsTree(dir: string, options: LintProfileOptions = {}): Ga
   const index = docs.find((doc) => doc.rel === "README.md");
   if (index === undefined) {
     if (specs.length > 0 && !generic) {
-      // see packages/engine/src/core.ts `ValidationResult.file` — this finding
+      // see packages/engine/src/kernel/core.ts `ValidationResult.file` — this finding
       // is about the TREE, not a document: there is no README to point at, so it
       // carries no `file` and the ratchet judges it by the corpus as a whole.
       violations.push(
@@ -2327,7 +2327,7 @@ const ADR_BUCKET_STATUS: Record<AdrBucket, string> = {
 };
 
 /** Every line before the first level-2 ATX heading, outside fences.
- * see packages/engine/src/lint.ts `unfencedLines` */
+ * see packages/engine/src/domains/lint/lint.ts `unfencedLines` */
 function adrHeaderLines(text: string): string[] {
   const lines = unfencedLines(text);
   const end = lines.findIndex((line) => line.startsWith("## "));
@@ -2477,7 +2477,7 @@ function checkAdrRecord(path: string, relPath: string, bucket: AdrBucket, push: 
 }
 
 /**
- * see packages/engine/src/lint.ts `lintAdrTree` — the ONE answer to "is this
+ * see packages/engine/src/domains/lint/lint.ts `lintAdrTree` — the ONE answer to "is this
  * tree-relative path a record", shared by both profiles: a `.md` file sitting
  * directly under a legal `{bucket}/{class}/`, named anything but the class's
  * `README.md` or a `.gitkeep`. A deep `TEMPLATE.md` and an `INDEX.md` ARE
@@ -2517,7 +2517,7 @@ export function lintAdrTree(dir: string, options: LintProfileOptions = {}): AdrL
 
   if (options.profile === "generic") {
     for (const doc of collectMarkdown(dir)) {
-      // see packages/engine/src/lint.ts `isAdrRecordPath` — the walk ignores the
+      // see packages/engine/src/domains/lint/lint.ts `isAdrRecordPath` — the walk ignores the
       // same sanctioned files as the mstar branch: the tree index and any
       // `README.md`, and the bucket-root `TEMPLATE.md`. `.gitkeep` never reaches
       // this loop, which collects `.md` only. Every other file earns the fence
@@ -2574,7 +2574,7 @@ export function lintAdrTree(dir: string, options: LintProfileOptions = {}): AdrL
         continue;
       }
       for (const recordEntry of [...readdirSync(classDir, { withFileTypes: true })].sort((a, b) => a.name.localeCompare(b.name))) {
-        // see packages/engine/src/lint.ts `isAdrRecordPath` — ONE record
+        // see packages/engine/src/domains/lint/lint.ts `isAdrRecordPath` — ONE record
         // definition feeds the count and the contract; README.md and .gitkeep
         // are sanctioned, everything else in `{bucket}/{class}/` is a record.
         if (!recordEntry.isFile() || !isAdrRecordPath(rel(join(classDir, recordEntry.name)))) continue;

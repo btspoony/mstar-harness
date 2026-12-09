@@ -2301,7 +2301,7 @@ function applyLifecycleTransition(input: {
           // see docs/specs/architecture/store-authority.md - The FIRST violation's machine code. The close is the only consumer
           // of the delivery proof, so this code originates here.
           code: primary?.code,
-          // see packages/engine/src/workflow.ts (consultDeliveryEvidence publishes the missing members)
+          // see packages/engine/src/domains/workflow/workflow.ts (consultDeliveryEvidence publishes the missing members)
           ...(primary?.missing === undefined ? {} : { missing: primary.missing }),
           workflow_id: workflowId,
         },

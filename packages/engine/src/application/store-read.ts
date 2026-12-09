@@ -1769,7 +1769,7 @@ function projectRowOn(db: StoreDb, projectId: string): ProjectListDTO["items"][n
   };
 }
 
-/** see packages/engine/src/collaboration-remote-read.ts - the same row from the admitted snapshot. */
+/** see packages/engine/src/domains/collaboration/collaboration-remote-read.ts - the same row from the admitted snapshot. */
 function remoteProjectRow(view: RemoteReadView, projectId: string): ProjectListDTO["items"][number] | null {
   return remoteProjectListItem(view, projectId);
 }

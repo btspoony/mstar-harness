@@ -1151,7 +1151,7 @@ describe("resolvers — `repoRoot` anchors the `.agents/` default to a checkout"
   });
 
   test("`repoRoot` anchors the reported chain, so a harness-parent candidate never wins", () => {
-    // see packages/engine/src/path.ts trackedDirCandidates — the anchored fact is
+    // see packages/engine/src/kernel/path.ts trackedDirCandidates — the anchored fact is
     // what both the resolvers and a refusal read; a chain computed from
     // `dirname(harnessDir)` would pick the harness parent here.
     const root = tmpRoot("path-repo-root-candidates-");
@@ -1172,7 +1172,7 @@ describe("resolvers — `repoRoot` anchors the `.agents/` default to a checkout"
   });
 
   test("a default-location candidate that exists as a FILE is still reported and skipped", () => {
-    // see packages/engine/src/path.ts trackedDirCandidates — the list is what was
+    // see packages/engine/src/kernel/path.ts trackedDirCandidates — the list is what was
     // tried even when a rung exists as a non-directory: the resolver skips it and
     // the caller reports every path.
     const root = tmpRoot("path-repo-root-file-candidate-");
@@ -1183,7 +1183,7 @@ describe("resolvers — `repoRoot` anchors the `.agents/` default to a checkout"
       const fact = trackedDirCandidates(harness, "specsDir");
       expect(fact.declared).toBeNull();
       expect(fact.candidates).toEqual([join(root, ".agents", "specs"), join(root, "docs", "specs"), join(root, "specs")]);
-      // see packages/engine/src/path.ts trackedDirCandidates — a file is never a
+      // see packages/engine/src/kernel/path.ts trackedDirCandidates — a file is never a
       // corpus rung, so resolution falls through to the default.
       expect(resolveSpecsDir(harness, { create: false })).toBe(join(root, ".agents", "specs"));
     } finally {

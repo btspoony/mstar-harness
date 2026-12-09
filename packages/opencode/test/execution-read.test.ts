@@ -81,7 +81,7 @@ function makeHarnessProject(): {
 }
 
 /**
- * see packages/engine/src/execution-store.ts — the producers this fixture
+ * see packages/engine/src/domains/workflow/execution-store.ts — the producers this fixture
  * drives: the create-only empty-execution initializer, the workflow holding its
  * plan row, and only THEN the retired `status.json` (the initializer refuses a
  * harness that still carries live execution sources).

@@ -1419,7 +1419,7 @@ describe("workflow.register — state-aware transport refusals", () => {
     expect(legacyResult.exitCode).toBe(1);
     const legacyResponse = jsonOf(legacyResult);
     expect(legacyResponse.code).toBe("execution.scope-mismatch");
-    // see packages/engine/src/execution-store.ts (parseTokenForAddress): a root token addresses no key parts, so the store is the half of the scope that differs.
+    // see packages/engine/src/domains/workflow/execution-store.ts (parseTokenForAddress): a root token addresses no key parts, so the store is the half of the scope that differs.
     expect(legacyResponse.details).toMatchObject({
       expected: [], actual: [], recovery: expect.stringContaining("mstar status validate"),
     });

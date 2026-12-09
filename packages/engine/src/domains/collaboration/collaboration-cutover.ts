@@ -469,7 +469,7 @@ function isProjectBindingReceipt(record: Record<string, unknown>): boolean {
   );
 }
 
-/** see packages/engine/src/collaboration-cutover.ts - The retired roadmap writer's persisted receipt, still promoted verbatim as a historical operation. It recorded the returned receipt PLUS the recorded outcome and the nullable reviewed provenance: `{projectId, revision, contentHash, storeRevision, outcome: "committed", provenance: {sourcePath, sourceHash} | null}`. A receipt written before those two fields were recorded keeps the four-field shape, which is accepted too - both are exact key sets, never a loose subset. */
+/** see packages/engine/src/domains/collaboration/collaboration-cutover.ts - The retired roadmap writer's persisted receipt, still promoted verbatim as a historical operation. It recorded the returned receipt PLUS the recorded outcome and the nullable reviewed provenance: `{projectId, revision, contentHash, storeRevision, outcome: "committed", provenance: {sourcePath, sourceHash} | null}`. A receipt written before those two fields were recorded keeps the four-field shape, which is accepted too - both are exact key sets, never a loose subset. */
 function isRoadmapReceipt(record: Record<string, unknown>): boolean {
   const provenance = record.provenance;
   const provenanceOk =
@@ -1637,7 +1637,7 @@ async function fenceSource(prepared: Prepared, backupPath: string): Promise<Coll
           backupPath,
           at,
         );
-      // see packages/engine/src/collaboration-cutover.ts - // invariant: The fence drops the source-only set, child before parent, so a populated
+      // see packages/engine/src/domains/collaboration/collaboration-cutover.ts - // invariant: The fence drops the source-only set, child before parent, so a populated
       // child never blocks its parent's drop.
       for (const table of [...COLLABORATION_SOURCE_DROP_TABLES].reverse()) handle.db.exec(`drop table ${table}`);
       const fence: CollaborationFence = {

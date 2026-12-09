@@ -841,7 +841,7 @@ const UNREAD_STORE_FACTS: StoreFacts = {
 }
 
 /**
- * see packages/engine/src/milestone-store.ts - one read answers every project's milestone names in project-then-ordinal order; the read is execution-free and never paged.
+ * see packages/engine/src/domains/issue/milestone-store.ts - one read answers every project's milestone names in project-then-ordinal order; the read is execution-free and never paged.
  */
 async function readProjectMilestoneFacts(context: StoreContext): Promise<ProjectMilestoneFacts> {
   try {
@@ -951,7 +951,7 @@ function storeRefusalText(error: unknown): string {
 }
 
 function readKnowledgeDigest(context: StoreContext): { docCount: number; categories: string[] } | null {
-  // see packages/engine/src/documents.ts — a corpus inspection discovery refuses is UNAVAILABLE, never empty:
+  // see packages/engine/src/kernel/documents.ts — a corpus inspection discovery refuses is UNAVAILABLE, never empty:
   // `docCount: 0` would state an absent corpus for a root that could not be listed, and the payload reserves
   // null for exactly that.
   let failed = false

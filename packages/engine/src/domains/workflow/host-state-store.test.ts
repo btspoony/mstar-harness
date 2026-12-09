@@ -85,7 +85,7 @@ describe("host-state store domain", () => {
   test("a schema- or content-refused store answers unavailable with its own cause and unchanged content", async () => {
     const { context, handle } = await fresh("refused-read");
     recordDshStatusEmission(context, "s", "/cwd", 4, "kept");
-    // see packages/engine/src/store-db.ts
+    // see packages/engine/src/kernel/store-db.ts
     handle.db
       .prepare(
         "insert into schema_version(version, name, checksum, applied_at) values (2, 'retired-generation', 'x', '2026-12-04T00:00:00Z')",

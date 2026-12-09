@@ -177,7 +177,7 @@ function longTermReads(home: string, checkout: string): LongTermReads {
     })),
     // Each seeded document is read through the public detail contract, so the
     // snapshot carries its parsed title and body rather than only a listing row.
-    // see packages/engine/src/documents.ts
+    // see packages/engine/src/kernel/documents.ts
     details: SEEDED_DOCUMENTS.map(({ rootKind, path, title, fragment }) => {
       const detail = getDocument(context, { rootKind, path });
       expect(detail.title).toBe(title);
@@ -277,7 +277,7 @@ test(
 
       // The seeded records exist under their own names before any read becomes a
       // baseline: the milestone by name and the issue by title, never by position.
-      // see packages/engine/src/collaboration-store.ts
+      // see packages/engine/src/kernel/collaboration-store.ts
       const seededReads = longTermReads(home, seed);
       expect(seededReads.milestone).toEqual([
         { name: MILESTONE_NAME, status: "planned", ordinal: 0, effortSessions: 2 },
@@ -287,7 +287,7 @@ test(
       expect(capturedIssue).toMatchObject({ disposition: "open", revision: 1, milestoneId: null });
 
       // A valid planboard pointer: the captured issue, no finding.
-      // see packages/engine/src/planboard.ts
+      // see packages/engine/src/application/planboard.ts
       writeText(
         join(seedHarness, "planboard.md"),
         `review_after: 2026-12-31\n\n## Captured\n\n- ${capturedIssue.id} \u2014 the fixture pointer\n\n## Candidates\n`,
@@ -297,7 +297,7 @@ test(
       expect(planboard.captured).toEqual([{ line: 5, issueId: capturedIssue.id, reason: "the fixture pointer" }]);
 
       // A report-only workflow closed through the real verbs, then discarded.
-      // see packages/engine/src/workflow.ts
+      // see packages/engine/src/domains/workflow/workflow.ts
       git(seed, "worktree", "add", "-q", "-b", WORKING_BRANCH, join(seed, "wt-feature"));
       const worktree = join(seed, "wt-feature");
       writeText(join(worktree, "slice.txt"), "slice\n");
@@ -380,13 +380,13 @@ test(
         ),
       );
       // The detail contract reads the same three documents at that commit.
-      // see packages/engine/src/documents.ts
+      // see packages/engine/src/kernel/documents.ts
       expect(before.details).toEqual(
         SEEDED_DOCUMENTS.map(({ rootKind, path, title }) => ({ rootKind, path, title, commit: seededCommit })),
       );
 
       // Discard is refused before the promotion a close proves.
-      // see packages/engine/src/execution-discard.ts
+      // see packages/engine/src/domains/workflow/execution-discard.ts
       const early = cli(["workflow", "discard", "--workflow", WORKFLOW_ID, "--reason", "before promotion", "--operation", "authority-discard-early", "--harness", seedHarness], { identity });
       expect(envelope(early)).toMatchObject({ status: "refused", code: "workflow.discard-not-terminal" });
 
@@ -406,7 +406,7 @@ test(
       expect((afterDiscard.authority as Record<string, unknown>).terminalUnregistered).toBeUndefined();
 
       // The delete changed no long-term authority read.
-      // see packages/engine/src/execution-discard.ts
+      // see packages/engine/src/domains/workflow/execution-discard.ts
       expect(longTermReads(home, seed)).toEqual(before);
 
       // A same-repository clone under the same isolated HOME.
@@ -414,7 +414,7 @@ test(
       git(root, "clone", "-q", "--no-hardlinks", seed, clone);
       // A local-path origin is not a portable repository identity; the tracked
       // `.mstarc` repo_id is what names this repository for both checkouts.
-      // see packages/engine/src/collaboration-identity.ts
+      // see packages/engine/src/kernel/collaboration-identity.ts
       git(clone, "remote", "remove", "origin");
       mkdirSync(cloneHarness, { recursive: true });
       expect(existsSync(join(cloneHarness, "store.db"))).toBe(false);
