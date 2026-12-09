@@ -602,6 +602,32 @@ describe("migrate-admit", () => {
     }
   });
 
+  test("refuses admitted text that does not hash to the expected digest", async () => {
+    const migrationId = randomUUID();
+    const out = join(ROOT, `digest-${migrationId}.json`);
+    const lane = await localLane("expected-digest", 1);
+    let exported: ExportedManifest;
+    try {
+      exported = await exportManifest(lane, migrationId, out);
+    } finally {
+      lane.db.close();
+    }
+    const text = readFileSync(out, "utf8");
+    const remote = await remoteLane("expected-digest");
+    try {
+      const admitted = await admitRemoteBatchText(remote.context, text, 0, PROJECT, exported.manifestDigest);
+      expect(admitted.kind).toBe("admitted");
+
+      const reformatted = JSON.stringify(JSON.parse(text) as RemoteMigrationManifest, null, 4);
+      await expect(
+        admitRemoteBatchText(remote.context, reformatted, 0, PROJECT, exported.manifestDigest),
+      ).rejects.toMatchObject({ code: "remote.input-invalid" });
+      expect(batchCount(remote)).toBe(1);
+    } finally {
+      remote.db.close();
+    }
+  });
+
   test("runs 206 issues over three windows while earlier windows' effects are present", async () => {
     const manifest = await exportedManifest("admit-multi-window", 206);
     const remote = await remoteLane("admit-multi-window");

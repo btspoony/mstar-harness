@@ -1,4 +1,4 @@
-import { randomUUID, createHash } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import {
   closeSync,
   existsSync,
@@ -12,7 +12,7 @@ import {
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { resolveCollaborationLocation } from "../../kernel/collaboration-identity.js";
 import { openCollaborationStore, type IssueRef } from "../../kernel/collaboration-store.js";
-import type { RemoteMilestone } from "./collaboration-remote.js";
+import { manifestCanonicalText, manifestDigestOf, type RemoteMilestone } from "./collaboration-manifest.js";
 import { portableSubjectOfCopy, StoreError, type MoveCopy, type StoreContext, type StoreDb } from "../../kernel/contracts.js";
 import { ProjectError, readProjectIdentity } from "./project.js";
 
@@ -312,22 +312,4 @@ function publishManifest(out: string, manifestText: string): string {
     } catch {
     }
   }
-}
-
-/**
- * note: The one manifest encoding: the exact bytes `migrate-export` publishes and the text every
- * manifest digest hashes. Pretty JSON, two-space indent, trailing newline.
- */
-export function manifestCanonicalText(manifest: RemoteMigrationManifest): string {
-  return `${JSON.stringify(manifest, null, 2)}\n`;
-}
-
-/**
- * note: The digest of a manifest's canonical text. A parsed manifest is re-serialized canonically; a string is
- * the published text already in hand, hashed verbatim.
- */
-export function manifestDigestOf(source: RemoteMigrationManifest | string): string {
-  return createHash("sha256")
-    .update(typeof source === "string" ? source : manifestCanonicalText(source), "utf8")
-    .digest("hex");
 }

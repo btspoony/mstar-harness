@@ -1,3 +1,4 @@
+export * from "./collaboration-manifest.js";
 export * from "./remote-documents.js";
 export * from "./collaboration-remote.js";
 export * from "./collaboration-remote-read.js";

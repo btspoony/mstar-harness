@@ -60,7 +60,7 @@ import {
   type StoreErrorCode,
 } from "../../kernel/store-db.js";
 import { derivedOperationUuid, remoteCompositeEntryOperationId, remoteCompositeOperationId } from "../../kernel/composite-identity.js";
-import { manifestDigestOf, type RemoteMigrationManifest } from "./collaboration-migration.js";
+import { manifestDigestOf, type RemoteMilestone } from "./collaboration-manifest.js";
 
 let remoteBindTransitionGapForTest: (() => void) | undefined;
 export function setRemoteBindTransitionGapForTest(callback: (() => void) | undefined): void {
@@ -140,17 +140,6 @@ export type VerificationBatch = Readonly<{
   selectorCommit: string;
   generation: number;
   checks: readonly ScopeCheck[];
-}>;
-
-export type RemoteMilestone = Readonly<{
-  milestoneId: string;
-  name: string;
-  effortSessions: number | null;
-  status: "planned" | "active" | "delivered" | "dropped";
-  ordinal: number;
-  revision: number;
-  createdAt: string;
-  updatedAt: string;
 }>;
 
 /**
@@ -4266,7 +4255,7 @@ export async function admitRemoteBatch(
   projectId?: string,
 ): Promise<RemoteBatchAdmission> {
   const manifest = migrationDocument(rawManifest);
-  return admitManifest(context, manifest, rawManifest as RemoteMigrationManifest, from, projectId);
+  return admitManifest(context, manifest, rawManifest as object, from, projectId);
 }
 
 function assertManifestTextReproducible(text: string): void {
@@ -4288,9 +4277,10 @@ export async function admitRemoteBatchDocument(
   text: string,
   from?: number,
   projectId?: string,
+  expectedDigest?: string,
 ): Promise<RemoteBatchAdmission> {
   assertManifestTextReproducible(text);
-  return admitManifest(context, migrationDocument(document), text, from, projectId);
+  return admitManifest(context, migrationDocument(document), text, from, projectId, expectedDigest);
 }
 
 /**
@@ -4302,17 +4292,19 @@ export async function admitRemoteBatchText(
   text: string,
   from?: number,
   projectId?: string,
+  expectedDigest?: string,
 ): Promise<RemoteBatchAdmission> {
   assertManifestTextReproducible(text);
-  return admitRemoteBatchDocument(context, parseManifestText(text), text, from, projectId);
+  return admitRemoteBatchDocument(context, parseManifestText(text), text, from, projectId, expectedDigest);
 }
 
 async function admitManifest(
   context: StoreContext,
   manifest: ParsedMigration,
-  manifestSource: RemoteMigrationManifest | string,
+  manifestSource: object | string,
   from: number | undefined,
   projectId: string | undefined,
+  expectedDigest?: string,
 ): Promise<RemoteBatchAdmission> {
   if (projectId !== undefined && projectId !== manifest.projectId) {
     throw new StoreError(
@@ -4370,6 +4362,14 @@ async function admitManifest(
   const windowKeys = [...slice.map((item) => keyOf(item.issueRef)), ...(milestoneWindow ? [keyOf("milestones")] : [])];
   const originJson = canonicalJson({ migrationId: manifest.migrationId });
   const manifestDigest = manifestDigestOf(manifestSource);
+  // hash-gate: authorized — a caller-supplied digest names the exact bytes it expects, so a differing manifest must refuse before any row is frozen.
+  if (expectedDigest !== undefined && digest(expectedDigest, "expectedDigest") !== manifestDigest) {
+    throw new StoreError(
+      "remote.input-invalid",
+      "The supplied manifest text does not hash to the expected manifest digest; nothing was admitted. Pass the exact " +
+        "text `migrate-export` published, or omit the expected digest.",
+    );
+  }
 
   return withRemoteCacheWrite(context, (handle) => {
     const db = handle.db;
