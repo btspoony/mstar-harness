@@ -1,0 +1,103 @@
+/**
+ * one-line-role-shells.test.ts — Guard: every leaf host shell carries the one
+ * operative direct binding plus host-required metadata. Expected role ids come
+ * from the engine's canonical inventory, never a second hand-maintained list.
+ */
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, test } from "bun:test";
+import { parseDocument } from "yaml";
+import { CANONICAL_ROLE_IDS, LEAD_ROLE_ID } from "../packages/engine/src/domains/lint/role-inventory.ts";
+
+const ROOT = join(import.meta.dir, "..");
+const LEAF_ROLE_IDS = CANONICAL_ROLE_IDS.filter((roleId) => roleId !== LEAD_ROLE_ID).sort();
+const DIRECT_OVERLAYS = ["packages/opencode/agents/drt.md", "packages/opencode-v2/agents/drt.md"] as const;
+
+/** Routing procedure a one-line shell must not restate. */
+const ROUTING_PROCEDURE =
+  /Boot|Mandatory First Steps|references\/|mstar-harness-core|mstar-host|Completion Report|Do not spawn|Morning Star Role Binding/;
+
+const binding = (roleId: string) => `Use the drt skill and act as ${roleId}.`;
+
+function readShell(file: string): { frontmatter: Record<string, unknown>; body: string } {
+  const match = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(readFileSync(join(ROOT, file), "utf8"));
+  if (match === null) throw new Error(`${file}: no closed YAML frontmatter block`);
+  const frontmatter: unknown = parseDocument(match[1]!).toJS();
+  if (frontmatter === null || typeof frontmatter !== "object") throw new Error(`${file}: frontmatter is not a mapping`);
+  return { frontmatter: frontmatter as Record<string, unknown>, body: match[2]! };
+}
+
+function stems(dir: string, extension: string): string[] {
+  return readdirSync(join(ROOT, dir))
+    .filter((name) => name.endsWith(extension))
+    .map((name) => name.slice(0, -extension.length))
+    .sort();
+}
+
+function record(value: unknown, file: string): Record<string, unknown> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error(`${file}: expected a mapping`);
+  return value as Record<string, unknown>;
+}
+
+describe("canonical root leaf shells", () => {
+  const shells = stems("agents", ".md");
+
+  test("one subagent shell per canonical leaf role, and none for the lead", () => {
+    expect(shells).toEqual(LEAF_ROLE_IDS);
+    expect(shells).not.toContain(LEAD_ROLE_ID);
+  });
+
+  for (const roleId of LEAF_ROLE_IDS) {
+    test(`${roleId}: one-line binding with host metadata only`, () => {
+      const { frontmatter, body } = readShell(`agents/${roleId}.md`);
+      expect(frontmatter.name).toBe(roleId);
+      expect(frontmatter.mode).toBe("subagent");
+      expect(typeof frontmatter.description).toBe("string");
+      expect(String(frontmatter.description).trim()).not.toBe("");
+      // Anti-recursion stays a host control even without the prose rule.
+      expect(record(record(frontmatter.permission, roleId).task, roleId)["*"]).toBe("deny");
+      expect(body.trim()).toBe(binding(roleId));
+      expect(body).not.toMatch(ROUTING_PROCEDURE);
+    });
+  }
+});
+
+describe("Codex custom agent definitions", () => {
+  const definitions = stems("codex/agents", ".toml");
+
+  test("one definition per canonical leaf role", () => {
+    expect(definitions).toEqual(LEAF_ROLE_IDS);
+  });
+
+  for (const roleId of LEAF_ROLE_IDS) {
+    test(`${roleId}: same binding in developer_instructions`, () => {
+      const file = `codex/agents/${roleId}.toml`;
+      const parsed = record(Bun.TOML.parse(readFileSync(join(ROOT, file), "utf8")) as unknown, file);
+      expect(parsed.name).toBe(roleId);
+      expect(String(parsed.description).trim()).not.toBe("");
+      expect(String(parsed.developer_instructions).trim()).toBe(binding(roleId));
+      expect(String(parsed.developer_instructions)).not.toMatch(ROUTING_PROCEDURE);
+    });
+  }
+});
+
+describe("OpenCode primary direct overlays", () => {
+  const shells = DIRECT_OVERLAYS.map((file) => ({ file, ...readShell(file) }));
+
+  test("the two surfaces project the same direct-entry identity", () => {
+    const [first, second] = shells;
+    expect(second!.frontmatter).toEqual(first!.frontmatter);
+    expect(second!.body).toBe(first!.body);
+  });
+
+  for (const { file, frontmatter, body } of shells) {
+    test(`${file}: direct identity and permission, no direct procedure`, () => {
+      expect(frontmatter.name).toBe("drt");
+      expect(frontmatter.mode).toBe("primary");
+      expect(frontmatter.tools).toEqual({ write: true, edit: true, bash: true });
+      expect(record(frontmatter.permission, file).task).toEqual({ "*": "deny" });
+      expect(body.trim()).toBe("Use the drt skill.");
+      expect(body).not.toMatch(ROUTING_PROCEDURE);
+    });
+  }
+});
