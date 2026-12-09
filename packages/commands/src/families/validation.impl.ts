@@ -191,7 +191,11 @@ function installedCorpusRoot(host: string, cwd: string): { rolesDir: string; ski
     case "agy":
       return corpusAt(path.join(home, ".gemini/config/plugins/morning-star-harness/skills"));
     case "codex":
-      return corpusAt(path.join(cwd, "skills"));
+      return corpusAt(path.join(cwd, "skills")) ?? corpusAt(path.join(home, ".mstar/harness/skills"));
+    case "qoder": {
+      const pluginRoot = process.env["QODER_PLUGIN_ROOT"];
+      return pluginRoot === undefined || pluginRoot === "" ? undefined : corpusAt(path.join(pluginRoot, "skills"));
+    }
     default:
       return undefined;
   }
@@ -1492,7 +1496,9 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           const candidate = path.join(skillsRoot, "mstar-roles");
           if (existsSync(candidate)) rolesDir = candidate;
         } else {
-          const found = input.host === undefined ? checkoutCorpusRoot(context.cwd) : installedCorpusRoot(input.host, context.cwd);
+          const workspace = corpusAt(path.join(context.cwd, "skills"));
+          const found =
+            workspace ?? (input.host === undefined ? checkoutCorpusRoot(context.cwd) : installedCorpusRoot(input.host, context.cwd));
           if (found !== undefined) {
             rolesDir = found.rolesDir;
             skillsRoot = found.skillsRoot;
@@ -1506,7 +1512,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
               ? "no role corpus was found from the invocation directory, and no installed skill root resolved it"
               : `no installed role corpus was found for host "${input.host}"`,
             undefined,
-            "Run mstar roles direct with --roles-dir <absolute mstar-roles root> --skills-dir <its parent>, or install the host plugin so its bundled skills resolve.",
+            "Run mstar roles direct with --roles-dir <absolute mstar-roles root> --skills-dir <its parent>; the ~/.mstar/harness checkout (maintained by host init) and an extracted Qoder release ZIP both contain skills/mstar-roles.",
           );
         }
         const preset = (input.preset ?? "direct") as PresetDecision;

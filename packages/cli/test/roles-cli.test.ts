@@ -224,7 +224,7 @@ describe("mstar roles direct — thin direct startup closure", () => {
       const project = join(dir, "project");
       mkdirSync(home, { recursive: true });
       mkdirSync(project, { recursive: true });
-      const result = runCli(["roles", "direct", "--role", "code-reviewer", "--trigger", "sdd"], {
+      const result = runCli(["roles", "direct", "--role", "code-reviewer", "--host", "qoder"], {
         cwd: project,
         env: { HOME: home },
       });
@@ -233,6 +233,8 @@ describe("mstar roles direct — thin direct startup closure", () => {
       const recovery = (envelope.details as { recovery?: string }).recovery ?? "";
       expect(recovery).toContain("--roles-dir");
       expect(recovery).toContain("--skills-dir");
+      expect(recovery).toContain("~/.mstar/harness");
+      expect(recovery).toContain("Qoder release ZIP");
       expect(recovery).not.toContain("skill://");
     });
   });
@@ -311,6 +313,45 @@ describe("mstar roles direct — thin direct startup closure", () => {
       const data = cliEnvelope(result, "ok", "roles.direct.ok").data as { roleId: string };
       expect(data.roleId).toBe("code-reviewer");
     });
+  });
+
+  test("a Codex harness checkout resolves the documented shared corpus", () => {
+    withTempDir("mstar-direct-codex-", (dir) => {
+      const home = join(dir, "home");
+      installSkills(join(home, ".mstar", "harness", "skills"));
+      const project = join(dir, "project");
+      mkdirSync(project, { recursive: true });
+      const result = runCli(["roles", "direct", "--role", "code-reviewer", "--host", "codex"], {
+        cwd: project,
+        env: { HOME: home },
+      });
+      const data = cliEnvelope(result, "ok", "roles.direct.ok").data as { roleId: string };
+      expect(data.roleId).toBe("code-reviewer");
+    });
+  });
+
+  test("a Qoder native plugin root resolves through its documented environment", () => {
+    withTempDir("mstar-direct-qoder-", (dir) => {
+      const pluginRoot = join(dir, "qoder-plugin");
+      installSkills(join(pluginRoot, "skills"));
+      const project = join(dir, "project");
+      mkdirSync(project, { recursive: true });
+      const result = runCli(["roles", "direct", "--role", "code-reviewer", "--host", "qoder"], {
+        cwd: project,
+        env: { HOME: join(dir, "home"), QODER_PLUGIN_ROOT: pluginRoot },
+      });
+      const data = cliEnvelope(result, "ok", "roles.direct.ok").data as { roleId: string };
+      expect(data.roleId).toBe("code-reviewer");
+    });
+  });
+
+  test("a named host still resolves the workspace corpus when present", () => {
+    const result = runCli(["roles", "direct", "--role", "code-reviewer", "--host", "qoder"], {
+      cwd: REPO_ROOT,
+      env: { HOME: join(REPO_ROOT, ".nonexistent-home") },
+    });
+    const data = cliEnvelope(result, "ok", "roles.direct.ok").data as { roleId: string };
+    expect(data.roleId).toBe("code-reviewer");
   });
 
   test("a dsh bundled skill directory resolves through its documented environment", () => {
