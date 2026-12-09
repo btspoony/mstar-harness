@@ -6,8 +6,11 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { captureIssue } from "@mstar-harness/engine/application/issue";
-import { COLLABORATION_MIGRATIONS, SCHEMA_VERSION_TABLE_SQL, initializeStore, migrationChecksum, openStore, resolveCollaborationLocation } from "@mstar-harness/engine/kernel";
+import { COLLABORATION_MIGRATIONS, SCHEMA_VERSION_TABLE_SQL, initializeCollaborationStore, initializeStore, migrationChecksum, mintIssueRef, openStore, resolveCollaborationLocation, writeCollaborationBinding } from "@mstar-harness/engine/kernel";
+import { bindRemoteAuthority, ingestRemoteObservation } from "@mstar-harness/engine/collaboration";
+import { completeSnapshot, createRemoteScope, positiveCheck, submission, REMOTE_IDS } from "../../engine/src/remote-scope.fixture.js";
 import { createExecutionWorkflow, readExecutionState } from "@mstar-harness/engine/workflow";
 import { getCommandDefinitions, getStoreCommandDefinitions } from "../src/index.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../src/types.js";
@@ -237,4 +240,96 @@ describe("store and execution command surface", () => {
     expect(await storeSnapshot(control)).toEqual(before);
   });
 
+});
+
+const MIGRATION_AT = "2026-11-20T00:00:00.000Z";
+
+describe("remote migrate-admit", () => {
+  test("records the digest of the published text the command admitted", async () => {
+    const root = mkdtempSync(join(tmpdir(), "mstar-migrate-admit-"));
+    roots.push(root);
+    const local = fixture("migrate-admit-export");
+    const origin = "https://github.com/migrate-fixture/source.git";
+    for (const args of [
+      ["remote", "add", "origin", origin],
+      ["config", `url.${local}.insteadOf`, origin],
+    ] as const) {
+      execFileSync("git", [...args], { cwd: local, stdio: "ignore" });
+    }
+    const harness = join(local, ".mstar");
+    mkdirSync(harness, { recursive: true });
+    const context = { harnessDir: harness, checkoutRoot: local };
+    const location = resolveCollaborationLocation(context);
+    const authority = await initializeCollaborationStore(location);
+    const db = new DatabaseSync(location.dbPath);
+    try {
+      db.prepare("update collaboration_meta set authority_state = 'active', activated_at = ? where id = 1").run(
+        MIGRATION_AT,
+      );
+      writeCollaborationBinding(context, { ...authority, binding: "active" });
+      db.prepare(
+        "insert into projects(project_id, title, description, relative_path, lifecycle, revision, registered_at, updated_at) " +
+          "values (?, 'Migration project', null, ?, 'active', 1, ?, ?)",
+      ).run(REMOTE_IDS.projectId, `${REMOTE_IDS.projectId}/roadmap.md`, MIGRATION_AT, MIGRATION_AT);
+      db.prepare(
+        "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, owner, registered_at, " +
+          "closed_at, closure_note, created_at, updated_at, revision, provider, identity_key, issue_ref, milestone_id) " +
+          "values ('I-000001', ?, 'Issue 1', 'bug', 'high', 'open', 'impact', 'acceptance', null, ?, null, null, ?, ?, 7, " +
+          "'local', ?, ?, null)",
+      ).run(REMOTE_IDS.projectId, MIGRATION_AT, MIGRATION_AT, MIGRATION_AT, `${REMOTE_IDS.projectId}:I-000001`, mintIssueRef());
+    } finally {
+      db.close();
+    }
+
+    const out = join(root, "manifest.json");
+    const exported = await invoke(
+      definition("store.collaboration.migrate-export"),
+      { harness, project: REMOTE_IDS.projectId, migrationId: randomUUID(), out },
+      local,
+    );
+    if (exported.status !== "ok") throw new Error(JSON.stringify(exported));
+    const exportedDigest = String(dataOf(exported).manifestDigest);
+
+    const admit = async (name: string, input: string) => {
+      const scope = createRemoteScope(root, name);
+      const commit = scope.publish();
+      const remoteContext = scope.context();
+      await bindRemoteAuthority(remoteContext, scope.batch(commit));
+      const check = positiveCheck();
+      await ingestRemoteObservation(remoteContext, submission(commit, check, completeSnapshot(check), 0));
+      const envelope = await invoke(
+        definition("store.collaboration.remote.migrate-admit"),
+        { harness: scope.harness, input, project: REMOTE_IDS.projectId, from: 0 },
+        scope.repo,
+      );
+      const reader = new DatabaseSync(
+        resolveCollaborationLocation({ harnessDir: scope.harness, checkoutRoot: scope.repo }).dbPath,
+      );
+      try {
+        const rows = reader.prepare("select request_json from remote_outbox").all() as Array<Record<string, unknown>>;
+        const digests = rows.map((row) => {
+          const request = JSON.parse(String(row.request_json)) as {
+            origin?: { request?: { manifestDigest?: unknown } };
+          };
+          return String(request.origin?.request?.manifestDigest);
+        });
+        return { envelope, digests };
+      } finally {
+        reader.close();
+      }
+    };
+
+    const published = await admit("published", out);
+    expect(published.envelope.status).toBe("ok");
+    expect(dataOf(published.envelope)).toMatchObject({ kind: "admitted", total: 1 });
+    expect(published.digests.length).toBeGreaterThan(0);
+    expect(new Set(published.digests)).toEqual(new Set([exportedDigest]));
+
+    const reformatted = join(root, "manifest-compact.json");
+    writeFileSync(reformatted, JSON.stringify(JSON.parse(readFileSync(out, "utf8"))));
+    const compact = await admit("reformatted", reformatted);
+    expect(compact.envelope.status).toBe("ok");
+    expect(new Set(compact.digests).size).toBe(1);
+    expect(new Set(compact.digests)).not.toEqual(new Set(published.digests));
+  }, 60_000);
 });
