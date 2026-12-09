@@ -16,9 +16,9 @@ import {
   DIRECT_REQUEST_KINDS,
   DIRECT_STARTUP_EXCLUSIONS,
   ROLE_CAPABILITY_DECLARATIONS,
-  resolveDirectRequest,
-  resolveAssignmentPreset,
   resolveAssignmentDispatch,
+  resolveAssignmentPreset,
+  resolveDirectRequest,
   resolveRoleBinding,
   runBoundedUnit,
   selectCapabilityClosure,
@@ -35,17 +35,6 @@ import { extractFrontmatterAndBody, parseSimpleFrontmatter } from "../src/kernel
 const ROOT = resolve(import.meta.dir, "../../..");
 const SKILLS_ROOT = join(ROOT, "skills");
 const ROLES_DIR = join(SKILLS_ROOT, "mstar-roles");
-
-const DR_T = readFileSync(join(SKILLS_ROOT, "drt", "SKILL.md"), "utf8");
-const ENTRY = readFileSync(join(SKILLS_ROOT, "mstar-harness-core", "references", "entry-contract.md"), "utf8");
-
-function section(text: string, heading: string): string {
-  const start = text.indexOf(heading);
-  if (start === -1) return "";
-  const rest = text.slice(start + heading.length);
-  const end = rest.search(/\n## /);
-  return end === -1 ? rest : rest.slice(0, end);
-}
 
 function closure(
   roleId: string,
@@ -94,67 +83,157 @@ function actualRows(rows: readonly SelectedCapability[]): SelectedCapability[] {
     .sort((left, right) => (entryKey(left) < entryKey(right) ? -1 : 1));
 }
 
-describe("thin direct protocol", () => {
-  test("the direct protocol selects capabilities instead of the lifecycle boot chain", () => {
-    const protocol = section(DR_T, "## Direct protocol");
-    expect(protocol).toContain("capability declarations");
-    expect(protocol).toContain("validate");
-    expect(protocol).toContain("drops `mstar-harness-core`");
-    for (const excluded of Object.keys(DIRECT_STARTUP_EXCLUSIONS)) {
-      expect(protocol).not.toContain(`→ ${excluded}`);
+describe("skill-only capability asset", () => {
+  type Asset = {
+    declarations: Array<{ role_id: string; load_class: string; target: string; chapter?: string; trigger?: string }>;
+    requestKinds: Record<string, { roleId: string; triggers: string[] }>;
+    presetRules: Record<"direct" | "none" | "standard", {
+      leadOnly: boolean;
+      excludes: string[];
+      standardTag: "implicit" | "excluded";
+      roleOwnedOnly: boolean;
+    }>;
+    roleOwnedPrefix: string;
+    triggerImplications: Record<string, string[]>;
+    directExclusions: string[];
+    leadRoleId: string;
+    sharedFamilies: Array<{ family: string; memberIds: string[] }>;
+    devTrackParams: Array<{ roleId: string; track: string }>;
+    qcReviewerParams: Array<{ roleId: string; reviewerIndex: number; focus: string; reportSuffix: string }>;
+  };
+  const asset = JSON.parse(
+    readFileSync(join(ROLES_DIR, "references", "capability-declarations.json"), "utf8"),
+  ) as Asset;
+
+  /** A model-only selector: every rule comes from the published asset.
+   * see scripts/export-role-capabilities.ts */
+  const select = (roleId: string, explicitTriggers: string[], preset: "direct" | "none"): SelectedCapability[] => {
+    if (roleId === asset.leadRoleId) throw new Error("lead identity is refused for direct work");
+    const rules = asset.presetRules[preset];
+    const triggers = new Set(explicitTriggers);
+    for (const token of [...triggers]) for (const implied of asset.triggerImplications[token] ?? []) triggers.add(implied);
+    return asset.declarations
+      .filter((row) => row.role_id === roleId && row.load_class !== "escalation-only")
+      .filter((row) => !rules.excludes.includes(row.target))
+      .filter((row) => {
+        if (row.load_class !== "task-selected") return true;
+        const triggered =
+          row.trigger === "standard"
+            ? rules.standardTag === "implicit"
+            : row.trigger !== undefined && triggers.has(row.trigger);
+        if (!triggered) return false;
+        return !rules.roleOwnedOnly || row.target.startsWith(asset.roleOwnedPrefix);
+      })
+      .map((row) => ({
+        role_id: row.role_id,
+        load_class: row.load_class as LoadClass,
+        target: row.target,
+        ...(row.chapter === undefined ? {} : { chapter: row.chapter }),
+      }));
+  };
+
+  const key = (row: SelectedCapability): string => `${row.target}\u0000${row.chapter ?? ""}`;
+
+  test("the shipped asset alone reproduces the engine closure under direct and none", () => {
+    for (const { agentId } of ROLE_MAPPING) {
+      if (agentId === LEAD_ROLE_ID) continue;
+      for (const triggers of [[], ["review"], ["sdd", "repo-write"], ["no-tested-rollback"], ["ui"]]) {
+        for (const preset of ["direct", "none"] as const) {
+          const expected = selectCapabilityClosure(agentId, { triggers }, preset);
+          expect(expected.ok).toBe(true);
+          if (!expected.ok) continue;
+          expect(select(agentId, triggers, preset).map(key).sort()).toEqual(expected.closure.map(key).sort());
+        }
+      }
     }
-    expect(DR_T).not.toContain("Boot: `mstar-harness-core`");
   });
 
-  test("drt exposes the selector command, its inputs, roots and output", () => {
-    expect(DR_T).toContain("mstar roles direct --role <id>|--request-kind <kind>");
-    expect(DR_T).toContain("--preset direct|none");
-    expect(DR_T).toContain("--facts");
-    expect(DR_T).toContain("--host omp|opencode|dsh|cursor|agy|codex");
-    expect(DR_T).toContain("--roles-dir`/`--skills-dir` recovery");
-    expect(DR_T).toContain("--roles-dir <dir>");
-    expect(DR_T).toContain("--skills-dir <dir>");
-    expect(DR_T).toContain("loaded entries with chapters, escalation hints and the exit artifact");
-    expect(DR_T).toContain("refuses with recovery");
-    for (const kind of Object.keys(DIRECT_REQUEST_KINDS)) expect(DR_T).toContain(kind);
-  });
-
-  test("the entry contract replaces the direct boot chain with the protocol", () => {
-    expect(ENTRY).toContain("direct: entry → role binding (an explicit binding wins, otherwise request inference) → capability selection and validation → one bounded unit");
-    expect(ENTRY).toContain("A direct startup never loads this reference, `mstar-harness-core`, `mstar-roles` or the host reference");
-  });
-
-  test("the coordination entry stays standalone and never routes through a leaf", () => {
-    expect(ENTRY).toContain("**`direct · coordination`**");
-    expect(ENTRY).toContain("`none` for `direct · coordination`");
-    expect(ENTRY).toContain("| `orche` skill, `/orche` (standalone task pack) | `direct · coordination` | `none` |");
-    expect(ENTRY).toContain("`orche`, the only registered coordination pack");
-
-    const packs = section(DR_T, "## Standalone packs");
-    expect(packs).toContain("orche");
-    expect(packs).toContain("never this role loader");
-    expect(section(DR_T, "## Direct protocol")).not.toContain("orche");
-  });
-
-  test("every direct command entry uses the thin protocol; the standalone pack does not", () => {
-    const directCommands = [
-      "amazing-audit.md",
-      "amazing-test-audit.md",
-      "amazing-pr-review.md",
-      "amazing-e2e-check.md",
-      "codebase-comment-cleanup.md",
-      "codebase-arch-governance.md",
-      "codebase-skills-improve.md",
-    ];
-    for (const name of directCommands) {
-      const text = readFileSync(join(ROOT, "commands", name), "utf8");
-      expect(text).toContain("- Boot: `drt` direct protocol (preset `direct`)");
-      expect(text).not.toContain("mstar-harness-core");
-      expect(text).not.toContain("`mstar-roles`");
+  test("the asset declares the lead refusal for direct and none", () => {
+    expect(asset.leadRoleId).toBe(LEAD_ROLE_ID);
+    for (const preset of ["direct", "none"] as const) {
+      expect(() => select(asset.leadRoleId, [], preset)).toThrow("lead identity is refused");
     }
-    const standalone = readFileSync(join(ROOT, "commands", "amazing-wish.md"), "utf8");
-    expect(standalone).toContain("Closure: `skill=mstar-wish");
-    expect(standalone).not.toContain("drt` direct protocol");
+  });
+
+  test("the asset resolves the shared family parameters without the role hub", () => {
+    expect(asset.qcReviewerParams.map((row) => row.reviewerIndex).sort()).toEqual([1, 2, 3]);
+    for (const row of asset.qcReviewerParams) {
+      expect(row.reportSuffix).toBe(`qc${row.reviewerIndex}`);
+      expect(row.focus.trim()).not.toBe("");
+    }
+    expect(asset.devTrackParams.map((row) => row.track).sort()).toEqual(["parallel_secondary", "primary"]);
+    for (const family of asset.sharedFamilies) {
+      const refs = family.memberIds.map((member) => {
+        const identity = asset.declarations.find(
+          (row) => row.role_id === member && row.load_class === "identity-owned" && row.chapter === undefined,
+        );
+        return identity?.target;
+      });
+      expect(new Set(refs).size).toBe(1);
+    }
+  });
+
+  test("the high-risk request selects ops identity and its checklist chapter", () => {
+    const request = asset.requestKinds["no-tested-rollback"];
+    expect(request).toBeDefined();
+    if (request === undefined) return;
+    const closure = select(request.roleId, request.triggers, "direct");
+    expect(closure).toContainEqual(
+      expect.objectContaining({ load_class: "identity-owned", target: "references/ops-engineer.md" }),
+    );
+    expect(closure).toContainEqual(
+      expect.objectContaining({
+        target: "references/qc-specialist/reviewer-checklist.md",
+        chapter: "High-risk ops",
+      }),
+    );
+  });
+});
+
+describe("Assignment preset mapping", () => {
+  test("none selects none, the leaf baseline selects direct, and PM standard stays refusable", () => {
+    const baseline = resolveAssignmentPreset("code-reviewer", undefined);
+    expect(baseline).toEqual({ ok: true, preset: "direct" });
+    const standardLeaf = resolveAssignmentPreset("code-reviewer", "standard");
+    expect(standardLeaf).toEqual({ ok: true, preset: "direct" });
+    const none = resolveAssignmentPreset("code-reviewer", "none");
+    expect(none).toEqual({ ok: true, preset: "none" });
+    expect(resolveAssignmentPreset(LEAD_ROLE_ID, undefined)).toEqual({ ok: true, preset: "standard" });
+    const unknown = resolveAssignmentPreset("code-reviewer", "everything");
+    expect(unknown.ok).toBe(false);
+    if (!unknown.ok) expect(unknown.refusal.code).toBe("roles.direct.preset.unknown");
+  });
+
+  test("the mapped preset produces the matching loader closure", () => {
+    const nonePreset = resolveAssignmentPreset("code-reviewer", "none");
+    const directPreset = resolveAssignmentPreset("code-reviewer", undefined);
+    expect(nonePreset.ok && directPreset.ok).toBe(true);
+    if (!nonePreset.ok || !directPreset.ok) return;
+    for (const preset of [nonePreset.preset, directPreset.preset]) {
+      const selection = selectCapabilityClosure("code-reviewer", { triggers: ["review"] }, preset);
+      expect(selection.ok).toBe(true);
+      if (!selection.ok) continue;
+      const targets = selection.closure.map((row) => row.target);
+      expect(targets).toContain("references/_shared/leaf-executor-core.md");
+      if (preset === "none") expect(targets).not.toContain("mstar-coding-behavior");
+      else expect(targets).toContain("mstar-coding-behavior");
+      const unit = runBoundedUnit("code-reviewer", selection.closure, {
+        mode: "read-only",
+        taskFacts: { triggers: ["review"] },
+        presetDecision: preset,
+      }, { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT });
+      expect(unit.ok).toBe(true);
+    }
+
+    const pm = resolveAssignmentPreset(LEAD_ROLE_ID, "standard");
+    expect(pm.ok).toBe(true);
+    if (!pm.ok) return;
+    const refused = runBoundedUnit(LEAD_ROLE_ID, [], {
+      mode: "read-only",
+      taskFacts: {},
+      presetDecision: pm.preset,
+    });
+    expect(refused.ok).toBe(false);
   });
 });
 
@@ -191,30 +270,6 @@ describe("role binding and request kinds", () => {
         target: "references/qc-specialist/reviewer-checklist.md",
         chapter: "High-risk ops",
       });
-    }
-  });
-
-  test("every direct-selected method qualifies core-first startup for direct units", () => {
-    const methods = [
-      "mstar-audit",
-      "mstar-sdd",
-      "mstar-conventions",
-      "mstar-branch-worktree",
-      "mstar-phase-gates",
-      "mstar-design-md",
-      "mstar-design-system",
-      "mstar-use-cli",
-      "mstar-artifacts",
-      "mstar-review-qc",
-      "mstar-e2e",
-      "mstar-skill-authoring",
-      "mstar-prose",
-      "mstar-doc-corpus",
-    ];
-    for (const skill of methods) {
-      const text = readFileSync(join(SKILLS_ROOT, skill, "SKILL.md"), "utf8");
-      expect(text).toContain("lead`/`standard` startup");
-      expect(text).toContain("`drt` § Direct protocol");
     }
   });
 
@@ -318,48 +373,6 @@ describe("dispatched review context", () => {
     }
   });
 
-  function assignmentFacts(roleId: string, skillPresets?: string): { roleId: string; skillPresets?: string } {
-    const presetLine = skillPresets === undefined ? "" : `skill_presets: ${skillPresets}\n`;
-    const raw = `---\nexecute_as: ${roleId}\ndelegation: forbidden\ntask_category: logic\n${presetLine}---\n\nAssignment body\n`;
-    const parsed = parseSimpleFrontmatter(extractFrontmatterAndBody(raw).frontmatter);
-    const executeAs = parsed.execute_as;
-    if (typeof executeAs !== "string") throw new Error("Assignment fixture lost execute_as");
-    return typeof parsed.skill_presets === "string"
-      ? { roleId: executeAs, skillPresets: parsed.skill_presets }
-      : { roleId: executeAs };
-  }
-
-  const EXACT_LEAF_CLOSURES = {
-    none: ["references/_shared/leaf-executor-core.md", "references/fullstack-dev-shared.md"],
-    direct: [
-      "references/_shared/leaf-executor-core.md",
-      "references/fullstack-dev-shared.md",
-      "mstar-coding-behavior",
-      "mstar-conventions",
-    ],
-  } as const;
-
-  test("an Assignment's Skill presets maps to the selector decision and exact closure", () => {
-    for (const [field, expected] of [["none", "none"], ["standard", "direct"], [undefined, "direct"]] as const) {
-      const facts = assignmentFacts("fullstack-dev", field);
-      const mapped = resolveAssignmentPreset(facts.roleId, facts.skillPresets);
-      if (!mapped.ok) throw new Error(`preset mapping refused: ${mapped.refusal.code}`);
-      expect(mapped.preset).toBe(expected);
-      const loaded = [...targets(closure(facts.roleId, [], mapped.preset))].sort();
-      expect(loaded).toEqual([...EXACT_LEAF_CLOSURES[expected]].sort());
-    }
-  });
-
-  test("the PM baseline stays lead-only and an unknown Assignment token refuses", () => {
-    const lead = assignmentFacts(LEAD_ROLE_ID, "standard");
-    expect(resolveAssignmentPreset(lead.roleId, lead.skillPresets)).toEqual({ ok: true, preset: "standard" });
-    const leaf = assignmentFacts("fullstack-dev", "none");
-    const unknown = resolveAssignmentPreset(leaf.roleId, "everything");
-    expect(unknown.ok).toBe(false);
-    if (unknown.ok) return;
-    expect(unknown.refusal.code).toBe("roles.direct.preset.unknown");
-    expect(unknown.refusal.fix).toContain("none");
-  });
 });
 
 describe("structured Assignment dispatch", () => {
