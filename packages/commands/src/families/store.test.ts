@@ -226,6 +226,52 @@ test("store init on a local lane prints the engine's stale-binding recovery, not
   }
 });
 
+test("store init on a local lane names the published mode, never a bind, when the selector disagrees", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mstar-store-init-mode-selector-"));
+  try {
+    const bare = join(root, "origin.git");
+    execFileSync("git", ["init", "-q", "--bare", bare]);
+    const publisher = join(root, "publisher");
+    mkdirSync(publisher, { recursive: true });
+    execFileSync("git", ["init", "-q"], { cwd: publisher });
+    execFileSync("git", ["config", "user.name", "Selector Test"], { cwd: publisher });
+    execFileSync("git", ["config", "user.email", "selector@example.test"], { cwd: publisher });
+    writeFileSync(
+      join(publisher, "authority.json"),
+      `${JSON.stringify(
+        { version: 1, repoKey: "github.com/acme/mode-lane", generation: 3, mode: "mirror", phase: "active", projects: [], previous: null, cutover: null },
+        null,
+        2,
+      )}\n`,
+    );
+    execFileSync("git", ["add", "authority.json"], { cwd: publisher });
+    execFileSync("git", ["commit", "-q", "-m", "publish selector"], { cwd: publisher });
+    execFileSync("git", ["push", "-q", "--force", bare, "HEAD:refs/heads/mstar-collaboration-authority"], {
+      cwd: publisher,
+    });
+
+    const repo = join(root, "checkout");
+    mkdirSync(repo, { recursive: true });
+    execFileSync("git", ["init", "-q"], { cwd: repo });
+    execFileSync("git", ["config", "remote.origin.url", "https://github.com/acme/mode-lane.git"], { cwd: repo });
+    execFileSync("git", ["config", `url.${bare}.insteadOf`, "https://github.com/acme/mode-lane.git"], { cwd: repo });
+    writeFileSync(join(repo, ".mstarc"), "[collaboration]\nmode=local\n");
+    const harness = join(repo, ".mstar");
+    mkdirSync(harness, { recursive: true });
+
+    const refused = await executeCommand("store.init", { harness }, invocation(repo));
+    expect(refused.status).toBe("refused");
+    if (refused.status === "ok" || refused.status === "usage") throw new Error(`expected a refusal, got ${refused.status}`);
+    expect(refused.code).toBe("collaboration.stale-binding");
+    const recovery = typeof refused.details?.recovery === "string" ? refused.details.recovery : "";
+    expect(recovery).toContain("mode=mirror");
+    expect(recovery).not.toContain("remote bind");
+    expect(recovery).not.toContain("mstar store collaboration adopt");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 for (const legacySurface of ["status.json", "workflows/workflow-only/snapshot.json"] as const) {
   test(`store.init refuses legacy ${legacySurface} without creating a store`, async () => {
     const root = mkdtempSync(join(tmpdir(), "mstar-store-init-legacy-"));

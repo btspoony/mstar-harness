@@ -558,6 +558,14 @@ describe("remote selector resolution", () => {
     origin.publish(selectorPayload({ mode: "local", projects: [] }));
     expect(refusal(() => resolveAt(repo)).code).toBe("collaboration.stale-binding");
 
+    origin.publish(selectorPayload({ mode: "mirror", projects: [] }));
+    const mode = refusal(() => resolveAt(remoteRepo(origin.bare, "local")));
+    expect(mode.code).toBe("collaboration.stale-binding");
+    expect(mode.message).toContain("mode=mirror");
+    expect(mode.recovery).toContain("mode=mirror");
+    expect(mode.message).not.toContain("remote bind");
+    expect(mode.recovery).not.toContain("remote bind");
+
     origin.publish(selectorPayload({ repoKey: "github.com/other/repo" }));
     const foreign = refusal(() => resolveAt(repo));
     expect(foreign.code).toBe("collaboration.stale-binding");
@@ -791,6 +799,9 @@ describe("remote selector resolution", () => {
     expect(remote.code).toBe("remote.selector-unavailable");
     expect(remote.message).toContain("declares remote collaboration");
     expect(remote.recovery).toContain("Restore Git access");
+    expect(remote.message).not.toContain("no authority was changed");
+    expect(remote.recovery).not.toContain("no authority was changed");
+    expect(remote.recovery).toContain("receipt");
   });
 
   test("a local or mirror lane with an unreachable origin commits a collaboration-backed write", async () => {
@@ -909,6 +920,7 @@ describe("remote selector resolution", () => {
       expect(moved.code).toBe("collaboration.stale-binding");
       expect(moved.message).toContain(`it now names ${successor}`);
       expect(moved.message).not.toContain("Re-publish the reviewed");
+      expect(moved.recovery).not.toContain("remote bind");
     }
   });
 

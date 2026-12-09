@@ -245,8 +245,8 @@ function gitProbe(mainRoot: string, args: readonly string[]): string {
 
 const SELECTOR_UNAVAILABLE_RECOVERY =
   `Restore Git access to the canonical origin and re-run; publish the reviewed ${AUTHORITY_REF} only when the origin ` +
-  `genuinely publishes none, never as a substitute for a reachable origin. Nothing was selected and no authority was ` +
-  `changed`;
+  `genuinely publishes none, never as a substitute for a reachable origin. Any state an earlier stage committed stays ` +
+  `as that stage's own receipt records`;
 
 function selectorUnavailable(cause: string): never {
   throw new CollaborationIdentityError(
@@ -259,8 +259,9 @@ function selectorUnavailable(cause: string): never {
 }
 
 const DEFAULT_STALE_BINDING_RECOVERY =
-  "Inspect the published selector and this checkout's binding with mstar path resolve, then complete the reviewed " +
-  "remote bind for this checkout; nothing was read as collaboration authority";
+  `Inspect the published selector and this checkout's binding with mstar path resolve, correct the checkout's origin ` +
+  `or its [${COLLABORATION_SECTION}] mode in ${MSTARC_FILE} so the two agree, then re-run; nothing further was read as ` +
+  `collaboration authority`;
 
 function selectorStale(cause: string, recovery?: string): never {
   const supported = recovery ?? DEFAULT_STALE_BINDING_RECOVERY;
@@ -457,8 +458,9 @@ function parseSelector(
   if (selectorMode !== mode) {
     selectorStale(
       `The published selector selects ${selectorMode} while ${MSTARC_FILE} ` +
-        (declaredMode === undefined ? `declares no mode, which defaults to ${mode}` : `selects ${mode}`) +
-        `; declare 'mode=${selectorMode}' in [${COLLABORATION_SECTION}] to follow the published selector`,
+        (declaredMode === undefined ? `declares no mode, which defaults to ${mode}` : `selects ${mode}`),
+      `Declare 'mode=${selectorMode}' in [${COLLABORATION_SECTION}] in ${MSTARC_FILE} to follow the published selector, ` +
+        `then re-run`,
     );
   }
   if (body.phase !== "active" && body.phase !== "draining") {
