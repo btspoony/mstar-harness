@@ -504,6 +504,33 @@ describe("declaration schema", () => {
     expect(refusalCodes(duplicated)).toContain("roles.capability.duplicate");
   });
 
+  test("one target declared under two load classes is a duplicate, not a load-class mismatch", () => {
+    withFixture(({ rolesDir, skillsRoot }) => {
+      const chapter = "Evidence keep/delete rule";
+      const declarations: CapabilityDeclaration[] = [
+        base,
+        { role_id: "code-reviewer", load_class: "identity-owned", target: "fixture-skill", chapter, delegation: "forbidden" },
+        { role_id: "code-reviewer", load_class: "task-selected", target: "fixture-skill", chapter, trigger: "cli" },
+      ];
+      expect(refusalCodes(validateCapabilityDeclarations(declarations, { rolesDir, skillsRoot }))).toContain(
+        "roles.capability.duplicate",
+      );
+
+      const result = validateClosure(
+        "code-reviewer",
+        [
+          { role_id: "code-reviewer", load_class: "identity-owned", target: canonicalReference("code-reviewer") },
+          { role_id: "code-reviewer", load_class: "identity-owned", target: "fixture-skill", chapter },
+          { role_id: "code-reviewer", load_class: "task-selected", target: "fixture-skill", chapter },
+        ],
+        { rolesDir, skillsRoot, declarations },
+      );
+      const codes = refusalCodes(result);
+      expect(codes).toContain("roles.capability.duplicate");
+      expect(codes).not.toContain("roles.closure.loadClass.mismatch");
+    });
+  });
+
   test("an invalid delegation policy fails closed", () => {
     const result = validateCapabilityDeclarations([
       { ...base, delegation: "allowed" as CapabilityDeclaration["delegation"] },
