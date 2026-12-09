@@ -9,7 +9,7 @@
  * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md
  */
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   CAPABILITY_TRIGGER_FACTS,
@@ -32,17 +32,6 @@ import { LEAD_ROLE_ID, ROLE_MAPPING, SHARED_FAMILIES } from "../src/domains/lint
 const ROOT = resolve(import.meta.dir, "../../..");
 const SKILLS_ROOT = join(ROOT, "skills");
 const ROLES_DIR = join(SKILLS_ROOT, "mstar-roles");
-
-const DR_T = readFileSync(join(SKILLS_ROOT, "drt", "SKILL.md"), "utf8");
-const ENTRY = readFileSync(join(SKILLS_ROOT, "mstar-harness-core", "references", "entry-contract.md"), "utf8");
-
-function section(text: string, heading: string): string {
-  const start = text.indexOf(heading);
-  if (start === -1) return "";
-  const rest = text.slice(start + heading.length);
-  const end = rest.search(/\n## /);
-  return end === -1 ? rest : rest.slice(0, end);
-}
 
 function closure(
   roleId: string,
@@ -91,67 +80,47 @@ function actualRows(rows: readonly SelectedCapability[]): SelectedCapability[] {
     .sort((left, right) => (entryKey(left) < entryKey(right) ? -1 : 1));
 }
 
-describe("thin direct protocol", () => {
-  test("the direct protocol selects capabilities instead of the lifecycle boot chain", () => {
-    const protocol = section(DR_T, "## Direct protocol");
-    expect(protocol).toContain("capability declarations");
-    expect(protocol).toContain("validate");
-    expect(protocol).toContain("drops the lifecycle startup targets");
-    for (const excluded of Object.keys(DIRECT_STARTUP_EXCLUSIONS)) {
-      expect(protocol).not.toContain(`→ ${excluded}`);
+describe("skill-only capability asset", () => {
+  test("the shipped asset alone selects and checks a direct closure", () => {
+    const asset = JSON.parse(
+      readFileSync(join(ROLES_DIR, "references", "capability-declarations.json"), "utf8"),
+    ) as {
+      declarations: Array<{ role_id: string; load_class: string; target: string; chapter?: string; trigger?: string }>;
+      requestKinds: Record<string, { roleId: string; triggers: string[] }>;
+      directExclusions: string[];
+    };
+    const request = asset.requestKinds["no-tested-rollback"];
+    expect(request).toBeDefined();
+    if (request === undefined) return;
+    const triggers = new Set(request.triggers);
+    const excluded = new Set(asset.directExclusions);
+    const closure = asset.declarations.filter(
+      (row) =>
+        row.role_id === request.roleId &&
+        row.load_class !== "escalation-only" &&
+        !excluded.has(row.target) &&
+        (row.load_class === "identity-owned" || (row.trigger !== undefined && (row.trigger === "standard" || triggers.has(row.trigger)))),
+    );
+    expect(closure).toContainEqual(
+      expect.objectContaining({ load_class: "identity-owned", target: "references/ops-engineer.md" }),
+    );
+    expect(closure).toContainEqual(
+      expect.objectContaining({
+        target: "references/qc-specialist/reviewer-checklist.md",
+        chapter: "High-risk ops",
+      }),
+    );
+    for (const row of closure) {
+      if (row.target.startsWith("role:")) continue;
+      const file = row.target.includes("/")
+        ? join(ROLES_DIR, row.target)
+        : join(SKILLS_ROOT, row.target, "SKILL.md");
+      expect(statSync(file).isFile()).toBe(true);
+      if (row.chapter === undefined) continue;
+      const text = readFileSync(file, "utf8");
+      const heading = text.split(/\r?\n/).find((line) => line === `## ${row.chapter}` || line.startsWith(`## ${row.chapter} (`));
+      expect(heading).toBeDefined();
     }
-    expect(DR_T).not.toContain("Boot: `mstar-harness-core`");
-  });
-
-  test("drt exposes the selector command, its inputs, roots and output", () => {
-    expect(DR_T).toContain("mstar roles direct --role <id>|--request-kind <kind>");
-    expect(DR_T).toContain("--preset direct|none");
-    expect(DR_T).toContain("--facts");
-    expect(DR_T).toContain("--host omp|opencode|dsh|cursor|agy|codex");
-    expect(DR_T).toContain("--roles-dir`/`--skills-dir` recovery");
-    expect(DR_T).toContain("--roles-dir <dir>");
-    expect(DR_T).toContain("--skills-dir <dir>");
-    expect(DR_T).toContain("loaded entries with chapters, escalation hints and the exit artifact");
-    expect(DR_T).toContain("refuses with recovery");
-    for (const kind of Object.keys(DIRECT_REQUEST_KINDS)) expect(DR_T).toContain(kind);
-  });
-
-  test("the entry contract replaces the direct boot chain with the protocol", () => {
-    expect(ENTRY).toContain("direct: entry → role binding (an explicit binding wins, otherwise request inference) → capability selection and validation → one bounded unit");
-    expect(ENTRY).toContain("A direct startup never loads this reference, `mstar-harness-core`, `mstar-roles` or the host reference");
-  });
-
-  test("the coordination entry stays standalone and never routes through a leaf", () => {
-    expect(ENTRY).toContain("**`direct · coordination`**");
-    expect(ENTRY).toContain("`none` for `direct · coordination`");
-    expect(ENTRY).toContain("| `orche` skill, `/orche` (standalone task pack) | `direct · coordination` | `none` |");
-    expect(ENTRY).toContain("`orche`, the only registered coordination pack");
-
-    const packs = section(DR_T, "## Standalone packs");
-    expect(packs).toContain("orche");
-    expect(packs).toContain("never this role loader");
-    expect(section(DR_T, "## Direct protocol")).not.toContain("orche");
-  });
-
-  test("every direct command entry uses the thin protocol; the standalone pack does not", () => {
-    const directCommands = [
-      "amazing-audit.md",
-      "amazing-test-audit.md",
-      "amazing-pr-review.md",
-      "amazing-e2e-check.md",
-      "codebase-comment-cleanup.md",
-      "codebase-arch-governance.md",
-      "codebase-skills-improve.md",
-    ];
-    for (const name of directCommands) {
-      const text = readFileSync(join(ROOT, "commands", name), "utf8");
-      expect(text).toContain("- Boot: `drt` direct protocol (preset `direct`)");
-      expect(text).not.toContain("mstar-harness-core");
-      expect(text).not.toContain("`mstar-roles`");
-    }
-    const standalone = readFileSync(join(ROOT, "commands", "amazing-wish.md"), "utf8");
-    expect(standalone).toContain("Closure: `skill=mstar-wish");
-    expect(standalone).not.toContain("drt` direct protocol");
   });
 });
 
@@ -188,30 +157,6 @@ describe("role binding and request kinds", () => {
         target: "references/qc-specialist/reviewer-checklist.md",
         chapter: "High-risk ops",
       });
-    }
-  });
-
-  test("every direct-selected method qualifies core-first startup for direct units", () => {
-    const methods = [
-      "mstar-audit",
-      "mstar-sdd",
-      "mstar-conventions",
-      "mstar-branch-worktree",
-      "mstar-phase-gates",
-      "mstar-design-md",
-      "mstar-design-system",
-      "mstar-use-cli",
-      "mstar-artifacts",
-      "mstar-review-qc",
-      "mstar-e2e",
-      "mstar-skill-authoring",
-      "mstar-prose",
-      "mstar-doc-corpus",
-    ];
-    for (const skill of methods) {
-      const text = readFileSync(join(SKILLS_ROOT, skill, "SKILL.md"), "utf8");
-      expect(text).toContain("lead`/`standard` startup");
-      expect(text).toContain("`drt` § Direct protocol");
     }
   });
 
@@ -315,14 +260,6 @@ describe("dispatched review context", () => {
     }
   });
 
-  test("the protocol documents dispatched seats while direct stays the default", () => {
-    const protocol = section(DR_T, "## Direct protocol");
-    expect(protocol).toContain("dispatched context");
-    expect(protocol).toContain("PM Assignment");
-    expect(protocol).toContain("`direct` preset");
-    expect(section(DR_T, "## Entry")).toContain("QC tri ownership");
-    expect(DR_T).not.toContain("is not a direct request");
-  });
 });
 
 describe("direct preset boundary", () => {

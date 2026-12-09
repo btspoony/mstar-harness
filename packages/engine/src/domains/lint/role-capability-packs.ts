@@ -13,7 +13,7 @@
  *
  * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md
  */
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { GateResult, Severity, ValidationResult } from "../../kernel/core.js";
 import { CANONICAL_ROLE_IDS, LEAD_ROLE_ID, ROLE_MAPPING } from "./role-inventory.js";
@@ -221,18 +221,18 @@ export function resolveDirectRequest(
   const triggers = new Set<string>(explicitTriggers);
   const kindRoles = new Set<string>();
   for (const kind of requestKinds) {
-    const entry = DIRECT_REQUEST_KINDS[kind];
-    if (entry === undefined) {
+    if (!Object.hasOwn(DIRECT_REQUEST_KINDS, kind)) {
       return refuse(
         "roles.direct.requestKind.unknown",
         `request kind "${kind}" is not a direct request kind`,
         `use --request-kind with one of: ${acceptedKinds.join(", ")}`,
       );
     }
+    const entry = DIRECT_REQUEST_KINDS[kind]!;
     kindRoles.add(entry.roleId);
     for (const trigger of entry.triggers) triggers.add(trigger);
   }
-  const unknownTrigger = [...triggers].find((trigger) => CAPABILITY_TRIGGER_FACTS[trigger] === undefined);
+  const unknownTrigger = [...triggers].find((trigger) => !Object.hasOwn(CAPABILITY_TRIGGER_FACTS, trigger));
   if (unknownTrigger !== undefined) {
     return refuse(
       "roles.direct.trigger.unknown",
@@ -515,13 +515,36 @@ function resolveTarget(
     : { file: join(options.skillsRoot, target, "SKILL.md") };
 }
 
+type TargetRead = { ok: true; text: string } | { ok: false; reason: "missing" | "unreadable" };
+
+/** A target is loadable only as a readable regular file; a symlink resolving
+ * to one is fine, a directory or an unreadable file is not.
+ * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+function readTargetFile(file: string): TargetRead {
+  try {
+    if (!statSync(file).isFile()) return { ok: false, reason: "unreadable" };
+    return { ok: true, text: readFileSync(file, "utf8") };
+  } catch (error) {
+    return { ok: false, reason: (error as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : "unreadable" };
+  }
+}
+
 function hasChapter(text: string, chapter: string): boolean {
-  const needle = chapter.replace(/\s+/g, " ").trim().toLowerCase();
-  if (needle === "") return false;
-  return text.split(/\r?\n/).some((line) => {
-    const heading = line.match(/^#{1,6}\s+(.*)$/);
-    return heading !== null && heading[1].replace(/\s+/g, " ").trim().toLowerCase().includes(needle);
-  });
+  const wanted = chapter.replace(/\s+/g, " ").trim();
+  if (wanted === "") return false;
+  let fenced = false;
+  for (const line of text.split(/\r?\n/)) {
+    if (/^\s*(```|~~~)/.test(line)) {
+      fenced = !fenced;
+      continue;
+    }
+    if (fenced) continue;
+    const heading = line.match(/^#{1,6}\s+(.*?)\s*#*\s*$/);
+    if (heading === null) continue;
+    const title = heading[1].replace(/\s+/g, " ").trim();
+    if (title === wanted || (title.startsWith(wanted) && /^[\s]*[(:]/.test(title.slice(wanted.length)))) return true;
+  }
+  return false;
 }
 
 function cycleViolation(declarations: readonly CapabilityDeclaration[]): ValidationResult | null {
@@ -714,6 +737,15 @@ function corpusViolations(
 ): ValidationResult[] {
   const violations: ValidationResult[] = [];
   const missingRoots = new Set<string>();
+  const reads = new Map<string, TargetRead>();
+  const read = (file: string): TargetRead => {
+    let result = reads.get(file);
+    if (result === undefined) {
+      result = readTargetFile(file);
+      reads.set(file, result);
+    }
+    return result;
+  };
   for (const row of declarations) {
     if (typeof row.target !== "string" || row.target.trim() === "") continue;
     if (row.target.startsWith(ROLE_TARGET_PREFIX)) continue;
@@ -724,38 +756,32 @@ function corpusViolations(
     }
     const file = resolved.file;
     if (file === undefined) continue;
-    if (!existsSync(file)) {
+    const target = read(file);
+    if (!target.ok) {
       violations.push(
-        violation(
-          "medium",
-          "roles.capability.target.unknown",
-          `declaration for "${row.role_id}" targets "${row.target}" which does not resolve to ${file}`,
-          "create the target or fix the declaration (mstar-roles Role Reference Mapping)",
-        ),
+        target.reason === "missing"
+          ? violation(
+              "medium",
+              "roles.capability.target.unknown",
+              `declaration for "${row.role_id}" targets "${row.target}" which does not resolve to ${file}`,
+              "create the target or fix the declaration (mstar-roles Role Reference Mapping)",
+            )
+          : violation(
+              "medium",
+              "roles.capability.target.unreadable",
+              `declaration for "${row.role_id}" targets "${row.target}" which is not a readable regular file at ${file}`,
+              "replace the path with the target document, fix its permissions, or repair the declaration",
+            ),
       );
       continue;
     }
     if (row.chapter === undefined) continue;
-    let text: string;
-    try {
-      text = readFileSync(file, "utf8");
-    } catch {
+    if (!hasChapter(target.text, row.chapter)) {
       violations.push(
         violation(
           "medium",
           "roles.capability.chapter.missing",
-          `declaration for "${row.role_id}" selects chapter "${row.chapter}" but ${file} is unreadable`,
-          "fix the file permissions or drop the chapter selector",
-        ),
-      );
-      continue;
-    }
-    if (!hasChapter(text, row.chapter)) {
-      violations.push(
-        violation(
-          "medium",
-          "roles.capability.chapter.missing",
-          `declaration for "${row.role_id}" selects chapter "${row.chapter}" which is not a heading in ${file}`,
+          `declaration for "${row.role_id}" selects chapter "${row.chapter}" which is not a section heading in ${file}`,
           "select an existing chapter heading or update the target",
         ),
       );
@@ -769,6 +795,79 @@ function corpusViolations(
         "roles.corpus.incomplete",
         `target existence and chapter headings were not verified because ${roots} was not supplied`,
         `pass ${roots} to verify these declarations against the loaded corpus; only role:<id> targets are verifiable from the inventory alone`,
+      ),
+    );
+  }
+  return violations;
+}
+
+/** Selected-target checks for one closure: readable target documents and
+ * declared chapters only, so an unrelated unselected declaration cannot fail
+ * a direct lookup.
+ * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+function selectedTargetViolations(
+  roleId: string,
+  closure: readonly SelectedCapability[],
+  options: ClosureValidationOptions,
+): ValidationResult[] {
+  const violations: ValidationResult[] = [];
+  const missingRoots = new Set<string>();
+  const reads = new Map<string, TargetRead>();
+  const read = (file: string): TargetRead => {
+    let result = reads.get(file);
+    if (result === undefined) {
+      result = readTargetFile(file);
+      reads.set(file, result);
+    }
+    return result;
+  };
+  for (const item of closure) {
+    if (item.role_id !== roleId || item.target.startsWith(ROLE_TARGET_PREFIX)) continue;
+    const resolved = resolveTarget(item.target, options);
+    if (resolved.missingRoot !== undefined) {
+      missingRoots.add(resolved.missingRoot);
+      continue;
+    }
+    const file = resolved.file;
+    if (file === undefined) continue;
+    const target = read(file);
+    if (!target.ok) {
+      violations.push(
+        target.reason === "missing"
+          ? violation(
+              "medium",
+              "roles.closure.target.unknown",
+              `closure for "${roleId}" loads "${item.target}" which does not resolve to ${file}`,
+              "create the target, fix the declaration, or pass the corpus root it needs",
+            )
+          : violation(
+              "medium",
+              "roles.closure.target.unreadable",
+              `closure for "${roleId}" loads "${item.target}" which is not a readable regular file at ${file}`,
+              "replace the path with the target document, fix its permissions, or repair the declaration",
+            ),
+      );
+      continue;
+    }
+    if (item.chapter !== undefined && !hasChapter(target.text, item.chapter)) {
+      violations.push(
+        violation(
+          "medium",
+          "roles.closure.chapter.missing",
+          `closure for "${roleId}" selects chapter "${item.chapter}" which is not a section heading in ${file}`,
+          "select a declared section heading or repair the target",
+        ),
+      );
+    }
+  }
+  if (missingRoots.size > 0) {
+    const roots = [...missingRoots].join(" and ");
+    violations.push(
+      violation(
+        "medium",
+        "roles.corpus.incomplete",
+        `selected target documents were not verified because ${roots} was not supplied`,
+        `pass ${roots} to verify the selected closure against the loaded corpus`,
       ),
     );
   }
@@ -943,11 +1042,7 @@ export function validateClosure(
   }
 
   const declarations = options.declarations ?? ROLE_CAPABILITY_DECLARATIONS;
-  const dependency = validateCapabilityDeclarations(declarations, {
-    ...(options.rolesDir === undefined ? {} : { rolesDir: options.rolesDir }),
-    ...(options.skillsRoot === undefined ? {} : { skillsRoot: options.skillsRoot }),
-  });
-  violations.push(...dependency.violations);
+  violations.push(...structuralViolations(declarations));
 
   const owned = declarations.filter((row) => row.role_id === roleId);
   const identityOwned = owned.filter((row) => row.load_class === "identity-owned");
@@ -1052,6 +1147,7 @@ export function validateClosure(
       );
     }
   }
+  violations.push(...selectedTargetViolations(roleId, closure, options));
   return { ok: violations.length === 0, violations };
 }
 
@@ -1086,6 +1182,20 @@ export function runBoundedUnit(
       "roles.direct.escalate",
       `a direct unit does not perform ${intent} work`,
       `stop the unit and hand off to ${LEAD_ROLE_ID}`,
+    );
+  }
+  if (roleId === LEAD_ROLE_ID) {
+    return refuse(
+      "roles.direct.lead-role",
+      `a direct unit cannot bind the lead role "${LEAD_ROLE_ID}"`,
+      `bind a leaf role, or use the "${LEAD_ROLE_ID === "project-manager" ? "pm" : LEAD_ROLE_ID}" entry for plan and delivery work`,
+    );
+  }
+  if (request.presetDecision !== "direct" && request.presetDecision !== "none") {
+    return refuse(
+      "roles.direct.preset.lead-only",
+      `the ${request.presetDecision} preset is lead/PM engine use only; a direct unit admits only direct or none`,
+      "select the direct or none preset for a direct unit",
     );
   }
   const [invalid] = validateClosure(roleId, closure, options).violations;

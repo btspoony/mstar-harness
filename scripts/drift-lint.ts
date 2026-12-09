@@ -190,6 +190,11 @@ import {
   lintLoadOrder,
   mergeLegacyArchiveReferences,
   stripFrontmatter,
+  CAPABILITY_TRIGGER_FACTS,
+  DIRECT_REQUEST_KINDS,
+  DIRECT_STARTUP_EXCLUSIONS,
+  validateCapabilityDeclarations,
+  ROLE_CAPABILITY_DECLARATIONS,
   validateRoleMapping,
   checkMarkdownLinks,
   checkParagraphAnchoring,
@@ -721,10 +726,39 @@ export function checkRolesCorpus(
   for (const v of mapping.violations) {
     failures.push(`roles: mapping ${v.code} - ${v.message}`);
   }
+  const capability = validateCapabilityDeclarations(ROLE_CAPABILITY_DECLARATIONS, {
+    rolesDir,
+    skillsRoot: dirname(rolesDir),
+  });
+  for (const v of capability.violations) {
+    failures.push(`roles: capability ${v.code} - ${v.message}`);
+  }
+  const assetFile = join(rolesDir, "references", "capability-declarations.json");
+  try {
+    const asset = JSON.parse(readFileSync(assetFile, "utf8")) as Record<string, unknown>;
+    const expected = JSON.stringify({
+      declarations: ROLE_CAPABILITY_DECLARATIONS,
+      triggers: CAPABILITY_TRIGGER_FACTS,
+      requestKinds: DIRECT_REQUEST_KINDS,
+      directExclusions: Object.keys(DIRECT_STARTUP_EXCLUSIONS),
+    });
+    const actual = JSON.stringify({
+      declarations: asset["declarations"],
+      triggers: asset["triggers"],
+      requestKinds: asset["requestKinds"],
+      directExclusions: asset["directExclusions"],
+    });
+    if (actual !== expected) {
+      failures.push("roles: capability asset is stale - run bun scripts/export-role-capabilities.ts --write");
+    }
+  } catch (error) {
+    failures.push(`roles: capability asset ${assetFile} is unreadable - ${error instanceof Error ? error.message : String(error)}`);
+  }
   return {
     skillsChecked: Object.keys(skillTexts).filter((name) => name !== "mstar-harness-core").length,
     loadOrderViolations: loadOrder.violations.length,
     mappingViolations: mapping.violations.length,
+    capabilityViolations: capability.violations.length,
     failures,
   };
 }

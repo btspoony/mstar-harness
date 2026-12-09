@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveKnowledgeDir, resolveSpecsDir, DocumentFrontmatterError, extractFrontmatterAndBody, parseDocumentFrontmatterEntries, validateIntegrationMergeLease, isReadOnlyAssignmentRole, readMainWorktree, resolveHarnessDir, validateDocumentFrontmatter, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import type { GateResult } from "@mstar-harness/engine/kernel";
-import { assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, classifySkillLint, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, collectLegacyArchiveReferenceTexts, mergeLegacyArchiveReferences, lintSpecsDoc, lintSpecsTree, lintStrategySections, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateRoleMapping, validateSchemaYaml, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
+import { assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, classifySkillLint, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, collectLegacyArchiveReferenceTexts, mergeLegacyArchiveReferences, lintSpecsDoc, lintSpecsTree, lintStrategySections, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateCapabilityDeclarations, validateRoleMapping, validateSchemaYaml, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
 import type { AdrLintFailure, MarkdownLinkDiagnostic, LintProfile } from "@mstar-harness/engine/lint";
 import { CAPABILITY_TRIGGER_FACTS, DIRECT_REQUEST_KINDS, DIRECT_STARTUP_EXCLUSIONS, resolveDirectRequest, runBoundedUnit, selectCapabilityClosure } from "@mstar-harness/engine/lint";
 import type { DirectMode, PresetDecision, UnitIntent } from "@mstar-harness/engine/lint";
@@ -1459,6 +1459,36 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         const rolesDir = absolute(context.cwd, input.rolesDir ?? "skills/mstar-roles");
         const skillsRoot = absolute(context.cwd, input.skillsDir ?? path.dirname(rolesDir));
         const violations: Violation[] = [...validateRoleMapping(rolesDir).violations];
+        const declarationAsset = path.join(rolesDir, "references", "capability-declarations.json");
+        if (existsSync(declarationAsset)) {
+          try {
+            const asset = JSON.parse(readFileSync(declarationAsset, "utf8")) as { declarations?: unknown };
+            if (!Array.isArray(asset.declarations)) {
+              violations.push({
+                ok: false,
+                severity: "high",
+                code: "roles.capability.asset.invalid",
+                message: `capability declaration asset ${declarationAsset} has no declarations array`,
+                fix: "regenerate the asset with bun scripts/export-role-capabilities.ts --write",
+              });
+            } else {
+              violations.push(
+                ...validateCapabilityDeclarations(
+                  asset.declarations as Parameters<typeof validateCapabilityDeclarations>[0],
+                  { rolesDir, skillsRoot },
+                ).violations,
+              );
+            }
+          } catch (error) {
+            violations.push({
+              ok: false,
+              severity: "high",
+              code: "roles.capability.asset.invalid",
+              message: `capability declaration asset ${declarationAsset} cannot be read: ${error instanceof Error ? error.message : String(error)}`,
+              fix: "regenerate the asset with bun scripts/export-role-capabilities.ts --write",
+            });
+          }
+        }
         const skillTexts: Record<string, string> = {};
         for (const entry of readdirSync(skillsRoot, { withFileTypes: true })) {
           if (!entry.isDirectory() || !entry.name.startsWith("mstar-")) continue;
@@ -1488,21 +1518,31 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         }
         let rolesDir: string | undefined;
         let skillsRoot: string | undefined;
+        let corpusSource: string;
         if (input.rolesDir !== undefined) {
           rolesDir = absolute(context.cwd, input.rolesDir);
           skillsRoot = input.skillsDir === undefined ? path.dirname(rolesDir) : absolute(context.cwd, input.skillsDir);
+          corpusSource = "explicit";
         } else if (input.skillsDir !== undefined) {
           skillsRoot = absolute(context.cwd, input.skillsDir);
           const candidate = path.join(skillsRoot, "mstar-roles");
           if (existsSync(candidate)) rolesDir = candidate;
-        } else {
-          const workspace = corpusAt(path.join(context.cwd, "skills"));
-          const found =
-            workspace ?? (input.host === undefined ? checkoutCorpusRoot(context.cwd) : installedCorpusRoot(input.host, context.cwd));
+          corpusSource = "explicit";
+        } else if (input.host !== undefined) {
+          const found = installedCorpusRoot(input.host, context.cwd);
           if (found !== undefined) {
             rolesDir = found.rolesDir;
             skillsRoot = found.skillsRoot;
           }
+          corpusSource = `host:${input.host}`;
+        } else {
+          const workspace = corpusAt(path.join(context.cwd, "skills"));
+          const found = workspace ?? checkoutCorpusRoot(context.cwd);
+          if (found !== undefined) {
+            rolesDir = found.rolesDir;
+            skillsRoot = found.skillsRoot;
+          }
+          corpusSource = workspace === undefined ? "checkout" : "workspace";
         }
         if (rolesDir === undefined || skillsRoot === undefined) {
           return refusal(
@@ -1545,6 +1585,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           mode,
           intent,
           triggers: resolved.triggers,
+          corpus: { rolesDir, skillsRoot, source: corpusSource },
           closure: selection.closure,
           escalations: selection.escalations,
           exit: unit.exit,
