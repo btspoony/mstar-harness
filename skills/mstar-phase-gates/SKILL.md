@@ -24,7 +24,7 @@ Read `mstar-harness-core` first on `lead`/`standard` startup; a `direct` unit lo
     2. **每问带推荐**：每个仍需用户确认的问题，须给出**推荐答案**（及简短理由），便于快速对齐。
     3. **收口摘要 + ADR 候选**：`clarify` 结束前列出：已决事项、仍 open 的假设、对 `plan` 的约束；对每个已决事项判定是否满足 ADR 准入（`mstar-doc-corpus/references/adr.md` § When a record is required），满足的标 `ADR-candidate: <topic>`（多条逐条列），都不满足写 `ADR: none`。**此处只判定、不落盘**：本轮是否实施要等 `plan` 裁剪范围才确定，`proposed/` 与 `implemented/` 的分野依赖那个结果。
   - **批量边界（风格/惯例分叉）**：**风格或惯例分叉**——现有实践中接近对半的分歧，或核心维度上的语义分叉——**不是** frontier 问题：单独提问并等答复，期间不与其后任何问题合并成批；批量只用于前置条件已定的设计树问题，从不用于裁决惯例冲突。
-  - **方案呈现（owner-facing solutions）**：向 owner 提出待实施的方案、或判断某个已定方向是否须重开时，契约唯一权威在 **`mstar-solution-options`**，按其触发与三档结构执行；本 skill 只保留这一指针，不保留契约副本。
+  - **方案呈现（owner-facing solutions）**：向 owner 提出待实施的方案、或判断某个已定方向是否须重开时，契约唯一权威在 **`mstar-solution-options`**，按其触发条件与「问题实际有意义的一至三档」契约执行；本 skill 只保留这一指针，不保留契约副本。
 - **`plan`** — 技术方案、长期目标状态、模块边界/接口契约、风险与回滚点、验证计划。
   - **意图门禁**：锁 plan 前须能书面写清**真实目标 / 成功判据 / 非目标**三项；否则 Prepare 未通过。
   - **长期方案优先**：默认先设计目标状态，再裁剪本轮可交付切片；不得以“临时方案 / 混合方案 / 以后再说”替代目标设计。

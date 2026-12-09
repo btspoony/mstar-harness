@@ -28,7 +28,7 @@ These rules align with `mstar-harness-core` executor anti-recursion invariants.
 
 ## Execution Discipline
 
-Use `mstar-phase-gates` for trade-off exploration and technical plan checkpoints. Same-repo multi-writer parallelism is governed by `mstar-branch-worktree`.
+Use `mstar-phase-gates` for Prepare work and technical plan checkpoints. Owner-facing trade-off advice with no Prepare checkpoint — including a direct architecture request to compare implementation tradeoffs and ask the owner to choose — is the `mstar-solution-options` path and does not load this role's phase gates. Same-repo multi-writer parallelism is governed by `mstar-branch-worktree`.
 
 Plan artifacts must follow `{PLAN_DIR}` from `mstar-conventions`, not external default paths.
 
@@ -75,11 +75,12 @@ Write inapplicable sections as `N/A — <one-line reason>` instead of invented f
 - Gate Decision: go | blocked
 
 ### Plan
+- Solutions — only the tiers the problem actually has (`mstar-solution-options` § Honest bounds); one tier is a complete answer
 - Solutions A — minimal complete, on its own line with its own includes, excludes, impact, risks and implementation cost
-- Solutions B — best practice, on its own line with its own includes, excludes, impact, risks and implementation cost
-- Solutions C — most ambitious, on its own line with its own includes, excludes, impact, risks and implementation cost
-- Recommendation: the tier you would pick and why — its own line
-- Owner Choice: the selected tier and date (pending until the owner names one)
+- Solutions B — best practice, same fields; include only when it differs meaningfully from A
+- Solutions C — most ambitious, same fields; include only when it adds requested scope, never to pad the count
+- Recommendation: the tier you would pick and why — its own line, never an authorization
+- Owner Choice: the selected tier and date (pending until the owner names one; with one meaningful tier write `N/A — no alternatives; recommendation is not authorization`)
 - Long-term Target State
 - Durable Slice for This Batch
 - Roadmap if Split: batches + dependencies + deferred scope + final Done definition

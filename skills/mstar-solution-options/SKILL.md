@@ -1,6 +1,6 @@
 ---
 name: mstar-solution-options
-description: "Use when an agent is about to ask the owner to choose an implementation direction, approve one of several scopes, or reopen a settled direction because a material tradeoff changed — presenting the meaningful one/two/three option tiers with a separate recommendation line and a separate owner choice. Not for audit findings, read-only exploration arms, execution inside an approved scope or iteration roadmap shortlisting."
+description: "Use when an agent is about to ask the owner to choose an implementation direction, approve one of several scopes, or reopen a settled direction because a material tradeoff changed — presenting the meaningful one/two/three option tiers with a separate recommendation line and, where alternatives exist, a separate owner choice. Not for audit findings, read-only exploration arms, execution inside an approved scope or iteration roadmap shortlisting."
 ---
 
 # 方案选项（owner-facing 一至三档方案）
@@ -14,10 +14,10 @@ Standalone and task-selected: the advice action alone loads this contract. It re
 1. State the problem once, then write the tiers the problem actually has — one, two, or three — subject to Honest bounds, before asking anything.
 2. Fill every tier's five fields; an inapplicable field is written `N/A — <reason>`.
 3. Write the recommendation on its own line, apart from the choice.
-4. Ask the owner to choose a direction, never to approve a preselected tier.
-5. Record the chosen tier, its date and the problem it answers where the round lives — the conversation itself when no decision artifact exists, otherwise the artifact's existing decision text — then reuse that record instead of re-asking.
+4. With two or three meaningful tiers, ask the owner to choose a direction, never to approve a preselected tier.
+5. With one tier, state the real bound, keep the single change's five fields and its recommendation, write `Owner choice: N/A — no alternatives; recommendation is not authorization`, and stop — there is no choice to ask for, and presenting the change is not authorization to build it. When the owner chose across tiers, record the chosen tier, its date and the problem it answers where the round lives — the conversation itself when no decision artifact exists, otherwise the artifact's existing decision text — then reuse that record instead of re-asking.
 
-Completion criterion: the owner answers a choice between compared scopes. A minimal plan followed by an approval question is the defect this contract prevents.
+Completion criterion: with two or three meaningful tiers the owner answers a choice between compared scopes; with one tier the deliverable is that bounded change with its five fields and recommendation, with no fabricated choice asked and no authorization implied. A minimal plan followed by an approval question is the defect this contract prevents.
 
 ## Decision Rules
 
@@ -31,7 +31,7 @@ Each tier names what it **includes**, what it **excludes**, its **impact** (beha
 
 ### Recommendation and choice
 
-A recommendation is expected and is written in its own line: which tier you would pick, and why. It never merges with the selection — `Recommendation: B` beside `Owner choice: pending` is a complete state, and the proposing role never chooses the tier itself. The choice is a record, not a schema field or a new section: write the selected tier, its date, the problem it answers and the owner's rationale as applicable where the round lives. When no decision artifact exists — a direct conversation asking for advice — the record is that conversation: the answer states the chosen tier, its date and the problem, and later turns in it cite that answer instead of re-asking. Otherwise it goes into the artifact's existing text — the `Owner Choice` line of the `architect` Prepare & Plan output (`mstar-roles/references/architect.md`), or, in a main plan whose template has neither that line nor a decisions section, that same tier-and-date confirmation in its existing `Goal` or `Architecture` prose, or a citation of the confirmation already written there. It stands as `pending` until the owner names a tier; a role records the tier and date only after the owner supplies them, and no plan, store entry, section or approval state is created to hold a conversation-only record.
+A recommendation is expected and is written in its own line: which tier you would pick, and why. It never merges with the selection — `Recommendation: B` beside `Owner choice: pending` is a complete state, and the proposing role never chooses the tier itself. When the problem has one tier, the five fields and the recommendation are the whole answer and `Owner choice: N/A — no alternatives; recommendation is not authorization` is the record; the round does not proceed on the recommendation alone. The choice is a record, not a schema field or a new section: write the selected tier, its date, the problem it answers and the owner's rationale as applicable where the round lives. When no decision artifact exists — a direct conversation asking for advice — the record is that conversation: the answer states the chosen tier, its date and the problem, and later turns in it cite that answer instead of re-asking. Otherwise it goes into the artifact's existing text — the `Owner Choice` line of the `architect` Prepare & Plan output (`mstar-roles/references/architect.md`), or, in a main plan whose template has neither that line nor a decisions section, that same tier-and-date confirmation in its existing `Goal` or `Architecture` prose, or a citation of the confirmation already written there. It stands as `pending` until the owner names a tier; a role records the tier and date only after the owner supplies them, and no plan, store entry, section or approval state is created to hold a conversation-only record.
 
 ### Settled directions and reopening
 
@@ -39,7 +39,7 @@ Reuse a settlement already recorded for the same problem; do not re-present a de
 
 ### Honest bounds
 
-When the tiers cannot differ meaningfully, say so and state the real bound instead of dressing one change in three labels: for a two-line fix, A and B may be the same diff, and a wider C that adds work the request did not ask for is not a third option. Naming that bound is the deliverable: present the set the problem really has — one change, or two tiers — and stop there rather than widening one to keep the count at three. Padding a tier with invented scope is worse than a short set, and the owner may still ask for C. Minimality governs work **inside** the selected tier — the architect's `Design Minimality (Ablation Discipline)` (`mstar-roles/references/architect.md`) still decides how small the implementation is, and it does not license withholding alternatives at selection time.
+When the tiers cannot differ meaningfully, say so and state the real bound instead of dressing one change in three labels: for a two-line fix, A and B may be the same diff, and a wider C that adds work the request did not ask for is not a third option. Naming that bound is the deliverable: present the set the problem really has — one change, or two tiers — and stop there rather than widening one to keep the count at three. A one-tier set is a finished answer, not an unfinished comparison: it carries all five fields and its own recommendation, and it ends at the bound instead of becoming an approval request. Padding a tier with invented scope is worse than a short set, and the owner may still ask for C. Minimality governs work **inside** the selected tier — the architect's `Design Minimality (Ablation Discipline)` (`mstar-roles/references/architect.md`) still decides how small the implementation is, and it does not license withholding alternatives at selection time.
 
 ### Not this contract
 
@@ -50,8 +50,8 @@ When the tiers cannot differ meaningfully, say so and state the real bound inste
 
 ## Evidence
 
-- Proposal side: the set names the meaningful one/two/three tiers, each present tier with its five fields; the recommendation stands apart from the recorded choice, and when the tiers differ materially no tier is a relabelled neighbour of another — a collapsed set states its real bound instead.
-- Selection side: the recorded confirmation names the chosen tier, its date and the problem it answers — the conversation's own answer where no artifact exists, the architect output's `Owner Choice` line, or the plan's `Goal`/`Architecture` prose where its template carries no such line; a later round that re-presents a decided direction quotes the tradeoff that reopened it.
+- Proposal side: the set names the meaningful one/two/three tiers, each present tier with its five fields; with two or three tiers the recommendation stands apart from the recorded choice, and with one tier the set states its real bound, that change's five fields and the separate recommendation, asks for no choice and claims no authorization. When the tiers differ materially no tier is a relabelled neighbour of another.
+- Selection side: across two or three tiers the recorded confirmation names the chosen tier, its date and the problem it answers — the conversation's own answer where no artifact exists, the architect output's `Owner Choice` line, or the plan's `Goal`/`Architecture` prose where its template carries no such line; a one-tier set records `Owner choice: N/A — no alternatives; recommendation is not authorization`; a later round that re-presents a decided direction quotes the tradeoff that reopened it.
 - These are checks on the record. Whether a given model actually surfaces alternatives in conversation is model behavior: pressure scenarios observe it, and static lint does not establish it.
 
 ## References
