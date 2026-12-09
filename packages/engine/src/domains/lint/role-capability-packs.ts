@@ -45,7 +45,12 @@ export type DirectMode = "read-only" | "writable" | "verification";
 
 export type UnitIntent = "bounded-unit" | "plan" | "iteration" | "done" | "delivery";
 
-export type BoundedUnitRequest = { mode: DirectMode; intent?: UnitIntent };
+export type BoundedUnitRequest = {
+  mode: DirectMode;
+  intent?: UnitIntent;
+  taskFacts: TaskFacts;
+  presetDecision: PresetDecision;
+};
 
 export type DeclarationValidationOptions = { rolesDir?: string; skillsRoot?: string };
 
@@ -109,6 +114,14 @@ function violation(severity: Severity, code: string, message: string, fix: strin
 
 function refuse(code: string, message: string, fix: string): Refusal {
   return { ok: false, refusal: violation("high", code, message, fix) };
+}
+
+/** One selected or supplied closure entry, compared by the fields selection
+ * emits. A duplicate declaration cannot produce the same key twice
+ * (`roles.capability.duplicate`), so a set comparison is exact.
+ * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+function selectionKey(row: SelectedCapability): string {
+  return `${row.role_id}\u0000${row.load_class}\u0000${row.target}\u0000${row.chapter ?? ""}`;
 }
 
 /**
@@ -296,6 +309,16 @@ function structuralViolations(declarations: readonly CapabilityDeclaration[]): V
           "roles.capability.delegation",
           `declaration for "${row.role_id}" has delegation policy "${String(row.delegation)}"`,
           "use forbidden or caller-granted; delegation needs an explicit caller grant",
+        ),
+      );
+    }
+    if (row.load_class === "identity-owned" && row.target === ROLE_REFERENCE[row.role_id] && row.chapter !== undefined) {
+      violations.push(
+        violation(
+          "high",
+          "roles.capability.identity.chaptered",
+          `declaration for "${row.role_id}" selects chapter "${row.chapter}" of its canonical identity "${row.target}"`,
+          "declare the canonical role reference as one unchaptered identity-owned target; the complete identity is not chapter-selectable",
         ),
       );
     }
@@ -507,7 +530,12 @@ export function selectCapabilityClosure(
   if (invalid !== undefined) return { ok: false, refusal: invalid };
   const reference = ROLE_REFERENCE[roleId];
   const identityTargets = declarations
-    .filter((row) => row.role_id === roleId && row.load_class === "identity-owned")
+    .filter(
+      (row) =>
+        row.role_id === roleId &&
+        row.load_class === "identity-owned" &&
+        row.chapter === undefined,
+    )
     .map((row) => row.target);
   if (!identityTargets.includes(reference)) {
     return refuse(
@@ -572,7 +600,7 @@ export function validateClosure(
   const owned = declarations.filter((row) => row.role_id === roleId);
   const identityOwned = owned.filter((row) => row.load_class === "identity-owned");
   const reference = ROLE_REFERENCE[roleId];
-  if (!identityOwned.some((row) => row.target === reference)) {
+  if (!identityOwned.some((row) => row.target === reference && row.chapter === undefined)) {
     violations.push(
       violation(
         "high",
@@ -675,10 +703,11 @@ export function validateClosure(
   return { ok: violations.length === 0, violations };
 }
 
-/** One bounded direct unit: validates the role-bound closure against the
- * corpus, then returns its exit artifact, or stops for a lead route when the
- * request needs lifecycle, Done or delivery authority. An unvalidated or
- * unverifiable closure can never produce a successful exit. */
+/** One bounded direct unit: recomputes the permitted selection from the
+ * request's task facts and preset, then validates the role-bound closure
+ * against the corpus. A closure that differs from the selection is refused,
+ * so a caller cannot bypass trigger or preset policy by supplying an
+ * otherwise-valid closure. */
 export function runBoundedUnit(
   roleId: string,
   closure: readonly SelectedCapability[],
@@ -709,6 +738,31 @@ export function runBoundedUnit(
   }
   const [invalid] = validateClosure(roleId, closure, options).violations;
   if (invalid !== undefined) return { ok: false, refusal: invalid };
+  const selection = selectCapabilityClosure(
+    roleId,
+    request.taskFacts,
+    request.presetDecision,
+    options.declarations ?? ROLE_CAPABILITY_DECLARATIONS,
+  );
+  if (!selection.ok) return selection;
+  const permitted = new Set(selection.closure.map(selectionKey));
+  const supplied = new Set(closure.map(selectionKey));
+  const unselected = closure.find((row) => !permitted.has(selectionKey(row)));
+  if (unselected !== undefined) {
+    return refuse(
+      "roles.direct.closure.unselected",
+      `closure for "${roleId}" loads "${unselected.target}" which selection for these task facts and preset "${request.presetDecision}" does not permit`,
+      "call selectCapabilityClosure with the request's taskFacts and presetDecision and pass its closure unchanged",
+    );
+  }
+  const omitted = selection.closure.find((row) => !supplied.has(selectionKey(row)));
+  if (omitted !== undefined) {
+    return refuse(
+      "roles.direct.closure.incomplete",
+      `closure for "${roleId}" omits "${omitted.target}" which the selected closure requires for these task facts and preset "${request.presetDecision}"`,
+      "call selectCapabilityClosure with the request's taskFacts and presetDecision and pass its closure unchanged",
+    );
+  }
   return {
     ok: true,
     exit: {
