@@ -790,7 +790,16 @@ export function selectCapabilityClosure(
       `declare { role_id: "${roleId}", load_class: "identity-owned", target: "${reference}", delegation: "forbidden" }`,
     );
   }
-  const triggers = new Set(taskFacts.triggers ?? []);
+  const suppliedTriggers = [...(taskFacts.triggers ?? [])];
+  const unknownTrigger = suppliedTriggers.find((token) => !Object.hasOwn(CAPABILITY_TRIGGER_FACTS, token));
+  if (unknownTrigger !== undefined) {
+    return refuse(
+      "roles.direct.trigger.unknown",
+      `trigger "${unknownTrigger}" is not a documented capability fact`,
+      `use one of: ${Object.keys(CAPABILITY_TRIGGER_FACTS).join(", ")}`,
+    );
+  }
+  const triggers = new Set(suppliedTriggers);
   for (const [token, implied] of Object.entries(TRIGGER_IMPLICATIONS)) {
     if (!triggers.has(token)) continue;
     for (const next of implied) triggers.add(next);
@@ -1015,11 +1024,20 @@ export function runBoundedUnit(
       "call selectCapabilityClosure with the request's taskFacts and presetDecision and pass its closure unchanged",
     );
   }
+  const expectedKeys = selection.closure.map(selectionKey);
+  const suppliedKeys = closure.map(selectionKey);
+  if (expectedKeys.length !== suppliedKeys.length || expectedKeys.some((key, index) => key !== suppliedKeys[index])) {
+    return refuse(
+      "roles.direct.closure.order",
+      `closure for "${roleId}" is not the canonical selection order or contains duplicates`,
+      "pass selection.closure unchanged, in order and without duplicate entries",
+    );
+  }
   return {
     ok: true,
     exit: {
       mode: request.mode,
-      closure: closure.map(({ role_id, load_class, target, chapter }) => ({
+      closure: selection.closure.map(({ role_id, load_class, target, chapter }) => ({
         role_id,
         load_class,
         target,
