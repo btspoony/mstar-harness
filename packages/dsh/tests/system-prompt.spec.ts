@@ -110,7 +110,6 @@ async function assembleWithEngineStatus(ctx: BootResult['ctx']) {
 const inboxMessage = (): UserMessage =>
   createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'inbox' }] })
 
-/** The required creation metadata of a real session header (SDK-validated shape). */
 const sessionHeader = (id: string, cwd: string) => ({
   version: SESSION_FORMAT_VERSION,
   id,
