@@ -196,12 +196,14 @@ describe("markdown-links behavior groups", () => {
       const result = checkMarkdownLinks(repo.root, repo.tracked);
       expect([...result.sourceText.keys()]).toEqual(result.readSources);
       expect(result.readSources).toEqual(["docs/extra.md", "index.md"]);
-      // see packages/engine/src/domains/lint/markdown-wrap.ts checkParagraphAnchoring — the handed text decides, so a disk copy holding that paragraph on one line no longer reports it while a reopen reports nothing.
-      writeFileSync(join(repo.root, "index.md"), ["# Title", "", wrapped.join(" "), ""].join("\n"));
-      expect(checkParagraphAnchoring(repo.root, result.readSources, result.sourceText).violations).toEqual([
+      // see packages/engine/src/domains/lint/markdown-wrap.ts checkParagraphAnchoring — the handed text decides, so reopening the wrapped file on disk reports that paragraph while the joined form of the accepted source does not.
+      expect(checkParagraphAnchoring(repo.root, result.readSources).violations).toEqual([
         { file: "index.md", startLine: 3, endLine: 4 },
       ]);
-      expect(checkParagraphAnchoring(repo.root, result.readSources).violations).toEqual([]);
+      const joined = new Map(result.sourceText);
+      expect(joined.get("index.md")).toContain(wrapped.join("\n"));
+      joined.set("index.md", joined.get("index.md")!.replace(wrapped.join("\n"), wrapped.join(" ")));
+      expect(checkParagraphAnchoring(repo.root, result.readSources, joined).violations).toEqual([]);
     } finally { repo.close(); }
   });
 });
