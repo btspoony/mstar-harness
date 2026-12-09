@@ -553,6 +553,33 @@ function protectiveReleaseCommand(workflowId: string, planId: string | undefined
 }
 
 /**
+ * see packages/commands/src/families/process.ts (cleanupOwner) — a closed row's protection is reported only while its
+ * claim decides, and its recovery follows the lifecycle state holding it. `stopped`/`failed` reopen before the row's
+ * own edit; when that same row also claims its worktree path, releasing the protection alone leaves that claim
+ * attributed to a now non-terminal lifecycle, so cleanup keeps refusing (see
+ * packages/engine/src/domains/workflow/cleanup.ts nonTerminalRefuses) until the lifecycle is closed again.
+ * `completed` has no reopen at all.
+ */
+function protectiveRetentionNote(workflowId: string, planId: string | undefined, status: string | undefined, mixed: boolean, rowWorktreeClaim: boolean, checkout: string, harnessArgument: string, selectedWorkflow: string): string {
+  const lead = `plan ${planId ?? "(unnamed)"} of workflow ${workflowId}`;
+  const head = `checkout "${checkout}" is also listed in metadata.cleanup_protective_worktree_paths by ${lead}`;
+  if (status === "completed") {
+    return mixed
+      ? `${head}: this completed lifecycle's protection cannot currently be revised or reopened and does not by itself authorize deletion.`
+      : `${head}: this terminal lifecycle's protection is not currently revisable and is not deletion authority.`;
+  }
+  const reopen = `reopen that lifecycle with mstar workflow reopen --workflow ${shellQuote(workflowId)} --reason <text>${harnessArgument}, then ${protectiveReleaseCommand(workflowId, planId, checkout, harnessArgument)}`;
+  const retry = `then rerun ${cleanupRetryCommand(selectedWorkflow, harnessArgument)}`;
+  if (status !== "stopped" && status !== "failed") {
+    return `${head}, whose lifecycle is ${status} and cannot release that row; ${reopen}, ${retry}.`;
+  }
+  const close = `close it again with mstar workflow lifecycle --workflow ${shellQuote(workflowId)} --status ${status} --reason <text>${harnessArgument}`;
+  return rowWorktreeClaim
+    ? `${head}, whose lifecycle is ${status} and cannot release that row; ${reopen}, then ${close}, ${retry}; releasing that protection alone leaves this same Done row's worktree claim non-terminal-protected, so the row edit alone cannot clear this retention.`
+    : `${head}, whose lifecycle is ${status} and cannot release that row; ${reopen}, ${retry}.`;
+}
+
+/**
  * see packages/engine/src/application/execution-workflow.ts (applyWorkflowOperation) — a workflow operation is admitted on
  * every non-terminal lifecycle and refused on a closed one, `workflow reopen` is the only transition back from
  * `stopped`/`failed`, and `completed` has none: the release a retention names follows the claiming lifecycle's own status.
@@ -1054,16 +1081,15 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
       // completed row that shares its workflow's claims keeps that workflow in the refusal rather than clearing it.
       const closedClaims = claimsFor("path", record.path);
       for (const claim of operation.protective) {
-        const lead = `plan ${claim.planId ?? "(unnamed)"} of workflow ${claim.workflowId}`;
         const status = snapshots.find((snapshot) => snapshot.id === claim.workflowId)?.status;
+        // see packages/commands/src/families/process.ts (protectiveRetentionNote) — only the same row's own worktree claim
+        // survives the reopened lifecycle as a non-terminal protection; an operation record left behind does not require
+        // the second close, so it never earns that step in the note.
         const mixed = closedClaims.some((candidate) => candidate.workflowId === claim.workflowId && candidate.kind !== "protective");
+        const rowWorktreeClaim = closedClaims.some((candidate) => candidate.workflowId === claim.workflowId && candidate.planId === claim.planId && candidate.kind === "worktree");
         attributions.push({
           path: record.path,
-          note: status === "completed"
-            ? mixed
-              ? `checkout "${record.path}" is also listed in metadata.cleanup_protective_worktree_paths by ${lead}: this completed lifecycle's protection cannot currently be revised or reopened and does not by itself authorize deletion.`
-              : `checkout "${record.path}" is also listed in metadata.cleanup_protective_worktree_paths by ${lead}: this terminal lifecycle's protection is not currently revisable and is not deletion authority.`
-            : `checkout "${record.path}" is also listed in metadata.cleanup_protective_worktree_paths by ${lead}, whose lifecycle is ${status} and cannot release that row; reopen that lifecycle with mstar workflow reopen --workflow ${shellQuote(claim.workflowId)} --reason <text>${harnessArgument}, then ${protectiveReleaseCommand(claim.workflowId, claim.planId, record.path, harnessArgument)}, then rerun ${cleanupRetryCommand(input.workflow, harnessArgument)}.`,
+          note: protectiveRetentionNote(claim.workflowId, claim.planId, status, mixed, rowWorktreeClaim, record.path, harnessArgument, input.workflow),
         });
       }
     }
