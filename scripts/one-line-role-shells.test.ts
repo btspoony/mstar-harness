@@ -2,6 +2,8 @@
  * one-line-role-shells.test.ts — Guard: every leaf host shell carries the one
  * operative direct binding plus host-required metadata. Expected role ids come
  * from the engine's canonical inventory, never a second hand-maintained list.
+ * Covers root agents, Codex, Antigravity (agy) and the OpenCode direct overlays.
+ * see docs/adr/proposed/architecture/2026-12-09-one-line-agent-role-binding.md
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -13,7 +15,6 @@ const ROOT = join(import.meta.dir, "..");
 const LEAF_ROLE_IDS = CANONICAL_ROLE_IDS.filter((roleId) => roleId !== LEAD_ROLE_ID).sort();
 const DIRECT_OVERLAYS = ["packages/opencode/agents/drt.md", "packages/opencode-v2/agents/drt.md"] as const;
 
-/** Routing procedure a one-line shell must not restate. */
 const ROUTING_PROCEDURE =
   /Boot|Mandatory First Steps|references\/|mstar-harness-core|mstar-host|Completion Report|Do not spawn|Morning Star Role Binding/;
 
@@ -54,7 +55,6 @@ describe("canonical root leaf shells", () => {
       expect(frontmatter.mode).toBe("subagent");
       expect(typeof frontmatter.description).toBe("string");
       expect(String(frontmatter.description).trim()).not.toBe("");
-      // Anti-recursion stays a host control even without the prose rule.
       expect(record(record(frontmatter.permission, roleId).task, roleId)["*"]).toBe("deny");
       expect(body.trim()).toBe(binding(roleId));
       expect(body).not.toMatch(ROUTING_PROCEDURE);
@@ -77,6 +77,28 @@ describe("Codex custom agent definitions", () => {
       expect(String(parsed.description).trim()).not.toBe("");
       expect(String(parsed.developer_instructions).trim()).toBe(binding(roleId));
       expect(String(parsed.developer_instructions)).not.toMatch(ROUTING_PROCEDURE);
+    });
+  }
+});
+
+describe("Antigravity custom agent definitions", () => {
+  const definitions = stems("agy/agents", ".md");
+
+  test("one definition per canonical leaf role", () => {
+    expect(definitions).toEqual(LEAF_ROLE_IDS);
+  });
+
+  for (const roleId of LEAF_ROLE_IDS) {
+    test(`${roleId}: same binding with explicit tools metadata`, () => {
+      const { frontmatter, body } = readShell(`agy/agents/${roleId}.md`);
+      expect(frontmatter.name).toBe(roleId);
+      expect(frontmatter.subagent).toBe(true);
+      expect(frontmatter.mainAgent).toBe(false);
+      expect(frontmatter.model).toBe("inherit");
+      const tools = frontmatter.tools;
+      if (!Array.isArray(tools) || tools.length === 0) throw new Error(`${roleId}: explicit tools declaration missing`);
+      expect(body.trim()).toBe(binding(roleId));
+      expect(body).not.toMatch(ROUTING_PROCEDURE);
     });
   }
 });
