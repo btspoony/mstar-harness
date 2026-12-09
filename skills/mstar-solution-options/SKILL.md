@@ -1,6 +1,6 @@
 ---
 name: mstar-solution-options
-description: "Use when an agent is about to ask the owner to choose an implementation direction, approve one of several scopes, or reopen a settled direction because a material tradeoff changed — presenting three option tiers with a separate recommendation line and a separate owner choice. Not for audit findings, read-only exploration arms, execution inside an approved scope or iteration roadmap shortlisting."
+description: "Use when an agent is about to ask the owner to choose an implementation direction, approve one of several scopes, or reopen a settled direction because a material tradeoff changed — presenting the comparable option tiers the problem actually has (one, two or three under Honest bounds) with a separate recommendation line and a separate owner choice. Not for audit findings, read-only exploration arms, execution inside an approved scope or iteration roadmap shortlisting."
 ---
 
 # 方案选项（owner-facing 三档方案）

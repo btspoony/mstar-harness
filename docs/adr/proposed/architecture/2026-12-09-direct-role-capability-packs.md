@@ -1,6 +1,6 @@
 # ADR: Direct role startup loads identity and task-selected capabilities
 
-Status: proposed — the capability-pack and thin-direct model is selected, but role manifests, loaders and host shells have not been migrated.
+Status: proposed — this layer ships the capability declaration schema, the canonical inventory and the loader API; the runtime cutover (drift validation, direct-unit entry, role manifests and host shells) lands in the next startup-contract layer.
 Date: 2026-12-09
 Scope: direct entry startup, role identity loading, capability selection and lifecycle escalation.
 
@@ -57,6 +57,8 @@ The direct contract still owns Mode, Authority, Exit and escalation semantics. R
 ### Migration boundary
 
 Migrate every shipped role and every host shell in the same cutover. Keep no alternate legacy loader that preserves the old unconditional startup path. Existing role ids remain stable; their files and package declarations move without renaming the public role identities.
+
+The declaration schema, the canonical inventory and the loader API ship in this layer as data plus operations with no consumer: editing a declaration changes no behavior yet. Their entry points — the drift check and the direct-unit loader call — belong to the next startup-contract layer, and this layer stubs no consumer to stand in for them.
 
 The migration must account for shared leaf boundaries currently referenced by all non-PM roles. Those boundaries are split into always-loaded identity invariants and task-selected optional material, rather than copied into each role.
 

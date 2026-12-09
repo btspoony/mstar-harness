@@ -1,6 +1,13 @@
 /**
- * Engine role capability packs \u2014 the declaration schema, closure validation
- * and the direct loader operations for role capability selection.
+ * Engine role capability packs \u2014 the declaration schema, the canonical
+ * inventory and the closure/selection loader operations.
+ *
+ * Staged surface, not a live path: this layer ships the data and the loader
+ * operations, and nothing consumes them at runtime yet \u2014 no drift check and
+ * no direct-unit entry calls them \u2014 so editing a declaration changes no
+ * behavior. The startup cutover that wires a consumer lands in the next
+ * startup-contract layer; none is stubbed here. Read these declarations as
+ * inventory, never as an enforced runtime surface.
  *
  * Contract sources (this module implements their deterministic rules):
  * - `docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md`
@@ -472,6 +479,7 @@ function cycleViolation(declarations: readonly CapabilityDeclaration[]): Validat
 function structuralViolations(declarations: readonly CapabilityDeclaration[]): ValidationResult[] {
   const violations: ValidationResult[] = [];
   const seen = new Set<string>();
+  const loadClasses = new Map<string, Set<string>>();
 
   for (const row of declarations) {
     const record = row as unknown as Record<string, unknown>;
@@ -586,18 +594,35 @@ function structuralViolations(declarations: readonly CapabilityDeclaration[]): V
       );
     }
 
-    const key = `${row.role_id}\u0000${row.target}\u0000${row.chapter ?? ""}`;
-    if (seen.has(key)) {
+    const identity = `${row.role_id}\u0000${row.target}\u0000${row.chapter ?? ""}`;
+    const loadClass = String(row.load_class);
+    if (seen.has(`${identity}\u0000${loadClass}`)) {
       violations.push(
         violation(
           "medium",
           "roles.capability.duplicate",
-          `declaration for "${row.role_id}" repeats target "${row.target}"${row.chapter ? ` chapter "${row.chapter}"` : ""}`,
-          "keep one declaration per role, target and chapter",
+          `declaration for "${row.role_id}" repeats target "${row.target}"${row.chapter ? ` chapter "${row.chapter}"` : ""} as ${loadClass}`,
+          "keep one declaration per role, target, chapter and load class",
         ),
       );
     }
-    seen.add(key);
+    seen.add(`${identity}\u0000${loadClass}`);
+    /** A target loads under exactly one class, so the same slot declared twice
+     * under two classes is the same duplicate, not two declarations.
+     * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+    const classes = loadClasses.get(identity) ?? new Set<string>();
+    if (classes.size > 0 && !classes.has(loadClass)) {
+      violations.push(
+        violation(
+          "medium",
+          "roles.capability.duplicate",
+          `declaration for "${row.role_id}" loads target "${row.target}"${row.chapter ? ` chapter "${row.chapter}"` : ""} as both ${[...classes].join(" and ")} and ${loadClass}`,
+          "keep one declaration per role, target and chapter; a target loads under exactly one load class",
+        ),
+      );
+    }
+    classes.add(loadClass);
+    loadClasses.set(identity, classes);
 
     if (typeof row.target !== "string" || row.target.trim() === "") continue;
     if (!row.target.startsWith(ROLE_TARGET_PREFIX)) continue;
@@ -929,8 +954,8 @@ export function validateClosure(
       );
       continue;
     }
-    const match = byTarget.find((row) => (row.chapter ?? "") === (item.chapter ?? ""));
-    if (match === undefined) {
+    const sameChapter = byTarget.filter((row) => (row.chapter ?? "") === (item.chapter ?? ""));
+    if (sameChapter.length === 0) {
       violations.push(
         violation(
           "high",
@@ -941,15 +966,17 @@ export function validateClosure(
       );
       continue;
     }
-    if (item.load_class !== match.load_class) {
+    const match = sameChapter.find((row) => row.load_class === item.load_class);
+    if (match === undefined) {
       violations.push(
         violation(
           "high",
           "roles.closure.loadClass.mismatch",
-          `closure for "${roleId}" presents "${item.target}" as ${String(item.load_class)} but it is declared ${match.load_class}`,
-          `present the target as ${match.load_class}, matching its declaration`,
+          `closure for "${roleId}" presents "${item.target}" as ${String(item.load_class)} but it is declared ${sameChapter.map((row) => row.load_class).join(", ")}`,
+          `present the target as ${sameChapter.map((row) => row.load_class).join(" or ")}, matching its declaration`,
         ),
       );
+      continue;
     }
     if (match.load_class === "escalation-only") {
       violations.push(
