@@ -346,12 +346,14 @@ describe("mstar roles direct — thin direct startup closure", () => {
   });
 
   test("a named host still resolves the workspace corpus when present", () => {
-    const result = runCli(["roles", "direct", "--role", "code-reviewer", "--host", "qoder"], {
-      cwd: REPO_ROOT,
-      env: { HOME: join(REPO_ROOT, ".nonexistent-home") },
+    withTempDir("mstar-direct-workspace-", (home) => {
+      const result = runCli(["roles", "direct", "--role", "code-reviewer", "--host", "qoder"], {
+        cwd: REPO_ROOT,
+        env: { HOME: home },
+      });
+      const data = cliEnvelope(result, "ok", "roles.direct.ok").data as { roleId: string };
+      expect(data.roleId).toBe("code-reviewer");
     });
-    const data = cliEnvelope(result, "ok", "roles.direct.ok").data as { roleId: string };
-    expect(data.roleId).toBe("code-reviewer");
   });
 
   test("a dsh bundled skill directory resolves through its documented environment", () => {
