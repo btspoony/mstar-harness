@@ -135,7 +135,7 @@ describe("mstar roles direct — thin direct startup closure", () => {
     });
   });
 
-  test("standard keeps the lifecycle startup targets while direct drops them", () => {
+  test("the direct preset drops lifecycle startup targets and the CLI refuses the standard preset", () => {
     const direct = runCli(["roles", "direct", "--role", "code-reviewer", "--trigger", "sdd", ...roots], {
       cwd: REPO_ROOT,
     });
@@ -143,15 +143,97 @@ describe("mstar roles direct — thin direct startup closure", () => {
       cliEnvelope(direct, "ok", "roles.direct.ok").data as { closure: Array<{ target: string }> }
     ).closure.map((row) => row.target);
     expect(directTargets).not.toContain("mstar-harness-core");
+    expect(directTargets).not.toContain("mstar-host");
 
     const standard = runCli(
       ["roles", "direct", "--role", "code-reviewer", "--trigger", "sdd", "--preset", "standard", ...roots],
       { cwd: REPO_ROOT },
     );
-    const standardTargets = (
-      cliEnvelope(standard, "ok", "roles.direct.ok").data as { closure: Array<{ target: string }> }
+    expect(standard.exitCode).toBe(1);
+    const envelope = cliEnvelope(standard, "refused", "roles.direct.preset.lead-only");
+    expect((envelope.details as { recovery?: string }).recovery).toContain("--preset direct");
+  });
+
+  test("--facts prints the observable trigger vocabulary and conditions", () => {
+    const result = runCli(["roles", "direct", "--facts"], { cwd: REPO_ROOT });
+    expect(result.exitCode).toBe(0);
+    const data = cliEnvelope(result, "ok", "roles.direct.ok").data as {
+      triggers: Record<string, string>;
+      requestKinds: Record<string, { roleId: string; triggers: string[] }>;
+      directExclusions: string[];
+      presets: string[];
+    };
+    expect(data.triggers["high-risk"]).toContain("no tested rollback");
+    expect(data.triggers["owner-choice"]).toContain("choose an implementation direction");
+    expect(data.requestKinds["no-tested-rollback"]?.triggers).toContain("high-risk");
+    expect(data.requestKinds["production-deploy"]?.triggers).toContain("high-risk");
+    expect(data.directExclusions).toContain("mstar-harness-core");
+    expect(data.presets).not.toContain("standard");
+  });
+
+  test("generic review selects the direct audit mode, not the SDD task review", () => {
+    const review = runCli(["roles", "direct", "--request-kind", "review", ...roots], { cwd: REPO_ROOT });
+    const reviewTargets = (
+      cliEnvelope(review, "ok", "roles.direct.ok").data as { closure: Array<{ target: string }> }
     ).closure.map((row) => row.target);
-    expect(standardTargets).toContain("mstar-harness-core");
+    expect(reviewTargets).toContain("mstar-audit");
+    expect(reviewTargets).not.toContain("mstar-sdd");
+
+    const rollback = runCli(
+      ["roles", "direct", "--request-kind", "no-tested-rollback", ...roots],
+      { cwd: REPO_ROOT },
+    );
+    const rollbackClosure = (
+      cliEnvelope(rollback, "ok", "roles.direct.ok").data as {
+        closure: Array<{ target: string; chapter?: string }>;
+      }
+    ).closure;
+    expect(rollbackClosure).toContainEqual({
+      role_id: "ops-engineer",
+      load_class: "task-selected",
+      target: "references/qc-specialist/reviewer-checklist.md",
+      chapter: "High-risk ops",
+    });
+  });
+
+  test("a consumer project without a resolvable corpus refuses with the host skill-root recovery", () => {
+    withTempDir("mstar-direct-consumer-", (dir) => {
+      const home = join(dir, "home");
+      const project = join(dir, "project");
+      mkdirSync(home, { recursive: true });
+      mkdirSync(project, { recursive: true });
+      const result = runCli(["roles", "direct", "--role", "code-reviewer", "--trigger", "sdd"], {
+        cwd: project,
+        env: { HOME: home },
+      });
+      expect(result.exitCode).toBe(1);
+      const envelope = cliEnvelope(result, "refused", "roles.direct.corpus.unresolved");
+      expect((envelope.details as { recovery?: string }).recovery).toContain(
+        "mstar host skill-root --host <id> --skill mstar-roles",
+      );
+    });
+  });
+
+  test("a consumer project resolves an installed host skill root", () => {
+    withTempDir("mstar-direct-installed-", (dir) => {
+      const home = join(dir, "home");
+      const project = join(dir, "project");
+      const installed = join(home, ".cursor", "plugins", "local", "morning-star-harness", "skills");
+      mkdirSync(installed, { recursive: true });
+      cpSync(join(REPO_ROOT, "skills"), installed, { recursive: true });
+      mkdirSync(project, { recursive: true });
+      const result = runCli(["roles", "direct", "--role", "code-reviewer", "--request-kind", "review"], {
+        cwd: project,
+        env: { HOME: home },
+      });
+      expect(result.exitCode).toBe(0);
+      const data = cliEnvelope(result, "ok", "roles.direct.ok").data as {
+        roleId: string;
+        closure: Array<{ target: string }>;
+      };
+      expect(data.roleId).toBe("code-reviewer");
+      expect(data.closure.map((row) => row.target)).toContain("mstar-audit");
+    });
   });
 
   test("the lead role and lifecycle intents refuse with the lead recovery", () => {

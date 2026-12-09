@@ -105,7 +105,9 @@ describe("thin direct protocol", () => {
 
   test("drt exposes the selector command, its inputs, roots and output", () => {
     expect(DR_T).toContain("mstar roles direct --role <id>|--request-kind <kind>");
-    expect(DR_T).toContain("--preset direct|standard|none");
+    expect(DR_T).toContain("--preset direct|none");
+    expect(DR_T).toContain("--facts");
+    expect(DR_T).toContain("mstar host skill-root --host <id> --skill mstar-roles");
     expect(DR_T).toContain("--roles-dir <dir>");
     expect(DR_T).toContain("--skills-dir <dir>");
     expect(DR_T).toContain("loaded entries with chapters, escalation hints and the exit artifact");
@@ -160,6 +162,56 @@ describe("role binding and request kinds", () => {
     expect(resolved.roleId).toBe("architect");
     expect(resolved.source).toBe("explicit");
     expect(resolved.triggers).toContain("ui");
+  });
+
+  test("generic review selects the direct audit mode and high-risk conditions select ops", () => {
+    const review = resolveDirectRequest(undefined, ["review"]);
+    expect(review.ok).toBe(true);
+    if (!review.ok) return;
+    expect(review.roleId).toBe("code-reviewer");
+    expect(review.triggers).toContain("review-audit");
+    expect(review.triggers).not.toContain("sdd");
+    const reviewRows = closure("code-reviewer", review.triggers);
+    expect(reviewRows.map((row) => row.target)).toContain("mstar-audit");
+    expect(reviewRows.map((row) => row.target)).not.toContain("mstar-sdd");
+
+    for (const kind of ["production-deploy", "destructive-production-change", "no-tested-rollback"]) {
+      const resolved = resolveDirectRequest(undefined, [kind]);
+      expect(resolved.ok).toBe(true);
+      if (!resolved.ok) continue;
+      expect(resolved.roleId).toBe("ops-engineer");
+      expect(resolved.triggers).toContain("high-risk");
+      expect(closure("ops-engineer", resolved.triggers)).toContainEqual({
+        role_id: "ops-engineer",
+        load_class: "task-selected",
+        target: "references/qc-specialist/reviewer-checklist.md",
+        chapter: "High-risk ops",
+      });
+    }
+  });
+
+  test("every direct-selected method qualifies core-first startup for direct units", () => {
+    const methods = [
+      "mstar-audit",
+      "mstar-sdd",
+      "mstar-conventions",
+      "mstar-branch-worktree",
+      "mstar-phase-gates",
+      "mstar-design-md",
+      "mstar-design-system",
+      "mstar-use-cli",
+      "mstar-artifacts",
+      "mstar-review-qc",
+      "mstar-e2e",
+      "mstar-skill-authoring",
+      "mstar-prose",
+      "mstar-doc-corpus",
+    ];
+    for (const skill of methods) {
+      const text = readFileSync(join(SKILLS_ROOT, skill, "SKILL.md"), "utf8");
+      expect(text).toContain("lead`/`standard` startup");
+      expect(text).toContain("`drt` § Direct protocol");
+    }
   });
 
   test("one request kind infers its role and facts", () => {

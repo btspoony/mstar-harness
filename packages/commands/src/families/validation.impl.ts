@@ -1,12 +1,13 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
+import { homedir } from "node:os";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveKnowledgeDir, resolveSpecsDir, DocumentFrontmatterError, extractFrontmatterAndBody, parseDocumentFrontmatterEntries, validateIntegrationMergeLease, isReadOnlyAssignmentRole, readMainWorktree, resolveHarnessDir, validateDocumentFrontmatter, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import type { GateResult } from "@mstar-harness/engine/kernel";
 import { assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, classifySkillLint, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, collectLegacyArchiveReferenceTexts, mergeLegacyArchiveReferences, lintSpecsDoc, lintSpecsTree, lintStrategySections, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateRoleMapping, validateSchemaYaml, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
 import type { AdrLintFailure, MarkdownLinkDiagnostic, LintProfile } from "@mstar-harness/engine/lint";
-import { resolveDirectRequest, runBoundedUnit, selectCapabilityClosure } from "@mstar-harness/engine/lint";
+import { CAPABILITY_TRIGGER_FACTS, DIRECT_REQUEST_KINDS, DIRECT_STARTUP_EXCLUSIONS, resolveDirectRequest, runBoundedUnit, selectCapabilityClosure } from "@mstar-harness/engine/lint";
 import type { DirectMode, PresetDecision, UnitIntent } from "@mstar-harness/engine/lint";
 import { validateFindingDoc, validateQcReport } from "@mstar-harness/engine/review-qc";
 import { assertDefaultBranchProtected, assertQcAlignment, assertTriIdentity, activeLifecyclePlanId, declaredAssignmentBranches, executionModeToN, workflowEntryPreDispatchCheck, assertControlClean, deliveryTreeCheck, hasHarnessRoot, l1PreDispatchCheck, l2PreDispatchCheck, legacyAssignmentShape, legacyFormatViolation, probeCheckoutRoot, parseAssignmentBranchForms, parseAssignmentFields, parseBranchPolicyDirectOnBranch, SddScriptError, readAssignmentSource, validateAssignmentFields, validateControlWriteAssignment } from "@mstar-harness/engine/workflow";
@@ -1418,11 +1419,63 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         return gate.ok ? ok(id, { ...gateData(gate), siblingCount: Object.keys(skillTexts).length, loadOrderChecked: Object.keys(skillTexts).filter((name) => name !== "mstar-harness-core").length }) : rejected(id, gate, "roles.invalid");
       }
       case "roles.direct": {
-        const rolesDir = absolute(context.cwd, input.rolesDir ?? "skills/mstar-roles");
-        const skillsRoot = absolute(context.cwd, input.skillsDir ?? path.dirname(rolesDir));
+        if (input.facts === true) {
+          return ok(id, {
+            triggers: CAPABILITY_TRIGGER_FACTS,
+            requestKinds: DIRECT_REQUEST_KINDS,
+            directExclusions: Object.keys(DIRECT_STARTUP_EXCLUSIONS),
+            presets: ["direct", "none"],
+            note: "standard is lead/PM engine use only; the direct CLI refuses it",
+          });
+        }
+        let rolesDir: string | undefined;
+        let skillsRoot: string | undefined;
+        if (input.rolesDir !== undefined) {
+          rolesDir = absolute(context.cwd, input.rolesDir);
+          skillsRoot = input.skillsDir === undefined ? path.dirname(rolesDir) : absolute(context.cwd, input.skillsDir);
+        } else if (input.skillsDir !== undefined) {
+          skillsRoot = absolute(context.cwd, input.skillsDir);
+          const candidate = path.join(skillsRoot, "mstar-roles");
+          if (existsSync(candidate)) rolesDir = candidate;
+        } else {
+          const localSkills = path.join(context.cwd, "skills");
+          const localRoles = path.join(localSkills, "mstar-roles");
+          if (existsSync(localRoles)) {
+            rolesDir = localRoles;
+            skillsRoot = localSkills;
+          } else {
+            for (const installed of [
+              path.join(homedir(), ".cursor/plugins/local/morning-star-harness/skills/mstar-roles"),
+              path.join(homedir(), ".gemini/config/plugins/morning-star-harness/skills/mstar-roles"),
+            ]) {
+              if (!existsSync(installed)) continue;
+              rolesDir = installed;
+              skillsRoot = path.dirname(installed);
+              break;
+            }
+          }
+        }
+        if (rolesDir === undefined || skillsRoot === undefined) {
+          return refusal(
+            id,
+            "roles.direct.corpus.unresolved",
+            "no role corpus was found from the invocation directory, and no installed skill root resolved it",
+            undefined,
+            "Run `mstar host skill-root --host <id> --skill mstar-roles`, then pass `--roles-dir <returned root>` and `--skills-dir <its parent>`.",
+          );
+        }
+        const preset = (input.preset ?? "direct") as PresetDecision;
+        if (preset === "standard") {
+          return refusal(
+            id,
+            "roles.direct.preset.lead-only",
+            "the standard preset is lead/PM engine use only; a direct unit cannot select the lifecycle startup targets",
+            { preset },
+            "Run mstar roles direct with --preset direct (default) or --preset none for a direct unit.",
+          );
+        }
         const resolved = resolveDirectRequest(input.role, input.requestKind ?? [], input.trigger ?? []);
         if (!resolved.ok) return refusal(id, resolved.refusal.code, resolved.refusal.message, { fix: resolved.refusal.fix }, "Run mstar roles direct --help and pass --role <role-id> or --request-kind <kind>.");
-        const preset = (input.preset ?? "direct") as PresetDecision;
         const mode = (input.mode ?? "read-only") as DirectMode;
         const intent = (input.intent ?? "bounded-unit") as UnitIntent;
         const selection = selectCapabilityClosure(resolved.roleId, { triggers: resolved.triggers }, preset);

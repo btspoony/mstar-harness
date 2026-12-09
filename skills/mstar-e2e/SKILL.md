@@ -7,7 +7,7 @@ description: Separately requested E2E / real-browser / device / installed-deploy
 
 ## Load Order
 
-Read `mstar-harness-core` first. PM/executor role routes → `mstar-roles`; host tools → `mstar-host` only when needed. No external skill, CLI or MCP is required.
+Read `mstar-harness-core` first on `lead`/`standard` startup; a `direct` unit takes Mode/Authority/Evidence from `drt` § Direct protocol. PM/executor role routes → `mstar-roles` only when identity resolution is needed; host tools → `mstar-host` only when needed. No external skill, CLI or MCP is required.
 
 ## Scope
 

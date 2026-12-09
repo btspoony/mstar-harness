@@ -9,7 +9,7 @@ Write enough to preserve the contract, then remove the reasoning transcript arou
 
 ## Load Order
 
-Read `mstar-harness-core` first. Scope and neighbouring ownership boundaries → **§ Scope** / **§ References**.
+Read `mstar-harness-core` first on `lead`/`standard` startup; a `direct` unit takes Mode/Authority/Evidence from `drt` § Direct protocol. Scope and neighbouring ownership boundaries → **§ Scope** / **§ References**.
 
 ## Scope
 

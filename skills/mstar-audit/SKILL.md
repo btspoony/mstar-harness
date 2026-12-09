@@ -9,7 +9,7 @@ A read-only advisory skill that discovers what is worth doing in a codebase and 
 
 ## Load Order
 
-Read `mstar-harness-core` first; resolve `{REVIEW_DIR}` through `mstar-conventions` / `mstar path resolve`.
+Read `mstar-harness-core` first on `lead`/`standard` startup; a `direct` unit takes Mode/Authority/Evidence from `drt` § Direct protocol and resolves `{REVIEW_DIR}` through `mstar-conventions` / `mstar path resolve`.
 
 ## Hard Rules (Read-Only)
 

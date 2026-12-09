@@ -5,7 +5,7 @@ description: "Plan artifacts: main plans, durable review summaries, QC/PM Accept
 
 ## Load order
 
-Read `mstar-harness-core` first. Paths → `mstar-conventions`; Git/worktree/QC checkout → `mstar-branch-worktree`.
+Read `mstar-harness-core` first on `lead`/`standard` startup; a `direct` unit takes Mode/Authority/Evidence from `drt` § Direct protocol. Paths → `mstar-conventions`; Git/worktree/QC checkout → `mstar-branch-worktree`.
 
 ## Scope (plan directory artifacts)
 

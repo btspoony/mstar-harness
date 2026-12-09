@@ -20,7 +20,7 @@ Three layers, three jobs, one boundary: knowledge (`{KNOWLEDGE_DIR}`) carries wh
 
 ## Load order
 
-No harness: this skill plus the needed layer reference. Harness running: `mstar-harness-core` first; paths → `mstar-conventions`; process artifacts → `mstar-artifacts/references/knowledge-and-designs.md`.
+No harness: this skill plus the needed layer reference. Harness running on `lead`/`standard` startup: `mstar-harness-core` first; a `direct` unit takes Mode/Authority/Evidence from `drt` § Direct protocol; paths → `mstar-conventions`; process artifacts → `mstar-artifacts/references/knowledge-and-designs.md`.
 
 ## The three layers
 
