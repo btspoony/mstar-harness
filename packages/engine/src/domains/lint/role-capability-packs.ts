@@ -2,12 +2,10 @@
  * Engine role capability packs \u2014 the declaration schema, the canonical
  * inventory and the closure/selection loader operations.
  *
- * Staged surface, not a live path: this layer ships the data and the loader
- * operations, and nothing consumes them at runtime yet \u2014 no drift check and
- * no direct-unit entry calls them \u2014 so editing a declaration changes no
- * behavior. The startup cutover that wires a consumer lands in the next
- * startup-contract layer; none is stubbed here. Read these declarations as
- * inventory, never as an enforced runtime surface.
+ * Runtime path: the loader operations are consumed by the direct selector,
+ * `runBoundedUnit`, the `roles direct` CLI, `roles validate` and the drift
+ * corpus guard; these declarations are both the role inventory and the
+ * enforced selection contract for shipped role packages.
  *
  * Contract sources (this module implements their deterministic rules):
  * - `docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md`
