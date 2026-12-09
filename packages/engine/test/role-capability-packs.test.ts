@@ -354,6 +354,42 @@ describe("canonical inventory and declarations", () => {
     expect(harnessText).not.toContain("mstar-conventions");
   });
 
+  test("the advice contract is task-selected by the owner-choice action, never identity", () => {
+    const proposing = [
+      "project-manager",
+      "product-manager",
+      "architect",
+      "fullstack-dev",
+      "fullstack-dev-2",
+      "frontend-dev",
+    ] as const;
+    for (const roleId of proposing) {
+      expect(selectedClosure(roleId, []).map((row) => row.target)).not.toContain("mstar-solution-options");
+
+      const advice = selectedClosure(roleId, ["owner-choice"]);
+      expect(advice.map((row) => row.target)).toContain("mstar-solution-options");
+      expect(
+        refusalCodes(validateClosure(roleId, advice, { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT })),
+      ).toEqual([]);
+
+      expect(selectedClosure(roleId, ["owner-choice"], "none").map((row) => row.target)).not.toContain(
+        "mstar-solution-options",
+      );
+    }
+
+    const reviewer = selectedClosure("code-reviewer", ["owner-choice"]);
+    expect(reviewer.map((row) => row.target)).not.toContain("mstar-solution-options");
+    const undeclared = validateClosure(
+      "code-reviewer",
+      [
+        ...reviewer,
+        { role_id: "code-reviewer", load_class: "task-selected", target: "mstar-solution-options" },
+      ],
+      { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT },
+    );
+    expect(refusalCodes(undeclared)).toContain("roles.closure.target.undeclared");
+  });
+
   test("the none preset drops review topic presets while identity stays", () => {
     const closure = selectedClosure("code-reviewer", ["standard", "review-audit", "pr-review"], "none");
     expect(closure.every((row) => row.load_class === "identity-owned")).toBe(true);

@@ -156,6 +156,7 @@ export const CAPABILITY_TRIGGER_FACTS: Readonly<Record<string, string>> = {
   acceptance: "PM Acceptance",
   parallel: "parallel implement or checkout alignment",
   iteration: "iteration lifecycle work",
+  "owner-choice": "the agent is about to ask the owner to choose an implementation direction, approve one of several scopes, or reopen a settled direction",
 };
 
 type TaskCapability = { target: string; trigger: string; chapter?: string };
@@ -207,6 +208,7 @@ const DEV_CAPABILITIES: readonly TaskCapability[] = [
   { target: "mstar-design-md", trigger: "ui" },
   { target: "mstar-design-system", trigger: "design-system" },
   { target: "mstar-use-cli", trigger: "cli" },
+  { target: "mstar-solution-options", trigger: "owner-choice" },
 ];
 
 const QC_CAPABILITIES: readonly TaskCapability[] = [
@@ -262,6 +264,7 @@ const TASK_CAPABILITIES: Record<string, readonly TaskCapability[]> = {
     { target: "mstar-branch-worktree", trigger: "parallel" },
     { target: "mstar-iteration", trigger: "iteration" },
     { target: "mstar-use-cli", trigger: "cli" },
+    { target: "mstar-solution-options", trigger: "owner-choice" },
   ],
   "product-manager": [
     ...CORE_STANDARD,
@@ -271,6 +274,7 @@ const TASK_CAPABILITIES: Record<string, readonly TaskCapability[]> = {
     { target: "mstar-artifacts", trigger: "standard" },
     { target: "mstar-branch-worktree", trigger: "repo-write" },
     { target: "mstar-design-md", trigger: "ui" },
+    { target: "mstar-solution-options", trigger: "owner-choice" },
   ],
   architect: [
     ...CORE_STANDARD,
@@ -281,6 +285,7 @@ const TASK_CAPABILITIES: Record<string, readonly TaskCapability[]> = {
     { target: "mstar-branch-worktree", trigger: "repo-write" },
     { target: "mstar-design-md", trigger: "ui" },
     { target: "mstar-use-cli", trigger: "cli" },
+    { target: "mstar-solution-options", trigger: "owner-choice" },
   ],
   "code-reviewer": [
     ...CORE_STANDARD,

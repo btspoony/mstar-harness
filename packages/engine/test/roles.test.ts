@@ -340,7 +340,7 @@ describe("validateRoleMapping", () => {
 
 describe("lintLoadOrder", () => {
   test.skipIf(CORPUS === null)(
-    "real corpus: topics retain core-first except standalone coding behavior and the roles hub bootstrap",
+    "real corpus: topics retain core-first except the exact-name standalone exemptions and the roles hub bootstrap",
     () => {
       const corpus = CORPUS as string;
       const record: Record<string, string> = {};
@@ -409,7 +409,31 @@ describe("lintLoadOrder", () => {
     expect(violationsOf(result)).toEqual(["roles.loadorder.core.missing"]);
   });
 
-  test.each(["mstar-coding-behavior-extra", "mstar-other-topic"])(
+  test("exact solution-options is exempt without a Load Order section", () => {
+    const result = lintLoadOrder({
+      "mstar-solution-options": "# Solution Options\n## Workflow\nPresent three tiers.\n",
+    });
+    expect(result.ok).toBe(true);
+    expect(result.violations).toEqual([]);
+  });
+
+  test("exact solution-options stays exempt with a standalone Load Order section naming no lifecycle topic", () => {
+    const result = lintLoadOrder({
+      "mstar-solution-options": "## Load Order\nStandalone: no lifecycle topic is required.\n",
+    });
+    expect(result.ok).toBe(true);
+    expect(result.violations).toEqual([]);
+  });
+
+  test("the solution-options exemption is exact: another topic with the same standalone claim still fails", () => {
+    const result = lintLoadOrder({
+      "mstar-solution-options-extra": "## Load Order\nStandalone: no lifecycle topic is required.\n",
+    });
+    expect(result.ok).toBe(false);
+    expect(violationsOf(result)).toEqual(["roles.loadorder.core.missing"]);
+  });
+
+  test.each(["mstar-coding-behavior-extra", "mstar-other-topic", "mstar-solution-options-extra"])(
     "standalone claims do not exempt another topic: %s",
     (name) => {
       const result = lintLoadOrder({
