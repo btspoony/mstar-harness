@@ -4277,10 +4277,9 @@ export async function admitRemoteBatchDocument(
   text: string,
   from?: number,
   projectId?: string,
-  expectedDigest?: string,
 ): Promise<RemoteBatchAdmission> {
   assertManifestTextReproducible(text);
-  return admitManifest(context, migrationDocument(document), text, from, projectId, expectedDigest);
+  return admitManifest(context, migrationDocument(document), text, from, projectId);
 }
 
 /**
@@ -4292,10 +4291,9 @@ export async function admitRemoteBatchText(
   text: string,
   from?: number,
   projectId?: string,
-  expectedDigest?: string,
 ): Promise<RemoteBatchAdmission> {
   assertManifestTextReproducible(text);
-  return admitRemoteBatchDocument(context, parseManifestText(text), text, from, projectId, expectedDigest);
+  return admitRemoteBatchDocument(context, parseManifestText(text), text, from, projectId);
 }
 
 async function admitManifest(
@@ -4304,7 +4302,6 @@ async function admitManifest(
   manifestSource: object | string,
   from: number | undefined,
   projectId: string | undefined,
-  expectedDigest?: string,
 ): Promise<RemoteBatchAdmission> {
   if (projectId !== undefined && projectId !== manifest.projectId) {
     throw new StoreError(
@@ -4362,14 +4359,6 @@ async function admitManifest(
   const windowKeys = [...slice.map((item) => keyOf(item.issueRef)), ...(milestoneWindow ? [keyOf("milestones")] : [])];
   const originJson = canonicalJson({ migrationId: manifest.migrationId });
   const manifestDigest = manifestDigestOf(manifestSource);
-  // hash-gate: authorized — a caller-supplied digest names the exact bytes it expects, so a differing manifest must refuse before any row is frozen.
-  if (expectedDigest !== undefined && digest(expectedDigest, "expectedDigest") !== manifestDigest) {
-    throw new StoreError(
-      "remote.input-invalid",
-      "The supplied manifest text does not hash to the expected manifest digest; nothing was admitted. Pass the exact " +
-        "text `migrate-export` published, or omit the expected digest.",
-    );
-  }
 
   return withRemoteCacheWrite(context, (handle) => {
     const db = handle.db;
