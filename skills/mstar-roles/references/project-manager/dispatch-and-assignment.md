@@ -79,6 +79,10 @@ skill_presets: standard
 # inline / override
 qc_mode: full tri-review
 review_package_path: <branch-review diff file>
+# the concrete L2 report file the task reviewer writes; REQUIRED alongside review_package_path for an SDD
+# L2 review. Keep the canonical basename <abs SDD dir>/task-N-review.md — never the review package diff
+# path, which stays the read-only input.
+review_report_path: <abs SDD dir>/task-N-review.md
 # the concrete report file the seat itself writes (e.g. {SDD_DIR}/review/qc.md) for ALL QC seats whatever
 # the execution_mode; N/A only when the Assignment explicitly declares conversation-only review with no
 # plan row — a seat never returns its report in conversation for later coordinator transcription

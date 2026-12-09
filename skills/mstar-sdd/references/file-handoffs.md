@@ -99,7 +99,7 @@ PM sets `FEATURE_CWD` from the completed task's immutable Assignment front matte
 
 1. `HEAD_SHA=$(git -C "$FEATURE_CWD" rev-parse HEAD)`
 2. `mstar sdd review-package "$BASE_SHA" "$HEAD_SHA" --context "$SDD_DIR/context.json"` — context `featureCwd` must equal the same `$FEATURE_CWD` used for `HEAD_SHA`; probes git there, writes the diff into the control sddDir, prints absolute paths.
-3. Dispatch task reviewer with: brief path, implementer report path (`task-N-report.md` — an input it reads), diff path, **`REPORT_FILE` = `$SDD_DIR/task-N-review.md`** (the reviewer's own output — a different file, never the implementer's slot), Global Constraints (verbatim from plan).
+3. Dispatch task reviewer with: brief path, implementer report path (`task-N-report.md` — an input it reads), diff path, **`REPORT_FILE` = `$SDD_DIR/task-N-review.md`** (the reviewer's own output — a different file, never the implementer's slot), Global Constraints (verbatim from plan), and Assignment front matter `review_package_path` = the diff input plus `review_report_path` = `$SDD_DIR/task-N-review.md` (the same output path).
 
 **Never use `HEAD~1` as BASE** — multi-commit tasks truncate.
 

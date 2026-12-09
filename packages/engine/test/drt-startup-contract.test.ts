@@ -463,6 +463,27 @@ describe("structured Assignment dispatch", () => {
     }
   });
 
+  test("a standard L2 reviewer Assignment resolves the canonical report path", () => {
+    const template = readFileSync(join(ROLES_DIR, "references/project-manager/dispatch-and-assignment.md"), "utf8");
+    expect(template).toContain("review_package_path: <branch-review diff file>");
+    expect(template).toContain("review_report_path: <abs SDD dir>/task-N-review.md");
+    const raw =
+      "---\nexecute_as: code-reviewer\nexecution_mode: sdd\nreview_package_path: /tmp/sdd/branch-review.diff\nreview_report_path: /tmp/sdd/task-1-review.md\nqc_report_path: N/A\n---\n";
+    const parsed = parseSimpleFrontmatter(extractFrontmatterAndBody(raw).frontmatter);
+    const field = (key: string): string | undefined => (typeof parsed[key] === "string" ? (parsed[key] as string) : undefined);
+    const resolved = resolveAssignmentDispatch({
+      executeAs: field("execute_as"),
+      executionMode: field("execution_mode"),
+      reviewPackagePath: field("review_package_path"),
+      reviewReportPath: field("review_report_path"),
+      qcReportPath: field("qc_report_path"),
+    });
+    if (!resolved.ok) throw new Error(`dispatch refused: ${resolved.refusal.code}`);
+    expect(resolved.dispatch).toMatchObject({ method: "sdd-review", writable: false, reportPath: "/tmp/sdd/task-1-review.md" });
+    expect(resolved.dispatch.reportPath).not.toBe(field("review_package_path"));
+    expect(resolved.dispatch.reportPath?.endsWith("/task-1-review.md")).toBe(true);
+  });
+
   test("parsed Assignment -> resolver -> selector -> exit", () => {
     const parse = (raw: string) => {
       const parsed = parseSimpleFrontmatter(extractFrontmatterAndBody(raw).frontmatter);
