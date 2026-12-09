@@ -491,7 +491,7 @@ const LAYER_REF = /^iteration-stack\/([^/]+)\/s\d+(?:\/|$)/;
 function shortBranchName(branch: string): string {
   return branch.replace(/^refs\/(heads|remotes\/origin)\//, "");
 }
-type CleanupClaim = { workflowId: string; planId?: string };
+type CleanupClaim = { workflowId: string; planId?: string; kind: "protective" | "operation" | "delivery" | "worktree" | "branch" };
 function cleanupClaims(
   snapshot: WorkflowSnapshot,
   field: "branch" | "path",
@@ -504,28 +504,29 @@ function cleanupClaims(
   };
   // see skills/mstar-iteration/references/pr-stack.md — a layer ref names its
   // owning workflow; no planId, so merged evidence reads branch.target.
-  if (field === "branch" && LAYER_REF.exec(value)?.[1] === snapshot.id) claims.push({ workflowId: snapshot.id });
-  if (field === "path" && typeof snapshot.delivery_worktree_path === "string" && pathKey(snapshot.delivery_worktree_path) === pathKey(value)) claims.push({ workflowId: snapshot.id });
+  if (field === "branch" && LAYER_REF.exec(value)?.[1] === snapshot.id) claims.push({ workflowId: snapshot.id, kind: "branch" });
+  if (field === "path" && typeof snapshot.delivery_worktree_path === "string" && pathKey(snapshot.delivery_worktree_path) === pathKey(value)) claims.push({ workflowId: snapshot.id, kind: "delivery" });
   // see skills/mstar-branch-worktree/references/worktree-cleanup.md — a recorded operation checkout is the workflow's own claim
   // on that exact path, attributed by path rather than by the branch it happens to carry, while the record is current: an
   // older released record is superseded history and no longer owns the path.
   if (field === "path" && (snapshot.operation_checkouts ?? []).some((entry) => {
     const key = pathKey(entry.path);
     return key === pathKey(value) && currentOperationOwner(key);
-  })) claims.push({ workflowId: snapshot.id });
+  })) claims.push({ workflowId: snapshot.id, kind: "operation" });
   for (const row of snapshot.plans as unknown as Record<string, unknown>[]) {
     const meta = row.metadata as Record<string, unknown> | undefined;
     const branch = field === "branch"
       ? meta?.working_branch === value || (Array.isArray(meta?.track_branches) && meta.track_branches.includes(value))
       : false;
     const worktree = field === "path" && typeof meta?.worktree_path === "string" && pathKey(meta.worktree_path) === pathKey(value);
-    // see skills/mstar-branch-worktree/references/worktree-cleanup.md — a closed lifecycle cannot release its own
-    // protective row through any supported verb, so that row protects the checkout without authorizing its deletion.
-    const protective = field === "path" && !isTerminalSnapshot(snapshot) && Array.isArray(meta?.cleanup_protective_worktree_paths) && meta.cleanup_protective_worktree_paths.some((candidate) => typeof candidate === "string" && pathKey(candidate) === pathKey(value));
-    if (branch || worktree || protective) {
-      const planId = typeof row.id === "string" ? row.id : typeof row.plan_id === "string" ? row.plan_id : undefined;
-      claims.push({ workflowId: snapshot.id, ...(planId ? { planId } : {}) });
-    }
+    // see packages/commands/src/families/process.ts (cleanupOwner) — the protective claim is recorded for every lifecycle,
+    // including a closed one whose row can no longer be released, so ownership alone decides that it never authorizes removal.
+    const protective = field === "path" && Array.isArray(meta?.cleanup_protective_worktree_paths) && meta.cleanup_protective_worktree_paths.some((candidate) => typeof candidate === "string" && pathKey(candidate) === pathKey(value));
+    const planId = typeof row.id === "string" ? row.id : typeof row.plan_id === "string" ? row.plan_id : undefined;
+    const rowClaim = { workflowId: snapshot.id, ...(planId ? { planId } : {}) };
+    if (branch) claims.push({ ...rowClaim, kind: "branch" });
+    if (worktree) claims.push({ ...rowClaim, kind: "worktree" });
+    if (protective) claims.push({ ...rowClaim, kind: "protective" });
   }
   return claims;
 }
@@ -537,6 +538,18 @@ function cleanupClaims(
  */
 function cleanupRetryCommand(selectedWorkflow: string, harnessArgument: string): string {
   return `mstar worktree cleanup --workflow ${shellQuote(selectedWorkflow)}${harnessArgument}`;
+}
+
+/**
+ * see packages/commands/src/families/status.ts (status.validate) — the release addresses the row by its recorded id; a row
+ * that records none names the read that publishes the ids of the addressed workflow, never an unrunnable command.
+ */
+function protectiveReleaseCommand(workflowId: string, planId: string | undefined, checkout: string, harnessArgument: string): string {
+  const at = shellQuote(checkout);
+  const workflow = shellQuote(workflowId);
+  return planId === undefined
+    ? `read the row ids with mstar status validate (data.authority.workflows[].planTokens), then release that claim with mstar plan prepare --workflow ${workflow} --plan <plan-id> --unprotect-worktree-path ${at}${harnessArgument}`
+    : `release that claim with mstar plan prepare --workflow ${workflow} --plan ${shellQuote(planId)} --unprotect-worktree-path ${at}${harnessArgument}`;
 }
 
 /**
@@ -599,12 +612,27 @@ function changedCheckoutSequence(workflowId: string, checkout: string, recorded:
 }
 
 function cleanupOwner(claims: CleanupClaim[], snapshots: readonly WorkflowSnapshot[]): CleanupClaim | null {
-  // see packages/commands/src/families/process.ts (cleanupClaims) — ownership is the claimant pair, so two claims from one
-  // workflow (its delivery path, its operation record, its rows) stay one owner whatever each claim reports about itself.
-  const owners = new Map(claims.map((claim) => [JSON.stringify([claim.workflowId, claim.planId ?? null]), claim]));
-  if (owners.size === 1) return [...owners.values()][0]!;
-  if (owners.size < 2) return null;
-  const eligible = [...owners.values()].filter((owner) => {
+  // see packages/commands/src/families/process.ts (cleanupClaims) — ownership is the claimant pair (workflow + plan row),
+  // while a protective claim is kept apart below so it can never merge into that pair's other claims.
+  const owners = new Map<string, CleanupClaim>();
+  for (const claim of claims) {
+    // see skills/mstar-branch-worktree/references/worktree-cleanup.md — every claim of one claimant pair is one owner
+    // except a protective row, which keeps its own participant: a closed lifecycle's protection must keep the checkout
+    // ambiguous instead of merging into that pair's worktree or operation claim and becoming a single owned deletion.
+    const key = JSON.stringify([claim.workflowId, claim.planId ?? null, claim.kind === "protective"]);
+    if (!owners.has(key)) owners.set(key, claim);
+  }
+  // see skills/mstar-branch-worktree/references/worktree-cleanup.md — a closed lifecycle's protective-only row protects the
+  // checkout without authorizing its deletion: stopped and failed can reopen to release it, completed never can. Only a
+  // workflow whose every claim is protective is excluded, so a mixed workflow keeps its pairs and stays ambiguous.
+  const eligibleOwners = [...owners.values()].filter((owner) => {
+    const doc = snapshots.find((snapshot) => snapshot.id === owner.workflowId);
+    if (doc === undefined || !isTerminalSnapshot(doc)) return true;
+    return claims.some((claim) => claim.workflowId === owner.workflowId && claim.kind !== "protective");
+  });
+  if (eligibleOwners.length === 1) return eligibleOwners[0]!;
+  if (eligibleOwners.length < 2) return null;
+  const eligible = eligibleOwners.filter((owner) => {
     const status = snapshots.find((snapshot) => snapshot.id === owner.workflowId)?.status;
     return status !== "stopped" && status !== "failed";
   });
@@ -1000,7 +1028,7 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
   // a running lifecycle, so a paused claim is resumed before its row is released, and a recorded operation checkout is
   // released only by a non-terminal holder, so a stopped or failed one is reopened first. A protection is reported as the
   // cause only while it decides; a closed lifecycle's claim retains nothing and is attributed after the plan decides
-  // whether the checkout stays at all.
+  // whether the checkout stays at all, naming the reopen only for stopped or failed because completed never reopens.
   const attributions: Array<{ path: string; note: string }> = [];
   for (const record of records) {
     const operation = record.operation;
@@ -1009,17 +1037,10 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
     const protections = operation.protective.filter((claim) => claim.revisable);
     if (protections.length > 0) {
       const lead = protections[0]!;
-      const leadWorkflow = shellQuote(lead.workflowId);
-      const at = shellQuote(record.path);
       const resume = snapshots.find((snapshot) => snapshot.id === lead.workflowId)?.status === "paused"
-        ? `resume that lifecycle with mstar workflow lifecycle --workflow ${leadWorkflow} --status running --reason <text>${harnessArgument}, then `
+        ? `resume that lifecycle with mstar workflow lifecycle --workflow ${shellQuote(lead.workflowId)} --status running --reason <text>${harnessArgument}, then `
         : "";
-      // see packages/commands/src/families/status.ts (status.validate) — the release addresses the row by its recorded id;
-      // a row that records none names the read that publishes the ids of the addressed workflow, never an unrunnable command.
-      const release = lead.planId === undefined
-        ? `read the row ids with mstar status validate (data.authority.workflows[].planTokens), then release that claim with mstar plan prepare --workflow ${leadWorkflow} --plan <plan-id> --unprotect-worktree-path ${at}${harnessArgument}`
-        : `release that claim with mstar plan prepare --workflow ${leadWorkflow} --plan ${shellQuote(lead.planId)} --unprotect-worktree-path ${at}${harnessArgument}`;
-      probeNotes.push(`checkout "${record.path}" is listed in metadata.cleanup_protective_worktree_paths by ${protections.map((claim) => `plan ${claim.planId ?? "(unnamed)"} of workflow ${claim.workflowId}`).join(", ")}, so cleanup retained it; ${resume}${release}, then rerun ${cleanupRetryCommand(input.workflow, harnessArgument)}.`);
+      probeNotes.push(`checkout "${record.path}" is listed in metadata.cleanup_protective_worktree_paths by ${protections.map((claim) => `plan ${claim.planId ?? "(unnamed)"} of workflow ${claim.workflowId}`).join(", ")}, so cleanup retained it; ${resume}${protectiveReleaseCommand(lead.workflowId, lead.planId, record.path, harnessArgument)}, then rerun ${cleanupRetryCommand(input.workflow, harnessArgument)}.`);
     } else if (operation.active.length > 0) probeNotes.push(`checkout "${record.path}" still holds an active operation record for workflow ${operation.active.join(", ")}, so cleanup retained it; ${operationReleaseSequence(operation.active[0]!, record.path, snapshots, harnessArgument, input.workflow)}.`);
     else if (operation.changed.length > 0) {
       for (const entry of cohort) {
@@ -1027,7 +1048,25 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
         probeNotes.push(`checkout "${record.path}" moved since workflow ${entry.workflowId} released it, so cleanup retained it as a reused checkout; ${changedCheckoutSequence(entry.workflowId, record.path, entry, snapshots, harnessArgument, input.workflow)}.`);
       }
     }
-    else if (operation.protective.length > 0) attributions.push({ path: record.path, note: `checkout "${record.path}" is also listed in metadata.cleanup_protective_worktree_paths by ${operation.protective.map((claim) => `plan ${claim.planId ?? "(unnamed)"} of workflow ${claim.workflowId}`).join(", ")}, whose lifecycle is closed; a closed lifecycle cannot revise that record, so cleanup decided this checkout without it.` });
+    else if (operation.protective.length > 0) {
+      // see packages/commands/src/families/process.ts (cleanupOwner) — a closed row keeps its claimant position for the
+      // ownership check but is never deletion authority; only a lifecycle that can reopen has a release to name, and a
+      // completed row that shares its workflow's claims keeps that workflow in the refusal rather than clearing it.
+      const closedClaims = claimsFor("path", record.path);
+      for (const claim of operation.protective) {
+        const lead = `plan ${claim.planId ?? "(unnamed)"} of workflow ${claim.workflowId}`;
+        const status = snapshots.find((snapshot) => snapshot.id === claim.workflowId)?.status;
+        const mixed = closedClaims.some((candidate) => candidate.workflowId === claim.workflowId && candidate.kind !== "protective");
+        attributions.push({
+          path: record.path,
+          note: status === "completed"
+            ? mixed
+              ? `checkout "${record.path}" is also listed in metadata.cleanup_protective_worktree_paths by ${lead}: this completed lifecycle's protection cannot currently be revised or reopened and does not by itself authorize deletion.`
+              : `checkout "${record.path}" is also listed in metadata.cleanup_protective_worktree_paths by ${lead}: this terminal lifecycle's protection is not currently revisable and is not deletion authority.`
+            : `checkout "${record.path}" is also listed in metadata.cleanup_protective_worktree_paths by ${lead}, whose lifecycle is ${status} and cannot release that row; reopen that lifecycle with mstar workflow reopen --workflow ${shellQuote(claim.workflowId)} --reason <text>${harnessArgument}, then ${protectiveReleaseCommand(claim.workflowId, claim.planId, record.path, harnessArgument)}, then rerun ${cleanupRetryCommand(input.workflow, harnessArgument)}.`,
+        });
+      }
+    }
   }
   const plan = planWorktreeCleanup(selected, facts);
   // see packages/engine/src/domains/workflow/cleanup.ts (planWorktreeCleanup rule 10) — a locked or dirty checkout
