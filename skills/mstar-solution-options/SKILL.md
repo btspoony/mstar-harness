@@ -11,7 +11,7 @@ Standalone and task-selected: the advice action alone loads this contract. It re
 
 ## Workflow
 
-1. State the problem once, then write all three tiers before asking anything.
+1. State the problem once, then write the tiers the problem actually has — one, two, or three — subject to Honest bounds, before asking anything.
 2. Fill every tier's five fields; an inapplicable field is written `N/A — <reason>`.
 3. Write the recommendation on its own line, apart from the choice.
 4. Ask the owner to choose a direction, never to approve a preselected tier.
