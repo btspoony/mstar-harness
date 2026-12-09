@@ -670,6 +670,13 @@ describe("mstar roles direct — thin direct startup closure", () => {
     expect(trigger.exitCode).toBe(1);
     cliEnvelope(trigger, "refused", "roles.direct.trigger.unknown");
 
+    const typo = runCli(
+      ["roles", "direct", "--role", "code-reviewer", "--trigger", "typo"],
+      { cwd: REPO_ROOT },
+    );
+    expect(typo.exitCode).toBe(1);
+    cliEnvelope(typo, "refused", "roles.direct.trigger.unknown");
+
     const kind = runCli(
       ["roles", "direct", "--request-kind", "constructor"],
       { cwd: REPO_ROOT },

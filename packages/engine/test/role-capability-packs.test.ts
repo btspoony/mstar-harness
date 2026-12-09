@@ -113,7 +113,7 @@ function declaredFixture(): CapabilityDeclaration[] {
       role_id: "code-reviewer",
       load_class: "task-selected",
       target: "fixture-skill",
-      trigger: "review",
+      trigger: "cli",
       delegation: "forbidden",
     },
     {
@@ -121,7 +121,7 @@ function declaredFixture(): CapabilityDeclaration[] {
       load_class: "task-selected",
       target: "fixture-skill",
       chapter: "Evidence keep/delete rule",
-      trigger: "review-chapter",
+      trigger: "sdd",
       delegation: "forbidden",
     },
     { role_id: "frontend-dev", load_class: "identity-owned", target: "references/other.md", delegation: "forbidden" },
@@ -593,7 +593,7 @@ describe("declaration schema", () => {
             load_class: "task-selected",
             target: "fixture-skill",
             chapter: "Evidence keep/delete rule",
-            trigger: "review",
+            trigger: "cli",
           },
         ],
         options,
@@ -607,7 +607,7 @@ describe("declaration schema", () => {
             load_class: "task-selected",
             target: "fixture-skill",
             chapter: "Retired chapter",
-            trigger: "review",
+            trigger: "cli",
           },
         ],
         options,
@@ -622,7 +622,7 @@ describe("declaration schema", () => {
       load_class: "task-selected",
       target: "nonexistent-skill",
       chapter: "missing",
-      trigger: "review",
+      trigger: "cli",
     };
     const rootless = validateCapabilityDeclarations([unverifiable]);
     expect(rootless.ok).toBe(false);
@@ -763,18 +763,18 @@ describe("selectCapabilityClosure", () => {
         role_id: "code-reviewer",
         load_class: "task-selected",
         target: "fixture-skill",
-        trigger: "diff-review",
+        trigger: "cli",
       },
     ];
-    const standard = selectCapabilityClosure("code-reviewer", { triggers: ["diff-review"] }, "standard", declarations);
-    const none = selectCapabilityClosure("code-reviewer", { triggers: ["diff-review"] }, "none", declarations);
+    const standard = selectCapabilityClosure("code-reviewer", { triggers: ["cli"] }, "standard", declarations);
+    const none = selectCapabilityClosure("code-reviewer", { triggers: ["cli"] }, "none", declarations);
     if (!standard.ok || !none.ok) throw new Error("selection refused");
     expect(none.closure.length).toBeLessThan(standard.closure.length);
     expect(none.closure.every((row) => row.load_class === "identity-owned")).toBe(true);
 
     const unrelated = selectCapabilityClosure("code-reviewer", { triggers: ["unrelated"] }, "standard", declarations);
-    if (!unrelated.ok) throw new Error("selection refused");
-    expect(unrelated.closure.map((row) => row.target)).toEqual([CODE_REVIEWER_REFERENCE]);
+    expect(unrelated.ok).toBe(false);
+    if (!unrelated.ok) expect(unrelated.refusal.code).toBe("roles.direct.trigger.unknown");
   });
 
   test("escalation-only targets are handoff hints, never loaded", () => {
@@ -1053,7 +1053,7 @@ describe("runBoundedUnit", () => {
       const result = runBoundedUnit(
         "code-reviewer",
         [identityEntry, fullSkillEntry, chapterEntry],
-        { mode: "verification", taskFacts: { triggers: ["review", "review-chapter"] }, presetDecision: "direct" },
+        { mode: "verification", taskFacts: { triggers: ["cli", "sdd"] }, presetDecision: "direct" },
         { rolesDir, skillsRoot, declarations: declaredFixture() },
       );
       expect(result.ok).toBe(true);
@@ -1149,7 +1149,7 @@ describe("runBoundedUnit", () => {
     const result = runBoundedUnit(
       "code-reviewer",
       [identityEntry, chapterEntry],
-      { mode: "verification", taskFacts: { triggers: ["review-chapter"] }, presetDecision: "direct" },
+      { mode: "verification", taskFacts: { triggers: ["sdd"] }, presetDecision: "direct" },
       { declarations: declaredFixture() },
     );
     expect(result.ok).toBe(false);
@@ -1172,12 +1172,12 @@ describe("runBoundedUnit", () => {
           code: "roles.direct.closure.unselected",
         },
         {
-          request: { mode: "writable", taskFacts: { triggers: ["review"] }, presetDecision: "none" },
+          request: { mode: "writable", taskFacts: { triggers: ["cli"] }, presetDecision: "none" },
           closure: [identityEntry, fullSkillEntry],
           code: "roles.direct.closure.unselected",
         },
         {
-          request: { mode: "writable", taskFacts: { triggers: ["unrelated"] }, presetDecision: "direct" },
+          request: { mode: "writable", taskFacts: { triggers: ["ui"] }, presetDecision: "direct" },
           closure: [identityEntry, fullSkillEntry],
           code: "roles.direct.closure.unselected",
         },
@@ -1192,7 +1192,7 @@ describe("runBoundedUnit", () => {
       const omitted = runBoundedUnit(
         "code-reviewer",
         [identityEntry],
-        { mode: "writable", taskFacts: { triggers: ["review"] }, presetDecision: "direct" },
+        { mode: "writable", taskFacts: { triggers: ["cli"] }, presetDecision: "direct" },
         options,
       );
       expect(omitted.ok).toBe(false);
@@ -1202,7 +1202,7 @@ describe("runBoundedUnit", () => {
       const permitted = runBoundedUnit(
         "code-reviewer",
         [identityEntry, fullSkillEntry],
-        { mode: "writable", taskFacts: { triggers: ["review"] }, presetDecision: "direct" },
+        { mode: "writable", taskFacts: { triggers: ["cli"] }, presetDecision: "direct" },
         options,
       );
       expect(permitted.ok).toBe(true);
@@ -1234,6 +1234,42 @@ describe("runBoundedUnit", () => {
         expect(bounded.refusal.code).toBe("roles.direct.preset.unknown");
       }
     }
+  });
+
+  test("unknown, typo and inherited triggers refuse before selection", () => {
+    for (const trigger of ["typo", "toString", "constructor"]) {
+      const result = selectCapabilityClosure("code-reviewer", { triggers: [trigger] }, "direct");
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.refusal.code).toBe("roles.direct.trigger.unknown");
+    }
+  });
+
+  test("reordered or duplicated closures refuse and the exit keeps canonical order", () => {
+    withFixture(({ rolesDir, skillsRoot }) => {
+      const options = { rolesDir, skillsRoot, declarations: declaredFixture() };
+      const request = {
+        mode: "verification" as const,
+        taskFacts: { triggers: ["cli", "sdd"] },
+        presetDecision: "direct" as const,
+      };
+      const selected = selectCapabilityClosure("code-reviewer", request.taskFacts, request.presetDecision, declaredFixture());
+      expect(selected.ok).toBe(true);
+      if (!selected.ok) return;
+
+      const reordered = [...selected.closure].reverse();
+      const order = runBoundedUnit("code-reviewer", reordered, request, options);
+      expect(order.ok).toBe(false);
+      if (!order.ok) expect(order.refusal.code).toBe("roles.direct.closure.order");
+
+      const duplicated = [...selected.closure, selected.closure[0]!];
+      const duplicate = runBoundedUnit("code-reviewer", duplicated, request, options);
+      expect(duplicate.ok).toBe(false);
+      if (!duplicate.ok) expect(duplicate.refusal.code).toBe("roles.direct.closure.order");
+
+      const canonical = runBoundedUnit("code-reviewer", selected.closure, request, options);
+      expect(canonical.ok).toBe(true);
+      if (canonical.ok) expect(canonical.exit.closure).toEqual(selected.closure);
+    });
   });
 
   test("the lead role and the standard preset are refused at the direct runner", () => {

@@ -147,7 +147,7 @@ describe("skill-only capability asset", () => {
   test("the shipped asset alone reproduces the engine closure under direct and none", () => {
     for (const { agentId } of ROLE_MAPPING) {
       if (agentId === LEAD_ROLE_ID) continue;
-      for (const triggers of [[], ["review"], ["sdd", "repo-write"], ["no-tested-rollback"], ["ui"], ["owner-choice"]]) {
+      for (const triggers of [[], ["cli"], ["sdd", "repo-write"], ["high-risk"], ["ui"], ["owner-choice"]]) {
         for (const preset of ["direct", "none"] as const) {
           const expected = selectCapabilityClosure(agentId, { triggers }, preset);
           expect(expected.ok).toBe(true);
@@ -220,7 +220,7 @@ describe("Assignment preset mapping", () => {
     expect(nonePreset.ok && directPreset.ok).toBe(true);
     if (!nonePreset.ok || !directPreset.ok) return;
     for (const preset of [nonePreset.preset, directPreset.preset]) {
-      const selection = selectCapabilityClosure("code-reviewer", { triggers: ["review"] }, preset);
+      const selection = selectCapabilityClosure("code-reviewer", { triggers: [] }, preset);
       expect(selection.ok).toBe(true);
       if (!selection.ok) continue;
       const targets = selection.closure.map((row) => row.target);
@@ -229,7 +229,7 @@ describe("Assignment preset mapping", () => {
       else expect(targets).toContain("mstar-coding-behavior");
       const unit = runBoundedUnit("code-reviewer", selection.closure, {
         mode: "read-only",
-        taskFacts: { triggers: ["review"] },
+        taskFacts: { triggers: [] },
         presetDecision: preset,
       }, { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT });
       expect(unit.ok).toBe(true);
