@@ -13,9 +13,9 @@
  * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md
  */
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import {
   CAPABILITY_TRIGGER_FACTS,
   ROLE_CAPABILITY_DECLARATIONS,
@@ -30,9 +30,31 @@ import {
 } from "../src/domains/lint/role-capability-packs.js";
 import { LEAD_ROLE_ID, ROLE_MAPPING } from "../src/domains/lint/role-inventory.js";
 
-const ROOT = resolve(import.meta.dir, "../../..");
-const SKILLS_ROOT = join(ROOT, "skills");
-const ROLES_DIR = join(SKILLS_ROOT, "mstar-roles");
+/**
+ * Locate the read-only skill corpus: `MSTAR_CONTROL_SKILLS` env override →
+ * THIS checkout's own `skills/` (upward walk) → `null` when no corpus is
+ * available, so corpus tests skip instead of failing on machines without the
+ * harness checkout.
+ *
+ * see packages/engine/test/roles.test.ts resolveCorpusRoot
+ */
+function resolveCorpusRoot(): string | null {
+  const fromEnv = process.env.MSTAR_CONTROL_SKILLS;
+  if (fromEnv !== undefined && fromEnv !== "") return fromEnv;
+  let dir = import.meta.dir;
+  for (;;) {
+    const candidate = join(dir, "skills");
+    if (existsSync(join(candidate, "mstar-roles", "SKILL.md"))) return candidate;
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return null;
+}
+
+const CORPUS = resolveCorpusRoot();
+const SKILLS_ROOT = CORPUS ?? "";
+const ROLES_DIR = CORPUS === null ? "" : join(CORPUS, "mstar-roles");
 const SHARED_LEAF = "references/_shared/leaf-executor-core.md";
 
 const ROLE_IDS = ROLE_MAPPING.map((row) => row.agentId);
@@ -121,7 +143,7 @@ function declaredFixture(): CapabilityDeclaration[] {
 }
 
 describe("canonical inventory and declarations", () => {
-  test("every canonical role selects and validates its identity closure", () => {
+  test.skipIf(CORPUS === null)("every canonical role selects and validates its identity closure", () => {
     for (const roleId of ROLE_IDS) {
       const selection = selectCapabilityClosure(roleId);
       if (!selection.ok) throw new Error(`${roleId}: ${selection.refusal.message}`);
@@ -139,7 +161,7 @@ describe("canonical inventory and declarations", () => {
     }
   });
 
-  test("canonical declarations resolve against the shipped corpus", () => {
+  test.skipIf(CORPUS === null)("canonical declarations resolve against the shipped corpus", () => {
     const result = validateCapabilityDeclarations(ROLE_CAPABILITY_DECLARATIONS, {
       rolesDir: ROLES_DIR,
       skillsRoot: SKILLS_ROOT,
@@ -174,7 +196,7 @@ describe("canonical inventory and declarations", () => {
     expect(targets).not.toContain("mstar-branch-worktree");
   });
 
-  test("code-reviewer Mode C loads the audit skill and its PR-review branch contract", () => {
+  test.skipIf(CORPUS === null)("code-reviewer Mode C loads the audit skill and its PR-review branch contract", () => {
     const closure = selectedClosure("code-reviewer", ["pr-review"]);
     const targets = closure.map((row) => row.target);
     expect(targets).toContain("mstar-audit");
@@ -310,14 +332,16 @@ describe("canonical inventory and declarations", () => {
   });
 
   test("assigned review contracts stay selected under none while topic presets drop", () => {
-    const audit = selectedClosure("fullstack-dev", ["audit-mode"], "none");
+    const audit = selectedClosure("fullstack-dev", ["audit-mode", "repo-write"], "none");
     expect(audit).toContainEqual({
       role_id: "fullstack-dev",
       load_class: "task-selected",
       target: "references/_shared/leaf-optional-contracts.md",
       chapter: "Audit mode",
     });
-    expect(audit.map((row) => row.target)).not.toContain("mstar-audit");
+    const auditTargets = audit.map((row) => row.target);
+    expect(auditTargets).not.toContain("mstar-branch-worktree");
+    expect(auditTargets).toContain("references/fullstack-dev-shared.md");
 
     const plan = selectedClosure("writing-specialist", ["plan-documentation"], "none");
     expect(plan).toContainEqual({
@@ -344,7 +368,7 @@ describe("canonical inventory and declarations", () => {
     expect(harnessText).not.toContain("mstar-conventions");
   });
 
-  test("the advice contract is task-selected by the owner-choice action, never identity", () => {
+  test.skipIf(CORPUS === null)("the advice contract is task-selected by the owner-choice action, never identity", () => {
     const proposing = [
       "project-manager",
       "product-manager",
@@ -380,7 +404,7 @@ describe("canonical inventory and declarations", () => {
     expect(refusalCodes(undeclared)).toContain("roles.closure.target.undeclared");
   });
 
-  test("ops implementation choices select the advice contract", () => {
+  test.skipIf(CORPUS === null)("ops implementation choices select the advice contract", () => {
     expect(selectedClosure("ops-engineer", []).map((row) => row.target)).not.toContain("mstar-solution-options");
 
     const advice = selectedClosure("ops-engineer", ["owner-choice"]);
@@ -439,7 +463,7 @@ describe("canonical inventory and declarations", () => {
     expect(none.closure.map((row) => row.target)).not.toContain("mstar-coding-behavior");
   });
 
-  test("a declared cross-role chapter is the only legal way to load another role's reference", () => {
+  test.skipIf(CORPUS === null)("a declared cross-role chapter is the only legal way to load another role's reference", () => {
     const highRisk = {
       role_id: "ops-engineer",
       load_class: "task-selected" as const,
@@ -670,7 +694,7 @@ describe("declaration schema", () => {
     });
   });
 
-  test("an undocumented task-selected trigger refuses while the canonical table stays clean", () => {
+  test.skipIf(CORPUS === null)("an undocumented task-selected trigger refuses while the canonical table stays clean", () => {
     const typo = validateCapabilityDeclarations([
       { ...base, load_class: "task-selected", target: "mstar-fixture", trigger: "repo-writ" },
     ]);
@@ -1140,7 +1164,7 @@ describe("runBoundedUnit", () => {
     }
   });
 
-  test("a writable unit derives the repo-write fact its mode proves", () => {
+  test.skipIf(CORPUS === null)("a writable unit derives the repo-write fact its mode proves", () => {
     const role = "fullstack-dev";
     const options = { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT };
     const standard = selectCapabilityClosure(role, {}, "standard");
@@ -1194,7 +1218,16 @@ describe("runBoundedUnit", () => {
     if (!writable.ok) expect(writable.refusal.code).toBe("roles.direct.preset.unknown");
   });
 
-  test("a request without a preset decision refuses instead of defaulting to standard", () => {
+  test("a request without task facts refuses instead of throwing", () => {
+    const request = { mode: "writable", presetDecision: "standard" } as unknown as BoundedUnitRequest;
+    const result = runBoundedUnit("code-reviewer", [], request);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.refusal.code).toBe("roles.direct.taskFacts.malformed");
+    expect(result.refusal.fix).toContain("taskFacts");
+  });
+
+  test.skipIf(CORPUS === null)("a request without a preset decision refuses instead of defaulting to standard", () => {
     const role = "code-reviewer";
     const complete = selectCapabilityClosure(role, {}, "standard");
     expect(complete.ok).toBe(true);
