@@ -403,13 +403,13 @@ describe("exact closures per role and task class", () => {
     {
       role: "fullstack-dev",
       triggers: ["repo-write", "phase-gate"],
-      // see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md — a direct unit cannot select the lead-only phase gates, whatever the trigger.
       expected: [
         ["references/fullstack-dev-shared.md", "identity-owned"],
         [leaf, "identity-owned"],
         ["mstar-coding-behavior"],
         ["mstar-conventions"],
         ["mstar-branch-worktree"],
+        ["mstar-phase-gates"],
       ],
     },
     {
