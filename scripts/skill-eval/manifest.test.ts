@@ -287,6 +287,22 @@ describe("validateEvaluationProfile / validateAblationSpec", () => {
   });
 });
 
+describe("ablation list validation", () => {
+  test("refuses duplicate removed checks and non-string list entries", () => {
+    const duplicate = baseDoc();
+    duplicate.ablation.removedChecks = ["check-a", "check-a"];
+    expect(errorsFor(duplicate).some((error) => error.includes("must not repeat a check id"))).toBe(true);
+
+    const badCriteria = baseDoc();
+    badCriteria.ablation.completionCriteria = ["observable", 42];
+    expect(errorsFor(badCriteria).some((error) => error.startsWith("ablation.completionCriteria entries"))).toBe(true);
+
+    const badHeldOut = baseDoc();
+    badHeldOut.ablation.heldOutCaseIds = [null];
+    expect(errorsFor(badHeldOut).some((error) => error.startsWith("ablation.heldOutCaseIds entries"))).toBe(true);
+  });
+});
+
 describe("prepare config evaluation", () => {
   test("accepts a declared ablation document and binds it into the config hash", () => {
     const plain = validateConfig(baseConfig());
@@ -315,7 +331,7 @@ describe("prepare evaluation seam", () => {
     cases: { id: string; split: "dev" | "heldout" }[];
   };
   const devCaseIds = corpus.cases.filter((c) => c.split === "dev").map((c) => c.id);
-  const heldOutCaseId = corpus.cases.find((c) => c.split === "heldout")!.id;
+  const heldOutCaseIds = corpus.cases.filter((c) => c.split === "heldout").map((c) => c.id);
 
   function memoryIo() {
     const files = new Map<string, string>();
@@ -341,7 +357,7 @@ describe("prepare evaluation seam", () => {
       { caseId: devCaseIds[0]!, kind: "long-work" },
       { caseId: devCaseIds[1]!, kind: "hard-failure" },
     ];
-    doc.ablation.heldOutCaseIds = [heldOutCaseId];
+    doc.ablation.heldOutCaseIds = heldOutCaseIds;
     return doc;
   }
 
@@ -370,9 +386,19 @@ describe("prepare evaluation seam", () => {
     expect(result.errors).toEqual([]);
     expect(result.exit).toBe(0);
     expect(result.manifest!.evaluation?.ablation.finding.id).toBe("f-1-duplicate-review");
-    expect(result.manifest!.evaluation?.ablation.heldOutCaseIds).toEqual([heldOutCaseId]);
+    expect(result.manifest!.evaluation?.ablation.heldOutCaseIds).toEqual(heldOutCaseIds);
     const written = JSON.parse(files.get(result.manifestPath!)!) as { evaluation?: unknown };
     expect(written.evaluation).toBeDefined();
+  });
+
+  test("refuses a held-out declaration that omits a corpus held-out case", async () => {
+    const doc = evaluationDoc();
+    doc.ablation.heldOutCaseIds = heldOutCaseIds.slice(0, 1);
+    const { result, files } = await prepareWith(doc);
+
+    expect(result.exit).toBe(2);
+    expect(result.errors.some((error) => error.includes("must equal the corpus held-out split") && error.includes("missing"))).toBe(true);
+    expect(files.has(`${OUT_DIR}/manifest.json`)).toBe(false);
   });
 
   test("refuses a cohort case id that is not in the loaded corpus", async () => {

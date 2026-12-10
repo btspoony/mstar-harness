@@ -559,3 +559,72 @@ describe("observed and static evidence", () => {
     expect(result.metrics.childTokens.reason).toContain("child");
   });
 });
+
+describe("evaluation identity", () => {
+  const drifts: ReadonlyArray<{ field: string; mutate: (report: EvalReport) => void }> = [
+    {
+      field: "manifest.evaluation.removedChecks",
+      mutate: (report) => void (report.manifest.evaluation!.removedChecks = ["other-check"]),
+    },
+    {
+      field: "manifest.evaluation.model",
+      mutate: (report) => void (report.manifest.evaluation!.model = "other-model"),
+    },
+    {
+      field: "manifest.evaluation.host",
+      mutate: (report) => void (report.manifest.evaluation!.host = "other-host"),
+    },
+    {
+      field: "manifest.evaluation.effort",
+      mutate: (report) => void (report.manifest.evaluation!.effort = "low"),
+    },
+    {
+      field: "manifest.evaluation.requestSettings",
+      mutate: (report) => void (report.manifest.evaluation!.requestSettings = "temperature=1"),
+    },
+    {
+      field: "manifest.evaluation.heldOutCaseIds",
+      mutate: (report) => void (report.manifest.evaluation!.heldOutCaseIds = ["case-other"]),
+    },
+  ];
+
+  for (const { field, mutate } of drifts) {
+    test(`refuses a mismatched ${field}`, () => {
+      const candidate = structuredClone(declaredReport());
+      mutate(candidate);
+      const result = runCompare(declaredReport(), candidate);
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.mismatches.map((m) => m.field)).toEqual([field]);
+    });
+  }
+
+  test("treats removed-check and held-out order as insignificant", () => {
+    const baseline = declaredReport();
+    baseline.manifest.evaluation = {
+      ...baseline.manifest.evaluation!,
+      removedChecks: ["check-a", "check-b"],
+      heldOutCaseIds: ["case-a", "case-b"],
+    };
+    const candidate = structuredClone(baseline);
+    candidate.manifest.evaluation = {
+      ...candidate.manifest.evaluation!,
+      removedChecks: ["check-b", "check-a"],
+      heldOutCaseIds: ["case-b", "case-a"],
+    };
+
+    expect(runCompare(baseline, candidate).ok).toBe(true);
+  });
+
+  test("refuses a report whose executed split contradicts the declared boundary", () => {
+    const baseline = declaredReport();
+    baseline.units[0]!.caseSplit = "heldout";
+    const candidate = structuredClone(baseline);
+
+    const result = runCompare(baseline, candidate);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.refusal).toContain("diverges");
+    expect(result.refusal).toContain("case-a");
+  });
+});

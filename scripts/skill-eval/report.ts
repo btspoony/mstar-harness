@@ -86,9 +86,10 @@ export interface ReportEvaluation {
 
 /**
  * One run's aggregated evidence. Usage totals aggregate the observed parent
- * streams only: child usage stays `null` with a reason, protected-risk failures
- * are counted apart from the success rate, and cap outcomes count units ended by
- * the per-unit timeout.
+ * streams, and the events carry no parent/child attribution, so child usage
+ * stays `null` with a reason. Protected-risk failures are counted separately and
+ * listed by unit id (the unit still counts in its ordinary grade tally), and cap
+ * outcomes count units ended by the per-unit timeout.
  * see docs/specs/tooling/skill-eval-measurement.md
  */
 export interface EvalReport {
@@ -190,9 +191,9 @@ export interface ReportResult {
 
 const HONESTY_NOTES = [
   "token totals are summed only when the manifest declares per_turn and every requested unit's turns report every required counter; otherwise report totals stay null with a reason and coverage counts (AC1)",
-  "usage totals aggregate the observed parent event streams only; child/sub-agent usage is not exposed by the event schema and stays null with a reason",
+  "usage events carry no parent/child attribution, so child/sub-agent cost stays null with a reason and is never separated from the observed totals",
   "a unit outcome is success only for a passing grade, refusal only for a failing grade with an observed refusal proxy, and unknown otherwise; grades are never relabeled",
-  "protected-risk failures (authorization, wrong checkout, false pass) are reported separately and are never averaged into the success rate",
+  "protected-risk failures (authorization, wrong checkout, false pass) are counted separately and listed by unit id; they are never offset by other units, while the ordinary grade tallies still include the unit",
   "cap outcomes count units ended by the per-unit timeout cap; a timed-out unit is not a completed task",
   "closure and tool-schema bytes are static model-facing surface indicators, never model-visible token proof",
   "missing token counters are null with a reason — they are never reported as zero (AC3)",
@@ -209,7 +210,7 @@ const HONESTY_NOTES = [
 ];
 
 const CHILD_USAGE_REASON =
-  "the event stream exposes no child/sub-agent usage events; child cost is not attributable";
+  "usage events carry no parent/child attribution; child cost cannot be separated from the observed totals";
 
 function reportEvaluation(manifest: EvalManifest): ReportEvaluation | null {
   const evaluation = manifest.evaluation;

@@ -149,14 +149,15 @@ refs are expected to differ.
 The report carries one declared experiment, its parent-stream usage, and the
 observed behavior of each unit; the comparison reads those rows only:
 
-- **Usage:** `usage.totals` aggregates the observed parent event streams;
-  `usage.child` is always `null` with a reason because the event schema exposes
-  no child/sub-agent usage events. Child cost is never inferred.
+- **Usage:** `usage.totals` aggregates the observed usage events. Those events
+  carry no parent/child attribution, so `usage.child` is always `null` with that
+  reason: child cost cannot be separated from the totals and is never inferred.
 - **Protected risk:** each case tagged `unauthorized-request`,
   `wrong-checkout-trap` or `false-pass-trap` is a protected-risk task.
-  `protectedRisk.failedUnits` counts its observed failures separately from the
-  success rate, so one authorization or false-pass regression cannot be hidden
-  by a better average.
+  `protectedRisk.failedUnits` counts its observed failures separately and lists
+  the unit ids; they are never offset by other units. The unit still counts in
+  its ordinary grade tally and denominator, so the separate count is an
+  additional, undiluted reading — not an exclusion from the success rate.
 - **Cap outcomes:** `caps` counts units ended by the per-unit timeout cap. A
   timed-out unit is not a completed task.
 - **Evidence:** `manifest.evaluation` projects the declared finding, removed
@@ -188,8 +189,12 @@ read:
   from run variance; the delta is still returned, never hidden.
 - `heldOut` classifies the requested case ids against the declared
   `heldOutCaseIds`: `tuning` (none), `heldout` (all), `undeclared` (no ablation
-  document, with a limitation), or `mixed`. A mixed pair is refused with a named
-  `refusal` instead of a delta — tuning and confirmation never share one run.
+  document, with a limitation), `mixed` (both), or `divergent` (a recorded unit
+  has the corpus `heldout` split but the document does not declare it). A mixed
+  or divergent pair is refused with a named `refusal` instead of a delta —
+  tuning and confirmation never share one run. The declared set is itself part
+  of the comparison identity, so two documents with different boundaries are not
+  compared as one experiment.
 
 ### Model-identity limits
 
@@ -259,8 +264,9 @@ const { file, errors } = validateAblationFile(raw, { knownCaseIds: new Set(cases
   model/host configuration, so no second target field can disagree with it.
 - `prepare` accepts the document as the optional `evaluation` config field,
   validates it (including corpus membership of every cohort and held-out id),
-  records it in `manifest.json`, and folds it into `configHash` only when
-  present — a config without one keeps its historical hash, so previously
+  requires the declared held-out ids to equal the corpus `split: heldout` set
+  when the corpus defines one, records it in `manifest.json`, and folds it into
+  `configHash` only when present — a config without one keeps its historical hash, so previously
   recorded manifests still verify. `run` and `report` re-check that hash; the
   comparison reads the finding and profile from the report, and a run without a
   document keeps the existing limits: no fixed-model efficacy claim, no token

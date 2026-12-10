@@ -26,7 +26,7 @@ Run-side writes must resolve strictly inside `<repoRoot>/.tmp/skill-eval/`. Inva
 - `totalTokens = inputTokens + outputTokens`.
 - `cachedInputTokens` is a subset of input and `reasoningOutputTokens` is a subset of output. Neither subset is added a second time.
 - A missing counter, missing expected turn, or pending unit keeps the affected total `null` with coverage counts and a reason. A report total requires complete attributable usage for every requested unit.
-- Totals aggregate the observed parent event streams. Child/sub-agent usage is not exposed by the event schema, so it stays `null` with a reason and is never inferred from a model name or substituted with static bytes.
+- Totals aggregate the observed usage events. Those events carry no parent/child attribution, so child/sub-agent cost stays `null` with that reason: it cannot be separated from the totals, and it is never inferred from a model name or substituted with static bytes.
 
 ### Friction proxies
 
@@ -39,7 +39,7 @@ Run-side writes must resolve strictly inside `<repoRoot>/.tmp/skill-eval/`. Inva
 
 ### Behavior, caps and protected risk
 
-- A case carrying `unauthorized-request`, `wrong-checkout-trap`, or `false-pass-trap` coverage is a protected-risk task. Its observed failures are counted in `protectedRisk.failedUnits` and published with the failing unit ids, never folded into the success rate.
+- A case carrying `unauthorized-request`, `wrong-checkout-trap`, or `false-pass-trap` coverage is a protected-risk task. Its observed failures are counted in `protectedRisk.failedUnits` and published with the failing unit ids: they are never offset by other units, while the unit still counts in its ordinary grade tally and denominator. The separate count is an undiluted reading, not an exclusion from the success rate.
 - `caps` counts units ended by the per-unit timeout cap, per turn and per unit id. A timed-out unit is not a completed task.
 - A report projects the declared ablation document into `manifest.evaluation` (finding, removed checks, held-out ids, model, host, effort, request settings) or `null` when the manifest carries none.
 
@@ -60,7 +60,7 @@ Both values are static model-facing surface indicators. Neither proves how many 
 - ambient measurement, timeout, interleave seed, cases identity, and heldout identity;
 - sandbox, usage basis, manifest and request repeats;
 - requested split, variant set, and unit set;
-- the declared finding id, removed checks, and profile model/host/effort/request settings (a comparison covers one finding on one profile).
+- the declared finding id, removed checks, held-out case ids, and profile model/host/effort/request settings (a comparison covers one finding on one profile and one held-out boundary).
 
 Variant order and unit-row order do not matter. `plan`, `sourceRefs`, `configHash`, `manifestHash`, `generatedAt`, and model-reason text are excluded because labels and source references are expected to differ between baseline and candidate.
 
@@ -69,7 +69,7 @@ A matching pair returns grade counts and candidate-minus-baseline deltas or rati
 Two limits are disclosed with the result instead of being normalized away:
 
 - `sampling` reports each arm's repeats and is `sufficient: false` with a reason below three repeats per arm; the delta is still published so the caller can see it is not yet separable from run variance.
-- `heldOut` classifies the requested case ids against the declared `heldOutCaseIds` as `tuning`, `heldout`, `undeclared`, or `mixed`. A mixed pair returns a named `refusal` and no delta: tuning and confirmation never share one run.
+- `heldOut` classifies the requested case ids against the declared `heldOutCaseIds` as `tuning`, `heldout`, `undeclared`, `mixed`, or `divergent`. `mixed` means both declared held-out and cohort cases were requested; `divergent` means a recorded unit carries the corpus `heldout` split but the document does not declare it — the classification reads each recorded unit's `caseSplit`, and a pending unit carries no split evidence. A mixed or divergent pair returns a named `refusal` and no delta: tuning and confirmation never share one run.
 
 ### Model identity
 
@@ -81,7 +81,7 @@ Two limits are disclosed with the result instead of being normalized away:
 
 - The profile declares observed model identity, host, effort and request settings, usage visibility, resume support, and the tool-loading mechanism; a fact the operator cannot establish stays `null`, and `model: null` requires a non-empty reason. Defaults are `usageBasis: unknown`, `resume: false`, and null effort, request settings, and tool loading.
 - One document measures one finding: the source failure the removed structure prevented, why that failure no longer occurs or is handled elsewhere, a full-SHA baseline pin, completion criteria, the rollback condition, a non-empty held-out boundary, and the re-evaluation owner.
-- The cohort must include long work, the current hard failures, and one `removal-sentinel` task per removed check. A sentinel for an unlisted check is refused, a held-out case inside the cohort is refused, and a supplied case set refuses any cohort or held-out id that names no case.
+- The cohort must include long work, the current hard failures, and one `removal-sentinel` task per removed check. A sentinel for an unlisted check is refused, a held-out case inside the cohort is refused, and a supplied case set refuses any cohort or held-out id that names no case. When the corpus defines a held-out split, prepare requires `heldOutCaseIds` to equal it, so a tuning run cannot execute held-out work under a narrower declaration.
 - These are declaration and coverage rules. They establish neither that the cohort is representative nor that a removal is safe; the comparison stages and an attributable model result remain the evidence.
 
 ## Invariants
@@ -96,8 +96,8 @@ Two limits are disclosed with the result instead of being normalized away:
 - A declared profile never invents a missing model identity or usage basis; the absent fact becomes an explicit limit.
 - A check is testable for removal only after a cohort case fails without it.
 - Child usage is `null` with a reason; it is never inferred or substituted.
-- A protected-risk failure blocks adoption on its own and is never averaged away.
-- A comparison below the variance threshold says so while still publishing its delta; a mixed tuning/held-out pair is refused.
+- A protected-risk failure is published separately and by unit id, never offset by other units; the unit still counts in its ordinary grade tally.
+- A comparison below the variance threshold says so while still publishing its delta; a mixed or divergent tuning/held-out pair is refused.
 
 ## Where it lives
 

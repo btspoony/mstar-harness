@@ -1165,6 +1165,24 @@ export function validateAblationSpec(raw: unknown): { ablation?: AblationSpec; e
 }
 
 /**
+ * The declared held-out boundary must be the corpus held-out split, so a tuning
+ * comparison cannot execute held-out work under a narrower declaration. A corpus
+ * with no held-out cases defines no boundary and is not constrained.
+ * see docs/specs/tooling/skill-eval-measurement.md
+ */
+function heldOutBoundaryErrors(evaluation: AblationFile, cases: readonly RawCase[]): string[] {
+  const corpusHeldOut = [...new Set(cases.filter((c) => c.split === "heldout").map((c) => c.id))].sort();
+  if (corpusHeldOut.length === 0) return [];
+  const declared = [...new Set(evaluation.ablation.heldOutCaseIds)].sort();
+  const missing = corpusHeldOut.filter((id) => !declared.includes(id));
+  const extra = declared.filter((id) => !corpusHeldOut.includes(id));
+  if (missing.length === 0 && extra.length === 0) return [];
+  return [
+    `config.evaluation.ablation.heldOutCaseIds must equal the corpus held-out split: missing ${missing.join(", ") || "none"}; not in the held-out split ${extra.join(", ") || "none"}. Declare exactly the cases stored with split "heldout" so a tuning comparison cannot execute held-out work.`,
+  ];
+}
+
+/**
  * Validate one authored ablation document and its cohort coverage: at least
  * one long-work task, one current hard-failure task, and one removal sentinel
  * per removed check; held-out cases stay outside the cohort. `knownCaseIds`
@@ -1807,7 +1825,9 @@ export async function prepareManifest(args: PrepareArgs): Promise<PrepareResult>
   // see scripts/skill-eval/README.md
   const evaluationErrors =
     config?.evaluation !== undefined && cases !== undefined
-      ? validateAblationFile(config.evaluation, { knownCaseIds: new Set(cases.map((c) => c.id)) }).errors
+      ? validateAblationFile(config.evaluation, { knownCaseIds: new Set(cases.map((c) => c.id)) }).errors.concat(
+          heldOutBoundaryErrors(config.evaluation, cases),
+        )
       : [];
 
   const earlyErrors = configErrors.concat(caseErrors, evaluationErrors);

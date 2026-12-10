@@ -69,6 +69,7 @@ export type HeldOutBoundary =
   | "tuning"
   | "heldout"
   | "mixed"
+  | "divergent"
   | "undeclared";
 
 /**
@@ -117,7 +118,8 @@ const NO_TOOL_SCHEMA_BYTES = "tool-schema bytes are not recorded";
 const NO_LATENCY_SAMPLES = "no successful-unit latency samples are recorded";
 const NO_PROTECTED_RISK = "protected-risk accounting is not recorded (the report predates it)";
 const NO_CAP_ACCOUNTING = "cap accounting is not recorded (the report predates it)";
-const CHILD_USAGE_REASON = "the event stream exposes no child/sub-agent usage events; child cost is not attributable";
+const CHILD_USAGE_REASON =
+  "usage events carry no parent/child attribution; child cost cannot be separated from the observed totals";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -287,6 +289,10 @@ function identityFacts(report: EvalReport): ReadonlyArray<readonly [string, unkn
     ["manifest.evaluation.host", report.manifest.evaluation?.host ?? null],
     ["manifest.evaluation.effort", report.manifest.evaluation?.effort ?? null],
     ["manifest.evaluation.requestSettings", report.manifest.evaluation?.requestSettings ?? null],
+    [
+      "manifest.evaluation.heldOutCaseIds",
+      report.manifest.evaluation ? [...report.manifest.evaluation.heldOutCaseIds].sort() : null,
+    ],
     ["request.repeats", report.request.repeats],
     ["request.split", report.request.split],
     ["request.variants", [...report.request.variants].sort()],
@@ -346,6 +352,20 @@ function heldOutBoundaryOf(report: EvalReport): {
     };
   }
   const declared = new Set(evaluation.heldOutCaseIds);
+  const undeclaredHeldOut = [
+    ...new Set(
+      report.units
+        .filter((unit) => unit.caseSplit === "heldout" && !declared.has(unit.caseId))
+        .map((unit) => unit.caseId),
+    ),
+  ].sort();
+  if (undeclaredHeldOut.length > 0) {
+    return {
+      boundary: "divergent",
+      leakedCaseIds: undeclaredHeldOut,
+      limitation: "the run executed corpus held-out cases that the ablation document does not declare",
+    };
+  }
   const inHeldOut = caseIds.filter((id) => declared.has(id));
   if (inHeldOut.length === 0) return { boundary: "tuning", leakedCaseIds: [], limitation: null };
   if (inHeldOut.length === caseIds.length) return { boundary: "heldout", leakedCaseIds: [], limitation: null };
@@ -406,11 +426,11 @@ export function compareRunDirectories(args: {
       refusal: `held-out leakage: the comparison requests declared held-out case(s) ${leaked.join(", ")} alongside cohort cases. Tune on cohort cases only and run the held-out cases as a separate confirmation.`,
     };
   }
-  if (baselineBoundary.boundary !== candidateBoundary.boundary) {
+  if (baselineBoundary.boundary === "divergent" || candidateBoundary.boundary === "divergent") {
     return {
       ok: false,
       mismatches: [],
-      refusal: `the arms disagree on the held-out boundary (baseline: ${baselineBoundary.boundary}, candidate: ${candidateBoundary.boundary}); re-prepare both arms from the same ablation document.`,
+      refusal: `declared held-out boundary diverges from the executed corpus split: the ablation document does not declare ${leaked.join(", ")}. Declare exactly the corpus \`split: heldout\` cases and re-prepare both arms, or run cohort cases only.`,
     };
   }
 
