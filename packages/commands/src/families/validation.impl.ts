@@ -160,9 +160,13 @@ function checkoutCorpusRoot(cwd: string): { rolesDir: string; skillsRoot: string
   );
 }
 
-/** Concrete installed corpus for a named host. Host layouts are the plugin
- * manager's documented install destinations or the host's bundled-skill
- * environment variable; a symbolic skill root is never treated as a path.
+/** Concrete corpus for a named host. Host layouts are the plugin manager's
+ * documented install destinations or the host's bundled-skill environment
+ * variable, and a host that resolves project-relative first (omp, opencode,
+ * dsh) keeps that order; a symbolic skill root is never treated as a path.
+ * Codex installs this repository's checkout at `~/.mstar/harness`, so a
+ * complete checkout corpus in the invocation directory is the same tree at a
+ * newer revision and wins over the installed copy.
  * see packages/cli/src/adapters/omp.ts */
 function installedCorpusRoot(host: string, cwd: string): { rolesDir: string; skillsRoot: string } | undefined {
   const home = homedir();
@@ -192,7 +196,7 @@ function installedCorpusRoot(host: string, cwd: string): { rolesDir: string; ski
     case "agy":
       return corpusAt(path.join(home, ".gemini/config/plugins/morning-star-harness/skills"));
     case "codex":
-      return corpusAt(path.join(home, ".mstar/harness/skills"));
+      return corpusAt(path.join(cwd, "skills")) ?? corpusAt(path.join(home, ".mstar/harness/skills"));
     case "qoder": {
       const pluginRoot = process.env["QODER_PLUGIN_ROOT"];
       return pluginRoot === undefined || pluginRoot === "" ? undefined : corpusAt(path.join(pluginRoot, "skills"));

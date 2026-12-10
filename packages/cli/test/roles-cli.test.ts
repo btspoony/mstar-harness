@@ -1,6 +1,6 @@
 /** Command-owned CLI subprocess coverage; fixture and assertion contracts are preserved. */
 import { describe, expect, test } from "bun:test";
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { CLI_ROOT, runCli, withTempDir } from "./harness";
 import { cliEnvelope } from "./support/cli-assertions";
@@ -583,37 +583,43 @@ describe("mstar roles direct — thin direct startup closure", () => {
     });
   });
 
-  test("Codex resolves only the installed harness corpus, never the workspace", () => {
+  test("Codex serves the checkout corpus instead of a stale installed copy", () => {
     withTempDir("mstar-direct-codex-", (dir) => {
       const home = join(dir, "home");
       const installed = join(home, ".mstar", "harness", "skills");
       installSkills(installed);
       const project = join(dir, "project");
-      installSkills(join(project, "skills"));
+      const checkout = join(project, "skills");
+      installSkills(checkout);
+      writeFileSync(join(installed, "mstar-roles", "SKILL.md"), "# stale installed copy\n");
       const result = runCli(["roles", "direct", "--role", "code-reviewer", "--host", "codex"], {
         cwd: project,
         env: { HOME: home },
       });
       const data = cliEnvelope(result, "ok", "roles.direct.ok").data as {
         roleId: string;
-        corpus: { skillsRoot: string; source: string };
+        corpus: { rolesDir: string; skillsRoot: string; source: string };
       };
       expect(data.roleId).toBe("code-reviewer");
-      expect(data.corpus).toEqual({ rolesDir: join(installed, "mstar-roles"), skillsRoot: installed, source: "host:codex" });
+      const served = realpathSync(checkout);
+      expect(data.corpus).toEqual({ rolesDir: join(served, "mstar-roles"), skillsRoot: served, source: "host:codex" });
     });
   });
 
-  test("Codex refuses when the installed harness corpus is absent even with workspace skills", () => {
+  test("Codex refuses when neither the checkout nor the installed corpus exists", () => {
     withTempDir("mstar-direct-codex-missing-", (dir) => {
       const home = join(dir, "home");
       const project = join(dir, "project");
-      installSkills(join(project, "skills"));
+      mkdirSync(project, { recursive: true });
       const result = runCli(["roles", "direct", "--role", "code-reviewer", "--host", "codex"], {
         cwd: project,
         env: { HOME: home },
       });
       expect(result.exitCode).toBe(1);
-      cliEnvelope(result, "refused", "roles.direct.corpus.unresolved");
+      const envelope = cliEnvelope(result, "refused", "roles.direct.corpus.unresolved");
+      expect(envelope.message).toContain('host "codex"');
+      expect(envelope.details?.recovery ?? "").toContain("--roles-dir");
+      expect(envelope.details?.recovery ?? "").toContain("--skills-dir");
     });
   });
 

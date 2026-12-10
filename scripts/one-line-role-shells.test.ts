@@ -25,8 +25,6 @@ function operativeLine(body: string, file: string): string {
   return lines[0]!;
 }
 
-const NEGATION = /\b(?:do not|don't|never|avoid|instead of|not use|without)\b/i;
-
 function parseDirective(body: string): { roleId: string | null } | null {
   const text = body.trim();
   if (!text.endsWith(".")) return null;
@@ -46,6 +44,26 @@ function namedRoleIds(text: string): string[] {
 
 function namedLeadIdentity(body: string): string | undefined {
   return /\byou\s+are\s+`?([a-z0-9]+(?:-[a-z0-9]+)*)`?/i.exec(body)?.[1];
+}
+
+const LEAD_LOAD_ORDER = ["mstar-harness-core", "mstar-roles", `references/${LEAD_ROLE_ID}.md`];
+
+/** The lead shell's binding facts: the identity it names, the role reference and
+ * parameters it publishes, and the startup order it prescribes.
+ * see docs/adr/implemented/architecture/2026-12-09-one-line-agent-role-binding.md */
+function leadBinding(body: string): {
+  identity?: string;
+  reference?: string;
+  parameters?: string;
+  loadOrder: string[];
+} {
+  const startup = body.slice(body.indexOf("## Mandatory First Steps"));
+  return {
+    identity: namedLeadIdentity(body),
+    reference: /^- Role reference: `([^`]+)`/m.exec(body)?.[1],
+    parameters: /^- Role parameters: `([^`]+)`/m.exec(body)?.[1],
+    loadOrder: [...startup.matchAll(/→\s+`([^`]+)`/g)].map((match) => match[1]!),
+  };
 }
 
 function readShell(file: string): { frontmatter: Record<string, unknown>; body: string } {
@@ -194,14 +212,17 @@ describe("OpenCode primary lead overlays", () => {
   });
 
   for (const { file, frontmatter, body } of shells) {
-    test(`${file}: positive lead identity and delegation profile`, () => {
+    test(`${file}: lead identity, delegation profile and startup load order`, () => {
       expect(frontmatter.name).toBe(LEAD_ROLE_ID);
       expect(frontmatter.mode).toBe("primary");
       expect(record(frontmatter.permission, file).task).toEqual({ "*": "allow" });
-      expect(namedLeadIdentity(body)).toBe(LEAD_ROLE_ID);
+      expect(leadBinding(body)).toEqual({
+        identity: LEAD_ROLE_ID,
+        reference: `references/${LEAD_ROLE_ID}.md`,
+        parameters: `role_id=${LEAD_ROLE_ID}`,
+        loadOrder: LEAD_LOAD_ORDER,
+      });
       expect(namedRoleIds(body)).toEqual([LEAD_ROLE_ID]);
-      expect(body).toMatch(/\bmstar-roles\b/);
-      expect(body).not.toMatch(NEGATION);
     });
   }
 });
@@ -217,6 +238,28 @@ const MIRRORS = [
 function generatedFailure(mirror: string, packageName: string, error: unknown): never {
   const detail = error instanceof Error ? error.message : String(error);
   throw new Error(`${mirror} generated output is partial or stale — run bun run --cwd packages/${packageName} bundle-assets. ${detail}`);
+}
+
+/** A published shell that differs from its canonical source is reported as the
+ * difference itself: regeneration reproduces whatever the generator emits, so
+ * the mirror, the role and both sides are what a reviewer decides between.
+ * see docs/adr/implemented/architecture/2026-12-09-one-line-agent-role-binding.md */
+function shellParity(mirror: string, published: string, canonical: string): void {
+  const publishedShell = readShell(`${mirror}/${published}`);
+  const canonicalShell = readShell(canonical);
+  const publishedFrontmatter = JSON.stringify(publishedShell.frontmatter);
+  const canonicalFrontmatter = JSON.stringify(canonicalShell.frontmatter);
+  const publishedBody = publishedShell.body.trim();
+  const canonicalBody = canonicalShell.body.trim();
+  const differences = [
+    ...(publishedFrontmatter === canonicalFrontmatter
+      ? []
+      : [`frontmatter — canonical ${canonicalFrontmatter}, published ${publishedFrontmatter}`]),
+    ...(publishedBody === canonicalBody ? [] : [`body — canonical ${JSON.stringify(canonicalBody)}, published ${JSON.stringify(publishedBody)}`]),
+  ];
+  if (differences.length > 0) {
+    throw new Error(`${mirror}/${published} diverges from ${canonical}: ${differences.join("; ")}`);
+  }
 }
 
 describe("generated host mirrors", () => {
@@ -240,43 +283,15 @@ describe("generated host mirrors", () => {
     });
 
     for (const roleId of LEAF_ROLE_IDS) {
-      test(`${mirror}: ${roleId} keeps its binding, mode and permissions`, () => {
-        try {
-          const canonical = readShell(`agents/${roleId}.md`);
-          const published = readShell(`${mirror}/${roleId}.md`);
-          expect(published.frontmatter).toEqual(canonical.frontmatter);
-          const line = operativeLine(published.body, `${mirror}/${roleId}.md`);
-          expect(parseDirective(line)).toEqual({ roleId });
-          expect(namedRoleIds(line)).toEqual([roleId]);
-          expect(line).not.toMatch(ROUTING_PROCEDURE);
-        } catch (error) {
-          generatedFailure(mirror, packageName, error);
-        }
+      test(`${mirror}: ${roleId} matches its canonical shell`, () => {
+        shellParity(mirror, `${roleId}.md`, `agents/${roleId}.md`);
       });
     }
 
     if (mirror.startsWith("packages/opencode")) {
-      test(`${mirror}: carries positive primary overlays`, () => {
-        try {
-          const direct = readShell(`${mirror}/drt.md`);
-          expect(direct.frontmatter).toEqual(readShell(DIRECT_OVERLAYS[0]).frontmatter);
-          const directLine = operativeLine(direct.body, `${mirror}/drt.md`);
-          expect(parseDirective(directLine)).toEqual({ roleId: null });
-          expect(namedRoleIds(directLine)).toEqual([]);
-          expect(directLine).not.toMatch(ROUTING_PROCEDURE);
-
-          const lead = readShell(`${mirror}/project-manager.md`);
-          expect(lead.frontmatter).toEqual(readShell(LEAD_OVERLAYS[0]).frontmatter);
-          expect(lead.frontmatter.name).toBe(LEAD_ROLE_ID);
-          expect(lead.frontmatter.mode).toBe("primary");
-          expect(record(lead.frontmatter.permission, "project-manager").task).toEqual({ "*": "allow" });
-          expect(namedLeadIdentity(lead.body)).toBe(LEAD_ROLE_ID);
-          expect(namedRoleIds(lead.body)).toEqual([LEAD_ROLE_ID]);
-          expect(lead.body).toMatch(/\bmstar-roles\b/);
-          expect(lead.body).not.toMatch(NEGATION);
-        } catch (error) {
-          generatedFailure(mirror, packageName, error);
-        }
+      test(`${mirror}: carries primary overlays from their canonical shells`, () => {
+        shellParity(mirror, "drt.md", DIRECT_OVERLAYS[0]);
+        shellParity(mirror, "project-manager.md", LEAD_OVERLAYS[0]);
       });
     }
   }

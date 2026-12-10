@@ -8,7 +8,7 @@
     "chapter": "exact section heading or one trailing parenthesized qualifier; text after the qualifier is rejected"
   },
   "presets": {
-    "direct": "identity-owned and triggered task-selected targets; lifecycle startup targets excluded",
+    "direct": "every identity-owned target plus triggered task-selected targets; lifecycle startup topics are excluded from task selection",
     "none": "mandatory identity, triggered role-owned methods, and the preset-independent owner-choice advice target",
     "standard": "lead/PM engine use only; direct consumers must refuse it"
   },

@@ -172,8 +172,12 @@ export const CAPABILITY_TRIGGER_FACTS: Readonly<Record<string, string>> = {
 
 type TaskCapability = { target: string; trigger: string; chapter?: string };
 
-/** Unconditional lifecycle and role-hub startup targets: a direct unit never
- * loads these, whatever their trigger. `standard` keeps them for lead use.
+/** Unconditional lifecycle and role-hub startup topics: a direct unit never
+ * selects these as task-selected capabilities, whatever their trigger.
+ * `standard` keeps them for lead use. An identity-owned declaration for the
+ * same target is mandatory identity and no preset excludes it — the lead
+ * package's identity owns `mstar-harness-core` that way, and its direct
+ * refusal belongs to the request binding and the bounded-unit runner.
  * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
 export const DIRECT_STARTUP_EXCLUSIONS: Readonly<Record<string, true>> = {
   "mstar-harness-core": true,
@@ -194,16 +198,12 @@ export const TRIGGER_IMPLICATIONS: Readonly<Record<string, readonly string[]>> =
 
 const OPTIONAL_LEAF = "references/_shared/leaf-optional-contracts.md";
 
-/** Observable request-kind facts for an unbound direct request: one token names
- * the work kind, the role it binds and the capability facts it implies.
+/** Human-readable preset-selection semantics shared by the engine selector and
+ * the skill-only capability asset: `standard` is lead/PM only, so a direct
+ * consumer refuses it instead of selecting its closure.
  * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
-/** Published preset-selection semantics shared by the engine selector and the
- * skill-only capability asset. `standard` is lead/PM only: direct consumers
- * refuse it instead of selecting its closure.
- * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
-/** Human-readable versions of the same semantics, published with the asset. */
 export const CAPABILITY_PRESET_DESCRIPTIONS = {
-  direct: "identity-owned and triggered task-selected targets; lifecycle startup targets excluded",
+  direct: "every identity-owned target plus triggered task-selected targets; lifecycle startup topics are excluded from task selection",
   none: "mandatory identity, triggered role-owned methods, and the preset-independent owner-choice advice target",
   standard: "lead/PM engine use only; direct consumers must refuse it",
 } as const;
@@ -223,6 +223,11 @@ export const PRESET_INDEPENDENT_CAPABILITIES = [
   { target: "mstar-solution-options", trigger: "owner-choice" },
 ] as const;
 
+/** Machine-readable form of `CAPABILITY_PRESET_DESCRIPTIONS`, applied by
+ * `selectCapabilityClosure`: the target set excluded from task selection,
+ * whether a `standard`-tagged row loads implicitly, and whether only
+ * role-owned targets survive the preset.
+ * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
 export const CAPABILITY_PRESET_RULES = {
   direct: {
     leadOnly: false,
@@ -244,6 +249,9 @@ export const CAPABILITY_PRESET_RULES = {
   },
 } as const;
 
+/** Observable request-kind facts for an unbound direct request: one token names
+ * the work kind, the role it binds and the capability facts it implies.
+ * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
 export const DIRECT_REQUEST_KINDS: Readonly<
   Record<string, { roleId: string; triggers: readonly string[] }>
 > = {
@@ -1577,7 +1585,10 @@ export function validateCapabilityAsset(
  * target under `references/`) stays selected while optional topic-skill
  * presets drop — except `PRESET_INDEPENDENT_CAPABILITIES`, whose
  * `owner-choice` advice target selects under every preset. Escalation-only
- * targets are handoff hints.
+ * targets are handoff hints. Identity-owned rows are never excluded by a
+ * preset, so the closure always carries the full identity the validator
+ * requires; the lead role's direct refusal belongs to the request binding and
+ * the bounded-unit runner, which refuse it before selection is used.
  * Selection validates declaration structure and the mandatory identity
  * declaration first; target existence and chapters are verified by
  * `validateClosure` / `runBoundedUnit` when the corpus roots are supplied. */
@@ -1663,7 +1674,9 @@ export function selectCapabilityClosure(
     }
     const rules = CAPABILITY_PRESET_RULES[presetDecision];
     const excludes: readonly string[] = rules.excludes;
-    if (excludes.includes(row.target)) continue;
+    // see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md — an
+    // identity-owned row is mandatory identity, never a preset-narrowed topic.
+    if (row.load_class !== "identity-owned" && excludes.includes(row.target)) continue;
     if (row.load_class === "task-selected") {
       const optionalTopic = !row.target.startsWith(ROLE_OWNED_PREFIX);
       if (skills !== undefined && optionalTopic && !skills.has(row.target)) continue;
