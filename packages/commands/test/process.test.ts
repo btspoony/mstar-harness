@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { getCommandDefinitions, spawnProcess } from "../src/index.js";
 import { failure } from "../src/families/process.js";
+import { getSddCommandDefinitions } from "../src/families/sdd.js";
 import { mutateExecutionWorkflow } from "@mstar-harness/engine/application";
 import { initializeStore, openStore } from "@mstar-harness/engine/kernel";
 import type { ExecutionSessionRef, ExecutionToken, StoreContext, WorkflowExecutionOperation } from "@mstar-harness/engine/kernel";
@@ -1058,6 +1059,7 @@ describe("process command family", () => {
       expect(spawned).toBe(false);
       expect(result).toMatchObject({ status: "refused", code: "resume.ambiguous-operation", exitCode: 1 });
       expect(result.message).toContain("one plan records one in-flight unit at a time");
+      expect(result.details?.recovery).toContain("mstar sdd checkpoint --context <path> --phase settled");
     } finally {
       restore();
     }
@@ -1092,6 +1094,112 @@ describe("process command family", () => {
         details: { stdout: "child-out", stderr: "child-err", signal: null, exitCode: 3 },
       });
       expect(result.message).toContain("behind the shared run origin");
+    } finally {
+      restore();
+    }
+  });
+
+  test("sdd exec publishes an undeclared task as the usage refusal its sibling verbs publish", async () => {
+    const { control, featureCwd, contextPath } = await sddExecFixture();
+    writeFileSync(path.join(control.cwd, ".mstar", "plans", "smoke.md"), "# Smoke\n\n## Task 1: unit\n\n## Task 2: unit\n");
+    let spawned = false;
+    control.effects.spawn = async () => {
+      spawned = true;
+      return { exitCode: 0, signal: null, stdout: "", stderr: "" };
+    };
+    const restore = inheritLeadOrigin();
+    try {
+      const result = await definition("sdd.exec").execute(
+        { context: contextPath, task: "5", operation: "op-exec-unknown", argv: [process.execPath, "-e", "process.exit(0)"] },
+        { ...control, cwd: featureCwd },
+      );
+      expect(spawned).toBe(false);
+      expect(result).toMatchObject({ status: "usage", code: "usage", exitCode: 2 });
+      expect(result.message).toContain("declared tasks (1, 2)");
+      expect(result.details?.recovery).toContain("mstar sdd exec --context <path> --task <declared-task> --operation <operation-id>");
+    } finally {
+      restore();
+    }
+  });
+
+  test("the same resume refusal carries one status, code and exit through sdd exec and sdd checkpoint", async () => {
+    const { control, featureCwd, contextPath } = await sddExecFixture();
+    writeFileSync(path.join(control.cwd, ".mstar", "plans", "smoke.md"), "# Smoke\n\n## Task 1: unit\n\n## Task 2: unit\n");
+    const checkpoint = getSddCommandDefinitions().find((candidate) => candidate.id === "sdd.checkpoint");
+    if (checkpoint === undefined) throw new Error("missing sdd.checkpoint");
+    const invocation = { ...control, cwd: featureCwd };
+    control.effects.spawn = async () => {
+      throw new Error("an undeclared task must refuse before any child starts");
+    };
+    const restore = inheritLeadOrigin();
+    try {
+      const exec = await definition("sdd.exec").execute({ context: contextPath, task: "5", operation: "op-parity", argv: [process.execPath, "-e", "process.exit(0)"] }, invocation);
+      const sibling = await checkpoint.execute({ context: contextPath, phase: "started", task: "5" }, invocation);
+      expect([exec.status, exec.code, exec.exitCode]).toEqual([sibling.status, sibling.code, sibling.exitCode]);
+      expect([exec.status, exec.code, exec.exitCode]).toEqual(["usage", "usage", 2]);
+    } finally {
+      restore();
+    }
+  });
+
+  test("sdd exec names the Task headings a plan must declare for a unit boundary", async () => {
+    const { control, featureCwd, contextPath } = await sddExecFixture();
+    const restore = inheritLeadOrigin();
+    try {
+      const result = await definition("sdd.exec").execute(
+        { context: contextPath, task: "1", operation: "op-exec-headings", argv: [process.execPath, "-e", "process.exit(0)"] },
+        { ...control, cwd: featureCwd },
+      );
+      expect(result).toMatchObject({ status: "refused", code: "resume.plan-unsupported", exitCode: 1 });
+      expect(result.details?.recovery).toContain("Task headings");
+    } finally {
+      restore();
+    }
+  });
+
+  test("sdd exec names the owning plan for a checkpoint that records another one", async () => {
+    const { control, featureCwd, contextPath } = await sddExecFixture();
+    const checkpointFile = path.join(control.cwd, ".mstar", "sdd", "smoke", "resume-checkpoint.json");
+    writeFileSync(path.join(control.cwd, ".mstar", "plans", "smoke.md"), "# Smoke\n\n## Task 1: unit\n");
+    mkdirSync(path.dirname(checkpointFile), { recursive: true });
+    writeFileSync(checkpointFile, JSON.stringify({
+      version: 1, planId: "another-plan", runId: LEAD_RUN_ORIGIN.runId, startedAt: LEAD_RUN_ORIGIN.startedAt,
+      position: 1, units: [], unfinished: [1], evidence: [], operation: null,
+    }));
+    const restore = inheritLeadOrigin();
+    try {
+      const result = await definition("sdd.exec").execute(
+        { context: contextPath, task: "1", operation: "op-exec-foreign", argv: [process.execPath, "-e", "process.exit(0)"] },
+        { ...control, cwd: featureCwd },
+      );
+      expect(result).toMatchObject({ status: "refused", code: "resume.plan-mismatch", exitCode: 1 });
+      expect(result.details?.recovery).toContain("mstar sdd resume --context <path-of-the-recorded-plan>");
+      expect(result.details?.recovery).not.toContain("--reset");
+    } finally {
+      restore();
+    }
+  });
+
+  test("sdd exec rebuilds an unreadable checkpoint through the reconciled reset", async () => {
+    const { control, featureCwd, contextPath } = await sddExecFixture();
+    const checkpointFile = path.join(control.cwd, ".mstar", "sdd", "smoke", "resume-checkpoint.json");
+    writeFileSync(path.join(control.cwd, ".mstar", "plans", "smoke.md"), "# Smoke\n\n## Task 1: unit\n");
+    mkdirSync(path.dirname(checkpointFile), { recursive: true });
+    writeFileSync(checkpointFile, "{ not json\n");
+    let spawned = false;
+    control.effects.spawn = async () => {
+      spawned = true;
+      return { exitCode: 0, signal: null, stdout: "", stderr: "" };
+    };
+    const restore = inheritLeadOrigin();
+    try {
+      const result = await definition("sdd.exec").execute(
+        { context: contextPath, task: "1", operation: "op-exec-corrupt", argv: [process.execPath, "-e", "process.exit(0)"] },
+        { ...control, cwd: featureCwd },
+      );
+      expect(spawned).toBe(false);
+      expect(result).toMatchObject({ status: "refused", code: "resume.corrupt", exitCode: 1 });
+      expect(result.details?.recovery).toContain("mstar sdd resume --context <path> --reset --reconciled");
     } finally {
       restore();
     }
