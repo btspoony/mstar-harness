@@ -1084,9 +1084,8 @@ export default function modelHandoff(pi: ExtensionAPI): void {
     const handoffTarget = refreshed.value.handoffTarget;
 
     if (!readiness.ready) {
-      // The checkpoint's typed §5 refinements are forwarded verbatim: they carry
-      // public ids, codes, canonical plan pointers and the next supported
-      // operation — never an envelope path, credential or session payload.
+      // Each shown refinement carries public ids, codes, canonical plan pointers and
+      // the next supported operation — never an envelope path, credential or session payload.
       // see docs/specs/tooling/tool-admission.md
       const refinedDetails = [...new Set(readiness.diagnostics.map((entry) => entry.detail))];
       const shownDetails = refinedDetails.slice(0, MAX_TEXT_DIAGNOSTICS);

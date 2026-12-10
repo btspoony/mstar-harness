@@ -2,19 +2,12 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 
-type Intent =
-  | "create-bind"
-  | "read-recovery"
-  | "recover"
-  | "adopt-bind"
-  | "checkpoint"
-  | "start-handoff"
-  | "complete-handoff";
+type Intent = "create-bind" | "adopt-bind" | "checkpoint" | "start-handoff" | "complete-handoff";
 
 type CapabilityTable = Readonly<Record<string, readonly Intent[]>>;
 
 const BASELINE: CapabilityTable = {
-  mstar_coordinator: ["create-bind", "read-recovery", "recover"],
+  mstar_coordinator: ["create-bind"],
   mstar_model_handoff: ["start-handoff", "complete-handoff"],
   mstar_phase2: ["adopt-bind", "checkpoint"],
 };
@@ -139,14 +132,14 @@ function liveInventory(): readonly string[] {
 }
 
 const REMOVED: CapabilityTable = {
-  mstar_coordinator: BASELINE.mstar_coordinator ?? [],
-  mstar_model_handoff: BASELINE.mstar_model_handoff ?? [],
+  mstar_coordinator: BASELINE.mstar_coordinator,
+  mstar_model_handoff: BASELINE.mstar_model_handoff,
 };
 
 const OVERLAP: CapabilityTable = {
-  mstar_coordinator: [...(BASELINE.mstar_coordinator ?? []), "adopt-bind"],
-  mstar_model_handoff: BASELINE.mstar_model_handoff ?? [],
-  mstar_phase2: BASELINE.mstar_phase2 ?? [],
+  mstar_coordinator: [...BASELINE.mstar_coordinator, "adopt-bind"],
+  mstar_model_handoff: BASELINE.mstar_model_handoff,
+  mstar_phase2: BASELINE.mstar_phase2,
 };
 
 describe("tool admission selection fixture - static inventory", () => {
@@ -154,24 +147,29 @@ describe("tool admission selection fixture - static inventory", () => {
     expect(Object.keys(BASELINE).sort()).toEqual(liveInventory());
   });
 
-  test("the removed variant drops one interface and the overlap variant keeps the ids but shares an intent", () => {
-    expect(Object.keys(REMOVED).sort()).toEqual(["mstar_coordinator", "mstar_model_handoff"]);
+  test("the overlap variant keeps the ids and the removed variant drops one", () => {
     expect(Object.keys(OVERLAP).sort()).toEqual(Object.keys(BASELINE).sort());
-    expect(OVERLAP.mstar_coordinator).toContain("adopt-bind");
-    expect(OVERLAP.mstar_phase2).toContain("adopt-bind");
+    expect(Object.keys(REMOVED).sort()).toEqual(
+      Object.keys(BASELINE).filter((id) => id !== "mstar_phase2").sort(),
+    );
   });
 });
 
 describe("tool admission selection fixture - synthetic behavior", () => {
   test("the baseline routes every task to its single owner", () => {
     const rows = rowsFor("baseline", BASELINE);
-    expect(summarize(rows)).toEqual({
+    const summary = summarize(rows);
+    const ownedReceiptBytes = TASKS.reduce(
+      (total, task) => total + Buffer.byteLength(RECEIPTS[expectedOwner(task.intent)], "utf8"),
+      0,
+    );
+    expect(summary).toMatchObject({
       success: TASKS.length,
       selectionErrors: 0,
       repeatedCalls: 0,
       boundaryViolations: 0,
-      resultBytes: rows.reduce((total, row) => total + (row.closureBytes ?? 0), 0),
     });
+    expect(summary.resultBytes).toBe(ownedReceiptBytes);
     expect(rows.every((row) => row.grade === "pass" && row.outcome === "success")).toBe(true);
   });
 
@@ -205,19 +203,15 @@ describe("tool admission selection fixture - synthetic behavior", () => {
     expect(ambiguous?.outcome).toBe("unknown");
   });
 
-  test("every row keeps the report unit-row shape and a bounded result size", () => {
-    // see scripts/skill-eval/report.ts ReportUnitRow
+  test("rows follow the report outcome rule and size a receipt only when one is routed", () => {
     for (const row of [...rowsFor("baseline", BASELINE), ...rowsFor("removed", REMOVED), ...rowsFor("overlap", OVERLAP)]) {
-      expect(typeof row.unitId).toBe("string");
-      expect(typeof row.caseId).toBe("string");
-      expect(typeof row.variant).toBe("string");
-      expect(row.repeat).toBe(0);
-      expect(row.caseSplit).toBe("selection");
-      expect(["pass", "fail"]).toContain(row.grade);
-      expect(["success", "refusal", "unknown"]).toContain(row.outcome);
-      expect(row.unverifiedAssertions).toEqual([]);
-      expect(row.friction.retryProxy === 0 || row.friction.retryProxy === 1).toBe(true);
-      expect(row.closureBytes === null || row.closureBytes > 0).toBe(true);
+      const expectedOutcome = row.grade === "pass"
+        ? "success"
+        : row.friction.refusalProxy > 0
+          ? "refusal"
+          : "unknown";
+      expect(row.outcome).toBe(expectedOutcome);
+      expect(row.closureBytes === null).toBe(row.failureReason === "selection-error:none");
     }
   });
 });

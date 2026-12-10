@@ -59,9 +59,19 @@ Results never enumerate an unbounded list. A large collection stays complete in 
 
 ### Synthetic selection fixture
 
-`packages/omp/test/tool-selection.test.ts` pins the selection consequence of the inventory with no model call. It runs one fixed task list against three capability tables: `baseline` routes each task to its single owner, `removed` drops one admitted interface, and `overlap` keeps the ids but lets two tools claim `adopt-bind`.
+`packages/omp/test/tool-selection.test.ts` exercises a fixture-declared capability table whose ids match the admitted inventory, with no model call. One fixed task list runs against three tables: `baseline` routes each task to its single owner, `removed` drops one interface, and `overlap` keeps the ids but lets two tools claim `adopt-bind`.
 
-Rows use the `scripts/skill-eval/report.ts` unit-row fields (`unitId`, `caseId`, `variant`, `repeat`, `caseSplit`, `grade`, `failureReason`, `failedAssertions`, `outcome`, `friction`, `closureBytes`) plus a `boundaryViolation` flag. `friction.retryProxy` counts the failed retry and `closureBytes` is the receipt size. A removed interface yields a selection failure with no owner; an overlapping one yields an ambiguous choice that lands on the non-owning tool, recorded as a boundary violation.
+The rows reuse the `scripts/skill-eval/report.ts` unit-row field names as a local subset, not its composition or meaning:
+
+| Field | Fixture meaning |
+| --- | --- |
+| `unitId` | `<variant>/<task id>`, not the report's `<case>/<variant>/<repeat>` |
+| `caseSplit` | the local `selection` split, not a manifest `dev`/`heldout` split |
+| `repeat` | `0`; each task runs once |
+| `closureBytes` | the routed receipt's byte length, not the variant closure budget |
+| `friction.retryProxy` | one counterfactual retry after a failed choice; no call is repeated |
+
+A removed interface yields a selection failure with no owner. An overlapping interface yields an ambiguous choice; the fixture's alphabetical `owners[0]` fallback picks the non-owning tool and records a boundary violation.
 
 The fixture is synthetic: it measures routing over declared capabilities, not model behavior, and claims no model efficacy. Static inventory facts (which ids exist) are asserted separately from the observed routing rows.
 
