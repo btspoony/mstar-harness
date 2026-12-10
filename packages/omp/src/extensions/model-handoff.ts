@@ -1092,7 +1092,7 @@ export default function modelHandoff(pi: ExtensionAPI): void {
       // does not send the author back for the second one on a retry.
       const refinedDetails = [...new Set(readiness.diagnostics.map((entry) => entry.detail))];
       const shownDetails = refinedDetails.slice(0, MAX_TEXT_DIAGNOSTICS);
-      const omittedDetails = refinedDetails.length - shownDetails.length;
+      const omittedDetails = readiness.diagnostics.length - shownDetails.length;
       const refined = shownDetails.length === 0
         ? ""
         : ` (${shownDetails.join(", ")}${omittedDetails === 0 ? "" : `; ${omittedDetails} more kept in details.diagnostics`})`;
@@ -1213,7 +1213,7 @@ export default function modelHandoff(pi: ExtensionAPI): void {
     name: TOOL_NAME,
     label: "Model handoff",
     description:
-      'Morning Star coordinator model handoff. Use `{operation:"start", workflowId}` once the PM direction is locked, and `{operation:"phase1-complete", workflowId, mainWorktreeBranch, reviews[], plans[]}` at the Phase 1 completion checkpoint. The host derives the ACTIVE DB coordinator authority: a leaf/task session, a coordinator bound elsewhere, or a disabled `modelHandoff` preference is refused, and no caller-supplied authority, identity, root or path is accepted. It switches only this coordinator session\'s model; no other session or workflow lifecycle is written. A refusal leaves the session model and any pending binding unchanged and carries its stable code in the result details. The result is one bounded receipt; every readiness diagnostic stays in `details.diagnostics` (the text shows the first few and names the rest), and the full plan row is readable with `mstar plan show --workflow <id> --plan <plan-id>`.',
+      'Morning Star coordinator model handoff. Use `{operation:"start", workflowId}` once the PM direction is locked, and `{operation:"phase1-complete", workflowId, mainWorktreeBranch, reviews[], plans[]}` at the Phase 1 completion checkpoint. The host derives the ACTIVE DB coordinator authority: a leaf/task session or a coordinator bound elsewhere is refused, a disabled `modelHandoff` preference returns an ok `preference-off` no-op that arms and switches nothing, and no caller-supplied authority, identity, root or path is accepted. It switches only this coordinator session\'s model; no other session or workflow lifecycle is written. A refusal leaves the session model and any pending binding unchanged and carries its stable code in the result details. The result is one bounded receipt; every readiness diagnostic stays in `details.diagnostics` (the text shows the first few and names the rest), and the full plan row is readable with `mstar plan show --workflow <id> --plan <plan-id>`.',
     parameters: z
       .object({
         operation: z.enum(["start", "phase1-complete"]),

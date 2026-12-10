@@ -53,9 +53,9 @@ The registration scan reads `pi.registerTool({ name: ... })` and resolves either
 
 ### Description and result contract
 
-Each specialized tool's registered description states the same facts as its record: the seat and operation that may call it, the host-derived authority and the caller fields it never accepts, the refusal semantics (a refusal changes nothing and carries its stable code in the result details), what the tool never writes, and its bounded result with the retrieval handle for anything it does not enumerate.
+Each specialized tool's registered description states its own contract: the seat and operation that may call it, the host-derived authority and the caller fields it never accepts, the refusal semantics (a refusal changes nothing and carries its stable code in the result details), what the tool never writes, and its bounded result with the retrieval handle for anything it does not enumerate. The record remains the admission evidence; a description states the model-facing subset and need not restate every protected control.
 
-Results never enumerate an unbounded list. A large collection stays complete in the machine-readable `details` field; the visible text shows at most five entries and names the number it withheld (`N more kept in details.diagnostics`). Retrieval handles are `mstar plan show --workflow <id> --plan <plan-id>` for plan rows, `mstar status validate` for ACTIVE lifecycles, and the host job tools for running jobs.
+Results never enumerate an unbounded list. A large collection stays complete in the machine-readable `details` field; the not-ready readiness text renders at most five distinct diagnostic details and names the withheld count (`N more kept in details.diagnostics`). Retrieval handles are `mstar plan show --workflow <id> --plan <plan-id>` for plan rows, `mstar status validate` for ACTIVE lifecycles, and the host job tools for running jobs.
 
 ### Consumer contract
 

@@ -400,6 +400,7 @@ type Harness = Readonly<{
   runCoordinatorTool: (params: ToolParams) => Promise<ToolResult>;
   /** The coordinator tool's own registered input schema. */
   validateCoordinator: (params: ToolParams) => { success: boolean; message?: string };
+  toolDescription: (name: string) => string | undefined;
   /** The tool definition invoked directly, bypassing schema validation (forgery probe). */
   runRawTool: (params: ToolParams) => Promise<ToolResult>;
   /** `safeParse` through the extension's own registered parameter schema. */
@@ -653,6 +654,7 @@ async function createHarness(options: {
       const parsed = coordinatorTool.definition.parameters.safeParse(params);
       return parsed.success ? { success: true } : { success: false, message: parsed.error?.message ?? "" };
     },
+    toolDescription: (name: string) => extension.tools.get(name)?.definition.description,
     runRawTool: async (params: ToolParams) =>
       (await registeredTool.definition.execute(
         "fixture-raw-call",
@@ -1348,6 +1350,14 @@ function executionOperationCount(repo: ControlRepo): number {
 }
 
 describe("native coordinator tool on the ACTIVE route", () => {
+  test("the coordinator description claims the creating bind, unlike phase2's adopting bind", async () => {
+    const repo = buildControlRepo("fixture-sibling-iteration", { legacySources: false });
+    const harness = await createHarness({ cwd: repo.main, sessionDir: scratchDir("unused-") });
+    const description = harness.toolDescription(COORDINATOR_TOOL_NAME) ?? "";
+    expect(description).toContain("binds this session under ACTIVE DB authority");
+    expect(description).not.toContain("already holds this workflow");
+  });
+
   test("the registered handler performs an ordinary minimal bind and keeps exactly one owner", async () => {
     const repo = buildControlRepo("fixture-sibling-iteration", { legacySources: false });
     const session = newSession(repo.main);

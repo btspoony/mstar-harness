@@ -103,6 +103,7 @@ describe("phase2 extension ACTIVE authority", () => {
     const { fixture, session } = await activeFixture();
     const host = phase2Host(fixture.root);
     expect(host.description).toContain("ACTIVE DB coordinator binding");
+    expect(host.description).toContain("already holds this workflow's ACTIVE DB coordinator binding");
     expect(host.description).not.toMatch(/pre-activation|envelope/i);
 
     const bound = await host.call({ operation: "bind", workflowId: WORKFLOW_ID });

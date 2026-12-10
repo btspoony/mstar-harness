@@ -9,7 +9,7 @@
       "protectedControls": [
         "host-derived native session id, cwd and control root; no caller-declared identity, root or credential path",
         "ACTIVE-DB CAS token and operation id resolve inside the engine; an identical bind retry is the recorded replay",
-        "recover replaces only the explicitly named prior holder and requires the operator attestation document",
+        "recover replaces only the explicitly named prior holder; the operator attestation document is optional and the engine generates it when omitted",
         "show-recovery returns no token, credential path or envelope data"
       ],
       "owner": "packages/omp/src/extensions/model-handoff.ts",
