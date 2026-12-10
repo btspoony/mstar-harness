@@ -739,12 +739,12 @@ function structuralViolations(declarations: readonly CapabilityDeclaration[]): V
         ),
       );
     }
-    if (row.load_class === "task-selected" && typeof row.trigger === "string" && !Object.hasOwn(CAPABILITY_TRIGGER_FACTS, row.trigger)) {
+    if (typeof row.trigger === "string" && !Object.hasOwn(CAPABILITY_TRIGGER_FACTS, row.trigger)) {
       violations.push(
         violation(
           "medium",
           "roles.capability.trigger.unknown",
-          `task-selected declaration "${row.target}" for "${row.role_id}" uses trigger "${row.trigger}" which is not a documented capability fact`,
+          `declaration for "${row.role_id}" uses trigger "${row.trigger}" which is not a documented capability fact`,
           `use one of: ${Object.keys(CAPABILITY_TRIGGER_FACTS).join(", ")}`,
         ),
       );
