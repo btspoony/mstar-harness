@@ -67,21 +67,30 @@ export type PhaseGateOptions = {
   deliveryHeadRef?: string;
   /** see skills/mstar-iteration/SKILL.md - Resolved PR base branch for Phase 4 (§3.5 exit item 6). */
   prBaseBranch?: string;
+  /**
+   * see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md -
+   * Caller-owned §3.1 entry findings the engine cannot derive (iteration layer
+   * publication). They join `entry`; `unverifiable` marks a set that proves
+   * nothing at all, so it blocks in every window rather than only under
+   * `phase-3-close`.
+   */
+  entryFindings?: { violations: readonly ValidationResult[]; unverifiable?: boolean };
 };
 
 /**
  * Result of the phase-transition gate evaluation. `entry`/`exit` are the
- * checkable subsets of the §3.1 / §3.5 checklists; `ok`/`violations` are the
- * gate verdict over the triggered transition:
- * - not all plans Done → `phase-2-execute` (keep executing; gate passes).
+ * checkable subsets of the §3.1 / §3.5 checklists; `transition` names the
+ * window and `ok`/`violations` are the decision inside it:
+ * - not all plans Done → `phase-2-execute` (keep executing). The window has
+ *   nothing to gate, so the gate passes (`ok: true`, no `violations`) — but
+ *   caller-owned `entryFindings` marked `unverifiable` prove nothing, so
+ *   they block here too (`ok: false`).
  * - all plans Done → `phase-3-close` (Phase 3 required; missing checklist
- *   items listed in `violations`).
+ *   items and caller-owned entry findings both listed in `violations`).
  *
  * `phase-3-close` is the transition from the moment every plan is Done.
- * `transition` names the window; `ok` is the gate's pass signal inside the
- * `phase-3-close` window — it becomes `true` only after the close write
- * (`status: completed` + `end_date`) already landed, and it is also `true`
- * under `phase-2-execute`, when the gate has nothing to check — so `ok` is a
+ * Inside that window `ok` becomes `true` only after the close write
+ * (`status: completed` + `end_date`) already landed — so `ok` is a
  * close-complete signal, never a precondition waited on before starting the
  * close work that produces it.
  *
@@ -431,8 +440,8 @@ function exitPrBaseCheck(compassDoc: CompassDoc, opts: PhaseGateOptions): Valida
  * `findingsCleanupGate(register, planId)` — the snapshot carries no
  * residuals (residual close is a project-register state change).
  *
- * Pure function — git probes (`prBaseBranch`) come from the
- * caller via `opts`.
+ * Pure function — git probes (`prBaseBranch`) and caller-owned entry findings
+ * come from the caller via `opts`.
  */
 export function evaluatePhaseGate(
   snapshotDoc: SnapshotDoc,
@@ -444,6 +453,8 @@ export function evaluatePhaseGate(
     ...entryPlansAllDone(snapshotDoc, registered),
     ...entryFrontmatterComplete(compassDoc),
   ];
+  const callerFindings = opts.entryFindings?.violations;
+  if (callerFindings !== undefined && callerFindings.length > 0) entryViolations.push(...callerFindings);
   const exitViolations: ValidationResult[] = [
     ...exitFrontmatterClosed(compassDoc),
     ...exitDeliveryHeadCheck(snapshotDoc, opts),
@@ -458,7 +469,9 @@ export function evaluatePhaseGate(
   const entry: GateResult = { ok: entryViolations.length === 0, violations: entryViolations };
   const exit: GateResult = { ok: exitViolations.length === 0, violations: exitViolations };
   const transition: PhaseTransition = allPlansDone ? "phase-3-close" : "phase-2-execute";
-  const gateBlocking = allPlansDone ? [...entryViolations, ...exitViolations] : [];
+  const gateBlocking = allPlansDone || opts.entryFindings?.unverifiable === true
+    ? [...entryViolations, ...exitViolations]
+    : [];
   return {
     transition,
     allPlansDone,

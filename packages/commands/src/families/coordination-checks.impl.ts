@@ -78,18 +78,11 @@ export async function executeCoordinationCheck(
     const compassPath = resolveCliPath(parsed.compass!, context.cwd);
     if (!existsSync(compassPath)) return refusalEnvelope({ command: id, status: "refused", code: "iteration.gate.compass-not-found", exitCode: 1, message: `compass file not found: ${compassPath}`, recovery: "The compass must exist at the reported path before mstar iteration gate --workflow <workflow-id> --compass <compass-path>." });
     const compassText = readFileSync(compassPath, "utf8");
-    const base = evaluatePhaseGate(snapshot, parseCompassFrontmatterText(compassText, compassPath), {
-      deliveryHeadRef: parsed.deliveryHead,
-      prBaseBranch: parsed.target,
-    });
-    // The layer-publication reminder joins this gate's checks rather than
-    // opening a second one, and only an iteration has layers: a standalone
-    // workflow's compass owes no `## PR stack` row. The reminder rides the
-    // entry checklist, so the phase-2 window reports it without blocking
-    // execution while the phase-3 window, whose verdict is entry+exit,
-    // refuses on it. The owed window is the store's `Done` rows, because a
-    // `Status` cell lagging behind the store would drop the last plan.
-    // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
+    // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md — the layer
+    // reminder joins this gate's entry findings rather than opening a second verdict, and only an
+    // iteration has layers: a standalone workflow's compass owes no `## PR stack` row. The owed
+    // window is the store's `Done` rows, because a `Status` cell lagging behind the store would
+    // drop the last plan.
     const storedDonePlanIds = snapshot.plans.flatMap((row) => {
       const storedId = typeof row.id === "string" ? row.id : row.plan_id;
       return row.status === "Done" && typeof storedId === "string" && storedId !== "" ? [storedId] : [];
@@ -97,20 +90,21 @@ export async function executeCoordinationCheck(
     const layerViolations = snapshot.type === "iteration"
       ? lintIterationCompass(compassText, { storedDonePlanIds }).violations
       : [];
-    const entryViolations = [...base.entry.violations, ...layerViolations];
-    const entry = { ...base.entry, ok: entryViolations.length === 0, violations: entryViolations };
-    // A `## Plans` header the rule cannot read verifies nothing at all, so
-    // it refuses in every window: a reminder is an obligation not yet met,
-    // while an unreadable table is an obligation that cannot be stated.
+    // A `## Plans` header the rule cannot read verifies nothing at all, so it refuses in every
+    // window: a reminder is an obligation not yet met, while an unreadable table is an obligation
+    // that cannot be stated.
     // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
     const unverifiable = layerViolations.some((item) => item.code === "lint.iteration.plans-header-missing");
-    const violations = base.allPlansDone || unverifiable ? [...entryViolations, ...base.exit.violations] : [];
-    const gate = { ...base, entry, violations, ok: violations.length === 0 };
-    // The layer finding is the more actionable refusal: a plan-level entry
-    // code says one plan is unfinished, while a missing row or an unreadable
-    // `## Plans` header says the layer record itself is unpaid or unreadable.
+    const gate = evaluatePhaseGate(snapshot, parseCompassFrontmatterText(compassText, compassPath), {
+      deliveryHeadRef: parsed.deliveryHead,
+      prBaseBranch: parsed.target,
+      entryFindings: { violations: layerViolations, unverifiable },
+    });
+    // The layer finding is the more actionable refusal: a plan-level entry code says one plan is
+    // unfinished, while a missing row or an unreadable `## Plans` header says the layer record
+    // itself is unpaid or unreadable.
     // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
-    const layerCode = layerViolations.find((item) => violations.includes(item))?.code;
+    const layerCode = layerViolations.find((item) => gate.violations.includes(item))?.code;
     return gate.ok
       ? ok(id, { transition: gate.transition, entry: gate.entry, exit: gate.exit })
       : refusalEnvelope({ command: id, status: "refused", code: layerCode ?? gate.violations[0]?.code ?? "iteration.gate.blocked", exitCode: 1, message: "iteration phase gate is blocked", details: { gate }, recovery: "Resolve the reported phase blockers, then run mstar status validate and mstar iteration gate --workflow <workflow-id> --compass <compass-path>." });

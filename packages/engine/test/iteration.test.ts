@@ -335,6 +335,48 @@ describe("evaluatePhaseGate — phase transitions on workflow snapshot input (ms
     expect(standalone.exit.violations.some((v) => v.code.startsWith("EXIT_DELIVERY_HEAD"))).toBe(false);
   });
 
+  test("caller-owned entry findings join `entry` and stay non-blocking while a plan is unfinished", () => {
+    const finding = { ok: false as const, severity: "medium" as const, code: "lint.iteration.pr-stack-missing-row", message: "no row" };
+    const result = evaluatePhaseGate(snapshotDoc({ "plan-a": "Done", "plan-b": "InProgress" }), compass(), {
+      entryFindings: { violations: [finding] },
+    });
+    expect(result.transition).toBe("phase-2-execute");
+    expect(result.entry.violations.some((v) => v.code === finding.code)).toBe(true);
+    expect(result.entry.ok).toBe(false);
+    expect(result.violations).toEqual([]);
+    expect(result.ok).toBe(true);
+  });
+
+  test("caller-owned entry findings block the phase-3 window through the engine verdict", () => {
+    const finding = { ok: false as const, severity: "medium" as const, code: "lint.iteration.pr-stack-missing-row", message: "no row" };
+    const doc = { ...snapshotDoc({ "plan-a": "Done", "plan-b": "Done" }), delivery: { head_ref: "iteration-stack/wf-1/s2" } };
+    const closed = compass({ status: "completed", end_date: "2026-08-10" });
+    const probes = { deliveryHeadRef: "iteration-stack/wf-1/s2", prBaseBranch: "main" };
+    expect(evaluatePhaseGate(doc, closed, probes).ok).toBe(true);
+    const result = evaluatePhaseGate(doc, closed, { ...probes, entryFindings: { violations: [finding] } });
+    expect(result.transition).toBe("phase-3-close");
+    expect(result.entry.ok).toBe(false);
+    expect(result.exit.ok).toBe(true);
+    expect(result.violations.map((v) => v.code)).toEqual([finding.code]);
+    expect(result.ok).toBe(false);
+  });
+
+  test("unverifiable caller-owned entry findings block in every window", () => {
+    const finding = { ok: false as const, severity: "medium" as const, code: "lint.iteration.plans-header-missing", message: "no Status column" };
+    const result = evaluatePhaseGate(snapshotDoc({ "plan-a": "InProgress", "plan-b": "InProgress" }), compass(), {
+      entryFindings: { violations: [finding], unverifiable: true },
+    });
+    expect(result.transition).toBe("phase-2-execute");
+    expect(result.violations.some((v) => v.code === finding.code)).toBe(true);
+    expect(result.ok).toBe(false);
+  });
+
+  test("no caller-owned entry findings keeps the gate verdict unchanged", () => {
+    const without = evaluatePhaseGate(snapshotDoc({ "plan-a": "Done", "plan-b": "Done" }), compass());
+    const empty = evaluatePhaseGate(snapshotDoc({ "plan-a": "Done", "plan-b": "Done" }), compass(), { entryFindings: { violations: [] } });
+    expect(empty).toEqual(without);
+  });
+
   test("compass frontmatter + status shape fixtures → phase-2-execute (registered slice plans not Done)", () => {
     const compassFixture = readJson(join(import.meta.dir, "fixtures", "compass.real-frontmatter.json"));
     const statusFixture = readJson(REAL_STATUS_PATH);

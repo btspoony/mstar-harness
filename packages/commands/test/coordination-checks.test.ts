@@ -559,6 +559,26 @@ plans:
     }
   });
 
+  test("a standalone workflow reads no layer findings, so an unreadable Plans table still passes phase 2", async () => {
+    const cwd = tempRoot();
+    const { harness, planId } = await activeWorkflow(cwd, "wf-no-layers", false, undefined, "plan");
+    const compass = path.join(cwd, "delivery-compass.md");
+    layerCompass(compass, {
+      frontmatterPlans: [planId],
+      tablePlans: [[planId, "InProgress"]],
+      stack: null,
+    });
+    writeFileSync(compass, readFileSync(compass, "utf8").replace("| plan_id | Name | Status | Notes |", "| plan_id | Name | State | Notes |"));
+    const result = await definition("iteration.gate").execute(
+      { workflow: "wf-no-layers", compass, harness } as never,
+      context(cwd),
+    );
+    expect(result).toMatchObject({ status: "ok", data: { transition: "phase-2-execute" } });
+    if (result.status === "ok") {
+      expect(result.data.entry.violations.some((item) => item.code.startsWith("lint."))).toBe(false);
+    }
+  });
+
   test("a complete PR stack passes the phase-3 window", async () => {
     const cwd = tempRoot();
     const { harness, storeContext, planId } = await activeWorkflow(cwd, "wf-layers-complete", true, undefined, "iteration");
