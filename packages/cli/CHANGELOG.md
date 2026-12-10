@@ -6,6 +6,18 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [5.6.0] - 2026-12-10
+
+### Fixed
+
+- `bun run --cwd packages/cli build` now rebuilds `@mstar-harness/engine` declarations before compiling commands, so a stale ignored engine build no longer fails as missing-export type errors.
+- Dropped the now-duplicate engine build from the package's `test` script; its build step already owns that prerequisite.
+- **`--input -` refuses bytes it cannot read verbatim.** A stdin payload that is not valid UTF-8 refuses `command.stdin-invalid-utf8`, and one that begins with a UTF-8 byte-order mark refuses `command.stdin-bom`, instead of being decoded with replacement characters or with the mark silently dropped; manifest files refuse both the same way before anything is admitted.
+
+- Version alignment with harness **5.6.0**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **5.6.0**.
+
 ## [5.5.0] - 2026-12-08
 
 ### Breaking

@@ -6,6 +6,18 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [5.6.0] - 2026-12-10
+
+### Changed
+
+- **dsh 0.2.3-alpha.4 upgrade**: moved the host plugin's peer train from `0.2.2-rc.5` to `0.2.3-alpha.4` (cordis `~4.2.0-alpha.3`, schemastery `^3.20.0-alpha.3`); renamed the mounted executor row to `@deepseek-ai/dsh-tool-registry-native` (`setRoot`), mounted `@deepseek-ai/dsh-session-projection` ahead of `system-prompt` (now `inject = ['sessionProjections']`), and adapted the real-composition harness to the type-only session split (`readonlyView` fakes) and the alpha.4 client `/client` bundle chunks.
+- **dsh-llm-fallbacks 0.9.0-alpha.1**: bumped the devDependency and the CLI's `dshLlmFallbacks` pin from `0.8.11`; its peers match the alpha.4 train (cordis `^4.2.0-alpha.3`, `@deepseek-ai/dsh-*` `^0.2.3-alpha.4`, schemastery `^3.20.0-alpha.3`, react `^19.3.1`), and `resolveRootContext` no longer reads a bare `ctx.root`, so the fallbacks composition no longer fails `cannot get property "root" without inject`.
+- **Adopted the host's native Linear connector**: dropped the mstar-owned `linear-mcp` row and the `MSTAR_LINEAR_TOKEN` operator path from the profile bundle and the issue-mirror guidance. The mirror now runs through `@deepseek-ai/dsh-linear` (install/enable it, then Connect Linear on the Plugins page), loads tools through `mcp__linear__load_tools` when the connector is on-demand, and refuses by name with that recovery when the connector is absent or disabled.
+
+- Version alignment with harness **5.6.0**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **5.6.0**.
+
 ## [5.5.0] - 2026-12-08
 
 ### Changed

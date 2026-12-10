@@ -6,6 +6,17 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [5.6.0] - 2026-12-10
+
+### Changed
+
+- Raised the omp host baseline to @oh-my-pi/pi-coding-agent **19.4.10** in the root and @mstar-harness/omp devDependencies, and moved the optional omp peer to ^19.4.10 so the packaged-plugin smoke test validates against the host range the package declares. bun.lock re-resolves the @oh-my-pi/* stack to 19.4.10. No adapter change was required. 19.4.10 lists coding-agent breaking changes around the Bash `async` flag, `bash.reapBackground`, and conversation-scoped extension widgets; this package does not use them. dsh-llm-fallbacks stays 0.9.0-alpha.1 in both hand-written literals already on main; npm's stable latest remains 0.8.11, and this bump does not downgrade that prerelease pin.
+- Raised the omp host baseline to @oh-my-pi/pi-coding-agent **19.4.9** in the root and @mstar-harness/omp devDependencies, and moved the optional omp peer to ^19.4.9 so the packaged-plugin smoke test validates against the host range the package declares. bun.lock re-resolves the @oh-my-pi/* stack to 19.4.9. No adapter change was required. 19.4.9 removes the `encourageEdits` setting; this package does not use it. dsh-llm-fallbacks stays 0.8.11, matching npm latest.
+
+- Version alignment with harness **5.6.0**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **5.6.0**.
+
 ## [5.5.0] - 2026-12-08
 
 ### Changed

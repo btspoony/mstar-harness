@@ -6,6 +6,75 @@
 
 ## [Unreleased]
 
+## [5.6.0] - 2026-12-10
+
+### Added
+
+- 为 `/amazing-audit` 增加 `prompt` 与 `harness` 范围，用于审计目标模型适配：共享假设、来源、组件分类、保留/测量动作、建议改动和验证交接。新增条件性 PR `model-fit` lens，以及审计 finding 报告中可选、经过凭证脱敏的 `proposedDiff` 字段。审计仍为只读，不调用模型。
+- 新增**对象优先的 Agent 命令面**提案，以输入、过程、验收作为命令准入标准；Execution 簿记自动化，Issue、Milestone、Project 与 Collaboration 数据生命周期命令继续对模型可见。
+- 补充逐命令处置与迁移契约，覆盖注册、进度、完成、审查提交、合并检查和协作恢复。
+- 新增独立 **`orche`** 入口（`/orche`，Mode `direct · coordination`）：解析宿主自带通道，定位单个目标 Agent，发送一条有界消息并回报答复——`sent` / `delivered` / `answered` / `blocked` 状态仅在宿主自身响应或可观测状态支持的范围内声明，超时先检查再重试，目标输出视为不可信数据，编排记忆不作为发送许可或项目事实。该卡片是逻辑指引：精确机制与可观测性由当前宿主的实时工具决定，不假设统一 carrier 或回执格式。
+- 提供三份宿主通道参考——`omp`（`agent://`）、`herdr-core`（`hc`）、`dsh`（`send_message` / Agent Teams）——精确机制交由各自 carrier，并附具名「缺少通道」拒绝与恢复路径。只安装该包的项目即可解析卡片与其参考页，无需 CLI、引擎或仓库语料。
+- 新增两份合并后的 ADR，以证据驱动 harness 精简。zero-ceremony intent kernel 覆盖完成物级审查、按上下文边界委派、可见且可恢复的资源限制，以及通用能力工具；另一份 ADR 规定按模型实测采纳改动。这些记录用于指导后续实现，不改变运行时行为，也不声称已获得实测收益。
+- 新增**如实的运行资源上限与可恢复运行**：lead 与子 run 共享一个 run origin，`capped` / `timed_out` / `interrupted` 与已完成、质量失败明确区分，每个强制 limit 说明其 owner、purpose、测量来源与恢复方式，恢复 checkpoint 记录已验证单元，resume 跳过这些单元而不盲目重放未结算的 operation。
+- 新增 `mstar run origin`、`mstar sdd checkpoint`、`mstar sdd resume`；`dispatch validate` 报告约束该 Assignment 的 limit。
+- **恢复边界守住已有证据**：ledger 存在但不可读时，resume、checkpoint 与成对启动都以同一 `resume.ledger-unreadable` 阻断，并指明恢复可读后重试的 `progress.md`；settled 保留该 attempt 启动时的 run origin，只有记录过的 started 才能 settle，`review mode: none` 行需 `--task-review none` 才算验证（成对启动同样如此），缺少非空 `review:` 指针的 `review clean` 行保持未完成，每个计划同一时间只有一个 in-flight unit，陈旧转换锁由单一独占 claim 回收。
+- `mstar sdd exec --task <n> --operation <id>` 在 spawn 前记录 unit attempt、正常退出后 settle，被取消或被信号终止的启动因此留下待核对的 operation；未给出该对时结果声明不可恢复。`dispatch validate` 拒绝宽于 12 次文件打开或 10 分钟的 review `budget`，并把被拒绝的声明投影为未声明；run 时钟落后于共享 origin 时以具名 `sdd.exec.run-clock-invalid` 保留子进程自身结果。
+- 新增四份角色启动简化提案 ADR：Direct 角色能力包、一行宿主 Agent 绑定、独立三方案建议契约，以及 `orche` 纯沟通入口。
+- 为 `skill-eval` 引入**模型标定消融契约**：声明式 `EvaluationProfile`（观测模型/宿主、effort 与请求设置、用量口径、resume 与工具加载能力）与单 finding `AblationSpec`（源失败、固定基线提交、完成判据、回滚、held-out 边界、复评负责人），cohort 必须包含长任务、当前硬失败，以及每个被移除检查对应的失败哨兵。
+- `prepare` 接受该文档并校验（语料成员、语料定义 held-out 时要求与之一致），将其基线 pin、模型与用量口径与 prepare 配置记录的对应事实对齐（矛盾时以具名恢复方式拒绝），写入 `manifest.json`，仅在存在时纳入 `configHash`，既有 manifest 仍可校验。
+- 报告按 unit id 发布 protected-risk **非通过** unit（`fail`、`unverified`、`infrastructure_error` 与 `pending` 均计入，只有被证明的 pass 才算清除保护）、cap 结果、包含用量口径/resume/工具加载的声明 finding，以及子代理成本限制：用量事件不含父子归属，子成本保持 `null` 而不推断。
+- `compareRunDirectories` 拒绝把两个 finding 或两个 profile（模型、宿主、effort、请求设置、用量口径、resume、工具加载）当作同一实验，为每个指标标注 static/observed，拒绝 denominator 缺少 `pendingUnits` 或 unit 行缺少 `caseId`、`caseSplit`、正整数 `repeat` 的报告，抽样披露基于完整记录的重复次数，用结果形状区分 refusal 与身份不匹配，并拒绝 mixed 或 divergent 的 held-out 边界。
+- 在 testing ADR 记录采纳/回滚流程与模型/宿主复评触发条件；在真实模型证据出现前保持 proposed。
+- 新增**专用工具准入门禁**：`scripts/tool-admission.manifest.json` 记录每个宿主注册工具的通用原语、理由、受控面、持有者和证据，`lint:tool-admission` 将每条记录与实际的 `pi.registerTool` 注册逐一对齐。
+- 契约与拒绝码见 `docs/specs/tooling/tool-admission.md`；该门禁与 ASCII lint 一起在 CI 运行，拒绝未记录的专用工具、缺少理由的记录、重复主接口却无区分说明的记录，以及未记录受控面的 `boundary`/`protocol` 工具。
+- 扫描用 TypeScript 编译器 API 发现每个真实的 `registerTool` 调用，并要求 `name` 是写在注册处的内联字符串字面量：常量、导入、类型断言、模板字面量、可变绑定或任何其他表达式中的名称都会被拒绝且不贡献 ID，而不是被间接解析；注释、字符串、正则或模板文本中的 `registerTool(` 不算注册，变量描述符或 `name` 不在首位的注册被拒绝，`pi` 上除内联字符串键 `pi["registerTool"]` 之外的 element access 调用同样被拒绝，其他对象上的 element access 不算注册，记录的 `owner` 与 `evidence` 路径必须是仓库内的普通文件。修复方式：在注册处内联稳定的工具 ID。
+- 新增准入工具的**选择证据 fixture**：`packages/omp/test/tool-selection.test.ts` 断言固定任务集的每个意图在清单的 `routingIntents` 中恰有一个所属记录，且 fixture 回执集合与准入清单完全一致；直接读取随仓清单，不维护第二份路由表。
+- 该 fixture 确定性、不调用模型且为静态断言：证明声明的能力面完整且无歧义，不声称模型有效性或实际路由行为。
+
+### Changed
+
+- **评审波次由选择决定，不再恒定三席**：plan QC 评审整合交付物，席位由本轮声明选出 —— 默认一个，每个已声明的具名风险追加对应镜头席位，完整三席仅是带 `--tri "<owner>: <reason>"` 的显式 override。选择器位于 `review-selection.ts`，`executionModeToN` 投影其结果。
+- **task 级 review 是按需选出的，不再恒常存在**：声明的 handoff 或受保护风险才会追加，且只有被选中的 review 才有 `task-N-review.md`；`progress.md` 的 complete 行本身即标记已验证单元。
+- **委派决定记录理由**：每个单元记录其留在 lead 还是交给 child、原因为何；可写单元若本席位无权直接写入则直接拒绝，而不是静默保留或转交。
+- **`mstar review seats` 输出选择结果**：`sdd` 必须声明 `--risks`（含 `none`），新增 `--handoffs` 与 `--tri`，响应增加 `seats`、`lenses`、`taskReview`、`taskReviewReasons` 与 `policyOverride`。
+- **证据范围**：场景 fixture 只统计 review 与 sub-agent 调用次数；token 用量、重复读取与延迟在没有真实模型运行时保持未测量，因此不主张 token 节省。
+- 将 omp 宿主基线升至 @oh-my-pi/pi-coding-agent **19.4.10**（根与 @mstar-harness/omp 开发依赖），并把可选 omp peer 升至 ^19.4.10，使打包插件冒烟测试校验的宿主版本范围与包声明一致。bun.lock 将 @oh-my-pi/* 栈重新解析到 19.4.10。无需适配层改动。19.4.10 的 coding-agent 破坏性变更涉及 Bash `async`、`bash.reapBackground` 以及按会话作用域的 extension widget，本包未使用。dsh-llm-fallbacks 两处手写字面量保持 main 上已有的 0.9.0-alpha.1；npm 稳定版 latest 仍是 0.8.11，本次不把该预发布 pin 降级。
+- 将 omp 宿主基线升至 @oh-my-pi/pi-coding-agent **19.4.9**（根与 @mstar-harness/omp 开发依赖），并把可选 omp peer 升至 ^19.4.9，使打包插件冒烟测试校验的宿主版本范围与包声明一致。bun.lock 将 @oh-my-pi/* 栈重新解析到 19.4.9。无需适配层改动。19.4.9 移除了 `encourageEdits` 设置，本包未使用。dsh-llm-fallbacks 保持 0.8.11，与 npm latest 一致。
+- **宿主角色壳改为单行直连绑定。** root `agents/`、Codex 与 Antigravity 的每个叶子壳都缩减为 `Use the drt skill and act as <role-id>.` 加宿主元数据；移除 Boot 链、角色 reference 路径、宿主探测、完成模板与重复 NEVER 规则，同时保留角色 id 与其他权限/工具配置。评审/QC 壳另获一条窄的 `"mstar roles direct*": allow` bash 规则，仅用于 Assignment 选择器，不授予仓库写权限。OpenCode primary `drt` overlay 仅保留 direct-entry 身份与宿主权限配置，指令为 `Use the drt skill.`，其 View 由请求提供。
+- **派发评审席位保留其被指派的方法。** `drt` loader 合同现区分 PM Assignment 与 direct 请求：显式 Assignment 绑定在 direct preset 下选择 L2 SDD 评审或 L3 QC 方法；direct 仍是默认，显式身份仍优先，生命周期/Done/交付权限不进入该单元。
+- **生成宿主资产改为语义校验。** 壳校验从 canonical inventory 派生角色 id，并在 omp、dsh、OpenCode bundle 上验证角色 id、绑定、mode 与权限的 canonical-to-generated 一致性。
+- **角色启动改为加载经过校验的 capability pack，而不再是一条无条件链条。** 每个 shipped role 以可观测触发器声明身份与任务能力；`drt` 先解析角色绑定（显式优先，其次请求事实），选择精确闭包，并拒绝未声明、仅升级、错标或扩权加载。direct 单元不再启动加载 lifecycle core、role hub、host 与 dispatch 引用。
+- `mstar roles direct` 向脚本暴露同一解析：角色或 request kind、能力事实、mode、intent、preset 与语料根，返回已加载条目、升级提示与可操作拒绝。共享 leaf 拆为始终加载的不变量与按动作选择的可选契约；`none` 保留 role-owned 方法并丢弃可选 topic 预设。命名 Assignment 技能列表自行决定选择，因此显式 `--skill-presets` 一律拒绝而非视为一致；`Task category: audit` 保持只读，可写执行模式与之矛盾时拒绝派发而非派发写入。
+- direct 命令入口明确单席位权限：只读评审返回 findings 而非发布，清理与 governance 保留证据并交接 capture，已安装语料解析覆盖文档化的宿主布局。
+- **面向 owner 的方案建议有了独立归属。** 三档方案契约——A/B/C 三档及其 includes/excludes/impact/risks/effort、与 owner 已记录选择分开的推荐行、已决方向复用、实质重开与诚实收敛——从 `mstar-phase-gates` 迁入新的 `mstar-solution-options` skill。任何角色在给出建议时单独加载它，无需生命周期专题、plan 行或 store；在没有决策文档的对话中做出的选择，在该对话内记录并复用。若问题只有一档有意义的方案，则陈述真实边界、给出该变更的五项字段与推荐后即止——不虚构比较，推荐也不构成授权。phase gates 只保留一个指针。
+- 已实施的“三档方案”ADR 改为指向新的独立归属，core 专题索引登记该 skill，退役的 phase-gate 参考文件已删除。
+- **有界 readiness 文本**：`mstar_model_handoff` 的 not-ready 结果最多呈现五条不同的 readiness 明细，并标明未展示数量；完整列表保留在 `details.mstarModelHandoff.diagnostics`。
+- **工具描述对齐**：`mstar_coordinator`、`mstar_model_handoff` 与 `mstar_phase2` 明确适用场景、宿主派生权限、拒绝语义、排除项与检索句柄；关闭 `modelHandoff` 时按实际的 `preference-off` 成功 no-op 描述。
+
+### Fixed
+
+- **预设不再丢弃强制身份。** `selectCapabilityClosure` 无论预设如何都保留全部 identity-owned 行：direct 的启动排除只收窄 task-selected 主题，因此 lead 角色的 direct 选择返回其自身校验器接受的闭包，而不再缺少 `mstar-harness-core`。
+- **可写模式与选择读取同一组事实。** `mstar roles direct --mode writable` 现在只为 `selectCapabilityClosure` 与 `runBoundedUnit` 各派生一次 `repo-write` 能力事实：显式可写单元即使没有 `--trigger repo-write` 也会加载 `mstar-branch-worktree` 并正常退出，而不再因闭包不完整被拒绝。结构化 `--assignment` 路径共用这一次派生，两条路径都不修改调用方请求。
+- **Codex 按选中闭包判定检出语料。** `mstar roles direct --host codex` 只有在检出 `skills/` 中选中闭包的每个目标都是可读普通文件时才服务该检出——包括每个角色自有引用（共享 leaf 与 checklist）以及每个选中主题自己的 `SKILL.md`——因此残缺检出不再遮蔽有效的 `~/.mstar/harness/skills`；其他命名宿主采用同样的选中目标资格判定，未命名解析仍要求完整语料。只有选中目标缺失、不可读或不是普通文件时，无法服务该选择的检出才回退到安装副本；目标可读但缺少声明的章节时，选中的语料保持权威，由 `runBoundedUnit` 拒绝 `roles.closure.chapter.missing` 而不切换。显式指定的语料会拒绝而不再重试；响应以 `host:codex:checkout` 或 `host:codex:installed` 标明实际服务的语料，未固定的 MCP 调用仍必须指名语料。
+- **宿主 shell 一致性比较绑定语义而非字节。** 单行 shell 测试套件比较解析后的 metadata、按声明顺序比较的 permission 规则（last-match-wins 使顺序具有语义）、directive，以及完整的 lead 身份 / 引用 / 参数 / 启动加载顺序投影：普通 YAML 键序调换或无害的散文换行可以通过，真正的绑定漂移——mode 改变或 `*: deny` 被移到选择器 allow 之后——会报告镜像、角色与两侧内容。每个 OpenCode 面都与自身包的 overlay 比较，而不再与另一宿主的 overlay 比较。
+- 修复**local / mirror 协作模式在 origin 不可达时以 `remote.selector-unavailable` 拒绝写入**的问题：既未观测过 selector、也未记录 remote binding 的仓库现沿用其声明的本地权威，`plan complete` 等协作写入恢复正常提交；`remote` 模式仍然失败关闭，已观测 selector 或已记录 remote binding 的仓库在查找不可用或 ref 已被删除时仍会拒绝。
+- 无法证明 selector 时的拒绝文案改为说明适用于所有模式的规则，并给出受支持的恢复步骤。
+- **命名宿主按选中闭包判定检出语料。** `mstar roles direct --host omp|opencode|dsh|codex` 只有在检出 `skills/` 中每个选中目标都是可读普通文件时才优先服务该检出。只有选中目标缺失、不可读或不是普通文件时，才允许回退到通过同一检查的安装副本；目标可读但缺少声明的章节时仍直接拒绝。Codex 的安装副本为 `~/.mstar/harness/skills`，`cursor`、`agy`、`qoder` 仍只解析自身安装，显式 `--roles-dir` / `--skills-dir` 依旧优先于 `--host` 且不重试。
+- **角色能力 trigger 恢复 fail closed**：声明校验中任何存在的 `trigger` 若不在 `CAPABILITY_TRIGGER_FACTS` 内，即以 `roles.capability.trigger.unknown` 拒绝；`selectCapabilityClosure` 对未知的调用方 trigger 同样拒绝，不再静默选空。canonical 角色包保持零违规。
+- **`/amazing-pr-review` 只声明 direct 单席产出**：`quick` 是 direct 入口实际执行的档位，`default`/`deep` 的独立裁决与 GitHub review 发布仍归 lead 流水线。PR review 流水线与档位引言同步说明该边界；direct 报告保留 `type` / `generated_at` / `head` / `base` 最小 frontmatter，使后续 re-review 能定位该报告并复检其 findings。该 provenance 不能替代已结算的 lead tally 或独立席位覆盖，因此在没有另行证明旧 diff 的 lead 覆盖时，lead re-review 会完整扫描目标 diff。
+- **`mstar sdd exec` 发布与同级 SDD 动词一致的拒绝形态**：属于输入错误的 resume 原因（`resume.unknown-task`、`resume.missing-operation` / `missing-task`、`resume.operation-mismatch`、`resume.invalid-boundary`）以退出码 2 的 `usage` 状态返回（与 `sdd checkpoint`、`sdd resume` 相同），不再返回 `refused`。
+- **每个 resume 原因各自给出可执行修复**：计划已声明的任务、拥有该 checkpoint 的计划、进行中操作的 settle 后重建路径、不可读 checkpoint 的 `--reset --reconciled` 重建、或记录过的 task/operation 组合，替代大多数原因无法使用的统一 settle 操作文案。
+
+### Security
+
+- **公开视觉证据只认已发布媒体。** PR 正文或评论中作为视觉证据呈现的引用——场景锚点或任意模式的通用 before/after 截图——必须解析到上传到该 PR 的媒体或 owner 批准的公开可访问托管副本，并由 read-back 打开确认是审阅者可访问的真实媒体。同一 PR 内的评论 permalink 用作伴随导航时保持为文字：只要该文字可读、已脱敏且不含本地路径即可通过，永不要求它持有媒体；而纯文字评论不能充当场景的证据锚点。本地 artifact 路径（正文文字、链接目标或图片源）在每一处公开面（含伴随评论）都被拒绝，只保留在 Phase 1 采集记录中。提供截图不新增任何采集任务，超大媒体、缺少上传能力与托管副本的既有恢复路径不变。
+- 更新 `mstar-phase-gates`（前端验证模式）与 `mstar-roles/references/project-manager/pr-description.md`。
+
+### 版本对齐
+
+- 提升 monorepo 根、`@mstar-harness/opencode`、`@mstar-harness/opencode-v2`、`@mstar-harness/cli`、`@mstar-harness/engine`、`@mstar-harness/dsh`、Cursor/Codex/Kimi/ZCode/omp/Claude/StepCode 插件清单、便携式 Agent Plugins 清单及三份 marketplace 清单：**→ 5.6.0**。
+
 ## [5.5.0] - 2026-12-08
 
 ### Breaking
