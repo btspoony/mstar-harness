@@ -767,6 +767,16 @@ describe("resolveRoleBinding", () => {
     expect(result.refusal.code).toBe("roles.binding.malformed");
   });
 
+  test("a non-string explicit binding refuses instead of throwing", () => {
+    for (const value of [42, { role: "architect" }] as unknown as string[]) {
+      const result = resolveRoleBinding(value);
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.refusal.code).toBe("roles.binding.malformed");
+      expect(result.refusal.fix).toContain(ROLE_IDS[0]);
+    }
+  });
+
   test("multiple or unknown named identities refuse instead of choosing the first", () => {
     const ambiguous = resolveRoleBinding(undefined, { namedRoleIds: ["code-reviewer", "frontend-dev"] });
     expect(ambiguous.ok).toBe(false);
