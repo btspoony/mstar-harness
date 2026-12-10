@@ -316,10 +316,10 @@ describe("validation command family", () => {
     const assignment = path.join(cwd, "assignment.md");
     writeFileSync(assignment, "**Execution mode**: sdd\n");
     const result = await definition("review.seats").execute(
-      { assignmentFile: assignment, mode: "sdd", reviewers: ["qc-specialist", "fullstack-dev", "qc-specialist-3"] },
+      { assignmentFile: assignment, mode: "sdd", risks: [], reviewers: ["qc-specialist", "fullstack-dev", "qc-specialist-3"] },
       context(cwd),
     );
-    expect(result).toMatchObject({ status: "refused", code: "dispatch.tri-identity.invalid" });
+    expect(result).toMatchObject({ status: "refused", code: "dispatch.seat-selection.mismatch" });
   });
 
   test("QC alignment refuses unequal Assignment metadata", async () => {
