@@ -8,7 +8,7 @@ For **sticky** continuation (task 2+), use **`implementer-continuation-prompt.md
 Dispatch:
   Role: <execute_as role-id>          # omp agent / Cursor subagent_type / OpenCode subagent → mstar-host C5
   Name: <CamelCaseId>                 # omp/Cursor name
-  Assignment front matter: canonical keys (`mstar-roles/references/project-manager/dispatch-and-assignment.md` § Assignment Template (Canonical)) — MUST include **`task_budget`**: <budget copied from the plan task>; front matter is the only field contract, so a budget stated only in the body declares nothing
+  Assignment front matter: canonical keys (`mstar-roles/references/project-manager/dispatch-and-assignment.md` § Assignment Template (Canonical)) — MUST include **`task_budget`**: <budget copied from the plan task>; front matter is the only field contract, so a budget stated only in the body declares nothing. Supply the Assignment as a materialized normalized file at an absolute path; inline Assignment text is not a selector input.
   Prompt body:
     <SUBAGENT-STOP> Skip PM orchestration skills. You are a leaf implementer.</SUBAGENT-STOP>
 

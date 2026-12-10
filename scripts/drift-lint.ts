@@ -190,6 +190,9 @@ import {
   lintLoadOrder,
   mergeLegacyArchiveReferences,
   stripFrontmatter,
+  validateCapabilityAsset,
+  validateCapabilityDeclarations,
+  ROLE_CAPABILITY_DECLARATIONS,
   validateRoleMapping,
   checkMarkdownLinks,
   checkParagraphAnchoring,
@@ -721,10 +724,28 @@ export function checkRolesCorpus(
   for (const v of mapping.violations) {
     failures.push(`roles: mapping ${v.code} - ${v.message}`);
   }
+  const capability = validateCapabilityDeclarations(ROLE_CAPABILITY_DECLARATIONS, {
+    rolesDir,
+    skillsRoot: dirname(rolesDir),
+    requireCanonicalIdentities: true,
+  });
+  for (const v of capability.violations) {
+    failures.push(`roles: capability ${v.code} - ${v.message}`);
+  }
+  const assetFile = join(rolesDir, "references", "capability-declarations.json");
+  try {
+    const asset: unknown = JSON.parse(readFileSync(assetFile, "utf8"));
+    for (const v of validateCapabilityAsset(asset, { rolesDir, skillsRoot: dirname(rolesDir) }).violations) {
+      failures.push(`roles: capability ${v.code} - ${v.message}`);
+    }
+  } catch (error) {
+    failures.push(`roles: capability asset ${assetFile} is unreadable - ${error instanceof Error ? error.message : String(error)}`);
+  }
   return {
     skillsChecked: Object.keys(skillTexts).filter((name) => name !== "mstar-harness-core").length,
     loadOrderViolations: loadOrder.violations.length,
     mappingViolations: mapping.violations.length,
+    capabilityViolations: capability.violations.length,
     failures,
   };
 }

@@ -125,7 +125,7 @@ export function qoderSkillDocument(file: string, source: string): string {
   } else if (file === "skills/mstar-project-governance/references/migration-source-shapes.md") {
     result = result.replace("dsh-derived finding keys were mapped before validation; they never entered the schema.", "Imported finding keys were mapped before validation; source-specific keys never entered the schema.");
   } else if (file === "skills/drt/SKILL.md") {
-    result = replaceRequired(result, /--host omp\|opencode\|dsh\|cursor\|agy\|codex/, "--host qoder");
+    result = replaceRequired(result, /--host omp\|opencode\|dsh\|cursor\|agy\|codex\|qoder/, "--host qoder");
   }
   if (file.startsWith("skills/mstar-sdd/references/") && file.endsWith("-prompt.md")) {
     result = result.replace(/^.*# omp: agent = .*\n/gm, "                                      # Qoder: use the plugin-qualified role or documented generic fallback\n");
