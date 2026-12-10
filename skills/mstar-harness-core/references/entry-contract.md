@@ -9,7 +9,7 @@
 | `lead` | `project-manager`: orchestration, QC, PM Acceptance, delivery, Done |
 | `direct` | one seat completes one bounded unit without an orchestrator |
 
-Direct sub-kinds: **read-only** writes no tracked file or state row and returns a report; **writable** writes only inside scope, publishes ACs before editing and ends with `AC | Evidence | Result`; **verification** runs only authorized environment checks and returns their evidence; **coordination** relays bounded messages without writes/lifecycle rows, has one seat, no View, and returns a communication report.
+Direct sub-kinds: **`direct · read-only`** writes no tracked file or state row and returns a report; **`direct · writable`** writes only inside scope, publishes ACs before editing and ends with `AC | Evidence | Result`; **`direct · verification`** runs only authorized environment checks and returns their evidence; **`direct · coordination`** relays bounded messages without writes/lifecycle rows, has one seat, no View, and returns a communication report.
 
 Direct dispatches no second seat and never claims Done. An AC without evidence fails. Multi-plan/iteration, delivery, merge authorization or independent multi-seat review stops the unit: `pm` owns one plan/hotfix; `/iteration-start` owns iteration work.
 
@@ -17,7 +17,7 @@ Direct dispatches no second seat and never claims Done. An AC without evidence f
 
 | Field | Meaning |
 |-------|---------|
-| `Mode` | `lead` or one direct sub-kind above |
+| `Mode` | `lead` \| `direct · read-only` \| `direct · writable` \| `direct · verification` \| `direct · coordination` |
 | `View` | role id; `none` for coordination |
 | `Boot` | chain below or declared standalone boot |
 | `Authority` | full lifecycle / scoped writes / authorized checks / bounded communication |

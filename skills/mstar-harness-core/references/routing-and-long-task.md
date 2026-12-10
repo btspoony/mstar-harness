@@ -1,20 +1,10 @@
 # Routing and long-task discipline
 
-Load this section only for route selection, dispatch, long-horizon scope decisions, or Durable Roadmap Gate checks. Task category → **`mstar-roles/references/project-manager/routing-and-dev-allocation.md`** owns role allocation; this section owns the core route and delegation boundaries.
+Load this section only for route selection, dispatch, long-horizon scope decisions, or Durable Roadmap Gate checks. This section owns the task taxonomy, Prepare/registration hard rule, Explore boundary and Durable Roadmap Gate; role allocation → **`mstar-roles/references/project-manager/routing-and-dev-allocation.md`**.
 
 ## Task category
 
-PM 在 Assignment 写 **`Task category`**（主类 + 可选 `secondary`）：
-
-| Category | 倾向角色 |
-|----------|----------|
-| `visual` | `@frontend-dev`（复杂 IA 可前置 `@product-manager`） |
-| `deep` | `@explore` → dev / `@architect` |
-| `quick` | `@general` 或单 dev — **不豁免 Prepare** |
-| `logic` | `@architect` + dev |
-| `ops` | `@ops-engineer` |
-| `docs` | `@product-manager` / `@architect` / `@writing-specialist` |
-| `audit` | `@code-reviewer`（mstar-audit 承载；大型仓库经 Assignment `Delegation: allowed (scout/explore only, read-only)` 扇出只读 scout；read-only advisory；不进入状态机） |
+PM 在 Assignment 写 **`Task category`**（主类 + 可选 `secondary`）。分类为 `visual`、`deep`、`quick`、`logic`、`ops`、`docs`、`audit`；各类的倾向角色与路由冲突优先级以 **`mstar-roles/references/project-manager/routing-and-dev-allocation.md`** 为准，本文件不复制角色映射。
 
 **硬规则**：`quick` **从不**跳过 `specify → clarify → plan`；禁止把新 CLI/API/多模块/新测例标为 `quick`。已启用 `{HARNESS_DIR}` 时，首次 implement 前须有主 plan 路径 + workflow/plan 行登记（ACTIVE 在 store.db，经 `mstar workflow register` 等公共注册动词；无 store 则 plan 不登记——走对话追踪（no-plan mode），见 **`mstar-conventions`**）。workflow 注册本身是 authorized domain operation（经授权 producer 的引擎原语，不自创第二注册机制），语义 → 冻结契约 `mstar-artifacts/references/plan-workflow-lifecycle-contract.md`。
 
