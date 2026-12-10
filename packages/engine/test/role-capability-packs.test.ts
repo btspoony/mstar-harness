@@ -19,6 +19,7 @@ import { join, resolve } from "node:path";
 import {
   CAPABILITY_TRIGGER_FACTS,
   ROLE_CAPABILITY_DECLARATIONS,
+  resolveDirectRequest,
   resolveRoleBinding,
   runBoundedUnit,
   selectCapabilityClosure,
@@ -526,6 +527,53 @@ describe("declaration schema", () => {
       { ...base, delegation: "allowed" as CapabilityDeclaration["delegation"] },
     ]);
     expect(refusalCodes(result)).toContain("roles.capability.delegation");
+  });
+
+  test("a non-string chapter refuses structurally and never throws under corpus roots", () => {
+    withFixture(({ rolesDir, skillsRoot }) => {
+      for (const chapter of [42, null]) {
+        const declaration = {
+          ...base,
+          load_class: "task-selected",
+          target: "fixture-skill",
+          chapter,
+          trigger: "review",
+        } as unknown as CapabilityDeclaration;
+        const rootless = validateCapabilityDeclarations([declaration]);
+        expect(refusalCodes(rootless)).toContain("roles.capability.chapter.type");
+
+        const rooted = validateCapabilityDeclarations([declaration], { rolesDir, skillsRoot });
+        expect(refusalCodes(rooted)).toContain("roles.capability.chapter.type");
+        expect(rooted.ok).toBe(false);
+      }
+
+      const valid = validateCapabilityDeclarations(
+        [
+          {
+            ...base,
+            load_class: "task-selected",
+            target: "fixture-skill",
+            chapter: "Evidence keep/delete rule",
+            trigger: "review",
+          },
+        ],
+        { rolesDir, skillsRoot },
+      );
+      expect(refusalCodes(valid)).toEqual([]);
+    });
+  });
+
+  test("prototype-named request kinds and triggers refuse instead of passing", () => {
+    for (const kind of ["constructor", "__proto__", "toString"]) {
+      const result = resolveDirectRequest(undefined, [kind]);
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.refusal.code).toBe("roles.direct.requestKind.unknown");
+    }
+    for (const trigger of ["toString", "constructor", "__proto__"]) {
+      const result = resolveDirectRequest("code-reviewer", [], [trigger]);
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.refusal.code).toBe("roles.direct.trigger.unknown");
+    }
   });
 
   test("unknown targets and chapters resolve against disk when a corpus is supplied", () => {
@@ -1059,6 +1107,37 @@ describe("runBoundedUnit", () => {
         options,
       );
       expect(permitted.ok).toBe(true);
+    });
+  });
+
+  test("reordered or duplicated closures refuse and the exit keeps canonical order", () => {
+    withFixture(({ rolesDir, skillsRoot }) => {
+      const options = { rolesDir, skillsRoot, declarations: declaredFixture() };
+      const request = {
+        mode: "verification" as const,
+        taskFacts: { triggers: ["review", "review-chapter"] },
+        presetDecision: "standard" as const,
+      };
+      const selected = selectCapabilityClosure(
+        "code-reviewer",
+        request.taskFacts,
+        request.presetDecision,
+        declaredFixture(),
+      );
+      expect(selected.ok).toBe(true);
+      if (!selected.ok) return;
+
+      const order = runBoundedUnit("code-reviewer", [...selected.closure].reverse(), request, options);
+      expect(order.ok).toBe(false);
+      if (!order.ok) expect(order.refusal.code).toBe("roles.direct.closure.order");
+
+      const duplicate = runBoundedUnit("code-reviewer", [...selected.closure, selected.closure[0]!], request, options);
+      expect(duplicate.ok).toBe(false);
+      if (!duplicate.ok) expect(duplicate.refusal.code).toBe("roles.direct.closure.order");
+
+      const canonical = runBoundedUnit("code-reviewer", selected.closure, request, options);
+      expect(canonical.ok).toBe(true);
+      if (canonical.ok) expect(canonical.exit.closure).toEqual(selected.closure);
     });
   });
 });

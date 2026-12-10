@@ -422,7 +422,7 @@ Check base-vs-branch before blaming the diff for CI failures. A red build that p
 
 ## Comment posting
 
-Posting the GitHub Review is a **mandatory deliverable** of the `pr` variant — chat-only output is incomplete when a PR exists. The main agent (the command's orchestrator) posts the review; review seats never post — posting is Stage 3 only, by the main agent, consistent with Audit Mode, Hard Rule 2 and Mode C.
+Posting the GitHub Review is a **mandatory deliverable** of the `pr` variant on lead entries — chat-only output is incomplete when a PR exists. A direct single-seat session publishes the local report only and never posts (`command-entries/amazing-pr-review.md` § Direct single-seat contract). On a lead entry the main agent (the command's orchestrator) posts the review; review seats never post — posting is Stage 3 only, by the main agent, consistent with Audit Mode, Hard Rule 2 and Mode C.
 
 - **Before anything else:** synthesize the verdict first, then post **before** worktree cleanup (see § Worktree isolation — cleanup happens after the local report is saved).
 - **No PR number** (bare branch / arbitrary diff): set `comments: n/a-no-pr` and skip the API. Chat output still required; this is not a Blocked review.
