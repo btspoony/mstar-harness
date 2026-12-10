@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // see docs/specs/tooling/tool-admission.md
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 
 export const REFUSAL_CODES = {
@@ -42,13 +42,21 @@ export type PathExists = (repoRelativePath: string) => boolean;
 
 export function createPathExists(root: string): PathExists {
   const base = resolve(root);
+  let realBase: string;
+  try {
+    realBase = realpathSync(base);
+  } catch {
+    return () => false;
+  }
   return (repoRelativePath) => {
     if (isAbsolute(repoRelativePath)) return false;
     const target = resolve(base, repoRelativePath);
     const inside = relative(base, target);
     if (inside === "" || inside === ".." || inside.startsWith(`..${sep}`)) return false;
     try {
-      return statSync(target).isFile();
+      if (!statSync(target).isFile()) return false;
+      const resolved = relative(realBase, realpathSync(target));
+      return resolved !== "" && resolved !== ".." && !resolved.startsWith(`..${sep}`);
     } catch {
       return false;
     }
@@ -93,9 +101,11 @@ function maskSource(text: string): Masked {
     if (!/[A-Za-z_$]/.test(lastSignificant)) {
       return !((lastSignificant === "+" || lastSignificant === "-") && text[at - 2] === lastSignificant);
     }
-    let back = at - 1;
-    while (back >= 0 && /[\w$]/.test(text[back] as string)) back -= 1;
-    return REGEX_KEYWORDS[text.slice(back + 1, at)] === true;
+    let wordEnd = at - 1;
+    while (wordEnd >= 0 && /\s/.test(text[wordEnd] as string)) wordEnd -= 1;
+    let wordStart = wordEnd;
+    while (wordStart >= 0 && /[\w$]/.test(text[wordStart] as string)) wordStart -= 1;
+    return REGEX_KEYWORDS[text.slice(wordStart + 1, wordEnd + 1)] === true;
   };
 
   const maskString = (quote: string, start: number): number => {

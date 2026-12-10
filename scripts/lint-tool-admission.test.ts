@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { resolve } from "node:path";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import {
   REFUSAL_CODES,
   createPathExists,
@@ -227,6 +229,33 @@ describe("scanToolRegistrations", () => {
     expect(findings.map((entry) => entry.subject)).toContain("mstar_unrecorded");
   });
 
+  test("an unrecorded tool after a return-expression regex fails the admission join", () => {
+    const scan = scanToolRegistrations([
+      {
+        file: "n.ts",
+        text: `function quotePattern() { return /['"]/g; }\npi.registerTool({ name: "mstar_after_return" });`,
+      },
+    ]);
+    const findings = validateAdmission([], scan.ids, EXISTS);
+    expect(scan.ids).toEqual(["mstar_after_return"]);
+    expect(scan.findings).toEqual([]);
+    expect(codes(findings)).toContain(REFUSAL_CODES.missingRecord);
+    expect(findings.map((entry) => entry.subject)).toContain("mstar_after_return");
+  });
+
+  test("ignores matcher-shaped regex text after a keyword but keeps the later call", () => {
+    const scan = scanToolRegistrations([
+      {
+        file: "o.ts",
+        text:
+          "function hasRegistration(value: string) { return /registerTool(fake)/.test(value); }\n"
+          + 'pi.registerTool({ name: "mstar_real" });',
+      },
+    ]);
+    expect(scan.ids).toEqual(["mstar_real"]);
+    expect(scan.findings).toEqual([]);
+  });
+
   test("reads a registration after a division and not as a regex body", () => {
     const scan = scanToolRegistrations([
       { file: "m.ts", text: `const half = total / 2; pi.registerTool({ name: "mstar_after_division" });` },
@@ -281,6 +310,24 @@ describe("canonical inventory", () => {
     );
     expect(codes(findings)).toContain(REFUSAL_CODES.recordShape);
     expect(findings[0]?.message).toContain("packages/omp/test");
+  });
+
+  test("rejects a symlink whose target is outside the repository", () => {
+    const root = mkdtempSync(join(tmpdir(), "tool-admission-root-"));
+    const outside = mkdtempSync(join(tmpdir(), "tool-admission-outside-"));
+    try {
+      writeFileSync(join(root, "inside.ts"), "");
+      writeFileSync(join(outside, "outside.ts"), "");
+      symlinkSync(join(outside, "outside.ts"), join(root, "escape.ts"));
+      symlinkSync(join(root, "inside.ts"), join(root, "alias.ts"));
+
+      const pathExists = createPathExists(root);
+      expect(pathExists("escape.ts")).toBe(false);
+      expect(pathExists("alias.ts")).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
+    }
   });
 
   test("an unreadable manifest path is a record-shape finding", () => {
