@@ -630,6 +630,16 @@ function structuralViolations(declarations: readonly CapabilityDeclaration[]): V
         ),
       );
     }
+    if (typeof row.trigger === "string" && !Object.hasOwn(CAPABILITY_TRIGGER_FACTS, row.trigger)) {
+      violations.push(
+        violation(
+          "medium",
+          "roles.capability.trigger.unknown",
+          `declaration for "${row.role_id}" uses trigger "${row.trigger}" which is not a documented capability fact`,
+          `use one of: ${Object.keys(CAPABILITY_TRIGGER_FACTS).join(", ")}`,
+        ),
+      );
+    }
     if (row.chapter !== undefined && typeof row.chapter !== "string") {
       violations.push(
         violation(
@@ -899,7 +909,16 @@ export function selectCapabilityClosure(
       `declare { role_id: "${roleId}", load_class: "identity-owned", target: "${reference}", delegation: "forbidden" }`,
     );
   }
-  const triggers = new Set(taskFacts.triggers ?? []);
+  const suppliedTriggers = taskFacts.triggers ?? [];
+  const unknownTrigger = suppliedTriggers.find((trigger) => !Object.hasOwn(CAPABILITY_TRIGGER_FACTS, trigger));
+  if (unknownTrigger !== undefined) {
+    return refuse(
+      "roles.capability.trigger.unknown",
+      `task fact trigger "${unknownTrigger}" is not a documented capability fact`,
+      `pass triggers from: ${Object.keys(CAPABILITY_TRIGGER_FACTS).join(", ")}`,
+    );
+  }
+  const triggers = new Set(suppliedTriggers);
   for (const [token, implied] of Object.entries(TRIGGER_IMPLICATIONS)) {
     if (!triggers.has(token)) continue;
     for (const next of implied) triggers.add(next);
