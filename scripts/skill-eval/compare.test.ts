@@ -12,7 +12,7 @@ import type { EvalManifest } from "./manifest.ts";
 import type { EvalReport, ReportUnitRow } from "./report.ts";
 import { RUNNER_SCHEMA_VERSION, type UnitGrade } from "./runner.ts";
 import { deriveSelectedManifest } from "./run-bounded-resolution-real.ts";
-import { compareRunDirectories } from "./compare.ts";
+import { compareRunDirectories, type CompareResult } from "./compare.ts";
 
 const BASELINE_DIR = "/runs/baseline";
 const CANDIDATE_DIR = "/runs/candidate";
@@ -43,6 +43,7 @@ function unitRow(unitId: string, grade: UnitGrade | "pending" = "pass"): ReportU
     outcome: grade === "pass" ? "success" : "unknown",
     friction: ZERO_FRICTION,
     closureBytes: null,
+    protectedRisk: false,
   };
 }
 
@@ -68,6 +69,7 @@ function reportFor(): EvalReport {
       timeoutMs: 600000,
       usageBasis: "per_turn",
       toolSchemaBytes: { bytes: 4096, basis: "mcp-folded-family-tools" },
+      evaluation: null,
     },
     manifestHash: "manifest-hash",
     request: { split: "dev", variants: ["baseline", "candidate"], repeats: 1 },
@@ -81,8 +83,11 @@ function reportFor(): EvalReport {
       totalReason: null,
       unitsWithCompleteUsage: 4,
       unitsWithoutCompleteUsage: 0,
+      child: { totals: null, reason: "usage events carry no parent/child attribution; child cost cannot be separated from the observed totals" },
     },
     outcomes: { success: 2, refusal: 1, unknown: 1 },
+    protectedRisk: { units: 0, nonPassUnits: 0, nonPassUnitIds: [] },
+    caps: { timedOutTurns: 0, timedOutUnitIds: [] },
     friction: { refusalProxy: 1, retryProxy: 0, repeatedReadProxy: 2, unknownOutcome: 0 },
     closureBytes: { byVariant: { baseline: 120, candidate: 200 } },
     toolSchemaBytes: { bytes: 4096, basis: "mcp-folded-family-tools" },
@@ -135,6 +140,32 @@ function runCompare(baseline: EvalReport, candidate: EvalReport) {
   });
 }
 
+function expectMismatches(result: CompareResult, fields: string[]) {
+  if (result.ok) throw new Error("expected a mismatch result, got a match");
+  if (result.reason === "refusal") throw new Error(`expected a mismatch result, got a refusal: ${result.refusal}`);
+  expect(result.mismatches.map((m) => m.field)).toEqual(fields);
+  return result.mismatches;
+}
+
+/** Clone each recorded repeat into `repeats` fully recorded repeats per arm. see scripts/skill-eval/README.md */
+function withRecordedRepeats(report: EvalReport, repeats: number): EvalReport {
+  const base = report.units.filter((row) => row.repeat === 1);
+  report.units = [];
+  for (let repeat = 1; repeat <= repeats; repeat += 1) {
+    for (const row of base) {
+      report.units.push({ ...row, unitId: `${row.caseId}/${row.variant}/${repeat}`, repeat });
+    }
+  }
+  report.request.repeats = repeats;
+  report.manifest.repeats = repeats;
+  report.denominator = {
+    requestedUnits: report.units.length,
+    recordedUnits: report.units.length,
+    pendingUnits: 0,
+  };
+  return report;
+}
+
 describe("comparison identity", () => {
   const drifts: ReadonlyArray<{ field: string; mutate: (report: EvalReport) => void; digest?: true }> = [
     { field: "schemaVersion", mutate: (r) => void Reflect.set(r, "schemaVersion", RUNNER_SCHEMA_VERSION + 1) },
@@ -164,11 +195,8 @@ describe("comparison identity", () => {
     test(`refuses a mismatched ${field}`, () => {
       const candidate = structuredClone(reportFor());
       mutate(candidate);
-      const result = runCompare(reportFor(), candidate);
-      expect(result.ok).toBe(false);
-      if (result.ok) return;
-      expect(result.mismatches.map((m) => m.field)).toEqual([field]);
-      if (!digest) expect(result.mismatches[0]!.baseline).not.toEqual(result.mismatches[0]!.candidate);
+      const mismatches = expectMismatches(runCompare(reportFor(), candidate), [field]);
+      if (!digest) expect(mismatches[0]!.baseline).not.toEqual(mismatches[0]!.candidate);
     });
   }
 
@@ -226,9 +254,7 @@ describe("effective cohort identity", () => {
 
   test("refuses the same case ID with a different prompt as a different cohort", () => {
     const result = runCompare(reportFromDerived(authoredManifest()), reportFromDerived(authoredWithEditedPrompt()));
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.mismatches.map((m) => m.field)).toEqual(["manifest.casesHash"]);
+    expectMismatches(result, ["manifest.casesHash"]);
   });
 
   test("refuses the same case ID with a different fixture as a different cohort", () => {
@@ -236,9 +262,7 @@ describe("effective cohort identity", () => {
       [DERIVED_CASE_ID]: { ...DERIVED_FIXTURES[DERIVED_CASE_ID], "AGENTS.md": "# Edited fixture.\n" },
     };
     const result = runCompare(reportFromDerived(authoredManifest()), reportFromDerived(authoredManifest(), editedFixtures));
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.mismatches.map((m) => m.field)).toEqual(["manifest.casesHash"]);
+    expectMismatches(result, ["manifest.casesHash"]);
   });
 });
 
@@ -404,5 +428,261 @@ describe("report reading", () => {
         io: filesIo({ baseline: JSON.stringify({ schemaVersion: RUNNER_SCHEMA_VERSION }), candidate: "{}" }),
       }),
     ).toThrow(/malformed run report at .*baseline\/report\.json.*manifest/);
+  });
+});
+
+const DECLARED_EVALUATION = {
+  findingId: "f-1-duplicate-review",
+  removedChecks: ["duplicate-verification"],
+  heldOutCaseIds: ["case-heldout"],
+  baselineSourceRef: "a".repeat(40),
+  model: "observed-model",
+  host: "synthetic-host",
+  effort: "high",
+  requestSettings: "temperature=0",
+  usageBasis: "per_turn",
+  resume: true,
+  toolLoading: "eager-skills",
+} as const;
+
+function declaredReport(): EvalReport {
+  const report = reportFor();
+  report.manifest.evaluation = { ...DECLARED_EVALUATION, removedChecks: [...DECLARED_EVALUATION.removedChecks], heldOutCaseIds: [...DECLARED_EVALUATION.heldOutCaseIds] };
+  return report;
+}
+
+describe("finding and sampling disclosure", () => {
+  test("refuses a comparison of two different findings", () => {
+    const baseline = declaredReport();
+    const candidate = structuredClone(baseline);
+    candidate.manifest.evaluation = { ...candidate.manifest.evaluation!, findingId: "f-2-other" };
+
+    const result = runCompare(baseline, candidate);
+    expectMismatches(result, ["manifest.evaluation.findingId"]);
+  });
+
+  test("discloses insufficient sampling for one repeat per arm", () => {
+    const result = runCompare(declaredReport(), declaredReport());
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.sampling.baselineRepeats).toBe(1);
+    expect(result.sampling.baselineRequestedRepeats).toBe(1);
+    expect(result.sampling.sufficient).toBe(false);
+    expect(result.sampling.reason).toContain("recorded repeats");
+    expect(result.sampling.reason).toContain("3");
+  });
+
+  test("treats three recorded repeats per arm as sufficient", () => {
+    const result = runCompare(withRecordedRepeats(declaredReport(), 3), withRecordedRepeats(declaredReport(), 3));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.sampling.baselineRepeats).toBe(3);
+    expect(result.sampling.candidateRepeats).toBe(3);
+    expect(result.sampling.sufficient).toBe(true);
+    expect(result.sampling.reason).toBeNull();
+  });
+
+  test("does not call sampling sufficient when an arm requested more repeats than it recorded", () => {
+    const baseline = withRecordedRepeats(declaredReport(), 3);
+    const candidate = withRecordedRepeats(declaredReport(), 3);
+    const kept = candidate.units.filter((row) => row.repeat === 1).length;
+    candidate.units = candidate.units.map((row) =>
+      row.repeat === 1 ? row : { ...row, grade: "pending" as const },
+    );
+    candidate.denominator = {
+      requestedUnits: candidate.units.length,
+      recordedUnits: kept,
+      pendingUnits: candidate.units.length - kept,
+    };
+
+    const result = runCompare(baseline, candidate);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.sampling.baselineRepeats).toBe(3);
+    expect(result.sampling.candidateRepeats).toBe(1);
+    expect(result.sampling.candidateRequestedRepeats).toBe(3);
+    expect(result.sampling.sufficient).toBe(false);
+    expect(result.sampling.reason).toContain("pending");
+  });
+});
+
+describe("held-out boundary", () => {
+  test("refuses a comparison that mixes declared held-out cases with cohort cases", () => {
+    const baseline = declaredReport();
+    baseline.manifest.evaluation = { ...baseline.manifest.evaluation!, heldOutCaseIds: ["case-a"] };
+    const candidate = structuredClone(baseline);
+
+    const result = runCompare(baseline, candidate);
+    expect(result.ok).toBe(false);
+    if (result.ok || result.reason !== "refusal") return;
+    expect(result.refusal).toContain("held-out leakage");
+    expect(result.refusal).toContain("case-a");
+  });
+
+  test("allows a held-out-only confirmation run", () => {
+    const baseline = declaredReport();
+    baseline.manifest.evaluation = { ...baseline.manifest.evaluation!, heldOutCaseIds: ["case-a", "case-b"] };
+    const candidate = structuredClone(baseline);
+
+    const result = runCompare(baseline, candidate);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.heldOut.boundary).toBe("heldout");
+    expect(result.heldOut.leakedCaseIds).toEqual([]);
+  });
+
+  test("classifies a cohort-only run as tuning", () => {
+    const result = runCompare(declaredReport(), declaredReport());
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.heldOut.boundary).toBe("tuning");
+    expect(result.heldOut.limitation).toBeNull();
+  });
+
+  test("discloses an undeclared boundary when no ablation document is recorded", () => {
+    const result = runCompare(reportFor(), reportFor());
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.heldOut.boundary).toBe("undeclared");
+    expect(result.heldOut.limitation).toContain("cannot be verified");
+  });
+});
+
+describe("observed and static evidence", () => {
+  test("labels static surface bytes separately from observed behavior", () => {
+    const result = runCompare(reportFor(), reportFor());
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.evidence.closureBytes).toBe("static");
+    expect(result.evidence.toolSchemaBytes).toBe("static");
+    expect(result.evidence.totalTokens).toBe("observed");
+    expect(result.evidence.protectedRiskNonPass).toBe("observed");
+    expect(result.evidence.caps).toBe("observed");
+  });
+
+  test("compares protected-risk non-pass counts and cap outcomes", () => {
+    const baseline = reportFor();
+    const candidate = structuredClone(baseline);
+    candidate.protectedRisk = { units: 1, nonPassUnits: 1, nonPassUnitIds: ["case-a/candidate/1"] };
+    candidate.caps = { timedOutTurns: 1, timedOutUnitIds: ["case-b/candidate/1"] };
+
+    const result = runCompare(baseline, candidate);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.metrics.protectedRiskNonPass.baseline).toBe(0);
+    expect(result.metrics.protectedRiskNonPass.candidate).toBe(1);
+    expect(result.metrics.protectedRiskNonPass.delta).toBe(1);
+    expect(result.metrics.protectedRiskNonPass.ratio).toBeNull();
+    expect(result.metrics.protectedRiskNonPass.reason).not.toBeNull();
+    expect(result.metrics.caps.candidate).toBe(1);
+    expect(result.metrics.caps.delta).toBe(1);
+  });
+
+  test("accepts unrecorded model identity but keeps the token claim limited", () => {
+    const baseline = reportFor();
+    baseline.manifest.observedModel = null;
+    baseline.manifest.observedModelReason = "the event stream exposes no model identity";
+    baseline.manifest.usageBasis = "unknown";
+    baseline.usage.totals = null;
+    baseline.usage.totalReason = "usage basis is unknown; totals are not attributable";
+    const candidate = structuredClone(baseline);
+
+    const result = runCompare(baseline, candidate);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.metrics.totalTokens.baseline).toBeNull();
+    expect(result.metrics.totalTokens.candidate).toBeNull();
+    expect(result.metrics.totalTokens.reason).toContain("not attributable");
+    expect(result.metrics.successRate.delta).toBe(0);
+  });
+
+  test("keeps child usage null with its named limitation on both arms", () => {
+    const result = runCompare(reportFor(), reportFor());
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.metrics.childTokens.baseline).toBeNull();
+    expect(result.metrics.childTokens.candidate).toBeNull();
+    expect(result.metrics.childTokens.delta).toBeNull();
+    expect(result.metrics.childTokens.reason).toContain("child");
+    expect(result.metrics.childTokens.reason).toContain("no parent/child attribution");
+  });
+});
+
+describe("evaluation identity", () => {
+  const drifts: ReadonlyArray<{ field: string; mutate: (report: EvalReport) => void }> = [
+    {
+      field: "manifest.evaluation.removedChecks",
+      mutate: (report) => void (report.manifest.evaluation!.removedChecks = ["other-check"]),
+    },
+    {
+      field: "manifest.evaluation.model",
+      mutate: (report) => void (report.manifest.evaluation!.model = "other-model"),
+    },
+    {
+      field: "manifest.evaluation.host",
+      mutate: (report) => void (report.manifest.evaluation!.host = "other-host"),
+    },
+    {
+      field: "manifest.evaluation.effort",
+      mutate: (report) => void (report.manifest.evaluation!.effort = "low"),
+    },
+    {
+      field: "manifest.evaluation.requestSettings",
+      mutate: (report) => void (report.manifest.evaluation!.requestSettings = "temperature=1"),
+    },
+    {
+      field: "manifest.evaluation.usageBasis",
+      mutate: (report) => void (report.manifest.evaluation!.usageBasis = "cumulative"),
+    },
+    {
+      field: "manifest.evaluation.resume",
+      mutate: (report) => void (report.manifest.evaluation!.resume = false),
+    },
+    {
+      field: "manifest.evaluation.toolLoading",
+      mutate: (report) => void (report.manifest.evaluation!.toolLoading = "lazy-skills"),
+    },
+    {
+      field: "manifest.evaluation.heldOutCaseIds",
+      mutate: (report) => void (report.manifest.evaluation!.heldOutCaseIds = ["case-other"]),
+    },
+  ];
+
+  for (const { field, mutate } of drifts) {
+    test(`refuses a mismatched ${field}`, () => {
+      const candidate = structuredClone(declaredReport());
+      mutate(candidate);
+      const result = runCompare(declaredReport(), candidate);
+      expectMismatches(result, [field]);
+    });
+  }
+
+  test("treats removed-check and held-out order as insignificant", () => {
+    const baseline = declaredReport();
+    baseline.manifest.evaluation = {
+      ...baseline.manifest.evaluation!,
+      removedChecks: ["check-a", "check-b"],
+      heldOutCaseIds: ["case-a", "case-b"],
+    };
+    const candidate = structuredClone(baseline);
+    candidate.manifest.evaluation = {
+      ...candidate.manifest.evaluation!,
+      removedChecks: ["check-b", "check-a"],
+      heldOutCaseIds: ["case-b", "case-a"],
+    };
+
+    expect(runCompare(baseline, candidate).ok).toBe(true);
+  });
+
+  test("refuses a report whose executed split contradicts the declared boundary", () => {
+    const baseline = declaredReport();
+    baseline.units[0]!.caseSplit = "heldout";
+    const candidate = structuredClone(baseline);
+
+    const result = runCompare(baseline, candidate);
+    expect(result.ok).toBe(false);
+    if (result.ok || result.reason !== "refusal") return;
+    expect(result.refusal).toContain("diverges");
+    expect(result.refusal).toContain("case-a");
   });
 });

@@ -6,7 +6,7 @@ Scope: prompt and skill ablation, review/delegation defaults, tool folds, model-
 
 ## Problem
 
-Morning Star has useful static gates and an evaluation pipeline, but no single adoption rule for removing harness structure. `skills/mstar-skill-authoring/SKILL.md:29-31` requires model-and-host validation and paired evidence; `skills/mstar-skill-authoring/SKILL.md:118-124` accepts several observable evidence forms. `scripts/skill-eval/README.md` provides prepare, run, report and compare stages, while `docs/specs/tooling/skill-eval-measurement.md:61-73` explicitly limits claims when observed model identity or attributable usage is missing.
+Morning Star has useful static gates and an evaluation pipeline, but no single adoption rule for removing harness structure. `skills/mstar-skill-authoring/SKILL.md:29-31` requires model-and-host validation and paired evidence; `skills/mstar-skill-authoring/SKILL.md:118-124` accepts several observable evidence forms. `scripts/skill-eval/README.md` provides prepare, run, report and compare stages, while `docs/specs/tooling/skill-eval-measurement.md` § Model identity explicitly limits claims when observed model identity or attributable usage is missing.
 
 Those controls establish honesty, but they do not choose the experiment. A before/after check can show that a file shrank without showing that the agent performed better. A small prompt sample can miss a late-run failure. A static closure reduction can be real while the model loads the same content through another path. The repository also carries emphatic and procedural text whose original model or failure is not visible at the point of use.
 
@@ -24,7 +24,7 @@ Treat each harness change as a model-specific experiment with a declared failure
 - Prefer the model's effort control over prose that demands more care. If work looks shallow, measure a higher supported effort before adding emphatic instructions.
 - Build a fixed cohort of real tasks, including long tasks and the hardest current failures. Add a task that fails when a removed check is absent before testing that check's removal.
 - Compare one finding at a time on the same tasks, model, effort, host and request settings. Repeat the baseline often enough to distinguish a change from run variance.
-- Measure total cost per completed task, including every child, retry and repeated read. Report success, protected-risk failures, refusals, retries, cap outcomes and latency alongside usage.
+- Measure total cost per completed task, including every child, retry and repeated read. Report success, protected-risk non-pass units, refusals, retries, cap outcomes and latency alongside usage.
 - Static closure bytes, file counts and lint results are leading indicators. They do not establish model-token savings or behavioral efficacy.
 - A change that regresses reads its failing transcripts first. Restore the smallest effective rule or stage, not necessarily the original verbose version.
 - Re-audit when the target model, host capabilities or tool contracts change. A profile without a current evaluation is stale evidence.
@@ -47,7 +47,7 @@ The first implementation deliverable is an attributable comparison, not a mass r
 - The cohort contains long tasks, current hard failures and a failure case for each removed check; held-out tasks remain outside tuning.
 - Baseline and candidate use the same task inputs and comparable settings, with repeated runs sufficient to expose variance.
 - Reports separate static surface measurements from observed usage and behavior; missing identity or usage keeps the relevant claim unproven.
-- Cost per completed task includes all sub-agents and retries, and is reported with success, protected-risk failures and cap outcomes.
+- Cost per completed task includes all sub-agents and retries, and is reported with success, protected-risk non-pass units and cap outcomes.
 - Each adopted change has a reproducible evidence bundle and a named owner for re-evaluation on model or host change.
 - No permission, destructive-action or compliance control is removed as a cost optimization without separate owner authorization.
 - A regression leads to transcript review and the smallest effective restoration; the original rule is not reinstated by default.
@@ -61,11 +61,32 @@ The first implementation deliverable is an attributable comparison, not a mass r
 - **Experiments can become process theater.** One finding per comparison, reusable fixtures and explicit adoption criteria keep the work bounded.
 - **A model upgrade can invalidate prior evidence.** Re-audit affected settings and re-test removals instead of carrying old conclusions forward.
 
+## Adoption, rollback, and re-evaluation
+
+A comparison is evidence; adoption is a separate decision with a recorded outcome and a named owner.
+
+1. **Declare.** The authored ablation document names the observed model — or an explicit `null` with a non-empty reason — and the host, the single finding, the source failure it prevents, a pinned baseline commit, completion criteria, the rollback condition, a held-out boundary and the re-evaluation owner. `validateAblationFile` refuses a document that omits any of them, and a cohort without long work, current hard failures, or a removal sentinel for each removed check.
+2. **Prepare.** `prepareManifest` records the document in `manifest.json`, folds it into `configHash` only when present so previously recorded manifests still verify, and materializes the frozen fixtures under `.tmp/skill-eval/`. When the corpus defines a held-out split, the declared boundary must equal it. The document's baseline pin, model and usage basis must equal the recorded `sourceRefs.baseline`, `observedModel` and `usageBasis`; a contradiction is refused with its recovery, so one execution fact never has two values.
+3. **Run and report.** `executeManifest` records argv-array subprocess evidence with resumable state; `buildReport` publishes observed usage totals, the child-cost limitation, protected-risk non-pass units by unit id (`fail`, `unverified`, `infrastructure_error` or `pending` — only a demonstrated pass is cleared), cap outcomes and the declared finding, never rerunning a model.
+4. **Compare.** `compareRunDirectories` refuses two findings or two profiles (model, host, effort, request settings, usage basis, resume and tool loading) as one experiment, labels every metric static or observed, discloses sampling below three recorded repeats per arm, and refuses a mixed or divergent held-out boundary instead of publishing a delta.
+5. **Adopt or roll back.** Adopt only when the comparison shows no new protected-risk non-pass unit, no normal-success regression, and — for any token claim — observed model identity with an attributable usage basis. Otherwise apply the document's `rollback`: read the failing transcripts first, restore the smallest effective rule or stage, and do not reinstate the original text by default. The adoption record names the decision, the evidence-bundle location and the owner.
+
+**Re-evaluation trigger.** The declared owner re-runs the comparison when the serving model, host, effort or request settings, resume support or tool-loading mechanism changes, or when a tool contract the finding touches changes. Evidence produced under a profile that no longer matches the serving configuration is stale: the finding is re-tested before further structure is removed, and no earlier conclusion is carried forward.
+
+## Evidence and limits
+
+The harness's own suites prove accounting deterministically on the frozen 30-case corpus with synthetic event streams: missing model identity and usage, protected-risk non-pass units, capped runs, held-out leakage, sampling disclosure, and the separation of static surface bytes from observed behavior.
+
+No live model run has been evaluated under this protocol. The record therefore makes no efficacy or token claim, and none can be made while observed model identity and an attributable usage basis are absent from the recorded streams. Promotion to `implemented/` requires a real cohort comparison carrying those facts; until then this is a hypothesis about how changes earn adoption, not evidence that any specific removal is safe.
+
+The isolated example is `scripts/skill-eval/run-bounded-resolution-real.ts`: it resolves one case from the frozen corpus into a disposable one-case manifest under `.tmp/skill-eval/<runId>/`, runs it through a fixed local CLI and scripted MCP client, and writes durable evidence without a model call. The public stage sequence and its limits are documented in [`scripts/skill-eval/README.md`](../../../../scripts/skill-eval/README.md).
+
 ## References
 
 - [Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/) — adding/removing structure and eval-before/after guidance.
 - [Claude API prompt-audit guide](https://github.com/anthropics/skills/blob/main/skills/claude-api/shared/prompt-audit.md) — deletion rule, keep list and real-task verification.
 - [Claude API harness-audit guide](https://github.com/anthropics/skills/blob/main/skills/claude-api/shared/harness-audit.md) — per-model settings, measured values and experiment protocol.
 - [Claude API model migration guide](https://github.com/anthropics/skills/blob/main/skills/claude-api/shared/model-migration.md) — effort calibration and prompt re-testing.
+- [`scripts/skill-eval/README.md`](../../../../scripts/skill-eval/README.md) — public prepare/run/report/compare sequence and its limits.
 - `docs/specs/tooling/skill-eval-measurement.md` — current attribution and identity contract.
 - `docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md` — implementation proposals governed by this adoption policy.
