@@ -144,12 +144,14 @@ function activeGraphLifecycleBranches(graph: ExecutionState): ActiveLifecycleBra
  */
 function absolute(cwd: string, input: string): string { return resolveCliPath(input, cwd); }
 
-/** Every file the role loader opens: the hub, each canonical role reference and
- * the capability declaration asset. Only a corpus holding them can serve a
- * named or hostless request, so a partial checkout never qualifies here.
+/** Every file the role loader opens: the hub, each canonical role reference,
+ * the shared leaf identity core and the capability declaration asset. Only a
+ * corpus holding them can serve a named or hostless request, so a partial
+ * checkout never qualifies here.
  * see packages/engine/src/domains/lint/role-capability-packs.ts (validateClosure) */
 const CORPUS_FILES = [
   ...new Set(ROLE_MAPPING.map((row) => row.reference)),
+  path.join("references", "_shared", "leaf-executor-core.md"),
   path.join("references", "capability-declarations.json"),
 ].sort();
 
@@ -454,7 +456,7 @@ function resolveCorpusDir(context: InvocationContext, type: CorpusType): { ok: t
   // the resolution and the refusal, so every path the resolver could have picked
   // is named whatever branch the run ends in.
   const fact = trackedDirCandidates(harnessDir, entry.key, root);
-  const dir = entry.resolve(harnessDir, { create: false, repoRoot: root });
+  const dir = entry.resolve(harnessDir, { create: false, repoRoot: root, fact });
   if (!existsSync(dir)) return corpusRefusal(type, entry, fact, dir, "absent");
   // see packages/commands/src/families/validation.ts `resolveCorpusDir` — a
   // resolved corpus is the TREE it names: a `.mstarc` pointing the key at one

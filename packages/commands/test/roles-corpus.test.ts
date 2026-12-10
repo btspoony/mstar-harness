@@ -136,6 +136,31 @@ test.skipIf(!corpusReady)("a named host keeps the checkout refusal when its inst
   }
 });
 
+test.skipIf(!corpusReady)("hostless resolution falls back when the checkout lacks the shared leaf identity core", async () => {
+  const home = path.join(tempRoot(), "home");
+  const installed = path.join(home, ".cursor", "plugins", "local", "morning-star-harness", "skills");
+  copySkills(installed);
+  const project = path.join(tempRoot(), "project");
+  const checkout = path.join(project, "skills");
+  copySkills(checkout);
+  rmSync(path.join(checkout, "mstar-roles", "references", "_shared", "leaf-executor-core.md"));
+  const previousHome = fakeHome;
+  fakeHome = home;
+  try {
+    const result = await definition("roles.direct").execute({ role: "code-reviewer" }, context(project));
+    expect(result.status).toBe("ok");
+    expect(result.data).toMatchObject({
+      corpus: {
+        rolesDir: path.join(installed, "mstar-roles"),
+        skillsRoot: installed,
+        source: "installed",
+      },
+    });
+  } finally {
+    fakeHome = previousHome;
+  }
+});
+
 test.skipIf(!corpusReady)("Codex keeps serving the installed corpus when the checkout holds only the hub", async () => {
   const home = path.join(tempRoot(), "home");
   const installed = path.join(home, ".mstar", "harness", "skills");
