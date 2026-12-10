@@ -2129,6 +2129,47 @@ describe("model handoff on the ACTIVE route", () => {
     expect(harness.liveSpec()).toBe("probe/slow-model");
   }, 120_000);
 
+  test("ACTIVE fire bounds the readiness text and keeps every diagnostic in details", async () => {
+    const repo = buildControlRepo("fixture-sibling-iteration", { legacySources: false });
+    writePluginOverrides(repo.main, { modelHandoff: true, handoffTarget: "@default" });
+    const session = newSession(repo.main);
+    const harness = await createHarness({ cwd: repo.main, sessionDir: scratchDir("unused-"), sessionManager: session });
+    const state = await seedActiveHandoffAuthority(repo, session.getSessionId());
+    expect(codeOf(await harness.runTool(startParams(state.workflowId)))).toBe("armed");
+    const switchesAfterArm = harness.switched.length;
+
+    const details = [
+      "plan-pointer-invalid",
+      "plan-identity-mismatch",
+      "compass-base-branch-mirror",
+      "prepare-unlocked",
+      "foreign-owner",
+      "identity-mismatch",
+      "compass-unregistered",
+    ] as const;
+    handoffSeams.inspectReadiness = async () => ({
+      ready: false,
+      codes: ["review-evidence-missing"],
+      diagnostics: details.map((detail) => ({
+        code: "review-evidence-missing",
+        detail,
+        workflowId: state.workflowId,
+        next: "repair the named artifact, then re-run this checkpoint",
+      })),
+    });
+    try {
+      const notReady = await harness.runTool(activeCompletionParams(state));
+      expect(codeOf(notReady)).toBe("not-ready");
+      expect(String(notReady.content[0]?.text)).toContain("2 more kept in details.diagnostics");
+      const receipt = notReady.details.mstarModelHandoff as { diagnostics?: unknown[] };
+      expect(receipt.diagnostics).toHaveLength(7);
+      expect(harness.switched).toHaveLength(switchesAfterArm);
+      expect(harness.liveSpec()).toBe("probe/slow-model");
+    } finally {
+      handoffSeams.inspectReadiness = REAL_INSPECT_READINESS;
+    }
+  }, 120_000);
+
   test("ACTIVE fire cancels an unowned model change and never retries a refused switch", async () => {
     const repo = buildControlRepo("fixture-sibling-iteration", { legacySources: false });
     writePluginOverrides(repo.main, { modelHandoff: true, handoffTarget: "@default" });

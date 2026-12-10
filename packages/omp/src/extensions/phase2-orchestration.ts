@@ -900,7 +900,7 @@ export default function phase2Orchestration(pi: ExtensionAPI): void {
     name: TOOL_NAME,
     label: "Phase-2 orchestration",
     description:
-      'Morning Star Phase-2 host observation. `{operation:"bind"}` adopts this session\'s identity pointer for one explicitly named workflow from the ACTIVE DB coordinator binding, never from the call. `{operation:"checkpoint"}` acknowledges a run of the shared rescheduling checkpoint against the sample taken at that moment and can assert a block. Not a user activation command: nothing is spawned, merged or written to engine state.',
+      'Morning Star Phase-2 host observation. Call it only in the coordinator session that already holds this workflow\'s ACTIVE DB coordinator binding: `{operation:"bind", workflowId}` adopts that binding as this session\'s observation identity, and `{operation:"checkpoint", reason, decision, note}` acknowledges a run of the shared rescheduling checkpoint and can assert a block. A leaf/task session, a foreign coordinator, or a session outside the main/delivery worktree is refused. Nothing is spawned, merged or written to engine lifecycle state, and no caller-named identity is accepted. A refusal leaves the advisory state unchanged and carries its stable code in the result details. The result is one bounded observation (identity key, decision, blocked); list ACTIVE lifecycles with `mstar status validate` and running jobs with the host job tools.',
     parameters: z.union([bindRequest, checkpointRequest]),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       try {

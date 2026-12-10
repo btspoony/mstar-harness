@@ -51,6 +51,12 @@ The checker joins the inventory to the registrations it actually finds under `pa
 
 The registration scan reads `pi.registerTool({ name: ... })` and resolves either a string literal or a `const <NAME> = "<literal>"` declared in the scanned tree. An unreadable registration, or a constant resolving to more than one value, is a refusal rather than a silent skip, so a new tool cannot enter the surface without an admission record.
 
+### Description and result contract
+
+Each specialized tool's registered description states the same facts as its record: the seat and operation that may call it, the host-derived authority and the caller fields it never accepts, the refusal semantics (a refusal changes nothing and carries its stable code in the result details), what the tool never writes, and its bounded result with the retrieval handle for anything it does not enumerate.
+
+Results never enumerate an unbounded list. A large collection stays complete in the machine-readable `details` field; the visible text shows at most five entries and names the number it withheld (`N more kept in details.diagnostics`). Retrieval handles are `mstar plan show --workflow <id> --plan <plan-id>` for plan rows, `mstar status validate` for ACTIVE lifecycles, and the host job tools for running jobs.
+
 ### Consumer contract
 
 | Consumer | Reads |
@@ -87,4 +93,5 @@ The inventory is declarative evidence. It is never a second command schema, a ru
 - **Adding a specialized tool.** Add the registration, its record, and its protected behavior suite in one change. A `boundary` or `protocol` tool without controls, or a tool without a justification, fails the checker.
 - **Removing or renaming one.** Migrate every caller and the protected protocol test, then remove or rename the record. A record left behind fails as `unknown-tool`; a registration left unrecorded fails as `missing-record`.
 - **Changing a record field or a refusal code.** Update this page and the checker suite in the same change.
+- **Changing a description or a result boundary.** Keep the tool's record, its registered description, and the test that exercises the result boundary in step; a changed text bound updates `MAX_TEXT_DIAGNOSTICS` behavior and this page.
 - **Changing the registration shape.** A registration whose `name` is not statically readable fails closed; update the scan and its fixture before shipping the new shape.
