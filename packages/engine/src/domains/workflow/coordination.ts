@@ -1154,12 +1154,29 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
   const targetTree = gitRead(checkout, ["rev-parse", `${target}^{tree}`]);
   const tipTree = gitRead(checkout, ["rev-parse", `${tip}^{tree}`]);
   // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a
+  // non-ancestor proof is only complete when the ACCEPTED snapshot itself reached
+  // the target: a target first-parent commit whose tree equals the accepted tree,
+  // the target itself included. Without that, a conflict resolution that DROPS
+  // delivered content leaves a tip tree equal to the target's and proves nothing.
+  const acceptedLanded = (): boolean => {
+    const acceptedTree = gitRead(checkout, ["rev-parse", `${accepted}^{tree}`]);
+    if (acceptedTree === undefined) return false;
+    if (acceptedTree === targetTree) return true;
+    const firstParentTrees = gitRead(checkout, ["log", "--first-parent", "--format=%T", target]);
+    return firstParentTrees !== undefined && firstParentTrees.split("\n").includes(acceptedTree);
+  };
+  // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a
   // reconciliation merge brings the CURRENT target into the delivery line: the
   // tip then contains the target and carries its exact tree, adding no content of
   // its own. A side branch that merely shares the target's tree has no target
   // ancestor and still refuses.
-  if (targetTree !== undefined && tipTree !== undefined && targetTree === tipTree && gitIsAncestor(checkout, target, tip)) {
-    return [];
+  const targetAncestorOfTip = gitIsAncestor(checkout, target, tip);
+  if (targetTree !== undefined && tipTree !== undefined && targetTree === tipTree && targetAncestorOfTip) {
+    if (acceptedLanded()) return [];
+    return mergeUnproven(
+      `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} tip ${tip} contains ${targetBranch} (${target}) and carries its exact tree, but the accepted delivery result ${accepted} never landed on ${targetBranch}'s first-parent history, so the reconciliation merge dropped the delivered content`,
+      `Restore the accepted delivery content on ${targetBranch} and land it again through the provider, then retry; if the chain genuinely cannot land, ${stopped}.`,
+    );
   }
   const fork = gitRead(checkout, ["merge-base", target, tip]);
   // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — only a
@@ -1169,7 +1186,14 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
     ? undefined
     : gitRead(checkout, ["log", "--no-merges", "--first-parent", "--ancestry-path", "--format=%H %T", `${fork}..${target}`]);
   if (tipTree !== undefined && candidates !== undefined) {
-    if (candidates.split("\n").some((line) => line.split(" ")[1] === tipTree)) return [];
+    const carried = candidates.split("\n").some((line) => line.split(" ")[1] === tipTree);
+    if (carried && acceptedLanded()) return [];
+    if (carried) {
+      return mergeUnproven(
+        `Workflow '${workflowId}' cannot prove its delivery merge: a first-parent commit on ${targetBranch} (${target}) carries the delivery tip ${tip}'s exact tree, but the accepted delivery result ${accepted} never landed on ${targetBranch}'s first-parent history, so the delivery content was dropped before or in that commit`,
+        `Restore the accepted delivery content on ${targetBranch} and land it again through the provider, then retry; if the chain genuinely cannot land, ${stopped}.`,
+      );
+    }
     return mergeUnproven(
       `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} tip ${tip} is not on ${targetBranch} (${target}), and no non-merge commit on ${targetBranch}'s first-parent line after the fork carries the same tree, so the iteration's landed chain is unproven`,
       `Land ${deliveryBranch} on ${targetBranch} through the provider and fetch the target into the recorded checkout (a merge/fast-forward ancestor, a squash commit with the delivery tip's exact tree, or a reconciliation merge that contains the target with its exact tree proves the close), then retry; if the chain genuinely cannot land, ${stopped}.`,
