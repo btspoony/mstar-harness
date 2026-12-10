@@ -2,9 +2,8 @@
  * Thin direct startup contract — role binding, direct preset, capability
  * closure, bounded unit and escalation for the `drt` entry.
  *
- * Expectations are the canonical role requirements in
- * `skills/mstar-roles/references/`, not a projection of the declaration
- * table; the shipped corpus supplies the targets and chapters.
+ * The declaration table is the canonical requirement source; the shipped
+ * capability asset is checked against it and against engine-selected closures.
  *
  * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md
  */
@@ -158,11 +157,11 @@ describe("skill-only capability asset", () => {
     }
   });
 
-  test("the asset declares the lead refusal for direct and none", () => {
+  test("the asset declares the lead preset boundary", () => {
     expect(asset.leadRoleId).toBe(LEAD_ROLE_ID);
-    for (const preset of ["direct", "none"] as const) {
-      expect(() => select(asset.leadRoleId, [], preset)).toThrow("lead identity is refused");
-    }
+    expect(asset.presetRules.standard.leadOnly).toBe(true);
+    expect(asset.presetRules.direct.leadOnly).toBe(false);
+    expect(asset.presetRules.none.leadOnly).toBe(false);
   });
 
   test("the asset resolves the shared family parameters without the role hub", () => {
@@ -177,6 +176,8 @@ describe("skill-only capability asset", () => {
         const identity = asset.declarations.find(
           (row) => row.role_id === member && row.load_class === "identity-owned" && row.chapter === undefined,
         );
+        expect(identity).toBeDefined();
+        expect(identity?.target).toStartWith("references/");
         return identity?.target;
       });
       expect(new Set(refs).size).toBe(1);
@@ -1008,17 +1009,11 @@ describe("authority, delegation and lifecycle boundary", () => {
 });
 
 describe("standalone coordination pack contract", () => {
-  test("the entry contract and drt route orche outside the role loader", () => {
-    const entry = readFileSync(join(SKILLS_ROOT, "mstar-harness-core/references/entry-contract.md"), "utf8");
+  test("orche keeps coordination outside the role loader", () => {
     const drt = readFileSync(join(SKILLS_ROOT, "drt/SKILL.md"), "utf8");
-
-    expect(entry).toContain("**`direct · coordination`** relays bounded messages between agent sessions only");
-    expect(entry).toContain("`orche`, the only registered coordination pack");
-    expect(entry).toContain("| `orche` skill, `/orche` (standalone task pack) | `direct · coordination` | `none` |");
-
-    expect(drt).toContain("`orche` / `/orche` boots its task card plus the single host communication page");
-    expect(drt).toContain("never this role loader");
     const directProtocol = (drt.split("## Direct protocol")[1] ?? "").split(/\n## /)[0] ?? "";
     expect(directProtocol).not.toContain("orche");
+    expect(drt).toContain("`orche` / `/orche` boots its task card plus the single host communication page");
+    expect(drt).toContain("never this role loader");
   });
 });

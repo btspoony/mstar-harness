@@ -24,15 +24,15 @@ A direct entry dispatches no second role seat: when the request needs multi-plan
 | `Mode` | `lead` \| `direct · read-only` \| `direct · writable` \| `direct · verification` \| `direct · coordination` |
 | `View` | The session perspective (role id); `none` for `direct · coordination`, whose one seat routes no role |
 | `Boot` | The canonical ordered chain below, or the declared standalone task-pack boot for a registered standalone entry; every other field is read in that order |
-| `Authority` | What the unit may do: full lifecycle (lead) / tracked writes inside scope / authorized environment checks only |
-| `Exit` | Lifecycle completion for `lead`; a report, an AC evidence report, or a verification report for `direct` |
+| `Authority` | What the unit may do: full lifecycle (lead) / tracked writes inside scope / authorized environment checks only / bounded communication without tracked writes or lifecycle rows |
+| `Exit` | Lifecycle completion for `lead`; a report, an AC evidence report, a verification report or a communication report for `direct` |
 | `Escalation` | The lead entry named instead when the request exceeds this entry |
 
 Every entry declares these fields once — skill-form `## Entry` block or command-form `## Entry` block — and does not restate this mode table, the naming rule, or the exit template.
 
 ### Boot chain
 
-`Boot` is the canonical chain — direct: entry → `mstar-harness-core` → this reference → `mstar-roles` → View reference (`references/<role>.md`) → owning method skill; lead: entry → `mstar-harness-core` → this reference → `mstar-roles` → PM reference (`mstar-roles/references/project-manager.md`). `mstar-roles` is only the role-selection step: it receives the already-resolved View and owns role identity plus preset selection, never Mode/View/Boot.
+`Boot` is the canonical chain — lead: entry → `mstar-harness-core` → this reference → `mstar-roles` → PM reference (`mstar-roles/references/project-manager.md`). A direct entry instead follows its own capability-selection protocol: an explicit shell or Assignment binding wins; otherwise the request shape selects the View. Direct startup never loads `mstar-harness-core`, this reference, `mstar-roles` or the host reference. A registered standalone task pack uses only its declared bounded boot. `mstar-roles` is only the lead role-selection step: it receives the already-resolved View and owns role identity plus preset selection, never Mode/View/Boot.
 
 ### Standalone task-pack boot
 
@@ -50,7 +50,7 @@ A registered standalone direct entry — `/amazing-wish` is the first — declar
 |-------|------|------|
 | `pm` skill | `lead` | `project-manager` |
 | `/iteration-start`, `/iteration-drive`, `/iteration-loop` | `lead` | `project-manager` |
-| `drt` skill | `direct`, routed by request shape | the View its routing table selects |
+| `drt` skill | `direct`, routed by explicit binding or request shape | the explicitly bound View, otherwise the View its routing table selects |
 | `/amazing-audit` | `direct · read-only` | `code-reviewer` |
 | `/amazing-test-audit` | `direct · read-only` | `code-reviewer` |
 | `/amazing-pr-review` | `direct · read-only` | `code-reviewer` |
@@ -63,10 +63,11 @@ A registered standalone direct entry — `/amazing-wish` is the first — declar
 
 ## Procedure
 
-1. Resolve Mode and View from the entry's own `## Entry` block — for the routed direct skill entry, from the request shape its routing names — and load that block's Boot list in order: the canonical chain, or the bounded chain of a registered standalone task pack.
+1. Resolve Mode and View from the entry's own `## Entry` block. An explicit shell or Assignment binding wins; only an unbound routed direct entry infers its View from request shape. A direct entry follows its capability-selection protocol, a standalone task pack follows its declared bounded boot, and a lead entry loads the canonical chain in order.
 2. `lead` → hand over to the core delivery loop; nothing further here applies.
 3. `direct · writable` → publish the AC list (observable, checkable items) before the first edit, work inside the declared scope, then publish the `AC | Evidence | Result` table.
 4. `direct · read-only` and `direct · verification` → do the bounded unit and publish the report.
+5. `direct · coordination` → relay the bounded communication through the active host channel and publish the communication report; no tracked write, lifecycle row or second role seat is permitted.
 
 A direct entry exits with that artifact and nothing else: no plan file, no workflow or plan row, no Done, no QC tri-review, no PM Acceptance, no PR delivery chain. Work outside the declared scope stops there and names the lead entry instead — `pm` for a single plan or hotfix under PM ownership, `/iteration-start` for multi-plan or iteration work.
 

@@ -50,8 +50,23 @@ Exact flags, schema and exit codes are owned by the current command help (`mstar
 | [`/codebase-comment-cleanup`](#codebase-comment-cleanup) | `direct · writable` | `fullstack-dev` | Triage every code comment into delete / ADR / issue / keep-with-shape, ratcheted per PR | `mstar-coding-behavior` |
 | [`/codebase-arch-governance`](#codebase-arch-governance) | `direct · writable` | `fullstack-dev` | Converge a codebase toward its ideal shape in closed, verified batches | `mstar-coding-behavior` |
 | [`/codebase-skills-improve`](#codebase-skills-improve) | `direct · writable` | `prompt-engineer` | Audit agent-facing text and lift each requirement to its strongest carrier | `mstar-skill-authoring` |
+| [`/orche`](#orche) | `direct · coordination` | `none` | Relay one bounded message between agent sessions and report only observed channel state | `orche` |
 
 iteration-start locks interactively, iteration-drive resumes an already locked iteration, and iteration-loop runs the whole lifecycle autonomously. None launches a per-row PM.
+
+## /orche
+
+```text
+/orche <target> <message>
+```
+
+**When** — relay one bounded question or coordination request to another agent session without planning, dispatch, approval, review or implementation authority.
+
+**Work mode** — `direct · coordination`; View `none`. Startup reads the `orche` task card and the one host communication page selected by live host signals. The active carrier's own skill, `--help` or live schema governs discovery, send, observation, wait and cleanup. Missing acceptance is reported as unconfirmed; independently observed delivery or response is still reported.
+
+**Exit** — a communication report naming the resolved target, request, each observed state and its evidence, the answer or its absence, and any memory written. No plan row, workflow, Assignment, Done, tracked edit or commit.
+
+**Defined in** — [`commands/orche.md`](../commands/orche.md); contract → [`skills/orche/SKILL.md`](../skills/orche/SKILL.md); decision → [`docs/adr/implemented/architecture/2026-12-09-orche-communication-entry.md`](../docs/adr/implemented/architecture/2026-12-09-orche-communication-entry.md).
 
 ## /iteration-start
 

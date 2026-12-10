@@ -22,7 +22,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PACK = "orche";
 
 type Resolution =
-  | { status: "ok"; loaded: string[]; bytes: number }
+  | { status: "ok"; loaded: string[]; startupBytes: number }
   | { status: "blocked"; reason: string | null; recovery: string | null };
 
 /** Installs the pack into a bare project directory and returns the pack root.
@@ -68,21 +68,21 @@ function recovery(card: string): string | null {
   return section.slice(stated).trim() || null;
 }
 
-/** Resolves the declared startup closure from an installed pack. A declared page that cannot
- *  be read blocks startup with the card's own refusal and recovery.
+/** Resolves one host signal's declared startup closure from an installed pack.
+ *  Only the card and the selected page load; a missing selected page blocks.
  *  see skills/orche/SKILL.md */
-function resolveStartup(pack: string): Resolution {
+function resolveStartup(pack: string, signal: string): Resolution {
   const card = readFileSync(join(pack, "SKILL.md"), "utf8");
   const pages = declaredPages(card);
-  for (const [page, signal] of pages) {
-    if (existsSync(join(pack, page))) continue;
-    return { status: "blocked", reason: refusal(card, signal.replace("host-", "")), recovery: recovery(card) };
-  }
-  const files = ["SKILL.md", ...pages.keys()];
+  const selected = [...pages].find(([, candidate]) => candidate === signal);
+  if (selected === undefined) return { status: "blocked", reason: refusal(card, signal.replace("host-", "")), recovery: recovery(card) };
+  const [page] = selected;
+  if (!existsSync(join(pack, page))) return { status: "blocked", reason: refusal(card, signal.replace("host-", "")), recovery: recovery(card) };
+  const files = ["SKILL.md", page];
   return {
     status: "ok",
     loaded: files,
-    bytes: files.reduce((sum, file) => sum + statSync(join(pack, file)).size, 0),
+    startupBytes: files.reduce((sum, file) => sum + statSync(join(pack, file)).size, 0),
   };
 }
 
@@ -107,19 +107,26 @@ function outsidePackDependencies(pack: string): Array<{ file: string; topic: str
 }
 
 describe("orche installed startup closure", () => {
-  test("resolves every host page the Closure declares", () => {
+  test("each host signal resolves exactly the card and one declared page", () => {
     const { project, pack } = installPack();
     try {
-      const resolution = resolveStartup(pack);
-      expect(resolution.status).toBe("ok");
-      if (resolution.status !== "ok") return;
-      const declared = [...declaredPages(readFileSync(join(pack, "SKILL.md"), "utf8")).keys()];
-      expect(declared.length).toBeGreaterThan(0);
-      expect(resolution.loaded).toEqual(["SKILL.md", ...declared]);
-      // Startup reads the card plus one host page; the declared pack bounds that read.
-      // see skills/orche/SKILL.md
-      console.log(`orche startup: loaded=${resolution.loaded.length} files, declared pack=${resolution.bytes} B`);
-      expect(resolution.bytes).toBeGreaterThan(0);
+      const card = readFileSync(join(pack, "SKILL.md"), "utf8");
+      const pages = declaredPages(card);
+      expect(pages.size).toBeGreaterThan(0);
+      for (const [page, signal] of pages) {
+        const resolution = resolveStartup(pack, signal);
+        expect(resolution.status).toBe("ok");
+        if (resolution.status !== "ok") continue;
+        expect(resolution.loaded).toEqual(["SKILL.md", page]);
+        expect(resolution.startupBytes).toBe(
+          statSync(join(pack, "SKILL.md")).size + statSync(join(pack, page)).size,
+        );
+      }
+      const packBytes = ["SKILL.md", ...pages.keys()]
+        .reduce((sum, file) => sum + statSync(join(pack, file)).size, 0);
+      const selected = resolveStartup(pack, pages.values().next().value ?? "");
+      expect(selected.status).toBe("ok");
+      if (selected.status === "ok") expect(selected.startupBytes).toBeLessThan(packBytes);
     } finally {
       rmSync(project, { recursive: true, force: true });
     }
@@ -130,7 +137,7 @@ describe("orche installed startup closure", () => {
     try {
       const [page = "", signal = ""] = [...declaredPages(readFileSync(join(pack, "SKILL.md"), "utf8"))][0] ?? [];
       rmSync(join(pack, page));
-      const resolution = resolveStartup(pack);
+      const resolution = resolveStartup(pack, signal);
       expect(resolution.status).toBe("blocked");
       if (resolution.status !== "blocked") return;
       expect(resolution.reason).toContain("orche: missing channel");
@@ -146,9 +153,9 @@ describe("orche installed startup closure", () => {
     const { project, pack } = installPack();
     try {
       const card = readFileSync(join(pack, "SKILL.md"), "utf8");
-      const [page = ""] = [...declaredPages(card)][0] ?? [];
+      const [page = "", signal = ""] = [...declaredPages(card)][0] ?? [];
       writeFileSync(join(pack, "SKILL.md"), card.replace(page, "references/absent.md"));
-      const resolution = resolveStartup(pack);
+      const resolution = resolveStartup(pack, signal);
       expect(resolution.status).toBe("blocked");
       if (resolution.status !== "blocked") return;
       expect(resolution.reason).toContain("orche: missing channel");
