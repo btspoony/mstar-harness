@@ -9,7 +9,7 @@ input: "[path|subsystem] [dry-run]"
 
 - Work mode: `direct · writable`
 - View: `prompt-engineer`
-- Boot: `drt` → `mstar-harness-core` → `references/entry-contract.md` → `mstar-roles` → `references/prompt-engineer.md` → `mstar-skill-authoring`
+- Boot: `drt` direct protocol (preset `direct`) → bind `prompt-engineer` with `harness-text` and `skill-authoring` → `mstar-skill-authoring` command entry; no lifecycle core, role hub or host reference.
 - Exit: AC evidence report
 
 Procedure → skill `mstar-skill-authoring` → `command-entries/codebase-skills-improve`; fallback: read `skills/mstar-skill-authoring/references/command-entries/codebase-skills-improve.md` from the installed plugin/repo.

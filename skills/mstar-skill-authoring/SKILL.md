@@ -9,7 +9,7 @@ description: "Use when creating/rewriting a skill (`SKILL.md`), narrowing a desc
 
 ## Load Order
 
-In this repository read `mstar-harness-core` first; elsewhere follow the local entry. Read the changed skill and its SSOT references; never rewrite neighbouring skills for style alone. Never copy the global Boot chain; its owner is `mstar-harness-core/references/entry-contract.md`.
+In this repository read `mstar-harness-core` first on `lead`/`standard` startup; a `direct` unit takes Mode/Authority/Evidence from `drt` § Direct protocol. Elsewhere follow the local entry. Read the changed skill and its SSOT references; never rewrite neighbouring skills for style alone. Never copy the global Boot chain; its owner is `mstar-harness-core/references/entry-contract.md`.
 
 ## Workflow
 

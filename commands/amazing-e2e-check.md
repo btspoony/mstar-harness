@@ -9,7 +9,7 @@ input: "[environment/device] [scenarios]"
 
 - Work mode: `direct · verification`
 - View: `ops-engineer`
-- Boot: `drt` → `mstar-harness-core` → `references/entry-contract.md` → `mstar-roles` → `references/ops-engineer.md` → `mstar-e2e`
+- Boot: `drt` direct protocol (preset `direct`) → bind `ops-engineer` and select `e2e` → `mstar-e2e` verification entry; no lifecycle core, role hub or host reference.
 - Exit: evidence report
 
 Procedure → skill `mstar-e2e` → `SKILL.md` § `direct verification`; fallback: read `skills/mstar-e2e/SKILL.md` from the installed plugin/repo.

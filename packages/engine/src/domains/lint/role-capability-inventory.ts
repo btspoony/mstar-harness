@@ -167,7 +167,7 @@ const TASK_CAPABILITIES: Record<string, readonly TaskCapability[]> = {
   ],
   "product-manager": [
     ...CORE_STANDARD,
-    { target: "mstar-phase-gates", trigger: "standard" },
+    { target: "mstar-phase-gates", trigger: "phase-gate" },
     { target: "mstar-conventions", trigger: "standard" },
     { target: "mstar-doc-corpus", trigger: "standard" },
     { target: "mstar-artifacts", trigger: "standard" },
@@ -177,7 +177,7 @@ const TASK_CAPABILITIES: Record<string, readonly TaskCapability[]> = {
   ],
   architect: [
     ...CORE_STANDARD,
-    { target: "mstar-phase-gates", trigger: "standard" },
+    { target: "mstar-phase-gates", trigger: "phase-gate" },
     { target: "mstar-conventions", trigger: "standard" },
     { target: "mstar-doc-corpus", trigger: "standard" },
     { target: "mstar-artifacts", trigger: "standard" },

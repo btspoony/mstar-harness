@@ -1,11 +1,14 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
+import { homedir } from "node:os";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveKnowledgeDir, resolveSpecsDir, DocumentFrontmatterError, extractFrontmatterAndBody, parseDocumentFrontmatterEntries, validateIntegrationMergeLease, isReadOnlyAssignmentRole, readMainWorktree, resolveHarnessDir, validateDocumentFrontmatter, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import type { GateResult } from "@mstar-harness/engine/kernel";
 import { assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, classifySkillLint, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, collectLegacyArchiveReferenceTexts, mergeLegacyArchiveReferences, lintSpecsDoc, lintSpecsTree, lintStrategySections, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateRoleMapping, validateSchemaYaml, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
 import type { AdrLintFailure, MarkdownLinkDiagnostic, LintProfile } from "@mstar-harness/engine/lint";
+import { CAPABILITY_TRIGGER_FACTS, DIRECT_REQUEST_KINDS, DIRECT_STARTUP_EXCLUSIONS, resolveDirectRequest, runBoundedUnit, selectCapabilityClosure } from "@mstar-harness/engine/lint";
+import type { DirectMode, PresetDecision, UnitIntent } from "@mstar-harness/engine/lint";
 import { validateFindingDoc, validateQcReport } from "@mstar-harness/engine/review-qc";
 import { assertDefaultBranchProtected, assertQcAlignment, assertTriIdentity, activeLifecyclePlanId, declaredAssignmentBranches, executionModeToN, workflowEntryPreDispatchCheck, assertControlClean, deliveryTreeCheck, hasHarnessRoot, l1PreDispatchCheck, l2PreDispatchCheck, legacyAssignmentShape, legacyFormatViolation, probeCheckoutRoot, parseAssignmentBranchForms, parseAssignmentFields, parseBranchPolicyDirectOnBranch, SddScriptError, readAssignmentSource, validateAssignmentFields, validateControlWriteAssignment } from "@mstar-harness/engine/workflow";
 import type { AssignmentSourceResult, ActiveLifecycleBranch, QcAlignmentAssignment, ExecutionState } from "@mstar-harness/engine/workflow";
@@ -139,6 +142,64 @@ function activeGraphLifecycleBranches(graph: ExecutionState): ActiveLifecycleBra
  * walk-up behavior is unchanged.
  */
 function absolute(cwd: string, input: string): string { return resolveCliPath(input, cwd); }
+
+function corpusAt(root: string): { rolesDir: string; skillsRoot: string } | undefined {
+  const rolesDir = path.join(root, "mstar-roles");
+  return existsSync(path.join(rolesDir, "SKILL.md")) ? { rolesDir, skillsRoot: root } : undefined;
+}
+
+/** Checkout convenience: the repository's own `skills/`, then the documented
+ * home installs. Used only when no host is named.
+ * see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md */
+function checkoutCorpusRoot(cwd: string): { rolesDir: string; skillsRoot: string } | undefined {
+  return (
+    corpusAt(path.join(cwd, "skills")) ??
+    corpusAt(path.join(homedir(), ".cursor/plugins/local/morning-star-harness/skills")) ??
+    corpusAt(path.join(homedir(), ".gemini/config/plugins/morning-star-harness/skills"))
+  );
+}
+
+/** Concrete installed corpus for a named host. Host layouts are the plugin
+ * manager's documented install destinations or the host's bundled-skill
+ * environment variable; a symbolic skill root is never treated as a path.
+ * see packages/cli/src/adapters/omp.ts */
+function installedCorpusRoot(host: string, cwd: string): { rolesDir: string; skillsRoot: string } | undefined {
+  const home = homedir();
+  const dataHome = process.env["XDG_DATA_HOME"];
+  switch (host) {
+    case "omp":
+      return (
+        corpusAt(path.join(cwd, ".omp/plugins/node_modules/@mstar-harness/omp/skills")) ??
+        corpusAt(
+          path.join(
+            dataHome === undefined || dataHome === "" ? path.join(home, ".omp/plugins") : path.join(dataHome, "omp/plugins"),
+            "node_modules/@mstar-harness/omp/skills",
+          ),
+        )
+      );
+    case "opencode":
+      return corpusAt(path.join(cwd, "node_modules/@mstar-harness/opencode/harness-skills"));
+    case "dsh": {
+      const bundled = process.env["DSH_BUNDLED_SKILL_DIR"];
+      return (
+        (bundled === undefined || bundled === "" ? undefined : corpusAt(bundled)) ??
+        corpusAt(path.join(cwd, "node_modules/@mstar-harness/dsh/harness-skills"))
+      );
+    }
+    case "cursor":
+      return corpusAt(path.join(home, ".cursor/plugins/local/morning-star-harness/skills"));
+    case "agy":
+      return corpusAt(path.join(home, ".gemini/config/plugins/morning-star-harness/skills"));
+    case "codex":
+      return corpusAt(path.join(cwd, "skills")) ?? corpusAt(path.join(home, ".mstar/harness/skills"));
+    case "qoder": {
+      const pluginRoot = process.env["QODER_PLUGIN_ROOT"];
+      return pluginRoot === undefined || pluginRoot === "" ? undefined : corpusAt(path.join(pluginRoot, "skills"));
+    }
+    default:
+      return undefined;
+  }
+}
 /** see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — Physical path when the target exists, lexical `resolve` otherwise — a caller may name a directory that is not created yet, and a symlinked or `./`-spelled equal path must compare equal. */
 function canonicalPath(target: string): string {
   try { return realpathSync(target); } catch { return path.resolve(target); }
@@ -202,7 +263,24 @@ const pathInputs: Record<(typeof verbs)[number], readonly PathInput[]> = {
     // directory the caller named above, so only a relative value is refused.
     { field: "skillsDir", subject: "the skills root", optional: true },
   ],
+  "roles.direct": [
+    // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — Either directory names the corpus: `--skills-dir` derives
+    // `<skillsDir>/mstar-roles` and `--roles-dir` derives the skills root, so
+    // each value is absolute-only while the PAIR requirement is
+    // `pathInputGroups`.
+    { field: "rolesDir", subject: "the role corpus directory", optional: true },
+    { field: "skillsDir", subject: "the skills root", optional: true },
+  ],
   "qc.validate-report": [{ field: "reportFile", subject: "the report file" }],
+};
+/**
+ * see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md
+ * A member whose subject is named by ONE of several directory inputs: the
+ * handler derives the rest from whichever one the caller names, so no single
+ * field of the group carries the requirement on its own.
+ */
+const pathInputGroups: Partial<Record<(typeof verbs)[number], { fields: readonly (keyof Input)[]; subject: string }>> = {
+  "roles.direct": { fields: ["rolesDir", "skillsDir"], subject: "the role corpus directory" },
 };
 /**
  * see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md
@@ -212,6 +290,9 @@ const pathInputs: Record<(typeof verbs)[number], readonly PathInput[]> = {
  * resolving the relative path UNDER it, unchanged.
  */
 function launchDirectoryPaths(command: (typeof verbs)[number], input: Input, context: InvocationContext): CommandEnvelope<never> | undefined {
+  // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — `roles.direct --facts` answers from the compiled trigger tables and
+  // reads no path, so nothing it returns can come from the launch directory.
+  if (command === "roles.direct" && input.facts === true) return undefined;
   const fields = pathInputs[command].flatMap((entry): LaunchDirectoryField[] => {
     const value: unknown = input[entry.field];
     if (entry.each === true) {
@@ -229,6 +310,13 @@ function launchDirectoryPaths(command: (typeof verbs)[number], input: Input, con
       ...(entry.optional === true ? { optional: true as const } : {}),
     }];
   });
+  // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — a group's omission is one requirement: the handler derives the
+  // rest from whichever member is named, and with none named it falls back to
+  // discovery from the invocation directory.
+  const group = pathInputGroups[command];
+  if (group !== undefined && !group.fields.some((field) => typeof input[field] === "string")) {
+    fields.push({ field: group.fields[0]!, subject: group.subject, value: undefined });
+  }
   return fields.length === 0 ? undefined : launchDirectoryRefusal(command, context, { fields });
 }
 
@@ -1410,6 +1498,89 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         violations.push(...loadOrder.violations);
         const gate = { ok: violations.length === 0, violations };
         return gate.ok ? ok(id, { ...gateData(gate), siblingCount: Object.keys(skillTexts).length, loadOrderChecked: Object.keys(skillTexts).filter((name) => name !== "mstar-harness-core").length }) : rejected(id, gate, "roles.invalid");
+      }
+      case "roles.direct": {
+        if (input.facts === true) {
+          return ok(id, {
+            triggers: CAPABILITY_TRIGGER_FACTS,
+            requestKinds: DIRECT_REQUEST_KINDS,
+            directExclusions: Object.keys(DIRECT_STARTUP_EXCLUSIONS),
+            presets: ["direct", "none"],
+            note: "standard is lead/PM engine use only; the direct CLI refuses it",
+          });
+        }
+        let rolesDir: string | undefined;
+        let skillsRoot: string | undefined;
+        if (input.rolesDir !== undefined) {
+          rolesDir = absolute(context.cwd, input.rolesDir);
+          skillsRoot = input.skillsDir === undefined ? path.dirname(rolesDir) : absolute(context.cwd, input.skillsDir);
+        } else if (input.skillsDir !== undefined) {
+          skillsRoot = absolute(context.cwd, input.skillsDir);
+          const candidate = path.join(skillsRoot, "mstar-roles");
+          if (existsSync(candidate)) rolesDir = candidate;
+        } else {
+          const workspace = corpusAt(path.join(context.cwd, "skills"));
+          const found =
+            workspace ?? (input.host === undefined ? checkoutCorpusRoot(context.cwd) : installedCorpusRoot(input.host, context.cwd));
+          if (found !== undefined) {
+            rolesDir = found.rolesDir;
+            skillsRoot = found.skillsRoot;
+          }
+        }
+        if (rolesDir === undefined || skillsRoot === undefined) {
+          return refusal(
+            id,
+            "roles.direct.corpus.unresolved",
+            input.host === undefined
+              ? "no role corpus was found from the invocation directory, and no installed skill root resolved it"
+              : `no installed role corpus was found for host "${input.host}"`,
+            undefined,
+            "Run mstar roles direct with --roles-dir <absolute mstar-roles root> --skills-dir <its parent>; the ~/.mstar/harness checkout (maintained by host init) and an extracted Qoder release ZIP both contain skills/mstar-roles.",
+          );
+        }
+        const preset = (input.preset ?? "direct") as PresetDecision;
+        if (preset === "standard") {
+          return refusal(
+            id,
+            "roles.direct.preset.lead-only",
+            "the standard preset is lead/PM engine use only; a direct unit cannot select the lifecycle startup targets",
+            { preset },
+            "Run mstar roles direct with --preset direct (default) or --preset none for a direct unit.",
+          );
+        }
+        const resolved = resolveDirectRequest(input.role, input.requestKind ?? [], input.trigger ?? []);
+        if (!resolved.ok) return refusal(id, resolved.refusal.code, resolved.refusal.message, { fix: resolved.refusal.fix }, "Run mstar roles direct --help and pass --role <role-id> or --request-kind <kind>.");
+        const mode = (input.mode ?? "read-only") as DirectMode;
+        const intent = (input.intent ?? "bounded-unit") as UnitIntent;
+        // why: a writable unit writes tracked files, so its mode proves the
+        // repo-write fact. Deriving it once here keeps selection and the
+        // runner on the same facts without mutating the caller's input.
+        // see packages/engine/src/domains/lint/role-capability-packs.ts (runBoundedUnit)
+        const triggers =
+          mode === "writable" && !resolved.triggers.includes("repo-write")
+            ? [...resolved.triggers, "repo-write"]
+            : resolved.triggers;
+        const taskFacts = { triggers };
+        const selection = selectCapabilityClosure(resolved.roleId, taskFacts, preset);
+        if (!selection.ok) return refusal(id, selection.refusal.code, selection.refusal.message, { fix: selection.refusal.fix }, "Run mstar roles direct --help and correct the reported closure problem.");
+        const unit = runBoundedUnit(
+          resolved.roleId,
+          selection.closure,
+          { mode, intent, taskFacts, presetDecision: preset },
+          { rolesDir, skillsRoot },
+        );
+        if (!unit.ok) return refusal(id, unit.refusal.code, unit.refusal.message, { violations: [unit.refusal], fix: unit.refusal.fix }, "Run mstar roles direct --help and correct the reported mode or intent.");
+        return ok(id, {
+          roleId: resolved.roleId,
+          source: resolved.source,
+          presetDecision: preset,
+          mode,
+          intent,
+          triggers,
+          closure: selection.closure,
+          escalations: selection.escalations,
+          exit: unit.exit,
+        });
       }
       case "qc.validate-report": {
         // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — The report path is required but may still be relative: the shared rule

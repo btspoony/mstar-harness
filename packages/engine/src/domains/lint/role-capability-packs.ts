@@ -1,14 +1,8 @@
 /**
- * Engine role capability packs — the declaration schema and the
- * closure/selection loader operations. The canonical inventory lives in
- * `role-capability-inventory.ts` and is re-exported here.
- *
- * Staged surface, not a live path: this layer ships the data and the loader
- * operations, and nothing consumes them at runtime yet — no drift check and
- * no direct-unit entry calls them — so editing a declaration changes no
- * behavior. The startup cutover that wires a consumer lands in the next
- * startup-contract layer; none is stubbed here. Read these declarations as
- * inventory, never as an enforced runtime surface.
+ * Engine role capability packs — the declaration schema, closure validation
+ * and the direct loader operations for role capability selection. The
+ * canonical inventory lives in `role-capability-inventory.ts` and is
+ * re-exported here.
  *
  * Contract sources (this module implements their deterministic rules):
  * - `docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md`
@@ -64,7 +58,7 @@ export type RoleBinding = { ok: true; roleId: string; source: "explicit" | "infe
 
 export type RoleBindingFacts = { namedRoleIds?: readonly string[] };
 
-export type PresetDecision = "none" | "standard";
+export type PresetDecision = "none" | "standard" | "direct";
 
 export type TaskFacts = { triggers?: readonly string[] };
 
@@ -79,7 +73,7 @@ export type BoundedUnitResult =
 const LOAD_CLASSES: readonly string[] = ["identity-owned", "task-selected", "escalation-only"];
 const DELEGATION_POLICIES: readonly string[] = ["forbidden", "caller-granted"];
 const DIRECT_MODES: readonly string[] = ["read-only", "writable", "verification"];
-const PRESET_DECISIONS: readonly string[] = ["none", "standard"];
+const PRESET_DECISIONS: readonly string[] = ["none", "standard", "direct"];
 const DECLARATION_FIELDS: Record<string, true> = {
   role_id: true,
   load_class: true,
@@ -99,7 +93,6 @@ const AUTHORITY_FIELDS: Record<string, true> = {
 const ROLE_TARGET_PREFIX = "role:";
 const ROLE_OWNED_PREFIX = "references/";
 const ROLE_ID_SHAPE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const SHARED_LEAF = "references/_shared/leaf-executor-core.md";
 const INVENTORY_FIX = `use one of: ${CANONICAL_ROLE_IDS.join(", ")}`;
 
 const ROLE_ID_SET = new Set(CANONICAL_ROLE_IDS);
@@ -133,7 +126,7 @@ function presetRefusal(presetDecision: unknown): Refusal {
   return refuse(
     "roles.direct.preset.unknown",
     `preset decision ${describeInput(presetDecision)} is not a preset decision`,
-    `set presetDecision to "none" or "standard"`,
+    `set presetDecision to "none", "standard" or "direct"`,
   );
 }
 
@@ -156,8 +149,18 @@ function triggersShapeRefusal(triggers: unknown): Refusal | undefined {
  * (`roles.capability.duplicate`), so a set comparison is exact.
  * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
 function selectionKey(row: SelectedCapability): string {
-  return `${row.role_id}\u0000${row.load_class}\u0000${row.target}\u0000${row.chapter ?? ""}`;
+  return `${row.role_id}\u0000${row.load_class}\u0000${row.target}\u0000${typeof row.chapter === "string" ? row.chapter : ""}`;
 }
+
+/** Unconditional lifecycle and role-hub startup targets: a direct unit never
+ * loads these, whatever their trigger. `standard` keeps them for lead use.
+ * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+export const DIRECT_STARTUP_EXCLUSIONS: Readonly<Record<string, true>> = {
+  "mstar-harness-core": true,
+  "mstar-roles": true,
+  "mstar-host": true,
+  "mstar-dispatch-gates": true,
+};
 
 /** Tokens that also satisfy another observable fact: a PR-review request
  * always needs the audit method, and a first dispatch is a route boundary.
@@ -168,6 +171,91 @@ const TRIGGER_IMPLICATIONS: Readonly<Record<string, readonly string[]>> = {
   "pr-review": ["review-audit"],
   dispatch: ["route"],
 };
+
+/** Observable request-kind facts for an unbound direct request: one token names
+ * the work kind, the role it binds and the capability facts it implies.
+ * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+export const DIRECT_REQUEST_KINDS: Readonly<
+  Record<string, { roleId: string; triggers: readonly string[] }>
+> = {
+  ui: { roleId: "frontend-dev", triggers: ["ui"] },
+  implementation: { roleId: "fullstack-dev", triggers: ["repo-write"] },
+  architecture: { roleId: "architect", triggers: ["plan-documentation"] },
+  "decision-record": { roleId: "architect", triggers: ["plan-documentation"] },
+  audit: { roleId: "code-reviewer", triggers: ["review-audit"] },
+  review: { roleId: "code-reviewer", triggers: ["review-audit"] },
+  "pr-review": { roleId: "code-reviewer", triggers: ["pr-review"] },
+  ops: { roleId: "ops-engineer", triggers: [] },
+  "production-deploy": { roleId: "ops-engineer", triggers: ["high-risk"] },
+  "destructive-production-change": { roleId: "ops-engineer", triggers: ["high-risk"] },
+  "no-tested-rollback": { roleId: "ops-engineer", triggers: ["high-risk"] },
+  e2e: { roleId: "ops-engineer", triggers: ["e2e"] },
+  documentation: { roleId: "writing-specialist", triggers: ["doc-corpus"] },
+  "harness-text": { roleId: "prompt-engineer", triggers: ["harness-text"] },
+};
+
+export type DirectRequestResolution =
+  | { ok: true; roleId: string; source: "explicit" | "inferred"; triggers: string[] }
+  | Refusal;
+
+/** Resolve a direct request: an explicit binding wins; otherwise one request
+ * kind selects one role. Request-kind and explicit trigger facts merge; a
+ * multi-role request or the lead role refuses. */
+export function resolveDirectRequest(
+  explicitBinding: string | undefined | null,
+  requestKinds: readonly string[] = [],
+  explicitTriggers: readonly string[] = [],
+): DirectRequestResolution {
+  const acceptedKinds = Object.keys(DIRECT_REQUEST_KINDS);
+  const triggers = new Set<string>(explicitTriggers);
+  const kindRoles = new Set<string>();
+  for (const kind of requestKinds) {
+    const entry = Object.hasOwn(DIRECT_REQUEST_KINDS, kind) ? DIRECT_REQUEST_KINDS[kind] : undefined;
+    if (entry === undefined) {
+      return refuse(
+        "roles.direct.requestKind.unknown",
+        `request kind "${kind}" is not a direct request kind`,
+        `use --request-kind with one of: ${acceptedKinds.join(", ")}`,
+      );
+    }
+    kindRoles.add(entry.roleId);
+    for (const trigger of entry.triggers) triggers.add(trigger);
+  }
+  const unknownTrigger = [...triggers].find((trigger) => !Object.hasOwn(CAPABILITY_TRIGGER_FACTS, trigger));
+  if (unknownTrigger !== undefined) {
+    return refuse(
+      "roles.direct.trigger.unknown",
+      `direct trigger "${unknownTrigger}" is not a documented capability fact`,
+      `use --trigger with one of: ${Object.keys(CAPABILITY_TRIGGER_FACTS).join(", ")}`,
+    );
+  }
+
+  const binding =
+    explicitBinding === undefined || explicitBinding === null
+      ? kindRoles.size === 0
+        ? refuse(
+            "roles.direct.binding.missing",
+            "a direct request supplies neither an explicit role nor a request kind",
+            `pass --role <role-id> or --request-kind with one of: ${acceptedKinds.join(", ")}`,
+          )
+        : kindRoles.size > 1
+          ? refuse(
+              "roles.direct.binding.ambiguous",
+              `the request kinds select several roles (${[...kindRoles].join(", ")})`,
+              `pass --role <role-id> to bind one of: ${[...kindRoles].join(", ")}`,
+            )
+          : resolveRoleBinding(undefined, { namedRoleIds: [...kindRoles] })
+      : resolveRoleBinding(explicitBinding);
+  if (!binding.ok) return binding;
+  if (binding.roleId === LEAD_ROLE_ID) {
+    return refuse(
+      "roles.direct.lead-role",
+      `direct work cannot bind the lead role "${LEAD_ROLE_ID}"`,
+      `bind a leaf role, or use the "${LEAD_ROLE_ID === "project-manager" ? "pm" : LEAD_ROLE_ID}" entry for plan and delivery work`,
+    );
+  }
+  return { ok: true, roleId: binding.roleId, source: binding.source, triggers: [...triggers] };
+}
 
 /** Target resolution is path-based on purpose: a validator may read the
  * corpus, while model startup only needs the inventory data. `missingRoot`
@@ -242,7 +330,6 @@ function cycleViolation(declarations: readonly CapabilityDeclaration[]): Validat
 function structuralViolations(declarations: readonly CapabilityDeclaration[]): ValidationResult[] {
   const violations: ValidationResult[] = [];
   const seen = new Set<string>();
-  const loadClasses = new Map<string, Set<string>>();
 
   for (const row of declarations) {
     const record = row as unknown as Record<string, unknown>;
@@ -296,16 +383,6 @@ function structuralViolations(declarations: readonly CapabilityDeclaration[]): V
         ),
       );
     }
-    if (row.chapter !== undefined && typeof row.chapter !== "string") {
-      violations.push(
-        violation(
-          "medium",
-          "roles.capability.chapter.type",
-          `declaration for "${row.role_id}" has a non-string chapter "${String(row.chapter)}"`,
-          "name the chapter heading as a string, or drop the chapter selector",
-        ),
-      );
-    }
     if (row.trigger !== undefined && (typeof row.trigger !== "string" || row.trigger.trim() === "")) {
       violations.push(
         violation(
@@ -313,6 +390,26 @@ function structuralViolations(declarations: readonly CapabilityDeclaration[]): V
           "roles.capability.trigger.missing",
           `declaration for "${row.role_id}" has an empty trigger`,
           "name the observable request or Assignment fact that selects this target, or drop the trigger",
+        ),
+      );
+    }
+    if (typeof row.trigger === "string" && !Object.hasOwn(CAPABILITY_TRIGGER_FACTS, row.trigger)) {
+      violations.push(
+        violation(
+          "medium",
+          "roles.capability.trigger.unknown",
+          `declaration for "${row.role_id}" uses trigger "${row.trigger}" which is not a documented capability fact`,
+          `use one of: ${Object.keys(CAPABILITY_TRIGGER_FACTS).join(", ")}`,
+        ),
+      );
+    }
+    if (row.chapter !== undefined && typeof row.chapter !== "string") {
+      violations.push(
+        violation(
+          "medium",
+          "roles.capability.chapter.type",
+          `declaration for "${row.role_id}" has a non-string chapter (${typeof row.chapter})`,
+          "name the chapter heading as a string, or drop the chapter selector",
         ),
       );
     }
@@ -326,16 +423,6 @@ function structuralViolations(declarations: readonly CapabilityDeclaration[]): V
         ),
       );
     }
-    if (row.load_class === "task-selected" && typeof row.trigger === "string" && !Object.hasOwn(CAPABILITY_TRIGGER_FACTS, row.trigger)) {
-      violations.push(
-        violation(
-          "medium",
-          "roles.capability.trigger.unknown",
-          `task-selected declaration "${row.target}" for "${row.role_id}" uses trigger "${row.trigger}" which is not a documented capability fact`,
-          `use one of: ${Object.keys(CAPABILITY_TRIGGER_FACTS).join(", ")}`,
-        ),
-      );
-    }
     if (row.delegation !== undefined && !DELEGATION_POLICIES.includes(row.delegation)) {
       violations.push(
         violation(
@@ -346,7 +433,8 @@ function structuralViolations(declarations: readonly CapabilityDeclaration[]): V
         ),
       );
     }
-    if (row.load_class === "identity-owned" && row.target === ROLE_REFERENCE[row.role_id] && row.chapter !== undefined) {
+    const chapterIsString = typeof row.chapter === "string";
+    if (row.load_class === "identity-owned" && row.target === ROLE_REFERENCE[row.role_id] && chapterIsString) {
       violations.push(
         violation(
           "high",
@@ -357,35 +445,20 @@ function structuralViolations(declarations: readonly CapabilityDeclaration[]): V
       );
     }
 
-    const identity = `${row.role_id}\u0000${row.target}\u0000${row.chapter ?? ""}`;
-    const loadClass = String(row.load_class);
-    if (seen.has(`${identity}\u0000${loadClass}`)) {
-      violations.push(
-        violation(
-          "medium",
-          "roles.capability.duplicate",
-          `declaration for "${row.role_id}" repeats target "${row.target}"${row.chapter ? ` chapter "${row.chapter}"` : ""} as ${loadClass}`,
-          "keep one declaration per role, target, chapter and load class",
-        ),
-      );
+    if (row.chapter === undefined || chapterIsString) {
+      const key = `${row.role_id}\u0000${row.target}\u0000${chapterIsString ? row.chapter : ""}`;
+      if (seen.has(key)) {
+        violations.push(
+          violation(
+            "medium",
+            "roles.capability.duplicate",
+            `declaration for "${row.role_id}" repeats target "${row.target}"${chapterIsString ? ` chapter "${row.chapter}"` : ""}`,
+            "keep one declaration per role, target and chapter",
+          ),
+        );
+      }
+      seen.add(key);
     }
-    seen.add(`${identity}\u0000${loadClass}`);
-    /** A target loads under exactly one class, so the same slot declared twice
-     * under two classes is the same duplicate, not two declarations.
-     * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
-    const classes = loadClasses.get(identity) ?? new Set<string>();
-    if (classes.size > 0 && !classes.has(loadClass)) {
-      violations.push(
-        violation(
-          "medium",
-          "roles.capability.duplicate",
-          `declaration for "${row.role_id}" loads target "${row.target}"${row.chapter ? ` chapter "${row.chapter}"` : ""} as both ${[...classes].join(" and ")} and ${loadClass}`,
-          "keep one declaration per role, target and chapter; a target loads under exactly one load class",
-        ),
-      );
-    }
-    classes.add(loadClass);
-    loadClasses.set(identity, classes);
 
     if (typeof row.target !== "string" || row.target.trim() === "") continue;
     if (!row.target.startsWith(ROLE_TARGET_PREFIX)) continue;
@@ -400,7 +473,7 @@ function structuralViolations(declarations: readonly CapabilityDeclaration[]): V
         ),
       );
     }
-    if (row.chapter !== undefined) {
+    if (chapterIsString) {
       violations.push(
         violation(
           "medium",
@@ -579,10 +652,11 @@ export function resolveRoleBinding(
 }
 
 /** Ordered closure: identity-owned targets, then task-selected targets whose
- * observable trigger holds. `standard` is implied by the standard preset
- * decision, and a triggered role-owned method (a target under
- * `references/`) stays selected under `none`; only optional topic-skill
- * presets are dropped there. Escalation-only targets are handoff hints.
+ * observable trigger holds. `standard` is the lead/PM preset; `direct` is the
+ * drt default and drops the lifecycle/role-hub startup targets in
+ * `DIRECT_STARTUP_EXCLUSIONS`; under `none` a triggered role-owned method (a
+ * target under `references/`) stays selected while optional topic-skill
+ * presets drop. Escalation-only targets are handoff hints.
  * Selection validates declaration structure and the mandatory identity
  * declaration first; target existence and chapters are verified by
  * `validateClosure` / `runBoundedUnit` when the corpus roots are supplied. */
@@ -624,9 +698,9 @@ export function selectCapabilityClosure(
   const unknownTrigger = suppliedTriggers.find((token) => !Object.hasOwn(CAPABILITY_TRIGGER_FACTS, token));
   if (unknownTrigger !== undefined) {
     return refuse(
-      "roles.direct.trigger.unknown",
-      `trigger "${unknownTrigger}" is not a documented capability fact`,
-      `use one of: ${Object.keys(CAPABILITY_TRIGGER_FACTS).join(", ")}`,
+      "roles.capability.trigger.unknown",
+      `task fact trigger "${unknownTrigger}" is not a documented capability fact`,
+      `pass triggers from: ${Object.keys(CAPABILITY_TRIGGER_FACTS).join(", ")}`,
     );
   }
   const triggers = new Set(suppliedTriggers);
@@ -647,8 +721,12 @@ export function selectCapabilityClosure(
       });
       continue;
     }
+    if (presetDecision === "direct" && DIRECT_STARTUP_EXCLUSIONS[row.target] === true) continue;
     if (row.load_class === "task-selected") {
-      const triggered = row.trigger === "standard" ? presetDecision === "standard" : row.trigger !== undefined && triggers.has(row.trigger);
+      const triggered =
+        row.trigger === "standard"
+          ? presetDecision !== "none"
+          : row.trigger !== undefined && triggers.has(row.trigger);
       if (!triggered) continue;
       if (presetDecision === "none" && !row.target.startsWith(ROLE_OWNED_PREFIX)) continue;
     }
@@ -682,6 +760,24 @@ export function validateClosure(
   }
 
   const declarations = options.declarations ?? ROLE_CAPABILITY_DECLARATIONS;
+  const malformedChapter = closure.find(
+    (item) => item.chapter !== undefined && typeof item.chapter !== "string",
+  );
+  if (malformedChapter !== undefined) {
+    return {
+      ok: false,
+      violations: [
+        violation(
+          "medium",
+          "roles.capability.chapter.type",
+          `closure for "${roleId}" presents a non-string chapter for "${malformedChapter.target}"`,
+          "name the chapter heading as a string, or omit the chapter selector",
+        ),
+      ],
+    };
+  }
+  const structural = structuralViolations(declarations);
+  if (structural.length > 0) return { ok: false, violations: [...violations, ...structural] };
   const dependency = validateCapabilityDeclarations(declarations, {
     ...(options.rolesDir === undefined ? {} : { rolesDir: options.rolesDir }),
     ...(options.skillsRoot === undefined ? {} : { skillsRoot: options.skillsRoot }),
@@ -739,8 +835,8 @@ export function validateClosure(
       );
       continue;
     }
-    const sameChapter = byTarget.filter((row) => (row.chapter ?? "") === (item.chapter ?? ""));
-    if (sameChapter.length === 0) {
+    const match = byTarget.find((row) => (row.chapter ?? "") === (item.chapter ?? ""));
+    if (match === undefined) {
       violations.push(
         violation(
           "high",
@@ -751,17 +847,15 @@ export function validateClosure(
       );
       continue;
     }
-    const match = sameChapter.find((row) => row.load_class === item.load_class);
-    if (match === undefined) {
+    if (item.load_class !== match.load_class) {
       violations.push(
         violation(
           "high",
           "roles.closure.loadClass.mismatch",
-          `closure for "${roleId}" presents "${item.target}" as ${String(item.load_class)} but it is declared ${sameChapter.map((row) => row.load_class).join(", ")}`,
-          `present the target as ${sameChapter.map((row) => row.load_class).join(" or ")}, matching its declaration`,
+          `closure for "${roleId}" presents "${item.target}" as ${String(item.load_class)} but it is declared ${match.load_class}`,
+          `present the target as ${match.load_class}, matching its declaration`,
         ),
       );
-      continue;
     }
     if (match.load_class === "escalation-only") {
       violations.push(

@@ -7,26 +7,27 @@ description: "Direct work entry: one View completes one bounded unit and ends, w
 
 ## Entry
 
-- Work mode: `direct` — sub-kind set by the request (`read-only` / `writable` / `verification`)
-- View: routed under Decision Rules
-- Boot: `mstar-harness-core` → `mstar-harness-core/references/entry-contract.md` → `mstar-roles` (role selection only) → the View's `references/<role>.md` → the owning method skill
-- Authority: read-only report / tracked writes inside the declared scope / authorized environment checks
-- Exit: the Mode's artifact; no Done, plan row or QC seat
-- Escalation: `pm` for a single plan or hotfix, `/iteration-start` for multi-plan or iteration work
+- Mode: `direct · read-only` | `direct · writable` | `direct · verification`
+- View: the role the direct protocol resolves — an explicit role binding wins, otherwise the request shape selects one role
+- Authority: the read-only report / tracked writes inside the declared scope / authorized environment checks only
+- Exit: the read-only report, the `AC | Evidence | Result` table, or the verification evidence report; no Done, plan row or QC seat
+- Escalation: `pm` for one plan or hotfix; `/iteration-start` for iteration work
 
-## Load Order
+## Direct protocol
 
-The `## Entry` Boot chain is authoritative for a request routed through this skill. A registered standalone task-pack command (`/amazing-wish`) declares its own bounded boot — entry → its method skill's task card, with lifecycle core, `mstar-roles` and the host reference excluded; a unit that needs lifecycle, authorization, role or host semantics is an escalation that stops and hands off to the lead entry. Its Mode/View/Authority/Exit still come from **`mstar-harness-core/references/entry-contract.md`**.
+1. Resolve one role: an explicit binding wins; otherwise infer it from the request shape. An unknown, malformed or ambiguous identity stops and names the canonical role list as recovery.
+2. Derive the request's observable facts and preset decision: `direct` is the default and drops the lifecycle startup targets `mstar-harness-core`, `mstar-roles`, `mstar-host` and `mstar-dispatch-gates`; `standard` is the lead/PM baseline; `none` keeps identity plus triggered role-owned methods. `pr-review` implies the audit method; `dispatch` implies the route boundary; high-risk and owner-choice follow their actual conditions.
+3. Select the role's closure from the capability declarations and validate it. Identity, anti-recursion NEVER rules and evidence obligations always load; role-owned methods stay available under `none` when their action trigger holds; optional topic presets do not. Stop on an unknown role, undeclared target or chapter, escalation-only load, relabeled class or authority-widening declaration.
+4. Execute exactly one bounded unit under the loaded identity, publish the Mode's artifact and stop. Lifecycle, Done, plan/iteration mutation, delivery or merge authority ends the unit and names the lead route; this session never becomes a coordinator and dispatches no second role seat.
 
-## Decision Rules
+## Selecting a closure
 
-Route by request shape: UI → `frontend-dev`; backend or general implementation → `fullstack-dev`; architecture or a decision record → `architect`; read-only audit or review → `code-reviewer`; ops or end-to-end checks → `ops-engineer`; documentation and prose → `writing-specialist`; harness prompt or skill text → `prompt-engineer`.
+`mstar roles direct --role <id>|--request-kind <kind> [--trigger <token>] [--preset direct|none] [--mode read-only|writable|verification] [--intent bounded-unit|plan|iteration|done|delivery] [--roles-dir <dir>] [--skills-dir <dir>] [--host <host-id>] [--facts]` resolves the role, prints the loaded entries with chapters, escalation hints and the exit artifact, or refuses with recovery. `--facts` prints the trigger vocabulary, request kinds, direct exclusions and the high-risk/owner-choice conditions from the engine SSOT. The default corpus is the checkout's `skills/`; `--host omp|opencode|dsh|cursor|agy|codex|qoder` resolves that host's installed bundled corpus to a concrete root, and when nothing resolves the refusal names the exact `--roles-dir`/`--skills-dir` recovery. `--preset` defaults to `direct` (or `none`); `standard` is lead/PM engine use and refuses here, and `--mode` defaults to `read-only`.
+Request kinds: `ui`→`frontend-dev`+`ui`; `implementation`→`fullstack-dev`+`repo-write`; `architecture`/`decision-record`→`architect`+`plan-documentation`; `audit`/`review`→`code-reviewer`+`review-audit` (Mode B/C; SDD task review Mode A needs a PM brief, implementer report and diff and is not a direct request); `pr-review`→`code-reviewer`+`pr-review`; `ops`→`ops-engineer`; `production-deploy`/`destructive-production-change`/`no-tested-rollback`→`ops-engineer`+`high-risk`; `e2e`→`ops-engineer`+`e2e`; `documentation`→`writing-specialist`+`doc-corpus`; `harness-text`→`prompt-engineer`+`harness-text`.
 
-This session is the owner: it never becomes a coordinator and dispatches no second role seat. Work outside the declared scope, or needing a plan, iteration or delivery chain, stops there and names the lead entry.
+## Standalone packs
 
-## Workflow
-
-Load the View reference and its method skill → execute the bounded unit under that View → publish the Mode's exit artifact → stop.
+A registered standalone task pack — `/amazing-wish` — boots its own task card only, never this role loader. The `orche` / `/orche` pack is proposed, not shipped or registered (`docs/adr/proposed/architecture/2026-12-09-orche-communication-entry.md`); do not boot it. A unit that needs lifecycle, role, preset or host semantics stops and hands off.
 
 ## Evidence
 
@@ -34,4 +35,4 @@ The read-only report, the `AC | Evidence | Result` table with a real check per A
 
 ## References
 
-Role identity and presets → **`mstar-roles`**; direct work-mode contract → **`mstar-harness-core/references/entry-contract.md`**.
+Role identity and capability declarations → the role capability inventory; open `mstar-roles` only when identity or preset selection itself is disputed. Direct Mode/Authority/Exit semantics → `mstar-harness-core/references/entry-contract.md` for a conflict only, never as a startup load.
