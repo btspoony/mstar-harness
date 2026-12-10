@@ -767,8 +767,7 @@ describe("mstar sdd exec — bound argv launcher (spec A3)", () => {
     }
   });
 
-  // SIGSEGV is exercised through supervisor result fixtures in process.test.ts;
-  // deliberately crashing a real child makes CI collect core dumps and stall cleanup.
+  // see packages/commands/test/process.test.ts (SIGSEGV supervisor fixture) — real SIGSEGV children make CI collect core dumps and stall cleanup.
   test("a child's own SIGTERM is an interrupted run, never a timeout", async () => {
     const root = tmpRoot("mstar-sdd-exec-signal-");
     try {
