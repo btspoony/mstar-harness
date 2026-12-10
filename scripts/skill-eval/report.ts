@@ -500,7 +500,7 @@ export function buildReport(args: ReportArgs): ReportResult {
         evaluation: null,
       },
       manifestHash: "",
-      request: { split: "dev", variants: [], repeats: 0 },
+      request: { split: "dev", variants: [], repeats: 0, caseIds: [] },
       denominator: { requestedUnits: 0, recordedUnits: 0, pendingUnits: 0 },
       grades: { ...emptyGrades },
       usage: {
@@ -580,7 +580,9 @@ export function buildReport(args: ReportArgs): ReportResult {
     return fail([`scheduler state unreadable: ${(error as Error).message}`]);
   }
   if (state.schemaVersion !== RUNNER_SCHEMA_VERSION) {
-    return fail([`scheduler state schemaVersion must be ${RUNNER_SCHEMA_VERSION}, got ${String(state.schemaVersion)}`]);
+    return fail([
+      `scheduler state schemaVersion must be ${RUNNER_SCHEMA_VERSION}, got ${String(state.schemaVersion)}; earlier run directories are not migrated — start a fresh run dir`,
+    ]);
   }
  // Manifest binding (mirrors the runner's state guard): state may only be
  // aggregated against the exact manifest bytes it was recorded with — a
@@ -592,7 +594,7 @@ export function buildReport(args: ReportArgs): ReportResult {
   }
   const recordedCaseIds = state.requested.caseIds;
   if (!Array.isArray(recordedCaseIds) || recordedCaseIds.some((id) => typeof id !== "string")) {
-    return fail(["scheduler state request.caseIds is not a string array; re-run the selection to record its case set"]);
+    return fail(["scheduler state request.caseIds is not a string array (corrupt or hand-edited state); start a fresh run dir"]);
   }
   const selectionErrors = recordedCaseIds.length === 0 ? [] : caseSelectionErrors(manifest, state.requested.split, recordedCaseIds);
   if (selectionErrors.length > 0) return fail(selectionErrors);

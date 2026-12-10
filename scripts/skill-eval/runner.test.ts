@@ -83,6 +83,7 @@ import {
   recordedTurn1Identity,
   rejectForbiddenFlags,
   ResumeRejectionError,
+  RUNNER_SCHEMA_VERSION,
   executeManifest,
   scanEventRecords,
   scheduleOrder,
@@ -3277,6 +3278,24 @@ describe("explicit case selection (caseIds)", () => {
       expect(spawn.requests).toHaveLength(0);
       expect(io.exists(resolve(OUT_DIR, "scheduler", "state.json"))).toBe(false);
     }
+  });
+
+  test("resume refuses scheduler state from an earlier schema with its recovery", async () => {
+    const { io, manifest } = await preparedRunDir();
+    await runSmoke(io, manifest, syntheticSpawn(io, passHandler(manifest)));
+    const state = readState(io);
+    Reflect.set(state, "schemaVersion", RUNNER_SCHEMA_VERSION - 1);
+    writeState(io, state);
+
+    const spawn = syntheticSpawn(io, passHandler(manifest));
+    const result = await runSmoke(io, manifest, spawn);
+
+    expect(result.exit).toBe(2);
+    expect(result.errors.join(" ")).toContain(
+      `schemaVersion ${RUNNER_SCHEMA_VERSION - 1} is not the current ${RUNNER_SCHEMA_VERSION}`,
+    );
+    expect(result.errors.join(" ")).toContain("start a fresh run dir");
+    expect(spawn.requests).toHaveLength(0);
   });
 
   test("resume with a different selection refuses instead of mixing evidence", async () => {

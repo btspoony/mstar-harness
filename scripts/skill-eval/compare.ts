@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { canonicalJson } from "./manifest.ts";
 import type { EvalReport } from "./report.ts";
 import { CHILD_USAGE_REASON } from "./metrics.ts";
-import { nodeRunnerIo, type RunnerIo, type UnitGrade } from "./runner.ts";
+import { nodeRunnerIo, RUNNER_SCHEMA_VERSION, type RunnerIo, type UnitGrade } from "./runner.ts";
 
 export type MetricDelta = Readonly<{
   baseline: number | null;
@@ -137,6 +137,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function reportShapeProblem(value: unknown): string | null {
   if (!isRecord(value)) return "top level is not an object";
   if (typeof value.schemaVersion !== "number") return "schemaVersion is not a number";
+  if (value.schemaVersion !== RUNNER_SCHEMA_VERSION) {
+    return `schemaVersion ${String(value.schemaVersion)} is not the current ${RUNNER_SCHEMA_VERSION}; earlier reports are not migrated — re-run the eval to record a current report`;
+  }
 
   const manifest = value.manifest;
   if (!isRecord(manifest)) return "manifest is not an object";

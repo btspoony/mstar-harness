@@ -621,6 +621,27 @@ describe("explicit case selection", () => {
     expect(result.report.denominator).toEqual({ requestedUnits: 1, recordedUnits: 1, pendingUnits: 0 });
   });
 
+  test("refuses scheduler state from an earlier schema with its recovery", () => {
+    const manifestText = `${JSON.stringify(manifestFor(["case-a"]), null, 2)}\n`;
+    const state = {
+      schemaVersion: RUNNER_SCHEMA_VERSION - 1,
+      manifestPath: MANIFEST_PATH,
+      manifestHash: sha256Hex(manifestText),
+      requested: { split: "dev", variants: ["baseline"], repeats: 1, caseIds: [] },
+      interleaveSeed: CONFIG.interleaveSeed,
+      units: {},
+    } as unknown as SchedulerState;
+    const io = memoryIo();
+    io.writeText(MANIFEST_PATH, manifestText);
+    io.writeText(`${RUN_DIR}/scheduler/state.json`, `${JSON.stringify(state, null, 2)}\n`);
+
+    const result = buildReport({ manifestPath: MANIFEST_PATH, repoRoot: REPO_ROOT, io });
+
+    expect(result.exit).toBe(2);
+    expect(result.errors.join(" ")).toContain(`schemaVersion must be ${RUNNER_SCHEMA_VERSION}, got ${RUNNER_SCHEMA_VERSION - 1}`);
+    expect(result.errors.join(" ")).toContain("start a fresh run dir");
+  });
+
   test("refuses a recorded selection the frozen manifest cannot satisfy", () => {
     const result = reportFor(["case-a"], [unit("case-a", "baseline", "pass", [metrics(1, 100)])], ["baseline"], {}, ["case-z"]);
 

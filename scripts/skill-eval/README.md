@@ -56,6 +56,10 @@ a different selection is refused instead of mixing two selections' evidence in
 one run directory. Selection never edits the corpus: the frozen manifest still
 carries every case and fixture.
 
+The request shape is versioned by `RUNNER_SCHEMA_VERSION`. A scheduler state
+or `report.json` recorded under an earlier schema is refused with that version
+difference and the recovery (a fresh run directory); nothing is migrated.
+
 ## Measurement and comparison
 
 ### Usage basis and token arithmetic
@@ -569,6 +573,16 @@ bun test \
 All model-facing test suites run on a clearly tagged SYNTHETIC adapter;
 synthetic suites prove scheduler/parser/grading correctness only, never
 behavioral success (Spec A1).
+
+The root `tsconfig.json` does not include `scripts/`, so this pipeline has its
+own scoped type check:
+
+```bash
+bunx tsc --ignoreConfig --noEmit --strict --skipLibCheck --target ES2022 \
+  --module ESNext --moduleResolution Bundler --allowImportingTsExtensions \
+  --types node,bun-types \
+  scripts/skill-eval/runner.ts scripts/skill-eval/report.ts scripts/skill-eval/compare.ts
+```
 
 ## Real-run provenance limits (Task 3 baseline smoke, 2026-09-07)
 

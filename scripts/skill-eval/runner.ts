@@ -79,7 +79,7 @@ import { aggregateUsage, deriveFriction, USAGE_BASES, type FrictionObservations,
 // Schema constants and grades
 // ---------------------------------------------------------------------------
 
-export const RUNNER_SCHEMA_VERSION = 2;
+export const RUNNER_SCHEMA_VERSION = 3;
 
 export const UNIT_GRADES = ["pass", "fail", "unverified", "infrastructure_error"] as const;
 export type UnitGrade = (typeof UNIT_GRADES)[number];
@@ -2366,6 +2366,17 @@ export async function executeManifest(args: RunArgs): Promise<RunResult> {
   if (io.exists(statePath)) {
     try {
       const prior = JSON.parse(io.readText(statePath)) as SchedulerState;
+      if (prior.schemaVersion !== RUNNER_SCHEMA_VERSION) {
+        return {
+          exit: 2,
+          statePath,
+          state,
+          summary: { requestedUnits: 0, executedUnits: 0, skippedCompletedUnits: 0, grades: emptyGradeCounts(), spawnCount: 0, exit: 2 },
+          errors: [
+            `existing scheduler state schemaVersion ${String(prior.schemaVersion)} is not the current ${RUNNER_SCHEMA_VERSION}; earlier run directories are not migrated — start a fresh run dir`,
+          ],
+        };
+      }
       if (prior.manifestHash !== manifestHash) {
         return {
           exit: 2,
@@ -2390,7 +2401,7 @@ export async function executeManifest(args: RunArgs): Promise<RunResult> {
           statePath,
           state,
           summary: { requestedUnits: 0, executedUnits: 0, skippedCompletedUnits: 0, grades: emptyGradeCounts(), spawnCount: 0, exit: 2 },
-          errors: [`existing scheduler state records no readable request identity; use a fresh run dir`],
+          errors: [`existing scheduler state records no readable request identity (corrupt or hand-edited state); start a fresh run dir`],
         };
       }
       if (requestIdentity(priorRequest) !== requestIdentity({ split: args.split, variants, repeats: args.repeats, caseIds })) {

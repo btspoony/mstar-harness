@@ -168,7 +168,6 @@ function withRecordedRepeats(report: EvalReport, repeats: number): EvalReport {
 
 describe("comparison identity", () => {
   const drifts: ReadonlyArray<{ field: string; mutate: (report: EvalReport) => void; digest?: true }> = [
-    { field: "schemaVersion", mutate: (r) => void Reflect.set(r, "schemaVersion", RUNNER_SCHEMA_VERSION + 1) },
     { field: "manifest.cli.path", mutate: (r) => void (r.manifest.cli.path = "/opt/other-cli") },
     { field: "manifest.cli.version", mutate: (r) => void (r.manifest.cli.version = "eval-cli 9.9.9") },
     { field: "manifest.cli.helpHash", digest: true, mutate: (r) => void (r.manifest.cli.helpHash = "other-help-hash") },
@@ -200,6 +199,15 @@ describe("comparison identity", () => {
       if (!digest) expect(mismatches[0]!.baseline).not.toEqual(mismatches[0]!.candidate);
     });
   }
+
+  test("refuses a report from an earlier schema with cause and recovery", () => {
+    const baseline = { ...reportFor(), schemaVersion: RUNNER_SCHEMA_VERSION - 1 } as unknown as EvalReport;
+    expect(() => runCompare(baseline, reportFor())).toThrow(
+      new RegExp(
+        `schemaVersion ${RUNNER_SCHEMA_VERSION - 1} is not the current ${RUNNER_SCHEMA_VERSION}; earlier reports are not migrated`,
+      ),
+    );
+  });
 
   test("ignores source refs, plan and run labels", () => {
     const candidate = structuredClone(reportFor());
