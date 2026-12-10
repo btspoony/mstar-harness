@@ -1,7 +1,7 @@
 ---
 name: amazing-pr-review
 description: "Quick, single-seat pre-merge review of a PR / branch / diff: one read-only seat returns findings and single-seat verdict evidence. Independent default/deep verdicts and the posted GitHub review belong to the lead pipeline, not this direct entry. Read-only advisory — never approves, requests changes, or merges. Not for self-reviewing your own change."
-input: "[pr|branch|scope] [quick|default|deep]"
+input: "[pr|branch|scope] [quick]"
 ---
 # PR Review, Single Seat
 

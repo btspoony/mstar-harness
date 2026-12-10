@@ -199,7 +199,6 @@ describe("role binding and request kinds", () => {
       "mstar-sdd",
       "mstar-conventions",
       "mstar-branch-worktree",
-      "mstar-phase-gates",
       "mstar-design-md",
       "mstar-design-system",
       "mstar-use-cli",
@@ -215,6 +214,11 @@ describe("role binding and request kinds", () => {
       expect(text).toContain("lead`/`standard` startup");
       expect(text).toContain("`drt` § Direct protocol");
     }
+    // see skills/mstar-phase-gates/SKILL.md § 适用范围 — the gates are lead-only, so its
+    // Load order names the lead/standard startup and never admits a direct unit.
+    const phaseGates = readFileSync(join(SKILLS_ROOT, "mstar-phase-gates", "SKILL.md"), "utf8");
+    expect(phaseGates).toContain("lead`/`standard` startup");
+    expect(phaseGates).not.toContain("`drt` § Direct protocol");
   });
 
   test("one request kind infers its role and facts", () => {

@@ -1552,12 +1552,21 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         if (!resolved.ok) return refusal(id, resolved.refusal.code, resolved.refusal.message, { fix: resolved.refusal.fix }, "Run mstar roles direct --help and pass --role <role-id> or --request-kind <kind>.");
         const mode = (input.mode ?? "read-only") as DirectMode;
         const intent = (input.intent ?? "bounded-unit") as UnitIntent;
-        const selection = selectCapabilityClosure(resolved.roleId, { triggers: resolved.triggers }, preset);
+        // why: a writable unit writes tracked files, so its mode proves the
+        // repo-write fact. Deriving it once here keeps selection and the
+        // runner on the same facts without mutating the caller's input.
+        // see packages/engine/src/domains/lint/role-capability-packs.ts (runBoundedUnit)
+        const triggers =
+          mode === "writable" && !resolved.triggers.includes("repo-write")
+            ? [...resolved.triggers, "repo-write"]
+            : resolved.triggers;
+        const taskFacts = { triggers };
+        const selection = selectCapabilityClosure(resolved.roleId, taskFacts, preset);
         if (!selection.ok) return refusal(id, selection.refusal.code, selection.refusal.message, { fix: selection.refusal.fix }, "Run mstar roles direct --help and correct the reported closure problem.");
         const unit = runBoundedUnit(
           resolved.roleId,
           selection.closure,
-          { mode, intent, taskFacts: { triggers: resolved.triggers }, presetDecision: preset },
+          { mode, intent, taskFacts, presetDecision: preset },
           { rolesDir, skillsRoot },
         );
         if (!unit.ok) return refusal(id, unit.refusal.code, unit.refusal.message, { violations: [unit.refusal], fix: unit.refusal.fix }, "Run mstar roles direct --help and correct the reported mode or intent.");
@@ -1567,7 +1576,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           presetDecision: preset,
           mode,
           intent,
-          triggers: resolved.triggers,
+          triggers,
           closure: selection.closure,
           escalations: selection.escalations,
           exit: unit.exit,
