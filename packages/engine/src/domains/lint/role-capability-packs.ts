@@ -1236,8 +1236,8 @@ export function resolveAssignmentDispatch(
   // round supplies the same observable fact as the `audit` request kind, so
   // the assigned seat loads the audit method from the capability closure.
   // see skills/drt/SKILL.md § Direct protocol
-  const assignmentTriggers: string[] =
-    fields.taskCategory !== undefined && isAuditTaskCategory(fields.taskCategory) ? ["review-audit"] : [];
+  const auditRound = fields.taskCategory !== undefined && isAuditTaskCategory(fields.taskCategory);
+  const assignmentTriggers: string[] = auditRound ? ["review-audit"] : [];
 
   const executionMode = text(fields.executionMode)?.toLowerCase();
   if (executionMode !== undefined && executionMode !== "sdd" && executionMode !== "inline") {
@@ -1423,6 +1423,17 @@ export function resolveAssignmentDispatch(
       "roles.assignment.review.role",
       `Assignment review_package_path is supplied to "${binding.roleId}" which is not the task reviewer`,
       "bind code-reviewer for an SDD task review",
+    );
+  }
+
+  // An audit seat's write permissions are suspended for the assignment
+  // (leaf-optional-contracts § Audit mode), so a writable mode contradicts it.
+  // see skills/mstar-roles/references/_shared/leaf-optional-contracts.md
+  if (auditRound && (executionMode === "inline" || executionMode === "sdd")) {
+    return refuse(
+      "roles.assignment.audit.write",
+      `Task category audit makes this seat read-only, so execution_mode "${executionMode}" contradicts the assigned audit method`,
+      "run the audit with no execution_mode for a bounded read-only audit, or assign a non-audit task category for repo writes",
     );
   }
 
