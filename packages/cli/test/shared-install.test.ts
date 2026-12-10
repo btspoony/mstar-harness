@@ -28,7 +28,7 @@ console.log(JSON.stringify(await (async () => { ${body} })()));`;
  *  so a newly shipped command joins the fixture and its link assertion without a second roster.
  *  see packages/cli/src/adapters/shared-install.ts */
 const COMMAND_NAMES = readdirSync(join(import.meta.dir, "..", "..", "..", "commands"))
-  .filter((name) => name.endsWith(".md") && name !== "orche.md")
+  .filter((name) => name.endsWith(".md"))
   .map((name) => name.slice(0, -3))
   .sort();
 
@@ -56,7 +56,6 @@ describe("project command skill links", () => {
         expect(readlinkSync(join(root, ".agents", "skills", name, "SKILL.md")))
           .toBe(join(home, ".mstar", "harness", "commands", `${name}.md`));
       }
-      expect(existsSync(join(root, ".agents", "skills", "orche"))).toBe(false);
     } finally {
       rmSync(root, { recursive: true, force: true });
       rmSync(home, { recursive: true, force: true });

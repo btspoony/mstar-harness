@@ -1,6 +1,6 @@
 ---
 name: orche
-description: "Pure coordination between agent sessions: resolve the host's agent channel, address one target agent, send one bounded message and report only what the channel observes. Use when the user asks to relay a question to, check on, wait for, or hand a coordination request to another agent session — not to plan, dispatch, approve, review or implement work. Logical guidance only: the active host's live tools and environment decide the exact discovery, send, observation and cleanup mechanics."
+description: "Pure coordination between agent sessions: resolve the host's agent channel, address one target agent, send one bounded message and report only what the channel observes. Use when the user asks to relay a question to, check on, wait for, or hand a coordination request to another agent session — not to plan, dispatch, approve, review or implement work."
 ---
 
 # Orche
@@ -16,7 +16,7 @@ The Closure line is the only startup loading instruction.
 
 ## Load Order
 
-1. **Startup.** Read live host signals — available tools, environment, session metadata — and take the Closure token they name. Open this card and that one carrier page; open orchestrator memory only when the conversation needs a prior alias, handle or outstanding question. Nothing else starts: no lifecycle core, role hub, host manual, project corpus or repository spec.
+1. **Startup.** Read live host signals — available tools, environment, session metadata — and take the Closure token they name. This card is the entry and is already loaded by the invocation; startup opens only the one carrier page that token selects, plus orchestrator memory when the conversation needs a prior alias, handle or outstanding question. Nothing else starts: no lifecycle core, role hub, host manual, project corpus or repository spec.
 2. **Carrier mechanics, on demand.** Read what the reference's `Carrier authority:` line names — its carrier skill, `--help` or live schema — as soon as a step needs its exact commands, flags or parameters: discovery and identity confirmation before the send, then send, observation, wait and cleanup. That read belongs to the carrier and never widens this contract. No uniform carrier API, receipt or event schema is assumed across hosts: each carrier says what a step exposes, and the card reports only that.
 
 ## Workflow
