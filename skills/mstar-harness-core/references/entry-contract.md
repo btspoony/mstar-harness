@@ -42,7 +42,7 @@ A registered standalone direct entry — `/amazing-wish` is the first — declar
 
 ## Naming rule
 
-`amazing-*` is a direct entry without repository writes (read-only or verification); `codebase-*` is a direct entry with repository writes; `iteration-*` is the lead iteration lifecycle; `pm` is the lead skill entry and `drt` is the direct skill entry — a skill, never a slash command.
+`amazing-*` is a direct entry without repository writes (read-only or verification); `codebase-*` is a direct entry with repository writes; `iteration-*` is the lead iteration lifecycle; `pm` is the lead skill entry and `drt` is the routed direct skill entry — a skill, never a slash command.
 
 ## Entry inventory
 

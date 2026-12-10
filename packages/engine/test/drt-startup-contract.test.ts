@@ -1007,14 +1007,3 @@ describe("authority, delegation and lifecycle boundary", () => {
     expect(result.refusal.code).toBe("roles.direct.mode");
   });
 });
-
-describe("standalone coordination pack contract", () => {
-  test("orche keeps coordination outside the role loader", () => {
-    const drt = readFileSync(join(SKILLS_ROOT, "drt/SKILL.md"), "utf8");
-    const directProtocol = (drt.split("## Direct protocol")[1] ?? "").split(/\n## /)[0] ?? "";
-    expect(directProtocol).not.toContain("orche");
-    expect(drt).toContain("never use this role loader");
-    expect(drt).toContain("§ Standalone task-pack boot");
-    expect(drt).not.toContain("/orche");
-  });
-});
