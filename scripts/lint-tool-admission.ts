@@ -326,6 +326,7 @@ export function validateAdmission(
 
 type FileScan = Readonly<{
   constants: ReadonlyMap<string, string>;
+  mutable: ReadonlySet<string>;
   ambiguous: ReadonlySet<string>;
   imports: ReadonlyMap<string, Readonly<{ imported: string; file: string }>>;
   calls: readonly ts.CallExpression[];
@@ -338,6 +339,7 @@ function literalValue(node: ts.Node): string | undefined {
 function scanFile(file: string, text: string): FileScan {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
   const constants = new Map<string, string>();
+  const mutable = new Set<string>();
   const ambiguous = new Set<string>();
   const imports = new Map<string, Readonly<{ imported: string; file: string }>>();
   const calls: ts.CallExpression[] = [];
@@ -354,10 +356,18 @@ function scanFile(file: string, text: string): FileScan {
       const value = literalValue(node.initializer);
       if (value !== undefined) {
         const name = node.name.text;
-        const existing = constants.get(name);
-        if (existing !== undefined && existing !== value) ambiguous.add(name);
-        else constants.set(name, value);
+        const immutable = ts.isVariableDeclarationList(node.parent) && (node.parent.flags & ts.NodeFlags.Const) !== 0;
+        if (!immutable) {
+          mutable.add(name);
+        } else {
+          const existing = constants.get(name);
+          if (existing !== undefined && existing !== value) ambiguous.add(name);
+          else constants.set(name, value);
+        }
       }
+    }
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(node.left)) {
+      mutable.add(node.left.text);
     }
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text.startsWith(".")) {
       const bindings = node.importClause?.namedBindings;
@@ -371,7 +381,7 @@ function scanFile(file: string, text: string): FileScan {
     ts.forEachChild(node, visit);
   };
   visit(source);
-  return { constants, ambiguous, imports, calls };
+  return { constants, mutable, ambiguous, imports, calls };
 }
 
 type Resolution = Readonly<{ ok: true; value: string }> | Readonly<{ ok: false; reason: string }>;
@@ -385,6 +395,9 @@ function resolveConstant(
   const scan = byFile.get(file);
   if (scan === undefined || seen.has(file)) return { ok: false, reason: `\`${name}\` is not declared in ${file}` };
   const nextSeen = new Set([...seen, file]);
+  if (scan.mutable.has(name)) {
+    return { ok: false, reason: `\`${name}\` is a \`let\`/\`var\` binding or is reassigned, not an immutable constant` };
+  }
   if (scan.ambiguous.has(name)) return { ok: false, reason: `\`${name}\` is declared with different values` };
   const direct = scan.constants.get(name);
   if (direct !== undefined) return { ok: true, value: direct };

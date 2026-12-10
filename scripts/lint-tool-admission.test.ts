@@ -162,6 +162,52 @@ describe("scanToolRegistrations", () => {
     expect(codes(scan.findings)).toContain(REFUSAL_CODES.unscannableRegistration);
   });
 
+  test("refuses a reassigned let tool name instead of admitting its initializer", () => {
+    const scan = scanToolRegistrations([
+      {
+        file: "s.ts",
+        text: 'let TOOL_NAME = "mstar_stale";\nTOOL_NAME = "mstar_live";\npi.registerTool({ name: TOOL_NAME });',
+      },
+    ]);
+    expect(scan.ids).toEqual([]);
+    expect(codes(scan.findings)).toContain(REFUSAL_CODES.unscannableRegistration);
+
+    const findings = validateAdmission([{ ...BASE, id: "mstar_stale" }], scan.ids, EXISTS);
+    expect(codes(findings)).toContain(REFUSAL_CODES.unknownTool);
+    expect(findings.find((entry) => entry.code === REFUSAL_CODES.unknownTool)?.message).toContain("mstar_stale");
+  });
+
+  test("refuses a var tool-name binding", () => {
+    const scan = scanToolRegistrations([
+      { file: "t.ts", text: 'var TOOL_NAME = "mstar_var";\npi.registerTool({ name: TOOL_NAME });' },
+    ]);
+    expect(scan.ids).toEqual([]);
+    expect(codes(scan.findings)).toContain(REFUSAL_CODES.unscannableRegistration);
+  });
+
+  test("a mutable binding of the same name blocks an immutable resolution", () => {
+    const scan = scanToolRegistrations([
+      {
+        file: "u.ts",
+        text:
+          'const TOOL_NAME = "mstar_stale";\n'
+          + "function advertise() { let TOOL_NAME = \"mstar_stale\"; TOOL_NAME = \"mstar_live\"; "
+          + "pi.registerTool({ name: TOOL_NAME }); }",
+      },
+    ]);
+    expect(scan.ids).toEqual([]);
+    expect(codes(scan.findings)).toContain(REFUSAL_CODES.unscannableRegistration);
+  });
+
+  test("admits an immutable const tool-name binding", () => {
+    const scan = scanToolRegistrations([
+      { file: "v.ts", text: 'const TOOL_NAME = "mstar_const_control";\npi.registerTool({ name: TOOL_NAME });' },
+    ]);
+    expect(scan.ids).toEqual(["mstar_const_control"]);
+    expect(scan.findings).toEqual([]);
+    expect(validateAdmission([{ ...BASE, id: "mstar_const_control" }], scan.ids, EXISTS)).toEqual([]);
+  });
+
   test("ignores a comment mention of registerTool", () => {
     const scan = scanToolRegistrations([{ file: "e.ts", text: "// see registerTool( for the shape\nconst x = 1;" }]);
     expect(scan.ids).toEqual([]);
