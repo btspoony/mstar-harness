@@ -498,7 +498,7 @@ describe("structured Assignment dispatch", () => {
         executionMode: "none",
         method: "bounded-unit",
         writable: false,
-        triggers: ["review-audit"],
+        triggers: ["review-audit", "audit-mode"],
       },
     });
     for (const executionMode of ["inline", "sdd"] as const) {
@@ -509,6 +509,31 @@ describe("structured Assignment dispatch", () => {
       expect(refused.refusal.message).toContain(executionMode);
       expect(refused.refusal.fix.length).toBeGreaterThan(0);
     }
+  });
+
+  test("an audit Assignment selects the read-only Audit mode chapter", () => {
+    const resolved = resolveAssignmentDispatch({ executeAs: "fullstack-dev", taskCategory: "audit" });
+    if (!resolved.ok) throw new Error(`dispatch refused: ${resolved.refusal.code}`);
+    expect(resolved.dispatch.writable).toBe(false);
+    const rows = closure(resolved.dispatch.roleId, resolved.dispatch.triggers ?? [], resolved.dispatch.preset);
+    expect(rows).toContainEqual({
+      role_id: "fullstack-dev",
+      load_class: "task-selected",
+      target: "references/_shared/leaf-optional-contracts.md",
+      chapter: "Audit mode",
+    });
+    const unit = runBoundedUnit(
+      "fullstack-dev",
+      rows,
+      {
+        mode: "read-only",
+        intent: "bounded-unit",
+        taskFacts: { triggers: resolved.dispatch.triggers ?? [] },
+        presetDecision: resolved.dispatch.preset,
+      },
+      { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT },
+    );
+    if (!unit.ok) throw new Error(`bounded unit refused: ${unit.refusal.code}`);
   });
 
   test("unknown and contradictory fields refuse with named recoveries", () => {
@@ -749,13 +774,13 @@ describe("exact closures per role and task class", () => {
     {
       role: "fullstack-dev",
       triggers: ["repo-write", "phase-gate"],
+      // see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md — a direct unit cannot select the lead-only phase gates, whatever the trigger.
       expected: [
         ["references/fullstack-dev-shared.md", "identity-owned"],
         [leaf, "identity-owned"],
         ["mstar-coding-behavior"],
         ["mstar-conventions"],
         ["mstar-branch-worktree"],
-        ["mstar-phase-gates"],
       ],
     },
     {

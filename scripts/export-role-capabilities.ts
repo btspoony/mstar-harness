@@ -2,9 +2,12 @@
  * Export the engine's canonical role capability declarations as the
  * model-readable asset a skill-only `drt` startup can select and check.
  *
- * Source of truth: `packages/engine/src/domains/lint/role-capability-packs.ts`.
- * Run `bun scripts/export-role-capabilities.ts --write` after changing it;
- * `--check` fails when the asset is stale (also asserted by the engine suite).
+ * Source of truth for the declarations:
+ * `packages/engine/src/domains/lint/role-capability-inventory.ts`.
+ * `role-capability-packs.ts` owns validation and the closure/selection loader.
+ * Run `bun scripts/export-role-capabilities.ts --write` after changing the
+ * inventory; `--check` fails when the asset is stale (also asserted by the
+ * engine suite and CI's `validation:drift`).
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

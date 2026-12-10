@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "source": "packages/engine/src/domains/lint/role-capability-packs.ts",
+  "source": "packages/engine/src/domains/lint/role-capability-inventory.ts",
   "resolution": {
     "skill": "<skillsRoot>/<target>/SKILL.md",
     "reference": "<rolesDir>/<target>",
@@ -19,7 +19,8 @@
         "mstar-harness-core",
         "mstar-roles",
         "mstar-host",
-        "mstar-dispatch-gates"
+        "mstar-dispatch-gates",
+        "mstar-phase-gates"
       ],
       "standardTag": "implicit",
       "roleOwnedOnly": false
@@ -50,7 +51,8 @@
     "mstar-harness-core",
     "mstar-roles",
     "mstar-host",
-    "mstar-dispatch-gates"
+    "mstar-dispatch-gates",
+    "mstar-phase-gates"
   ],
   "leadRoleId": "project-manager",
   "sharedFamilies": [

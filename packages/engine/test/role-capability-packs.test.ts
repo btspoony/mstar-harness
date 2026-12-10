@@ -109,7 +109,7 @@ function refusalCodes(result: { violations: readonly { code: string }[] }): stri
 function selectedClosure(
   roleId: string,
   triggers: string[],
-  presetDecision: "none" | "standard" = "standard",
+  presetDecision: "direct" | "none" | "standard" = "standard",
 ): SelectedCapability[] {
   const selection = selectCapabilityClosure(roleId, { triggers }, presetDecision);
   if (!selection.ok) throw new Error(`${roleId}: ${selection.refusal.message}`);
@@ -431,6 +431,14 @@ describe("canonical inventory and declarations", () => {
     const harnessText = selectedClosure("prompt-engineer", ["harness-text"]).map((row) => row.target);
     expect(harnessText).toContain("mstar-phase-gates");
     expect(harnessText).not.toContain("mstar-conventions");
+
+    // see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md — the phase gates are lead-only: a direct unit keeps the harness-text methods but never the lifecycle gate, and `none` drops it as an optional topic as well.
+    const direct = selectedClosure("prompt-engineer", ["harness-text"], "direct").map((row) => row.target);
+    expect(direct).toContain("mstar-artifacts");
+    expect(direct).not.toContain("mstar-phase-gates");
+    expect(selectedClosure("prompt-engineer", ["harness-text"], "none").map((row) => row.target)).not.toContain(
+      "mstar-phase-gates",
+    );
   });
 
   test.skipIf(CORPUS === null)("the advice contract is task-selected by the owner-choice action, never identity", () => {
@@ -1641,17 +1649,17 @@ describe("Assignment dispatch hardening", () => {
     if (absent.ok) expect(absent.closure.map((row) => row.target)).not.toContain("mstar-solution-options");
   });
 
-  test("an audit Task category supplies the review-audit fact to the dispatch", () => {
+  test("an audit Task category supplies the audit facts to the dispatch", () => {
     const audit = resolveAssignmentDispatch({ executeAs: "code-reviewer", taskCategory: "audit" });
     expect(audit.ok).toBe(true);
     if (!audit.ok) return;
-    expect(audit.dispatch.triggers).toEqual(["review-audit"]);
+    expect(audit.dispatch.triggers).toEqual(["review-audit", "audit-mode"]);
     expect(audit.dispatch.method).toBe("bounded-unit");
     expect(audit.dispatch.writable).toBe(false);
 
     const suffixed = resolveAssignmentDispatch({ executeAs: "code-reviewer", taskCategory: "audit (secondary)" });
     expect(suffixed.ok).toBe(true);
-    if (suffixed.ok) expect(suffixed.dispatch.triggers).toEqual(["review-audit"]);
+    if (suffixed.ok) expect(suffixed.dispatch.triggers).toEqual(["review-audit", "audit-mode"]);
 
     const ordinary = resolveAssignmentDispatch({ executeAs: "fullstack-dev", taskCategory: "docs" });
     expect(ordinary.ok).toBe(true);

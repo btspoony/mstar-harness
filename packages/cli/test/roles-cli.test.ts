@@ -204,6 +204,20 @@ describe("mstar roles direct — thin direct startup closure", () => {
     expect(data.exit.mode).toBe("read-only");
   });
 
+  test("the direct harness-text closure omits the lead-only phase gates", () => {
+    const result = runCli(["roles", "direct", "--request-kind", "harness-text", ...roots], { cwd: REPO_ROOT });
+    expect(result.exitCode).toBe(0);
+    const data = cliEnvelope(result, "ok", "roles.direct.ok").data as {
+      roleId: string;
+      presetDecision: string;
+      closure: Array<{ target: string }>;
+    };
+    expect(data).toMatchObject({ roleId: "prompt-engineer", presetDecision: "direct" });
+    const targets = data.closure.map((row) => row.target);
+    expect(targets).toContain("mstar-review-qc");
+    expect(targets).not.toContain("mstar-phase-gates");
+  });
+
   test("an explicit binding wins and a chaptered role-owned method is returned exactly", () => {
     const result = runCli(
       ["roles", "direct", "--role", "ops-engineer", "--request-kind", "ui", "--trigger", "high-risk", ...roots],
@@ -359,10 +373,20 @@ describe("mstar roles direct — thin direct startup closure", () => {
       const result = runCli(["roles", "direct", "--assignment", audit, ...roots], { cwd: REPO_ROOT });
       const data = cliEnvelope(result, "ok", "roles.direct.ok").data as {
         assignment: { method: string; writable: boolean; triggers?: string[] };
-        closure: Array<{ target: string }>;
+        closure: Array<{ role_id: string; load_class: string; target: string; chapter?: string }>;
       };
-      expect(data.assignment).toMatchObject({ method: "bounded-unit", writable: false, triggers: ["review-audit"] });
+      expect(data.assignment).toMatchObject({
+        method: "bounded-unit",
+        writable: false,
+        triggers: ["review-audit", "audit-mode"],
+      });
       expect(data.closure.map((row) => row.target)).toContain("mstar-audit");
+      expect(data.closure).toContainEqual({
+        role_id: "code-reviewer",
+        load_class: "task-selected",
+        target: "references/_shared/leaf-optional-contracts.md",
+        chapter: "Audit mode",
+      });
 
       for (const executionMode of ["inline", "sdd"]) {
         const writableAudit = join(dir, `audit-${executionMode}.md`);
@@ -431,6 +455,7 @@ describe("mstar roles direct — thin direct startup closure", () => {
     expect(data.requestKinds["no-tested-rollback"]?.triggers).toContain("high-risk");
     expect(data.requestKinds["production-deploy"]?.triggers).toContain("high-risk");
     expect(data.directExclusions).toContain("mstar-harness-core");
+    expect(data.directExclusions).toContain("mstar-phase-gates");
     expect(data.presets).not.toContain("standard");
   });
 
