@@ -97,10 +97,10 @@ PM 打印 **iteration-close exit checklist**；全部为 `[x]` 后方可 `git co
 git rev-parse HEAD   # must print <delivery-head-commit> — mismatch → STOP, see above
 git add {ITERATION_DIR}/<id>/ {ITERATION_DIR}/README.md {SPECS_DIR}/ {ADR_DIR}/
 git add STRATEGY.md   # only if updated in §3.3 (tracked root file); skip line otherwise
-# ONE outcome: A tracked delta → commit below + layer ref + PR · B no tracked delta + same-tree successor to record → guard `git status --porcelain` empty and the accepted delivery already landed, then the empty commit (never pushed, no PR) · C nothing to record → no commit/ref/PR.
-git commit -m "chore(iteration): close <iteration-id> — specs/ADR promotion"
-git status --porcelain   # B/C guard: must print nothing
-git commit --allow-empty -m "chore(iteration): close <iteration-id> — same-tree close successor"
+# ONE outcome: A tracked delta → tracked commit only · B no tracked delta + same-tree successor to record → empty commit only · C nothing to record → neither commit.
+git commit -m "chore(iteration): close <iteration-id> — specs/ADR promotion"   # A only
+git status --porcelain   # B guard: must print nothing
+git commit --allow-empty -m "chore(iteration): close <iteration-id> — same-tree close successor"   # B only
 ```
 
 Staging 说明：`{SPECS_DIR}` 与 `{ADR_DIR}` 为解析后的实际语料目录（候选链见 `mstar-conventions`）；本轮更新过才加入。per-plan knowledge compound 的 tracked 写入已在各 plan `Done` 后提交到 delivery 线（各 plan 的 layer ref），本 commit 不重复提交。Milestone 与 issue 变更是 store 权威，不以 `git add` Markdown 文件代替。**Promoted corpus 过大时按 owner group 构建**：按 owner group 分组 stage 推广语料，每组各 commit 一次（上文 commit 步骤按组重复），使每组成为其 commit 上的独立 layer ref；其尺寸由下文单一 per-range sizing 步骤处理。close commit 之后只经 layer ref push 交付该内容（无独立 upstream 同步；push 门禁 → `mstar-roles/references/project-manager/pr-delivery.md`「Push cadence」）。
