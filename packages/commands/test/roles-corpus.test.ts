@@ -29,10 +29,7 @@ function context(cwd: string): InvocationContext {
     },
   };
 }
-// why: Bun caches os.homedir() at startup, so an install under `~` is only
-// addressable by replacing the lookup the command reads. Both imports stay
-// dynamic because a static one would load the real module first, and the mock
-// must be registered before the command graph is imported.
+// see packages/commands/test/roles-corpus.test.ts "Codex keeps serving the installed corpus" — Bun caches os.homedir(), so the dynamic import and mock must be registered before the command graph loads.
 const osNamespace = await import("node:os");
 let fakeHome = osNamespace.homedir();
 mock.module("node:os", () => ({ ...osNamespace, homedir: () => fakeHome }));
