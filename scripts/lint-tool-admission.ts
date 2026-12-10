@@ -345,6 +345,33 @@ function bindingNames(name: ts.BindingName): string[] {
   return names;
 }
 
+// see docs/specs/tooling/tool-admission.md (a destructuring target parses as an array/object literal, not an identifier)
+function assignTargetNames(target: ts.Expression): string[] {
+  if (ts.isIdentifier(target)) return [target.text];
+  if (ts.isParenthesizedExpression(target)) return assignTargetNames(target.expression);
+  if (ts.isBinaryExpression(target) && target.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+    return assignTargetNames(target.left);
+  }
+  if (ts.isArrayLiteralExpression(target)) {
+    const names: string[] = [];
+    for (const element of target.elements) {
+      if (ts.isOmittedExpression(element)) continue;
+      names.push(...assignTargetNames(ts.isSpreadElement(element) ? element.expression : element));
+    }
+    return names;
+  }
+  if (ts.isObjectLiteralExpression(target)) {
+    const names: string[] = [];
+    for (const property of target.properties) {
+      if (ts.isShorthandPropertyAssignment(property)) names.push(property.name.text);
+      else if (ts.isPropertyAssignment(property)) names.push(...assignTargetNames(property.initializer));
+      else if (ts.isSpreadAssignment(property)) names.push(...assignTargetNames(property.expression));
+    }
+    return names;
+  }
+  return [];
+}
+
 function scanFile(file: string, text: string): FileScan {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
   const constants = new Map<string, string>();
@@ -380,9 +407,14 @@ function scanFile(file: string, text: string): FileScan {
       ts.isBinaryExpression(node)
       && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment
       && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
-      && ts.isIdentifier(node.left)
     ) {
-      mutable.add(node.left.text);
+      for (const name of assignTargetNames(node.left)) mutable.add(name);
+    }
+    if (
+      (ts.isForOfStatement(node) || ts.isForInStatement(node))
+      && !ts.isVariableDeclarationList(node.initializer)
+    ) {
+      for (const name of assignTargetNames(node.initializer)) mutable.add(name);
     }
     if (
       (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node))

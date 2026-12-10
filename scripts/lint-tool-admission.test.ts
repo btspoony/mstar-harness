@@ -249,6 +249,58 @@ describe("scanToolRegistrations", () => {
     expect(codes(scan.findings)).toContain(REFUSAL_CODES.unscannableRegistration);
   });
 
+  test("refuses every destructuring assignment target shape", () => {
+    for (const shape of [
+      "[TOOL_NAME] = names;",
+      "({ TOOL_NAME } = source);",
+      "({ nested: { TOOL_NAME } } = source);",
+      "[, ...TOOL_NAME] = names;",
+      "[{ name: TOOL_NAME = fallback }] = source;",
+      "for ([TOOL_NAME] of rows) {}",
+    ]) {
+      const scan = scanToolRegistrations([
+        {
+          file: "ac.ts",
+          text:
+            'const TOOL_NAME = "mstar_recorded";\n'
+            + "function advertise(names: string[], source: Record<string, string>, rows: string[][], fallback: string) { "
+            + `${shape} pi.registerTool({ name: TOOL_NAME }); }`,
+        },
+      ]);
+      expect(scan.ids).toEqual([]);
+      expect(codes(scan.findings)).toContain(REFUSAL_CODES.unscannableRegistration);
+    }
+  });
+
+  test("a destructuring-mutated name keeps an outer const from satisfying the admission join", () => {
+    const scan = scanToolRegistrations([
+      {
+        file: "ad.ts",
+        text:
+          'export const TOOL_NAME = "mstar_recorded";\n'
+          + "function advertise(names: string[]) { [TOOL_NAME] = names; pi.registerTool({ name: TOOL_NAME }); }",
+      },
+    ]);
+    expect(scan.ids).toEqual([]);
+    const findings = validateAdmission([{ ...BASE, id: "mstar_recorded" }], scan.ids, EXISTS);
+    expect(codes(findings)).toContain(REFUSAL_CODES.unknownTool);
+    expect(findings.find((entry) => entry.code === REFUSAL_CODES.unknownTool)?.message).toContain("mstar_recorded");
+  });
+
+  test("a destructuring that targets another name leaves the const control admitted", () => {
+    const scan = scanToolRegistrations([
+      {
+        file: "ae.ts",
+        text:
+          'const TOOL_NAME = "mstar_const_control";\n'
+          + "function advertise(source: Record<string, string>) { ({ TOOL_NAME: label } = source); "
+          + "pi.registerTool({ name: TOOL_NAME }); }",
+      },
+    ]);
+    expect(scan.ids).toEqual(["mstar_const_control"]);
+    expect(scan.findings).toEqual([]);
+  });
+
   test("a mutable binding refuses only its own name", () => {
     const scan = scanToolRegistrations([
       {
