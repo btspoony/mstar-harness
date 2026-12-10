@@ -96,6 +96,28 @@ test.skipIf(!corpusReady)("a named host serves its install, labelled, when the i
   }
 });
 
+test.skipIf(!corpusReady)("a named host falls back when the checkout lacks a selected target", async () => {
+  const previousBundled = process.env["DSH_BUNDLED_SKILL_DIR"];
+  try {
+    for (const [host, installed] of HOST_INSTALLS) {
+      const project = path.join(tempRoot(), "project");
+      const checkout = path.join(project, "skills");
+      copySkills(checkout);
+      copySkills(path.join(project, installed));
+      process.env["DSH_BUNDLED_SKILL_DIR"] = path.join(project, installed);
+      rmSync(path.join(checkout, "mstar-roles", "references", "_shared", "leaf-executor-core.md"));
+      expect(await directCorpus(project, host)).toEqual({
+        rolesDir: path.join(project, installed, "mstar-roles"),
+        skillsRoot: path.join(project, installed),
+        source: `host:${host}:installed`,
+      });
+    }
+  } finally {
+    if (previousBundled === undefined) delete process.env["DSH_BUNDLED_SKILL_DIR"];
+    else process.env["DSH_BUNDLED_SKILL_DIR"] = previousBundled;
+  }
+});
+
 test.skipIf(!corpusReady)("Codex keeps serving the installed corpus when the checkout holds only the hub", async () => {
   const home = path.join(tempRoot(), "home");
   const installed = path.join(home, ".mstar", "harness", "skills");

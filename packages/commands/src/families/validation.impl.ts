@@ -205,11 +205,11 @@ function hostInstalledCorpus(found: { rolesDir: string; skillsRoot: string } | u
  * `~/.mstar/harness`, so the same checkout wins there, but only by the selected
  * closure. The served tree is labelled `checkout` or `installed`.
  * see packages/cli/src/adapters/omp.ts */
-function installedCorpusRoot(host: string, cwd: string): ResolvedCorpus | undefined {
+function installedCorpusRoot(host: string, cwd: string, includeCheckout = true): ResolvedCorpus | undefined {
   const home = homedir();
   const dataHome = process.env["XDG_DATA_HOME"];
-  if (host === "omp" || host === "opencode" || host === "dsh") {
-    const checkout = corpusAt(path.join(cwd, "skills"));
+  if (includeCheckout && (host === "omp" || host === "opencode" || host === "dsh")) {
+    const checkout = corpusMarkerAt(path.join(cwd, "skills"));
     if (checkout !== undefined) return { ...checkout, source: "checkout" };
   }
   switch (host) {
@@ -1813,12 +1813,18 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         // must not hide a healthy install; an explicitly selected corpus is
         // never retried, so its refusal names the missing target.
         // see packages/engine/src/domains/lint/role-capability-packs.ts (selectedTargetsResolve)
-        if (corpusSource === "host:codex:checkout" && !selectedTargetsResolve(roleId, selection.closure, { rolesDir, skillsRoot })) {
-          const installed = codexInstalledCorpus();
+        if (
+          (corpusSource === "host:codex:checkout" || corpusSource === "host:omp:checkout" || corpusSource === "host:opencode:checkout" || corpusSource === "host:dsh:checkout") &&
+          !selectedTargetsResolve(roleId, selection.closure, { rolesDir, skillsRoot })
+        ) {
+          const installed = corpusSource === "host:codex:checkout"
+            ? codexInstalledCorpus()
+            : installedCorpusRoot(corpusSource.split(":")[1] ?? "", context.cwd, false);
           if (installed !== undefined && selectedTargetsResolve(roleId, selection.closure, { rolesDir: installed.rolesDir, skillsRoot: installed.skillsRoot })) {
             rolesDir = installed.rolesDir;
             skillsRoot = installed.skillsRoot;
-            corpusSource = `host:codex:${installed.source}`;
+            const host = corpusSource.split(":")[1];
+            corpusSource = `host:${host}:${installed.source}`;
           }
         }
         const unit = runBoundedUnit(
