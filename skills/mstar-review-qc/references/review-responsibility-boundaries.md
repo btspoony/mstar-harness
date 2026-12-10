@@ -5,7 +5,7 @@
 | Layer | Who | When | Scope | Input |
 |-------|-----|------|-------|--------|
 | **L1** Implementer | dev subagent | Per task | Write code + affected unit evidence; non-executable docs/policy may use `scoped-check` | `task-N-brief.md` |
-| **L2** Task reviewer | `code-reviewer` (default; generic fallback when the host agent list lacks it) — PM-dispatched subagent (SDD) | When the round selects a task review (declared handoff or protected risk) | Spec + quality for **one task** (diff-first; no full suite) | brief, report, **task-level** diff |
+| **L2** Task reviewer | `code-reviewer` (default; generic fallback when the host agent list lacks it) — PM-dispatched subagent (SDD) | When the round selects a task review (declared handoff or protected risk); `taskReview: none` otherwise, with no L2 report | Spec + quality for **one task** (diff-first; no full suite) | brief, report, **task-level** diff |
 | **L3** Plan QC (cross-review) | selected seats — `qc-specialist` by default, declared-risk lens seats, explicit tri override | After **all** tasks on branch | **Code-review seat** — diff, language/logic, security & contract lenses on **the assigned change and directly affected interfaces**; **not** the test-execution path | Branch `review-package` MERGE_BASE..HEAD |
 | **L4** PM Acceptance | Primary `project-manager` only | After QC gate | Per-AC evidence/result/applicability, issue disposition and sign-off; only named short bounded checks under the PM exception | Review bundle + plan + **L1 evidence** + issue store (`{HARNESS_DIR}/store.db`) |
 

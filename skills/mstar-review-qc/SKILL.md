@@ -18,10 +18,10 @@ Read `mstar-harness-core` first on `lead`/`standard` startup; a `direct` unit ta
 
 ## 分派时机（与 plan / batch 对齐）
 
-- **`Execution mode: sdd`**：全部 task 完成后对**集成交付物** review **一次**。默认**单席** `qc-specialist` → `qc1.md`；具名 risk 追加其 lens 席位（映射见 **`mstar-roles`** § QC reviewer），具名 handoff 或 protected control 另选 task-level review；tri 仅作显式 override（`--tri "<owner>: <reason>"` → `qc1.md`…`qc3.md`）。**每种选择都写** `{SDD_DIR}/review/qc-consolidated.md` 并回写主 plan durable summary。
+- **`Execution mode: sdd`**：全部 task 完成后对**集成交付物** review **一次**。默认**单席** `qc-specialist` → `qc1.md`；具名 risk 追加其 lens 席位（映射见 **`mstar-roles`** § QC reviewer），具名 handoff 或 protected control 另选 task-level review（未选中则选择结果为 `taskReview: none`，无 L2 报告）；tri 仅作显式 override（`--tri "<owner>: <reason>"` → `qc1.md`…`qc3.md`）。**每种选择都写** `{SDD_DIR}/review/qc-consolidated.md` 并回写主 plan durable summary。
 - **`Execution mode: inline`**：单席 `qc-specialist`（**N=1**）→ `{SDD_DIR}/review/qc.md` + `qc-consolidated.md`，或按 hotfix 路由跳过；`QC report path` 由 Assignment 具名指定（`N/A` 仅限显式 conversation-only review），coordinator 不得转录会话内容代写。
 - **After `Request Changes` (default)**：**Targeted re-review** — 只派 raised blocking findings 的席位；各席原位更新同一 `qcN.md`（`## Revalidation`），**不**建 `qcN-rev2.md`。命名 → **`mstar-artifacts/references/plan-files-and-reports.md`** § QC 触发时机。
-- **Tri re-review**：仅当三席都有受影响 findings；`QC re-review: full tri-review` 只表示席位数，不扩大范围。
+- **Tri re-review**：仅当三席都有受影响 findings；`QC re-review: full tri-review` 只表示席位数，不扩大范围，且用新波次文件名（`qcN-rev2.md`、`qc-consolidated-rev2.md`）保留首波——targeted re-review 才在原 `qcN.md` 原位更新。
 
 > **On dsh:** the selected QC seats are read-only and settle in one round, so they run as fresh-context delegated children on that host's read-only fan-out channel; when the Assignment gives seats a report file (`QC report path`), the host routes them through a writable channel instead — channel mechanics, seat budget, and wake discipline are owned by `mstar-host` → `mstar-host/references/host-quirks.md` § `dsh` (with `workflow` unmounted, the one-`subagent`-per-seat fallback is unchanged).
 

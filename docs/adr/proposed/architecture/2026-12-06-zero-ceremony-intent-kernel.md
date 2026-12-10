@@ -1,6 +1,6 @@
 # ADR: Zero-ceremony intent kernel with risk-tiered execution and capability tools
 
-Status: proposed — navigation and one `/amazing-wish` task-pack slice are implemented; domain extraction, risk-tiered execution/review, tool admission, resource signals and the ≥80% token gate remain unproven
+Status: proposed — navigation, one `/amazing-wish` task-pack slice and completion-scoped review selection are implemented; domain extraction, the risk-tiered execution model, tool admission, resource signals and the ≥80% token gate remain unproven
 Date: 2026-12-06
 Scope: engine, commands, CLI/MCP adapters, runtime skills and roles, host tool profiles, and agent resource/run outcomes
 
@@ -18,7 +18,7 @@ The result is a repeated loop: a command refuses, the agent reads a skill or hel
 
 This proposal builds on `docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md`. That record owns the four self-navigation rules, now delivered and specified in `docs/specs/architecture/agent-navigation.md`. This record owns the surrounding module boundaries, skill-loading model, risk-tiered execution and review policy, capability-tool admission, resource signals, and token-efficiency target. It does not supersede the earlier record. The experiment and adoption protocol is owned by `docs/adr/proposed/testing/2026-12-10-model-calibrated-harness-maintenance.md`.
 
-The implemented bounded-review and PM Acceptance records remain current until this proposal is implemented. The implementing change must update their mandatory per-task L2 and fixed tri-review rules in place while preserving seat budgets, truncated-coverage semantics, and PM-owned acceptance. No proposed record carries a live `Supersedes:` claim before that promotion.
+The implemented bounded-review and PM Acceptance records remain current, and the bounded-review record's seat budgets, truncated-coverage semantics and PM-owned acceptance stay unchanged. At proposal time those records mandated one L2 review per completed SDD task and a fixed three-seat plan QC wave; that is the baseline this record measured, not the current state — the review-selection contract merged since makes a task review selected by a declared handoff or protected risk and defaults plan QC to one integrated-deliverable seat. No proposed record carries a live `Supersedes:` claim before promotion.
 
 ## Proposal
 
@@ -66,7 +66,7 @@ Gates protect read, reversible local writes, and destructive or privileged opera
 
 Completion and review follow the same risk boundary:
 
-The current baseline is one L2 review per completed SDD task and one three-seat plan QC wave after all tasks and their L2 reviews complete, not a three-seat wave per task. The proposal removes fixed seat requirements and moves independent review toward the integrated deliverable; it does not claim that per-task tri-review exists today.
+At proposal time the baseline was one L2 review per completed SDD task and one three-seat plan QC wave after all tasks and their L2 reviews complete, not a three-seat wave per task. That fixed baseline no longer holds: the merged selection makes the task review selected and the plan QC one integrated-deliverable seat by default. What remains proposed in this section is the wider risk-tiered gate and delegation model below, not the seat counts.
 
 - A task meets its acceptance criteria through the smallest discriminating checks. Generic double-check or re-verify instructions without a named failure or criterion are removal candidates.
 - Independent review defaults to the integrated deliverable. Task-level review remains available for a substantial interface handoff, an expensive downstream decision, or a protected risk.
@@ -116,7 +116,7 @@ The primary metric is total input plus output tokens per successful task, with c
 - **Harden the monolith and slim the Boot chain without splitting domains.** This is the lowest-risk first step and can remove some diagnosis loops. It is not the lead because the 41-module cycle and root-barrel coupling remain, making the 10× target structurally unlikely.
 - **Compile one workflow specification into engine, CLI, MCP, skills, and tests.** This would eliminate drift between prose and executable contracts, but the compiler, generated diffs, host differences, and migration path become a second complex system. Rejected as the lead; reconsider after the intent kernel is stable.
 - **Rewrite every skill and engine module in one change.** This maximizes theoretical consistency but makes regressions impossible to isolate and forces simultaneous changes across authority, transport, and prompt surfaces. Rejected in favor of measured vertical slices.
-- **Keep mandatory per-task L2 review, fixed tri-review, and standing specialist stages.** Preserves predictable routing but pays for intermediate review and cold-start handoffs before the integrated result exists. Rejected as the universal default; declared review policies and protected controls remain overrides.
+- **Keep the proposal-time baseline — mandatory per-task L2 review, fixed tri-review, and standing specialist stages.** Preserves predictable routing but pays for intermediate review and cold-start handoffs before the integrated result exists. Rejected as the universal default; declared review policies and protected controls remain overrides.
 - **Keep resource limits hidden and treat every cap as a generic failure.** Avoids prompt changes but prevents pacing and conflates recoverable resource stops with wrong results. Rejected in favor of visible, measured, resumable limits.
 - **Expose one tool per workflow action or only raw general primitives.** The former fixes the solution space and multiplies schemas; the latter loses host-aware authorization and durable protocols. Rejected in favor of general primitives plus boundary-justified narrow tools.
 
@@ -130,7 +130,7 @@ The primary metric is total input plus output tokens per successful task, with c
 - Engine domain packages have no import cycles or cross-domain imports, and each domain builds and tests independently.
 - **Delivered for `/amazing-wish`:** a direct task closure stays within four files and 12 KB and no longer loads the former 11-file chain. This static result does not establish the token target.
 - **Delivered:** the earlier self-navigation ADR is promoted after its four rules and executable-recovery criteria held.
-- Review selection follows declared risk and handoff criteria rather than requiring per-task L2 plus three plan-QC seats solely because execution is SDD. Protected controls and PM Acceptance remain enforced.
+- **Delivered for review selection:** review selection follows declared risk and handoff criteria rather than requiring per-task L2 plus three plan-QC seats solely because execution is SDD; the risk-tiered gate model above remains proposed. Protected controls and PM Acceptance remain enforced.
 - Direct, parallel, review, and protected-risk scenarios show why work stayed in the lead or moved to a child; every removed specialist permission or control has a surviving owner.
 - Each enforced run-ending limit exposes truthful outcome and recovery state; capped or timed-out units do not count as verified passes, and resume skips verified completed units.
 - Specialized tools name the boundary, protocol, or measured gain that justifies them; descriptions match behavior and bounded results disclose truncation and retrieval handles.

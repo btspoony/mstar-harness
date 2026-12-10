@@ -33,7 +33,7 @@ The primary coordinator runs context-dependent workspace/task-brief/review-packa
    - One line scene-setting (where task fits)
    - Absolute brief path: read first — verbatim requirements
    - Interfaces / decisions brief cannot know
-   - Absolute report path: `$SDD_DIR/task-N-report.md` — the implementer's own output slot and L2's **input**; the reviewer's separate output is `$SDD_DIR/task-N-review.md`
+   - Absolute report path: `$SDD_DIR/task-N-report.md` — the implementer's own output slot and L2's **input**; the reviewer's separate output, when a task review is selected, is `$SDD_DIR/task-N-review.md`
    - Absolute control root, feature cwd, branch and plan paths, plus task-specific brief/report/diff paths fixed for this dispatch; the context path is PM coordination metadata, not a leaf checkout selector
    - **Inherited plan scope, no credentials:** artifact handoffs contain inherited plan id and absolute destinations only. The primary coordinator alone records ordinary progress and eventual direct complete and reads receipts; a leaf never selects/prepares rows, mutates workflow/root/shared ledger or releases a delivery merge exclusion. Never include session JSON/path/reference, revision/execution token or operation id in a leaf prompt.
    - **`sdd_implementer_session`** (front matter): `fresh` (new subagent) or `sticky` (resume — see **`sticky-implementer-session.md`**)
@@ -99,15 +99,15 @@ PM sets `FEATURE_CWD` from the completed task's immutable Assignment front matte
 
 1. `HEAD_SHA=$(git -C "$FEATURE_CWD" rev-parse HEAD)`
 2. `mstar sdd review-package "$BASE_SHA" "$HEAD_SHA" --context "$SDD_DIR/context.json"` — context `featureCwd` must equal the same `$FEATURE_CWD` used for `HEAD_SHA`; probes git there, writes the diff into the control sddDir, prints absolute paths.
-3. Dispatch task reviewer with: brief path, implementer report path (`task-N-report.md` — an input it reads), diff path, **`REPORT_FILE` = `$SDD_DIR/task-N-review.md`** (the reviewer's own output — a different file, never the implementer's slot), Global Constraints (verbatim from plan), and Assignment front matter `review_package_path` = the diff input plus `review_report_path` = `$SDD_DIR/task-N-review.md` (the same output path). Supply it as a materialized normalized Assignment file at an absolute path; inline Assignment text alone is not a selector input.
+3. If the round's selection includes a task review (`taskReview: selected`), dispatch the task reviewer with: brief path, implementer report path (`task-N-report.md` — an input it reads), diff path, **`REPORT_FILE` = `$SDD_DIR/task-N-review.md`** (the reviewer's own output — a different file, never the implementer's slot), Global Constraints (verbatim from plan), and Assignment front matter `review_package_path` = the diff input plus `review_report_path` = `$SDD_DIR/task-N-review.md` (the same output path). Supply it as a materialized normalized Assignment file at an absolute path; inline Assignment text alone is not a selector input.
 
 **Never use `HEAD~1` as BASE** — multi-commit tasks truncate.
 
 ## Task review report file (L2 output)
 
-The fresh task reviewer writes its full report to `task-N-review.md` — always, for every completed task under `execution_mode: sdd`: not optional, never conversation-only, separate from the implementer report it reads. Body sections and `Task quality` verdict → **`task-reviewer-prompt.md`**. This file is the L2 output only — not formal QC (`{SDD_DIR}/review/qcN.md`) and not PM Acceptance, and no consumer silently searches another basename.
+The selection is the sole trigger: when the round's selection includes a task review (declared `--handoffs`, or a protected risk in `--risks`, i.e. `taskReview: selected`), the fresh task reviewer writes its full report to `task-N-review.md` — not optional once selected, never conversation-only, separate from the implementer report it reads. A round whose selection is `taskReview: none` has no L2 report: it records `review mode: none` in the ledger, and a stray `task-N-review.md` verifies nothing. Body sections and `Task quality` verdict → **`task-reviewer-prompt.md`**. This file is the L2 output only — not formal QC (`{SDD_DIR}/review/qcN.md`) and not PM Acceptance, and no consumer silently searches another basename.
 
-PM reads that named report before marking the task complete, and the ledger entry below records it. Partial findings and the `Task quality` verdict earned for the reviewed scope stay valid; assigned review scope left uncovered does **not**: PM routes the remaining scope through a fresh/tightened reviewer dispatch and does not append task-complete or release dependent work. A coverage gap is never converted into an invented code defect, and an `Approved` earned for checked scope is never overwritten.
+PM reads that named report before marking a selected task complete, and the ledger entry below records it. Partial findings and the `Task quality` verdict earned for the reviewed scope stay valid; assigned review scope left uncovered does **not**: PM routes the remaining scope through a fresh/tightened reviewer dispatch and does not append task-complete or release dependent work. A coverage gap is never converted into an invented code defect, and an `Approved` earned for checked scope is never overwritten.
 
 ## Bound child launch (CLI-launchable children)
 
