@@ -5,7 +5,7 @@ description: Spec-Driven 双阶段门禁：Prepare（specify→clarify→plan）
 
 ## Load order（必读顺序）
 
-Read `mstar-harness-core` first on `lead`/`standard` startup; a `direct` unit loads this skill from the selected closure and takes Mode/Authority/Evidence from `drt` § Direct protocol. `{PLAN_DIR}` and plan-file placement → `mstar-conventions`.
+Read `mstar-harness-core` first on `lead`/`standard` startup. `{PLAN_DIR}` and plan-file placement → `mstar-conventions`.
 
 ## 适用范围：`lead` only
 

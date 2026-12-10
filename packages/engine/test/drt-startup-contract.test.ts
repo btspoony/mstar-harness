@@ -283,6 +283,34 @@ describe("role binding and request kinds", () => {
     }
   });
 
+  test("every direct-selected method qualifies core-first startup for direct units", () => {
+    const methods = [
+      "mstar-audit",
+      "mstar-sdd",
+      "mstar-conventions",
+      "mstar-branch-worktree",
+      "mstar-design-md",
+      "mstar-design-system",
+      "mstar-use-cli",
+      "mstar-artifacts",
+      "mstar-review-qc",
+      "mstar-e2e",
+      "mstar-skill-authoring",
+      "mstar-prose",
+      "mstar-doc-corpus",
+    ];
+    for (const skill of methods) {
+      const text = readFileSync(join(SKILLS_ROOT, skill, "SKILL.md"), "utf8");
+      expect(text).toContain("lead`/`standard` startup");
+      expect(text).toContain("`drt` § Direct protocol");
+    }
+    // see skills/mstar-phase-gates/SKILL.md § 适用范围 — the gates are lead-only, so its
+    // Load order names the lead/standard startup and never admits a direct unit.
+    const phaseGates = readFileSync(join(SKILLS_ROOT, "mstar-phase-gates", "SKILL.md"), "utf8");
+    expect(phaseGates).toContain("lead`/`standard` startup");
+    expect(phaseGates).not.toContain("`drt` § Direct protocol");
+  });
+
   test("one request kind infers its role and facts", () => {
     for (const [kind, expected] of Object.entries(DIRECT_REQUEST_KINDS)) {
       const resolved = resolveDirectRequest(undefined, [kind]);
