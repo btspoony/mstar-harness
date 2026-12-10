@@ -123,13 +123,15 @@ describe("thin direct protocol", () => {
 
   test("the coordination entry stays standalone and never routes through a leaf", () => {
     expect(ENTRY).toContain("**`direct · coordination`**");
-    expect(ENTRY).toContain("`none` for `direct · coordination`");
-    expect(ENTRY).toContain("| `orche` skill, `/orche` (standalone task pack) | `direct · coordination` | `none` |");
-    expect(ENTRY).toContain("`orche`, the only registered coordination pack");
+    expect(ENTRY).toContain("`none` only for the proposed `direct · coordination` sub-kind, which routes no role");
+    expect(ENTRY).toContain("`orche` (`/orche`) is a **proposed** coordination pack, not shipped or registered");
+    expect(ENTRY).toContain("it is not shipped, so no entry declares it");
+    expect(section(ENTRY, "## Entry inventory")).not.toContain("orche");
 
     const packs = section(DR_T, "## Standalone packs");
     expect(packs).toContain("orche");
     expect(packs).toContain("never this role loader");
+    expect(packs).toContain("not shipped or registered");
     expect(section(DR_T, "## Direct protocol")).not.toContain("orche");
   });
 
