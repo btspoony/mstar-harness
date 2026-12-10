@@ -25,7 +25,7 @@ One record per admitted tool, in `records[]`, with these fields:
 | Field | Contract |
 | --- | --- |
 | `id` | The exact tool name passed to `pi.registerTool({ name })`. It is the join key against the canonical registrations. |
-| `primaryInterface` | A stable lowercase identifier of the primary interface the tool claims (for example `session.bind`). |
+| `primaryInterface` | A stable lowercase identifier of the primary interface the tool claims, matching `[a-z0-9._-]+` (for example `session.bind`). |
 | `complements` | The general primitive this tool extends, in prose. |
 | `specialization` | `boundary`, `protocol` or `measured-gain`. |
 | `justification` | Why the capability cannot be served by the complement alone. Required and non-blank. |

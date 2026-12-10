@@ -87,8 +87,14 @@ function readRecord(
   }
 
   const primaryInterface = nonEmptyString(entry.primaryInterface);
-  if (primaryInterface === undefined) {
-    findings.push(finding(REFUSAL_CODES.recordShape, subject, "`primaryInterface` must be a stable non-empty identifier"));
+  if (primaryInterface === undefined || !/^[a-z0-9._-]+$/.test(primaryInterface)) {
+    findings.push(
+      finding(
+        REFUSAL_CODES.recordShape,
+        subject,
+        "`primaryInterface` must be a stable lowercase identifier matching [a-z0-9._-]+",
+      ),
+    );
     complete = false;
   }
 
@@ -141,8 +147,10 @@ function readRecord(
   }
 
   const evidence = nonEmptyStrings(entry.evidence);
-  if (evidence === undefined) {
-    findings.push(finding(REFUSAL_CODES.recordShape, subject, "`evidence` must be a non-empty path array"));
+  if (evidence === undefined || new Set(evidence).size !== evidence.length) {
+    findings.push(
+      finding(REFUSAL_CODES.recordShape, subject, "`evidence` must be a non-empty, duplicate-free path array"),
+    );
     complete = false;
   }
 
@@ -318,7 +326,7 @@ export function scanToolRegistrations(
   const byFile = new Map(sources.map(({ file, text }) => [file, scanFile(file, text)] as const));
 
   for (const { file, text } of sources) {
-    const calls = text.match(/\bregisterTool\s*\(/g)?.length ?? 0;
+    const calls = text.match(/\bregisterTool\s*\(\s*\{/g)?.length ?? 0;
     let matches = 0;
     for (const match of text.matchAll(REGISTER_CALL)) {
       matches += 1;

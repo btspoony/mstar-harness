@@ -73,6 +73,21 @@ describe("validateAdmission", () => {
     expect(codes(validateAdmission([BASE, { ...BASE }], [BASE.id]))).toContain(REFUSAL_CODES.duplicateRecord);
   });
 
+  test("rejects a primary interface that is not a lowercase identifier", () => {
+    for (const primaryInterface of ["Session.Bind", "session bind", "session/bind"]) {
+      const findings = validateAdmission([{ ...BASE, primaryInterface }], [BASE.id]);
+      expect(codes(findings)).toContain(REFUSAL_CODES.recordShape);
+    }
+  });
+
+  test("rejects duplicated evidence paths", () => {
+    const findings = validateAdmission(
+      [{ ...BASE, evidence: ["packages/omp/test/example.test.ts", "packages/omp/test/example.test.ts"] }],
+      [BASE.id],
+    );
+    expect(codes(findings)).toContain(REFUSAL_CODES.recordShape);
+  });
+
   test("classifies every malformed field as a record-shape finding", () => {
     const findings = validateAdmission(
       [{ ...BASE, specialization: "nice", protectedControls: "x", evidence: [], distinction: " " }],
@@ -119,6 +134,12 @@ describe("scanToolRegistrations", () => {
   test("refuses an unresolvable constant reference", () => {
     const scan = scanToolRegistrations([{ file: "c.ts", text: "pi.registerTool({ name: UNRESOLVED });" }]);
     expect(codes(scan.findings)).toContain(REFUSAL_CODES.unscannableRegistration);
+  });
+
+  test("ignores a prose reference to registerTool without an object argument", () => {
+    const scan = scanToolRegistrations([{ file: "e.ts", text: "// see registerTool( for the shape\nconst x = 1;" }]);
+    expect(scan.ids).toEqual([]);
+    expect(scan.findings).toEqual([]);
   });
 
   test("refuses a registration whose name is not the first property", () => {
