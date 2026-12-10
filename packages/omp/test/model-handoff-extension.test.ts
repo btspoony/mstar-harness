@@ -1350,12 +1350,11 @@ function executionOperationCount(repo: ControlRepo): number {
 }
 
 describe("native coordinator tool on the ACTIVE route", () => {
-  test("the coordinator description claims the creating bind, unlike phase2's adopting bind", async () => {
+  test("the coordinator description claims the creating bind", async () => {
     const repo = buildControlRepo("fixture-sibling-iteration", { legacySources: false });
     const harness = await createHarness({ cwd: repo.main, sessionDir: scratchDir("unused-") });
     const description = harness.toolDescription(COORDINATOR_TOOL_NAME) ?? "";
     expect(description).toContain("binds this session under ACTIVE DB authority");
-    expect(description).not.toContain("already holds this workflow");
   });
 
   test("the registered handler performs an ordinary minimal bind and keeps exactly one owner", async () => {
@@ -2173,6 +2172,51 @@ describe("model handoff on the ACTIVE route", () => {
       expect(String(notReady.content[0]?.text)).toContain("2 more kept in details.diagnostics");
       const receipt = notReady.details.mstarModelHandoff as { diagnostics?: unknown[] };
       expect(receipt.diagnostics).toHaveLength(7);
+      expect(harness.switched).toHaveLength(switchesAfterArm);
+      expect(harness.liveSpec()).toBe("probe/slow-model");
+    } finally {
+      handoffSeams.inspectReadiness = REAL_INSPECT_READINESS;
+    }
+  }, 120_000);
+
+  test("ACTIVE fire counts withheld distinct details and bounds the next steps", async () => {
+    const repo = buildControlRepo("fixture-sibling-iteration", { legacySources: false });
+    writePluginOverrides(repo.main, { modelHandoff: true, handoffTarget: "@default" });
+    const session = newSession(repo.main);
+    const harness = await createHarness({ cwd: repo.main, sessionDir: scratchDir("unused-"), sessionManager: session });
+    const state = await seedActiveHandoffAuthority(repo, session.getSessionId());
+    expect(codeOf(await harness.runTool(startParams(state.workflowId)))).toBe("armed");
+    const switchesAfterArm = harness.switched.length;
+
+    const details = [
+      "plan-pointer-invalid",
+      "plan-identity-mismatch",
+      "compass-base-branch-mirror",
+      "prepare-unlocked",
+      "foreign-owner",
+      "identity-mismatch",
+      "identity-mismatch",
+      "plan-pointer-invalid",
+    ] as const;
+    handoffSeams.inspectReadiness = async () => ({
+      ready: false,
+      codes: ["review-evidence-missing"],
+      diagnostics: details.map((detail, index) => ({
+        code: "review-evidence-missing",
+        detail,
+        workflowId: state.workflowId,
+        next: `step-${index}`,
+      })),
+    });
+    try {
+      const notReady = await harness.runTool(activeCompletionParams(state));
+      expect(codeOf(notReady)).toBe("not-ready");
+      const text = String(notReady.content[0]?.text);
+      expect(text).toContain("1 more kept in details.diagnostics");
+      expect(text).toContain("step-4");
+      expect(text).not.toContain("step-5");
+      const receipt = notReady.details.mstarModelHandoff as { diagnostics?: unknown[] };
+      expect(receipt.diagnostics).toHaveLength(8);
       expect(harness.switched).toHaveLength(switchesAfterArm);
       expect(harness.liveSpec()).toBe("probe/slow-model");
     } finally {

@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // see docs/specs/tooling/tool-admission.md
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, posix, relative, resolve } from "node:path";
 
 export const REFUSAL_CODES = {
@@ -11,6 +11,7 @@ export const REFUSAL_CODES = {
   unknownTool: "tool-admission.unknown-tool",
   missingRecord: "tool-admission.missing-record",
   duplicateRecord: "tool-admission.duplicate-record",
+  duplicateRegistration: "tool-admission.duplicate-registration",
   unscannableRegistration: "tool-admission.unscannable-registration",
 } as const;
 
@@ -23,6 +24,7 @@ export type ToolAdmissionRecord = Readonly<{
   specialization: Specialization;
   justification: string;
   protectedControls: readonly string[];
+  routingIntents: readonly string[];
   distinction?: string;
   owner: string;
   evidence: readonly string[];
@@ -32,10 +34,63 @@ export type AdmissionFinding = Readonly<{ code: string; subject: string; message
 
 const SPECIALIZATIONS: readonly string[] = ["boundary", "protocol", "measured-gain"];
 
-const REGISTER_CALL =
-  /\bregisterTool\s*\(\s*\{\s*name\s*:\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([A-Za-z_$][\w$]*))/g;
-const CONST_STRING =
-  /(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*(?::\s*[^=;\n]+)?=\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')/g;
+const CALL_SITE = /\bregisterTool\s*\(/g;
+const NAME_FIRST = /^\{\s*name\s*:\s*/;
+const CONST_STRING = /(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*(?::\s*[^=;\n]+)?=\s*/g;
+
+export type PathExists = (repoRelativePath: string) => boolean;
+
+type Masked = Readonly<{ code: string; literals: ReadonlyMap<number, string> }>;
+
+function blank(chars: string[], from: number, to: number): void {
+  for (let index = from; index < to; index += 1) chars[index] = " ";
+}
+
+function maskSource(text: string): Masked {
+  const chars = text.split("");
+  const literals = new Map<number, string>();
+  let index = 0;
+  while (index < text.length) {
+    const char = text[index];
+    const next = text[index + 1];
+    if (char === "/" && next === "/") {
+      const end = text.indexOf("\n", index);
+      const stop = end === -1 ? text.length : end;
+      blank(chars, index, stop);
+      index = stop;
+      continue;
+    }
+    if (char === "/" && next === "*") {
+      const end = text.indexOf("*/", index + 2);
+      const stop = end === -1 ? text.length : end + 2;
+      blank(chars, index, stop);
+      index = stop;
+      continue;
+    }
+    if (char === '"' || char === "'" || char === "`") {
+      let cursor = index + 1;
+      while (cursor < text.length && text[cursor] !== char) cursor += text[cursor] === "\\" ? 2 : 1;
+      const end = Math.min(cursor, text.length - 1);
+      literals.set(index, text.slice(index + 1, end));
+      blank(chars, index + 1, end);
+      index = end + 1;
+      continue;
+    }
+    index += 1;
+  }
+  return { code: chars.join(""), literals };
+}
+
+function uniqueIntents(value: unknown): string[] | undefined {
+  if (!Array.isArray(value) || value.length === 0) return undefined;
+  const out: string[] = [];
+  for (const item of value) {
+    const text = nonEmptyString(item);
+    if (text === undefined || !/^[a-z0-9][a-z0-9-]*$/.test(text) || out.includes(text)) return undefined;
+    out.push(text);
+  }
+  return out;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -77,6 +132,7 @@ function readRecord(
   entry: Record<string, unknown>,
   subject: string,
   findings: AdmissionFinding[],
+  pathExists: PathExists,
 ): ToolAdmissionRecord | undefined {
   let complete = true;
 
@@ -144,12 +200,37 @@ function readRecord(
   if (owner === undefined) {
     findings.push(finding(REFUSAL_CODES.recordShape, subject, "`owner` must be the registering module path"));
     complete = false;
+  } else if (!pathExists(owner)) {
+    findings.push(
+      finding(REFUSAL_CODES.recordShape, subject, `\`owner\` names no file in this repository: ${owner}`),
+    );
+    complete = false;
   }
 
   const evidence = nonEmptyStrings(entry.evidence);
   if (evidence === undefined || new Set(evidence).size !== evidence.length) {
     findings.push(
       finding(REFUSAL_CODES.recordShape, subject, "`evidence` must be a non-empty, duplicate-free path array"),
+    );
+    complete = false;
+  } else {
+    const missing = evidence.filter((path) => !pathExists(path));
+    if (missing.length > 0) {
+      findings.push(
+        finding(REFUSAL_CODES.recordShape, subject, `\`evidence\` names no file in this repository: ${missing.join(", ")}`),
+      );
+      complete = false;
+    }
+  }
+
+  const routingIntents = uniqueIntents(entry.routingIntents);
+  if (routingIntents === undefined) {
+    findings.push(
+      finding(
+        REFUSAL_CODES.recordShape,
+        subject,
+        "`routingIntents` must be a non-empty, duplicate-free list of lowercase intent ids",
+      ),
     );
     complete = false;
   }
@@ -168,13 +249,18 @@ function readRecord(
     specialization: specialization as Specialization,
     justification: justification as string,
     protectedControls: protectedControls as string[],
+    routingIntents: routingIntents as string[],
     ...(distinction === undefined ? {} : { distinction }),
     owner: owner as string,
     evidence: evidence as string[],
   };
 }
 
-export function validateAdmission(records: unknown, canonicalIds: readonly string[]): AdmissionFinding[] {
+export function validateAdmission(
+  records: unknown,
+  canonicalIds: readonly string[],
+  pathExists: PathExists,
+): AdmissionFinding[] {
   if (!Array.isArray(records)) {
     return [finding(REFUSAL_CODES.recordShape, "records", "the inventory must carry a `records` array")];
   }
@@ -187,7 +273,7 @@ export function validateAdmission(records: unknown, canonicalIds: readonly strin
       findings.push(finding(REFUSAL_CODES.recordShape, subject, "each record must be an object"));
       return;
     }
-    const record = readRecord(entry, subject, findings);
+    const record = readRecord(entry, subject, findings, pathExists);
     if (record !== undefined) slots.push({ record, subject });
   });
 
@@ -255,20 +341,24 @@ export function validateAdmission(records: unknown, canonicalIds: readonly strin
   return findings;
 }
 
-const IMPORT_BINDING =
-  /import\s+(?:type\s+)?\{([^}]*)\}\s+from\s+(?:"([^"]+)"|'([^']+)')/g;
+const IMPORT_BINDING = /import\s+(?:type\s+)?\{([^}]*)\}\s+from\s*(?:"|')/g;
 
 type FileScan = Readonly<{
   constants: Map<string, string>;
   ambiguous: Set<string>;
   imports: Map<string, Readonly<{ imported: string; file: string }>>;
+  masked: Masked;
 }>;
 
 function scanFile(file: string, text: string): FileScan {
+  const masked = maskSource(text);
   const constants = new Map<string, string>();
   const ambiguous = new Set<string>();
-  for (const match of text.matchAll(CONST_STRING)) {
-    const value = match[2] ?? match[3];
+  for (const match of masked.code.matchAll(CONST_STRING)) {
+    const valueAt = (match.index ?? 0) + match[0].length;
+    const quote = masked.code[valueAt];
+    if (quote !== '"' && quote !== "'" && quote !== "`") continue;
+    const value = masked.literals.get(valueAt);
     if (value === undefined) continue;
     const name = match[1] as string;
     const existing = constants.get(name);
@@ -277,8 +367,8 @@ function scanFile(file: string, text: string): FileScan {
   }
 
   const imports = new Map<string, Readonly<{ imported: string; file: string }>>();
-  for (const match of text.matchAll(IMPORT_BINDING)) {
-    const specifier = match[2] ?? match[3];
+  for (const match of masked.code.matchAll(IMPORT_BINDING)) {
+    const specifier = masked.literals.get((match.index ?? 0) + match[0].length - 1);
     if (specifier === undefined || !specifier.startsWith(".")) continue;
     const target = posix.normalize(posix.join(posix.dirname(file), specifier));
     for (const part of (match[1] as string).split(",")) {
@@ -289,7 +379,7 @@ function scanFile(file: string, text: string): FileScan {
       imports.set((alias ?? imported).trim(), { imported: imported.trim(), file: target });
     }
   }
-  return { constants, ambiguous, imports };
+  return { constants, ambiguous, imports, masked };
 }
 
 type Resolution = Readonly<{ ok: true; value: string }> | Readonly<{ ok: false; reason: string }>;
@@ -324,18 +414,74 @@ export function scanToolRegistrations(
   const ids: string[] = [];
   const findings: AdmissionFinding[] = [];
   const byFile = new Map(sources.map(({ file, text }) => [file, scanFile(file, text)] as const));
+  const registered = new Map<string, string>();
 
-  for (const { file, text } of sources) {
-    const calls = text.match(/\bregisterTool\s*\(\s*\{/g)?.length ?? 0;
-    let matches = 0;
-    for (const match of text.matchAll(REGISTER_CALL)) {
-      matches += 1;
-      const literal = match[1] ?? match[2];
-      if (literal !== undefined) {
-        ids.push(literal);
+  const record = (id: string, file: string): void => {
+    ids.push(id);
+    const earlier = registered.get(id);
+    if (earlier === undefined) {
+      registered.set(id, file);
+      return;
+    }
+    findings.push(
+      finding(REFUSAL_CODES.duplicateRegistration, file, `\`${id}\` is registered again; the first is in ${earlier}`),
+    );
+  };
+
+  for (const { file } of sources) {
+    const scan = byFile.get(file);
+    if (scan === undefined) continue;
+    const code = scan.masked.code;
+    for (const match of code.matchAll(CALL_SITE)) {
+      const after = (match.index ?? 0) + match[0].length;
+      const rest = code.slice(after);
+      const argStart = after + rest.length - rest.trimStart().length;
+      if (code[argStart] !== "{") {
+        findings.push(
+          finding(
+            REFUSAL_CODES.unscannableRegistration,
+            file,
+            "cannot read the tool name: the first argument is not an object literal",
+          ),
+        );
         continue;
       }
-      const reference = match[3] as string;
+      const prefix = NAME_FIRST.exec(code.slice(argStart));
+      if (prefix === null) {
+        findings.push(
+          finding(
+            REFUSAL_CODES.unscannableRegistration,
+            file,
+            "cannot read the tool name: `name` must be the first property of the descriptor",
+          ),
+        );
+        continue;
+      }
+      const valueAt = argStart + prefix[0].length;
+      const quote = code[valueAt];
+      if (quote === '"' || quote === "'" || quote === "`") {
+        const literal = scan.masked.literals.get(valueAt);
+        if (literal === undefined) {
+          findings.push(
+            finding(REFUSAL_CODES.unscannableRegistration, file, "cannot read the tool name: the `name` literal is unterminated"),
+          );
+          continue;
+        }
+        record(literal, file);
+        continue;
+      }
+      const identifier = /^[A-Za-z_$][\w$]*/.exec(code.slice(valueAt));
+      if (identifier === null) {
+        findings.push(
+          finding(
+            REFUSAL_CODES.unscannableRegistration,
+            file,
+            "cannot read the tool name: `name` must be a string literal or a declared constant",
+          ),
+        );
+        continue;
+      }
+      const reference = identifier[0];
       const resolution = resolveConstant(reference, file, byFile);
       if (!resolution.ok) {
         findings.push(
@@ -347,17 +493,7 @@ export function scanToolRegistrations(
         );
         continue;
       }
-      ids.push(resolution.value);
-    }
-
-    if (matches !== calls) {
-      findings.push(
-        finding(
-          REFUSAL_CODES.unscannableRegistration,
-          file,
-          `${calls} registerTool call(s) but ${matches} readable name(s); \`name\` must be the first property`,
-        ),
-      );
+      record(resolution.value, file);
     }
   }
   return { ids, findings };
@@ -403,10 +539,11 @@ export function main(): number {
   const root = resolve(import.meta.dir, "..");
   const manifest = readAdmissionManifest(resolve(root, "scripts/tool-admission.manifest.json"));
   const discovered = discoverToolRegistrations(resolve(root, "packages/omp/src"), root);
+  const pathExists = (path: string): boolean => existsSync(resolve(root, path));
   const findings = [
     ...manifest.findings,
     ...discovered.findings,
-    ...validateAdmission(manifest.records, discovered.ids),
+    ...validateAdmission(manifest.records, discovered.ids, pathExists),
   ];
 
   if (findings.length > 0) {

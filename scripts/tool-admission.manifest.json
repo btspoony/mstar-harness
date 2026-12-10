@@ -3,6 +3,7 @@
     {
       "id": "mstar_coordinator",
       "primaryInterface": "session.bind",
+      "distinction": "creating bind: derives this session's identity and control root itself and commits the ACTIVE DB compare-and-set for a workflow with no holder",
       "complements": "the `mstar` CLI and the folded `mstar_session` / `mstar_plan` MCP command families (session bind, recover and plan bind)",
       "specialization": "boundary",
       "justification": "Only the host process derives the native session id, cwd and control root. Publishing those facts to a generic command would let any caller assert another session's coordinator identity; this tool accepts no caller-declared authority and keeps ACTIVE-DB CAS resolution inside the engine.",
@@ -11,6 +12,9 @@
         "ACTIVE-DB CAS token and operation id resolve inside the engine; an identical bind retry is the recorded replay",
         "recover replaces only the explicitly named prior holder; the operator attestation document is optional and the engine generates it when omitted",
         "show-recovery returns no token, credential path or envelope data"
+      ],
+      "routingIntents": [
+        "create-bind"
       ],
       "owner": "packages/omp/src/extensions/model-handoff.ts",
       "evidence": [
@@ -29,13 +33,18 @@
         "durable ledger states (pending, attempting, terminal) prevent duplicate handoffs and keep uncertain outcomes explicit"
       ],
       "owner": "packages/omp/src/extensions/model-handoff.ts",
+      "routingIntents": [
+        "start-handoff",
+        "complete-handoff"
+      ],
       "evidence": [
         "packages/omp/test/model-handoff-extension.test.ts"
       ]
     },
     {
       "id": "mstar_phase2",
-      "primaryInterface": "host.phase-2-observation",
+      "primaryInterface": "session.bind",
+      "distinction": "adopting bind: adopts the caller session's existing ACTIVE DB coordinator binding as an observation identity and names no identity of its own",
       "complements": "the `mstar_workflow` / `mstar_plan` read commands and the host's own agent_end and input events",
       "specialization": "protocol",
       "justification": "The Phase-2 advisory is delivered from host agent_end/input events and compared through a stable hash of the observed opportunity. No command invocation observes those events or holds the per-process fence, and rewriting the projection into a command response would let the caller fabricate the observation.",
@@ -45,6 +54,10 @@
         "nothing is spawned, merged or written to engine lifecycle state; a retired workflow is reported, not re-bound"
       ],
       "owner": "packages/omp/src/extensions/phase2-orchestration.ts",
+      "routingIntents": [
+        "adopt-bind",
+        "checkpoint"
+      ],
       "evidence": [
         "packages/omp/test/phase2-orchestration-extension.test.ts"
       ]

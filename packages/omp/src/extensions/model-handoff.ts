@@ -1089,11 +1089,11 @@ export default function modelHandoff(pi: ExtensionAPI): void {
       // see docs/specs/tooling/tool-admission.md
       const refinedDetails = [...new Set(readiness.diagnostics.map((entry) => entry.detail))];
       const shownDetails = refinedDetails.slice(0, MAX_TEXT_DIAGNOSTICS);
-      const omittedDetails = readiness.diagnostics.length - shownDetails.length;
+      const omittedDetails = refinedDetails.length - shownDetails.length;
       const refined = shownDetails.length === 0
         ? ""
         : ` (${shownDetails.join(", ")}${omittedDetails === 0 ? "" : `; ${omittedDetails} more kept in details.diagnostics`})`;
-      const nextSteps = [...new Set(readiness.diagnostics.map((entry) => entry.next))];
+      const nextSteps = [...new Set(readiness.diagnostics.map((entry) => entry.next))].slice(0, MAX_TEXT_DIAGNOSTICS);
       return outcome(
         false,
         false,

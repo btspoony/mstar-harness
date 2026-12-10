@@ -3,7 +3,7 @@ category: Changed
 packages: root
 ---
 
-- **Bounded readiness text:** `mstar_model_handoff`'s not-ready result now renders at most five distinct readiness details and names the withheld count; the complete list stays in `details.diagnostics`.
+- **Bounded readiness text:** `mstar_model_handoff`'s not-ready result now renders at most five distinct readiness details and at most five distinct next steps, and names the count of distinct details it withheld; the complete list stays in `details.diagnostics`.
 - **Aligned tool descriptions:** `mstar_coordinator`, `mstar_model_handoff` and `mstar_phase2` state their applicability, host-derived authority, refusal semantics, exclusions and retrieval handles; a disabled `modelHandoff` preference is described as the ok `preference-off` no-op it is.
 
 <!-- CN -->

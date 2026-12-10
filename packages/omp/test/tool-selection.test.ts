@@ -6,11 +6,9 @@ type Intent = "create-bind" | "adopt-bind" | "checkpoint" | "start-handoff" | "c
 
 type CapabilityTable = Readonly<Record<string, readonly Intent[]>>;
 
-const BASELINE: CapabilityTable = {
-  mstar_coordinator: ["create-bind"],
-  mstar_model_handoff: ["start-handoff", "complete-handoff"],
-  mstar_phase2: ["adopt-bind", "checkpoint"],
-};
+const BASELINE: CapabilityTable = Object.fromEntries(
+  liveRecords().map((record) => [record.id, record.routingIntents as readonly Intent[]] as const),
+);
 
 const TASKS: readonly Readonly<{ id: string; intent: Intent }>[] = [
   { id: "direction-lock", intent: "start-handoff" },
@@ -124,11 +122,11 @@ function summarize(rows: readonly SelectionRow[]): Readonly<{
   };
 }
 
-function liveInventory(): readonly string[] {
+function liveRecords(): readonly Readonly<{ id: string; routingIntents: readonly string[] }>[] {
   const manifest = JSON.parse(
     readFileSync(new URL("../../../scripts/tool-admission.manifest.json", import.meta.url), "utf8"),
-  ) as { records: readonly Readonly<{ id: string }>[] };
-  return manifest.records.map((record) => record.id).sort();
+  ) as { records: readonly Readonly<{ id: string; routingIntents: readonly string[] }>[] };
+  return manifest.records;
 }
 
 const REMOVED: CapabilityTable = {
@@ -143,8 +141,17 @@ const OVERLAP: CapabilityTable = {
 };
 
 describe("tool admission selection fixture - static inventory", () => {
-  test("the baseline capability table covers exactly the admitted inventory", () => {
-    expect(Object.keys(BASELINE).sort()).toEqual(liveInventory());
+  test("every fixture intent is declared by exactly one admitted record", () => {
+    for (const task of TASKS) {
+      const owners = liveRecords()
+        .filter((record) => (record.routingIntents as readonly Intent[]).includes(task.intent))
+        .map((record) => record.id);
+      expect(owners).toHaveLength(1);
+    }
+  });
+
+  test("the fixture receipts cover exactly the admitted inventory", () => {
+    expect(Object.keys(RECEIPTS).sort()).toEqual(liveRecords().map((record) => record.id).sort());
   });
 
   test("the overlap variant keeps the ids and the removed variant drops one", () => {

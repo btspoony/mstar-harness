@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   REFUSAL_CODES,
@@ -6,6 +7,7 @@ import {
   readAdmissionManifest,
   scanToolRegistrations,
   validateAdmission,
+  type PathExists,
   type ToolAdmissionRecord,
 } from "./lint-tool-admission.ts";
 
@@ -16,9 +18,12 @@ const BASE: ToolAdmissionRecord = {
   specialization: "boundary",
   justification: "the host alone derives the native session identity",
   protectedControls: ["caller identity is host-derived"],
+  routingIntents: ["create-bind"],
   owner: "packages/omp/src/example.ts",
   evidence: ["packages/omp/test/example.test.ts"],
 };
+
+const EXISTS: PathExists = () => true;
 
 function codes(findings: readonly Readonly<{ code: string }>[]): string[] {
   return findings.map((entry) => entry.code);
@@ -26,56 +31,56 @@ function codes(findings: readonly Readonly<{ code: string }>[]): string[] {
 
 describe("validateAdmission", () => {
   test("accepts a complete record whose id is registered", () => {
-    expect(validateAdmission([BASE], [BASE.id])).toEqual([]);
+    expect(validateAdmission([BASE], [BASE.id], EXISTS)).toEqual([]);
   });
 
   test("rejects a missing, blank or non-string justification", () => {
     const { justification: _omitted, ...missing } = BASE;
     for (const record of [missing, { ...BASE, justification: "" }, { ...BASE, justification: "   " }, { ...BASE, justification: 7 }]) {
-      expect(codes(validateAdmission([record], [BASE.id]))).toContain(REFUSAL_CODES.missingJustification);
+      expect(codes(validateAdmission([record], [BASE.id], EXISTS))).toContain(REFUSAL_CODES.missingJustification);
     }
   });
 
   test("rejects two tools claiming one primary interface without a distinction", () => {
     const second = { ...BASE, id: "mstar_second" };
-    const findings = validateAdmission([BASE, second], [BASE.id, second.id]);
+    const findings = validateAdmission([BASE, second], [BASE.id, second.id], EXISTS);
     expect(codes(findings).filter((code) => code === REFUSAL_CODES.duplicatePrimaryInterface)).toHaveLength(2);
   });
 
   test("accepts a shared primary interface when each record states a distinct distinction", () => {
     const first = { ...BASE, distinction: "binds a coordinator under host authority" };
     const second = { ...BASE, id: "mstar_second", distinction: "recovers a named prior holder" };
-    expect(validateAdmission([first, second], [first.id, second.id])).toEqual([]);
+    expect(validateAdmission([first, second], [first.id, second.id], EXISTS)).toEqual([]);
   });
 
   test("rejects a repeated distinction under one primary interface", () => {
     const first = { ...BASE, distinction: "same wording" };
     const second = { ...BASE, id: "mstar_second", distinction: "same wording" };
-    const findings = validateAdmission([first, second], [first.id, second.id]);
+    const findings = validateAdmission([first, second], [first.id, second.id], EXISTS);
     expect(codes(findings)).toContain(REFUSAL_CODES.duplicatePrimaryInterface);
   });
 
   test("rejects a boundary or protocol tool with no documented protected control", () => {
     for (const specialization of ["boundary", "protocol"] as const) {
-      const findings = validateAdmission([{ ...BASE, specialization, protectedControls: [] }], [BASE.id]);
+      const findings = validateAdmission([{ ...BASE, specialization, protectedControls: [] }], [BASE.id], EXISTS);
       expect(codes(findings)).toContain(REFUSAL_CODES.undocumentedProtected);
     }
-    expect(validateAdmission([{ ...BASE, specialization: "measured-gain", protectedControls: [] }], [BASE.id])).toEqual([]);
+    expect(validateAdmission([{ ...BASE, specialization: "measured-gain", protectedControls: [] }], [BASE.id], EXISTS)).toEqual([]);
   });
 
   test("replaces an unregistered record with a missing-record finding for the registered tool", () => {
-    const findings = validateAdmission([{ ...BASE, id: "mstar_ghost" }], ["mstar_real"]);
+    const findings = validateAdmission([{ ...BASE, id: "mstar_ghost" }], ["mstar_real"], EXISTS);
     expect(codes(findings)).toContain(REFUSAL_CODES.unknownTool);
     expect(codes(findings)).toContain(REFUSAL_CODES.missingRecord);
   });
 
   test("rejects a duplicate tool id", () => {
-    expect(codes(validateAdmission([BASE, { ...BASE }], [BASE.id]))).toContain(REFUSAL_CODES.duplicateRecord);
+    expect(codes(validateAdmission([BASE, { ...BASE }], [BASE.id], EXISTS))).toContain(REFUSAL_CODES.duplicateRecord);
   });
 
   test("rejects a primary interface that is not a lowercase identifier", () => {
     for (const primaryInterface of ["Session.Bind", "session bind", "session/bind"]) {
-      const findings = validateAdmission([{ ...BASE, primaryInterface }], [BASE.id]);
+      const findings = validateAdmission([{ ...BASE, primaryInterface }], [BASE.id], EXISTS);
       expect(codes(findings)).toContain(REFUSAL_CODES.recordShape);
     }
   });
@@ -84,6 +89,7 @@ describe("validateAdmission", () => {
     const findings = validateAdmission(
       [{ ...BASE, evidence: ["packages/omp/test/example.test.ts", "packages/omp/test/example.test.ts"] }],
       [BASE.id],
+      EXISTS,
     );
     expect(codes(findings)).toContain(REFUSAL_CODES.recordShape);
   });
@@ -92,12 +98,30 @@ describe("validateAdmission", () => {
     const findings = validateAdmission(
       [{ ...BASE, specialization: "nice", protectedControls: "x", evidence: [], distinction: " " }],
       [BASE.id],
+      EXISTS,
     );
     expect(codes(findings).filter((code) => code === REFUSAL_CODES.recordShape).length).toBeGreaterThanOrEqual(3);
   });
 
   test("rejects a non-array inventory", () => {
-    expect(codes(validateAdmission({ records: [BASE] }, [BASE.id]))).toContain(REFUSAL_CODES.recordShape);
+    expect(codes(validateAdmission({ records: [BASE] }, [BASE.id], EXISTS))).toContain(REFUSAL_CODES.recordShape);
+  });
+
+  test("rejects an evidence or owner path that no repository file matches", () => {
+    const missingEvidence = validateAdmission([BASE], [BASE.id], (path) => path === BASE.owner);
+    expect(codes(missingEvidence)).toContain(REFUSAL_CODES.recordShape);
+    expect(missingEvidence[0]?.message).toContain(BASE.evidence[0] as string);
+
+    const missingOwner = validateAdmission([BASE], [BASE.id], (path) => path !== BASE.owner);
+    expect(codes(missingOwner)).toContain(REFUSAL_CODES.recordShape);
+    expect(missingOwner[0]?.message).toContain(BASE.owner);
+  });
+
+  test("rejects routing intents that are empty, repeated or not intent ids", () => {
+    for (const routingIntents of [[], ["create-bind", "create-bind"], ["Create Bind"], [7]]) {
+      const findings = validateAdmission([{ ...BASE, routingIntents }], [BASE.id], EXISTS);
+      expect(codes(findings)).toContain(REFUSAL_CODES.recordShape);
+    }
   });
 });
 
@@ -136,8 +160,16 @@ describe("scanToolRegistrations", () => {
     expect(codes(scan.findings)).toContain(REFUSAL_CODES.unscannableRegistration);
   });
 
-  test("ignores a prose reference to registerTool without an object argument", () => {
+  test("ignores a comment mention of registerTool", () => {
     const scan = scanToolRegistrations([{ file: "e.ts", text: "// see registerTool( for the shape\nconst x = 1;" }]);
+    expect(scan.ids).toEqual([]);
+    expect(scan.findings).toEqual([]);
+  });
+
+  test("ignores a registration shape quoted inside a string literal", () => {
+    const scan = scanToolRegistrations([
+      { file: "e.ts", text: 'const note = "call pi.registerTool({ name: \\"ghost\\" })";' },
+    ]);
     expect(scan.ids).toEqual([]);
     expect(scan.findings).toEqual([]);
   });
@@ -146,6 +178,35 @@ describe("scanToolRegistrations", () => {
     const scan = scanToolRegistrations([{ file: "d.ts", text: 'pi.registerTool({ label: "x", name: "mstar_late" });' }]);
     expect(scan.ids).toEqual([]);
     expect(codes(scan.findings)).toContain(REFUSAL_CODES.unscannableRegistration);
+  });
+
+  test("refuses a registration whose argument is a shared descriptor", () => {
+    const scan = scanToolRegistrations([
+      { file: "f.ts", text: 'const definition = { name: "mstar_shared" };\npi.registerTool(definition);' },
+    ]);
+    expect(scan.ids).toEqual([]);
+    expect(codes(scan.findings)).toContain(REFUSAL_CODES.unscannableRegistration);
+  });
+
+  test("refuses a descriptor whose name follows a spread", () => {
+    const scan = scanToolRegistrations([{ file: "g.ts", text: 'pi.registerTool({ ...base, name: "mstar_spread" });' }]);
+    expect(scan.ids).toEqual([]);
+    expect(codes(scan.findings)).toContain(REFUSAL_CODES.unscannableRegistration);
+  });
+
+  test("reads a descriptor whose object literal starts after a comment", () => {
+    const scan = scanToolRegistrations([
+      { file: "h.ts", text: 'pi.registerTool(/* descriptor */ { name: "mstar_commented" });' },
+    ]);
+    expect(scan.ids).toEqual(["mstar_commented"]);
+    expect(scan.findings).toEqual([]);
+  });
+
+  test("refuses one tool id registered twice", () => {
+    const scan = scanToolRegistrations([
+      { file: "i.ts", text: 'pi.registerTool({ name: "mstar_twice" });\npi.registerTool({ name: "mstar_twice" });' },
+    ]);
+    expect(codes(scan.findings)).toContain(REFUSAL_CODES.duplicateRegistration);
   });
 });
 
@@ -158,7 +219,7 @@ describe("canonical inventory", () => {
     expect(manifest.findings).toEqual([]);
     expect(discovered.findings).toEqual([]);
     expect(discovered.ids.length).toBeGreaterThan(0);
-    expect(validateAdmission(manifest.records, discovered.ids)).toEqual([]);
+    expect(validateAdmission(manifest.records, discovered.ids, (path) => existsSync(resolve(root, path)))).toEqual([]);
   });
 
   test("an unreadable manifest path is a record-shape finding", () => {
