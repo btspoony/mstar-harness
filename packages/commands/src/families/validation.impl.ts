@@ -1649,6 +1649,15 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             return refusal(id, "roles.direct.assignment.preset-conflict", `--preset "${input.preset}" contradicts the Assignment Skill presets decision "${assignment.preset}"`, { preset: input.preset }, "Run mstar roles direct --assignment <file>; the Assignment Skill presets decision is authoritative.");
           }
           if (input.skillPresets !== undefined) {
+            if (assignment.skills !== undefined) {
+              return refusal(
+                id,
+                "roles.direct.assignment.skillPresets.named-list",
+                `--skill-presets "${input.skillPresets}" cannot agree with the Assignment's named skill list, which selects its own members`,
+                { skillPresets: input.skillPresets },
+                "Run mstar roles direct --assignment <file> and omit --skill-presets; the Assignment's named list owns the selection.",
+              );
+            }
             const flagPreset = resolveAssignmentPreset(assignment.roleId, input.skillPresets);
             if (!flagPreset.ok) {
               return refusal(id, flagPreset.refusal.code, flagPreset.refusal.message, { fix: flagPreset.refusal.fix }, "Run mstar roles direct --assignment <file>; omit --skill-presets or use the Assignment decision.");

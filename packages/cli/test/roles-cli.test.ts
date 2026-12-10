@@ -342,6 +342,13 @@ describe("mstar roles direct — thin direct startup closure", () => {
       expect(targets).toContain("mstar-sdd");
       expect(targets).not.toContain("mstar-audit");
       expect(targets).not.toContain("mstar-coding-behavior");
+
+      const flag = runCli(
+        ["roles", "direct", "--assignment", assignment, "--skill-presets", "standard", ...roots],
+        { cwd: REPO_ROOT },
+      );
+      expect(flag.exitCode).toBe(1);
+      cliEnvelope(flag, "refused", "roles.direct.assignment.skillPresets.named-list");
     });
   });
 
@@ -351,11 +358,22 @@ describe("mstar roles direct — thin direct startup closure", () => {
       writeFileSync(audit, "---\nexecute_as: code-reviewer\ntask_category: audit\n---\n");
       const result = runCli(["roles", "direct", "--assignment", audit, ...roots], { cwd: REPO_ROOT });
       const data = cliEnvelope(result, "ok", "roles.direct.ok").data as {
-        assignment: { method: string; triggers?: string[] };
+        assignment: { method: string; writable: boolean; triggers?: string[] };
         closure: Array<{ target: string }>;
       };
-      expect(data.assignment).toMatchObject({ method: "bounded-unit", triggers: ["review-audit"] });
+      expect(data.assignment).toMatchObject({ method: "bounded-unit", writable: false, triggers: ["review-audit"] });
       expect(data.closure.map((row) => row.target)).toContain("mstar-audit");
+
+      for (const executionMode of ["inline", "sdd"]) {
+        const writableAudit = join(dir, `audit-${executionMode}.md`);
+        writeFileSync(
+          writableAudit,
+          `---\nexecute_as: fullstack-dev\nexecution_mode: ${executionMode}\ntask_category: audit\n---\n`,
+        );
+        const writable = runCli(["roles", "direct", "--assignment", writableAudit, ...roots], { cwd: REPO_ROOT });
+        expect(writable.exitCode).toBe(1);
+        cliEnvelope(writable, "refused", "roles.assignment.audit.write");
+      }
 
       const conflict = runCli(
         ["roles", "direct", "--assignment", audit, "--skill-presets", "none", ...roots],
