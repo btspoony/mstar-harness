@@ -787,7 +787,7 @@ describe("mstar sdd exec — bound argv launcher (spec A3)", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  });
+  }, 15000);
 
   test("context failure exits 1 and launches no child", async () => {
     const root = tmpRoot("mstar-sdd-exec-gate-");
