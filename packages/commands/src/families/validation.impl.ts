@@ -172,11 +172,13 @@ function corpusMarkerAt(root: string): { rolesDir: string; skillsRoot: string } 
 /** Checkout convenience: the repository's own `skills/`, then the documented
  * home installs. Used only when no host is named.
  * see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md */
-function checkoutCorpusRoot(cwd: string): { rolesDir: string; skillsRoot: string } | undefined {
+function checkoutCorpusRoot(cwd: string): ResolvedCorpus | undefined {
   return (
-    corpusAt(path.join(cwd, "skills")) ??
-    corpusAt(path.join(homedir(), ".cursor/plugins/local/morning-star-harness/skills")) ??
-    corpusAt(path.join(homedir(), ".gemini/config/plugins/morning-star-harness/skills"))
+    (corpusAt(path.join(cwd, "skills")) === undefined ? undefined : { rolesDir: path.join(cwd, "skills", "mstar-roles"), skillsRoot: path.join(cwd, "skills"), source: "checkout" as const }) ??
+    (() => {
+      const found = corpusAt(path.join(homedir(), ".cursor/plugins/local/morning-star-harness/skills")) ?? corpusAt(path.join(homedir(), ".gemini/config/plugins/morning-star-harness/skills"));
+      return found === undefined ? undefined : { ...found, source: "installed" as const };
+    })()
   );
 }
 
@@ -233,9 +235,9 @@ function installedCorpusRoot(host: string, cwd: string, includeCheckout = true):
       );
     }
     case "cursor":
-      return corpusAt(path.join(home, ".cursor/plugins/local/morning-star-harness/skills"));
+      return hostInstalledCorpus(corpusAt(path.join(home, ".cursor/plugins/local/morning-star-harness/skills")));
     case "agy":
-      return corpusAt(path.join(home, ".gemini/config/plugins/morning-star-harness/skills"));
+      return hostInstalledCorpus(corpusAt(path.join(home, ".gemini/config/plugins/morning-star-harness/skills")));
     case "codex": {
       const checkout = corpusMarkerAt(path.join(cwd, "skills"));
       if (checkout !== undefined) return { ...checkout, source: "checkout" };
@@ -243,7 +245,7 @@ function installedCorpusRoot(host: string, cwd: string, includeCheckout = true):
     }
     case "qoder": {
       const pluginRoot = process.env["QODER_PLUGIN_ROOT"];
-      return pluginRoot === undefined || pluginRoot === "" ? undefined : corpusAt(path.join(pluginRoot, "skills"));
+      return pluginRoot === undefined || pluginRoot === "" ? undefined : hostInstalledCorpus(corpusAt(path.join(pluginRoot, "skills")));
     }
     default:
       return undefined;
@@ -1619,13 +1621,12 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           }
           corpusSource = found?.source === undefined ? `host:${input.host}` : `host:${input.host}:${found.source}`;
         } else {
-          const workspace = corpusAt(path.join(context.cwd, "skills"));
-          const found = workspace ?? checkoutCorpusRoot(context.cwd);
+          const found = checkoutCorpusRoot(context.cwd);
           if (found !== undefined) {
             rolesDir = found.rolesDir;
             skillsRoot = found.skillsRoot;
           }
-          corpusSource = workspace === undefined ? "checkout" : "workspace";
+          corpusSource = found?.source === "checkout" ? "workspace" : (found?.source ?? "checkout");
         }
         if (rolesDir === undefined || skillsRoot === undefined) {
           return refusal(

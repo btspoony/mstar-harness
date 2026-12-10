@@ -645,7 +645,7 @@ describe("mstar roles direct — thin direct startup closure", () => {
       });
       const data = cliEnvelope(result, "ok", "roles.direct.ok").data as { corpus: { rolesDir: string; source: string } };
       expect(realpathSync(data.corpus.rolesDir)).toBe(join(realpathSync(installed), "mstar-roles"));
-      expect(data.corpus.source).toBe("checkout");
+      expect(data.corpus.source).toBe("installed");
     });
   });
 
@@ -801,7 +801,7 @@ describe("mstar roles direct — thin direct startup closure", () => {
         corpus: { rolesDir: string; skillsRoot: string; source: string };
       };
       expect(data.roleId).toBe("code-reviewer");
-      expect(data.corpus).toEqual({ rolesDir: join(pluginRoot, "skills", "mstar-roles"), skillsRoot: join(pluginRoot, "skills"), source: "host:qoder" });
+      expect(data.corpus).toEqual({ rolesDir: join(pluginRoot, "skills", "mstar-roles"), skillsRoot: join(pluginRoot, "skills"), source: "host:qoder:installed" });
     });
   });
 
