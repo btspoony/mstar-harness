@@ -776,7 +776,7 @@ describe("process command family", () => {
     });
   });
 
-  test("sdd exec mints one origin, and a sibling or nested launch inherits it", async () => {
+  test("sdd exec reuses the process-local origin for successive, inherited and nested launches", async () => {
     const { control, featureCwd, contextPath } = await sddExecFixture();
     const environments: Record<string, string>[] = [];
     control.effects.spawn = async (request) => {
@@ -789,21 +789,53 @@ describe("process command family", () => {
     try {
       delete process.env.MSTAR_RUN_ORIGIN;
       const first = await launch();
+      const second = await launch();
       const origin = childOrigin(0);
       expect(origin.runId).toBeTruthy();
       expect(first).toMatchObject({ data: { run: { context: origin } } });
-      expect(await launch()).not.toMatchObject({ data: { run: { context: { runId: origin.runId } } } });
+      expect(second).toMatchObject({ data: { run: { context: origin } } });
+      expect(childOrigin(1)).toEqual(origin);
 
-      process.env.MSTAR_RUN_ORIGIN = JSON.stringify(origin);
-      expect(await launch()).toMatchObject({ data: { run: { context: origin } } });
-      expect(childOrigin(2)).toEqual(origin);
+      const inherited = { runId: "run-inherited-lead", startedAt: "2026-12-10T00:00:00.000Z" };
+      process.env.MSTAR_RUN_ORIGIN = JSON.stringify(inherited);
+      expect(await launch()).toMatchObject({ data: { run: { context: inherited } } });
+      expect(childOrigin(2)).toEqual(inherited);
 
-      process.env.MSTAR_RUN_ORIGIN = environments[2]!.MSTAR_RUN_ORIGIN!;
+      delete process.env.MSTAR_RUN_ORIGIN;
       expect(await launch()).toMatchObject({ data: { run: { context: origin } } });
+      expect(childOrigin(3)).toEqual(origin);
     } finally {
       if (prior === undefined) delete process.env.MSTAR_RUN_ORIGIN;
       else process.env.MSTAR_RUN_ORIGIN = prior;
     }
+  });
+
+  test("a cancelled invocation whose child handles it and exits 0 is interrupted, not ok", async () => {
+    const { control, featureCwd, contextPath } = await sddExecFixture();
+    const controller = new AbortController();
+    control.effects.spawn = async () => {
+      controller.abort();
+      return { exitCode: 0, signal: null, stdout: "clean", stderr: "" };
+    };
+    const result = await definition("sdd.exec").execute(
+      { context: contextPath, argv: [process.execPath, "-e", "process.exit(0)"] },
+      { ...control, cwd: featureCwd, signal: controller.signal },
+    );
+    expect(result).toMatchObject({
+      status: "error",
+      code: "command.cancelled",
+      exitCode: 1,
+      details: {
+        signal: null,
+        exitCode: 0,
+        run: {
+          outcome: {
+            status: "interrupted",
+            observations: [{ kind: "interrupted", observed: "the caller cancelled the invocation; the child exited with status 0" }],
+          },
+        },
+      },
+    });
   });
 
   test("sdd exec refuses a corrupted inherited origin instead of minting a second one", async () => {

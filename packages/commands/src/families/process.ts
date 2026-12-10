@@ -1,15 +1,16 @@
 import fs, { realpathSync } from "node:fs";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { resolveProcessHarnessDir, readMainWorktree } from "@mstar-harness/engine/kernel";
 import type { WorkflowSnapshot } from "@mstar-harness/engine/kernel";
 import { pickReviewBranchName, preflightChangeset } from "@mstar-harness/engine/review-qc";
-import { RUN_ORIGIN_ENV, SddScriptError, checkSddAction, classifyRunOutcome, createRunResourceContext, isTerminalSnapshot, resolveSddExecutionContext, readExecutionCleanupState, readRunOrigin, planWorktreeCleanup, shellQuote } from "@mstar-harness/engine/workflow";
+import { RUN_ORIGIN_ENV, SddScriptError, checkSddAction, classifyRunOutcome, createRunResourceContext, isTerminalSnapshot, resolveSddExecutionContext, readExecutionCleanupState, planWorktreeCleanup, shellQuote } from "@mstar-harness/engine/workflow";
 import type { CleanupDecision, CleanupFacts, CleanupOperationClaims, CleanupTarget, RunObservation, RunOrigin, RunSupervision, SddExecutionContext } from "@mstar-harness/engine/workflow";
 import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 import { refusalEnvelope } from "../envelope.js";
+import { resolveProcessRunOrigin } from "../run-origin.js";
 import { unexpectedThrowFailure } from "./family-refusal.js";
 
 type Input = { context?: string; argv?: string[]; workflow?: string; harness?: string; apply?: boolean; remote?: boolean; allWorkflows?: boolean; worktree?: string[]; verbose?: boolean; pr?: string; branch?: string; diff?: boolean; workingTree?: boolean; commit?: string; targetPath?: string };
@@ -72,7 +73,7 @@ function definitions(): readonly CommandDefinition[] {
     execute,
   });
   return [
-    make("sdd.exec", execInput, [{ key: "argv", required: true, variadic: true }], [{ key: "context", flags: "--context <path>", required: false }], ["read", "validate", "process"], "Run an admitted literal argv child in the SDD feature worktree. The child inherits MSTAR_RUN_ORIGIN, which is reused when the launching run already published one, and the result reports the same run context, the observed signal or exit status, and whether the supervisor could report a cap or timeout.", async (input, invocation) => {
+    make("sdd.exec", execInput, [{ key: "argv", required: true, variadic: true }], [{ key: "context", flags: "--context <path>", required: false }], ["read", "validate", "process"], "Run an admitted literal argv child in the SDD feature worktree. The child inherits MSTAR_RUN_ORIGIN, which is reused when the launching run already published one or this process established it, and the result reports the same run context, the observed signal or exit status, and whether the supervisor could report a cap or timeout.", async (input, invocation) => {
       try {
         if (!input.context || !path.isAbsolute(input.context)) throw new SddScriptError("usage: sdd exec --context <absolute.json> -- <executable> [args...]", 2);
         if (!input.argv?.length) throw new SddScriptError("argv after -- must include the child executable", 2);
@@ -82,24 +83,34 @@ function definitions(): readonly CommandDefinition[] {
         const gate = checkSddAction(context, { kind: "launch", cwd: invocation.cwd });
         if (!gate.ok) throw new SddScriptError(gate.violations.map(({ code, message }) => `${code}: ${message}`).join("; "), 1);
         if (invocation.signal.aborted) throw Object.assign(new Error("process admission cancelled"), { code: "command.cancelled" });
-        let inherited: RunOrigin | undefined;
+        let origin: RunOrigin;
         try {
-          inherited = readRunOrigin(process.env);
+          origin = resolveProcessRunOrigin(process.env);
         } catch (error) {
           throw new SddScriptError(`${error instanceof Error ? error.message : String(error)}. Export the origin the lead published, or unset ${RUN_ORIGIN_ENV} to start a new run.`, 1);
         }
-        const origin: RunOrigin = inherited ?? { runId: randomUUID(), startedAt: new Date().toISOString() };
         const child = await invocation.effects.spawn({ argv: input.argv, cwd: context.featureCwd, env: { ...(process.env as Record<string, string>), [RUN_ORIGIN_ENV]: JSON.stringify(origin) }, signal: invocation.signal });
         // see packages/engine/src/domains/workflow/run-outcome.ts (RUN_ORIGIN_ENV) — the child inherits this ONE origin and the lead reads the same start off the result, so their elapsed times share an origin.
-        // see packages/engine/src/domains/workflow/run-outcome.ts (RunObservation) — only the supervisor's own timeout fact is a timeout; a signal is the observed signal a crash or a cancellation also produces.
+        // see packages/engine/src/domains/workflow/run-outcome.ts (RunObservation) — only the supervisor's own timeout fact is a timeout; a signal is the observed signal a crash or a cancellation also produces. A cancelled invocation stays an interruption even when its child handles the cancellation and exits 0.
+        const cancelled = invocation.signal.aborted;
         const observations: RunObservation[] = [];
         if (child.timeout !== undefined) observations.push({ kind: "timeout", observed: child.timeout.observed });
-        if (child.signal !== null) observations.push({ kind: "interrupted", observed: invocation.signal.aborted ? `the caller cancelled the invocation; ${child.signal} terminated the child` : `${child.signal} terminated the child` });
+        if (cancelled) observations.push({
+          kind: "interrupted",
+          observed: child.signal !== null
+            ? `the caller cancelled the invocation; ${child.signal} terminated the child`
+            : child.exitCode !== null
+              ? `the caller cancelled the invocation; the child exited with status ${child.exitCode}`
+              : "the caller cancelled the invocation before the child reported its status",
+        });
+        else if (child.signal !== null) observations.push({ kind: "interrupted", observed: `${child.signal} terminated the child` });
         else if (child.exitCode !== null) observations.push({ kind: "completed" });
         const supervision: RunSupervision = child.timeout === undefined
           ? { supported: false, reason: "the process supervisor reports exitCode and signal only; it supplies no cap or wall-clock timeout fact, so an observed signal is reported as an interruption and never as a timeout" }
           : { supported: true, timeout: child.timeout };
         const run = { context: createRunResourceContext({ runId: origin.runId, startedAt: origin.startedAt, now: Date.now() }), supervision, ...(observations.length === 0 ? {} : { outcome: classifyRunOutcome(observations) }) };
+        // see packages/engine/src/domains/workflow/run-outcome.ts (RunOutcomeStatus) — a cancellation must not settle at 0: keep a non-zero child status (the forwarded SIGTERM case settles at 128+15) and map a clean exit to 1.
+        if (cancelled) return { version: 1, command: "sdd.exec", status: "error", code: "command.cancelled", exitCode: child.exitCode === 0 || child.exitCode === null ? 1 : child.exitCode, message: child.exitCode === null ? "child cancelled" : `child cancelled after exiting with status ${child.exitCode}`, details: { stdout: child.stdout, stderr: child.stderr, signal: child.signal, exitCode: child.exitCode, run } };
         if (child.exitCode === 0) return ok("sdd.exec", { stdout: child.stdout, stderr: child.stderr, signal: child.signal, run });
         return { version: 1, command: "sdd.exec", status: "error", code: "sdd.exec.child-exit", exitCode: child.exitCode ?? 1, message: child.signal ? `child terminated by ${child.signal}` : `child exited with status ${child.exitCode}`, details: { stdout: child.stdout, stderr: child.stderr, signal: child.signal, run } };
       } catch (error) { return failure("sdd.exec", error, invocation); }
