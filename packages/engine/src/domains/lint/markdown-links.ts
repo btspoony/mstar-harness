@@ -26,6 +26,8 @@ export type MarkdownLinkResult = {
   diagnostics: MarkdownLinkDiagnostic[];
   /** see packages/engine/src/domains/lint/markdown-links.ts `checkMarkdownLinks` — sources this pass read and accepted, so a second pass (wrapping) reuses them instead of re-reading a path this scan already rejected. */
   readSources: string[];
+  /** see packages/engine/src/domains/lint/markdown-links.ts `checkMarkdownLinks` — the accepted source text itself, so the wrap pass judges it without opening the file again. */
+  sourceText: Map<string, string>;
 };
 
 type OutgoingLink = { destination: string; raw: string; line: number; template?: boolean };
@@ -188,15 +190,16 @@ function directoryReadme(root: string, dir: string, tracked: ReadonlySet<string>
 /** `opts.exclude` replaces the module-level `excluded` and defaults to excluding nothing — it is the only repository-hardcoded part of the move, and `scripts/drift-lint.ts` keeps passing it. */
 export function checkMarkdownLinks(repoRoot: string, tracked: ReadonlySet<string>, opts: { exclude?: (path: string) => boolean } = {}): MarkdownLinkResult {
   const root = realpathSync(repoRoot);
-  const result: MarkdownLinkResult = { filesScanned: 0, linksChecked: 0, anchorsChecked: 0, skipped: {}, diagnostics: [], readSources: [] };
-  const cache = new Map<string, ParsedDocument>();
-  const parsed = (path: string): ParsedDocument | undefined => {
+  const result: MarkdownLinkResult = { filesScanned: 0, linksChecked: 0, anchorsChecked: 0, skipped: {}, diagnostics: [], readSources: [], sourceText: new Map() };
+  const cache = new Map<string, { document: ParsedDocument; text: string }>();
+  const parsed = (path: string): { document: ParsedDocument; text: string } | undefined => {
     const cached = cache.get(path);
     if (cached) return cached;
     try {
-      const document = parseMarkdown(readFileSync(join(root, path), "utf8"));
-      cache.set(path, document);
-      return document;
+      const text = readFileSync(join(root, path), "utf8");
+      const entry = { document: parseMarkdown(text), text };
+      cache.set(path, entry);
+      return entry;
     } catch {
       return undefined;
     }
@@ -218,14 +221,15 @@ export function checkMarkdownLinks(repoRoot: string, tracked: ReadonlySet<string
       diagnostic(source, 1, source, "unreadable");
       continue;
     }
-    const document = parsed(source);
+    const parsedSource = parsed(source);
 
-    if (!document) {
+    if (!parsedSource) {
       diagnostic(source, 1, source, "unreadable");
       continue;
     }
     result.readSources.push(source);
-    for (const link of document.links) {
+    result.sourceText.set(source, parsedSource.text);
+    for (const link of parsedSource.document.links) {
       const raw = link.raw;
       const target = link.destination;
       if (target.startsWith("\u0000undefined-reference:")) {
@@ -307,7 +311,7 @@ export function checkMarkdownLinks(repoRoot: string, tracked: ReadonlySet<string
       const svg = /\.svg$/i.test(targetPath);
       if (!markdown && !html && !svg) {
         diagnostic(source, link.line, raw, "unsupported-fragment");
-      } else if (!parsedTarget.anchors.has(fragment)) {
+      } else if (!parsedTarget.document.anchors.has(fragment)) {
         diagnostic(source, link.line, raw, "missing-anchor");
       } else result.linksChecked++;
     }

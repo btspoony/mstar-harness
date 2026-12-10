@@ -315,7 +315,7 @@ function resolveCorpusDir(context: InvocationContext, type: CorpusType): { ok: t
   // the resolution and the refusal, so every path the resolver could have picked
   // is named whatever branch the run ends in.
   const fact = trackedDirCandidates(harnessDir, entry.key, root);
-  const dir = entry.resolve(harnessDir, { create: false, repoRoot: root });
+  const dir = entry.resolve(harnessDir, { create: false, repoRoot: root, fact });
   if (!existsSync(dir)) return corpusRefusal(type, entry, fact, dir, "absent");
   // see packages/commands/src/families/validation.ts `resolveCorpusDir` — a
   // resolved corpus is the TREE it names: a `.mstarc` pointing the key at one
@@ -1241,12 +1241,12 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           }
           // see packages/engine/src/domains/lint/markdown-links.ts `readSources` — the wrap
           // pass judges exactly the sources the link scan proved readable, in
-          // row order: a path that scan rejected (an escaping symlink, a deleted
-          // file) is never opened a second time.
+          // row order, and reads that scan's `sourceText` rather than reopening
+          // a source it already parsed.
           if (input.wrap === true) {
             const readSources = new Set(links.readSources);
             const readable = kept.filter((source) => readSources.has(source));
-            for (const violation of checkParagraphAnchoring(root, readable).violations) {
+            for (const violation of checkParagraphAnchoring(root, readable, links.sourceText).violations) {
               rows.get(violation.file)?.push({
                 ok: false,
                 severity: "low",

@@ -174,17 +174,22 @@ export function mstarcDirOverride(harnessDir: string, key: MstarcStringKey): str
   return declared ? resolve(rc.dir, declared) : null;
 }
 
-function mstarcDeclared(harnessDir: string, key: MstarcStringKey): { dir: string; value: string } | null {
-  const dir = resolve(harnessDir);
-  const rc = loadMstarc(dir, dirname(dir));
-  const value = rc?.config[key];
-  return value ? { dir: rc.dir, value } : null;
-}
+/** The corpus keys a tracked-dir resolver acts on. */
+export type TrackedDirKey = "specsDir" | "knowledgeDir" | "adrDir";
+
+/** The `.mstarc` declaration and candidate chain one corpus resolution acts on. */
+export type TrackedDirFact = { declared: string | null; candidates: readonly string[] };
 
 /** Options for `resolveSpecsDir` / `resolveKnowledgeDir` / `resolveAdrDir`. */
 export type ResolveSpecsDirOptions = {
   create?: boolean;
   repoRoot?: string;
+  /**
+   * see packages/engine/src/kernel/path.ts `trackedDirCandidates` — the fact the
+   * caller already read, so one resolution opens `.mstarc` once; omitted means
+   * this call reads it.
+   */
+  fact?: TrackedDirFact;
 };
 
 /**
@@ -192,9 +197,9 @@ export type ResolveSpecsDirOptions = {
  */
 export function trackedDirCandidates(
   harnessDir: string,
-  key: "specsDir" | "knowledgeDir" | "adrDir",
+  key: TrackedDirKey,
   repoRoot?: string,
-): { declared: string | null; candidates: readonly string[] } {
+): TrackedDirFact {
   const declared = mstarcDirOverride(harnessDir, key);
   if (declared !== null) return { declared, candidates: [declared] };
   const root = repoRoot === undefined ? dirname(resolve(harnessDir)) : resolve(repoRoot);
@@ -207,23 +212,36 @@ export function trackedDirCandidates(
   return { declared: null, candidates: [...new Set(chain.map((segments) => join(root, ...segments)))] };
 }
 
+const CORPUS_DEFAULTS = { specsDir: "specs", knowledgeDir: "knowledge", adrDir: "adr" } as const;
+
+/**
+ * Resolve a corpus dir from a fact already read, so a caller that must also
+ * report the candidates (a refusal) acts on the same read the resolution used.
+ */
+export function resolveTrackedDirFact(
+  fact: TrackedDirFact,
+  repoRoot: string,
+  key: TrackedDirKey,
+  create = true,
+): string {
+  const { declared, candidates } = fact;
+  // see skills/mstar-conventions/references/path-resolution.md § Knowledge and ADR directories —
+  // only the fallback and a declared specs dir are created; a declared knowledge/adr path is returned untouched.
+  if (declared !== null) return key === "specsDir" && create ? ensureDir(declared) : declared;
+  for (const candidate of candidates) {
+    if (isDirectory(candidate) && hasFiles(candidate)) return candidate;
+  }
+  const fallback = join(repoRoot, ".agents", CORPUS_DEFAULTS[key]);
+  return create ? ensureDir(fallback) : fallback;
+}
+
 /**
  * Resolve `{SPECS_DIR}` per `skills/mstar-conventions/SKILL.md`.
  */
 export function resolveSpecsDir(harnessDir: string, opts: ResolveSpecsDirOptions = {}): string {
   const repoRoot = opts.repoRoot === undefined ? dirname(resolve(harnessDir)) : resolve(opts.repoRoot);
-  const { declared, candidates } = trackedDirCandidates(harnessDir, "specsDir", repoRoot);
-  if (declared !== null) {
-    if (opts.create !== false) {
-      return ensureDir(declared);
-    }
-    return declared;
-  }
-  for (const candidate of candidates) {
-    if (isDirectory(candidate) && hasFiles(candidate)) return candidate;
-  }
-  const fallback = join(repoRoot, ".agents", "specs");
-  return opts.create !== false ? ensureDir(fallback) : fallback;
+  const fact = opts.fact ?? trackedDirCandidates(harnessDir, "specsDir", repoRoot);
+  return resolveTrackedDirFact(fact, repoRoot, "specsDir", opts.create !== false);
 }
 
 /** Compose `{PLAN_DIR}` from the harness dir. */
@@ -290,12 +308,12 @@ export type ResolveTrackedDirOptions = ResolveSpecsDirOptions;
 
 /** Resolve `{KNOWLEDGE_DIR}`. */
 export function resolveKnowledgeDir(harnessDir: string, opts: ResolveTrackedDirOptions = {}): string {
-  return resolveTrackedDir(harnessDir, opts, "knowledgeDir", "knowledge");
+  return resolveTrackedDir(harnessDir, opts, "knowledgeDir");
 }
 
 /** Resolve `{ADR_DIR}`. */
 export function resolveAdrDir(harnessDir: string, opts: ResolveTrackedDirOptions = {}): string {
-  return resolveTrackedDir(harnessDir, opts, "adrDir", "adr");
+  return resolveTrackedDir(harnessDir, opts, "adrDir");
 }
 
 /**
@@ -308,17 +326,7 @@ export function resolveTrackedResultDir(
 ): string {
   const harness = resolve(harnessDir);
   const mainRoot = mainWorktreeRoot(harness) ?? dirname(harness);
-  const declared = mstarcDeclared(harness, key);
-  const mainTarget =
-    declared === null
-      ? key === "specsDir"
-        ? resolveSpecsDir(harness, { create: false, repoRoot: mainRoot })
-        : key === "knowledgeDir"
-          ? resolveKnowledgeDir(harness, { create: false, repoRoot: mainRoot })
-          : resolveAdrDir(harness, { create: false, repoRoot: mainRoot })
-      : isAbsolute(declared.value)
-        ? resolve(declared.value)
-        : resolve(declared.dir, declared.value);
+  const mainTarget = resolveTrackedDirFact(trackedDirCandidates(harness, key, mainRoot), mainRoot, key, false);
   const rel = relative(realpathNearest(mainRoot), realpathNearest(mainTarget));
   if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return mainTarget;
   const callerMainRoot = mainWorktreeRoot(callerCheckoutRoot);
@@ -330,17 +338,11 @@ export function resolveTrackedResultDir(
 function resolveTrackedDir(
   harnessDir: string,
   opts: ResolveTrackedDirOptions,
-  key: MstarcStringKey,
-  name: string,
+  key: TrackedDirKey,
 ): string {
   const repoRoot = opts.repoRoot === undefined ? dirname(resolve(harnessDir)) : resolve(opts.repoRoot);
-  const { declared, candidates } = trackedDirCandidates(harnessDir, key as "knowledgeDir" | "adrDir", repoRoot);
-  if (declared !== null) return declared;
-  for (const candidate of candidates) {
-    if (isDirectory(candidate) && hasFiles(candidate)) return candidate;
-  }
-  const preferred = join(repoRoot, ".agents", name);
-  return opts.create !== false ? ensureDir(preferred) : preferred;
+  const fact = opts.fact ?? trackedDirCandidates(harnessDir, key, repoRoot);
+  return resolveTrackedDirFact(fact, repoRoot, key, opts.create !== false);
 }
 
 function ensureDir(dir: string): string {
