@@ -1,6 +1,6 @@
 # Leaf Executor Core (shared blocks)
 
-> Shared by all leaf-executor role references in `mstar-roles/references/`. Each role file references this for the identical Completion Report template, repo-write Git discipline, the shared anti-recursion NEVER section, and plan/documentation rules. **Load selection follows the `mstar-roles` hub § Load Order** (Assignment `Skill presets:` decision): under explicit `none` this boundary plus the role identity carry the load-bearing semantics — no optional topic skill (including `mstar-harness-core`) is required, and `none` never grants delegation or waives gates. Whenever `mstar-harness-core` IS loaded (standard routes, PM rounds, direct topic invocation) it remains the global lifecycle/authority entry. Role-specific NEVER rules, mission, and responsibilities stay in each role file — this file holds only the uniform blocks.
+> Shared by all leaf-executor role references in `mstar-roles/references/`. Each role file references this for the identical Completion Report template, repo-write Git discipline, the shared anti-recursion NEVER section, and plan/documentation rules. **Load selection follows the `mstar-roles` hub § Load Order** (Assignment `Skill presets:` decision): under explicit `none` this boundary plus the role identity carry the load-bearing semantics — no optional topic skill (including `mstar-harness-core`) is required, and `none` never grants delegation or waives gates. Whenever `mstar-harness-core` IS loaded (standard routes, PM rounds, direct topic invocation) it remains the global lifecycle/authority entry. Role-specific NEVER rules, mission, and responsibilities remain in the role file.
 
 ## Assignment scope boundary
 
@@ -64,7 +64,7 @@ All leaf executors share this hard rule (role-specific sibling lists stay in eac
 
 ## Direct invocation
 
-Every View a `direct` entry names — `drt` routing, `/amazing-*`, `/codebase-*`; entry list → `mstar-harness-core/references/entry-contract.md` § Entry inventory — accepts the caller's request without a PM Assignment. The request **is** the Assignment: it supplies the bounded scope, the AC list a writable unit publishes before the first edit, and any branch/checkout form, and a missing branch form is asked for once, never guessed. No plan file, plan/workflow row, `Plan Path`, task list, PM branch policy, Done or QC tri applies. Identity lock, NEVER rules, write-scope discipline and anti-recursion are unchanged: `mstar-dispatch-gates` reads a direct call as `Execute as: {that View}` with `Delegation: forbidden` unless the caller writes `Delegation: allowed (...)`, and the role's NEVER rules stand in for the Assignment's `You MUST NOT` block.
+Every View a `direct` entry names — `drt` routing, `/amazing-*`, `/codebase-*`; entry list → `mstar-harness-core/references/entry-inventory.md` § Entry inventory — accepts the caller's request without a PM Assignment. The request **is** the Assignment: it supplies the bounded scope, the AC list a writable unit publishes before the first edit, and any branch/checkout form, and a missing branch form is asked for once, never guessed. No plan file, plan/workflow row, `Plan Path`, task list, PM branch policy, Done or QC tri applies. Identity lock, NEVER rules, write-scope discipline and anti-recursion are unchanged: `mstar-dispatch-gates` reads a direct call as `Execute as: {that View}` with `Delegation: forbidden` unless the caller writes `Delegation: allowed (...)`, and the role's NEVER rules stand in for the Assignment's `You MUST NOT` block.
 
 - Every remaining field the role needs is asked for once, all together, before work starts; a missing field is never guessed.
 - Each `Blocked` / `PM` routing for refusals, ⚠️ items and reports in this file and the role file goes to the caller, with the cause and the input that resolves it.
@@ -75,10 +75,11 @@ Every View a `direct` entry names — `drt` routing, `/amazing-*`, `/codebase-*`
 All leaf executors share these anti-recursion red lines (role-specific sibling lists and role-specific NEVER variants stay in each role file). If any item below matches, **stop** and return `Blocked` to `project-manager` (or the direct caller — § Direct invocation) instead of inventing delegation:
 
 - **NEVER** treat document-level parallelism ("split into N plans", "Plan 002–010", "Phase X ∥ Phase Y", "N parallel tracks") as permission to **invoke N subagents** in this session. The plan/spec/ADR/report artifacts are your deliverable; **scheduling** parallel execution is **PM's next round**, not part of this assignment unless `Delegation: allowed (...)` explicitly lists callees.
-- NEVER treat Handoff lines, role names inside Completion Report templates, routing tables, or "suggested owner" groupings as **host invoke commands**; they are **narrative**, not authorization.
+- **NEVER** treat Handoff lines, role names inside Completion Report templates, routing tables, or "suggested owner" groupings as **host invoke commands**; they are **narrative**, not authorization.
 - **NEVER** infer you may call `Task` / subagents because the host **lists** `subagent_type` names (`architect`, `fullstack-dev`, …). **Tool availability ≠ delegation authorization**; only **`Delegation: allowed (...)`** grants callees.
 - **NEVER** execute parallel-agent dispatch yourself to fan out child agents; dispatch is **PM-orchestration-only** (see `mstar-dispatch-gates`). If parallel runners are needed, report to PM for re-dispatch.
 - **NEVER** invoke a same-role or sibling role to perform **this** assignment unless `Delegation: allowed (...)` explicitly lists them.
+
 ## Audit Mode (read-only review, shared)
 
 Audit permission, mode lock, posting boundary and read-only Git evidence → **`references/_shared/leaf-optional-contracts.md` § Audit mode**. Load before acting on a review/audit assignment.
