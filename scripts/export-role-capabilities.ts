@@ -11,6 +11,7 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import {
   CAPABILITY_ASSET_METADATA,
   ROLE_CAPABILITY_DECLARATIONS,
@@ -18,10 +19,17 @@ import {
 
 const ASSET = join(import.meta.dir, "..", "skills", "mstar-roles", "references", "capability-declarations.json");
 
-export function renderCapabilityAsset(): string {
-  const payload = {
+export function capabilityAssetPayload(): unknown {
+  return {
     ...CAPABILITY_ASSET_METADATA,
     declarations: ROLE_CAPABILITY_DECLARATIONS,
+  };
+}
+
+export function renderCapabilityAsset(): string {
+  const payload = capabilityAssetPayload() as {
+    declarations: (typeof ROLE_CAPABILITY_DECLARATIONS)[number];
+    [key: string]: unknown;
   };
   const declarations = payload.declarations
     .map((row, index) => `    ${JSON.stringify(row)}${index === payload.declarations.length - 1 ? "" : ","}`)
@@ -34,8 +42,8 @@ export function renderCapabilityAsset(): string {
 if (import.meta.main) {
   const rendered = renderCapabilityAsset();
   if (process.argv.includes("--check")) {
-    const current = readFileSync(ASSET, "utf8");
-    if (current !== rendered) {
+    const current: unknown = JSON.parse(readFileSync(ASSET, "utf8"));
+    if (!isDeepStrictEqual(current, capabilityAssetPayload())) {
       console.error(`stale capability asset: run bun scripts/export-role-capabilities.ts --write (${ASSET})`);
       process.exit(1);
     }
