@@ -97,12 +97,13 @@ PM 打印 **iteration-close exit checklist**；全部为 `[x]` 后方可 `git co
 git rev-parse HEAD   # must print <delivery-head-commit> — mismatch → STOP, see above
 git add {ITERATION_DIR}/<id>/ {ITERATION_DIR}/README.md {SPECS_DIR}/ {ADR_DIR}/
 git add STRATEGY.md   # only if updated in §3.3 (tracked root file); skip line otherwise
-git commit -m "chore(iteration): close <iteration-id> — specs/ADR promotion"   # no tracked change → seal the expected list, open no empty PR
+# ONE outcome: A tracked delta → commit below + layer ref + PR · B no tracked delta + same-tree successor to record → guard `git status --porcelain` empty and the accepted delivery already landed, then the empty commit (never pushed, no PR) · C nothing to record → no commit/ref/PR.
+git commit -m "chore(iteration): close <iteration-id> — specs/ADR promotion"
+git status --porcelain   # B/C guard: must print nothing
+git commit --allow-empty -m "chore(iteration): close <iteration-id> — same-tree close successor"
 ```
 
-Staging 说明：`{SPECS_DIR}` 与 `{ADR_DIR}` 为解析后的实际语料目录（候选链见 `mstar-conventions`）；本轮更新过才加入。per-plan knowledge compound 的 tracked 写入已在各 plan `Done` 后提交到 delivery 线（各 plan 的 layer ref），本 commit 不重复提交。Milestone 与 issue 变更是 store 权威，不以 `git add` Markdown 文件代替。
-
-**Promoted corpus 过大时按 owner group 构建**：按 owner group 分组 stage 推广语料，每组各 commit 一次（上文 commit 步骤按组重复），使每组成为其 commit 上的独立 layer ref；其尺寸由下文单一 per-range sizing 步骤处理。close commit 之后只经 layer ref push 交付该内容（无独立 upstream 同步；push 门禁 → `mstar-roles/references/project-manager/pr-delivery.md`「Push cadence」）。
+Staging 说明：`{SPECS_DIR}` 与 `{ADR_DIR}` 为解析后的实际语料目录（候选链见 `mstar-conventions`）；本轮更新过才加入。per-plan knowledge compound 的 tracked 写入已在各 plan `Done` 后提交到 delivery 线（各 plan 的 layer ref），本 commit 不重复提交。Milestone 与 issue 变更是 store 权威，不以 `git add` Markdown 文件代替。**Promoted corpus 过大时按 owner group 构建**：按 owner group 分组 stage 推广语料，每组各 commit 一次（上文 commit 步骤按组重复），使每组成为其 commit 上的独立 layer ref；其尺寸由下文单一 per-range sizing 步骤处理。close commit 之后只经 layer ref push 交付该内容（无独立 upstream 同步；push 门禁 → `mstar-roles/references/project-manager/pr-delivery.md`「Push cadence」）。
 
 **逐 range sizing、证据与发布门禁（在任何 close layer push 与封存预期清单之前）**：按 `mstar-iteration/references/pr-stack.md`「Sizing」对全部 close range 做一次量测（size 档处置、评估记录与 owner 书面例外以该节为准）；非空 close-delta range 是 layer candidate，**先**按同节与「Opening」通过双门 —— close-commit 的最终 PR 树 install/build/test 检查（`mstar worktree check --delivery-check <json>`）与 build probe —— 通过后才写 `Build: pass (<build command>)`、按「Layer」确定 accountable scope，并在 accepted head ref 之外创建一个**新的 successor** layer ref（`git branch iteration-stack/<workflow-id>/sNN <result>`，close delta 从不推进 accepted head ref）。**不产生非空发布 range、仅需记录同树 close successor 时不是 layer candidate**：不进行上述 sizing、双门与 build probe，只创建其 successor layer ref 并记录 `delivery_close`（不 push、不开 PR），**随后在发布之前**把该 delta 记为交付证据：delivery worktree 保持 detached 且 clean、HEAD 等于该 result，写一个绝对路径 JSON 文件（`{"delivery_close":{"base_sha":"<accepted head ref 的当前 tip>","result_sha":"<result>","layer_ref":"iteration-stack/<workflow-id>/sNN"}}`）并运行 `mstar workflow evidence --workflow <id> --file <absolute-json>`；多个 close layer 时逐个按顺序记录 successor 后再各自发布，使记录的 `delivery.head_ref` 始终指向最新 accepted close layer；accepted 内容已落地、range 为空时仍可发一个不同于 accepted tip、树相同的 successor commit 并按同一 `delivery_close` 形状记录（它不开 PR），终端 close 仍独立证明整链落地（ancestor tip、target first-parent 上的精确同树 squash，或包含 target 且树与之相同、且 accepted 结果已作为 target first-parent 快照落地的 reconciliation merge）；pending 或 red boundary 与 build 失败同样阻断，不因 close 是收口而豁免。
 
