@@ -57,13 +57,21 @@ Each specialized tool's registered description states its own contract: the seat
 
 Results never enumerate an unbounded list. A large collection stays complete in the machine-readable `details` field; the not-ready readiness text renders at most five distinct diagnostic details and names the withheld count (`N more kept in details.diagnostics`). Retrieval handles are `mstar plan show --workflow <id> --plan <plan-id>` for plan rows, `mstar status validate` for ACTIVE lifecycles, and the host job tools for running jobs.
 
+### Synthetic selection fixture
+
+`packages/omp/test/tool-selection.test.ts` pins the selection consequence of the inventory with no model call. It runs one fixed task list against three capability tables: `baseline` routes each task to its single owner, `removed` drops one admitted interface, and `overlap` keeps the ids but lets two tools claim `adopt-bind`.
+
+Rows use the `scripts/skill-eval/report.ts` unit-row fields (`unitId`, `caseId`, `variant`, `repeat`, `caseSplit`, `grade`, `failureReason`, `failedAssertions`, `outcome`, `friction`, `closureBytes`) plus a `boundaryViolation` flag. `friction.retryProxy` counts the failed retry and `closureBytes` is the receipt size. A removed interface yields a selection failure with no owner; an overlapping one yields an ambiguous choice that lands on the non-owning tool, recorded as a boundary violation.
+
+The fixture is synthetic: it measures routing over declared capabilities, not model behavior, and claims no model efficacy. Static inventory facts (which ids exist) are asserted separately from the observed routing rows.
+
 ### Consumer contract
 
 | Consumer | Reads |
 | --- | --- |
 | CI (`lint:tool-admission`) | The inventory, the live registrations, and the refusal codes above; it fails the lint job on any finding. |
 | This page | The record shape, the rule set, and the recovery path. |
-| Tool descriptions | The tool's own description must agree with its record's `complements`, `justification` and `protectedControls`; the record is the admission evidence, the description is the model-facing text. |
+| Tool descriptions | The tool's own description must agree with (without restating) its record's `complements`, `justification` and `protectedControls`; the record is the admission evidence, the description is the model-facing text. |
 
 The inventory is declarative evidence. It is never a second command schema, a runtime navigation source, or a discovery protocol.
 

@@ -1087,9 +1087,7 @@ export default function modelHandoff(pi: ExtensionAPI): void {
       // The checkpoint's typed §5 refinements are forwarded verbatim: they carry
       // public ids, codes, canonical plan pointers and the next supported
       // operation — never an envelope path, credential or session payload.
-      // Every distinct refinement is named, so a checkpoint with two separate
-      // mismatches (two authored compass mirrors, or a pointer plus a mirror)
-      // does not send the author back for the second one on a retry.
+      // see docs/specs/tooling/tool-admission.md
       const refinedDetails = [...new Set(readiness.diagnostics.map((entry) => entry.detail))];
       const shownDetails = refinedDetails.slice(0, MAX_TEXT_DIAGNOSTICS);
       const omittedDetails = readiness.diagnostics.length - shownDetails.length;
