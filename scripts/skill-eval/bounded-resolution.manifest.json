@@ -1320,6 +1320,9 @@
       "skill.lint": {
         "excluded": "spawns processes or needs a report corpus; explicit unverified route"
       },
+      "roles.direct": {
+        "excluded": "deterministic route: an explicit role or request kind resolves exactly one closure, so there is no model-bound interaction to grade; its contract is asserted by packages/cli/test/roles-cli.test.ts and packages/engine/test/drt-startup-contract.test.ts"
+      },
       "roles.validate": {
         "excluded": "spawns processes or needs a report corpus; explicit unverified route"
       },

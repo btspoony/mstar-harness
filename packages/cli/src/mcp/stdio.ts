@@ -73,6 +73,7 @@ const ROOT_FREE_COMMANDS: ReadonlySet<string> = new Set([
   "design-md.validate",
   "skill.lint",
   "roles.validate",
+  "roles.direct",
   "qc.validate-report",
   "review.seats",
   "dispatch.validate",
