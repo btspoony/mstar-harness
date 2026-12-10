@@ -514,6 +514,8 @@ describe("resolveXDir — `.mstarc` [config] sub-directory keys (plan-convention
       writeFileSync(join(root, ".mstarc"), "[config]\nspecs_dir=specs/custom\n");
  // The declared dir wins even though other candidates are non-empty.
       expect(resolveSpecsDir(join(root, ".mstar"))).toBe(join(root, "specs", "custom"));
+ // see skills/mstar-conventions/references/path-resolution.md § Specs directory — a default call creates the declared dir.
+      expect(existsSync(join(root, "specs", "custom"))).toBe(true);
  // create: false still returns the declared dir (no candidate fallback).
       expect(resolveSpecsDir(join(root, ".mstar"), { create: false })).toBe(join(root, "specs", "custom"));
     } finally {
@@ -1025,6 +1027,20 @@ describe("resolveKnowledgeDir (plan-conventions § 路径符号 / tracked-result
       rmSync(root, { recursive: true, force: true });
     }
   });
+  test("`.mstarc knowledge_dir` — a default call creates nothing and never throws", () => {
+    const root = tmpRoot("path-knowledge-declared-default-");
+    try {
+      writeFileSync(join(root, ".mstarc"), "[config]\nknowledge_dir=docs/knowledge\n");
+      expect(resolveKnowledgeDir(join(root, ".mstar"))).toBe(join(root, "docs", "knowledge"));
+      expect(existsSync(join(root, "docs", "knowledge"))).toBe(false);
+      // see skills/mstar-conventions/references/path-resolution.md § Knowledge and ADR directories — a file at the declared path must not make resolution throw.
+      mkdirSync(join(root, "docs"), { recursive: true });
+      writeFileSync(join(root, "docs", "knowledge"), "not a directory\n");
+      expect(resolveKnowledgeDir(join(root, ".mstar"))).toBe(join(root, "docs", "knowledge"));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("resolveAdrDir (tracked-results chain)", () => {
@@ -1110,6 +1126,21 @@ describe("resolveAdrDir (tracked-results chain)", () => {
       mkdirSync(join(root, "docs", "adr"), { recursive: true });
       writeFileSync(join(root, "docs", "adr", "0001.md"), "# adr\n");
       expect(resolveAdrDir(join(root, ".mstar"), { create: false })).toBe(join(root, "docs", "decisions"));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("`.mstarc adr_dir` — a default call creates nothing and never throws", () => {
+    const root = tmpRoot("path-adr-declared-default-");
+    try {
+      writeFileSync(join(root, ".mstarc"), "[config]\nadr_dir=docs/decisions\n");
+      expect(resolveAdrDir(join(root, ".mstar"))).toBe(join(root, "docs", "decisions"));
+      expect(existsSync(join(root, "docs", "decisions"))).toBe(false);
+      // see skills/mstar-conventions/references/path-resolution.md § Knowledge and ADR directories — a file at the declared path must not make resolution throw.
+      mkdirSync(join(root, "docs"), { recursive: true });
+      writeFileSync(join(root, "docs", "decisions"), "not a directory\n");
+      expect(resolveAdrDir(join(root, ".mstar"))).toBe(join(root, "docs", "decisions"));
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -1209,6 +1240,25 @@ describe("resolvers — `repoRoot` anchors the `.agents/` default to a checkout"
       mkdirSync(checkout, { recursive: true });
       writeFileSync(join(root, ".mstarc"), "[config]\nspecs_dir=docs/specs\n");
       expect(resolveSpecsDir(harness, { create: false, repoRoot: checkout })).toBe(join(root, "docs", "specs"));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a supplied fact is the resolution, so `.mstarc` is not read a second time", () => {
+    // see packages/engine/src/kernel/path.ts resolveTrackedDirFact — the caller's
+    // read is authoritative: resolving from a fresh read would follow the
+    // `.mstarc` declaration here instead of the fact the run already reported.
+    const root = tmpRoot("path-supplied-fact-");
+    try {
+      const harness = join(root, ".mstar");
+      mkdirSync(join(root, ".agents", "specs"), { recursive: true });
+      writeFileSync(join(root, ".agents", "specs", "spec.md"), "# spec\n");
+      writeFileSync(join(root, ".mstarc"), "[config]\nspecs_dir=docs/specs\n");
+      const fact = { declared: null, candidates: [join(root, ".agents", "specs")] };
+      expect(resolveSpecsDir(harness, { create: false, repoRoot: root, fact })).toBe(join(root, ".agents", "specs"));
+      const declaredFact = { declared: join(root, "docs", "knowledge"), candidates: [join(root, "docs", "knowledge")] };
+      expect(resolveKnowledgeDir(harness, { create: false, fact: declaredFact })).toBe(join(root, "docs", "knowledge"));
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

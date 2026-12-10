@@ -60,6 +60,7 @@ import {
   type StoreErrorCode,
 } from "../../kernel/store-db.js";
 import { derivedOperationUuid, remoteCompositeEntryOperationId, remoteCompositeOperationId } from "../../kernel/composite-identity.js";
+import { manifestDigestOf, type RemoteMilestone } from "./collaboration-manifest.js";
 
 let remoteBindTransitionGapForTest: (() => void) | undefined;
 export function setRemoteBindTransitionGapForTest(callback: (() => void) | undefined): void {
@@ -139,17 +140,6 @@ export type VerificationBatch = Readonly<{
   selectorCommit: string;
   generation: number;
   checks: readonly ScopeCheck[];
-}>;
-
-export type RemoteMilestone = Readonly<{
-  milestoneId: string;
-  name: string;
-  effortSessions: number | null;
-  status: "planned" | "active" | "delivered" | "dropped";
-  ordinal: number;
-  revision: number;
-  createdAt: string;
-  updatedAt: string;
 }>;
 
 /**
@@ -4063,6 +4053,18 @@ type ParsedMigration = Readonly<{
   issues: readonly Readonly<{ issueRef: IssueRef; subject: Record<string, unknown> }>[];
 }>;
 
+function parseManifestText(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch (error) {
+    throw new StoreError(
+      "remote.input-invalid",
+      `The manifest text is not valid JSON (${error instanceof Error ? error.message : String(error)}). Nothing was ` +
+        "admitted. Pass the text `migrate-export` published, or pass the parsed document instead.",
+    );
+  }
+}
+
 function migrationDocument(raw: unknown): ParsedMigration {
   const errors: string[] = [];
   const body = collected(errors, () => record(raw, "manifest"), {} as Record<string, unknown>);
@@ -4253,6 +4255,54 @@ export async function admitRemoteBatch(
   projectId?: string,
 ): Promise<RemoteBatchAdmission> {
   const manifest = migrationDocument(rawManifest);
+  return admitManifest(context, manifest, rawManifest as object, from, projectId);
+}
+
+function assertManifestTextReproducible(text: string): void {
+  if (!text.startsWith("\uFEFF")) return;
+  throw new StoreError(
+    "remote.input-invalid",
+    "The manifest text begins with a UTF-8 byte-order mark, so the bytes an exporter published cannot be reproduced " +
+      "from it. Nothing was admitted. Re-encode the manifest without a BOM and retry; do not strip it in place.",
+  );
+}
+
+/**
+ * `migrate-admit` over an already-parsed document plus the exact text it was parsed from: one read and
+ * one parse at the command boundary, with that text as the digest source.
+ */
+export async function admitRemoteBatchDocument(
+  context: StoreContext,
+  document: unknown,
+  text: string,
+  from?: number,
+  projectId?: string,
+): Promise<RemoteBatchAdmission> {
+  assertManifestTextReproducible(text);
+  return admitManifest(context, migrationDocument(document), text, from, projectId);
+}
+
+/**
+ * `migrate-admit` over the exact text `migrate-export` published: the digest is that text, and the window
+ * is the same admission. Invalid JSON refuses `remote.input-invalid` and admits nothing.
+ */
+export async function admitRemoteBatchText(
+  context: StoreContext,
+  text: string,
+  from?: number,
+  projectId?: string,
+): Promise<RemoteBatchAdmission> {
+  assertManifestTextReproducible(text);
+  return admitRemoteBatchDocument(context, parseManifestText(text), text, from, projectId);
+}
+
+async function admitManifest(
+  context: StoreContext,
+  manifest: ParsedMigration,
+  manifestSource: object | string,
+  from: number | undefined,
+  projectId: string | undefined,
+): Promise<RemoteBatchAdmission> {
   if (projectId !== undefined && projectId !== manifest.projectId) {
     throw new StoreError(
       "remote.input-invalid",
@@ -4308,9 +4358,7 @@ export async function admitRemoteBatch(
   const keyOf = (part: string): string => `${manifest.migrationId}:${part}`;
   const windowKeys = [...slice.map((item) => keyOf(item.issueRef)), ...(milestoneWindow ? [keyOf("milestones")] : [])];
   const originJson = canonicalJson({ migrationId: manifest.migrationId });
-  const manifestDigest = createHash("sha256")
-    .update(typeof rawManifest === "string" ? rawManifest : JSON.stringify(rawManifest), "utf8")
-    .digest("hex");
+  const manifestDigest = manifestDigestOf(manifestSource);
 
   return withRemoteCacheWrite(context, (handle) => {
     const db = handle.db;

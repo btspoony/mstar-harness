@@ -91,11 +91,13 @@ export type CollaborationIdentityCode =
 /** Named refusal: a stable code plus the exact supported recovery. */
 export class CollaborationIdentityError extends Error {
   readonly code: CollaborationIdentityCode;
+  readonly recovery: string | undefined;
 
-  constructor(code: CollaborationIdentityCode, message: string) {
+  constructor(code: CollaborationIdentityCode, message: string, recovery?: string) {
     super(`[${code}] ${message}`);
     this.name = "CollaborationIdentityError";
     this.code = code;
+    this.recovery = recovery;
   }
 }
 
@@ -241,21 +243,30 @@ function gitProbe(mainRoot: string, args: readonly string[]): string {
   });
 }
 
+const SELECTOR_UNAVAILABLE_RECOVERY =
+  `Restore Git access to the canonical origin and re-run; publish the reviewed ${AUTHORITY_REF} only when the origin ` +
+  `genuinely publishes none, never as a substitute for a reachable origin. Any state an earlier stage committed stays ` +
+  `as that stage's own receipt records`;
+
 function selectorUnavailable(cause: string): never {
   throw new CollaborationIdentityError(
     "remote.selector-unavailable",
-    `${cause}. A remote selection is proven only by a live lookup of ${AUTHORITY_REF} at the canonical origin, so no ` +
-      `authority was selected: restore access to that remote (publishing the reviewed selector when it is genuinely ` +
-      `missing), then re-run`,
+    `${cause}. A selector is authority only as read from a live lookup of ${AUTHORITY_REF} at the canonical origin, so ` +
+      `no authority was selected: restore Git access to that origin (publishing the reviewed selector when it is ` +
+      `genuinely missing), then re-run`,
+    SELECTOR_UNAVAILABLE_RECOVERY,
   );
 }
 
+const DEFAULT_STALE_BINDING_RECOVERY =
+  `The selector facts this operation depends on cannot be confirmed: inspect the published selector at the canonical ` +
+  `origin, this checkout's recorded binding in ${COLLABORATION_BINDING_FILE} beside the control harness, and the ` +
+  `declared [${COLLABORATION_SECTION}] mode; correct whichever is wrong, then re-run; the operation stopped instead of ` +
+  `continuing under an unconfirmed selector`;
+
 function selectorStale(cause: string, recovery?: string): never {
-  throw new CollaborationIdentityError(
-    "collaboration.stale-binding",
-    `${cause}. ${recovery ?? "Inspect the published selector and this checkout's binding with mstar path resolve, then " +
-      "complete the reviewed remote bind for this checkout; nothing was read as collaboration authority"}`,
-  );
+  const supported = recovery ?? DEFAULT_STALE_BINDING_RECOVERY;
+  throw new CollaborationIdentityError("collaboration.stale-binding", `${cause}. ${supported}`, supported);
 }
 
 const SELECTOR_OBSERVED_ABSENT_RECOVERY =
@@ -268,20 +279,39 @@ const SELECTOR_BINDING_ABSENT_RECOVERY =
   `binding keeps the fence, so a mode change alone does not clear it and the reviewed and observe verbs cannot bind ` +
   `a ref the origin does not publish`;
 
-function lookupSelector(mainRoot: string): string | null {
+const SELECTOR_OBSERVED_UNAVAILABLE_RECOVERY =
+  `Restore Git access to the canonical origin and re-run; this checkout keeps the observation it recorded, so a mode ` +
+  `change alone does not clear the fence, and a publication is justified only once the origin is reachable and ` +
+  `confirmed to publish no ${AUTHORITY_REF}`;
+
+const SELECTOR_BINDING_UNAVAILABLE_RECOVERY =
+  `Restore Git access to the canonical origin and re-run; this checkout's recorded remote binding keeps the fence, so ` +
+  `a mode change alone does not clear it, and a publication is justified only once the origin is reachable and ` +
+  `confirmed to publish no ${AUTHORITY_REF}`;
+
+const SELECTOR_SELECTION_ABSENT_RECOVERY =
+  `Re-publish the reviewed ${AUTHORITY_REF} at the canonical origin and re-run; the checked commit is the only ` +
+  `selection this mutation was admitted under, so a mode change or a new bind does not re-admit it`;
+
+type SelectorLookup =
+  | Readonly<{ state: "found"; commit: string }>
+  | Readonly<{ state: "absent" }>
+  | Readonly<{ state: "unavailable"; cause: string }>;
+
+function lookupSelector(mainRoot: string): SelectorLookup {
   let out: string;
   try {
     out = gitProbe(mainRoot, ["ls-remote", "origin", AUTHORITY_REF]);
   } catch {
-    selectorUnavailable("Git could not check the collaboration selector at the origin remote");
+    return { state: "unavailable", cause: "Git could not check the collaboration selector at the origin remote" };
   }
   const rows = out.split("\n").map((line) => line.trim()).filter((line) => line !== "");
-  if (rows.length === 0) return null;
+  if (rows.length === 0) return { state: "absent" };
   const [sha, ref] = (rows[0] ?? "").split("\t");
   if (rows.length !== 1 || ref !== AUTHORITY_REF || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(sha ?? "")) {
     selectorUnavailable("The origin answered the selector lookup with an unreadable ref");
   }
-  return sha!;
+  return { state: "found", commit: sha! };
 }
 
 function selectorPayload(mainRoot: string, commit: string): unknown {
@@ -429,8 +459,9 @@ function parseSelector(
   if (selectorMode !== mode) {
     selectorStale(
       `The published selector selects ${selectorMode} while ${MSTARC_FILE} ` +
-        (declaredMode === undefined ? `declares no mode, which defaults to ${mode}` : `selects ${mode}`) +
-        `; declare 'mode=${selectorMode}' in [${COLLABORATION_SECTION}] to follow the published selector`,
+        (declaredMode === undefined ? `declares no mode, which defaults to ${mode}` : `selects ${mode}`),
+      `Declare 'mode=${selectorMode}' in [${COLLABORATION_SECTION}] in ${MSTARC_FILE} to follow the published selector, ` +
+        `then re-run`,
     );
   }
   if (body.phase !== "active" && body.phase !== "draining") {
@@ -513,6 +544,52 @@ function remoteBindingRecorded(context: StoreContext): boolean {
   }
 }
 
+/**
+ * see docs/specs/architecture/collaboration-authority.md for the observation evidence this
+ * enforces: a checkout that already saw a selector, or recorded a remote binding, never reads a
+ * ref it cannot see now as a fresh absence. The recovery follows `unseen`: only a confirmed
+ * absence justifies re-publication.
+ */
+function assertSelectorNotGone(context: StoreContext, repoKey: string, unseen: "absent" | "unavailable"): void {
+  const detail =
+    unseen === "absent"
+      ? `the origin now publishes no ${AUTHORITY_REF}`
+      : `the origin could not be asked for ${AUTHORITY_REF}`;
+  const seen = observedSelector(context);
+  if (seen !== null && seen.repoKey === repoKey) {
+    selectorStale(
+      `This checkout observed selector ${seen.selectorCommit}` +
+        `${seen.generation === undefined ? "" : ` (generation ${seen.generation})`}, but ${detail}`,
+      unseen === "absent" ? SELECTOR_OBSERVED_ABSENT_RECOVERY : SELECTOR_OBSERVED_UNAVAILABLE_RECOVERY,
+    );
+  }
+  if (remoteBindingRecorded(context)) {
+    selectorStale(
+      `This checkout is recorded as bound to a remote selector, but ${detail}`,
+      unseen === "absent" ? SELECTOR_BINDING_ABSENT_RECOVERY : SELECTOR_BINDING_UNAVAILABLE_RECOVERY,
+    );
+  }
+}
+
+/**
+ * see docs/specs/architecture/collaboration-authority.md — a refused selection is recorded too, so a
+ * confirmation that fails after the first probe still leaves the commit this checkout saw.
+ */
+function confirmSelector(context: StoreContext, mainRoot: string, repoKey: string, commit: string): void {
+  let confirmed: SelectorLookup;
+  try {
+    confirmed = lookupSelector(mainRoot);
+  } catch (error) {
+    recordObservedSelector(context, { repoKey, selectorCommit: commit });
+    throw error;
+  }
+  if (confirmed.state === "found" && confirmed.commit === commit) return;
+  recordObservedSelector(context, { repoKey, selectorCommit: commit });
+  selectorUnavailable(
+    confirmed.state === "unavailable" ? confirmed.cause : `The origin's ${AUTHORITY_REF} changed while it was being read`,
+  );
+}
+
 function resolvePublishedSelector(
   context: StoreContext,
   mainRoot: string,
@@ -520,24 +597,17 @@ function resolvePublishedSelector(
   mode: CollaborationMode,
   declaredMode: string | undefined,
 ): CollaborationSelection | null {
-  const commit = lookupSelector(mainRoot);
-  if (commit === null) {
-    const seen = observedSelector(context);
-    if (seen !== null && seen.repoKey === repoKey) {
-      selectorStale(
-        `This checkout observed selector ${seen.selectorCommit}` +
-          `${seen.generation === undefined ? "" : ` (generation ${seen.generation})`}, but the origin now publishes no ${AUTHORITY_REF}`,
-        SELECTOR_OBSERVED_ABSENT_RECOVERY,
+  const lookup = lookupSelector(mainRoot);
+  if (lookup.state !== "found") {
+    if (lookup.state === "unavailable" && mode === "remote") {
+      selectorUnavailable(
+        `${lookup.cause}, and this checkout declares remote collaboration, which has no local authority to fall back to`,
       );
     }
-    if (remoteBindingRecorded(context)) {
-      selectorStale(
-        `This checkout is recorded as bound to a remote selector, but the origin publishes no ${AUTHORITY_REF}`,
-        SELECTOR_BINDING_ABSENT_RECOVERY,
-      );
-    }
+    assertSelectorNotGone(context, repoKey, lookup.state);
     return null;
   }
+  const commit = lookup.commit;
   let payload: unknown;
   try {
     payload = selectorPayload(mainRoot, commit);
@@ -545,8 +615,7 @@ function resolvePublishedSelector(
     recordObservedSelector(context, { repoKey, selectorCommit: commit });
     throw error;
   }
-  const confirmed = lookupSelector(mainRoot);
-  if (confirmed !== commit) selectorUnavailable(`The origin's ${AUTHORITY_REF} changed while it was being read`);
+  confirmSelector(context, mainRoot, repoKey, commit);
   let selector: CollaborationSelector;
   try {
     selector = parseSelector(payload, repoKey, mode, declaredMode);
@@ -665,8 +734,11 @@ export function collaborationLocationOfRepoKey(
  * mode) are re-proved immediately before commit. A selector payload is immutable
  * at its commit, so one live ref lookup is the whole recheck; a moved, vanished
  * or newly published ref refuses instead of letting the mutation land under a
- * selection this process no longer holds. This does not make Git and SQLite
- * atomic: it only refuses the stale window it can observe.
+ * selection this process no longer holds. An unreachable origin refuses a
+ * mutation holding a checked selection, while one without it refuses only in
+ * remote mode: a local or mirror lane's declared authority does not depend on the
+ * ref. This does not make Git and SQLite atomic: it only refuses the stale window
+ * it can observe.
  */
 export function assertSelectionUnchanged(context: StoreContext, location: CollaborationLocation): void {
   const mainRoot = mainWorktreeRoot(context.checkoutRoot ?? context.harnessDir);
@@ -682,34 +754,39 @@ export function assertSelectionUnchanged(context: StoreContext, location: Collab
   }
   const live = lookupSelector(mainRoot);
   if (location.selection !== undefined) {
-    if (live !== location.selection.commit) {
+    if (live.state === "unavailable") {
+      selectorUnavailable(
+        `This ${location.mode} operation could not re-prove ${AUTHORITY_REF} at the canonical origin, so it stopped ` +
+          `without publishing further state under that selector`,
+      );
+    }
+    if (live.state === "absent") {
+      selectorStale(
+        `The origin's ${AUTHORITY_REF} no longer names the checked commit ${location.selection.commit} (the ref was deleted)`,
+        SELECTOR_SELECTION_ABSENT_RECOVERY,
+      );
+    }
+    if (live.commit !== location.selection.commit) {
       selectorStale(
         `The origin's ${AUTHORITY_REF} no longer names the checked commit ${location.selection.commit} ` +
-          `(${live === null ? "the ref was deleted" : `it now names ${live}`})`,
+          `(it now names ${live.commit})`,
       );
     }
     return;
   }
-  if (live === null) {
-    const seen = observedSelector(context);
-    if (seen !== null && seen.repoKey === location.repoKey) {
-      selectorStale(
-        `This checkout observed selector ${seen.selectorCommit}` +
-          `${seen.generation === undefined ? "" : ` (generation ${seen.generation})`}, but the origin now publishes no ${AUTHORITY_REF}`,
-        SELECTOR_OBSERVED_ABSENT_RECOVERY,
-      );
-    }
-    if (remoteBindingRecorded(context)) {
-      selectorStale(
-        `This checkout is recorded as bound to a remote selector, but the origin publishes no ${AUTHORITY_REF}`,
-        SELECTOR_BINDING_ABSENT_RECOVERY,
-      );
-    }
-    return;
+  if (live.state === "found") {
+    recordObservedSelector(context, { repoKey: location.repoKey, selectorCommit: live.commit });
+    selectorStale(
+      `The origin's ${AUTHORITY_REF} now names ${live.commit}, but this mutation was admitted without a live selector`,
+    );
   }
-  selectorStale(
-    `The origin's ${AUTHORITY_REF} now names ${live}, but this mutation was admitted under a confirmed absence of it`,
-  );
+  if (live.state === "unavailable" && location.mode === "remote") {
+    selectorUnavailable(
+      `This checkout declares remote collaboration and Git could not re-check the collaboration selector at the origin ` +
+        `remote`,
+    );
+  }
+  assertSelectorNotGone(context, location.repoKey, live.state);
 }
 
 /**
@@ -717,12 +794,14 @@ export function assertSelectionUnchanged(context: StoreContext, location: Collab
  * this control harness. An absent mode selects `local`; `mirror` and `remote`
  * are declared. Every origin-backed checkout proves its selection
  * from the origin's protected selector ref first: a local/mirror checkout keeps
- * its own lane only when that live lookup confirms no selector. A `remote` mode
+ * its own lane only when that live lookup confirms no selector, or cannot reach
+ * the origin while this checkout has neither observed a selector nor recorded a
+ * remote binding. A `remote` mode
  * requires the checked selection; a local/mirror mode that admits beside an
  * ACTIVE local/mirror selector retains that exact commit for its write fence.
  * Throws `CollaborationIdentityError`
- * on an unresolved identity or mode, an unchecked selector, or a selector that
- * disagrees with this checkout.
+ * on an unresolved identity or mode, a selector a `remote` lane cannot prove, or
+ * a selector that disagrees with this checkout.
  */
 export function resolveCollaborationLocation(
   context: StoreContext,
@@ -747,6 +826,8 @@ export function resolveCollaborationLocation(
       if (published.phase === "draining") {
         selectorStale(
           `The origin publishes a draining ${AUTHORITY_REF} for this repository, so no local or mirror authority is selected`,
+          `Complete the reviewed transition that draining selector records, or have the origin publish an active ` +
+            `${AUTHORITY_REF}, then re-run`,
         );
       }
       selection = published;

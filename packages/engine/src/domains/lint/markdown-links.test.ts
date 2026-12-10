@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
 import GithubSlugger from "github-slugger";
 import { checkMarkdownLinks, readTrackedMarkdown } from "./markdown-links.js";
+import { checkParagraphAnchoring } from "./markdown-wrap.js";
 
 function fixture(files: Record<string, string>): { root: string; tracked: Set<string>; close: () => void } {
   const root = mkdtempSync(join(tmpdir(), "markdown-links-"));
@@ -182,6 +183,27 @@ describe("markdown-links behavior groups", () => {
       const noGit = outsidePath();
       try { expect(readTrackedMarkdown(noGit).failures[0]?.kind).toBe("unreadable"); }
       finally { rmSync(noGit, { recursive: true, force: true }); }
+    } finally { repo.close(); }
+  });
+
+  test("markdown-links hands the text of every accepted source to a second pass", () => {
+    // see packages/engine/src/domains/lint/markdown-links.ts checkMarkdownLinks — the
+    // wrap pass consumes this text instead of reopening the file, so the map must
+    // cover exactly the accepted sources, with the bytes each parse read.
+    const wrapped = ["A wrapped paragraph", "continues on the next line."];
+    const repo = fixture({ "index.md": ["# Title", "", ...wrapped, ""].join("\n"), "docs/extra.md": "# Other\n" });
+    try {
+      const result = checkMarkdownLinks(repo.root, repo.tracked);
+      expect([...result.sourceText.keys()]).toEqual(result.readSources);
+      expect(result.readSources).toEqual(["docs/extra.md", "index.md"]);
+      // see packages/engine/src/domains/lint/markdown-wrap.ts checkParagraphAnchoring — the handed text decides, so reopening the wrapped file on disk reports that paragraph while the joined form of the accepted source does not.
+      expect(checkParagraphAnchoring(repo.root, result.readSources).violations).toEqual([
+        { file: "index.md", startLine: 3, endLine: 4 },
+      ]);
+      const joined = new Map(result.sourceText);
+      expect(joined.get("index.md")).toContain(wrapped.join("\n"));
+      joined.set("index.md", joined.get("index.md")!.replace(wrapped.join("\n"), wrapped.join(" ")));
+      expect(checkParagraphAnchoring(repo.root, result.readSources, joined).violations).toEqual([]);
     } finally { repo.close(); }
   });
 });

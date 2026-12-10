@@ -6,7 +6,7 @@ import path from "node:path";
 import { activateStore, activationReceiptFor, appliedReceiptFor, applyStoreMigration, backupRepositoryStores, ensureCollaborationAuthority, assertDiscardLegacyApplicable, planLegacyRetirement, readLegacyRetirement, retireLegacyInputs, planStoreMigration, restoreCollaborationBackup, retireStoreSources } from "@mstar-harness/engine/application";
 import type { LegacyRetirementRow, MigrationManifest, RepositoryBackupReceipt } from "@mstar-harness/engine/application";
 import { abandonCompositeReservation } from "@mstar-harness/engine/application/issue";
-import { activateCollaborationCutover, applyCollaborationCutover, planCollaborationCutover, admitRemoteBatch, dispatchRemoteBatch, exportRemoteMigration, recordRemoteBatchReceipt, bindRemoteAuthority, ingestRemoteObservation, prepareRemoteAdoption, readRemoteStatus } from "@mstar-harness/engine/collaboration";
+import { activateCollaborationCutover, applyCollaborationCutover, planCollaborationCutover, admitRemoteBatchDocument, dispatchRemoteBatch, exportRemoteMigration, recordRemoteBatchReceipt, bindRemoteAuthority, ingestRemoteObservation, prepareRemoteAdoption, readRemoteStatus } from "@mstar-harness/engine/collaboration";
 import type { CutoverManifest } from "@mstar-harness/engine/collaboration";
 import { classifyUnexpectedCommandError, StoreError, assertCollaborationUpgradeReady, initializeStore, openStore, storeDbPath, resolveProcessHarnessDir, adoptCollaborationBinding, upgradeExistingCollaborationStore } from "@mstar-harness/engine/kernel";
 import type { ActivationAttestation, StoreContext } from "@mstar-harness/engine/kernel";
@@ -96,7 +96,7 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
       code,
       exitCode: 1,
       message,
-      recovery: facts.recovery ?? (id === "store.init" && (code === "remote.unavailable" || code === "remote.selector-unavailable")
+      recovery: facts.recovery ?? (id === "store.init" && code === "remote.unavailable"
         ? "Store init never creates a remote cache: access to the canonical origin and the protected selector ref is the prerequisite, and the checkout is inspected with mstar path resolve. Then check mstar store collaboration remote status --harness <abs>, have the Host Agent verify the selected scope, complete the reviewed bind with mstar store collaboration remote bind --harness <abs> --input <file|->, and retry mstar store init --harness <abs>."
         : id === "store.init" && code === "collaboration.stale-binding"
         ? "Store init never creates or adopts an authority this checkout is not bound to: inspect the checkout with mstar path resolve and correct its origin or .mstarc mode. A remote checkout whose selector moved or whose binding is stale re-establishes its cache with mstar store collaboration remote bind --harness <abs> --input <file|->, then retries mstar store init --harness <abs>. A local or mirror checkout that holds no finalized binding for its own published authority adopts it with mstar store collaboration adopt --harness <abs> --expect-store <store-id>; a checkout that now resolves to another repository starts a new checkout instead."
@@ -123,7 +123,9 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
                       ? "This checkout has no collaboration authority yet: run mstar store init for a fresh scope, mstar store init --discard-legacy --harness <abs> to retire file-era inputs, or mstar store collaboration restore --backup <abs-manifest> for a verified backup."
                       : code === "collaboration.unreadable" || code === "collaboration.stale-binding"
                         ? "Resolve the scope again with mstar path resolve and correct the configured origin or .mstarc mode; a checkout that must bind an already published authority uses mstar store collaboration adopt --harness <abs> --expect-store <store-id>, and store init is never the binding route; a bound checkout is never retargeted by editing its mode."
-        : code === "remote.selector-unavailable" || code === "remote.unavailable" || code === "collaboration.observation-incomplete" || code === "collaboration.observation-stale"
+        : code === "remote.selector-unavailable"
+          ? "The protected selector ref could not be read from the canonical origin, so no selector was available to this command. Restore Git access to that origin and confirm the reviewed selector is published there as reviewed, then rerun the same store verb — for example mstar store init --harness <abs> or mstar path resolve."
+        : code === "remote.unavailable" || code === "collaboration.observation-incomplete" || code === "collaboration.observation-stale"
           ? "Restore Git access to the canonical origin and the protected selector ref, then inspect mstar store collaboration remote status --harness <abs>; the Host Agent refreshes the scope and resubmits mstar store collaboration remote observe --input <file|->. A required read is never answered from local rows."
           : code === "migration.output-exists"
             ? "Choose a new absolute --out path: a migration manifest is create-only and never overwrites an existing file. The existing file is unchanged."
@@ -736,24 +738,49 @@ function collaborationDefinition(verb: (typeof collaborationVerbs)[number]): Com
   };
 }
 
-async function readRemoteJson(invocation: InvocationContext, value: string | undefined, flag: string): Promise<unknown> {
+async function readRemoteDocument(
+  invocation: InvocationContext,
+  value: string | undefined,
+  flag: string,
+): Promise<Readonly<{ text: string; document: unknown }>> {
   if (value === undefined || value.trim() === "") throw new SddScriptError(`${flag} is required`, 2);
   let raw: string;
   if (value === "-") {
     raw = await invocation.effects.readInput();
   } else {
+    let bytes: Buffer;
     try {
-      raw = readFileSync(value, "utf8");
+      bytes = readFileSync(value);
     } catch (error) {
       throw new SddScriptError(`${flag} ${value} cannot be read: ${error instanceof Error ? error.message : String(error)}`, 2);
+    }
+    if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+      throw new SddScriptError(
+        `${flag} ${value} begins with a UTF-8 byte-order mark, so its text cannot be reproduced byte-for-byte. ` +
+          "Nothing was read; re-encode the document without a BOM and pass it again.",
+        2,
+      );
+    }
+    try {
+      raw = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch (error) {
+      throw new SddScriptError(
+        `${flag} ${value} is not valid UTF-8 (${error instanceof Error ? error.message : String(error)}), so it cannot be ` +
+          "read byte-for-byte. Nothing was read; re-export the document and pass that file, or pass a UTF-8 document.",
+        2,
+      );
     }
   }
   if (raw.trim() === "") throw new SddScriptError(`${flag} received no content; pass a JSON document`, 2);
   try {
-    return JSON.parse(raw);
+    return { text: raw, document: JSON.parse(raw) };
   } catch (error) {
     throw new SddScriptError(`${flag} is not valid JSON: ${error instanceof Error ? error.message : String(error)}`, 2);
   }
+}
+
+async function readRemoteJson(invocation: InvocationContext, value: string | undefined, flag: string): Promise<unknown> {
+  return (await readRemoteDocument(invocation, value, flag)).document;
 }
 
 async function executeRemote(id: string, input: StoreInput, invocation: InvocationContext): Promise<CommandEnvelope> {
@@ -782,8 +809,8 @@ async function executeRemote(id: string, input: StoreInput, invocation: Invocati
       }));
     }
     if (verb === "migrate-admit") {
-      const manifest = await readRemoteJson(invocation, input.input, "--input");
-      return ok(id, await admitRemoteBatch(context, manifest, input.from, required(input.project, "--project")));
+      const manifest = await readRemoteDocument(invocation, input.input, "--input");
+      return ok(id, await admitRemoteBatchDocument(context, manifest.document, manifest.text, input.from, required(input.project, "--project")));
     }
     if (verb === "migrate-dispatch") {
       if (input.operation !== undefined) {
