@@ -277,7 +277,11 @@ describe("scanToolRegistrations", () => {
 
   test("ignores an element-access call that registers no tool", () => {
     const scan = scanToolRegistrations([
-      { file: "table.ts", text: 'const row = table[key]();\nhandlers[method](argument);' },
+      {
+        file: "table.ts",
+        text: 'const row = table[key]();\nhandlers[method](argument);'
+          + '\nregistry["registerTool"]({ name: "mstar_foreign" });\nhandlers[key.registerTool]({ name: "mstar_nested" });',
+      },
     ]);
     expect(scan.ids).toEqual([]);
     expect(scan.findings).toEqual([]);
