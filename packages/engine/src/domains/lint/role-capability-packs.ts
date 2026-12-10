@@ -1,11 +1,11 @@
 /**
- * Engine role capability packs \u2014 the declaration schema and the
+ * Engine role capability packs — the declaration schema and the
  * closure/selection loader operations. The canonical inventory lives in
  * `role-capability-inventory.ts` and is re-exported here.
  *
  * Staged surface, not a live path: this layer ships the data and the loader
- * operations, and nothing consumes them at runtime yet \u2014 no drift check and
- * no direct-unit entry calls them \u2014 so editing a declaration changes no
+ * operations, and nothing consumes them at runtime yet — no drift check and
+ * no direct-unit entry calls them — so editing a declaration changes no
  * behavior. The startup cutover that wires a consumer lands in the next
  * startup-contract layer; none is stubbed here. Read these declarations as
  * inventory, never as an enforced runtime surface.
@@ -16,7 +16,7 @@
  *   forbidden by default).
  * - `skills/mstar-harness-core/references/entry-contract.md` (direct Mode /
  *   Authority / Exit; lifecycle, Done and delivery work escalate).
- * - `skills/mstar-roles/SKILL.md` (canonical role ids and family parameters \u2014
+ * - `skills/mstar-roles/SKILL.md` (canonical role ids and family parameters —
  *   every role id here derives from `role-inventory.ts`).
  *
  * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md
@@ -780,6 +780,14 @@ export function runBoundedUnit(
   request: BoundedUnitRequest,
   options: ClosureValidationOptions = {},
 ): BoundedUnitResult {
+  const suppliedFacts: unknown = request.taskFacts;
+  if (suppliedFacts === null || typeof suppliedFacts !== "object" || Array.isArray(suppliedFacts)) {
+    return refuse(
+      "roles.direct.taskFacts.malformed",
+      `task facts ${describeInput(suppliedFacts)} are not an object of request facts`,
+      `pass a request of the form { mode, presetDecision, intent?, taskFacts: { triggers?: [...] } }`,
+    );
+  }
   if (!DIRECT_MODES.includes(request.mode)) {
     return refuse(
       "roles.direct.mode",
