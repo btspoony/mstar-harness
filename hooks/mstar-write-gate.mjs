@@ -12,7 +12,7 @@ var __esm = (fn, res, err) => () => {
   return res;
 };
 
-// packages/engine/dist/chunks/index-f01xvzwv.js
+// packages/engine/dist/chunks/index-7978n3y3.js
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -4544,7 +4544,7 @@ var SEVERITY_ORDER2, CoordinationError2, writeAuthorizations, PLAN_PROGRESS_STAT
 # Tracked results live under .agents/ and .mstarc declares the layout.
 .mstar/
 `, GITIGNORE_PROCESS_ENTRIES;
-var init_index_f01xvzwv = __esm(() => {
+var init_index_7978n3y3 = __esm(() => {
   SEVERITY_ORDER2 = ["critical", "high", "medium", "low", "nit"];
   CoordinationError2 = class CoordinationError2 extends Error {
     code;
@@ -7113,10 +7113,10 @@ var init_index_f01xvzwv = __esm(() => {
 `).filter((line) => line.startsWith(".mstar/") || line.startsWith("!.mstar/")).map((line) => line.trim());
 });
 
-// packages/engine/dist/chunks/index-n9jrqh34.js
+// packages/engine/dist/chunks/index-yh8tcahn.js
 var providerId2, sha256Digest2, issueRef2, moveHandoffDocumentSchema2;
-var init_index_n9jrqh34 = __esm(() => {
-  init_index_f01xvzwv();
+var init_index_yh8tcahn = __esm(() => {
+  init_index_7978n3y3();
   providerId2 = string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a lowercase UUID");
   sha256Digest2 = string().regex(/^[0-9a-f]{64}$/, "a canonical lowercase SHA-256 digest");
   issueRef2 = string().regex(/^mstar:issue:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a portable mstar:issue:<uuid> reference");
@@ -7152,7 +7152,7 @@ var init_index_n9jrqh34 = __esm(() => {
   }).strict();
 });
 
-// packages/engine/dist/chunks/index-1kh7938w.js
+// packages/engine/dist/chunks/index-s66y6rj5.js
 import { createRequire } from "node:module";
 import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -7781,27 +7781,28 @@ function gitProbe(mainRoot, args) {
   });
 }
 function selectorUnavailable(cause) {
-  throw new CollaborationIdentityError2("remote.selector-unavailable", `${cause}. A remote selection is proven only by a live lookup of ${AUTHORITY_REF2} at the canonical origin, so no ` + `authority was selected: restore access to that remote (publishing the reviewed selector when it is genuinely ` + `missing), then re-run`);
+  throw new CollaborationIdentityError2("remote.selector-unavailable", `${cause}. A selector is authority only as read from a live lookup of ${AUTHORITY_REF2} at the canonical origin, so ` + `no authority was selected: restore Git access to that origin (publishing the reviewed selector when it is ` + `genuinely missing), then re-run`, SELECTOR_UNAVAILABLE_RECOVERY);
 }
 function selectorStale(cause, recovery) {
-  throw new CollaborationIdentityError2("collaboration.stale-binding", `${cause}. ${recovery ?? "Inspect the published selector and this checkout's binding with mstar path resolve, then " + "complete the reviewed remote bind for this checkout; nothing was read as collaboration authority"}`);
+  const supported = recovery ?? DEFAULT_STALE_BINDING_RECOVERY;
+  throw new CollaborationIdentityError2("collaboration.stale-binding", `${cause}. ${supported}`, supported);
 }
 function lookupSelector(mainRoot) {
   let out;
   try {
     out = gitProbe(mainRoot, ["ls-remote", "origin", AUTHORITY_REF2]);
   } catch {
-    selectorUnavailable("Git could not check the collaboration selector at the origin remote");
+    return { state: "unavailable", cause: "Git could not check the collaboration selector at the origin remote" };
   }
   const rows = out.split(`
 `).map((line) => line.trim()).filter((line) => line !== "");
   if (rows.length === 0)
-    return null;
+    return { state: "absent" };
   const [sha, ref] = (rows[0] ?? "").split("\t");
   if (rows.length !== 1 || ref !== AUTHORITY_REF2 || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(sha ?? "")) {
     selectorUnavailable("The origin answered the selector lookup with an unreadable ref");
   }
-  return sha;
+  return { state: "found", commit: sha };
 }
 function selectorPayload(mainRoot, commit) {
   try {
@@ -7945,7 +7946,7 @@ function parseSelector(raw, repoKey, mode, declaredMode) {
     selectorUnavailable("The selector's mode is not supported");
   }
   if (selectorMode !== mode) {
-    selectorStale(`The published selector selects ${selectorMode} while ${MSTARC_FILE2} ` + (declaredMode === undefined ? `declares no mode, which defaults to ${mode}` : `selects ${mode}`) + `; declare 'mode=${selectorMode}' in [${COLLABORATION_SECTION2}] to follow the published selector`);
+    selectorStale(`The published selector selects ${selectorMode} while ${MSTARC_FILE2} ` + (declaredMode === undefined ? `declares no mode, which defaults to ${mode}` : `selects ${mode}`), `Declare 'mode=${selectorMode}' in [${COLLABORATION_SECTION2}] in ${MSTARC_FILE2} to follow the published selector, ` + `then re-run`);
   }
   if (body.phase !== "active" && body.phase !== "draining") {
     selectorUnavailable("The selector's phase is not active or draining");
@@ -8014,18 +8015,39 @@ function remoteBindingRecorded(context) {
     return false;
   }
 }
+function assertSelectorNotGone(context, repoKey, unseen) {
+  const detail = unseen === "absent" ? `the origin now publishes no ${AUTHORITY_REF2}` : `the origin could not be asked for ${AUTHORITY_REF2}`;
+  const seen = observedSelector(context);
+  if (seen !== null && seen.repoKey === repoKey) {
+    selectorStale(`This checkout observed selector ${seen.selectorCommit}` + `${seen.generation === undefined ? "" : ` (generation ${seen.generation})`}, but ${detail}`, unseen === "absent" ? SELECTOR_OBSERVED_ABSENT_RECOVERY : SELECTOR_OBSERVED_UNAVAILABLE_RECOVERY);
+  }
+  if (remoteBindingRecorded(context)) {
+    selectorStale(`This checkout is recorded as bound to a remote selector, but ${detail}`, unseen === "absent" ? SELECTOR_BINDING_ABSENT_RECOVERY : SELECTOR_BINDING_UNAVAILABLE_RECOVERY);
+  }
+}
+function confirmSelector(context, mainRoot, repoKey, commit) {
+  let confirmed;
+  try {
+    confirmed = lookupSelector(mainRoot);
+  } catch (error) {
+    recordObservedSelector(context, { repoKey, selectorCommit: commit });
+    throw error;
+  }
+  if (confirmed.state === "found" && confirmed.commit === commit)
+    return;
+  recordObservedSelector(context, { repoKey, selectorCommit: commit });
+  selectorUnavailable(confirmed.state === "unavailable" ? confirmed.cause : `The origin's ${AUTHORITY_REF2} changed while it was being read`);
+}
 function resolvePublishedSelector(context, mainRoot, repoKey, mode, declaredMode) {
-  const commit = lookupSelector(mainRoot);
-  if (commit === null) {
-    const seen = observedSelector(context);
-    if (seen !== null && seen.repoKey === repoKey) {
-      selectorStale(`This checkout observed selector ${seen.selectorCommit}` + `${seen.generation === undefined ? "" : ` (generation ${seen.generation})`}, but the origin now publishes no ${AUTHORITY_REF2}`, SELECTOR_OBSERVED_ABSENT_RECOVERY);
+  const lookup = lookupSelector(mainRoot);
+  if (lookup.state !== "found") {
+    if (lookup.state === "unavailable" && mode === "remote") {
+      selectorUnavailable(`${lookup.cause}, and this checkout declares remote collaboration, which has no local authority to fall back to`);
     }
-    if (remoteBindingRecorded(context)) {
-      selectorStale(`This checkout is recorded as bound to a remote selector, but the origin publishes no ${AUTHORITY_REF2}`, SELECTOR_BINDING_ABSENT_RECOVERY);
-    }
+    assertSelectorNotGone(context, repoKey, lookup.state);
     return null;
   }
+  const commit = lookup.commit;
   let payload;
   try {
     payload = selectorPayload(mainRoot, commit);
@@ -8033,9 +8055,7 @@ function resolvePublishedSelector(context, mainRoot, repoKey, mode, declaredMode
     recordObservedSelector(context, { repoKey, selectorCommit: commit });
     throw error;
   }
-  const confirmed = lookupSelector(mainRoot);
-  if (confirmed !== commit)
-    selectorUnavailable(`The origin's ${AUTHORITY_REF2} changed while it was being read`);
+  confirmSelector(context, mainRoot, repoKey, commit);
   let selector;
   try {
     selector = parseSelector(payload, repoKey, mode, declaredMode);
@@ -8103,22 +8123,25 @@ function assertSelectionUnchanged2(context, location) {
   }
   const live = lookupSelector(mainRoot);
   if (location.selection !== undefined) {
-    if (live !== location.selection.commit) {
-      selectorStale(`The origin's ${AUTHORITY_REF2} no longer names the checked commit ${location.selection.commit} ` + `(${live === null ? "the ref was deleted" : `it now names ${live}`})`);
+    if (live.state === "unavailable") {
+      selectorUnavailable(`This ${location.mode} operation could not re-prove ${AUTHORITY_REF2} at the canonical origin, so it stopped ` + `without publishing further state under that selector`);
+    }
+    if (live.state === "absent") {
+      selectorStale(`The origin's ${AUTHORITY_REF2} no longer names the checked commit ${location.selection.commit} (the ref was deleted)`, SELECTOR_SELECTION_ABSENT_RECOVERY);
+    }
+    if (live.commit !== location.selection.commit) {
+      selectorStale(`The origin's ${AUTHORITY_REF2} no longer names the checked commit ${location.selection.commit} ` + `(it now names ${live.commit})`);
     }
     return;
   }
-  if (live === null) {
-    const seen = observedSelector(context);
-    if (seen !== null && seen.repoKey === location.repoKey) {
-      selectorStale(`This checkout observed selector ${seen.selectorCommit}` + `${seen.generation === undefined ? "" : ` (generation ${seen.generation})`}, but the origin now publishes no ${AUTHORITY_REF2}`, SELECTOR_OBSERVED_ABSENT_RECOVERY);
-    }
-    if (remoteBindingRecorded(context)) {
-      selectorStale(`This checkout is recorded as bound to a remote selector, but the origin publishes no ${AUTHORITY_REF2}`, SELECTOR_BINDING_ABSENT_RECOVERY);
-    }
-    return;
+  if (live.state === "found") {
+    recordObservedSelector(context, { repoKey: location.repoKey, selectorCommit: live.commit });
+    selectorStale(`The origin's ${AUTHORITY_REF2} now names ${live.commit}, but this mutation was admitted without a live selector`);
   }
-  selectorStale(`The origin's ${AUTHORITY_REF2} now names ${live}, but this mutation was admitted under a confirmed absence of it`);
+  if (live.state === "unavailable" && location.mode === "remote") {
+    selectorUnavailable(`This checkout declares remote collaboration and Git could not re-check the collaboration selector at the origin ` + `remote`);
+  }
+  assertSelectorNotGone(context, location.repoKey, live.state);
 }
 function resolveCollaborationLocation2(context, options = {}) {
   const mainRoot = mainWorktreeRoot2(context.checkoutRoot ?? context.harnessDir);
@@ -8140,7 +8163,7 @@ function resolveCollaborationLocation2(context, options = {}) {
       selection = published;
     } else if (published !== null) {
       if (published.phase === "draining") {
-        selectorStale(`The origin publishes a draining ${AUTHORITY_REF2} for this repository, so no local or mirror authority is selected`);
+        selectorStale(`The origin publishes a draining ${AUTHORITY_REF2} for this repository, so no local or mirror authority is selected`, `Complete the reviewed transition that draining selector records, or have the origin publish an active ` + `${AUTHORITY_REF2}, then re-run`);
       }
       selection = published;
     }
@@ -9181,7 +9204,7 @@ insert into execution_meta(id, protocol_version, authority_state, revision, root
 values (1, 1, 'legacy', 1, strftime('%Y-%m-%dT%H:%M:%fZ','now'));
 insert into projection_meta(id, generation, format_version, source_set_hash, built_at, checked_at, freshness, last_error_json)
 values (1, null, 1, null, null, strftime('%Y-%m-%dT%H:%M:%fZ','now'), 'unavailable', null);
-`, MIGRATIONS2, EXECUTION_TABLE_NAMES, OTHER_GENERATION_RECOVERY, COLLABORATION_HELD_TABLES, READ_OPEN_ATTEMPTS2 = 5, READ_OPEN_BACKOFF_MS2 = 5, dshTransactions, AUTHORITY_REF2 = "refs/heads/mstar-collaboration-authority", AUTHORITY_FILE2 = "authority.json", COLLABORATION_BINDING_FILE2 = "collaboration-binding.json", SELECTOR_OBSERVATION_FILE = "collaboration-selector-observation.json", CollaborationIdentityError2, SAFE_SEGMENT, SAFE_REPO_ID, DEFAULT_PORT, SAFE_HOST, SELECTOR_OBSERVED_ABSENT_RECOVERY, SELECTOR_BINDING_ABSENT_RECOVERY, LINEAR_ID, CANONICAL_SHA256, GIT_OBJECT_ID, RESERVED_AUTHORITY_BASENAMES, COLLABORATION_SCHEMA_SQL = `
+`, MIGRATIONS2, EXECUTION_TABLE_NAMES, OTHER_GENERATION_RECOVERY, COLLABORATION_HELD_TABLES, READ_OPEN_ATTEMPTS2 = 5, READ_OPEN_BACKOFF_MS2 = 5, dshTransactions, AUTHORITY_REF2 = "refs/heads/mstar-collaboration-authority", AUTHORITY_FILE2 = "authority.json", COLLABORATION_BINDING_FILE2 = "collaboration-binding.json", SELECTOR_OBSERVATION_FILE = "collaboration-selector-observation.json", CollaborationIdentityError2, SAFE_SEGMENT, SAFE_REPO_ID, DEFAULT_PORT, SAFE_HOST, SELECTOR_UNAVAILABLE_RECOVERY, DEFAULT_STALE_BINDING_RECOVERY, SELECTOR_OBSERVED_ABSENT_RECOVERY, SELECTOR_BINDING_ABSENT_RECOVERY, SELECTOR_OBSERVED_UNAVAILABLE_RECOVERY, SELECTOR_BINDING_UNAVAILABLE_RECOVERY, SELECTOR_SELECTION_ABSENT_RECOVERY, LINEAR_ID, CANONICAL_SHA256, GIT_OBJECT_ID, RESERVED_AUTHORITY_BASENAMES, COLLABORATION_SCHEMA_SQL = `
 create table collaboration_meta(
   id integer primary key check (id = 1),
   repository_key text not null,
@@ -9986,8 +10009,8 @@ update remote_observations
       code = 'remote.reobserve-required', snapshot_json = null
   where snapshot_json is not null;
 `, COLLABORATION_CATALOG_FREE_SCHEMA, COLLABORATION_MIGRATIONS2, COLLABORATION_REMOTE_TABLES, COLLABORATION_OUTBOX_TABLES, COLLABORATION_V7_TABLES, COLLABORATION_CATALOG_TABLES, COLLABORATION_V8_TABLES, COLLABORATION_TABLES, COLLABORATION_V1_COLUMNS2, COLLABORATION_COLUMNS2, COLLABORATION_V2_COLUMNS, COLLABORATION_OUTBOX_COLUMNS, COLLABORATION_MOVE_COLUMNS, COLLABORATION_ROUTE_COLUMNS, COLLABORATION_V3_COLUMNS, COLLABORATION_V4_COLUMNS, COLLABORATION_V5_ROUTE_COLUMNS, COLLABORATION_V6_COLUMNS, COLLABORATION_V7_COLUMNS, COLLABORATION_V8_COLUMNS, COLLABORATION_V9_COLUMNS, COLLABORATION_V10_COLUMNS, COLLABORATION_CURRENT_COLUMNS2, COLLABORATION_KEY_LAYOUT_V2, COLLABORATION_KEY_LAYOUT_OUTBOX, COLLABORATION_KEY_LAYOUT, COLLABORATION_KEY_LAYOUT_MOVE, COLLABORATION_KEY_LAYOUT_ROUTE, COLLABORATION_KEY_LAYOUT_CURRENT, COLLABORATION_KEY_LAYOUT_PROJECTS, COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS, COLLABORATION_KEY_LAYOUT_CATALOG_HOME, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH, COLLABORATION_MOVE_TABLES, COLLABORATION_V6_TABLES, COLLABORATION_V3_TABLES, COLLABORATION_V2_TABLES, COLLABORATION_V1_TABLES, COLLABORATION_CUTOVER_TABLES2, COLLABORATION_SOURCE_DROP_TABLES2, PASS_THROUGH_STORE_CODES, TRANSACTION_CONTROL_KEYWORDS, CARRIED_BINDING_COLUMNS, CARRIED_INTENT_COLUMNS, REMOTE_CACHE_REBUILD_ROUTE2, SELECTOR_COMMIT, REMOTE_CACHE_RECOVERY_TABLES, RECOVERY_FORBIDDEN_FORM, RECOVERY_FORBIDDEN_REPLACE;
-var init_index_1kh7938w = __esm(() => {
-  init_index_f01xvzwv();
+var init_index_s66y6rj5 = __esm(() => {
+  init_index_7978n3y3();
   RUNTIME_GLOBAL = globalThis;
   SCHEMA_VERSION_TABLE_SQL2 = "create table schema_version(" + "version integer primary key," + "name text not null unique," + "checksum text not null," + "applied_at text not null)";
   MIGRATIONS2 = [
@@ -10020,18 +10043,25 @@ var init_index_1kh7938w = __esm(() => {
   dshTransactions = new Set;
   CollaborationIdentityError2 = class CollaborationIdentityError2 extends Error {
     code;
-    constructor(code, message) {
+    recovery;
+    constructor(code, message, recovery) {
       super(`[${code}] ${message}`);
       this.name = "CollaborationIdentityError";
       this.code = code;
+      this.recovery = recovery;
     }
   };
   SAFE_SEGMENT = /^[A-Za-z0-9._+-]+$/;
   SAFE_REPO_ID = /^[a-z0-9][a-z0-9._-]{0,127}$/;
   DEFAULT_PORT = { "https:": "443", "http:": "80", "ssh:": "22" };
   SAFE_HOST = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?))*$/;
+  SELECTOR_UNAVAILABLE_RECOVERY = `Restore Git access to the canonical origin and re-run; publish the reviewed ${AUTHORITY_REF2} only when the origin ` + `genuinely publishes none, never as a substitute for a reachable origin. Any state an earlier stage committed stays ` + `as that stage's own receipt records`;
+  DEFAULT_STALE_BINDING_RECOVERY = `The selector facts this operation depends on cannot be confirmed: inspect the published selector at the canonical ` + `origin, this checkout's recorded binding in ${COLLABORATION_BINDING_FILE2} beside the control harness, and the ` + `declared [${COLLABORATION_SECTION2}] mode; correct whichever is wrong, then re-run; the operation stopped instead of ` + `continuing under an unconfirmed selector`;
   SELECTOR_OBSERVED_ABSENT_RECOVERY = `Re-publish the reviewed ${AUTHORITY_REF2} at the canonical origin, then re-run; this checkout keeps the observation ` + `it recorded, so a mode change alone does not clear the fence and the reviewed and observe verbs cannot bind a ref ` + `the origin does not publish`;
   SELECTOR_BINDING_ABSENT_RECOVERY = `Re-publish the reviewed ${AUTHORITY_REF2} at the canonical origin, then re-run; this checkout's recorded remote ` + `binding keeps the fence, so a mode change alone does not clear it and the reviewed and observe verbs cannot bind ` + `a ref the origin does not publish`;
+  SELECTOR_OBSERVED_UNAVAILABLE_RECOVERY = `Restore Git access to the canonical origin and re-run; this checkout keeps the observation it recorded, so a mode ` + `change alone does not clear the fence, and a publication is justified only once the origin is reachable and ` + `confirmed to publish no ${AUTHORITY_REF2}`;
+  SELECTOR_BINDING_UNAVAILABLE_RECOVERY = `Restore Git access to the canonical origin and re-run; this checkout's recorded remote binding keeps the fence, so ` + `a mode change alone does not clear it, and a publication is justified only once the origin is reachable and ` + `confirmed to publish no ${AUTHORITY_REF2}`;
+  SELECTOR_SELECTION_ABSENT_RECOVERY = `Re-publish the reviewed ${AUTHORITY_REF2} at the canonical origin and re-run; the checked commit is the only ` + `selection this mutation was admitted under, so a mode change or a new bind does not re-admit it`;
   LINEAR_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
   CANONICAL_SHA256 = /^[0-9a-f]{64}$/;
   GIT_OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -10793,7 +10823,7 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
   RECOVERY_FORBIDDEN_REPLACE = /(?:^|;)\s*replace\s+into\b/;
 });
 
-// packages/engine/dist/chunks/index-anas1zra.js
+// packages/engine/dist/chunks/index-zkpws1ge.js
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 function corruptExecution(detail) {
   return new StoreError2("store.corrupt", `${detail}; the execution authority cannot be verified`);
@@ -10912,9 +10942,9 @@ function createUnitOfWork2() {
   };
 }
 var ownedTransactions, unitOfWork2, STORED_COMPOSITE_KINDS;
-var init_index_anas1zra = __esm(() => {
-  init_index_f01xvzwv();
-  init_index_1kh7938w();
+var init_index_zkpws1ge = __esm(() => {
+  init_index_7978n3y3();
+  init_index_s66y6rj5();
   ownedTransactions = new AsyncLocalStorage2;
   unitOfWork2 = createUnitOfWork2();
   STORED_COMPOSITE_KINDS = new Set([
@@ -10929,13 +10959,13 @@ var init_index_anas1zra = __esm(() => {
 // packages/engine/dist/chunks/index-z69hq3wn.js
 var init_index_z69hq3wn = () => {};
 
-// packages/engine/dist/chunks/index-de8jzgd4.js
+// packages/engine/dist/chunks/index-zqt3a50v.js
 var gitObjectId, rfc3339, providerScope, providerIssueIdentity, scopeCapabilities, scopeOutcome, scopeCheck, mstarSubjectFields, occurrenceRecord, closureEvidence, importedRecordSpellings, importedRecord, transitionRecord, relationRecord, provenanceKinds, provenanceRecord, projectMoveRecord, subjectHistory, issueSubject, portableSubject, remoteIssue, milestoneDocument, projectIdentityDocument, projectDocument, snapshotProjectDocument, remoteSnapshotSchema2, frozenEvent, remoteBindDocumentSchema2, remoteObserveDocumentSchema2, remoteAdoptionDocumentSchema2, confirmedOutcome, unconfirmedOutcome, conflictOutcome, notSentOutcome, receiptEnvelopeFields, remoteReceiptDocumentSchema2, remoteReconcileDocumentSchema2, migrationIssueDocument, remoteMigrationManifestSchema2, remoteBatchReceiptDocumentSchema2, remoteResolutionDocumentSchema2, remoteForkObservationDocumentSchema2, IMPORTED_RECORD_FIELDS, IMPORTED_RECORD_KEYS, TERMINAL, INSTANT_SECONDS_END;
-var init_index_de8jzgd4 = __esm(() => {
-  init_index_f01xvzwv();
-  init_index_n9jrqh34();
-  init_index_1kh7938w();
-  init_index_anas1zra();
+var init_index_zqt3a50v = __esm(() => {
+  init_index_7978n3y3();
+  init_index_yh8tcahn();
+  init_index_s66y6rj5();
+  init_index_zkpws1ge();
   init_index_z69hq3wn();
   gitObjectId = string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, "a Git object id");
   rfc3339 = string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/, "a UTC RFC 3339 instant");
@@ -11270,11 +11300,11 @@ var init_index_de8jzgd4 = __esm(() => {
   INSTANT_SECONDS_END = "YYYY-MM-DDTHH:MM:SS".length;
 });
 
-// packages/engine/dist/chunks/index-w3dd894n.js
+// packages/engine/dist/chunks/index-jz3c7dvh.js
 var DISPOSITIONS, ISSUE_KIND_MAP, ISSUE_SEVERITY_MAP, TERMINAL2, OTHER_RETIRED_DISPOSITION_SQL;
-var init_index_w3dd894n = __esm(() => {
-  init_index_f01xvzwv();
-  init_index_1kh7938w();
+var init_index_jz3c7dvh = __esm(() => {
+  init_index_7978n3y3();
+  init_index_s66y6rj5();
   init_index_z69hq3wn();
   DISPOSITIONS = vocabularyMap2(ISSUE_DISPOSITIONS2);
   ISSUE_KIND_MAP = vocabularyMap2(ISSUE_KINDS2);
@@ -11283,13 +11313,13 @@ var init_index_w3dd894n = __esm(() => {
   OTHER_RETIRED_DISPOSITION_SQL = TERMINAL_DISPOSITIONS2.filter((value) => value !== "resolved").map((value) => `'${value}'`).join(",");
 });
 
-// packages/engine/dist/chunks/index-6v7vz9wy.js
-var init_index_6v7vz9wy = __esm(() => {
-  init_index_f01xvzwv();
-  init_index_1kh7938w();
-  init_index_anas1zra();
-  init_index_de8jzgd4();
-  init_index_w3dd894n();
+// packages/engine/dist/chunks/index-k22s372b.js
+var init_index_k22s372b = __esm(() => {
+  init_index_7978n3y3();
+  init_index_s66y6rj5();
+  init_index_zkpws1ge();
+  init_index_zqt3a50v();
+  init_index_jz3c7dvh();
   init_index_z69hq3wn();
 });
 
@@ -11298,46 +11328,46 @@ import { readFileSync as readFileSync6, statSync as statSync4, writeSync } from 
 import { dirname as dirname9, isAbsolute as isAbsolute4, join as join8, relative as relative5, resolve as resolve8 } from "node:path";
 
 // packages/engine/dist/kernel/index.js
-init_index_f01xvzwv();
-init_index_n9jrqh34();
+init_index_7978n3y3();
+init_index_yh8tcahn();
 
-// packages/engine/dist/chunks/index-tcm3y2hq.js
-init_index_f01xvzwv();
+// packages/engine/dist/chunks/index-kj4rwxdz.js
+init_index_7978n3y3();
 var MAX_DOCUMENT_BYTES2 = 1024 * 1024;
 var NO_PATHS = new Set;
 
 // packages/engine/dist/kernel/index.js
-init_index_1kh7938w();
-init_index_anas1zra();
+init_index_s66y6rj5();
+init_index_zkpws1ge();
 
-// packages/engine/dist/chunks/index-mk0by80f.js
-init_index_f01xvzwv();
+// packages/engine/dist/chunks/index-gqkg1vy6.js
+init_index_7978n3y3();
 
-// packages/engine/dist/chunks/index-7rm8hx10.js
-init_index_f01xvzwv();
+// packages/engine/dist/chunks/index-1cc7nt0h.js
+init_index_7978n3y3();
 
-// packages/engine/dist/chunks/index-xcddewyr.js
-init_index_f01xvzwv();
-init_index_1kh7938w();
+// packages/engine/dist/chunks/index-7hqbp6jy.js
+init_index_7978n3y3();
+init_index_s66y6rj5();
 
-// packages/engine/dist/chunks/index-0xtvckpp.js
-init_index_f01xvzwv();
+// packages/engine/dist/chunks/index-ap4j1zdw.js
+init_index_7978n3y3();
 
-// packages/engine/dist/chunks/index-fyn8vb29.js
-init_index_f01xvzwv();
+// packages/engine/dist/chunks/index-f0apa6ct.js
+init_index_7978n3y3();
 
 // packages/engine/dist/kernel/index.js
 init_index_z69hq3wn();
 
 // packages/engine/dist/domains/workflow/index.js
-init_index_f01xvzwv();
-init_index_1kh7938w();
-init_index_anas1zra();
+init_index_7978n3y3();
+init_index_s66y6rj5();
+init_index_zkpws1ge();
 
-// packages/engine/dist/chunks/index-gz8syx3h.js
-init_index_f01xvzwv();
-init_index_1kh7938w();
-init_index_anas1zra();
+// packages/engine/dist/chunks/index-ck17bw7p.js
+init_index_7978n3y3();
+init_index_s66y6rj5();
+init_index_zkpws1ge();
 import { existsSync as existsSync4, readFileSync as readFileSync5, readdirSync, realpathSync } from "node:fs";
 import { dirname as dirname7, join as join7, resolve as resolve7, sep as sep3 } from "node:path";
 import { basename as basename6, isAbsolute as isAbsolute22, join as join33, relative as relative4, resolve as resolve23, sep as sep32 } from "node:path";
@@ -12122,16 +12152,16 @@ var DROPPED_KEYS = ["bytes", "lines", "records", "historical", "unrecognized"];
 var DROPPED_KEY_ORDER = [...DROPPED_KEYS].sort();
 
 // packages/engine/dist/application/index.js
-init_index_f01xvzwv();
-init_index_1kh7938w();
-init_index_anas1zra();
-init_index_de8jzgd4();
-init_index_n9jrqh34();
-init_index_w3dd894n();
-init_index_6v7vz9wy();
+init_index_7978n3y3();
+init_index_s66y6rj5();
+init_index_zkpws1ge();
+init_index_zqt3a50v();
+init_index_yh8tcahn();
+init_index_jz3c7dvh();
+init_index_k22s372b();
 
-// packages/engine/dist/chunks/index-8728caft.js
-init_index_f01xvzwv();
+// packages/engine/dist/chunks/index-ynw7g861.js
+init_index_7978n3y3();
 var REMOVAL_PATH_PATTERNS = [
   /status\.json/i,
   /R#\d+/i,
@@ -12174,9 +12204,9 @@ var URL_SPAN_RE = new RegExp(POINTER_URL_SOURCE, "gi");
 var DATED_SLUG_TOKEN_SOURCE = "\\b20\\d{6}-[a-z0-9][a-z0-9-]*\\b(?!\\.\\d)";
 var DATED_SLUG_TOKEN_RE = new RegExp(DATED_SLUG_TOKEN_SOURCE, "g");
 
-// packages/engine/dist/chunks/index-t13m1sp8.js
-init_index_f01xvzwv();
-init_index_1kh7938w();
+// packages/engine/dist/chunks/index-12btwxc1.js
+init_index_7978n3y3();
+init_index_s66y6rj5();
 
 // packages/engine/dist/application/index.js
 init_index_z69hq3wn();
