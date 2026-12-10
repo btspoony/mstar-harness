@@ -63,7 +63,7 @@ Cruft is not length. A shorter prompt that causes repeated lookups, lost context
 
 ## 5. Report and proposed changes
 
-Use the normal finding shape plus these model-fit fields: **Pattern**, **Tuned for**, **Assumption** (harness), **Action**, and **Proposed change**. Map findings to the existing `docs` or `dx` category and use `mstar audit scaffold`; the scaffold's `proposedDiff` carries an optional unified diff in the finding detail.
+Use the normal finding shape and `mstar audit scaffold`; map these findings to the existing `docs` or `dx` category. Put **Pattern**, **Tuned for**, **Assumption** (harness), **Action**, and **Proposed change** in labelled lines inside `fixSketch` — for example, `Pattern:`, `Tuned for:`, `Assumption:`, `Action:`, and `Proposed change:`. Those labels are report text, not JSON keys: the scaffold accepts only the fields in `finding-format.md`, and an unknown key would be silently dropped. The `description` carries the impact and evidence rationale; `proposedDiff` carries the optional unified diff in the finding detail.
 
 The report adds:
 
@@ -72,7 +72,9 @@ The report adds:
 - **Proposed change list** — one entry per actionable finding, ordered by leverage, with the owning file and acceptance check.
 - **Verification handoff** — the smallest behavioral probe and its cost, or `static only` when no model claim is established.
 
-One finding maps to one diff hunk. A removal includes directly affected callers, tests, fixtures and docs in the proposed scope. Label each hunk `mechanical` or `behavioral`. The audit writes proposals only; it never applies them or creates a patch artifact outside the report.
+After the final scaffold, restore **Assumptions**, reconcile **Coverage**, and write **Proposed change list** and **Verification handoff** into the rebuilt README, following `codebase-audit.md` § Scaffold boundary. Read and retain the prior sections before every scaffold rerun.
+
+One finding maps to one coherent proposed change, which may span one or more hunks across the affected files. A removal includes directly affected callers, tests, fixtures and docs in the proposed scope. Label each hunk `mechanical` or `behavioral`. The audit writes proposals only; it never applies them or creates a patch artifact outside the report.
 
 Static bytes, file counts and lint results are leading indicators. They do not prove model-token savings, behavioral efficacy or safety.
 
