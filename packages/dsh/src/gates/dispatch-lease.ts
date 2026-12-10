@@ -11,7 +11,6 @@
  */
 import {
   assignmentBranchFormsOf,
-  executionModeToN,
   parseAssignmentFieldsFromFrontmatter,
 } from '@mstar-harness/engine/workflow'
 import type { FrontmatterEntry, ValidationResult } from '@mstar-harness/engine/kernel'
@@ -35,10 +34,8 @@ function leaseViolation(code: string, message: string, fix?: string): Validation
  * opencode's `validateDispatchAssignment` does NOT run lease checks at
  * dispatch, so every violation emitted here is dsh-only and clearly scoped:
  * the check fires ONLY for WRITABLE dispatches whose Assignment declares
- * `Execution mode: sdd` (engine `executionModeToN` semantics — sdd maps to
- * N=3; the function's violation path is intentionally unused so
- * `dispatch.execution-mode.*` codes stay out of the parity field set) OR
- * whose plan row is `InProgress`.
+ * `Execution mode: sdd` (the mode token — the round's seat selection never
+ * decides the trigger) OR whose plan row is `InProgress`.
  *
  * Contract (status-and-residuals.md § Pre-dispatch re-verify; v3
  * relocation —): before any
@@ -97,7 +94,10 @@ export async function leaseGateViolations(
   // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
   const { entries, planId } = decision
   const fields = parseAssignmentFieldsFromFrontmatter(entries)
-  const sdd = executionModeToN(fields.executionMode ?? '').n === 3
+  // The lease trigger is the MODE, not a seat count: an sdd round may select one
+  // seat, so a projection's N must never decide whether the lease runs.
+  // see packages/engine/src/domains/workflow/review-selection.ts `selectReview`
+  const sdd = (fields.executionMode ?? '').trim().toLowerCase().split(/\s+/)[0] === 'sdd'
   if (planId === undefined || planId === '') return []
   let source: ExecutionWorkflowSourceRead
   try {

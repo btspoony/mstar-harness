@@ -1,6 +1,6 @@
 # Sticky implementer session (SDD token optimization)
 
-Reuse the **same implementer subagent** across multiple tasks in one plan when tasks are tightly coupled, same front matter `execute_as` role, and same `working_branch`. **L2 task reviewers stay fresh per task** — do not sticky reviewers.
+Reuse the **same implementer subagent** across multiple tasks in one plan when tasks are tightly coupled, same front matter `execute_as` role, and same `working_branch`. **a selected L2 task reviewer stays fresh** — do not sticky reviewers.
 
 SSOT for mode selection and host resume → this file (the main skill's dsh continuation-resume clause defers to § Host mapping here). Per-task artifacts → **`file-handoffs.md`**.
 
@@ -51,22 +51,22 @@ PM writes/updates at `{SDD_DIR}/implementer-session.json` when starting or conti
 
 `host` names the host the ledger belongs to, and `host_agent_id` is the same field on every host: what a resume addresses. On **dsh** that is the subagent path name `list_agents` shows (`lead` for the root, `reviewer/checker` for a child): `send_message({ agent, message })` addresses that name, or a session id — no resume token exists, so the name is the handle.
 
-After each completed task review, PM sets `last_task` to N. **Do not** resume if `host_agent_id` is missing — fall back to `fresh` for that task.
+After each completed task, PM sets `last_task` to N. **Do not** resume if `host_agent_id` is missing — fall back to `fresh` for that task.
 
 ## Per-task loop (sticky implementer)
 
-Same as default SDD for artifacts and L2 review; only implementer dispatch differs:
+Same as default SDD for artifacts and selected review; only implementer dispatch differs:
 
 1. `mstar sdd task-brief` → `{SDD_DIR}/task-N-brief.md`
 2. Record `BASE_SHA`
 3. **Implementer dispatch**
    - **First task** (`fresh` or sticky start): normal Task/subagent invoke → save `host_agent_id` to ledger
    - **Next tasks** (`sticky`): host **resume** with same `host_agent_id` + continuation prompt (`implementer-prompt.md` § Continuation)
-4. On `DONE` → `mstar sdd review-package` → **fresh** task reviewer (never resume reviewer)
+4. On `DONE` → `mstar sdd review-package` → **selected** task review when the round selects one (fresh; never resume reviewer)
 5. Append `progress.md`; update ledger `last_task`
 6. Next task
 
-**Still required per task:** commit, `task-N-report.md`, task-level diff, task reviewer, `progress.md` line.
+**Still required per task:** commit, `task-N-report.md`, task-level diff, `progress.md` line; a selected task review adds `task-N-review.md`.
 Each task's commit uses the already-configured identity; missing/failing identity is Blocked, never fabricate or use per-commit identity overrides → `mstar-roles/references/_shared/leaf-executor-core.md` § Git NEVER (repo writes).
 
 ## When to reset to `fresh`
@@ -88,7 +88,7 @@ When resume is unavailable, PM may dispatch **one** implementer for **2–3** ti
 
 - Prompt lists `task-N-brief.md` … `task-M-brief.md` and matching report paths only
 - Implementer completes tasks **in order** in one session
-- PM still runs **per-task** `review-package` + **fresh** task reviewer after each task (or after batch if PM documents per-task SHAs in Assignment)
+- PM still runs **per-task** `review-package` + the selected task review after each task (or after batch if PM documents per-task SHAs in Assignment)
 
 Max **3** tasks per micro-batch without user override. See `project-manager.md` batch sizing.
 
@@ -106,5 +106,5 @@ Max **3** tasks per micro-batch without user override. See `project-manager.md` 
 - Resume task **reviewer** sessions — reviewers stay fresh per task
 - Parallel sticky implementers on the same branch
 - Resume without updating `implementer-session.json` / `progress.md`
-- Skip per-task review because implementer "remembers" prior tasks
+- Skip a selected task review because implementer "remembers" prior tasks
 - Paste full plan into continuation prompt — only new brief path + report path

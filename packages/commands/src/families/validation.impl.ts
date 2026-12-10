@@ -45,6 +45,28 @@ function rejected(id: string, result: GateResult, fallback: string, extra: Recor
   return refusal(id, first?.code ?? fallback, first?.message ?? fallback, { violations: result.violations, ...extra }, "Correct each violation listed in the details as its fix directs, then rerun this command; read this command's contract with mstar schema --command <id>.");
 }
 function gateData(result: GateResult) { return { ok: result.ok, violations: result.violations }; }
+/** see packages/engine/src/domains/workflow/review-selection.ts `selectReview` — `none` is the declared-empty token; a list that mixes it with real names reaches the selector's unknown-name refusal. */
+function declaredSelectionNames(raw: readonly string[] | undefined): string[] | undefined {
+  if (raw === undefined) return undefined;
+  const names = raw.map((name) => name.trim()).filter((name) => name !== "");
+  return names.length === 1 && names[0]!.toLowerCase() === "none" ? [] : names;
+}
+/** see packages/engine/src/domains/workflow/review-selection.ts `review-selection.policy.reason-missing` — a text without a colon stays the owner, so the selector refuses the absent reason by name. */
+function parsePolicyOverride(raw: string | undefined): { owner: string; reason: string } | undefined {
+  const text = raw?.trim() ?? "";
+  if (text === "") return undefined;
+  const colon = text.indexOf(":");
+  return colon < 0
+    ? { owner: text, reason: "" }
+    : { owner: text.slice(0, colon).trim(), reason: text.slice(colon + 1).trim() };
+}
+/** see packages/engine/src/domains/workflow/dispatch.ts `assertTriIdentity` — a reviewer wave is a set: order and repetition never change which seats are dispatched. */
+function isSelectedSeatSet(supplied: readonly string[], selected: readonly string[]): boolean {
+  const distinct = (seats: readonly string[]): string[] => [...new Set(seats.map((seat) => seat.trim().toLowerCase()).filter((seat) => seat !== ""))];
+  const got = distinct(supplied);
+  const want = distinct(selected);
+  return got.length === want.length && got.every((seat) => want.includes(seat));
+}
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -1229,7 +1251,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         return gate.ok ? ok(id, { assignments, ...gateData(gate) }) : rejected(id, gate, "qc.alignment.mismatch");
       }
       case "review.seats": {
-        const named = required(input.assignmentFile, "usage: review seats <assignment-file> [--mode sdd|inline|targeted] [--reviewers <role1,role2,...>]");
+        const named = required(input.assignmentFile, 'usage: review seats <assignment-file> [--mode sdd|inline|targeted] [--reviewers <list>] [--risks <list>] [--handoffs <list>] [--tri "<owner>: <reason>"]');
         // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — The seat count is read FROM the caller's assignment, whose path the
         // shared rule already required to be absolute on an unnamed workspace.
         const file = absolute(context.cwd, named);
@@ -1248,13 +1270,47 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         }
         const mode = input.mode ?? parseAssignmentFields(source.text).executionMode ?? "";
         const reviewers = input.reviewers ?? [];
-        const result = executionModeToN(mode, { seats: reviewers });
-        if (!result.ok) return rejected(id, result, "review.seats.invalid");
-        if ((mode.trim().toLowerCase().split(/\s+/)[0] ?? "") === "sdd" && reviewers.length) {
-          const tri = assertTriIdentity(reviewers);
+        const result = executionModeToN(mode, {
+          seats: reviewers,
+          risks: declaredSelectionNames(input.risks),
+          handoffs: declaredSelectionNames(input.handoffs),
+          policyOverride: parsePolicyOverride(input.tri),
+        });
+        const { selection } = result;
+        if (!result.ok || selection === undefined) return rejected(id, result, "review.seats.invalid");
+        // see packages/engine/src/domains/workflow/review-selection.ts `ReviewSelection.policyOverride` — the tri wave is the one selection whose composition is fixed by name; every other wave is checked against the selected seats below.
+        if (selection.policyOverride !== undefined) {
+          const tri = assertTriIdentity(reviewers.length === 0 ? selection.seats : reviewers);
           if (!tri.ok) return rejected(id, tri, "review.seats.tri-identity");
         }
-        return ok(id, { n: result.n, mode, reviewers });
+        // see packages/engine/src/domains/workflow/review-selection.ts `ReviewSelection.seats` — a supplied wave must be the selection's own seats, in the dispatch namespace so the refusal names the operator action.
+        if (reviewers.length > 0 && !isSelectedSeatSet(reviewers, selection.seats)) {
+          return rejected(
+            id,
+            {
+              ok: false,
+              violations: [{
+                ok: false,
+                severity: "high",
+                code: "dispatch.seat-selection.mismatch",
+                message: `reviewer list "${reviewers.join(", ")}" is not the seats this round selects (${selection.seats.join(", ")})`,
+                fix: "dispatch exactly the selected seats, or declare the risk or policy override that adds the missing seat",
+              }],
+            },
+            "dispatch.seat-selection.mismatch",
+            { reviewers, seats: selection.seats },
+          );
+        }
+        return ok(id, {
+          n: result.n,
+          mode,
+          reviewers,
+          seats: selection.seats,
+          lenses: selection.lenses,
+          taskReview: selection.taskReview,
+          taskReviewReasons: selection.taskReviewReasons,
+          ...(selection.policyOverride === undefined ? {} : { policyOverride: selection.policyOverride }),
+        });
       }
       case "lint": {
         // see packages/commands/src/families/validation.test.ts "lint --annotations" — this only ADDS stderr workflow

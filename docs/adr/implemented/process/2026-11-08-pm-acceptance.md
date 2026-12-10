@@ -10,7 +10,7 @@ A separate acceptance-only QA seat reconstructs context already held by the prim
 
 ## Decision
 
-The primary PM owns L4 acceptance for every delivery scope. Each required AC maps to relevant reproducible evidence, original input identity, an honest result and target-applicability reasoning. L1 implementation evidence, fresh L2 task review and independent L3 QC retain their distinct duties. QC verdicts are review evidence, not test logs. Residual cleanup, risk acceptance and separately authorized real-environment/E2E work keep their existing authority boundaries.
+The primary PM owns L4 acceptance for every delivery scope. Each required AC maps to relevant reproducible evidence, original input identity, an honest result and target-applicability reasoning. L1 implementation evidence, a selected fresh L2 task review and independent L3 QC retain their distinct duties. QC verdicts are review evidence, not test logs. Residual cleanup, risk acceptance and separately authorized real-environment/E2E work keep their existing authority boundaries.
 
 PM reuses applicable evidence and may fill a named gap with a short bounded acceptance check. This exception does not authorize implementation, test authoring, long suites or specialist ops; existing dev/ops roles supply that evidence while PM retains sign-off. Procedures and the report template have one owner: `skills/mstar-roles/references/project-manager/acceptance.md`.
 

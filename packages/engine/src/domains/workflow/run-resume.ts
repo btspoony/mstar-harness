@@ -525,6 +525,59 @@ export function recordResumeBoundary(input: RecordBoundaryInput): ResumeCheckpoi
   });
 }
 
+/** The identity of an attempt that must be rolled back because no child was ever created. */
+export type CancelBoundaryInput = {
+  planId: string;
+  sddDir: string;
+  task: number;
+  operationId: string;
+};
+
+/**
+ * Clear the `started` operation of one attempt that failed before spawning a
+ * child, so the next launch is not blocked by a boundary no side effect
+ * followed. The transition takes the same per-plan lock and spreads the
+ * recorded checkpoint, keeping its origin and derived units; a missing
+ * checkpoint or operation is already the desired state and writes nothing.
+ * A foreign plan, a settled operation, or another operation/task is refused:
+ * only the caller that recorded THIS attempt may cancel it.
+ *
+ * see skills/mstar-sdd/references/file-handoffs.md § Bound child launch
+ */
+export function cancelResumeBoundary(input: CancelBoundaryInput): ResumeCheckpoint | null {
+  return withResumeLock(input.sddDir, () => {
+    const existing = readResumeCheckpoint(input.sddDir);
+    if (existing.status === "missing") return null;
+    if (existing.status === "corrupt") {
+      throw new ResumeRefusal("resume.corrupt", `${existing.file} is not a readable resume checkpoint: ${existing.reason}`);
+    }
+    const checkpoint = existing.checkpoint;
+    if (checkpoint.planId !== input.planId) {
+      throw new ResumeRefusal(
+        "resume.plan-mismatch",
+        `${resumeCheckpointPath(input.sddDir)} records plan "${checkpoint.planId}", not "${input.planId}"`,
+      );
+    }
+    const operation = checkpoint.operation;
+    if (operation === null) return null;
+    if (operation.phase === "settled") {
+      throw new ResumeRefusal(
+        "resume.operation-mismatch",
+        `operation ${operation.id} for task ${operation.task} is already settled (${operation.outcome}); only a started operation whose child never launched can be cancelled`,
+      );
+    }
+    if (operation.id !== input.operationId || operation.task !== input.task) {
+      throw new ResumeRefusal(
+        "resume.operation-mismatch",
+        `the recorded operation ${operation.id} belongs to task ${operation.task}, not operation ${input.operationId} for task ${input.task}; cancel the recorded operation`,
+      );
+    }
+    const next = { ...checkpoint, operation: null };
+    writeResumeCheckpoint(input.sddDir, next);
+    return next;
+  });
+}
+
 /**
  * Rebuild the checkpoint from the current artifacts. A readable checkpoint
  * whose operation is still `started` is refused — dropping that record would

@@ -79,7 +79,7 @@ per-plan Done 是 per-plan 的闭环终点；compound 是每个 **development pl
 
 ## Plan 目录与审查证据（启用 `{PLAN_DIR}` 时）
 
-- 进入 `InReview` 后，QC/PM Acceptance 原始过程报告默认落入 `{SDD_DIR}/review/`（**SDD 默认 tri** `qc1`…`qc-consolidated`；**inline** 单席 `qc.md`）。**fix 后默认 targeted re-review**。SDD per-task review 在 implement 波次内完成（`mstar-sdd` task reviewer）。PM 将 durable gate summary 回写主 plan / store.db-backed plan 行（经 `mstar plan progress` 等公共动词），而不是把 raw reports 作为默认 git 产物。
+- 进入 `InReview` 后，QC/PM Acceptance 原始过程报告默认落入 `{SDD_DIR}/review/`（**SDD 默认单席** `qc1` + 必需的 `qc-consolidated`；具名 risk 追加 lens 席位，tri 为显式 override；**inline** 单席 `qc.md`）。**fix 后默认 targeted re-review**。SDD per-task review 仅在选中时于 implement 波次内完成（`mstar-sdd` task reviewer）。PM 将 durable gate summary 回写主 plan / store.db-backed plan 行（经 `mstar plan progress` 等公共动词），而不是把 raw reports 作为默认 git 产物。
 - 非阻断项与后续技术债：PM 汇总后经 `mstar plan issue-add`（计划内）/ `mstar issue add` 捕获到 `{HARNESS_DIR}/store.db`；关闭用 `mstar plan issue-close` / `mstar issue close | waive | duplicate | supersede`。project register 仅迁移历史，不是写入目标。捕获契约 → **`mstar-project-governance`「Issue capture」**；severity 词表 → **`mstar-artifacts/references/status-and-residuals.md`**「Residual findings：severity」。
 
 ## 快速判定（PM）
@@ -103,7 +103,7 @@ per-plan Done 是 per-plan 的闭环终点；compound 是每个 **development pl
 
 ## Hotfix 例外
 
-**热修通道（hotfix lane）**：既有分支上的几行修复走既有压缩路径 —— 先做一次最小的 workflow/plan 注册，再落修复与 PR；预 PR 的完整仪式（任务分解、QC tri）不欠。owner 确认的 `visual-e2e` 前端修复**不进入**此压缩路径（立即开 draft 仅属压缩路径）：standalone 修复按普通 standalone 发布顺序执行（accepted source head 取证 → 验收 → `Done` → compound → publisher head reconciliation → 自己的 target PR，创建后在其上发布证据并读回校验）；iteration 修复**不另开 target PR**，并入该迭代 layer ref 随层交付，本地取证须在该 layer 发布前就绪，证据发布与读回校验须在其进入 merge-ready 前完成。gets / skips / owed 与证据要求 → **`references/playbook-vs-hotfix.md`** § Hotfix 例外（full）；模式契约 → **`references/ui-verification-mode.md`** § Hotfix。
+**热修通道（hotfix lane）**：既有分支上的几行修复走既有压缩路径 —— 先做一次最小的 workflow/plan 注册，再落修复与 PR；预 PR 的完整仪式（任务分解、plan QC）不欠。owner 确认的 `visual-e2e` 前端修复**不进入**此压缩路径（立即开 draft 仅属压缩路径）：standalone 修复按普通 standalone 发布顺序执行（accepted source head 取证 → 验收 → `Done` → compound → publisher head reconciliation → 自己的 target PR，创建后在其上发布证据并读回校验）；iteration 修复**不另开 target PR**，并入该迭代 layer ref 随层交付，本地取证须在该 layer 发布前就绪，证据发布与读回校验须在其进入 merge-ready 前完成。gets / skips / owed 与证据要求 → **`references/playbook-vs-hotfix.md`** § Hotfix 例外（full）；模式契约 → **`references/ui-verification-mode.md`** § Hotfix。
 
 ## 最小证据要求
 

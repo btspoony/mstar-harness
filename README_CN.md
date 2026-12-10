@@ -128,7 +128,7 @@ Morning Star 为你在用的 AI 编程工具带来一套交付流程 —— 支�
 
 交互版是 `assets/workflow.zh.html`；GitHub 只显示源码，请在本地打开。层 PR 与执行并行；只有 close-delta 层依赖 close；所有必需层合并后整链证明，最后 Workflow Close Out。
 
-**development** 交付让每个 plan 走完 plan 级 QC —— 默认三个独立席位，多任务 plan 加 per-task review，hotfix/inline 用较轻规则 —— 再由 **PM Acceptance** 唯一验收：每条标准映射到真实证据，QC 批准本身不是证明。已确认但未修复的问题仍作为 issue 跟踪。
+**development** 交付让每个 plan 走完 plan 级 QC —— 席位由本轮声明选出：默认一个，每个具名风险追加拥有该焦点的席位，完整三席仅是带 owner 与理由的显式 override；task 级 review 只由声明的 handoff 或受保护风险触发 —— 再由 **PM Acceptance** 唯一验收：每条标准映射到真实证据，QC 批准本身不是证明。已确认但未修复的问题仍作为 issue 跟踪。
 
 迭代先与你锁定方向，对承接的每个 plan 跑一遍上述循环，执行期间按层发布 PR，最后统一收尾；不跑迭代时只为一个 plan 执行。验证或 report-only 交付物在约定完成条件时结束，没有 PR 或合并。plan 完成、merge-ready 与已合并是三件不同的事：只有核实合并并走完 Workflow Close Out，交付才结束。是否合并是单独的授权 —— `owner-gated`、`reviewed-auto`（当前 head 上有 settled、已 posted 的 `ship it`）或 `reviewed-bot`（挂载 bot 在该 head 上最新一次过门 review；未记录 policy 会回到 Phase 1）。分支清理是收尾之后的显式动作。
 

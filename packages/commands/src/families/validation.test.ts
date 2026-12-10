@@ -345,11 +345,11 @@ describe("assignment files resolve through the ONE source resolver", () => {
       const input = join(root, "input.md");
       writeFileSync(input, `Assignment file: ${document}\n`);
 
-      const envelope = await runVerb("review.seats", root, { assignmentFile: input }, harness);
+      const envelope = await runVerb("review.seats", root, { assignmentFile: input, risks: [] }, harness);
       expect(envelope.status).toBe("ok");
       if (envelope.status !== "ok") return;
       expect((envelope.data as { mode: string }).mode).toBe("sdd");
-      expect((envelope.data as { n: number }).n).toBe(3);
+      expect((envelope.data as { n: number }).n).toBe(1);
 
       // The pointer line itself declares no execution mode: reading the file
       // bytes without the resolver answers "" and refuses the verb.

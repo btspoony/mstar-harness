@@ -80,7 +80,7 @@ Document override as `Dev owner tie-break: single id — <reason>`.
 - `frontend-dev` + `fullstack-dev` can run in parallel once interface contract is clear.
 - `fullstack-dev` + `fullstack-dev-2` can run in parallel when module boundaries are explicit.
 - Same-repo multi-writer concurrency requires branch + worktree isolation.
-- **SDD implement** (`Execution mode: sdd`, default multi-task): per-task **task reviewer** (L2) + plan **QC tri-review** (L3; seat count → **`mstar-review-qc`** § 分派时机).
+- **SDD implement** (`Execution mode: sdd`, default multi-task): per-task **task reviewer** (L2) when the review selection includes one, plus plan **QC** (L3; seats from `mstar review seats` → **`mstar-review-qc`** § 分派时机).
 - **Inline / hotfix**: single-seat QC; PM Acceptance follows the same evidence procedure as every other route → `references/project-manager/acceptance.md`.
 
 ## Routing / allocation NEVER (PM)

@@ -848,22 +848,54 @@ describe("assertDefaultBranchProtected — default-branch gate", () => {
 });
 
 describe("executionModeToN — N→seat mapping", () => {
-  test("sdd → 3 (tri-review)", () => {
-    const r = executionModeToN("sdd");
+  test("sdd with no declared risk → 1 seat (the integrated-deliverable single seat)", () => {
+    const r = executionModeToN("sdd", { risks: [] });
     expect(r.ok).toBe(true);
-    expect(r.n).toBe(3);
+    expect(r.n).toBe(1);
+    expect(r.selection?.seats).toEqual(["qc-specialist"]);
+    expect(r.selection?.taskReview).toBe("none");
   });
 
-  test("inline → 1 (single seat)", () => {
+  test("sdd without a risk list → review-selection.risks.missing", () => {
+    const r = executionModeToN("sdd");
+    expect(r.ok).toBe(false);
+    expect(r.n).toBeUndefined();
+    expect(r.violations.some((v) => v.code === "review-selection.risks.missing")).toBe(true);
+  });
+
+  test("sdd with a declared risk adds the seat whose lens owns it", () => {
+    const r = executionModeToN("sdd", { risks: ["concurrency"] });
+    expect(r.ok).toBe(true);
+    expect(r.n).toBe(2);
+    expect(r.selection?.seats).toEqual(["qc-specialist", "qc-specialist-3"]);
+    expect(r.selection?.lenses).toEqual([{ seat: 3, risk: "concurrency" }]);
+  });
+
+  test("sdd with a protected control selects a task review", () => {
+    const r = executionModeToN("sdd", { risks: ["security"] });
+    expect(r.ok).toBe(true);
+    expect(r.selection?.seats).toEqual(["qc-specialist", "qc-specialist-2"]);
+    expect(r.selection?.taskReview).toBe("selected");
+    expect(r.selection?.taskReviewReasons).toEqual(["security"]);
+  });
+
+  test("sdd with a policy override keeps the tri wave and echoes the override", () => {
+    const r = executionModeToN("sdd", { risks: [], policyOverride: { owner: "operator", reason: "release gate" } });
+    expect(r.ok).toBe(true);
+    expect(r.n).toBe(3);
+    expect(r.selection?.policyOverride).toEqual({ owner: "operator", reason: "release gate" });
+  });
+
+  test("inline with no selection fields → 1 (single seat)", () => {
     const r = executionModeToN("inline");
     expect(r.ok).toBe(true);
     expect(r.n).toBe(1);
   });
 
-  test("sdd with trailing context (e.g. 'sdd (Task 1/6)') → 3", () => {
-    const r = executionModeToN("sdd (Task 1/6)");
+  test("sdd with trailing context (e.g. 'sdd (Task 1/6)') → the sdd selection", () => {
+    const r = executionModeToN("sdd (Task 1/6)", { risks: [] });
     expect(r.ok).toBe(true);
-    expect(r.n).toBe(3);
+    expect(r.n).toBe(1);
   });
 
   test("targeted → listed seat count", () => {
@@ -939,6 +971,23 @@ describe("executionModeToN — N→seat mapping", () => {
     const r = executionModeToN("");
     expect(r.ok).toBe(false);
     expect(r.violations.some((v) => v.code === "dispatch.execution-mode.missing")).toBe(true);
+  });
+
+  test("the completion-scoped review scenarios project their review calls", () => {
+    const scenarios = [
+      { scenario: "integrated review", risks: [] as string[], n: 1, taskReview: "none" },
+      { scenario: "extra lens", risks: ["data-migration"], n: 2, taskReview: "none" },
+      { scenario: "protected risk", risks: ["permission"], n: 2, taskReview: "selected" },
+    ];
+    for (const { scenario, risks, n, taskReview } of scenarios) {
+      const r = executionModeToN("sdd", { risks });
+      expect({ scenario, ok: r.ok, n: r.n, taskReview: r.selection?.taskReview }).toEqual({
+        scenario,
+        ok: true,
+        n,
+        taskReview,
+      });
+    }
   });
 });
 

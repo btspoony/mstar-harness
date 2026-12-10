@@ -1,8 +1,8 @@
 /**
  * Dispatch gate — the row-scope gate on writable dispatch.
  *
- * When the Assignment declares `Execution mode: sdd` (engine
- * `executionModeToN` semantics — sdd maps to N=3) OR the plan's status.json
+ * When the Assignment declares `Execution mode: sdd` (the mode token; the
+ * round's seat selection never decides the trigger) OR the plan's status.json
  * row is `InProgress`, the gate re-reads the plan row's own recorded scope
  * (`metadata.worktree_path` / `metadata.working_branch`) and cross-checks it
  * against the dispatch context (`Worktree path` vs the row's worktree; the
@@ -19,11 +19,13 @@
  * seeded under the harness dir and the `tools/pre-execute` waterfall is
  * simulated with the typed harness (`ctx.waterfall('tools/pre-execute', exec,
  * () => Promise.resolve({ kind: 'allow' }))`).
+ * see packages/dsh/src/gates/dispatch-lease.ts
  */
 import { describe, expect, it, afterEach } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import type { PreToolDecision, ToolExecution, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
+import { executionModeToN } from '@mstar-harness/engine/workflow'
 import { useCleanControlRoot, bootApp, seedActiveWorkflow, seedHarness, type BootResult } from './harness.ts'
 
 useCleanControlRoot()
@@ -347,6 +349,22 @@ describe('dispatch gate — row-scope matrix (sdd / InProgress)', () => {
     expect(advisories).toHaveLength(1)
     expect(violationCodes(advisories[0])).toContain('lease.dispatch.branch-mismatch')
   })
+  it('the sdd lease trigger is the mode token, not the selected seat count', async () => {
+    // The projection refuses an sdd round that declares no risk list, so the
+    // token no longer projects N=3; the writable dispatch must still be leased.
+    // see packages/engine/src/domains/workflow/review-selection.ts `selectReview`
+    expect(executionModeToN('sdd').n).toBeUndefined()
+    const app = booted = await bootApp()
+    await seedRowDoc(app.harnessDir, IN_PROGRESS_WITH_SCOPE)
+    const advisories = captureAdvisories(app.ctx)
+
+    const mismatched = SDD_ASSIGNMENT.replace(WORKTREE, '/srv/worktrees/other-checkout')
+    await app.ctx.waterfall('tools/pre-execute', subagentExec(mismatched), defaultAllow)
+
+    expect(advisories).toHaveLength(1)
+    expect(violationCodes(advisories[0])).toContain('lease.dispatch.worktree-mismatch')
+  })
+
   it('alternate create-form and direct-on branch spellings are compared with the row branch', async () => {
     // Explicit blank binding: each dispatch then carries exactly one advisory
     // (empty-binding), so the ABSENCE of branch-mismatch stays observable.

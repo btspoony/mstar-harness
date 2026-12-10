@@ -76,13 +76,12 @@ sdd_context_file: <abs>/<HARNESS_DIR>/sdd/<plan-id>/context.json
 # standard | <explicit skill list> | none — activates the execute_as role's preset; default standard for
 # substantive implementation / QC rounds unless the route is trivial
 skill_presets: standard
-# full tri-review | single | N/A — default full tri-review when execution_mode: sdd; single only for
-# inline / override
-qc_mode: full tri-review
+# N/A unless an explicit override — seats come from `mstar review seats`
+qc_mode: N/A
 review_package_path: <branch-review diff file>
-# the concrete L2 report file the task reviewer writes; REQUIRED alongside review_package_path for an SDD
-# L2 review. Keep the canonical basename <abs SDD dir>/task-N-review.md — never the review package diff
-# path, which stays the read-only input.
+# when a task-level review is selected: the concrete L2 report file the task reviewer writes; REQUIRED
+# alongside review_package_path then. Keep the canonical basename <abs SDD dir>/task-N-review.md — never
+# the review package diff path, which stays the read-only input.
 review_report_path: <abs SDD dir>/task-N-review.md
 # the concrete report file the seat itself writes (e.g. {SDD_DIR}/review/qc.md) for ALL QC seats whatever
 # the execution_mode; N/A is the ONLY explicit conversation-only marker and applies only with no plan row.
@@ -293,8 +292,8 @@ An Assignment targeting project-manager is a dispatch defect: PM is the sole pri
 
 | Mode | Who loads `mstar-sdd` | Assignment shape |
 |------|----------------------|------------------|
-| **`Execution mode: sdd`**（多 task 默认；iteration Phase 2 默认） | **PM** before first implement dispatch | **Per task**：one implementer dispatch + one **fresh** task reviewer；prompt 只含 `{SDD_DIR}/task-N-brief.md` + report 路径 |
-| **`SDD implementer session: sticky`** | PM | Task 1: `fresh` or start sticky + `implementer-session.json`; Task 2+: host **resume** + continuation prompt — **still** per-task review |
+| **`Execution mode: sdd`**（多 task 默认；iteration Phase 2 默认） | **PM** before first implement dispatch | **Per task**：one implementer dispatch；prompt 只含 `{SDD_DIR}/task-N-brief.md` + report 路径 |
+| **`SDD implementer session: sticky`** | PM | Task 1: `fresh` or start sticky + `implementer-session.json`; Task 2+: host **resume** + continuation prompt — sticky never changes the task review `mstar review seats` selected |
 | **`Execution mode: inline`**（hotfix / 单 task） | PM optional | One leaf Assignment；可含完整 scope，但仍须 canonical 字段 |
 
 **NEVER（SDD）**：

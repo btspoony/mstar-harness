@@ -17,6 +17,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   ResumeRefusal,
+  cancelResumeBoundary,
   deriveResumeState,
   readResumeCheckpoint,
   recordResumeBoundary,
@@ -370,6 +371,114 @@ describe("recordResumeBoundary", () => {
       expect(error).toBeInstanceOf(ResumeRefusal);
       expect((error as ResumeRefusal).code).toBe("resume.plan-unsupported");
     }
+  });
+});
+
+describe("cancelResumeBoundary", () => {
+  test("clears a started operation and preserves the origin and verified units", () => {
+    const f = fixture();
+    progress(f.sddDir, "Task 1: complete (aaaaaaa..bbbbbbb, review clean, review: task-1-review.md)");
+    review(f.sddDir, 1);
+    const started = recordResumeBoundary({ ...scope(f), run: RUN, phase: "started", task: 2, operationId: "op-cancel" });
+    const cancelled = cancelResumeBoundary({ planId: PLAN_ID, sddDir: f.sddDir, task: 2, operationId: "op-cancel" });
+    if (cancelled === null) throw new Error("expected the started operation to be cancelled");
+    expect(cancelled).toEqual({ ...started, operation: null });
+    expect(cancelled).toMatchObject({
+      runId: RUN.runId,
+      startedAt: RUN.startedAt,
+      position: 2,
+      units: [{ task: 1, commits: "aaaaaaa..bbbbbbb", review: "task-1-review.md" }],
+      unfinished: [2, 3],
+      operation: null,
+    });
+    expect(readResumeCheckpoint(f.sddDir)).toEqual({ status: "ok", checkpoint: cancelled });
+    // see skills/mstar-sdd/references/file-handoffs.md (Bound child launch) - the next attempt starts under the origin the rollback preserved.
+    const retried = recordResumeBoundary({ ...scope(f), run: RUN, phase: "started", task: 2, operationId: "op-retry" });
+    expect(retried.operation).toEqual({ id: "op-retry", task: 2, phase: "started" });
+    expect(retried.runId).toBe(RUN.runId);
+  });
+
+  test("writes nothing when no checkpoint or operation is recorded", () => {
+    const f = fixture();
+    expect(cancelResumeBoundary({ planId: PLAN_ID, sddDir: f.sddDir, task: 1, operationId: "op-absent" })).toBeNull();
+    expect(readResumeCheckpoint(f.sddDir)).toEqual({ status: "missing" });
+    const checkpoint: ResumeCheckpoint = {
+      version: 1,
+      planId: PLAN_ID,
+      runId: RUN.runId,
+      startedAt: RUN.startedAt,
+      position: 1,
+      units: [],
+      unfinished: [1, 2, 3],
+      evidence: [],
+      operation: null,
+    };
+    writeResumeCheckpoint(f.sddDir, checkpoint);
+    expect(cancelResumeBoundary({ planId: PLAN_ID, sddDir: f.sddDir, task: 1, operationId: "op-absent" })).toBeNull();
+    expect(readResumeCheckpoint(f.sddDir)).toEqual({ status: "ok", checkpoint });
+  });
+
+  test("refuses a checkpoint that belongs to another plan", () => {
+    const f = fixture();
+    writeResumeCheckpoint(f.sddDir, {
+      version: 1,
+      planId: "other-plan",
+      runId: null,
+      startedAt: null,
+      position: null,
+      units: [],
+      unfinished: [],
+      evidence: [],
+      operation: { id: "op-foreign", task: 1, phase: "started" },
+    });
+    try {
+      cancelResumeBoundary({ planId: PLAN_ID, sddDir: f.sddDir, task: 1, operationId: "op-foreign" });
+      throw new Error("expected a refusal");
+    } catch (error) {
+      expect(error).toBeInstanceOf(ResumeRefusal);
+      expect((error as ResumeRefusal).code).toBe("resume.plan-mismatch");
+    }
+    expect(readResumeCheckpoint(f.sddDir)).toMatchObject({
+      status: "ok",
+      checkpoint: { planId: "other-plan", operation: { id: "op-foreign", phase: "started" } },
+    });
+  });
+
+  test("refuses an operation that already settled", () => {
+    const f = fixture();
+    const started = recordResumeBoundary({ ...scope(f), run: RUN, phase: "started", task: 1, operationId: "op-settled" });
+    settleStarted(f, started, "capped");
+    try {
+      cancelResumeBoundary({ planId: PLAN_ID, sddDir: f.sddDir, task: 1, operationId: "op-settled" });
+      throw new Error("expected a refusal");
+    } catch (error) {
+      expect(error).toBeInstanceOf(ResumeRefusal);
+      expect((error as ResumeRefusal).code).toBe("resume.operation-mismatch");
+      expect((error as ResumeRefusal).message).toContain("already settled");
+    }
+    expect(readResumeCheckpoint(f.sddDir)).toMatchObject({
+      status: "ok",
+      checkpoint: { operation: { id: "op-settled", phase: "settled", outcome: "capped" } },
+    });
+  });
+
+  test("refuses another operation or another task's attempt", () => {
+    const f = fixture();
+    recordResumeBoundary({ ...scope(f), run: RUN, phase: "started", task: 1, operationId: "op-recorded" });
+    for (const [task, operationId] of [[1, "op-other"], [2, "op-recorded"]] as const) {
+      try {
+        cancelResumeBoundary({ planId: PLAN_ID, sddDir: f.sddDir, task, operationId });
+        throw new Error("expected a refusal");
+      } catch (error) {
+        expect(error).toBeInstanceOf(ResumeRefusal);
+        expect((error as ResumeRefusal).code).toBe("resume.operation-mismatch");
+        expect((error as ResumeRefusal).message).toContain("cancel the recorded operation");
+      }
+    }
+    expect(readResumeCheckpoint(f.sddDir)).toMatchObject({
+      status: "ok",
+      checkpoint: { operation: { id: "op-recorded", task: 1, phase: "started" } },
+    });
   });
 });
 

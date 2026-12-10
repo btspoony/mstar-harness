@@ -184,11 +184,11 @@ PR tracker 返回的结果是 `result-settled` 输入之一：只消费一次，
      2. `mstar sdd task-brief <plan-file> N` → `{SDD_DIR}/task-N-brief.md`；记录 `BASE_SHA`
      3. Dispatch **one** implementer subagent（`mstar-sdd/references/implementer-prompt.md`：brief 路径 + report 路径；**禁止**贴整份 plan）
      4. Implementer `DONE` → `mstar sdd review-package BASE HEAD` → task diff 文件
-     5. Dispatch **one** task reviewer subagent（brief + report + diff + Global Constraints）
-     6. Fix until task review is clean; append `{SDD_DIR}/progress.md`; update the authoritative row through `mstar plan progress` and the authored plan checkbox.
+     5. 当该轮选择 task review 时，Dispatch **one** fresh task reviewer subagent（brief + report + diff + Global Constraints）
+     6. Fix until any selected task review is clean; append `{SDD_DIR}/progress.md`; update the authoritative row through `mstar plan progress` and the authored plan checkbox.
      7. Release ready dependent tasks without waiting for unrelated tasks; PM alone writes shared progress, and state changes use public verbs.
    - After each accepted Completion Report, the primary coordinator updates the row through `mstar plan progress` and the main plan. Status is `InProgress`, `InReview` or `Blocked`, never `Done`; paths remain within the resolved plan/SDD area. Leaves never write execution state.
-4. **QC → PM Acceptance:** keep InReview; finish SDD task reviews, then independent plan QC tri (inline single-seat exception) and PM-owned acceptance → `mstar-roles/references/project-manager/acceptance.md`. Reports land in `{SDD_DIR}/review/` and durable summaries in the main plan. Capture/disclose findings under the effective cleanup policy; residuals never select another acceptance owner.
+4. **QC → PM Acceptance:** keep InReview; finish any selected SDD task review, then independent plan QC over the selected seats (default single seat; tri override; inline single-seat exception) and PM-owned acceptance → `mstar-roles/references/project-manager/acceptance.md`. Reports land in `{SDD_DIR}/review/`; every selection writes `qc-consolidated.md`, and durable summaries go in the main plan. Capture/disclose findings under the effective cleanup policy; residuals never select another acceptance owner.
 5. **Direct completion after the real serial merge:** in the clean detached delivery checkout (`delivery_worktree_path`; HEAD equals the delivery-line commit — `delivery.head_ref` resolved to its commit when present, else `delivery.base_sha`, else the registered `branch.base` commit), record the actual base SHA and explicitly run `git -C <delivery-worktree-path> merge --no-ff --no-edit <reviewed-source-sha>` once. **Before creating the ref**, pass the two publication gates on the final result tree — the final-PR-tree install/build/test check (`mstar worktree check --delivery-check <json>`) and the build probe at that result — and write `Build: pass (<command>)` into the layer's pending `PR stack` row; then create or advance the plan's layer ref `iteration-stack/<workflow-id>/sNN` to that result. Supply QC/PM Acceptance/source-review evidence and the delivery group `--delivery-base-sha <base> --delivery-result-sha <result> --delivery-layer-ref <ref>` to `mstar plan complete`. The engine verifies the layer ref resolves to the result, the result carries exactly the two parents `[base, source]`, the delivery checkout is detached at the recorded line, and merge/source/review ancestry holds; it re-witnesses Git at commit, then atomically writes Done/completion evidence, advances `delivery.head_ref` and retains source ownership metadata. It releases only applicable write/merge exclusion. No pre-merge state record or ownership-transfer sequence is required.
    - The delivery merge commit uses the already-configured identity; identity refusal is Blocked, never fabricate or use per-commit identity overrides → `mstar-roles/references/_shared/leaf-executor-core.md` § Git NEVER (repo writes).
    - On merge conflict, retain InReview and resolve or explicitly abort Git in that same checkout; do not invent Done. After a completed merge, retry complete with the same actual SHAs, never repeat the merge because a response was lost. Exact operation replay does not re-run Git or rewrite timestamps. Missing scope facts use ordinary prepare; actual Git conflicts must be resolved, not suppressed by state edits.
@@ -226,18 +226,18 @@ mstar worktree cleanup --workflow <id> [--harness <path>] [--apply] [--remote] [
 
 | 规则 | 说明 |
 |------|------|
-| 并行 | 独立 ready tasks 各自 fresh implementer + 隔离 worktree；单一 canonical per-plan SDD root 内分离 task artifact 路径，context/progress 仅 PM 串行写；leaf 直接消费不可变绝对路径，不调用共享 context helper；每 task 后一位 fresh reviewer；真实依赖与 merge 串行（`mstar-sdd`） |
+| 并行 | 独立 ready tasks 各自 fresh implementer + 隔离 worktree；单一 canonical per-plan SDD root 内分离 task artifact 路径，context/progress 仅 PM 串行写；leaf 直接消费不可变绝对路径，不调用共享 context helper；task review 被选中时每 task 后一位 fresh reviewer；真实依赖与 merge 串行（`mstar-sdd`） |
 | Sticky（可选） | Assignment front matter **`sdd_implementer_session: sticky`** + `implementer-session.json`；implementer **resume**，reviewer **fresh** — `mstar-sdd/references/sticky-implementer-session.md` |
 | 文件交接 | brief / report / diff / `progress.md` 在 `{SDD_DIR}`；dispatch prompt **只给路径**，不贴 plan 全文或 task 历史 |
 | Assignment 字段 | Every implement dispatch includes front matter `execution_mode: sdd`, absolute `sdd_dir`, source `worktree_path` / `working_branch` and inherited control-root `plan_path`. |
 | 大包 inline | **禁止**把 T1–Tn 或整份 plan 写进 **一个** `fullstack-dev` leaf Assignment 冒充 SDD |
-| 分支 diff | 全部 task 完成后 `mstar sdd review-package MERGE_BASE HEAD` → `{SDD_DIR}/review/` branch diff → plan QC tri（席位 → **`mstar-review-qc`** § 分派时机） |
+| 分支 diff | 全部 task 完成后 `mstar sdd review-package MERGE_BASE HEAD` → `{SDD_DIR}/review/` branch diff → plan QC（席位按 `mstar review seats` → **`mstar-review-qc`** § 分派时机） |
 
 Iteration Phase 2 附加：
 
 - PM **NEVER** 在 PM 线程实现产品代码（delegate dev；hotfix 例外见 **`mstar-phase-gates`**）
 - `Subagent invokes issued: 0` 而 Assignment 已写出 → **`dispatch incomplete`**；下一条补发 invoke，禁止 PM 顶替
-- QC 初轮：SDD / inline 的席位与同条消息要求 → **`mstar-review-qc`** § 分派时机（plan QC tri 三席不随 implement 轨数变化）
+- QC 初轮：SDD / inline 的席位与同条消息要求 → **`mstar-review-qc`** § 分派时机（席位数不随 implement 轨数变化）
 - **`Findings cleanup: allow-residual`（默认）**：open finding 经 `mstar plan issue-add` 捕获为 store issue，并在各决策面披露 id / issue severity / 跟踪位置；`zero-residual` 显式 opt-in。处置、blocker-defer 与披露规则 → **`mstar-artifacts`**「Findings cleanup modes」，不使用退役 project register。
 
 ## Feature worktree (per plan)

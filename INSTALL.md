@@ -193,7 +193,7 @@ Native-only installation (no `init --target devin`):
 2. In **Customize > Plugins**, add `btspoony/mstar-harness` and enable **morning-star-harness** for the Bot.
 3. Give the Bot access to your repository, open its conversation, and enter **`/morning-star-harness:pm`**, then describe the work.
 
-The PM dispatches role tickets on the Bot's tasks board to child sessions; QC tri-review uses three children. The owner approves merges through the Bot's Inbox. Child VMs do not share harness state: report files travel through never-merged handoff refs, and only PM writes workflow state. Follow the [Devin host adapter](skills/mstar-host/references/host-quirks.md#devin) for the isolation, artifact-import and approval contracts. CLI/Desktop instead uses the plugin's named role subagents.
+The PM dispatches role tickets on the Bot's tasks board to child sessions; QC uses the seats `mstar review seats` selects, and a full tri wave is an explicit override. The owner approves merges through the Bot's Inbox. Child VMs do not share harness state: report files travel through never-merged handoff refs, and only PM writes workflow state. Follow the [Devin host adapter](skills/mstar-host/references/host-quirks.md#devin) for the isolation, artifact-import and approval contracts. CLI/Desktop instead uses the plugin's named role subagents.
 
 ### Kimi
 

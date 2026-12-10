@@ -6,20 +6,20 @@ Use this reference when PM is dispatching QC, consolidating review verdicts, or 
 
 **L3 reminder:** QC is independent diff/lens review, never test/build/lint execution in the shared `Review cwd`. Missing runtime evidence goes to PM Acceptance / L1 for scoped disposition, not extra QC commands.
 
-## SDD path: mandatory plan QC tri-review (L3)
+## SDD path: plan QC over the selected seats (L3)
 
 **When:** `Execution mode: sdd` — **all** multi-task implement flows (single plan **or** `mstar-iteration` Phase 2).
 
-**Per-task (L2):** task reviewer only — **not** `qc-specialist`. One reviewer subagent per task (spec + quality on task diff).
+**Per-task (L2):** when the selection includes a task review (declared handoff or protected risk), one fresh `code-reviewer` — **not** `qc-specialist`; otherwise none.
 
-**After all tasks (L3):** see **`mstar-review-qc/references/review-responsibility-boundaries.md`** · **`mstar-dispatch-gates`** (seat count → **`mstar-review-qc`** § 分派时机; branch review-package under `{SDD_DIR}/review/`, `qc1`…`qc3` + consolidated). PM checklist:
+**After all tasks (L3):** see **`mstar-review-qc/references/review-responsibility-boundaries.md`** · **`mstar-dispatch-gates`** (seat selection → **`mstar-review-qc`** § 分派时机; branch review-package under `{SDD_DIR}/review/`, selected `qcN.md` + `qc-consolidated.md`). PM checklist:
 
 0. Pre-dispatch: read `mstar-review-qc`.
 1. `review-package MERGE_BASE HEAD` → branch diff under `{SDD_DIR}/review/`.
-2. Dispatch the plan QC seats in **one** message; seat count → **`mstar-review-qc`** § 分派时机; alignment fields text-identical across reports and Assignment.
+2. Dispatch the plan QC seats in **one** message; seat selection → **`mstar-review-qc`** § 分派时机; alignment fields text-identical across reports and Assignment.
 3. PM writes `{SDD_DIR}/review/qc-consolidated.md` + main plan durable summary; after fixes → targeted re-review of affected findings and fix delta; three seats only when all three have affected findings (new wave files do not broaden scope).
 
-**NEVER** end an SDD plan with only a single final `qc-specialist` unless user override: `QC mode: single — override: <reason>`.
+**NEVER** treat the default single seat as covering an undeclared risk: `--risks` must be declared (`none` when assessed), and a declared risk's lens seat must be dispatched.
 
 ## Inline / hotfix: single-seat QC (exception)
 
@@ -32,13 +32,13 @@ Use this reference when PM is dispatching QC, consolidating review verdicts, or 
 ## QC / Findings NEVER (PM)
 
 - **NEVER** dispatch plan QC without a **branch** review-package file path (MERGE_BASE..HEAD).
-- **NEVER** use single-seat `qc.md` after **`Execution mode: sdd`** without documented user override.
-- **NEVER** dispatch only QC#2 and QC#3 while skipping QC#1 on initial SDD tri wave — full cross-review required (all three seats).
-- **NEVER** consolidate tri-review into `Approve` when any QC report's alignment fields differ from Assignment (character-level).
+- **NEVER** dispatch fewer seats than `mstar review seats` selected, or silently skip a declared risk's lens seat.
+- In a tri override, **NEVER** dispatch only QC#2 and QC#3 while skipping QC#1 — the full three-seat wave is required.
+- **NEVER** consolidate the wave into `Approve` when any QC report's alignment fields differ from Assignment (character-level).
 - **NEVER** write a non-canonical `severity` on a captured issue — the machine enum comes from `mstar-artifacts` (`mstar-artifacts/references/status-and-residuals.md`).
 - **NEVER** under `Findings cleanup: zero-residual`, use `Approve with residuals` or leave an issue open for a fixable finding — fix-now + re-review; an open issue only for true blocker-defer + roadmap.
 - **NEVER** drop finding tracking to chat-only when `Approve with residuals` applies — confirmed findings are captured as issues per the capture contract.
-- **NEVER** treat "two of three QC reports arrived" as sufficient — missing seat → `Blocked`.
+- **NEVER** treat "two of three QC reports arrived" as sufficient in a tri override — a missing selected seat → `Blocked`.
 - **NEVER** re-dispatch all three after routine fix when only one or two had blockers — **targeted re-review**; the `full tri-review` label changes seats, never the allowed delta.
 - **NEVER** create `qc1-rev2.md` for **targeted** re-review; update original bundle `qcN.md` in place.
 

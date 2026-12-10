@@ -128,10 +128,12 @@ describe("MCP session context", () => {
     const previousCwd = process.cwd();
     process.chdir(repoA);
     try {
-      // The seat count is read FROM the assignment: 3 is B's `sdd` mode.
-      const seats = await callFolded({ workspace: repoB }, "mstar_review", { action: "seats", assignmentFile: "assignment.md" });
+      // The seat count is read FROM the assignment and its declared risks: B's
+      // `sdd` round declares none, so the integrated deliverable takes one seat.
+      // see packages/engine/src/domains/workflow/review-selection.ts `selectReview`
+      const seats = await callFolded({ workspace: repoB }, "mstar_review", { action: "seats", assignmentFile: "assignment.md", risks: [] });
       expect(seats).toMatchObject({ command: "review.seats", status: "ok", code: "review.seats.ok" });
-      expect((seats.data as { n: number }).n).toBe(3);
+      expect((seats.data as { n: number }).n).toBe(1);
 
       // Both alignment subjects are B's files, byte-identical there.
       const alignment = await callFolded({ workspace: repoB }, "mstar_worktree", { action: "qc-alignment", files: ["qc1.md", "qc2.md"] });
