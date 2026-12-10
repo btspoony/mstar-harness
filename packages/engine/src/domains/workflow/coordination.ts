@@ -1189,8 +1189,14 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
   const candidates = fork === undefined
     ? undefined
     : gitRead(checkout, ["log", "--no-merges", "--first-parent", "--ancestry-path", "--format=%H %T", `${fork}..${target}`]);
-  if (tipTree !== undefined && candidates !== undefined) {
-    const carried = candidates.split("\n").some((line) => line.split(" ")[1] === tipTree);
+  if (tipTree !== undefined && fork !== undefined && candidates !== undefined) {
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the range
+    // above EXCLUDES the fork; a fork that is itself a non-merge first-parent commit
+    // carrying the tip's tree is the already-landed snapshot and must count too.
+    const forkParents = gitRead(checkout, ["rev-list", "--parents", "-n", "1", fork])?.trim().split(/\s+/);
+    const forkTree = gitRead(checkout, ["rev-parse", `${fork}^{tree}`]);
+    const forkCarries = forkParents !== undefined && forkParents.length <= 2 && forkTree === tipTree;
+    const carried = forkCarries || candidates.split("\n").some((line) => line.split(" ")[1] === tipTree);
     if (carried && acceptedLanded()) return [];
     if (carried) {
       return mergeUnproven(

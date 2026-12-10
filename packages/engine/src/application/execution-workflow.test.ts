@@ -1806,6 +1806,37 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
   });
 
+  test("an iteration close accepts a landing that sits exactly on the delivery/target fork", async () => {
+    const fixture = await workflowFixture("iteration-fork-landing", [], "iteration");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the target
+    // lands the accepted content as a normal commit, and the delivery forks exactly there.
+    writeText(join(fixture.repoRoot, "layer.txt"), "the landed layer\n");
+    runGit(["add", "-A"], fixture.repoRoot);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "land the layer"], fixture.repoRoot);
+    const landed = headOf(fixture.repoRoot);
+    runGit(["reset", "--hard", "main"], fixture.integrationPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "accepted predecessor"], fixture.integrationPath);
+    const accepted = publishDeliveryRef(fixture);
+    seedDeliveryHeadRef(fixture);
+    expect(gitStatus(["diff", "--quiet", accepted, landed], fixture.repoRoot)).toBe(0);
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the target
+    // then moves on, so the accepted snapshot IS the fork commit.
+    writeText(join(fixture.repoRoot, "target.txt"), "target work\n");
+    runGit(["add", "-A"], fixture.repoRoot);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "target moves on"], fixture.repoRoot);
+    expect(gitStatus(["diff", "--quiet", accepted, "main"], fixture.repoRoot)).toBe(1);
+    const fork = execFileSync("git", ["merge-base", "main", accepted], { cwd: fixture.repoRoot, encoding: "utf8" }).trim();
+    expect(fork).toBe(landed);
+
+    const closed = await workflowMutation(fixture, "op-iteration-fork-landing-close", {
+      kind: "lifecycle",
+      status: "completed",
+      reason: "the accepted snapshot landed at the fork",
+    });
+    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+  });
+
   test("an iteration close rejects an unrelated side branch whose tree equals the target", async () => {
     const fixture = await workflowFixture("iteration-reconcile-side", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
