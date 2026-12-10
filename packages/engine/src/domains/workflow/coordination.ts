@@ -1155,15 +1155,19 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
   const tipTree = gitRead(checkout, ["rev-parse", `${tip}^{tree}`]);
   // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a
   // non-ancestor proof is only complete when the ACCEPTED snapshot itself reached
-  // the target: a target first-parent commit whose tree equals the accepted tree,
-  // the target itself included. Without that, a conflict resolution that DROPS
-  // delivered content leaves a tip tree equal to the target's and proves nothing.
+  // the target at or after the accepted/target fork: the target itself, that fork
+  // commit, or a later first-parent commit carrying the accepted tree. Without
+  // that bound, an old pre-fork target tree, or a conflict resolution that DROPS
+  // delivered content, would sit on a tip tree equal to the target's and prove nothing.
   const acceptedLanded = (): boolean => {
     const acceptedTree = gitRead(checkout, ["rev-parse", `${accepted}^{tree}`]);
     if (acceptedTree === undefined) return false;
     if (acceptedTree === targetTree) return true;
-    const firstParentTrees = gitRead(checkout, ["log", "--first-parent", "--format=%T", target]);
-    return firstParentTrees !== undefined && firstParentTrees.split("\n").includes(acceptedTree);
+    const acceptedFork = gitRead(checkout, ["merge-base", target, accepted]);
+    if (acceptedFork === undefined) return false;
+    if (gitRead(checkout, ["rev-parse", `${acceptedFork}^{tree}`]) === acceptedTree) return true;
+    const landedTrees = gitRead(checkout, ["log", "--first-parent", "--format=%T", `${acceptedFork}..${target}`]);
+    return landedTrees !== undefined && landedTrees.split("\n").includes(acceptedTree);
   };
   // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a
   // reconciliation merge brings the CURRENT target into the delivery line: the

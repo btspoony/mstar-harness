@@ -1840,6 +1840,55 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expect(await workflowFootprint(fixture.context)).toEqual(before);
   });
 
+  test("an iteration close rejects a pre-fork target tree that equals the accepted tree", async () => {
+    const fixture = await workflowFixture("iteration-reconcile-prefork-tree", [], "iteration");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the
+    // target once carried the accepted tree, then dropped it before the delivery forked.
+    writeText(join(fixture.repoRoot, "shared.txt"), "shared content\n");
+    runGit(["add", "-A"], fixture.repoRoot);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "target once carried the shared tree"], fixture.repoRoot);
+    runGit(["rm", "-q", "shared.txt"], fixture.repoRoot);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "target dropped the shared tree"], fixture.repoRoot);
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the delivery
+    // forks AFTER that drop and adds the same content on its own line.
+    runGit(["reset", "--hard", "main"], fixture.integrationPath);
+    writeText(join(fixture.integrationPath, "shared.txt"), "shared content\n");
+    runGit(["add", "-A"], fixture.integrationPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "accepted layer"], fixture.integrationPath);
+    const accepted = publishDeliveryRef(fixture);
+    seedDeliveryHeadRef(fixture);
+    writeText(join(fixture.repoRoot, "target.txt"), "target work\n");
+    runGit(["add", "-A"], fixture.repoRoot);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "target work after the fork"], fixture.repoRoot);
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — reconciliation
+    // drops the delivered file, so the tip tree equals the target's.
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "--no-commit", "main"], fixture.integrationPath);
+    runGit(["rm", "-q", "-f", "shared.txt"], fixture.integrationPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "reconcile by dropping the delivery"], fixture.integrationPath);
+    const reconciled = publishDeliveryRef(fixture);
+    expect(gitStatus(["merge-base", "--is-ancestor", "main", reconciled], fixture.repoRoot)).toBe(0);
+    expect(gitStatus(["diff", "--quiet", reconciled, "main"], fixture.repoRoot)).toBe(0);
+
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the untouched
+    // PRE-fork target tree DOES equal the accepted tree; only the accepted/target fork bound keeps
+    // it from standing in for a landing.
+    const acceptedTree = execFileSync("git", ["rev-parse", `${accepted}^{tree}`], { cwd: fixture.repoRoot, encoding: "utf8" }).trim();
+    const carried = execFileSync("git", ["log", "--first-parent", "--format=%T", "main"], { cwd: fixture.repoRoot, encoding: "utf8" }).trim().split("\n");
+    expect(carried).toContain(acceptedTree);
+    const acceptedFork = execFileSync("git", ["merge-base", "main", accepted], { cwd: fixture.repoRoot, encoding: "utf8" }).trim();
+    const afterFork = execFileSync("git", ["log", "--first-parent", "--format=%T", `${acceptedFork}..main`], { cwd: fixture.repoRoot, encoding: "utf8" }).trim().split("\n");
+    expect(afterFork).not.toContain(acceptedTree);
+
+    const before = await workflowFootprint(fixture.context);
+    const refused = await refusalOf(() =>
+      workflowMutation(fixture, "op-iteration-prefork-tree-close", { kind: "lifecycle", status: "completed", reason: "done" }),
+    );
+    expect(refused.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
+    expect(JSON.stringify(refused.details)).toContain("never landed on main's first-parent history");
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+  });
+
   test("an iteration close refuses a target commit with a different tree", async () => {
     const fixture = await workflowFixture("iteration-squash-mismatch", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
