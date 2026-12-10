@@ -461,6 +461,28 @@ describe("structured Assignment dispatch", () => {
     });
   });
 
+  test("an audit round stays read-only and a writable audit mode refuses", () => {
+    expect(resolveAssignmentDispatch({ executeAs: "code-reviewer", taskCategory: "audit" })).toEqual({
+      ok: true,
+      dispatch: {
+        roleId: "code-reviewer",
+        preset: "direct",
+        executionMode: "none",
+        method: "bounded-unit",
+        writable: false,
+        triggers: ["review-audit"],
+      },
+    });
+    for (const executionMode of ["inline", "sdd"] as const) {
+      const refused = resolveAssignmentDispatch({ executeAs: "fullstack-dev", executionMode, taskCategory: "audit" });
+      expect(refused.ok).toBe(false);
+      if (refused.ok) continue;
+      expect(refused.refusal.code).toBe("roles.assignment.audit.write");
+      expect(refused.refusal.message).toContain(executionMode);
+      expect(refused.refusal.fix.length).toBeGreaterThan(0);
+    }
+  });
+
   test("unknown and contradictory fields refuse with named recoveries", () => {
     const cases = [
       [{}, "roles.assignment.execute.missing"],
