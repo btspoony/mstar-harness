@@ -133,6 +133,17 @@ function refuse(code: string, message: string, fix: string): Refusal {
   return { ok: false, refusal: violation("high", code, message, fix) };
 }
 
+/** The runner and the selector validate one preset allowlist, and the runner
+ * must refuse a field the selector's default would otherwise supply.
+ * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+function presetRefusal(presetDecision: unknown): Refusal {
+  return refuse(
+    "roles.direct.preset.unknown",
+    `preset decision ${describeInput(presetDecision)} is not a preset decision`,
+    `set presetDecision to "none" or "standard"`,
+  );
+}
+
 /** One selected or supplied closure entry, compared by the fields selection
  * emits. A duplicate declaration cannot produce the same key twice
  * (`roles.capability.duplicate`), so a set comparison is exact.
@@ -826,13 +837,7 @@ export function selectCapabilityClosure(
       INVENTORY_FIX,
     );
   }
-  if (!PRESET_DECISIONS.includes(presetDecision)) {
-    return refuse(
-      "roles.direct.preset.unknown",
-      `preset decision ${describeInput(presetDecision)} is not a preset decision`,
-      `use presetDecision "none" or "standard"`,
-    );
-  }
+  if (!PRESET_DECISIONS.includes(presetDecision)) return presetRefusal(presetDecision);
   const [invalid] = structuralViolations(declarations);
   if (invalid !== undefined) return { ok: false, refusal: invalid };
   const reference = ROLE_REFERENCE[roleId];
@@ -1046,6 +1051,7 @@ export function runBoundedUnit(
       `use mode "read-only", "writable" or "verification"`,
     );
   }
+  if (!PRESET_DECISIONS.includes(request.presetDecision)) return presetRefusal(request.presetDecision);
   const intent = request.intent ?? "bounded-unit";
   if (intent === "iteration") {
     return refuse(
