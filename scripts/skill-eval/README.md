@@ -40,6 +40,22 @@ whose run dir is not strictly inside `<repoRoot>/.tmp/skill-eval/` (e.g. a
 runnable manifest copied into a durable evidence tree) is refused with exit 2,
 zero spawns, zero writes.
 
+### Case selection (`caseIds`)
+
+`executeManifest` accepts an optional `caseIds` array that narrows a run to
+exactly those cases inside the requested `split`. Omitted (the default), the
+run keeps the whole-split selection every existing caller uses. A supplied
+selection is normalized to a sorted copy and becomes part of the run's request
+identity: it is recorded in `scheduler/state.json`, published as
+`report.request.caseIds`, and compared as `request.caseIds`.
+
+An empty selection, an unknown case id, a repeated id, or an id outside the
+requested split refuses with exit 2 before any spawn or state write. A resume
+must match the recorded request (split, case selection, variants and repeats);
+a different selection is refused instead of mixing two selections' evidence in
+one run directory. Selection never edits the corpus: the frozen manifest still
+carries every case and fixture.
+
 ## Measurement and comparison
 
 ### Usage basis and token arithmetic
@@ -142,8 +158,8 @@ if (!comparison.ok) {
 Comparison requires the same report schema, CLI path/version/help hash,
 requested and observed model, ambient measurement, timeout, interleave seed,
 cases hash, heldout digest, sandbox, usage basis, manifest and request repeats,
-requested split, requested variant set, and requested unit set. Variant order and
-unit-row order do not matter. `plan`, `sourceRefs`, `configHash`, `manifestHash`,
+requested split, requested case selection, requested variant set, and requested
+unit set. Variant order, case-selection order and unit-row order do not matter. `plan`, `sourceRefs`, `configHash`, `manifestHash`,
 `generatedAt` and model-reason text are excluded because run labels and source
 refs are expected to differ.
 

@@ -189,6 +189,9 @@ function reportShapeProblem(value: unknown): string | null {
     return "request.variants is not a string array";
   }
   if (typeof request.repeats !== "number") return "request.repeats is not a number";
+  if (!Array.isArray(request.caseIds) || request.caseIds.some((caseId) => typeof caseId !== "string")) {
+    return "request.caseIds is not a string array";
+  }
 
   if (!Array.isArray(value.units)) return "units is not an array";
   if (value.units.some((unit) => !isRecord(unit) || typeof unit.unitId !== "string")) {
@@ -324,6 +327,7 @@ function identityFacts(report: EvalReport): ReadonlyArray<readonly [string, unkn
     ],
     ["request.repeats", report.request.repeats],
     ["request.split", report.request.split],
+    ["request.caseIds", [...report.request.caseIds].sort()],
     ["request.variants", [...report.request.variants].sort()],
     ["requestedUnitIds", report.units.map((unit) => unit.unitId).sort()],
   ];

@@ -23,6 +23,7 @@ import {
   manifestIntegrityErrors,
   nodeRunnerIo,
   RUNNER_SCHEMA_VERSION,
+  caseSelectionErrors,
   selectCases,
   type RunnerIo,
   type SchedulerState,
@@ -235,7 +236,8 @@ function reportEvaluation(manifest: EvalManifest): ReportEvaluation | null {
 function requestedUnitIds(state: SchedulerState, manifest: EvalManifest): string[] {
  // :the case selection is the runner's exported SSOT — the
  // report denominator can no longer drift from the executed selection.
-  const cases = selectCases(manifest, state.requested.split);
+  const selection = state.requested.caseIds.length > 0 ? state.requested.caseIds : undefined;
+  const cases = selectCases(manifest, state.requested.split, selection);
   const ids: string[] = [];
   for (let repeat = 1; repeat <= state.requested.repeats; repeat += 1) {
     for (const c of cases) {
@@ -366,7 +368,7 @@ function toMarkdown(report: EvalReport): string {
   );
   lines.push(`- heldoutDigest: ${report.manifest.heldoutDigest}`);
   lines.push(
-    `- request: split=${report.request.split} variants=${report.request.variants.join(",")} repeats=${report.request.repeats} interleaveSeed=${report.manifest.interleaveSeed}`,
+    `- request: split=${report.request.split} caseIds=${report.request.caseIds.join(",") || "all"} variants=${report.request.variants.join(",")} repeats=${report.request.repeats} interleaveSeed=${report.manifest.interleaveSeed}`,
   );
   lines.push("");
   lines.push("## Denominator and grades");
@@ -588,6 +590,12 @@ export function buildReport(args: ReportArgs): ReportResult {
   if (state.manifestHash !== manifestHash) {
     return fail(["scheduler state belongs to a different manifest; refusing to report its grades under the current manifest bytes"]);
   }
+  const recordedCaseIds = state.requested.caseIds;
+  if (!Array.isArray(recordedCaseIds) || recordedCaseIds.some((id) => typeof id !== "string")) {
+    return fail(["scheduler state request.caseIds is not a string array; re-run the selection to record its case set"]);
+  }
+  const selectionErrors = recordedCaseIds.length === 0 ? [] : caseSelectionErrors(manifest, state.requested.split, recordedCaseIds);
+  if (selectionErrors.length > 0) return fail(selectionErrors);
 
   const requested = requestedUnitIds(state, manifest);
   const grades: Record<UnitGrade | "pending", number> = { pass: 0, fail: 0, unverified: 0, infrastructure_error: 0, pending: 0 };

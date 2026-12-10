@@ -72,7 +72,7 @@ function reportFor(): EvalReport {
       evaluation: null,
     },
     manifestHash: "manifest-hash",
-    request: { split: "dev", variants: ["baseline", "candidate"], repeats: 1 },
+    request: { split: "dev", variants: ["baseline", "candidate"], repeats: 1, caseIds: [] },
     denominator: { requestedUnits: 4, recordedUnits: 4, pendingUnits: 0 },
     grades: { pass: 2, fail: 1, unverified: 1, infrastructure_error: 0, pending: 0 },
     usage: {
@@ -187,6 +187,7 @@ describe("comparison identity", () => {
     { field: "manifest.repeats", mutate: (r) => void (r.manifest.repeats = 3) },
     { field: "request.repeats", mutate: (r) => void (r.request.repeats = 3) },
     { field: "request.split", mutate: (r) => void (r.request.split = "heldout") },
+    { field: "request.caseIds", mutate: (r) => void (r.request.caseIds = ["case-a"]) },
     { field: "request.variants", mutate: (r) => void (r.request.variants = ["baseline"]) },
     { field: "requestedUnitIds", mutate: (r) => void (r.units[0]!.unitId = "case-z/baseline/1") },
   ];
@@ -428,6 +429,12 @@ describe("report reading", () => {
         io: filesIo({ baseline: JSON.stringify({ schemaVersion: RUNNER_SCHEMA_VERSION }), candidate: "{}" }),
       }),
     ).toThrow(/malformed run report at .*baseline\/report\.json.*manifest/);
+  });
+
+  test("refuses a report whose request carries no case selection identity", () => {
+    const baseline = reportFor();
+    delete (baseline.request as Partial<EvalReport["request"]>).caseIds;
+    expect(() => runCompare(baseline, reportFor())).toThrow(/request\.caseIds is not a string array/);
   });
 
   test("refuses a denominator that omits pendingUnits", () => {

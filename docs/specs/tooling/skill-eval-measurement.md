@@ -59,7 +59,7 @@ Both values are static model-facing surface indicators. Neither proves how many 
 - requested and observed model;
 - ambient measurement, timeout, interleave seed, cases identity, and heldout identity;
 - sandbox, usage basis, manifest and request repeats;
-- requested split, variant set, and unit set;
+- requested split, explicit case selection, variant set, and unit set;
 - the declared finding id, removed checks, held-out case ids, and the profile's model/host/effort/request settings, usage basis, resume and tool loading (a comparison covers one finding on one profile and one held-out boundary).
 
 Variant order and unit-row order do not matter. `plan`, `sourceRefs`, `configHash`, `manifestHash`, `generatedAt`, and model-reason text are excluded because labels and source references are expected to differ between baseline and candidate. The declared baseline pin is published in `manifest.evaluation.baselineSourceRef` and, like every `sourceRefs` value, is excluded from identity.
