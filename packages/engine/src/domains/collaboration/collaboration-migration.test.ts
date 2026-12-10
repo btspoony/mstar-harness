@@ -11,6 +11,8 @@ import { resolveCollaborationLocation } from "../../kernel/collaboration-identit
 import {
   abandonRemoteIntent,
   admitRemoteBatch,
+  admitRemoteBatchDocument,
+  admitRemoteBatchText,
   bindRemoteAuthority,
   conflictMerged,
   dispatchRemoteBatch,
@@ -315,6 +317,24 @@ function batchCount(lane: RemoteLane): number {
   return Number((lane.db.prepare("select count(*) as n from remote_outbox_batches").get() as { n: number }).n);
 }
 
+function admittedDigests(lane: RemoteLane, batchId: string): string[] {
+  const rows = lane.db
+    .prepare("select request_json from remote_outbox where batch_id = ?")
+    .all(batchId) as Array<Record<string, unknown>>;
+  return rows.map((row) => {
+    const request = JSON.parse(String(row.request_json)) as {
+      origin?: { request?: { manifestDigest?: unknown } };
+    };
+    return String(request.origin?.request?.manifestDigest);
+  });
+}
+
+function expectRecordedDigests(lane: RemoteLane, batchId: string): void {
+  const digests = admittedDigests(lane, batchId);
+  expect(digests.length).toBeGreaterThan(0);
+  for (const digest of digests) expect(digest).toMatch(/^[0-9a-f]{64}$/);
+}
+
 function chainOf(lane: RemoteLane): Map<string, Readonly<{ state: string; resolvedBy: string | null }>> {
   const rows = lane.db
     .prepare("select operation_id, state, resolved_by from remote_outbox")
@@ -375,6 +395,34 @@ describe("migrate-export", () => {
       expect(JSON.stringify(manifest)).not.toContain("catalogEntities");
     } finally {
       lane.db.close();
+    }
+  });
+
+  test("admits the published manifest text and records well-formed provenance", async () => {
+    const migrationId = randomUUID();
+    const out = join(ROOT, `digest-${migrationId}.json`);
+    const lane = await localLane("export-digest", 2);
+    try {
+      const exported = await exportManifest(lane, migrationId, out);
+      expect(exported.manifestDigest).toMatch(/^[0-9a-f]{64}$/);
+    } finally {
+      lane.db.close();
+    }
+    const remote = await remoteLane("export-digest");
+    try {
+      await expect(admitRemoteBatchText(remote.context, "{not json", 0, PROJECT)).rejects.toMatchObject({
+        code: "remote.input-invalid",
+      });
+      await expect(admitRemoteBatch(remote.context, "{not json", 0, PROJECT)).rejects.toMatchObject({
+        code: "remote.input-invalid",
+      });
+      expect(batchCount(remote)).toBe(0);
+
+      const admission = await admitRemoteBatchText(remote.context, readFileSync(out, "utf8"), 0, PROJECT);
+      expect(admission.kind).toBe("admitted");
+      expectRecordedDigests(remote, admission.batchId);
+    } finally {
+      remote.db.close();
     }
   });
 
@@ -475,6 +523,84 @@ describe("migrate-admit", () => {
       remote.db.close();
     }
   }, 60_000);
+
+  test("admits matching and edited content with well-formed recorded provenance", async () => {
+    const migrationId = randomUUID();
+    const out = join(ROOT, `digest-${migrationId}.json`);
+    const lane = await localLane("admit-digest", 2);
+    try {
+      await exportManifest(lane, migrationId, out);
+    } finally {
+      lane.db.close();
+    }
+    const manifest = JSON.parse(readFileSync(out, "utf8")) as RemoteMigrationManifest;
+    const remote = await remoteLane("admit-digest");
+    try {
+      const first = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      expect(first.kind).toBe("admitted");
+      expectRecordedDigests(remote, first.batchId);
+
+      const edited: RemoteMigrationManifest = {
+        ...manifest,
+        issues: manifest.issues.map((item) => ({ ...item, fields: { ...item.fields, title: "Issue 1 (edited)" } })),
+      };
+      const second = await admitRemoteBatch(remote.context, edited, 0, PROJECT);
+      expect(second.kind).toBe("admitted");
+      expectRecordedDigests(remote, second.batchId);
+    } finally {
+      remote.db.close();
+    }
+  });
+
+  test("the object entry refuses a JSON string that the text and document entries admit", async () => {
+    const migrationId = randomUUID();
+    const out = join(ROOT, `digest-${migrationId}.json`);
+    const lane = await localLane("object-entry-refusal", 2);
+    try {
+      await exportManifest(lane, migrationId, out);
+    } finally {
+      lane.db.close();
+    }
+    const text = readFileSync(out, "utf8");
+
+    const remote = await remoteLane("object-entry-refusal");
+    try {
+      await expect(admitRemoteBatch(remote.context, text, 0, PROJECT)).rejects.toMatchObject({
+        code: "remote.input-invalid",
+      });
+      expect(batchCount(remote)).toBe(0);
+      const admitted = await admitRemoteBatchText(remote.context, text, 0, PROJECT);
+      expect(admitted.kind).toBe("admitted");
+      expectRecordedDigests(remote, admitted.batchId);
+    } finally {
+      remote.db.close();
+    }
+
+    const documentRemote = await remoteLane("object-entry-document");
+    try {
+      const admitted = await admitRemoteBatchDocument(documentRemote.context, JSON.parse(text), text, 0, PROJECT);
+      expect(admitted.kind).toBe("admitted");
+      expectRecordedDigests(documentRemote, admitted.batchId);
+    } finally {
+      documentRemote.db.close();
+    }
+  });
+
+  test("refuses manifest text that begins with a byte-order mark", async () => {
+    const manifest = await exportedManifest("manifest-bom", 1);
+    const remote = await remoteLane("manifest-bom");
+    try {
+      await expect(admitRemoteBatchText(remote.context, `\uFEFF${JSON.stringify(manifest)}`, 0, PROJECT)).rejects.toMatchObject({
+        code: "remote.input-invalid",
+      });
+      await expect(
+        admitRemoteBatchDocument(remote.context, manifest, `\uFEFF${JSON.stringify(manifest)}`, 0, PROJECT),
+      ).rejects.toMatchObject({ code: "remote.input-invalid" });
+      expect(batchCount(remote)).toBe(0);
+    } finally {
+      remote.db.close();
+    }
+  });
 
   test("runs 206 issues over three windows while earlier windows' effects are present", async () => {
     const manifest = await exportedManifest("admit-multi-window", 206);

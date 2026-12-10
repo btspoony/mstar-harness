@@ -1,4 +1,4 @@
-import { randomUUID, createHash } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import {
   closeSync,
   existsSync,
@@ -12,7 +12,7 @@ import {
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { resolveCollaborationLocation } from "../../kernel/collaboration-identity.js";
 import { openCollaborationStore, type IssueRef } from "../../kernel/collaboration-store.js";
-import type { RemoteMilestone } from "./collaboration-remote.js";
+import { manifestCanonicalText, manifestDigestOf, type RemoteMilestone } from "./collaboration-manifest.js";
 import { portableSubjectOfCopy, StoreError, type MoveCopy, type StoreContext, type StoreDb } from "../../kernel/contracts.js";
 import { ProjectError, readProjectIdentity } from "./project.js";
 
@@ -234,8 +234,9 @@ export async function exportRemoteMigration(
       }
       throw error;
     }
-    const manifestDigest = manifestDigestOf(manifest);
-    const manifestFile = publishManifest(out, manifest);
+    const manifestText = manifestCanonicalText(manifest);
+    const manifestDigest = manifestDigestOf(manifestText);
+    const manifestFile = publishManifest(out, manifestText);
     return {
       manifestDigest,
       issues: manifest.issues.length,
@@ -248,7 +249,7 @@ export async function exportRemoteMigration(
   }
 }
 
-function publishManifest(out: string, manifest: RemoteMigrationManifest): string {
+function publishManifest(out: string, manifestText: string): string {
   if (existsSync(out)) {
     throw new StoreError(
       "migration.output-exists",
@@ -262,7 +263,19 @@ function publishManifest(out: string, manifest: RemoteMigrationManifest): string
     mkdirSync(dir, { recursive: true });
     const fd = openSync(tmp, "wx", 0o600);
     try {
-      writeSync(fd, `${JSON.stringify(manifest, null, 2)}\n`);
+      const bytes = Buffer.from(manifestText, "utf8");
+      let offset = 0;
+      while (offset < bytes.length) {
+        const written = writeSync(fd, bytes, offset, bytes.length - offset);
+        if (written <= 0) {
+          throw new StoreError(
+            "migration.publish-failed",
+            `The manifest could not be published at ${out}: the file accepted no bytes at offset ${String(offset)}. ` +
+              "The temp file was removed and any existing file is unchanged.",
+          );
+        }
+        offset += written;
+      }
       fsyncSync(fd);
     } finally {
       closeSync(fd);
@@ -299,9 +312,4 @@ function publishManifest(out: string, manifest: RemoteMigrationManifest): string
     } catch {
     }
   }
-}
-
-/** note: The digest a reviewer recomputes from the written manifest file: SHA-256 of its compact JSON. */
-export function manifestDigestOf(manifest: RemoteMigrationManifest): string {
-  return createHash("sha256").update(JSON.stringify(manifest), "utf8").digest("hex");
 }
