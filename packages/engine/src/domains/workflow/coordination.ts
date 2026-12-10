@@ -1170,15 +1170,15 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
     return landedTrees !== undefined && landedTrees.split("\n").includes(acceptedTree);
   };
   // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a
-  // reconciliation merge brings the CURRENT target into the delivery line: the
-  // tip then contains the target and carries its exact tree, adding no content of
-  // its own. A side branch that merely shares the target's tree has no target
-  // ancestor and still refuses.
-  const targetAncestorOfTip = gitIsAncestor(checkout, target, tip);
-  if (targetTree !== undefined && tipTree !== undefined && targetTree === tipTree && targetAncestorOfTip) {
+  // delivery tip whose tree equals the CURRENT target is a direct content proof
+  // when the accepted snapshot itself landed at or after the accepted/target fork:
+  // a normal merge-commit landing plus a recorded same-tree successor closes here,
+  // with no squash and no target ancestor required. A pre-fork old tree, a
+  // dropped-content resolution or an unrelated side branch still refuses.
+  if (targetTree !== undefined && tipTree !== undefined && targetTree === tipTree) {
     if (acceptedLanded()) return [];
     return mergeUnproven(
-      `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} tip ${tip} contains ${targetBranch} (${target}) and carries its exact tree, but the accepted delivery result ${accepted} did not land on ${targetBranch}'s first-parent history at or after the accepted/target fork, so the reconciliation merge dropped the delivered content`,
+      `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} tip ${tip} carries ${targetBranch} (${target})'s exact tree, but the accepted delivery result ${accepted} did not land on ${targetBranch}'s first-parent history at or after the accepted/target fork, so the delivered content is not on the target`,
       `Restore the accepted delivery content on ${targetBranch} and land it again through the provider, then retry; if the chain genuinely cannot land, ${stopped}.`,
     );
   }
@@ -1200,7 +1200,7 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
     }
     return mergeUnproven(
       `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} tip ${tip} is not on ${targetBranch} (${target}), and no non-merge commit on ${targetBranch}'s first-parent line after the fork carries the same tree, so the iteration's landed chain is unproven`,
-      `Land ${deliveryBranch} on ${targetBranch} through the provider and fetch the target into the recorded checkout (a merge/fast-forward ancestor, a squash commit with the delivery tip's exact tree, or a reconciliation merge that contains the target with its exact tree proves the close), then retry; if the chain genuinely cannot land, ${stopped}.`,
+      `Land ${deliveryBranch} on ${targetBranch} through the provider and fetch the target into the recorded checkout (a merge/fast-forward ancestor, a squash commit with the delivery tip's exact tree, or a delivery tip whose tree equals the target once the accepted snapshot landed at or after the accepted/target fork proves the close), then retry; if the chain genuinely cannot land, ${stopped}.`,
     );
   }
   return mergeUnproven(
