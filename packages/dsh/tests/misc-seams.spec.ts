@@ -144,10 +144,11 @@ Body only.
 `
 
 /**
- * Seed a fixture mstar-roles skill dir: SKILL.md (with a valid Load Order
- * section incl. the hub bootstrap decision matrix) + the 11 distinct
- * references/<role>.md files the 14-row engine mapping resolves to, plus one
- * sibling `mstar-*` skill for load-order linting.
+ * Seed a fixture mstar-roles skill dir: SKILL.md (valid Load Order incl. the
+ * hub bootstrap decision matrix, plus the three hub projection tables) + the
+ * 10 distinct references/<role>.md files the 13-row engine mapping resolves
+ * to, plus one sibling `mstar-*` skill for load-order linting.
+ * see skills/mstar-roles/SKILL.md
  * @param root - parent dir; the skill dir lands at `<root>/mstar-roles`.
  * @param options.missing - reference file basenames to omit (mapping break).
  * @param options.loadOrderOk - false → the sibling declares a Load Order
@@ -173,6 +174,41 @@ description: Fixture role hub.
 1. Read \`mstar-harness-core\` first (global entry; conflict authority).
 2. Read \`references/<role>.md\` **identity-first** — mission and NEVER rules before any skill list.
 3. Apply the Assignment \`Skill presets:\` decision: explicit \`none\` ⇒ identity only; omitted on a substantive round ⇒ \`standard\` preset; **role-owned** methods load regardless of preset; **unknown preset** ⇒ Needs Context / Blocked.
+
+## Role Reference Mapping
+
+| Agent id | Reference file |
+| --- | --- |
+| \`project-manager\` | \`references/project-manager.md\` |
+| \`product-manager\` | \`references/product-manager.md\` |
+| \`architect\` | \`references/architect.md\` |
+| \`code-reviewer\` | \`references/code-reviewer.md\` |
+| \`fullstack-dev\` | \`references/fullstack-dev-shared.md\` |
+| \`fullstack-dev-2\` | \`references/fullstack-dev-shared.md\` |
+| \`frontend-dev\` | \`references/frontend-dev.md\` |
+| \`qc-specialist\` | \`references/qc-specialist-shared.md\` |
+| \`qc-specialist-2\` | \`references/qc-specialist-shared.md\` |
+| \`qc-specialist-3\` | \`references/qc-specialist-shared.md\` |
+| \`ops-engineer\` | \`references/ops-engineer.md\` |
+| \`writing-specialist\` | \`references/writing-specialist.md\` |
+| \`prompt-engineer\` | \`references/prompt-engineer.md\` |
+
+## Parameter Table (SSOT)
+
+### Dev track (\`fullstack-dev\` family)
+
+| role_id | track |
+| --- | --- |
+| \`fullstack-dev\` | \`primary\` |
+| \`fullstack-dev-2\` | \`parallel_secondary\` |
+
+### QC reviewer (\`qc-specialist*\` family)
+
+| role_id | reviewer_index | focus | report_suffix |
+| --- | --- | --- | --- |
+| \`qc-specialist\` | \`1\` | Architecture coherence and maintainability risk | \`qc1\` |
+| \`qc-specialist-2\` | \`2\` | Security and correctness risk | \`qc2\` |
+| \`qc-specialist-3\` | \`3\` | Performance and reliability risk | \`qc3\` |
 `
   await writeFile(join(roles, 'SKILL.md'), skill)
   const refs = [
