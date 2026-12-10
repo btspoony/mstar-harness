@@ -2076,6 +2076,28 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expect(await workflowFootprint(fixture.context)).toEqual(before);
   });
 
+  test("a malformed accepted floor fails the terminal close instead of falling back", async () => {
+    const fixture = await workflowFixture("iteration-floor-malformed", [], "iteration");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    seedDeliveryHeadRef(fixture);
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a floor
+    // that exists but carries no usable head_sha is authoritative and never falls back.
+    withRaw(fixture.context, (db) => {
+      const row = db.prepare("select state_json from execution_workflows where workflow_id = ?").get(WORKFLOW_ID) as { state_json: string };
+      const state = parsedJson(row.state_json);
+      const delivery = state.delivery as Record<string, unknown>;
+      state.delivery = { ...delivery, accepted_floor: { head_ref: DELIVERY_REF, head_sha: "0".repeat(40) } };
+      db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(JSON.stringify(state), WORKFLOW_ID);
+    });
+
+    const before = await workflowFootprint(fixture.context);
+    const refused = await refusalOf(() =>
+      workflowMutation(fixture, "op-floor-malformed-close", { kind: "lifecycle", status: "completed", reason: "done" }),
+    );
+    expect(refused.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+  });
+
   test("an iteration close refuses a target commit with a different tree", async () => {
     const fixture = await workflowFixture("iteration-squash-mismatch", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");

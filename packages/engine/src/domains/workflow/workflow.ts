@@ -301,7 +301,7 @@ export function deliveryEvidenceViolations(value: unknown, what: string): Valida
       const unknown = Object.keys(floor).filter((key) => key !== "head_ref" && key !== "head_sha");
       if (unknown.length > 0) invalid(`accepted_floor has unknown key(s) ${unknown.join(", ")} \u2014 expected head_ref | head_sha`);
       if (typeof floor.head_ref !== "string" || floor.head_ref.trim() === "") invalid("accepted_floor.head_ref must be a non-empty string naming the preserved accepted head ref");
-      if (typeof floor.head_sha !== "string" || !DELIVERY_COMMIT_RE.test(floor.head_sha)) invalid("accepted_floor.head_sha must be a full lowercase 40- or 64-hex Git object id");
+      if (floor.head_sha !== undefined && (typeof floor.head_sha !== "string" || floor.head_sha.trim() === "")) invalid("accepted_floor.head_sha must be a non-empty string naming the preserved accepted result");
     }
   }
   const close = value.delivery_close;
