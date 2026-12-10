@@ -57,7 +57,7 @@ Where a host has no custom primary-agent overlay, direct use loads the `drt` ski
 ## Consequences
 
 - Every **leaf** shell uses the one-line binding and only host-required metadata; no canonical or generated leaf shell restates Boot, role loading, host detection, Completion Report or role NEVER rules. The OpenCode `project-manager` lead overlay is the documented exception the Decision already names: it is a generated lead entry, not a leaf shell, and keeps the PM Boot.
-- Explicit shell identity overrides request-shaped inference. A dispatched seat consumes the structured `mstar roles direct --assignment <file>` result for role, preset, method and report path; file-backed QC and L2 reviews write the supplied absolute report file, while an explicit no-plan conversation-only QC returns its report in conversation with no report path.
+- Explicit shell identity overrides request-shaped inference. File-backed review and QC artifacts are owned by the direct runtime contract; shell identity does not grant lifecycle or delivery authority.
 - PM keeps the lead entry and is not routed through a leaf binding. A distinct `orche` communication entry is reserved/proposed, not shipped here, and is not routed through a leaf binding. Lifecycle, Done, merge authorization and delivery stay with the lead.
 - Canonical and generated surfaces declare every existing role id; semantic-parity checks compare role id, binding, mode and permissions without hand-edited generated copies. Host discovery is covered by isolated loader and installed-layout fixtures, not live hosts.
 - Shell bytes and full startup closure are measured and reported separately.
