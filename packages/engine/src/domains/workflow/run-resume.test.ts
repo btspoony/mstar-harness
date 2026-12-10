@@ -500,25 +500,26 @@ describe("resetResumeCheckpoint", () => {
   });
 });
 
-// The measurement fixture: a capped unit is a premature stop, and a resume reports the elapsed
-// time from the origin the checkpoint inherited instead of restarting the clock.
+// The measurement fixture: a capped unit is a premature stop, and the resumed context
+// continues the origin the resume decision returned instead of restarting the clock.
 // see skills/mstar-harness-core/references/execution-contract.md § Verification boundaries
 describe("measurement fixture \u2014 inherited origin across a resume", () => {
-  test("a resumed run measures elapsed from the checkpoint's origin and skips only the verified unit", () => {
+  test("a resumed run measures elapsed from the origin the resume returned and skips only the verified unit", () => {
     const f = fixture();
     progress(f.sddDir, "Task 1: complete (aaaaaaa..bbbbbbb, review clean, review: task-1-review.md)");
     review(f.sddDir, 1);
     settleStarted(f, recordResumeBoundary({ ...scope(f), run: RUN, phase: "started" }), "capped");
-    const read = readResumeCheckpoint(f.sddDir);
-    if (read.status !== "ok") throw new Error(`expected a recorded checkpoint, received ${read.status}`);
-    expect([read.checkpoint.runId, read.checkpoint.startedAt]).toEqual([RUN.runId, RUN.startedAt]);
+    const status = resumeRun(scope(f));
+    if (status.status !== "resume") throw new Error(`expected a resumable run, received ${status.status}`);
+    if (status.origin === null) throw new Error("expected the resume to carry the origin its checkpoint inherited");
+    expect(status.origin).toEqual(RUN);
     const context = createRunResourceContext({
-      runId: RUN.runId,
-      startedAt: RUN.startedAt,
+      runId: status.origin.runId,
+      startedAt: status.origin.startedAt,
       now: Date.parse("2026-12-10T10:30:00.000Z"),
     });
     expect(context.elapsedMs).toBe(30 * 60_000);
-    expect(resumeRun(scope(f))).toMatchObject({ status: "resume", skip: [1], next: 2, unfinished: [2, 3] });
+    expect(status).toMatchObject({ skip: [1], next: 2, unfinished: [2, 3] });
   });
 });
 

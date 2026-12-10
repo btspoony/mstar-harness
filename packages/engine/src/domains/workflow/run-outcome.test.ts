@@ -12,9 +12,12 @@ import {
   classifyRunOutcome,
   createRunResourceContext,
   isVerifiedPass,
+  observeRunBoundary,
   readRunOrigin,
   type RunLimitId,
   type RunObservation,
+  type RunResourceContext,
+  type RunSupervision,
 } from "./run-outcome.js";
 
 describe("createRunResourceContext", () => {
@@ -206,45 +209,56 @@ describe("classifyRunOutcome", () => {
   });
 });
 
-// The measurement fixture: every case drives the module with an injected clock, so a cap is
-// reproduced by arithmetic rather than elapsed real time.
+// The measurement fixture: the clock is injected and remaining capacity is its
+// arithmetic against the declared cap, so the cap stop is emitted by the boundary
+// owner from what the host measured rather than written into the classifier.
 // see skills/mstar-harness-core/references/execution-contract.md § Verification boundaries
 describe("measurement fixture \u2014 cap boundary and unmeasured host", () => {
   const STARTED_AT = "2026-12-10T10:00:00.000Z";
   const ORIGIN = Date.parse(STARTED_AT);
   const CAP_MS = 10 * 60_000;
+  const MEASURED_SOURCE = "the seat's wall clock from the shared run origin";
+  const UNMEASURED: RunSupervision = { supported: false, reason: "the process supervisor reports exitCode and signal only" };
+  const TIMED_OUT: RunSupervision = { supported: true, timeout: { observed: "the supervisor ended the child at the run wall-clock limit" } };
 
-  function cappedContext(elapsedMs: number, remaining: number) {
+  function contextAt(elapsedMs: number, measured: boolean): RunResourceContext {
     return createRunResourceContext({
       runId: "run-measured",
       startedAt: STARTED_AT,
       now: ORIGIN + elapsedMs,
-      capacity: {
-        supported: true,
-        limitId: "review-seat-expansion",
-        remaining,
-        unit: "milliseconds",
-        measurementSource: "the seat's wall clock from the shared run origin",
-      },
+      ...(measured
+        ? { capacity: { supported: true as const, limitId: "review-seat-expansion" as const, remaining: CAP_MS - elapsedMs, unit: "milliseconds" as const, measurementSource: MEASURED_SOURCE } }
+        : {}),
     });
   }
 
-  test("an injected clock reaches the cap exactly, then one millisecond past it", () => {
-    expect(cappedContext(CAP_MS, 0)).toMatchObject({ elapsedMs: CAP_MS, capacity: { supported: true, remaining: 0 } });
-    expect(cappedContext(CAP_MS + 1, -1)).toMatchObject({ elapsedMs: CAP_MS + 1, capacity: { supported: true, remaining: -1 } });
+  test("advancing the injected clock to the cap makes the boundary owner emit the stop", () => {
+    const before = classifyRunOutcome(observeRunBoundary({ context: contextAt(CAP_MS - 1, true), supervision: UNMEASURED, ended: true }));
+    expect(before.status).toBe("completed");
+    expect(before.observations.some((observation) => observation.kind === "cap")).toBe(false);
+
+    const atCap = classifyRunOutcome(observeRunBoundary({ context: contextAt(CAP_MS, true), supervision: UNMEASURED, ended: true }));
+    expect(atCap.status).toBe("capped");
+    expect(atCap.limits.map((limit) => limit.id)).toEqual(["review-seat-expansion"]);
+    expect(atCap.observations).toContainEqual(expect.objectContaining({ kind: "cap", limitId: "review-seat-expansion" }));
+
+    const pastCap = classifyRunOutcome(observeRunBoundary({ context: contextAt(CAP_MS + 1, true), supervision: UNMEASURED, ended: true }));
+    expect(pastCap.status).toBe("capped");
+    expect(contextAt(CAP_MS + 1, true).capacity).toEqual(expect.objectContaining({ remaining: -1 }));
   });
 
-  test("the same elapsed time is capped, timed out or simply completed by the observed fact alone", () => {
-    expect(cappedContext(CAP_MS, 0).elapsedMs).toBe(CAP_MS);
-    expect(classifyRunOutcome([{ kind: "cap", limitId: "review-seat-expansion", observed: "10 minutes on the shared origin" }]).status).toBe("capped");
-    expect(classifyRunOutcome([{ kind: "timeout", observed: "the supervisor's wall clock ended the child" }]).status).toBe("timed_out");
-    expect(classifyRunOutcome([{ kind: "completed" }]).status).toBe("completed");
+  test("the same elapsed time is capped, timed out or completed by what the host observed", () => {
+    const capped = classifyRunOutcome(observeRunBoundary({ context: contextAt(CAP_MS, true), supervision: UNMEASURED, ended: false }));
+    const timedOut = classifyRunOutcome(observeRunBoundary({ context: contextAt(CAP_MS, false), supervision: TIMED_OUT, ended: false }));
+    const completed = classifyRunOutcome(observeRunBoundary({ context: contextAt(CAP_MS, false), supervision: UNMEASURED, ended: true }));
+    expect([capped.status, timedOut.status, completed.status]).toEqual(["capped", "timed_out", "completed"]);
+    expect([capped, timedOut, completed].map((outcome) => outcome.observations.length)).toEqual([1, 1, 1]);
   });
 
   test("a host that measures nothing discloses it and still cannot report a pass", () => {
-    const context = createRunResourceContext({ runId: "run-unmeasured", startedAt: STARTED_AT, now: ORIGIN + CAP_MS });
+    const context = contextAt(CAP_MS, false);
     expect(context.capacity).toEqual({ supported: false, reason: "this host exposes no remaining-capacity measurement for the run" });
     expect(context.resume).toEqual({ supported: false, reason: "this host exposes no run resume handle" });
-    expect(isVerifiedPass(classifyRunOutcome([{ kind: "completed" }]))).toBe(false);
+    expect(isVerifiedPass(classifyRunOutcome(observeRunBoundary({ context, supervision: UNMEASURED, ended: true })))).toBe(false);
   });
 });

@@ -19,7 +19,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statS
 import { isAbsolute, join } from "node:path";
 import { readJson, writeJson } from "../../kernel/core.js";
 import { isNonEmptyString, isPlainObject } from "../../kernel/coordination-primitives.js";
-import type { RunOutcomeStatus } from "./run-outcome.js";
+import type { RunOrigin, RunOutcomeStatus } from "./run-outcome.js";
 import { SddScriptError, planTaskNumbers, readProgressCompletions } from "./sdd.js";
 
 /** The checkpoint file name under `{SDD_DIR}`; one checkpoint per plan. */
@@ -118,10 +118,15 @@ export type ResumeBlockCode = Extract<
   "resume.corrupt" | "resume.ambiguous-operation" | "resume.plan-mismatch"
 >;
 
-/** What a resume would do: skip only the verified units, then name the first unfinished one. */
+/**
+ * What a resume would do: skip only the verified units, then name the first
+ * unfinished one. A resumable run carries the origin its checkpoint inherited,
+ * so the resumed context continues the same clock (null for a standalone
+ * launch the checkpoint recorded without one).
+ */
 export type ResumeStatus =
   | { status: "complete"; skip: number[]; next: null; unfinished: number[]; evidence: string[]; checkpointFile: string }
-  | { status: "resume"; skip: number[]; next: number; unfinished: number[]; evidence: string[]; checkpointFile: string }
+  | { status: "resume"; skip: number[]; next: number; unfinished: number[]; evidence: string[]; checkpointFile: string; origin: RunOrigin | null }
   | {
       status: "unsupported";
       reason: string;
@@ -579,5 +584,9 @@ export function resumeRun(input: {
       checkpointFile,
     };
   }
-  return { status: "resume", skip, next: derived.gaps[0]!.task, unfinished, evidence, checkpointFile };
+  const origin: RunOrigin | null =
+    read.checkpoint.runId === null || read.checkpoint.startedAt === null
+      ? null
+      : { runId: read.checkpoint.runId, startedAt: read.checkpoint.startedAt };
+  return { status: "resume", skip, next: derived.gaps[0]!.task, unfinished, evidence, checkpointFile, origin };
 }

@@ -325,6 +325,32 @@ const STATUS_BY_KIND: Record<RunObservation["kind"], RunOutcomeStatus> = {
 };
 
 /**
+ * The stops the host's own boundary observed when the unit ended: a measured
+ * remaining capacity at or below zero is the cap, the supervisor's report is
+ * the timeout, and a child that ended with neither completed. A measurement
+ * the host did not take emits nothing; nothing is inferred from elapsed time.
+ * see docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4
+ */
+export function observeRunBoundary(input: {
+  context: RunResourceContext;
+  supervision: RunSupervision;
+  ended: boolean;
+}): RunObservation[] {
+  const observations: RunObservation[] = [];
+  const { capacity } = input.context;
+  if (capacity.supported && capacity.remaining <= 0) {
+    observations.push({
+      kind: "cap",
+      limitId: capacity.limitId,
+      observed: `${capacity.remaining} ${capacity.unit} remaining for ${capacity.limitId} \u2014 ${capacity.measurementSource}`,
+    });
+  }
+  if (input.supervision.supported) observations.push({ kind: "timeout", observed: input.supervision.timeout.observed });
+  if (input.ended) observations.push({ kind: "completed" });
+  return observations;
+}
+
+/**
  * Classify the facts observed at the end of a run. Every fact is retained; the
  * status is the highest-precedence one, so completion never hides a cap, a
  * timeout or a failed check. A timeout keeps the limit it names, or the host

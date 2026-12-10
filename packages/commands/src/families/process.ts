@@ -4,8 +4,8 @@ import path from "node:path";
 import { resolveProcessHarnessDir, readMainWorktree } from "@mstar-harness/engine/kernel";
 import type { WorkflowSnapshot } from "@mstar-harness/engine/kernel";
 import { pickReviewBranchName, preflightChangeset } from "@mstar-harness/engine/review-qc";
-import { RUN_ORIGIN_ENV, SddScriptError, checkSddAction, classifyRunOutcome, createRunResourceContext, isTerminalSnapshot, readRunOrigin, resolveSddExecutionContext, readExecutionCleanupState, planWorktreeCleanup, shellQuote } from "@mstar-harness/engine/workflow";
-import type { CleanupDecision, CleanupFacts, CleanupOperationClaims, CleanupTarget, RunObservation, RunOrigin, RunSupervision, SddExecutionContext } from "@mstar-harness/engine/workflow";
+import { RUN_ORIGIN_ENV, SddScriptError, checkSddAction, classifyRunOutcome, createRunResourceContext, isTerminalSnapshot, observeRunBoundary, readRunOrigin, resolveSddExecutionContext, readExecutionCleanupState, planWorktreeCleanup, shellQuote } from "@mstar-harness/engine/workflow";
+import type { CleanupDecision, CleanupFacts, CleanupOperationClaims, CleanupTarget, RunOrigin, RunSupervision, SddExecutionContext } from "@mstar-harness/engine/workflow";
 import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
@@ -104,10 +104,14 @@ function definitions(): readonly CommandDefinition[] {
         const origin = inheritedRunOrigin(process.env);
         const child = await invocation.effects.spawn({ argv: input.argv, cwd: context.featureCwd, env: { ...(process.env as Record<string, string>), [RUN_ORIGIN_ENV]: JSON.stringify(origin) }, signal: invocation.signal });
         // see packages/engine/src/domains/workflow/run-outcome.ts (RUN_ORIGIN_ENV) — the child inherits this ONE origin and the lead reads the same start off the result, so their elapsed times share an origin.
-        // see packages/engine/src/domains/workflow/run-outcome.ts (RunObservation) — only the supervisor's own timeout fact is a timeout; a signal is the observed signal a crash or a cancellation also produces. A cancelled invocation stays an interruption even when its child handles the cancellation and exits 0.
+        // see packages/engine/src/domains/workflow/run-outcome.ts (RunObservation) \u2014 a cancellation stays the observed interruption even when its child handles the cancellation and exits 0, so it is never completed.
         const cancelled = invocation.signal.aborted;
-        const observations: RunObservation[] = [];
-        if (child.timeout !== undefined) observations.push({ kind: "timeout", observed: child.timeout.observed });
+        const supervision: RunSupervision = child.timeout === undefined
+          ? { supported: false, reason: "the process supervisor reports exitCode and signal only; it supplies no cap or wall-clock timeout fact, so an observed signal is reported as an interruption and never as a timeout" }
+          : { supported: true, timeout: child.timeout };
+        const runContext = createRunResourceContext({ runId: origin.runId, startedAt: origin.startedAt, now: Date.now() });
+        // see packages/engine/src/domains/workflow/run-outcome.ts (observeRunBoundary) \u2014 the supervisor's timeout and a measured cap come from the boundary that observed them, not from this call site.
+        const observations = observeRunBoundary({ context: runContext, supervision, ended: !cancelled && child.signal === null && child.exitCode !== null });
         if (cancelled) observations.push({
           kind: "interrupted",
           observed: child.signal !== null
@@ -117,11 +121,7 @@ function definitions(): readonly CommandDefinition[] {
               : "the caller cancelled the invocation before the child reported its status",
         });
         else if (child.signal !== null) observations.push({ kind: "interrupted", observed: `${child.signal} terminated the child` });
-        else if (child.exitCode !== null) observations.push({ kind: "completed" });
-        const supervision: RunSupervision = child.timeout === undefined
-          ? { supported: false, reason: "the process supervisor reports exitCode and signal only; it supplies no cap or wall-clock timeout fact, so an observed signal is reported as an interruption and never as a timeout" }
-          : { supported: true, timeout: child.timeout };
-        const run = { context: createRunResourceContext({ runId: origin.runId, startedAt: origin.startedAt, now: Date.now() }), supervision, ...(observations.length === 0 ? {} : { outcome: classifyRunOutcome(observations) }) };
+        const run = { context: runContext, supervision, ...(observations.length === 0 ? {} : { outcome: classifyRunOutcome(observations) }) };
         // see packages/engine/src/domains/workflow/run-outcome.ts (RunOutcomeStatus) — a cancellation must not settle at 0: keep a non-zero child status (the forwarded SIGTERM case settles at 128+15) and map a clean exit to 1.
         if (cancelled) return { version: 1, command: "sdd.exec", status: "error", code: "command.cancelled", exitCode: child.exitCode === 0 || child.exitCode === null ? 1 : child.exitCode, message: child.exitCode === null ? "child cancelled" : `child cancelled after exiting with status ${child.exitCode}`, details: { stdout: child.stdout, stderr: child.stderr, signal: child.signal, exitCode: child.exitCode, run } };
         if (child.exitCode === 0) return ok("sdd.exec", { stdout: child.stdout, stderr: child.stderr, signal: child.signal, run });
