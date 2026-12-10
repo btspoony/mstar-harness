@@ -14,4 +14,4 @@ A direct `/amazing-pr-review` session is one read-only `code-reviewer` seat: it 
 
 A request needing independent seats (default/deep synthesis, a verdict independent of this session) or posting stops and names the lead/main-agent route (`/iteration-start` or `pm`); do not claim the tier verdict. Lead tier behavior and the posted review deliverable above are unchanged when the command’s main agent runs the pipeline.
 
-Lead report: verdict + findings + posted review URL, `tier:` with any degradation `- notes:`, and the archived report/evidence under `{REVIEW_DIR}/<date>-pr<N>/`. Direct report: findings + single-seat verdict evidence + the archived report path, never a posted URL.
+Lead report: verdict + findings + posted review URL, `tier:` with any degradation `- notes:`, and the archived report/evidence under `{REVIEW_DIR}/<date>-pr<N>/`. Direct report: findings + single-seat verdict evidence + the archived report path, never a posted URL — its own minimal frontmatter (`type: direct-pr-review`, `generated_at`, `head`, `base`) and archival rules → `references/pr-review.md` § Local report archive.

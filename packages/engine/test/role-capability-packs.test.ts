@@ -107,7 +107,7 @@ function declaredFixture(): CapabilityDeclaration[] {
       role_id: "code-reviewer",
       load_class: "task-selected",
       target: "fixture-skill",
-      trigger: "review",
+      trigger: "review-audit",
       delegation: "forbidden",
     },
     {
@@ -115,7 +115,7 @@ function declaredFixture(): CapabilityDeclaration[] {
       load_class: "task-selected",
       target: "fixture-skill",
       chapter: "Evidence keep/delete rule",
-      trigger: "review-chapter",
+      trigger: "audit-mode",
       delegation: "forbidden",
     },
     { role_id: "frontend-dev", load_class: "identity-owned", target: "references/other.md", delegation: "forbidden" },
@@ -524,6 +524,31 @@ describe("declaration schema", () => {
     expect(refusalCodes(duplicated)).toContain("roles.capability.duplicate");
   });
 
+  test("an undocumented trigger refuses in declarations and in selection while the canonical table stays clean", () => {
+    const typo = validateCapabilityDeclarations([
+      { ...base, load_class: "task-selected", target: "mstar-fixture", trigger: "repo-writ" },
+    ]);
+    expect(refusalCodes(typo)).toContain("roles.capability.trigger.unknown");
+    expect(typo.violations.find((v) => v.code === "roles.capability.trigger.unknown")?.fix).toContain(
+      "review-audit",
+    );
+
+    const supplied = selectCapabilityClosure("code-reviewer", { triggers: ["diff-review"] });
+    expect(supplied.ok).toBe(false);
+    if (!supplied.ok) expect(supplied.refusal.code).toBe("roles.capability.trigger.unknown");
+
+    const documented = selectCapabilityClosure("code-reviewer", { triggers: ["ui"] });
+    expect(documented.ok).toBe(true);
+    if (!documented.ok) return;
+    expect(documented.closure.map((row) => row.target)).toContain("references/code-reviewer.md");
+
+    const canonical = validateCapabilityDeclarations(ROLE_CAPABILITY_DECLARATIONS, {
+      rolesDir: ROLES_DIR,
+      skillsRoot: SKILLS_ROOT,
+    });
+    expect(refusalCodes(canonical)).toEqual([]);
+  });
+
   test("an invalid delegation policy fails closed", () => {
     const result = validateCapabilityDeclarations([
       { ...base, delegation: "allowed" as CapabilityDeclaration["delegation"] },
@@ -539,7 +564,7 @@ describe("declaration schema", () => {
           load_class: "task-selected",
           target: "fixture-skill",
           chapter,
-          trigger: "review",
+          trigger: "review-audit",
         } as unknown as CapabilityDeclaration;
         const rootless = validateCapabilityDeclarations([declaration]);
         expect(refusalCodes(rootless)).toContain("roles.capability.chapter.type");
@@ -556,7 +581,7 @@ describe("declaration schema", () => {
             load_class: "task-selected",
             target: "fixture-skill",
             chapter: "Evidence keep/delete rule",
-            trigger: "review",
+            trigger: "review-audit",
           },
         ],
         { rolesDir, skillsRoot },
@@ -584,7 +609,7 @@ describe("declaration schema", () => {
       load_class: "task-selected",
       target: "fixture-skill",
       chapter: { toString: null },
-      trigger: "review",
+      trigger: "review-audit",
     } as unknown as CapabilityDeclaration;
     let result: GateResult | undefined;
     expect(() => {
@@ -598,7 +623,7 @@ describe("declaration schema", () => {
     withFixture(({ rolesDir, skillsRoot }) => {
       const options = { rolesDir, skillsRoot };
       const unknownTarget = validateCapabilityDeclarations(
-        [{ ...base, load_class: "task-selected", target: "missing-skill", trigger: "review" }],
+        [{ ...base, load_class: "task-selected", target: "missing-skill", trigger: "review-audit" }],
         options,
       );
       expect(refusalCodes(unknownTarget)).toContain("roles.capability.target.unknown");
@@ -610,7 +635,7 @@ describe("declaration schema", () => {
             load_class: "task-selected",
             target: "fixture-skill",
             chapter: "Evidence keep/delete rule",
-            trigger: "review",
+            trigger: "review-audit",
           },
         ],
         options,
@@ -624,7 +649,7 @@ describe("declaration schema", () => {
             load_class: "task-selected",
             target: "fixture-skill",
             chapter: "Retired chapter",
-            trigger: "review",
+            trigger: "review-audit",
           },
         ],
         options,
@@ -639,7 +664,7 @@ describe("declaration schema", () => {
       load_class: "task-selected",
       target: "nonexistent-skill",
       chapter: "missing",
-      trigger: "review",
+      trigger: "review-audit",
     };
     const rootless = validateCapabilityDeclarations([unverifiable]);
     expect(rootless.ok).toBe(false);
@@ -761,7 +786,7 @@ describe("resolveRoleBinding", () => {
 
 describe("selectCapabilityClosure", () => {
   test("identity-owned targets always load and triggered task capabilities load under standard", () => {
-    const result = selectCapabilityClosure("code-reviewer", { triggers: ["diff-review"] }, "standard");
+    const result = selectCapabilityClosure("code-reviewer", { triggers: ["review-audit"] }, "standard");
     if (!result.ok) throw new Error(result.refusal.message);
     const targets = result.closure.map((row) => row.target);
     expect(targets).toContain("references/code-reviewer.md");
@@ -775,18 +800,18 @@ describe("selectCapabilityClosure", () => {
         role_id: "code-reviewer",
         load_class: "task-selected",
         target: "fixture-skill",
-        trigger: "diff-review",
+        trigger: "repo-write",
       },
     ];
-    const standard = selectCapabilityClosure("code-reviewer", { triggers: ["diff-review"] }, "standard", declarations);
-    const none = selectCapabilityClosure("code-reviewer", { triggers: ["diff-review"] }, "none", declarations);
+    const standard = selectCapabilityClosure("code-reviewer", { triggers: ["repo-write"] }, "standard", declarations);
+    const none = selectCapabilityClosure("code-reviewer", { triggers: ["repo-write"] }, "none", declarations);
     if (!standard.ok || !none.ok) throw new Error("selection refused");
     expect(none.closure.length).toBeLessThan(standard.closure.length);
     expect(none.closure.every((row) => row.load_class === "identity-owned")).toBe(true);
 
-    const unrelated = selectCapabilityClosure("code-reviewer", { triggers: ["unrelated"] }, "standard", declarations);
-    if (!unrelated.ok) throw new Error("selection refused");
-    expect(unrelated.closure.map((row) => row.target)).toEqual([CODE_REVIEWER_REFERENCE]);
+    const undeclared = selectCapabilityClosure("code-reviewer", { triggers: ["ui"] }, "standard", declarations);
+    if (!undeclared.ok) throw new Error("selection refused");
+    expect(undeclared.closure.map((row) => row.target)).toEqual([CODE_REVIEWER_REFERENCE]);
   });
 
   test("escalation-only targets are handoff hints, never loaded", () => {
@@ -820,7 +845,7 @@ describe("selectCapabilityClosure", () => {
     expect(empty.refusal.fix).toContain(CODE_REVIEWER_REFERENCE);
 
     const taskOnly = selectCapabilityClosure("code-reviewer", {}, "standard", [
-      { role_id: "code-reviewer", load_class: "task-selected", target: "fixture-skill", trigger: "review" },
+      { role_id: "code-reviewer", load_class: "task-selected", target: "fixture-skill", trigger: "review-audit" },
     ]);
     expect(taskOnly.ok).toBe(false);
     if (taskOnly.ok) return;
@@ -976,7 +1001,7 @@ describe("runBoundedUnit", () => {
       const result = runBoundedUnit(
         "code-reviewer",
         [identityEntry, fullSkillEntry, chapterEntry],
-        { mode: "verification", taskFacts: { triggers: ["review", "review-chapter"] }, presetDecision: "standard" },
+        { mode: "verification", taskFacts: { triggers: ["review-audit", "audit-mode"] }, presetDecision: "standard" },
         { rolesDir, skillsRoot, declarations: declaredFixture() },
       );
       expect(result.ok).toBe(true);
@@ -1072,7 +1097,7 @@ describe("runBoundedUnit", () => {
     const result = runBoundedUnit(
       "code-reviewer",
       [identityEntry, chapterEntry],
-      { mode: "verification", taskFacts: { triggers: ["review-chapter"] }, presetDecision: "standard" },
+      { mode: "verification", taskFacts: { triggers: ["audit-mode"] }, presetDecision: "standard" },
       { declarations: declaredFixture() },
     );
     expect(result.ok).toBe(false);
@@ -1093,11 +1118,11 @@ describe("runBoundedUnit", () => {
           closure: [identityEntry, fullSkillEntry],
         },
         {
-          request: { mode: "writable", taskFacts: { triggers: ["review"] }, presetDecision: "none" },
+          request: { mode: "writable", taskFacts: { triggers: ["review-audit"] }, presetDecision: "none" },
           closure: [identityEntry, fullSkillEntry],
         },
         {
-          request: { mode: "writable", taskFacts: { triggers: ["unrelated"] }, presetDecision: "standard" },
+          request: { mode: "writable", taskFacts: { triggers: ["ui"] }, presetDecision: "standard" },
           closure: [identityEntry, fullSkillEntry],
         },
       ];
@@ -1111,7 +1136,7 @@ describe("runBoundedUnit", () => {
       const omitted = runBoundedUnit(
         "code-reviewer",
         [identityEntry],
-        { mode: "writable", taskFacts: { triggers: ["review"] }, presetDecision: "standard" },
+        { mode: "writable", taskFacts: { triggers: ["review-audit"] }, presetDecision: "standard" },
         options,
       );
       expect(omitted.ok).toBe(false);
@@ -1121,7 +1146,7 @@ describe("runBoundedUnit", () => {
       const permitted = runBoundedUnit(
         "code-reviewer",
         [identityEntry, fullSkillEntry],
-        { mode: "writable", taskFacts: { triggers: ["review"] }, presetDecision: "standard" },
+        { mode: "writable", taskFacts: { triggers: ["review-audit"] }, presetDecision: "standard" },
         options,
       );
       expect(permitted.ok).toBe(true);
@@ -1133,7 +1158,7 @@ describe("runBoundedUnit", () => {
       const options = { rolesDir, skillsRoot, declarations: declaredFixture() };
       const request = {
         mode: "verification" as const,
-        taskFacts: { triggers: ["review", "review-chapter"] },
+        taskFacts: { triggers: ["review-audit", "audit-mode"] },
         presetDecision: "standard" as const,
       };
       const selected = selectCapabilityClosure(
