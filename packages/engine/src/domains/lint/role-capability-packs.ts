@@ -221,7 +221,7 @@ export function resolveDirectRequest(
   const triggers = new Set<string>(explicitTriggers);
   const kindRoles = new Set<string>();
   for (const kind of requestKinds) {
-    const entry = DIRECT_REQUEST_KINDS[kind];
+    const entry = Object.hasOwn(DIRECT_REQUEST_KINDS, kind) ? DIRECT_REQUEST_KINDS[kind] : undefined;
     if (entry === undefined) {
       return refuse(
         "roles.direct.requestKind.unknown",
@@ -232,7 +232,7 @@ export function resolveDirectRequest(
     kindRoles.add(entry.roleId);
     for (const trigger of entry.triggers) triggers.add(trigger);
   }
-  const unknownTrigger = [...triggers].find((trigger) => CAPABILITY_TRIGGER_FACTS[trigger] === undefined);
+  const unknownTrigger = [...triggers].find((trigger) => !Object.hasOwn(CAPABILITY_TRIGGER_FACTS, trigger));
   if (unknownTrigger !== undefined) {
     return refuse(
       "roles.direct.trigger.unknown",
@@ -630,6 +630,16 @@ function structuralViolations(declarations: readonly CapabilityDeclaration[]): V
         ),
       );
     }
+    if (row.chapter !== undefined && typeof row.chapter !== "string") {
+      violations.push(
+        violation(
+          "medium",
+          "roles.capability.chapter.type",
+          `declaration for "${row.role_id}" has a non-string chapter "${String(row.chapter)}"`,
+          "name the chapter heading as a string, or drop the chapter selector",
+        ),
+      );
+    }
     if (row.load_class === "task-selected" && row.trigger === undefined) {
       violations.push(
         violation(
@@ -735,7 +745,7 @@ function corpusViolations(
       );
       continue;
     }
-    if (row.chapter === undefined) continue;
+    if (typeof row.chapter !== "string") continue;
     let text: string;
     try {
       text = readFileSync(file, "utf8");
@@ -1115,11 +1125,20 @@ export function runBoundedUnit(
       "call selectCapabilityClosure with the request's taskFacts and presetDecision and pass its closure unchanged",
     );
   }
+  const expectedKeys = selection.closure.map(selectionKey);
+  const suppliedKeys = closure.map(selectionKey);
+  if (expectedKeys.length !== suppliedKeys.length || expectedKeys.some((key, index) => key !== suppliedKeys[index])) {
+    return refuse(
+      "roles.direct.closure.order",
+      `closure for "${roleId}" is not the canonical selection order or contains duplicates`,
+      "pass selection.closure unchanged, in order and without duplicate entries",
+    );
+  }
   return {
     ok: true,
     exit: {
       mode: request.mode,
-      closure: closure.map(({ role_id, load_class, target, chapter }) => ({
+      closure: selection.closure.map(({ role_id, load_class, target, chapter }) => ({
         role_id,
         load_class,
         target,

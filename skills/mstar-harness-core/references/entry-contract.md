@@ -13,7 +13,7 @@ Follow the lead Boot chain below, the direct protocol for a direct entry, or the
 | `lead` | `project-manager` owns orchestration: state machine, QC, PM Acceptance, delivery chain, Done | `pm` skill, `/iteration-start`, `/iteration-drive`, `/iteration-loop` |
 | `direct` | no orchestrator — one View completes one bounded unit and ends | `drt` skill and the direct commands in the inventory below |
 
-Direct sub-kinds and their authority: **`direct · read-only`** writes no tracked file and no store/state row, so the report is the deliverable; **`direct · writable`** writes tracked files only inside the declared scope, publishing the AC list before the first edit and an `AC | Evidence | Result` table at the end; **`direct · verification`** runs only explicitly authorized environment checks and delivers their evidence report; **`direct · coordination`** relays bounded messages between agent sessions only — no tracked write, no lifecycle or store row, one seat with no View — and delivers its communication report.
+Direct sub-kinds and their authority: **`direct · read-only`** writes no tracked file and no store/state row, so the report is the deliverable; **`direct · writable`** writes tracked files only inside the declared scope, publishing the AC list before the first edit and an `AC | Evidence | Result` table at the end; **`direct · verification`** runs only explicitly authorized environment checks and delivers their evidence report. A fourth sub-kind, **`direct · coordination`** (relay bounded messages between agent sessions only), is proposed for the `orche` pack in `docs/adr/proposed/architecture/2026-12-09-orche-communication-entry.md`; it is not shipped, so no entry declares it.
 
 A direct entry dispatches no second role seat: when the request needs multi-plan or iteration work, the delivery chain, merge authorization, or independent multi-seat review, the session stops and names the lead entry to use instead.
 
@@ -21,8 +21,8 @@ A direct entry dispatches no second role seat: when the request needs multi-plan
 
 | Field | Meaning |
 |-------|---------|
-| `Mode` | `lead` \| `direct · read-only` \| `direct · writable` \| `direct · verification` \| `direct · coordination` |
-| `View` | The session perspective (role id); `none` for `direct · coordination`, whose one seat routes no role |
+| `Mode` | `lead` \| `direct · read-only` \| `direct · writable` \| `direct · verification` (`direct · coordination` is reserved for the proposed `orche` pack) |
+| `View` | The session perspective (role id); `none` only for the proposed `direct · coordination` sub-kind, which routes no role |
 | `Boot` | The canonical ordered chain below, or the declared standalone task-pack boot for a registered standalone entry; every other field is read in that order |
 | `Authority` | What the unit may do: full lifecycle (lead) / tracked writes inside scope / authorized environment checks only |
 | `Exit` | Lifecycle completion for `lead`; a report, an AC evidence report, or a verification report for `direct` |
@@ -38,7 +38,7 @@ Every entry declares these fields once — skill-form `## Entry` block or comman
 
 A registered standalone direct entry — `/amazing-wish` is the first — declares its own bounded boot instead: the entry file → the owning method skill's task card, and nothing else for a normal unit. The Closure line names that skill as `skill=<name>` and every other Closure path is relative to that skill root, so the entry resolves its card without a repository layout.
 
-`orche`, the only registered coordination pack, adds one startup asset beyond that pair: the single host communication page its card's host signal selects, so it gets a channel before it can address anyone. That page is the pack's own asset under its skill root, not the `mstar-host` reference, and it carries no lifecycle, role, preset or project context into the unit. It never preloads `mstar-harness-core`, this reference, `mstar-roles`, the View reference or the host reference; a unit that needs lifecycle, authorization, role, preset or host semantics is an escalation — it stops and hands off to the lead entry, and the pack never widens its own boot. Only entries marked standalone in § Entry inventory may declare it, and it never changes Mode, View, Authority or Exit: the task card carries the View identity as metadata, and the entry keeps its exit artifact, escalation and authority. `mstar-harness-core` stays the conflict authority whenever it is loaded.
+`orche` (`/orche`) is a **proposed** coordination pack, not shipped or registered: its decision record is `docs/adr/proposed/architecture/2026-12-09-orche-communication-entry.md`, and no `skills/orche` root or `commands/orche.md` exists. Once accepted, it would add one startup asset beyond that pair: the single host communication page its card's host signal selects, so it gets a channel before it can address anyone. That page is the pack's own asset under its skill root, not the `mstar-host` reference, and it carries no lifecycle, role, preset or project context into the unit. It never preloads `mstar-harness-core`, this reference, `mstar-roles`, the View reference or the host reference; a unit that needs lifecycle, authorization, role, preset or host semantics is an escalation — it stops and hands off to the lead entry, and the pack never widens its own boot. Only entries marked standalone in § Entry inventory may declare it, and it never changes Mode, View, Authority or Exit: the task card carries the View identity as metadata, and the entry keeps its exit artifact, escalation and authority. `mstar-harness-core` stays the conflict authority whenever it is loaded.
 
 ## Naming rule
 
@@ -55,7 +55,6 @@ A registered standalone direct entry — `/amazing-wish` is the first — declar
 | `/amazing-test-audit` | `direct · read-only` | `code-reviewer` |
 | `/amazing-pr-review` | `direct · read-only` | `code-reviewer` |
 | `/amazing-wish` (standalone task pack) | `direct · read-only` | `product-manager` |
-| `orche` skill, `/orche` (standalone task pack) | `direct · coordination` | `none` |
 | `/amazing-e2e-check` | `direct · verification` | `ops-engineer` |
 | `/codebase-comment-cleanup` | `direct · writable` | `fullstack-dev` |
 | `/codebase-arch-governance` | `direct · writable` | `fullstack-dev` |

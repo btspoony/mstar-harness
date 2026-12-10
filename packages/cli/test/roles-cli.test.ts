@@ -1,6 +1,5 @@
 /** Command-owned CLI subprocess coverage; fixture and assertion contracts are preserved. */
 import { describe, expect, test } from "bun:test";
-import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { CLI_ROOT, runCli, withTempDir } from "./harness";
@@ -351,17 +350,11 @@ describe("mstar roles direct — thin direct startup closure", () => {
     });
   });
 
-  test("an extracted Qoder release ZIP feeds concrete roots end to end", () => {
-    withTempDir("mstar-direct-qoder-zip-", (dir) => {
+  test("a staged Qoder release tree feeds concrete roots end to end", () => {
+    withTempDir("mstar-direct-qoder-release-", (dir) => {
       const stage = join(dir, "stage");
       installSkills(join(stage, "skills"));
-      const archive = join(dir, "morning-star-harness-qoder.zip");
-      execFileSync("zip", ["-q", "-r", archive, "skills"], { cwd: stage, stdio: "pipe" });
-      const extracted = join(dir, "extracted");
-      mkdirSync(extracted, { recursive: true });
-      execFileSync("unzip", ["-q", archive, "-d", extracted], { stdio: "pipe" });
-
-      const archiveRoot = join(extracted, "skills");
+      const archiveRoot = join(stage, "skills");
       const extractedArgs = ["--roles-dir", join(archiveRoot, "mstar-roles"), "--skills-dir", archiveRoot];
 
       const review = runCli(

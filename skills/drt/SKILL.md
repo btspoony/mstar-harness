@@ -27,7 +27,7 @@ Request kinds: `ui`→`frontend-dev`+`ui`; `implementation`→`fullstack-dev`+`r
 
 ## Standalone packs
 
-A registered standalone task pack — `/amazing-wish`, `orche` / `/orche` — boots its own task card and host page, never this role loader; a unit that needs lifecycle, role, preset or host semantics stops and hands off.
+A registered standalone task pack — `/amazing-wish` — boots its own task card only, never this role loader. The `orche` / `/orche` pack is proposed, not shipped or registered (`docs/adr/proposed/architecture/2026-12-09-orche-communication-entry.md`); do not boot it. A unit that needs lifecycle, role, preset or host semantics stops and hands off.
 
 ## Evidence
 
