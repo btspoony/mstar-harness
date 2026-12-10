@@ -78,9 +78,9 @@ Write the Assignment-provided path under **`{SDD_DIR}/review/{report_suffix}.md`
 
 When Assignment includes **`QC re-review: targeted`**:
 
-- Edit the **same** bundle `{report_suffix}.md` — add **`## Revalidation`**, update frontmatter verdict/`generated_at`.
+- Edit the **same active-wave** report — `{report_suffix}.md`, or `{report_suffix}-rev2.md` after a full tri wave — add **`## Revalidation`**, update frontmatter verdict/`generated_at`.
 - **Refresh the current state in place**: `## Summary` and the `## Findings` sections must describe the state AFTER the fix delta (a closed finding leaves its section, counts drop), so the report carries exactly ONE tally. `## Revalidation` records the process — what was re-checked, findings closed/kept per ID — and never holds a second count. Leaving the original `## Summary` counts in place while the verdict moves to `Approve` makes the report contradict itself.
-- Do **not** create `qcN-rev2.md` on this path.
+- Do **not** start a new wave on this path; only a full tri re-review does.
 - Full tri re-review → new basenames per `mstar-artifacts/references/plan-files-and-reports.md`.
 
 ## QC Report Frontmatter (Required)

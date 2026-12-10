@@ -18,10 +18,10 @@ Read `mstar-harness-core` first on `lead`/`standard` startup; a `direct` unit ta
 
 ## 分派时机（与 plan / batch 对齐）
 
-- **`Execution mode: sdd`**：全部 task 完成后对**集成交付物** review **一次**。默认**单席** `qc-specialist` → `qc1.md`；具名 risk 追加其 lens 席位（映射见 **`mstar-roles`** § QC reviewer），具名 handoff 或 protected control 另选 task-level review（未选中则选择结果为 `taskReview: none`，无 L2 报告）；tri 仅作显式 override（`--tri "<owner>: <reason>"` → `qc1.md`…`qc3.md`）。**每种选择都写** `{SDD_DIR}/review/qc-consolidated.md` 并回写主 plan durable summary。
+- **`Execution mode: sdd`**：全部 task 完成后对**集成交付物** review **一次**。默认**单席** `qc-specialist` → `qc1.md`；具名 risk 追加其 lens 席位（映射见 **`mstar-roles`** § QC reviewer），具名 handoff 或 protected control 另选 task-level review（未选中则选择结果为 `taskReview: none`，无 L2 报告）；tri 仅作显式 override（`--tri "<owner>: <reason>"` → `qc1.md`…`qc3.md`）。**每种选择都写** `{SDD_DIR}/review/` 下该波次的 consolidated 决策并回写主 plan durable summary。
 - **`Execution mode: inline`**：单席 `qc-specialist`（**N=1**）→ `{SDD_DIR}/review/qc.md` + `qc-consolidated.md`，或按 hotfix 路由跳过；`QC report path` 由 Assignment 具名指定（`N/A` 仅限显式 conversation-only review），coordinator 不得转录会话内容代写。
-- **After `Request Changes` (default)**：**Targeted re-review** — 只派 raised blocking findings 的席位；各席原位更新同一 `qcN.md`（`## Revalidation`），**不**建 `qcN-rev2.md`。命名 → **`mstar-artifacts/references/plan-files-and-reports.md`** § QC 触发时机。
-- **Tri re-review**：仅当三席都有受影响 findings；`QC re-review: full tri-review` 只表示席位数，不扩大范围，且用新波次文件名（`qcN-rev2.md`、`qc-consolidated-rev2.md`）保留首波——targeted re-review 才在原 `qcN.md` 原位更新。
+- **After `Request Changes` (default)**：**Targeted re-review** — 只派 raised blocking findings 的席位；各席原位更新**当前波次**的同一份报告（`## Revalidation`；首波 `qcN.md`，full tri 新波次后为对应 `qcN-rev2.md`），targeted **不另开波次**。命名 → **`mstar-artifacts/references/plan-files-and-reports.md`** § QC 触发时机。
+- **Tri re-review**：仅当三席都有受影响 findings；`QC re-review: full tri-review` 只表示席位数，不扩大范围，且用新波次文件名（`qcN-rev2.md`、`qc-consolidated-rev2.md`）保留首波——targeted re-review 只在**当前波次**的报告原位更新。
 
 > **On dsh:** the selected QC seats are read-only and settle in one round, so they run as fresh-context delegated children on that host's read-only fan-out channel; when the Assignment gives seats a report file (`QC report path`), the host routes them through a writable channel instead — channel mechanics, seat budget, and wake discipline are owned by `mstar-host` → `mstar-host/references/host-quirks.md` § `dsh` (with `workflow` unmounted, the one-`subagent`-per-seat fallback is unchanged).
 
@@ -53,7 +53,7 @@ Tri override 的 **initial wave**：三个角色 ID 须为 `qc-specialist`、`qc
 
 ## PM consolidated 门禁（摘要）
 
-Leaf reviewers apply verdict per **`mstar-roles/references/qc-specialist/report-template.md`**. PM **`{SDD_DIR}/review/qc-consolidated.md`** synthesizes the selected seats' reports into one gate decision for implement fix waves and PM Acceptance gate, then records the durable summary in the main plan / store.db-backed plan row through public plan verbs. The consolidated decision also discloses the open-findings situation — the issue list + each severity + tracking location (`N/A — none open` when none) — per the **`Findings cleanup`** duties (`mstar-artifacts`「Findings cleanup modes」); capture itself follows **`mstar-project-governance`「Issue capture」**. Findings are advisory until that triage: seat findings are evidence, PM decides accept / reject / defer, and a candidate the default bar excludes (`references/review-responsibility-boundaries.md` § Default finding bar) is rejected without a fix wave.
+Leaf reviewers apply verdict per **`mstar-roles/references/qc-specialist/report-template.md`**. PM **`{SDD_DIR}/review/qc-consolidated.md`** (the active wave's consolidated file) synthesizes the selected seats' reports into one gate decision for implement fix waves and PM Acceptance gate, then records the durable summary in the main plan / store.db-backed plan row through public plan verbs. The consolidated decision also discloses the open-findings situation — the issue list + each severity + tracking location (`N/A — none open` when none) — per the **`Findings cleanup`** duties (`mstar-artifacts`「Findings cleanup modes」); capture itself follows **`mstar-project-governance`「Issue capture」**. Findings are advisory until that triage: seat findings are evidence, PM decides accept / reject / defer, and a candidate the default bar excludes (`references/review-responsibility-boundaries.md` § Default finding bar) is rejected without a fix wave.
 
 ### 覆盖语义（未提及 = 未审查）
 
@@ -77,7 +77,7 @@ Leaf reviewers apply verdict per **`mstar-roles/references/qc-specialist/report-
 
 ## Workflow
 
-QC 编排主链：plan 全部 task 完成后 → PM 按 `mstar review seats` 的选择定座次（默认单席；具名 risk 追加 lens 席位；tri 为显式 override）→ 同一条消息发满所选席位（含 branch review-package + `{SDD_DIR}/review/qcN.md` report paths）→ 席位按 `mstar-roles/references/qc-specialist/report-template.md` 落盘 verdict → PM 汇总 `{SDD_DIR}/review/qc-consolidated.md`（覆盖语义：**未提及 = 未审查**；汇总层零注入）→ `Request Changes` 走 targeted re-review（同 `qcN.md` `## Revalidation` 原位更新 verdict）→ findings 按 `Findings cleanup` 捕获为 issue / 按 §4 关闭 → durable summary 回写主 plan。
+QC 编排主链：plan 全部 task 完成后 → PM 按 `mstar review seats` 的选择定座次（默认单席；具名 risk 追加 lens 席位；tri 为显式 override）→ 同一条消息发满所选席位（含 branch review-package + `{SDD_DIR}/review/qcN.md` report paths）→ 席位按 `mstar-roles/references/qc-specialist/report-template.md` 落盘 verdict → PM 汇总**当前波次**的 consolidated 决策（`{SDD_DIR}/review/`；命名与波次归属 → **`mstar-artifacts/references/plan-files-and-reports.md`** § Review bundle；覆盖语义：**未提及 = 未审查**；汇总层零注入）→ `Request Changes` 走 targeted re-review（**当前波次**报告的 `## Revalidation` 原位更新 verdict）→ findings 按 `Findings cleanup` 捕获为 issue / 按 §4 关闭 → durable summary 回写主 plan。
 
 ## References
 

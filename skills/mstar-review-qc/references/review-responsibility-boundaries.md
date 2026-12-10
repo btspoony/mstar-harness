@@ -40,7 +40,7 @@ A candidate never becomes Critical/Warning/must-fix/Important merely because it 
 
 ## Plan QC seats
 
-Every `Execution mode: sdd` round writes `qc1.md` for its selected seats (seat N → `qcN.md`) plus PM `qc-consolidated.md`; the default is one seat, declared risks add lens seats, and `qc1`…`qc3` is an explicit tri override. **Inline/hotfix** keep the single `qc.md` and also write `qc-consolidated.md`. Seat dispatch, report paths, identity gate and the consolidated gate → **`mstar-review-qc`**.
+Every `Execution mode: sdd` round writes `qc1.md` for its selected seats (seat N → `qcN.md`; a re-review wave uses the `-rev2` basenames) plus PM `qc-consolidated.md`; the default is one seat, declared risks add lens seats, and `qc1`…`qc3` is an explicit tri override. **Inline/hotfix** keep the single `qc.md` and also write `qc-consolidated.md`. Seat dispatch, report paths, identity gate and the consolidated gate → **`mstar-review-qc`**.
 
 ## Fix waves
 
