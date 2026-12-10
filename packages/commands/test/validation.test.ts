@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { ensureCollaborationAuthority, mutateExecutionPlan } from "@mstar-harness/engine/application";
@@ -11,6 +11,7 @@ import { getCommandDefinitions } from "../src/index.js";
 import type { CommandEffects, CommandEnvelope, InvocationContext } from "../src/types.js";
 
 const roots: string[] = [];
+const REPO_SKILLS = path.resolve(import.meta.dir, "../../..", "skills");
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 function tempRoot(): string {
   const root = mkdtempSync(path.join(os.tmpdir(), "validation-family-"));
@@ -634,5 +635,26 @@ describe("validation command family", () => {
       code === "roles.loadorder.section.missing" && message.includes('"mstar-fixture"'),
     )).toBe(true);
     expect(violations.some(({ message }) => message.includes("mstar-wrong"))).toBe(false);
+  });
+  test.skipIf(!existsSync(path.join(REPO_SKILLS, "mstar-roles", "SKILL.md")))("roles direct derives the repo-write fact from a writable mode for selection and the runner", async () => {
+    const writable = await definition("roles.direct").execute(
+      { skillsDir: REPO_SKILLS, role: "frontend-dev", mode: "writable" },
+      context(REPO_SKILLS),
+    );
+    expect(writable.status).toBe("ok");
+    if (writable.status !== "ok") return;
+    const writableData = writable.data as { triggers: string[]; closure: Array<{ target: string }> };
+    expect(writableData.triggers).toContain("repo-write");
+    expect(writableData.closure.map((row) => row.target)).toContain("mstar-branch-worktree");
+
+    const readOnly = await definition("roles.direct").execute(
+      { skillsDir: REPO_SKILLS, role: "frontend-dev" },
+      context(REPO_SKILLS),
+    );
+    expect(readOnly.status).toBe("ok");
+    if (readOnly.status !== "ok") return;
+    const readOnlyData = readOnly.data as { triggers: string[]; closure: Array<{ target: string }> };
+    expect(readOnlyData.triggers).not.toContain("repo-write");
+    expect(readOnlyData.closure.map((row) => row.target)).not.toContain("mstar-branch-worktree");
   });
 });
