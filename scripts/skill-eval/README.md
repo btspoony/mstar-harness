@@ -146,7 +146,7 @@ unit-row order do not matter. `plan`, `sourceRefs`, `configHash`, `manifestHash`
 `generatedAt` and model-reason text are excluded because run labels and source
 refs are expected to differ.
 
-The report carries one declared experiment, its parent-stream usage, and the
+The report carries one declared experiment, the usage events it records, and the
 observed behavior of each unit; the comparison reads those rows only:
 
 - **Usage:** `usage.totals` aggregates the observed usage events. Those events
@@ -195,6 +195,18 @@ read:
   tuning and confirmation never share one run. The declared set is itself part
   of the comparison identity, so two documents with different boundaries are not
   compared as one experiment.
+
+### Adoption record
+
+A comparison is evidence, not a decision. Adopt a change only when the pair shows
+no new protected-risk failure, no normal-success regression, and — for any token
+claim — observed model identity with an attributable `usageBasis`; otherwise apply
+the document's `rollback` after reading the failing transcripts, restoring the
+smallest effective form rather than reinstating the original text. The declared
+re-evaluation owner re-runs the comparison when the model, host, effort or request
+settings, resume support, or tool-loading mechanism changes; the full procedure
+is owned by
+[`docs/adr/proposed/testing/2026-12-10-model-calibrated-harness-maintenance.md`](../../docs/adr/proposed/testing/2026-12-10-model-calibrated-harness-maintenance.md).
 
 ### Model-identity limits
 

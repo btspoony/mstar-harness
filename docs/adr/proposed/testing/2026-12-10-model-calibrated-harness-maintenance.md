@@ -61,11 +61,32 @@ The first implementation deliverable is an attributable comparison, not a mass r
 - **Experiments can become process theater.** One finding per comparison, reusable fixtures and explicit adoption criteria keep the work bounded.
 - **A model upgrade can invalidate prior evidence.** Re-audit affected settings and re-test removals instead of carrying old conclusions forward.
 
+## Adoption, rollback, and re-evaluation
+
+A comparison is evidence; adoption is a separate decision with a recorded outcome and a named owner.
+
+1. **Declare.** The authored ablation document names the observed model and host, the single finding, the source failure it prevents, a pinned baseline commit, completion criteria, the rollback condition, a held-out boundary and the re-evaluation owner. `validateAblationFile` refuses a document that omits any of them, and a cohort without long work, current hard failures, or a removal sentinel for each removed check.
+2. **Prepare.** `prepareManifest` records the document in `manifest.json`, folds it into `configHash` only when present so previously recorded manifests still verify, and materializes the frozen fixtures under `.tmp/skill-eval/`. When the corpus defines a held-out split, the declared boundary must equal it.
+3. **Run and report.** `executeManifest` records argv-array subprocess evidence with resumable state; `buildReport` publishes observed usage totals, the child-cost limitation, protected-risk failures by unit id, cap outcomes and the declared finding, never rerunning a model.
+4. **Compare.** `compareRunDirectories` refuses two findings or two profiles as one experiment, labels every metric static or observed, discloses sampling below three repeats per arm, and refuses a mixed or divergent held-out boundary instead of publishing a delta.
+5. **Adopt or roll back.** Adopt only when the comparison shows no new protected-risk failure, no normal-success regression, and — for any token claim — observed model identity with an attributable usage basis. Otherwise apply the document's `rollback`: read the failing transcripts first, restore the smallest effective rule or stage, and do not reinstate the original text by default. The adoption record names the decision, the evidence-bundle location and the owner.
+
+**Re-evaluation trigger.** The declared owner re-runs the comparison when the serving model, host, effort or request settings, resume support or tool-loading mechanism changes, or when a tool contract the finding touches changes. Evidence produced under a profile that no longer matches the serving configuration is stale: the finding is re-tested before further structure is removed, and no earlier conclusion is carried forward.
+
+## Evidence and limits
+
+The harness's own suites prove accounting deterministically on the frozen 30-case corpus with synthetic event streams: missing model identity and usage, protected-risk failures, capped runs, held-out leakage, sampling disclosure, and the separation of static surface bytes from observed behavior.
+
+No live model run has been evaluated under this protocol. The record therefore makes no efficacy or token claim, and none can be made while observed model identity and an attributable usage basis are absent from the recorded streams. Promotion to `implemented/` requires a real cohort comparison carrying those facts; until then this is a hypothesis about how changes earn adoption, not evidence that any specific removal is safe.
+
+The isolated example is `scripts/skill-eval/run-bounded-resolution-real.ts`: it resolves one case from the frozen corpus into a disposable one-case manifest under `.tmp/skill-eval/<runId>/`, runs it through a fixed local CLI and scripted MCP client, and writes durable evidence without a model call. The public stage sequence and its limits are documented in [`scripts/skill-eval/README.md`](../../../../scripts/skill-eval/README.md).
+
 ## References
 
 - [Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/) — adding/removing structure and eval-before/after guidance.
 - [Claude API prompt-audit guide](https://github.com/anthropics/skills/blob/main/skills/claude-api/shared/prompt-audit.md) — deletion rule, keep list and real-task verification.
 - [Claude API harness-audit guide](https://github.com/anthropics/skills/blob/main/skills/claude-api/shared/harness-audit.md) — per-model settings, measured values and experiment protocol.
 - [Claude API model migration guide](https://github.com/anthropics/skills/blob/main/skills/claude-api/shared/model-migration.md) — effort calibration and prompt re-testing.
+- [`scripts/skill-eval/README.md`](../../../../scripts/skill-eval/README.md) — public prepare/run/report/compare sequence and its limits.
 - `docs/specs/tooling/skill-eval-measurement.md` — current attribution and identity contract.
 - `docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md` — implementation proposals governed by this adoption policy.
