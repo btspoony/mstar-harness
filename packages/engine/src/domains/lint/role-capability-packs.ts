@@ -124,6 +124,21 @@ function violation(severity: Severity, code: string, message: string, fix: strin
   return { ok: false, severity, code, message, fix };
 }
 
+/** A refusal quotes a supplied value only when it has a string form, so a
+ * malformed runtime value refuses instead of throwing from coercion.
+ * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
+function describeInput(value: unknown): string {
+  if (typeof value === "string") return `"${value}"`;
+  return value === null ? "null" : typeof value;
+}
+
+/** `Object.hasOwn` coerces its key, so a malformed non-string preset has to be
+ * refused before the rule lookup could throw from that coercion.
+ * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
+function isPresetDecision(value: unknown): value is PresetDecision {
+  return typeof value === "string" && Object.hasOwn(CAPABILITY_PRESET_RULES, value);
+}
+
 function refuse(code: string, message: string, fix: string): Refusal {
   return { ok: false, refusal: violation("high", code, message, fix) };
 }
@@ -1598,10 +1613,10 @@ export function selectCapabilityClosure(
   presetDecision: PresetDecision = "standard",
   declarations: readonly CapabilityDeclaration[] = ROLE_CAPABILITY_DECLARATIONS,
 ): CapabilitySelection {
-  if (!Object.hasOwn(CAPABILITY_PRESET_RULES, presetDecision)) {
+  if (!isPresetDecision(presetDecision)) {
     return refuse(
       "roles.direct.preset.unknown",
-      `preset "${String(presetDecision)}" is not a capability preset decision`,
+      `preset ${describeInput(presetDecision)} is not a capability preset decision`,
       'use the direct or none preset for a direct unit; standard is lead/PM only',
     );
   }
@@ -1844,10 +1859,11 @@ export function validateClosure(
 }
 
 /** One bounded direct unit: recomputes the permitted selection from the
- * request's task facts and preset, then validates the role-bound closure
- * against the corpus. A closure that differs from the selection is refused,
- * so a caller cannot bypass trigger or preset policy by supplying an
- * otherwise-valid closure. */
+ * request's effective task facts and preset, then validates the role-bound
+ * closure against the corpus. `mode: "writable"` proves the `repo-write` fact
+ * and selection derives it without mutating the request. A closure that
+ * differs from the selection is refused, so a caller cannot bypass trigger or
+ * preset policy by supplying an otherwise-valid closure. */
 export function runBoundedUnit(
   roleId: string,
   closure: readonly SelectedCapability[],
@@ -1857,7 +1873,7 @@ export function runBoundedUnit(
   if (!DIRECT_MODES.includes(request.mode)) {
     return refuse(
       "roles.direct.mode",
-      `direct mode "${String(request.mode)}" is not an authority mode`,
+      `direct mode ${describeInput(request.mode)} is not an authority mode`,
       `use mode "read-only", "writable" or "verification"`,
     );
   }
@@ -1883,10 +1899,10 @@ export function runBoundedUnit(
       `bind a leaf role, or use the "${LEAD_ROLE_ID === "project-manager" ? "pm" : LEAD_ROLE_ID}" entry for plan and delivery work`,
     );
   }
-  if (!Object.hasOwn(CAPABILITY_PRESET_RULES, request.presetDecision)) {
+  if (!isPresetDecision(request.presetDecision)) {
     return refuse(
       "roles.direct.preset.unknown",
-      `preset "${String(request.presetDecision)}" is not a direct preset decision`,
+      `preset ${describeInput(request.presetDecision)} is not a direct preset decision`,
       'use the direct or none preset for a direct unit; standard is lead/PM only',
     );
   }
@@ -1899,9 +1915,17 @@ export function runBoundedUnit(
   }
   const [invalid] = validateClosure(roleId, closure, options).violations;
   if (invalid !== undefined) return { ok: false, refusal: invalid };
+  // A writable unit writes tracked files, so its mode proves the repo-write
+  // fact; the caller's request is copied, never mutated.
+  // see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md
+  const suppliedTriggers = request.taskFacts.triggers ?? [];
+  const taskFacts: TaskFacts =
+    request.mode === "writable" && !suppliedTriggers.includes("repo-write")
+      ? { ...request.taskFacts, triggers: [...suppliedTriggers, "repo-write"] }
+      : request.taskFacts;
   const selection = selectCapabilityClosure(
     roleId,
-    request.taskFacts,
+    taskFacts,
     request.presetDecision,
     options.declarations ?? ROLE_CAPABILITY_DECLARATIONS,
   );
@@ -1912,16 +1936,16 @@ export function runBoundedUnit(
   if (unselected !== undefined) {
     return refuse(
       "roles.direct.closure.unselected",
-      `closure for "${roleId}" loads "${unselected.target}" which selection for these task facts and preset "${request.presetDecision}" does not permit`,
-      "call selectCapabilityClosure with the request's taskFacts and presetDecision and pass its closure unchanged",
+      `closure for "${roleId}" loads "${unselected.target}" which selection for the request's effective task facts and preset "${request.presetDecision}" does not permit`,
+      `select the closure from selectCapabilityClosure with the request's effective task facts (mode "writable" implies the repo-write trigger) and pass it unchanged`,
     );
   }
   const omitted = selection.closure.find((row) => !supplied.has(selectionKey(row)));
   if (omitted !== undefined) {
     return refuse(
       "roles.direct.closure.incomplete",
-      `closure for "${roleId}" omits "${omitted.target}" which the selected closure requires for these task facts and preset "${request.presetDecision}"`,
-      "call selectCapabilityClosure with the request's taskFacts and presetDecision and pass its closure unchanged",
+      `closure for "${roleId}" omits "${omitted.target}" which the selected closure requires for the request's effective task facts and preset "${request.presetDecision}"`,
+      `select the closure from selectCapabilityClosure with the request's effective task facts (mode "writable" implies the repo-write trigger) and pass it unchanged`,
     );
   }
   const expectedKeys = selection.closure.map(selectionKey);

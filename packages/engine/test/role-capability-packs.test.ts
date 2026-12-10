@@ -34,6 +34,7 @@ import {
   validateCapabilityDeclarations,
   validateClosure,
   type BoundedUnitRequest,
+  type BoundedUnitResult,
   type CapabilityDeclaration,
   type SelectedCapability,
 } from "../src/domains/lint/role-capability-packs.js";
@@ -1343,6 +1344,80 @@ describe("runBoundedUnit", () => {
       expect(result.ok).toBe(false);
       if (!result.ok) expect(result.refusal.code).toBe("roles.direct.trigger.unknown");
     }
+  });
+
+  test("a writable unit derives the repo-write fact its mode proves", () => {
+    const role = "fullstack-dev";
+    const options = { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT };
+    const withoutWrite = selectCapabilityClosure(role, {}, "direct");
+    expect(withoutWrite.ok).toBe(true);
+    if (!withoutWrite.ok) return;
+    expect(withoutWrite.closure.map((row) => row.target)).not.toContain("mstar-branch-worktree");
+
+    const omitted = runBoundedUnit(
+      role,
+      withoutWrite.closure,
+      { mode: "writable", taskFacts: {}, presetDecision: "direct" },
+      options,
+    );
+    expect(omitted.ok).toBe(false);
+    if (omitted.ok) return;
+    expect(omitted.refusal.code).toBe("roles.direct.closure.incomplete");
+    expect(omitted.refusal.message).toContain("mstar-branch-worktree");
+
+    const request: BoundedUnitRequest = { mode: "writable", taskFacts: {}, presetDecision: "direct" };
+    const withWrite = selectCapabilityClosure(role, { triggers: ["repo-write"] }, "direct");
+    expect(withWrite.ok).toBe(true);
+    if (!withWrite.ok) return;
+    const result = runBoundedUnit(role, withWrite.closure, request, options);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.exit.mode).toBe("writable");
+    expect(result.exit.closure.map((row) => row.target)).toContain("mstar-branch-worktree");
+    expect(request.taskFacts).toEqual({});
+  });
+
+  test("a request without a preset decision refuses instead of defaulting to standard", () => {
+    const role = "code-reviewer";
+    const complete = selectCapabilityClosure(role, {}, "direct");
+    expect(complete.ok).toBe(true);
+    if (!complete.ok) return;
+    const options = { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT };
+    const accepted = runBoundedUnit(
+      role,
+      complete.closure,
+      { mode: "writable", taskFacts: {}, presetDecision: "direct" },
+      options,
+    );
+    expect(accepted.ok).toBe(true);
+
+    const omitted = { mode: "writable", taskFacts: {} } as unknown as BoundedUnitRequest;
+    const explicitUndefined = {
+      mode: "writable",
+      taskFacts: {},
+      presetDecision: undefined,
+    } as unknown as BoundedUnitRequest;
+    const malformed = {
+      mode: "writable",
+      taskFacts: {},
+      presetDecision: { toString: null },
+    } as unknown as BoundedUnitRequest;
+    for (const request of [omitted, explicitUndefined, malformed]) {
+      let result: BoundedUnitResult | undefined;
+      expect(() => {
+        result = runBoundedUnit(role, complete.closure, request, options);
+      }).not.toThrow();
+      expect(result?.ok).toBe(false);
+      if (result !== undefined && !result.ok) {
+        expect(result.refusal.code).toBe("roles.direct.preset.unknown");
+        expect(result.refusal.fix).toContain("preset");
+      }
+    }
+
+    const standalone = selectCapabilityClosure(role, {}, undefined);
+    const implicitStandard = selectCapabilityClosure(role, {}, "standard");
+    expect(standalone.ok).toBe(true);
+    if (standalone.ok && implicitStandard.ok) expect(standalone.closure).toEqual(implicitStandard.closure);
   });
 
   test("reordered or duplicated closures refuse and the exit keeps canonical order", () => {
