@@ -26,9 +26,11 @@ import {
   validateCapabilityDeclarations,
   validateClosure,
   type BoundedUnitRequest,
+  type BoundedUnitResult,
   type CapabilityDeclaration,
   type SelectedCapability,
 } from "../src/domains/lint/role-capability-packs.js";
+import type { GateResult } from "../src/kernel/core.js";
 import { LEAD_ROLE_ID, ROLE_MAPPING } from "../src/domains/lint/role-inventory.js";
 
 const ROOT = resolve(import.meta.dir, "../../..");
@@ -574,6 +576,22 @@ describe("declaration schema", () => {
       expect(result.ok).toBe(false);
       if (!result.ok) expect(result.refusal.code).toBe("roles.direct.trigger.unknown");
     }
+  });
+
+  test("an object chapter refuses without interpolating it", () => {
+    const declaration = {
+      ...base,
+      load_class: "task-selected",
+      target: "fixture-skill",
+      chapter: { toString: null },
+      trigger: "review",
+    } as unknown as CapabilityDeclaration;
+    let result: GateResult | undefined;
+    expect(() => {
+      result = validateCapabilityDeclarations([declaration]);
+    }).not.toThrow();
+    expect(result?.ok).toBe(false);
+    if (result !== undefined) expect(refusalCodes(result)).toContain("roles.capability.chapter.type");
   });
 
   test("unknown targets and chapters resolve against disk when a corpus is supplied", () => {
@@ -1139,5 +1157,52 @@ describe("runBoundedUnit", () => {
       expect(canonical.ok).toBe(true);
       if (canonical.ok) expect(canonical.exit.closure).toEqual(selected.closure);
     });
+  });
+});
+
+describe("closure chapter type", () => {
+  test("a malformed identity-owned declaration refuses before closure interpolation", () => {
+    const declared = declaredFixture().map((row) =>
+      row.role_id === "code-reviewer" && row.load_class === "identity-owned"
+        ? ({ ...row, chapter: { toString: null } } as unknown as CapabilityDeclaration)
+        : row,
+    );
+    let checked: GateResult | undefined;
+    expect(() => {
+      checked = validateClosure("code-reviewer", [identityEntry], { declarations: declared });
+    }).not.toThrow();
+    expect(checked?.ok).toBe(false);
+    if (checked !== undefined) expect(refusalCodes(checked)).toContain("roles.capability.chapter.type");
+
+    let unit: BoundedUnitResult | undefined;
+    expect(() => {
+      unit = runBoundedUnit(
+        "code-reviewer",
+        [identityEntry],
+        { mode: "read-only", taskFacts: {}, presetDecision: "direct" },
+        { declarations: declared },
+      );
+    }).not.toThrow();
+    expect(unit?.ok).toBe(false);
+    if (unit !== undefined && !unit.ok) expect(unit.refusal.code).toBe("roles.capability.chapter.type");
+  });
+
+  test("selected closure chapters must be strings before any lookup", () => {
+    for (const chapter of [null, 42, { toString: null }]) {
+      const malformed = { ...identityEntry, chapter } as unknown as SelectedCapability;
+      const declared = declaredFixture();
+      const checked = validateClosure("code-reviewer", [malformed], { declarations: declared });
+      expect(checked.ok).toBe(false);
+      expect(refusalCodes(checked)).toContain("roles.capability.chapter.type");
+
+      const unit = runBoundedUnit(
+        "code-reviewer",
+        [malformed],
+        { mode: "read-only", taskFacts: {}, presetDecision: "direct" },
+        { declarations: declared },
+      );
+      expect(unit.ok).toBe(false);
+      if (!unit.ok) expect(unit.refusal.code).toBe("roles.capability.chapter.type");
+    }
   });
 });
