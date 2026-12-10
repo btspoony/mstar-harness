@@ -126,6 +126,11 @@ export function qoderSkillDocument(file: string, source: string): string {
     result = result.replace("dsh-derived finding keys were mapped before validation; they never entered the schema.", "Imported finding keys were mapped before validation; source-specific keys never entered the schema.");
   } else if (file === "skills/drt/SKILL.md") {
     result = replaceRequired(result, /--host omp\|opencode\|dsh\|cursor\|agy\|codex\|qoder/, "--host qoder");
+    result = replaceRequired(
+      result,
+      /`omp`, `opencode`, `dsh` and `codex` serve a checkout `skills\/` corpus first only when every selected closure target is a readable regular file there; only a selected target that is missing, unreadable or not a regular file permits fallback to an installed corpus that passes the same check, while a readable target whose declared chapter is absent keeps the checkout authoritative and refuses `roles\.closure\.chapter\.missing`; `cursor`, `agy` and `qoder` resolve only their install and refuse when it is absent, even when the invocation directory has skills; the served tree is labelled `host:<id>:checkout` or `host:<id>:installed`; an explicitly selected corpus is never retried; explicit root flags outrank `--host`, and the response names the effective roots and their source\./,
+      "a packaged Qoder plugin root (`$QODER_PLUGIN_ROOT/skills`) is the installed corpus and the source label says `host:qoder:installed`; an explicitly selected corpus is never retried; explicit root flags outrank `--host`, and the response names the effective roots and their source.",
+    );
   }
   if (file.startsWith("skills/mstar-sdd/references/") && file.endsWith("-prompt.md")) {
     result = result.replace(/^.*# omp: agent = .*\n/gm, "                                      # Qoder: use the plugin-qualified role or documented generic fallback\n");
@@ -172,6 +177,7 @@ export function isQoderSharedFile(file: string): boolean {
   if (!parts.every((part) => part !== "" && part !== ".." && !part.startsWith("."))) return false;
   if (parts.some((part) => /^(node_modules|__macosx|cache|logs)$/i.test(part))) return false;
   if (/(?:^|\/)(?:credentials?|secrets?)(?:[./]|$)|(?:^|\/)id_(?:rsa|ed25519)(?:\.|$)|\.(?:env|log|pem|key)$/i.test(file)) return false;
+  if (file === "skills/orche/SKILL.md" || file.startsWith("skills/orche/references/") || file === "commands/orche.md") return false;
   return !file.startsWith("skills/mstar-host/references/") || hostReferences.has(file);
 }
 

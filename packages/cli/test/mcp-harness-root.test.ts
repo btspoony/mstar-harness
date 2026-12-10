@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import * as nodeOs from "node:os";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Command } from "commander";
@@ -29,6 +29,8 @@ const roots: string[] = [];
  */
 const AMBIENT_CWD = process.cwd();
 const AMBIENT_HARNESS_DIR = process.env.MSTAR_HARNESS_DIR;
+/** see packages/cli/test/roles-cli.test.ts — a REAL corpus is copied, never synthesized, so the closure resolves. */
+const REPO_SKILLS = path.resolve(import.meta.dir, "..", "..", "..", "skills");
 const LANE_HOME = mkdtempSync(path.join(os.tmpdir(), "mcp-harness-root-home-"));
 const AMBIENT_HOME = process.env.HOME;
 process.env.HOME = LANE_HOME;
@@ -975,9 +977,7 @@ const LAUNCH_CWD_DEFAULT: Readonly<Record<string, null | { readonly args: Record
   "report": null,
   "review.seats": { args: { assignmentFile: "assignment.md" }, subject: "the assignment file" },
   "roles.validate": { args: {}, subject: "the role corpus directory" },
-  // see packages/commands/src/families/validation.impl.ts (launchDirectoryPaths) — `--facts` answers from the compiled trigger tables and reads
-  // no path, so this member is asserted by its own test below; a corpus call still refuses.
-  "roles.direct": null,
+  "roles.direct": { args: {}, subject: "the role corpus directory" },
   "schema": null,
   "skill.lint": { args: { skillDir: "skills/mstar-harness-core" }, subject: "the skill directory" },
   "store.collaboration.activate": null,
@@ -1163,33 +1163,6 @@ describe("MCP control-root admission class", () => {
         // directory is not even echoed back.
         expect([id, text.includes(fixture.launch)]).toEqual([id, false]);
       }
-    } finally {
-      process.chdir(previousCwd);
-      if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;
-      else process.env.MSTAR_HARNESS_DIR = previousHarness;
-    }
-  });
-
-  test("roles direct --facts answers on an unpinned connection while a corpus call still refuses", async () => {
-    const fixture = await launchDirectoryCheckout();
-    const previousCwd = process.cwd();
-    const previousHarness = process.env.MSTAR_HARNESS_DIR;
-    delete process.env.MSTAR_HARNESS_DIR;
-    process.chdir(fixture.launch);
-    try {
-      const facts = await callRawTool(createContextResolver(), "roles.direct", { facts: true });
-      expect(facts.isError).toBe(false);
-      const envelope = facts.structuredContent as CommandEnvelope;
-      expect(envelope.status).toBe("ok");
-
-      const refused = await callRawTool(createContextResolver(), "roles.direct", {});
-      expect(refused.isError).toBe(true);
-      const refusedEnvelope = refused.structuredContent as CommandEnvelope;
-      expect([refusedEnvelope.status, refusedEnvelope.code]).toEqual(["usage", "command.invalid-input"]);
-      const text = rawText(refused);
-      expect(text).toContain("LAUNCH directory");
-      expect(text).toContain("the role corpus directory");
-      expect(text).not.toContain(fixture.launch);
     } finally {
       process.chdir(previousCwd);
       if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;
@@ -1511,6 +1484,63 @@ describe("MCP control-root admission class", () => {
         skillsDir: path.join(corpus, "skills"),
       });
       expect((absoluteSkills.structuredContent as CommandEnvelope).status).not.toBe("usage");
+    } finally {
+      process.chdir(previousCwd);
+      if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;
+      else process.env.MSTAR_HARNESS_DIR = previousHarness;
+    }
+  });
+
+  test("an unpinned roles.direct call names its own corpus, and --facts reads no path at all", async () => {
+    const fixture = await launchDirectoryCheckout();
+    // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — a COMPLETE corpus outside the launch
+    // directory, so the positive halves prove the call is ANSWERED rather than merely not refused.
+    const corpusParent = mkdtempSync(path.join(os.tmpdir(), "mcp-harness-root-role-corpus-"));
+    roots.push(corpusParent);
+    const skillsRoot = path.join(corpusParent, "skills");
+    cpSync(REPO_SKILLS, skillsRoot, { recursive: true });
+    const previousCwd = process.cwd();
+    const previousHarness = process.env.MSTAR_HARNESS_DIR;
+    delete process.env.MSTAR_HARNESS_DIR;
+    process.chdir(fixture.launch);
+    try {
+      const facts = await callRawTool(createContextResolver(), "roles.direct", { facts: true });
+      expect(facts.isError).toBe(false);
+      expect(facts.structuredContent).toMatchObject({ status: "ok", code: "roles.direct.ok" });
+      expect(rawText(facts)).not.toContain(fixture.launch);
+
+      // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — no corpus named means
+      // discovery would read this launch directory.
+      const refused = await callRawTool(createContextResolver(), "roles.direct", {});
+      expect(refused.isError).toBe(true);
+      const refusedEnvelope = refused.structuredContent as CommandEnvelope;
+      expect(refusedEnvelope).toMatchObject({ status: "usage", code: "command.invalid-input" });
+      expect(refusedEnvelope.details?.diagnostics).toContainEqual(expect.objectContaining({ path: "rolesDir", code: "required" }));
+      expect(refusedEnvelope.data).toBeUndefined();
+      const refusedText = rawText(refused);
+      expect(refusedText).toContain("the role corpus directory");
+      expect(refusedText).toContain("--workspace");
+      expect(refusedText).not.toContain(fixture.launch);
+
+      const relative = await callRawTool(createContextResolver(), "roles.direct", { skillsDir: "skills" });
+      expect(relative.isError).toBe(true);
+      expect((relative.structuredContent as CommandEnvelope).details?.diagnostics).toEqual([
+        expect.objectContaining({ path: "skillsDir", code: "invalid_type", expected: "absolute path", received: "relative path" }),
+      ]);
+
+      // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — the absolute skills root
+      // ALONE names the corpus: the handler derives `<skillsRoot>/mstar-roles`.
+      const named = await callRawTool(createContextResolver(), "roles.direct", {
+        skillsDir: skillsRoot,
+        role: "code-reviewer",
+        requestKind: ["review"],
+      });
+      const namedEnvelope = named.structuredContent as CommandEnvelope;
+      expect(namedEnvelope.status).toBe("ok");
+      expect(namedEnvelope.data).toMatchObject({
+        corpus: { rolesDir: path.join(skillsRoot, "mstar-roles"), skillsRoot, source: "explicit" },
+      });
+      expect(rawText(named)).not.toContain(fixture.launch);
     } finally {
       process.chdir(previousCwd);
       if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;

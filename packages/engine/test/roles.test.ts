@@ -29,7 +29,7 @@
  * see skills/mstar-roles/SKILL.md
  */
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -134,6 +134,59 @@ describe("validateRoleMapping", () => {
       expect(result.violations).toEqual([]);
     },
   );
+
+  test.skipIf(CORPUS === null)("a hub mapping row that diverges from the inventory fails", () => {
+    const dir = tmpRoot("roles-hub-mismatch-");
+    try {
+      cpSync(join(CORPUS as string, "mstar-roles"), join(dir, "mstar-roles"), { recursive: true });
+      const hub = join(dir, "mstar-roles", "SKILL.md");
+      writeFileSync(
+        hub,
+        readFileSync(hub, "utf8").replace(
+          "| `architect` | `references/architect.md` |",
+          "| `architect` | `references/product-manager.md` |",
+        ),
+      );
+      const result = validateRoleMapping(join(dir, "mstar-roles"));
+      expect(violationsOf(result)).toContain("roles.hub.mapping.mismatch");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test.skipIf(CORPUS === null)("duplicate hub rows are rejected before map collapse", () => {
+    const cases = [
+      { name: "role reference", section: "## Role Reference Mapping", anchor: "| `architect` |", row: "| `architect` | `references/product-manager.md` |" },
+      { name: "dev track parameter", section: "### Dev track", anchor: "| `fullstack-dev` |", row: "| `fullstack-dev` | `parallel_secondary` |" },
+      { name: "QC parameter", section: "### QC reviewer", anchor: "| `qc-specialist` |", row: "| `qc-specialist` | `9` | Wrong focus | `qc9` |" },
+    ];
+    for (const fixture of cases) {
+      const dir = tmpRoot("roles-hub-duplicate-");
+      try {
+        cpSync(join(CORPUS as string, "mstar-roles"), join(dir, "mstar-roles"), { recursive: true });
+        const hub = join(dir, "mstar-roles", "SKILL.md");
+        const lines = readFileSync(hub, "utf8").split("\n");
+        const sectionIndex = lines.findIndex((line) => line.startsWith(fixture.section));
+        expect(sectionIndex).toBeGreaterThanOrEqual(0);
+        const relativeIndex = lines.slice(sectionIndex + 1).findIndex((line) => line.startsWith(fixture.anchor));
+        expect(relativeIndex).toBeGreaterThanOrEqual(0);
+        const index = sectionIndex + 1 + relativeIndex;
+        lines.splice(index, 0, fixture.row);
+        writeFileSync(hub, lines.join("\n"));
+        const result = validateRoleMapping(join(dir, "mstar-roles"));
+        const codes = violationsOf(result);
+        expect(codes).toContain("roles.hub.mapping.duplicate");
+        expect(codes).toContain("roles.hub.mapping.mismatch");
+        expect(
+          result.violations.some(
+            (violation) => violation.code === "roles.hub.mapping.duplicate" && violation.message.includes(fixture.name),
+          ),
+        ).toBe(true);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
 
   test("missing references directory → reference.missing for every mapped role", () => {
     const dir = tmpRoot("roles-empty-");
