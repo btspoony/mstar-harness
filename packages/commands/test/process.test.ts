@@ -817,9 +817,12 @@ describe("process command family", () => {
         status: "refused",
         code: "sdd.exec.run-origin-missing",
         exitCode: 1,
-        details: { recovery: expect.stringContaining("mstar session run") },
       });
       expect(refused.message).toContain("MSTAR_RUN_ORIGIN");
+      const recovery = refused.details?.recovery;
+      expect(recovery).toContain("No operation can add an origin");
+      expect(recovery).toContain("mstar run origin");
+      expect(recovery).toContain("restart the standalone launcher");
 
       process.env.MSTAR_RUN_ORIGIN = JSON.stringify(LEAD_RUN_ORIGIN);
       expect(await launch()).toMatchObject({ status: "ok" });

@@ -717,7 +717,12 @@ describe("mstar sdd exec — bound argv launcher (spec A3)", () => {
       const envelope = envelopeOf(refused);
       expect(envelope).toMatchObject({ status: "refused", code: "sdd.exec.run-origin-missing", exitCode: 1 });
       expect(envelope.message).toContain("MSTAR_RUN_ORIGIN");
+      expect(envelope.message).toContain("no operation can add the origin to an already-running lead");
+      // see packages/commands/src/families/process.ts (failure) - the recovery states the true boundary and both executable routes.
+      expect(envelope.details?.recovery).toContain("No operation can add an origin to an already-running lead");
       expect(envelope.details?.recovery).toContain("mstar session run");
+      expect(envelope.details?.recovery).toContain("mstar run origin");
+      expect(envelope.details?.recovery).toContain("restart the standalone launcher");
       expect(existsSync(probe)).toBe(false);
 
       // see packages/commands/src/families/process.ts (inheritedRunOrigin) — the named recovery republishes the lead's origin.
@@ -834,6 +839,53 @@ describe("mstar sdd exec — bound argv launcher (spec A3)", () => {
           recovery: expect.any(String),
         },
       });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("mstar run origin — a new run's origin for a standalone launcher", () => {
+  test("prints a new origin as JSON with an executable export line, and every invocation is a new run", () => {
+    const first = runCli(["run", "origin"]);
+    expect(first.exitCode).toBe(0);
+    const envelope = envelopeOf(first);
+    expect(envelope).toMatchObject({ status: "ok", code: "run.origin.ok" });
+    const data = envelope.data as { origin: { runId: string; startedAt: string }; export: string };
+    expect(data.origin.runId.length).toBeGreaterThan(0);
+    expect(new Date(data.origin.startedAt).toISOString()).toBe(data.origin.startedAt);
+    const exported = /^export MSTAR_RUN_ORIGIN='(.*)'$/.exec(data.export)?.[1];
+    expect(exported).toBeDefined();
+    expect(JSON.parse(exported!)).toEqual(data.origin);
+
+    const second = runCli(["run", "origin"]);
+    const other = envelopeOf(second).data as { origin: { runId: string } };
+    expect(other.origin.runId).not.toBe(data.origin.runId);
+  });
+
+  test("a launcher restarted under the exported line publishes that origin to its child", async () => {
+    const root = tmpRoot("mstar-run-origin-export-");
+    try {
+      const f = await executionFixture(root);
+      const accessor = resolve(import.meta.dir, "../../engine/src/domains/workflow/run-outcome.ts");
+      const record = join(root, "exported-origin.json");
+      const childScript = join(root, "exported-origin-child.mjs");
+      writeFileSync(
+        childScript,
+        `import { readRunOrigin } from ${JSON.stringify(accessor)};\n` +
+          "import { writeFileSync } from 'node:fs';\n" +
+          `writeFileSync(${JSON.stringify(record)}, JSON.stringify(readRunOrigin(process.env)));\n`,
+      );
+      const generated = envelopeOf(runCli(["run", "origin"])).data as { origin: { runId: string; startedAt: string }; export: string };
+      const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
+      const script = `${generated.export}\n${quote(process.execPath)} run ${quote(CLI_ENTRY)} sdd exec --context ${quote(f.ctxFile)} -- ${quote(process.execPath)} ${quote(childScript)}`;
+      const launched = JSON.parse(execFileSync("/bin/sh", ["-c", script], { cwd: f.control, env: cliEnv(), encoding: "utf8" })) as {
+        status: string;
+        data: { run: { context: unknown } };
+      };
+      expect(launched.status).toBe("ok");
+      expect(JSON.parse(readFileSync(record, "utf8"))).toEqual(generated.origin);
+      expect(launched.data.run.context).toMatchObject(generated.origin);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

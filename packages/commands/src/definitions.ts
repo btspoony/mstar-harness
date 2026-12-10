@@ -20,6 +20,7 @@ import { getAuditCommandDefinitions } from "./families/audit.js";
 import { getPrReviewCommandDefinitions } from "./families/pr-review.js";
 import { getPrCommandDefinitions } from "./families/pr.js";
 import { getProcessCommandDefinitions } from "./families/process.js";
+import { getRunCommandDefinitions } from "./families/run.js";
 import { getExecutionLedgerCommandDefinitions } from "./families/execution-ledgers.js";
 import { getDashboardCommandDefinitions } from "./families/dashboard.js";
 import { getLocalCommandDefinitions } from "./families/local.js";
@@ -62,6 +63,7 @@ const catalogWithoutSchema: CommandDefinition[] = [
   ...getPrReviewCommandDefinitions(),
   ...getPrCommandDefinitions(),
   ...getProcessCommandDefinitions(),
+  ...getRunCommandDefinitions(),
   ...getLocalCommandDefinitions(),
   ...getDashboardCommandDefinitions(),
   ...getReportCommandDefinitions(),

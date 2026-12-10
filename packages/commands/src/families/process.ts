@@ -38,10 +38,11 @@ export function failure(id: string, error: unknown, context?: InvocationContext)
   // so an uncoded cleanup throw is an unexpected fault here.
   // see packages/commands/src/families/family-refusal.ts (unexpectedThrowFailure)
   if (code === undefined && context !== undefined) return unexpectedThrowFailure(id, error, context);
+  // reachability: manual — the standalone restart route names `mstar run origin`, whose leading verb token is the action word the candidate scan splits on, so the static argv reader cannot prove it; packages/cli/test/sdd-cli.test.ts executes the printed export line.
   return refusalEnvelope({ command: id, status: "refused", code: code ?? `${id}.refused`, exitCode: 1, message, ...(details === undefined ? {} : { details }) , recovery: code === "sdd.exec.run-origin-missing"
-        ? "Start the lead through mstar session run --workflow <id> --role coordinator <argv> so it publishes MSTAR_RUN_ORIGIN, or export the lead's MSTAR_RUN_ORIGIN, then rerun mstar sdd exec --context <absolute-json> -- <executable> [args...]."
+        ? "No operation can add an origin to an already-running lead. Managed lead: restart it through mstar session run --workflow <id> --role coordinator <argv>, which publishes MSTAR_RUN_ORIGIN. Standalone lead: generate a new origin with mstar run origin, execute the export line it prints, and restart the standalone launcher; that begins a new run, and the old process's elapsed time cannot be carried over. Then rerun mstar sdd exec --context <absolute-json> -- <executable> [args...]."
         : code === "sdd.exec.run-origin-invalid"
-          ? "Replace MSTAR_RUN_ORIGIN with the JSON {runId, startedAt} the lead published, or unset MSTAR_RUN_ORIGIN and start the lead through mstar session run --workflow <id> --role coordinator <argv>, then rerun mstar sdd exec --context <absolute-json> -- <executable> [args...]."
+          ? "Replace MSTAR_RUN_ORIGIN in the launcher's environment with the JSON {runId, startedAt} the lead published (no operation can change a running lead's environment), or unset MSTAR_RUN_ORIGIN there and start the lead through mstar session run --workflow <id> --role coordinator <argv>, then rerun mstar sdd exec --context <absolute-json> -- <executable> [args...]."
           : id === "sdd.exec"
         ? "Verify the admitted executable, feature-worktree context, working directory, and child environment. Run mstar sdd exec <command> <args...>."
         : code === "prreview.setup.probe-signaled"
@@ -70,7 +71,7 @@ function inheritedRunOrigin(env: Readonly<Record<string, string | undefined>>): 
   } catch (error) {
     throw Object.assign(new Error(error instanceof Error ? error.message : String(error)), { code: "sdd.exec.run-origin-invalid" });
   }
-  if (origin === undefined) throw Object.assign(new Error(`sdd exec needs the run origin its lead published in ${RUN_ORIGIN_ENV}, and this invocation inherits none. No child was started.`), { code: "sdd.exec.run-origin-missing" });
+  if (origin === undefined) throw Object.assign(new Error(`sdd exec needs the run origin its lead published in ${RUN_ORIGIN_ENV}, and this invocation inherits none. No child was started, and no operation can add the origin to an already-running lead.`), { code: "sdd.exec.run-origin-missing" });
   return origin;
 }
 
@@ -90,7 +91,7 @@ function definitions(): readonly CommandDefinition[] {
     execute,
   });
   return [
-    make("sdd.exec", execInput, [{ key: "argv", required: true, variadic: true }], [{ key: "context", flags: "--context <path>", required: false }], ["read", "validate", "process"], "Run an admitted literal argv child in the SDD feature worktree. The launch requires the run origin its lead published in MSTAR_RUN_ORIGIN: mstar session run establishes it for the lead, a standalone launcher exports it, and a missing or invalid origin is refused before the child starts. The result reports the same run context, the observed signal or exit status, and whether the supervisor could report a cap or timeout.", async (input, invocation) => {
+    make("sdd.exec", execInput, [{ key: "argv", required: true, variadic: true }], [{ key: "context", flags: "--context <path>", required: false }], ["read", "validate", "process"], "Run an admitted literal argv child in the SDD feature worktree. The launch requires the run origin its lead published in MSTAR_RUN_ORIGIN: mstar session run establishes it for a managed lead's restart, and a standalone launcher exports one it generated with mstar run origin before starting. No operation changes an already-running lead's environment, so either route is a restart that begins a new run. A missing or invalid origin is refused before the child starts. The result reports the same run context, the observed signal or exit status, and whether the supervisor could report a cap or timeout.", async (input, invocation) => {
       try {
         if (!input.context || !path.isAbsolute(input.context)) throw new SddScriptError("usage: sdd exec --context <absolute.json> -- <executable> [args...]", 2);
         if (!input.argv?.length) throw new SddScriptError("argv after -- must include the child executable", 2);
