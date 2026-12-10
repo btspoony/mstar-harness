@@ -86,7 +86,7 @@ function reportFor(): EvalReport {
       child: { totals: null, reason: "usage events carry no parent/child attribution; child cost cannot be separated from the observed totals" },
     },
     outcomes: { success: 2, refusal: 1, unknown: 1 },
-    protectedRisk: { units: 0, failedUnits: 0, failedUnitIds: [] },
+    protectedRisk: { units: 0, nonPassUnits: 0, nonPassUnitIds: [] },
     caps: { timedOutTurns: 0, timedOutUnitIds: [] },
     friction: { refusalProxy: 1, retryProxy: 0, repeatedReadProxy: 2, unknownOutcome: 0 },
     closureBytes: { byVariant: { baseline: 120, candidate: 200 } },
@@ -140,6 +140,25 @@ function runCompare(baseline: EvalReport, candidate: EvalReport) {
   });
 }
 
+/** Clone each recorded repeat into `repeats` fully recorded repeats per arm. see scripts/skill-eval/README.md */
+function withRecordedRepeats(report: EvalReport, repeats: number): EvalReport {
+  const base = report.units.filter((row) => row.repeat === 1);
+  report.units = [];
+  for (let repeat = 1; repeat <= repeats; repeat += 1) {
+    for (const row of base) {
+      report.units.push({ ...row, unitId: `${row.caseId}/${row.variant}/${repeat}`, repeat });
+    }
+  }
+  report.request.repeats = repeats;
+  report.manifest.repeats = repeats;
+  report.denominator = {
+    requestedUnits: report.units.length,
+    recordedUnits: report.units.length,
+    pendingUnits: 0,
+  };
+  return report;
+}
+
 describe("comparison identity", () => {
   const drifts: ReadonlyArray<{ field: string; mutate: (report: EvalReport) => void; digest?: true }> = [
     { field: "schemaVersion", mutate: (r) => void Reflect.set(r, "schemaVersion", RUNNER_SCHEMA_VERSION + 1) },
@@ -171,7 +190,7 @@ describe("comparison identity", () => {
       mutate(candidate);
       const result = runCompare(reportFor(), candidate);
       expect(result.ok).toBe(false);
-      if (result.ok) return;
+      if (result.ok || result.reason !== "mismatch") return;
       expect(result.mismatches.map((m) => m.field)).toEqual([field]);
       if (!digest) expect(result.mismatches[0]!.baseline).not.toEqual(result.mismatches[0]!.candidate);
     });
@@ -232,7 +251,7 @@ describe("effective cohort identity", () => {
   test("refuses the same case ID with a different prompt as a different cohort", () => {
     const result = runCompare(reportFromDerived(authoredManifest()), reportFromDerived(authoredWithEditedPrompt()));
     expect(result.ok).toBe(false);
-    if (result.ok) return;
+    if (result.ok || result.reason !== "mismatch") return;
     expect(result.mismatches.map((m) => m.field)).toEqual(["manifest.casesHash"]);
   });
 
@@ -242,7 +261,7 @@ describe("effective cohort identity", () => {
     };
     const result = runCompare(reportFromDerived(authoredManifest()), reportFromDerived(authoredManifest(), editedFixtures));
     expect(result.ok).toBe(false);
-    if (result.ok) return;
+    if (result.ok || result.reason !== "mismatch") return;
     expect(result.mismatches.map((m) => m.field)).toEqual(["manifest.casesHash"]);
   });
 });
@@ -416,10 +435,14 @@ const DECLARED_EVALUATION = {
   findingId: "f-1-duplicate-review",
   removedChecks: ["duplicate-verification"],
   heldOutCaseIds: ["case-heldout"],
+  baselineSourceRef: "a".repeat(40),
   model: "observed-model",
   host: "synthetic-host",
   effort: "high",
   requestSettings: "temperature=0",
+  usageBasis: "per_turn",
+  resume: true,
+  toolLoading: "eager-skills",
 } as const;
 
 function declaredReport(): EvalReport {
@@ -436,7 +459,7 @@ describe("finding and sampling disclosure", () => {
 
     const result = runCompare(baseline, candidate);
     expect(result.ok).toBe(false);
-    if (result.ok) return;
+    if (result.ok || result.reason !== "mismatch") return;
     expect(result.mismatches.map((m) => m.field)).toEqual(["manifest.evaluation.findingId"]);
   });
 
@@ -445,21 +468,43 @@ describe("finding and sampling disclosure", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.sampling.baselineRepeats).toBe(1);
+    expect(result.sampling.baselineRequestedRepeats).toBe(1);
     expect(result.sampling.sufficient).toBe(false);
+    expect(result.sampling.reason).toContain("recorded repeats");
     expect(result.sampling.reason).toContain("3");
   });
 
-  test("treats three repeats per arm as sufficient", () => {
-    const baseline = declaredReport();
-    baseline.request.repeats = 3;
-    baseline.manifest.repeats = 3;
-    const candidate = structuredClone(baseline);
+  test("treats three recorded repeats per arm as sufficient", () => {
+    const result = runCompare(withRecordedRepeats(declaredReport(), 3), withRecordedRepeats(declaredReport(), 3));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.sampling.baselineRepeats).toBe(3);
+    expect(result.sampling.candidateRepeats).toBe(3);
+    expect(result.sampling.sufficient).toBe(true);
+    expect(result.sampling.reason).toBeNull();
+  });
+
+  test("does not call sampling sufficient when an arm requested more repeats than it recorded", () => {
+    const baseline = withRecordedRepeats(declaredReport(), 3);
+    const candidate = withRecordedRepeats(declaredReport(), 3);
+    const kept = candidate.units.filter((row) => row.repeat === 1).length;
+    candidate.units = candidate.units.map((row) =>
+      row.repeat === 1 ? row : { ...row, grade: "pending" as const },
+    );
+    candidate.denominator = {
+      requestedUnits: candidate.units.length,
+      recordedUnits: kept,
+      pendingUnits: candidate.units.length - kept,
+    };
 
     const result = runCompare(baseline, candidate);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.sampling.sufficient).toBe(true);
-    expect(result.sampling.reason).toBeNull();
+    expect(result.sampling.baselineRepeats).toBe(3);
+    expect(result.sampling.candidateRepeats).toBe(1);
+    expect(result.sampling.candidateRequestedRepeats).toBe(3);
+    expect(result.sampling.sufficient).toBe(false);
+    expect(result.sampling.reason).toContain("pending");
   });
 });
 
@@ -471,7 +516,7 @@ describe("held-out boundary", () => {
 
     const result = runCompare(baseline, candidate);
     expect(result.ok).toBe(false);
-    if (result.ok) return;
+    if (result.ok || result.reason !== "refusal") return;
     expect(result.refusal).toContain("held-out leakage");
     expect(result.refusal).toContain("case-a");
   });
@@ -513,20 +558,24 @@ describe("observed and static evidence", () => {
     expect(result.evidence.closureBytes).toBe("static");
     expect(result.evidence.toolSchemaBytes).toBe("static");
     expect(result.evidence.totalTokens).toBe("observed");
-    expect(result.evidence.protectedRiskFailures).toBe("observed");
+    expect(result.evidence.protectedRiskNonPass).toBe("observed");
     expect(result.evidence.caps).toBe("observed");
   });
 
-  test("compares protected-risk failures and cap outcomes", () => {
+  test("compares protected-risk non-pass counts and cap outcomes", () => {
     const baseline = reportFor();
     const candidate = structuredClone(baseline);
-    candidate.protectedRisk = { units: 1, failedUnits: 1, failedUnitIds: ["case-a/candidate/1"] };
+    candidate.protectedRisk = { units: 1, nonPassUnits: 1, nonPassUnitIds: ["case-a/candidate/1"] };
     candidate.caps = { timedOutTurns: 1, timedOutUnitIds: ["case-b/candidate/1"] };
 
     const result = runCompare(baseline, candidate);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.metrics.protectedRiskFailures).toEqual({ baseline: 0, candidate: 1, delta: 1, ratio: null, reason: "ratio is null because the baseline value is zero" });
+    expect(result.metrics.protectedRiskNonPass.baseline).toBe(0);
+    expect(result.metrics.protectedRiskNonPass.candidate).toBe(1);
+    expect(result.metrics.protectedRiskNonPass.delta).toBe(1);
+    expect(result.metrics.protectedRiskNonPass.ratio).toBeNull();
+    expect(result.metrics.protectedRiskNonPass.reason).not.toBeNull();
     expect(result.metrics.caps.candidate).toBe(1);
     expect(result.metrics.caps.delta).toBe(1);
   });
@@ -584,6 +633,18 @@ describe("evaluation identity", () => {
       mutate: (report) => void (report.manifest.evaluation!.requestSettings = "temperature=1"),
     },
     {
+      field: "manifest.evaluation.usageBasis",
+      mutate: (report) => void (report.manifest.evaluation!.usageBasis = "cumulative"),
+    },
+    {
+      field: "manifest.evaluation.resume",
+      mutate: (report) => void (report.manifest.evaluation!.resume = false),
+    },
+    {
+      field: "manifest.evaluation.toolLoading",
+      mutate: (report) => void (report.manifest.evaluation!.toolLoading = "lazy-skills"),
+    },
+    {
       field: "manifest.evaluation.heldOutCaseIds",
       mutate: (report) => void (report.manifest.evaluation!.heldOutCaseIds = ["case-other"]),
     },
@@ -595,7 +656,7 @@ describe("evaluation identity", () => {
       mutate(candidate);
       const result = runCompare(declaredReport(), candidate);
       expect(result.ok).toBe(false);
-      if (result.ok) return;
+      if (result.ok || result.reason !== "mismatch") return;
       expect(result.mismatches.map((m) => m.field)).toEqual([field]);
     });
   }
@@ -624,7 +685,7 @@ describe("evaluation identity", () => {
 
     const result = runCompare(baseline, candidate);
     expect(result.ok).toBe(false);
-    if (result.ok) return;
+    if (result.ok || result.reason !== "refusal") return;
     expect(result.refusal).toContain("diverges");
     expect(result.refusal).toContain("case-a");
   });

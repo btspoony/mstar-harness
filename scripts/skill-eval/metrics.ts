@@ -11,6 +11,16 @@ import type { UsageObservation } from "./runner.ts";
 export const USAGE_BASES = ["per_turn", "cumulative", "unknown"] as const;
 export type UsageBasis = (typeof USAGE_BASES)[number];
 
+/**
+ * The one published child-cost limitation. Token totals aggregate observed
+ * usage events, and those events carry no parent/child attribution, so child
+ * cost stays null rather than being inferred; both the report and the
+ * comparison publish this same sentence.
+ * see scripts/skill-eval/README.md
+ */
+export const CHILD_USAGE_REASON =
+  "usage events carry no parent/child attribution; child cost cannot be separated from the observed totals";
+
 export type TokenTotals = Readonly<{
   inputTokens: number;
   cachedInputTokens: number;

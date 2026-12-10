@@ -9,6 +9,7 @@
 import { join } from "node:path";
 import { canonicalJson } from "./manifest.ts";
 import type { EvalReport } from "./report.ts";
+import { CHILD_USAGE_REASON } from "./metrics.ts";
 import { nodeRunnerIo, type RunnerIo, type UnitGrade } from "./runner.ts";
 
 export type MetricDelta = Readonly<{
@@ -28,7 +29,7 @@ type MetricName =
   | "outputTokens"
   | "reasoningOutputTokens"
   | "successRate"
-  | "protectedRiskFailures"
+  | "protectedRiskNonPass"
   | "caps"
   | "retryProxy"
   | "repeatedReadProxy"
@@ -51,7 +52,7 @@ export const METRIC_EVIDENCE: Readonly<Record<MetricName, "static" | "observed">
   outputTokens: "observed",
   reasoningOutputTokens: "observed",
   successRate: "observed",
-  protectedRiskFailures: "observed",
+  protectedRiskNonPass: "observed",
   caps: "observed",
   retryProxy: "observed",
   repeatedReadProxy: "observed",
@@ -73,17 +74,23 @@ export type HeldOutBoundary =
   | "undeclared";
 
 /**
- * Comparison outcome: a mismatched identity returns every differing field, while a
- * pair that is not a valid comparison at all (held-out leakage, or a declared
- * boundary that diverges from the executed corpus split) returns an empty
- * `mismatches` with one named `refusal`.
+ * Comparison outcome: a mismatched identity returns every differing field under
+ * `reason: "mismatch"`, while a pair that is not a valid comparison at all
+ * (held-out leakage, or a declared boundary that diverges from the executed
+ * corpus split) returns `reason: "refusal"` with one named recovery and no
+ * mismatches, so a refusal cannot be read as "no differing identity field".
  * see docs/specs/tooling/skill-eval-measurement.md
  */
 export type CompareResult =
   | Readonly<{
       ok: false;
+      reason: "mismatch";
       mismatches: ReadonlyArray<{ field: string; baseline: unknown; candidate: unknown }>;
-      refusal?: string;
+    }>
+  | Readonly<{
+      ok: false;
+      reason: "refusal";
+      refusal: string;
     }>
   | Readonly<{
       ok: true;
@@ -91,8 +98,11 @@ export type CompareResult =
       metrics: Record<MetricName, MetricDelta>;
       evidence: typeof METRIC_EVIDENCE;
       sampling: {
+        /** Repeats fully recorded on each arm (every requested unit present). see scripts/skill-eval/README.md */
         baselineRepeats: number;
         candidateRepeats: number;
+        baselineRequestedRepeats: number;
+        candidateRequestedRepeats: number;
         sufficient: boolean;
         reason: string | null;
       };
@@ -119,8 +129,6 @@ const NO_TOOL_SCHEMA_BYTES = "tool-schema bytes are not recorded";
 const NO_LATENCY_SAMPLES = "no successful-unit latency samples are recorded";
 const NO_PROTECTED_RISK = "protected-risk accounting is not recorded (the report predates it)";
 const NO_CAP_ACCOUNTING = "cap accounting is not recorded (the report predates it)";
-const CHILD_USAGE_REASON =
-  "usage events carry no parent/child attribution; child cost cannot be separated from the observed totals";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -162,11 +170,16 @@ function reportShapeProblem(value: unknown): string | null {
       return "manifest.evaluation.model is not a string or null";
     }
     if (typeof evaluation.host !== "string") return "manifest.evaluation.host is not a string";
-    for (const key of ["effort", "requestSettings"] as const) {
+    for (const key of ["effort", "requestSettings", "toolLoading"] as const) {
       if (evaluation[key] !== null && typeof evaluation[key] !== "string") {
         return `manifest.evaluation.${key} is not a string or null`;
       }
     }
+    if (typeof evaluation.baselineSourceRef !== "string") {
+      return "manifest.evaluation.baselineSourceRef is not a string";
+    }
+    if (typeof evaluation.usageBasis !== "string") return "manifest.evaluation.usageBasis is not a string";
+    if (typeof evaluation.resume !== "boolean") return "manifest.evaluation.resume is not a boolean";
   }
 
   const request = value.request;
@@ -209,8 +222,8 @@ function reportShapeProblem(value: unknown): string | null {
   }
 
   if (value.protectedRisk !== undefined) {
-    if (!isRecord(value.protectedRisk) || typeof value.protectedRisk.failedUnits !== "number") {
-      return "protectedRisk.failedUnits is not a number";
+    if (!isRecord(value.protectedRisk) || typeof value.protectedRisk.nonPassUnits !== "number") {
+      return "protectedRisk.nonPassUnits is not a number";
     }
   }
 
@@ -290,6 +303,9 @@ function identityFacts(report: EvalReport): ReadonlyArray<readonly [string, unkn
     ["manifest.evaluation.host", report.manifest.evaluation?.host ?? null],
     ["manifest.evaluation.effort", report.manifest.evaluation?.effort ?? null],
     ["manifest.evaluation.requestSettings", report.manifest.evaluation?.requestSettings ?? null],
+    ["manifest.evaluation.usageBasis", report.manifest.evaluation?.usageBasis ?? null],
+    ["manifest.evaluation.resume", report.manifest.evaluation?.resume ?? null],
+    ["manifest.evaluation.toolLoading", report.manifest.evaluation?.toolLoading ?? null],
     [
       "manifest.evaluation.heldOutCaseIds",
       report.manifest.evaluation ? [...report.manifest.evaluation.heldOutCaseIds].sort() : null,
@@ -377,22 +393,43 @@ function heldOutBoundaryOf(report: EvalReport): {
   };
 }
 
+function recordedRepeatCount(report: EvalReport): number {
+  const recorded = new Set<number>();
+  const pending = new Set<number>();
+  for (const unit of report.units) {
+    if (unit.grade === "pending") pending.add(unit.repeat);
+    else recorded.add(unit.repeat);
+  }
+  for (const repeat of pending) recorded.delete(repeat);
+  return recorded.size;
+}
+
 function samplingOf(baseline: EvalReport, candidate: EvalReport): {
   baselineRepeats: number;
   candidateRepeats: number;
+  baselineRequestedRepeats: number;
+  candidateRequestedRepeats: number;
   sufficient: boolean;
   reason: string | null;
 } {
-  const baselineRepeats = baseline.request.repeats;
-  const candidateRepeats = candidate.request.repeats;
+  const baselineRepeats = recordedRepeatCount(baseline);
+  const candidateRepeats = recordedRepeatCount(candidate);
+  const baselineRequestedRepeats = baseline.request.repeats;
+  const candidateRequestedRepeats = candidate.request.repeats;
   const sufficient = baselineRepeats >= VARIANCE_MIN_REPEATS && candidateRepeats >= VARIANCE_MIN_REPEATS;
+  const pendingUnits = baseline.denominator.pendingUnits + candidate.denominator.pendingUnits;
+  const reason = sufficient
+    ? null
+    : pendingUnits > 0
+      ? `recorded repeats are ${baselineRepeats}/${candidateRepeats} of requested ${baselineRequestedRepeats}/${candidateRequestedRepeats}, with ${pendingUnits} requested unit(s) still pending; at least ${VARIANCE_MIN_REPEATS} fully recorded repeats per arm are required before a delta is distinguishable from run variance`
+      : `recorded repeats are ${baselineRepeats}/${candidateRepeats} of requested ${baselineRequestedRepeats}/${candidateRequestedRepeats}; at least ${VARIANCE_MIN_REPEATS} fully recorded repeats per arm are required before a delta is distinguishable from run variance`;
   return {
     baselineRepeats,
     candidateRepeats,
+    baselineRequestedRepeats,
+    candidateRequestedRepeats,
     sufficient,
-    reason: sufficient
-      ? null
-      : `repeats are ${baselineRepeats}/${candidateRepeats}; at least ${VARIANCE_MIN_REPEATS} per arm is required before a delta is distinguishable from run variance`,
+    reason,
   };
 }
 
@@ -415,7 +452,7 @@ export function compareRunDirectories(args: {
       mismatches.push({ field, baseline: baselineValue, candidate: candidateValue });
     }
   }
-  if (mismatches.length > 0) return { ok: false, mismatches };
+  if (mismatches.length > 0) return { ok: false, reason: "mismatch", mismatches };
 
   const baselineBoundary = heldOutBoundaryOf(baseline);
   const candidateBoundary = heldOutBoundaryOf(candidate);
@@ -423,14 +460,14 @@ export function compareRunDirectories(args: {
   if (baselineBoundary.boundary === "mixed" || candidateBoundary.boundary === "mixed") {
     return {
       ok: false,
-      mismatches: [],
+      reason: "refusal",
       refusal: `held-out leakage: the comparison requests declared held-out case(s) ${leaked.join(", ")} alongside cohort cases. Tune on cohort cases only and run the held-out cases as a separate confirmation.`,
     };
   }
   if (baselineBoundary.boundary === "divergent" || candidateBoundary.boundary === "divergent") {
     return {
       ok: false,
-      mismatches: [],
+      reason: "refusal",
       refusal: `declared held-out boundary diverges from the executed corpus split: the ablation document does not declare ${leaked.join(", ")}. Declare exactly the corpus \`split: heldout\` cases and re-prepare both arms, or run cohort cases only.`,
     };
   }
@@ -464,9 +501,9 @@ export function compareRunDirectories(args: {
     outputTokens: tokenDelta((report) => report.usage.totals?.outputTokens ?? null),
     reasoningOutputTokens: tokenDelta((report) => report.usage.totals?.reasoningOutputTokens ?? null),
     successRate: metricDelta(baselineSuccessRate, candidateSuccessRate, NO_REQUESTED_UNITS, NO_REQUESTED_UNITS),
-    protectedRiskFailures: metricDelta(
-      baseline.protectedRisk?.failedUnits ?? null,
-      candidate.protectedRisk?.failedUnits ?? null,
+    protectedRiskNonPass: metricDelta(
+      baseline.protectedRisk?.nonPassUnits ?? null,
+      candidate.protectedRisk?.nonPassUnits ?? null,
       NO_PROTECTED_RISK,
       NO_PROTECTED_RISK,
     ),

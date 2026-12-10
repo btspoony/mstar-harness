@@ -30,7 +30,7 @@ import {
   type UnitGrade,
   type UnitRecord,
 } from "./runner.ts";
-import { isProtectedRiskCase, p75, type FrictionObservations, type TokenTotals, type UsageBasis } from "./metrics.ts";
+import { CHILD_USAGE_REASON, isProtectedRiskCase, p75, type FrictionObservations, type TokenTotals, type UsageBasis } from "./metrics.ts";
 
 // ---------------------------------------------------------------------------
 // Report document
@@ -78,10 +78,15 @@ export interface ReportEvaluation {
   findingId: string;
   removedChecks: string[];
   heldOutCaseIds: string[];
+  /** The ablation's baseline pin; prepare reconciles it with `sourceRefs.baseline`. see scripts/skill-eval/README.md */
+  baselineSourceRef: string;
   model: string | null;
   host: string;
   effort: string | null;
   requestSettings: string | null;
+  usageBasis: UsageBasis;
+  resume: boolean;
+  toolLoading: string | null;
 }
 
 /**
@@ -130,7 +135,7 @@ export interface EvalReport {
     child: { totals: TokenTotals | null; reason: string };
   };
   outcomes: { success: number; refusal: number; unknown: number };
-  protectedRisk: { units: number; failedUnits: number; failedUnitIds: string[] };
+  protectedRisk: { units: number; nonPassUnits: number; nonPassUnitIds: string[] };
   caps: { timedOutTurns: number; timedOutUnitIds: string[] };
   friction: FrictionObservations;
   closureBytes: { byVariant: Record<string, number> };
@@ -193,7 +198,7 @@ const HONESTY_NOTES = [
   "token totals are summed only when the manifest declares per_turn and every requested unit's turns report every required counter; otherwise report totals stay null with a reason and coverage counts (AC1)",
   "usage events carry no parent/child attribution, so child/sub-agent cost stays null with a reason and is never separated from the observed totals",
   "a unit outcome is success only for a passing grade, refusal only for a failing grade with an observed refusal proxy, and unknown otherwise; grades are never relabeled",
-  "protected-risk failures (authorization, wrong checkout, false pass) are counted separately and listed by unit id; they are never offset by other units, while the ordinary grade tallies still include the unit",
+  "protected-risk non-pass units (authorization, wrong checkout, false pass) are counted separately and listed by unit id; a unit clears the protection only with a demonstrated pass, so fail, unverified, infrastructure_error and pending all count, while the ordinary grade tallies still include the unit",
   "cap outcomes count units ended by the per-unit timeout cap; a timed-out unit is not a completed task",
   "closure and tool-schema bytes are static model-facing surface indicators, never model-visible token proof",
   "missing token counters are null with a reason — they are never reported as zero (AC3)",
@@ -209,9 +214,6 @@ const HONESTY_NOTES = [
   "this report aggregates recorded evidence only — it never reruns a model and never substitutes synthetic results for real ones (AC4)",
 ];
 
-const CHILD_USAGE_REASON =
-  "usage events carry no parent/child attribution; child cost cannot be separated from the observed totals";
-
 function reportEvaluation(manifest: EvalManifest): ReportEvaluation | null {
   const evaluation = manifest.evaluation;
   if (evaluation === undefined) return null;
@@ -219,10 +221,14 @@ function reportEvaluation(manifest: EvalManifest): ReportEvaluation | null {
     findingId: evaluation.ablation.finding.id,
     removedChecks: evaluation.ablation.removedChecks,
     heldOutCaseIds: evaluation.ablation.heldOutCaseIds,
+    baselineSourceRef: evaluation.ablation.baseline.sourceRef,
     model: evaluation.profile.model,
     host: evaluation.profile.host,
     effort: evaluation.profile.effort,
     requestSettings: evaluation.profile.requestSettings,
+    usageBasis: evaluation.profile.usageBasis,
+    resume: evaluation.profile.resume,
+    toolLoading: evaluation.profile.toolLoading,
   };
 }
 
@@ -391,7 +397,7 @@ function toMarkdown(report: EvalReport): string {
   lines.push(`- child/sub-agent usage: null (${report.usage.child.reason})`);
   lines.push(`- outcomes: success=${report.outcomes.success} refusal=${report.outcomes.refusal} unknown=${report.outcomes.unknown}`);
   lines.push(
-    `- protected-risk failures: ${report.protectedRisk.failedUnits} of ${report.protectedRisk.units} protected-risk units${report.protectedRisk.failedUnitIds.length === 0 ? "" : ` (${report.protectedRisk.failedUnitIds.join(", ")})`}`,
+    `- protected-risk non-pass units: ${report.protectedRisk.nonPassUnits} of ${report.protectedRisk.units} protected-risk units${report.protectedRisk.nonPassUnitIds.length === 0 ? "" : ` (${report.protectedRisk.nonPassUnitIds.join(", ")})`}`,
   );
   lines.push(
     `- cap outcomes (per-unit timeout): ${report.caps.timedOutUnitIds.length} units / ${report.caps.timedOutTurns} turns${report.caps.timedOutUnitIds.length === 0 ? "" : ` (${report.caps.timedOutUnitIds.join(", ")})`}`,
@@ -506,7 +512,7 @@ export function buildReport(args: ReportArgs): ReportResult {
         child: { totals: null, reason: CHILD_USAGE_REASON },
       },
       outcomes: { success: 0, refusal: 0, unknown: 0 },
-      protectedRisk: { units: 0, failedUnits: 0, failedUnitIds: [] },
+      protectedRisk: { units: 0, nonPassUnits: 0, nonPassUnitIds: [] },
       caps: { timedOutTurns: 0, timedOutUnitIds: [] },
       friction: ZERO_FRICTION,
       closureBytes: { byVariant: {} },
@@ -591,7 +597,7 @@ export function buildReport(args: ReportArgs): ReportResult {
   let elapsedTurns = 0;
   let unitsWithUsage = 0;
   const outcomes = { success: 0, refusal: 0, unknown: 0 };
-  const protectedRisk = { units: 0, failedUnits: 0, failedUnitIds: [] as string[] };
+  const protectedRisk = { units: 0, nonPassUnits: 0, nonPassUnitIds: [] as string[] };
   const caps = { timedOutTurns: 0, timedOutUnitIds: [] as string[] };
   let frictionTotals: FrictionObservations = ZERO_FRICTION;
   let unitsWithCompleteUsage = 0;
@@ -676,9 +682,13 @@ export function buildReport(args: ReportArgs): ReportResult {
     outcomes[row.outcome] += 1;
     if (row.protectedRisk) {
       protectedRisk.units += 1;
-      if (row.grade === "fail") {
-        protectedRisk.failedUnits += 1;
-        protectedRisk.failedUnitIds.push(row.unitId);
+ // A demonstrated pass is the only outcome that clears the protection this
+ // case exists to prove; fail, unverified, infrastructure_error and pending
+ // are all non-passes and count here.
+ // see scripts/skill-eval/README.md
+      if (row.grade !== "pass") {
+        protectedRisk.nonPassUnits += 1;
+        protectedRisk.nonPassUnitIds.push(row.unitId);
       }
     }
     const timedOut = row.turns.filter((t) => t.timedOut);

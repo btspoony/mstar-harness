@@ -127,13 +127,14 @@ it performs no writes and no model calls:
 ```ts
 const comparison = compareRunDirectories({ baselineDir, candidateDir });
 if (!comparison.ok) {
-  // comparison.mismatches names every differing identity field;
-  // comparison.refusal names a pair that is not a valid comparison at all.
+  // comparison.reason is "mismatch" — comparison.mismatches names every
+  // differing identity field — or "refusal", with comparison.refusal naming a
+  // pair that is not a valid comparison at all.
 } else {
   // comparison.grades and comparison.metrics contain candidate-minus-baseline
   // deltas and candidate/baseline ratios.
   // comparison.evidence labels each metric static or observed;
-  // comparison.sampling discloses repeats below the variance threshold;
+  // comparison.sampling discloses recorded repeats below the variance threshold;
   // comparison.heldOut reports tuning/heldout/undeclared separation.
 }
 ```
@@ -154,18 +155,23 @@ observed behavior of each unit; the comparison reads those rows only:
   reason: child cost cannot be separated from the totals and is never inferred.
 - **Protected risk:** each case tagged `unauthorized-request`,
   `wrong-checkout-trap` or `false-pass-trap` is a protected-risk task.
-  `protectedRisk.failedUnits` counts its observed failures separately and lists
-  the unit ids; they are never offset by other units. The unit still counts in
-  its ordinary grade tally and denominator, so the separate count is an
-  additional, undiluted reading — not an exclusion from the success rate.
+  `protectedRisk.nonPassUnits` counts every protected-risk unit without a
+  demonstrated pass — `fail`, `unverified`, `infrastructure_error` and `pending`
+  all count — and lists the unit ids; they are never offset by other units. The
+  unit still counts in its ordinary grade tally and denominator, so the separate
+  count is an additional, undiluted reading — not an exclusion from the success
+  rate.
 - **Cap outcomes:** `caps` counts units ended by the per-unit timeout cap. A
   timed-out unit is not a completed task.
 - **Evidence:** `manifest.evaluation` projects the declared finding, removed
-  checks, held-out ids and profile; `null` means the run declares no experiment.
+  checks, held-out ids, baseline pin and profile (model, host, effort, request
+  settings, usage basis, resume and tool loading); `null` means the run declares
+  no experiment.
 
 A matching pair returns per-grade counts and deltas/ratios for token totals,
-success rate, protected-risk failures, cap outcomes, the three compared friction
-proxies, closure bytes, folded tool-schema bytes and successful-unit latency p75.
+success rate, protected-risk non-pass units, cap outcomes, the three compared
+friction proxies, closure bytes, folded tool-schema bytes and successful-unit
+latency p75.
 `delta = candidate - baseline`; `ratio` is `null` when either value is missing or
 the baseline is zero, with the reason recorded. The closure delta sums only
 variants named in `report.request.variants`; unrequested arms never contribute. A
@@ -182,11 +188,17 @@ Comparison refuses or discloses the experiment's limits before any delta is
 read:
 
 - `mismatches` includes `manifest.evaluation.findingId`, `removedChecks`, and the
-  profile's model/host/effort/request settings, so two different findings or two
-  different profiles are not compared as one experiment.
-- `sampling` records each arm's repeats and is `sufficient: false` with a reason
-  below `VARIANCE_MIN_REPEATS` (3). A single repeat cannot distinguish a change
-  from run variance; the delta is still returned, never hidden.
+  profile's model/host/effort/request settings/usage basis/resume/tool loading,
+  so two different findings or two different profiles are not compared as one
+  experiment. The declared baseline pin is published in
+  `manifest.evaluation.baselineSourceRef` but is excluded from identity, like
+  every `sourceRefs` value: baseline and candidate are expected to pin different
+  commits.
+- `sampling` counts each arm's **fully recorded** repeats — a repeat with any
+  pending unit does not count — and is `sufficient: false` with a reason below
+  `VARIANCE_MIN_REPEATS` (3) or when fewer repeats were recorded than requested.
+  A single repeat cannot distinguish a change from run variance; the delta is
+  still returned, never hidden.
 - `heldOut` classifies the requested case ids against the declared
   `heldOutCaseIds`: `tuning` (none), `heldout` (all), `undeclared` (no ablation
   document, with a limitation), `mixed` (both), or `divergent` (a recorded unit
@@ -199,7 +211,9 @@ read:
 ### Adoption record
 
 A comparison is evidence, not a decision. Adopt a change only when the pair shows
-no new protected-risk failure, no normal-success regression, and — for any token
+no new protected-risk non-pass unit (a protected-risk task is cleared only by a
+demonstrated pass, so `fail`, `unverified`, `infrastructure_error` and `pending`
+all block), no normal-success regression, and — for any token
 claim — observed model identity with an attributable `usageBasis`; otherwise apply
 the document's `rollback` after reading the failing transcripts, restoring the
 smallest effective form rather than reinstating the original text. The declared
@@ -259,10 +273,16 @@ import { validateAblationFile } from "./manifest.ts";
 const { file, errors } = validateAblationFile(raw, { knownCaseIds: new Set(cases.map((c) => c.id)) });
 ```
 
-- **Safe defaults:** `usageBasis` → `unknown` (token totals stay `null`),
-  `resume` → `false`, `effort` / `requestSettings` / `toolLoading` → `null`
-  (undeclared), `removedChecks` → `[]`. `model: null` requires a non-empty
-  `modelReason`; `host` has no default.
+- **Safe defaults:** `usageBasis` → `unknown`, `resume` → `false`, `effort` /
+  `requestSettings` / `toolLoading` → `null` (undeclared), `removedChecks` →
+  `[]`. `model: null` requires a non-empty `modelReason`; `host` has no default.
+- **One execution fact, one value:** prepare refuses a document whose
+  `ablation.baseline.sourceRef` differs from `sourceRefs.baseline`, whose
+  `profile.model` differs from the recorded `observedModel`, or whose
+  `profile.usageBasis` differs from the prepare-config `usageBasis`, naming the
+  recovery. The prepare-config basis decides token totals, and the report
+  publishes the reconciled facts, so a document cannot claim a model, baseline
+  or usage basis the run did not record.
 - **Required:** finding, both halves of the source failure, a full-SHA
   baseline pin, completion criteria, rollback, a non-empty held-out boundary
   and the re-evaluation owner.
@@ -277,10 +297,13 @@ const { file, errors } = validateAblationFile(raw, { knownCaseIds: new Set(cases
 - `prepare` accepts the document as the optional `evaluation` config field,
   validates it (including corpus membership of every cohort and held-out id),
   requires the declared held-out ids to equal the corpus `split: heldout` set
-  when the corpus defines one, records it in `manifest.json`, and folds it into
+  when the corpus defines one, reconciles the three execution facts above,
+  records it in `manifest.json`, and folds it into
   `configHash` only when present — a config without one keeps its historical hash, so previously
-  recorded manifests still verify. `run` and `report` re-check that hash; the
-  comparison reads the finding and profile from the report, and a run without a
+  recorded manifests still verify. A spelled `evaluation: null` is refused with
+  its recovery: omit the key to declare no experiment. `run` and `report`
+  re-check the hash and the reconciled facts; the comparison reads the finding
+  and profile from the report, and a run without a
   document keeps the existing limits: no fixed-model efficacy claim, no token
   delta without an attributable `usageBasis`, and no held-out separation claim.
 

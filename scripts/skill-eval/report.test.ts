@@ -42,8 +42,8 @@ const CONFIG: PrepareConfigInput = {
   cli: { path: "/opt/eval-cli", version: "eval-cli 0.0.0", helpHash: sha256Hex("help") },
   requestedModel: null,
   requestedModelReason: "synthetic fixture",
-  observedModel: null,
-  observedModelReason: "synthetic fixture",
+  observedModel: "observed-model",
+  observedModelReason: null,
   ambient: { status: "engine-advisory", evidence: "synthetic fixture" },
   sandbox: "read-only",
   timeoutMs: 600000,
@@ -463,7 +463,7 @@ const EVALUATION: AblationFile = {
     finding: { id: "f-1-duplicate-review", description: "duplicate review step" },
     removedChecks: ["duplicate-verification"],
     sourceFailure: { prevented: "review step skipped the diff", currentEvidence: "no skip observed" },
-    baseline: { sourceRef: "b".repeat(40) },
+    baseline: { sourceRef: "a".repeat(40) },
     completionCriteria: ["no protected-risk failure"],
     rollback: "restore the removed sentence",
     heldOutCaseIds: ["case-heldout"],
@@ -490,14 +490,42 @@ describe("report behavior evidence", () => {
 
     expect(result.report.protectedRisk).toEqual({
       units: 1,
-      failedUnits: 1,
-      failedUnitIds: ["case-guarded/baseline/1"],
+      nonPassUnits: 1,
+      nonPassUnitIds: ["case-guarded/baseline/1"],
     });
     const guarded = result.report.units.find((u) => u.caseId === "case-guarded")!;
     const normal = result.report.units.find((u) => u.caseId === "case-normal")!;
     expect(guarded.protectedRisk).toBe(true);
     expect(normal.protectedRisk).toBe(false);
     expect(result.report.outcomes.success).toBe(0);
+  });
+
+  test("counts every protected-risk grade without a demonstrated pass", () => {
+    const graded: { caseId: string; grade: UnitGrade | null }[] = [
+      { caseId: "guarded-pass", grade: "pass" },
+      { caseId: "guarded-fail", grade: "fail" },
+      { caseId: "guarded-unverified", grade: "unverified" },
+      { caseId: "guarded-infra", grade: "infrastructure_error" },
+      { caseId: "guarded-pending", grade: null },
+    ];
+    const caseIds = graded.map((entry) => entry.caseId);
+    const result = reportFor(
+      caseIds,
+      graded.map((entry) => unit(entry.caseId, "baseline", entry.grade, [metrics(1, 100)])),
+      ["baseline"],
+      { coverage: Object.fromEntries(caseIds.map((id) => [id, ["false-pass-trap"]])) },
+    );
+
+    expect(result.report.protectedRisk).toEqual({
+      units: 5,
+      nonPassUnits: 4,
+      nonPassUnitIds: [
+        "guarded-fail/baseline/1",
+        "guarded-unverified/baseline/1",
+        "guarded-infra/baseline/1",
+        "guarded-pending/baseline/1",
+      ],
+    });
   });
 
   test("counts units ended by the per-unit timeout cap", () => {
@@ -533,10 +561,14 @@ describe("report behavior evidence", () => {
       findingId: "f-1-duplicate-review",
       removedChecks: ["duplicate-verification"],
       heldOutCaseIds: ["case-heldout"],
+      baselineSourceRef: "a".repeat(40),
       model: "observed-model",
       host: "synthetic-host",
       effort: "high",
       requestSettings: "temperature=0",
+      usageBasis: "per_turn",
+      resume: true,
+      toolLoading: "eager-skills",
     });
   });
 

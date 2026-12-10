@@ -18,6 +18,7 @@ import {
   validateEvaluationProfile,
   type Io,
 } from "./manifest.ts";
+import { manifestIntegrityErrors } from "./runner.ts";
 
 type Doc = {
   schemaVersion: number;
@@ -76,6 +77,22 @@ function baseConfig(): Record<string, unknown> {
     repeats: 1,
     interleaveSeed: 20261210,
     usageBasis: "unknown",
+  };
+}
+
+/** A config whose recorded execution facts agree with `doc`, as prepare requires. see scripts/skill-eval/README.md */
+function declaredConfig(doc: Doc = baseDoc()): Record<string, unknown> {
+  const baseline = doc.ablation.baseline;
+  const baselineRef =
+    baseline && typeof baseline === "object" && "sourceRef" in baseline && typeof baseline.sourceRef === "string"
+      ? baseline.sourceRef
+      : "";
+  return {
+    ...baseConfig(),
+    sourceRefs: { baseline: baselineRef, candidate: "c".repeat(40) },
+    observedModel: typeof doc.profile.model === "string" ? doc.profile.model : null,
+    observedModelReason: typeof doc.profile.model === "string" ? null : "synthetic fixture",
+    usageBasis: typeof doc.profile.usageBasis === "string" ? doc.profile.usageBasis : "unknown",
   };
 }
 
@@ -306,13 +323,40 @@ describe("ablation list validation", () => {
 describe("prepare config evaluation", () => {
   test("accepts a declared ablation document and binds it into the config hash", () => {
     const plain = validateConfig(baseConfig());
-    const declared = validateConfig({ ...baseConfig(), evaluation: baseDoc() });
+    const declared = validateConfig({ ...declaredConfig(), evaluation: baseDoc() });
 
     expect(plain.errors).toEqual([]);
     expect(declared.errors).toEqual([]);
     expect(declared.config!.evaluation?.ablation.finding.id).toBe("f-1-duplicate-review");
     expect(computeConfigHash(declared.config!)).not.toBe(computeConfigHash(plain.config!));
     expect(computeConfigHash({ ...plain.config!, evaluation: undefined })).toBe(computeConfigHash(plain.config!));
+  });
+
+  test("refuses a document whose baseline pin, model or usage basis contradicts the config", () => {
+    const baseline = baseDoc();
+    baseline.ablation.baseline = { sourceRef: "d".repeat(40) };
+    const baselineErrors = validateConfig({ ...declaredConfig(), evaluation: baseline }).errors;
+    expect(baselineErrors.some((error) => error.startsWith("evaluation.ablation.baseline.sourceRef") && error.includes("sourceRefs.baseline"))).toBe(true);
+
+    const modelErrors = validateConfig({ ...declaredConfig(), evaluation: baseDoc(), observedModel: "other-model" }).errors;
+    expect(modelErrors.some((error) => error.startsWith("evaluation.profile.model") && error.includes("observedModel"))).toBe(true);
+
+    const unrecordedErrors = validateConfig({
+      ...declaredConfig(),
+      evaluation: baseDoc(),
+      observedModel: null,
+      observedModelReason: "the event stream exposes no model identity",
+    }).errors;
+    expect(unrecordedErrors.some((error) => error.startsWith("evaluation.profile.model"))).toBe(true);
+
+    const basisErrors = validateConfig({ ...declaredConfig(), evaluation: baseDoc(), usageBasis: "cumulative" }).errors;
+    expect(basisErrors.some((error) => error.startsWith("evaluation.profile.usageBasis") && error.includes("usageBasis"))).toBe(true);
+  });
+
+  test("names the omission recovery for an explicit null evaluation", () => {
+    const { config, errors } = validateConfig({ ...baseConfig(), evaluation: null });
+    expect(config).toBeUndefined();
+    expect(errors.some((error) => error.includes("omit the evaluation key") && error.includes("no experiment"))).toBe(true);
   });
 
   test("refuses an invalid ablation document with its named cohort refusal", () => {
@@ -361,10 +405,10 @@ describe("prepare evaluation seam", () => {
     return doc;
   }
 
-  async function prepareWith(doc: unknown) {
+  async function prepareWith(doc: Doc, configOverrides: Record<string, unknown> = {}) {
     const { files, io } = memoryIo();
     files.set(CASES_PATH, readFileSync(CASES_PATH, "utf8"));
-    files.set(CONFIG_PATH, JSON.stringify({ ...baseConfig(), evaluation: doc }));
+    files.set(CONFIG_PATH, JSON.stringify({ ...declaredConfig(doc), ...configOverrides, evaluation: doc }));
     const result = await prepareManifest({
       configPath: CONFIG_PATH,
       casesPath: CASES_PATH,
@@ -389,6 +433,21 @@ describe("prepare evaluation seam", () => {
     expect(result.manifest!.evaluation?.ablation.heldOutCaseIds).toEqual(heldOutCaseIds);
     const written = JSON.parse(files.get(result.manifestPath!)!) as { evaluation?: unknown };
     expect(written.evaluation).toBeDefined();
+  });
+
+  test("refuses a contradictory document before writing a manifest", async () => {
+    const { result, files } = await prepareWith(evaluationDoc(), { usageBasis: "cumulative" });
+
+    expect(result.exit).toBe(2);
+    expect(result.errors.some((error) => error.startsWith("evaluation.profile.usageBasis"))).toBe(true);
+    expect(files.has(`${OUT_DIR}/manifest.json`)).toBe(false);
+  });
+
+  test("refuses a prepared manifest whose document contradicts its recorded facts", async () => {
+    const { result } = await prepareWith(evaluationDoc());
+    const contradictory = { ...result.manifest!, usageBasis: "cumulative" as const };
+
+    expect(manifestIntegrityErrors(contradictory).some((error) => error.startsWith("evaluation.profile.usageBasis"))).toBe(true);
   });
 
   test("refuses a held-out declaration that omits a corpus held-out case", async () => {

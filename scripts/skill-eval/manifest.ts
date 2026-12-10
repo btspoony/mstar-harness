@@ -614,10 +614,28 @@ export function validateConfig(raw: unknown): { config?: PrepareConfigInput; err
   }
 
   let evaluation: AblationFile | undefined;
-  if (cfg.evaluation !== undefined) {
+  if (cfg.evaluation === null) {
+    errors.push(
+      "config.evaluation is null: omit the evaluation key to declare no experiment, or provide the ablation document object",
+    );
+  } else if (cfg.evaluation !== undefined) {
     const validated = validateAblationFile(cfg.evaluation);
     errors.push(...validated.errors);
     evaluation = validated.file;
+  }
+
+  if (evaluation !== undefined) {
+    const baselineRef =
+      sourceRefs && typeof sourceRefs === "object" && !Array.isArray(sourceRefs) && "baseline" in sourceRefs
+        ? sourceRefs.baseline
+        : undefined;
+    errors.push(
+      ...evaluationFactConflicts(evaluation, {
+        baselineSourceRef: baselineRef,
+        observedModel: cfg.observedModel,
+        usageBasis: cfg.usageBasis,
+      }),
+    );
   }
 
   if (errors.length > 0) return { errors };
@@ -1061,6 +1079,40 @@ export function validateEvaluationProfile(raw: unknown): { profile?: EvaluationP
       toolLoading: (p.toolLoading ?? null) as string | null,
     },
   };
+}
+
+/**
+ * One home per execution fact. The ablation document may restate the run's
+ * baseline pin, observed model and usage basis only when it agrees with the
+ * fact prepare records and the report publishes; a contradiction is refused
+ * with the recovery an operator can perform, instead of storing two values
+ * where the gate reads one and the report prints the other.
+ * see scripts/skill-eval/README.md
+ */
+export function evaluationFactConflicts(
+  evaluation: AblationFile,
+  facts: { baselineSourceRef?: unknown; observedModel?: unknown; usageBasis?: unknown },
+): string[] {
+  const conflicts: string[] = [];
+  const baseline = facts.baselineSourceRef;
+  if (typeof baseline === "string" && evaluation.ablation.baseline.sourceRef !== baseline) {
+    conflicts.push(
+      `evaluation.ablation.baseline.sourceRef ${JSON.stringify(evaluation.ablation.baseline.sourceRef)} must equal the prepared baseline ${JSON.stringify(baseline)}: prepare measures that arm, and a document naming another commit cannot describe this run. Set the ablation baseline to the prepared commit, or change sourceRefs.baseline.`,
+    );
+  }
+  const observed = facts.observedModel;
+  if ((observed === null || typeof observed === "string") && evaluation.profile.model !== observed) {
+    conflicts.push(
+      `evaluation.profile.model ${JSON.stringify(evaluation.profile.model)} must equal the recorded observedModel ${JSON.stringify(observed)}: one model identity per run. Record the observed identity in the prepare config, or state the same identity in the profile (both null need their reasons).`,
+    );
+  }
+  const basis = facts.usageBasis;
+  if (typeof basis === "string" && evaluation.profile.usageBasis !== basis) {
+    conflicts.push(
+      `evaluation.profile.usageBasis ${JSON.stringify(evaluation.profile.usageBasis)} must equal usageBasis ${JSON.stringify(basis)}: the prepare-config basis decides token totals. Set the profile basis to the prepare-config basis, or change the config basis.`,
+    );
+  }
+  return conflicts;
 }
 
 /**
