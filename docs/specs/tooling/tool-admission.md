@@ -1,0 +1,90 @@
+# Tooling: specialized tool admission
+
+## Scope
+
+This page owns the admission contract for Morning Star's specialized agent-facing tools: the declarative inventory at `scripts/tool-admission.manifest.json`, the checker `scripts/lint-tool-admission.ts`, and the rule that ties every admitted tool to the general primitive it complements and to the reason it exists. It does not define tool behavior, host tool profiles, or the general CLI/MCP command envelope — that envelope, including command/MCP parity, remains owned by [`architecture/agent-navigation.md`](../architecture/agent-navigation.md).
+
+## Current state
+
+### What a specialized tool is
+
+A specialized tool is registered by a host extension rather than published as a folded command family, and it exists for one of three reasons:
+
+| `specialization` | Reason |
+| --- | --- |
+| `boundary` | Only the host can supply a permission fact — a native session identity, a control root, a seat — that a generic command must never accept from a caller. |
+| `protocol` | The tool participates in a durable host protocol (session ledger replay, host events, per-process fences) that a child-process command cannot observe. |
+| `measured-gain` | A general primitive covers the capability, and a recorded measurement shows this interface is materially better at a declared task. |
+
+The general primitives are the `mstar` CLI and the folded `mstar_*` MCP command families; each of them projects a CLI command family and is not itself an admission record. A record names the primitive it extends in `complements`. Today three omp tools carry admission records: `mstar_coordinator` (`boundary`), `mstar_model_handoff` (`protocol`) and `mstar_phase2` (`protocol`).
+
+### Record shape
+
+One record per admitted tool, in `records[]`, with these fields:
+
+| Field | Contract |
+| --- | --- |
+| `id` | The exact tool name passed to `pi.registerTool({ name })`. It is the join key against the canonical registrations. |
+| `primaryInterface` | A stable lowercase identifier of the primary interface the tool claims (for example `session.bind`). |
+| `complements` | The general primitive this tool extends, in prose. |
+| `specialization` | `boundary`, `protocol` or `measured-gain`. |
+| `justification` | Why the capability cannot be served by the complement alone. Required and non-blank. |
+| `protectedControls` | The permission or protocol controls the tool must keep. Required non-empty for `boundary` and `protocol`; may be empty for `measured-gain`. |
+| `distinction` | How this tool differs from another tool claiming the same `primaryInterface`. Required on every member of a repeated interface. |
+| `owner` | The module that registers the tool. |
+| `evidence` | The suites that protect the tool's behavior or boundary. |
+
+### Admission rules and refusal codes
+
+The checker joins the inventory to the registrations it actually finds under `packages/omp/src` and refuses:
+
+| Code | Meaning |
+| --- | --- |
+| `tool-admission.record-shape` | A record field is missing, blank, of the wrong type, duplicated inside its list, or the manifest/`records` value is unreadable. |
+| `tool-admission.missing-justification` | The record states no justification. |
+| `tool-admission.duplicate-primary-interface` | Two records claim one `primaryInterface` and at least one member has no `distinction`, or two members repeat the same one. |
+| `tool-admission.undocumented-protected` | A `boundary` or `protocol` record lists no protected control. |
+| `tool-admission.unknown-tool` | A record names a tool that no registration under `packages/omp/src` declares. |
+| `tool-admission.missing-record` | A registered specialized tool has no record. |
+| `tool-admission.duplicate-record` | Two records share one `id`. |
+| `tool-admission.unscannable-registration` | A `registerTool` call's name cannot be read statically: `name` is not the first property, or it references a constant that is absent from the scanned tree or resolves to more than one value. |
+
+The registration scan reads `pi.registerTool({ name: ... })` and resolves either a string literal or a `const <NAME> = "<literal>"` declared in the scanned tree. An unreadable registration, or a constant resolving to more than one value, is a refusal rather than a silent skip, so a new tool cannot enter the surface without an admission record.
+
+### Consumer contract
+
+| Consumer | Reads |
+| --- | --- |
+| CI (`lint:tool-admission`) | The inventory, the live registrations, and the refusal codes above; it fails the lint job on any finding. |
+| This page | The record shape, the rule set, and the recovery path. |
+| Tool descriptions | The tool's own description must agree with its record's `complements`, `justification` and `protectedControls`; the record is the admission evidence, the description is the model-facing text. |
+
+The inventory is declarative evidence. It is never a second command schema, a runtime navigation source, or a discovery protocol.
+
+## Invariants
+
+- One registered specialized tool has exactly one record; one record names exactly one registered tool.
+- No admitted tool exists without a justification.
+- Every `boundary` and `protocol` tool documents at least one protected control.
+- Two tools claiming one primary interface state distinct distinctions.
+- The checker invents no rationale: a tool whose purpose cannot be established from code and docs is reported as unresolved, never admitted with a guessed reason.
+- Renaming or removing an admitted tool migrates every caller and its protected protocol test in the same change, and the record moves with it.
+
+## Where it lives
+
+| Concern | Location |
+| --- | --- |
+| Admission contract (this page) | `docs/specs/tooling/tool-admission.md` |
+| Declarative inventory | `scripts/tool-admission.manifest.json` |
+| Checker and refusal codes | `scripts/lint-tool-admission.ts` |
+| Checker suite | `scripts/lint-tool-admission.test.ts` |
+| CI entry | `package.json` (`lint:tool-admission`); `.github/workflows/ci.yml` lint job |
+| Registration sources | `packages/omp/src/extensions/model-handoff.ts` (registers `mstar_model_handoff` and `mstar_coordinator`), `packages/omp/src/extensions/phase2-orchestration.ts` (`mstar_phase2`), with the coordinator behavior implemented in `packages/omp/src/coordinator-identity.ts` |
+| Protected behavior suites | `packages/omp/test/coordinator-identity.test.ts`, `packages/omp/test/model-handoff-extension.test.ts`, `packages/omp/test/phase2-orchestration-extension.test.ts` |
+
+## Change obligations
+
+- **Adding a specialized tool.** Add the registration, its record, and its protected behavior suite in one change. A `boundary` or `protocol` tool without controls, or a tool without a justification, fails the checker.
+- **Removing or renaming one.** Migrate every caller and the protected protocol test, then remove or rename the record. A record left behind fails as `unknown-tool`; a registration left unrecorded fails as `missing-record`.
+- **Changing a record field or a refusal code.** Update this page and the checker suite in the same change.
+- **Changing the registration shape.** A registration whose `name` is not statically readable fails closed; update the scan and its fixture before shipping the new shape.
