@@ -1,10 +1,10 @@
 /**
- * Engine role capability inventory — the canonical declaration data: trigger
- * facts, the shared-leaf split, role-owned references and the per-role
- * capability tables. `role-capability-packs.ts` owns the schema, validation
- * and the closure/selection loader operations; this module holds the machine
- * data only, so a consumer that needs the inventory reads it without the
- * corpus validators.
+ * Engine role capability inventory — the canonical declaration schema and
+ * data: the declaration types, trigger facts, the shared-leaf split,
+ * role-owned references and the per-role capability tables.
+ * `role-capability-packs.ts` owns validation and the closure/selection loader
+ * operations; this module imports nothing from it, so a consumer that needs
+ * the inventory reads it without the corpus validators.
  *
  * Contract sources (the declarations implement their rules):
  * - `docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md`
@@ -17,7 +17,22 @@
  * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md
  */
 import { LEAD_ROLE_ID, ROLE_MAPPING } from "./role-inventory.js";
-import type { CapabilityDeclaration } from "./role-capability-packs.js";
+
+export type LoadClass = "identity-owned" | "task-selected" | "escalation-only";
+
+export type DelegationPolicy = "forbidden" | "caller-granted";
+
+/** One allowed target of a role package. `role_id` owns the target;
+ * `target` is a skill-relative reference path, a skill id, or `role:<id>`
+ * for a cross-role edge. */
+export type CapabilityDeclaration = {
+  role_id: string;
+  load_class: LoadClass;
+  target: string;
+  chapter?: string;
+  trigger?: string;
+  delegation?: DelegationPolicy;
+};
 
 /** Observable request or Assignment fact behind each capability trigger, and
  * the token a caller passes in `TaskFacts.triggers`. Under `none` optional

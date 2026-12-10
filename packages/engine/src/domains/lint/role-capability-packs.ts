@@ -1,5 +1,5 @@
 /**
- * Engine role capability packs \u2014 the declaration schema, validation and the
+ * Engine role capability packs — the declaration schema, validation and the
  * closure/selection loader operations. The canonical inventory lives in
  * `role-capability-inventory.ts` and is re-exported here.
  *
@@ -14,7 +14,7 @@
  *   forbidden by default).
  * - `skills/mstar-harness-core/references/entry-contract.md` (direct Mode /
  *   Authority / Exit; lifecycle, Done and delivery work escalate).
- * - `skills/mstar-roles/SKILL.md` (canonical role ids and family parameters \u2014
+ * - `skills/mstar-roles/SKILL.md` (canonical role ids and family parameters —
  *   every role id here derives from `role-inventory.ts`).
  *
  * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md
@@ -28,24 +28,10 @@ import {
   CAPABILITY_TRIGGER_FACTS,
   ROLE_CAPABILITY_DECLARATIONS,
 } from "./role-capability-inventory.js";
+import type { CapabilityDeclaration, DelegationPolicy, LoadClass } from "./role-capability-inventory.js";
 
 export { CAPABILITY_TRIGGER_FACTS, ROLE_CAPABILITY_DECLARATIONS };
-
-export type LoadClass = "identity-owned" | "task-selected" | "escalation-only";
-
-export type DelegationPolicy = "forbidden" | "caller-granted";
-
-/** One allowed target of a role package. `role_id` owns the target;
- * `target` is a skill-relative reference path, a skill id, or `role:<id>`
- * for a cross-role edge. */
-export type CapabilityDeclaration = {
-  role_id: string;
-  load_class: LoadClass;
-  target: string;
-  chapter?: string;
-  trigger?: string;
-  delegation?: DelegationPolicy;
-};
+export type { CapabilityDeclaration, DelegationPolicy, LoadClass } from "./role-capability-inventory.js";
 
 export type SelectedCapability = {
   role_id: string;
@@ -147,6 +133,20 @@ function isPresetDecision(value: unknown): value is PresetDecision {
 
 function refuse(code: string, message: string, fix: string): Refusal {
   return { ok: false, refusal: violation("high", code, message, fix) };
+}
+
+/** `taskFacts.triggers` is an optional array of capability-fact tokens. A
+ * present value that is not an array of strings refuses instead of being
+ * spread into characters or coerced, so a malformed request never throws.
+ * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
+function triggersShapeRefusal(triggers: unknown): Refusal | undefined {
+  if (triggers === undefined) return undefined;
+  if (Array.isArray(triggers) && triggers.every((token) => typeof token === "string")) return undefined;
+  return refuse(
+    "roles.direct.taskFacts.malformed",
+    `taskFacts.triggers must be an array of trigger strings, not ${describeInput(triggers)}`,
+    `pass taskFacts.triggers as an array of trigger strings (see mstar roles direct --facts), or omit it`,
+  );
 }
 
 /** One selected or supplied closure entry, compared by the fields selection
@@ -837,7 +837,19 @@ export function resolveRoleBinding(
     return { ok: true, roleId: id, source: "explicit" };
   }
 
-  const namedRoleIds = (facts.namedRoleIds ?? []).map((id) => String(id).trim());
+  const namedRoles: unknown = facts.namedRoleIds;
+  if (
+    namedRoles !== undefined &&
+    namedRoles !== null &&
+    (!Array.isArray(namedRoles) || namedRoles.some((id) => typeof id !== "string"))
+  ) {
+    return refuse(
+      "roles.binding.malformed",
+      `namedRoleIds must be an array of role id strings, not ${describeInput(namedRoles)}`,
+      `pass namedRoleIds as an array of role id strings, or omit it; ${INVENTORY_FIX}`,
+    );
+  }
+  const namedRoleIds = ((namedRoles ?? []) as readonly string[]).map((id) => id.trim());
   if (namedRoleIds.length === 0) {
     return refuse(
       "roles.binding.inferred.missing",
@@ -1411,6 +1423,8 @@ export function selectCapabilityClosure(
       `declare { role_id: "${roleId}", load_class: "identity-owned", target: "${reference}", delegation: "forbidden" }`,
     );
   }
+  const malformedTriggers = triggersShapeRefusal(taskFacts.triggers);
+  if (malformedTriggers !== undefined) return malformedTriggers;
   const suppliedTriggers = [...(taskFacts.triggers ?? [])];
   const unknownTrigger = suppliedTriggers.find((token) => !Object.hasOwn(CAPABILITY_TRIGGER_FACTS, token));
   if (unknownTrigger !== undefined) {
@@ -1636,6 +1650,23 @@ export function runBoundedUnit(
   request: BoundedUnitRequest,
   options: ClosureValidationOptions = {},
 ): BoundedUnitResult {
+  if (request === null || typeof request !== "object" || Array.isArray(request)) {
+    return refuse(
+      "roles.direct.request.malformed",
+      `the direct request must be an object, not ${describeInput(request)}`,
+      `pass { mode, presetDecision, intent?, taskFacts: { triggers?: [...] } }`,
+    );
+  }
+  const suppliedFacts: unknown = request.taskFacts;
+  if (suppliedFacts === null || typeof suppliedFacts !== "object" || Array.isArray(suppliedFacts)) {
+    return refuse(
+      "roles.direct.taskFacts.malformed",
+      `task facts ${describeInput(suppliedFacts)} are not an object of request facts`,
+      `pass a request of the form { mode, presetDecision, intent?, taskFacts: { triggers?: [...] } }`,
+    );
+  }
+  const malformedTriggers = triggersShapeRefusal(request.taskFacts.triggers);
+  if (malformedTriggers !== undefined) return malformedTriggers;
   if (!DIRECT_MODES.includes(request.mode)) {
     return refuse(
       "roles.direct.mode",
