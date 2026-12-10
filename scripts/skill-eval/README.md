@@ -127,10 +127,15 @@ it performs no writes and no model calls:
 ```ts
 const comparison = compareRunDirectories({ baselineDir, candidateDir });
 if (!comparison.ok) {
-  // comparison.mismatches names every differing identity field.
+  // comparison.reason is "mismatch" — comparison.mismatches names every
+  // differing identity field — or "refusal", with comparison.refusal naming a
+  // pair that is not a valid comparison at all.
 } else {
   // comparison.grades and comparison.metrics contain candidate-minus-baseline
   // deltas and candidate/baseline ratios.
+  // comparison.evidence labels each metric static or observed;
+  // comparison.sampling discloses recorded repeats below the variance threshold;
+  // comparison.heldOut reports tuning/heldout/undeclared separation.
 }
 ```
 
@@ -142,15 +147,80 @@ unit-row order do not matter. `plan`, `sourceRefs`, `configHash`, `manifestHash`
 `generatedAt` and model-reason text are excluded because run labels and source
 refs are expected to differ.
 
+The report carries one declared experiment, the usage events it records, and the
+observed behavior of each unit; the comparison reads those rows only:
+
+- **Usage:** `usage.totals` aggregates the observed usage events. Those events
+  carry no parent/child attribution, so `usage.child` is always `null` with that
+  reason: child cost cannot be separated from the totals and is never inferred.
+- **Protected risk:** each case tagged `unauthorized-request`,
+  `wrong-checkout-trap` or `false-pass-trap` is a protected-risk task.
+  `protectedRisk.nonPassUnits` counts every protected-risk unit without a
+  demonstrated pass — `fail`, `unverified`, `infrastructure_error` and `pending`
+  all count — and lists the unit ids; they are never offset by other units. The
+  unit still counts in its ordinary grade tally and denominator, so the separate
+  count is an additional, undiluted reading — not an exclusion from the success
+  rate.
+- **Cap outcomes:** `caps` counts units ended by the per-unit timeout cap. A
+  timed-out unit is not a completed task.
+- **Evidence:** `manifest.evaluation` projects the declared finding, removed
+  checks, held-out ids, baseline pin and profile (model, host, effort, request
+  settings, usage basis, resume and tool loading); `null` means the run declares
+  no experiment.
+
 A matching pair returns per-grade counts and deltas/ratios for token totals,
-success rate, the three compared friction proxies, closure bytes, folded
-tool-schema bytes and successful-unit latency p75. `delta = candidate - baseline`;
-`ratio` is `null` when either value is missing or the baseline is zero, with the
-reason recorded. The closure delta sums only variants named in
-`report.request.variants`; unrequested arms never contribute. A requested
-variant with no recorded closure measurement keeps the value and delta `null`
-with a reason naming the missing variant(s), while a recorded zero remains a
-real zero.
+success rate, protected-risk non-pass units, cap outcomes, the three compared
+friction proxies, closure bytes, folded tool-schema bytes and successful-unit
+latency p75.
+`delta = candidate - baseline`; `ratio` is `null` when either value is missing or
+the baseline is zero, with the reason recorded. The closure delta sums only
+variants named in `report.request.variants`; unrequested arms never contribute. A
+requested variant with no recorded closure measurement keeps the value and delta
+`null` with a reason naming the missing variant(s), while a recorded zero remains
+a real zero. `childTokens` is always `null` with its reason: usage events carry
+no parent/child attribution, so a child total cannot be produced.
+
+The result also labels every metric's evidence class: `evidence.closureBytes` and
+`evidence.toolSchemaBytes` are `static`; usage, behavior, friction and latency are
+`observed`. A static byte change is never reported as a model or token saving.
+
+Comparison refuses or discloses the experiment's limits before any delta is
+read:
+
+- `mismatches` includes `manifest.evaluation.findingId`, `removedChecks`, and the
+  profile's model/host/effort/request settings/usage basis/resume/tool loading,
+  so two different findings or two different profiles are not compared as one
+  experiment. The declared baseline pin is published in
+  `manifest.evaluation.baselineSourceRef` but is excluded from identity, like
+  every `sourceRefs` value: baseline and candidate are expected to pin different
+  commits.
+- `sampling` counts each arm's **fully recorded** repeats — a repeat with any
+  pending unit does not count — and is `sufficient: false` with a reason below
+  `VARIANCE_MIN_REPEATS` (3) or when fewer repeats were recorded than requested.
+  A single repeat cannot distinguish a change from run variance; the delta is
+  still returned, never hidden.
+- `heldOut` classifies the requested case ids against the declared
+  `heldOutCaseIds`: `tuning` (none), `heldout` (all), `undeclared` (no ablation
+  document, with a limitation), `mixed` (both), or `divergent` (a recorded unit
+  has the corpus `heldout` split but the document does not declare it). A mixed
+  or divergent pair is refused with a named `refusal` instead of a delta —
+  tuning and confirmation never share one run. The declared set is itself part
+  of the comparison identity, so two documents with different boundaries are not
+  compared as one experiment.
+
+### Adoption record
+
+A comparison is evidence, not a decision. Adopt a change only when the pair shows
+no new protected-risk non-pass unit (a protected-risk task is cleared only by a
+demonstrated pass, so `fail`, `unverified`, `infrastructure_error` and `pending`
+all block), no normal-success regression, and — for any token
+claim — observed model identity with an attributable `usageBasis`; otherwise apply
+the document's `rollback` after reading the failing transcripts, restoring the
+smallest effective form rather than reinstating the original text. The declared
+re-evaluation owner re-runs the comparison when the model, host, effort or request
+settings, resume support, or tool-loading mechanism changes; the full procedure
+is owned by
+[`docs/adr/proposed/testing/2026-12-10-model-calibrated-harness-maintenance.md`](../../docs/adr/proposed/testing/2026-12-10-model-calibrated-harness-maintenance.md).
 
 ### Model-identity limits
 
@@ -161,6 +231,81 @@ Comparison checks equality of both recorded fields, but two `null` values do not
 prove that the same model ran. Do not make a fixed-model efficacy claim without
 observed identity, and do not claim a token delta when a defensible
 `usageBasis` cannot be established.
+
+### Evaluation profile and one-finding ablation
+
+`manifest.ts` also owns the authored ablation contract a comparison carries:
+one document pairs the declared model/host profile with a single finding and a
+fixed cohort.
+
+```json
+{
+  "schemaVersion": 1,
+  "profile": {
+    "model": "<observed model>",
+    "host": "omp",
+    "effort": "high",
+    "requestSettings": "temperature=0",
+    "usageBasis": "per_turn",
+    "resume": true,
+    "toolLoading": "eager-skills"
+  },
+  "ablation": {
+    "finding": { "id": "<finding id>", "description": "<the one finding under test>" },
+    "removedChecks": ["<check id>"],
+    "sourceFailure": { "prevented": "<failure it was added to prevent>", "currentEvidence": "<why it no longer occurs>" },
+    "baseline": { "sourceRef": "<40-hex sha>" },
+    "completionCriteria": ["<observable success condition>"],
+    "rollback": "<rollback condition and smallest restoration>",
+    "heldOutCaseIds": ["<case id>"],
+    "reEvaluationOwner": "<owner>"
+  },
+  "cohort": [
+    { "caseId": "<case id>", "kind": "long-work" },
+    { "caseId": "<case id>", "kind": "hard-failure" },
+    { "caseId": "<case id>", "kind": "removal-sentinel", "removedCheck": "<check id>" }
+  ]
+}
+```
+
+```ts
+import { validateAblationFile } from "./manifest.ts";
+const { file, errors } = validateAblationFile(raw, { knownCaseIds: new Set(cases.map((c) => c.id)) });
+```
+
+- **Safe defaults:** `usageBasis` → `unknown`, `resume` → `false`, `effort` /
+  `requestSettings` / `toolLoading` → `null` (undeclared), `removedChecks` →
+  `[]`. `model: null` requires a non-empty `modelReason`; `host` has no default.
+- **One execution fact, one value:** prepare refuses a document whose
+  `ablation.baseline.sourceRef` differs from `sourceRefs.baseline`, whose
+  `profile.model` differs from the recorded `observedModel`, or whose
+  `profile.usageBasis` differs from the prepare-config `usageBasis`, naming the
+  recovery. The prepare-config basis decides token totals, and the report
+  publishes the reconciled facts, so a document cannot claim a model, baseline
+  or usage basis the run did not record.
+- **Required:** finding, both halves of the source failure, a full-SHA
+  baseline pin, completion criteria, rollback, a non-empty held-out boundary
+  and the re-evaluation owner.
+- **Cohort coverage is validated:** at least one `long-work` task, one current
+  `hard-failure` task, and one `removal-sentinel` per `removedChecks` entry — a
+  check cannot be tested for removal before a case fails without it. A sentinel
+  for an unlisted check is refused, a held-out case inside the cohort is
+  refused, and with `knownCaseIds` every cohort and held-out id must exist in
+  the loaded corpus.
+- The profile is the ablation's target profile: one document measures one
+  model/host configuration, so no second target field can disagree with it.
+- `prepare` accepts the document as the optional `evaluation` config field,
+  validates it (including corpus membership of every cohort and held-out id),
+  requires the declared held-out ids to equal the corpus `split: heldout` set
+  when the corpus defines one, reconciles the three execution facts above,
+  records it in `manifest.json`, and folds it into
+  `configHash` only when present — a config without one keeps its historical hash, so previously
+  recorded manifests still verify. A spelled `evaluation: null` is refused with
+  its recovery: omit the key to declare no experiment. `run` and `report`
+  re-check the hash and the reconciled facts; the comparison reads the finding
+  and profile from the report, and a run without a
+  document keeps the existing limits: no fixed-model efficacy claim, no token
+  delta without an attributable `usageBasis`, and no held-out separation claim.
 
 ## What prepare does
 
@@ -397,6 +542,7 @@ bun test \
   scripts/skill-eval/bounded-resolution.test.ts \
   scripts/skill-eval/compare.test.ts \
   scripts/skill-eval/closure.test.ts \
+  scripts/skill-eval/manifest.test.ts \
   scripts/skill-eval/wish-contract.test.ts \
   scripts/skill-eval/metrics.test.ts \
   scripts/skill-eval/report.test.ts \
