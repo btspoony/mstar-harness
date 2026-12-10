@@ -55,18 +55,18 @@ Both values are static model-facing surface indicators. Neither proves how many 
 
 `compareRunDirectories` reads only each run's `report.json`, performs no writes and no model calls, and requires equality of:
 
-- report schema and CLI path, version, and help identity;
+- CLI path, version, and help identity (report shape and schema version are gated when each report is read, not compared);
 - requested and observed model;
 - ambient measurement, timeout, interleave seed, cases identity, and heldout identity;
 - sandbox, usage basis, manifest and request repeats;
 - requested split, explicit case selection, variant set, and unit set;
 - the declared finding id, removed checks, held-out case ids, and the profile's model/host/effort/request settings, usage basis, resume and tool loading (a comparison covers one finding on one profile and one held-out boundary).
 
-A report recorded under an earlier runner schema is refused with the recorded and current versions plus the recovery (re-run into a fresh run directory), never compared as a mismatch. Variant order and unit-row order do not matter. `plan`, `sourceRefs`, `configHash`, `manifestHash`, `generatedAt`, and model-reason text are excluded because labels and source references are expected to differ between baseline and candidate. The declared baseline pin is published in `manifest.evaluation.baselineSourceRef` and, like every `sourceRefs` value, is excluded from identity.
+A report recorded under an earlier runner schema never reaches identity comparison: reading it throws a `malformed run report` Error that names the recorded and current `RUNNER_SCHEMA_VERSION` and the recovery, "re-run the eval to record a current report". Variant order and unit-row order do not matter. `plan`, `sourceRefs`, `configHash`, `manifestHash`, `generatedAt`, and model-reason text are excluded because labels and source references are expected to differ between baseline and candidate. The declared baseline pin is published in `manifest.evaluation.baselineSourceRef` and, like every `sourceRefs` value, is excluded from identity.
 
 A matching pair returns grade counts and candidate-minus-baseline deltas or ratios for token totals, success, protected-risk non-pass units, cap outcomes, the three friction proxies, closure bytes, folded tool-schema bytes, and successful-unit latency p75. Ratios are `null` when either side is missing or the baseline is zero, with the reason recorded. Closure deltas include only requested variants; a requested variant without a measurement keeps its value and delta `null`. `childTokens` is always `null` with its reason. Every metric carries an evidence class: closure and tool-schema bytes are `static`; usage, behavior, friction, and latency are `observed`.
 
-A comparison failure is a discriminated variant: `reason: "mismatch"` carries every differing identity field, while `reason: "refusal"` carries one named recovery and no mismatches, so a refusal cannot be read as an empty mismatch list.
+A report that fails shape or schema-version validation is a thrown `malformed run report` Error, not a comparison result. For a pair of readable reports, the comparison failure is a discriminated variant covering compare-time semantics only: `reason: "mismatch"` carries every differing identity field, while `reason: "refusal"` covers a pair that must not be compared at all (held-out leakage, or a declared boundary diverging from the executed corpus split) with one named recovery and no mismatches; neither variant covers report shape or schema version.
 
 Two limits are disclosed with the result instead of being normalized away:
 

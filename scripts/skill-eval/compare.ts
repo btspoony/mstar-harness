@@ -298,7 +298,6 @@ function readReport(io: Pick<RunnerIo, "readText">, dir: string): EvalReport {
 
 function identityFacts(report: EvalReport): ReadonlyArray<readonly [string, unknown]> {
   return [
-    ["schemaVersion", report.schemaVersion],
     ["manifest.cli.path", report.manifest.cli.path],
     ["manifest.cli.version", report.manifest.cli.version],
     ["manifest.cli.helpHash", report.manifest.cli.helpHash],
