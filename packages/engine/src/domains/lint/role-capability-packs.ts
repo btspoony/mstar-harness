@@ -157,18 +157,20 @@ function selectionKey(row: SelectedCapability): string {
   return `${row.role_id}\u0000${row.load_class}\u0000${row.target}\u0000${typeof row.chapter === "string" ? row.chapter : ""}`;
 }
 
-/** Unconditional lifecycle and role-hub startup topics: a direct unit never
- * selects these as task-selected capabilities, whatever their trigger.
- * `standard` keeps them for lead use. An identity-owned declaration for the
- * same target is mandatory identity and no preset excludes it — the lead
- * package's identity owns `mstar-harness-core` that way, and its direct
- * refusal belongs to the request binding and the bounded-unit runner.
+/** Unconditional lifecycle and role-hub startup topics, including the
+ * lead-only phase gates: a direct unit never selects these as task-selected
+ * capabilities, whatever their trigger. `standard` keeps them for lead use. An
+ * identity-owned declaration for the same target is mandatory identity and no
+ * preset excludes it — the lead package's identity owns `mstar-harness-core`
+ * that way, and its direct refusal belongs to the request binding and the
+ * bounded-unit runner.
  * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
 export const DIRECT_STARTUP_EXCLUSIONS: Readonly<Record<string, true>> = {
   "mstar-harness-core": true,
   "mstar-roles": true,
   "mstar-host": true,
   "mstar-dispatch-gates": true,
+  "mstar-phase-gates": true,
 };
 
 /** Tokens that also satisfy another observable fact: a PR-review request
@@ -1034,11 +1036,11 @@ export function resolveAssignmentDispatch(
   }
 
   // `Task category` is dispatched context, not routing decoration: an audit
-  // round supplies the same observable fact as the `audit` request kind, so
-  // the assigned seat loads the audit method from the capability closure.
+  // round supplies the same observable facts as an audit request, so the
+  // assigned seat loads the audit method and the read-only Audit mode chapter.
   // see skills/drt/SKILL.md § Direct protocol
   const auditRound = fields.taskCategory !== undefined && isAuditTaskCategory(fields.taskCategory);
-  const assignmentTriggers: string[] = auditRound ? ["review-audit"] : [];
+  const assignmentTriggers: string[] = auditRound ? ["review-audit", "audit-mode"] : [];
 
   const executionMode = text(fields.executionMode)?.toLowerCase();
   if (executionMode !== undefined && executionMode !== "sdd" && executionMode !== "inline") {
@@ -1281,11 +1283,13 @@ export function resolveAssignmentDispatch(
 }
 
 /** The model-readable asset contract: every field below is compared by the
- * full validation gate, so a stale nonempty asset cannot pass.
+ * full validation gate, so a stale nonempty asset cannot pass. `source` names
+ * the canonical declaration SSOT; `role-capability-packs.ts` remains the
+ * validation and closure loader.
  * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
 export const CAPABILITY_ASSET_METADATA = {
   schemaVersion: 1,
-  source: "packages/engine/src/domains/lint/role-capability-packs.ts",
+  source: "packages/engine/src/domains/lint/role-capability-inventory.ts",
   resolution: CAPABILITY_ASSET_RESOLUTION,
   presets: CAPABILITY_PRESET_DESCRIPTIONS,
   presetRules: CAPABILITY_PRESET_RULES,
