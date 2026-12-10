@@ -336,6 +336,15 @@ function literalValue(node: ts.Node): string | undefined {
   return ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) ? node.text : undefined;
 }
 
+function bindingNames(name: ts.BindingName): string[] {
+  if (ts.isIdentifier(name)) return [name.text];
+  const names: string[] = [];
+  for (const element of name.elements) {
+    if (!ts.isOmittedExpression(element)) names.push(...bindingNames(element.name));
+  }
+  return names;
+}
+
 function scanFile(file: string, text: string): FileScan {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
   const constants = new Map<string, string>();
@@ -352,22 +361,35 @@ function scanFile(file: string, text: string): FileScan {
         : ts.isPropertyAccessExpression(callee) && callee.name.text === "registerTool";
       if (registerTool) calls.push(node);
     }
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer !== undefined) {
-      const value = literalValue(node.initializer);
-      if (value !== undefined) {
+    if (ts.isVariableDeclaration(node)) {
+      const immutable = ts.isVariableDeclarationList(node.parent) && (node.parent.flags & ts.NodeFlags.Const) !== 0;
+      const value = node.initializer === undefined ? undefined : literalValue(node.initializer);
+      if (immutable && value !== undefined && ts.isIdentifier(node.name)) {
         const name = node.name.text;
-        const immutable = ts.isVariableDeclarationList(node.parent) && (node.parent.flags & ts.NodeFlags.Const) !== 0;
-        if (!immutable) {
-          mutable.add(name);
-        } else {
-          const existing = constants.get(name);
-          if (existing !== undefined && existing !== value) ambiguous.add(name);
-          else constants.set(name, value);
-        }
+        const existing = constants.get(name);
+        if (existing !== undefined && existing !== value) ambiguous.add(name);
+        else constants.set(name, value);
+      } else {
+        for (const name of bindingNames(node.name)) mutable.add(name);
       }
     }
-    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(node.left)) {
+    if (ts.isParameter(node)) {
+      for (const name of bindingNames(node.name)) mutable.add(name);
+    }
+    if (
+      ts.isBinaryExpression(node)
+      && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment
+      && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+      && ts.isIdentifier(node.left)
+    ) {
       mutable.add(node.left.text);
+    }
+    if (
+      (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node))
+      && (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)
+      && ts.isIdentifier(node.operand)
+    ) {
+      mutable.add(node.operand.text);
     }
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text.startsWith(".")) {
       const bindings = node.importClause?.namedBindings;
@@ -396,7 +418,7 @@ function resolveConstant(
   if (scan === undefined || seen.has(file)) return { ok: false, reason: `\`${name}\` is not declared in ${file}` };
   const nextSeen = new Set([...seen, file]);
   if (scan.mutable.has(name)) {
-    return { ok: false, reason: `\`${name}\` is a \`let\`/\`var\` binding or is reassigned, not an immutable constant` };
+    return { ok: false, reason: `\`${name}\` is not an immutable string constant in ${file}` };
   }
   if (scan.ambiguous.has(name)) return { ok: false, reason: `\`${name}\` is declared with different values` };
   const direct = scan.constants.get(name);
