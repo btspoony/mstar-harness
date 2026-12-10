@@ -767,27 +767,27 @@ describe("mstar sdd exec — bound argv launcher (spec A3)", () => {
     }
   });
 
-  for (const [signal, exitCode] of [["SIGTERM", 128 + 15], ["SIGSEGV", 128 + 11]] as const) {
-    test(`a child's own ${signal} is an interrupted run, never a timeout`, async () => {
-      const root = tmpRoot("mstar-sdd-exec-signal-");
-      try {
-        const f = await executionFixture(root);
-        const result = runExec(["sdd", "exec", "--context", f.ctxFile, "--", process.execPath, "-e", `process.kill(process.pid, "${signal}")`], { cwd: f.control });
-        expect(result.exitCode).toBe(exitCode);
-        const envelope = JSON.parse(result.stdout) as { status: string; details?: Record<string, unknown> };
-        expect(envelope.status).toBe("error");
-        expect(envelope.details).toMatchObject({
-          signal,
-          run: {
-            outcome: { status: "interrupted", limits: [] },
-            supervision: { supported: false },
-          },
-        });
-      } finally {
-        rmSync(root, { recursive: true, force: true });
-      }
-    }, 30000);
-  }
+  // SIGSEGV is exercised through supervisor result fixtures in process.test.ts;
+  // deliberately crashing a real child makes CI collect core dumps and stall cleanup.
+  test("a child's own SIGTERM is an interrupted run, never a timeout", async () => {
+    const root = tmpRoot("mstar-sdd-exec-signal-");
+    try {
+      const f = await executionFixture(root);
+      const result = runExec(["sdd", "exec", "--context", f.ctxFile, "--", process.execPath, "-e", "process.kill(process.pid, 'SIGTERM')"], { cwd: f.control });
+      expect(result.exitCode).toBe(128 + 15);
+      const envelope = JSON.parse(result.stdout) as { status: string; details?: Record<string, unknown> };
+      expect(envelope.status).toBe("error");
+      expect(envelope.details).toMatchObject({
+        signal: "SIGTERM",
+        run: {
+          outcome: { status: "interrupted", limits: [] },
+          supervision: { supported: false },
+        },
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 30000);
 
   test("context failure exits 1 and launches no child", async () => {
     const root = tmpRoot("mstar-sdd-exec-gate-");
