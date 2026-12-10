@@ -19,7 +19,7 @@ import {
 
 const ASSET = join(import.meta.dir, "..", "skills", "mstar-roles", "references", "capability-declarations.json");
 
-export function capabilityAssetPayload(): unknown {
+export function capabilityAssetPayload() {
   return {
     ...CAPABILITY_ASSET_METADATA,
     declarations: ROLE_CAPABILITY_DECLARATIONS,
@@ -27,10 +27,7 @@ export function capabilityAssetPayload(): unknown {
 }
 
 export function renderCapabilityAsset(): string {
-  const payload = capabilityAssetPayload() as {
-    declarations: (typeof ROLE_CAPABILITY_DECLARATIONS)[number];
-    [key: string]: unknown;
-  };
+  const payload = capabilityAssetPayload();
   const declarations = payload.declarations
     .map((row, index) => `    ${JSON.stringify(row)}${index === payload.declarations.length - 1 ? "" : ","}`)
     .join("\n");
@@ -40,7 +37,6 @@ export function renderCapabilityAsset(): string {
 }
 
 if (import.meta.main) {
-  const rendered = renderCapabilityAsset();
   if (process.argv.includes("--check")) {
     const current: unknown = JSON.parse(readFileSync(ASSET, "utf8"));
     if (!isDeepStrictEqual(current, capabilityAssetPayload())) {
@@ -48,7 +44,7 @@ if (import.meta.main) {
       process.exit(1);
     }
   } else {
-    writeFileSync(ASSET, rendered);
+    writeFileSync(ASSET, renderCapabilityAsset());
     console.log(`wrote ${ASSET}`);
   }
 }
