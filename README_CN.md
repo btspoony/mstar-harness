@@ -111,7 +111,7 @@ Morning Star 为你在用的 AI 编程工具带来一套交付流程 —— 支�
 
 | 命令 | 何时 |
 |------|------|
-| `/amazing-audit [keywords]` | 只读盘点，产出按优先级排序、可直接执行的改进计划；按类别聚焦（`bug`、`security`、`perf`、`tech-debt`、…）可缩小范围。 |
+| `/amazing-audit [keywords]` | 只读盘点，产出按优先级排序、有证据支持的发现；按类别聚焦（`bug`、`security`、`perf`、`tech-debt`、…）可缩小范围，也可用 `prompt` / `harness` 审计目标模型适配并给出建议改动。 |
 | `/amazing-pr-review [pr\|branch] [quick\|default\|deep]` | 合并前审查 PR 或分支，三档强度，最终给出唯一结论：settled（无中断完成、必需领域全部打开、已解析的 diff basis 可读且完整）的 run 按 finding tally 给出 `ship it`、`needs fixes` 或 `blocked`；仅在三种情况下给出唯一派生的 `incomplete`：run 在综合之前被中止，必需领域从未打开，或已解析的 diff basis 不可读。超过 wall clock 预算不属于这三种情况：完整覆盖的 run 即使超时，仍按 tally 给出结论，并把超时作为 note 声明。 |
 | `/amazing-test-audit [scope] [quick\|deep] [campaign]` | 对测试面做只读审计 → 产出删除、修复、合并或迁移测试的计划。 |
 | `/amazing-wish [product\|goal] [constraints]` | 把一个产品愿望重写为刻意“离谱”的 10 倍/100 倍愿望，与进取版、保守版方案对比，并给出最便宜的可否证实验与可直接复用的提示词 —— 不做任何实现。 |

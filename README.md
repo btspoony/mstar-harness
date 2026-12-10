@@ -110,7 +110,7 @@ The `/amazing-*` and `/codebase-*` commands are the same direct mode. `amazing-*
 
 | Command | When |
 |---------|------|
-| `/amazing-audit [keywords]` | Read-only survey that produces prioritized, ready-to-execute improvement plans; narrow it with a category focus (`bug`, `security`, `perf`, `tech-debt`, …). |
+| `/amazing-audit [keywords]` | Read-only survey that produces prioritized, evidence-backed findings; narrow it with a category focus (`bug`, `security`, `perf`, `tech-debt`, …) or use `prompt` / `harness` for target-model fit and proposed changes. |
 | `/amazing-pr-review [pr\|branch] [quick\|default\|deep]` | Pre-merge review of a PR or branch at three strengths, ending in one verdict — `ship it`, `needs fixes`, or `blocked` from the finding tally on a settled run (completed without a stop, every required domain opened, the resolved diff basis readable and complete), or the single derived `incomplete` on exactly three conditions — the run stopped before synthesis, a required domain seat never opened, or the resolved diff basis could not be read. A wall-clock overrun is not one of them: a fully covered run past its budget publishes its tally-derived verdict and declares the overrun as a note. |
 | `/amazing-test-audit [scope] [quick\|deep] [campaign]` | Read-only audit of the test surface → plans to delete, repair, consolidate, or relocate tests. |
 | `/amazing-wish [product\|goal] [constraints]` | Rewrites one product desire as a deliberately delusional 10×/100× wish, sets it against ambitious and conservative baselines, and returns the cheapest experiment that could kill it plus a ready-to-reuse prompt — no implementation. |

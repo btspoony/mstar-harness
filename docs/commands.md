@@ -116,14 +116,14 @@ Runtime sequence → `mstar-iteration/references/phase-2-worktree-lease.md`; fie
 ## /amazing-audit
 
 ```text
-/amazing-audit [quick|deep] [category|simplify|branch|next|roadmap]
+/amazing-audit [quick|deep] [category|prompt|harness|simplify|branch|next|roadmap]
 ```
 
 **Purpose** — a read-only survey of a codebase as a senior advisor, producing a prioritized, evidence-backed review report under the review tree (`{REVIEW_DIR}/<date>-codebase-<level>-<round>/`). No source edits, no workflow or plan write, no commits: the audit is advisory and its only deliverable is the report. Findings stay in the report — nothing is captured to the issue store unless the user separately asks.
 
 **When** — before `/iteration-start`, to discover what is worth doing; or standalone, to build a prioritized backlog. `/amazing-pr-review` reviews an existing change rather than surveying the codebase, `/amazing-test-audit` audits the test suite rather than the whole codebase, and `/amazing-e2e-check` verifies behaviour rather than reading code.
 
-**Args** — `quick` / `deep` set the effort level; an optional scope keyword narrows the pass (a category focus such as `bug`, `security`, `perf`, `tech-debt`, or the `branch` / `next` / `roadmap` scopes); the `simplify` variant runs a debt-focused deep pass over dead, duplicated, speculative and over-built surfaces.
+**Args** — `quick` / `deep` set the effort level; an optional scope keyword narrows the pass (a category focus such as `bug`, `security`, `perf`, `tech-debt`, or the `branch` / `next` / `roadmap` scopes); the `simplify` variant runs a debt-focused deep pass over dead, duplicated, speculative and over-built surfaces. The `prompt` and `harness` scopes audit agent-visible text and runtime structure for target-model fit: assumptions, provenance, dated patterns, keep/measure decisions and a proposed change list, with no source edits or model calls.
 
 **Hosts** — on dsh, the large-repo fan-out runs through the native `workflow` tool rather than `subagent`; other hosts keep their own invoke tool.
 
@@ -187,7 +187,7 @@ Runtime sequence → `mstar-iteration/references/phase-2-worktree-lease.md`; fie
 
 **Purpose** — audit and compress agent-facing text by climbing each requirement to its strongest carrier: an executable constraint, a validated canonical link, or concise judgment prose. The round inventories every claim with its citation, classifies the carrier it has today, and removes prose only after a stronger carrier or obligation-free no-op behavior is proven. The ladder, the link bar, the deletion proofs, the safety stops and the efficacy protocol are owned by **`mstar-skill-authoring` → `references/agent-text-ablation.md`**; the entry publishes its AC list and reuses that method rather than restating it.
 
-**When** — the prompt corpus itself is the problem: a skill body at its ceiling, a reference that restates a check the repo already runs, or a rule whose only copy is prose. `/amazing-audit` surveys code rather than prompt text, `/codebase-comment-cleanup` is the same idea for code comments, and `/codebase-arch-governance` is the same idea for code shape.
+**When** — the prompt corpus itself is the problem: a skill body at its ceiling, a reference that restates a check the repo already runs, or a rule whose only copy is prose. `/amazing-audit prompt` reports target-model fit and dated patterns without editing, `/codebase-comment-cleanup` is the same idea for code comments, and `/codebase-arch-governance` is the same idea for code shape.
 
 **Args** — a `path|subsystem` token narrows the pass; `dry-run` is a read-only exit that publishes the claim inventory and the gaps it found, and claims no byte saving; no token means the working repository's agent-facing text. Otherwise the pass is a direct writable unit: AC list before the first edit, `AC | Evidence | Result` table at the end, no plan file, workflow row or Done.
 
