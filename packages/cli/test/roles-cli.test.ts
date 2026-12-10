@@ -648,6 +648,66 @@ describe("mstar roles direct — thin direct startup closure", () => {
     });
   });
 
+  test("Codex serves the installed corpus when a selected closure target is missing from the checkout", () => {
+    const cases: Array<{ label: string; breakCheckout: (checkout: string) => void; target: string }> = [
+      {
+        label: "shared leaf",
+        breakCheckout: (checkout) => rmSync(join(checkout, "mstar-roles", "references", "_shared", "leaf-executor-core.md")),
+        target: "references/_shared/leaf-executor-core.md",
+      },
+      {
+        label: "audit topic",
+        breakCheckout: (checkout) => rmSync(join(checkout, "mstar-audit"), { recursive: true, force: true }),
+        target: "mstar-audit",
+      },
+      {
+        label: "directory at a topic target",
+        breakCheckout: (checkout) => {
+          rmSync(join(checkout, "mstar-audit", "SKILL.md"));
+          mkdirSync(join(checkout, "mstar-audit", "SKILL.md"));
+        },
+        target: "mstar-audit",
+      },
+    ];
+    for (const { label, breakCheckout, target } of cases) {
+      withTempDir(`mstar-direct-codex-${label.replace(/\W+/g, "-")}-`, (dir) => {
+        const home = join(dir, "home");
+        installSkills(join(home, ".mstar", "harness", "skills"));
+        const project = join(dir, "project");
+        const checkout = join(project, "skills");
+        installSkills(checkout);
+        breakCheckout(checkout);
+        const result = runCli(["roles", "direct", "--role", "code-reviewer", "--request-kind", "audit", "--host", "codex"], {
+          cwd: project,
+          env: { HOME: home },
+        });
+        const data = cliEnvelope(result, "ok", "roles.direct.ok").data as {
+          corpus: { source: string };
+          closure: Array<{ target: string }>;
+        };
+        expect(data.corpus.source).toBe("host:codex:installed");
+        expect(data.closure.map((row) => row.target)).toContain(target);
+      });
+    }
+  });
+
+  test("an explicitly selected corpus refuses instead of retrying the install", () => {
+    withTempDir("mstar-direct-codex-explicit-", (dir) => {
+      const home = join(dir, "home");
+      installSkills(join(home, ".mstar", "harness", "skills"));
+      const project = join(dir, "project");
+      const checkout = join(project, "skills");
+      installSkills(checkout);
+      rmSync(join(checkout, "mstar-audit"), { recursive: true, force: true });
+      const result = runCli(
+        ["roles", "direct", "--role", "code-reviewer", "--request-kind", "audit", "--host", "codex", "--roles-dir", join(checkout, "mstar-roles"), "--skills-dir", checkout],
+        { cwd: project, env: { HOME: home } },
+      );
+      expect(result.exitCode).toBe(1);
+      cliEnvelope(result, "refused", "roles.closure.target.unknown");
+    });
+  });
+
   test("Codex refuses when neither the checkout nor the installed corpus exists", () => {
     withTempDir("mstar-direct-codex-missing-", (dir) => {
       const home = join(dir, "home");
