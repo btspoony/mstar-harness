@@ -26,7 +26,9 @@ import {
   validateClosure,
   type BoundedUnitRequest,
   type CapabilityDeclaration,
+  type RoleBindingFacts,
   type SelectedCapability,
+  type TaskFacts,
 } from "../src/domains/lint/role-capability-packs.js";
 import { LEAD_ROLE_ID, ROLE_MAPPING } from "../src/domains/lint/role-inventory.js";
 
@@ -765,6 +767,16 @@ describe("resolveRoleBinding", () => {
     }
   });
 
+  test("a malformed named role list refuses instead of coercing its elements", () => {
+    for (const namedRoleIds of [7, "code-reviewer", [1]]) {
+      const result = resolveRoleBinding(undefined, { namedRoleIds } as unknown as RoleBindingFacts);
+      expect(result.ok).toBe(false);
+      if (result.ok) continue;
+      expect(result.refusal.code).toBe("roles.binding.malformed");
+      expect(result.refusal.message).toContain("namedRoleIds");
+    }
+  });
+
   test("multiple or unknown named identities refuse instead of choosing the first", () => {
     const ambiguous = resolveRoleBinding(undefined, { namedRoleIds: ["code-reviewer", "frontend-dev"] });
     expect(ambiguous.ok).toBe(false);
@@ -1164,6 +1176,16 @@ describe("runBoundedUnit", () => {
     }
   });
 
+  test("a malformed triggers value refuses instead of splitting or coercing it", () => {
+    for (const triggers of [5, { token: "cli" }, "cli", [1], [null]]) {
+      const result = selectCapabilityClosure("code-reviewer", { triggers } as unknown as TaskFacts);
+      expect(result.ok).toBe(false);
+      if (result.ok) continue;
+      expect(result.refusal.code).toBe("roles.direct.taskFacts.malformed");
+      expect(result.refusal.message).toContain("triggers");
+    }
+  });
+
   test.skipIf(CORPUS === null)("a writable unit derives the repo-write fact its mode proves", () => {
     const role = "fullstack-dev";
     const options = { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT };
@@ -1225,6 +1247,41 @@ describe("runBoundedUnit", () => {
     if (result.ok) return;
     expect(result.refusal.code).toBe("roles.direct.taskFacts.malformed");
     expect(result.refusal.fix).toContain("taskFacts");
+  });
+
+  test("a malformed request or trigger list refuses without throwing", () => {
+    const nullRequest = runBoundedUnit("code-reviewer", [], null as unknown as BoundedUnitRequest);
+    expect(nullRequest.ok).toBe(false);
+    if (!nullRequest.ok) expect(nullRequest.refusal.code).toBe("roles.direct.request.malformed");
+
+    for (const triggers of [5, { token: "cli" }, "cli", [1], [null]]) {
+      const malformed = runBoundedUnit("code-reviewer", [], {
+        mode: "read-only",
+        taskFacts: { triggers },
+        presetDecision: "standard",
+      } as unknown as BoundedUnitRequest);
+      expect(malformed.ok).toBe(false);
+      if (malformed.ok) continue;
+      expect(malformed.refusal.code).toBe("roles.direct.taskFacts.malformed");
+      expect(malformed.refusal.message).toContain("triggers");
+    }
+  });
+
+  test.skipIf(CORPUS === null)("an unknown trigger token still refuses through the runner", () => {
+    const selection = selectCapabilityClosure("code-reviewer", {}, "standard");
+    if (!selection.ok) throw new Error(selection.refusal.message);
+    const unknown = runBoundedUnit(
+      "code-reviewer",
+      selection.closure,
+      {
+        mode: "read-only",
+        taskFacts: { triggers: ["typo"] },
+        presetDecision: "standard",
+      },
+      { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT },
+    );
+    expect(unknown.ok).toBe(false);
+    if (!unknown.ok) expect(unknown.refusal.code).toBe("roles.direct.trigger.unknown");
   });
 
   test.skipIf(CORPUS === null)("a request without a preset decision refuses instead of defaulting to standard", () => {
