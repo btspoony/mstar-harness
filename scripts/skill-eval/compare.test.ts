@@ -83,7 +83,7 @@ function reportFor(): EvalReport {
       totalReason: null,
       unitsWithCompleteUsage: 4,
       unitsWithoutCompleteUsage: 0,
-      child: { totals: null, reason: "the event stream exposes no child/sub-agent usage events; child cost is not attributable" },
+      child: { totals: null, reason: "usage events carry no parent/child attribution; child cost cannot be separated from the observed totals" },
     },
     outcomes: { success: 2, refusal: 1, unknown: 1 },
     protectedRisk: { units: 0, failedUnits: 0, failedUnitIds: [] },
@@ -557,6 +557,7 @@ describe("observed and static evidence", () => {
     expect(result.metrics.childTokens.candidate).toBeNull();
     expect(result.metrics.childTokens.delta).toBeNull();
     expect(result.metrics.childTokens.reason).toContain("child");
+    expect(result.metrics.childTokens.reason).toContain("no parent/child attribution");
   });
 });
 

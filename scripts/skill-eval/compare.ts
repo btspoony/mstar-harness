@@ -74,8 +74,9 @@ export type HeldOutBoundary =
 
 /**
  * Comparison outcome: a mismatched identity returns every differing field, while a
- * pair that is not a valid comparison at all (held-out leakage, disagreeing
- * boundaries) returns an empty `mismatches` with one named `refusal`.
+ * pair that is not a valid comparison at all (held-out leakage, or a declared
+ * boundary that diverges from the executed corpus split) returns an empty
+ * `mismatches` with one named `refusal`.
  * see docs/specs/tooling/skill-eval-measurement.md
  */
 export type CompareResult =
@@ -200,7 +201,7 @@ function reportShapeProblem(value: unknown): string | null {
     return "usage.totalReason is not a string or null";
   }
   if (usage.child !== undefined && (!isRecord(usage.child) || usage.child.totals !== null)) {
-    return "usage.child.totals must be null: the event schema exposes no child usage";
+    return "usage.child.totals must be null: usage events carry no parent/child attribution, so a child total cannot be produced";
   }
 
   if (!isRecord(value.outcomes) || typeof value.outcomes.success !== "number") {

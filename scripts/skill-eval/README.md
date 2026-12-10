@@ -171,8 +171,8 @@ the baseline is zero, with the reason recorded. The closure delta sums only
 variants named in `report.request.variants`; unrequested arms never contribute. A
 requested variant with no recorded closure measurement keeps the value and delta
 `null` with a reason naming the missing variant(s), while a recorded zero remains
-a real zero. `childTokens` is always `null` with its reason, because the event
-schema exposes no child usage.
+a real zero. `childTokens` is always `null` with its reason: usage events carry
+no parent/child attribution, so a child total cannot be produced.
 
 The result also labels every metric's evidence class: `evidence.closureBytes` and
 `evidence.toolSchemaBytes` are `static`; usage, behavior, friction and latency are

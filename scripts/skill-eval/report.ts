@@ -85,8 +85,8 @@ export interface ReportEvaluation {
 }
 
 /**
- * One run's aggregated evidence. Usage totals aggregate the observed parent
- * streams, and the events carry no parent/child attribution, so child usage
+ * One run's aggregated evidence. Usage totals aggregate the observed usage
+ * events, and those events carry no parent/child attribution, so child usage
  * stays `null` with a reason. Protected-risk failures are counted separately and
  * listed by unit id (the unit still counts in its ordinary grade tally), and cap
  * outcomes count units ended by the per-unit timeout.

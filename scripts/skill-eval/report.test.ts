@@ -519,6 +519,7 @@ describe("report behavior evidence", () => {
 
     expect(result.report.usage.child.totals).toBeNull();
     expect(result.report.usage.child.reason).toContain("child");
+    expect(result.report.usage.child.reason).toContain("no parent/child attribution");
     expect(result.report.usage.totalReason).toBeNull();
   });
 
