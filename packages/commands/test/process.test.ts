@@ -776,8 +776,10 @@ describe("process command family", () => {
     });
   });
 
-  test("sdd exec reuses the process-local origin for successive, inherited and nested launches", async () => {
+  test("sdd exec shares the context sidecar origin and lets an inherited origin win", async () => {
     const { control, featureCwd, contextPath } = await sddExecFixture();
+    const sidecar = `${contextPath}.run-origin.json`;
+    rmSync(sidecar, { force: true });
     const environments: Record<string, string>[] = [];
     control.effects.spawn = async (request) => {
       environments.push({ ...request.env });
@@ -795,11 +797,13 @@ describe("process command family", () => {
       expect(first).toMatchObject({ data: { run: { context: origin } } });
       expect(second).toMatchObject({ data: { run: { context: origin } } });
       expect(childOrigin(1)).toEqual(origin);
+      expect(JSON.parse(readFileSync(sidecar, "utf8"))).toEqual({ contextPath, planId: "smoke", origin });
 
       const inherited = { runId: "run-inherited-lead", startedAt: "2026-12-10T00:00:00.000Z" };
       process.env.MSTAR_RUN_ORIGIN = JSON.stringify(inherited);
       expect(await launch()).toMatchObject({ data: { run: { context: inherited } } });
       expect(childOrigin(2)).toEqual(inherited);
+      expect(JSON.parse(readFileSync(sidecar, "utf8")).origin).toEqual(origin);
 
       delete process.env.MSTAR_RUN_ORIGIN;
       expect(await launch()).toMatchObject({ data: { run: { context: origin } } });
@@ -808,6 +812,26 @@ describe("process command family", () => {
       if (prior === undefined) delete process.env.MSTAR_RUN_ORIGIN;
       else process.env.MSTAR_RUN_ORIGIN = prior;
     }
+  });
+
+  test("sdd exec refuses a corrupt context sidecar and recovers when it is deleted", async () => {
+    const { control, featureCwd, contextPath } = await sddExecFixture();
+    const sidecar = `${contextPath}.run-origin.json`;
+    writeFileSync(sidecar, "{ not json");
+    let spawned = false;
+    control.effects.spawn = async () => {
+      spawned = true;
+      return { exitCode: 0, signal: null, stdout: "", stderr: "" };
+    };
+    const launch = () => definition("sdd.exec").execute({ context: contextPath, argv: [process.execPath, "-e", "process.exit(0)"] }, { ...control, cwd: featureCwd });
+    const refused = await launch();
+    expect(spawned).toBe(false);
+    expect(refused).toMatchObject({ status: "error", code: "sdd.exec.refused", exitCode: 1 });
+    expect(refused.message).toContain(sidecar);
+    expect(refused.message).toContain(`Delete ${sidecar}`);
+    rmSync(sidecar);
+    expect(await launch()).toMatchObject({ status: "ok" });
+    expect(JSON.parse(readFileSync(sidecar, "utf8"))).toMatchObject({ contextPath, planId: "smoke" });
   });
 
   test("a cancelled invocation whose child handles it and exits 0 is interrupted, not ok", async () => {

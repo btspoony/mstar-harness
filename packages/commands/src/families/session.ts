@@ -5,12 +5,12 @@ import { z } from "zod";
 import { recoverExecutionCoordinator } from "@mstar-harness/engine/application";
 import { resolveProcessHarnessDir, serializeExecutionValue, redactSecrets } from "@mstar-harness/engine/kernel";
 import type { ActivationAttestation, ExecutionIdentity, ExecutionSessionRef } from "@mstar-harness/engine/kernel";
-import { RUN_ORIGIN_ENV, executionContextFor, readExecutionState } from "@mstar-harness/engine/workflow";
+import { RUN_ORIGIN_ENV, executionContextFor, readExecutionState, readRunOrigin } from "@mstar-harness/engine/workflow";
 import { refusalEnvelope, type RefusalDiagnostic } from "../envelope.js";
 import { withLeafSeat } from "../identity-supplies.js";
 import { commandEnvelopeSchema } from "../envelope.js";
 import { decodeInputDiagnostics } from "../input-diagnostics.js";
-import { resolveProcessRunOrigin } from "../run-origin.js";
+import { mintRunOrigin } from "../run-origin.js";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 
@@ -413,8 +413,8 @@ export function getSessionCommandDefinitions(): readonly CommandDefinition[] {
         );
         const binding = { verified: true as const, coordinator };
         try {
-          // see packages/engine/src/domains/workflow/run-outcome.ts (RUN_ORIGIN_ENV) — the lead owns the ONE run origin its children inherit, and this process keeps it for every later launch it makes.
-          const origin = resolveProcessRunOrigin(process.env);
+          // see packages/engine/src/domains/workflow/run-outcome.ts (RUN_ORIGIN_ENV) — the lead owns the ONE run origin its children inherit.
+          const origin = readRunOrigin(process.env) ?? mintRunOrigin();
           const env: Record<string, string> = { ...process.env as Record<string, string>, MSTAR_EXECUTION_IDENTITY: serializeExecutionValue(identity), [RUN_ORIGIN_ENV]: JSON.stringify(origin) };
           delete env.MSTAR_HOST_SESSION_ID;
           // why: The child derives the fixed root from the main worktree, so run it

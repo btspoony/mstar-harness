@@ -695,6 +695,75 @@ describe("mstar sdd exec — bound argv launcher (spec A3)", () => {
     }
   });
 
+  test("separate CLI launches on one context share the sidecar origin; unrelated contexts and an inherited origin do not replace it", async () => {
+    const root = tmpRoot("mstar-sdd-exec-sidecar-");
+    try {
+      const f = await executionFixture(root);
+      const accessor = resolve(import.meta.dir, "../../engine/src/domains/workflow/run-outcome.ts");
+      const childScript = join(root, "sidecar-origin-child.mjs");
+      writeFileSync(
+        childScript,
+        `import { readRunOrigin } from ${JSON.stringify(accessor)};\n` +
+          "import { writeFileSync } from 'node:fs';\n" +
+          "writeFileSync(process.argv[2], JSON.stringify(readRunOrigin(process.env)));\n",
+      );
+      const record = (name: string) => join(root, name);
+      const launch = (context: string, name: string, env?: Record<string, string>) =>
+        runCli(["sdd", "exec", "--context", context, "--", process.execPath, childScript, record(name)], { cwd: f.control, ...(env === undefined ? {} : { env }) });
+      const runOf = (result: RunResult) => (envelopeOf(result).data?.run as { context: { runId: string; startedAt: string } }).context;
+      const originOf = (context: { runId: string; startedAt: string }) => ({ runId: context.runId, startedAt: context.startedAt });
+
+      const first = launch(f.ctxFile, "first.json");
+      const second = launch(f.ctxFile, "second.json");
+      expect(first.exitCode).toBe(0);
+      expect(second.exitCode).toBe(0);
+      const origin = runOf(first);
+      expect(origin.runId).toBeTruthy();
+      expect(originOf(runOf(second))).toEqual(originOf(origin));
+      expect(JSON.parse(readFileSync(record("first.json"), "utf8"))).toEqual(originOf(origin));
+      expect(JSON.parse(readFileSync(record("second.json"), "utf8"))).toEqual(originOf(origin));
+      const sidecarPath = `${f.ctxFile}.run-origin.json`;
+      expect(JSON.parse(readFileSync(sidecarPath, "utf8"))).toEqual({ contextPath: f.ctxFile, planId: PLAN_ID, origin: originOf(origin) });
+
+      const otherContext = join(f.sddDir, "context-b.json");
+      writeFileSync(otherContext, readFileSync(f.ctxFile));
+      const other = launch(otherContext, "other.json");
+      expect(other.exitCode).toBe(0);
+      expect(runOf(other).runId).not.toBe(origin.runId);
+      expect(JSON.parse(readFileSync(record("other.json"), "utf8"))).toEqual(originOf(runOf(other)));
+
+      const inherited = { runId: "run-inherited-lead", startedAt: "2026-12-10T00:00:00.000Z" };
+      const inheritedRun = launch(f.ctxFile, "inherited.json", { MSTAR_RUN_ORIGIN: JSON.stringify(inherited) });
+      expect(inheritedRun.exitCode).toBe(0);
+      expect(originOf(runOf(inheritedRun))).toEqual(inherited);
+      expect(JSON.parse(readFileSync(record("inherited.json"), "utf8"))).toEqual(inherited);
+      expect(JSON.parse(readFileSync(sidecarPath, "utf8")).origin).toEqual(originOf(origin));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a corrupt context sidecar refuses the launch with its file named, and deleting it recovers", async () => {
+    const root = tmpRoot("mstar-sdd-exec-sidecar-corrupt-");
+    try {
+      const f = await executionFixture(root);
+      const sidecarPath = `${f.ctxFile}.run-origin.json`;
+      writeFileSync(sidecarPath, "{ not json");
+      const refused = runCli(["sdd", "exec", "--context", f.ctxFile, "--", process.execPath, "-e", "process.exit(0)"], { cwd: f.control });
+      expect(refused.exitCode).toBe(1);
+      const envelope = envelopeOf(refused);
+      expect(envelope).toMatchObject({ status: "error", code: "sdd.exec.refused" });
+      expect(envelope.message).toContain(sidecarPath);
+      expect(envelope.message).toContain(`Delete ${sidecarPath}`);
+      rmSync(sidecarPath);
+      const recovered = runCli(["sdd", "exec", "--context", f.ctxFile, "--", process.execPath, "-e", "process.exit(0)"], { cwd: f.control });
+      expect(recovered.exitCode).toBe(0);
+      expect(JSON.parse(readFileSync(sidecarPath, "utf8"))).toMatchObject({ planId: PLAN_ID });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("a child's own SIGTERM or SIGSEGV is an interrupted run, never a timeout", async () => {
     const root = tmpRoot("mstar-sdd-exec-signal-");
     try {
