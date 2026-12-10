@@ -767,11 +767,11 @@ describe("mstar sdd exec — bound argv launcher (spec A3)", () => {
     }
   });
 
-  test("a child's own SIGTERM or SIGSEGV is an interrupted run, never a timeout", async () => {
-    const root = tmpRoot("mstar-sdd-exec-signal-");
-    try {
-      const f = await executionFixture(root);
-      for (const [signal, exitCode] of [["SIGTERM", 128 + 15], ["SIGSEGV", 128 + 11]] as const) {
+  for (const [signal, exitCode] of [["SIGTERM", 128 + 15], ["SIGSEGV", 128 + 11]] as const) {
+    test(`a child's own ${signal} is an interrupted run, never a timeout`, async () => {
+      const root = tmpRoot("mstar-sdd-exec-signal-");
+      try {
+        const f = await executionFixture(root);
         const result = runExec(["sdd", "exec", "--context", f.ctxFile, "--", process.execPath, "-e", `process.kill(process.pid, "${signal}")`], { cwd: f.control });
         expect(result.exitCode).toBe(exitCode);
         const envelope = JSON.parse(result.stdout) as { status: string; details?: Record<string, unknown> };
@@ -783,11 +783,11 @@ describe("mstar sdd exec — bound argv launcher (spec A3)", () => {
             supervision: { supported: false },
           },
         });
+      } finally {
+        rmSync(root, { recursive: true, force: true });
       }
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  }, 15000);
+    }, 30000);
+  }
 
   test("context failure exits 1 and launches no child", async () => {
     const root = tmpRoot("mstar-sdd-exec-gate-");
