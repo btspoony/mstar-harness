@@ -451,6 +451,24 @@ describe("mstar roles direct — thin direct startup closure", () => {
     expect(targets).not.toContain("mstar-harness-core");
   });
 
+  test("an explicit writable mode supplies the repo-write fact to selection and the runner", () => {
+    const result = runCli(
+      ["roles", "direct", "--role", "fullstack-dev", "--mode", "writable", ...roots],
+      { cwd: REPO_ROOT },
+    );
+    expect(result.exitCode).toBe(0);
+    const data = cliEnvelope(result, "ok", "roles.direct.ok").data as {
+      mode: string;
+      triggers: string[];
+      closure: Array<{ target: string }>;
+      exit: { mode: string };
+    };
+    expect(data.mode).toBe("writable");
+    expect(data.triggers).toContain("repo-write");
+    expect(data.closure.map((row) => row.target)).toContain("mstar-branch-worktree");
+    expect(data.exit.mode).toBe("writable");
+  });
+
   test("generic review selects the direct audit mode, not the SDD task review", () => {
     const review = runCli(["roles", "direct", "--request-kind", "review", ...roots], { cwd: REPO_ROOT });
     const reviewTargets = (
@@ -602,7 +620,31 @@ describe("mstar roles direct — thin direct startup closure", () => {
       };
       expect(data.roleId).toBe("code-reviewer");
       const served = realpathSync(checkout);
-      expect(data.corpus).toEqual({ rolesDir: join(served, "mstar-roles"), skillsRoot: served, source: "host:codex" });
+      expect(data.corpus).toEqual({ rolesDir: join(served, "mstar-roles"), skillsRoot: served, source: "host:codex:checkout" });
+    });
+  });
+
+  test("Codex falls back to the installed corpus when the checkout holds only the hub", () => {
+    withTempDir("mstar-direct-codex-partial-", (dir) => {
+      const home = join(dir, "home");
+      const installed = join(home, ".mstar", "harness", "skills");
+      installSkills(installed);
+      const project = join(dir, "project");
+      mkdirSync(join(project, "skills", "mstar-roles"), { recursive: true });
+      writeFileSync(join(project, "skills", "mstar-roles", "SKILL.md"), "# partial checkout\n");
+      const result = runCli(["roles", "direct", "--role", "code-reviewer", "--host", "codex"], {
+        cwd: project,
+        env: { HOME: home },
+      });
+      const data = cliEnvelope(result, "ok", "roles.direct.ok").data as {
+        roleId: string;
+        corpus: { rolesDir: string; skillsRoot: string; source: string };
+      };
+      expect(data.roleId).toBe("code-reviewer");
+      const served = realpathSync(installed);
+      expect(realpathSync(data.corpus.rolesDir)).toBe(join(served, "mstar-roles"));
+      expect(realpathSync(data.corpus.skillsRoot)).toBe(served);
+      expect(data.corpus.source).toBe("host:codex:installed");
     });
   });
 

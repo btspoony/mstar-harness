@@ -7,7 +7,7 @@ import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveKnowledgeDir,
 import type { GateResult } from "@mstar-harness/engine/kernel";
 import { assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, classifySkillLint, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, collectLegacyArchiveReferenceTexts, mergeLegacyArchiveReferences, lintSpecsDoc, lintSpecsTree, lintStrategySections, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateCapabilityAsset, validateCapabilityDeclarations, validateRoleMapping, validateSchemaYaml, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
 import type { AdrLintFailure, MarkdownLinkDiagnostic, LintProfile } from "@mstar-harness/engine/lint";
-import { CAPABILITY_TRIGGER_FACTS, DIRECT_REQUEST_KINDS, DIRECT_STARTUP_EXCLUSIONS, ROLE_CAPABILITY_DECLARATIONS, resolveAssignmentDispatch, resolveAssignmentPreset, resolveDirectRequest, runBoundedUnit, selectCapabilityClosure } from "@mstar-harness/engine/lint";
+import { CAPABILITY_TRIGGER_FACTS, DIRECT_REQUEST_KINDS, DIRECT_STARTUP_EXCLUSIONS, ROLE_CAPABILITY_DECLARATIONS, ROLE_MAPPING, resolveAssignmentDispatch, resolveAssignmentPreset, resolveDirectRequest, runBoundedUnit, selectCapabilityClosure } from "@mstar-harness/engine/lint";
 import type { AssignmentDispatch } from "@mstar-harness/engine/lint";
 import type { DirectMode, PresetDecision, UnitIntent } from "@mstar-harness/engine/lint";
 import { validateFindingDoc, validateQcReport } from "@mstar-harness/engine/review-qc";
@@ -144,9 +144,21 @@ function activeGraphLifecycleBranches(graph: ExecutionState): ActiveLifecycleBra
  */
 function absolute(cwd: string, input: string): string { return resolveCliPath(input, cwd); }
 
+/** Every file the role loader opens: the hub, each canonical role reference and
+ * the capability declaration asset. A partial checkout holding only SKILL.md
+ * cannot answer a closure, so it never qualifies as a corpus and cannot shadow
+ * a valid install.
+ * see packages/engine/src/domains/lint/role-capability-packs.ts (validateClosure) */
+const CORPUS_FILES = [
+  ...new Set(ROLE_MAPPING.map((row) => row.reference)),
+  path.join("references", "capability-declarations.json"),
+].sort();
+
 function corpusAt(root: string): { rolesDir: string; skillsRoot: string } | undefined {
   const rolesDir = path.join(root, "mstar-roles");
-  return existsSync(path.join(rolesDir, "SKILL.md")) ? { rolesDir, skillsRoot: root } : undefined;
+  return existsSync(path.join(rolesDir, "SKILL.md")) && CORPUS_FILES.every((file) => existsSync(path.join(rolesDir, file)))
+    ? { rolesDir, skillsRoot: root }
+    : undefined;
 }
 
 /** Checkout convenience: the repository's own `skills/`, then the documented
@@ -160,15 +172,17 @@ function checkoutCorpusRoot(cwd: string): { rolesDir: string; skillsRoot: string
   );
 }
 
+type ResolvedCorpus = { rolesDir: string; skillsRoot: string; source?: "checkout" | "installed" };
+
 /** Concrete corpus for a named host. Host layouts are the plugin manager's
  * documented install destinations or the host's bundled-skill environment
  * variable, and a host that resolves project-relative first (omp, opencode,
  * dsh) keeps that order; a symbolic skill root is never treated as a path.
  * Codex installs this repository's checkout at `~/.mstar/harness`, so a
  * complete checkout corpus in the invocation directory is the same tree at a
- * newer revision and wins over the installed copy.
+ * newer revision and wins over the installed copy; the served one is labelled.
  * see packages/cli/src/adapters/omp.ts */
-function installedCorpusRoot(host: string, cwd: string): { rolesDir: string; skillsRoot: string } | undefined {
+function installedCorpusRoot(host: string, cwd: string): ResolvedCorpus | undefined {
   const home = homedir();
   const dataHome = process.env["XDG_DATA_HOME"];
   switch (host) {
@@ -195,8 +209,12 @@ function installedCorpusRoot(host: string, cwd: string): { rolesDir: string; ski
       return corpusAt(path.join(home, ".cursor/plugins/local/morning-star-harness/skills"));
     case "agy":
       return corpusAt(path.join(home, ".gemini/config/plugins/morning-star-harness/skills"));
-    case "codex":
-      return corpusAt(path.join(cwd, "skills")) ?? corpusAt(path.join(home, ".mstar/harness/skills"));
+    case "codex": {
+      const checkout = corpusAt(path.join(cwd, "skills"));
+      if (checkout !== undefined) return { ...checkout, source: "checkout" };
+      const installed = corpusAt(path.join(home, ".mstar/harness/skills"));
+      return installed === undefined ? undefined : { ...installed, source: "installed" };
+    }
     case "qoder": {
       const pluginRoot = process.env["QODER_PLUGIN_ROOT"];
       return pluginRoot === undefined || pluginRoot === "" ? undefined : corpusAt(path.join(pluginRoot, "skills"));
@@ -1573,7 +1591,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             rolesDir = found.rolesDir;
             skillsRoot = found.skillsRoot;
           }
-          corpusSource = `host:${input.host}`;
+          corpusSource = found?.source === undefined ? `host:${input.host}` : `host:${input.host}:${found.source}`;
         } else {
           const workspace = corpusAt(path.join(context.cwd, "skills"));
           const found = workspace ?? checkoutCorpusRoot(context.cwd);
@@ -1716,7 +1734,6 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           }
           for (const trigger of assignment.triggers ?? []) facts.add(trigger);
           if (assignment.method === "sdd-review" || assignment.method === "repo-write") facts.add("sdd");
-          if (assignment.writable) facts.add("repo-write");
           roleId = assignment.roleId;
           source = "assignment";
           preset = assignment.preset;
@@ -1755,6 +1772,12 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           triggers = resolved.triggers;
           skills = undefined;
         }
+        // why: a writable unit writes tracked files, so its mode proves the
+        // repo-write fact. Deriving it once here keeps the explicit and
+        // Assignment paths on the same facts selection and the runner read,
+        // without mutating the caller's input.
+        // see packages/engine/src/domains/lint/role-capability-packs.ts (runBoundedUnit)
+        if (mode === "writable" && !triggers.includes("repo-write")) triggers = [...triggers, "repo-write"];
         const taskFacts = { triggers, ...(skills === undefined ? {} : { skills }) };
 
         const selection = selectCapabilityClosure(roleId, taskFacts, preset);
