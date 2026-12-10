@@ -66,7 +66,7 @@ Explore substitution、短窄只读辅助与转包边界 → **`references/execu
 | `mstar-harness-core` | 入口、状态机、索引、护栏 |
 | `mstar-use-cli` | CLI 命令族、前置、收据 |
 | `mstar-phase-gates` | Prepare/Execute 门禁 |
-| `mstar-solution-options` | owner-facing 三档方案建议（standalone） |
+| `mstar-solution-options` | owner-facing 一至三档方案建议（standalone） |
 | `mstar-iteration` | 迭代生命周期与交付 |
 | `mstar-dispatch-gates` | 派发与反递归 |
 | `mstar-engine-legacy` | engine-absent 边界 |
