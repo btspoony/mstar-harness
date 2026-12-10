@@ -77,6 +77,7 @@ const ASSIGNMENT_SCHEMA: DocumentSchema = {
     { name: "skill_presets" },
     { name: "qc_mode" },
     { name: "review_package_path" },
+    { name: "review_report_path" },
     { name: "qc_report_path" },
     { name: "who_runs_this_turn" },
     { name: "primary" },

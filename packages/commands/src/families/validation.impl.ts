@@ -3,11 +3,12 @@ import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "n
 import path from "node:path";
 import { homedir } from "node:os";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
-import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveKnowledgeDir, resolveSpecsDir, DocumentFrontmatterError, extractFrontmatterAndBody, parseDocumentFrontmatterEntries, validateIntegrationMergeLease, isReadOnlyAssignmentRole, readMainWorktree, resolveHarnessDir, validateDocumentFrontmatter, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
+import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveKnowledgeDir, resolveSpecsDir, DocumentFrontmatterError, extractFrontmatterAndBody, parseSimpleFrontmatter, parseDocumentFrontmatterEntries, validateIntegrationMergeLease, isReadOnlyAssignmentRole, readMainWorktree, resolveHarnessDir, validateDocumentFrontmatter, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import type { GateResult } from "@mstar-harness/engine/kernel";
-import { assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, classifySkillLint, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, collectLegacyArchiveReferenceTexts, mergeLegacyArchiveReferences, lintSpecsDoc, lintSpecsTree, lintStrategySections, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateRoleMapping, validateSchemaYaml, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
+import { assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, classifySkillLint, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, collectLegacyArchiveReferenceTexts, mergeLegacyArchiveReferences, lintSpecsDoc, lintSpecsTree, lintStrategySections, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateCapabilityAsset, validateCapabilityDeclarations, validateRoleMapping, validateSchemaYaml, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
 import type { AdrLintFailure, MarkdownLinkDiagnostic, LintProfile } from "@mstar-harness/engine/lint";
-import { CAPABILITY_TRIGGER_FACTS, DIRECT_REQUEST_KINDS, DIRECT_STARTUP_EXCLUSIONS, resolveDirectRequest, runBoundedUnit, selectCapabilityClosure } from "@mstar-harness/engine/lint";
+import { CAPABILITY_TRIGGER_FACTS, DIRECT_REQUEST_KINDS, DIRECT_STARTUP_EXCLUSIONS, ROLE_CAPABILITY_DECLARATIONS, ROLE_MAPPING, resolveAssignmentDispatch, resolveAssignmentPreset, resolveDirectRequest, runBoundedUnit, selectCapabilityClosure, selectedTargetsResolve } from "@mstar-harness/engine/lint";
+import type { AssignmentDispatch } from "@mstar-harness/engine/lint";
 import type { DirectMode, PresetDecision, UnitIntent } from "@mstar-harness/engine/lint";
 import { validateFindingDoc, validateQcReport } from "@mstar-harness/engine/review-qc";
 import { assertDefaultBranchProtected, assertQcAlignment, assertTriIdentity, activeLifecyclePlanId, declaredAssignmentBranches, executionModeToN, workflowEntryPreDispatchCheck, assertControlClean, deliveryTreeCheck, hasHarnessRoot, l1PreDispatchCheck, l2PreDispatchCheck, legacyAssignmentShape, legacyFormatViolation, probeCheckoutRoot, parseAssignmentBranchForms, parseAssignmentFields, parseBranchPolicyDirectOnBranch, SddScriptError, readAssignmentSource, validateAssignmentFields, validateControlWriteAssignment } from "@mstar-harness/engine/workflow";
@@ -143,7 +144,27 @@ function activeGraphLifecycleBranches(graph: ExecutionState): ActiveLifecycleBra
  */
 function absolute(cwd: string, input: string): string { return resolveCliPath(input, cwd); }
 
+/** Every file the role loader opens: the hub, each canonical role reference and
+ * the capability declaration asset. Only a corpus holding them can serve a
+ * named or hostless request, so a partial checkout never qualifies here.
+ * see packages/engine/src/domains/lint/role-capability-packs.ts (validateClosure) */
+const CORPUS_FILES = [
+  ...new Set(ROLE_MAPPING.map((row) => row.reference)),
+  path.join("references", "capability-declarations.json"),
+].sort();
+
 function corpusAt(root: string): { rolesDir: string; skillsRoot: string } | undefined {
+  const rolesDir = path.join(root, "mstar-roles");
+  return existsSync(path.join(rolesDir, "SKILL.md")) && CORPUS_FILES.every((file) => existsSync(path.join(rolesDir, file)))
+    ? { rolesDir, skillsRoot: root }
+    : undefined;
+}
+
+/** Codex's candidate marker: its checkout is qualified by the selected closure
+ * instead of the whole corpus, so a partial checkout is a candidate that loses
+ * to a healthy install instead of hiding it.
+ * see packages/engine/src/domains/lint/role-capability-packs.ts (selectedTargetsResolve) */
+function corpusMarkerAt(root: string): { rolesDir: string; skillsRoot: string } | undefined {
   const rolesDir = path.join(root, "mstar-roles");
   return existsSync(path.join(rolesDir, "SKILL.md")) ? { rolesDir, skillsRoot: root } : undefined;
 }
@@ -151,50 +172,80 @@ function corpusAt(root: string): { rolesDir: string; skillsRoot: string } | unde
 /** Checkout convenience: the repository's own `skills/`, then the documented
  * home installs. Used only when no host is named.
  * see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md */
-function checkoutCorpusRoot(cwd: string): { rolesDir: string; skillsRoot: string } | undefined {
+function checkoutCorpusRoot(cwd: string): ResolvedCorpus | undefined {
   return (
-    corpusAt(path.join(cwd, "skills")) ??
-    corpusAt(path.join(homedir(), ".cursor/plugins/local/morning-star-harness/skills")) ??
-    corpusAt(path.join(homedir(), ".gemini/config/plugins/morning-star-harness/skills"))
+    (corpusAt(path.join(cwd, "skills")) === undefined ? undefined : { rolesDir: path.join(cwd, "skills", "mstar-roles"), skillsRoot: path.join(cwd, "skills"), source: "checkout" as const }) ??
+    (() => {
+      const found = corpusAt(path.join(homedir(), ".cursor/plugins/local/morning-star-harness/skills")) ?? corpusAt(path.join(homedir(), ".gemini/config/plugins/morning-star-harness/skills"));
+      return found === undefined ? undefined : { ...found, source: "installed" as const };
+    })()
   );
 }
 
-/** Concrete installed corpus for a named host. Host layouts are the plugin
- * manager's documented install destinations or the host's bundled-skill
- * environment variable; a symbolic skill root is never treated as a path.
+type ResolvedCorpus = { rolesDir: string; skillsRoot: string; source?: "checkout" | "installed" };
+
+/** The Codex home install alone: the fallback a checkout candidate must beat on
+ * the selected closure, never a second probe of the checkout.
+ * see packages/engine/src/domains/lint/role-capability-packs.ts (selectedTargetsResolve) */
+function codexInstalledCorpus(): ResolvedCorpus | undefined {
+  const installed = corpusMarkerAt(path.join(homedir(), ".mstar/harness/skills"));
+  return installed === undefined ? undefined : { ...installed, source: "installed" };
+}
+
+/** A host's own install, labelled so the caller can tell which tree answered.
  * see packages/cli/src/adapters/omp.ts */
-function installedCorpusRoot(host: string, cwd: string): { rolesDir: string; skillsRoot: string } | undefined {
+function hostInstalledCorpus(found: { rolesDir: string; skillsRoot: string } | undefined): ResolvedCorpus | undefined {
+  return found === undefined ? undefined : { ...found, source: "installed" };
+}
+
+/** Concrete corpus for a named host. Host layouts are the plugin manager's
+ * documented install destinations or the host's bundled-skill environment
+ * variable, and a symbolic skill root is never treated as a path. omp,
+ * opencode and dsh resolve project-relative first, so a complete corpus in the
+ * invocation directory's own checkout is the same tree at a newer revision and
+ * wins over their install; Codex installs this repository's checkout at
+ * `~/.mstar/harness`, so the same checkout wins there, but only by the selected
+ * closure. The served tree is labelled `checkout` or `installed`.
+ * see packages/cli/src/adapters/omp.ts */
+function installedCorpusRoot(host: string, cwd: string, includeCheckout = true): ResolvedCorpus | undefined {
   const home = homedir();
   const dataHome = process.env["XDG_DATA_HOME"];
+  if (includeCheckout && (host === "omp" || host === "opencode" || host === "dsh")) {
+    const checkout = corpusMarkerAt(path.join(cwd, "skills"));
+    if (checkout !== undefined) return { ...checkout, source: "checkout" };
+  }
   switch (host) {
     case "omp":
-      return (
+      return hostInstalledCorpus(
         corpusAt(path.join(cwd, ".omp/plugins/node_modules/@mstar-harness/omp/skills")) ??
-        corpusAt(
-          path.join(
-            dataHome === undefined || dataHome === "" ? path.join(home, ".omp/plugins") : path.join(dataHome, "omp/plugins"),
-            "node_modules/@mstar-harness/omp/skills",
+          corpusAt(
+            path.join(
+              dataHome === undefined || dataHome === "" ? path.join(home, ".omp/plugins") : path.join(dataHome, "omp/plugins"),
+              "node_modules/@mstar-harness/omp/skills",
+            ),
           ),
-        )
       );
     case "opencode":
-      return corpusAt(path.join(cwd, "node_modules/@mstar-harness/opencode/harness-skills"));
+      return hostInstalledCorpus(corpusAt(path.join(cwd, "node_modules/@mstar-harness/opencode/harness-skills")));
     case "dsh": {
       const bundled = process.env["DSH_BUNDLED_SKILL_DIR"];
-      return (
+      return hostInstalledCorpus(
         (bundled === undefined || bundled === "" ? undefined : corpusAt(bundled)) ??
-        corpusAt(path.join(cwd, "node_modules/@mstar-harness/dsh/harness-skills"))
+          corpusAt(path.join(cwd, "node_modules/@mstar-harness/dsh/harness-skills")),
       );
     }
     case "cursor":
-      return corpusAt(path.join(home, ".cursor/plugins/local/morning-star-harness/skills"));
+      return hostInstalledCorpus(corpusAt(path.join(home, ".cursor/plugins/local/morning-star-harness/skills")));
     case "agy":
-      return corpusAt(path.join(home, ".gemini/config/plugins/morning-star-harness/skills"));
-    case "codex":
-      return corpusAt(path.join(cwd, "skills")) ?? corpusAt(path.join(home, ".mstar/harness/skills"));
+      return hostInstalledCorpus(corpusAt(path.join(home, ".gemini/config/plugins/morning-star-harness/skills")));
+    case "codex": {
+      const checkout = corpusMarkerAt(path.join(cwd, "skills"));
+      if (checkout !== undefined) return { ...checkout, source: "checkout" };
+      return codexInstalledCorpus();
+    }
     case "qoder": {
       const pluginRoot = process.env["QODER_PLUGIN_ROOT"];
-      return pluginRoot === undefined || pluginRoot === "" ? undefined : corpusAt(path.join(pluginRoot, "skills"));
+      return pluginRoot === undefined || pluginRoot === "" ? undefined : hostInstalledCorpus(corpusAt(path.join(pluginRoot, "skills")));
     }
     default:
       return undefined;
@@ -403,7 +454,7 @@ function resolveCorpusDir(context: InvocationContext, type: CorpusType): { ok: t
   // the resolution and the refusal, so every path the resolver could have picked
   // is named whatever branch the run ends in.
   const fact = trackedDirCandidates(harnessDir, entry.key, root);
-  const dir = entry.resolve(harnessDir, { create: false, repoRoot: root, fact });
+  const dir = entry.resolve(harnessDir, { create: false, repoRoot: root });
   if (!existsSync(dir)) return corpusRefusal(type, entry, fact, dir, "absent");
   // see packages/commands/src/families/validation.ts `resolveCorpusDir` — a
   // resolved corpus is the TREE it names: a `.mstarc` pointing the key at one
@@ -1329,12 +1380,12 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           }
           // see packages/engine/src/domains/lint/markdown-links.ts `readSources` — the wrap
           // pass judges exactly the sources the link scan proved readable, in
-          // row order, and reads that scan's `sourceText` rather than reopening
-          // a source it already parsed.
+          // row order: a path that scan rejected (an escaping symlink, a deleted
+          // file) is never opened a second time.
           if (input.wrap === true) {
             const readSources = new Set(links.readSources);
             const readable = kept.filter((source) => readSources.has(source));
-            for (const violation of checkParagraphAnchoring(root, readable, links.sourceText).violations) {
+            for (const violation of checkParagraphAnchoring(root, readable).violations) {
               rows.get(violation.file)?.push({
                 ok: false,
                 severity: "low",
@@ -1481,7 +1532,41 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         // a clean verdict about the host's repository is a silent wrong answer.
         const rolesDir = absolute(context.cwd, input.rolesDir ?? "skills/mstar-roles");
         const skillsRoot = absolute(context.cwd, input.skillsDir ?? path.dirname(rolesDir));
+        const scope = input.scope ?? "full";
         const violations: Violation[] = [...validateRoleMapping(rolesDir).violations];
+        const declarationAsset = path.join(rolesDir, "references", "capability-declarations.json");
+        const assetFix = "regenerate the asset with bun scripts/export-role-capabilities.ts --write";
+        if (scope === "full") {
+          if (!existsSync(declarationAsset)) {
+            violations.push({
+              ok: false,
+              severity: "high",
+              code: "roles.capability.asset.missing",
+              message: `full-corpus roles validate requires the capability declaration asset ${declarationAsset}`,
+              fix: assetFix,
+            });
+          } else {
+            try {
+              const asset: unknown = JSON.parse(readFileSync(declarationAsset, "utf8"));
+              violations.push(...validateCapabilityAsset(asset, { rolesDir, skillsRoot }).violations);
+              violations.push(
+                ...validateCapabilityDeclarations(ROLE_CAPABILITY_DECLARATIONS, {
+                  rolesDir,
+                  skillsRoot,
+                  requireCanonicalIdentities: true,
+                }).violations,
+              );
+            } catch (error) {
+              violations.push({
+                ok: false,
+                severity: "high",
+                code: "roles.capability.asset.invalid",
+                message: `capability declaration asset ${declarationAsset} cannot be read: ${error instanceof Error ? error.message : String(error)}`,
+                fix: assetFix,
+              });
+            }
+          }
+        }
         const skillTexts: Record<string, string> = {};
         for (const entry of readdirSync(skillsRoot, { withFileTypes: true })) {
           if (!entry.isDirectory() || !entry.name.startsWith("mstar-")) continue;
@@ -1496,8 +1581,15 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           mergeLegacyArchiveReferences(skillTexts, collectLegacyArchiveReferenceTexts(skillsRoot)),
         );
         violations.push(...loadOrder.violations);
-        const gate = { ok: violations.length === 0, violations };
-        return gate.ok ? ok(id, { ...gateData(gate), siblingCount: Object.keys(skillTexts).length, loadOrderChecked: Object.keys(skillTexts).filter((name) => name !== "mstar-harness-core").length }) : rejected(id, gate, "roles.invalid");
+        const seenViolations = new Set<string>();
+        const uniqueViolations = violations.filter((row) => {
+          const key = JSON.stringify(row);
+          if (seenViolations.has(key)) return false;
+          seenViolations.add(key);
+          return true;
+        });
+        const gate = { ok: uniqueViolations.length === 0, violations: uniqueViolations };
+        return gate.ok ? ok(id, { ...gateData(gate), scope, capabilityChecked: scope === "full", siblingCount: Object.keys(skillTexts).length, loadOrderChecked: Object.keys(skillTexts).filter((name) => name !== "mstar-harness-core").length }) : rejected(id, gate, "roles.invalid");
       }
       case "roles.direct": {
         if (input.facts === true) {
@@ -1511,21 +1603,30 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         }
         let rolesDir: string | undefined;
         let skillsRoot: string | undefined;
+        let corpusSource: string;
         if (input.rolesDir !== undefined) {
           rolesDir = absolute(context.cwd, input.rolesDir);
           skillsRoot = input.skillsDir === undefined ? path.dirname(rolesDir) : absolute(context.cwd, input.skillsDir);
+          corpusSource = "explicit";
         } else if (input.skillsDir !== undefined) {
           skillsRoot = absolute(context.cwd, input.skillsDir);
           const candidate = path.join(skillsRoot, "mstar-roles");
           if (existsSync(candidate)) rolesDir = candidate;
-        } else {
-          const workspace = corpusAt(path.join(context.cwd, "skills"));
-          const found =
-            workspace ?? (input.host === undefined ? checkoutCorpusRoot(context.cwd) : installedCorpusRoot(input.host, context.cwd));
+          corpusSource = "explicit";
+        } else if (input.host !== undefined) {
+          const found = installedCorpusRoot(input.host, context.cwd);
           if (found !== undefined) {
             rolesDir = found.rolesDir;
             skillsRoot = found.skillsRoot;
           }
+          corpusSource = found?.source === undefined ? `host:${input.host}` : `host:${input.host}:${found.source}`;
+        } else {
+          const found = checkoutCorpusRoot(context.cwd);
+          if (found !== undefined) {
+            rolesDir = found.rolesDir;
+            skillsRoot = found.skillsRoot;
+          }
+          corpusSource = found?.source === "checkout" ? "workspace" : (found?.source ?? "checkout");
         }
         if (rolesDir === undefined || skillsRoot === undefined) {
           return refusal(
@@ -1538,45 +1639,211 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             "Run mstar roles direct with --roles-dir <absolute mstar-roles root> --skills-dir <its parent>; the ~/.mstar/harness checkout (maintained by host init) and an extracted Qoder release ZIP both contain skills/mstar-roles.",
           );
         }
-        const preset = (input.preset ?? "direct") as PresetDecision;
-        if (preset === "standard") {
-          return refusal(
-            id,
-            "roles.direct.preset.lead-only",
-            "the standard preset is lead/PM engine use only; a direct unit cannot select the lifecycle startup targets",
-            { preset },
-            "Run mstar roles direct with --preset direct (default) or --preset none for a direct unit.",
-          );
-        }
-        const resolved = resolveDirectRequest(input.role, input.requestKind ?? [], input.trigger ?? []);
-        if (!resolved.ok) return refusal(id, resolved.refusal.code, resolved.refusal.message, { fix: resolved.refusal.fix }, "Run mstar roles direct --help and pass --role <role-id> or --request-kind <kind>.");
-        const mode = (input.mode ?? "read-only") as DirectMode;
         const intent = (input.intent ?? "bounded-unit") as UnitIntent;
+        let roleId: string;
+        let source: string;
+        let preset: PresetDecision;
+        let mode: DirectMode;
+        let triggers: string[];
+        let skills: string[] | undefined;
+        let assignment: AssignmentDispatch | undefined;
+
+        if (input.assignment !== undefined) {
+          if ((input.requestKind ?? []).length > 0) {
+            return refusal(
+              id,
+              "roles.direct.assignment.request-kind",
+              "an Assignment dispatch selects its method from the parsed Assignment, not from request kinds",
+              { assignment: input.assignment },
+              "Run mstar roles direct --assignment <file> and omit --request-kind; request wording is not an input to the Assignment dispatch resolver.",
+            );
+          }
+          if (!path.isAbsolute(input.assignment)) {
+            return refusal(
+              id,
+              "roles.direct.assignment.path",
+              `--assignment "${input.assignment}" is not an absolute path`,
+              { assignment: input.assignment },
+              "Run mstar roles direct --assignment <file> after materializing the Assignment at an absolute path.",
+            );
+          }
+          const file = absolute(context.cwd, input.assignment);
+          if (!existsSync(file)) throw new ValidationInputError(`assignment file not found: ${file}`);
+          let assignmentStat;
+          try {
+            assignmentStat = statSync(file);
+          } catch {
+            return refusal(
+              id,
+              "roles.direct.assignment.file",
+              `--assignment "${input.assignment}" cannot be inspected as a file`,
+              { assignment: input.assignment },
+              "Run mstar roles direct --assignment <file> with a materialized regular Assignment file.",
+            );
+          }
+          if (!assignmentStat.isFile()) {
+            return refusal(
+              id,
+              "roles.direct.assignment.file",
+              `--assignment "${input.assignment}" is not a regular file`,
+              { assignment: input.assignment },
+              "Run mstar roles direct --assignment <file> with a materialized regular Assignment file.",
+            );
+          }
+          const parsed = parseSimpleFrontmatter(extractFrontmatterAndBody(readFileSync(file, "utf8")).frontmatter);
+          const field = (key: string): string | undefined => (typeof parsed[key] === "string" ? (parsed[key] as string) : undefined);
+          if (Object.hasOwn(parsed, "plan_id") && (typeof parsed["plan_id"] !== "string" || (parsed["plan_id"] as string).trim() === "")) {
+            return refusal(
+              id,
+              "roles.direct.assignment.planId",
+              "Assignment plan_id is present but is not a non-empty string",
+              { planId: parsed["plan_id"] },
+              "Run mstar roles direct --assignment <file> after setting plan_id to a plan id string, or omit plan_id.",
+            );
+          }
+          const dispatch = resolveAssignmentDispatch({
+            executeAs: field("execute_as"),
+            executionMode: field("execution_mode"),
+            taskCategory: field("task_category"),
+            qcMode: field("qc_mode"),
+            reviewPackagePath: field("review_package_path"),
+            reviewReportPath: field("review_report_path"),
+            qcReportPath: field("qc_report_path"),
+            planId: field("plan_id"),
+            skillPresets: field("skill_presets"),
+          });
+          if (!dispatch.ok) return refusal(id, dispatch.refusal.code, dispatch.refusal.message, { fix: dispatch.refusal.fix }, "Run mstar roles direct --assignment <file> after correcting the Assignment fields, or pass explicit flags without --assignment.");
+          assignment = dispatch.dispatch;
+          if (input.role !== undefined && input.role !== assignment.roleId) {
+            return refusal(id, "roles.direct.assignment.role-conflict", `--role "${input.role}" contradicts the Assignment execute_as "${assignment.roleId}"`, { role: input.role }, "Run mstar roles direct --assignment <file> --role <role-id> with the execute_as id.");
+          }
+          if (input.preset !== undefined && input.preset !== assignment.preset) {
+            return refusal(id, "roles.direct.assignment.preset-conflict", `--preset "${input.preset}" contradicts the Assignment Skill presets decision "${assignment.preset}"`, { preset: input.preset }, "Run mstar roles direct --assignment <file>; the Assignment Skill presets decision is authoritative.");
+          }
+          if (input.skillPresets !== undefined) {
+            if (assignment.skills !== undefined) {
+              return refusal(
+                id,
+                "roles.direct.assignment.skillPresets.named-list",
+                `--skill-presets "${input.skillPresets}" cannot agree with the Assignment's named skill list, which selects its own members`,
+                { skillPresets: input.skillPresets },
+                "Run mstar roles direct --assignment <file> and omit --skill-presets; the Assignment's named list owns the selection.",
+              );
+            }
+            const flagPreset = resolveAssignmentPreset(assignment.roleId, input.skillPresets);
+            if (!flagPreset.ok) {
+              return refusal(id, flagPreset.refusal.code, flagPreset.refusal.message, { fix: flagPreset.refusal.fix }, "Run mstar roles direct --assignment <file>; omit --skill-presets or use the Assignment decision.");
+            }
+            if (flagPreset.preset !== assignment.preset) {
+              return refusal(
+                id,
+                "roles.direct.assignment.skillPresets-conflict",
+                `--skill-presets "${input.skillPresets}" contradicts the Assignment Skill presets decision which selects ${assignment.preset}`,
+                { skillPresets: input.skillPresets },
+                "Run mstar roles direct --assignment <file>; the Assignment Skill presets decision is authoritative.",
+              );
+            }
+          }
+          const expectedMode: DirectMode = assignment.writable ? "writable" : "read-only";
+          if (input.mode !== undefined && input.mode !== expectedMode) {
+            return refusal(id, "roles.direct.assignment.mode-conflict", `--mode "${input.mode}" contradicts the Assignment method "${assignment.method}" which is ${expectedMode}`, { mode: input.mode }, "Run mstar roles direct --assignment <file>; the Assignment method fixes the authority mode.");
+          }
+          const facts = new Set(input.trigger ?? []);
+          for (const trigger of facts) {
+            if (Object.hasOwn(CAPABILITY_TRIGGER_FACTS, trigger)) continue;
+            return refusal(
+              id,
+              "roles.direct.trigger.unknown",
+              `direct trigger "${trigger}" is not a documented capability fact`,
+              { trigger },
+              "Run mstar roles direct --help and pass --trigger with a documented capability fact.",
+            );
+          }
+          for (const trigger of assignment.triggers ?? []) facts.add(trigger);
+          if (assignment.method === "sdd-review" || assignment.method === "repo-write") facts.add("sdd");
+          roleId = assignment.roleId;
+          source = "assignment";
+          preset = assignment.preset;
+          mode = expectedMode;
+          triggers = [...facts];
+          skills = assignment.skills;
+        } else {
+          const resolved = resolveDirectRequest(input.role, input.requestKind ?? [], input.trigger ?? []);
+          if (!resolved.ok) return refusal(id, resolved.refusal.code, resolved.refusal.message, { fix: resolved.refusal.fix }, "Run mstar roles direct --help and pass --role <role-id> or --request-kind <kind>.");
+          const assignmentPreset = input.skillPresets === undefined ? undefined : resolveAssignmentPreset(resolved.roleId, input.skillPresets);
+          if (assignmentPreset !== undefined && !assignmentPreset.ok) {
+            return refusal(id, assignmentPreset.refusal.code, assignmentPreset.refusal.message, { fix: assignmentPreset.refusal.fix }, "Run mstar roles direct --skill-presets none, or omit --skill-presets for the leaf direct baseline.");
+          }
+          if (input.preset !== undefined && assignmentPreset?.ok === true && input.preset !== assignmentPreset.preset) {
+            return refusal(
+              id,
+              "roles.direct.preset.conflict",
+              `--preset ${input.preset} conflicts with the Assignment Skill presets decision "${input.skillPresets}" which selects ${assignmentPreset.preset}`,
+              { preset: input.preset, assignmentPreset: assignmentPreset.preset },
+              "Run mstar roles direct with --skill-presets matching --preset, or pass only one of them.",
+            );
+          }
+          preset = (input.preset ?? (assignmentPreset?.ok === true ? assignmentPreset.preset : "direct")) as PresetDecision;
+          if (preset === "standard") {
+            return refusal(
+              id,
+              "roles.direct.preset.lead-only",
+              "the standard preset is lead/PM engine use only; a direct unit cannot select the lifecycle startup targets",
+              { preset },
+              "Run mstar roles direct with --preset direct (default) or --preset none; a PM standard preset stays on the lead entry.",
+            );
+          }
+          roleId = resolved.roleId;
+          source = resolved.source;
+          mode = (input.mode ?? "read-only") as DirectMode;
+          triggers = resolved.triggers;
+          skills = undefined;
+        }
         // why: a writable unit writes tracked files, so its mode proves the
-        // repo-write fact. Deriving it once here keeps selection and the
-        // runner on the same facts without mutating the caller's input.
+        // repo-write fact. Deriving it once here keeps the explicit and
+        // Assignment paths on the same facts selection and the runner read,
+        // without mutating the caller's input.
         // see packages/engine/src/domains/lint/role-capability-packs.ts (runBoundedUnit)
-        const triggers =
-          mode === "writable" && !resolved.triggers.includes("repo-write")
-            ? [...resolved.triggers, "repo-write"]
-            : resolved.triggers;
-        const taskFacts = { triggers };
-        const selection = selectCapabilityClosure(resolved.roleId, taskFacts, preset);
+        if (mode === "writable" && !triggers.includes("repo-write")) triggers = [...triggers, "repo-write"];
+        const taskFacts = { triggers, ...(skills === undefined ? {} : { skills }) };
+
+        const selection = selectCapabilityClosure(roleId, taskFacts, preset);
         if (!selection.ok) return refusal(id, selection.refusal.code, selection.refusal.message, { fix: selection.refusal.fix }, "Run mstar roles direct --help and correct the reported closure problem.");
+        // why: a host corpus is qualified by what it can serve, not by what it
+        // holds elsewhere. A checkout whose selected targets are incomplete
+        // must not hide a healthy install; an explicitly selected corpus is
+        // never retried, so its refusal names the missing target.
+        // see packages/engine/src/domains/lint/role-capability-packs.ts (selectedTargetsResolve)
+        if (
+          (corpusSource === "host:codex:checkout" || corpusSource === "host:omp:checkout" || corpusSource === "host:opencode:checkout" || corpusSource === "host:dsh:checkout") &&
+          !selectedTargetsResolve(roleId, selection.closure, { rolesDir, skillsRoot })
+        ) {
+          const installed = corpusSource === "host:codex:checkout"
+            ? codexInstalledCorpus()
+            : installedCorpusRoot(corpusSource.split(":")[1] ?? "", context.cwd, false);
+          if (installed !== undefined && selectedTargetsResolve(roleId, selection.closure, { rolesDir: installed.rolesDir, skillsRoot: installed.skillsRoot })) {
+            rolesDir = installed.rolesDir;
+            skillsRoot = installed.skillsRoot;
+            const host = corpusSource.split(":")[1];
+            corpusSource = `host:${host}:${installed.source}`;
+          }
+        }
         const unit = runBoundedUnit(
-          resolved.roleId,
+          roleId,
           selection.closure,
           { mode, intent, taskFacts, presetDecision: preset },
           { rolesDir, skillsRoot },
         );
         if (!unit.ok) return refusal(id, unit.refusal.code, unit.refusal.message, { violations: [unit.refusal], fix: unit.refusal.fix }, "Run mstar roles direct --help and correct the reported mode or intent.");
         return ok(id, {
-          roleId: resolved.roleId,
-          source: resolved.source,
+          roleId,
+          source,
           presetDecision: preset,
           mode,
           intent,
           triggers,
+          ...(assignment === undefined ? {} : { assignment }),
+          corpus: { rolesDir, skillsRoot, source: corpusSource },
           closure: selection.closure,
           escalations: selection.escalations,
           exit: unit.exit,

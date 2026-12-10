@@ -7,14 +7,14 @@
  * the inventory reads it without the corpus validators.
  *
  * Contract sources (the declarations implement their rules):
- * - `docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md`
+ * - `docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md`
  *   (three load classes, declaration fields, fail-closed closure).
  * - `skills/mstar-harness-core/references/entry-contract.md` (direct Mode /
  *   Authority / Exit; lifecycle, Done and delivery work escalate).
  * - `skills/mstar-roles/SKILL.md` (canonical role ids and family parameters —
  *   every role id here derives from `role-inventory.ts`).
  *
- * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md
+ * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md
  */
 import { LEAD_ROLE_ID, ROLE_MAPPING } from "./role-inventory.js";
 
@@ -37,7 +37,7 @@ export type CapabilityDeclaration = {
 /** Observable request or Assignment fact behind each capability trigger, and
  * the token a caller passes in `TaskFacts.triggers`. Under `none` optional
  * topic-skill rows drop while a triggered role-owned method stays selected.
- * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+ * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
 export const CAPABILITY_TRIGGER_FACTS: Readonly<Record<string, string>> = {
   standard: "Assignment `Skill presets` is `standard` (implied by the standard preset decision; no token is required)",
   "repo-write": "the unit writes tracked repository files",
@@ -84,7 +84,7 @@ const QC_OWNED = [
 ] as const;
 
 /** Role-owned references that load with the identity under every preset.
- * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+ * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
 const ROLE_OWNED_IDENTITY: Record<string, readonly string[]> = {
   "project-manager": ["mstar-harness-core"],
   "qc-specialist": [...QC_OWNED],
@@ -124,7 +124,7 @@ const QC_CAPABILITIES: readonly TaskCapability[] = [
 
 /** Per-role task-selected capabilities. Under `none` the rows targeting
  * optional topic skills drop; role-owned methods still require their trigger.
- * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+ * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
 const TASK_CAPABILITIES: Record<string, readonly TaskCapability[]> = {
   "project-manager": [
     { target: "mstar-dispatch-gates", trigger: "route" },
@@ -238,7 +238,7 @@ const SHARED_LEAF = "references/_shared/leaf-executor-core.md";
 /** Canonical declarations for every shipped role: identity and escalation
  * rows, the shared-leaf split, role-owned references and task-selected
  * capabilities with observable triggers.
- * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+ * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
 export const ROLE_CAPABILITY_DECLARATIONS: readonly CapabilityDeclaration[] = [
   ...ROLE_MAPPING.map(
     ({ agentId, reference }): CapabilityDeclaration => ({

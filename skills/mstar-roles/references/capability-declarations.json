@@ -1,0 +1,444 @@
+{
+  "schemaVersion": 1,
+  "source": "packages/engine/src/domains/lint/role-capability-inventory.ts",
+  "resolution": {
+    "skill": "<skillsRoot>/<target>/SKILL.md",
+    "reference": "<rolesDir>/<target>",
+    "role": "<rolesDir>/<id>.md",
+    "chapter": "exact section heading or one trailing parenthesized qualifier; text after the qualifier is rejected"
+  },
+  "presets": {
+    "direct": "every identity-owned target plus triggered task-selected targets; lifecycle startup topics are excluded from task selection",
+    "none": "mandatory identity, triggered role-owned methods, and the preset-independent owner-choice advice target",
+    "standard": "lead/PM engine use only; direct consumers must refuse it"
+  },
+  "presetRules": {
+    "direct": {
+      "leadOnly": false,
+      "excludes": [
+        "mstar-harness-core",
+        "mstar-roles",
+        "mstar-host",
+        "mstar-dispatch-gates",
+        "mstar-phase-gates"
+      ],
+      "standardTag": "implicit",
+      "roleOwnedOnly": false
+    },
+    "none": {
+      "leadOnly": false,
+      "excludes": [],
+      "standardTag": "excluded",
+      "roleOwnedOnly": true
+    },
+    "standard": {
+      "leadOnly": true,
+      "excludes": [],
+      "standardTag": "implicit",
+      "roleOwnedOnly": false
+    }
+  },
+  "roleOwnedPrefix": "references/",
+  "triggerImplications": {
+    "pr-review": [
+      "review-audit"
+    ],
+    "dispatch": [
+      "route"
+    ]
+  },
+  "directExclusions": [
+    "mstar-harness-core",
+    "mstar-roles",
+    "mstar-host",
+    "mstar-dispatch-gates",
+    "mstar-phase-gates"
+  ],
+  "leadRoleId": "project-manager",
+  "sharedFamilies": [
+    {
+      "family": "fullstack-dev",
+      "memberIds": [
+        "fullstack-dev",
+        "fullstack-dev-2"
+      ]
+    },
+    {
+      "family": "qc-specialist",
+      "memberIds": [
+        "qc-specialist",
+        "qc-specialist-2",
+        "qc-specialist-3"
+      ]
+    }
+  ],
+  "devTrackParams": [
+    {
+      "roleId": "fullstack-dev",
+      "track": "primary"
+    },
+    {
+      "roleId": "fullstack-dev-2",
+      "track": "parallel_secondary"
+    }
+  ],
+  "qcReviewerParams": [
+    {
+      "roleId": "qc-specialist",
+      "reviewerIndex": 1,
+      "focus": "Architecture coherence and maintainability risk",
+      "reportSuffix": "qc1"
+    },
+    {
+      "roleId": "qc-specialist-2",
+      "reviewerIndex": 2,
+      "focus": "Security and correctness risk",
+      "reportSuffix": "qc2"
+    },
+    {
+      "roleId": "qc-specialist-3",
+      "reviewerIndex": 3,
+      "focus": "Performance and reliability risk",
+      "reportSuffix": "qc3"
+    }
+  ],
+  "presetIndependent": [
+    {
+      "target": "mstar-solution-options",
+      "trigger": "owner-choice"
+    }
+  ],
+  "triggers": {
+    "standard": "Assignment `Skill presets` is `standard` (implied by the standard preset decision; no token is required)",
+    "repo-write": "the unit writes tracked repository files",
+    "phase-gate": "the Assignment carries Prepare or Execute gate fields",
+    "ui": "the task involves UI work: planning, implementation, design tokens or UI review",
+    "design-system": "the round converges an implementation onto an existing baseline",
+    "cli": "the round runs or interprets CLI commands",
+    "sdd": "`Execution mode: sdd`",
+    "review-audit": "the assignment runs the audit-executor or PR-review variant (`Task category: audit`, or the `pr` review variant)",
+    "pr-review": "the `pr` review variant",
+    "high-risk": "the request is high-risk: marked, or a production deploy, destructive production config/data change, or no tested rollback",
+    "e2e": "a separately requested E2E, browser or device verification",
+    "plan-documentation": "the unit performs a plan or documentation action",
+    "audit-mode": "the Assignment is a read-only audit or review seat",
+    "doc-corpus": "the deliverable is a knowledge, specs or ADR document",
+    "artifacts": "the round writes plan or review artifacts",
+    "prose": "the deliverable's prose is judged against HEAD",
+    "skill-authoring": "a new skill, major rewrite, trigger-description change or behavior-shaping skill-text edit",
+    "harness-text": "the round edits harness topic skills",
+    "deep-lens": "QC deep-review lenses are requested",
+    "paths": "path symbols are needed for the assignment",
+    "route": "PM route selection or first dispatch",
+    "dispatch": "PM first implement dispatch",
+    "qc": "PM QC dispatch or findings work",
+    "acceptance": "PM Acceptance",
+    "parallel": "parallel implement or checkout alignment",
+    "iteration": "iteration lifecycle work",
+    "owner-choice": "the agent is about to ask the owner to choose an implementation direction, approve one of several scopes, or reopen a settled direction"
+  },
+  "requestKinds": {
+    "ui": {
+      "roleId": "frontend-dev",
+      "triggers": [
+        "ui"
+      ]
+    },
+    "implementation": {
+      "roleId": "fullstack-dev",
+      "triggers": [
+        "repo-write"
+      ]
+    },
+    "architecture": {
+      "roleId": "architect",
+      "triggers": [
+        "plan-documentation"
+      ]
+    },
+    "decision-record": {
+      "roleId": "architect",
+      "triggers": [
+        "plan-documentation"
+      ]
+    },
+    "audit": {
+      "roleId": "code-reviewer",
+      "triggers": [
+        "review-audit"
+      ]
+    },
+    "review": {
+      "roleId": "code-reviewer",
+      "triggers": [
+        "review-audit"
+      ]
+    },
+    "pr-review": {
+      "roleId": "code-reviewer",
+      "triggers": [
+        "pr-review"
+      ]
+    },
+    "ops": {
+      "roleId": "ops-engineer",
+      "triggers": []
+    },
+    "production-deploy": {
+      "roleId": "ops-engineer",
+      "triggers": [
+        "high-risk"
+      ]
+    },
+    "destructive-production-change": {
+      "roleId": "ops-engineer",
+      "triggers": [
+        "high-risk"
+      ]
+    },
+    "no-tested-rollback": {
+      "roleId": "ops-engineer",
+      "triggers": [
+        "high-risk"
+      ]
+    },
+    "e2e": {
+      "roleId": "ops-engineer",
+      "triggers": [
+        "e2e"
+      ]
+    },
+    "documentation": {
+      "roleId": "writing-specialist",
+      "triggers": [
+        "doc-corpus"
+      ]
+    },
+    "harness-text": {
+      "roleId": "prompt-engineer",
+      "triggers": [
+        "harness-text"
+      ]
+    }
+  },
+  "declarations": [
+    {"role_id":"project-manager","load_class":"identity-owned","target":"references/project-manager.md","delegation":"forbidden"},
+    {"role_id":"product-manager","load_class":"identity-owned","target":"references/product-manager.md","delegation":"forbidden"},
+    {"role_id":"architect","load_class":"identity-owned","target":"references/architect.md","delegation":"forbidden"},
+    {"role_id":"code-reviewer","load_class":"identity-owned","target":"references/code-reviewer.md","delegation":"forbidden"},
+    {"role_id":"fullstack-dev","load_class":"identity-owned","target":"references/fullstack-dev-shared.md","delegation":"forbidden"},
+    {"role_id":"fullstack-dev-2","load_class":"identity-owned","target":"references/fullstack-dev-shared.md","delegation":"forbidden"},
+    {"role_id":"frontend-dev","load_class":"identity-owned","target":"references/frontend-dev.md","delegation":"forbidden"},
+    {"role_id":"qc-specialist","load_class":"identity-owned","target":"references/qc-specialist-shared.md","delegation":"forbidden"},
+    {"role_id":"qc-specialist-2","load_class":"identity-owned","target":"references/qc-specialist-shared.md","delegation":"forbidden"},
+    {"role_id":"qc-specialist-3","load_class":"identity-owned","target":"references/qc-specialist-shared.md","delegation":"forbidden"},
+    {"role_id":"ops-engineer","load_class":"identity-owned","target":"references/ops-engineer.md","delegation":"forbidden"},
+    {"role_id":"writing-specialist","load_class":"identity-owned","target":"references/writing-specialist.md","delegation":"forbidden"},
+    {"role_id":"prompt-engineer","load_class":"identity-owned","target":"references/prompt-engineer.md","delegation":"forbidden"},
+    {"role_id":"product-manager","load_class":"identity-owned","target":"references/_shared/leaf-executor-core.md","delegation":"forbidden"},
+    {"role_id":"architect","load_class":"identity-owned","target":"references/_shared/leaf-executor-core.md","delegation":"forbidden"},
+    {"role_id":"code-reviewer","load_class":"identity-owned","target":"references/_shared/leaf-executor-core.md","delegation":"forbidden"},
+    {"role_id":"fullstack-dev","load_class":"identity-owned","target":"references/_shared/leaf-executor-core.md","delegation":"forbidden"},
+    {"role_id":"fullstack-dev-2","load_class":"identity-owned","target":"references/_shared/leaf-executor-core.md","delegation":"forbidden"},
+    {"role_id":"frontend-dev","load_class":"identity-owned","target":"references/_shared/leaf-executor-core.md","delegation":"forbidden"},
+    {"role_id":"qc-specialist","load_class":"identity-owned","target":"references/_shared/leaf-executor-core.md","delegation":"forbidden"},
+    {"role_id":"qc-specialist-2","load_class":"identity-owned","target":"references/_shared/leaf-executor-core.md","delegation":"forbidden"},
+    {"role_id":"qc-specialist-3","load_class":"identity-owned","target":"references/_shared/leaf-executor-core.md","delegation":"forbidden"},
+    {"role_id":"ops-engineer","load_class":"identity-owned","target":"references/_shared/leaf-executor-core.md","delegation":"forbidden"},
+    {"role_id":"writing-specialist","load_class":"identity-owned","target":"references/_shared/leaf-executor-core.md","delegation":"forbidden"},
+    {"role_id":"prompt-engineer","load_class":"identity-owned","target":"references/_shared/leaf-executor-core.md","delegation":"forbidden"},
+    {"role_id":"project-manager","load_class":"identity-owned","target":"mstar-harness-core","delegation":"forbidden"},
+    {"role_id":"qc-specialist","load_class":"identity-owned","target":"references/qc-specialist/reviewer-workflow.md","delegation":"forbidden"},
+    {"role_id":"qc-specialist","load_class":"identity-owned","target":"references/qc-specialist/reviewer-checklist.md","delegation":"forbidden"},
+    {"role_id":"qc-specialist","load_class":"identity-owned","target":"references/qc-specialist/report-template.md","delegation":"forbidden"},
+    {"role_id":"qc-specialist-2","load_class":"identity-owned","target":"references/qc-specialist/reviewer-workflow.md","delegation":"forbidden"},
+    {"role_id":"qc-specialist-2","load_class":"identity-owned","target":"references/qc-specialist/reviewer-checklist.md","delegation":"forbidden"},
+    {"role_id":"qc-specialist-2","load_class":"identity-owned","target":"references/qc-specialist/report-template.md","delegation":"forbidden"},
+    {"role_id":"qc-specialist-3","load_class":"identity-owned","target":"references/qc-specialist/reviewer-workflow.md","delegation":"forbidden"},
+    {"role_id":"qc-specialist-3","load_class":"identity-owned","target":"references/qc-specialist/reviewer-checklist.md","delegation":"forbidden"},
+    {"role_id":"qc-specialist-3","load_class":"identity-owned","target":"references/qc-specialist/report-template.md","delegation":"forbidden"},
+    {"role_id":"product-manager","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Plan and documentation","trigger":"plan-documentation","delegation":"forbidden"},
+    {"role_id":"product-manager","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Audit mode","trigger":"audit-mode","delegation":"forbidden"},
+    {"role_id":"architect","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Plan and documentation","trigger":"plan-documentation","delegation":"forbidden"},
+    {"role_id":"architect","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Audit mode","trigger":"audit-mode","delegation":"forbidden"},
+    {"role_id":"code-reviewer","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Plan and documentation","trigger":"plan-documentation","delegation":"forbidden"},
+    {"role_id":"code-reviewer","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Audit mode","trigger":"audit-mode","delegation":"forbidden"},
+    {"role_id":"fullstack-dev","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Plan and documentation","trigger":"plan-documentation","delegation":"forbidden"},
+    {"role_id":"fullstack-dev","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Audit mode","trigger":"audit-mode","delegation":"forbidden"},
+    {"role_id":"fullstack-dev-2","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Plan and documentation","trigger":"plan-documentation","delegation":"forbidden"},
+    {"role_id":"fullstack-dev-2","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Audit mode","trigger":"audit-mode","delegation":"forbidden"},
+    {"role_id":"frontend-dev","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Plan and documentation","trigger":"plan-documentation","delegation":"forbidden"},
+    {"role_id":"frontend-dev","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Audit mode","trigger":"audit-mode","delegation":"forbidden"},
+    {"role_id":"qc-specialist","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Plan and documentation","trigger":"plan-documentation","delegation":"forbidden"},
+    {"role_id":"qc-specialist","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Audit mode","trigger":"audit-mode","delegation":"forbidden"},
+    {"role_id":"qc-specialist-2","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Plan and documentation","trigger":"plan-documentation","delegation":"forbidden"},
+    {"role_id":"qc-specialist-2","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Audit mode","trigger":"audit-mode","delegation":"forbidden"},
+    {"role_id":"qc-specialist-3","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Plan and documentation","trigger":"plan-documentation","delegation":"forbidden"},
+    {"role_id":"qc-specialist-3","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Audit mode","trigger":"audit-mode","delegation":"forbidden"},
+    {"role_id":"ops-engineer","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Plan and documentation","trigger":"plan-documentation","delegation":"forbidden"},
+    {"role_id":"ops-engineer","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Audit mode","trigger":"audit-mode","delegation":"forbidden"},
+    {"role_id":"writing-specialist","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Plan and documentation","trigger":"plan-documentation","delegation":"forbidden"},
+    {"role_id":"writing-specialist","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Audit mode","trigger":"audit-mode","delegation":"forbidden"},
+    {"role_id":"prompt-engineer","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Plan and documentation","trigger":"plan-documentation","delegation":"forbidden"},
+    {"role_id":"prompt-engineer","load_class":"task-selected","target":"references/_shared/leaf-optional-contracts.md","chapter":"Audit mode","trigger":"audit-mode","delegation":"forbidden"},
+    {"role_id":"project-manager","load_class":"task-selected","target":"mstar-dispatch-gates","trigger":"route","delegation":"forbidden"},
+    {"role_id":"project-manager","load_class":"task-selected","target":"mstar-conventions","trigger":"route","delegation":"forbidden"},
+    {"role_id":"project-manager","load_class":"task-selected","target":"mstar-host","trigger":"route","delegation":"forbidden"},
+    {"role_id":"project-manager","load_class":"task-selected","target":"references/project-manager/operating-contract.md","chapter":"Host Dispatch Rule","trigger":"route","delegation":"forbidden"},
+    {"role_id":"project-manager","load_class":"task-selected","target":"references/project-manager/operating-contract.md","chapter":"PM Task Board Contract","trigger":"route","delegation":"forbidden"},
+    {"role_id":"project-manager","load_class":"task-selected","target":"mstar-phase-gates","trigger":"phase-gate","delegation":"forbidden"},
+    {"role_id":"project-manager","load_class":"task-selected","target":"references/project-manager/operating-contract.md","chapter":"Phase Gates","trigger":"phase-gate","delegation":"forbidden"},
+    {"role_id":"project-manager","load_class":"task-selected","target":"references/project-manager/operating-contract.md","chapter":"Phase Routing Pre-Flight","trigger":"phase-gate","delegation":"forbidden"},
+    {"role_id":"project-manager","load_class":"task-selected","target":"mstar-artifacts","trigger":"dispatch","delegation":"forbidden"},
+    {"role_id":"project-manager","load_class":"task-selected","target":"references/project-manager/plan-management.md","trigger":"dispatch","delegation":"forbidden"},
+    {"role_id":"project-manager","load_class":"task-selected","target":"references/project-manager/operating-contract.md","chapter":"Dispatch preconditions","trigger":"route","delegation":"forbidden"},
+    {"role_id":"project-manager","load_class":"task-selected","target":"mstar-sdd","trigger":"sdd","delegation":"forbidden"},
+    {"role_id":"project-manager","load_class":"task-selected","target":"mstar-review-qc","trigger":"qc","delegation":"forbidden"},
+    {"role_id":"project-manager","load_class":"task-selected","target":"references/project-manager/operating-contract.md","chapter":"Non-Bypass Constraints","trigger":"qc","delegation":"forbidden"},
+    {"role_id":"project-manager","load_class":"task-selected","target":"references/project-manager/operating-contract.md","chapter":"PM-Specific NEVER Rules","trigger":"qc","delegation":"forbidden"},
+    {"role_id":"project-manager","load_class":"task-selected","target":"references/project-manager/operating-contract.md","chapter":"QC / Findings / Plan Lifecycle","trigger":"qc","delegation":"forbidden"},
+    {"role_id":"project-manager","load_class":"task-selected","target":"references/project-manager/acceptance.md","trigger":"acceptance","delegation":"forbidden"},
+    {"role_id":"project-manager","load_class":"task-selected","target":"mstar-branch-worktree","trigger":"parallel","delegation":"forbidden"},
+    {"role_id":"project-manager","load_class":"task-selected","target":"mstar-iteration","trigger":"iteration","delegation":"forbidden"},
+    {"role_id":"project-manager","load_class":"task-selected","target":"mstar-use-cli","trigger":"cli","delegation":"forbidden"},
+    {"role_id":"project-manager","load_class":"task-selected","target":"mstar-solution-options","trigger":"owner-choice","delegation":"forbidden"},
+    {"role_id":"product-manager","load_class":"task-selected","target":"mstar-harness-core","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"product-manager","load_class":"task-selected","target":"mstar-dispatch-gates","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"product-manager","load_class":"task-selected","target":"mstar-host","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"product-manager","load_class":"task-selected","target":"mstar-phase-gates","trigger":"phase-gate","delegation":"forbidden"},
+    {"role_id":"product-manager","load_class":"task-selected","target":"mstar-conventions","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"product-manager","load_class":"task-selected","target":"mstar-doc-corpus","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"product-manager","load_class":"task-selected","target":"mstar-artifacts","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"product-manager","load_class":"task-selected","target":"mstar-branch-worktree","trigger":"repo-write","delegation":"forbidden"},
+    {"role_id":"product-manager","load_class":"task-selected","target":"mstar-design-md","trigger":"ui","delegation":"forbidden"},
+    {"role_id":"product-manager","load_class":"task-selected","target":"mstar-solution-options","trigger":"owner-choice","delegation":"forbidden"},
+    {"role_id":"architect","load_class":"task-selected","target":"mstar-harness-core","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"architect","load_class":"task-selected","target":"mstar-dispatch-gates","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"architect","load_class":"task-selected","target":"mstar-host","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"architect","load_class":"task-selected","target":"mstar-phase-gates","trigger":"phase-gate","delegation":"forbidden"},
+    {"role_id":"architect","load_class":"task-selected","target":"mstar-conventions","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"architect","load_class":"task-selected","target":"mstar-doc-corpus","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"architect","load_class":"task-selected","target":"mstar-artifacts","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"architect","load_class":"task-selected","target":"mstar-branch-worktree","trigger":"repo-write","delegation":"forbidden"},
+    {"role_id":"architect","load_class":"task-selected","target":"mstar-design-md","trigger":"ui","delegation":"forbidden"},
+    {"role_id":"architect","load_class":"task-selected","target":"mstar-use-cli","trigger":"cli","delegation":"forbidden"},
+    {"role_id":"architect","load_class":"task-selected","target":"mstar-solution-options","trigger":"owner-choice","delegation":"forbidden"},
+    {"role_id":"code-reviewer","load_class":"task-selected","target":"mstar-harness-core","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"code-reviewer","load_class":"task-selected","target":"mstar-dispatch-gates","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"code-reviewer","load_class":"task-selected","target":"mstar-host","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"code-reviewer","load_class":"task-selected","target":"mstar-coding-behavior","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"code-reviewer","load_class":"task-selected","target":"mstar-conventions","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"code-reviewer","load_class":"task-selected","target":"mstar-sdd","trigger":"sdd","delegation":"forbidden"},
+    {"role_id":"code-reviewer","load_class":"task-selected","target":"mstar-audit","trigger":"review-audit","delegation":"forbidden"},
+    {"role_id":"code-reviewer","load_class":"task-selected","target":"mstar-branch-worktree","trigger":"pr-review","delegation":"forbidden"},
+    {"role_id":"code-reviewer","load_class":"task-selected","target":"mstar-use-cli","trigger":"cli","delegation":"forbidden"},
+    {"role_id":"fullstack-dev","load_class":"task-selected","target":"mstar-harness-core","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"fullstack-dev","load_class":"task-selected","target":"mstar-dispatch-gates","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"fullstack-dev","load_class":"task-selected","target":"mstar-host","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"fullstack-dev","load_class":"task-selected","target":"mstar-coding-behavior","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"fullstack-dev","load_class":"task-selected","target":"mstar-conventions","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"fullstack-dev","load_class":"task-selected","target":"mstar-branch-worktree","trigger":"repo-write","delegation":"forbidden"},
+    {"role_id":"fullstack-dev","load_class":"task-selected","target":"mstar-phase-gates","trigger":"phase-gate","delegation":"forbidden"},
+    {"role_id":"fullstack-dev","load_class":"task-selected","target":"mstar-design-md","trigger":"ui","delegation":"forbidden"},
+    {"role_id":"fullstack-dev","load_class":"task-selected","target":"mstar-design-system","trigger":"design-system","delegation":"forbidden"},
+    {"role_id":"fullstack-dev","load_class":"task-selected","target":"mstar-use-cli","trigger":"cli","delegation":"forbidden"},
+    {"role_id":"fullstack-dev","load_class":"task-selected","target":"mstar-solution-options","trigger":"owner-choice","delegation":"forbidden"},
+    {"role_id":"fullstack-dev-2","load_class":"task-selected","target":"mstar-harness-core","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"fullstack-dev-2","load_class":"task-selected","target":"mstar-dispatch-gates","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"fullstack-dev-2","load_class":"task-selected","target":"mstar-host","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"fullstack-dev-2","load_class":"task-selected","target":"mstar-coding-behavior","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"fullstack-dev-2","load_class":"task-selected","target":"mstar-conventions","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"fullstack-dev-2","load_class":"task-selected","target":"mstar-branch-worktree","trigger":"repo-write","delegation":"forbidden"},
+    {"role_id":"fullstack-dev-2","load_class":"task-selected","target":"mstar-phase-gates","trigger":"phase-gate","delegation":"forbidden"},
+    {"role_id":"fullstack-dev-2","load_class":"task-selected","target":"mstar-design-md","trigger":"ui","delegation":"forbidden"},
+    {"role_id":"fullstack-dev-2","load_class":"task-selected","target":"mstar-design-system","trigger":"design-system","delegation":"forbidden"},
+    {"role_id":"fullstack-dev-2","load_class":"task-selected","target":"mstar-use-cli","trigger":"cli","delegation":"forbidden"},
+    {"role_id":"fullstack-dev-2","load_class":"task-selected","target":"mstar-solution-options","trigger":"owner-choice","delegation":"forbidden"},
+    {"role_id":"frontend-dev","load_class":"task-selected","target":"mstar-harness-core","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"frontend-dev","load_class":"task-selected","target":"mstar-dispatch-gates","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"frontend-dev","load_class":"task-selected","target":"mstar-host","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"frontend-dev","load_class":"task-selected","target":"mstar-coding-behavior","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"frontend-dev","load_class":"task-selected","target":"mstar-conventions","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"frontend-dev","load_class":"task-selected","target":"mstar-branch-worktree","trigger":"repo-write","delegation":"forbidden"},
+    {"role_id":"frontend-dev","load_class":"task-selected","target":"mstar-phase-gates","trigger":"phase-gate","delegation":"forbidden"},
+    {"role_id":"frontend-dev","load_class":"task-selected","target":"mstar-design-md","trigger":"ui","delegation":"forbidden"},
+    {"role_id":"frontend-dev","load_class":"task-selected","target":"mstar-design-system","trigger":"design-system","delegation":"forbidden"},
+    {"role_id":"frontend-dev","load_class":"task-selected","target":"mstar-use-cli","trigger":"cli","delegation":"forbidden"},
+    {"role_id":"frontend-dev","load_class":"task-selected","target":"mstar-solution-options","trigger":"owner-choice","delegation":"forbidden"},
+    {"role_id":"qc-specialist","load_class":"task-selected","target":"mstar-harness-core","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"qc-specialist","load_class":"task-selected","target":"mstar-dispatch-gates","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"qc-specialist","load_class":"task-selected","target":"mstar-host","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"qc-specialist","load_class":"task-selected","target":"mstar-branch-worktree","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"qc-specialist","load_class":"task-selected","target":"mstar-artifacts","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"qc-specialist","load_class":"task-selected","target":"mstar-coding-behavior","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"qc-specialist","load_class":"task-selected","target":"mstar-conventions","trigger":"paths","delegation":"forbidden"},
+    {"role_id":"qc-specialist","load_class":"task-selected","target":"mstar-design-md","trigger":"ui","delegation":"forbidden"},
+    {"role_id":"qc-specialist","load_class":"task-selected","target":"mstar-design-system","trigger":"design-system","delegation":"forbidden"},
+    {"role_id":"qc-specialist","load_class":"task-selected","target":"mstar-use-cli","trigger":"cli","delegation":"forbidden"},
+    {"role_id":"qc-specialist","load_class":"task-selected","target":"references/qc-specialist/deep-review-lenses.md","trigger":"deep-lens","delegation":"forbidden"},
+    {"role_id":"qc-specialist-2","load_class":"task-selected","target":"mstar-harness-core","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"qc-specialist-2","load_class":"task-selected","target":"mstar-dispatch-gates","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"qc-specialist-2","load_class":"task-selected","target":"mstar-host","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"qc-specialist-2","load_class":"task-selected","target":"mstar-branch-worktree","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"qc-specialist-2","load_class":"task-selected","target":"mstar-artifacts","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"qc-specialist-2","load_class":"task-selected","target":"mstar-coding-behavior","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"qc-specialist-2","load_class":"task-selected","target":"mstar-conventions","trigger":"paths","delegation":"forbidden"},
+    {"role_id":"qc-specialist-2","load_class":"task-selected","target":"mstar-design-md","trigger":"ui","delegation":"forbidden"},
+    {"role_id":"qc-specialist-2","load_class":"task-selected","target":"mstar-design-system","trigger":"design-system","delegation":"forbidden"},
+    {"role_id":"qc-specialist-2","load_class":"task-selected","target":"mstar-use-cli","trigger":"cli","delegation":"forbidden"},
+    {"role_id":"qc-specialist-2","load_class":"task-selected","target":"references/qc-specialist/deep-review-lenses.md","trigger":"deep-lens","delegation":"forbidden"},
+    {"role_id":"qc-specialist-3","load_class":"task-selected","target":"mstar-harness-core","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"qc-specialist-3","load_class":"task-selected","target":"mstar-dispatch-gates","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"qc-specialist-3","load_class":"task-selected","target":"mstar-host","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"qc-specialist-3","load_class":"task-selected","target":"mstar-branch-worktree","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"qc-specialist-3","load_class":"task-selected","target":"mstar-artifacts","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"qc-specialist-3","load_class":"task-selected","target":"mstar-coding-behavior","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"qc-specialist-3","load_class":"task-selected","target":"mstar-conventions","trigger":"paths","delegation":"forbidden"},
+    {"role_id":"qc-specialist-3","load_class":"task-selected","target":"mstar-design-md","trigger":"ui","delegation":"forbidden"},
+    {"role_id":"qc-specialist-3","load_class":"task-selected","target":"mstar-design-system","trigger":"design-system","delegation":"forbidden"},
+    {"role_id":"qc-specialist-3","load_class":"task-selected","target":"mstar-use-cli","trigger":"cli","delegation":"forbidden"},
+    {"role_id":"qc-specialist-3","load_class":"task-selected","target":"references/qc-specialist/deep-review-lenses.md","trigger":"deep-lens","delegation":"forbidden"},
+    {"role_id":"ops-engineer","load_class":"task-selected","target":"mstar-harness-core","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"ops-engineer","load_class":"task-selected","target":"mstar-dispatch-gates","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"ops-engineer","load_class":"task-selected","target":"mstar-host","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"ops-engineer","load_class":"task-selected","target":"mstar-coding-behavior","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"ops-engineer","load_class":"task-selected","target":"mstar-conventions","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"ops-engineer","load_class":"task-selected","target":"mstar-branch-worktree","trigger":"repo-write","delegation":"forbidden"},
+    {"role_id":"ops-engineer","load_class":"task-selected","target":"mstar-phase-gates","trigger":"phase-gate","delegation":"forbidden"},
+    {"role_id":"ops-engineer","load_class":"task-selected","target":"mstar-use-cli","trigger":"cli","delegation":"forbidden"},
+    {"role_id":"ops-engineer","load_class":"task-selected","target":"references/qc-specialist/reviewer-checklist.md","chapter":"High-risk ops","trigger":"high-risk","delegation":"forbidden"},
+    {"role_id":"ops-engineer","load_class":"task-selected","target":"mstar-e2e","trigger":"e2e","delegation":"forbidden"},
+    {"role_id":"ops-engineer","load_class":"task-selected","target":"mstar-solution-options","trigger":"owner-choice","delegation":"forbidden"},
+    {"role_id":"writing-specialist","load_class":"task-selected","target":"mstar-harness-core","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"writing-specialist","load_class":"task-selected","target":"mstar-dispatch-gates","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"writing-specialist","load_class":"task-selected","target":"mstar-host","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"writing-specialist","load_class":"task-selected","target":"mstar-conventions","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"writing-specialist","load_class":"task-selected","target":"mstar-doc-corpus","trigger":"doc-corpus","delegation":"forbidden"},
+    {"role_id":"writing-specialist","load_class":"task-selected","target":"mstar-artifacts","trigger":"artifacts","delegation":"forbidden"},
+    {"role_id":"writing-specialist","load_class":"task-selected","target":"mstar-prose","trigger":"prose","delegation":"forbidden"},
+    {"role_id":"writing-specialist","load_class":"task-selected","target":"mstar-skill-authoring","trigger":"skill-authoring","delegation":"forbidden"},
+    {"role_id":"writing-specialist","load_class":"task-selected","target":"mstar-use-cli","trigger":"cli","delegation":"forbidden"},
+    {"role_id":"prompt-engineer","load_class":"task-selected","target":"mstar-harness-core","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"prompt-engineer","load_class":"task-selected","target":"mstar-dispatch-gates","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"prompt-engineer","load_class":"task-selected","target":"mstar-host","trigger":"standard","delegation":"forbidden"},
+    {"role_id":"prompt-engineer","load_class":"task-selected","target":"mstar-phase-gates","trigger":"harness-text","delegation":"forbidden"},
+    {"role_id":"prompt-engineer","load_class":"task-selected","target":"mstar-conventions","trigger":"paths","delegation":"forbidden"},
+    {"role_id":"prompt-engineer","load_class":"task-selected","target":"mstar-artifacts","trigger":"harness-text","delegation":"forbidden"},
+    {"role_id":"prompt-engineer","load_class":"task-selected","target":"mstar-branch-worktree","trigger":"harness-text","delegation":"forbidden"},
+    {"role_id":"prompt-engineer","load_class":"task-selected","target":"mstar-review-qc","trigger":"harness-text","delegation":"forbidden"},
+    {"role_id":"prompt-engineer","load_class":"task-selected","target":"mstar-skill-authoring","trigger":"skill-authoring","delegation":"forbidden"},
+    {"role_id":"prompt-engineer","load_class":"task-selected","target":"mstar-use-cli","trigger":"cli","delegation":"forbidden"},
+    {"role_id":"product-manager","load_class":"escalation-only","target":"role:project-manager","delegation":"forbidden"},
+    {"role_id":"architect","load_class":"escalation-only","target":"role:project-manager","delegation":"forbidden"},
+    {"role_id":"code-reviewer","load_class":"escalation-only","target":"role:project-manager","delegation":"forbidden"},
+    {"role_id":"fullstack-dev","load_class":"escalation-only","target":"role:project-manager","delegation":"forbidden"},
+    {"role_id":"fullstack-dev-2","load_class":"escalation-only","target":"role:project-manager","delegation":"forbidden"},
+    {"role_id":"frontend-dev","load_class":"escalation-only","target":"role:project-manager","delegation":"forbidden"},
+    {"role_id":"qc-specialist","load_class":"escalation-only","target":"role:project-manager","delegation":"forbidden"},
+    {"role_id":"qc-specialist-2","load_class":"escalation-only","target":"role:project-manager","delegation":"forbidden"},
+    {"role_id":"qc-specialist-3","load_class":"escalation-only","target":"role:project-manager","delegation":"forbidden"},
+    {"role_id":"ops-engineer","load_class":"escalation-only","target":"role:project-manager","delegation":"forbidden"},
+    {"role_id":"writing-specialist","load_class":"escalation-only","target":"role:project-manager","delegation":"forbidden"},
+    {"role_id":"prompt-engineer","load_class":"escalation-only","target":"role:project-manager","delegation":"forbidden"}
+  ]
+}
