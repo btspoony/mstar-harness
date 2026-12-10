@@ -48,20 +48,36 @@ function namedLeadIdentity(body: string): string | undefined {
 
 const LEAD_LOAD_ORDER = ["mstar-harness-core", "mstar-roles", `references/${LEAD_ROLE_ID}.md`];
 
+/** Every `k=v` the lead shell publishes, across its parameter lines: the
+ * complete projection, so a dropped or changed parameter (role_id, mode, …) is
+ * drift rather than an unreported difference.
+ * see docs/adr/implemented/architecture/2026-12-09-one-line-agent-role-binding.md */
+function leadParameters(body: string): Record<string, string> {
+  const parameters: Record<string, string> = {};
+  for (const line of body.matchAll(/^- Role parameters:(.*)$/gm)) {
+    for (const token of line[1]!.matchAll(/`([^`]+)`/g)) {
+      const [key, ...value] = token[1]!.split("=");
+      if (key === undefined || key.trim() === "") continue;
+      parameters[key.trim()] = value.join("=").trim();
+    }
+  }
+  return parameters;
+}
+
 /** The lead shell's binding facts: the identity it names, the role reference and
  * parameters it publishes, and the startup order it prescribes.
  * see docs/adr/implemented/architecture/2026-12-09-one-line-agent-role-binding.md */
 function leadBinding(body: string): {
   identity?: string;
   reference?: string;
-  parameters?: string;
+  parameters: Record<string, string>;
   loadOrder: string[];
 } {
   const startup = body.slice(body.indexOf("## Mandatory First Steps"));
   return {
     identity: namedLeadIdentity(body),
     reference: /^- Role reference: `([^`]+)`/m.exec(body)?.[1],
-    parameters: /^- Role parameters: `([^`]+)`/m.exec(body)?.[1],
+    parameters: leadParameters(body),
     loadOrder: [...startup.matchAll(/→\s+`([^`]+)`/g)].map((match) => match[1]!),
   };
 }
@@ -131,13 +147,13 @@ describe("mirror parity semantics", () => {
     "## Role reference",
     "",
     "- Role reference: `references/project-manager.md`",
-    "- Role parameters: `role_id=project-manager`",
+    "- Role parameters: `role_id=project-manager`, `mode=primary`",
     "",
     "## Mandatory First Steps",
     "",
     "1. `mstar-harness-core` → `mstar-roles` → `references/project-manager.md`",
   ].join("\n");
-  const leadShell = (body: string): Shell => parseShell(`---\nname: project-manager\nmode: primary\n---\n${body}\n`, "fixture");
+  const leadShell = (body: string, mode = "primary"): Shell => parseShell(`---\nname: project-manager\nmode: ${mode}\n---\n${body}\n`, "fixture");
 
   test("reordered YAML keys and a harmless prose reflow are the same binding", () => {
     const canonical = LEAF_SHELL("name-first", "Use the drt skill and act as code-reviewer.");
@@ -165,6 +181,30 @@ describe("mirror parity semantics", () => {
     expect(referenceDrift.some((row) => row.startsWith("lead"))).toBe(true);
     expect(referenceDrift.every((row) => row.includes("architect"))).toBe(true);
     expect(referenceDrift.some((row) => row.startsWith("metadata"))).toBe(false);
+  });
+
+  test("the lead parameter projection is complete and its mode is binding", () => {
+    expect(leadBinding(LEAD_BODY).parameters).toEqual({ role_id: "project-manager", mode: "primary" });
+    const canonical = leadShell(LEAD_BODY);
+    const parameterDrift = bindingDrift(leadShell(LEAD_BODY.replace("`mode=primary`", "`mode=subagent`")), canonical);
+    expect(parameterDrift.some((row) => row.startsWith("lead") && row.includes("subagent"))).toBe(true);
+    const modeDrift = bindingDrift(leadShell(LEAD_BODY, "subagent"), canonical);
+    expect(modeDrift.some((row) => row.startsWith("metadata") && row.includes("subagent"))).toBe(true);
+    expect(modeDrift.some((row) => row.startsWith("lead"))).toBe(false);
+  });
+
+  test("permission rule order is part of the binding", () => {
+    const permissionShell = (rules: string): Shell =>
+      parseShell(
+        `---\nname: code-reviewer\nmode: subagent\ndescription: review\npermission:\n${rules}---\nUse the drt skill and act as code-reviewer.\n`,
+        "fixture",
+      );
+    const canonical = permissionShell('  task:\n    "*": deny\n    "mstar-harness:code-reviewer": allow\n');
+    const movedDeny = permissionShell('  task:\n    "mstar-harness:code-reviewer": allow\n    "*": deny\n');
+    const drift = bindingDrift(movedDeny, canonical);
+    expect(drift).toHaveLength(1);
+    expect(drift[0]).toStartWith("permission");
+    expect(drift[0]).toContain('"*":"deny"');
   });
 });
 
@@ -276,7 +316,7 @@ describe("OpenCode primary lead overlays", () => {
       expect(leadBinding(body)).toEqual({
         identity: LEAD_ROLE_ID,
         reference: `references/${LEAD_ROLE_ID}.md`,
-        parameters: `role_id=${LEAD_ROLE_ID}`,
+        parameters: { role_id: LEAD_ROLE_ID, mode: "primary" },
         loadOrder: LEAD_LOAD_ORDER,
       });
       expect(namedRoleIds(body)).toEqual([LEAD_ROLE_ID]);
@@ -305,14 +345,16 @@ function generatedFailure(mirror: string, packageName: string, error: unknown): 
   throw new Error(`${mirror} generated output is partial or stale — run bun run --cwd packages/${packageName} bundle-assets. ${detail}`);
 }
 
-/** A shell's binding facts: parsed metadata, the directive it teaches, the
- * identities its prose names, and — for the lead — its identity, reference,
- * parameters and startup load order. YAML key order and prose wrapping are
- * spelling, not facts.
+/** A shell's binding facts: parsed metadata, permission rules, the directive it
+ * teaches, the identities its prose names, and — for the lead — its identity,
+ * reference, parameters and startup load order. Ordinary metadata key order and
+ * prose wrapping are spelling, not facts.
  * see docs/adr/implemented/architecture/2026-12-09-one-line-agent-role-binding.md */
 function bindingFacts(shell: Shell): Record<string, unknown> {
+  const { permission, ...metadata } = shell.frontmatter;
   return {
-    metadata: shell.frontmatter,
+    metadata,
+    ...(permission === undefined ? {} : { permission }),
     directive: parseDirective(shell.body.replace(/\s+/g, " ").trim()),
     named: namedRoleIds(shell.body),
     ...(shell.frontmatter["name"] === LEAD_ROLE_ID ? { lead: leadBinding(shell.body) } : {}),
@@ -331,6 +373,17 @@ function canonicalJson(value: unknown): string {
   return JSON.stringify(value) ?? "null";
 }
 
+/** why: permission rules resolve last-match-wins, so their declared sequence is
+ * part of the binding and must not be sorted like ordinary metadata keys.
+ * see docs/adr/implemented/architecture/2026-12-09-one-line-agent-role-binding.md */
+function orderedJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(orderedJson).join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    return `{${Object.entries(value as Record<string, unknown>).map(([key, entry]) => `${JSON.stringify(key)}:${orderedJson(entry)}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
 /** Every field whose difference is a binding drift, stated with both sides.
  * see docs/adr/implemented/architecture/2026-12-09-one-line-agent-role-binding.md */
 function bindingDrift(published: Shell, canonical: Shell): string[] {
@@ -338,7 +391,10 @@ function bindingDrift(published: Shell, canonical: Shell): string[] {
   const canonicalFacts = bindingFacts(canonical);
   const keys = [...new Set([...Object.keys(publishedFacts), ...Object.keys(canonicalFacts)])].sort();
   return keys
-    .map((key) => ({ key, canonical: canonicalJson(canonicalFacts[key]), published: canonicalJson(publishedFacts[key]) }))
+    .map((key) => {
+      const render = key === "permission" ? orderedJson : canonicalJson;
+      return { key, canonical: render(canonicalFacts[key]), published: render(publishedFacts[key]) };
+    })
     .filter((row) => row.canonical !== row.published)
     .map((row) => `${row.key} — canonical ${row.canonical}, published ${row.published}`);
 }

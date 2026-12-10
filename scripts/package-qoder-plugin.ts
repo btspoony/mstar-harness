@@ -126,6 +126,11 @@ export function qoderSkillDocument(file: string, source: string): string {
     result = result.replace("dsh-derived finding keys were mapped before validation; they never entered the schema.", "Imported finding keys were mapped before validation; source-specific keys never entered the schema.");
   } else if (file === "skills/drt/SKILL.md") {
     result = replaceRequired(result, /--host omp\|opencode\|dsh\|cursor\|agy\|codex\|qoder/, "--host qoder");
+    result = replaceRequired(
+      result,
+      /; for `codex` a checkout `skills\/` corpus serves a request only when every selected closure target is a readable regular file there, a checkout that cannot serve the selection falls back to the installed `~\/\.mstar\/harness\/skills`, and the source label says `host:codex:checkout` or `host:codex:installed`/,
+      "; a packaged Qoder plugin root (`$QODER_PLUGIN_ROOT/skills`) is the installed corpus and the source label says `host:qoder`",
+    );
   }
   if (file.startsWith("skills/mstar-sdd/references/") && file.endsWith("-prompt.md")) {
     result = result.replace(/^.*# omp: agent = .*\n/gm, "                                      # Qoder: use the plugin-qualified role or documented generic fallback\n");

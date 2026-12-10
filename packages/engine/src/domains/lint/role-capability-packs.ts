@@ -1004,6 +1004,23 @@ function selectedTargetViolations(
   return violations;
 }
 
+/** Does one candidate corpus serve the selected closure? Every selected target
+ * must resolve to a readable regular file — a role-owned reference or a topic
+ * skill's own `SKILL.md` — so a host can pick the corpus that can load the
+ * request. Chapters and unselected declarations are outside this preflight.
+ * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
+export function selectedTargetsResolve(
+  roleId: string,
+  closure: readonly SelectedCapability[],
+  options: DeclarationValidationOptions,
+): boolean {
+  return closure.every((item) => {
+    if (item.role_id !== roleId || item.target.startsWith(ROLE_TARGET_PREFIX)) return true;
+    const resolved = resolveTarget(item.target, options);
+    return resolved.missingRoot === undefined && resolved.file !== undefined && readTargetFile(resolved.file).ok;
+  });
+}
+
 /** Validate declarations: structural rules always, corpus rules only when
  * the roots they need are supplied. Rootless validation of a file target or
  * chapter refuses as incomplete instead of claiming it exists. */

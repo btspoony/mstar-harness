@@ -7,7 +7,7 @@ import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveKnowledgeDir,
 import type { GateResult } from "@mstar-harness/engine/kernel";
 import { assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, classifySkillLint, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, collectLegacyArchiveReferenceTexts, mergeLegacyArchiveReferences, lintSpecsDoc, lintSpecsTree, lintStrategySections, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateCapabilityAsset, validateCapabilityDeclarations, validateRoleMapping, validateSchemaYaml, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
 import type { AdrLintFailure, MarkdownLinkDiagnostic, LintProfile } from "@mstar-harness/engine/lint";
-import { CAPABILITY_TRIGGER_FACTS, DIRECT_REQUEST_KINDS, DIRECT_STARTUP_EXCLUSIONS, ROLE_CAPABILITY_DECLARATIONS, ROLE_MAPPING, resolveAssignmentDispatch, resolveAssignmentPreset, resolveDirectRequest, runBoundedUnit, selectCapabilityClosure } from "@mstar-harness/engine/lint";
+import { CAPABILITY_TRIGGER_FACTS, DIRECT_REQUEST_KINDS, DIRECT_STARTUP_EXCLUSIONS, ROLE_CAPABILITY_DECLARATIONS, resolveAssignmentDispatch, resolveAssignmentPreset, resolveDirectRequest, runBoundedUnit, selectCapabilityClosure, selectedTargetsResolve } from "@mstar-harness/engine/lint";
 import type { AssignmentDispatch } from "@mstar-harness/engine/lint";
 import type { DirectMode, PresetDecision, UnitIntent } from "@mstar-harness/engine/lint";
 import { validateFindingDoc, validateQcReport } from "@mstar-harness/engine/review-qc";
@@ -144,21 +144,14 @@ function activeGraphLifecycleBranches(graph: ExecutionState): ActiveLifecycleBra
  */
 function absolute(cwd: string, input: string): string { return resolveCliPath(input, cwd); }
 
-/** Every file the role loader opens: the hub, each canonical role reference and
- * the capability declaration asset. A partial checkout holding only SKILL.md
- * cannot answer a closure, so it never qualifies as a corpus and cannot shadow
- * a valid install.
- * see packages/engine/src/domains/lint/role-capability-packs.ts (validateClosure) */
-const CORPUS_FILES = [
-  ...new Set(ROLE_MAPPING.map((row) => row.reference)),
-  path.join("references", "capability-declarations.json"),
-].sort();
-
+/** A corpus candidate: the hub marker that tells a role corpus from an ordinary
+ * `skills/` directory. Whether it can serve a request is decided by the
+ * selected-closure preflight, so a partial checkout is a candidate that loses
+ * to a healthy install instead of hiding it.
+ * see packages/engine/src/domains/lint/role-capability-packs.ts (selectedTargetsResolve) */
 function corpusAt(root: string): { rolesDir: string; skillsRoot: string } | undefined {
   const rolesDir = path.join(root, "mstar-roles");
-  return existsSync(path.join(rolesDir, "SKILL.md")) && CORPUS_FILES.every((file) => existsSync(path.join(rolesDir, file)))
-    ? { rolesDir, skillsRoot: root }
-    : undefined;
+  return existsSync(path.join(rolesDir, "SKILL.md")) ? { rolesDir, skillsRoot: root } : undefined;
 }
 
 /** Checkout convenience: the repository's own `skills/`, then the documented
@@ -173,6 +166,14 @@ function checkoutCorpusRoot(cwd: string): { rolesDir: string; skillsRoot: string
 }
 
 type ResolvedCorpus = { rolesDir: string; skillsRoot: string; source?: "checkout" | "installed" };
+
+/** The Codex home install alone: the fallback a checkout candidate must beat on
+ * the selected closure, never a second probe of the checkout.
+ * see packages/engine/src/domains/lint/role-capability-packs.ts (selectedTargetsResolve) */
+function codexInstalledCorpus(): ResolvedCorpus | undefined {
+  const installed = corpusAt(path.join(homedir(), ".mstar/harness/skills"));
+  return installed === undefined ? undefined : { ...installed, source: "installed" };
+}
 
 /** Concrete corpus for a named host. Host layouts are the plugin manager's
  * documented install destinations or the host's bundled-skill environment
@@ -212,8 +213,7 @@ function installedCorpusRoot(host: string, cwd: string): ResolvedCorpus | undefi
     case "codex": {
       const checkout = corpusAt(path.join(cwd, "skills"));
       if (checkout !== undefined) return { ...checkout, source: "checkout" };
-      const installed = corpusAt(path.join(home, ".mstar/harness/skills"));
-      return installed === undefined ? undefined : { ...installed, source: "installed" };
+      return codexInstalledCorpus();
     }
     case "qoder": {
       const pluginRoot = process.env["QODER_PLUGIN_ROOT"];
@@ -1782,6 +1782,19 @@ export async function executeValidation(id: string, input: Input, context: Invoc
 
         const selection = selectCapabilityClosure(roleId, taskFacts, preset);
         if (!selection.ok) return refusal(id, selection.refusal.code, selection.refusal.message, { fix: selection.refusal.fix }, "Run mstar roles direct --help and correct the reported closure problem.");
+        // why: a host corpus is qualified by what it can serve, not by what it
+        // holds elsewhere. A checkout whose selected targets are incomplete
+        // must not hide a healthy install; an explicitly selected corpus is
+        // never retried, so its refusal names the missing target.
+        // see packages/engine/src/domains/lint/role-capability-packs.ts (selectedTargetsResolve)
+        if (corpusSource === "host:codex:checkout" && !selectedTargetsResolve(roleId, selection.closure, { rolesDir, skillsRoot })) {
+          const installed = codexInstalledCorpus();
+          if (installed !== undefined && selectedTargetsResolve(roleId, selection.closure, { rolesDir: installed.rolesDir, skillsRoot: installed.skillsRoot })) {
+            rolesDir = installed.rolesDir;
+            skillsRoot = installed.skillsRoot;
+            corpusSource = `host:codex:${installed.source}`;
+          }
+        }
         const unit = runBoundedUnit(
           roleId,
           selection.closure,

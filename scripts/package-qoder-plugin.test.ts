@@ -201,6 +201,17 @@ describe("Qoder release package", () => {
     expect(qoderSkillDocument("skills/example/SKILL.md", "A database cursor executes a query.")).toContain("cursor");
   });
 
+  test("projects the direct-entry corpus clause to the Qoder corpus", () => {
+    const canonical = readFileSync(join(root, "skills/drt/SKILL.md"), "utf8");
+    const projected = qoderSkillDocument("skills/drt/SKILL.md", canonical);
+    expect(projected).toContain("--host qoder");
+    expect(projected).toContain("a packaged Qoder plugin root (`$QODER_PLUGIN_ROOT/skills`) is the installed corpus");
+    expect(projected).toContain("host:qoder");
+    expect(projected).not.toContain("host:codex");
+    expect(projected).not.toContain("mstar/harness");
+    expect(() => qoderSkillDocument("skills/drt/SKILL.md", canonical.replace(/; for `codex`[^;]*/, ""))).toThrow(/no longer matches/);
+  });
+
   test("release builds the archive before publishing and attaches it to GitHub Release", () => {
     const workflow = parse(readFileSync(join(root, ".github/workflows/release.yml"), "utf8"));
     const steps = workflow.jobs.release.steps as Array<Record<string, unknown>>;
