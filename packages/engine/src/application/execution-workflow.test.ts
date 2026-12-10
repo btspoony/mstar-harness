@@ -1836,7 +1836,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
       workflowMutation(fixture, "op-iteration-reconcile-dropped-close", { kind: "lifecycle", status: "completed", reason: "done" }),
     );
     expect(refused.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
-    expect(JSON.stringify(refused.details)).toContain("never landed on main's first-parent history");
+    expect(JSON.stringify(refused.details)).toContain("did not land on main's first-parent history at or after the accepted/target fork");
     expect(await workflowFootprint(fixture.context)).toEqual(before);
   });
 
@@ -1885,7 +1885,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
       workflowMutation(fixture, "op-iteration-prefork-tree-close", { kind: "lifecycle", status: "completed", reason: "done" }),
     );
     expect(refused.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
-    expect(JSON.stringify(refused.details)).toContain("never landed on main's first-parent history");
+    expect(JSON.stringify(refused.details)).toContain("did not land on main's first-parent history at or after the accepted/target fork");
     expect(await workflowFootprint(fixture.context)).toEqual(before);
   });
 

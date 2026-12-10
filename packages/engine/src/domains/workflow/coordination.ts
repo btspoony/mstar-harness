@@ -1178,7 +1178,7 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
   if (targetTree !== undefined && tipTree !== undefined && targetTree === tipTree && targetAncestorOfTip) {
     if (acceptedLanded()) return [];
     return mergeUnproven(
-      `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} tip ${tip} contains ${targetBranch} (${target}) and carries its exact tree, but the accepted delivery result ${accepted} never landed on ${targetBranch}'s first-parent history, so the reconciliation merge dropped the delivered content`,
+      `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} tip ${tip} contains ${targetBranch} (${target}) and carries its exact tree, but the accepted delivery result ${accepted} did not land on ${targetBranch}'s first-parent history at or after the accepted/target fork, so the reconciliation merge dropped the delivered content`,
       `Restore the accepted delivery content on ${targetBranch} and land it again through the provider, then retry; if the chain genuinely cannot land, ${stopped}.`,
     );
   }
@@ -1194,7 +1194,7 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
     if (carried && acceptedLanded()) return [];
     if (carried) {
       return mergeUnproven(
-        `Workflow '${workflowId}' cannot prove its delivery merge: a first-parent commit on ${targetBranch} (${target}) carries the delivery tip ${tip}'s exact tree, but the accepted delivery result ${accepted} never landed on ${targetBranch}'s first-parent history, so the delivery content was dropped before or in that commit`,
+        `Workflow '${workflowId}' cannot prove its delivery merge: a first-parent commit on ${targetBranch} (${target}) carries the delivery tip ${tip}'s exact tree, but the accepted delivery result ${accepted} did not land on ${targetBranch}'s first-parent history at or after the accepted/target fork, so the delivery content was dropped before or in that commit`,
         `Restore the accepted delivery content on ${targetBranch} and land it again through the provider, then retry; if the chain genuinely cannot land, ${stopped}.`,
       );
     }
