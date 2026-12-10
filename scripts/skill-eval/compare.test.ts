@@ -12,7 +12,7 @@ import type { EvalManifest } from "./manifest.ts";
 import type { EvalReport, ReportUnitRow } from "./report.ts";
 import { RUNNER_SCHEMA_VERSION, type UnitGrade } from "./runner.ts";
 import { deriveSelectedManifest } from "./run-bounded-resolution-real.ts";
-import { compareRunDirectories } from "./compare.ts";
+import { compareRunDirectories, type CompareResult } from "./compare.ts";
 
 const BASELINE_DIR = "/runs/baseline";
 const CANDIDATE_DIR = "/runs/candidate";
@@ -140,6 +140,13 @@ function runCompare(baseline: EvalReport, candidate: EvalReport) {
   });
 }
 
+function expectMismatches(result: CompareResult, fields: string[]) {
+  if (result.ok) throw new Error("expected a mismatch result, got a match");
+  if (result.reason === "refusal") throw new Error(`expected a mismatch result, got a refusal: ${result.refusal}`);
+  expect(result.mismatches.map((m) => m.field)).toEqual(fields);
+  return result.mismatches;
+}
+
 /** Clone each recorded repeat into `repeats` fully recorded repeats per arm. see scripts/skill-eval/README.md */
 function withRecordedRepeats(report: EvalReport, repeats: number): EvalReport {
   const base = report.units.filter((row) => row.repeat === 1);
@@ -188,11 +195,8 @@ describe("comparison identity", () => {
     test(`refuses a mismatched ${field}`, () => {
       const candidate = structuredClone(reportFor());
       mutate(candidate);
-      const result = runCompare(reportFor(), candidate);
-      expect(result.ok).toBe(false);
-      if (result.ok || result.reason !== "mismatch") return;
-      expect(result.mismatches.map((m) => m.field)).toEqual([field]);
-      if (!digest) expect(result.mismatches[0]!.baseline).not.toEqual(result.mismatches[0]!.candidate);
+      const mismatches = expectMismatches(runCompare(reportFor(), candidate), [field]);
+      if (!digest) expect(mismatches[0]!.baseline).not.toEqual(mismatches[0]!.candidate);
     });
   }
 
@@ -250,9 +254,7 @@ describe("effective cohort identity", () => {
 
   test("refuses the same case ID with a different prompt as a different cohort", () => {
     const result = runCompare(reportFromDerived(authoredManifest()), reportFromDerived(authoredWithEditedPrompt()));
-    expect(result.ok).toBe(false);
-    if (result.ok || result.reason !== "mismatch") return;
-    expect(result.mismatches.map((m) => m.field)).toEqual(["manifest.casesHash"]);
+    expectMismatches(result, ["manifest.casesHash"]);
   });
 
   test("refuses the same case ID with a different fixture as a different cohort", () => {
@@ -260,9 +262,7 @@ describe("effective cohort identity", () => {
       [DERIVED_CASE_ID]: { ...DERIVED_FIXTURES[DERIVED_CASE_ID], "AGENTS.md": "# Edited fixture.\n" },
     };
     const result = runCompare(reportFromDerived(authoredManifest()), reportFromDerived(authoredManifest(), editedFixtures));
-    expect(result.ok).toBe(false);
-    if (result.ok || result.reason !== "mismatch") return;
-    expect(result.mismatches.map((m) => m.field)).toEqual(["manifest.casesHash"]);
+    expectMismatches(result, ["manifest.casesHash"]);
   });
 });
 
@@ -458,9 +458,7 @@ describe("finding and sampling disclosure", () => {
     candidate.manifest.evaluation = { ...candidate.manifest.evaluation!, findingId: "f-2-other" };
 
     const result = runCompare(baseline, candidate);
-    expect(result.ok).toBe(false);
-    if (result.ok || result.reason !== "mismatch") return;
-    expect(result.mismatches.map((m) => m.field)).toEqual(["manifest.evaluation.findingId"]);
+    expectMismatches(result, ["manifest.evaluation.findingId"]);
   });
 
   test("discloses insufficient sampling for one repeat per arm", () => {
@@ -655,9 +653,7 @@ describe("evaluation identity", () => {
       const candidate = structuredClone(declaredReport());
       mutate(candidate);
       const result = runCompare(declaredReport(), candidate);
-      expect(result.ok).toBe(false);
-      if (result.ok || result.reason !== "mismatch") return;
-      expect(result.mismatches.map((m) => m.field)).toEqual([field]);
+      expectMismatches(result, [field]);
     });
   }
 
