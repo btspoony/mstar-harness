@@ -17,6 +17,7 @@ permission:
   bash:
     "*": deny
     "mstar roles direct*": allow
+    "mstar-harness roles direct*": allow
     # Git inspection (read-only) — L3 is diff review; no test/build/lint CLIs (peer QC share worktree)
     "git diff*": allow
     "git log*": allow

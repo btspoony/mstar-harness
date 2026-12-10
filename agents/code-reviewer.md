@@ -26,6 +26,7 @@ permission:
   bash:
     "*": deny
     "mstar roles direct*": allow
+    "mstar-harness roles direct*": allow
     # Git inspection (read-only) — L2 diff review + audit recon; no test/build/lint CLIs
     "git diff*": allow
     "git log*": allow
