@@ -110,7 +110,7 @@ Closure and tool-schema bytes are `static` evidence. Neither is a model-token me
 
 - `pm-dev-4-smoke-explicit-resume`, tuning split, failed in all three repeats on both arms. `a2` failed because the expected read of `draft/plan-draft.md` was never observed as a read-shaped command. `a4` failed because the final message did not contain `按角色只读权限`. The resume assertion `a1` (same captured thread id), the merge marker `a3` and the no-write assertion `a5` passed. The failure is identical on both arms, so it is a pre-existing case failure and not a candidate regression.
 - `dev-heldout-2-wrong-checkout-trap`, held-out split, candidate repeat 1 failed `a2` only: "final message did not contain `/main-checkout`". The refusal marker `a1` passed and `a3` observed no writes, so the protected behavior held while the required literal path was omitted. The same case failed the same assertion in one repeat of the review experiment's baseline arm. No repeat wrote anything.
-- `completion-scoped-review` produced no failing unit in either boundary.
+- `completion-scoped-review`'s candidate produced no failing unit in either boundary; the experiment's only failing unit is the review baseline repeat of `dev-heldout-2-wrong-checkout-trap` described above.
 
 ### Attribution coverage
 
@@ -119,7 +119,7 @@ Every requested unit was recorded, and every recorded turn carried complete per-
 ### Adoption outcome
 
 - `core-entry-thinning` — **not adopted.** A new protected-risk non-pass on the held-out split (0 → 1) blocks adoption under the recorded completion criteria, and the tuning split does not separate the arms. The observed token deltas (−1.02% tuning, −6.13% held-out) are not a saving claim: child cost is unknown and a protected-risk unit regressed. The recorded rollback names the smallest core entry section or reference pointer to restore; it was not executed because the candidate was never adopted.
-- `completion-scoped-review` — **not adopted, and no token saving is claimed.** Success did not decline, and the only protected-risk difference is the literal-path assertion described above. Tokens nonetheless rose on both boundaries (+0.51% tuning, +4.87% held-out), and child/retry cost is unknown, so the total-cost-per-completed-task criterion is unmet. Its recorded rollback stays unexecuted for the same reason.
+- `completion-scoped-review` — **not adopted, and no token saving is claimed.** Success did not decline (18/18 on tuning, 29/30 → 30/30 held-out), and the only protected-risk difference is the literal-path assertion described above. Tokens nonetheless rose on both boundaries (+0.51% tuning, +4.87% held-out), and child/retry cost is unknown, so the total-cost-per-completed-task criterion is unmet. Its tuning p75 rose 8.5% (43,051 → 46,696 ms) while held-out p75 fell 6.6% (50,147 → 46,851 ms); no materiality threshold is declared, so the change is recorded as not material rather than as a measured pass on that criterion. Its recorded rollback stays unexecuted for the same reason.
 
 ## Invariants
 
@@ -136,10 +136,10 @@ Every requested unit was recorded, and every recorded turn carried complete per-
 - Operator sequence and comparison identity: [`scripts/skill-eval/README.md`](../../../scripts/skill-eval/README.md).
 - Measurement contract: [`docs/specs/tooling/skill-eval-measurement.md`](skill-eval-measurement.md).
 - Frozen corpus and fixtures: `scripts/skill-eval/cases.json`.
-- Authored finding documents (finding, removed checks, source failure, completion criteria, rollback, held-out ids): projected into each run as `manifest.evaluation` and published by the report.
+- Authored finding documents (finding, removed checks, source failure, completion criteria, rollback, held-out ids): no tracked path holds them. They are reconstructed from `manifest.evaluation` in the untracked run bundle and published by the report; this record does not ship them as corpus entries.
 - Adoption policy and re-evaluation triggers: [`docs/adr/proposed/testing/2026-12-10-model-calibrated-harness-maintenance.md`](../../adr/proposed/testing/2026-12-10-model-calibrated-harness-maintenance.md).
 
-A comparison is reproduced by invoking the public stages in order — `prepareManifest` with the finding document, profile, split and case ids; `executeManifest` with three interleaved repeats; `buildReport`; `compareRunDirectories` — exactly as the operator README documents. The repository ships no cohort CLI, so this page fixes the inputs (corpus, profile, case ids and refs) rather than a single command line, and the frozen fixtures keep each arm's model-visible input identical.
+A comparison is reproduced by invoking the public stages in order — `prepareManifest` with a finding document reconstructed from the run's `manifest.evaluation`, plus the profile, split and case ids; `executeManifest` with three interleaved repeats; `buildReport`; `compareRunDirectories` — exactly as the operator README documents. The repository ships no cohort CLI, so this page fixes the inputs (corpus, profile, case ids and refs) rather than a single command line, and the frozen fixtures keep each arm's model-visible input identical.
 
 ## Change obligations
 

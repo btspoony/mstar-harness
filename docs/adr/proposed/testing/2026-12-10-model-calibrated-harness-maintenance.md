@@ -77,7 +77,7 @@ A comparison is evidence; adoption is a separate decision with a recorded outcom
 
 The harness's own suites prove accounting deterministically on the frozen 30-case corpus with synthetic event streams: missing model identity and usage, protected-risk non-pass units, capped runs, held-out leakage, sampling disclosure, and the separation of static surface bytes from observed behavior.
 
-Two real comparisons now exercise the protocol on one fixed profile: observed model `gpt-6.2-sol`, host `codex-cli 0.172.0`, effort `high`, `per_turn` usage basis, three interleaved repeats, and separate tuning and held-out runs for each finding. The recorded tables, cohort ids, exact failing assertions and adoption outcomes are in [`docs/specs/tooling/model-cohort-evidence-2026-12-11.md`](../../../../docs/specs/tooling/model-cohort-evidence-2026-12-11.md).
+Two real comparisons now exercise the protocol on one fixed profile: observed model `gpt-6.2-sol`, host `codex-cli 0.172.0`, effort `high`, `per_turn` usage basis, three interleaved repeats, and separate tuning and held-out runs for each finding. The recorded tables, cohort ids, exact failing assertions and adoption outcomes are in [`docs/specs/tooling/model-cohort-evidence.md`](../../../../docs/specs/tooling/model-cohort-evidence.md).
 
 - `core-entry-thinning` kept the tuning split at 36/39 on both arms and moved total tokens by −1.02%; on held-out it moved 30/30 to 29/30 and −6.13% tokens, where the single failure is a protected-risk unit whose refusal passed and whose reply omitted the required literal checkout path. Closure bytes fell by 8,370.
 - `completion-scoped-review` kept 18/18 on both tuning arms and moved the held-out split from 29/30 to 30/30, with the same literal-path assertion accounting for the one held-out unit. Total tokens rose 0.51% (tuning) and 4.87% (held-out); closure bytes rose by 3,737.
@@ -94,5 +94,5 @@ The isolated example is `scripts/skill-eval/run-bounded-resolution-real.ts`: it 
 - [Claude API model migration guide](https://github.com/anthropics/skills/blob/main/skills/claude-api/shared/model-migration.md) — effort calibration and prompt re-testing.
 - [`scripts/skill-eval/README.md`](../../../../scripts/skill-eval/README.md) — public prepare/run/report/compare sequence and its limits.
 - `docs/specs/tooling/skill-eval-measurement.md` — current attribution and identity contract.
-- `docs/specs/tooling/model-cohort-evidence-2026-12-11.md` — recorded cohort comparisons, exact failures and adoption outcomes.
+- `docs/specs/tooling/model-cohort-evidence.md` — recorded cohort comparisons, exact failures and adoption outcomes.
 - `docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md` — implementation proposals governed by this adoption policy.
