@@ -429,6 +429,20 @@ describe("report reading", () => {
       }),
     ).toThrow(/malformed run report at .*baseline\/report\.json.*manifest/);
   });
+
+  test("refuses a denominator that omits pendingUnits", () => {
+    const { pendingUnits: _omitted, ...denominator } = reportFor().denominator;
+    const baseline = { ...reportFor(), denominator } as unknown as EvalReport;
+    expect(() => runCompare(baseline, reportFor())).toThrow(/denominator\.pendingUnits is not a number/);
+  });
+
+  test("refuses a unit row that omits a field comparison dereferences", () => {
+    for (const field of ["caseId", "caseSplit", "repeat"] as const) {
+      const baseline = reportFor();
+      delete (baseline.units[0] as Partial<ReportUnitRow>)[field];
+      expect(() => runCompare(baseline, reportFor())).toThrow(new RegExp(`units contains a row without .* ${field}$`));
+    }
+  });
 });
 
 const DECLARED_EVALUATION = {
@@ -503,6 +517,22 @@ describe("finding and sampling disclosure", () => {
     expect(result.sampling.candidateRequestedRepeats).toBe(3);
     expect(result.sampling.sufficient).toBe(false);
     expect(result.sampling.reason).toContain("pending");
+  });
+
+  test("does not call sampling sufficient when a fully recorded arm requested more repeats", () => {
+    const baseline = withRecordedRepeats(declaredReport(), 3);
+    const candidate = withRecordedRepeats(declaredReport(), 3);
+    baseline.request.repeats = 4;
+    candidate.request.repeats = 4;
+
+    const result = runCompare(baseline, candidate);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.sampling.baselineRepeats).toBe(3);
+    expect(result.sampling.candidateRepeats).toBe(3);
+    expect(result.sampling.baselineRequestedRepeats).toBe(4);
+    expect(result.sampling.candidateRequestedRepeats).toBe(4);
+    expect(result.sampling.sufficient).toBe(false);
   });
 });
 

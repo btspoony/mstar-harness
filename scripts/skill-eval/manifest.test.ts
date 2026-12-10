@@ -16,6 +16,7 @@ import {
   validateAblationSpec,
   validateConfig,
   validateEvaluationProfile,
+  type EvalManifest,
   type Io,
 } from "./manifest.ts";
 import { manifestIntegrityErrors } from "./runner.ts";
@@ -448,6 +449,23 @@ describe("prepare evaluation seam", () => {
     const contradictory = { ...result.manifest!, usageBasis: "cumulative" as const };
 
     expect(manifestIntegrityErrors(contradictory).some((error) => error.startsWith("evaluation.profile.usageBasis"))).toBe(true);
+  });
+
+  test("refuses a null or partial evaluation with its named shape error", async () => {
+    const { result } = await prepareWith(evaluationDoc());
+    const manifest = result.manifest!;
+    const evaluation = manifest.evaluation!;
+    const integrityFor = (value: unknown) =>
+      manifestIntegrityErrors({ ...manifest, evaluation: value } as unknown as EvalManifest);
+    const without = (key: "profile" | "ablation") => {
+      const copy: Record<string, unknown> = { ...evaluation };
+      delete copy[key];
+      return copy;
+    };
+
+    expect(integrityFor(null).some((error) => error.startsWith("manifest.evaluation must be an object"))).toBe(true);
+    expect(integrityFor(without("profile")).some((error) => error.startsWith("manifest.evaluation.profile must be an object"))).toBe(true);
+    expect(integrityFor(without("ablation")).some((error) => error.startsWith("manifest.evaluation.ablation must be an object"))).toBe(true);
   });
 
   test("refuses a held-out declaration that omits a corpus held-out case", async () => {

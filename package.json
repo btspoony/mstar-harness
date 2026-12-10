@@ -38,6 +38,7 @@
     "validation:drift": "bun run scripts/drift-lint.ts && bun scripts/export-role-capabilities.ts --check",
     "lint:dsh-contract": "bun scripts/dsh-contract-lint.ts",
     "lint:ascii-literals": "bun scripts/lint-ascii-literals.ts",
+    "lint:tool-admission": "bun scripts/lint-tool-admission.ts",
     "lint:hash-gates": "bun scripts/lint-hash-gates.ts",
     "lint:refusal-quality": "bun scripts/lint-refusal-quality.ts",
     "lint:help-reachability": "bun scripts/lint-help-reachability.ts",

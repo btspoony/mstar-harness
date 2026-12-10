@@ -194,6 +194,15 @@ function reportShapeProblem(value: unknown): string | null {
   if (value.units.some((unit) => !isRecord(unit) || typeof unit.unitId !== "string")) {
     return "units contains a row without a string unitId";
   }
+  if (value.units.some((unit) => !isRecord(unit) || typeof unit.caseId !== "string")) {
+    return "units contains a row without a string caseId";
+  }
+  if (value.units.some((unit) => !isRecord(unit) || typeof unit.caseSplit !== "string")) {
+    return "units contains a row without a string caseSplit";
+  }
+  if (value.units.some((unit) => !isRecord(unit) || !Number.isInteger(unit.repeat) || (unit.repeat as number) < 1)) {
+    return "units contains a row without a positive-integer repeat";
+  }
 
   const grades = value.grades;
   if (!isRecord(grades)) return "grades is not an object";
@@ -238,6 +247,9 @@ function reportShapeProblem(value: unknown): string | null {
 
   if (!isRecord(value.denominator) || typeof value.denominator.requestedUnits !== "number") {
     return "denominator.requestedUnits is not a number";
+  }
+  if (typeof value.denominator.pendingUnits !== "number") {
+    return "denominator.pendingUnits is not a number";
   }
 
   const closureBytes = value.closureBytes;
@@ -416,7 +428,10 @@ function samplingOf(baseline: EvalReport, candidate: EvalReport): {
   const candidateRepeats = recordedRepeatCount(candidate);
   const baselineRequestedRepeats = baseline.request.repeats;
   const candidateRequestedRepeats = candidate.request.repeats;
-  const sufficient = baselineRepeats >= VARIANCE_MIN_REPEATS && candidateRepeats >= VARIANCE_MIN_REPEATS;
+  const sufficient = baselineRepeats >= VARIANCE_MIN_REPEATS
+    && candidateRepeats >= VARIANCE_MIN_REPEATS
+    && baselineRepeats >= baselineRequestedRepeats
+    && candidateRepeats >= candidateRequestedRepeats;
   const pendingUnits = baseline.denominator.pendingUnits + candidate.denominator.pendingUnits;
   const reason = sufficient
     ? null

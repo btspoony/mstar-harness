@@ -1081,6 +1081,31 @@ export function validateEvaluationProfile(raw: unknown): { profile?: EvaluationP
   };
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * The structure every later read of `evaluation` assumes. A frozen manifest
+ * arrives from outside the prepare pipeline, so a null or partial document
+ * must refuse with a named error instead of throwing on the first
+ * dereference: `ablation.finding` feeds the report and `ablation.baseline`
+ * feeds the fact conflicts.
+ * see scripts/skill-eval/README.md
+ */
+export function evaluationShapeErrors(raw: unknown): string[] {
+  const refuse = (label: string): string =>
+    `${label} must be an object: a null or partial evaluation cannot be measured or reported (frozen manifest tampered?). Re-run prepare to emit the evaluation document, or remove the evaluation key to declare no experiment.`;
+
+  if (!isRecord(raw)) return [refuse("manifest.evaluation")];
+  const errors: string[] = [];
+  if (!isRecord(raw.profile)) errors.push(refuse("manifest.evaluation.profile"));
+  if (!isRecord(raw.ablation)) return [...errors, refuse("manifest.evaluation.ablation")];
+  if (!isRecord(raw.ablation.finding)) errors.push(refuse("manifest.evaluation.ablation.finding"));
+  if (!isRecord(raw.ablation.baseline)) errors.push(refuse("manifest.evaluation.ablation.baseline"));
+  return errors;
+}
+
 /**
  * One home per execution fact. The ablation document may restate the run's
  * baseline pin, observed model and usage basis only when it agrees with the
