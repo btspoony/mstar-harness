@@ -2,6 +2,7 @@
 // see docs/specs/tooling/tool-admission.md
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, posix, relative, resolve, sep } from "node:path";
+import ts from "typescript5";
 
 export const REFUSAL_CODES = {
   recordShape: "tool-admission.record-shape",
@@ -34,10 +35,6 @@ export type AdmissionFinding = Readonly<{ code: string; subject: string; message
 
 const SPECIALIZATIONS: readonly string[] = ["boundary", "protocol", "measured-gain"];
 
-const CALL_SITE = /\bregisterTool\s*\(/g;
-const NAME_FIRST = /^\{\s*name\s*:\s*/;
-const CONST_STRING = /(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*(?::\s*[^=;\n]+)?=\s*/g;
-
 export type PathExists = (repoRelativePath: string) => boolean;
 
 export function createPathExists(root: string): PathExists {
@@ -61,166 +58,6 @@ export function createPathExists(root: string): PathExists {
       return false;
     }
   };
-}
-
-type Masked = Readonly<{ code: string; literals: ReadonlyMap<number, string> }>;
-
-function blank(chars: string[], from: number, to: number): void {
-  for (let index = from; index < to; index += 1) chars[index] = " ";
-}
-
-const REGEX_KEYWORDS: Record<string, true> = {
-  await: true,
-  case: true,
-  delete: true,
-  do: true,
-  else: true,
-  in: true,
-  instanceof: true,
-  new: true,
-  of: true,
-  return: true,
-  throw: true,
-  typeof: true,
-  void: true,
-  yield: true,
-};
-
-function maskSource(text: string): Masked {
-  const chars = text.split("");
-  const literals = new Map<number, string>();
-  let lastSignificant = "";
-  const endValue = (): void => {
-    lastSignificant = ")";
-  };
-
-  // shortcut: a slash's regex-vs-division role comes from the preceding token, upgrade: parse with a TypeScript parser
-  const startsRegex = (at: number): boolean => {
-    if (lastSignificant === "") return true;
-    if (/[0-9)\]}]/.test(lastSignificant)) return false;
-    if (!/[A-Za-z_$]/.test(lastSignificant)) {
-      return !((lastSignificant === "+" || lastSignificant === "-") && text[at - 2] === lastSignificant);
-    }
-    let wordEnd = at - 1;
-    while (wordEnd >= 0 && /\s/.test(text[wordEnd] as string)) wordEnd -= 1;
-    let wordStart = wordEnd;
-    while (wordStart >= 0 && /[\w$]/.test(text[wordStart] as string)) wordStart -= 1;
-    return REGEX_KEYWORDS[text.slice(wordStart + 1, wordEnd + 1)] === true;
-  };
-
-  const maskString = (quote: string, start: number): number => {
-    let cursor = start + 1;
-    while (cursor < text.length) {
-      if (text[cursor] === "\\") {
-        cursor += 2;
-        continue;
-      }
-      if (text[cursor] === quote) break;
-      cursor += 1;
-    }
-    const end = Math.min(cursor, text.length);
-    literals.set(start, text.slice(start + 1, end));
-    blank(chars, start + 1, end);
-    endValue();
-    return end + 1;
-  };
-
-  const maskRegex = (start: number): number => {
-    let cursor = start + 1;
-    let inClass = false;
-    while (cursor < text.length) {
-      const char = text[cursor] as string;
-      if (char === "\\") {
-        cursor += 2;
-        continue;
-      }
-      if (char === "\n") break;
-      if (inClass) {
-        if (char === "]") inClass = false;
-      } else if (char === "[") {
-        inClass = true;
-      } else if (char === "/") {
-        break;
-      }
-      cursor += 1;
-    }
-    const close = Math.min(cursor, text.length);
-    blank(chars, start + 1, close);
-    let after = text[close] === "/" ? close + 1 : close;
-    while (after < text.length && /[a-z]/i.test(text[after] as string)) after += 1;
-    endValue();
-    return after;
-  };
-
-  const maskTemplate = (start: number): number => {
-    let cursor = start + 1;
-    while (cursor < text.length) {
-      const char = text[cursor] as string;
-      if (char === "\\") {
-        cursor += 2;
-        continue;
-      }
-      if (char === "`") break;
-      if (char === "$" && text[cursor + 1] === "{") {
-        cursor = maskCode(cursor + 2, true);
-        continue;
-      }
-      chars[cursor] = " ";
-      cursor += 1;
-    }
-    const end = Math.min(cursor, text.length);
-    literals.set(start, text.slice(start + 1, end));
-    endValue();
-    return end + 1;
-  };
-
-  const maskCode = (from: number, interpolation: boolean): number => {
-    let index = from;
-    let depth = 1;
-    while (index < text.length) {
-      const char = text[index] as string;
-      const next = text[index + 1];
-      if (char === "/" && next === "/") {
-        const end = text.indexOf("\n", index);
-        const stop = end === -1 ? text.length : end;
-        blank(chars, index, stop);
-        index = stop;
-        continue;
-      }
-      if (char === "/" && next === "*") {
-        const end = text.indexOf("*/", index + 2);
-        const stop = end === -1 ? text.length : end + 2;
-        blank(chars, index, stop);
-        index = stop;
-        continue;
-      }
-      if (char === '"' || char === "'") {
-        index = maskString(char, index);
-        continue;
-      }
-      if (char === "`") {
-        index = maskTemplate(index);
-        continue;
-      }
-      if (char === "/" && startsRegex(index)) {
-        index = maskRegex(index);
-        continue;
-      }
-      if (interpolation) {
-        if (char === "{") depth += 1;
-        else if (char === "}") {
-          depth -= 1;
-          if (depth === 0) return index + 1;
-        }
-      }
-      if (!/\s/.test(char)) lastSignificant = char;
-      index += 1;
-    }
-    return index;
-  };
-
-  maskCode(0, false);
-  return { code: chars.join(""), literals };
 }
 
 function uniqueIntents(value: unknown): string[] | undefined {
@@ -487,45 +324,54 @@ export function validateAdmission(
   return findings;
 }
 
-const IMPORT_BINDING = /import\s+(?:type\s+)?\{([^}]*)\}\s+from\s*(?:"|')/g;
-
 type FileScan = Readonly<{
-  constants: Map<string, string>;
-  ambiguous: Set<string>;
-  imports: Map<string, Readonly<{ imported: string; file: string }>>;
-  masked: Masked;
+  constants: ReadonlyMap<string, string>;
+  ambiguous: ReadonlySet<string>;
+  imports: ReadonlyMap<string, Readonly<{ imported: string; file: string }>>;
+  calls: readonly ts.CallExpression[];
 }>;
 
+function literalValue(node: ts.Node): string | undefined {
+  return ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) ? node.text : undefined;
+}
+
 function scanFile(file: string, text: string): FileScan {
-  const masked = maskSource(text);
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
   const constants = new Map<string, string>();
   const ambiguous = new Set<string>();
-  for (const match of masked.code.matchAll(CONST_STRING)) {
-    const valueAt = (match.index ?? 0) + match[0].length;
-    const quote = masked.code[valueAt];
-    if (quote !== '"' && quote !== "'" && quote !== "`") continue;
-    const value = masked.literals.get(valueAt);
-    if (value === undefined) continue;
-    const name = match[1] as string;
-    const existing = constants.get(name);
-    if (existing !== undefined && existing !== value) ambiguous.add(name);
-    else constants.set(name, value);
-  }
-
   const imports = new Map<string, Readonly<{ imported: string; file: string }>>();
-  for (const match of masked.code.matchAll(IMPORT_BINDING)) {
-    const specifier = masked.literals.get((match.index ?? 0) + match[0].length - 1);
-    if (specifier === undefined || !specifier.startsWith(".")) continue;
-    const target = posix.normalize(posix.join(posix.dirname(file), specifier));
-    for (const part of (match[1] as string).split(",")) {
-      const binding = part.trim();
-      if (binding === "") continue;
-      const [imported, alias] = binding.split(/\s+as\s+/);
-      if (imported === undefined) continue;
-      imports.set((alias ?? imported).trim(), { imported: imported.trim(), file: target });
+  const calls: ts.CallExpression[] = [];
+
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node)) {
+      const callee = node.expression;
+      const registerTool = ts.isIdentifier(callee)
+        ? callee.text === "registerTool"
+        : ts.isPropertyAccessExpression(callee) && callee.name.text === "registerTool";
+      if (registerTool) calls.push(node);
     }
-  }
-  return { constants, ambiguous, imports, masked };
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer !== undefined) {
+      const value = literalValue(node.initializer);
+      if (value !== undefined) {
+        const name = node.name.text;
+        const existing = constants.get(name);
+        if (existing !== undefined && existing !== value) ambiguous.add(name);
+        else constants.set(name, value);
+      }
+    }
+    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text.startsWith(".")) {
+      const bindings = node.importClause?.namedBindings;
+      if (bindings !== undefined && ts.isNamedImports(bindings)) {
+        const target = posix.normalize(posix.join(posix.dirname(file), node.moduleSpecifier.text));
+        for (const element of bindings.elements) {
+          imports.set(element.name.text, { imported: (element.propertyName ?? element.name).text, file: target });
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return { constants, ambiguous, imports, calls };
 }
 
 type Resolution = Readonly<{ ok: true; value: string }> | Readonly<{ ok: false; reason: string }>;
@@ -577,12 +423,9 @@ export function scanToolRegistrations(
   for (const { file } of sources) {
     const scan = byFile.get(file);
     if (scan === undefined) continue;
-    const code = scan.masked.code;
-    for (const match of code.matchAll(CALL_SITE)) {
-      const after = (match.index ?? 0) + match[0].length;
-      const rest = code.slice(after);
-      const argStart = after + rest.length - rest.trimStart().length;
-      if (code[argStart] !== "{") {
+    for (const call of scan.calls) {
+      const argument = call.arguments[0];
+      if (argument === undefined || !ts.isObjectLiteralExpression(argument)) {
         findings.push(
           finding(
             REFUSAL_CODES.unscannableRegistration,
@@ -592,8 +435,12 @@ export function scanToolRegistrations(
         );
         continue;
       }
-      const prefix = NAME_FIRST.exec(code.slice(argStart));
-      if (prefix === null) {
+      const first = argument.properties[0];
+      const firstIsName = first !== undefined
+        && ts.isPropertyAssignment(first)
+        && (ts.isIdentifier(first.name) || ts.isStringLiteral(first.name))
+        && first.name.text === "name";
+      if (!firstIsName) {
         findings.push(
           finding(
             REFUSAL_CODES.unscannableRegistration,
@@ -603,21 +450,13 @@ export function scanToolRegistrations(
         );
         continue;
       }
-      const valueAt = argStart + prefix[0].length;
-      const quote = code[valueAt];
-      if (quote === '"' || quote === "'" || quote === "`") {
-        const literal = scan.masked.literals.get(valueAt);
-        if (literal === undefined) {
-          findings.push(
-            finding(REFUSAL_CODES.unscannableRegistration, file, "cannot read the tool name: the `name` literal is unterminated"),
-          );
-          continue;
-        }
+      const value = first.initializer;
+      const literal = literalValue(value);
+      if (literal !== undefined) {
         record(literal, file);
         continue;
       }
-      const identifier = /^[A-Za-z_$][\w$]*/.exec(code.slice(valueAt));
-      if (identifier === null) {
+      if (!ts.isIdentifier(value)) {
         findings.push(
           finding(
             REFUSAL_CODES.unscannableRegistration,
@@ -627,14 +466,13 @@ export function scanToolRegistrations(
         );
         continue;
       }
-      const reference = identifier[0];
-      const resolution = resolveConstant(reference, file, byFile);
+      const resolution = resolveConstant(value.text, file, byFile);
       if (!resolution.ok) {
         findings.push(
           finding(
             REFUSAL_CODES.unscannableRegistration,
             file,
-            `cannot read the tool name \`${reference}\`: ${resolution.reason}`,
+            `cannot read the tool name \`${value.text}\`: ${resolution.reason}`,
           ),
         );
         continue;

@@ -256,11 +256,54 @@ describe("scanToolRegistrations", () => {
     expect(scan.findings).toEqual([]);
   });
 
+  test("an unrecorded tool after a commented return-expression regex fails the admission join", () => {
+    const scan = scanToolRegistrations([
+      {
+        file: "p.ts",
+        text:
+          `function quotePattern() { return /* explanation */ /['"]/g; }\n`
+          + 'pi.registerTool({ name: "mstar_after_commented_return" });',
+      },
+    ]);
+    const findings = validateAdmission([], scan.ids, EXISTS);
+    expect(scan.ids).toEqual(["mstar_after_commented_return"]);
+    expect(scan.findings).toEqual([]);
+    expect(codes(findings)).toContain(REFUSAL_CODES.missingRecord);
+    expect(findings.map((entry) => entry.subject)).toContain("mstar_after_commented_return");
+  });
+
+  test("ignores registerTool text in a regex, comment, string and template literal", () => {
+    const scan = scanToolRegistrations([
+      {
+        file: "r.ts",
+        text:
+          "const pattern = /registerTool\\(/;\n"
+          + '// pi.registerTool({ name: "comment_ghost" });\n'
+          + 'const note = "pi.registerTool({ name: \\"string_ghost\\" })";\n'
+          + 'const prose = `pi.registerTool({ name: "template_ghost" })`;\n'
+          + "const after = 1;",
+      },
+    ]);
+    expect(scan.ids).toEqual([]);
+    expect(scan.findings).toEqual([]);
+  });
+
   test("reads a registration after a division and not as a regex body", () => {
     const scan = scanToolRegistrations([
       { file: "m.ts", text: `const half = total / 2; pi.registerTool({ name: "mstar_after_division" });` },
     ]);
     expect(scan.ids).toEqual(["mstar_after_division"]);
+    expect(scan.findings).toEqual([]);
+  });
+
+  test("keeps a same-line registration after a division by a keyword-named property", () => {
+    const scan = scanToolRegistrations([
+      {
+        file: "q.ts",
+        text: 'const half = config.return / 2; pi.registerTool({ name: "mstar_after_property_return" });',
+      },
+    ]);
+    expect(scan.ids).toEqual(["mstar_after_property_return"]);
     expect(scan.findings).toEqual([]);
   });
 
