@@ -55,8 +55,6 @@ export const PHASE2_ADVISORY_CUSTOM_TYPE = "mstar:advisory";
 export { PHASE2_NOTICE_CUSTOM_TYPE };
 /** The exact accepted engine phase label for "this coordinator is executing Phase 2". */
 export const PHASE2_PHASE = "phase-2-execute";
-/** The single tool this extension registers (never an activation command). */
-const TOOL_NAME = "mstar_phase2";
 /** Record schema version of the decision records; bumped only by a deliberate migration. */
 const RECORD_VERSION = 1;
 /** Record schema version of the ACTIVE observation binding (the §3.1 `ExecutionBinding` generation). */
@@ -897,7 +895,7 @@ export default function phase2Orchestration(pi: ExtensionAPI): void {
     .strict();
 
   pi.registerTool({
-    name: TOOL_NAME,
+    name: "mstar_phase2",
     label: "Phase-2 orchestration",
     description:
       'Morning Star Phase-2 host observation. Call it only in the coordinator session that already holds this workflow\'s ACTIVE DB coordinator binding: `{operation:"bind", workflowId}` adopts that binding as this session\'s observation identity, and `{operation:"checkpoint", reason, decision, note}` acknowledges a run of the shared rescheduling checkpoint and can assert a block. A leaf/task session, a foreign coordinator, or a session outside the main/delivery worktree is refused. Nothing is spawned, merged or written to engine lifecycle state, and no caller-named identity is accepted. A refusal leaves the advisory state unchanged and carries its stable code in the result details. The result is one bounded observation (identity key, decision, blocked); list ACTIVE lifecycles with `mstar status validate` and running jobs with the host job tools.',

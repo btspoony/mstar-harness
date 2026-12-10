@@ -24,7 +24,7 @@ One record per admitted tool, in `records[]`, with these fields:
 
 | Field | Contract |
 | --- | --- |
-| `id` | The exact tool name passed to `pi.registerTool({ name })`. It is the join key against the canonical registrations. |
+| `id` | The exact tool name passed to `pi.registerTool({ name })` as an inline string literal at the registration site. It is the join key against the canonical registrations. |
 | `primaryInterface` | A stable lowercase identifier of the primary interface the tool claims, matching `[a-z0-9._-]+` (for example `session.bind`). Author-declared: the checker polices declared collisions only. |
 | `complements` | The general primitive this tool extends, in prose. |
 | `specialization` | `boundary`, `protocol` or `measured-gain`. |
@@ -49,9 +49,9 @@ The checker joins the inventory to the registrations it actually finds under `pa
 | `tool-admission.missing-record` | A registered specialized tool has no record. |
 | `tool-admission.duplicate-record` | Two records share one `id`. |
 | `tool-admission.duplicate-registration` | One tool name is registered by more than one `registerTool` call. |
-| `tool-admission.unscannable-registration` | A `registerTool` call yields no statically readable name: the first argument is not an object literal, `name` is not its first property, its value is neither a string literal (or no-substitution template literal) nor an immutable `const` string binding, or a referenced binding is absent from the scanned tree, has any mutable binding in the scanned file — a `let`/`var` declaration whatever its initializer, a parameter, an assignment target including every nested array/object destructuring name, default and rest element, a compound assignment, increment or decrement, or a `for-of`/`for-in` target — or resolves to more than one value. |
+| `tool-admission.unscannable-registration` | A `registerTool` call yields no statically readable name: the first argument is not an object literal, `name` is not its first property, or its value is not an inline string literal (`"..."` or `'...'`) written at the registration site. An identifier, constant, import, type assertion, template literal, or any other expression is refused. |
 
-The scan parses every `.ts` file with the TypeScript compiler API and walks the real `CallExpression` nodes, so only executable calls whose callee is `registerTool` or ends in `.registerTool` count: a `registerTool(` mention in a comment, a string, a regular expression or template text is never a registration, while a call inside a template interpolation is. Every discovered call must then yield a name — a string literal, a no-substitution template literal, or an identifier that resolves to an immutable `const` string through the scanned tree, including a relative import, while a name with any mutable binding in its file never resolves to a same-name constant; one that cannot is a refusal rather than a silent skip, so a new tool cannot enter the surface without an admission record. A name registered twice is also a refusal, so one record can never cover two registrations.
+The scan parses every `.ts` file with the TypeScript compiler API and walks the real `CallExpression` nodes, so only executable calls whose callee is `registerTool` or ends in `.registerTool` count: a `registerTool(` mention in a comment, a string, a regular expression or template text is never a registration, while a call inside a template interpolation is. Every discovered call must then carry its tool id as an inline string literal in the first `name` property; the checker performs no constant, import, or mutation resolution. One that cannot is a refusal rather than a silent skip, so a new tool cannot enter the surface without an admission record. Recovery is to inline the stable tool id at the registration site. A name registered twice is also a refusal, so one record can never cover two registrations.
 
 ### Description and result contract
 
@@ -116,4 +116,4 @@ The inventory is declarative evidence. It is never a second command schema, a ru
 - **Removing or renaming one.** Migrate every caller and the protected protocol test, then remove or rename the record. A record left behind fails as `unknown-tool`; a registration left unrecorded fails as `missing-record`.
 - **Changing a record field or a refusal code.** Update this page and the checker suite in the same change.
 - **Changing a description or a result boundary.** Keep the tool's record, its registered description, and the test that exercises the result boundary in step; a changed text bound updates `MAX_TEXT_DIAGNOSTICS` behavior and this page.
-- **Changing the registration shape.** A registration whose `name` is not statically readable fails closed; a template-literal interpolation is scanned as code, not as text. Update the AST scan and its fixture before shipping the new shape.
+- **Changing the registration shape.** The registration name is an inline string literal; an indirect name fails closed as `tool-admission.unscannable-registration` with no ID, so the inventory join reports `unknown-tool` and `missing-record`. A template-literal interpolation is scanned as code, not as text. Update the AST scan and its fixture before shipping the new shape.

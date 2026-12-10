@@ -128,53 +128,42 @@ describe("validateAdmission", () => {
 });
 
 describe("scanToolRegistrations", () => {
-  test("resolves a constant imported from another scanned file", () => {
+  test("accepts inline string-literal tool names in either quote style", () => {
     const scan = scanToolRegistrations([
-      { file: "src/a.ts", text: 'export const TOOL_NAME = "mstar_shared";' },
-      { file: "src/b.ts", text: 'import { TOOL_NAME } from "./a";\npi.registerTool({ name: TOOL_NAME, label: "x" });' },
-      { file: "src/c.ts", text: 'pi.registerTool({ name: "mstar_literal", label: "y" });' },
+      { file: "a.ts", text: 'pi.registerTool({ name: "mstar_double", label: "x" });' },
+      { file: "b.ts", text: "pi.registerTool({ name: 'mstar_single', label: 'y' });" },
     ]);
-    expect(scan.ids).toEqual(["mstar_shared", "mstar_literal"]);
+    expect(scan.ids).toEqual(["mstar_double", "mstar_single"]);
     expect(scan.findings).toEqual([]);
+    expect(
+      validateAdmission(
+        [
+          { ...BASE, id: "mstar_double" },
+          { ...BASE, id: "mstar_single", primaryInterface: "session.inspect" },
+        ],
+        scan.ids,
+        EXISTS,
+      ),
+    ).toEqual([]);
   });
 
-  test("keeps same-named constants in different files distinct", () => {
+  test("refuses a constant identifier as the tool name", () => {
     const scan = scanToolRegistrations([
-      { file: "a.ts", text: 'const TOOL_NAME = "mstar_one";\npi.registerTool({ name: TOOL_NAME });' },
-      { file: "b.ts", text: 'const TOOL_NAME = "mstar_two";\npi.registerTool({ name: TOOL_NAME });' },
-    ]);
-    expect(scan.ids).toEqual(["mstar_one", "mstar_two"]);
-    expect(scan.findings).toEqual([]);
-  });
-
-  test("refuses a constant declared with different values in one file", () => {
-    const scan = scanToolRegistrations([
-      {
-        file: "c.ts",
-        text: 'const TOOL_NAME = "mstar_one";\nconst TOOL_NAME = "mstar_two";\npi.registerTool({ name: TOOL_NAME });',
-      },
-    ]);
-    expect(codes(scan.findings)).toContain(REFUSAL_CODES.unscannableRegistration);
-  });
-
-  test("refuses an unresolvable constant reference", () => {
-    const scan = scanToolRegistrations([{ file: "c.ts", text: "pi.registerTool({ name: UNRESOLVED });" }]);
-    expect(codes(scan.findings)).toContain(REFUSAL_CODES.unscannableRegistration);
-  });
-
-  test("refuses a reassigned let tool name instead of admitting its initializer", () => {
-    const scan = scanToolRegistrations([
-      {
-        file: "s.ts",
-        text: 'let TOOL_NAME = "mstar_stale";\nTOOL_NAME = "mstar_live";\npi.registerTool({ name: TOOL_NAME });',
-      },
+      { file: "c.ts", text: 'const TOOL_NAME = "mstar_const";\npi.registerTool({ name: TOOL_NAME });' },
     ]);
     expect(scan.ids).toEqual([]);
     expect(codes(scan.findings)).toContain(REFUSAL_CODES.unscannableRegistration);
-
-    const findings = validateAdmission([{ ...BASE, id: "mstar_stale" }], scan.ids, EXISTS);
+    const findings = validateAdmission([{ ...BASE, id: "mstar_const" }], scan.ids, EXISTS);
     expect(codes(findings)).toContain(REFUSAL_CODES.unknownTool);
-    expect(findings.find((entry) => entry.code === REFUSAL_CODES.unknownTool)?.message).toContain("mstar_stale");
+    expect(findings.find((entry) => entry.code === REFUSAL_CODES.unknownTool)?.message).toContain("mstar_const");
+  });
+
+  test("refuses a let tool-name binding", () => {
+    const scan = scanToolRegistrations([
+      { file: "s.ts", text: 'let TOOL_NAME = "mstar_let";\npi.registerTool({ name: TOOL_NAME });' },
+    ]);
+    expect(scan.ids).toEqual([]);
+    expect(codes(scan.findings)).toContain(REFUSAL_CODES.unscannableRegistration);
   });
 
   test("refuses a var tool-name binding", () => {
@@ -185,144 +174,49 @@ describe("scanToolRegistrations", () => {
     expect(codes(scan.findings)).toContain(REFUSAL_CODES.unscannableRegistration);
   });
 
-  test("a mutable binding of the same name blocks an immutable resolution", () => {
+  test("refuses a tool name imported from another scanned file", () => {
     const scan = scanToolRegistrations([
-      {
-        file: "u.ts",
-        text:
-          'const TOOL_NAME = "mstar_stale";\n'
-          + "function advertise() { let TOOL_NAME = \"mstar_stale\"; TOOL_NAME = \"mstar_live\"; "
-          + "pi.registerTool({ name: TOOL_NAME }); }",
-      },
+      { file: "src/a.ts", text: 'export const TOOL_NAME = "mstar_shared";' },
+      { file: "src/b.ts", text: 'import { TOOL_NAME } from "./a";\npi.registerTool({ name: TOOL_NAME });' },
+      { file: "src/c.ts", text: 'pi.registerTool({ name: "mstar_literal" });' },
+    ]);
+    expect(scan.ids).toEqual(["mstar_literal"]);
+    expect(codes(scan.findings)).toContain(REFUSAL_CODES.unscannableRegistration);
+  });
+
+  test("refuses a type-asserted name expression", () => {
+    const scan = scanToolRegistrations([
+      { file: "as.ts", text: 'pi.registerTool({ name: ("mstar_asserted" as const) });' },
     ]);
     expect(scan.ids).toEqual([]);
     expect(codes(scan.findings)).toContain(REFUSAL_CODES.unscannableRegistration);
   });
 
-  test("a mutable shadow with a nonliteral initializer blocks an outer constant", () => {
-    const scan = scanToolRegistrations([
-      {
-        file: "w.ts",
-        text:
-          'export const TOOL_NAME = "mstar_recorded";\n'
-          + "function advertise(configuredName: string) { let TOOL_NAME = configuredName; "
-          + 'TOOL_NAME += "_live"; pi.registerTool({ name: TOOL_NAME }); }',
-      },
-    ]);
-    expect(scan.ids).toEqual([]);
-    expect(codes(scan.findings)).toContain(REFUSAL_CODES.unscannableRegistration);
-
-    const findings = validateAdmission([{ ...BASE, id: "mstar_recorded" }], scan.ids, EXISTS);
-    expect(codes(findings)).toContain(REFUSAL_CODES.unknownTool);
-    expect(findings.find((entry) => entry.code === REFUSAL_CODES.unknownTool)?.message).toContain("mstar_recorded");
-  });
-
-  test("refuses a compound-assigned tool name", () => {
-    const scan = scanToolRegistrations([
-      {
-        file: "x.ts",
-        text: 'let TOOL_NAME = "mstar_stale";\nTOOL_NAME += "_live";\npi.registerTool({ name: TOOL_NAME });',
-      },
-    ]);
-    expect(scan.ids).toEqual([]);
-    expect(codes(scan.findings)).toContain(REFUSAL_CODES.unscannableRegistration);
-  });
-
-  test("refuses a tool name mutated by a prefix or postfix operator", () => {
-    for (const statement of ["++TOOL_NAME;", "TOOL_NAME--;"]) {
-      const scan = scanToolRegistrations([
-        { file: "y.ts", text: `var TOOL_NAME = 0;\n${statement}\npi.registerTool({ name: TOOL_NAME });` },
-      ]);
-      expect(scan.ids).toEqual([]);
-      expect(codes(scan.findings)).toContain(REFUSAL_CODES.unscannableRegistration);
-    }
-  });
-
-  test("a parameter shadow blocks an outer constant", () => {
-    const scan = scanToolRegistrations([
-      {
-        file: "z.ts",
-        text: 'const TOOL_NAME = "mstar_outer";\nfunction advertise(TOOL_NAME: string) { pi.registerTool({ name: TOOL_NAME }); }',
-      },
-    ]);
-    expect(scan.ids).toEqual([]);
-    expect(codes(scan.findings)).toContain(REFUSAL_CODES.unscannableRegistration);
-  });
-
-  test("refuses every destructuring assignment target shape", () => {
-    for (const shape of [
-      "[TOOL_NAME] = names;",
-      "({ TOOL_NAME } = source);",
-      "({ nested: { TOOL_NAME } } = source);",
-      "[, ...TOOL_NAME] = names;",
-      "[{ name: TOOL_NAME = fallback }] = source;",
-      "for ([TOOL_NAME] of rows) {}",
+  test("refuses a template-literal tool name", () => {
+    for (const text of [
+      "pi.registerTool({ name: `mstar_template` });",
+      'pi.registerTool({ name: `mstar_${"interpolated"}` });',
     ]) {
-      const scan = scanToolRegistrations([
-        {
-          file: "ac.ts",
-          text:
-            'const TOOL_NAME = "mstar_recorded";\n'
-            + "function advertise(names: string[], source: Record<string, string>, rows: string[][], fallback: string) { "
-            + `${shape} pi.registerTool({ name: TOOL_NAME }); }`,
-        },
-      ]);
+      const scan = scanToolRegistrations([{ file: "tl.ts", text }]);
       expect(scan.ids).toEqual([]);
       expect(codes(scan.findings)).toContain(REFUSAL_CODES.unscannableRegistration);
     }
   });
 
-  test("a destructuring-mutated name keeps an outer const from satisfying the admission join", () => {
+  test("refuses a type-asserted destructuring target that rewrites a same-name const", () => {
     const scan = scanToolRegistrations([
       {
         file: "ad.ts",
         text:
           'export const TOOL_NAME = "mstar_recorded";\n'
-          + "function advertise(names: string[]) { [TOOL_NAME] = names; pi.registerTool({ name: TOOL_NAME }); }",
-      },
-    ]);
-    expect(scan.ids).toEqual([]);
-    const findings = validateAdmission([{ ...BASE, id: "mstar_recorded" }], scan.ids, EXISTS);
-    expect(codes(findings)).toContain(REFUSAL_CODES.unknownTool);
-    expect(findings.find((entry) => entry.code === REFUSAL_CODES.unknownTool)?.message).toContain("mstar_recorded");
-  });
-
-  test("a destructuring that targets another name leaves the const control admitted", () => {
-    const scan = scanToolRegistrations([
-      {
-        file: "ae.ts",
-        text:
-          'const TOOL_NAME = "mstar_const_control";\n'
-          + "function advertise(source: Record<string, string>) { ({ TOOL_NAME: label } = source); "
+          + "function advertise(configuredName: string) { [TOOL_NAME as string] = [configuredName]; "
           + "pi.registerTool({ name: TOOL_NAME }); }",
       },
     ]);
-    expect(scan.ids).toEqual(["mstar_const_control"]);
-    expect(scan.findings).toEqual([]);
-  });
-
-  test("a mutable binding refuses only its own name", () => {
-    const scan = scanToolRegistrations([
-      {
-        file: "ab.ts",
-        text:
-          'const STABLE = "mstar_stable";\n'
-          + 'const TOOL_NAME = "mstar_stale";\n'
-          + "function advertise(configuredName: string) { let TOOL_NAME = compute(configuredName); "
-          + "pi.registerTool({ name: TOOL_NAME }); }\n"
-          + "pi.registerTool({ name: STABLE });",
-      },
-    ]);
-    expect(scan.ids).toEqual(["mstar_stable"]);
-  });
-
-  test("admits an immutable const tool-name binding", () => {
-    const scan = scanToolRegistrations([
-      { file: "v.ts", text: 'const TOOL_NAME = "mstar_const_control";\npi.registerTool({ name: TOOL_NAME });' },
-    ]);
-    expect(scan.ids).toEqual(["mstar_const_control"]);
-    expect(scan.findings).toEqual([]);
-    expect(validateAdmission([{ ...BASE, id: "mstar_const_control" }], scan.ids, EXISTS)).toEqual([]);
+    expect(scan.ids).toEqual([]);
+    expect(codes(scan.findings)).toContain(REFUSAL_CODES.unscannableRegistration);
+    const findings = validateAdmission([{ ...BASE, id: "mstar_recorded" }], scan.ids, EXISTS);
+    expect(codes(findings)).toContain(REFUSAL_CODES.unknownTool);
   });
 
   test("ignores a comment mention of registerTool", () => {

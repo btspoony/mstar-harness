@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // see docs/specs/tooling/tool-admission.md
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { isAbsolute, join, posix, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import ts from "typescript5";
 
 export const REFUSAL_CODES = {
@@ -324,62 +324,9 @@ export function validateAdmission(
   return findings;
 }
 
-type FileScan = Readonly<{
-  constants: ReadonlyMap<string, string>;
-  mutable: ReadonlySet<string>;
-  ambiguous: ReadonlySet<string>;
-  imports: ReadonlyMap<string, Readonly<{ imported: string; file: string }>>;
-  calls: readonly ts.CallExpression[];
-}>;
-
-function literalValue(node: ts.Node): string | undefined {
-  return ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) ? node.text : undefined;
-}
-
-function bindingNames(name: ts.BindingName): string[] {
-  if (ts.isIdentifier(name)) return [name.text];
-  const names: string[] = [];
-  for (const element of name.elements) {
-    if (!ts.isOmittedExpression(element)) names.push(...bindingNames(element.name));
-  }
-  return names;
-}
-
-// see docs/specs/tooling/tool-admission.md (a destructuring target parses as an array/object literal, not an identifier)
-function assignTargetNames(target: ts.Expression): string[] {
-  if (ts.isIdentifier(target)) return [target.text];
-  if (ts.isParenthesizedExpression(target)) return assignTargetNames(target.expression);
-  if (ts.isBinaryExpression(target) && target.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
-    return assignTargetNames(target.left);
-  }
-  if (ts.isArrayLiteralExpression(target)) {
-    const names: string[] = [];
-    for (const element of target.elements) {
-      if (ts.isOmittedExpression(element)) continue;
-      names.push(...assignTargetNames(ts.isSpreadElement(element) ? element.expression : element));
-    }
-    return names;
-  }
-  if (ts.isObjectLiteralExpression(target)) {
-    const names: string[] = [];
-    for (const property of target.properties) {
-      if (ts.isShorthandPropertyAssignment(property)) names.push(property.name.text);
-      else if (ts.isPropertyAssignment(property)) names.push(...assignTargetNames(property.initializer));
-      else if (ts.isSpreadAssignment(property)) names.push(...assignTargetNames(property.expression));
-    }
-    return names;
-  }
-  return [];
-}
-
-function scanFile(file: string, text: string): FileScan {
+function scanToolCalls(file: string, text: string): ts.CallExpression[] {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
-  const constants = new Map<string, string>();
-  const mutable = new Set<string>();
-  const ambiguous = new Set<string>();
-  const imports = new Map<string, Readonly<{ imported: string; file: string }>>();
   const calls: ts.CallExpression[] = [];
-
   const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node)) {
       const callee = node.expression;
@@ -388,83 +335,10 @@ function scanFile(file: string, text: string): FileScan {
         : ts.isPropertyAccessExpression(callee) && callee.name.text === "registerTool";
       if (registerTool) calls.push(node);
     }
-    if (ts.isVariableDeclaration(node)) {
-      const immutable = ts.isVariableDeclarationList(node.parent) && (node.parent.flags & ts.NodeFlags.Const) !== 0;
-      const value = node.initializer === undefined ? undefined : literalValue(node.initializer);
-      if (immutable && value !== undefined && ts.isIdentifier(node.name)) {
-        const name = node.name.text;
-        const existing = constants.get(name);
-        if (existing !== undefined && existing !== value) ambiguous.add(name);
-        else constants.set(name, value);
-      } else {
-        for (const name of bindingNames(node.name)) mutable.add(name);
-      }
-    }
-    if (ts.isParameter(node)) {
-      for (const name of bindingNames(node.name)) mutable.add(name);
-    }
-    if (
-      ts.isBinaryExpression(node)
-      && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment
-      && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
-    ) {
-      for (const name of assignTargetNames(node.left)) mutable.add(name);
-    }
-    if (
-      (ts.isForOfStatement(node) || ts.isForInStatement(node))
-      && !ts.isVariableDeclarationList(node.initializer)
-    ) {
-      for (const name of assignTargetNames(node.initializer)) mutable.add(name);
-    }
-    if (
-      (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node))
-      && (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)
-      && ts.isIdentifier(node.operand)
-    ) {
-      mutable.add(node.operand.text);
-    }
-    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text.startsWith(".")) {
-      const bindings = node.importClause?.namedBindings;
-      if (bindings !== undefined && ts.isNamedImports(bindings)) {
-        const target = posix.normalize(posix.join(posix.dirname(file), node.moduleSpecifier.text));
-        for (const element of bindings.elements) {
-          imports.set(element.name.text, { imported: (element.propertyName ?? element.name).text, file: target });
-        }
-      }
-    }
     ts.forEachChild(node, visit);
   };
   visit(source);
-  return { constants, mutable, ambiguous, imports, calls };
-}
-
-type Resolution = Readonly<{ ok: true; value: string }> | Readonly<{ ok: false; reason: string }>;
-
-function resolveConstant(
-  name: string,
-  file: string,
-  byFile: ReadonlyMap<string, FileScan>,
-  seen: ReadonlySet<string> = new Set(),
-): Resolution {
-  const scan = byFile.get(file);
-  if (scan === undefined || seen.has(file)) return { ok: false, reason: `\`${name}\` is not declared in ${file}` };
-  const nextSeen = new Set([...seen, file]);
-  if (scan.mutable.has(name)) {
-    return { ok: false, reason: `\`${name}\` is not an immutable string constant in ${file}` };
-  }
-  if (scan.ambiguous.has(name)) return { ok: false, reason: `\`${name}\` is declared with different values` };
-  const direct = scan.constants.get(name);
-  if (direct !== undefined) return { ok: true, value: direct };
-
-  const binding = scan.imports.get(name);
-  if (binding === undefined) return { ok: false, reason: `\`${name}\` is not declared in ${file}` };
-  const base = binding.file.replace(/\.js$/, "");
-  for (const candidate of [binding.file, base, `${base}.ts`, posix.join(base, "index.ts")]) {
-    if (!byFile.has(candidate)) continue;
-    const resolved = resolveConstant(binding.imported, candidate, byFile, nextSeen);
-    if (resolved.ok) return resolved;
-  }
-  return { ok: false, reason: `cannot resolve \`${name}\` through ${binding.file}` };
+  return calls;
 }
 
 export function scanToolRegistrations(
@@ -472,7 +346,6 @@ export function scanToolRegistrations(
 ): { ids: string[]; findings: AdmissionFinding[] } {
   const ids: string[] = [];
   const findings: AdmissionFinding[] = [];
-  const byFile = new Map(sources.map(({ file, text }) => [file, scanFile(file, text)] as const));
   const registered = new Map<string, string>();
 
   const record = (id: string, file: string): void => {
@@ -487,10 +360,8 @@ export function scanToolRegistrations(
     );
   };
 
-  for (const { file } of sources) {
-    const scan = byFile.get(file);
-    if (scan === undefined) continue;
-    for (const call of scan.calls) {
+  for (const { file, text } of sources) {
+    for (const call of scanToolCalls(file, text)) {
       const argument = call.arguments[0];
       if (argument === undefined || !ts.isObjectLiteralExpression(argument)) {
         findings.push(
@@ -518,33 +389,17 @@ export function scanToolRegistrations(
         continue;
       }
       const value = first.initializer;
-      const literal = literalValue(value);
-      if (literal !== undefined) {
-        record(literal, file);
-        continue;
-      }
-      if (!ts.isIdentifier(value)) {
+      if (!ts.isStringLiteral(value)) {
         findings.push(
           finding(
             REFUSAL_CODES.unscannableRegistration,
             file,
-            "cannot read the tool name: `name` must be a string literal or a declared constant",
+            "cannot read the tool name: `name` must be an inline string literal at the registration site; inline the stable tool id",
           ),
         );
         continue;
       }
-      const resolution = resolveConstant(value.text, file, byFile);
-      if (!resolution.ok) {
-        findings.push(
-          finding(
-            REFUSAL_CODES.unscannableRegistration,
-            file,
-            `cannot read the tool name \`${value.text}\`: ${resolution.reason}`,
-          ),
-        );
-        continue;
-      }
-      record(resolution.value, file);
+      record(value.text, file);
     }
   }
   return { ids, findings };
