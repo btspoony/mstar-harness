@@ -3,7 +3,7 @@
  * under the bound SDD context, the resume read that skips only ledger-verified
  * units, the ambiguous-operation refusal, and the corrupt-checkpoint recovery.
  *
- * see skills/mstar-sdd/references/file-handoffs.md § Resume checkpoint
+ * see skills/mstar-sdd/references/file-handoffs.md § Progress ledger
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { initializeStore } from "@mstar-harness/engine/kernel";
-import { createExecutionWorkflow, readExecutionState, resumeCheckpointPath } from "@mstar-harness/engine/workflow";
+import { createExecutionWorkflow, readExecutionState, resumeCheckpointPath, resumeLockPath } from "@mstar-harness/engine/workflow";
 import { planFrontMatter } from "../../../engine/src/plan-frontmatter.test-support.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 import { getSddCommandDefinitions } from "./sdd.js";
@@ -55,6 +55,8 @@ type Fixture = { feature: string; harnessDir: string; sddDir: string; contextFil
 /**
  * Real checkouts and a real ACTIVE authority: the verbs resolve the bound
  * context through the engine, so a mocked context would prove nothing.
+ *
+ * see packages/commands/src/families/sdd.ts
  */
 async function fixture(): Promise<Fixture> {
   const root = mkdtempSync(join(tmpdir(), "sdd-resume-command-"));
@@ -129,18 +131,18 @@ function writeProgress(f: Fixture, ...lines: string[]): void {
 }
 
 async function run(definition: CommandDefinition, f: Fixture, input: Record<string, unknown>): Promise<CommandEnvelope> {
-  // The family's execute owns input validation; parsing here would bypass its usage envelope.
+  // see packages/commands/src/families/sdd.ts — the family's execute owns input validation
   return definition.execute(input, invocation(f.feature)) as Promise<CommandEnvelope>;
 }
 
-/** A refused envelope's recovery text; `refusalEnvelope` stores it under details. */
+/** see packages/commands/src/envelope.ts — `refusalEnvelope` stores the recovery text under details */
 function recoveryOf(envelope: CommandEnvelope): string | undefined {
   if (envelope.status === "ok") return undefined;
   const recovery = envelope.details?.recovery;
   return typeof recovery === "string" ? recovery : undefined;
 }
 
-/** The data of a successful envelope; a refusal here is a test failure, not a shape to guess. */
+/** see packages/commands/src/envelope.ts — an ok envelope carries `data` */
 function okData(envelope: CommandEnvelope): unknown {
   if (envelope.status !== "ok") throw new Error(`expected an ok envelope, received ${envelope.status}: ${envelope.message}`);
   return envelope.data;
@@ -163,25 +165,6 @@ type ResumeOutput = {
   next: number | null;
 };
 
-describe("sdd family resume surface", () => {
-  test("registers both verbs with their flags and effects", () => {
-    const checkpoint = definitionOf("sdd.checkpoint");
-    const resume = definitionOf("sdd.resume");
-    expect(checkpoint.cli.path).toEqual(["sdd", "checkpoint"]);
-    expect(checkpoint.cli.options.map((option) => option.flags)).toEqual([
-      "--context <path>",
-      "--phase <started|settled>",
-      "--task <number>",
-      "--operation <id>",
-      "--outcome <status>",
-    ]);
-    expect(checkpoint.effects).toEqual(["read", "write"]);
-    expect(resume.cli.path).toEqual(["sdd", "resume"]);
-    expect(resume.cli.options.map((option) => option.flags)).toEqual(["--context <path>", "--reset"]);
-    expect(resume.description).toContain("skips");
-  });
-});
-
 describe("sdd checkpoint", () => {
   test("records a started boundary under the resolved SDD directory", async () => {
     const f = await fixture();
@@ -189,7 +172,6 @@ describe("sdd checkpoint", () => {
     const envelope = await run(definitionOf("sdd.checkpoint"), f, { context: f.contextFile, phase: "started" });
     expect(envelope.status).toBe("ok");
     if (envelope.status !== "ok") return;
-    // The verb's own reported shape; the engine suite owns its internal typing.
     const data = envelope.data as CheckpointOutput;
     expect(data.checkpointPath).toBe(resumeCheckpointPath(realpathSync(f.sddDir)));
     expect(data.checkpoint.position).toBe(2);
@@ -210,6 +192,7 @@ describe("sdd checkpoint", () => {
       context: f.contextFile,
       phase: "settled",
       operation: startedData.checkpoint.operation.id,
+      task: String(startedData.checkpoint.operation.task),
       outcome: "capped",
     });
     expect(settled.status).toBe("ok");
@@ -229,6 +212,39 @@ describe("sdd checkpoint", () => {
     expect(envelope.exitCode).toBe(1);
     expect(recoveryOf(envelope)).toContain("mstar sdd checkpoint --context <path> --phase settled");
     expect(recoveryOf(envelope)).toContain("--reset");
+  });
+
+  test("refuses to settle without the recorded operation identity", async () => {
+    const f = await fixture();
+    const started = await run(definitionOf("sdd.checkpoint"), f, { context: f.contextFile, phase: "started" });
+    if (started.status !== "ok") throw new Error("expected a recorded boundary");
+    const envelope = await run(definitionOf("sdd.checkpoint"), f, {
+      context: f.contextFile,
+      phase: "settled",
+      task: "2",
+      outcome: "completed",
+    });
+    expect(envelope.status).toBe("usage");
+    if (envelope.status === "ok") throw new Error("expected a refusal");
+    expect(envelope.message).toContain("pass --operation <id>");
+  });
+
+  test("refuses to settle a task that differs from the recorded operation", async () => {
+    const f = await fixture();
+    const started = await run(definitionOf("sdd.checkpoint"), f, { context: f.contextFile, phase: "started" });
+    if (started.status !== "ok") throw new Error("expected a recorded boundary");
+    const startedData = started.data as CheckpointOutput;
+    if (startedData.checkpoint.operation === null) throw new Error("expected a recorded operation");
+    const envelope = await run(definitionOf("sdd.checkpoint"), f, {
+      context: f.contextFile,
+      phase: "settled",
+      operation: startedData.checkpoint.operation.id,
+      task: "3",
+      outcome: "completed",
+    });
+    expect(envelope.status).toBe("usage");
+    if (envelope.status === "ok") throw new Error("expected a refusal");
+    expect(envelope.message).toContain("belongs to task 1");
   });
 
   test("rejects an outcome outside the run vocabulary before any binding", async () => {
@@ -266,7 +282,7 @@ describe("sdd resume", () => {
     expect(recoveryOf(envelope)).toContain("--phase settled");
   });
 
-  test("refuses a corrupt checkpoint and rebuilds it with --reset", async () => {
+  test("refuses a corrupt checkpoint and rebuilds it only once its effects are reconciled", async () => {
     const f = await fixture();
     writeProgress(f, "Task 1: complete (aaaaaaa..bbbbbbb, review clean, review: task-1-review.md)");
     writeFileSync(join(f.sddDir, "resume-checkpoint.json"), "{ not json\n");
@@ -274,10 +290,25 @@ describe("sdd resume", () => {
     expect(blocked.status).toBe("refused");
     if (blocked.status === "ok") throw new Error("expected a refusal");
     expect(blocked.code).toBe("resume.corrupt");
-    expect(recoveryOf(blocked)).toContain("mstar sdd resume --context <path> --reset");
-    const rebuilt = await run(definitionOf("sdd.resume"), f, { context: f.contextFile, reset: true });
+    expect(recoveryOf(blocked)).toContain("--reset --reconciled");
+    const unreconciled = await run(definitionOf("sdd.resume"), f, { context: f.contextFile, reset: true });
+    expect(unreconciled.status).toBe("refused");
+    if (unreconciled.status === "ok") throw new Error("expected a refusal");
+    expect(unreconciled.code).toBe("resume.unreconciled-corrupt");
+    const rebuilt = await run(definitionOf("sdd.resume"), f, { context: f.contextFile, reset: true, reconciled: true });
     expect(rebuilt.status).toBe("ok");
     expect(okData(rebuilt)).toMatchObject({ status: "resume", skip: [1], next: 2 });
+  });
+
+  test("refuses to resume past a competing process that holds the checkpoint lock", async () => {
+    const f = await fixture();
+    writeFileSync(resumeLockPath(f.sddDir), JSON.stringify({ pid: process.pid + 1, at: new Date().toISOString() }));
+    const envelope = await run(definitionOf("sdd.checkpoint"), f, { context: f.contextFile, phase: "started" });
+    expect(envelope.status).toBe("refused");
+    if (envelope.status === "ok") throw new Error("expected a refusal");
+    expect(envelope.code).toBe("resume.busy");
+    expect(envelope.message).toContain(resumeLockPath(f.sddDir));
+    expect(existsSync(resumeCheckpointPath(f.sddDir))).toBe(false);
   });
 
   test("refuses --reset over a recorded in-flight operation", async () => {

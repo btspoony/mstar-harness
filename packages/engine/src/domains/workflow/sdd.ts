@@ -625,24 +625,35 @@ export function readProgressLedger(sddDir: string): string[] {
  */
 export type ProgressCompletion = { task: number; commits: string | null; review: string | null };
 
+const PROGRESS_COMPLETION_ROW = /^Task[ \t]+(\d+):[ \t]*complete[ \t]*\((.*)\)$/;
+const PROGRESS_COMMIT_RANGE = /([0-9a-f]{7,40})\.\.([0-9a-f]{7,40})/i;
+const PROGRESS_REVIEWED_CLAUSE = /\breview clean\b/i;
+const PROGRESS_NO_REVIEW_CLAUSE = /\breview mode:[ \t]*none\b/i;
+const PROGRESS_REVIEW_POINTER = /\breview:[ \t]*([^\s,)]+)/i;
+
 /**
- * Parse the `Task N: complete (...)` entries of `{SDD_DIR}/progress.md`. The
- * entry is the verification record: the plan's own review mode decides whether
- * an entry also names a review report, so a missing pointer is not an error.
+ * Parse the complete `Task N: complete (<base>..<head>, ...)` rows of
+ * `{SDD_DIR}/progress.md`. Only a closed row carrying the commit range and one
+ * of the two review clauses is a completion: a truncated, partial or bare
+ * success label states no verified outcome and stays unfinished. The plan's own
+ * review mode decides which clause applies, so a row naming no report is not an
+ * error.
  *
  * see skills/mstar-sdd/references/file-handoffs.md § Progress ledger
  */
 export function readProgressCompletions(sddDir: string): ProgressCompletion[] {
   const completions: ProgressCompletion[] = [];
   for (const line of readProgressLedger(sddDir)) {
-    const entry = /^Task[ \t]+(\d+):[ \t]*complete\b(.*)$/.exec(line);
-    if (entry === null) continue;
-    const rest = entry[2] ?? "";
-    const commits = /([0-9a-f]{7,40})\.\.([0-9a-f]{7,40})/i.exec(rest);
-    const review = /review:[ \t]*([^\s,)]+)/i.exec(rest);
+    const row = PROGRESS_COMPLETION_ROW.exec(line);
+    if (row === null) continue;
+    const fields = row[2] ?? "";
+    const commits = PROGRESS_COMMIT_RANGE.exec(fields);
+    if (commits === null) continue;
+    if (!PROGRESS_REVIEWED_CLAUSE.test(fields) && !PROGRESS_NO_REVIEW_CLAUSE.test(fields)) continue;
+    const review = PROGRESS_REVIEW_POINTER.exec(fields);
     completions.push({
-      task: Number(entry[1]),
-      commits: commits === null ? null : `${commits[1]}..${commits[2]}`,
+      task: Number(row[1]),
+      commits: `${commits[1]}..${commits[2]}`,
       review: review === null ? null : review[1]!.replace(/[`"']/g, ""),
     });
   }

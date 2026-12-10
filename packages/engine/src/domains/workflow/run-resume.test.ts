@@ -7,20 +7,22 @@
  * A review report alone never verifies a task: the plan's own mode decides
  * whether a completed task also carries one.
  *
- * see skills/mstar-sdd/references/file-handoffs.md § Resume checkpoint
+ * see skills/mstar-sdd/references/file-handoffs.md § Progress ledger
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
-  RESUME_CHECKPOINT_FILE,
   ResumeRefusal,
   deriveResumeState,
   readResumeCheckpoint,
   recordResumeBoundary,
   resetResumeCheckpoint,
   resumeCheckpointPath,
+  resumeLockPath,
   resumeRun,
   writeResumeCheckpoint,
   type ResumeCheckpoint,
@@ -33,6 +35,7 @@ afterEach(() => {
 });
 
 const RUN = { runId: "run-1", startedAt: "2026-12-10T10:00:00.000Z" };
+const RESUME_CHECKPOINT_NAME = "resume-checkpoint.json";
 const PLAN_ID = "plan-1";
 
 function fixture(tasks = 3): { sddDir: string; planFile: string } {
@@ -62,7 +65,27 @@ function scope(f: { sddDir: string; planFile: string }) {
 function settleStarted(f: { sddDir: string; planFile: string }, checkpoint: ResumeCheckpoint, outcome: "capped" | "timed_out" | "completed") {
   const operation = checkpoint.operation;
   if (operation === null) throw new Error("fixture expected a recorded operation");
-  return recordResumeBoundary({ ...scope(f), run: RUN, phase: "settled", operationId: operation.id, outcome });
+  return recordResumeBoundary({ ...scope(f), run: RUN, phase: "settled", operationId: operation.id, task: operation.task, outcome });
+}
+
+function competingStart(f: { sddDir: string; planFile: string }): Promise<string> {
+  const modulePath = join(dirname(fileURLToPath(import.meta.url)), "run-resume.ts");
+  const script = [
+    `import { recordResumeBoundary } from ${JSON.stringify(modulePath)};`,
+    "try {",
+    `  recordResumeBoundary({ planId: ${JSON.stringify(PLAN_ID)}, planFile: ${JSON.stringify(f.planFile)}, sddDir: ${JSON.stringify(f.sddDir)}, run: null, phase: "started" });`,
+    '  console.log("recorded");',
+    "} catch (error) {",
+    '  console.log("refused " + error.code);',
+    "}",
+  ].join("\n");
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ["-e", script], { stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    child.stdout.on("data", (chunk: Buffer) => { stdout += chunk.toString(); });
+    child.on("error", reject);
+    child.on("close", () => resolve(stdout.trim()));
+  });
 }
 
 describe("deriveResumeState \u2014 the ledger entry is the verification marker", () => {
@@ -82,7 +105,8 @@ describe("deriveResumeState \u2014 the ledger entry is the verification marker",
     review(f.sddDir, 1);
     const derived = deriveResumeState(f);
     expect(derived.units).toEqual([]);
-    expect(derived.gaps[0]).toEqual({ task: 1, reason: 'progress.md records no "Task 1: complete" entry' });
+    expect(derived.gaps[0]).toMatchObject({ task: 1 });
+    expect(derived.gaps[0]!.reason).toContain("no complete");
   });
 
   test("verifies a complete ledger entry that names no review report", () => {
@@ -91,6 +115,26 @@ describe("deriveResumeState \u2014 the ledger entry is the verification marker",
     const derived = deriveResumeState(f);
     expect(derived.units).toEqual([{ task: 1, commits: "aaaaaaa..bbbbbbb", review: null }]);
     expect(derived.gaps.map((gap) => gap.task)).toEqual([2, 3]);
+  });
+
+  test("keeps a truncated ledger row unfinished", () => {
+    const f = fixture();
+    progress(f.sddDir, "Task 1: complete (");
+    expect(deriveResumeState(f)).toMatchObject({ units: [], gaps: [{ task: 1 }, { task: 2 }, { task: 3 }] });
+  });
+
+  test("keeps a bare or contradictory success label unfinished", () => {
+    const f = fixture(2);
+    progress(f.sddDir, "Task 1: complete", "Task 2: complete but verification failed");
+    expect(deriveResumeState(f)).toMatchObject({ units: [], gaps: [{ task: 1 }, { task: 2 }] });
+  });
+
+  test("keeps a row without the commit range or a review clause unfinished", () => {
+    const f = fixture(2);
+    progress(f.sddDir, "Task 1: complete (aaaaaaa, review clean, review: task-1-review.md)", "Task 2: complete (aaaaaaa..bbbbbbb)");
+    const derived = deriveResumeState(f);
+    expect(derived.units).toEqual([]);
+    expect(derived.gaps.map((gap) => gap.task)).toEqual([1, 2]);
   });
 
   test("keeps a partially finished unit unfinished when only its implementer report exists", () => {
@@ -177,6 +221,7 @@ describe("recordResumeBoundary", () => {
     });
     expect(checkpoint.units.map((unit) => unit.task)).toEqual([1]);
     expect(checkpoint.operation).toMatchObject({ task: 2, phase: "started" });
+    expect(readdirSync(f.sddDir)).toContain(RESUME_CHECKPOINT_NAME);
     expect(readResumeCheckpoint(f.sddDir)).toEqual({ status: "ok", checkpoint });
   });
 
@@ -219,7 +264,7 @@ describe("recordResumeBoundary", () => {
     const f = fixture();
     recordResumeBoundary({ ...scope(f), run: RUN, phase: "started" });
     try {
-      recordResumeBoundary({ ...scope(f), run: RUN, phase: "settled", operationId: "other", outcome: "completed" });
+      recordResumeBoundary({ ...scope(f), run: RUN, phase: "settled", operationId: "other", task: 2, outcome: "completed" });
       throw new Error("expected a refusal");
     } catch (error) {
       expect(error).toBeInstanceOf(ResumeRefusal);
@@ -228,7 +273,53 @@ describe("recordResumeBoundary", () => {
     }
   });
 
-  test("requires operation identity to settle when nothing was recorded as started", () => {
+  test("refuses a settled boundary for another task of the recorded operation", () => {
+    const f = fixture();
+    const started = recordResumeBoundary({ ...scope(f), run: RUN, phase: "started", task: 1 });
+    const operation = started.operation;
+    if (operation === null) throw new Error("fixture expected a recorded operation");
+    try {
+      recordResumeBoundary({ ...scope(f), run: RUN, phase: "settled", operationId: operation.id, task: 2, outcome: "completed" });
+      throw new Error("expected a refusal");
+    } catch (error) {
+      expect(error).toBeInstanceOf(ResumeRefusal);
+      expect((error as ResumeRefusal).code).toBe("resume.operation-mismatch");
+      expect((error as ResumeRefusal).message).toContain("belongs to task 1");
+    }
+    expect(readResumeCheckpoint(f.sddDir)).toMatchObject({ status: "ok", checkpoint: { operation: { task: 1, phase: "started" } } });
+  });
+
+  test("requires both the operation id and the task to settle", () => {
+    const f = fixture();
+    const started = recordResumeBoundary({ ...scope(f), run: RUN, phase: "started", task: 1 });
+    const operation = started.operation;
+    if (operation === null) throw new Error("fixture expected a recorded operation");
+    expect(() => recordResumeBoundary({ ...scope(f), run: RUN, phase: "settled", task: 1, outcome: "completed" })).toThrow(
+      /pass --operation <id>/,
+    );
+    expect(() => recordResumeBoundary({ ...scope(f), run: RUN, phase: "settled", operationId: operation.id, outcome: "completed" })).toThrow(
+      /pass --task <n>/,
+    );
+  });
+
+  test("settles the recorded operation when its identity and task are supplied", () => {
+    const f = fixture();
+    const started = recordResumeBoundary({ ...scope(f), run: RUN, phase: "started", task: 2 });
+    const operation = started.operation;
+    if (operation === null) throw new Error("fixture expected a recorded operation");
+    const settled = recordResumeBoundary({
+      ...scope(f),
+      run: RUN,
+      phase: "settled",
+      operationId: operation.id,
+      task: 2,
+      outcome: "capped",
+    });
+    expect(settled.operation).toEqual({ id: operation.id, task: 2, phase: "settled", outcome: "capped" });
+    expect(resumeRun(scope(f))).toMatchObject({ status: "resume", next: 1 });
+  });
+
+  test("settles an explicitly identified operation when nothing was recorded as started", () => {
     const f = fixture();
     expect(() => recordResumeBoundary({ ...scope(f), run: RUN, phase: "settled", task: 1, outcome: "completed" })).toThrow(ResumeRefusal);
     const settled = recordResumeBoundary({ ...scope(f), run: RUN, phase: "settled", task: 1, operationId: "op-1", outcome: "completed" });
@@ -362,14 +453,35 @@ describe("resumeRun", () => {
 });
 
 describe("resetResumeCheckpoint", () => {
-  test("rebuilds a corrupt checkpoint from the artifacts", () => {
+  test("refuses to rebuild a corrupt checkpoint until its possible effects are reconciled", () => {
     const f = fixture();
     progress(f.sddDir, "Task 1: complete (aaaaaaa..bbbbbbb, review clean, review: task-1-review.md)");
     writeFileSync(resumeCheckpointPath(f.sddDir), "{ not json\n");
     expect(resumeRun(scope(f))).toMatchObject({ status: "blocked", code: "resume.corrupt" });
-    const rebuilt = resetResumeCheckpoint({ ...scope(f), run: RUN });
+    try {
+      resetResumeCheckpoint({ ...scope(f), run: RUN });
+      throw new Error("expected a refusal");
+    } catch (error) {
+      expect(error).toBeInstanceOf(ResumeRefusal);
+      expect((error as ResumeRefusal).code).toBe("resume.unreconciled-corrupt");
+      expect((error as ResumeRefusal).message).toContain("--reconciled");
+    }
+    expect(readFileSync(resumeCheckpointPath(f.sddDir), "utf8")).toBe("{ not json\n");
+  });
+
+  test("rebuilds a corrupt checkpoint once the caller reports the effects reconciled", () => {
+    const f = fixture();
+    progress(f.sddDir, "Task 1: complete (aaaaaaa..bbbbbbb, review clean, review: task-1-review.md)");
+    writeFileSync(resumeCheckpointPath(f.sddDir), "{ not json\n");
+    const rebuilt = resetResumeCheckpoint({ ...scope(f), run: RUN, reconciled: true });
     expect(rebuilt).toMatchObject({ planId: PLAN_ID, position: 2, unfinished: [2, 3], operation: null });
     expect(resumeRun(scope(f))).toMatchObject({ status: "resume", skip: [1], next: 2 });
+  });
+
+  test("rebuilds without reconciliation when no checkpoint was ever written", () => {
+    const f = fixture();
+    const rebuilt = resetResumeCheckpoint({ ...scope(f), run: RUN });
+    expect(rebuilt).toMatchObject({ position: 1, unfinished: [1, 2, 3], operation: null });
   });
 
   test("refuses to reset past an unsettled operation", () => {
@@ -387,9 +499,41 @@ describe("resetResumeCheckpoint", () => {
   });
 });
 
-describe("checkpoint file", () => {
-  test("lives under {SDD_DIR} under a stable name", () => {
+describe("concurrent transitions", () => {
+  test("refuses a boundary while another process holds the per-plan lock", () => {
     const f = fixture();
-    expect(resumeCheckpointPath(f.sddDir)).toBe(join(f.sddDir, RESUME_CHECKPOINT_FILE));
+    const lock = resumeLockPath(f.sddDir);
+    writeFileSync(lock, JSON.stringify({ pid: process.pid + 1, at: new Date().toISOString() }));
+    try {
+      recordResumeBoundary({ ...scope(f), run: RUN, phase: "started" });
+      throw new Error("expected a refusal");
+    } catch (error) {
+      expect(error).toBeInstanceOf(ResumeRefusal);
+      expect((error as ResumeRefusal).code).toBe("resume.busy");
+      expect((error as ResumeRefusal).message).toContain(lock);
+    }
+    expect(existsSync(resumeCheckpointPath(f.sddDir))).toBe(false);
+  });
+
+  test("reclaims a stale lock left by a dead transition", () => {
+    const f = fixture();
+    const lock = resumeLockPath(f.sddDir);
+    writeFileSync(lock, JSON.stringify({ pid: process.pid + 1, at: new Date().toISOString() }));
+    const past = new Date(Date.now() - 60_000);
+    utimesSync(lock, past, past);
+    const checkpoint = recordResumeBoundary({ ...scope(f), run: RUN, phase: "started" });
+    expect(checkpoint.operation).toMatchObject({ phase: "started" });
+    expect(existsSync(lock)).toBe(false);
+  });
+
+  test("records exactly one of two competing starts and leaves no lock behind", async () => {
+    const f = fixture();
+    const outcomes = await Promise.all([competingStart(f), competingStart(f)]);
+    expect(outcomes.filter((outcome) => outcome === "recorded")).toHaveLength(1);
+    expect(outcomes.filter((outcome) => outcome === "refused resume.ambiguous-operation")).toHaveLength(1);
+    const read = readResumeCheckpoint(f.sddDir);
+    if (read.status !== "ok") throw new Error(`expected a recorded checkpoint, received ${read.status}`);
+    expect(read.checkpoint.operation).toMatchObject({ phase: "started", task: 1 });
+    expect(existsSync(resumeLockPath(f.sddDir))).toBe(false);
   });
 });
