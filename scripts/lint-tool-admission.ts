@@ -327,11 +327,10 @@ export function validateAdmission(
   return findings;
 }
 
-/** An element access counts as a registration on the host `pi` object or a key naming `registerTool`; see docs/specs/tooling/tool-admission.md. */
+/** An element access counts as a registration only on the host `pi` object; see docs/specs/tooling/tool-admission.md. */
 function isRegistrationElementAccess(callee: ts.ElementAccessExpression): boolean {
   const object = callee.expression;
-  return (ts.isIdentifier(object) && object.text === "pi")
-    || callee.argumentExpression.getText().includes("registerTool");
+  return ts.isIdentifier(object) && object.text === "pi";
 }
 
 function scanToolCalls(file: string, text: string): ts.CallExpression[] {
