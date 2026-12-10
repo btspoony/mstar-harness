@@ -821,7 +821,7 @@ describe("process command family", () => {
       expect(refused.message).toContain("MSTAR_RUN_ORIGIN");
       const recovery = refused.details?.recovery;
       expect(recovery).toContain("No operation can add an origin");
-      expect(recovery).toContain("mstar run origin");
+      expect(recovery).toContain("mstar run origin --shell");
       expect(recovery).toContain("restart the standalone launcher");
 
       process.env.MSTAR_RUN_ORIGIN = JSON.stringify(LEAD_RUN_ORIGIN);
@@ -875,12 +875,17 @@ describe("process command family", () => {
     try {
       const result = await definition("sdd.exec").execute({ context: contextPath, argv: [process.execPath, "-e", "process.exit(0)"] }, { ...control, cwd: featureCwd });
       expect(spawned).toBe(false);
+      const recovery = result.details?.recovery;
       expect(result).toMatchObject({
         status: "refused",
         code: "sdd.exec.run-origin-invalid",
         exitCode: 1,
         details: { recovery: expect.stringContaining("unset MSTAR_RUN_ORIGIN") },
       });
+      expect(recovery).toContain("mstar run origin --shell");
+      expect(recovery).toContain("restart the standalone launcher");
+      expect(recovery).toContain("new run");
+      expect(recovery).toContain("elapsed time");
     } finally {
       restore();
     }

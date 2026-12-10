@@ -734,6 +734,39 @@ describe("mstar sdd exec — bound argv launcher (spec A3)", () => {
     }
   });
 
+  test("a corrupted inherited origin refuses and the same standalone new-run route recovers", async () => {
+    const root = tmpRoot("mstar-sdd-exec-invalid-origin-");
+    try {
+      const f = await executionFixture(root);
+      const writer = childWriterFixture(root);
+      const probe = join(f.feature, "probe-invalid-origin.json");
+      const refused = runCli(["sdd", "exec", "--context", f.ctxFile, "--", process.execPath, writer, probe], {
+        cwd: f.control,
+        env: { MSTAR_RUN_ORIGIN: "{ not json" },
+      });
+      expect(refused.exitCode).toBe(1);
+      const envelope = envelopeOf(refused);
+      expect(envelope).toMatchObject({ status: "refused", code: "sdd.exec.run-origin-invalid", exitCode: 1 });
+      // see packages/commands/src/families/process.ts (failure) — both the standalone new-run route and the managed restart are named, with the elapsed-time loss stated.
+      const recovery = envelope.details?.recovery;
+      expect(recovery).toContain("mstar run origin --shell");
+      expect(recovery).toContain("restart the standalone launcher");
+      expect(recovery).toContain("new run");
+      expect(recovery).toContain("elapsed time");
+      expect(recovery).toContain("mstar session run");
+      expect(existsSync(probe)).toBe(false);
+
+      const line = runCli(["run", "origin", "--shell"]).stdout.trimEnd();
+      const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
+      const script = `${line}\n${quote(process.execPath)} run ${quote(CLI_ENTRY)} sdd exec --context ${quote(f.ctxFile)} -- ${quote(process.execPath)} ${quote(writer)} ${quote(probe)}`;
+      const recovered = JSON.parse(execFileSync("/bin/sh", ["-c", script], { cwd: f.control, env: cliEnv(), encoding: "utf8" })) as { status: string };
+      expect(recovered.status).toBe("ok");
+      expect(existsSync(probe)).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("a child's own SIGTERM or SIGSEGV is an interrupted run, never a timeout", async () => {
     const root = tmpRoot("mstar-sdd-exec-signal-");
     try {
@@ -863,29 +896,37 @@ describe("mstar run origin — a new run's origin for a standalone launcher", ()
     expect(other.origin.runId).not.toBe(data.origin.runId);
   });
 
-  test("a launcher restarted under the exported line publishes that origin to its child", async () => {
-    const root = tmpRoot("mstar-run-origin-export-");
+  test("--shell prints exactly one raw export line, and /bin/sh runs it as the launcher's origin", async () => {
+    const root = tmpRoot("mstar-run-origin-shell-");
     try {
       const f = await executionFixture(root);
       const accessor = resolve(import.meta.dir, "../../engine/src/domains/workflow/run-outcome.ts");
-      const record = join(root, "exported-origin.json");
-      const childScript = join(root, "exported-origin-child.mjs");
+      const record = join(root, "shell-origin-child.json");
+      const originFile = join(root, "shell-origin.json");
+      const childScript = join(root, "shell-origin-child.mjs");
       writeFileSync(
         childScript,
         `import { readRunOrigin } from ${JSON.stringify(accessor)};\n` +
           "import { writeFileSync } from 'node:fs';\n" +
           `writeFileSync(${JSON.stringify(record)}, JSON.stringify(readRunOrigin(process.env)));\n`,
       );
-      const generated = envelopeOf(runCli(["run", "origin"])).data as { origin: { runId: string; startedAt: string }; export: string };
+      const raw = runCli(["run", "origin", "--shell"]);
+      expect(raw.exitCode).toBe(0);
+      const line = raw.stdout.trimEnd();
+      expect(line.split("\n")).toHaveLength(1);
+      expect(line).toMatch(/^export MSTAR_RUN_ORIGIN='.*'$/);
       const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
-      const script = `${generated.export}\n${quote(process.execPath)} run ${quote(CLI_ENTRY)} sdd exec --context ${quote(f.ctxFile)} -- ${quote(process.execPath)} ${quote(childScript)}`;
+      const script = `${line}\nprintf '%s' "$MSTAR_RUN_ORIGIN" > ${quote(originFile)}\n${quote(process.execPath)} run ${quote(CLI_ENTRY)} sdd exec --context ${quote(f.ctxFile)} -- ${quote(process.execPath)} ${quote(childScript)}`;
       const launched = JSON.parse(execFileSync("/bin/sh", ["-c", script], { cwd: f.control, env: cliEnv(), encoding: "utf8" })) as {
         status: string;
         data: { run: { context: unknown } };
       };
       expect(launched.status).toBe("ok");
-      expect(JSON.parse(readFileSync(record, "utf8"))).toEqual(generated.origin);
-      expect(launched.data.run.context).toMatchObject(generated.origin);
+      const origin = JSON.parse(readFileSync(originFile, "utf8")) as { runId: string; startedAt: string };
+      expect(origin.runId.length).toBeGreaterThan(0);
+      expect(new Date(origin.startedAt).toISOString()).toBe(origin.startedAt);
+      expect(JSON.parse(readFileSync(record, "utf8"))).toEqual(origin);
+      expect(launched.data.run.context).toMatchObject(origin);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

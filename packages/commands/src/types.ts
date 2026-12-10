@@ -192,6 +192,14 @@ export interface CommandDefinition<I = unknown, O = unknown> {
     when: string;
   }>;
   decodeCliInput?(input: Record<string, unknown>): Record<string, unknown> | null;
+  /**
+   * Raw stdout for a CLI surface whose success value is a shell command rather
+   * than a machine object. Returning a string replaces the JSON envelope on the
+   * CLI route only; `undefined` keeps the default envelope, which MCP always
+   * receives.
+   * see packages/commands/src/families/run.ts (run.origin)
+   */
+  renderCliOutput?(input: I, envelope: CommandEnvelope<O>): string | undefined;
   execute(input: I, context: InvocationContext): Promise<CommandEnvelope<O>>;
 }
 
