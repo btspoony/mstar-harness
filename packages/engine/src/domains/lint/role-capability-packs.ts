@@ -137,6 +137,20 @@ function presetRefusal(presetDecision: unknown): Refusal {
   );
 }
 
+/** `taskFacts.triggers` is an optional array of capability-fact tokens. A
+ * present value that is not an array of strings refuses instead of being
+ * spread into characters or coerced, so a malformed request never throws.
+ * see docs/adr/proposed/architecture/2026-12-09-direct-role-capability-packs.md */
+function triggersShapeRefusal(triggers: unknown): Refusal | undefined {
+  if (triggers === undefined) return undefined;
+  if (Array.isArray(triggers) && triggers.every((token) => typeof token === "string")) return undefined;
+  return refuse(
+    "roles.direct.taskFacts.malformed",
+    `taskFacts.triggers must be an array of trigger strings, not ${describeInput(triggers)}`,
+    `pass taskFacts.triggers as an array of trigger strings (see mstar roles direct --facts), or omit it`,
+  );
+}
+
 /** One selected or supplied closure entry, compared by the fields selection
  * emits. A duplicate declaration cannot produce the same key twice
  * (`roles.capability.duplicate`), so a set comparison is exact.
@@ -517,7 +531,19 @@ export function resolveRoleBinding(
     return { ok: true, roleId: id, source: "explicit" };
   }
 
-  const namedRoleIds = (facts.namedRoleIds ?? []).map((id) => String(id).trim());
+  const namedRoles: unknown = facts.namedRoleIds;
+  if (
+    namedRoles !== undefined &&
+    namedRoles !== null &&
+    (!Array.isArray(namedRoles) || namedRoles.some((id) => typeof id !== "string"))
+  ) {
+    return refuse(
+      "roles.binding.malformed",
+      `namedRoleIds must be an array of role id strings, not ${describeInput(namedRoles)}`,
+      `pass namedRoleIds as an array of role id strings, or omit it; ${INVENTORY_FIX}`,
+    );
+  }
+  const namedRoleIds = ((namedRoles ?? []) as readonly string[]).map((id) => id.trim());
   if (namedRoleIds.length === 0) {
     return refuse(
       "roles.binding.inferred.missing",
@@ -592,6 +618,8 @@ export function selectCapabilityClosure(
       `declare { role_id: "${roleId}", load_class: "identity-owned", target: "${reference}", delegation: "forbidden" }`,
     );
   }
+  const malformedTriggers = triggersShapeRefusal(taskFacts.triggers);
+  if (malformedTriggers !== undefined) return malformedTriggers;
   const suppliedTriggers = [...(taskFacts.triggers ?? [])];
   const unknownTrigger = suppliedTriggers.find((token) => !Object.hasOwn(CAPABILITY_TRIGGER_FACTS, token));
   if (unknownTrigger !== undefined) {
@@ -780,6 +808,13 @@ export function runBoundedUnit(
   request: BoundedUnitRequest,
   options: ClosureValidationOptions = {},
 ): BoundedUnitResult {
+  if (request === null || typeof request !== "object" || Array.isArray(request)) {
+    return refuse(
+      "roles.direct.request.malformed",
+      `the direct request must be an object, not ${describeInput(request)}`,
+      `pass { mode, presetDecision, intent?, taskFacts: { triggers?: [...] } }`,
+    );
+  }
   const suppliedFacts: unknown = request.taskFacts;
   if (suppliedFacts === null || typeof suppliedFacts !== "object" || Array.isArray(suppliedFacts)) {
     return refuse(
@@ -788,6 +823,8 @@ export function runBoundedUnit(
       `pass a request of the form { mode, presetDecision, intent?, taskFacts: { triggers?: [...] } }`,
     );
   }
+  const malformedTriggers = triggersShapeRefusal(request.taskFacts.triggers);
+  if (malformedTriggers !== undefined) return malformedTriggers;
   if (!DIRECT_MODES.includes(request.mode)) {
     return refuse(
       "roles.direct.mode",
