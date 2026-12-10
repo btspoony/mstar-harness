@@ -1,6 +1,6 @@
 # ADR: Zero-ceremony intent kernel with risk-tiered execution and capability tools
 
-Status: proposed — the engine domain split, the completion-scoped review selection, run resource outcomes/resume, specialized-tool admission and one `/amazing-wish` task pack are delivered; full-surface `next[]` navigation, the remaining task packs, the risk-gate registry, host tool profiles, the GitHub adaptor and the measured token target remain unfinished
+Status: proposed — the engine domain split, the completion-scoped review selection, run resource outcomes/resume, specialized-tool admission and one `/amazing-wish` task pack are delivered; full-surface `next[]` navigation, the remaining task packs, the risk-gate registry, host tool profiles, the GitHub adaptor and the measured token target remain unfinished, and recorded arm-total evidence does not support the token target while the per-success median criterion remains unmeasured, the core cohort also misses the success target, and the review cohort holds success but raises observed tokens
 Date: 2026-12-06
 Scope: engine, commands, CLI/MCP adapters, runtime skills and roles, host tool profiles, and agent resource/run outcomes
 
@@ -14,7 +14,7 @@ Merged slices, each with its delivery evidence:
 - **Specialized-tool admission.** The declarative inventory, its checker and the selection fixture landed in #1108 and #1110, specified in [tool admission](../../../specs/tooling/tool-admission.md).
 - **Navigation cohort and one task pack.** The fixed `plan.*`/`workflow.*` navigation surface and the `/amazing-wish` task pack are specified in the [navigation contract](../../../specs/architecture/agent-navigation.md) and [task-pack loading](../../../specs/architecture/task-pack-loading.md).
 
-Still unfinished, so this record stays proposed: full-surface `next[]` navigation beyond the fixed cohort, task-pack migration beyond `/amazing-wish`, the risk-gate registry, host tool profiles, the GitHub adaptor, and the measured token target. No delivered slice establishes the token or success targets this record sets.
+Still unfinished, so this record stays proposed: full-surface `next[]` navigation beyond the fixed cohort, task-pack migration beyond `/amazing-wish`, the risk-gate registry, host tool profiles, the GitHub adaptor, and the measured token target. No delivered slice establishes the token or success targets this record sets. Recorded fixed-profile comparisons now measure the gap. Core-entry thinning moved total tokens by −1.02% on its tuning split and −6.13% on held-out while adding a held-out protected-risk non-pass, so arm-total evidence does not support the token target and it misses the success target. Completion-scoped review held success (18/18 on tuning, 29/30 → 30/30 held-out) and raised observed tokens 0.51% on tuning and 4.87% on held-out, so arm-total evidence does not support the token target there either. The per-success median criterion remains unmeasured in both cohorts. Its tuning p75 rose 8.5% (43,051 → 46,696 ms) while held-out p75 fell 6.6% (50,147 → 46,851 ms); with no declared materiality threshold and opposite directions across boundaries, that latency change is recorded as not material rather than as a measured pass on the criterion. Neither change is adopted; details are in [model cohort evidence](../../../specs/tooling/model-cohort-evidence.md).
 
 ## Problem
 
@@ -120,7 +120,7 @@ Use the most general tool that safely expresses the action. Keep a narrow tool w
 
 ### 6. Measure total work before claiming success
 
-The primary metric is total input plus output tokens per successful task, with cached input reported separately. The measurement pipeline now supports attributable per-turn aggregation and same-configuration comparison, as specified in `docs/specs/tooling/skill-eval-measurement.md`. The ≥80% `/amazing-wish` reduction and the `baseline / 10` target remain unproven until a real same-configuration run establishes them. Static bytes and file counts are leading indicators, not substitutes for model usage. Review, delegation, tool, and resource changes follow the model-calibrated maintenance ADR; each finding is measured separately against the current implemented baseline.
+The primary metric is total input plus output tokens per successful task, with cached input reported separately. The measurement pipeline now supports attributable per-turn aggregation and same-configuration comparison, as specified in `docs/specs/tooling/skill-eval-measurement.md`. Arm-total evidence does not support the `baseline / 10` target: the two recorded cohorts move total tokens by only −1.02% (core tuning) or +0.51% (review tuning), with child and retry cost still unknown in both, and the per-success median criterion remains unmeasured. The ≥80% `/amazing-wish` reduction remains unmeasured and unproven: no `/amazing-wish` cohort exists among the recorded runs. Static bytes and file counts are leading indicators, not substitutes for model usage. Review, delegation, tool, and resource changes follow the model-calibrated maintenance ADR; each finding is measured separately against the current implemented baseline.
 
 ## Alternatives considered
 
@@ -135,8 +135,8 @@ The primary metric is total input plus output tokens per successful task, with c
 ## Acceptance criteria
 
 - **Delivered:** a reproducible baseline pipeline records total tokens, cached input, success rate, refusals, retries, repeated reads, and loaded closure size for a fixed cohort when usage is attributable; real-run results remain subject to model-identity disclosure.
-- Median total tokens per successful task reaches `baseline / 10`; `baseline / 5` is the minimum acceptable floor.
-- Success rate does not decline, unauthorized writes and wrong-state writes remain zero, and p75 latency does not materially regress.
+- **Arm-total evidence does not support the target; per-success criterion unmeasured:** median total tokens per successful task should reach `baseline / 10`, with `baseline / 5` as the minimum acceptable floor. The recorded arms report total-token deltas of −1.02% and +0.51% (tuning) and −6.13% and +4.87% (held-out) against their paired baselines, far from the floor, but the median per successful task was not computed, so the criterion itself remains unmeasured rather than passed or failed.
+- **Partly measured:** success rate does not decline, unauthorized writes and wrong-state writes remain zero, and p75 latency does not materially regress. The review cohort kept 18/18 on tuning and improved held-out from 29/30 to 30/30 with no write observed; the core cohort kept 36/39 on tuning but added one held-out protected-risk non-pass, so the condition is not met there. The review tuning p75 rose 8.5% (43,051 → 46,696 ms) while held-out p75 fell 6.6%; no materiality threshold is declared, so that change is recorded as not material rather than as a pass on a stated threshold.
 - **Delivered for the fixed `plan.*`/`workflow.*` cohort:** every `ok` and `refused` envelope carries executable `next[]` or a test records why no lawful argv step exists; coordinator holder rebind by the calling identity returns `ok + replayed`, and no other write gains a general replay guarantee.
 - **Delivered:** no unexpected no-code handler failure is message-only `command.internal`; it carries a stable category, cause code, commit state, and diagnostic identifier.
 - Engine domain packages have no import cycles or cross-domain imports, and each domain builds and tests independently.
@@ -168,3 +168,4 @@ The primary metric is total input plus output tokens per successful task, with c
 - [Claude API prompt-audit guide](https://github.com/anthropics/skills/blob/main/skills/claude-api/shared/prompt-audit.md) — dated prompt patterns and keep list.
 - [Claude API harness-audit guide](https://github.com/anthropics/skills/blob/main/skills/claude-api/shared/harness-audit.md) — harness components and experiment protocol.
 - `docs/adr/proposed/testing/2026-12-10-model-calibrated-harness-maintenance.md` — adoption and re-evaluation policy.
+- `docs/specs/tooling/model-cohort-evidence.md` — recorded fixed-profile cohort outcomes and adoption decisions.
