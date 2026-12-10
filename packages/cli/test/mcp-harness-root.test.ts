@@ -975,7 +975,9 @@ const LAUNCH_CWD_DEFAULT: Readonly<Record<string, null | { readonly args: Record
   "report": null,
   "review.seats": { args: { assignmentFile: "assignment.md" }, subject: "the assignment file" },
   "roles.validate": { args: {}, subject: "the role corpus directory" },
-  "roles.direct": { args: {}, subject: "the role corpus directory" },
+  // see packages/commands/src/families/validation.impl.ts (launchDirectoryPaths) — `--facts` answers from the compiled trigger tables and reads
+  // no path, so this member is asserted by its own test below; a corpus call still refuses.
+  "roles.direct": null,
   "schema": null,
   "skill.lint": { args: { skillDir: "skills/mstar-harness-core" }, subject: "the skill directory" },
   "store.collaboration.activate": null,
@@ -1161,6 +1163,33 @@ describe("MCP control-root admission class", () => {
         // directory is not even echoed back.
         expect([id, text.includes(fixture.launch)]).toEqual([id, false]);
       }
+    } finally {
+      process.chdir(previousCwd);
+      if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;
+      else process.env.MSTAR_HARNESS_DIR = previousHarness;
+    }
+  });
+
+  test("roles direct --facts answers on an unpinned connection while a corpus call still refuses", async () => {
+    const fixture = await launchDirectoryCheckout();
+    const previousCwd = process.cwd();
+    const previousHarness = process.env.MSTAR_HARNESS_DIR;
+    delete process.env.MSTAR_HARNESS_DIR;
+    process.chdir(fixture.launch);
+    try {
+      const facts = await callRawTool(createContextResolver(), "roles.direct", { facts: true });
+      expect(facts.isError).toBe(false);
+      const envelope = facts.structuredContent as CommandEnvelope;
+      expect(envelope.status).toBe("ok");
+
+      const refused = await callRawTool(createContextResolver(), "roles.direct", {});
+      expect(refused.isError).toBe(true);
+      const refusedEnvelope = refused.structuredContent as CommandEnvelope;
+      expect([refusedEnvelope.status, refusedEnvelope.code]).toEqual(["usage", "command.invalid-input"]);
+      const text = rawText(refused);
+      expect(text).toContain("LAUNCH directory");
+      expect(text).toContain("the role corpus directory");
+      expect(text).not.toContain(fixture.launch);
     } finally {
       process.chdir(previousCwd);
       if (previousHarness === undefined) delete process.env.MSTAR_HARNESS_DIR;

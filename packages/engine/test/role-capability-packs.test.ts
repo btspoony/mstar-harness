@@ -1216,7 +1216,7 @@ describe("runBoundedUnit", () => {
     for (const trigger of ["typo", "toString", "constructor"]) {
       const result = selectCapabilityClosure("code-reviewer", { triggers: [trigger] }, "standard");
       expect(result.ok).toBe(false);
-      if (!result.ok) expect(result.refusal.code).toBe("roles.direct.trigger.unknown");
+      if (!result.ok) expect(result.refusal.code).toBe("roles.capability.trigger.unknown");
     }
   });
 
@@ -1325,7 +1325,7 @@ describe("runBoundedUnit", () => {
       { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT },
     );
     expect(unknown.ok).toBe(false);
-    if (!unknown.ok) expect(unknown.refusal.code).toBe("roles.direct.trigger.unknown");
+    if (!unknown.ok) expect(unknown.refusal.code).toBe("roles.capability.trigger.unknown");
   });
 
   test.skipIf(CORPUS === null)("a request without a preset decision refuses instead of defaulting to standard", () => {
