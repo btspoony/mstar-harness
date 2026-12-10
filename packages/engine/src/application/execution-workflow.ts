@@ -1171,8 +1171,9 @@ function assertDeliveryCloseProof(facts: DeliveryCloseFacts): void {
   // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a distinct same-tree successor is a
   // legitimate close delta: a fully landed iteration advances its delivery history
   // without changing the tree. It is only a record, never the landing proof — the
-  // terminal close proves the landed chain on its own (ancestor tip or the
-  // target's exact-tree squash).
+  // terminal close proves the landed chain on its own: an ancestor tip, the
+  // target's exact-tree squash, or a reconciliation merge whose tip contains the
+  // target with its exact tree.
   if (resultSha === baseSha) {
     // reachability: manual — the message interpolates the submitted base/result commits; an equal-base submission has no delta to publish, so the operator skips it rather than resubmitting mstar workflow evidence
     throw new CoordinationError(

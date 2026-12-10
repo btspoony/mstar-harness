@@ -1172,7 +1172,7 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
     if (candidates.split("\n").some((line) => line.split(" ")[1] === tipTree)) return [];
     return mergeUnproven(
       `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} tip ${tip} is not on ${targetBranch} (${target}), and no non-merge commit on ${targetBranch}'s first-parent line after the fork carries the same tree, so the iteration's landed chain is unproven`,
-      `Land ${deliveryBranch} on ${targetBranch} through the provider and fetch the target into the recorded checkout (a merge/fast-forward ancestor or a squash commit with the delivery tip's exact tree proves the close), then retry; if the chain genuinely cannot land, ${stopped}.`,
+      `Land ${deliveryBranch} on ${targetBranch} through the provider and fetch the target into the recorded checkout (a merge/fast-forward ancestor, a squash commit with the delivery tip's exact tree, or a reconciliation merge that contains the target with its exact tree proves the close), then retry; if the chain genuinely cannot land, ${stopped}.`,
     );
   }
   return mergeUnproven(

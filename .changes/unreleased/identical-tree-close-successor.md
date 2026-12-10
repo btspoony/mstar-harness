@@ -1,6 +1,6 @@
 ---
 category: Fixed
-packages: root
+packages: root,engine
 ---
 
 - **Same-tree close successors are recordable.** A fully landed iteration that advances its delivery history without changing the tree can now record its close delta: `delivery_close` accepts a distinct successor commit whose tree equals its base, while the equal-base, missing-predecessor, moved-head, unattached-checkout and result-without-base refusals are unchanged. The terminal close also accepts a reconciliation merge of the current target into the delivery line — the tip contains the target and carries its exact tree while still containing the accepted predecessor — and keeps refusing an unrelated side branch that merely shares that tree. Recording a successor never completes a workflow by itself.
