@@ -624,17 +624,6 @@ export function resumeRun(input: {
   const skip = derived.units.map((unit) => unit.task);
   const unfinished = derived.gaps.map((gap) => gap.task);
   const evidence = derived.units.flatMap((unit) => (unit.review === null ? [] : [unit.review]));
-  if (derived.tasks.length === 0) {
-    return {
-      status: "unsupported",
-      reason: `${input.planFile} declares no Task headings, so no unit can be resumed`,
-      skip,
-      next: null,
-      unfinished,
-      evidence,
-      checkpointFile,
-    };
-  }
   if (read.status === "ok" && read.checkpoint.planId !== input.planId) {
     return {
       status: "blocked",
@@ -653,6 +642,17 @@ export function resumeRun(input: {
         "its side effects are unknown; inspect the unit, then settle it before resuming",
       checkpointFile,
       operation,
+    };
+  }
+  if (derived.tasks.length === 0) {
+    return {
+      status: "unsupported",
+      reason: `${input.planFile} declares no Task headings, so no unit can be resumed`,
+      skip,
+      next: null,
+      unfinished,
+      evidence,
+      checkpointFile,
     };
   }
   if (derived.gaps.length === 0) {
