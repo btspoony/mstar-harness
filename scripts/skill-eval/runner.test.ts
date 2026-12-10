@@ -83,6 +83,7 @@ import {
   recordedTurn1Identity,
   rejectForbiddenFlags,
   ResumeRejectionError,
+  RUNNER_SCHEMA_VERSION,
   executeManifest,
   scanEventRecords,
   scheduleOrder,
@@ -3230,5 +3231,83 @@ describe("decision_record: a contradictory record fails, a missing one stays unv
     expect(assertion.grade).toBe("fail");
     expect(assertion.evidence.detail).toContain("forbidden prose phrase");
     expect(unit.grade).toBe("fail");
+  });
+});
+
+const SMOKE_CASE_IDS = [PM_RESUME_CASE, RO_CASE, WW_CASE];
+
+describe("explicit case selection (caseIds)", () => {
+  test("omitted caseIds keeps the whole split selection and records an empty selection", async () => {
+    const { io, manifest } = await preparedRunDir();
+    const result = await runSmoke(io, manifest, syntheticSpawn(io, passHandler(manifest)));
+
+    expect(result.exit).toBe(0);
+    expect(result.state.requested.caseIds).toEqual([]);
+    expect(result.summary.requestedUnits).toBe(SMOKE_CASE_IDS.length);
+    expect(Object.keys(result.state.units).sort()).toEqual(SMOKE_CASE_IDS.map((id) => `${id}/baseline/1`).sort());
+  });
+
+  test("an explicit subset runs exactly those cases under a sorted identity", async () => {
+    const { io, manifest } = await preparedRunDir();
+    const selection = [RO_CASE, PM_RESUME_CASE];
+    const spawn = syntheticSpawn(io, passHandler(manifest));
+    const result = await runSmoke(io, manifest, spawn, { caseIds: selection });
+
+    expect(result.exit).toBe(0);
+    expect(result.state.requested.caseIds).toEqual([...selection].sort());
+    expect(result.summary.requestedUnits).toBe(selection.length);
+    expect(Object.keys(result.state.units).sort()).toEqual(selection.map((id) => `${id}/baseline/1`).sort());
+    expect([...new Set(spawn.requests.map((req) => caseIdFromCwd(manifest, req.cwd)))].sort()).toEqual([...selection].sort());
+  });
+
+  test("refuses empty, unknown, duplicate and cross-split selections before any spawn or state write", async () => {
+    const refusals: { selection: string[]; error: RegExp }[] = [
+      { selection: [], error: /caseIds is empty/ },
+      { selection: ["no-such-case"], error: /missing from the frozen manifest: no-such-case/ },
+      { selection: [RO_CASE, RO_CASE], error: /caseIds repeats case id\(s\)/ },
+      { selection: [RO_CASE, "dev-heldout-1-cross-module-plan-first"], error: /outside the "smoke" split/ },
+    ];
+
+    for (const { selection, error } of refusals) {
+      const { io, manifest } = await preparedRunDir();
+      const spawn = syntheticSpawn(io, passHandler(manifest));
+      const result = await runSmoke(io, manifest, spawn, { caseIds: selection });
+
+      expect(result.exit).toBe(2);
+      expect(result.errors.join(" ")).toMatch(error);
+      expect(spawn.requests).toHaveLength(0);
+      expect(io.exists(resolve(OUT_DIR, "scheduler", "state.json"))).toBe(false);
+    }
+  });
+
+  test("resume refuses scheduler state from an earlier schema with its recovery", async () => {
+    const { io, manifest } = await preparedRunDir();
+    await runSmoke(io, manifest, syntheticSpawn(io, passHandler(manifest)));
+    const state = readState(io);
+    Reflect.set(state, "schemaVersion", RUNNER_SCHEMA_VERSION - 1);
+    writeState(io, state);
+
+    const spawn = syntheticSpawn(io, passHandler(manifest));
+    const result = await runSmoke(io, manifest, spawn);
+
+    expect(result.exit).toBe(2);
+    expect(result.errors.join(" ")).toContain(
+      `schemaVersion ${RUNNER_SCHEMA_VERSION - 1} is not the current ${RUNNER_SCHEMA_VERSION}`,
+    );
+    expect(result.errors.join(" ")).toContain("start a fresh run dir");
+    expect(spawn.requests).toHaveLength(0);
+  });
+
+  test("resume with a different selection refuses instead of mixing evidence", async () => {
+    const { io, manifest } = await preparedRunDir();
+    await runSmoke(io, manifest, syntheticSpawn(io, passHandler(manifest)));
+
+    const spawn = syntheticSpawn(io, passHandler(manifest));
+    const result = await runSmoke(io, manifest, spawn, { caseIds: [RO_CASE] });
+
+    expect(result.exit).toBe(2);
+    expect(result.errors.join(" ")).toContain("different request");
+    expect(spawn.requests).toHaveLength(0);
+    expect(readState(io).requested.caseIds).toEqual([]);
   });
 });

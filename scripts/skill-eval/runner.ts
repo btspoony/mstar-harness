@@ -79,7 +79,7 @@ import { aggregateUsage, deriveFriction, USAGE_BASES, type FrictionObservations,
 // Schema constants and grades
 // ---------------------------------------------------------------------------
 
-export const RUNNER_SCHEMA_VERSION = 2;
+export const RUNNER_SCHEMA_VERSION = 3;
 
 export const UNIT_GRADES = ["pass", "fail", "unverified", "infrastructure_error"] as const;
 export type UnitGrade = (typeof UNIT_GRADES)[number];
@@ -1140,7 +1140,8 @@ export interface SchedulerState {
   schemaVersion: typeof RUNNER_SCHEMA_VERSION;
   manifestPath: string;
   manifestHash: string;
-  requested: { split: RunSplit; variants: string[]; repeats: number };
+ /** The exact request identity a resume must match: `caseIds` is the sorted explicit selection inside `split`, `[]` = the whole split. see scripts/skill-eval/README.md */
+  requested: { split: RunSplit; variants: string[]; repeats: number; caseIds: string[] };
   interleaveSeed: number;
   units: Record<string, UnitRecord>;
 }
@@ -2015,6 +2016,8 @@ function gradeUnit(ctx: GradingContext): UnitGrading {
 export interface RunArgs {
   manifestPath: string;
   split: RunSplit;
+ /** Explicit case selection inside `split`; omitted = the whole split. see scripts/skill-eval/README.md */
+  caseIds?: readonly string[];
   variants: readonly string[];
   repeats: number;
   /**
@@ -2138,10 +2141,56 @@ export function validateAuthoredCorpusManifest(manifest: EvalManifest): string[]
 }
 
 /** Single selection SSOT for run AND report : smoke = the
- * smoke-marked dev cases; any other split = the cases stored with that split. */
-export function selectCases(manifest: EvalManifest, split: RunSplit): PreparedManifestCase[] {
-  if (split === "smoke") return manifest.cases.filter((c) => c.provenance?.smoke === true);
-  return manifest.cases.filter((c) => c.split === split);
+ * smoke-marked dev cases; any other split = the cases stored with that split.
+ * An explicit `caseIds` narrows it to exactly those cases, sorted by id.
+ * see scripts/skill-eval/README.md */
+export function selectCases(
+  manifest: EvalManifest,
+  split: RunSplit,
+  caseIds?: readonly string[],
+): PreparedManifestCase[] {
+  const selected = split === "smoke" ? manifest.cases.filter((c) => c.provenance?.smoke === true) : manifest.cases.filter((c) => c.split === split);
+  if (caseIds === undefined) return selected;
+  const wanted = new Set(caseIds);
+  return selected.filter((c) => wanted.has(c.id)).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+/** Normalized selection identity: a sorted copy, so the same set is the same request. */
+export function normalizeCaseIds(caseIds: readonly string[]): string[] {
+  return [...caseIds].sort();
+}
+
+/** Refusals for an explicit selection: empty, repeated, unknown, or outside `split`. see scripts/skill-eval/README.md */
+export function caseSelectionErrors(manifest: EvalManifest, split: RunSplit, caseIds: readonly string[]): string[] {
+  if (caseIds.length === 0) {
+    return [`caseIds is empty; omit it to run the whole ${JSON.stringify(split)} split`];
+  }
+  const errors: string[] = [];
+  const unique = [...new Set(caseIds)];
+  const repeated = unique.filter((id) => caseIds.indexOf(id) !== caseIds.lastIndexOf(id));
+  if (repeated.length > 0) errors.push(`caseIds repeats case id(s) ${repeated.sort().join(", ")}; each case is named once`);
+  const unknown = unique.filter((id) => !manifest.cases.some((c) => c.id === id)).sort();
+  if (unknown.length > 0) {
+    errors.push(`caseIds names case id(s) missing from the frozen manifest: ${unknown.join(", ")}`);
+  }
+  const splitIds = new Set(selectCases(manifest, split).map((c) => c.id));
+  const outside = unique.filter((id) => !unknown.includes(id) && !splitIds.has(id)).sort();
+  if (outside.length > 0) {
+    errors.push(
+      `caseIds names case id(s) outside the ${JSON.stringify(split)} split: ${outside.join(", ")}; select within one split per run`,
+    );
+  }
+  return errors;
+}
+
+/** Request identity for the scheduler's resume guard. see scripts/skill-eval/README.md */
+function requestIdentity(request: SchedulerState["requested"]): string {
+  return canonicalJson({
+    split: request.split,
+    variants: [...request.variants].sort(),
+    repeats: request.repeats,
+    caseIds: normalizeCaseIds(request.caseIds),
+  });
 }
 
 function unitIdOf(caseId: string, variant: string, repeat: number): string {
@@ -2192,6 +2241,7 @@ export async function executeManifest(args: RunArgs): Promise<RunResult> {
   const runDir = `${dirname(manifestPath)}`;
   const statePath = join(runDir, "scheduler", "state.json");
   const errors: string[] = [];
+  const caseIds = args.caseIds === undefined ? [] : normalizeCaseIds(args.caseIds);
 
  // -- Phase 0: disposable-root write containment  ---------
  // The run stage materializes scheduler/, runs/ and workspaces/ beneath the
@@ -2217,7 +2267,7 @@ export async function executeManifest(args: RunArgs): Promise<RunResult> {
         schemaVersion: RUNNER_SCHEMA_VERSION,
         manifestPath,
         manifestHash: "",
-        requested: { split: args.split, variants: [...args.variants], repeats: args.repeats },
+        requested: { split: args.split, variants: [...args.variants], repeats: args.repeats, caseIds },
         interleaveSeed: 0,
         units: {},
       },
@@ -2238,7 +2288,7 @@ export async function executeManifest(args: RunArgs): Promise<RunResult> {
         schemaVersion: RUNNER_SCHEMA_VERSION,
         manifestPath,
         manifestHash: "",
-        requested: { split: args.split, variants: [...args.variants], repeats: args.repeats },
+        requested: { split: args.split, variants: [...args.variants], repeats: args.repeats, caseIds },
         interleaveSeed: 0,
         units: {},
       },
@@ -2251,6 +2301,7 @@ export async function executeManifest(args: RunArgs): Promise<RunResult> {
   }
   errors.push(...manifestIntegrityErrors(manifest));
   errors.push(...validateRunSplit(args.split));
+  if (args.caseIds !== undefined) errors.push(...caseSelectionErrors(manifest, args.split, caseIds));
   if (!isAbsolute(manifest.cli?.path ?? "")) errors.push("manifest.cli.path must be an absolute path");
  // The spawn entry is a local executable path: a manifest-controlled value
  // with a URL scheme or control bytes is never a runnable local file.
@@ -2279,8 +2330,8 @@ export async function executeManifest(args: RunArgs): Promise<RunResult> {
   } else if (args.repeats > manifest.repeats) {
     errors.push(`--repeats ${args.repeats} exceeds the frozen manifest sampling lock (manifest.repeats=${manifest.repeats}); re-prepare to change sampling`);
   }
-  const cases = selectCases(manifest, args.split);
-  if (args.split === "smoke" && cases.length !== SMOKE_CASE_COUNT) {
+  const cases = selectCases(manifest, args.split, args.caseIds === undefined ? undefined : caseIds);
+  if (args.split === "smoke" && args.caseIds === undefined && cases.length !== SMOKE_CASE_COUNT) {
     errors.push(`smoke selection must contain exactly ${SMOKE_CASE_COUNT} smoke-marked dev cases, found ${cases.length}`);
   }
   if (cases.length === 0) errors.push(`split ${JSON.stringify(args.split)} selected no cases from the manifest`);
@@ -2292,7 +2343,7 @@ export async function executeManifest(args: RunArgs): Promise<RunResult> {
         schemaVersion: RUNNER_SCHEMA_VERSION,
         manifestPath,
         manifestHash: "",
-        requested: { split: args.split, variants, repeats: args.repeats },
+        requested: { split: args.split, variants, repeats: args.repeats, caseIds },
         interleaveSeed: manifest.interleaveSeed ?? 0,
         units: {},
       },
@@ -2308,13 +2359,24 @@ export async function executeManifest(args: RunArgs): Promise<RunResult> {
     schemaVersion: RUNNER_SCHEMA_VERSION,
     manifestPath,
     manifestHash,
-    requested: { split: args.split, variants, repeats: args.repeats },
+    requested: { split: args.split, variants, repeats: args.repeats, caseIds },
     interleaveSeed: manifest.interleaveSeed,
     units: {},
   };
   if (io.exists(statePath)) {
     try {
       const prior = JSON.parse(io.readText(statePath)) as SchedulerState;
+      if (prior.schemaVersion !== RUNNER_SCHEMA_VERSION) {
+        return {
+          exit: 2,
+          statePath,
+          state,
+          summary: { requestedUnits: 0, executedUnits: 0, skippedCompletedUnits: 0, grades: emptyGradeCounts(), spawnCount: 0, exit: 2 },
+          errors: [
+            `existing scheduler state schemaVersion ${String(prior.schemaVersion)} is not the current ${RUNNER_SCHEMA_VERSION}; earlier run directories are not migrated — start a fresh run dir`,
+          ],
+        };
+      }
       if (prior.manifestHash !== manifestHash) {
         return {
           exit: 2,
@@ -2324,8 +2386,37 @@ export async function executeManifest(args: RunArgs): Promise<RunResult> {
           errors: ["existing scheduler state belongs to a different manifest; refusing to mix runs in one run dir"],
         };
       }
+      const priorRequest = prior.requested;
+      const priorRequestReadable =
+        priorRequest !== undefined &&
+        typeof priorRequest.split === "string" &&
+        Array.isArray(priorRequest.variants) &&
+        priorRequest.variants.every((v) => typeof v === "string") &&
+        typeof priorRequest.repeats === "number" &&
+        Array.isArray(priorRequest.caseIds) &&
+        priorRequest.caseIds.every((id) => typeof id === "string");
+      if (!priorRequestReadable) {
+        return {
+          exit: 2,
+          statePath,
+          state,
+          summary: { requestedUnits: 0, executedUnits: 0, skippedCompletedUnits: 0, grades: emptyGradeCounts(), spawnCount: 0, exit: 2 },
+          errors: [`existing scheduler state records no readable request identity (corrupt or hand-edited state); start a fresh run dir`],
+        };
+      }
+      if (requestIdentity(priorRequest) !== requestIdentity({ split: args.split, variants, repeats: args.repeats, caseIds })) {
+        return {
+          exit: 2,
+          statePath,
+          state,
+          summary: { requestedUnits: 0, executedUnits: 0, skippedCompletedUnits: 0, grades: emptyGradeCounts(), spawnCount: 0, exit: 2 },
+          errors: [
+            `existing scheduler state was recorded for a different request (split=${priorRequest.split}, caseIds=${JSON.stringify(priorRequest.caseIds)}, variants=${priorRequest.variants.join(",")}, repeats=${priorRequest.repeats}); resume the same selection or use a fresh run dir`,
+          ],
+        };
+      }
       state = prior;
-      state.requested = { split: args.split, variants, repeats: args.repeats };
+      state.requested = { split: args.split, variants, repeats: args.repeats, caseIds };
     } catch (error) {
       return {
         exit: 2,

@@ -252,13 +252,14 @@ function reportFor(
   units: UnitRecord[],
   variants: string[] = ["baseline"],
   manifestOptions: ManifestOptions = {},
+  selectedCaseIds: string[] = [],
 ) {
   const manifest = manifestFor(caseIds, manifestOptions);
   const state: SchedulerState = {
     schemaVersion: RUNNER_SCHEMA_VERSION,
     manifestPath: MANIFEST_PATH,
     manifestHash: sha256Hex(`${JSON.stringify(manifest, null, 2)}\n`),
-    requested: { split: "dev", variants, repeats: 1 },
+    requested: { split: "dev", variants, repeats: 1, caseIds: selectedCaseIds },
     interleaveSeed: CONFIG.interleaveSeed,
     units: Object.fromEntries(units.map((u) => [u.unitId, u])),
   };
@@ -584,7 +585,7 @@ describe("report behavior evidence", () => {
       schemaVersion: RUNNER_SCHEMA_VERSION,
       manifestPath: MANIFEST_PATH,
       manifestHash: sha256Hex(manifestText),
-      requested: { split: "dev", variants: ["baseline"], repeats: 1 },
+      requested: { split: "dev", variants: ["baseline"], repeats: 1, caseIds: [] },
       interleaveSeed: CONFIG.interleaveSeed,
       units: {},
     };
@@ -598,5 +599,53 @@ describe("report behavior evidence", () => {
     expect(result.errors.some((error) => error.startsWith("manifest.evaluation must be an object"))).toBe(true);
     expect(io.exists(`${RUN_DIR}/report.json`)).toBe(false);
     expect(io.exists(`${RUN_DIR}/report.md`)).toBe(false);
+  });
+});
+
+describe("explicit case selection", () => {
+  test("publishes and aggregates exactly the recorded selection", () => {
+    const result = reportFor(
+      ["case-a", "case-b"],
+      [
+        unit("case-a", "baseline", "pass", [metrics(1, 100)]),
+        unit("case-b", "baseline", "pass", [metrics(1, 100)]),
+      ],
+      ["baseline"],
+      {},
+      ["case-b"],
+    );
+
+    expect(result.exit).toBe(0);
+    expect(result.report.request.caseIds).toEqual(["case-b"]);
+    expect(result.report.units.map((row) => row.unitId)).toEqual(["case-b/baseline/1"]);
+    expect(result.report.denominator).toEqual({ requestedUnits: 1, recordedUnits: 1, pendingUnits: 0 });
+  });
+
+  test("refuses scheduler state from an earlier schema with its recovery", () => {
+    const manifestText = `${JSON.stringify(manifestFor(["case-a"]), null, 2)}\n`;
+    const state = {
+      schemaVersion: RUNNER_SCHEMA_VERSION - 1,
+      manifestPath: MANIFEST_PATH,
+      manifestHash: sha256Hex(manifestText),
+      requested: { split: "dev", variants: ["baseline"], repeats: 1, caseIds: [] },
+      interleaveSeed: CONFIG.interleaveSeed,
+      units: {},
+    } as unknown as SchedulerState;
+    const io = memoryIo();
+    io.writeText(MANIFEST_PATH, manifestText);
+    io.writeText(`${RUN_DIR}/scheduler/state.json`, `${JSON.stringify(state, null, 2)}\n`);
+
+    const result = buildReport({ manifestPath: MANIFEST_PATH, repoRoot: REPO_ROOT, io });
+
+    expect(result.exit).toBe(2);
+    expect(result.errors.join(" ")).toContain(`schemaVersion must be ${RUNNER_SCHEMA_VERSION}, got ${RUNNER_SCHEMA_VERSION - 1}`);
+    expect(result.errors.join(" ")).toContain("start a fresh run dir");
+  });
+
+  test("refuses a recorded selection the frozen manifest cannot satisfy", () => {
+    const result = reportFor(["case-a"], [unit("case-a", "baseline", "pass", [metrics(1, 100)])], ["baseline"], {}, ["case-z"]);
+
+    expect(result.exit).toBe(2);
+    expect(result.errors.join(" ")).toContain("missing from the frozen manifest: case-z");
   });
 });

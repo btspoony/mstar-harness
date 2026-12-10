@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { canonicalJson } from "./manifest.ts";
 import type { EvalReport } from "./report.ts";
 import { CHILD_USAGE_REASON } from "./metrics.ts";
-import { nodeRunnerIo, type RunnerIo, type UnitGrade } from "./runner.ts";
+import { nodeRunnerIo, RUNNER_SCHEMA_VERSION, type RunnerIo, type UnitGrade } from "./runner.ts";
 
 export type MetricDelta = Readonly<{
   baseline: number | null;
@@ -137,6 +137,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function reportShapeProblem(value: unknown): string | null {
   if (!isRecord(value)) return "top level is not an object";
   if (typeof value.schemaVersion !== "number") return "schemaVersion is not a number";
+  if (value.schemaVersion !== RUNNER_SCHEMA_VERSION) {
+    return `schemaVersion ${String(value.schemaVersion)} is not the current ${RUNNER_SCHEMA_VERSION}; earlier reports are not migrated — re-run the eval to record a current report`;
+  }
 
   const manifest = value.manifest;
   if (!isRecord(manifest)) return "manifest is not an object";
@@ -189,6 +192,9 @@ function reportShapeProblem(value: unknown): string | null {
     return "request.variants is not a string array";
   }
   if (typeof request.repeats !== "number") return "request.repeats is not a number";
+  if (!Array.isArray(request.caseIds) || request.caseIds.some((caseId) => typeof caseId !== "string")) {
+    return "request.caseIds is not a string array";
+  }
 
   if (!Array.isArray(value.units)) return "units is not an array";
   if (value.units.some((unit) => !isRecord(unit) || typeof unit.unitId !== "string")) {
@@ -292,7 +298,6 @@ function readReport(io: Pick<RunnerIo, "readText">, dir: string): EvalReport {
 
 function identityFacts(report: EvalReport): ReadonlyArray<readonly [string, unknown]> {
   return [
-    ["schemaVersion", report.schemaVersion],
     ["manifest.cli.path", report.manifest.cli.path],
     ["manifest.cli.version", report.manifest.cli.version],
     ["manifest.cli.helpHash", report.manifest.cli.helpHash],
@@ -324,6 +329,7 @@ function identityFacts(report: EvalReport): ReadonlyArray<readonly [string, unkn
     ],
     ["request.repeats", report.request.repeats],
     ["request.split", report.request.split],
+    ["request.caseIds", [...report.request.caseIds].sort()],
     ["request.variants", [...report.request.variants].sort()],
     ["requestedUnitIds", report.units.map((unit) => unit.unitId).sort()],
   ];

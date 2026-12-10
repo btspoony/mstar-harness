@@ -72,7 +72,7 @@ function reportFor(): EvalReport {
       evaluation: null,
     },
     manifestHash: "manifest-hash",
-    request: { split: "dev", variants: ["baseline", "candidate"], repeats: 1 },
+    request: { split: "dev", variants: ["baseline", "candidate"], repeats: 1, caseIds: [] },
     denominator: { requestedUnits: 4, recordedUnits: 4, pendingUnits: 0 },
     grades: { pass: 2, fail: 1, unverified: 1, infrastructure_error: 0, pending: 0 },
     usage: {
@@ -168,7 +168,6 @@ function withRecordedRepeats(report: EvalReport, repeats: number): EvalReport {
 
 describe("comparison identity", () => {
   const drifts: ReadonlyArray<{ field: string; mutate: (report: EvalReport) => void; digest?: true }> = [
-    { field: "schemaVersion", mutate: (r) => void Reflect.set(r, "schemaVersion", RUNNER_SCHEMA_VERSION + 1) },
     { field: "manifest.cli.path", mutate: (r) => void (r.manifest.cli.path = "/opt/other-cli") },
     { field: "manifest.cli.version", mutate: (r) => void (r.manifest.cli.version = "eval-cli 9.9.9") },
     { field: "manifest.cli.helpHash", digest: true, mutate: (r) => void (r.manifest.cli.helpHash = "other-help-hash") },
@@ -187,6 +186,7 @@ describe("comparison identity", () => {
     { field: "manifest.repeats", mutate: (r) => void (r.manifest.repeats = 3) },
     { field: "request.repeats", mutate: (r) => void (r.request.repeats = 3) },
     { field: "request.split", mutate: (r) => void (r.request.split = "heldout") },
+    { field: "request.caseIds", mutate: (r) => void (r.request.caseIds = ["case-a"]) },
     { field: "request.variants", mutate: (r) => void (r.request.variants = ["baseline"]) },
     { field: "requestedUnitIds", mutate: (r) => void (r.units[0]!.unitId = "case-z/baseline/1") },
   ];
@@ -199,6 +199,15 @@ describe("comparison identity", () => {
       if (!digest) expect(mismatches[0]!.baseline).not.toEqual(mismatches[0]!.candidate);
     });
   }
+
+  test("refuses a report from an earlier schema with cause and recovery", () => {
+    const baseline = { ...reportFor(), schemaVersion: RUNNER_SCHEMA_VERSION - 1 } as unknown as EvalReport;
+    expect(() => runCompare(baseline, reportFor())).toThrow(
+      new RegExp(
+        `schemaVersion ${RUNNER_SCHEMA_VERSION - 1} is not the current ${RUNNER_SCHEMA_VERSION}; earlier reports are not migrated`,
+      ),
+    );
+  });
 
   test("ignores source refs, plan and run labels", () => {
     const candidate = structuredClone(reportFor());
@@ -428,6 +437,12 @@ describe("report reading", () => {
         io: filesIo({ baseline: JSON.stringify({ schemaVersion: RUNNER_SCHEMA_VERSION }), candidate: "{}" }),
       }),
     ).toThrow(/malformed run report at .*baseline\/report\.json.*manifest/);
+  });
+
+  test("refuses a report whose request carries no case selection identity", () => {
+    const baseline = reportFor();
+    delete (baseline.request as Partial<EvalReport["request"]>).caseIds;
+    expect(() => runCompare(baseline, reportFor())).toThrow(/request\.caseIds is not a string array/);
   });
 
   test("refuses a denominator that omits pendingUnits", () => {
