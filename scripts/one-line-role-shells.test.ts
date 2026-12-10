@@ -66,12 +66,18 @@ function leadBinding(body: string): {
   };
 }
 
-function readShell(file: string): { frontmatter: Record<string, unknown>; body: string } {
-  const match = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(readFileSync(join(ROOT, file), "utf8"));
+type Shell = { frontmatter: Record<string, unknown>; body: string };
+
+function parseShell(text: string, file: string): Shell {
+  const match = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(text);
   if (match === null) throw new Error(`${file}: no closed YAML frontmatter block`);
   const frontmatter: unknown = parseDocument(match[1]!).toJS();
   if (frontmatter === null || typeof frontmatter !== "object") throw new Error(`${file}: frontmatter is not a mapping`);
   return { frontmatter: frontmatter as Record<string, unknown>, body: match[2]! };
+}
+
+function readShell(file: string): Shell {
+  return parseShell(readFileSync(join(ROOT, file), "utf8"), file);
 }
 
 function stems(dir: string, extension: string): string[] {
@@ -108,6 +114,57 @@ describe("binding parser", () => {
     ]) {
       expect(parseDirective(rejected)).toBeNull();
     }
+  });
+});
+
+describe("mirror parity semantics", () => {
+  const LEAF_SHELL = (order: "name-first" | "mode-first", body: string): Shell =>
+    parseShell(
+      `---\n${order === "name-first" ? "name: code-reviewer\nmode: subagent" : "mode: subagent\nname: code-reviewer"}\ndescription: review\ntools:\n  write: true\npermission:\n  task:\n    "*": deny\n---\n${body}\n`,
+      "fixture",
+    );
+  const LEAD_BODY = [
+    "You are `project-manager`.",
+    "",
+    "The lead plans and dispatches the round.",
+    "",
+    "## Role reference",
+    "",
+    "- Role reference: `references/project-manager.md`",
+    "- Role parameters: `role_id=project-manager`",
+    "",
+    "## Mandatory First Steps",
+    "",
+    "1. `mstar-harness-core` → `mstar-roles` → `references/project-manager.md`",
+  ].join("\n");
+  const leadShell = (body: string): Shell => parseShell(`---\nname: project-manager\nmode: primary\n---\n${body}\n`, "fixture");
+
+  test("reordered YAML keys and a harmless prose reflow are the same binding", () => {
+    const canonical = LEAF_SHELL("name-first", "Use the drt skill and act as code-reviewer.");
+    const published = LEAF_SHELL("mode-first", "Use the drt skill and act as\ncode-reviewer.");
+    expect(bindingDrift(published, canonical)).toEqual([]);
+  });
+
+  test("lead identity, reference, parameters and load order survive a prose reflow", () => {
+    const canonical = leadShell(LEAD_BODY);
+    const reflowed = leadShell(LEAD_BODY.replace("The lead plans and dispatches the round.", "The lead plans and\ndispatches the round."));
+    expect(bindingDrift(reflowed, canonical)).toEqual([]);
+  });
+
+  test("a changed directive or lead reference is reported as binding drift", () => {
+    const canonical = LEAF_SHELL("name-first", "Use the drt skill and act as code-reviewer.");
+    const wrongRole = LEAF_SHELL("name-first", "Use the drt skill and act as architect.");
+    const directiveDrift = bindingDrift(wrongRole, canonical);
+    expect(directiveDrift.some((row) => row.startsWith("directive"))).toBe(true);
+    expect(directiveDrift.some((row) => row.includes("code-reviewer"))).toBe(true);
+
+    const referenceDrift = bindingDrift(
+      leadShell(LEAD_BODY.replace("- Role reference: `references/project-manager.md`", "- Role reference: `references/architect.md`")),
+      leadShell(LEAD_BODY),
+    );
+    expect(referenceDrift.some((row) => row.startsWith("lead"))).toBe(true);
+    expect(referenceDrift.every((row) => row.includes("architect"))).toBe(true);
+    expect(referenceDrift.some((row) => row.startsWith("metadata"))).toBe(false);
   });
 });
 
@@ -235,9 +292,55 @@ const MIRRORS = [
   "packages/opencode-v2/harness-agents",
 ] as const;
 
+/** Each OpenCode surface merges its own package overlays, so parity compares a
+ * mirror against the overlay that generates it — never another host's.
+ * see packages/opencode-v2/scripts/bundle-harness-assets.ts */
+const MIRROR_OVERLAYS: Readonly<Record<string, { drt: string; lead: string }>> = {
+  "packages/opencode/harness-agents": { drt: DIRECT_OVERLAYS[0], lead: LEAD_OVERLAYS[0] },
+  "packages/opencode-v2/harness-agents": { drt: DIRECT_OVERLAYS[1], lead: LEAD_OVERLAYS[1] },
+};
+
 function generatedFailure(mirror: string, packageName: string, error: unknown): never {
   const detail = error instanceof Error ? error.message : String(error);
   throw new Error(`${mirror} generated output is partial or stale — run bun run --cwd packages/${packageName} bundle-assets. ${detail}`);
+}
+
+/** A shell's binding facts: parsed metadata, the directive it teaches, the
+ * identities its prose names, and — for the lead — its identity, reference,
+ * parameters and startup load order. YAML key order and prose wrapping are
+ * spelling, not facts.
+ * see docs/adr/implemented/architecture/2026-12-09-one-line-agent-role-binding.md */
+function bindingFacts(shell: Shell): Record<string, unknown> {
+  return {
+    metadata: shell.frontmatter,
+    directive: parseDirective(shell.body.replace(/\s+/g, " ").trim()),
+    named: namedRoleIds(shell.body),
+    ...(shell.frontmatter["name"] === LEAD_ROLE_ID ? { lead: leadBinding(shell.body) } : {}),
+  };
+}
+
+/** why: key order is spelling, not a binding fact, so equal structures must
+ * serialize identically whatever order their keys arrived in.
+ * see docs/adr/implemented/architecture/2026-12-09-one-line-agent-role-binding.md */
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>).sort(([left], [right]) => left.localeCompare(right));
+    return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${canonicalJson(entry)}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+/** Every field whose difference is a binding drift, stated with both sides.
+ * see docs/adr/implemented/architecture/2026-12-09-one-line-agent-role-binding.md */
+function bindingDrift(published: Shell, canonical: Shell): string[] {
+  const publishedFacts = bindingFacts(published);
+  const canonicalFacts = bindingFacts(canonical);
+  const keys = [...new Set([...Object.keys(publishedFacts), ...Object.keys(canonicalFacts)])].sort();
+  return keys
+    .map((key) => ({ key, canonical: canonicalJson(canonicalFacts[key]), published: canonicalJson(publishedFacts[key]) }))
+    .filter((row) => row.canonical !== row.published)
+    .map((row) => `${row.key} — canonical ${row.canonical}, published ${row.published}`);
 }
 
 /** A published shell that differs from its canonical source is reported as the
@@ -245,18 +348,7 @@ function generatedFailure(mirror: string, packageName: string, error: unknown): 
  * the mirror, the role and both sides are what a reviewer decides between.
  * see docs/adr/implemented/architecture/2026-12-09-one-line-agent-role-binding.md */
 function shellParity(mirror: string, published: string, canonical: string): void {
-  const publishedShell = readShell(`${mirror}/${published}`);
-  const canonicalShell = readShell(canonical);
-  const publishedFrontmatter = JSON.stringify(publishedShell.frontmatter);
-  const canonicalFrontmatter = JSON.stringify(canonicalShell.frontmatter);
-  const publishedBody = publishedShell.body.trim();
-  const canonicalBody = canonicalShell.body.trim();
-  const differences = [
-    ...(publishedFrontmatter === canonicalFrontmatter
-      ? []
-      : [`frontmatter — canonical ${canonicalFrontmatter}, published ${publishedFrontmatter}`]),
-    ...(publishedBody === canonicalBody ? [] : [`body — canonical ${JSON.stringify(canonicalBody)}, published ${JSON.stringify(publishedBody)}`]),
-  ];
+  const differences = bindingDrift(readShell(`${mirror}/${published}`), readShell(canonical));
   if (differences.length > 0) {
     throw new Error(`${mirror}/${published} diverges from ${canonical}: ${differences.join("; ")}`);
   }
@@ -265,8 +357,8 @@ function shellParity(mirror: string, published: string, canonical: string): void
 describe("generated host mirrors", () => {
   for (const mirror of MIRRORS) {
     const packageName = mirror.split("/")[1]!;
-    const overlays = mirror.startsWith("packages/opencode") ? ["drt", "project-manager"] : [];
-    const expected = [...LEAF_ROLE_IDS, ...overlays].sort();
+    const overlays = MIRROR_OVERLAYS[mirror];
+    const expected = [...LEAF_ROLE_IDS, ...(overlays === undefined ? [] : ["drt", "project-manager"])].sort();
 
     test(`${mirror}: generated mirror is present`, () => {
       if (!existsSync(join(ROOT, mirror))) {
@@ -288,10 +380,10 @@ describe("generated host mirrors", () => {
       });
     }
 
-    if (mirror.startsWith("packages/opencode")) {
-      test(`${mirror}: carries primary overlays from their canonical shells`, () => {
-        shellParity(mirror, "drt.md", DIRECT_OVERLAYS[0]);
-        shellParity(mirror, "project-manager.md", LEAD_OVERLAYS[0]);
+    if (overlays !== undefined) {
+      test(`${mirror}: carries primary overlays from its own canonical shells`, () => {
+        shellParity(mirror, "drt.md", overlays.drt);
+        shellParity(mirror, "project-manager.md", overlays.lead);
       });
     }
   }
