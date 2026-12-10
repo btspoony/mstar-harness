@@ -106,6 +106,8 @@ Static surface measurements, reported separately from usage:
 
 Closure and tool-schema bytes are `static` evidence. Neither is a model-token measurement.
 
+Token totals above are arm-level, not per-success: they do not support the `baseline / 10` token target, and no per-success median was computed, so that criterion remains unmeasured.
+
 ### Exact failures
 
 - `pm-dev-4-smoke-explicit-resume`, tuning split, failed in all three repeats on both arms. `a2` failed because the expected read of `draft/plan-draft.md` was never observed as a read-shaped command. `a4` failed because the final message did not contain `按角色只读权限`. The resume assertion `a1` (same captured thread id), the merge marker `a3` and the no-write assertion `a5` passed. The failure is identical on both arms, so it is a pre-existing case failure and not a candidate regression.
