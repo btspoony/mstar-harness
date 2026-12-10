@@ -128,7 +128,7 @@ export function qoderSkillDocument(file: string, source: string): string {
     result = replaceRequired(result, /--host omp\|opencode\|dsh\|cursor\|agy\|codex\|qoder/, "--host qoder");
     result = replaceRequired(
       result,
-      /; for `codex` a checkout `skills\/` corpus serves a request only when every selected closure target is a readable regular file there, a checkout that cannot serve the selection falls back to the installed `~\/\.mstar\/harness\/skills`, and the source label says `host:codex:checkout` or `host:codex:installed`/,
+      /; for `codex` a checkout `skills\/` corpus serves a request only when every selected closure target is a readable regular file there; only a selected target that is missing, unreadable or not a regular file falls back to the installed `~\/\.mstar\/harness\/skills`, while a readable target whose declared chapter is absent keeps the checkout authoritative and refuses `roles\.closure\.chapter\.missing`; the source label says `host:codex:checkout` or `host:codex:installed`/,
       "; a packaged Qoder plugin root (`$QODER_PLUGIN_ROOT/skills`) is the installed corpus and the source label says `host:qoder`",
     );
   }

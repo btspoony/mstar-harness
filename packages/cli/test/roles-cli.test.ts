@@ -588,6 +588,42 @@ describe("mstar roles direct — thin direct startup closure", () => {
     });
   });
 
+  test("an omp project install missing role files falls through to the user install", () => {
+    withTempDir("mstar-direct-omp-user-", (dir) => {
+      const dataHome = join(dir, "xdg");
+      const userSkills = join(dataHome, "omp", "plugins", "node_modules", "@mstar-harness", "omp", "skills");
+      installSkills(userSkills);
+      const project = join(dir, "project");
+      const projectSkills = join(project, ".omp", "plugins", "node_modules", "@mstar-harness", "omp", "skills");
+      mkdirSync(join(projectSkills, "mstar-roles"), { recursive: true });
+      writeFileSync(join(projectSkills, "mstar-roles", "SKILL.md"), "# partial project install\n");
+      const result = runCli(["roles", "direct", "--role", "code-reviewer", "--host", "omp"], {
+        cwd: project,
+        env: { HOME: join(dir, "home"), XDG_DATA_HOME: dataHome },
+      });
+      const data = cliEnvelope(result, "ok", "roles.direct.ok").data as { corpus: { rolesDir: string } };
+      expect(realpathSync(data.corpus.rolesDir)).toBe(join(realpathSync(userSkills), "mstar-roles"));
+    });
+  });
+
+  test("a hub-only checkout never serves a hostless request when an install is complete", () => {
+    withTempDir("mstar-direct-nohost-partial-", (dir) => {
+      const home = join(dir, "home");
+      const installed = join(home, ".cursor", "plugins", "local", "morning-star-harness", "skills");
+      installSkills(installed);
+      const project = join(dir, "project");
+      mkdirSync(join(project, "skills", "mstar-roles"), { recursive: true });
+      writeFileSync(join(project, "skills", "mstar-roles", "SKILL.md"), "# partial checkout\n");
+      const result = runCli(["roles", "direct", "--role", "code-reviewer"], {
+        cwd: project,
+        env: { HOME: home },
+      });
+      const data = cliEnvelope(result, "ok", "roles.direct.ok").data as { corpus: { rolesDir: string; source: string } };
+      expect(realpathSync(data.corpus.rolesDir)).toBe(join(realpathSync(installed), "mstar-roles"));
+      expect(data.corpus.source).toBe("checkout");
+    });
+  });
+
   test("an OpenCode project install resolves its harness-skills mirror", () => {
     withTempDir("mstar-direct-opencode-", (dir) => {
       const project = join(dir, "project");

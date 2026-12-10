@@ -7,7 +7,7 @@ import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveKnowledgeDir,
 import type { GateResult } from "@mstar-harness/engine/kernel";
 import { assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, classifySkillLint, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, collectLegacyArchiveReferenceTexts, mergeLegacyArchiveReferences, lintSpecsDoc, lintSpecsTree, lintStrategySections, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateCapabilityAsset, validateCapabilityDeclarations, validateRoleMapping, validateSchemaYaml, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
 import type { AdrLintFailure, MarkdownLinkDiagnostic, LintProfile } from "@mstar-harness/engine/lint";
-import { CAPABILITY_TRIGGER_FACTS, DIRECT_REQUEST_KINDS, DIRECT_STARTUP_EXCLUSIONS, ROLE_CAPABILITY_DECLARATIONS, resolveAssignmentDispatch, resolveAssignmentPreset, resolveDirectRequest, runBoundedUnit, selectCapabilityClosure, selectedTargetsResolve } from "@mstar-harness/engine/lint";
+import { CAPABILITY_TRIGGER_FACTS, DIRECT_REQUEST_KINDS, DIRECT_STARTUP_EXCLUSIONS, ROLE_CAPABILITY_DECLARATIONS, ROLE_MAPPING, resolveAssignmentDispatch, resolveAssignmentPreset, resolveDirectRequest, runBoundedUnit, selectCapabilityClosure, selectedTargetsResolve } from "@mstar-harness/engine/lint";
 import type { AssignmentDispatch } from "@mstar-harness/engine/lint";
 import type { DirectMode, PresetDecision, UnitIntent } from "@mstar-harness/engine/lint";
 import { validateFindingDoc, validateQcReport } from "@mstar-harness/engine/review-qc";
@@ -144,12 +144,27 @@ function activeGraphLifecycleBranches(graph: ExecutionState): ActiveLifecycleBra
  */
 function absolute(cwd: string, input: string): string { return resolveCliPath(input, cwd); }
 
-/** A corpus candidate: the hub marker that tells a role corpus from an ordinary
- * `skills/` directory. Whether it can serve a request is decided by the
- * selected-closure preflight, so a partial checkout is a candidate that loses
+/** Every file the role loader opens: the hub, each canonical role reference and
+ * the capability declaration asset. Only a corpus holding them can serve a
+ * named or hostless request, so a partial checkout never qualifies here.
+ * see packages/engine/src/domains/lint/role-capability-packs.ts (validateClosure) */
+const CORPUS_FILES = [
+  ...new Set(ROLE_MAPPING.map((row) => row.reference)),
+  path.join("references", "capability-declarations.json"),
+].sort();
+
+function corpusAt(root: string): { rolesDir: string; skillsRoot: string } | undefined {
+  const rolesDir = path.join(root, "mstar-roles");
+  return existsSync(path.join(rolesDir, "SKILL.md")) && CORPUS_FILES.every((file) => existsSync(path.join(rolesDir, file)))
+    ? { rolesDir, skillsRoot: root }
+    : undefined;
+}
+
+/** Codex's candidate marker: its checkout is qualified by the selected closure
+ * instead of the whole corpus, so a partial checkout is a candidate that loses
  * to a healthy install instead of hiding it.
  * see packages/engine/src/domains/lint/role-capability-packs.ts (selectedTargetsResolve) */
-function corpusAt(root: string): { rolesDir: string; skillsRoot: string } | undefined {
+function corpusMarkerAt(root: string): { rolesDir: string; skillsRoot: string } | undefined {
   const rolesDir = path.join(root, "mstar-roles");
   return existsSync(path.join(rolesDir, "SKILL.md")) ? { rolesDir, skillsRoot: root } : undefined;
 }
@@ -171,7 +186,7 @@ type ResolvedCorpus = { rolesDir: string; skillsRoot: string; source?: "checkout
  * the selected closure, never a second probe of the checkout.
  * see packages/engine/src/domains/lint/role-capability-packs.ts (selectedTargetsResolve) */
 function codexInstalledCorpus(): ResolvedCorpus | undefined {
-  const installed = corpusAt(path.join(homedir(), ".mstar/harness/skills"));
+  const installed = corpusMarkerAt(path.join(homedir(), ".mstar/harness/skills"));
   return installed === undefined ? undefined : { ...installed, source: "installed" };
 }
 
@@ -211,7 +226,7 @@ function installedCorpusRoot(host: string, cwd: string): ResolvedCorpus | undefi
     case "agy":
       return corpusAt(path.join(home, ".gemini/config/plugins/morning-star-harness/skills"));
     case "codex": {
-      const checkout = corpusAt(path.join(cwd, "skills"));
+      const checkout = corpusMarkerAt(path.join(cwd, "skills"));
       if (checkout !== undefined) return { ...checkout, source: "checkout" };
       return codexInstalledCorpus();
     }
