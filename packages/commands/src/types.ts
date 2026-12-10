@@ -77,7 +77,7 @@ export interface CommandEffects {
     stdin?: string;
     stdinMode?: "inherit" | "ignore";
     signal: AbortSignal;
-  }): Promise<{ exitCode: number | null; signal: string | null; stdout: string; stderr: string }>;
+  }): Promise<{ exitCode: number | null; signal: string | null; stdout: string; stderr: string; timeout?: { observed: string } }>;
   startDashboard(request: { harnessDir: string; port: number; projectId?: string }): Promise<{ url: string; close(): Promise<void> }>;
   openBrowser(url: string): Promise<void>;
   writeStderr?(message: string): void;

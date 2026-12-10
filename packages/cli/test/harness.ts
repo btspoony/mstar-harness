@@ -15,16 +15,18 @@ import { join, resolve } from "node:path";
  * (never from the invoking process's cwd). */
 export const CLI_ROOT: string = resolve(import.meta.dir, "..");
 
-/** Every channel an invoking shell can use to hand this process a leaf seat or
- * an execution identity. A suite that asserts the ABSENCE of one must clear
- * these first: a real leaf shell exports a marker, and a negative control that
- * merely omits it would inherit the shell's value instead of testing nothing. */
+/** Every channel an invoking shell can use to hand this process a leaf seat, a
+ * run origin or an execution identity. A suite that asserts the ABSENCE of one
+ * must clear these first: a real leaf shell exports a marker, and a negative
+ * control that merely omits it would inherit the shell's value instead of
+ * testing nothing. */
 export const IDENTITY_CHANNELS = [
   "DSH_MSTAR_LEAF_SEAT",
   "MSTAR_LEAF_SEAT",
   "DSH_SESSION_ID",
   "MSTAR_HOST_SESSION_ID",
   "MSTAR_EXECUTION_IDENTITY",
+  "MSTAR_RUN_ORIGIN",
 ] as const;
 
 const ambientIdentity = new Map(IDENTITY_CHANNELS.map((key) => [key, process.env[key]]));

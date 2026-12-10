@@ -640,6 +640,83 @@ describe("mstar sdd exec — bound argv launcher (spec A3)", () => {
     }
   });
 
+  test("an inherited run origin is reused, and the supervisor's unsupported stop facts are disclosed", async () => {
+    const root = tmpRoot("mstar-sdd-exec-inherited-origin-");
+    try {
+      const f = await executionFixture(root);
+      const accessor = resolve(import.meta.dir, "../../engine/src/domains/workflow/run-outcome.ts");
+      const record = join(root, "inherited-run-origin.json");
+      const childScript = join(root, "inherited-run-origin-child.mjs");
+      writeFileSync(
+        childScript,
+        `import { readRunOrigin } from ${JSON.stringify(accessor)};\n` +
+          "import { writeFileSync } from 'node:fs';\n" +
+          `writeFileSync(${JSON.stringify(record)}, JSON.stringify(readRunOrigin(process.env)));\n`,
+      );
+      const inherited = { runId: "run-lead-7", startedAt: "2026-12-10T00:00:00.000Z" };
+      const result = runCli(["sdd", "exec", "--context", f.ctxFile, "--", process.execPath, childScript], {
+        cwd: f.control,
+        env: { MSTAR_RUN_ORIGIN: JSON.stringify(inherited) },
+      });
+      expect(result.exitCode).toBe(0);
+      expect(JSON.parse(readFileSync(record, "utf8"))).toEqual(inherited);
+      expect(envelopeOf(result).data).toMatchObject({
+        run: {
+          context: inherited,
+          outcome: { status: "completed" },
+          supervision: { supported: false, reason: expect.stringContaining("no cap or wall-clock timeout") },
+        },
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a nested sdd exec launch derives from the same origin as its launcher", async () => {
+    const root = tmpRoot("mstar-sdd-exec-nested-origin-");
+    try {
+      const f = await executionFixture(root);
+      const record = join(root, "nested-run-origin.json");
+      const childScript = join(root, "nested-run-origin-child.mjs");
+      writeFileSync(
+        childScript,
+        "import { execFileSync } from 'node:child_process';\n" +
+          "import { writeFileSync } from 'node:fs';\n" +
+          `const nested = execFileSync(process.execPath, ["run", ${JSON.stringify(CLI_ENTRY)}, "sdd", "exec", "--context", ${JSON.stringify(f.ctxFile)}, "--", process.execPath, "-e", "process.exit(0)"], { cwd: ${JSON.stringify(f.control)}, env: process.env, encoding: "utf8" });\n` +
+          `writeFileSync(${JSON.stringify(record)}, JSON.stringify({ own: JSON.parse(process.env.MSTAR_RUN_ORIGIN), nested: JSON.parse(nested).data.run.context }));\n`,
+      );
+      const result = runCli(["sdd", "exec", "--context", f.ctxFile, "--", process.execPath, childScript], { cwd: f.control });
+      expect(result.exitCode).toBe(0);
+      const nested = JSON.parse(readFileSync(record, "utf8")) as { own: { runId: string; startedAt: string }; nested: { runId: string; startedAt: string } };
+      expect(nested.nested).toMatchObject(nested.own);
+      expect(envelopeOf(result).data).toMatchObject({ run: { context: nested.own } });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a child's own SIGTERM or SIGSEGV is an interrupted run, never a timeout", async () => {
+    const root = tmpRoot("mstar-sdd-exec-signal-");
+    try {
+      const f = await executionFixture(root);
+      for (const [signal, exitCode] of [["SIGTERM", 128 + 15], ["SIGSEGV", 128 + 11]] as const) {
+        const result = runCli(["sdd", "exec", "--context", f.ctxFile, "--", process.execPath, "-e", `process.kill(process.pid, "${signal}")`], { cwd: f.control });
+        expect(result.exitCode).toBe(exitCode);
+        const envelope = JSON.parse(result.stdout) as { status: string; details?: Record<string, unknown> };
+        expect(envelope.status).toBe("error");
+        expect(envelope.details).toMatchObject({
+          signal,
+          run: {
+            outcome: { status: "interrupted", limits: [] },
+            supervision: { supported: false },
+          },
+        });
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("context failure exits 1 and launches no child", async () => {
     const root = tmpRoot("mstar-sdd-exec-gate-");
     try {

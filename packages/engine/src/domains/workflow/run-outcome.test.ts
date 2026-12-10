@@ -166,10 +166,27 @@ describe("classifyRunOutcome", () => {
     ]).status).toBe("quality_failure");
   });
 
+  test("a termination signal is an interruption, never a timeout", () => {
+    const interrupted = classifyRunOutcome([{ kind: "interrupted", observed: "SIGSEGV terminated the child" }]);
+    expect(interrupted.status).toBe("interrupted");
+    expect(interrupted.limits).toEqual([]);
+    expect(interrupted.observations).toEqual([{ kind: "interrupted", observed: "SIGSEGV terminated the child" }]);
+    expect(isVerifiedPass(interrupted)).toBe(false);
+    expect(classifyRunOutcome([
+      { kind: "interrupted", observed: "SIGTERM from the caller" },
+      { kind: "verified", evidence: "the partial report was posted" },
+    ]).status).toBe("interrupted");
+    expect(classifyRunOutcome([
+      { kind: "interrupted", observed: "SIGKILL terminated the child" },
+      { kind: "timeout", observed: "the supervisor's wall clock ended the child" },
+    ]).status).toBe("timed_out");
+  });
+
   test("an unknown limit, a missing observation or no observation at all refuses instead of recording an ownerless run", () => {
     expect(() => classifyRunOutcome([{ kind: "cap", limitId: "made-up" as RunLimitId, observed: "5 things" }])).toThrow(/unknown limit/);
     expect(() => classifyRunOutcome([{ kind: "cap", limitId: "review-seat-expansion", observed: "  " }])).toThrow(/needs the observed stop/);
     expect(() => classifyRunOutcome([{ kind: "quality", observed: " " }])).toThrow(/needs the observation that failed/);
+    expect(() => classifyRunOutcome([{ kind: "interrupted", observed: " " }])).toThrow(/needs the signal or cancellation/);
     expect(() => classifyRunOutcome([{ kind: "verified", evidence: " " }])).toThrow(/needs the evidence/);
     expect(() => classifyRunOutcome([])).toThrow(/no observed fact/);
   });

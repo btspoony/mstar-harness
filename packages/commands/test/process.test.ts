@@ -652,6 +652,43 @@ function setupRepo() {
   return { ctx: { ...ctx, cwd: repo }, repo, commit };
 }
 
+/** One admitted SDD execution fixture: a RUNNING plan workflow, its feature worktree, and the context file `sdd exec` reads.
+ * see packages/commands/src/families/process.ts (sdd.exec) */
+async function sddExecFixture() {
+  const control = context();
+  git(["init", "-q", "-b", "main"], control.cwd);
+  git(["config", "user.name", "Process Test"], control.cwd);
+  git(["config", "user.email", "process@example.invalid"], control.cwd);
+  mkdirSync(path.join(control.cwd, ".mstar", "plans"), { recursive: true });
+  // see packages/commands/src/families/process.ts (sdd.exec) — it reads the ACTIVE execution store at the
+  // control root and requires a registered RUNNING plan workflow row for the addressed plan.
+  const controlHarness = path.join(control.cwd, ".mstar");
+  const controlStore: StoreContext = { harnessDir: controlHarness };
+  (await initializeStore(controlStore)).close();
+  const smokeExecution = executionContextFor(controlStore, { source: "local", sessionId: "coordinator-smoke", role: "coordinator", workflowId: "wf-smoke" });
+  await createExecutionWorkflow(smokeExecution, {
+    entry: { id: "wf-smoke", type: "plan", started_at: "2026-09-27T00:00:00.000Z", dir: "workflows/wf-smoke" } as never,
+    snapshot: {
+      schema_version: 1, id: "wf-smoke", type: "plan", status: "running",
+      started_at: "2026-09-27T00:00:00.000Z", updated_at: "2026-09-27T00:00:00.000Z",
+      branch: { base: "main", source: "feature/smoke", target: "main" },
+      plans: [{ id: "smoke", title: "Smoke", file: "plans/smoke.md", status: "InProgress", metadata: { worktree_path: path.join(control.cwd, "feature"), working_branch: "feature/smoke" } }],
+    } as never,
+    expected: (await readExecutionState(controlStore)).token,
+    operationId: "create-wf-smoke-sdd",
+  });
+  const planFile = path.join(control.cwd, ".mstar", "plans", "smoke.md");
+  writeFileSync(planFile, "# Smoke\n");
+  writeFileSync(path.join(control.cwd, "tracked.txt"), "base\n");
+  git(["add", "-A"], control.cwd);
+  git(["commit", "-q", "-m", "base"], control.cwd);
+  const featureCwd = path.join(control.cwd, "feature");
+  git(["worktree", "add", "-q", "-b", "feature/smoke", featureCwd], control.cwd);
+  const contextPath = path.join(control.cwd, "sdd-context.json");
+  writeFileSync(contextPath, JSON.stringify({ planId: "smoke", controlHarnessRoot: controlHarness, featureCwd, workingBranch: "feature/smoke", planFile, sddDir: path.join(control.cwd, ".mstar", "sdd", "smoke") }));
+  return { control, featureCwd, contextPath };
+}
+
 describe("process command family", () => {
   test("engine refusal mapper preserves the engine message and adds help routing", () => {
     const error = Object.assign(new Error("engine refused process operation"), { code: "execution.consumer-not-ready" });
@@ -725,37 +762,7 @@ describe("process command family", () => {
   });
 
   test("sdd exec preserves an unknown effect outcome as an error", async () => {
-    const control = context();
-    git(["init", "-q", "-b", "main"], control.cwd);
-    git(["config", "user.name", "Process Test"], control.cwd);
-    git(["config", "user.email", "process@example.invalid"], control.cwd);
-    mkdirSync(path.join(control.cwd, ".mstar", "plans"), { recursive: true });
-    // Issue #428: sdd exec reads the ACTIVE execution store at the control root
-    // and requires a registered RUNNING plan workflow row for the addressed plan.
-    const controlHarness = path.join(control.cwd, ".mstar");
-    const controlStore: StoreContext = { harnessDir: controlHarness };
-    (await initializeStore(controlStore)).close();
-    const smokeExecution = executionContextFor(controlStore, { source: "local", sessionId: "coordinator-smoke", role: "coordinator", workflowId: "wf-smoke" });
-    await createExecutionWorkflow(smokeExecution, {
-      entry: { id: "wf-smoke", type: "plan", started_at: "2026-09-27T00:00:00.000Z", dir: "workflows/wf-smoke" } as never,
-      snapshot: {
-        schema_version: 1, id: "wf-smoke", type: "plan", status: "running",
-        started_at: "2026-09-27T00:00:00.000Z", updated_at: "2026-09-27T00:00:00.000Z",
-        branch: { base: "main", source: "feature/smoke", target: "main" },
-        plans: [{ id: "smoke", title: "Smoke", file: "plans/smoke.md", status: "InProgress", metadata: { worktree_path: path.join(control.cwd, "feature"), working_branch: "feature/smoke" } }],
-      } as never,
-      expected: (await readExecutionState(controlStore)).token,
-      operationId: "create-wf-smoke-sdd",
-    });
-    const planFile = path.join(control.cwd, ".mstar", "plans", "smoke.md");
-    writeFileSync(planFile, "# Smoke\n");
-    writeFileSync(path.join(control.cwd, "tracked.txt"), "base\n");
-    git(["add", "-A"], control.cwd);
-    git(["commit", "-q", "-m", "base"], control.cwd);
-    const featureCwd = path.join(control.cwd, "feature");
-    git(["worktree", "add", "-q", "-b", "feature/smoke", featureCwd], control.cwd);
-    const contextPath = path.join(control.cwd, "sdd-context.json");
-    writeFileSync(contextPath, JSON.stringify({ planId: "smoke", controlHarnessRoot: path.join(control.cwd, ".mstar"), featureCwd, workingBranch: "feature/smoke", planFile, sddDir: path.join(control.cwd, ".mstar", "sdd", "smoke") }));
+    const { control, featureCwd, contextPath } = await sddExecFixture();
     control.effects.spawn = async () => ({ exitCode: null, signal: null, stdout: "partial", stderr: "status unavailable" });
     const result = await definition("sdd.exec").execute(
       { context: contextPath, argv: [process.execPath, "-e", "process.exit(0)"] },
@@ -768,6 +775,89 @@ describe("process command family", () => {
       details: { stdout: "partial", stderr: "status unavailable", signal: null },
     });
   });
+
+  test("sdd exec mints one origin, and a sibling or nested launch inherits it", async () => {
+    const { control, featureCwd, contextPath } = await sddExecFixture();
+    const environments: Record<string, string>[] = [];
+    control.effects.spawn = async (request) => {
+      environments.push({ ...request.env });
+      return { exitCode: 0, signal: null, stdout: "", stderr: "" };
+    };
+    const launch = () => definition("sdd.exec").execute({ context: contextPath, argv: [process.execPath, "-e", "process.exit(0)"] }, { ...control, cwd: featureCwd });
+    const childOrigin = (index: number) => JSON.parse(environments[index]!.MSTAR_RUN_ORIGIN!) as { runId: string; startedAt: string };
+    const prior = process.env.MSTAR_RUN_ORIGIN;
+    try {
+      delete process.env.MSTAR_RUN_ORIGIN;
+      const first = await launch();
+      const origin = childOrigin(0);
+      expect(origin.runId).toBeTruthy();
+      expect(first).toMatchObject({ data: { run: { context: origin } } });
+      expect(await launch()).not.toMatchObject({ data: { run: { context: { runId: origin.runId } } } });
+
+      process.env.MSTAR_RUN_ORIGIN = JSON.stringify(origin);
+      expect(await launch()).toMatchObject({ data: { run: { context: origin } } });
+      expect(childOrigin(2)).toEqual(origin);
+
+      process.env.MSTAR_RUN_ORIGIN = environments[2]!.MSTAR_RUN_ORIGIN!;
+      expect(await launch()).toMatchObject({ data: { run: { context: origin } } });
+    } finally {
+      if (prior === undefined) delete process.env.MSTAR_RUN_ORIGIN;
+      else process.env.MSTAR_RUN_ORIGIN = prior;
+    }
+  });
+
+  test("sdd exec refuses a corrupted inherited origin instead of minting a second one", async () => {
+    const { control, featureCwd, contextPath } = await sddExecFixture();
+    const prior = process.env.MSTAR_RUN_ORIGIN;
+    process.env.MSTAR_RUN_ORIGIN = "{ not json";
+    try {
+      const result = await definition("sdd.exec").execute({ context: contextPath, argv: [process.execPath, "-e", "process.exit(0)"] }, { ...control, cwd: featureCwd });
+      expect(result).toMatchObject({ status: "error", code: "sdd.exec.refused", exitCode: 1 });
+      expect(result.message).toContain("unset MSTAR_RUN_ORIGIN");
+    } finally {
+      if (prior === undefined) delete process.env.MSTAR_RUN_ORIGIN;
+      else process.env.MSTAR_RUN_ORIGIN = prior;
+    }
+  });
+
+  test("sdd exec classifies an explicit supervisor timeout and keeps a signal an interruption", async () => {
+    const { control, featureCwd, contextPath } = await sddExecFixture();
+    const launch = () => definition("sdd.exec").execute({ context: contextPath, argv: [process.execPath, "-e", "process.exit(0)"] }, { ...control, cwd: featureCwd });
+    const prior = process.env.MSTAR_RUN_ORIGIN;
+    process.env.MSTAR_RUN_ORIGIN = JSON.stringify({ runId: "run-stop-facts", startedAt: "2026-12-10T00:00:00.000Z" });
+    try {
+      const timedOutFact = { observed: "the wall clock ended the child after 600000 ms" };
+      control.effects.spawn = async () => ({ exitCode: 137, signal: "SIGKILL", stdout: "", stderr: "", timeout: timedOutFact });
+      expect(await launch()).toMatchObject({
+        status: "error",
+        exitCode: 137,
+        details: {
+          signal: "SIGKILL",
+          run: {
+            supervision: { supported: true, timeout: timedOutFact },
+            outcome: { status: "timed_out", limits: [{ id: "host-process-timeout", observed: timedOutFact.observed }] },
+          },
+        },
+      });
+
+      control.effects.spawn = async () => ({ exitCode: 139, signal: "SIGSEGV", stdout: "", stderr: "" });
+      expect(await launch()).toMatchObject({
+        status: "error",
+        exitCode: 139,
+        details: {
+          signal: "SIGSEGV",
+          run: {
+            outcome: { status: "interrupted", limits: [], observations: [{ kind: "interrupted", observed: "SIGSEGV terminated the child" }] },
+            supervision: { supported: false, reason: expect.stringContaining("never as a timeout") },
+          },
+        },
+      });
+    } finally {
+      if (prior === undefined) delete process.env.MSTAR_RUN_ORIGIN;
+      else process.env.MSTAR_RUN_ORIGIN = prior;
+    }
+  });
+
   test("cleanup defaults to a guarded read-only dry-run", async () => {
     const { ctx, worktree } = await cleanupFixture();
     const result = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", harness: path.join(ctx.cwd, ".mstar") }, ctx);

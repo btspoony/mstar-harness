@@ -238,28 +238,32 @@ export function readRunOrigin(env: Readonly<Record<string, string | undefined>>)
 }
 
 /**
- * How a run ended. `timed_out`, `capped` and `quality_failure` are stops;
- * `verified` is the only pass, and `completed` is a process that ended without
- * verification. When one run observes several facts, the first status present
- * in `timed_out` > `capped` > `quality_failure` > `verified` > `completed`
- * wins, so a stop can never be reported as a pass.
+ * How a run ended. `timed_out`, `capped` and `quality_failure` are stops,
+ * `interrupted` is a process the caller or a signal ended, `verified` is the
+ * only pass, and `completed` is a process that ended without verification.
+ * When one run observes several facts, the first status present in
+ * `timed_out` > `capped` > `quality_failure` > `interrupted` > `verified` >
+ * `completed` wins, so a stop or an interruption can never be reported as a
+ * pass.
  */
-export type RunOutcomeStatus = "timed_out" | "capped" | "quality_failure" | "verified" | "completed";
+export type RunOutcomeStatus = "timed_out" | "capped" | "quality_failure" | "interrupted" | "verified" | "completed";
 
 /**
  * One fact the caller observed about how the run ended. Facts compete: a
  * process can finish while a cap, a timeout or a failed check was also seen,
  * so every fact is kept and the status resolves by precedence. `completed`
- * says only that the process ended; `verified` carries the evidence that says
- * the run passed.
- * see docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4
+ * says only that the process ended; `interrupted` is the signal or
+ * cancellation that ended it, never a timeout the supervisor did not report;
+ * `verified` carries the evidence that says the run passed.
+ * see docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md § 4
  */
 export type RunObservation =
   | { kind: "completed" }
   | { kind: "verified"; evidence: string }
   | { kind: "timeout"; observed: string; limitId?: RunLimitId }
   | { kind: "cap"; limitId: RunLimitId; observed: string }
-  | { kind: "quality"; observed: string };
+  | { kind: "quality"; observed: string }
+  | { kind: "interrupted"; observed: string };
 
 /** An enforced limit that ended the run, with the facts the observer recorded. */
 export type RunLimitRecord = RunLimit & { observed: string };
@@ -270,6 +274,17 @@ export type RunOutcome = {
   limits: readonly RunLimitRecord[];
   observations: readonly RunObservation[];
 };
+
+/**
+ * What the host's process supervisor could report about the stop it enforced.
+ * `supported: false` is a disclosure, never a silent gap: the supervisor
+ * reports no cap or wall-clock timeout, so a termination signal stays the
+ * observed signal and is never inferred to be a timeout.
+ * see skills/mstar-harness-core/references/execution-contract.md
+ */
+export type RunSupervision =
+  | { supported: true; timeout: { observed: string } }
+  | { supported: false; reason: string };
 
 /**
  * A declared amount of run capacity, paired with whether the Assignment
@@ -291,11 +306,12 @@ function limitRecord(limitId: RunLimitId, observed: string): RunLimitRecord {
 }
 
 // see docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4 \u2014 the status competing observations resolve to: a stop outranks a pass, and only evidence outranks bare completion.
-const PRECEDENCE = ["timed_out", "capped", "quality_failure", "verified", "completed"] as const satisfies readonly RunOutcomeStatus[];
+const PRECEDENCE = ["timed_out", "capped", "quality_failure", "interrupted", "verified", "completed"] as const satisfies readonly RunOutcomeStatus[];
 const STATUS_BY_KIND: Record<RunObservation["kind"], RunOutcomeStatus> = {
   timeout: "timed_out",
   cap: "capped",
   quality: "quality_failure",
+  interrupted: "interrupted",
   verified: "verified",
   completed: "completed",
 };
@@ -317,6 +333,8 @@ export function classifyRunOutcome(observations: readonly RunObservation[]): Run
     else if (observation.kind === "timeout") limits.push(limitRecord(observation.limitId ?? "host-process-timeout", observation.observed));
     else if (observation.kind === "quality" && observation.observed.trim() === "") {
       throw new TypeError('run outcome: a quality failure needs the observation that failed (for example "the lint gate exited 1") \u2014 report what the check measured');
+    } else if (observation.kind === "interrupted" && observation.observed.trim() === "") {
+      throw new TypeError('run outcome: an interrupted run needs the signal or cancellation that ended it (for example "SIGTERM terminated the child") \u2014 report what was observed');
     } else if (observation.kind === "verified" && observation.evidence.trim() === "") {
       throw new TypeError("run outcome: a verified pass needs the evidence that says so \u2014 a completed process alone is not a verified pass");
     }
@@ -328,9 +346,9 @@ export function classifyRunOutcome(observations: readonly RunObservation[]): Run
 
 /**
  * Only a run whose verification evidence says it passed is a verified pass:
- * a process that merely ended is not one, and neither is a capped, timed-out
- * or quality-failed run that also completed.
- * see docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4
+ * a process that merely ended is not one, and neither is a capped, timed-out,
+ * interrupted or quality-failed run that also completed.
+ * see docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md § 4
  */
 export function isVerifiedPass(outcome: RunOutcome): boolean {
   return outcome.status === "verified";
