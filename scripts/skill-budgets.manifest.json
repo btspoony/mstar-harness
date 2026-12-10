@@ -155,5 +155,9 @@
   { "file": "skills/mstar-wish/SKILL.md", "maxLines": 49 },
   { "file": "skills/mstar-wish/references/command-entries/amazing-wish.md", "maxLines": 10 },
   { "file": "skills/mstar-wish/references/wish-prompt.md", "maxLines": 40 },
+  { "file": "skills/orche/SKILL.md", "maxLines": 60 },
+  { "file": "skills/orche/references/dsh.md", "maxLines": 30 },
+  { "file": "skills/orche/references/herdr-core.md", "maxLines": 30 },
+  { "file": "skills/orche/references/omp.md", "maxLines": 30 },
   { "file": "skills/pm/SKILL.md", "maxLines": 50 }
 ]

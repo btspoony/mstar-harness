@@ -1,6 +1,6 @@
 # Command reference
 
-The slash commands this repository ships live in [`commands/`](../commands). This page indexes all eleven: the work mode and view each one runs, what it does, the argument form it accepts, which sibling to reach for, and the skill that owns its semantics.
+The slash commands this repository ships live in [`commands/`](../commands). This page indexes all twelve: the work mode and view each one runs, what it does, the argument form it accepts, which sibling to reach for, and the skill that owns its semantics.
 
 Two boundaries hold across the page. Every command is a **user entry point** — none of them is a subagent target, and a leaf executor that receives one refuses it on role grounds. And this page is a **router, not a second protocol home**: the mode contract is **`mstar-harness-core`** → `references/entry-contract.md`, every behavioural rule stays with its owning skill, while the `mstar-harness` binary reference — the `plan` verbs, flags and exit codes — stays with the **`mstar-use-cli`** skill, and install / `init` / `doctor` with [`INSTALL.md`](../INSTALL.md).
 
@@ -9,11 +9,11 @@ Two boundaries hold across the page. Every command is a **user entry point** —
 Every entry declares one of two modes (`mstar-harness-core` → `references/entry-contract.md` is the SSOT):
 
 - **`lead`** — `project-manager` owns orchestration: the state machine, QC, PM Acceptance, the delivery chain and Done. The three `/iteration-*` commands are the lead command entries; the `pm` skill entry is the plain single-plan/hotfix route.
-- **`direct`** — no orchestrator: one View completes one bounded unit and stops. `read-only` writes no tracked file and no store row, so the report is the deliverable; `writable` writes tracked files inside the declared scope only, publishing an AC list before the first edit and an `AC | Evidence | Result` table at the end; `verification` runs only explicitly authorized environment checks and delivers their evidence report.
+- **`direct`** — no orchestrator: one View completes one bounded unit and stops. `read-only` writes no tracked file and no store row, so the report is the deliverable; `writable` writes tracked files inside the declared scope only, publishing an AC list before the first edit and an `AC | Evidence | Result` table at the end; `verification` runs only explicitly authorized environment checks and delivers their evidence report; `coordination` relays one bounded message with no View, tracked write or lifecycle row and delivers a communication report.
 
 A direct command never becomes a coordinator and dispatches no second role seat beyond a read-only `scout` / `explore` fan-out under an explicit delegation grant. When a request needs multi-plan or iteration work, the delivery chain, merge authorization or independent multi-seat review, the direct entry stops and names the lead entry to use instead.
 
-The direct **skill** entry is `drt`: skill-form only, with no slash command of its own — a skill-invoking host loads it as a skill (e.g. `/skill:drt`), and every direct command boots it as part of its entry chain. It routes by request shape and then runs under the same direct contract. Naming: `amazing-*` is a direct command without repository writes (read-only or verification), `codebase-*` is a direct command with repository writes, and `iteration-*` is the lead iteration lifecycle. `pm` and `drt` are the two skill entries.
+The direct **skill** entry is `drt`: skill-form only, with no slash command of its own — a skill-invoking host loads it as a skill (e.g. `/skill:drt`), and every direct command boots it as part of its entry chain. It routes by explicit binding first, then request shape, and runs under the same direct contract. Naming: `amazing-*` is a direct command without repository writes (read-only or verification), `codebase-*` is a direct command with repository writes, and `iteration-*` is the lead iteration lifecycle. `pm`, `drt` and `orche` are the three skill entries; `orche` is the standalone coordination entry.
 
 ## Store CLI: bootstrap, collaboration upgrade, backup and recovery
 
@@ -50,8 +50,25 @@ Exact flags, schema and exit codes are owned by the current command help (`mstar
 | [`/codebase-comment-cleanup`](#codebase-comment-cleanup) | `direct · writable` | `fullstack-dev` | Triage every code comment into delete / ADR / issue / keep-with-shape, ratcheted per PR | `mstar-coding-behavior` |
 | [`/codebase-arch-governance`](#codebase-arch-governance) | `direct · writable` | `fullstack-dev` | Converge a codebase toward its ideal shape in closed, verified batches | `mstar-coding-behavior` |
 | [`/codebase-skills-improve`](#codebase-skills-improve) | `direct · writable` | `prompt-engineer` | Audit agent-facing text and lift each requirement to its strongest carrier | `mstar-skill-authoring` |
+| [`/orche`](#orche) | `direct · coordination` | `none` | Relay one bounded message between agent sessions and report only observed channel state | `orche` |
 
 iteration-start locks interactively, iteration-drive resumes an already locked iteration, and iteration-loop runs the whole lifecycle autonomously. None launches a per-row PM.
+
+## /orche
+
+```text
+/orche <target> <message>
+```
+
+**When** — relay one bounded question or coordination request to another agent session without planning, dispatch, approval, review or implementation authority.
+
+**Work mode** — `direct · coordination`; View `none`. Startup reads the `orche` task card and the one host communication page selected by live host signals. The active carrier's own skill, `--help` or live schema governs discovery, send, observation, wait and cleanup. Missing acceptance is reported as unconfirmed; independently observed delivery or response is still reported.
+
+**Exit** — a communication report naming the resolved target, request, each observed state and its evidence, the answer or its absence, and any memory written. No plan row, workflow, Assignment, Done, tracked edit or commit.
+
+**Defined in** — [`commands/orche.md`](../commands/orche.md); contract → [`skills/orche/SKILL.md`](../skills/orche/SKILL.md); decision → [`docs/adr/implemented/architecture/2026-12-09-orche-communication-entry.md`](../docs/adr/implemented/architecture/2026-12-09-orche-communication-entry.md).
+
+**Install boundary** — `orche` is installed as a standalone skill, not through the project-command skill-link roster. Codex and Antigravity project-scoped installs therefore expose the `orche` skill but do not materialize a second `.agents/skills/orche/SKILL.md` from `commands/orche.md`; invoking `/orche` there requires a host that mounts the repository's `commands/` directly.
 
 ## /iteration-start
 
