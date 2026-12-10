@@ -40,7 +40,7 @@ Use this reference when PM is dispatching QC, consolidating review verdicts, or 
 - **NEVER** drop finding tracking to chat-only when `Approve with residuals` applies — confirmed findings are captured as issues per the capture contract.
 - **NEVER** treat "two of three QC reports arrived" as sufficient in a tri override — a missing selected seat → `Blocked`.
 - **NEVER** re-dispatch all three after routine fix when only one or two had blockers — **targeted re-review**; the `full tri-review` label changes seats, never the allowed delta.
-- **NEVER** start a new wave for **targeted** re-review; update the current wave's `qcN.md` in place.
+- **NEVER** start a new wave for **targeted** re-review; update the current wave's seat report in place (naming → `mstar-artifacts/references/plan-files-and-reports.md` § Review bundle).
 
 ## Consolidated Decision Template
 
