@@ -1013,7 +1013,8 @@ describe("standalone coordination pack contract", () => {
     const drt = readFileSync(join(SKILLS_ROOT, "drt/SKILL.md"), "utf8");
     const directProtocol = (drt.split("## Direct protocol")[1] ?? "").split(/\n## /)[0] ?? "";
     expect(directProtocol).not.toContain("orche");
-    expect(drt).toContain("`orche` / `/orche` boots its task card plus the single host communication page");
-    expect(drt).toContain("never this role loader");
+    expect(drt).toContain("never use this role loader");
+    expect(drt).toContain("§ Standalone task-pack boot");
+    expect(drt).not.toContain("/orche");
   });
 });

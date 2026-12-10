@@ -27,7 +27,7 @@ Request kinds: `ui`→`frontend-dev`+`ui`; `implementation`→`fullstack-dev`+`r
 
 ## Standalone packs
 
-Registered standalone task packs keep their own declared closures, never this role loader: `/amazing-wish` boots its task card only (no host page). `orche` / `/orche` boots its task card plus the single host communication page its host signal selects (`docs/adr/implemented/architecture/2026-12-09-orche-communication-entry.md`); it carries no lifecycle, role, preset or project context. A unit that needs lifecycle, role, preset or host semantics stops and hands off.
+Registered standalone task packs (`/amazing-wish`, `orche`) keep their own declared closures and never use this role loader; startup is owned by `mstar-harness-core/references/entry-contract.md` § Standalone task-pack boot. A unit that needs lifecycle, role, preset or host semantics stops and hands off.
 
 ## Evidence
 

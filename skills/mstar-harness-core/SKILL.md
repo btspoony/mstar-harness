@@ -1,6 +1,6 @@
 ---
 name: mstar-harness-core
-description: "Lifecycle and authorization authority: delivery loop, state machine, Done ownership, task-category routing, topic index. Use for lifecycle, authorization, Done, routing, or CLI/plugin version drift."
+description: "Lifecycle and authorization authority. Use for lifecycle, authorization, Done, routing, or CLI/plugin version drift."
 ---
 
 # Morning Star Harness Core（晨星核心）

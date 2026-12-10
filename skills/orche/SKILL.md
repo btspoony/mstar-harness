@@ -1,6 +1,6 @@
 ---
 name: orche
-description: "Pure coordination between agent sessions: resolve the host's agent channel, address one target agent, send one bounded message and report only what the channel observes. Use when the user asks to relay a question to, check on, wait for, or hand a coordination request to another agent session — not to plan, dispatch, approve, review or implement work. Logical guidance only: the active host's live tools and environment decide the exact discovery, send, observation and cleanup mechanics."
+description: "Pure coordination between agent sessions: resolve the host's agent channel, address one target agent, send one bounded message and report only what the channel observes. Use when the user asks to relay a question to, check on, wait for, or hand a coordination request to another agent session — not to plan, dispatch, approve, review or implement work."
 ---
 
 # Orche
