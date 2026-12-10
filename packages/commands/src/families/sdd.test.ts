@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { initializeStore } from "@mstar-harness/engine/kernel";
-import { createExecutionWorkflow, readExecutionState, resumeCheckpointPath, resumeLockPath } from "@mstar-harness/engine/workflow";
+import { createExecutionWorkflow, readExecutionState, readResumeCheckpoint, resumeCheckpointPath, resumeLockPath } from "@mstar-harness/engine/workflow";
 import { planFrontMatter } from "../../../engine/src/plan-frontmatter.test-support.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 import { getSddCommandDefinitions } from "./sdd.js";
@@ -265,6 +265,8 @@ describe("sdd resume", () => {
   test("skips only ledger-verified units and continues at the first unfinished one", async () => {
     const f = await fixture();
     writeProgress(f, "Task 1: complete (aaaaaaa..bbbbbbb, review clean, review: task-1-review.md)");
+    const started = await run(definitionOf("sdd.checkpoint"), f, { context: f.contextFile, phase: "started", task: "1", operation: "op-1" });
+    if (started.status !== "ok") throw new Error("expected a recorded boundary");
     await run(definitionOf("sdd.checkpoint"), f, { context: f.contextFile, phase: "settled", task: "1", operation: "op-1", outcome: "completed" });
     const envelope = await run(definitionOf("sdd.resume"), f, { context: f.contextFile });
     expect(envelope.status).toBe("ok");
@@ -350,8 +352,51 @@ describe("sdd resume", () => {
       "Task 2: complete (bbbbbbb..ccccccc, review mode: none)",
       "Task 3: complete (ccccccc..ddddddd, review mode: none)",
     );
-    const envelope = await run(definitionOf("sdd.resume"), f, { context: f.contextFile });
+    const envelope = await run(definitionOf("sdd.resume"), f, { context: f.contextFile, taskReview: "none" });
     expect(okData(envelope)).toMatchObject({ status: "complete", skip: [1, 2, 3], next: null });
+  });
+
+  test("settles an attempt from a restarted shell and keeps the origin it started with", async () => {
+    const f = await fixture();
+    const origin = { runId: "run-restarted", startedAt: "2026-12-10T00:00:00.000Z" };
+    const prior = process.env.MSTAR_RUN_ORIGIN;
+    try {
+      process.env.MSTAR_RUN_ORIGIN = JSON.stringify(origin);
+      const started = await run(definitionOf("sdd.checkpoint"), f, { context: f.contextFile, phase: "started", task: "1", operation: "op-1" });
+      if (started.status !== "ok") throw new Error("expected a recorded boundary");
+      // see skills/mstar-sdd/references/file-handoffs.md (Progress ledger) - a restarted shell inherits no origin, so the settlement keeps the attempt's saved one.
+      delete process.env.MSTAR_RUN_ORIGIN;
+      const settled = await run(definitionOf("sdd.checkpoint"), f, { context: f.contextFile, phase: "settled", task: "1", operation: "op-1", outcome: "capped" });
+      expect(okData(settled)).toMatchObject({ checkpoint: { runId: origin.runId, startedAt: origin.startedAt } });
+      expect(okData(await run(definitionOf("sdd.resume"), f, { context: f.contextFile }))).toMatchObject({ status: "resume", next: 1, origin });
+    } finally {
+      if (prior === undefined) delete process.env.MSTAR_RUN_ORIGIN;
+      else process.env.MSTAR_RUN_ORIGIN = prior;
+    }
+  });
+
+  test("refuses to resume on an unreadable progress ledger and preserves the checkpoint", async () => {
+    const f = await fixture();
+    writeProgress(f, "Task 1: complete (aaaaaaa..bbbbbbb, review clean, review: task-1-review.md)");
+    const started = await run(definitionOf("sdd.checkpoint"), f, { context: f.contextFile, phase: "started" });
+    if (started.status !== "ok") throw new Error("expected a recorded boundary");
+    const before = readResumeCheckpoint(realpathSync(f.sddDir));
+    rmSync(join(f.sddDir, "progress.md"));
+    mkdirSync(join(f.sddDir, "progress.md"));
+    const envelope = await run(definitionOf("sdd.resume"), f, { context: f.contextFile });
+    expect(envelope.status).toBe("refused");
+    if (envelope.status === "ok") throw new Error("expected a refusal");
+    expect(envelope.code).toBe("resume.ledger-unreadable");
+    expect(envelope.message).toContain(join(realpathSync(f.sddDir), "progress.md"));
+    expect(recoveryOf(envelope)).toContain("restore read access");
+    expect(readResumeCheckpoint(realpathSync(f.sddDir))).toEqual(before);
+  });
+
+  test("verifies a `review mode: none` row only under --task-review none", async () => {
+    const f = await fixture();
+    writeProgress(f, "Task 1: complete (aaaaaaa..bbbbbbb, review mode: none)");
+    expect(okData(await run(definitionOf("sdd.resume"), f, { context: f.contextFile }))).toMatchObject({ skip: [], next: 1 });
+    expect(okData(await run(definitionOf("sdd.resume"), f, { context: f.contextFile, taskReview: "none" }))).toMatchObject({ skip: [1], next: 2 });
   });
 
   test("keeps its refusal code when the context cannot be resolved", async () => {
@@ -379,7 +424,7 @@ describe("checkpoint file contract", () => {
   test("the persisted document is the reported resume state", async () => {
     const f = await fixture();
     writeProgress(f, "Task 1: complete (aaaaaaa..bbbbbbb, review mode: none)");
-    const envelope = await run(definitionOf("sdd.checkpoint"), f, { context: f.contextFile, phase: "started" });
+    const envelope = await run(definitionOf("sdd.checkpoint"), f, { context: f.contextFile, phase: "started", taskReview: "none" });
     if (envelope.status !== "ok") throw new Error("expected a recorded boundary");
     const data = envelope.data as CheckpointOutput;
     const stored: unknown = JSON.parse(readFileSync(data.checkpointPath, "utf8"));

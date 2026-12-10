@@ -110,10 +110,10 @@ describe("deriveResumeState \u2014 the ledger entry is the verification marker",
     expect(derived.gaps[0]!.reason).toContain("no complete");
   });
 
-  test("verifies a complete ledger entry that names no review report", () => {
+  test("verifies a complete ledger entry that names no review report under the no-review policy", () => {
     const f = fixture();
     progress(f.sddDir, "Task 1: complete (aaaaaaa..bbbbbbb, review mode: none)");
-    const derived = deriveResumeState(f);
+    const derived = deriveResumeState({ ...f, taskReview: "none" });
     expect(derived.units).toEqual([{ task: 1, commits: "aaaaaaa..bbbbbbb", review: null }]);
     expect(derived.gaps.map((gap) => gap.task)).toEqual([2, 3]);
   });
@@ -320,11 +320,18 @@ describe("recordResumeBoundary", () => {
     expect(resumeRun(scope(f))).toMatchObject({ status: "resume", next: 1 });
   });
 
-  test("settles an explicitly identified operation when nothing was recorded as started", () => {
+  test("refuses a settlement whose operation was never started", () => {
     const f = fixture();
     expect(() => recordResumeBoundary({ ...scope(f), run: RUN, phase: "settled", task: 1, outcome: "completed" })).toThrow(ResumeRefusal);
-    const settled = recordResumeBoundary({ ...scope(f), run: RUN, phase: "settled", task: 1, operationId: "op-1", outcome: "completed" });
-    expect(settled.operation).toEqual({ id: "op-1", task: 1, phase: "settled", outcome: "completed" });
+    try {
+      recordResumeBoundary({ ...scope(f), run: RUN, phase: "settled", task: 1, operationId: "op-1", outcome: "completed" });
+      throw new Error("expected a refusal");
+    } catch (error) {
+      expect(error).toBeInstanceOf(ResumeRefusal);
+      expect((error as ResumeRefusal).code).toBe("resume.missing-operation");
+      expect((error as ResumeRefusal).message).toContain("settles nothing");
+    }
+    expect(readResumeCheckpoint(f.sddDir)).toEqual({ status: "missing" });
   });
 
   test("refuses to write into a checkpoint that belongs to another plan", () => {
@@ -376,7 +383,10 @@ describe("resumeRun", () => {
     );
     review(f.sddDir, 1);
     review(f.sddDir, 2);
-    recordResumeBoundary({ ...scope(f), run: RUN, phase: "settled", task: 2, operationId: "op-2", outcome: "completed" });
+    const started = recordResumeBoundary({ ...scope(f), run: RUN, phase: "started", task: 2 });
+    const operation = started.operation;
+    if (operation === null) throw new Error("fixture expected a recorded operation");
+    recordResumeBoundary({ ...scope(f), run: RUN, phase: "settled", task: 2, operationId: operation.id, outcome: "completed" });
     expect(resumeRun(scope(f))).toMatchObject({
       status: "resume",
       skip: [1, 2],
@@ -419,11 +429,80 @@ describe("resumeRun", () => {
     progress(
       f.sddDir,
       "Task 1: complete (aaaaaaa..bbbbbbb, review clean, review: task-1-review.md)",
-      "Task 2: complete (bbbbbbb..ccccccc, review mode: none)",
+      "Task 2: complete (bbbbbbb..ccccccc, review clean, review: task-2-review.md)",
     );
     review(f.sddDir, 1);
+    review(f.sddDir, 2);
     const status = resumeRun(scope(f));
     expect(status).toMatchObject({ status: "complete", skip: [1, 2], next: null, unfinished: [] });
+  });
+
+  test("verifies a no-review row only under the declared task-review policy", () => {
+    const f = fixture();
+    progress(f.sddDir, "Task 1: complete (aaaaaaa..bbbbbbb, review mode: none)");
+    // see skills/mstar-sdd/references/file-handoffs.md (Progress ledger) — a plan that runs no task review declares it; the row alone never decides.
+    expect(deriveResumeState(f).units).toEqual([]);
+    expect(deriveResumeState({ ...f, taskReview: "none" }).units).toEqual([{ task: 1, commits: "aaaaaaa..bbbbbbb", review: null }]);
+    expect(resumeRun(scope(f))).toMatchObject({ status: "unsupported", skip: [], next: 1 });
+  });
+
+  test("keeps a reviewed row missing its report pointer and a contradictory row unfinished", () => {
+    const f = fixture(2);
+    progress(
+      f.sddDir,
+      "Task 1: complete (aaaaaaa..bbbbbbb, review clean)",
+      "Task 2: complete (bbbbbbb..ccccccc, review clean, review mode: none)",
+    );
+    expect(deriveResumeState({ ...f, taskReview: "none" }).units).toEqual([]);
+  });
+
+  test("does not verify a row whose review clause left the clean-up pending", () => {
+    const f = fixture();
+    progress(f.sddDir, "Task 1: complete (aaaaaaa..bbbbbbb, review clean-up pending, review: task-1-review.md)");
+    review(f.sddDir, 1);
+    const derived = deriveResumeState(f);
+    expect(derived.units).toEqual([]);
+    expect(derived.gaps.map((gap) => gap.task)).toEqual([1, 2, 3]);
+  });
+
+  test("blocks resume on an unreadable ledger and keeps the saved checkpoint", () => {
+    const f = fixture();
+    progress(f.sddDir, "Task 1: complete (aaaaaaa..bbbbbbb, review clean, review: task-1-review.md)");
+    review(f.sddDir, 1);
+    const started = recordResumeBoundary({ ...scope(f), run: RUN, phase: "started" });
+    // see skills/mstar-sdd/references/file-handoffs.md (Progress ledger) - a non-file ledger path is the failure class: the rows are unknown, never empty.
+    rmSync(join(f.sddDir, "progress.md"));
+    mkdirSync(join(f.sddDir, "progress.md"));
+    const status = resumeRun(scope(f));
+    expect(status).toMatchObject({ status: "blocked", code: "resume.ledger-unreadable" });
+    if (status.status !== "blocked") throw new Error("expected a blocked resume");
+    expect(status.reason).toContain(join(f.sddDir, "progress.md"));
+    try {
+      recordResumeBoundary({ ...scope(f), run: RUN, phase: "settled", task: started.operation!.task, operationId: started.operation!.id, outcome: "capped" });
+      throw new Error("expected a refusal");
+    } catch (error) {
+      expect(error).toMatchObject({ code: "resume.ledger-unreadable" });
+    }
+    expect(readResumeCheckpoint(f.sddDir)).toEqual({ status: "ok", checkpoint: started });
+  });
+
+  test("settles under a restarted shell by keeping the origin the attempt started with", () => {
+    const f = fixture();
+    const started = recordResumeBoundary({ ...scope(f), run: RUN, phase: "started", task: 1 });
+    const operation = started.operation;
+    if (operation === null) throw new Error("fixture expected a recorded operation");
+    // see skills/mstar-sdd/references/file-handoffs.md (Progress ledger) - a restarted shell inherits no origin, and the settlement must not clear the saved one.
+    const noOrigin = recordResumeBoundary({ ...scope(f), run: null, phase: "settled", operationId: operation.id, task: 1, outcome: "capped" });
+    expect([noOrigin.runId, noOrigin.startedAt]).toEqual([RUN.runId, RUN.startedAt]);
+    const again = recordResumeBoundary({ ...scope(f), run: RUN, phase: "started", task: 1 });
+    const second = again.operation;
+    if (second === null) throw new Error("fixture expected a recorded operation");
+    const otherRun = { runId: "run-2", startedAt: "2026-12-10T12:00:00.000Z" };
+    const underB = recordResumeBoundary({ ...scope(f), run: otherRun, phase: "settled", operationId: second.id, task: 1, outcome: "completed" });
+    expect([underB.runId, underB.startedAt]).toEqual([RUN.runId, RUN.startedAt]);
+    const status = resumeRun(scope(f));
+    if (status.status !== "resume") throw new Error(`expected a resumable run, received ${status.status}`);
+    expect(status.origin).toEqual(RUN);
   });
 
   test("blocks a checkpoint written for another plan", () => {
@@ -467,7 +546,8 @@ describe("resetResumeCheckpoint", () => {
       expect((error as ResumeRefusal).code).toBe("resume.unreconciled-corrupt");
       expect((error as ResumeRefusal).message).toContain("--reconciled");
     }
-    expect(readFileSync(resumeCheckpointPath(f.sddDir), "utf8")).toBe("{ not json\n");
+    // see skills/mstar-sdd/references/file-handoffs.md (Progress ledger) — the refusal leaves the checkpoint unusable for resume, not a particular byte sequence.
+    expect(resumeRun(scope(f))).toMatchObject({ status: "blocked", code: "resume.corrupt" });
   });
 
   test("rebuilds a corrupt checkpoint once the caller reports the effects reconciled", () => {
@@ -477,6 +557,29 @@ describe("resetResumeCheckpoint", () => {
     const rebuilt = resetResumeCheckpoint({ ...scope(f), run: RUN, reconciled: true });
     expect(rebuilt).toMatchObject({ planId: PLAN_ID, position: 2, unfinished: [2, 3], operation: null });
     expect(resumeRun(scope(f))).toMatchObject({ status: "resume", skip: [1], next: 2 });
+  });
+
+  test("refuses to reset a checkpoint that belongs to another plan", () => {
+    const f = fixture();
+    writeResumeCheckpoint(f.sddDir, {
+      version: 1,
+      planId: "other-plan",
+      runId: null,
+      startedAt: null,
+      position: 1,
+      units: [],
+      unfinished: [1, 2, 3],
+      evidence: [],
+      operation: null,
+    });
+    try {
+      resetResumeCheckpoint({ ...scope(f), run: RUN });
+      throw new Error("expected a refusal");
+    } catch (error) {
+      expect(error).toBeInstanceOf(ResumeRefusal);
+      expect((error as ResumeRefusal).code).toBe("resume.plan-mismatch");
+    }
+    expect(readResumeCheckpoint(f.sddDir)).toMatchObject({ status: "ok", checkpoint: { planId: "other-plan" } });
   });
 
   test("rebuilds without reconciliation when no checkpoint was ever written", () => {
@@ -559,5 +662,23 @@ describe("concurrent transitions", () => {
     if (read.status !== "ok") throw new Error(`expected a recorded checkpoint, received ${read.status}`);
     expect(read.checkpoint.operation).toMatchObject({ phase: "started", task: 1 });
     expect(existsSync(resumeLockPath(f.sddDir))).toBe(false);
+  });
+
+  test("lets exactly one waiter reclaim a stale lock", async () => {
+    const f = fixture();
+    const lock = resumeLockPath(f.sddDir);
+    writeFileSync(lock, JSON.stringify({ pid: process.pid + 1, at: new Date().toISOString() }));
+    const past = new Date(Date.now() - 60_000);
+    utimesSync(lock, past, past);
+    const outcomes = await Promise.all([competingStart(f), competingStart(f)]);
+    expect(outcomes.filter((outcome) => outcome === "recorded")).toHaveLength(1);
+    for (const refused of outcomes.filter((outcome) => outcome !== "recorded")) {
+      expect(refused).toMatch(/^refused resume\.(busy|ambiguous-operation)$/u);
+    }
+    expect(readdirSync(f.sddDir).filter((name) => name.includes(".reclaim"))).toEqual([]);
+    expect(existsSync(lock)).toBe(false);
+    const read = readResumeCheckpoint(f.sddDir);
+    if (read.status !== "ok") throw new Error(`expected a recorded checkpoint, received ${read.status}`);
+    expect(read.checkpoint.operation).toMatchObject({ phase: "started", task: 1 });
   });
 });

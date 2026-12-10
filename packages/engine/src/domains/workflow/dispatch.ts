@@ -54,7 +54,7 @@ import { applyEnforcement } from "../../kernel/core.js";
 import type { GateResult, ValidationResult, Severity } from "../../kernel/core.js";
 import { DocumentFrontmatterError, extractFrontmatterAndBody, fencedCodeTracker, parseDocumentFrontmatterEntries, type FrontmatterEntry, type FrontmatterProfile } from "../../kernel/document-frontmatter.js";
 import { validateDocumentFrontmatterExtraction } from "../../kernel/document-schema.js";
-import { RUN_LIMITS, type DeclaredRunLimit } from "./run-outcome.js";
+import { REVIEW_SEAT_BUDGET, RUN_LIMITS, type DeclaredRunLimit } from "./run-outcome.js";
 import {
   BUDGET_LABELS,
   RETURN_SHAPE_LABELS,
@@ -169,6 +169,27 @@ function describeAbsence(value: string | undefined): string | undefined {
       : value.trim().toLowerCase() === "n/a"
         ? 'the value is "N/A"'
         : undefined;
+}
+
+const BUDGET_AMOUNT = /(\d+(?:\.\d+)?)[ \t]*(file[ \t-]?opens?|hours?|minutes?|mins?)\b/giu;
+
+/**
+ * The declared review cap that widens the core default, or undefined when the
+ * declaration only tightens it. A `budget` states prose capacity, so only an
+ * explicit larger amount is refused; a declaration with no amount is read by
+ * the PM, not measured here.
+ *
+ * see packages/engine/src/domains/workflow/run-outcome.ts (REVIEW_SEAT_BUDGET)
+ */
+function widenReviewBudget(value: string): string | undefined {
+  for (const match of value.matchAll(BUDGET_AMOUNT)) {
+    const unit = match[2]!.toLowerCase();
+    const fileOpens = unit.startsWith("file");
+    const amount = unit.startsWith("h") ? Number(match[1]) * 60 : Number(match[1]);
+    const cap = fileOpens ? REVIEW_SEAT_BUDGET.fileOpens : REVIEW_SEAT_BUDGET.minutes;
+    if (amount > cap) return `${match[0].trim()} exceeds the core cap of ${cap} ${fileOpens ? "file opens" : "minutes"}`;
+  }
+  return undefined;
 }
 
 /** Shape-guard match of an Assignment core front matter key. The declaration
@@ -704,6 +725,18 @@ export function validateAssignmentFields(assignmentText: string, opts: ValidateA
       if (missing === undefined) continue;
       violations.push(
         violation("high", field.code, `${subject} must declare a round ${field.label} \u2014 ${missing}`, field.fix),
+      );
+    }
+    // see packages/engine/src/domains/workflow/run-outcome.ts (REVIEW_SEAT_BUDGET) - the core cap may only be tightened, so a wider declared amount is refused instead of projected as present.
+    const widening = fields.budget === undefined ? undefined : widenReviewBudget(fields.budget);
+    if (widening !== undefined) {
+      violations.push(
+        violation(
+          "high",
+          "assignment.field.budget-widens",
+          `${subject} Budget widens the core cap: ${widening}`,
+          `tighten "budget:" to at most ${REVIEW_SEAT_BUDGET.fileOpens} file opens or ${REVIEW_SEAT_BUDGET.minutes} minutes \u2014 the core default in mstar-harness-core may only be tightened`,
+        ),
       );
     }
   }

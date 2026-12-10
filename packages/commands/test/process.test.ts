@@ -929,6 +929,96 @@ describe("process command family", () => {
     }
   });
 
+  test("sdd exec records the paired attempt before spawning and settles it after", async () => {
+    const { control, featureCwd, contextPath } = await sddExecFixture();
+    const planFile = path.join(control.cwd, ".mstar", "plans", "smoke.md");
+    const checkpointFile = path.join(control.cwd, ".mstar", "sdd", "smoke", "resume-checkpoint.json");
+    writeFileSync(planFile, "# Smoke\n\n## Task 1: unit\n");
+    const restore = inheritLeadOrigin();
+    try {
+      let observed: unknown;
+      control.effects.spawn = async () => {
+        observed = JSON.parse(readFileSync(checkpointFile, "utf8")).operation;
+        return { exitCode: 0, signal: null, stdout: "", stderr: "" };
+      };
+      const result = await definition("sdd.exec").execute(
+        { context: contextPath, task: "1", operation: "op-exec-1", argv: [process.execPath, "-e", "process.exit(0)"] },
+        { ...control, cwd: featureCwd },
+      );
+      // see skills/mstar-sdd/references/file-handoffs.md (Bound child launch) - the attempt exists before the child can write anything.
+      expect(observed).toEqual({ id: "op-exec-1", task: 1, phase: "started" });
+      expect(result).toMatchObject({ status: "ok", data: { run: { context: { resume: { supported: true, handle: "op-exec-1" } } } } });
+      const stored = JSON.parse(readFileSync(checkpointFile, "utf8")) as { runId: string; operation: unknown };
+      expect(stored.operation).toEqual({ id: "op-exec-1", task: 1, phase: "settled", outcome: "completed" });
+      expect(stored.runId).toBe(LEAD_RUN_ORIGIN.runId);
+    } finally {
+      restore();
+    }
+  });
+
+  test("sdd exec refuses a second in-flight attempt before spawning", async () => {
+    const { control, featureCwd, contextPath } = await sddExecFixture();
+    const planFile = path.join(control.cwd, ".mstar", "plans", "smoke.md");
+    const checkpointFile = path.join(control.cwd, ".mstar", "sdd", "smoke", "resume-checkpoint.json");
+    writeFileSync(planFile, "# Smoke\n\n## Task 1: unit\n");
+    mkdirSync(path.dirname(checkpointFile), { recursive: true });
+    writeFileSync(checkpointFile, JSON.stringify({
+      version: 1, planId: "smoke", runId: LEAD_RUN_ORIGIN.runId, startedAt: LEAD_RUN_ORIGIN.startedAt,
+      position: 1, units: [], unfinished: [1], evidence: [], operation: { id: "op-live", task: 1, phase: "started" },
+    }));
+    let spawned = false;
+    control.effects.spawn = async () => {
+      spawned = true;
+      return { exitCode: 0, signal: null, stdout: "", stderr: "" };
+    };
+    const restore = inheritLeadOrigin();
+    try {
+      const result = await definition("sdd.exec").execute(
+        { context: contextPath, task: "1", operation: "op-exec-2", argv: [process.execPath, "-e", "process.exit(0)"] },
+        { ...control, cwd: featureCwd },
+      );
+      expect(spawned).toBe(false);
+      expect(result).toMatchObject({ status: "refused", code: "resume.ambiguous-operation", exitCode: 1 });
+      expect(result.message).toContain("one plan records one in-flight unit at a time");
+    } finally {
+      restore();
+    }
+  });
+
+  test("sdd exec reports resume unsupported when the launch pairs no attempt", async () => {
+    const { control, featureCwd, contextPath } = await sddExecFixture();
+    control.effects.spawn = async () => ({ exitCode: 0, signal: null, stdout: "", stderr: "" });
+    const restore = inheritLeadOrigin();
+    try {
+      const result = await definition("sdd.exec").execute({ context: contextPath, argv: [process.execPath, "-e", "process.exit(0)"] }, { ...control, cwd: featureCwd });
+      expect(result).toMatchObject({
+        status: "ok",
+        data: { run: { context: { resume: { supported: false, reason: expect.stringContaining("--task") } } } },
+      });
+    } finally {
+      restore();
+    }
+  });
+
+  test("sdd exec names an unmeasurable run clock and keeps the child's own result", async () => {
+    const { control, featureCwd, contextPath } = await sddExecFixture();
+    control.effects.spawn = async () => ({ exitCode: 3, signal: null, stdout: "child-out", stderr: "child-err" });
+    // see packages/engine/src/domains/workflow/run-outcome.ts (createRunResourceContext) - an origin ahead of the host clock cannot measure elapsed time.
+    const restore = inheritLeadOrigin(JSON.stringify({ runId: "run-future", startedAt: "2099-01-01T00:00:00.000Z" }));
+    try {
+      const result = await definition("sdd.exec").execute({ context: contextPath, argv: [process.execPath, "-e", "process.exit(3)"] }, { ...control, cwd: featureCwd });
+      expect(result).toMatchObject({
+        status: "refused",
+        code: "sdd.exec.run-clock-invalid",
+        exitCode: 1,
+        details: { stdout: "child-out", stderr: "child-err", signal: null, exitCode: 3 },
+      });
+      expect(result.message).toContain("behind the shared run origin");
+    } finally {
+      restore();
+    }
+  });
+
   test("cleanup defaults to a guarded read-only dry-run", async () => {
     const { ctx, worktree } = await cleanupFixture();
     const result = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", harness: path.join(ctx.cwd, ".mstar") }, ctx);

@@ -933,6 +933,88 @@ describe("mstar run origin — a new run's origin for a standalone launcher", ()
   });
 });
 
+describe("mstar sdd checkpoint/resume — resumable boundary state", () => {
+  test("a restarted shell settles the recorded attempt and resume returns its origin", async () => {
+    const root = tmpRoot("mstar-sdd-resume-origin-");
+    try {
+      const f = await executionFixture(root);
+      const sddDir = realpathSync(f.sddDir);
+      const origin = { runId: "run-cli-lead", startedAt: "2026-12-10T00:00:00.000Z" };
+      const started = runExec(["sdd", "checkpoint", "--context", f.ctxFile, "--phase", "started", "--task", "1", "--operation", "op-1"], {
+        cwd: f.control,
+        env: { MSTAR_RUN_ORIGIN: JSON.stringify(origin) },
+      });
+      expect(started.exitCode).toBe(0);
+      // see packages/cli/test/harness.ts (cliEnv) — a restarted shell inherits no origin unless the case re-pins it.
+      const settled = runCli(["sdd", "checkpoint", "--context", f.ctxFile, "--phase", "settled", "--task", "1", "--operation", "op-1", "--outcome", "capped"], { cwd: f.control });
+      expect(settled.exitCode).toBe(0);
+      expect(JSON.parse(readFileSync(join(sddDir, "resume-checkpoint.json"), "utf8"))).toMatchObject({
+        runId: origin.runId,
+        startedAt: origin.startedAt,
+        operation: { id: "op-1", task: 1, phase: "settled", outcome: "capped" },
+      });
+      const resumed = runCli(["sdd", "resume", "--context", f.ctxFile], { cwd: f.control });
+      expect(resumed.exitCode).toBe(0);
+      expect(envelopeOf(resumed).data).toMatchObject({ status: "resume", next: 1, origin });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("sdd exec records and settles a paired attempt, refuses a live one before spawning, and reports an unpaired launch unresumable", async () => {
+    const root = tmpRoot("mstar-sdd-exec-attempt-");
+    try {
+      const f = await executionFixture(root);
+      const sddDir = realpathSync(f.sddDir);
+      const checkpointFile = join(sddDir, "resume-checkpoint.json");
+      const writer = childWriterFixture(root);
+      const paired = join(f.feature, "probe-paired.json");
+      const first = runExec(["sdd", "exec", "--context", f.ctxFile, "--task", "1", "--operation", "op-cli-1", "--", process.execPath, writer, paired], { cwd: f.control });
+      expect(first.exitCode).toBe(0);
+      expect(envelopeOf(first).data?.run).toMatchObject({ context: { resume: { supported: true, handle: "op-cli-1" } } });
+      expect(JSON.parse(readFileSync(checkpointFile, "utf8"))).toMatchObject({
+        runId: LEAD_RUN_ORIGIN.runId,
+        operation: { id: "op-cli-1", task: 1, phase: "settled", outcome: "completed" },
+      });
+
+      // see skills/mstar-sdd/references/file-handoffs.md (Bound child launch) - a live attempt blocks the next launch before the child can start.
+      const live = JSON.parse(readFileSync(checkpointFile, "utf8")) as Record<string, unknown>;
+      writeFileSync(checkpointFile, JSON.stringify({ ...live, operation: { id: "op-live", task: 1, phase: "started" } }));
+      const probeLive = join(f.feature, "probe-live.json");
+      const refused = runExec(["sdd", "exec", "--context", f.ctxFile, "--task", "1", "--operation", "op-cli-2", "--", process.execPath, writer, probeLive], { cwd: f.control });
+      expect(refused.exitCode).toBe(1);
+      expect(envelopeOf(refused)).toMatchObject({ status: "refused", code: "resume.ambiguous-operation" });
+      expect(existsSync(probeLive)).toBe(false);
+
+      const unpaired = join(f.feature, "probe-unpaired.json");
+      const unpairedLaunch = runExec(["sdd", "exec", "--context", f.ctxFile, "--", process.execPath, writer, unpaired], { cwd: f.control });
+      expect(unpairedLaunch.exitCode).toBe(0);
+      expect(envelopeOf(unpairedLaunch).data?.run).toMatchObject({ context: { resume: { supported: false } } });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a run clock behind the shared origin keeps the child's own result", async () => {
+    const root = tmpRoot("mstar-sdd-exec-clock-");
+    try {
+      const f = await executionFixture(root);
+      const refused = runCli(
+        ["sdd", "exec", "--context", f.ctxFile, "--", process.execPath, "-e", "console.log('child-out'); process.exit(3)"],
+        { cwd: f.control, env: { MSTAR_RUN_ORIGIN: JSON.stringify({ runId: "run-future", startedAt: "2099-01-01T00:00:00.000Z" }) } },
+      );
+      expect(refused.exitCode).toBe(1);
+      const envelope = envelopeOf(refused);
+      expect(envelope).toMatchObject({ status: "refused", code: "sdd.exec.run-clock-invalid", exitCode: 1 });
+      // see packages/commands/src/families/process.ts (sdd.exec) - the child already ran, so its output and status survive the unmeasurable clock.
+      expect(envelope.details).toMatchObject({ stdout: expect.stringContaining("child-out"), exitCode: 3 });
+      expect(envelope.message).toContain("behind the shared run origin");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("mstar sdd task-brief/review-package --context — bound artifact producers (spec A3)", () => {
   test("help advertises required positionals, optional outfile, and the context document", () => {
     const briefHelp = runCli(["sdd", "task-brief", "--help"]);

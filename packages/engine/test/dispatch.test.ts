@@ -783,6 +783,32 @@ describe("assignmentRunLimits — enforced run limits projected from the Assignm
   });
 });
 
+describe("review Budget cap — a declaration may only tighten the core default", () => {
+  const reviewWith = (budget: string) =>
+    validateAssignmentFields(assignment({ execute_as: "qc-specialist", budget, return_shape: "verdict + findings; findings: [] when clean" }));
+
+  test("accepts the exact core cap and any tighter value", () => {
+    for (const budget of ["12 file opens / 10 minutes", "<= 8 file opens or <= 5 minutes", "6 file opens / 6 minutes", "one narrow pass"]) {
+      expect(reviewWith(budget).ok).toBe(true);
+    }
+  });
+
+  test("refuses a widened file-open or wall-clock cap with the tightening fix", () => {
+    for (const budget of ["20 file opens or 20 minutes", "13 file opens / 2 minutes", "12 file opens / 11 minutes", "2 file opens / 1 hour"]) {
+      const result = reviewWith(budget);
+      expect(result.ok).toBe(false);
+      const violation = result.violations.find(({ code }) => code === "assignment.field.budget-widens");
+      expect(violation).toBeDefined();
+      expect(violation!.message).toContain("widens the core cap");
+      expect(violation!.fix).toContain("12 file opens or 10 minutes");
+    }
+  });
+
+  test("keeps task_budget presence-only, so a large numeric capacity is not a widening", () => {
+    expect(validateAssignmentFields(assignment({ task_budget: "40 file opens / 90 minutes" })).ok).toBe(true);
+  });
+});
+
 describe("assertDefaultBranchProtected — default-branch gate", () => {
   test("main is protected without an exception", () => {
     const r = assertDefaultBranchProtected("main");

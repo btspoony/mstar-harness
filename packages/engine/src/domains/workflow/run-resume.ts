@@ -20,7 +20,8 @@ import { isAbsolute, join } from "node:path";
 import { readJson, writeJson } from "../../kernel/core.js";
 import { isNonEmptyString, isPlainObject } from "../../kernel/coordination-primitives.js";
 import type { RunOrigin, RunOutcomeStatus } from "./run-outcome.js";
-import { SddScriptError, planTaskNumbers, readProgressCompletions } from "./sdd.js";
+import { ProgressLedgerReadError, SddScriptError, planTaskNumbers, readProgressCompletions } from "./sdd.js";
+import type { TaskReviewPolicy } from "./sdd.js";
 
 /** The checkpoint file name under `{SDD_DIR}`; one checkpoint per plan. */
 export const RESUME_CHECKPOINT_FILE = "resume-checkpoint.json";
@@ -110,12 +111,13 @@ export type ResumeRefusalCode =
   | "resume.invalid-boundary"
   | "resume.operation-mismatch"
   | "resume.unreconciled-corrupt"
+  | "resume.ledger-unreadable"
   | "resume.busy";
 
 /** Causes the read surface reports as a blocked resume rather than an exception. */
 export type ResumeBlockCode = Extract<
   ResumeRefusalCode,
-  "resume.corrupt" | "resume.ambiguous-operation" | "resume.plan-mismatch"
+  "resume.corrupt" | "resume.ambiguous-operation" | "resume.plan-mismatch" | "resume.ledger-unreadable"
 >;
 
 /**
@@ -181,13 +183,42 @@ function releaseResumeLock(file: string): void {
 }
 
 /**
+ * Reclaim one stale lock while holding its exclusive claim, so two waiters
+ * cannot both delete a successor lock: only the claim's winner touches the
+ * stale path, and it re-reads that lock's age while holding the claim. A
+ * claim left by a dead reclaimer expires under the same age rule.
+ *
+ * see skills/mstar-sdd/references/file-handoffs.md § Progress ledger
+ */
+function reclaimStaleResumeLock(file: string): boolean {
+  const claim = `${file}.reclaim`;
+  try {
+    closeSync(openSync(claim, "wx"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    try {
+      if (Date.now() - statSync(claim).mtimeMs > RESUME_LOCK_STALE_MS) rmSync(claim, { force: true });
+    } catch {}
+    return false;
+  }
+  try {
+    try {
+      if (Date.now() - statSync(file).mtimeMs > RESUME_LOCK_STALE_MS) rmSync(file, { force: true });
+    } catch {}
+  } finally {
+    rmSync(claim, { force: true });
+  }
+  return true;
+}
+
+/**
  * Run one checkpoint transition under the per-plan lock, so two concurrent
  * boundaries cannot both read the same position and overwrite each other's
  * record. A held lock is waited on briefly; a stale one (whose process died
- * mid-transition) is reclaimed by age, and a live one that outlasts the wait
- * refuses with the file to inspect. Only the process that wrote the lock
- * removes it, so a reclaimed stale lock cannot be deleted from under its new
- * holder.
+ * mid-transition) is reclaimed by exactly one waiter, and a live one that
+ * outlasts the wait refuses with the file to inspect. Only the process that
+ * wrote the lock removes it, so a reclaimed stale lock cannot be deleted from
+ * under its new holder.
  *
  * see skills/mstar-sdd/references/file-handoffs.md § Progress ledger
  */
@@ -210,10 +241,7 @@ function withResumeLock<T>(sddDir: string, transition: () => T): T {
     } catch {
       continue;
     }
-    if (age > RESUME_LOCK_STALE_MS) {
-      rmSync(file, { force: true });
-      continue;
-    }
+    if (age > RESUME_LOCK_STALE_MS && reclaimStaleResumeLock(file)) continue;
     if (Date.now() >= deadline) {
       throw new ResumeRefusal(
         "resume.busy",
@@ -242,22 +270,32 @@ function nonEmptyFile(file: string): boolean {
 
 /**
  * Derive what the plan and its progress ledger verify right now. Each declared
- * task is a unit; only a `Task N: complete (...)` ledger entry verifies it, and
- * the entry's review pointer is evidence only when that report exists.
+ * task is a unit; only a policy-compatible `Task N: complete (...)` ledger entry
+ * verifies it, and the entry's review pointer is evidence only when that report
+ * exists. A ledger that exists but cannot be read blocks instead of deriving
+ * an empty verified set.
  *
  * see skills/mstar-sdd/references/file-handoffs.md § Progress ledger
  */
-export function deriveResumeState(input: { planFile: string; sddDir: string }): DerivedResumeState {
+export function deriveResumeState(input: {
+  planFile: string;
+  sddDir: string;
+  taskReview?: TaskReviewPolicy;
+}): DerivedResumeState {
   const tasks = planTaskNumbers(input.planFile);
-  const completions = new Map(readProgressCompletions(input.sddDir).map((entry) => [entry.task, entry]));
+  const taskReview = input.taskReview ?? "selected";
+  const completions = new Map(
+    readProgressCompletions(input.sddDir, { taskReview }).map((entry) => [entry.task, entry]),
+  );
   const units: ResumeUnit[] = [];
   const gaps: ResumeGap[] = [];
   for (const task of tasks) {
     const completion = completions.get(task);
     if (completion === undefined) {
+      const clause = taskReview === "none" ? "review mode: none" : "review clean, review: task-N-review.md";
       gaps.push({
         task,
-        reason: `progress.md records no complete "Task ${task}: complete (<base>..<head>, review clean, review: task-${task}-review.md)" row`,
+        reason: `progress.md records no complete "Task ${task}: complete (<base>..<head>, ${clause})" row`,
       });
       continue;
     }
@@ -364,37 +402,45 @@ export type RecordBoundaryInput = {
   task?: number;
   operationId?: string;
   outcome?: RunOutcomeStatus;
+  taskReview?: TaskReviewPolicy;
 };
 
 /**
  * Record one unit boundary and persist it atomically. The read-modify-write
  * runs under the per-plan lock, so two concurrent boundaries cannot both claim
- * the same position and erase each other's record. A `started` boundary names
- * its own operation; a `settled` boundary must name the operation it
- * reconciles and the unit it belongs to, and neither may differ from the
- * recorded operation.
+ * the same position and erase each other's record. The artifacts are re-read
+ * inside that lock, so the projection written is the one the transition
+ * observed. A `started` boundary names its own operation and is refused while
+ * another is in flight: one plan records ONE in-flight unit at a time. A
+ * `settled` boundary must name the recorded operation and its unit, keeps the
+ * origin that attempt started with, and cannot settle an operation no start
+ * recorded.
  *
  * see skills/mstar-sdd/references/file-handoffs.md § Progress ledger
  */
 export function recordResumeBoundary(input: RecordBoundaryInput): ResumeCheckpoint {
-  const derived = deriveResumeState({ planFile: input.planFile, sddDir: input.sddDir });
-  if (derived.tasks.length === 0) {
-    throw new ResumeRefusal(
-      "resume.plan-unsupported",
-      `${input.planFile} declares no Task headings, so the plan has no unit whose boundary could be recorded`,
-    );
-  }
-  if (input.task !== undefined && !derived.tasks.includes(input.task)) {
-    throw new ResumeRefusal(
-      "resume.unknown-task",
-      `task ${input.task} is not one of the plan's declared tasks (${derived.tasks.join(", ")})`,
-      2,
-    );
-  }
   if (input.phase === "started" && input.outcome !== undefined) {
     throw new ResumeRefusal("resume.invalid-boundary", "a started boundary records no outcome; pass --outcome only with --phase settled", 2);
   }
   return withResumeLock(input.sddDir, () => {
+    const derived = deriveResumeState({
+      planFile: input.planFile,
+      sddDir: input.sddDir,
+      ...(input.taskReview === undefined ? {} : { taskReview: input.taskReview }),
+    });
+    if (derived.tasks.length === 0) {
+      throw new ResumeRefusal(
+        "resume.plan-unsupported",
+        `${input.planFile} declares no Task headings, so the plan has no unit whose boundary could be recorded`,
+      );
+    }
+    if (input.task !== undefined && !derived.tasks.includes(input.task)) {
+      throw new ResumeRefusal(
+        "resume.unknown-task",
+        `task ${input.task} is not one of the plan's declared tasks (${derived.tasks.join(", ")})`,
+        2,
+      );
+    }
     const existing = readResumeCheckpoint(input.sddDir);
     if (existing.status === "corrupt") {
       throw new ResumeRefusal("resume.corrupt", `${existing.file} is not a readable resume checkpoint: ${existing.reason}`);
@@ -409,12 +455,13 @@ export function recordResumeBoundary(input: RecordBoundaryInput): ResumeCheckpoi
 
     const inFlight = checkpoint?.operation?.phase === "started" ? checkpoint.operation : null;
     let operation: ResumeOperation;
+    let run = input.run;
     if (input.phase === "started") {
       if (inFlight !== null) {
         throw new ResumeRefusal(
           "resume.ambiguous-operation",
-          `operation ${inFlight.id} for task ${inFlight.task} is recorded as started without a settled outcome \u2014 ` +
-            "its side effects are unknown, so neither a replay nor the next unit is safe before it is settled",
+          `one plan records one in-flight unit at a time: operation ${inFlight.id} for task ${inFlight.task} is ` +
+            `recorded as started and not yet settled, so settle it (--phase settled --task ${inFlight.task} --operation ${inFlight.id} --outcome <status>) before starting another unit`,
         );
       }
       const task = input.task ?? derived.gaps[0]?.task;
@@ -444,14 +491,22 @@ export function recordResumeBoundary(input: RecordBoundaryInput): ResumeCheckpoi
         );
       }
       const recorded = checkpoint?.operation ?? null;
-      if (recorded !== null && recorded.id !== input.operationId) {
+      if (recorded === null || checkpoint === null) {
+        throw new ResumeRefusal(
+          "resume.missing-operation",
+          `no started operation is recorded in ${resumeCheckpointPath(input.sddDir)}, so operation ${input.operationId} settles nothing; ` +
+            "record the attempt with a started boundary before launching the unit, then settle that operation",
+          2,
+        );
+      }
+      if (recorded.id !== input.operationId) {
         throw new ResumeRefusal(
           "resume.operation-mismatch",
           `operation ${input.operationId} is not the recorded operation ${recorded.id} (task ${recorded.task}); settle the recorded operation or reset the checkpoint`,
           2,
         );
       }
-      if (recorded !== null && recorded.task !== input.task) {
+      if (recorded.task !== input.task) {
         throw new ResumeRefusal(
           "resume.operation-mismatch",
           `operation ${input.operationId} belongs to task ${recorded.task}, not task ${input.task}; pass the recorded task`,
@@ -459,8 +514,12 @@ export function recordResumeBoundary(input: RecordBoundaryInput): ResumeCheckpoi
         );
       }
       operation = { id: input.operationId, task: input.task, phase: "settled", outcome: input.outcome };
+      // see skills/mstar-sdd/references/file-handoffs.md (Progress ledger) - this settlement reconciles an attempt that started under the checkpoint's origin, and a restarted shell knows neither that origin nor that it is absent, so the saved value is kept.
+      run = checkpoint.runId === null || checkpoint.startedAt === null
+        ? null
+        : { runId: checkpoint.runId, startedAt: checkpoint.startedAt };
     }
-    const nextCheckpoint = checkpointOf(input, derived, operation);
+    const nextCheckpoint = checkpointOf({ planId: input.planId, sddDir: input.sddDir, run }, derived, operation);
     writeResumeCheckpoint(input.sddDir, nextCheckpoint);
     return nextCheckpoint;
   });
@@ -472,7 +531,8 @@ export function recordResumeBoundary(input: RecordBoundaryInput): ResumeCheckpoi
  * make the unit replayable without anyone inspecting its side effects. An
  * unreadable checkpoint is the same uncertainty with no record to read, so it
  * is refused until the caller states that the unfinished units' effects were
- * inspected and reconciled.
+ * inspected and reconciled. A checkpoint that belongs to another plan is
+ * refused on every transition, reset included.
  *
  * see skills/mstar-sdd/references/file-handoffs.md § Progress ledger
  */
@@ -482,8 +542,13 @@ export function resetResumeCheckpoint(input: {
   sddDir: string;
   run: { runId: string; startedAt: string } | null;
   reconciled?: boolean;
+  taskReview?: TaskReviewPolicy;
 }): ResumeCheckpoint {
-  const derived = deriveResumeState({ planFile: input.planFile, sddDir: input.sddDir });
+  const derived = deriveResumeState({
+    planFile: input.planFile,
+    sddDir: input.sddDir,
+    ...(input.taskReview === undefined ? {} : { taskReview: input.taskReview }),
+  });
   if (derived.tasks.length === 0) {
     throw new ResumeRefusal(
       "resume.plan-unsupported",
@@ -492,6 +557,13 @@ export function resetResumeCheckpoint(input: {
   }
   return withResumeLock(input.sddDir, () => {
     const existing = readResumeCheckpoint(input.sddDir);
+    if (existing.status === "ok" && existing.checkpoint.planId !== input.planId) {
+      throw new ResumeRefusal(
+        "resume.plan-mismatch",
+        `${resumeCheckpointPath(input.sddDir)} records plan "${existing.checkpoint.planId}", not "${input.planId}" \u2014 ` +
+          `reset rebuilds this plan's checkpoint, so it never overwrites another plan's saved position`,
+      );
+    }
     if (existing.status === "ok" && existing.checkpoint.operation?.phase === "started") {
       const operation = existing.checkpoint.operation;
       throw new ResumeRefusal(
@@ -517,13 +589,16 @@ export function resetResumeCheckpoint(input: {
  * Decide what a resume would do. Verified units come from the artifacts read
  * now; the checkpoint contributes the run identity and the operation whose
  * side effects may be unknown. A started operation blocks resume until it is
- * reconciled, and an unreadable checkpoint blocks rather than resetting itself.
+ * reconciled, an unreadable checkpoint blocks rather than resetting itself,
+ * and a ledger that cannot be read blocks instead of reporting its earned
+ * units as unverified — the saved checkpoint stays as it was.
  */
 export function resumeRun(input: {
   planId: string;
   planFile: string;
   sddDir: string;
   checkpoint?: ResumeCheckpointRead;
+  taskReview?: TaskReviewPolicy;
 }): ResumeStatus {
   const checkpointFile = resumeCheckpointPath(input.sddDir);
   const read = input.checkpoint ?? readResumeCheckpoint(input.sddDir);
@@ -535,7 +610,17 @@ export function resumeRun(input: {
       checkpointFile,
     };
   }
-  const derived = deriveResumeState({ planFile: input.planFile, sddDir: input.sddDir });
+  let derived: DerivedResumeState;
+  try {
+    derived = deriveResumeState({
+      planFile: input.planFile,
+      sddDir: input.sddDir,
+      ...(input.taskReview === undefined ? {} : { taskReview: input.taskReview }),
+    });
+  } catch (error) {
+    if (!(error instanceof ProgressLedgerReadError)) throw error;
+    return { status: "blocked", code: "resume.ledger-unreadable", reason: error.message, checkpointFile };
+  }
   const skip = derived.units.map((unit) => unit.task);
   const unfinished = derived.gaps.map((gap) => gap.task);
   const evidence = derived.units.flatMap((unit) => (unit.review === null ? [] : [unit.review]));

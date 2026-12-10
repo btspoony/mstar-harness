@@ -147,6 +147,26 @@ describe("session and workflow command families", () => {
     }
   });
 
+  test("session.run refuses an invalid inherited origin with a named cause and its recovery", async () => {
+    const { harness } = await runFixture("origin-invalid", { bind: RUN_CLAIMED });
+    const context = testContext({ sessionId: RUN_CLAIMED });
+    const prior = process.env.MSTAR_RUN_ORIGIN;
+    process.env.MSTAR_RUN_ORIGIN = "{ not json";
+    try {
+      const result = await definition("session.run").execute(
+        { workflow: RUN_WORKFLOW, role: "coordinator", argv: [process.execPath, "-e", "process.exit(0)"], harness },
+        context,
+      );
+      // see packages/engine/src/domains/workflow/run-outcome.ts (readRunOrigin) - the documented managed-lead recovery must not itself fail with an uncoded throw.
+      expect(result).toMatchObject({ status: "refused", code: "session.run.run-origin-invalid", exitCode: 1 });
+      expect(result.message).toContain("MSTAR_RUN_ORIGIN");
+      expect(result.details?.recovery).toContain("MSTAR_RUN_ORIGIN");
+    } finally {
+      if (prior === undefined) delete process.env.MSTAR_RUN_ORIGIN;
+      else process.env.MSTAR_RUN_ORIGIN = prior;
+    }
+  });
+
   test("a refused recovery states the stop and operator-authorization gate it cannot produce", async () => {
     // The proof a recovery needs is the operator's own document. A continuation
     // that named no attestation would let the engine generate that proof from the

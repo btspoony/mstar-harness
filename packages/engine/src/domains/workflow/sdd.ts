@@ -599,16 +599,46 @@ export function taskReportExists(sddDir: string, taskN: number): boolean {
 }
 
 /**
+ * The plan's per-task review policy: `selected` requires a reviewed ledger
+ * row, and only `none` makes a `review mode: none` row a completion.
+ *
+ * see skills/mstar-sdd/references/file-handoffs.md § Progress ledger
+ */
+export type TaskReviewPolicy = "selected" | "none";
+
+/**
+ * The ledger file exists but cannot be read, so which units it verifies is
+ * unknown. An empty list would claim nothing is verified and let a resume
+ * overwrite earned evidence.
+ *
+ * see skills/mstar-sdd/references/file-handoffs.md § Progress ledger
+ */
+export class ProgressLedgerReadError extends SddScriptError {
+  readonly code = "resume.ledger-unreadable";
+
+  constructor(readonly file: string, cause: unknown) {
+    super(
+      `${file} exists but cannot be read (${cause instanceof Error ? cause.message : String(cause)}), so which units the progress ledger verifies cannot be determined`,
+      1,
+    );
+    this.name = "ProgressLedgerReadError";
+  }
+}
+
+/**
  * Read the progress ledger (mstar-sdd SKILL.md § Progress ledger) as
- * non-empty trimmed lines; missing `progress.md` reads as `[]`. Tasks
- * marked `Task N: complete` are DONE and must not be re-dispatched.
+ * non-empty trimmed lines; a missing `progress.md` reads as `[]`. Tasks
+ * marked `Task N: complete` are DONE and must not be re-dispatched. First-use
+ * absence and a read failure are different facts: only absence is empty.
  */
 export function readProgressLedger(sddDir: string): string[] {
+  const file = join(sddDir, "progress.md");
   let content: string;
   try {
-    content = readFileSync(join(sddDir, "progress.md"), "utf8");
-  } catch {
-    return [];
+    content = readFileSync(file, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw new ProgressLedgerReadError(file, error);
   }
   return content
     .split("\n")
@@ -618,44 +648,53 @@ export function readProgressLedger(sddDir: string): string[] {
 
 /**
  * One PM-owned completion entry of the progress ledger: `commits` is the
- * entry's `<base>..<head>` range (null when it names none), and `review` is the
- * report path exactly as written (existence is the caller's check).
+ * entry's `<base>..<head>` range, and `review` is the report path exactly as
+ * written (existence is the caller's check), or null for a no-review row.
  *
  * see skills/mstar-sdd/references/file-handoffs.md § Progress ledger
  */
-export type ProgressCompletion = { task: number; commits: string | null; review: string | null };
+export type ProgressCompletion = { task: number; commits: string; review: string | null };
 
 const PROGRESS_COMPLETION_ROW = /^Task[ \t]+(\d+):[ \t]*complete[ \t]*\((.*)\)$/;
-const PROGRESS_COMMIT_RANGE = /([0-9a-f]{7,40})\.\.([0-9a-f]{7,40})/i;
-const PROGRESS_REVIEWED_CLAUSE = /\breview clean\b/i;
-const PROGRESS_NO_REVIEW_CLAUSE = /\breview mode:[ \t]*none\b/i;
-const PROGRESS_REVIEW_POINTER = /\breview:[ \t]*([^\s,)]+)/i;
+const PROGRESS_COMMIT_RANGE = /^[0-9a-f]{7,40}\.\.[0-9a-f]{7,40}$/i;
+const PROGRESS_REVIEWED_CLAUSE = /^review clean$/i;
+const PROGRESS_NO_REVIEW_CLAUSE = /^review mode:[ \t]*none$/i;
+const PROGRESS_REVIEW_POINTER = /^review:[ \t]*([^\s,)]+)$/i;
 
 /**
  * Parse the complete `Task N: complete (<base>..<head>, ...)` rows of
- * `{SDD_DIR}/progress.md`. Only a closed row carrying the commit range and one
- * of the two review clauses is a completion: a truncated, partial or bare
- * success label states no verified outcome and stays unfinished. The plan's own
- * review mode decides which clause applies, so a row naming no report is not an
- * error.
+ * `{SDD_DIR}/progress.md`, one exact comma-separated clause at a time. Only a
+ * closed row carrying the commit range and a policy-compatible review clause
+ * is a completion: a truncated, partial, contradictory or bare success label
+ * states no verified outcome and stays unfinished, and a `review mode: none`
+ * row counts only when the caller declares the plan runs no task review.
  *
  * see skills/mstar-sdd/references/file-handoffs.md § Progress ledger
  */
-export function readProgressCompletions(sddDir: string): ProgressCompletion[] {
+export function readProgressCompletions(sddDir: string, options: { taskReview?: TaskReviewPolicy } = {}): ProgressCompletion[] {
+  const taskReview = options.taskReview ?? "selected";
   const completions: ProgressCompletion[] = [];
   for (const line of readProgressLedger(sddDir)) {
     const row = PROGRESS_COMPLETION_ROW.exec(line);
     if (row === null) continue;
-    const fields = row[2] ?? "";
-    const commits = PROGRESS_COMMIT_RANGE.exec(fields);
-    if (commits === null) continue;
-    if (!PROGRESS_REVIEWED_CLAUSE.test(fields) && !PROGRESS_NO_REVIEW_CLAUSE.test(fields)) continue;
-    const review = PROGRESS_REVIEW_POINTER.exec(fields);
-    completions.push({
-      task: Number(row[1]),
-      commits: `${commits[1]}..${commits[2]}`,
-      review: review === null ? null : review[1]!.replace(/[`"']/g, ""),
-    });
+    const [range, ...clauses] = (row[2] ?? "").split(",").map((field) => field.trim());
+    if (range === undefined || !PROGRESS_COMMIT_RANGE.test(range)) continue;
+    let reviewed = false;
+    let noReview = false;
+    let review: string | null = null;
+    let unknownClause = false;
+    for (const clause of clauses) {
+      const pointer = PROGRESS_REVIEW_POINTER.exec(clause);
+      if (PROGRESS_REVIEWED_CLAUSE.test(clause)) reviewed = true;
+      else if (PROGRESS_NO_REVIEW_CLAUSE.test(clause)) noReview = true;
+      else if (pointer !== null) review = pointer[1]!.replace(/[`"']/g, "");
+      else unknownClause = true;
+    }
+    if (unknownClause || (reviewed && noReview)) continue;
+    if (reviewed && review === null) continue;
+    if (noReview && taskReview !== "none") continue;
+    if (!reviewed && !noReview) continue;
+    completions.push({ task: Number(row[1]), commits: range, review: reviewed ? review : null });
   }
   return completions;
 }

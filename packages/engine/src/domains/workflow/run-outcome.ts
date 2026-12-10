@@ -89,6 +89,13 @@ export const RUN_LIMITS = {
 export type RunLimitId = keyof typeof RUN_LIMITS;
 
 /**
+ * The core review budget a dispatch declaration may tighten, never widen: a
+ * larger `budget` value is refused instead of projected as a usable limit.
+ * see skills/mstar-harness-core/references/execution-contract.md
+ */
+export const REVIEW_SEAT_BUDGET = { fileOpens: 12, minutes: 10 } as const;
+
+/**
  * Remaining capacity for the current run: a host measurement with its limit
  * and unit, or an explicit disclosure that no measurement exists. `remaining`
  * is finite and may be negative once the run is already over its cap.
