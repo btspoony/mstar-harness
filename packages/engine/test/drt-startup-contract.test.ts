@@ -1007,19 +1007,17 @@ describe("authority, delegation and lifecycle boundary", () => {
   });
 });
 
-describe("standalone coordination pack wording", () => {
-  test("the entry contract and drt mark the coordination pack proposed and unregistered", () => {
+describe("standalone coordination pack contract", () => {
+  test("the entry contract and drt route orche outside the role loader", () => {
     const entry = readFileSync(join(SKILLS_ROOT, "mstar-harness-core/references/entry-contract.md"), "utf8");
     const drt = readFileSync(join(SKILLS_ROOT, "drt/SKILL.md"), "utf8");
 
-    expect(entry).toContain("`none` only for the proposed `direct · coordination` sub-kind, which routes no role");
-    expect(entry).toContain("`orche` (`/orche`) is a **proposed** coordination pack, not shipped or registered");
-    expect(entry).toContain("it is not shipped, so no entry declares it");
-    expect(entry.split("## Entry inventory")[1] ?? "").not.toContain("orche");
+    expect(entry).toContain("**`direct · coordination`** relays bounded messages between agent sessions only");
+    expect(entry).toContain("`orche`, the only registered coordination pack");
+    expect(entry).toContain("| `orche` skill, `/orche` (standalone task pack) | `direct · coordination` | `none` |");
 
-    expect(drt).toContain("orche");
+    expect(drt).toContain("`orche` / `/orche` boots its task card plus the single host communication page");
     expect(drt).toContain("never this role loader");
-    expect(drt).toContain("not shipped or registered");
     const directProtocol = (drt.split("## Direct protocol")[1] ?? "").split(/\n## /)[0] ?? "";
     expect(directProtocol).not.toContain("orche");
   });
