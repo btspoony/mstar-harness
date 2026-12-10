@@ -617,6 +617,65 @@ export function readProgressLedger(sddDir: string): string[] {
 }
 
 /**
+ * One PM-owned completion entry of the progress ledger: `commits` is the
+ * entry's `<base>..<head>` range (null when it names none), and `review` is the
+ * report path exactly as written (existence is the caller's check).
+ *
+ * see skills/mstar-sdd/references/file-handoffs.md § Progress ledger
+ */
+export type ProgressCompletion = { task: number; commits: string | null; review: string | null };
+
+/**
+ * Parse the `Task N: complete (...)` entries of `{SDD_DIR}/progress.md`. The
+ * entry is the verification record: the plan's own review mode decides whether
+ * an entry also names a review report, so a missing pointer is not an error.
+ *
+ * see skills/mstar-sdd/references/file-handoffs.md § Progress ledger
+ */
+export function readProgressCompletions(sddDir: string): ProgressCompletion[] {
+  const completions: ProgressCompletion[] = [];
+  for (const line of readProgressLedger(sddDir)) {
+    const entry = /^Task[ \t]+(\d+):[ \t]*complete\b(.*)$/.exec(line);
+    if (entry === null) continue;
+    const rest = entry[2] ?? "";
+    const commits = /([0-9a-f]{7,40})\.\.([0-9a-f]{7,40})/i.exec(rest);
+    const review = /review:[ \t]*([^\s,)]+)/i.exec(rest);
+    completions.push({
+      task: Number(entry[1]),
+      commits: commits === null ? null : `${commits[1]}..${commits[2]}`,
+      review: review === null ? null : review[1]!.replace(/[`"']/g, ""),
+    });
+  }
+  return completions;
+}
+
+/**
+ * Task numbers a plan declares, in source order: `## Task N` headings outside
+ * fenced code, using the same scan `taskBrief` slices by.
+ *
+ * see skills/mstar-sdd/references/file-handoffs.md § Progress ledger
+ */
+export function planTaskNumbers(planFile: string): number[] {
+  let content: string;
+  try {
+    content = readFileSync(planFile, "utf8");
+  } catch {
+    throw new SddScriptError(`no such plan file: ${planFile}`, 2);
+  }
+  const { body } = extractFrontmatterAndBody(content);
+  const records = body.endsWith("\n") ? body.split("\n").slice(0, -1) : body.split("\n");
+  const headingRe = /^#+[ \t]+Task[ \t]+([0-9]+)/;
+  const inFence = fencedCodeTracker();
+  const tasks = new Set<number>();
+  for (const line of records) {
+    if (inFence(line)) continue;
+    const heading = headingRe.exec(line);
+    if (heading !== null) tasks.add(Number(heading[1]));
+  }
+  return [...tasks].sort((left, right) => left - right);
+}
+
+/**
  * Sticky implementer session ledger — `{SDD_DIR}/implementer-session.json`
  * (sticky-implementer-session.md § Session ledger).
  */

@@ -143,7 +143,7 @@ Task N: complete (<base>..<head>, review clean, review: task-N-review.md)
 
 The entry names the L2 report path the review closed on. Minor findings: append under `## Minor (for plan QC)` in same file.
 
-Task-complete here records earned task review only. Row progress and direct complete remain the primary coordinator's ordinary domain calls; no artifact handoff transfers workflow ownership. Completion fields → mstar-artifacts/references/status-and-residuals.md; iteration execution → mstar-iteration/references/phase-2-worktree-lease.md; distinct row/outer-delivery obligations → mstar-artifacts/references/plan-workflow-lifecycle-contract.md.
+Task-complete here records earned task review only. Row progress and direct complete remain the primary coordinator's ordinary domain calls; no artifact handoff transfers workflow ownership. Completion fields → mstar-artifacts/references/status-and-residuals.md; iteration execution → mstar-iteration/references/phase-2-worktree-lease.md; distinct row/outer-delivery obligations → mstar-artifacts/references/plan-workflow-lifecycle-contract.md. An interrupted run resumes from `{SDD_DIR}/resume-checkpoint.json` (`mstar sdd checkpoint` / `mstar sdd resume`, atomic at unit boundaries): this ledger's `Task N: complete` entries are its only verification marker — a `task-N-review.md` alone verifies nothing — and a started operation without a settled outcome blocks resume until its actual effects are recorded; safety rules → **`mstar-harness-core/references/execution-contract.md`**.
 
 ## Plan-level QC package
 

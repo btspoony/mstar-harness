@@ -3,8 +3,21 @@ import { unexpectedThrowFailure } from "./family-refusal.js";
 import { decodeInputDiagnostics } from "../input-diagnostics.js";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { SddScriptError, checkSddAction, resolveSddExecutionContext, reviewPackage, sddWorkspace, taskBrief } from "@mstar-harness/engine/workflow";
-import type { SddExecutionContext } from "@mstar-harness/engine/workflow";
+import {
+  ResumeRefusal,
+  SddScriptError,
+  checkSddAction,
+  readRunOrigin,
+  recordResumeBoundary,
+  resetResumeCheckpoint,
+  resolveSddExecutionContext,
+  resumeCheckpointPath,
+  resumeRun,
+  reviewPackage,
+  sddWorkspace,
+  taskBrief,
+} from "@mstar-harness/engine/workflow";
+import type { RunOutcomeStatus, SddExecutionContext } from "@mstar-harness/engine/workflow";
 import { z } from "zod";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 import { commandEnvelopeSchema } from "../envelope.js";
@@ -31,16 +44,27 @@ const sddExecutionContextSchema = z.object({
 const contextHelp = "Absolute path of an SddExecutionContext JSON document. Required fields: planId (non-empty string), workingBranch (non-empty string), controlHarnessRoot (absolute path), featureCwd (absolute path), planFile (absolute path), sddDir (absolute path).";
 const contextPayload = { contextDocument: { schema: sddExecutionContextSchema } };
 
+const runOutcomeStatuses = ["timed_out", "capped", "quality_failure", "interrupted", "verified", "completed"] as const satisfies readonly RunOutcomeStatus[];
+
 type SddInput = {
   planId?: string; controlRoot?: string; planFile?: string; taskNumber?: string; outfile?: string; context?: string;
   base?: string; head?: string; kind?: "source" | "artifact" | "launch"; target?: string;
+  phase?: "started" | "settled"; task?: string; operation?: string; outcome?: RunOutcomeStatus; reset?: boolean;
 };
-const verbs = ["workspace", "task-brief", "review-package", "check-context"] as const;
+const verbs = ["workspace", "task-brief", "review-package", "check-context", "checkpoint", "resume"] as const;
 const inputSchemas: Record<(typeof verbs)[number], z.ZodType<SddInput>> = {
   workspace: z.object({ planId: nonBlank, controlRoot: z.string().optional() }) as z.ZodType<SddInput>,
   "task-brief": z.object({ planFile: nonBlank, taskNumber, outfile: z.string().optional(), context: absolutePath.optional() }) as z.ZodType<SddInput>,
   "review-package": z.object({ base: nonBlank, head: nonBlank, outfile: z.string().optional(), context: absolutePath.optional() }) as z.ZodType<SddInput>,
   "check-context": z.object({ context: absolutePath, kind: z.enum(["source", "artifact", "launch"]), target: z.string().optional() }) as z.ZodType<SddInput>,
+  checkpoint: z.object({
+    context: absolutePath,
+    phase: z.enum(["started", "settled"]),
+    task: taskNumber.optional(),
+    operation: nonBlank.optional(),
+    outcome: z.enum(runOutcomeStatuses).optional(),
+  }) as z.ZodType<SddInput>,
+  resume: z.object({ context: absolutePath, reset: z.boolean().optional() }) as z.ZodType<SddInput>,
 };
 
 function ok(id: string, data: unknown): CommandEnvelope {
@@ -78,7 +102,11 @@ export function failed(id: string, error: unknown, context?: InvocationContext):
           ? "Correct the plan file, task number, and output file. Run mstar sdd task-brief <plan-file> <task-number> <output-file>."
           : id === "sdd.review-package"
             ? "Verify both refs resolve in the feature worktree and choose a writable package path. Run mstar sdd review-package <base> <head> <output-file>."
-            : "Align the context document and requested action seam with the resolved SDD execution context. Run mstar sdd check-context --context <path> --kind <kind>."});
+            : id === "sdd.checkpoint"
+              ? "Rebuild an unreadable or foreign checkpoint with mstar sdd resume --context <path> --reset, or inspect the unit's recorded side effects and finish its in-flight operation with mstar sdd checkpoint --context <path> --phase settled --task <task> --operation <operation-id> --outcome <status>."
+              : id === "sdd.resume"
+                ? "Rebuild an unreadable checkpoint with mstar sdd resume --context <path> --reset; for a unit recorded as started, inspect its side effects and record the outcome with mstar sdd checkpoint --context <path> --phase settled --task <task> --operation <operation-id> --outcome <status>."
+                : "Align the context document and requested action seam with the resolved SDD execution context. Run mstar sdd check-context --context <path> --kind <kind>."});
 }
 async function readContext(id: string, value: string | undefined): Promise<SddExecutionContext | CommandEnvelope | undefined> {
   if (value === undefined) return undefined;
@@ -132,6 +160,31 @@ async function execute(id: string, input: SddInput, invocation: InvocationContex
       if (!gate.ok) throw new SddScriptError(gate.violations.map(({ code, message }) => `${code}: ${message}`).join("; "), 1);
       return ok(id, { kind, planId: bound!.planId });
     }
+    if (verb === "checkpoint") {
+      const bound = await readContext(id, data.context);
+      if (isEnvelope(bound)) return bound;
+      const checkpoint = recordResumeBoundary({
+        planId: bound!.planId,
+        planFile: bound!.planFile,
+        sddDir: bound!.sddDir,
+        run: readRunOrigin(process.env) ?? null,
+        phase: data.phase ?? "started",
+        ...(data.task === undefined ? {} : { task: Number(data.task) }),
+        ...(data.operation === undefined ? {} : { operationId: data.operation }),
+        ...(data.outcome === undefined ? {} : { outcome: data.outcome }),
+      });
+      return ok(id, { checkpointPath: resumeCheckpointPath(bound!.sddDir), checkpoint });
+    }
+    if (verb === "resume") {
+      const bound = await readContext(id, data.context);
+      if (isEnvelope(bound)) return bound;
+      const scope = { planId: bound!.planId, planFile: bound!.planFile, sddDir: bound!.sddDir };
+      const run = readRunOrigin(process.env) ?? null;
+      if (data.reset === true) resetResumeCheckpoint({ ...scope, run });
+      const status = resumeRun(scope);
+      if (status.status === "blocked") throw new ResumeRefusal(status.code, status.reason);
+      return ok(id, status);
+    }
     throw new SddScriptError(`unsupported SDD command: ${id}`, 2);
   } catch (error) {
     return failed(id, error, invocation);
@@ -143,6 +196,8 @@ const contract: Record<(typeof verbs)[number], { path: string[]; arguments: { ke
   "task-brief": { path: ["sdd", "task-brief"], arguments: [{ key: "planFile", required: true, variadic: false }, { key: "taskNumber", required: true, variadic: false }, { key: "outfile", required: false, variadic: false }], options: [{ key: "context", flags: "--context <path>", required: false, help: contextHelp }], effects: ["read", "write"], description: "Extract the requested plan task section into its SDD brief; missing tasks preserve exit code 3." },
   "review-package": { path: ["sdd", "review-package"], arguments: [{ key: "base", required: true, variadic: false }, { key: "head", required: true, variadic: false }, { key: "outfile", required: false, variadic: false }], options: [{ key: "context", flags: "--context <path>", required: false, help: contextHelp }], effects: ["read", "write", "process"], description: "Write commits, stat and diff -U10 for BASE..HEAD into a review package." },
   "check-context": { path: ["sdd", "check-context"], arguments: [], options: [{ key: "context", flags: "--context <path>", required: true, help: contextHelp }, { key: "kind", flags: "--kind <kind>", required: true }, { key: "target", flags: "--target <path>", required: false }], effects: ["read", "validate"], description: "Gate one action seam against a resolved SDD execution context." },
+  checkpoint: { path: ["sdd", "checkpoint"], arguments: [], options: [{ key: "context", flags: "--context <path>", required: true, help: contextHelp }, { key: "phase", flags: "--phase <started|settled>", required: true }, { key: "task", flags: "--task <number>", required: false }, { key: "operation", flags: "--operation <id>", required: false }, { key: "outcome", flags: "--outcome <status>", required: false }], effects: ["read", "write"], description: "Record a resumable unit boundary in {SDD_DIR}/resume-checkpoint.json; verified units are read from progress.md, never the checkpoint." },
+  resume: { path: ["sdd", "resume"], arguments: [], options: [{ key: "context", flags: "--context <path>", required: true, help: contextHelp }, { key: "reset", flags: "--reset", required: false }], effects: ["read", "write"], description: "Report which units resume skips and where it continues; --reset rebuilds an unreadable checkpoint from the plan's artifacts." },
 };
 
 function cliDefinition(verb: (typeof verbs)[number]): CommandDefinition<SddInput, unknown> {
