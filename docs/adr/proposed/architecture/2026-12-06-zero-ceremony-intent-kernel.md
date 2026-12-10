@@ -1,8 +1,20 @@
 # ADR: Zero-ceremony intent kernel with risk-tiered execution and capability tools
 
-Status: proposed — navigation and one `/amazing-wish` task-pack slice are implemented; domain extraction, risk-tiered execution/review, tool admission, resource signals and the ≥80% token gate remain unproven
+Status: proposed — the engine domain split, the completion-scoped review selection, run resource outcomes/resume, specialized-tool admission and one `/amazing-wish` task pack are delivered; full-surface `next[]` navigation, the remaining task packs, the risk-gate registry, host tool profiles, the GitHub adaptor and the measured token target remain unfinished
 Date: 2026-12-06
 Scope: engine, commands, CLI/MCP adapters, runtime skills and roles, host tool profiles, and agent resource/run outcomes
+
+## Current delivery
+
+Merged slices, each with its delivery evidence:
+
+- **Engine domain split.** Kernel/domain separation, the unit-of-work port and the dependency lint landed in #1005, #1008 and #1032; `lint:engine-deps` now holds the boundary with no legacy flat modules.
+- **Completion-scoped review.** Review selection runs over the integrated deliverable: one seat by default, a declared named risk adds its lens, and a task-level review or three-seat wave is selected (#1112). The contract is [bounded review seats](../../implemented/process/2026-09-17-bounded-review-seats.md).
+- **Run resource outcomes and resume.** Enforced run-ending limits record owner, purpose, measurement source, outcome and recovery, and capped or timed-out work resumes from verified checkpoints without counting as a pass (#1111).
+- **Specialized-tool admission.** The declarative inventory, its checker and the selection fixture landed in #1108 and #1110, specified in [tool admission](../../../specs/tooling/tool-admission.md).
+- **Navigation cohort and one task pack.** The fixed `plan.*`/`workflow.*` navigation surface and the `/amazing-wish` task pack are specified in the [navigation contract](../../../specs/architecture/agent-navigation.md) and [task-pack loading](../../../specs/architecture/task-pack-loading.md).
+
+Still unfinished, so this record stays proposed: full-surface `next[]` navigation beyond the fixed cohort, task-pack migration beyond `/amazing-wish`, the risk-gate registry, host tool profiles, the GitHub adaptor, and the measured token target. No delivered slice establishes the token or success targets this record sets.
 
 ## Problem
 
@@ -18,7 +30,7 @@ The result is a repeated loop: a command refuses, the agent reads a skill or hel
 
 This proposal builds on `docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md`. That record owns the four self-navigation rules, now delivered and specified in `docs/specs/architecture/agent-navigation.md`. This record owns the surrounding module boundaries, skill-loading model, risk-tiered execution and review policy, capability-tool admission, resource signals, and token-efficiency target. It does not supersede the earlier record. The experiment and adoption protocol is owned by `docs/adr/proposed/testing/2026-12-10-model-calibrated-harness-maintenance.md`.
 
-The implemented bounded-review and PM Acceptance records remain current until this proposal is implemented. The implementing change must update their mandatory per-task L2 and fixed tri-review rules in place while preserving seat budgets, truncated-coverage semantics, and PM-owned acceptance. No proposed record carries a live `Supersedes:` claim before that promotion.
+The implemented bounded-review record has been updated in place for completion-scoped selection (#1112); PM Acceptance remains current until this proposal is implemented. The remaining implementing change preserves seat budgets, truncated-coverage semantics, and PM-owned acceptance. No proposed record carries a live `Supersedes:` claim before that promotion.
 
 ## Proposal
 
@@ -66,7 +78,7 @@ Gates protect read, reversible local writes, and destructive or privileged opera
 
 Completion and review follow the same risk boundary:
 
-The current baseline is one L2 review per completed SDD task and one three-seat plan QC wave after all tasks and their L2 reviews complete, not a three-seat wave per task. The proposal removes fixed seat requirements and moves independent review toward the integrated deliverable; it does not claim that per-task tri-review exists today.
+The current baseline is completion-scoped selection: review runs over the integrated deliverable with one seat by default, a declared named risk adds its lens, a task-level review exists only where a handoff or protected risk selects it, and a three-seat wave is an explicit override (#1112). Fixed seat requirements are therefore gone; what remains from this section is the risk-gate registry that records each retained gate's owner, trigger, protected risk, recovery path and test.
 
 - A task meets its acceptance criteria through the smallest discriminating checks. Generic double-check or re-verify instructions without a named failure or criterion are removal candidates.
 - Independent review defaults to the integrated deliverable. Task-level review remains available for a substantial interface handoff, an expensive downstream decision, or a protected risk.

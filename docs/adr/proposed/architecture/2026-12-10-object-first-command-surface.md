@@ -1,6 +1,6 @@
 # ADR: Object-first agent command surface with three-value admission
 
-Status: proposed — command taxonomy and automation boundary are designed; implementation, host migration and measured token/efficiency evidence remain pending
+Status: proposed — the object taxonomy, three-value admission and automation boundary were merged as design in #1113; implementation has not started, and host migration plus measured token/efficiency evidence remain pending.
 Date: 2026-12-10
 Scope: engine execution domain, command catalogue, CLI/MCP discovery, runtime skills and host adapters
 
@@ -26,7 +26,7 @@ No existing proposed ADR is wholly superseded by this record. Their ownership is
 | Record | Retained ownership | Relationship to this ADR |
 |---|---|---|
 | `2026-12-06-zero-ceremony-intent-kernel.md` | Domain extraction, skill loading, risk-tiered review, resource signals and overall token target | Its §5 family-fold/tool-admission direction is covered here by the concrete one-family/one-tool, action-schema, 34-tool baseline and transport-exclusion rules. Those concrete rules are owned by this ADR. Its §4 risk-selected review policy remains the prerequisite for retiring `review.seats`. |
-| `2026-12-09-direct-role-capability-packs.md` | Direct-role identity, capability closure and startup loading | Complementary. This ADR governs command/transport surfaces, not which role skills load. |
+| [2026-12-09-direct-role-capability-packs.md](../../implemented/architecture/2026-12-09-direct-role-capability-packs.md) (implemented) | Direct-role identity, capability closure and startup loading | Complementary. This ADR governs command/transport surfaces, not which role skills load. |
 | `2026-12-10-model-calibrated-harness-maintenance.md` | Experiment cohort, model identity, adoption and rollback evidence | This ADR points to it for efficacy proof; it does not claim token savings from static counts. |
 
 Implementation planning and local issue tracking belong in `{HARNESS_DIR}/planboard.md`, not in this record. If implementation discovers a contradiction, update this ADR first; the latest accepted ADR governs the target.
@@ -207,7 +207,7 @@ Acceptance has two distinct levels:
 
 A green lint is evidence for the rule it implements. It is not a substitute for tests, behavioral review, delivery proof or owner authorization. `plan done` must report which level it establishes.
 
-Fixed review-seat arithmetic is not an acceptance criterion. Independent review is selected for named risks such as concurrency, authorization, data migration, public contracts and expensive handoffs. Protected controls and the existing PM acceptance authority remain until their owning records are changed. The zero-ceremony proposal owns the replacement policy; `review seats` remains available until that policy is implemented, so this record does not delete it unilaterally.
+Fixed review-seat arithmetic is not an acceptance criterion. Independent review is selected for named risks such as concurrency, authorization, data migration, public contracts and expensive handoffs. Protected controls and the existing PM acceptance authority remain until their owning records are changed. The zero-ceremony proposal owns the replacement policy, now delivered as completion-scoped selection; `review seats` remains the live command until this record's surface is implemented, so this record does not delete it unilaterally.
 
 ### 7. Migrate discovery and skills with the commands
 

@@ -1,6 +1,6 @@
 # ADR: Calibrate harness structure with measured model-specific experiments
 
-Status: proposed — evidence-led ablation is the selected maintenance policy, but a real-task cohort and model-identity coverage must be established before broad cuts.
+Status: proposed — the prepare/run/report/compare protocol and its synthetic accounting suites are delivered (#1107); the real, attributable live-model cohort comparison its promotion requires is not, so no efficacy or token claim is made.
 Date: 2026-12-10
 Scope: prompt and skill ablation, review/delegation defaults, tool folds, model-profile maintenance, and adoption evidence.
 
