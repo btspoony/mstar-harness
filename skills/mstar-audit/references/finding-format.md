@@ -68,9 +68,9 @@ The scaffold command `mstar audit scaffold <findings-file> [--level <quick|stand
 | `fingerprint` | `fingerprint` | Non-empty string; passed through untrimmed/unnormalized | Omitted; the engine never invents one |
 | `trace` | `trace` | Array of `{kind, file, line, scope, description}`; all five members required | Omitted |
 | `severity` | `severity` | Object with all of `likelihood`, `impact`, `overall`, each `informational` \| `low` \| `medium` \| `high` \| `critical` | Omitted; never inferred from priority, risk or confidence |
-|| `fixSketch` | `fixSketch` | Optional non-empty string | Omitted when absent |
-|| `proposedDiff` | `proposedDiff` | Optional non-empty unified diff string; rendered in a fenced `diff` block and credential-redacted | Omitted when absent; the findings table gains no column |
-|| `verification` | `verification` | Optional non-empty string | Omitted when absent |
+| `fixSketch` | `fixSketch` | Optional non-empty string | Omitted when absent |
+| `proposedDiff` | `proposedDiff` | Optional non-empty unified diff string; rendered in a fenced `diff` block and credential-redacted | Omitted when absent; the findings table gains no column |
+| `verification` | `verification` | Optional non-empty string | Omitted when absent |
 
 A finding is a finding only with non-empty `title` and `description` and valid enums; in `title`, `description`, `priority`, `effort`, `risk`, `category`, `confidence`, `evidence`, `fingerprint`, `trace`, `severity`, `fixSketch`, `proposedDiff`, and `verification`, a supplied `null`, wrong type, malformed object, or invalid enum value is a usage error (exit 2, diagnostics name the field path without echoing submitted values), never silent omission or default. Omitting `confidence`, `evidence`, or any optional field is a valid choice, not an error. Authoring guidance such as "2–5 strongest locations" is advice, not an array gate — an accepted carrier is not automatically a reportable finding.
 

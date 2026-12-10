@@ -1181,9 +1181,9 @@ describe("scaffoldAuditReport — gate integration + report columns", () => {
     ].join("\n");
     scaffoldAuditReport([legacyFinding({ proposedDiff })], { reviewsDir: reviews, date: "2026-09-09", repoShortSha: "deadbee" });
     const readme = readFileSync(join(runDir(reviews, "2026-09-09"), "README.md"), "utf8");
-    // The diff is its own detail section, body byte-for-byte (context-line spacing included).
+    // see skills/mstar-audit/references/finding-format.md — the diff body preserves its bytes, including context-line spacing.
     expect(readme).toContain(`**Proposed diff**\n\n${"```"}diff\n${proposedDiff}\n${"```"}`);
-    // The overview table keeps the documented columns — the diff never becomes a column.
+    // see skills/mstar-audit/references/finding-format.md — the overview table keeps its documented columns.
     expect(readme.split("\n").find((line) => line.startsWith("| # |"))).toBe(
       "| # | Finding | Category | Impact | Effort | Risk | Confidence | Evidence |",
     );

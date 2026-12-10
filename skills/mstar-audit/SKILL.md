@@ -1,6 +1,6 @@
 ---
 name: mstar-audit
-description: "Audit or survey a codebase into an evidence-backed, prioritized review report (read-only): bugs, security, perf, test gaps, tech debt, DX, a PR/branch/diff (`pr` variant), test-suite audit, a `skills/` corpus stocktake, or prompt/harness structure for target-model fit (`prompt` / `harness` variants; proposes changes, never edits)."
+description: "Audit or survey a codebase into an evidence-backed, prioritized review report (read-only): bugs, security, perf, test gaps, tech debt, DX, a PR/branch/diff (`pr` variant), test-suite audit, a `skills/` corpus stocktake (`skills` variant: overlap, redundancy, always-loaded cost), or prompt/harness structure for target-model fit (`prompt` / `harness` variants; proposes changes, never edits)."
 ---
 
 # Morning Star Codebase Audit
@@ -31,8 +31,8 @@ Read `mstar-harness-core` first; resolve `{REVIEW_DIR}` through `mstar-conventio
 | Full codebase audit — bare / `quick` / `deep` / category focus (`security`, `perf`, `tests`, ...) / `branch` / `next` / `roadmap` / `simplify` | **`references/codebase-audit.md`** (Phase 2 categories + effort table, scope variants, Phase 4 excerpt & reconcile rules, audit index output templates) — shared review report → **`## Output format`** |
 | PR / branch / diff deep review (`pr`) | **`references/pr-review.md`**（三阶段流水线：领域收集 → 领域审查 → 主代理合成；存在 pinned diff pack 时 collect 波默认折入领域席位（`collectFolded`），kept 例外与 `- notes:` 声明见 § Review pipeline；同一目标在 head 前进后再次 review → § Re-review（复核既有 findings；上一轮 settled 且祖先成立时只审增量，其它情况完整审 `base...<new-head>`）；多 PR 单会话语义见 § Review pipeline / § Batch sibling PRs） |
 | Skill-corpus audit — `skills` / stocktake the `skills/` tree (concept overlap, stale references, promotion candidates, resident-description cost) / quick scan or full | **`references/skill-corpus-audit.md`**（four judgements + evidence each requires, verdict vocabulary `Keep` / `Improve` / `Retire` / `Merge into <skill>` / `Promote to <owner>`, reason-quality rule, report shape, approval gate; judging vocabulary → `mstar-skill-authoring`） |
-|| Test-suite audit — category focus `tests` depth / prune, repair, consolidate the test surface / `campaign` (one subsystem's whole test surface) / `/amazing-test-audit` | **`references/test-audit.md`**（value bar, authoring gate, junk-pattern sweep, retention bar, per-candidate evidence, discovery lanes, campaign R/F/C/D ledger; the report carries the edit shape + verification gates） |
-|| Prompt / harness model-fit audit — `prompt` / `harness` / target-model cleanup / dated instructions or tool descriptions / loop, context, delegation or resource-limit review | **`references/model-fit-audit.md`** then **`references/prompt-audit.md`** or **`references/harness-audit.md`**; shared assumptions, provenance, actions, keep list and proposed-diff contract; variant-specific inventory and pattern groups |
+| Test-suite audit — category focus `tests` depth / prune, repair, consolidate the test surface / `campaign` (one subsystem's whole test surface) / `/amazing-test-audit` | **`references/test-audit.md`**（value bar, authoring gate, junk-pattern sweep, retention bar, per-candidate evidence, discovery lanes, campaign R/F/C/D ledger; the report carries the edit shape + verification gates） |
+| Prompt / harness model-fit audit — `prompt` / `harness` / target-model cleanup / dated instructions or tool descriptions / loop, context, delegation or resource-limit review | **`references/model-fit-audit.md`** then **`references/prompt-audit.md`** or **`references/harness-audit.md`**; shared assumptions, provenance, actions, keep list and proposed-diff contract; variant-specific inventory and pattern groups |
 
 ## Workflow
 
