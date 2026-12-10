@@ -1,6 +1,6 @@
 ---
 name: mstar-dispatch-gates
-description: "Dispatch gates: PM-only leaf dispatch, executor/delegation identity, anti-recursion, parallel readiness, SDD QC tri-review, inline single-seat exceptions. Read before dispatch or leaf execution."
+description: "Dispatch gates: PM-only leaf dispatch, executor/delegation identity, anti-recursion, parallel readiness, SDD review selection, inline single-seat exceptions. Read before dispatch or leaf execution."
 ---
 
 ## Load order（必读顺序）
@@ -43,7 +43,7 @@ A `direct` entry owns its unit: its View session completes the work and ends und
 
 当 PM 声明「并发分派」时，须同时满足**文案并发**与**工具并发**；宿主封装限制不构成串行理由，无法真实并发时如实报告限制。批调用与逐次异步启动的差异、count 自检、角色绑定字段自检、准备回合与派发回合分离、未齐不发 → **`mstar-host`** § `1. Delegation & Role Binding`（宿主特定 payload/通道限制见 `mstar-host/references/host-quirks.md`）。
 
-- **QC 席位（分派侧）**：`execution_mode: sdd` 且全部 task 完成后 → `qc-specialist` / `qc-specialist-2` / `qc-specialist-3` 三席**同一条消息**发出，写 `{SDD_DIR}/review/qc1.md`…`qc3.md`；`inline`（hotfix 等）或 Assignment 显式 `qc_mode: single` / `qc_mode: single — override: <reason>` → `qc-specialist` ×1 写 `{SDD_DIR}/review/qc.md`；`QC re-review: targeted — reviewers: …` → 同条消息发满所列席位数（1–3）。席位计数与模式映射 → **`mstar-review-qc`** § 分派时机。Assignment 须含 branch **review-package** 路径与 report paths；PM 汇总 `qc-consolidated.md` + durable plan summary。
+- **QC 席位（分派侧）**：`execution_mode: sdd` 且全部 task 完成后 → 按 `mstar review seats` 的选择发满所选席位（默认单席 `qc-specialist` 写 `{SDD_DIR}/review/qc1.md`；具名 risk 追加其 lens 席位；`--tri "<owner>: <reason>"` override 时三席**同一条消息**、写 `qc1.md`…`qc3.md`），并写 `qc-consolidated.md`；`inline`（hotfix 等）→ `qc-specialist` ×1 写 `qc.md`；`QC re-review: targeted — reviewers: …` → 同条消息发满所列席位数（1–3）。席位选择 → **`mstar-review-qc`** § 分派时机。Assignment 须含 branch **review-package** 路径与 report paths；PM 汇总 `qc-consolidated.md` + durable plan summary。
 
 ### 具名 subagent 宿主：文案分派 ≠ 调度完成
 
@@ -64,12 +64,12 @@ A `direct` entry owns its unit: its View session completes the work and ends und
 
 When **`execution_mode: sdd`** (`mstar-sdd`):
 
-- **依赖驱动**：按 **`mstar-sdd`** § Ready-task scheduling 并行派发独立 ready tasks；各 task 后一位 fresh reviewer。真实依赖、共享写目标和 delivery merge 串行。
+- **依赖驱动**：按 **`mstar-sdd`** § Ready-task scheduling 并行派发独立 ready tasks；task review 被选中时（`--handoffs` 或 protected risk）各 task 后一位 fresh reviewer。真实依赖、共享写目标和 delivery merge 串行。
 - **`sdd_implementer_session: sticky`**：same implementer subagent may **resume** across tasks when host supports it; **reviewers never resume** — see **`mstar-sdd/references/sticky-implementer-session.md`**.
 - File handoffs only — no pasted plan/diff/history in dispatch prompts.
 - **scope 与凭据边界**：`{SDD_DIR}/task-N-brief.md` 携带继承的 plan 作用域（plan id + 绝对路径）；**不下发** session JSON、`--expect <revision>` 等写凭据，也不得让 implementer/reviewer 自选 plan（见 § Plan 作用域与 credential 不下发）。leaf 不持有行级执行 lease；delivery merge lease 由 coordinator 持有。
 - Record per-task BASE SHA; use `review-package` for diffs — **never `HEAD~1`**.
-- After all tasks: branch `review-package` in `{SDD_DIR}/review/` → plan QC tri (seat count per `execution_mode` → **`mstar-review-qc`** § 分派时机).
+- After all tasks: branch `review-package` in `{SDD_DIR}/review/` → plan QC（座位按 `mstar review seats` 选择 → **`mstar-review-qc`** § 分派时机）。
 
 > **QC seats Engine-check 唯一规范体：** `mstar-review-qc` `SKILL.md`（Engine-check seats 行）。
 
@@ -89,8 +89,8 @@ When **`execution_mode: sdd`** (`mstar-sdd`):
 - **Delivery merge lease（store `execution_integration_leases`）**：交付线（`delivery.head_ref`）上的 merge **始终串行**（一次仅一 holder）→ **`mstar-iteration`** · **`mstar-artifacts`**。
 - **`Plan parallelism: serial`** constrains scheduling, not actual checkout isolation, atomic writers or serial delivery-merge safety.
 - **L2 就绪 = 隔离事实 + 最终树事实**：`worktree_path` 唯一与 `working_branch` 对齐只证明隔离，不构成 L2 就绪；已有候选最终树与将要发布的最终 HEAD 须用 `mstar worktree check --delivery-check <json>` 验证，一次 install/build/scoped-test 命令在临时 detached checkout 中运行。新 wave 的 commit 尚未存在时，派发前只验证已有候选树并把最终树检查记为 **pending**；每个 wave 的最终 HEAD 产生后、任务完成 / 依赖释放 / 发布之前再跑一次。中间 commit 不阻断派发或发布；逐 commit 验证仅限显式本地 bisect/release 诊断。两阶段步骤、环境前置与恢复语义 → **`mstar-branch-worktree/references/parallel-writable-pre-dispatch.md`** § Pre-dispatch checklist。
-- **Plan QC tri** after SDD task loop；席位与 `inline` 单席例外 → **`mstar-review-qc`** § 分派时机。共用 `review_cwd` / `working_branch` / `plan_id` / `review_range`（**`mstar-branch-worktree`**）。
-- **Tri 同消息规则**：plan QC tri（SDD 或 Assignment 显式 `qc_mode: full tri-review`）时三席 **同一条消息**、**同一套** scope 字段。
+- **Plan QC** after SDD task loop；默认单席，具名 risk 追加 lens 席位，tri 为显式 override；`inline` 单席例外 → **`mstar-review-qc`** § 分派时机。共用 `review_cwd` / `working_branch` / `plan_id` / `review_range`（**`mstar-branch-worktree`**）。
+- **同消息规则**：所选席位须同一条消息发出；tri override 时三席 **同一条消息**、**同一套** scope 字段。
 
 > **Engine check:** run `mstar worktree check --workflow <id> --plan <plan-id>` (L1) / `mstar worktree check --l2 --tracks <json>` (L2) (engine `l1PreDispatchCheck`, `l2PreDispatchCheck`) to verify the 同仓写隔离 gate above (per-track feature worktree, branch alignment) before parallel dispatch. The readiness half is `mstar worktree check --delivery-check <json>` (engine `deliveryTreeCheck`) — a red final tree blocks the dispatch or publication the same way. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
@@ -112,8 +112,8 @@ When **`execution_mode: sdd`** (`mstar-sdd`):
 
 共享反递归红线全清单见 **`mstar-roles/references/_shared/leaf-executor-core.md`**「Shared anti-recursion NEVER」；lease / worktree / Phase 相关反模式见 **`mstar-branch-worktree`** 与 **`mstar-iteration`**。本节仅列派发机制专属：
 
-- 宿主支持批调用却把 QC 三审拆成等待完成的串行轮次（tri 模式），或单席未附 review-package 路径。
-- 仅 1 次 invoke 却声称「tri-review 已并行启动」（tri 模式三席）。
+- 宿主支持批调用却把所选席位拆成等待完成的串行轮次，或单席未附 review-package 路径。
+- 仅 1 次 invoke 却声称所选多席已并行启动。
 - SDD 并行 implementer 未隔离 worktree / ownership / session；把任务独立当作跳过 L1/L2 安全闸的理由。
 - 递归同角色 subagent；把 Handoff / 多轨编排措辞当 invoke。
 - Review-and-edit 链未完成即推进交付线（layer ref）；PM 代做专业角色编辑而不 invoke。
@@ -124,7 +124,7 @@ When **`execution_mode: sdd`** (`mstar-sdd`):
 
 ## Workflow
 
-派发检查顺序：承接方先读 Assignment 顶部 **IDENTITY / 反模式块**确认 leaf 身份（反递归红线）→ PM 核对字段契约（`execute_as` / `delegation` / 角色绑定字段；**先自检字段再发送**）→ 同一条消息**一次性发满 N 次** invoke（工具并发；N 按 `execution_mode` 映射）→ 派发前完成同仓写隔离（L1/L2 worktree）→ SDD 按 ready-task 依赖并行 implement + fresh reviewer → task 全完成后 `{SDD_DIR}/review/` review-package → **强制 tri-review**（`inline` 单席例外；席位 → **`mstar-review-qc`** § 分派时机）。准备用 read/bash 不计入 N，且与派发回合分离（**未齐不发**）。
+派发检查顺序：承接方先读 Assignment 顶部 **IDENTITY / 反模式块**确认 leaf 身份（反递归红线）→ PM 核对字段契约（`execute_as` / `delegation` / 角色绑定字段；**先自检字段再发送**）→ 同一条消息**一次性发满 N 次** invoke（工具并发；N = `mstar review seats` 选出的席位数）→ 派发前完成同仓写隔离（L1/L2 worktree）→ SDD 按 ready-task 依赖并行 implement + fresh reviewer（被选中时）→ task 全完成后 `{SDD_DIR}/review/` review-package → **按选择派 plan QC**（默认单席；tri 显式 override；`inline` 单席例外；席位 → **`mstar-review-qc`** § 分派时机）。准备用 read/bash 不计入 N，且与派发回合分离（**未齐不发**）。
 
 ## References
 

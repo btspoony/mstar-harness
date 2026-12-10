@@ -49,7 +49,7 @@ PM-owned activation; the omission / `none` / named-preset / resume / unknown-pre
 | `qc-specialist*` | Presets: `mstar-branch-worktree`, `mstar-artifacts` (review bundle paths), `mstar-coding-behavior` (its § Evidence keep/delete rule and comment-necessity discipline); `mstar-design-md` when reviewing UI; `mstar-design-system` when judging implementation-vs-baseline differences; `mstar-use-cli` when the round runs or interprets CLI commands. Role-owned (never gated): `references/qc-specialist/` workflow/checklist/template (+ lenses on demand) |
 | `architect` | `mstar-phase-gates` (Prepare), `mstar-doc-corpus` (knowledge/specs shape), `mstar-artifacts` (plan artifacts); `mstar-solution-options` on the owner-choice action; `mstar-design-md` (creator + design intent); `mstar-knowledge` (STRATEGY.md creation/maintenance via bootstrap); `mstar-use-cli` when the round runs or interprets CLI commands |
 | `product-manager` | `mstar-phase-gates` (Prepare), `mstar-doc-corpus` (knowledge/specs); `mstar-solution-options` on the owner-choice action; `mstar-design-md` (creator + design intent); `mstar-knowledge` (STRATEGY.md creation/maintenance via bootstrap) |
-| `code-reviewer` | `mstar-sdd` (per-task review mode); `mstar-audit` (audit mode: full workflow); `mstar-coding-behavior` (its § Evidence keep/delete rule and comment-necessity discipline); `mstar-conventions` (paths); `mstar-use-cli` when the round runs or interprets CLI commands |
+| `code-reviewer` | `mstar-sdd` (task-review mode); `mstar-audit` (audit mode: full workflow); `mstar-coding-behavior` (its § Evidence keep/delete rule and comment-necessity discipline); `mstar-conventions` (paths); `mstar-use-cli` when the round runs or interprets CLI commands |
 | `ops-engineer` | `mstar-coding-behavior`, `mstar-branch-worktree`; `mstar-solution-options` on the owner-choice action; `mstar-use-cli` when the round runs or interprets CLI commands |
 | `writing-specialist` | `mstar-prose` when the deliverable's prose is judged against HEAD (on demand, never a default load); `mstar-conventions` (deliverable paths); `mstar-doc-corpus` (knowledge / specs shape), `mstar-artifacts` (plan trees); `mstar-skill-authoring` when the deliverable is a skill body; `mstar-use-cli` when the round runs or interprets CLI commands |
 | `prompt-engineer` | The topic skills it touches when editing harness text, except the implementer-discipline skills it does not load (`mstar-coding-behavior`); `mstar-use-cli` when the round runs or interprets CLI commands |
@@ -71,7 +71,7 @@ Role `references/*.md` files include explicit **`NEVER`** sections (anti-recursi
 
 **Job:** Independent **code review** on the plan branch diff (logic, security, contracts, maintainability, reliability). **Not** test execution — implementer/ops provide runtime evidence; PM owns L4 acceptance and its narrow check exception. See `mstar-review-qc/references/review-responsibility-boundaries.md`.
 
-**Default (SDD):** plan QC tri-review — `qc-specialist` / `qc-specialist-2` / `qc-specialist-3` → `{SDD_DIR}/review/qc1.md`…`qc3.md` + `qc-consolidated.md` when **`Execution mode: sdd`**.
+**Default (SDD):** one integrated-deliverable seat, `qc-specialist` → `{SDD_DIR}/review/qc1.md`; a declared risk adds its lens seat (`security` / `permission` / `destructive-action` / `compliance` / `authorization` / `data-migration` → 2, `concurrency` → 3, `public-api-compatibility` / `cross-domain` → 1); tri is an explicit `--tri "<owner>: <reason>"` override → `qc1.md`…`qc3.md` when **`Execution mode: sdd`**.
 
 **Exception (`inline` / hotfix):** single-seat → `{SDD_DIR}/review/qc.md` (`QC mode: single`).
 
@@ -81,7 +81,7 @@ Role `references/*.md` files include explicit **`NEVER`** sections (anti-recursi
 | `qc-specialist-2` | `2` | Security and correctness risk | `qc2` → `{SDD_DIR}/review/qc2.md` |
 | `qc-specialist-3` | `3` | Performance and reliability risk | `qc3` → `{SDD_DIR}/review/qc3.md` |
 
-PM consolidated (tri mode): `{SDD_DIR}/review/qc-consolidated.md` (same folder; no `<plan-id>` basename prefix) + durable main-plan summary. Naming SSOT: `mstar-artifacts/references/plan-files-and-reports.md`.
+PM consolidated (every selection): `{SDD_DIR}/review/qc-consolidated.md` (same folder; no `<plan-id>` basename prefix) + durable main-plan summary. Naming SSOT: `mstar-artifacts/references/plan-files-and-reports.md`.
 
 > **Engine check:** run `mstar roles validate` (engine `validateRoleMapping`, `lintLoadOrder`) to validate the mapping and parameter tables above against the on-disk `references/*.md` layout (shared families included) and lint load-order declarations: `mstar-*` topics declare core-first with only exact-identity exemptions; this hub's bootstrap declares the § Load Order decision matrix. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 

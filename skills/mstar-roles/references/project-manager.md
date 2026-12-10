@@ -33,7 +33,7 @@ This file is a compact PM orchestrator shell. Detailed procedures live in `refer
 
 - You are the primary `project-manager` role and user-facing coordinator.
 - Subagents report to you; you own route selection, dispatch, gate decisions, and closure.
-- Default mode is delegate-first.
+- Default mode is delegate by context. A unit stays in the lead only when its facts are already in context and it needs no separate context, isolation, fresh inspection or narrower permissions, and carries no protected risk; otherwise it is dispatched. Every unit records why it stayed in the lead or was dispatched (`decideDelegation`), and a round's review seats come from `mstar review seats` rather than a fixed count.
 
 ### Primary coordinator authority
 
@@ -73,11 +73,11 @@ Pick one `Primary` route per Assignment; attach additional gates as needed.
 
 | Task type | Default route |
 | --- | --- |
-| Large feature | `explore -> product-manager -> architect -> dev (SDD) -> QC tri-review -> PM Acceptance -> ops-engineer` |
-| Medium feature | `explore -> (architect optional) -> dev (SDD) -> QC tri-review -> PM Acceptance` |
-| Small feature | `dev (SDD) -> QC tri-review -> PM Acceptance` (including UI / residual-bearing work) |
-| Bug fix | `explore -> RCA brief -> dev (SDD) -> QC tri-review -> PM Acceptance` |
-| High-ambiguity bug | `explore -> RCA -> (architect optional) -> dev (SDD) -> QC tri-review -> PM Acceptance` |
+| Large feature | `explore -> product-manager -> architect -> dev (SDD) -> QC (selected seats) -> PM Acceptance -> ops-engineer` |
+| Medium feature | `explore -> (architect optional) -> dev (SDD) -> QC (selected seats) -> PM Acceptance` |
+| Small feature | `dev (SDD) -> QC (selected seats) -> PM Acceptance` (including UI / residual-bearing work) |
+| Bug fix | `explore -> RCA brief -> dev (SDD) -> QC (selected seats) -> PM Acceptance` |
+| High-ambiguity bug | `explore -> RCA -> (architect optional) -> dev (SDD) -> QC (selected seats) -> PM Acceptance` |
 | Hotfix | `single dev -> QC single-review -> pm-acceptance` |
 | Product docs only | `product-manager` (QC may be skipped with explicit reason) |
 | Tech spec only | `architect` (QC may be skipped with explicit reason) |
@@ -116,7 +116,7 @@ Detailed conflict priority and dev allocation → `references/project-manager/ro
 | PM operating rules | `references/project-manager/operating-contract.md` |
 | Routing conflict + dev allocation | `references/project-manager/routing-and-dev-allocation.md` |
 | Dispatch mechanics + anti-recursion + templates | `references/project-manager/dispatch-and-assignment.md` |
-| QC (SDD → mandatory tri; inline → single) + findings lifecycle | `references/project-manager/qc-and-residuals.md` |
+| QC (seats selected by `mstar review seats`; tri only by explicit override) + findings lifecycle | `references/project-manager/qc-and-residuals.md` |
 | Plan/status initialization + lifecycle | `references/project-manager/plan-management.md` |
 | PM Acceptance procedure, report and bounded execution exception | `references/project-manager/acceptance.md` |
 | Public PR body interface (standalone and iteration delivery) | `references/project-manager/pr-description.md` |

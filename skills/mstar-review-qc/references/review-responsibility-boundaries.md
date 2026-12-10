@@ -5,8 +5,8 @@
 | Layer | Who | When | Scope | Input |
 |-------|-----|------|-------|--------|
 | **L1** Implementer | dev subagent | Per task | Write code + affected unit evidence; non-executable docs/policy may use `scoped-check` | `task-N-brief.md` |
-| **L2** Task reviewer | `code-reviewer` (default; generic fallback when the host agent list lacks it) — PM-dispatched subagent (SDD) | Per task, after implementer | Spec + quality for **one task** (diff-first; no full suite) | brief, report, **task-level** diff |
-| **L3** Plan QC tri (cross-review) | `qc-specialist` + `qc-specialist-2` + `qc-specialist-3` | After **all** tasks on branch | **Code-review seat** — diff, language/logic, security & contract lenses on **the assigned change and directly affected interfaces**; **not** the test-execution path | Branch `review-package` MERGE_BASE..HEAD |
+| **L2** Task reviewer | `code-reviewer` (default; generic fallback when the host agent list lacks it) — PM-dispatched subagent (SDD) | When the round selects a task review (declared handoff or protected risk) | Spec + quality for **one task** (diff-first; no full suite) | brief, report, **task-level** diff |
+| **L3** Plan QC (cross-review) | selected seats — `qc-specialist` by default, declared-risk lens seats, explicit tri override | After **all** tasks on branch | **Code-review seat** — diff, language/logic, security & contract lenses on **the assigned change and directly affected interfaces**; **not** the test-execution path | Branch `review-package` MERGE_BASE..HEAD |
 | **L4** PM Acceptance | Primary `project-manager` only | After QC gate | Per-AC evidence/result/applicability, issue disposition and sign-off; only named short bounded checks under the PM exception | Review bundle + plan + **L1 evidence** + issue store (`{HARNESS_DIR}/store.db`) |
 
 Acceptance procedure, report and narrow execution exception → `mstar-roles/references/project-manager/acceptance.md`. Specialists supply evidence, not another acceptance authority.
@@ -22,13 +22,13 @@ Acceptance procedure, report and narrow execution exception → `mstar-roles/ref
 | Explicitly user-authorized full local suite | Separate bounded action by implementer/ops; core authorization contract | **NEVER** |
 | Real-environment browser / device / E2E (a plan's declared local `visual-e2e` capture is its own final task, not this row) | Explicit independent **`mstar-e2e`** workflow; ops executor | **NEVER**; not an L4 gate |
 
-**Why:** SDD plan QC is **N=3 parallel** on a **shared** `Review cwd`. Build/test/lint toolchains contend for caches and locks and falsely `Blocked` peer reviewers. QC remains independent diff review, not acceptance or runtime-test execution.
+**Why:** a tri override runs **N=3 parallel** on a **shared** `Review cwd`. Build/test/lint toolchains contend for caches and locks and falsely `Blocked` peer reviewers. QC remains independent diff review, not acceptance or runtime-test execution.
 
-**SDD rule:** Layers L1–L2 run **per task**; independent ready tasks use isolated parallel tracks (`mstar-sdd` § Ready-task scheduling). Layer L3 is **mandatory full tri-review** (`N=3`) whenever **`Execution mode: sdd`** — single-plan **and** iteration **and** multi-plan iteration. Layer L3 is **not** optional “final single review”.
+**SDD rule:** L1–L2 run inside the task loop; a task review is selected by a declared handoff or protected risk (`mstar review seats --handoffs`). Layer L3 is **mandatory** whenever **`Execution mode: sdd`** — single-plan **and** iteration **and** multi-plan iteration — and reviews the **integrated deliverable**: one seat by default, a declared risk adds its lens seat, and the full tri wave is an explicit `--tri "<owner>: <reason>"` override. L3 is **not** optional “final single review”.
 
 **Non-SDD (`Execution mode: inline`):** hotfix / single-stream — plan QC may be **single-seat** (`qc.md`) or skipped per PM routing.
 
-Per-task spec/quality is **done** in L2 before L3. QC seats do not re-derive each task from scratch; they review changed cross-task interfaces for gaps L2 could not see. Full tri denotes three seats, not full scope; do not repeat unchanged L2 work or survey the repository.
+Per-task spec/quality is **done** in L2 when that review was selected. QC seats do not re-derive each task from scratch; they review changed cross-task interfaces for gaps L2 could not see. Full tri denotes three seats, not full scope; do not repeat unchanged L2 work or survey the repository.
 
 L2 independently judges whether affected executable behavior has meaningful product-behavior test evidence, accepting applicable existing evidence rather than requiring fresh tests per task. L3 independently checks the plan diff for uncovered cross-task behavior and test-quality gaps, consuming L1/L2 evidence rather than running tests or repeating task review. A test that only pins wording/source shape, forwards or copies an echo, duplicates its producer check, or depends on platform bytes is not coverage (`mstar-coding-behavior` § Evidence); docs/policy use scoped evidence instead. For touched planning documents (delivery compass, plans, specs, knowledge), both seats check local edit attribution (seat, model, ISO-8601 timestamp, iteration); record `unknown` when a model ID cannot be obtained, never guess another seat's model. Report a concrete missing attribution or inadequate evidence within reviewed scope, not an automatic missing-test finding.
 
@@ -40,17 +40,17 @@ A candidate never becomes Critical/Warning/must-fix/Important merely because it 
 
 ## Plan QC seats
 
-**N=3** (`qc1`…`qc3` + PM `qc-consolidated.md`) whenever `Execution mode: sdd`; **N=1** (`qc.md`, no consolidated) for inline/hotfix or an explicit `QC mode: single — override: <reason>`. Seat dispatch, report paths, identity gate and the consolidated gate → **`mstar-review-qc`**.
+Every `Execution mode: sdd` round writes `qc1.md` for its selected seats (seat N → `qcN.md`) plus PM `qc-consolidated.md`; the default is one seat, declared risks add lens seats, and `qc1`…`qc3` is an explicit tri override. **Inline/hotfix** keep the single `qc.md` and also write `qc-consolidated.md`. Seat dispatch, report paths, identity gate and the consolidated gate → **`mstar-review-qc`**.
 
 ## Fix waves
 
 | After | Fix dispatch |
 |-------|----------------|
-| Task review Critical/Important | Task fix subagent → task re-review (L2) |
+| Selected task review Critical/Important | Task fix subagent → task re-review (L2) |
 | Plan QC Critical/Important | Owned fix assignments, independent ones in parallel; PM retains complete ledger → **targeted** QC re-review (listed seats) |
 
 ## Minor findings
 
-Task reviewer Minor → `{SDD_DIR}/progress.md` § Minor. Plan QC Minor → `{SDD_DIR}/review/qcN.md` + optional residual via PM.
+Selected task reviewer Minor → `{SDD_DIR}/progress.md` § Minor. Plan QC Minor → `{SDD_DIR}/review/qcN.md` + optional residual via PM.
 
 QC review and PM Acceptance gate dispositions must not demand real-environment evidence for development plans: live API/provider receipts, named or authenticated hosts or accounts, installed plugins or deployed artifacts, device interaction, or deployed-environment output are **not** acceptable gate conditions for code-level deliverables. Each layer proves itself with isolated unit/integration tests and built-command smoke; real-environment verification only occurs in a separately requested `mstar-e2e` workflow. A plan's owner-confirmed `ui_verification_mode: visual-e2e` adds its own final local capture task and is not a real-environment condition → `mstar-phase-gates/references/ui-verification-mode.md`.

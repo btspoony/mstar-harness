@@ -983,6 +983,38 @@ describe("process command family", () => {
     }
   });
 
+  test("sdd exec rolls back a failed spawn so a new operation can start", async () => {
+    const { control, featureCwd, contextPath } = await sddExecFixture();
+    const planFile = path.join(control.cwd, ".mstar", "plans", "smoke.md");
+    const checkpointFile = path.join(control.cwd, ".mstar", "sdd", "smoke", "resume-checkpoint.json");
+    writeFileSync(planFile, "# Smoke\n\n## Task 1: unit\n");
+    const restore = inheritLeadOrigin();
+    try {
+      control.effects.spawn = async () => {
+        throw Object.assign(new Error("executable not found in $PATH: missing-child"), { code: "process.not-found", exitCode: 127 });
+      };
+      const failed = await definition("sdd.exec").execute(
+        { context: contextPath, task: "1", operation: "op-spawn-failed", argv: [process.execPath, "-e", "process.exit(0)"] },
+        { ...control, cwd: featureCwd },
+      );
+      expect(failed.exitCode).toBe(127);
+      // see skills/mstar-sdd/references/file-handoffs.md (Bound child launch) - no child existed, so the attempt is rolled back and its origin preserved.
+      const afterFailure = JSON.parse(readFileSync(checkpointFile, "utf8")) as { runId: string; startedAt: string; operation: unknown };
+      expect(afterFailure.operation).toBeNull();
+      expect([afterFailure.runId, afterFailure.startedAt]).toEqual([LEAD_RUN_ORIGIN.runId, LEAD_RUN_ORIGIN.startedAt]);
+
+      control.effects.spawn = async () => ({ exitCode: 0, signal: null, stdout: "", stderr: "" });
+      const retried = await definition("sdd.exec").execute(
+        { context: contextPath, task: "1", operation: "op-spawn-retry", argv: [process.execPath, "-e", "process.exit(0)"] },
+        { ...control, cwd: featureCwd },
+      );
+      expect(retried).toMatchObject({ status: "ok" });
+      expect(JSON.parse(readFileSync(checkpointFile, "utf8")).operation).toEqual({ id: "op-spawn-retry", task: 1, phase: "settled", outcome: "completed" });
+    } finally {
+      restore();
+    }
+  });
+
   test("sdd exec projects no-review units under the declared policy", async () => {
     const { control, featureCwd, contextPath } = await sddExecFixture();
     const planFile = path.join(control.cwd, ".mstar", "plans", "smoke.md");

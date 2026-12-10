@@ -19,11 +19,14 @@
  * - Default-protected-branch gate (`main`/`master` unless an explicit
  * `Branch policy: direct on <branch> — <reason>` exception exists):
  * `mstar-branch-worktree` SKILL.md § "Git 功能分支门禁（业务仓库）".
- * - N→seat mapping (sdd→3 tri, inline→1 single, targeted→listed seats) and
- * tri identity (`qc-specialist` / `qc-specialist-2` / `qc-specialist-3`):
- * `mstar-dispatch-gates` SKILL.md § "QC tri-review（SDD 强制）" / "QC
- * 单席（例外）" / "QC targeted re-review" + `mstar-roles` SKILL.md
- * "QC reviewer" 参数表.
+ * - N→seat mapping is the {@link selectReview} projection (`review-selection.ts`):
+ * `sdd` dispatches one seat, a declared risk adds its lens seat, a declared
+ * handoff or protected control selects a task review, an explicit policy
+ * override keeps the full tri wave; `inline` keeps its single seat and
+ * `targeted` its listed seats. Tri identity (`qc-specialist` /
+ * `qc-specialist-2` / `qc-specialist-3`) gates the override wave only:
+ * `docs/adr/implemented/process/2026-09-17-bounded-review-seats.md` +
+ * `mstar-roles` SKILL.md "QC reviewer" 参数表.
  * - Review/audit round-bounding fields (`Budget` + `Return shape`, presence
  * only, neither `N/A`): a dispatch whose `Execute as` names a review seat — or
  * whose `Task category` starts with `audit` (an audit round may name an
@@ -55,6 +58,7 @@ import type { GateResult, ValidationResult, Severity } from "../../kernel/core.j
 import { DocumentFrontmatterError, extractFrontmatterAndBody, fencedCodeTracker, parseDocumentFrontmatterEntries, type FrontmatterEntry, type FrontmatterProfile } from "../../kernel/document-frontmatter.js";
 import { validateDocumentFrontmatterExtraction } from "../../kernel/document-schema.js";
 import { REVIEW_SEAT_BUDGET, RUN_LIMITS, type DeclaredRunLimit } from "./run-outcome.js";
+import { selectReview, type ReviewSelection } from "./review-selection.js";
 import {
   BUDGET_LABELS,
   RETURN_SHAPE_LABELS,
@@ -139,14 +143,20 @@ export type DefaultBranchOptions = {
   directOnException?: boolean;
 };
 
-/** Options for {@link executionModeToN}. */
+/** Options for {@link executionModeToN}: the round's review-selection declaration — see packages/engine/src/domains/workflow/review-selection.ts `ReviewSelectionInput`. */
 export type ExecutionModeToNOptions = {
+ /** see packages/engine/src/domains/workflow/review-selection.ts `ReviewSelectionInput.risks` - named risks; `[]` records that the round assessed none. Required for `sdd`. */
+  risks?: readonly string[];
+ /** see packages/engine/src/domains/workflow/review-selection.ts `ReviewSelectionInput.handoffs` - reasons to review one task before integration. */
+  handoffs?: readonly string[];
+ /** see packages/engine/src/domains/workflow/review-selection.ts `ReviewSelectionInput.policyOverride` - an explicit tri-wave override with its owner and reason. */
+  policyOverride?: { owner: string; reason: string };
  /** see skills/mstar-dispatch-gates/SKILL.md - Listed reviewer seats for `targeted` re-review (`QC re-review: targeted — reviewers: …`). */
   seats?: readonly string[];
 };
 
-/** Result of {@link executionModeToN}: a GateResult carrying `n` on success. */
-export type ExecutionModeToNResult = GateResult & { n?: number };
+/** Result of {@link executionModeToN}: a GateResult carrying the seat count and the selection it came from — see packages/engine/src/domains/workflow/review-selection.ts `ReviewSelection`. */
+export type ExecutionModeToNResult = GateResult & { n?: number; selection?: ReviewSelection };
 
 const REQUIRED_FIELDS: ReadonlyArray<{ key: "executeAs" | "delegation" | "taskCategory"; label: string; code: string }> = [
   { key: "executeAs", label: "execute_as", code: "execute-as" },
@@ -938,68 +948,36 @@ export function assertDefaultBranchProtected(branch: string, opts: DefaultBranch
 }
 
 /**
- * Map an Assignment `Execution mode` to its QC seat count N
- * (mstar-dispatch-gates § QC tri / 单席 / targeted): `sdd` → 3 (tri),
- * `inline` → 1, `targeted` → the listed reviewer seats. Unknown or missing
- * modes are violations.
+ * Map an Assignment `Execution mode` to its QC seat count N by the ONE
+ * selection rule: `sdd` → one seat plus a seat per declared risk, `inline` → 1,
+ * `targeted` → the listed reviewer seats, and an explicit policy override → the
+ * full tri wave. `n` is the selection's seat count. Missing/unknown modes and a
+ * `sdd` round that declares no risk list are violations with the same codes as
+ * before.
+ * see packages/engine/src/domains/workflow/review-selection.ts `selectReview`
  */
 export function executionModeToN(executionMode: string, opts: ExecutionModeToNOptions = {}): ExecutionModeToNResult {
-  const violations: ValidationResult[] = [];
-  const mode = executionMode.trim().toLowerCase().split(/\s+/)[0] ?? "";
-  let n: number | undefined;
-
-  if (mode === "") {
-    violations.push(
-      violation("high", "dispatch.execution-mode.missing", "missing required Assignment field: Execution mode", 'add "**Execution mode**: sdd | inline | targeted"'),
-    );
-  } else if (mode === "sdd") {
-    n = 3;
-  } else if (mode === "inline") {
-    n = 1;
-  } else if (mode === "targeted") {
- // see skills/mstar-dispatch-gates/SKILL.md - Dedupe the listed reviewer seats before counting : the same
- // seat listed twice is still one dispatch seat — N = distinct seats.
-    const seats = [...new Set((opts.seats ?? []).map((s) => s.trim()).filter((s) => s !== ""))];
-    if (seats.length === 0) {
-      violations.push(
-        violation(
-          "high",
-          "dispatch.execution-mode.missing-seats",
-          'execution mode "targeted" requires listed reviewer seats',
-          'add "QC re-review: targeted \u2014 reviewers: <role-id>, \u2026" to the Assignment and pass the seats',
-        ),
-      );
-    } else if (seats.length > 3) {
-      violations.push(
-        violation(
-          "high",
-          "dispatch.execution-mode.too-many-seats",
-          `execution mode "targeted" lists ${seats.length} reviewer seats \u2014 at most 3 (targeted re-review seats are the tri seats, N = 1\u20133)`,
-          "list at most three reviewer seats for the targeted re-review",
-        ),
-      );
-    } else {
-      n = seats.length;
-    }
-  } else {
-    violations.push(
-      violation(
-        "high",
-        "dispatch.execution-mode.unknown",
-        `unknown execution mode "${executionMode.trim()}" (expected sdd | inline | targeted)`,
-        "fix the Execution mode field",
-      ),
-    );
-  }
-
-  return n === undefined ? { ok: false, violations } : { ok: true, violations, n };
+  const result = selectReview({
+    executionMode,
+    // why: the option stays optional so an omitted list is refused by the selector for `sdd`; the input type declares it required for ordinary callers.
+    // see packages/engine/src/domains/workflow/review-selection.ts `ReviewSelectionInput.risks`
+    risks: opts.risks as readonly string[],
+    handoffs: opts.handoffs,
+    policyOverride: opts.policyOverride,
+    seats: opts.seats,
+  });
+  const { selection } = result;
+  if (!result.ok || selection === undefined) return { ok: false, violations: result.violations };
+  return { ok: true, violations: result.violations, n: selection.seats.length, selection };
 }
 
 /**
- * Assert the initial review wave's reviewer roles are exactly
- * `qc-specialist` / `qc-specialist-2` / `qc-specialist-3`
- * (mstar-dispatch-gates § QC tri-review; mstar-roles QC reviewer 参数表).
- * Any other composition — missing seat, duplicate, or foreign role — fails.
+ * Assert a reviewer wave is exactly `qc-specialist` / `qc-specialist-2` /
+ * `qc-specialist-3`. It gates the explicit tri-wave override; a default or
+ * risk-selected wave is not a tri wave and is checked against the selection
+ * instead (`review seats`). Any other composition — missing seat, duplicate,
+ * or foreign role — fails.
+ * see skills/mstar-roles/SKILL.md § "QC reviewer" 参数表
  */
 export function assertTriIdentity(reviewerRoles: readonly string[]): GateResult {
   const tri = ["qc-specialist", "qc-specialist-2", "qc-specialist-3"] as const;

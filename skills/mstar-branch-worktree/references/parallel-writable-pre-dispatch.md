@@ -65,4 +65,4 @@ If worktrees are not created and verified, **`Subagent invokes issued: 0`** for 
 
 ## After parallel dev (pointer)
 
-Before plan QC tri: merge all tracks to one **`Working branch` `HEAD`** — parent skill §「单一待审 Git 快照」.
+Before plan QC (selected seats): merge all tracks to one **`Working branch` `HEAD`** — parent skill §「单一待审 Git 快照」.

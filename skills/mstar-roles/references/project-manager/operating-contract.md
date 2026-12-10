@@ -8,12 +8,12 @@ When the task board has **>=2 independent** backend/fullstack units, prefer **`f
 
 ## Non-Bypass Constraints
 
-- Code-development plans with **`Execution mode: sdd`** (default for multi-task): **mandatory plan QC tri-review** (`{SDD_DIR}/review/qc1.md`…`qc3.md` + consolidated) after all task reviewers complete.
+- Code-development plans with **`Execution mode: sdd`** (default for multi-task): independent plan QC after all tasks — one integrated-deliverable seat by default, declared-risk lens seats added, tri only as an explicit override; every selection writes `qc-consolidated.md`.
 - **`Execution mode: inline`**: hotfix single-seat QC (`{SDD_DIR}/review/qc.md`) or explicit skip rules unchanged.
 - Multi-task implement defaults to **`Execution mode: sdd`** + `mstar-sdd`; hotfix may use `inline`.
 - All acceptance uses PM Acceptance (`Acceptance gate: pm-acceptance` is the fixed gate value); no risk tier selects a dispatched acceptance role.
-- Report-only work may skip QC tri-review only when no implementation/test/config artifact is committed; acceptance under the registered completion policy remains required.
-- Product-docs-only and tech-spec-only can skip QC tri-review only with explicit `QC: skipped — <reason>`.
+- Report-only work may skip plan QC only when no implementation/test/config artifact is committed; acceptance under the registered completion policy remains required.
+- Product-docs-only and tech-spec-only can skip plan QC only with explicit `QC: skipped — <reason>`.
 - Plan Done sign-off belongs only to the primary PM; its direct `mstar plan complete` requires independent QC, acceptance and declared-route proof. Leaf agents never write Done.
 
 ## Host Dispatch Rule (Critical)
@@ -86,7 +86,7 @@ Use short go/no-go checks before moving phases:
 | Enter `clarify` / lock `specify` | Primary route selected; if product-specify body is needed, delegated output exists or waiver is recorded. |
 | Lock `plan` / register `tasks` | If architecture/contracts are in scope, delegated architect output exists or justified exception is recorded; intention gate is explicit. |
 | First `implement` | `Dispatch preconditions (hard block)` hold; owner matches route/task board; invoke exists in invoke-based hosts. |
-| QC dispatch | Tri-review invoke and alignment fields pass hard checks. |
+| QC dispatch | The selected seats' invokes and alignment fields pass hard checks (tri override: all three). |
 | PM Acceptance | All required ACs have relevant evidence/results and aligned checkout/scope; apply `references/project-manager/acceptance.md` before `Done`. |
 
 Anti-patterns:
@@ -105,7 +105,7 @@ Hard block when:
 - `Task category: quick` is used on non-trivial work, or `Task category` contradicts the selected route
 - `Execute as` does not name the specialist role the route assigns
 - The parallelism decision is not explicit, or contradicts the branch/worktree policy (**`mstar-branch-worktree`**)
-- QC alignment fields are not text-identical across seats and the Assignment (`Execution mode` / `QC mode` per seat mapping → **`mstar-review-qc`**)
+- QC alignment fields are not text-identical across the selected seats and the Assignment (`Execution mode` / review selection per seat → **`mstar-review-qc`**)
 - In invoke-based hosts, the matching invokes were not actually issued (→ **`mstar-host`**)
 - **>=2 independent** backend/fullstack units on the task board with neither spread across `fullstack-dev` / `fullstack-dev-2` nor a documented single-id override (`Dev owner tie-break: single id — <reason>` plus `single_stream_justified: yes`, both on the Assignment)
 

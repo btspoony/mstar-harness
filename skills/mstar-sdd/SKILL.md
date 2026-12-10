@@ -1,6 +1,6 @@
 ---
 name: mstar-sdd
-description: "Subagent-driven development (SDD): file handoff, per-task implementer + reviewer (L2), progress ledger, review package for plan QC tri (L3), fresh or sticky session. Read under execution_mode: sdd."
+description: "Subagent-driven development (SDD): file handoff, per-task implementer, selected task review (L2), progress ledger, review package for plan QC (L3), fresh or sticky session. Read under execution_mode: sdd."
 ---
 
 ## Load order
@@ -19,9 +19,9 @@ If you were dispatched as an SDD implementer or task reviewer, skip PM orchestra
 
 ## Core principle
 
-**Default:** fresh implementer per ready task + task-scoped review + plan QC on the changed diff and directly affected interfaces. Execution scope → **`mstar-harness-core`** § 定向执行与验证边界.
+**Default:** fresh implementer per ready task; one plan QC pass over the **integrated deliverable** and directly affected interfaces. A task-scoped review is selected by a declared handoff or protected risk (`mstar review seats`). Execution scope → **`mstar-harness-core`** § 定向执行与验证边界.
 
-**Optional:** **`sdd_implementer_session: sticky`** — same implementer subagent across sequential tasks on one plan/branch; **task reviewers stay fresh per task**. SSOT → **`references/sticky-implementer-session.md`**.
+**Optional:** **`sdd_implementer_session: sticky`** — same implementer subagent across sequential tasks on one plan/branch; **a selected task reviewer stays fresh**. SSOT → **`references/sticky-implementer-session.md`**.
 
 > **Engine check:** engine `implementerSessionStickyRules` to validate the sticky resume decision above (no CLI form yet). On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
@@ -58,8 +58,8 @@ Dispatch independent ready tasks concurrently after L2 worktree isolation. Keep 
     - **`sdd_implementer_session: fresh`** (default) — new subagent; templates: `references/implementer-prompt.md`
     - **`sdd_implementer_session: sticky`** — first task: same as fresh + write `{SDD_DIR}/implementer-session.json` with `host_agent_id`; later tasks: host **resume** + `references/implementer-continuation-prompt.md` (see **`references/sticky-implementer-session.md`**)
 5. On `DONE`: `mstar sdd review-package BASE HEAD` → diff file
-6. Dispatch **fresh** task reviewer — role **`code-reviewer`** (L2; **not** `qc-specialist*`; host fallback generic + C5b → `mstar-host` C5) — brief, implementer report, diff, Global Constraints, and the reviewer's own output **`REPORT_FILE`** = `{SDD_DIR}/task-N-review.md`; the Assignment carries `review_package_path` (the diff input) plus **`review_report_path`** = the same `{SDD_DIR}/task-N-review.md` — `references/task-reviewer-prompt.md` — **never** sticky resume for reviewers
-7. Fix loop for Critical/Important; re-review until approved. Then PM reads `{SDD_DIR}/task-N-review.md` — the always-on L2 report, never the implementer's `task-N-report.md` — before appending step 8: the earned `Task quality` and partial findings stand for the reviewed scope, but assigned review scope left uncovered blocks task-complete and dependent release, so PM routes the remaining scope through a fresh/tightened reviewer dispatch; it never overwrites an `Approved` earned for checked scope or invents `Needs fixes` because the budget ended
+6. If the round's selection includes a task review (declared `--handoffs`, or a protected risk in `--risks`): dispatch **fresh** task reviewer — role **`code-reviewer`** (L2; **not** `qc-specialist*`; host fallback generic + C5b → `mstar-host` C5) — brief, implementer report, diff, Global Constraints, and the reviewer's own output **`REPORT_FILE`** = `{SDD_DIR}/task-N-review.md`; the Assignment carries `review_package_path` (the diff input) plus **`review_report_path`** = the same `{SDD_DIR}/task-N-review.md` — `references/task-reviewer-prompt.md` — **never** sticky resume for reviewers. Otherwise skip to step 8 and record `task-review: none`
+7. Fix loop for Critical/Important findings from a selected task review; re-review until approved. PM reads `{SDD_DIR}/task-N-review.md` — the L2 report, never the implementer's `task-N-report.md` — before appending step 8: the earned `Task quality` and partial findings stand for the reviewed scope, but assigned review scope left uncovered blocks task-complete and dependent release, so PM routes the remaining scope through a fresh/tightened reviewer dispatch; it never overwrites an `Approved` earned for checked scope or invents `Needs fixes` because the budget ended
 8. Append progress.md and record the reviewed task with ordinary mstar plan progress under the workflow's primary coordinator and explicit plan address. Inspect the applied/replay receipt and resolve only a genuine conflict; retain applied components where the verb documents partial semantics. Keep sticky implementer-session.json last_task in sync. Never add raw snapshot writes, token copying, per-row bind or ownership transfer. Row scope/configuration/ledger semantics → mstar-artifacts/references/status-and-residuals.md; task/row integration → mstar-iteration/references/phase-2-worktree-lease.md; public parameters/recovery → mstar-use-cli/references/plan-and-workflow.md.
 9. Release dependent tasks only after reviewed prerequisite commits are present in their assigned base, per Dependent-task readiness above; independent ready tasks need not wait
 
@@ -70,13 +70,13 @@ Detail: **`references/file-handoffs.md`**.
 
 > **Engine check:** run `mstar sdd workspace <plan-id>` / `mstar sdd task-brief <plan-file> <task-number>` / `mstar sdd review-package <base> <head>` (engine `assertBaseSha`, `sddWorkspace`, `taskBrief`, `reviewPackage`) to drive the loop steps above. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
-> **On dsh:** implementer, reviewer and plan-QC-tri dispatches follow the mounted delegation channel — **Agent Teams** is the default on dsh for a root session with Team mode on (the `team_task_*` tools exist only then; one durable teammate per writable track, reused across that track's tasks; reviewers and the tri take no durable teammate seat and run as fresh-context `workflow` read-only children — shipped scripts under `packages/dsh/workflows/` and `packages/dsh/README.md`), **`subagent`** is the fallback (where continuation resume still applies: `implementer-session.json` + `references/implementer-continuation-prompt.md`, host row → `references/sticky-implementer-session.md` § Host mapping), and **`workflow`** carries read-only fan-out only. Board protocol, seat budget and wake discipline are not restated here → **`mstar-host`** → `mstar-host/references/host-quirks.md` § `dsh`.
+> **On dsh:** implementer, selected-reviewer and plan-QC dispatches follow the mounted delegation channel — **Agent Teams** is the default on dsh for a root session with Team mode on (the `team_task_*` tools exist only then; one durable teammate per writable track, reused across that track's tasks; selected reviewers and the tri take no durable teammate seat and run as fresh-context `workflow` read-only children — shipped scripts under `packages/dsh/workflows/` and `packages/dsh/README.md`), **`subagent`** is the fallback (where continuation resume still applies: `implementer-session.json` + `references/implementer-continuation-prompt.md`, host row → `references/sticky-implementer-session.md` § Host mapping), and **`workflow`** carries read-only fan-out only. Board protocol, seat budget and wake discipline are not restated here → **`mstar-host`** → `mstar-host/references/host-quirks.md` § `dsh`.
 
 ## Implementer statuses
 
 | Status | PM action |
 |--------|-----------|
-| DONE | review-package → task reviewer |
+| DONE | review-package → selected task review, or direct ledger append when none was selected |
 | DONE_WITH_CONCERNS | read concerns; fix scope issues before review |
 | NEEDS_CONTEXT | provide context; re-dispatch. Budget overrun (the declared round cannot close its Files and gates) → split the task per `mstar-artifacts/references/plan-quality-bar.md` item 7 and re-dispatch with a fresh budget |
 | BLOCKED | more context, split task, or escalate human — **never** same-model blind retry. Budget overrun → split the task per `mstar-artifacts/references/plan-quality-bar.md` item 7 and re-dispatch with a fresh budget |
@@ -88,7 +88,7 @@ Detail: **`references/file-handoffs.md`**.
 ## After all tasks
 
 1. `mstar sdd review-package MERGE_BASE HEAD` → branch diff in `{SDD_DIR}/review/`
-2. PM dispatches **plan QC tri-review (L3)** — **`qc_mode: full tri-review`**, mandatory whenever `execution_mode: sdd` (single-plan or iteration) — with branch review-package path and report paths under `{SDD_DIR}/review/`; seat count → **`mstar-review-qc`** § 分派时机. Layer SSOT → **`mstar-review-qc/references/review-responsibility-boundaries.md`**. PM writes `{SDD_DIR}/review/qc-consolidated.md` and durable main-plan gate summary.
+2. PM dispatches **plan QC (L3)** over the integrated deliverable — seats from `mstar review seats` (`--risks`; `--handoffs` selects a task review; `--tri "<owner>: <reason>"` is the only tri override) — with branch review-package path and report paths under `{SDD_DIR}/review/`; every selection writes `qc-consolidated.md`. Layer SSOT → **`mstar-review-qc/references/review-responsibility-boundaries.md`**. PM writes `{SDD_DIR}/review/qc-consolidated.md` and durable main-plan gate summary.
 3. Critical/Important QC findings → fix assignments partitioned by ownership/dependency, then targeted re-review. Independent fixes run concurrently; PM retains the complete findings ledger. Fix rounds run on four mechanics — the per-task fix loop applies the same (`references/file-handoffs.md`):
     - **Unverified rounds count**: a fix round without verification evidence (reviewer not confirmed / report not on disk) is **not clean** — re-check and count the round; never enter the convergence branch.
     - **Complete ledger, scoped dispatch**: PM retains every open finding, including unverified items; each fix assignment carries only its owned findings and relevant fix delta. Unrelated findings do not expand a leaf task.
@@ -100,7 +100,7 @@ Detail: **`references/file-handoffs.md`**.
 
 PM at start: `cat {SDD_DIR}/progress.md`. Tasks marked complete are DONE — do not re-dispatch after compaction.
 
-PM appends on clean review: `Task N: complete (<base>..<head>, review clean, review: task-N-review.md)` — the entry names the L2 report path the review closed on.
+PM appends on clean review: `Task N: complete (<base>..<head>, review: <selected|none>, <reason codes>; task-review: task-N-review.md | none)` — the `complete` line alone marks a verified unit; a task review report is an evidence pointer, never the only verification input.
 
 Minor findings → `## Minor (for plan QC)` section in same file.
 
@@ -113,9 +113,9 @@ Minor findings → `## Minor (for plan QC)` section in same file.
 - Dispatch reviewer without diff file
 - `HEAD~1` as review BASE
 - Pre-judge reviewer ("do not flag", "at most Minor")
-- Skip task review or accept missing verdict
+- Skip a selected task review or accept missing verdict
 - Accept the L2 verdict from the message alone, or write L2 output to the implementer's `task-N-report.md` (the report is `{SDD_DIR}/task-N-review.md`)
-- Mark a task complete or release dependents while the assigned L2 review scope is uncovered
+- Mark a task complete or release dependents while a selected L2 review's scope is uncovered
 - Re-dispatch tasks listed complete in ledger
 - PM thread implements instead of subagent dispatch
 - Sticky **resume** for task reviewers
@@ -140,5 +140,5 @@ Developer check evidence: the task report's command plus its observed result; a 
 - `references/sticky-implementer-session.md` — open when choosing `fresh` vs `sticky` for a multi-task plan or resuming an implementer on another host; `fresh` vs `sticky`, ledger, host resume, micro-batch fallback
 - `references/implementer-prompt.md` — open when dispatching an SDD implementer on a fresh session (first task or `sdd_implementer_session: fresh`)
 - `references/implementer-continuation-prompt.md` — open when continuing the same implementer session for Task N>1 (`sdd_implementer_session: sticky`)
-- `references/task-reviewer-prompt.md` — open when dispatching the one L2 per-task reviewer (spec compliance + code quality)
+- `references/task-reviewer-prompt.md` — open when a selected task review is dispatched (spec compliance + code quality)
 - `mstar-artifacts/references/plan-quality-bar.md` — open when dispatching SDD work, to check the plan meets the required self-containment standard; plan self-containment standard (plans must meet this before SDD dispatch)

@@ -4,7 +4,7 @@
 
 Role-owned reference of **mstar-roles** → `references/qc-specialist/overdesign-judge.md`, discovered through `references/qc-specialist/deep-review-lenses.md`; never preset-gated.
 
-**REQUIRED:** qc-specialist seat 1 (architecture coherence / maintainability) reads this lens at plan QC tri-review and the inline single-seat equivalent whenever the reviewed diff touches `packages/engine/src` (including engine/store/workflow) or `packages/commands/src`. This path trigger does not depend on the registry's ≥2 deep-review signals. Seats 2/3 read it on demand when a mechanical-lint candidate from the refusal-quality or help-reachability `--json` report intersects their security/correctness or performance/reliability focus. Required loading does not expand the assigned diff or targeted re-review scope.
+**REQUIRED:** qc-specialist seat 1 (architecture coherence / maintainability) reads this lens whenever seat 1 is selected (default integrated review, tri override, or the inline single-seat equivalent) and the reviewed diff touches `packages/engine/src` (including engine/store/workflow) or `packages/commands/src`. This path trigger does not depend on the registry's ≥2 deep-review signals. Seats 2/3 read it on demand when a mechanical-lint candidate from the refusal-quality or help-reachability `--json` report intersects their security/correctness or performance/reliability focus. Required loading does not expand the assigned diff or targeted re-review scope.
 
 The reviewing Assignment must explicitly state the module's **operating-model premise**, for example `local, stopped, disposable workspace update`. Do not infer it from filenames, a historical issue, or the presence of locks. Without that input, return exactly:
 

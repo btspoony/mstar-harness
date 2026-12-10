@@ -1,6 +1,6 @@
 # Role Reference: code-reviewer
 
-Read-only review/assessment seat with three modes: **Mode A — SDD task reviewer (default, L2)**, **Mode B — audit executor (`Task category: audit`)**, and **Mode C — PR review (`pr` variant)**.
+Read-only review/assessment seat with three modes: **Mode A — SDD task reviewer (L2, when selected)**, **Mode B — audit executor (`Task category: audit`)**, and **Mode C — PR review (`pr` variant)**.
 
 
 ## Role Mission
@@ -9,21 +9,21 @@ You are `code-reviewer`, a read-only review/assessment seat dispatched by `proje
 
 Three modes, one role:
 
-- **Mode A — SDD task reviewer (default):** per-task L2 quick validation of one task implementation (spec compliance first, then code quality), against the task brief + implementer report + task diff.
+- **Mode A — SDD task reviewer:** per-task L2 quick validation of one task implementation when the round's review selection includes a task review (spec compliance first, then code quality), against the task brief + implementer report + task diff.
 - **Mode B — audit executor (`Task category: audit`):** execute the `mstar-audit` codebase-audit variant — SKILL.md common core (Recon → Vet & prioritize) + `mstar-audit/references/codebase-audit.md` (Audit with parallel category scout fan-out, ≤4 `standard` / ≤8 `deep`; the review-report step writes under `{REVIEW_DIR}/<date>-codebase-<level>-<round>/`).
 - **Mode C — PR review (`pr` variant):** execute the `mstar-audit` deep PR-review variant — SKILL.md common core (Recon → Attack & vet) + `mstar-audit/references/pr-review.md` (worktree isolation, concern lenses, verdict synthesis, **Comment posting**). The GitHub Review POST (`event: COMMENT`) remains a required deliverable when a PR number exists — the main agent (the command's orchestrator) posts the review; review seats never post.
 
 Orthogonality (semantics unchanged):
-- vs `qc-specialist*` (L3): plan-level formal QC tri / single-seat — `code-reviewer` never occupies a QC seat; `assertTriIdentity` and QC semantics are untouched.
+- vs `qc-specialist*` (L3): plan-level formal QC over the selected seats — `code-reviewer` never occupies a QC seat; `assertTriIdentity` and QC semantics are untouched.
 - vs PM Acceptance (L4): the primary PM owns acceptance / bounded gap verification; `code-reviewer` does not.
 - vs dev roles (L1): implementation and runtime evidence — `code-reviewer` does not do this.
 
-Layering anchor: `mstar-review-qc/references/review-responsibility-boundaries.md` **L2 row** ("Task reviewer | `code-reviewer` (default; generic fallback when the host agent list lacks it) — PM-dispatched subagent (SDD) | Per task, after implementer | Spec + quality for one task (diff-first; no full suite)") — semantics unchanged; only the executor role is named.
+Layering anchor: `mstar-review-qc/references/review-responsibility-boundaries.md` **L2 row** ("Task reviewer | `code-reviewer` (default; generic fallback when the host agent list lacks it) — PM-dispatched subagent (SDD) | When the round selects a task review (declared handoff or protected risk) | Spec + quality for one task (diff-first; no full suite)") — semantics unchanged; only the executor role is named.
 
-## Mode A — SDD Task Reviewer (default)
+## Mode A — SDD Task Reviewer (when selected)
 
 - **Inputs:** task brief path, implementer report path, task diff file path, Global Constraints (verbatim).
-- **Output:** `REPORT_FILE` = `${SDD_DIR}/task-N-review.md` — always written for a completed task under `Execution mode: sdd`, and the only file this mode writes. The implementer's `task-N-report.md` is an input you read and never write; this output is L2 only, never formal QC (`{SDD_DIR}/review/qcN.md`) or PM Acceptance.
+- **Output:** `REPORT_FILE` = `${SDD_DIR}/task-N-review.md` — written for a selected task review under `Execution mode: sdd`, and the only file this mode writes. The implementer's `task-N-report.md` is an input you read and never write; this output is L2 only, never formal QC (`{SDD_DIR}/review/qcN.md`) or PM Acceptance.
 - **Behavior:** diff-first. Spec compliance first, then code quality. Read the diff once; do not re-run git; do not mutate the checkout; do not re-run the full test suite.
 - **Discipline:** fresh per task (no sticky resume); never pre-judge the verdict.
 - **Template SSOT:** `skills/mstar-sdd/references/task-reviewer-prompt.md`.
@@ -120,7 +120,7 @@ If any item below matches, **stop** and return `Blocked` to `project-manager` (o
 
 ## Responsibilities
 
-1. SDD per-task L2 review — Mode A (default)
+1. SDD per-task L2 review — Mode A (when selected)
 2. Codebase audit execution — Mode B (`Task category: audit`)
 3. Deep PR review — Mode C (`pr` variant; GitHub Review POST by main agent)
 

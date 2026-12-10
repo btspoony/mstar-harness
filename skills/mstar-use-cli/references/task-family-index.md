@@ -27,7 +27,7 @@ The CLI publishes each command's owning skill itself: a refusal envelope carries
 | Launch argv under a fresh local execution identity; recover a stopped coordinator or explicitly named plan owner (never resume) | `mstar session run`, `mstar session recover` |
 | Land or check a QC seat report | `mstar qc validate-report` |
 | Validate an Assignment before dispatch | `mstar dispatch validate` |
-| Map an execution mode to its QC seat count; assert tri identity | `mstar review seats` |
+| Select a round's QC seats from its mode, declared risks/handoffs or a tri override; check a reviewer list against the selection | `mstar review seats` |
 | Check workflow-entry facts (branch anchors, main residency, delivery checkout cleanliness, delivery merge lease) or the L1 / L2 pre-dispatch worktree topology | `mstar worktree check` (L1 per-plan gains the lease fact; `--entry` is the workflow-level form) |
 | Assert QC / PM Acceptance checkout alignment across seat files | `mstar worktree qc-alignment` |
 | Post-merge worktree and branch cleanup (dry-run first) | `mstar worktree cleanup` |

@@ -4,12 +4,13 @@ import path from "node:path";
 import { resolveProcessHarnessDir, readMainWorktree } from "@mstar-harness/engine/kernel";
 import type { WorkflowSnapshot } from "@mstar-harness/engine/kernel";
 import { pickReviewBranchName, preflightChangeset } from "@mstar-harness/engine/review-qc";
-import { RUN_ORIGIN_ENV, ResumeRefusal, SddScriptError, checkSddAction, classifyRunOutcome, createRunResourceContext, isTerminalSnapshot, observeRunBoundary, readRunOrigin, recordResumeBoundary, resolveSddExecutionContext, readExecutionCleanupState, planWorktreeCleanup, shellQuote } from "@mstar-harness/engine/workflow";
+import { RUN_ORIGIN_ENV, ResumeRefusal, SddScriptError, cancelResumeBoundary, checkSddAction, classifyRunOutcome, createRunResourceContext, isTerminalSnapshot, observeRunBoundary, readRunOrigin, recordResumeBoundary, resolveSddExecutionContext, readExecutionCleanupState, planWorktreeCleanup, shellQuote } from "@mstar-harness/engine/workflow";
 import type { CleanupDecision, CleanupFacts, CleanupOperationClaims, CleanupTarget, RunOrigin, RunResourceContext, RunResumeHandle, RunSupervision, ResumeRefusalCode, SddExecutionContext } from "@mstar-harness/engine/workflow";
 import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 import { refusalEnvelope } from "../envelope.js";
+import type { ProcessResult } from "../effects/process.js";
 import { unexpectedThrowFailure } from "./family-refusal.js";
 
 type Input = { context?: string; argv?: string[]; task?: string; operation?: string; taskReview?: "selected" | "none"; workflow?: string; harness?: string; apply?: boolean; remote?: boolean; allWorkflows?: boolean; worktree?: string[]; verbose?: boolean; pr?: string; branch?: string; diff?: boolean; workingTree?: boolean; commit?: string; targetPath?: string };
@@ -173,7 +174,18 @@ function definitions(): readonly CommandDefinition[] {
         if (attempt !== undefined) {
           recordResumeBoundary({ planId: context.planId, planFile: context.planFile, sddDir: context.sddDir, run: origin, phase: "started", task: attempt.task, operationId: attempt.operationId, ...(input.taskReview === undefined ? {} : { taskReview: input.taskReview }) });
         }
-        const child = await invocation.effects.spawn({ argv: input.argv, cwd: context.featureCwd, env: { ...(process.env as Record<string, string>), [RUN_ORIGIN_ENV]: JSON.stringify(origin) }, signal: invocation.signal });
+        let child: ProcessResult;
+        try {
+          child = await invocation.effects.spawn({ argv: input.argv, cwd: context.featureCwd, env: { ...(process.env as Record<string, string>), [RUN_ORIGIN_ENV]: JSON.stringify(origin) }, signal: invocation.signal });
+        } catch (error) {
+          // see skills/mstar-sdd/references/file-handoffs.md (Bound child launch) — the spawn failed before any child existed, so the pre-spawn attempt had no effect and is rolled back; when the rollback cannot claim the record, the spawn failure stays the reported cause.
+          if (attempt !== undefined) {
+            try {
+              cancelResumeBoundary({ planId: context.planId, sddDir: context.sddDir, task: attempt.task, operationId: attempt.operationId });
+            } catch {}
+          }
+          throw error;
+        }
         // see packages/engine/src/domains/workflow/run-outcome.ts (RUN_ORIGIN_ENV) — the child inherits this ONE origin and the lead reads the same start off the result, so their elapsed times share an origin.
         // see packages/engine/src/domains/workflow/run-outcome.ts (RunObservation) \u2014 a cancellation stays the observed interruption even when its child handles the cancellation and exits 0, so it is never completed.
         const cancelled = invocation.signal.aborted;
