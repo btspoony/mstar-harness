@@ -683,6 +683,10 @@ export type RolesCorpusResult = {
   loadOrderViolations: number;
  /** violations reported by validateRoleMapping on `rolesDir` */
   mappingViolations: number;
+ /** canonical declaration violations only (validateCapabilityDeclarations);
+   * capability-asset violations stay failures-only and are never counted here —
+   * see packages/engine/src/domains/lint/role-capability-packs.ts */
+  capabilityViolations: number;
   failures: string[];
 };
 
@@ -736,7 +740,7 @@ export function checkRolesCorpus(
   try {
     const asset: unknown = JSON.parse(readFileSync(assetFile, "utf8"));
     for (const v of validateCapabilityAsset(asset, { rolesDir, skillsRoot: dirname(rolesDir) }).violations) {
-      failures.push(`roles: capability ${v.code} - ${v.message}`);
+      failures.push(`roles: capability asset ${v.code} - ${v.message}`);
     }
   } catch (error) {
     failures.push(`roles: capability asset ${assetFile} is unreadable - ${error instanceof Error ? error.message : String(error)}`);

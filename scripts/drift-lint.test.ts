@@ -1161,8 +1161,8 @@ describe("checkRolesCorpus — Guard 4 roles/load-order corpus", () => {
       return { ...entry, text: [...lines.slice(0, start), ...replacement, ...lines.slice(end)].join("\n") };
     });
 
-  test("real corpus passes load-order lint and role mapping (count derived from readdir)", () => {
-    const { skillsChecked, loadOrderViolations, mappingViolations, failures } = checkRolesCorpus(
+  test("real corpus passes load-order lint, role mapping and capability declarations (count derived from readdir)", () => {
+    const { skillsChecked, loadOrderViolations, mappingViolations, capabilityViolations, failures } = checkRolesCorpus(
       realCorpus(),
       ROLES_DIR,
     );
@@ -1176,6 +1176,7 @@ describe("checkRolesCorpus — Guard 4 roles/load-order corpus", () => {
     expect(skillsChecked).toBe(mstarSkillCount - 1);
     expect(loadOrderViolations).toBe(0);
     expect(mappingViolations).toBe(0);
+    expect(capabilityViolations).toBe(0);
     expect(failures).toEqual([]);
   });
 
