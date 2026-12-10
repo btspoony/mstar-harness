@@ -1745,6 +1745,69 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
   });
 
+  test("an iteration close accepts a reconciliation merge that contains the target with its exact tree", async () => {
+    const fixture = await workflowFixture("iteration-reconciliation", [], "iteration");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    writeText(join(fixture.integrationPath, "layer.txt"), "the landed layer\n");
+    runGit(["add", "-A"], fixture.integrationPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    publishDeliveryRef(fixture);
+    seedDeliveryHeadRef(fixture);
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the provider
+    // squashes the accepted layer, then the target moves on.
+    runGit(["merge", "--squash", "-q", DELIVERY_REF], fixture.repoRoot);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "squash the stack"], fixture.repoRoot);
+    writeText(join(fixture.repoRoot, "target.txt"), "target work after the squash\n");
+    runGit(["add", "-A"], fixture.repoRoot);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "target moved on"], fixture.repoRoot);
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f —
+    // reconciling the current target into the delivery line adds no delivery
+    // content: the tip contains the target and carries its exact tree.
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "reconcile target", "main"], fixture.integrationPath);
+    const reconciled = publishDeliveryRef(fixture);
+    expect(gitStatus(["merge-base", "--is-ancestor", "main", reconciled], fixture.repoRoot)).toBe(0);
+    expect(gitStatus(["diff", "--quiet", reconciled, "main"], fixture.repoRoot)).toBe(0);
+    expect(gitStatus(["merge-base", "--is-ancestor", reconciled, "main"], fixture.repoRoot)).toBe(1);
+
+    const closed = await workflowMutation(fixture, "op-iteration-reconcile-close", {
+      kind: "lifecycle",
+      status: "completed",
+      reason: "the reconciliation merge carries the target",
+    });
+    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+  });
+
+  test("an iteration close rejects an unrelated side branch whose tree equals the target", async () => {
+    const fixture = await workflowFixture("iteration-reconcile-side", [], "iteration");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    writeText(join(fixture.integrationPath, "layer.txt"), "the delivered layer\n");
+    runGit(["add", "-A"], fixture.integrationPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    publishDeliveryRef(fixture);
+    seedDeliveryHeadRef(fixture);
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the
+    // target gains the delivery's exact tree through a merged side branch, never
+    // through the delivery line, so the target is no ancestor of the tip and the
+    // reconciliation proof does not apply.
+    const tip = execFileSync("git", ["rev-parse", `refs/heads/${DELIVERY_REF}`], { cwd: fixture.repoRoot, encoding: "utf8" }).trim();
+    const side = execFileSync(
+      "git",
+      ["-c", "user.email=t@t", "-c", "user.name=t", "commit-tree", `${tip}^{tree}`, "-p", "main", "-m", "side snapshot"],
+      { cwd: fixture.repoRoot, encoding: "utf8" },
+    ).trim();
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "--no-ff", "-q", "-m", "merge side snapshot", side], fixture.repoRoot);
+    expect(gitStatus(["diff", "--quiet", tip, "main"], fixture.repoRoot)).toBe(0);
+    expect(gitStatus(["merge-base", "--is-ancestor", "main", tip], fixture.repoRoot)).toBe(1);
+
+    const before = await workflowFootprint(fixture.context);
+    const refused = await refusalOf(() =>
+      workflowMutation(fixture, "op-iteration-reconcile-side-close", { kind: "lifecycle", status: "completed", reason: "done" }),
+    );
+    expect(refused.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
+    expect(JSON.stringify(refused.details)).toContain("no non-merge commit on main's first-parent line after the fork carries the same tree");
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+  });
+
   test("an iteration close refuses a target commit with a different tree", async () => {
     const fixture = await workflowFixture("iteration-squash-mismatch", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
@@ -2112,6 +2175,61 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
 
     runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "land the close delta", closeRef], fixture.repoRoot);
     const closed = await workflowMutation(fixture, "op-close-delta-landed", closeEvidence);
+    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+  });
+
+  test("a distinct same-tree close successor is recordable, and the landed close still proves the chain", async () => {
+    const fixture = await workflowFixture("iteration-close-same-tree", [], "iteration");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    writeText(join(fixture.integrationPath, "layer.txt"), "the landed layer\n");
+    runGit(["add", "-A"], fixture.integrationPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    const accepted = publishDeliveryRef(fixture);
+    seedDeliveryHeadRef(fixture);
+    expect(gitStatus(["merge-base", "--is-ancestor", accepted, "main"], fixture.repoRoot)).toBe(1);
+
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a fully landed
+    // delivery still needs a successor commit to advance its line; that successor changes no tree, and it is only a record.
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "close successor"], fixture.integrationPath);
+    const result = headOf(fixture.integrationPath);
+    expect(gitStatus(["diff", "--quiet", accepted, result], fixture.repoRoot)).toBe(0);
+    const successor = `iteration-stack/${WORKFLOW_ID}/s2`;
+    runGit(["update-ref", `refs/heads/${successor}`, result], fixture.repoRoot);
+    const closeDelta = { base_sha: accepted, result_sha: result, layer_ref: successor };
+    const advanced = await workflowMutation(fixture, "op-close-same-tree", {
+      kind: "delivery",
+      delivery: { delivery_close: closeDelta },
+    });
+    expect(advanced.replayed).toBe(false);
+    expect((advanced.data.workflows[0]!.state as unknown as Record<string, unknown>).delivery)
+      .toMatchObject({ head_ref: successor, head_sha: result });
+
+    const replay = await workflowMutation(fixture, "op-close-same-tree", {
+      kind: "delivery",
+      delivery: { delivery_close: closeDelta },
+    });
+    expect(replay.replayed).toBe(true);
+    expect(replay.data).toEqual(advanced.data);
+
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — recording the successor never
+    // proves the chain: an unlanded tree still refuses, and only the exact-tree landing below completes the close.
+    const before = await workflowFootprint(fixture.context);
+    const unproven = await refusalOf(() => workflowMutation(fixture, "op-close-same-tree-unlanded", {
+      kind: "lifecycle",
+      status: "completed",
+      reason: "the accepted content was never landed",
+    }));
+    expect(unproven.code).toBe("coordination.invalid-transition");
+    expect(unproven.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+
+    runGit(["merge", "--squash", "-q", DELIVERY_REF], fixture.repoRoot);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "squash the stack"], fixture.repoRoot);
+    const closed = await workflowMutation(fixture, "op-close-same-tree-landed", {
+      kind: "lifecycle",
+      status: "completed",
+      reason: "the accepted tree is on the target",
+    });
     expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
   });
 

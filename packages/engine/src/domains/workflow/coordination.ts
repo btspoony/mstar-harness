@@ -1077,15 +1077,19 @@ function deliveryMergeViolations(snapshot: WorkflowSnapshot): ValidationResult[]
  * one ancestry read answers "did the whole chain land" without the engine
  * authoring a per-layer inventory it cannot derive.
  *
- * Only a merge/fast-forward or an exact-tree squash proves it. The plan
- * branch's patch-equivalence and recorded-commit proofs exist for provider
- * squash/rebase, which no iteration declares (`delivery` accepts
- * `compound|merge`, §1); an iteration instead accepts a non-merge commit on
- * the target's first-parent line from the fork whose tree equals the delivery
- * tip, without inventing a recorded merge member. A chain top with neither
- * association is the honest answer that the chain is still open, so the close
- * refuses while the iteration stays `running` and a partially merged stack
- * discloses only what did land.
+ * Only a merge/fast-forward, an exact-tree squash, or a reconciliation merge
+ * proves it. The plan branch's patch-equivalence and recorded-commit proofs
+ * exist for provider squash/rebase, which no iteration declares (`delivery`
+ * accepts `compound|merge`, §1); an iteration instead accepts a non-merge
+ * commit on the target's first-parent line from the fork whose tree equals the
+ * delivery tip. When the target advances after the accepted line landed, a
+ * reconciliation merge of the current target into the delivery line is the
+ * third proof: the tip contains the target AND carries its exact tree, so it
+ * adds no content — an unrelated side branch sharing that tree has no target
+ * ancestor and still refuses. A chain top with none of these associations is
+ * the honest answer that the chain is still open, so the close refuses while
+ * the iteration stays `running` and a partially merged stack discloses only
+ * what did land.
  */
 function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResult[] {
   const workflowId = isNonEmptyString(snapshot.id) ? snapshot.id : "<unknown>";
@@ -1147,8 +1151,17 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
     );
   }
   if (gitIsAncestor(checkout, tip, target)) return [];
+  const targetTree = gitRead(checkout, ["rev-parse", `${target}^{tree}`]);
+  const tipTree = gitRead(checkout, ["rev-parse", `${tip}^{tree}`]);
+  // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a
+  // reconciliation merge brings the CURRENT target into the delivery line: the
+  // tip then contains the target and carries its exact tree, adding no content of
+  // its own. A side branch that merely shares the target's tree has no target
+  // ancestor and still refuses.
+  if (targetTree !== undefined && tipTree !== undefined && targetTree === tipTree && gitIsAncestor(checkout, target, tip)) {
+    return [];
+  }
   const fork = gitRead(checkout, ["merge-base", target, tip]);
-  const tipTree = fork === undefined ? undefined : gitRead(checkout, ["rev-parse", `${tip}^{tree}`]);
   // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — only a
   // mainline commit can carry the squash: a side branch's snapshot is not this delivery, and a
   // merge's tree aggregates its parents rather than one delivery.

@@ -1168,31 +1168,17 @@ function assertDeliveryCloseProof(facts: DeliveryCloseFacts): void {
       { base: baseSha, result: resultSha, path: worktreePath },
     );
   }
-  const baseTree = gitRead(worktreePath, ["rev-parse", `${baseSha}^{tree}`]);
-  const resultTree = gitRead(worktreePath, ["rev-parse", `${resultSha}^{tree}`]);
-  const treeFacts = { base: baseSha, result: resultSha, base_tree: baseTree ?? null, result_tree: resultTree ?? null, path: worktreePath };
+  // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a distinct same-tree successor is a
+  // legitimate close delta: a fully landed iteration advances its delivery history
+  // without changing the tree. It is only a record, never the landing proof — the
+  // terminal close proves the landed chain on its own (ancestor tip or the
+  // target's exact-tree squash).
   if (resultSha === baseSha) {
     // reachability: manual — the message interpolates the submitted base/result commits; an equal-base submission has no delta to publish, so the operator skips it rather than resubmitting mstar workflow evidence
     throw new CoordinationError(
       "coordination.delivery-diverged",
-      `the close-delta result ${resultSha} equals its base, so the ref switch publishes nothing; skip the close delta when the range is empty, otherwise rebuild one that names a forward result, then resubmit through mstar workflow evidence`,
-      treeFacts,
-    );
-  }
-  if (baseTree === undefined || resultTree === undefined) {
-    // reachability: manual — the message interpolates the base/result commits and the recorded checkout; the operator inspects those commits in that checkout before resubmitting mstar workflow evidence
-    throw new CoordinationError(
-      "coordination.delivery-unresolved",
-      `the tree of the close-delta base ${baseSha} or result ${resultSha} is unreadable in ${shellQuote(worktreePath)}; inspect both commits in the recorded checkout before resubmitting through mstar workflow evidence`,
-      treeFacts,
-    );
-  }
-  if (baseTree === resultTree) {
-    // reachability: manual — the message interpolates the base/result commits; an equal-tree submission publishes nothing, so the operator skips it rather than resubmitting mstar workflow evidence
-    throw new CoordinationError(
-      "coordination.delivery-diverged",
-      `the close-delta result ${resultSha} has the same tree as its base ${baseSha}, so it publishes no change; skip publishing a close delta for an empty range, otherwise rebuild one that changes the tree, then resubmit through mstar workflow evidence`,
-      treeFacts,
+      `the close-delta result ${resultSha} equals its base, so the ref switch publishes nothing; skip the close delta when the range is empty, otherwise rebuild one that names a forward result, then resubmit mstar workflow evidence`,
+      { base: baseSha, result: resultSha, path: worktreePath },
     );
   }
 }
