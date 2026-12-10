@@ -1,11 +1,11 @@
 import fs, { realpathSync } from "node:fs";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { resolveProcessHarnessDir, readMainWorktree } from "@mstar-harness/engine/kernel";
 import type { WorkflowSnapshot } from "@mstar-harness/engine/kernel";
 import { pickReviewBranchName, preflightChangeset } from "@mstar-harness/engine/review-qc";
-import { SddScriptError, checkSddAction, isTerminalSnapshot, resolveSddExecutionContext, readExecutionCleanupState, planWorktreeCleanup, shellQuote } from "@mstar-harness/engine/workflow";
-import type { CleanupDecision, CleanupFacts, CleanupOperationClaims, CleanupTarget, SddExecutionContext } from "@mstar-harness/engine/workflow";
+import { RUN_ORIGIN_ENV, SddScriptError, checkSddAction, classifyRunOutcome, createRunResourceContext, isTerminalSnapshot, resolveSddExecutionContext, readExecutionCleanupState, planWorktreeCleanup, shellQuote } from "@mstar-harness/engine/workflow";
+import type { CleanupDecision, CleanupFacts, CleanupOperationClaims, CleanupTarget, RunObservation, RunOrigin, SddExecutionContext } from "@mstar-harness/engine/workflow";
 import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
@@ -72,7 +72,7 @@ function definitions(): readonly CommandDefinition[] {
     execute,
   });
   return [
-    make("sdd.exec", execInput, [{ key: "argv", required: true, variadic: true }], [{ key: "context", flags: "--context <path>", required: false }], ["read", "validate", "process"], "Run an admitted literal argv child in the SDD feature worktree.", async (input, invocation) => {
+    make("sdd.exec", execInput, [{ key: "argv", required: true, variadic: true }], [{ key: "context", flags: "--context <path>", required: false }], ["read", "validate", "process"], "Run an admitted literal argv child in the SDD feature worktree. The child inherits MSTAR_RUN_ORIGIN and the result reports the same run context plus the observed outcome.", async (input, invocation) => {
       try {
         if (!input.context || !path.isAbsolute(input.context)) throw new SddScriptError("usage: sdd exec --context <absolute.json> -- <executable> [args...]", 2);
         if (!input.argv?.length) throw new SddScriptError("argv after -- must include the child executable", 2);
@@ -82,9 +82,17 @@ function definitions(): readonly CommandDefinition[] {
         const gate = checkSddAction(context, { kind: "launch", cwd: invocation.cwd });
         if (!gate.ok) throw new SddScriptError(gate.violations.map(({ code, message }) => `${code}: ${message}`).join("; "), 1);
         if (invocation.signal.aborted) throw Object.assign(new Error("process admission cancelled"), { code: "command.cancelled" });
-        const child = await invocation.effects.spawn({ argv: input.argv, cwd: context.featureCwd, env: { ...process.env } as Record<string, string>, signal: invocation.signal });
-        if (child.exitCode === 0) return ok("sdd.exec", { stdout: child.stdout, stderr: child.stderr, signal: child.signal });
-        return { version: 1, command: "sdd.exec", status: "error", code: "sdd.exec.child-exit", exitCode: child.exitCode ?? 1, message: child.signal ? `child terminated by ${child.signal}` : `child exited with status ${child.exitCode}`, details: { stdout: child.stdout, stderr: child.stderr, signal: child.signal } };
+        const startedAt = Date.now();
+        const origin: RunOrigin = { runId: randomUUID(), startedAt: new Date(startedAt).toISOString() };
+        const child = await invocation.effects.spawn({ argv: input.argv, cwd: context.featureCwd, env: { ...(process.env as Record<string, string>), [RUN_ORIGIN_ENV]: JSON.stringify(origin) }, signal: invocation.signal });
+        // see packages/engine/src/domains/workflow/run-outcome.ts (RUN_ORIGIN_ENV) — the child inherits this ONE origin and the lead reads the same start off the result, so their elapsed times share an origin.
+        // why: a supervisor that reported neither an exit code nor a signal left the end unobserved, so the result carries the context without inventing an outcome.
+        const observations: RunObservation[] = child.signal !== null
+          ? [{ kind: "timeout", observed: `${child.signal} terminated the child` }]
+          : child.exitCode !== null ? [{ kind: "completed" }] : [];
+        const run = { context: createRunResourceContext({ runId: origin.runId, startedAt, now: Date.now() }), ...(observations.length === 0 ? {} : { outcome: classifyRunOutcome(observations) }) };
+        if (child.exitCode === 0) return ok("sdd.exec", { stdout: child.stdout, stderr: child.stderr, signal: child.signal, run });
+        return { version: 1, command: "sdd.exec", status: "error", code: "sdd.exec.child-exit", exitCode: child.exitCode ?? 1, message: child.signal ? `child terminated by ${child.signal}` : `child exited with status ${child.exitCode}`, details: { stdout: child.stdout, stderr: child.stderr, signal: child.signal, run } };
       } catch (error) { return failure("sdd.exec", error, invocation); }
     }),
     make("worktree.cleanup", cleanupInput, [], [{ key: "workflow", flags: "--workflow <id>", required: false }, { key: "harness", flags: "--harness <path>", required: false }, { key: "apply", flags: "--apply", required: false }, { key: "remote", flags: "--remote", required: false }, { key: "worktree", flags: "--worktree <path...>", required: false, variadic: true }, { key: "allWorkflows", flags: "--all-workflows", required: false }, { key: "verbose", flags: "--verbose", required: false }], ["read", "write", "process"], "Plan and optionally execute guarded worktree/branch cleanup. Dry-run by default; apply uses ownership, merge-evidence, active-lease, checked-out, foreign, dirty, locked, and non-terminal protections.", async (input, invocation) => {

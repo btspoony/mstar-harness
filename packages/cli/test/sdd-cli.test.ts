@@ -613,6 +613,33 @@ describe("mstar sdd exec — bound argv launcher (spec A3)", () => {
     }
   });
 
+  test("parent and child derive elapsed time from ONE run origin; completion is not a verified pass", async () => {
+    const root = tmpRoot("mstar-sdd-exec-run-origin-");
+    try {
+      const f = await executionFixture(root);
+      // see packages/engine/src/domains/workflow/run-outcome.ts (readRunOrigin) — the child imports the real accessor, so this proves a consumer of the published origin, not a second origin minted for the test.
+      const accessor = resolve(import.meta.dir, "../../engine/src/domains/workflow/run-outcome.ts");
+      const childScript = join(root, "run-origin-child.mjs");
+      const record = join(root, "run-origin.json");
+      writeFileSync(
+        childScript,
+        `import { createRunResourceContext, readRunOrigin } from ${JSON.stringify(accessor)};\n` +
+          "import { writeFileSync } from 'node:fs';\n" +
+          "const context = createRunResourceContext({ ...readRunOrigin(process.env), now: Date.now() });\n" +
+          `writeFileSync(${JSON.stringify(record)}, JSON.stringify(context));\n`,
+      );
+      const result = runCli(["sdd", "exec", "--context", f.ctxFile, "--", process.execPath, childScript], { cwd: f.control });
+      expect(result.exitCode).toBe(0);
+      const run = envelopeOf(result).data?.run as { context: { runId: string; startedAt: string }; outcome: { status: string } };
+      const child = JSON.parse(readFileSync(record, "utf8")) as { runId: string; startedAt: string; elapsedMs: number };
+      expect([child.runId, child.startedAt]).toEqual([run.context.runId, run.context.startedAt]);
+      expect(child.elapsedMs).toBeGreaterThanOrEqual(0);
+      expect(run.outcome.status).toBe("completed");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("context failure exits 1 and launches no child", async () => {
     const root = tmpRoot("mstar-sdd-exec-gate-");
     try {

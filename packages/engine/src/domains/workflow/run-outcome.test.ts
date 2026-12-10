@@ -8,10 +8,13 @@
 import { describe, expect, test } from "bun:test";
 import {
   RUN_LIMITS,
+  RUN_ORIGIN_ENV,
   classifyRunOutcome,
   createRunResourceContext,
   isVerifiedPass,
+  readRunOrigin,
   type RunLimitId,
+  type RunObservation,
 } from "./run-outcome.js";
 
 describe("createRunResourceContext", () => {
@@ -82,42 +85,106 @@ describe("createRunResourceContext", () => {
   });
 });
 
-describe("classifyRunOutcome", () => {
-  test("only a completed run is a verified pass", () => {
-    for (const stop of [{ kind: "cap", limitId: "review-seat-expansion", observed: "12 file opens" }, { kind: "timeout", observed: "host terminated the process" }, { kind: "quality" }] as const) {
-      expect(isVerifiedPass(classifyRunOutcome(stop))).toBe(false);
-    }
-    expect(classifyRunOutcome({ kind: "completed" })).toEqual({ status: "completed", limits: [] });
-    expect(isVerifiedPass(classifyRunOutcome({ kind: "completed" }))).toBe(true);
+describe("readRunOrigin", () => {
+  test("returns the launch origin the parent published, normalized to the shared ISO start", () => {
+    expect(readRunOrigin({ [RUN_ORIGIN_ENV]: JSON.stringify({ runId: "run-9", startedAt: 1_000 }) }))
+      .toEqual({ runId: "run-9", startedAt: new Date(1_000).toISOString() });
   });
 
-  test("a reached cap is capped and keeps the limit's owner, purpose, source, recovery and observed stop", () => {
-    const outcome = classifyRunOutcome({ kind: "cap", limitId: "review-seat-expansion", observed: "12 file opens" });
+  test("returns nothing when the process was launched outside a run", () => {
+    expect(readRunOrigin({})).toBeUndefined();
+  });
+
+  test("refuses a corrupted origin instead of letting a child mint a second one", () => {
+    expect(() => readRunOrigin({ [RUN_ORIGIN_ENV]: "{ not json" })).toThrow(/not JSON/);
+    expect(() => readRunOrigin({ [RUN_ORIGIN_ENV]: JSON.stringify({ startedAt: 1_000 }) })).toThrow(/no runId/);
+    expect(() => readRunOrigin({ [RUN_ORIGIN_ENV]: JSON.stringify({ runId: "run-9" }) })).toThrow(/no startedAt/);
+    expect(() => readRunOrigin({ [RUN_ORIGIN_ENV]: JSON.stringify({ runId: "run-9", startedAt: "yesterday" }) })).toThrow(/not a timestamp/);
+  });
+});
+
+describe("classifyRunOutcome", () => {
+  test("a completed process is not a verified pass until verification evidence says so", () => {
+    const completed = classifyRunOutcome([{ kind: "completed" }]);
+    expect(completed.status).toBe("completed");
+    expect(isVerifiedPass(completed)).toBe(false);
+    const verified = classifyRunOutcome([
+      { kind: "completed" },
+      { kind: "verified", evidence: "task-1 gates: lint, build and the three scoped suites passed" },
+    ]);
+    expect(verified.status).toBe("verified");
+    expect(isVerifiedPass(verified)).toBe(true);
+  });
+
+  test("a reached cap keeps the limit's observed stop and the recovery its consumer must perform", () => {
+    const outcome = classifyRunOutcome([{ kind: "cap", limitId: "review-seat-expansion", observed: "12 file opens" }]);
     expect(outcome.status).toBe("capped");
-    expect(outcome.limits).toEqual([{ ...RUN_LIMITS["review-seat-expansion"], observed: "12 file opens" }]);
+    expect(outcome.limits.map((limit) => [limit.id, limit.observed])).toEqual([["review-seat-expansion", "12 file opens"]]);
+    expect(outcome.limits[0]!.recovery).toContain("Truncated coverage:");
+    expect(outcome.limits[0]!.recovery).toContain("fresh or tightened");
     expect(isVerifiedPass(outcome)).toBe(false);
   });
 
-  test("a host process timeout is timed_out, distinct from completed and quality failure", () => {
-    expect(classifyRunOutcome({ kind: "timeout", observed: "host terminated the process" })).toEqual({ status: "timed_out", limits: [] });
-    expect(classifyRunOutcome({ kind: "quality" })).toEqual({ status: "quality_failure", limits: [] });
+  test("a host timeout keeps its observation and the host limit's facts when the run declared no limit", () => {
+    const outcome = classifyRunOutcome([{ kind: "timeout", observed: "SIGKILL after the wall clock ended" }]);
+    expect(outcome.status).toBe("timed_out");
+    expect(outcome.limits.map((limit) => [limit.id, limit.observed])).toEqual([["host-process-timeout", "SIGKILL after the wall clock ended"]]);
+    expect(outcome.limits[0]!.recovery).toContain("relaunch the remainder");
+    expect(isVerifiedPass(outcome)).toBe(false);
   });
 
   test("a timeout that ended at a declared limit keeps that limit's facts", () => {
-    const outcome = classifyRunOutcome({ kind: "timeout", limitId: "implement-round-capacity", observed: "host killed the process at the round boundary" });
+    const outcome = classifyRunOutcome([{ kind: "timeout", limitId: "implement-round-capacity", observed: "host killed the process at the round boundary" }]);
     expect(outcome.status).toBe("timed_out");
-    expect(outcome.limits).toEqual([{ ...RUN_LIMITS["implement-round-capacity"], observed: "host killed the process at the round boundary" }]);
+    expect(outcome.limits.map((limit) => [limit.id, limit.observed])).toEqual([["implement-round-capacity", "host killed the process at the round boundary"]]);
   });
 
-  test("an unknown limit or a missing observation refuses instead of recording an ownerless cap", () => {
-    expect(() => classifyRunOutcome({ kind: "cap", limitId: "made-up" as RunLimitId, observed: "5 things" })).toThrow(/unknown limit/);
-    expect(() => classifyRunOutcome({ kind: "cap", limitId: "review-seat-expansion", observed: "  " })).toThrow(/needs the observed stop/);
+  test("competing observations are all retained, and a stop outranks completion and verification", () => {
+    const observations: RunObservation[] = [
+      { kind: "completed" },
+      { kind: "verified", evidence: "the review report was posted" },
+      { kind: "cap", limitId: "review-seat-expansion", observed: "12 file opens" },
+      { kind: "timeout", observed: "SIGTERM from the supervisor" },
+    ];
+    const outcome = classifyRunOutcome(observations);
+    expect(outcome.status).toBe("timed_out");
+    expect(outcome.observations).toEqual(observations);
+    expect(outcome.limits.map((limit) => limit.id)).toEqual(["review-seat-expansion", "host-process-timeout"]);
+    expect(isVerifiedPass(outcome)).toBe(false);
   });
 
-  test("every enforced limit states its owner, purpose, measurement source, recovery and declaration", () => {
+  test("without a timeout, a cap outranks a failed check and both outrank verification", () => {
+    expect(classifyRunOutcome([
+      { kind: "verified", evidence: "partial report" },
+      { kind: "quality", observed: "the lint gate exited 1" },
+      { kind: "cap", limitId: "implement-round-capacity", observed: "the round's declared Files list closed" },
+    ]).status).toBe("capped");
+    expect(classifyRunOutcome([
+      { kind: "completed" },
+      { kind: "verified", evidence: "partial report" },
+      { kind: "quality", observed: "the lint gate exited 1" },
+    ]).status).toBe("quality_failure");
+  });
+
+  test("an unknown limit, a missing observation or no observation at all refuses instead of recording an ownerless run", () => {
+    expect(() => classifyRunOutcome([{ kind: "cap", limitId: "made-up" as RunLimitId, observed: "5 things" }])).toThrow(/unknown limit/);
+    expect(() => classifyRunOutcome([{ kind: "cap", limitId: "review-seat-expansion", observed: "  " }])).toThrow(/needs the observed stop/);
+    expect(() => classifyRunOutcome([{ kind: "quality", observed: " " }])).toThrow(/needs the observation that failed/);
+    expect(() => classifyRunOutcome([{ kind: "verified", evidence: " " }])).toThrow(/needs the evidence/);
+    expect(() => classifyRunOutcome([])).toThrow(/no observed fact/);
+  });
+
+  test("every enforced limit states its owner, purpose, measurement source, observable outcome and recovery", () => {
     for (const limit of Object.values(RUN_LIMITS)) {
-      expect([limit.owner, limit.purpose, limit.measurementSource, limit.recovery, limit.declaration.instruction].every((fact) => fact.trim() !== "")).toBe(true);
-      expect(["budget", "task_budget"]).toContain(limit.declaration.field);
+      expect([limit.owner, limit.purpose, limit.measurementSource, limit.recovery].every((fact) => fact.trim() !== "")).toBe(true);
     }
+  });
+
+  test("only the Assignment-governed limits declare a front-matter field; the host timeout needs none", () => {
+    expect(Object.fromEntries(Object.entries(RUN_LIMITS).map(([id, limit]) => [id, "declaration" in limit ? limit.declaration.field : null]))).toEqual({
+      "review-seat-expansion": "budget",
+      "implement-round-capacity": "task_budget",
+      "host-process-timeout": null,
+    });
   });
 });

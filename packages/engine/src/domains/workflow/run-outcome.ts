@@ -4,10 +4,14 @@
  * classification of how a run ended.
  *
  * The module measures nothing. The shared origin, the current host clock
- * reading and the observed stop all come from the caller: a measurement the
- * host cannot provide is disclosed as unsupported rather than synthesized,
- * and `task_budget` stays a capacity declaration instead of a fabricated
- * token, turn, or spend counter.
+ * reading and the observed facts that ended the run all come from the caller:
+ * a measurement the host cannot provide is disclosed as unsupported rather
+ * than synthesized, and `task_budget` stays a capacity declaration instead of
+ * a fabricated token, turn, or spend counter.
+ *
+ * Finishing is not passing: a process that ended is `completed` until explicit
+ * verification evidence says it passed, and a timeout, cap or quality failure
+ * is never a verified pass even when completion was observed too.
  *
  * see docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4
  */
@@ -29,6 +33,8 @@ export type RunLimitDeclaration = {
 /**
  * The facts every enforced limit must state (owner, protected purpose,
  * measurement source, recovery) plus the declaration that supplies it.
+ * `declaration` is omitted for a limit the host enforces without any
+ * Assignment declaration.
  * see docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4
  */
 export type RunLimit = {
@@ -37,7 +43,7 @@ export type RunLimit = {
   purpose: string;
   measurementSource: string;
   recovery: string;
-  declaration: RunLimitDeclaration;
+  declaration?: RunLimitDeclaration;
 };
 
 /**
@@ -52,7 +58,7 @@ export const RUN_LIMITS = {
     owner: "project-manager \u2014 tightens the Assignment budget, never widens the core default",
     purpose: "bound read-only review, QC and L2 scope so unchanged scope cannot expand under a seat",
     measurementSource: "the seat's own report: file opens (pinned diff snapshot read excluded) and ONE shared wall clock started at dispatch",
-    recovery: "stop expanding and return the earned verdict with `Truncated coverage:` for the unchecked scope, then dispatch a fresh seat over the remainder with a tightened budget \u2014 a capped run is never a verified pass",
+    recovery: "stop expanding and return the earned verdict with `Truncated coverage:` for the unchecked scope, then route the remainder through a fresh or tightened reviewer assignment as the task-review contract allows \u2014 a capped run is never a verified pass",
     declaration: {
       field: "budget",
       instruction: 'add "budget: <cap> \u2014 may only tighten the default in mstar-harness-core \u00a7 \u5b9a\u5411\u6267\u884c\u4e0e\u9a8c\u8bc1\u8fb9\u754c, never loosen it" to the Assignment front matter',
@@ -68,6 +74,13 @@ export const RUN_LIMITS = {
       field: "task_budget",
       instruction: 'add "task_budget: <one implementer round closing the task\'s declared Files list and verification gates> \u2014 capacity contract spec \u00a7 A1/A2" to the Assignment front matter',
     },
+  },
+  "host-process-timeout": {
+    id: "host-process-timeout",
+    owner: "the host process supervisor \u2014 terminates the child when the run's wall clock ends",
+    purpose: "return control to the lead when a child stops progressing instead of waiting on it indefinitely",
+    measurementSource: "the supervisor's own termination report: the signal or exit status it observed",
+    recovery: "report the observed termination and the scope it left unfinished, then relaunch the remainder as a fresh child with its own run origin \u2014 a timed-out run is never a verified pass",
   },
 } as const satisfies Record<string, RunLimit>;
 
@@ -95,12 +108,12 @@ export type RunResumeHandle =
 /**
  * What a long-running lead or child may state about its resources: the shared
  * origin, elapsed time from that ONE origin, optional remaining capacity, and
- * the resume handle (or its absence).
+ * the resume handle (or its absence). `startedAt` is the ISO-8601 origin the
+ * lead and every child share.
  * see docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4
  */
 export type RunResourceContext = {
   runId: string;
-  /** ISO-8601 timestamp of the ONE origin shared by the lead and every child. */
   startedAt: string;
   elapsedMs: number;
   capacity: RunCapacity;
@@ -110,14 +123,14 @@ export type RunResourceContext = {
 /**
  * Caller-supplied facts for {@link createRunResourceContext}: the shared
  * origin and the host's current clock reading are required inputs, never
- * read inside the module.
+ * read inside the module. `startedAt` is the host-reported origin (epoch
+ * milliseconds or ISO-8601) and `now` its current clock reading, injected so
+ * no caller or test sleeps for time.
  * see docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4
  */
 export type RunResourceContextInput = {
   runId: string;
-  /** Host-reported origin: epoch milliseconds or an ISO-8601 timestamp. */
   startedAt: number | string;
-  /** Host clock reading for "now", injected so no caller or test sleeps for time. */
   now: number;
   capacity?: RunCapacity;
   resume?: RunResumeHandle;
@@ -189,28 +202,73 @@ export function createRunResourceContext(input: RunResourceContextInput): RunRes
   };
 }
 
-/** How a run ended; `capped` and `timed_out` are never ordinary success or quality failure. */
-export type RunOutcomeStatus = "completed" | "capped" | "timed_out" | "quality_failure";
+/** The child-environment field carrying the ONE run origin the parent minted at launch.
+ * see packages/commands/src/families/process.ts (sdd.exec) */
+export const RUN_ORIGIN_ENV = "MSTAR_RUN_ORIGIN";
+
+/** The ONE origin a lead and every child share: which run it is, and when it started. */
+export type RunOrigin = { runId: string; startedAt: string };
 
 /**
- * The caller-observed stop. `cap` names the enforced limit that was reached,
- * `timeout` is the host's process termination, and neither is inferred from
- * elapsed time.
+ * Read the run origin this process was launched with, or `undefined` when it
+ * was launched outside a run. A child derives its own elapsed time from this
+ * ONE instant rather than minting a second origin the lead never saw.
+ * see packages/commands/src/families/process.ts (sdd.exec)
+ */
+export function readRunOrigin(env: Readonly<Record<string, string | undefined>>): RunOrigin | undefined {
+  const raw = env[RUN_ORIGIN_ENV];
+  if (raw === undefined) return undefined;
+  let decoded: unknown;
+  try {
+    decoded = JSON.parse(raw);
+  } catch {
+    throw new TypeError(`run outcome: ${RUN_ORIGIN_ENV} is not JSON (got ${JSON.stringify(raw)}) \u2014 read the launch origin the parent published instead of rewriting it`);
+  }
+  if (decoded === null || typeof decoded !== "object" || Array.isArray(decoded)) {
+    throw new TypeError(`run outcome: ${RUN_ORIGIN_ENV} must hold a JSON object with runId and startedAt (got ${JSON.stringify(raw)})`);
+  }
+  const { runId, startedAt } = decoded as { runId?: unknown; startedAt?: unknown };
+  if (typeof runId !== "string" || runId.trim() === "") {
+    throw new TypeError(`run outcome: ${RUN_ORIGIN_ENV} carries no runId \u2014 read the origin the parent published`);
+  }
+  if (typeof startedAt !== "string" && typeof startedAt !== "number") {
+    throw new TypeError(`run outcome: ${RUN_ORIGIN_ENV} carries no startedAt \u2014 read the origin the parent published`);
+  }
+  return { runId, startedAt: new Date(originMilliseconds(startedAt)).toISOString() };
+}
+
+/**
+ * How a run ended. `timed_out`, `capped` and `quality_failure` are stops;
+ * `verified` is the only pass, and `completed` is a process that ended without
+ * verification. When one run observes several facts, the first status present
+ * in `timed_out` > `capped` > `quality_failure` > `verified` > `completed`
+ * wins, so a stop can never be reported as a pass.
+ */
+export type RunOutcomeStatus = "timed_out" | "capped" | "quality_failure" | "verified" | "completed";
+
+/**
+ * One fact the caller observed about how the run ended. Facts compete: a
+ * process can finish while a cap, a timeout or a failed check was also seen,
+ * so every fact is kept and the status resolves by precedence. `completed`
+ * says only that the process ended; `verified` carries the evidence that says
+ * the run passed.
  * see docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4
  */
-export type RunStop =
+export type RunObservation =
   | { kind: "completed" }
-  | { kind: "cap"; limitId: RunLimitId; observed: string }
+  | { kind: "verified"; evidence: string }
   | { kind: "timeout"; observed: string; limitId?: RunLimitId }
-  | { kind: "quality" };
+  | { kind: "cap"; limitId: RunLimitId; observed: string }
+  | { kind: "quality"; observed: string };
 
 /** An enforced limit that ended the run, with the facts the observer recorded. */
 export type RunLimitRecord = RunLimit & { observed: string };
 
-/** The truthful end of a run: its status plus every enforced limit that stopped it. */
+/** The truthful end of a run: the highest-precedence status, the limits that stopped it, and every observed fact. */
 export type RunOutcome = {
   status: RunOutcomeStatus;
   limits: readonly RunLimitRecord[];
+  observations: readonly RunObservation[];
 };
 
 /**
@@ -232,29 +290,48 @@ function limitRecord(limitId: RunLimitId, observed: string): RunLimitRecord {
   return { ...limit, observed };
 }
 
+// see docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4 \u2014 the status competing observations resolve to: a stop outranks a pass, and only evidence outranks bare completion.
+const PRECEDENCE = ["timed_out", "capped", "quality_failure", "verified", "completed"] as const satisfies readonly RunOutcomeStatus[];
+const STATUS_BY_KIND: Record<RunObservation["kind"], RunOutcomeStatus> = {
+  timeout: "timed_out",
+  cap: "capped",
+  quality: "quality_failure",
+  verified: "verified",
+  completed: "completed",
+};
+
 /**
- * Classify an observed stop into a {@link RunOutcome}. Completed and quality
- * failure carry no limit; a cap or timeout keeps the limits that ended it.
+ * Classify the facts observed at the end of a run. Every fact is retained; the
+ * status is the highest-precedence one, so completion never hides a cap, a
+ * timeout or a failed check. A timeout keeps the limit it names, or the host
+ * supervisor's own limit facts when the run declared none.
  * see docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4
  */
-export function classifyRunOutcome(stop: RunStop): RunOutcome {
-  switch (stop.kind) {
-    case "completed":
-      return { status: "completed", limits: [] };
-    case "quality":
-      return { status: "quality_failure", limits: [] };
-    case "cap":
-      return { status: "capped", limits: [limitRecord(stop.limitId, stop.observed)] };
-    case "timeout":
-      return { status: "timed_out", limits: stop.limitId === undefined ? [] : [limitRecord(stop.limitId, stop.observed)] };
+export function classifyRunOutcome(observations: readonly RunObservation[]): RunOutcome {
+  if (observations.length === 0) {
+    throw new TypeError("run outcome: a run with no observed fact has no outcome \u2014 report at least one of completed, verified, timeout, cap or quality");
   }
+  const limits: RunLimitRecord[] = [];
+  for (const observation of observations) {
+    if (observation.kind === "cap") limits.push(limitRecord(observation.limitId, observation.observed));
+    else if (observation.kind === "timeout") limits.push(limitRecord(observation.limitId ?? "host-process-timeout", observation.observed));
+    else if (observation.kind === "quality" && observation.observed.trim() === "") {
+      throw new TypeError('run outcome: a quality failure needs the observation that failed (for example "the lint gate exited 1") \u2014 report what the check measured');
+    } else if (observation.kind === "verified" && observation.evidence.trim() === "") {
+      throw new TypeError("run outcome: a verified pass needs the evidence that says so \u2014 a completed process alone is not a verified pass");
+    }
+  }
+  const observed = new Set(observations.map((observation) => STATUS_BY_KIND[observation.kind]));
+  const status = PRECEDENCE.find((candidate) => observed.has(candidate))!;
+  return { status, limits, observations: [...observations] };
 }
 
 /**
- * Only a completed run is a verified pass; a capped or timed-out run is not,
- * however much of its scope it covered.
+ * Only a run whose verification evidence says it passed is a verified pass:
+ * a process that merely ended is not one, and neither is a capped, timed-out
+ * or quality-failed run that also completed.
  * see docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4
  */
 export function isVerifiedPass(outcome: RunOutcome): boolean {
-  return outcome.status === "completed";
+  return outcome.status === "verified";
 }

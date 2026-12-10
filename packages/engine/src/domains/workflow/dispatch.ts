@@ -82,7 +82,6 @@ export {
   type EnforcementFlag,
   type EnforcementSource,
 };
-export { RUN_LIMITS, type DeclaredRunLimit } from "./run-outcome.js";
 
 /** see skills/mstar-dispatch-gates/SKILL.md
  * The three accepted branch forms (mstar-branch-worktree § "Assignment 要求"):

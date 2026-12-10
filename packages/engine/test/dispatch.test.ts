@@ -71,7 +71,6 @@ import {
   validateAssignmentFields,
   validateControlWriteAssignment,
   readAssignmentSource,
-  RUN_LIMITS,
 } from "../src/domains/workflow/dispatch.js";
 import { validateDocumentFrontmatter } from "../src/kernel/document-schema.js";
 import { parseDocumentFrontmatterEntries, DocumentFrontmatterError } from "../src/kernel/document-frontmatter.js";
@@ -769,10 +768,13 @@ describe("assignmentRunLimits — enforced run limits projected from the Assignm
   });
 
   test("a missing or `N/A` declaration reports the limit as undeclared instead of measuring it", () => {
-    expect(assignmentRunLimits(parseAssignmentFields(assignment({ execute_as: "qc-specialist" }))))
-      .toEqual([{ ...RUN_LIMITS["review-seat-expansion"], declared: false }]);
-    expect(assignmentRunLimits(parseAssignmentFields(assignment({ task_budget: "N/A" }))))
-      .toEqual([{ ...RUN_LIMITS["implement-round-capacity"], declared: false }]);
+    const [review] = assignmentRunLimits(parseAssignmentFields(assignment({ execute_as: "qc-specialist" })));
+    expect([review!.id, review!.declared]).toEqual(["review-seat-expansion", false]);
+    // see packages/engine/src/domains/workflow/run-outcome.ts (review-seat-expansion) — the PM reads this recovery verbatim, so an undeclared review budget still routes the remainder.
+    expect(review!.recovery).toContain("fresh or tightened reviewer assignment");
+    const [implement] = assignmentRunLimits(parseAssignmentFields(assignment({ task_budget: "N/A" })));
+    expect([implement!.id, implement!.declared]).toEqual(["implement-round-capacity", false]);
+    expect(implement!.measurementSource).toContain("never a measured token");
   });
 
   test("an implement round projects the task-budget limit and the field that declares it", () => {
