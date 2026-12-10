@@ -895,6 +895,27 @@ describe("selectCapabilityClosure", () => {
     expect(taskOnly.refusal.code).toBe("roles.capability.identity.missing");
   });
 
+  test("the lead role's direct selection keeps its identity and validates as emitted", () => {
+    // see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md — the
+    // lead identity owns `mstar-harness-core`, a direct startup exclusion: the
+    // preset narrows task selection only, so the closure keeps every
+    // identity-owned row and survives `validateClosure` unchanged.
+    const selection = selectCapabilityClosure(LEAD_ROLE_ID, { triggers: ["route"] }, "direct");
+    if (!selection.ok) throw new Error(selection.refusal.message);
+    const identityTargets = selection.closure.filter((row) => row.load_class === "identity-owned").map((row) => row.target);
+    expect(identityTargets).toEqual([`references/${LEAD_ROLE_ID}.md`, "mstar-harness-core"]);
+    expect(selection.closure.map((row) => row.target)).not.toContain("mstar-dispatch-gates");
+    expect(
+      refusalCodes(validateClosure(LEAD_ROLE_ID, selection.closure, { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT })),
+    ).toEqual([]);
+
+    for (const preset of ["standard", "none"] as const) {
+      const lead = selectCapabilityClosure(LEAD_ROLE_ID, { triggers: ["route"] }, preset);
+      if (!lead.ok) throw new Error(`${preset}: ${lead.refusal.message}`);
+      expect(lead.closure.filter((row) => row.load_class === "identity-owned")).toEqual(selection.closure.filter((row) => row.load_class === "identity-owned"));
+    }
+  });
+
   test("an unknown role refuses and names the canonical inventory", () => {
     const result = selectCapabilityClosure("architect-2");
     expect(result.ok).toBe(false);
