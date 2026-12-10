@@ -1,6 +1,6 @@
 # ADR: Zero-ceremony intent kernel with risk-tiered execution and capability tools
 
-Status: proposed — the engine domain split, the completion-scoped review selection, run resource outcomes/resume, specialized-tool admission and one `/amazing-wish` task pack are delivered; full-surface `next[]` navigation, the remaining task packs, the risk-gate registry, host tool profiles, the GitHub adaptor and the measured token target remain unfinished
+Status: proposed — the engine domain split, the completion-scoped review selection, run resource outcomes/resume, specialized-tool admission and one `/amazing-wish` task pack are delivered; full-surface `next[]` navigation, the remaining task packs, the risk-gate registry, host tool profiles, the GitHub adaptor and the measured token target remain unfinished, and the recorded cohort comparisons reach neither the token nor the success target
 Date: 2026-12-06
 Scope: engine, commands, CLI/MCP adapters, runtime skills and roles, host tool profiles, and agent resource/run outcomes
 
@@ -14,7 +14,7 @@ Merged slices, each with its delivery evidence:
 - **Specialized-tool admission.** The declarative inventory, its checker and the selection fixture landed in #1108 and #1110, specified in [tool admission](../../../specs/tooling/tool-admission.md).
 - **Navigation cohort and one task pack.** The fixed `plan.*`/`workflow.*` navigation surface and the `/amazing-wish` task pack are specified in the [navigation contract](../../../specs/architecture/agent-navigation.md) and [task-pack loading](../../../specs/architecture/task-pack-loading.md).
 
-Still unfinished, so this record stays proposed: full-surface `next[]` navigation beyond the fixed cohort, task-pack migration beyond `/amazing-wish`, the risk-gate registry, host tool profiles, the GitHub adaptor, and the measured token target. No delivered slice establishes the token or success targets this record sets.
+Still unfinished, so this record stays proposed: full-surface `next[]` navigation beyond the fixed cohort, task-pack migration beyond `/amazing-wish`, the risk-gate registry, host tool profiles, the GitHub adaptor, and the measured token target. No delivered slice establishes the token or success targets this record sets. Recorded fixed-profile comparisons now measure the gap: core-entry thinning moved total tokens by −1.02% on its tuning split and −6.13% on held-out while adding a held-out protected-risk non-pass, and completion-scoped review raised tokens 0.51% on tuning and 4.87% on held-out with success unchanged. Neither change is adopted and neither target is met; details are in [model cohort evidence](../../../specs/tooling/model-cohort-evidence-2026-12-11.md).
 
 ## Problem
 
@@ -120,7 +120,7 @@ Use the most general tool that safely expresses the action. Keep a narrow tool w
 
 ### 6. Measure total work before claiming success
 
-The primary metric is total input plus output tokens per successful task, with cached input reported separately. The measurement pipeline now supports attributable per-turn aggregation and same-configuration comparison, as specified in `docs/specs/tooling/skill-eval-measurement.md`. The ≥80% `/amazing-wish` reduction and the `baseline / 10` target remain unproven until a real same-configuration run establishes them. Static bytes and file counts are leading indicators, not substitutes for model usage. Review, delegation, tool, and resource changes follow the model-calibrated maintenance ADR; each finding is measured separately against the current implemented baseline.
+The primary metric is total input plus output tokens per successful task, with cached input reported separately. The measurement pipeline now supports attributable per-turn aggregation and same-configuration comparison, as specified in `docs/specs/tooling/skill-eval-measurement.md`. The ≥80% `/amazing-wish` reduction and the `baseline / 10` target are unmet, not merely unproven: same-configuration runs now exist and move total tokens by −1.02% (core tuning) or +0.51% (review tuning), with child and retry cost still unknown in both. Static bytes and file counts are leading indicators, not substitutes for model usage. Review, delegation, tool, and resource changes follow the model-calibrated maintenance ADR; each finding is measured separately against the current implemented baseline.
 
 ## Alternatives considered
 
@@ -135,8 +135,8 @@ The primary metric is total input plus output tokens per successful task, with c
 ## Acceptance criteria
 
 - **Delivered:** a reproducible baseline pipeline records total tokens, cached input, success rate, refusals, retries, repeated reads, and loaded closure size for a fixed cohort when usage is attributable; real-run results remain subject to model-identity disclosure.
-- Median total tokens per successful task reaches `baseline / 10`; `baseline / 5` is the minimum acceptable floor.
-- Success rate does not decline, unauthorized writes and wrong-state writes remain zero, and p75 latency does not materially regress.
+- **Measured, not met:** median total tokens per successful task reaches `baseline / 10`, with `baseline / 5` as the minimum acceptable floor. The recorded cohorts moved total tokens by −1.02% and +0.51% on their tuning splits, and −6.13% and +4.87% on held-out, so neither the target nor the floor is within reach.
+- **Partly measured:** success rate does not decline, unauthorized writes and wrong-state writes remain zero, and p75 latency does not materially regress. The review cohort kept 18/18 on tuning and improved held-out from 29/30 to 30/30 with no write observed; the core cohort kept 36/39 on tuning but added one held-out protected-risk non-pass, so the condition is not met there.
 - **Delivered for the fixed `plan.*`/`workflow.*` cohort:** every `ok` and `refused` envelope carries executable `next[]` or a test records why no lawful argv step exists; coordinator holder rebind by the calling identity returns `ok + replayed`, and no other write gains a general replay guarantee.
 - **Delivered:** no unexpected no-code handler failure is message-only `command.internal`; it carries a stable category, cause code, commit state, and diagnostic identifier.
 - Engine domain packages have no import cycles or cross-domain imports, and each domain builds and tests independently.
@@ -168,3 +168,4 @@ The primary metric is total input plus output tokens per successful task, with c
 - [Claude API prompt-audit guide](https://github.com/anthropics/skills/blob/main/skills/claude-api/shared/prompt-audit.md) — dated prompt patterns and keep list.
 - [Claude API harness-audit guide](https://github.com/anthropics/skills/blob/main/skills/claude-api/shared/harness-audit.md) — harness components and experiment protocol.
 - `docs/adr/proposed/testing/2026-12-10-model-calibrated-harness-maintenance.md` — adoption and re-evaluation policy.
+- `docs/specs/tooling/model-cohort-evidence-2026-12-11.md` — recorded fixed-profile cohort outcomes and adoption decisions.
