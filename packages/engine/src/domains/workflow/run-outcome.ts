@@ -15,6 +15,7 @@
  *
  * see docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4
  */
+import { randomUUID } from "node:crypto";
 
 /** Units a declared remaining capacity may be measured in; no fabricated counter.
  * see docs/adr/proposed/architecture/2026-12-06-zero-ceremony-intent-kernel.md \u00a7 4 */
@@ -208,6 +209,13 @@ export const RUN_ORIGIN_ENV = "MSTAR_RUN_ORIGIN";
 
 /** The ONE origin a lead and every child share: which run it is, and when it started. */
 export type RunOrigin = { runId: string; startedAt: string };
+
+/** Mint the origin of a new run. The lead's `session.run` is the one automatic
+ * caller; a child launch never mints one.
+ * see packages/commands/src/families/session.ts (session.run) */
+export function mintRunOrigin(): RunOrigin {
+  return { runId: randomUUID(), startedAt: new Date().toISOString() };
+}
 
 /**
  * Read the run origin this process was launched with, or `undefined` when it

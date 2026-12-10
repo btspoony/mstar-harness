@@ -4,13 +4,12 @@ import path from "node:path";
 import { resolveProcessHarnessDir, readMainWorktree } from "@mstar-harness/engine/kernel";
 import type { WorkflowSnapshot } from "@mstar-harness/engine/kernel";
 import { pickReviewBranchName, preflightChangeset } from "@mstar-harness/engine/review-qc";
-import { RUN_ORIGIN_ENV, SddScriptError, checkSddAction, classifyRunOutcome, createRunResourceContext, isTerminalSnapshot, resolveSddExecutionContext, readExecutionCleanupState, planWorktreeCleanup, shellQuote } from "@mstar-harness/engine/workflow";
-import type { CleanupDecision, CleanupFacts, CleanupOperationClaims, CleanupTarget, RunObservation, RunSupervision, SddExecutionContext } from "@mstar-harness/engine/workflow";
+import { RUN_ORIGIN_ENV, SddScriptError, checkSddAction, classifyRunOutcome, createRunResourceContext, isTerminalSnapshot, readRunOrigin, resolveSddExecutionContext, readExecutionCleanupState, planWorktreeCleanup, shellQuote } from "@mstar-harness/engine/workflow";
+import type { CleanupDecision, CleanupFacts, CleanupOperationClaims, CleanupTarget, RunObservation, RunOrigin, RunSupervision, SddExecutionContext } from "@mstar-harness/engine/workflow";
 import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 import { refusalEnvelope } from "../envelope.js";
-import { resolveContextRunOrigin } from "../run-origin.js";
 import { unexpectedThrowFailure } from "./family-refusal.js";
 
 type Input = { context?: string; argv?: string[]; workflow?: string; harness?: string; apply?: boolean; remote?: boolean; allWorkflows?: boolean; worktree?: string[]; verbose?: boolean; pr?: string; branch?: string; diff?: boolean; workingTree?: boolean; commit?: string; targetPath?: string };
@@ -39,7 +38,11 @@ export function failure(id: string, error: unknown, context?: InvocationContext)
   // so an uncoded cleanup throw is an unexpected fault here.
   // see packages/commands/src/families/family-refusal.ts (unexpectedThrowFailure)
   if (code === undefined && context !== undefined) return unexpectedThrowFailure(id, error, context);
-  return refusalEnvelope({ command: id, status: "refused", code: code ?? `${id}.refused`, exitCode: 1, message, ...(details === undefined ? {} : { details }) , recovery: id === "sdd.exec"
+  return refusalEnvelope({ command: id, status: "refused", code: code ?? `${id}.refused`, exitCode: 1, message, ...(details === undefined ? {} : { details }) , recovery: code === "sdd.exec.run-origin-missing"
+        ? "Start the lead through mstar session run --workflow <id> --role coordinator <argv> so it publishes MSTAR_RUN_ORIGIN, or export the lead's MSTAR_RUN_ORIGIN, then rerun mstar sdd exec --context <absolute-json> -- <executable> [args...]."
+        : code === "sdd.exec.run-origin-invalid"
+          ? "Replace MSTAR_RUN_ORIGIN with the JSON {runId, startedAt} the lead published, or unset MSTAR_RUN_ORIGIN and start the lead through mstar session run --workflow <id> --role coordinator <argv>, then rerun mstar sdd exec --context <absolute-json> -- <executable> [args...]."
+          : id === "sdd.exec"
         ? "Verify the admitted executable, feature-worktree context, working directory, and child environment. Run mstar sdd exec <command> <args...>."
         : code === "prreview.setup.probe-signaled"
           ? "A signal-terminated optional probe leaves the base unknown, so no fallback base is assumed. Verify the base ref and source checkout are reachable and correct the worktree setup inputs. Run mstar pr-review worktree-setup --path <worktree-path> --branch <branch>."
@@ -55,6 +58,20 @@ export function failure(id: string, error: unknown, context?: InvocationContext)
           : id === "worktree.cleanup"
             ? "Correct the reported ownership, merge-evidence, checkout, or worktree-state blocker before cleanup. Run mstar worktree cleanup --workflow <workflow-id>."
             : "Verify the base ref and source checkout are reachable and correct the worktree setup inputs. Run mstar pr-review worktree-setup --path <worktree-path> --branch <branch>."});
+}
+
+/** A child launch only ever reads the origin its lead published; it never mints
+ * one. Missing or invalid inheritance is refused before any child starts.
+ * see packages/engine/src/domains/workflow/run-outcome.ts (RUN_ORIGIN_ENV) */
+function inheritedRunOrigin(env: Readonly<Record<string, string | undefined>>): RunOrigin {
+  let origin: RunOrigin | undefined;
+  try {
+    origin = readRunOrigin(env);
+  } catch (error) {
+    throw Object.assign(new Error(error instanceof Error ? error.message : String(error)), { code: "sdd.exec.run-origin-invalid" });
+  }
+  if (origin === undefined) throw Object.assign(new Error(`sdd exec needs the run origin its lead published in ${RUN_ORIGIN_ENV}, and this invocation inherits none. No child was started.`), { code: "sdd.exec.run-origin-missing" });
+  return origin;
 }
 
 function definitions(): readonly CommandDefinition[] {
@@ -73,7 +90,7 @@ function definitions(): readonly CommandDefinition[] {
     execute,
   });
   return [
-    make("sdd.exec", execInput, [{ key: "argv", required: true, variadic: true }], [{ key: "context", flags: "--context <path>", required: false }], ["read", "validate", "process"], "Run an admitted literal argv child in the SDD feature worktree. The child inherits MSTAR_RUN_ORIGIN: an inherited origin wins, otherwise the origin recorded beside the --context file is reused, otherwise one is minted and written there before the child starts; delete that sidecar to start a new run. The result reports the same run context, the observed signal or exit status, and whether the supervisor could report a cap or timeout.", async (input, invocation) => {
+    make("sdd.exec", execInput, [{ key: "argv", required: true, variadic: true }], [{ key: "context", flags: "--context <path>", required: false }], ["read", "validate", "process"], "Run an admitted literal argv child in the SDD feature worktree. The launch requires the run origin its lead published in MSTAR_RUN_ORIGIN: mstar session run establishes it for the lead, a standalone launcher exports it, and a missing or invalid origin is refused before the child starts. The result reports the same run context, the observed signal or exit status, and whether the supervisor could report a cap or timeout.", async (input, invocation) => {
       try {
         if (!input.context || !path.isAbsolute(input.context)) throw new SddScriptError("usage: sdd exec --context <absolute.json> -- <executable> [args...]", 2);
         if (!input.argv?.length) throw new SddScriptError("argv after -- must include the child executable", 2);
@@ -83,7 +100,7 @@ function definitions(): readonly CommandDefinition[] {
         const gate = checkSddAction(context, { kind: "launch", cwd: invocation.cwd });
         if (!gate.ok) throw new SddScriptError(gate.violations.map(({ code, message }) => `${code}: ${message}`).join("; "), 1);
         if (invocation.signal.aborted) throw Object.assign(new Error("process admission cancelled"), { code: "command.cancelled" });
-        const origin = resolveContextRunOrigin({ env: process.env, contextPath: path.resolve(input.context), planId: context.planId });
+        const origin = inheritedRunOrigin(process.env);
         const child = await invocation.effects.spawn({ argv: input.argv, cwd: context.featureCwd, env: { ...(process.env as Record<string, string>), [RUN_ORIGIN_ENV]: JSON.stringify(origin) }, signal: invocation.signal });
         // see packages/engine/src/domains/workflow/run-outcome.ts (RUN_ORIGIN_ENV) — the child inherits this ONE origin and the lead reads the same start off the result, so their elapsed times share an origin.
         // see packages/engine/src/domains/workflow/run-outcome.ts (RunObservation) — only the supervisor's own timeout fact is a timeout; a signal is the observed signal a crash or a cancellation also produces. A cancelled invocation stays an interruption even when its child handles the cancellation and exits 0.

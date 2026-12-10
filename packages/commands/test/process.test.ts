@@ -689,6 +689,20 @@ async function sddExecFixture() {
   return { control, featureCwd, contextPath };
 }
 
+/** The origin a lead publishes before launching children; a child derives from
+ * it and never mints its own.
+ * see packages/commands/src/families/process.ts (inheritedRunOrigin) */
+const LEAD_RUN_ORIGIN = { runId: "run-process-lead", startedAt: "2026-12-10T00:00:00.000Z" };
+function inheritLeadOrigin(value: string | undefined = JSON.stringify(LEAD_RUN_ORIGIN)): () => void {
+  const prior = process.env.MSTAR_RUN_ORIGIN;
+  if (value === undefined) delete process.env.MSTAR_RUN_ORIGIN;
+  else process.env.MSTAR_RUN_ORIGIN = value;
+  return () => {
+    if (prior === undefined) delete process.env.MSTAR_RUN_ORIGIN;
+    else process.env.MSTAR_RUN_ORIGIN = prior;
+  };
+}
+
 describe("process command family", () => {
   test("engine refusal mapper preserves the engine message and adds help routing", () => {
     const error = Object.assign(new Error("engine refused process operation"), { code: "execution.consumer-not-ready" });
@@ -763,116 +777,109 @@ describe("process command family", () => {
 
   test("sdd exec preserves an unknown effect outcome as an error", async () => {
     const { control, featureCwd, contextPath } = await sddExecFixture();
-    control.effects.spawn = async () => ({ exitCode: null, signal: null, stdout: "partial", stderr: "status unavailable" });
-    const result = await definition("sdd.exec").execute(
-      { context: contextPath, argv: [process.execPath, "-e", "process.exit(0)"] },
-      { ...control, cwd: featureCwd },
-    );
-    expect(result).toMatchObject({
-      status: "error",
-      code: "sdd.exec.child-exit",
-      exitCode: 1,
-      details: { stdout: "partial", stderr: "status unavailable", signal: null },
-    });
+    const restore = inheritLeadOrigin();
+    try {
+      control.effects.spawn = async () => ({ exitCode: null, signal: null, stdout: "partial", stderr: "status unavailable" });
+      const result = await definition("sdd.exec").execute(
+        { context: contextPath, argv: [process.execPath, "-e", "process.exit(0)"] },
+        { ...control, cwd: featureCwd },
+      );
+      expect(result).toMatchObject({
+        status: "error",
+        code: "sdd.exec.child-exit",
+        exitCode: 1,
+        details: { stdout: "partial", stderr: "status unavailable", signal: null },
+      });
+    } finally {
+      restore();
+    }
   });
 
-  test("sdd exec shares the context sidecar origin and lets an inherited origin win", async () => {
+  test("sdd exec launches under the inherited lead origin, shares it, and refuses when none is inherited", async () => {
     const { control, featureCwd, contextPath } = await sddExecFixture();
-    const sidecar = `${contextPath}.run-origin.json`;
-    rmSync(sidecar, { force: true });
     const environments: Record<string, string>[] = [];
     control.effects.spawn = async (request) => {
       environments.push({ ...request.env });
       return { exitCode: 0, signal: null, stdout: "", stderr: "" };
     };
     const launch = () => definition("sdd.exec").execute({ context: contextPath, argv: [process.execPath, "-e", "process.exit(0)"] }, { ...control, cwd: featureCwd });
-    const childOrigin = (index: number) => JSON.parse(environments[index]!.MSTAR_RUN_ORIGIN!) as { runId: string; startedAt: string };
-    const prior = process.env.MSTAR_RUN_ORIGIN;
+    const restore = inheritLeadOrigin();
     try {
-      delete process.env.MSTAR_RUN_ORIGIN;
-      const first = await launch();
-      const second = await launch();
-      const origin = childOrigin(0);
-      expect(origin.runId).toBeTruthy();
-      expect(first).toMatchObject({ data: { run: { context: origin } } });
-      expect(second).toMatchObject({ data: { run: { context: origin } } });
-      expect(childOrigin(1)).toEqual(origin);
-      expect(JSON.parse(readFileSync(sidecar, "utf8"))).toEqual({ contextPath, planId: "smoke", origin });
-
-      const inherited = { runId: "run-inherited-lead", startedAt: "2026-12-10T00:00:00.000Z" };
-      process.env.MSTAR_RUN_ORIGIN = JSON.stringify(inherited);
-      expect(await launch()).toMatchObject({ data: { run: { context: inherited } } });
-      expect(childOrigin(2)).toEqual(inherited);
-      expect(JSON.parse(readFileSync(sidecar, "utf8")).origin).toEqual(origin);
+      expect(await launch()).toMatchObject({ data: { run: { context: LEAD_RUN_ORIGIN } } });
+      expect(await launch()).toMatchObject({ data: { run: { context: LEAD_RUN_ORIGIN } } });
+      expect(environments.map((env) => JSON.parse(env.MSTAR_RUN_ORIGIN!))).toEqual([LEAD_RUN_ORIGIN, LEAD_RUN_ORIGIN]);
+      expect(existsSync(`${contextPath}.run-origin.json`)).toBe(false);
 
       delete process.env.MSTAR_RUN_ORIGIN;
-      expect(await launch()).toMatchObject({ data: { run: { context: origin } } });
-      expect(childOrigin(3)).toEqual(origin);
+      const refused = await launch();
+      expect(environments).toHaveLength(2);
+      expect(refused).toMatchObject({
+        status: "refused",
+        code: "sdd.exec.run-origin-missing",
+        exitCode: 1,
+        details: { recovery: expect.stringContaining("mstar session run") },
+      });
+      expect(refused.message).toContain("MSTAR_RUN_ORIGIN");
+
+      process.env.MSTAR_RUN_ORIGIN = JSON.stringify(LEAD_RUN_ORIGIN);
+      expect(await launch()).toMatchObject({ status: "ok" });
     } finally {
-      if (prior === undefined) delete process.env.MSTAR_RUN_ORIGIN;
-      else process.env.MSTAR_RUN_ORIGIN = prior;
+      restore();
     }
-  });
-
-  test("sdd exec refuses a corrupt context sidecar and recovers when it is deleted", async () => {
-    const { control, featureCwd, contextPath } = await sddExecFixture();
-    const sidecar = `${contextPath}.run-origin.json`;
-    writeFileSync(sidecar, "{ not json");
-    let spawned = false;
-    control.effects.spawn = async () => {
-      spawned = true;
-      return { exitCode: 0, signal: null, stdout: "", stderr: "" };
-    };
-    const launch = () => definition("sdd.exec").execute({ context: contextPath, argv: [process.execPath, "-e", "process.exit(0)"] }, { ...control, cwd: featureCwd });
-    const refused = await launch();
-    expect(spawned).toBe(false);
-    expect(refused).toMatchObject({ status: "error", code: "sdd.exec.refused", exitCode: 1 });
-    expect(refused.message).toContain(sidecar);
-    expect(refused.message).toContain(`Delete ${sidecar}`);
-    rmSync(sidecar);
-    expect(await launch()).toMatchObject({ status: "ok" });
-    expect(JSON.parse(readFileSync(sidecar, "utf8"))).toMatchObject({ contextPath, planId: "smoke" });
   });
 
   test("a cancelled invocation whose child handles it and exits 0 is interrupted, not ok", async () => {
     const { control, featureCwd, contextPath } = await sddExecFixture();
     const controller = new AbortController();
-    control.effects.spawn = async () => {
-      controller.abort();
-      return { exitCode: 0, signal: null, stdout: "clean", stderr: "" };
-    };
-    const result = await definition("sdd.exec").execute(
-      { context: contextPath, argv: [process.execPath, "-e", "process.exit(0)"] },
-      { ...control, cwd: featureCwd, signal: controller.signal },
-    );
-    expect(result).toMatchObject({
-      status: "error",
-      code: "command.cancelled",
-      exitCode: 1,
-      details: {
-        signal: null,
-        exitCode: 0,
-        run: {
-          outcome: {
-            status: "interrupted",
-            observations: [{ kind: "interrupted", observed: "the caller cancelled the invocation; the child exited with status 0" }],
+    const restore = inheritLeadOrigin();
+    try {
+      control.effects.spawn = async () => {
+        controller.abort();
+        return { exitCode: 0, signal: null, stdout: "clean", stderr: "" };
+      };
+      const result = await definition("sdd.exec").execute(
+        { context: contextPath, argv: [process.execPath, "-e", "process.exit(0)"] },
+        { ...control, cwd: featureCwd, signal: controller.signal },
+      );
+      expect(result).toMatchObject({
+        status: "error",
+        code: "command.cancelled",
+        exitCode: 1,
+        details: {
+          signal: null,
+          exitCode: 0,
+          run: {
+            outcome: {
+              status: "interrupted",
+              observations: [{ kind: "interrupted", observed: "the caller cancelled the invocation; the child exited with status 0" }],
+            },
           },
         },
-      },
-    });
+      });
+    } finally {
+      restore();
+    }
   });
 
   test("sdd exec refuses a corrupted inherited origin instead of minting a second one", async () => {
     const { control, featureCwd, contextPath } = await sddExecFixture();
-    const prior = process.env.MSTAR_RUN_ORIGIN;
-    process.env.MSTAR_RUN_ORIGIN = "{ not json";
+    let spawned = false;
+    control.effects.spawn = async () => {
+      spawned = true;
+      return { exitCode: 0, signal: null, stdout: "", stderr: "" };
+    };
+    const restore = inheritLeadOrigin("{ not json");
     try {
       const result = await definition("sdd.exec").execute({ context: contextPath, argv: [process.execPath, "-e", "process.exit(0)"] }, { ...control, cwd: featureCwd });
-      expect(result).toMatchObject({ status: "error", code: "sdd.exec.refused", exitCode: 1 });
-      expect(result.message).toContain("unset MSTAR_RUN_ORIGIN");
+      expect(spawned).toBe(false);
+      expect(result).toMatchObject({
+        status: "refused",
+        code: "sdd.exec.run-origin-invalid",
+        exitCode: 1,
+        details: { recovery: expect.stringContaining("unset MSTAR_RUN_ORIGIN") },
+      });
     } finally {
-      if (prior === undefined) delete process.env.MSTAR_RUN_ORIGIN;
-      else process.env.MSTAR_RUN_ORIGIN = prior;
+      restore();
     }
   });
 

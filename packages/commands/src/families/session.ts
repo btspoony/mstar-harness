@@ -5,12 +5,11 @@ import { z } from "zod";
 import { recoverExecutionCoordinator } from "@mstar-harness/engine/application";
 import { resolveProcessHarnessDir, serializeExecutionValue, redactSecrets } from "@mstar-harness/engine/kernel";
 import type { ActivationAttestation, ExecutionIdentity, ExecutionSessionRef } from "@mstar-harness/engine/kernel";
-import { RUN_ORIGIN_ENV, executionContextFor, readExecutionState, readRunOrigin } from "@mstar-harness/engine/workflow";
+import { RUN_ORIGIN_ENV, executionContextFor, mintRunOrigin, readExecutionState, readRunOrigin } from "@mstar-harness/engine/workflow";
 import { refusalEnvelope, type RefusalDiagnostic } from "../envelope.js";
 import { withLeafSeat } from "../identity-supplies.js";
 import { commandEnvelopeSchema } from "../envelope.js";
 import { decodeInputDiagnostics } from "../input-diagnostics.js";
-import { mintRunOrigin } from "../run-origin.js";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 
