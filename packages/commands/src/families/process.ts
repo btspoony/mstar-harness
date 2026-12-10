@@ -5,7 +5,7 @@ import { resolveProcessHarnessDir, readMainWorktree } from "@mstar-harness/engin
 import type { WorkflowSnapshot } from "@mstar-harness/engine/kernel";
 import { pickReviewBranchName, preflightChangeset } from "@mstar-harness/engine/review-qc";
 import { RUN_ORIGIN_ENV, ResumeRefusal, SddScriptError, checkSddAction, classifyRunOutcome, createRunResourceContext, isTerminalSnapshot, observeRunBoundary, readRunOrigin, recordResumeBoundary, resolveSddExecutionContext, readExecutionCleanupState, planWorktreeCleanup, shellQuote } from "@mstar-harness/engine/workflow";
-import type { CleanupDecision, CleanupFacts, CleanupOperationClaims, CleanupTarget, RunOrigin, RunResourceContext, RunResumeHandle, RunSupervision, SddExecutionContext } from "@mstar-harness/engine/workflow";
+import type { CleanupDecision, CleanupFacts, CleanupOperationClaims, CleanupTarget, RunOrigin, RunResourceContext, RunResumeHandle, RunSupervision, ResumeRefusalCode, SddExecutionContext } from "@mstar-harness/engine/workflow";
 import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
@@ -107,6 +107,38 @@ function inheritedRunOrigin(env: Readonly<Record<string, string | undefined>>): 
   return origin;
 }
 
+/** The one supported repair for each resume cause a launch can refuse with; no arm may name a route that refuses again with the same code.
+ * see packages/engine/src/domains/workflow/run-resume.ts (ResumeRefusalCode) */
+function resumeRefusalRecovery(code: ResumeRefusalCode): string {
+  switch (code) {
+    case "resume.unknown-task":
+      return "The message lists the plan's declared units. Pass a declared task and the operation id that pairs with it: mstar sdd exec --context <path> --task <declared-task> --operation <operation-id> -- <executable> [args...].";
+    case "resume.no-unfinished-unit":
+      return "Every declared task is verified, so no unfinished unit remains in this plan. Declare the next unit as a Task heading in the plan file, then launch it: mstar sdd exec --context <path> --task <declared-task> --operation <operation-id> -- <executable> [args...].";
+    case "resume.plan-unsupported":
+      return "Declare the plan's units as Task headings in the plan file the message names, then rerun mstar sdd exec --context <path> --task <declared-task> --operation <operation-id> -- <executable> [args...].";
+    case "resume.plan-mismatch":
+      return "This SDD directory's checkpoint belongs to another plan, so it never moves under this one. Run mstar sdd resume --context <path-of-the-recorded-plan> for the plan whose id the message names; reset refuses a foreign checkpoint.";
+    case "resume.ambiguous-operation":
+      return "Settle the recorded operation before launching another unit: mstar sdd checkpoint --context <path> --phase settled --task <task> --operation <operation-id> --outcome <status>. Inspect the unfinished units' effects, then rebuild with mstar sdd resume --context <path> --reset --reconciled.";
+    case "resume.missing-operation":
+    case "resume.missing-task":
+    case "resume.operation-mismatch":
+      return "Record the attempt before launching the unit, then settle that operation: mstar sdd checkpoint --context <path> --phase started --task <task> --operation <operation-id>, then mstar sdd checkpoint --context <path> --phase settled --task <task> --operation <operation-id> --outcome <status>.";
+    case "resume.invalid-boundary":
+      return "Pass the outcome only with the settled boundary it belongs to: mstar sdd checkpoint --context <path> --phase settled --task <task> --operation <operation-id> --outcome <status>.";
+    case "resume.corrupt":
+    case "resume.unreconciled-corrupt":
+      return "Rebuild the checkpoint once you inspected the plan's unfinished units: mstar sdd resume --context <path> --reset --reconciled.";
+    case "resume.ledger-unreadable":
+      return "The progress.md named in the message exists but cannot be read; make that file readable again, then rerun mstar sdd exec --context <path> -- <executable> [args...]; the saved checkpoint is preserved and no child was started.";
+    case "resume.busy":
+      return "The checkpoint lock is held by another process and is reclaimed once it is stale. The same launch then runs: mstar sdd exec --context <path> --task <task> --operation <operation-id> -- <executable> [args...].";
+    default:
+      throw new Error(`unhandled resume refusal ${code satisfies never}`);
+  }
+}
+
 function definitions(): readonly CommandDefinition[] {
   const make = (id: string, input: z.ZodType<Input>, args: CommandDefinition["cli"]["arguments"], options: CommandDefinition["cli"]["options"], effects: CommandDefinition["effects"], description: string, execute: (input: Input, context: InvocationContext) => Promise<CommandEnvelope>): CommandDefinition<Input, unknown> => ({
     id,
@@ -194,14 +226,10 @@ function definitions(): readonly CommandDefinition[] {
       } catch (error) {
         // see packages/engine/src/domains/workflow/run-resume.ts (ResumeRefusal) - the boundary refuses with its own cause (a live attempt, a foreign plan), which the generic engine mapper would flatten.
         if (error instanceof ResumeRefusal) {
-          return refusalEnvelope({
-            command: "sdd.exec",
-            status: "refused",
-            code: error.code,
-            exitCode: error.exitCode,
-            message: error.message,
-            recovery: "Settle the recorded operation before launching another unit: mstar sdd checkpoint --context <path> --phase settled --task <task> --operation <operation-id> --outcome <status>. Inspect the unfinished units' effects, then rebuild with mstar sdd resume --context <path> --reset --reconciled.",
-          });
+          const recovery = resumeRefusalRecovery(error.code);
+          // see packages/commands/src/families/sdd.ts (failed) - exit 2 is the usage refusal the sibling sdd verbs publish for this class; only a non-2 cause stays refused with its own code.
+          if (error.exitCode === 2) return refusalEnvelope({ command: "sdd.exec", status: "usage", code: "usage", exitCode: 2, message: error.message, recovery });
+          return refusalEnvelope({ command: "sdd.exec", status: "refused", code: error.code, exitCode: error.exitCode, message: error.message, recovery });
         }
         return failure("sdd.exec", error, invocation);
       }
