@@ -1153,6 +1153,94 @@ describe("runBoundedUnit", () => {
     });
   });
 
+  test("a writable unit derives the repo-write fact its mode proves", () => {
+    const role = "fullstack-dev";
+    const options = { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT };
+    const standard = selectCapabilityClosure(role, {}, "standard");
+    expect(standard.ok).toBe(true);
+    if (!standard.ok) return;
+    expect(standard.closure.map((row) => row.target)).not.toContain("mstar-branch-worktree");
+
+    const omitted = runBoundedUnit(
+      role,
+      standard.closure,
+      { mode: "writable", taskFacts: {}, presetDecision: "standard" },
+      options,
+    );
+    expect(omitted.ok).toBe(false);
+    if (omitted.ok) return;
+    expect(omitted.refusal.code).toBe("roles.direct.closure.incomplete");
+    expect(omitted.refusal.message).toContain("mstar-branch-worktree");
+
+    const request: BoundedUnitRequest = { mode: "writable", taskFacts: {}, presetDecision: "standard" };
+    const withWrite = selectCapabilityClosure(role, { triggers: ["repo-write"] }, "standard");
+    expect(withWrite.ok).toBe(true);
+    if (!withWrite.ok) return;
+    const result = runBoundedUnit(role, withWrite.closure, request, options);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.exit.mode).toBe("writable");
+    expect(result.exit.closure.map((row) => row.target)).toContain("mstar-branch-worktree");
+    expect(request.taskFacts).toEqual({});
+  });
+
+  test("an unknown preset decision refuses instead of dropping standard capabilities", () => {
+    for (const decision of ["Standard", "default", "toString", "constructor", "none "]) {
+      const result = selectCapabilityClosure("code-reviewer", {}, decision as "standard");
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.refusal.code).toBe("roles.direct.preset.unknown");
+    }
+    const malformed = selectCapabilityClosure("code-reviewer", {}, { toString: null } as unknown as "standard");
+    expect(malformed.ok).toBe(false);
+    if (!malformed.ok) expect(malformed.refusal.code).toBe("roles.direct.preset.unknown");
+
+    const complete = selectCapabilityClosure("code-reviewer", {}, "standard");
+    expect(complete.ok).toBe(true);
+    if (!complete.ok) return;
+    const writable = runBoundedUnit(
+      "code-reviewer",
+      complete.closure,
+      { mode: "writable", taskFacts: {}, presetDecision: "default" as "standard" },
+      { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT },
+    );
+    expect(writable.ok).toBe(false);
+    if (!writable.ok) expect(writable.refusal.code).toBe("roles.direct.preset.unknown");
+  });
+
+  test("a request without a preset decision refuses instead of defaulting to standard", () => {
+    const role = "code-reviewer";
+    const complete = selectCapabilityClosure(role, {}, "standard");
+    expect(complete.ok).toBe(true);
+    if (!complete.ok) return;
+    const options = { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT };
+    const accepted = runBoundedUnit(
+      role,
+      complete.closure,
+      { mode: "writable", taskFacts: {}, presetDecision: "standard" },
+      options,
+    );
+    expect(accepted.ok).toBe(true);
+
+    const omitted = { mode: "writable", taskFacts: {} } as unknown as BoundedUnitRequest;
+    const explicitUndefined = {
+      mode: "writable",
+      taskFacts: {},
+      presetDecision: undefined,
+    } as unknown as BoundedUnitRequest;
+    for (const request of [omitted, explicitUndefined]) {
+      const result = runBoundedUnit(role, complete.closure, request, options);
+      expect(result.ok).toBe(false);
+      if (result.ok) continue;
+      expect(result.refusal.code).toBe("roles.direct.preset.unknown");
+      expect(result.refusal.message).toContain("undefined");
+      expect(result.refusal.fix).toContain("presetDecision");
+    }
+
+    const standalone = selectCapabilityClosure(role, {}, undefined);
+    expect(standalone.ok).toBe(true);
+    if (standalone.ok) expect(standalone.closure).toEqual(complete.closure);
+  });
+
   test("reordered or duplicated closures refuse and the exit keeps canonical order", () => {
     withFixture(({ rolesDir, skillsRoot }) => {
       const options = { rolesDir, skillsRoot, declarations: declaredFixture() };
