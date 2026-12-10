@@ -23,13 +23,17 @@ QC/PM Acceptance 原始过程报告默认是 **ephemeral review bundle**，置�
 | 类型 | 文件名（相对 `{SDD_DIR}/review/`） |
 |------|--------|
 | QC 席位报告（`Execution mode: sdd`，每个所选席位；seat N → `qcN.md`） | `qc1.md`、`qc2.md`、`qc3.md` |
+| Targeted re-review（更新**当前波次**同一份，`## Revalidation`） | 当前波次的 `qcN.md`（首波 `qcN.md`；full tri 新波次后为对应 `qcN-rev2.md`）；**不另开波次** |
+| Full tri re-review 波次（新波次，首波保留） | `qc1-rev2.md` … `qc3-rev2.md`、`qc-consolidated-rev2.md` |
 | QC 单席报告（**`inline` / hotfix 例外**） | `qc.md` |
-| QC 汇总结论（**每种选择**） | `qc-consolidated.md` |
+| QC 汇总结论（**每种选择**；每波一份） | 首波 `qc-consolidated.md`，full tri 新波次 `qc-consolidated-rev2.md` |
 | PM Acceptance report | `pm-acceptance.md` (or an explicitly chosen same-directory basename; named after its gate, not a seat) |
-| L2 task review 报告（task review 被选中时） | `../task-N-review.md` |
+| L2 task review 报告（task review 被选中时；否则 `taskReview: none`，无 L2 报告） | `../task-N-review.md` |
 | Implementer 报告（**`Execution mode: sdd`**） | `../task-N-report.md` |
 
 后两行的 `../` 是**必需**前缀：这两份 artifact 落在 `{SDD_DIR}` 根，**不在** review bundle 内。按上表表头解析，`../task-N-review.md` = **`{SDD_DIR}/task-N-review.md`**，`../task-N-report.md` = **`{SDD_DIR}/task-N-report.md`**；漏掉该前缀（即让它们落在 `{SDD_DIR}/review/` 下）就是错误解析。两者由不同角色写、互不覆盖：implementer 始终写 `task-N-report.md` —— 它是 L2 的**输入**，永不被 L2 覆盖，也不能充当独立审查；被选中的 fresh L2 task reviewer 写 `task-N-review.md`（仅当该轮选择 task review 时；选中后不是可选、也不是只留在对话里）。**不存在**接受任一 basename 的 fallback。
+
+**Active wave 归属**：gate 只读**当前波次**的 consolidated 决策（每波一份，见上表）——上一波的 `qcN.md` 与 `qc-consolidated.md` 只作历史，不并入新决策；durable `QC inputs` 与该波次 consolidated 的 active-wave 声明指向同一份。
 
 PM Acceptance always lands its AC → evidence → result report; report procedure and template → `mstar-roles/references/project-manager/acceptance.md`. Report-only delivery does not waive landing.
 
@@ -51,7 +55,7 @@ Raw bundle files may disappear after the working context is gone. Before Done, P
   - `Decision`: `Approve` | `Approve with residuals` | `Request Changes` | `Needs Discussion`
   - `Review range / Diff basis`
   - `Review bundle`: `{SDD_DIR}/review/`
-  - `QC inputs`: the selected seat reports (`qc1.md`… / `qc.md`) + `qc-consolidated.md`
+  - `QC inputs`: the **active wave's** selected seat reports (`qc1.md`… / `qc.md`; `qcN-rev2.md` in a full tri re-review wave) + that wave's consolidated decision (`qc-consolidated.md`, or `qc-consolidated-rev2.md`)
   - `Task reviews`: compact per selected task review — task number + review range + earned `Task quality` + report pointer (`task-N-review.md` → `{SDD_DIR}/task-N-review.md`); `N/A — none selected` otherwise. The pointer names the L2 report, never the implementer's `task-N-report.md`
   - `Blocking result`: fixed / none / deferred with reason
   - `Residual findings`: each open issue — id + short title + issue severity + store tracking location + owner/target + blocker-defer flag (`N/A — none open` when none)
@@ -78,10 +82,10 @@ Decision rationale that must outlive the plan is not a durable-summary body: it 
 
 ## QC 触发时机（单 plan · 多 batch）
 
-- **默认（SDD）**：同一 **`plan_id`** 下，交付完成后对**集成交付物**做一次 plan QC（默认单席 `qc1.md`；具名 risk 追加其 lens 席位；tri 为显式 override），**每种选择**都写 `qc-consolidated.md`。**不要**在每个中间 batch 重跑完整波次。
+- **默认（SDD）**：同一 **`plan_id`** 下，交付完成后对**集成交付物**做一次 plan QC（默认单席 `qc1.md`；具名 risk 追加其 lens 席位；tri 为显式 override），**每种选择**都写该波次的 consolidated 决策（命名与波次归属 → § Review bundle）。**不要**在每个中间 batch 重跑完整波次。
 - **单席例外**：`Execution mode: inline` / hotfix → 交付完成后 **一次** `qc.md`（`QC mode: single`）。
 - **batch 之间**：依赖实现方（`fullstack-dev*` / `frontend-dev` / `ops-engineer`）按 **`mstar-coding-behavior`** 提供完成证据、主 plan 任务勾选与 PM 协调；需要书面中间意见时，用对话、主 plan 批注或**非完整波次**的定向检查（如单审、架构 review），**不**默认等同「又一轮完整 QC 波次」。
-- **After `Request Changes` (default — targeted re-review)**：PM maps each **blocking** finding to the QC seat that raised it (`source` on R#, consolidated table, or the originating `qcN.md` / `F-###`). Dispatch **only** those reviewers (`QC re-review: targeted — reviewers: qc-specialist, qc-specialist-2, …`). Each re-reviewing QC **updates the same** bundle file (`qc1.md` / `qc2.md` / `qc3.md`) in place (add `## Revalidation`, refresh verdict / `generated_at`); **do not** add `qc1-rev2.md` siblings for targeted re-review. PM **updates the same** `qc-consolidated.md` and durable plan summary.
+- **After `Request Changes` (default — targeted re-review)**：PM maps each **blocking** finding to the QC seat that raised it (`source` on R#, consolidated table, or the originating `qcN.md` / `F-###`). Dispatch **only** those reviewers (`QC re-review: targeted — reviewers: qc-specialist, qc-specialist-2, …`). Each re-reviewing QC **updates the current wave's** bundle file (`qc1.md` / `qc2.md` / `qc3.md`, or its `-rev2` counterpart after a full tri wave) in place (add `## Revalidation`, refresh verdict / `generated_at`); **do not** start a new wave for targeted re-review. PM **updates the current wave's** consolidated file and durable plan summary.
 - **Three-seat re-review**：Only when all three seats have affected findings; Assignment may state **`QC re-review: full tri-review`** for the seat count. Each reviews only its findings and fix delta, never unchanged scope; use **new bundle basenames** (`qc1-rev2.md` … `qc3-rev2.md`, `qc-consolidated-rev2.md`) so wave-1 files stay distinct; PM states **active wave** in consolidated decision and durable plan summary. See `mstar-review-qc` · `mstar-dispatch-gates`.
 - **显式例外**：仅当用户与 PM 书面同意**中间门禁**时，在 Assignment 写清 **`QC gate: incremental — <scope>`**（或等价），并仍须保证该次 QC 的 **`plan_id` + `Review range` / `Diff basis`** 三份一致；**优先**用 `{SDD_DIR}/review/<scope>/` 子目录，避免与终局 `qc1..3.md` 混名。
 - **同仓多 worktree 并行 dev**：**推荐**在排各 batch / 各轨 worktree 前确立 **plan 集成分支** 与各轨 topic 线及 **merge 靶**（见 `mstar-branch-worktree` **「推荐默认编排：先建 plan 集成分支，再挂各 worktree」**）。**多 `plan_id` 同属一条 `primary_spec`（Spec 文档）时**：该「集成分支」在计划语义上即 **Spec 集成分支**；各 Plan 的 topic 分支 **merge 回 Spec 集成分支**，**全部 Plans 完成后** 向显式 `target_branch` **走 PR**，见 `mstar-conventions` SKILL.md **「Spec 驱动的分支模型」**。终局（或增量）QC 派单前，PM 仍须满足 **单一待审 `Working branch` / `HEAD`** 或已按上条 **拆 scope**；**不得**假设「整 plan 一次 QC」可只靠某一个开发 worktree 路径覆盖未合并的其他并行轨。

@@ -49,7 +49,7 @@ Inspect live session tools and schemas rather than relying on static tool lists:
 
 ## Decision Rules
 
-- Conflict precedence: (1) user explicit instructions this turn > (2) project `AGENTS.md` / `CLAUDE.md` > (3) `mstar-harness-core` and topic `mstar-*` skills > (4) `mstar-host` and its `references/*`.
+- Conflict precedence → **`mstar-harness-core` § 信息源优先级** (Information priority); `mstar-host` keeps no local ladder.
 - Leave host configs, plugin manifests, lockfiles, and user credentials untouched unless the user grants explicit consent.
 - Process, dispatch, SDD, QC, and isolation rules remain owned by `mstar-harness-core`, `mstar-dispatch-gates`, `mstar-sdd`, `mstar-review-qc`, and `mstar-branch-worktree`.
 

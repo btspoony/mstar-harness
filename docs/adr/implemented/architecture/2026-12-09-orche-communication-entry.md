@@ -1,6 +1,6 @@
 # ADR: A standalone orche entry coordinates agents without project authority
 
-Status: implemented — the standalone host-agnostic communication guidance and its authority boundary are accepted and delivered.
+Status: implemented — the standalone host-agnostic communication guidance and its authority boundary are accepted and delivered; the entry ships as a skill only.
 Date: 2026-12-09
 Scope: the `orche` entry, host communication channels, agent addressing and orchestrator-owned memory.
 
@@ -14,7 +14,7 @@ A pure communicator needs a different boundary. It must know where it is in the 
 
 ## Decision
 
-`orche` is a standalone skill exposed as `/orche` where the host supports skill or command entry. Its Mode is `direct · coordination`: one communication unit begins and ends without a plan row, workflow, Done, QC seat or delivery chain.
+`orche` is a standalone skill-only entry: a skill-form pack whose own `SKILL.md` is both the entry and its task card, loaded once. The duplicate command document the entry first shipped with has been retired, so no `/orche` command exists and no second entry asset is declared. Its Mode is `direct · coordination`: one communication unit begins and ends without a plan row, workflow, Done, QC seat or delivery chain.
 
 The entry owns only:
 

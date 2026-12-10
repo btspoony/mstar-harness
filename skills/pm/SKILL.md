@@ -1,6 +1,6 @@
 ---
 name: pm
-description: "PM entry: force `project-manager` orchestration when the user invokes `/pm` or this skill. Bounded direct work belongs to the `drt` skill, not here. Boot, routing and dispatch SSOT live in `mstar-roles/references/project-manager.md`."
+description: "PM entry: force `project-manager` orchestration when the user invokes `/pm` or this skill. Bounded direct work belongs to the `drt` skill, not here."
 ---
 
 # PM (entry shim)
@@ -39,7 +39,7 @@ Entry spelling differs per host; the **active `mstar-host` reference** (detect �
 3. **SSOT** — iteration lifecycle → **`mstar-iteration`**; host Plan mode → the active host reference's plan-mode bridge (nested under `mstar-host`).
 4. **Autonomous Execute push** — continuously dispatch implementation and independent QC, perform evidence-backed PM Acceptance, then advance Done/delivery through merge-ready; block only on genuine conflicts or missing prerequisites → **`mstar-iteration` §2.6**.
 
-Conflict: user instructions → project `AGENTS.md` / `CLAUDE.md` → `mstar-harness-core` → this file.
+Conflict priority → **`mstar-harness-core` § 信息源优先级** (Information priority); this file keeps no local ladder.
 
 ## Evidence
 

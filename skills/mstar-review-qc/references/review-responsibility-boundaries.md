@@ -5,7 +5,7 @@
 | Layer | Who | When | Scope | Input |
 |-------|-----|------|-------|--------|
 | **L1** Implementer | dev subagent | Per task | Write code + affected unit evidence; non-executable docs/policy may use `scoped-check` | `task-N-brief.md` |
-| **L2** Task reviewer | `code-reviewer` (default; generic fallback when the host agent list lacks it) — PM-dispatched subagent (SDD) | When the round selects a task review (declared handoff or protected risk) | Spec + quality for **one task** (diff-first; no full suite) | brief, report, **task-level** diff |
+| **L2** Task reviewer | `code-reviewer` (default; generic fallback when the host agent list lacks it) — PM-dispatched subagent (SDD) | When the round selects a task review (declared handoff or protected risk); `taskReview: none` otherwise, with no L2 report | Spec + quality for **one task** (diff-first; no full suite) | brief, report, **task-level** diff |
 | **L3** Plan QC (cross-review) | selected seats — `qc-specialist` by default, declared-risk lens seats, explicit tri override | After **all** tasks on branch | **Code-review seat** — diff, language/logic, security & contract lenses on **the assigned change and directly affected interfaces**; **not** the test-execution path | Branch `review-package` MERGE_BASE..HEAD |
 | **L4** PM Acceptance | Primary `project-manager` only | After QC gate | Per-AC evidence/result/applicability, issue disposition and sign-off; only named short bounded checks under the PM exception | Review bundle + plan + **L1 evidence** + issue store (`{HARNESS_DIR}/store.db`) |
 
@@ -40,7 +40,7 @@ A candidate never becomes Critical/Warning/must-fix/Important merely because it 
 
 ## Plan QC seats
 
-Every `Execution mode: sdd` round writes `qc1.md` for its selected seats (seat N → `qcN.md`) plus PM `qc-consolidated.md`; the default is one seat, declared risks add lens seats, and `qc1`…`qc3` is an explicit tri override. **Inline/hotfix** keep the single `qc.md` and also write `qc-consolidated.md`. Seat dispatch, report paths, identity gate and the consolidated gate → **`mstar-review-qc`**.
+Every `Execution mode: sdd` round writes its selected seats' reports (seat N → `qcN.md` in wave 1) plus PM's consolidated report for **the current wave** under `{SDD_DIR}/review/` — naming and wave ownership → **`mstar-artifacts/references/plan-files-and-reports.md`** § Review bundle. The default is one seat, declared risks add their lens seats, and `qc1`…`qc3` is an explicit tri override. **Inline/hotfix** keep the single `qc.md` and also write `qc-consolidated.md`. Seat dispatch, report paths, identity gate and the consolidated gate → **`mstar-review-qc`**.
 
 ## Fix waves
 
