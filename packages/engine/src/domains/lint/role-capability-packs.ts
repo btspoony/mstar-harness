@@ -29,24 +29,10 @@ import {
   CAPABILITY_TRIGGER_FACTS,
   ROLE_CAPABILITY_DECLARATIONS,
 } from "./role-capability-inventory.js";
+import type { CapabilityDeclaration, DelegationPolicy, LoadClass } from "./role-capability-inventory.js";
 
 export { CAPABILITY_TRIGGER_FACTS, ROLE_CAPABILITY_DECLARATIONS };
-
-export type LoadClass = "identity-owned" | "task-selected" | "escalation-only";
-
-export type DelegationPolicy = "forbidden" | "caller-granted";
-
-/** One allowed target of a role package. `role_id` owns the target;
- * `target` is a skill-relative reference path, a skill id, or `role:<id>`
- * for a cross-role edge. */
-export type CapabilityDeclaration = {
-  role_id: string;
-  load_class: LoadClass;
-  target: string;
-  chapter?: string;
-  trigger?: string;
-  delegation?: DelegationPolicy;
-};
+export type { CapabilityDeclaration, DelegationPolicy, LoadClass } from "./role-capability-inventory.js";
 
 export type SelectedCapability = {
   role_id: string;
