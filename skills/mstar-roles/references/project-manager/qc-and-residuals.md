@@ -17,7 +17,7 @@ Use this reference when PM is dispatching QC, consolidating review verdicts, or 
 0. Pre-dispatch: read `mstar-review-qc`.
 1. `review-package MERGE_BASE HEAD` → branch diff under `{SDD_DIR}/review/`.
 2. Dispatch the plan QC seats in **one** message; seat selection → **`mstar-review-qc`** § 分派时机; alignment fields text-identical across reports and Assignment.
-3. PM writes `{SDD_DIR}/review/qc-consolidated.md` + main plan durable summary; after fixes → targeted re-review of affected findings and fix delta; three seats only when all three have affected findings (new wave files do not broaden scope).
+3. PM writes the current wave's consolidated decision under `{SDD_DIR}/review/` + main plan durable summary; after fixes → targeted re-review of affected findings and fix delta (the active wave's file, in place); full tri-review only when all three seats have affected findings, written as new wave files (`qcN-rev2.md`, `qc-consolidated-rev2.md`) that never broaden scope.
 
 **NEVER** treat the default single seat as covering an undeclared risk: `--risks` must be declared (`none` when assessed), and a declared risk's lens seat must be dispatched.
 
@@ -40,7 +40,7 @@ Use this reference when PM is dispatching QC, consolidating review verdicts, or 
 - **NEVER** drop finding tracking to chat-only when `Approve with residuals` applies — confirmed findings are captured as issues per the capture contract.
 - **NEVER** treat "two of three QC reports arrived" as sufficient in a tri override — a missing selected seat → `Blocked`.
 - **NEVER** re-dispatch all three after routine fix when only one or two had blockers — **targeted re-review**; the `full tri-review` label changes seats, never the allowed delta.
-- **NEVER** create `qc1-rev2.md` for **targeted** re-review; update original bundle `qcN.md` in place.
+- **NEVER** start a new wave for **targeted** re-review; update the current wave's seat report in place (naming → `mstar-artifacts/references/plan-files-and-reports.md` § Review bundle).
 
 ## Consolidated Decision Template
 

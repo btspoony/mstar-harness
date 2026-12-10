@@ -43,7 +43,7 @@ A `direct` entry owns its unit: its View session completes the work and ends und
 
 当 PM 声明「并发分派」时，须同时满足**文案并发**与**工具并发**；宿主封装限制不构成串行理由，无法真实并发时如实报告限制。批调用与逐次异步启动的差异、count 自检、角色绑定字段自检、准备回合与派发回合分离、未齐不发 → **`mstar-host`** § `1. Delegation & Role Binding`（宿主特定 payload/通道限制见 `mstar-host/references/host-quirks.md`）。
 
-- **QC 席位（分派侧）**：`execution_mode: sdd` 且全部 task 完成后 → 按 `mstar review seats` 的选择发满所选席位（默认单席 `qc-specialist` 写 `{SDD_DIR}/review/qc1.md`；具名 risk 追加其 lens 席位；`--tri "<owner>: <reason>"` override 时三席**同一条消息**、写 `qc1.md`…`qc3.md`），并写 `qc-consolidated.md`；`inline`（hotfix 等）→ `qc-specialist` ×1 写 `qc.md`；`QC re-review: targeted — reviewers: …` → 同条消息发满所列席位数（1–3）。席位选择 → **`mstar-review-qc`** § 分派时机。Assignment 须含 branch **review-package** 路径与 report paths；PM 汇总 `qc-consolidated.md` + durable plan summary。
+- **QC 席位（分派侧）**：`execution_mode: sdd` 且全部 task 完成后 → 按 `mstar review seats` 的选择发满所选席位（默认单席 `qc-specialist` 写 `{SDD_DIR}/review/qc1.md`；具名 risk 追加其 lens 席位；`--tri "<owner>: <reason>"` override 时三席**同一条消息**、写 `qc1.md`…`qc3.md`），并写**当前波次**的 consolidated 决策；`inline`（hotfix 等）→ `qc-specialist` ×1 写 `qc.md`；`QC re-review: targeted — reviewers: …` → 同条消息发满所列席位数（1–3）。席位选择 → **`mstar-review-qc`** § 分派时机。Assignment 须含 branch **review-package** 路径与 report paths；PM 汇总 **active wave** 的 consolidated 文件 + durable plan summary（波次命名与 active-wave 归属 → **`mstar-artifacts/references/plan-files-and-reports.md`** § Review bundle）。
 
 ### 具名 subagent 宿主：文案分派 ≠ 调度完成
 
