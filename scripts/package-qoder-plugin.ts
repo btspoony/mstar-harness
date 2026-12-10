@@ -177,6 +177,7 @@ export function isQoderSharedFile(file: string): boolean {
   if (!parts.every((part) => part !== "" && part !== ".." && !part.startsWith("."))) return false;
   if (parts.some((part) => /^(node_modules|__macosx|cache|logs)$/i.test(part))) return false;
   if (/(?:^|\/)(?:credentials?|secrets?)(?:[./]|$)|(?:^|\/)id_(?:rsa|ed25519)(?:\.|$)|\.(?:env|log|pem|key)$/i.test(file)) return false;
+  if (file === "skills/orche/SKILL.md" || file.startsWith("skills/orche/references/") || file === "commands/orche.md") return false;
   return !file.startsWith("skills/mstar-host/references/") || hostReferences.has(file);
 }
 

@@ -20,6 +20,7 @@ describe("Qoder release package", () => {
       execFileSync("unzip", ["-q", archive, "-d", unpacked]);
       expect(entries).toContain(".qoder-plugin/plugin.json");
       expect(entries).toContain("README.md");
+      expect(entries.some((entry) => entry.startsWith("skills/orche/") || entry === "commands/orche.md")).toBe(false);
       for (const forbidden of [".git/", "node_modules/", ".zcode-plugin/", ".cursor-plugin/", ".claude-plugin/", "hooks/", "packages/", "scripts/"]) {
         expect(entries.some((entry) => entry.startsWith(forbidden))).toBe(false);
       }
@@ -46,9 +47,13 @@ describe("Qoder release package", () => {
         }
       }
       const skills = readdirSync(join(root, "skills"), { withFileTypes: true }).filter((entry) => entry.isDirectory() && existsSync(join(root, "skills", entry.name, "SKILL.md")));
-      for (const skill of skills) expect(existsSync(join(unpacked, "skills", skill.name, "SKILL.md"))).toBe(true);
+      for (const skill of skills) {
+        if (skill.name === "orche") continue;
+        expect(existsSync(join(unpacked, "skills", skill.name, "SKILL.md"))).toBe(true);
+      }
       for (const directory of ["agents", "commands"]) {
         for (const file of readdirSync(join(root, directory)).filter((name) => name.endsWith(".md"))) {
+          if (directory === "commands" && file === "orche.md") continue;
           expect(existsSync(join(unpacked, directory, file))).toBe(true);
         }
       }
