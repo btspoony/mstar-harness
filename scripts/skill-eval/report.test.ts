@@ -577,4 +577,26 @@ describe("report behavior evidence", () => {
 
     expect(result.report.manifest.evaluation).toBeNull();
   });
+
+  test("refuses a null evaluation with a named shape error and writes no artifact", () => {
+    const manifestText = `${JSON.stringify({ ...manifestFor(["case-a"]), evaluation: null }, null, 2)}\n`;
+    const state: SchedulerState = {
+      schemaVersion: RUNNER_SCHEMA_VERSION,
+      manifestPath: MANIFEST_PATH,
+      manifestHash: sha256Hex(manifestText),
+      requested: { split: "dev", variants: ["baseline"], repeats: 1 },
+      interleaveSeed: CONFIG.interleaveSeed,
+      units: {},
+    };
+    const io = memoryIo();
+    io.writeText(MANIFEST_PATH, manifestText);
+    io.writeText(`${RUN_DIR}/scheduler/state.json`, `${JSON.stringify(state, null, 2)}\n`);
+
+    const result = buildReport({ manifestPath: MANIFEST_PATH, repoRoot: REPO_ROOT, io });
+
+    expect(result.exit).toBe(2);
+    expect(result.errors.some((error) => error.startsWith("manifest.evaluation must be an object"))).toBe(true);
+    expect(io.exists(`${RUN_DIR}/report.json`)).toBe(false);
+    expect(io.exists(`${RUN_DIR}/report.md`)).toBe(false);
+  });
 });

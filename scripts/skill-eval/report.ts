@@ -17,7 +17,7 @@
  * assertion failures only, 2 infrastructure / unverified / pending.
  */
 import { join, resolve } from "node:path";
-import { deriveDisposableRepoRoot, disposableRootContainmentErrors, MANIFEST_SCHEMA_VERSION, sha256Hex, type EvalManifest, type ToolSchemaMeasurement } from "./manifest.ts";
+import { deriveDisposableRepoRoot, disposableRootContainmentErrors, evaluationShapeErrors, MANIFEST_SCHEMA_VERSION, sha256Hex, type EvalManifest, type ToolSchemaMeasurement } from "./manifest.ts";
 import {
   exitForGrades,
   manifestIntegrityErrors,
@@ -216,7 +216,7 @@ const HONESTY_NOTES = [
 
 function reportEvaluation(manifest: EvalManifest): ReportEvaluation | null {
   const evaluation = manifest.evaluation;
-  if (evaluation === undefined) return null;
+  if (evaluation === undefined || evaluationShapeErrors(evaluation).length > 0) return null;
   return {
     findingId: evaluation.ablation.finding.id,
     removedChecks: evaluation.ablation.removedChecks,

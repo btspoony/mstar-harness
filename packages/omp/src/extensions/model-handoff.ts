@@ -61,14 +61,11 @@ export const HANDOFF_CUSTOM_TYPE = "mstar:model-handoff";
  * in the shared notice module; this is its re-export.
  */
 export { HANDOFF_NOTICE_CUSTOM_TYPE } from "../notices";
-/**
- * Tool the PM calls once the direction is locked and at the completion checkpoint.
- */
-const TOOL_NAME = "mstar_model_handoff";
 /** Model role armed at iteration entry (spec §Iteration entry). */
 const SLOW_SPEC = "@slow";
 /** Record schema version; bumped only by a deliberate migration. */
 const RECORD_VERSION = 1;
+const MAX_TEXT_DIAGNOSTICS = 5;
 /** Host session id passed to plan/assignment binds through the child shell. */
 const SESSION_ID_ENV = "MSTAR_HOST_SESSION_ID";
 /**
@@ -1083,16 +1080,16 @@ export default function modelHandoff(pi: ExtensionAPI): void {
     const handoffTarget = refreshed.value.handoffTarget;
 
     if (!readiness.ready) {
-      // The checkpoint's typed §5 refinements are forwarded verbatim: they carry
-      // public ids, codes, canonical plan pointers and the next supported
-      // operation — never an envelope path, credential or session payload.
-      // Every distinct refinement is named, so a checkpoint with two separate
-      // mismatches (two authored compass mirrors, or a pointer plus a mirror)
-      // does not send the author back for the second one on a retry.
-      const refined = readiness.diagnostics.length === 0
+      // Each shown refinement carries public ids, codes, canonical plan pointers and
+      // the next supported operation — never an envelope path, credential or session payload.
+      // see docs/specs/tooling/tool-admission.md
+      const refinedDetails = [...new Set(readiness.diagnostics.map((entry) => entry.detail))];
+      const shownDetails = refinedDetails.slice(0, MAX_TEXT_DIAGNOSTICS);
+      const omittedDetails = refinedDetails.length - shownDetails.length;
+      const refined = shownDetails.length === 0
         ? ""
-        : ` (${[...new Set(readiness.diagnostics.map((entry) => entry.detail))].join(", ")})`;
-      const nextSteps = [...new Set(readiness.diagnostics.map((entry) => entry.next))];
+        : ` (${shownDetails.join(", ")}${omittedDetails === 0 ? "" : `; ${omittedDetails} more kept in details.mstarModelHandoff.diagnostics`})`;
+      const nextSteps = [...new Set(readiness.diagnostics.map((entry) => entry.next))].slice(0, MAX_TEXT_DIAGNOSTICS);
       return outcome(
         false,
         false,
@@ -1206,10 +1203,10 @@ export default function modelHandoff(pi: ExtensionAPI): void {
   const planEvidence = z.object({ planId: z.string(), planPath: z.string(), prepareEvidencePath: z.string() }).strict();
 
   pi.registerTool({
-    name: TOOL_NAME,
+    name: "mstar_model_handoff",
     label: "Model handoff",
     description:
-      "Morning Star coordinator model handoff. `{operation:\"start\"}` is the PM's direction-lock call: when the native modelHandoff preference is enabled, the host derives the ACTIVE DB coordinator authority and arms this session on @slow. `{operation:\"phase1-complete\"}` validates the frozen Phase 1 evidence against ACTIVE execution facts and then switches only this coordinator session to the saved handoffTarget. No caller-supplied authority, identity, root or path is accepted; no workflow lifecycle or other session is written.",
+      'Morning Star coordinator model handoff. Use `{operation:"start", workflowId}` once the PM direction is locked, and `{operation:"phase1-complete", workflowId, mainWorktreeBranch, reviews[], plans[]}` at the Phase 1 completion checkpoint. The host derives the ACTIVE DB coordinator authority: a leaf/task session or a coordinator bound elsewhere is refused, a disabled `modelHandoff` preference returns an ok `preference-off` no-op that arms and switches nothing, and no caller-supplied authority, identity, root or path is accepted. It switches only this coordinator session\'s model; no other session or workflow lifecycle is written. A refusal leaves the session model and any pending binding unchanged and carries its stable code in the result details. The result is one bounded receipt; every readiness diagnostic stays in `details.mstarModelHandoff.diagnostics` (the text shows the first few and names the rest), and the full plan row is readable with `mstar plan show --workflow <id> --plan <plan-id>`.',
     parameters: z
       .object({
         operation: z.enum(["start", "phase1-complete"]),
@@ -1277,10 +1274,10 @@ export default function modelHandoff(pi: ExtensionAPI): void {
   } as const;
 
   pi.registerTool({
-    name: COORDINATOR_TOOL_NAME,
+    name: "mstar_coordinator",
     label: "Coordinator identity",
     description:
-      'Morning Star coordinator identity entry. The host derives the control root and native session id. `{operation:"bind", workflowId}` binds this session under ACTIVE DB authority, resolving omitted CAS inputs inside the engine. `{operation:"show-recovery", workflowId}` reads current workflow and coordinator facts. `{operation:"recover"}` replaces the explicitly named prior coordinator (or `null` only when none is recorded); the optional attestation object is an explicit override the engine validates — omit it and the engine generates the recovery document. No operation accepts a caller-selected identity, root or credential path.',
+      'Morning Star coordinator identity entry. Use it only from the iteration coordinator seat: the host derives the control root, native session id and leaf seat, and a leaf session is refused. `{operation:"bind", workflowId}` binds this session under ACTIVE DB authority, resolving omitted CAS inputs inside the engine; `{operation:"show-recovery", workflowId}` reads current workflow and coordinator facts; `{operation:"recover"}` replaces the explicitly named prior coordinator (or `null` only when none is recorded), with the optional attestation the engine validates or generates. No operation accepts a caller-selected identity, root or credential path, and no other session is written. A refusal changes nothing and carries its stable code in the result details. The result is one bounded receipt: read plan rows with `mstar plan show --workflow <id> --plan <plan-id>` and ACTIVE lifecycles with `mstar status validate`.',
     parameters: z
       .union([
         z

@@ -55,6 +55,7 @@ import {
   disposableRootContainmentErrors,
   deriveDisposableRepoRoot,
   evaluationFactConflicts,
+  evaluationShapeErrors,
   MANIFEST_SCHEMA_VERSION,
   measurementSourceErrors,
   REPEATS_ALLOWED,
@@ -2082,13 +2083,17 @@ export function manifestIntegrityErrors(
     errors.push(`manifest.usageBasis must be one of ${USAGE_BASES.join("|")}, got ${JSON.stringify(manifest.usageBasis ?? null)}`);
   }
   if (manifest.evaluation !== undefined) {
-    errors.push(
-      ...evaluationFactConflicts(manifest.evaluation, {
-        baselineSourceRef: manifest.sourceRefs?.baseline,
-        observedModel: manifest.observedModel,
-        usageBasis: manifest.usageBasis,
-      }),
-    );
+    const shape = evaluationShapeErrors(manifest.evaluation);
+    errors.push(...shape);
+    if (shape.length === 0) {
+      errors.push(
+        ...evaluationFactConflicts(manifest.evaluation, {
+          baselineSourceRef: manifest.sourceRefs?.baseline,
+          observedModel: manifest.observedModel,
+          usageBasis: manifest.usageBasis,
+        }),
+      );
+    }
   }
   try {
     const recomputed = computeConfigHash({
