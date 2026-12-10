@@ -190,35 +190,46 @@ function codexInstalledCorpus(): ResolvedCorpus | undefined {
   return installed === undefined ? undefined : { ...installed, source: "installed" };
 }
 
+/** A host's own install, labelled so the caller can tell which tree answered.
+ * see packages/cli/src/adapters/omp.ts */
+function hostInstalledCorpus(found: { rolesDir: string; skillsRoot: string } | undefined): ResolvedCorpus | undefined {
+  return found === undefined ? undefined : { ...found, source: "installed" };
+}
+
 /** Concrete corpus for a named host. Host layouts are the plugin manager's
  * documented install destinations or the host's bundled-skill environment
- * variable, and a host that resolves project-relative first (omp, opencode,
- * dsh) keeps that order; a symbolic skill root is never treated as a path.
- * Codex installs this repository's checkout at `~/.mstar/harness`, so a
- * complete checkout corpus in the invocation directory is the same tree at a
- * newer revision and wins over the installed copy; the served one is labelled.
+ * variable, and a symbolic skill root is never treated as a path. omp,
+ * opencode and dsh resolve project-relative first, so a complete corpus in the
+ * invocation directory's own checkout is the same tree at a newer revision and
+ * wins over their install; Codex installs this repository's checkout at
+ * `~/.mstar/harness`, so the same checkout wins there, but only by the selected
+ * closure. The served tree is labelled `checkout` or `installed`.
  * see packages/cli/src/adapters/omp.ts */
 function installedCorpusRoot(host: string, cwd: string): ResolvedCorpus | undefined {
   const home = homedir();
   const dataHome = process.env["XDG_DATA_HOME"];
+  if (host === "omp" || host === "opencode" || host === "dsh") {
+    const checkout = corpusAt(path.join(cwd, "skills"));
+    if (checkout !== undefined) return { ...checkout, source: "checkout" };
+  }
   switch (host) {
     case "omp":
-      return (
+      return hostInstalledCorpus(
         corpusAt(path.join(cwd, ".omp/plugins/node_modules/@mstar-harness/omp/skills")) ??
-        corpusAt(
-          path.join(
-            dataHome === undefined || dataHome === "" ? path.join(home, ".omp/plugins") : path.join(dataHome, "omp/plugins"),
-            "node_modules/@mstar-harness/omp/skills",
+          corpusAt(
+            path.join(
+              dataHome === undefined || dataHome === "" ? path.join(home, ".omp/plugins") : path.join(dataHome, "omp/plugins"),
+              "node_modules/@mstar-harness/omp/skills",
+            ),
           ),
-        )
       );
     case "opencode":
-      return corpusAt(path.join(cwd, "node_modules/@mstar-harness/opencode/harness-skills"));
+      return hostInstalledCorpus(corpusAt(path.join(cwd, "node_modules/@mstar-harness/opencode/harness-skills")));
     case "dsh": {
       const bundled = process.env["DSH_BUNDLED_SKILL_DIR"];
-      return (
+      return hostInstalledCorpus(
         (bundled === undefined || bundled === "" ? undefined : corpusAt(bundled)) ??
-        corpusAt(path.join(cwd, "node_modules/@mstar-harness/dsh/harness-skills"))
+          corpusAt(path.join(cwd, "node_modules/@mstar-harness/dsh/harness-skills")),
       );
     }
     case "cursor":
