@@ -845,7 +845,8 @@ export function validateAssignmentFields(assignmentText: string, opts: ValidateA
 export function assignmentRunLimits(fields: AssignmentFields): DeclaredRunLimit[] {
   const { roundBounded } = classifyReviewOrAuditRound(fields.executeAs ?? "", fields.taskCategory ?? "");
   return roundBounded
-    ? [{ ...RUN_LIMITS["review-seat-expansion"], declared: describeAbsence(fields.budget) === undefined }]
+    // see packages/engine/src/domains/workflow/dispatch.ts (widenReviewBudget) - a widened review budget is refused, so its declaration is unusable even when present.
+    ? [{ ...RUN_LIMITS["review-seat-expansion"], declared: describeAbsence(fields.budget) === undefined && widenReviewBudget(fields.budget ?? "") === undefined }]
     : [{ ...RUN_LIMITS["implement-round-capacity"], declared: describeAbsence(fields.taskBudget) === undefined }];
 }
 

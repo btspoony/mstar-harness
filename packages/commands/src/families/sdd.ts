@@ -93,13 +93,19 @@ export function failed(id: string, error: unknown, context?: InvocationContext):
   // uncoded throw with the invocation context is classified.
   // see packages/commands/src/families/family-refusal.ts (unexpectedThrowFailure)
   if (code === undefined && context !== undefined && !(error instanceof SddScriptError)) return unexpectedThrowFailure(id, error, context);
+  // reachability: manual — this branch is shared by sdd resume and sdd checkpoint, whose required option sets differ, so the recovery names each verb's own invocation; packages/commands/src/families/sdd.test.ts pins both.
   return refusalEnvelope({
     command: id,
     status: "refused",
     code: code ?? `${id}.refused`,
     exitCode: error instanceof SddScriptError ? error.exitCode : 1,
     message,
-   recovery: id === "sdd.workspace"
+   // see packages/engine/src/domains/workflow/sdd.ts (ProgressLedgerReadError) - reset and settle both read the ledger, so they cannot repair an unreadable one.
+   recovery: code === "resume.ledger-unreadable"
+     ? id === "sdd.resume"
+       ? "Restore read access to the progress.md named in the message (it exists but cannot be read), then rerun mstar sdd resume --context <path>; the saved checkpoint is preserved."
+       : "Restore read access to the progress.md named in the message (it exists but cannot be read), then rerun mstar sdd checkpoint --context <path> --phase <started|settled>; the saved checkpoint is preserved."
+     : id === "sdd.workspace"
         ? "Set the plan id whose SDD workspace is requested and the control root only when it cannot be resolved from the current directory. Run mstar sdd workspace <plan-id>."
         : id === "sdd.task-brief"
           ? "Correct the plan file, task number, and output file. Run mstar sdd task-brief <plan-file> <task-number> <output-file>."

@@ -956,6 +956,84 @@ describe("process command family", () => {
     }
   });
 
+  test("sdd exec leaves a signal-terminated paired child started for reconciliation", async () => {
+    const { control, featureCwd, contextPath } = await sddExecFixture();
+    const planFile = path.join(control.cwd, ".mstar", "plans", "smoke.md");
+    const checkpointFile = path.join(control.cwd, ".mstar", "sdd", "smoke", "resume-checkpoint.json");
+    writeFileSync(planFile, "# Smoke\n\n## Task 1: unit\n");
+    const restore = inheritLeadOrigin();
+    try {
+      control.effects.spawn = async () => ({ exitCode: 137, signal: "SIGKILL", stdout: "partial", stderr: "" });
+      const result = await definition("sdd.exec").execute(
+        { context: contextPath, task: "1", operation: "op-exec-signal", argv: [process.execPath, "-e", "process.exit(0)"] },
+        { ...control, cwd: featureCwd },
+      );
+      // see skills/mstar-sdd/references/file-handoffs.md (Bound child launch) - only a normal exit settles itself; a signalled child's effects are unverified.
+      expect(result).toMatchObject({
+        status: "error",
+        code: "sdd.exec.child-exit",
+        exitCode: 137,
+        details: { signal: "SIGKILL", run: { outcome: { status: "interrupted" }, context: { resume: { supported: true, handle: "op-exec-signal" } } } },
+      });
+      const stored = JSON.parse(readFileSync(checkpointFile, "utf8")) as { operation: unknown };
+      expect(stored.operation).toEqual({ id: "op-exec-signal", task: 1, phase: "started" });
+    } finally {
+      restore();
+    }
+  });
+
+  test("sdd exec projects no-review units under the declared policy", async () => {
+    const { control, featureCwd, contextPath } = await sddExecFixture();
+    const planFile = path.join(control.cwd, ".mstar", "plans", "smoke.md");
+    const sddDir = path.join(control.cwd, ".mstar", "sdd", "smoke");
+    const checkpointFile = path.join(sddDir, "resume-checkpoint.json");
+    writeFileSync(planFile, "# Smoke\n\n## Task 1: unit\n\n## Task 2: unit\n");
+    mkdirSync(sddDir, { recursive: true });
+    writeFileSync(path.join(sddDir, "progress.md"), "Task 1: complete (aaaaaaa..bbbbbbb, review mode: none)\n");
+    const restore = inheritLeadOrigin();
+    try {
+      control.effects.spawn = async () => ({ exitCode: 0, signal: null, stdout: "", stderr: "" });
+      const result = await definition("sdd.exec").execute(
+        { context: contextPath, task: "2", operation: "op-exec-none", taskReview: "none", argv: [process.execPath, "-e", "process.exit(0)"] },
+        { ...control, cwd: featureCwd },
+      );
+      expect(result).toMatchObject({ status: "ok" });
+      const stored = JSON.parse(readFileSync(checkpointFile, "utf8")) as { units: { task: number }[]; unfinished: number[]; operation: unknown };
+      expect(stored.units.map((unit) => unit.task)).toEqual([1]);
+      expect(stored.unfinished).toEqual([2]);
+      expect(stored.operation).toEqual({ id: "op-exec-none", task: 2, phase: "settled", outcome: "completed" });
+    } finally {
+      restore();
+    }
+  });
+
+  test("sdd exec keeps resume.ledger-unreadable and names the ledger to restore", async () => {
+    const { control, featureCwd, contextPath } = await sddExecFixture();
+    const planFile = path.join(control.cwd, ".mstar", "plans", "smoke.md");
+    const sddDir = path.join(control.cwd, ".mstar", "sdd", "smoke");
+    writeFileSync(planFile, "# Smoke\n\n## Task 1: unit\n");
+    mkdirSync(path.join(sddDir, "progress.md"), { recursive: true });
+    let spawned = false;
+    control.effects.spawn = async () => {
+      spawned = true;
+      return { exitCode: 0, signal: null, stdout: "", stderr: "" };
+    };
+    const restore = inheritLeadOrigin();
+    try {
+      const result = await definition("sdd.exec").execute(
+        { context: contextPath, task: "1", operation: "op-exec-ledger", argv: [process.execPath, "-e", "process.exit(0)"] },
+        { ...control, cwd: featureCwd },
+      );
+      // see packages/engine/src/domains/workflow/sdd.ts (ProgressLedgerReadError) - the refusal keeps its own code and the repair the operator can perform.
+      expect(spawned).toBe(false);
+      expect(result).toMatchObject({ status: "refused", code: "resume.ledger-unreadable", exitCode: 1 });
+      expect(result.details?.recovery).toContain("progress.md");
+      expect(result.details?.recovery).toContain("no child was started");
+    } finally {
+      restore();
+    }
+  });
+
   test("sdd exec refuses a second in-flight attempt before spawning", async () => {
     const { control, featureCwd, contextPath } = await sddExecFixture();
     const planFile = path.join(control.cwd, ".mstar", "plans", "smoke.md");

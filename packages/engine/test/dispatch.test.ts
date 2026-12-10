@@ -804,6 +804,12 @@ describe("review Budget cap — a declaration may only tighten the core default"
     }
   });
 
+  test("projects a widened budget as an unusable declaration", () => {
+    // see packages/engine/src/domains/workflow/dispatch.ts (assignmentRunLimits) - the refusal and the projection share one cap decision.
+    const [review] = assignmentRunLimits(parseAssignmentFields(assignment({ execute_as: "qc-specialist", budget: "20 file opens or 20 minutes", return_shape: "verdict + findings" })));
+    expect([review!.id, review!.declared]).toEqual(["review-seat-expansion", false]);
+  });
+
   test("keeps task_budget presence-only, so a large numeric capacity is not a widening", () => {
     expect(validateAssignmentFields(assignment({ task_budget: "40 file opens / 90 minutes" })).ok).toBe(true);
   });

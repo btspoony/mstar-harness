@@ -446,12 +446,13 @@ describe("resumeRun", () => {
     expect(resumeRun(scope(f))).toMatchObject({ status: "unsupported", skip: [], next: 1 });
   });
 
-  test("keeps a reviewed row missing its report pointer and a contradictory row unfinished", () => {
-    const f = fixture(2);
+  test("keeps a reviewed row missing its report pointer, an empty pointer, and a contradictory row unfinished", () => {
+    const f = fixture(3);
     progress(
       f.sddDir,
       "Task 1: complete (aaaaaaa..bbbbbbb, review clean)",
       "Task 2: complete (bbbbbbb..ccccccc, review clean, review mode: none)",
+      "Task 3: complete (ccccccc..ddddddd, review clean, review: \"\")",
     );
     expect(deriveResumeState({ ...f, taskReview: "none" }).units).toEqual([]);
   });

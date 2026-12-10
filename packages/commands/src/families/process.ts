@@ -12,8 +12,9 @@ import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../t
 import { refusalEnvelope } from "../envelope.js";
 import { unexpectedThrowFailure } from "./family-refusal.js";
 
-type Input = { context?: string; argv?: string[]; task?: string; operation?: string; workflow?: string; harness?: string; apply?: boolean; remote?: boolean; allWorkflows?: boolean; worktree?: string[]; verbose?: boolean; pr?: string; branch?: string; diff?: boolean; workingTree?: boolean; commit?: string; targetPath?: string };
+type Input = { context?: string; argv?: string[]; task?: string; operation?: string; taskReview?: "selected" | "none"; workflow?: string; harness?: string; apply?: boolean; remote?: boolean; allWorkflows?: boolean; worktree?: string[]; verbose?: boolean; pr?: string; branch?: string; diff?: boolean; workingTree?: boolean; commit?: string; targetPath?: string };
 const execArgvSchema = z.array(z.string()).min(1);
+const taskReviewHelp = "The plan's per-task review policy for the recorded boundary: `selected` (default) verifies a unit only from a `review clean, review: task-N-review.md` ledger row; `none` is the explicit declaration under which a `review mode: none` row verifies it. Never infer it from the ledger.";
 const cleanupWorktreeSchema = z.array(z.string());
 const execTaskSchema = z.string().refine((value) => {
   const task = Number(value);
@@ -24,6 +25,7 @@ const execInput = z.object({
   argv: execArgvSchema,
   task: execTaskSchema.optional(),
   operation: z.string().refine((value) => value.trim() !== "", "must be a non-empty string").optional(),
+  taskReview: z.enum(["selected", "none"]).optional(),
 }).superRefine((value, ctx) => {
   if ((value.task === undefined) === (value.operation === undefined)) return;
   // see skills/mstar-sdd/references/file-handoffs.md (Bound child launch) - a recorded attempt needs both halves or resume can reconcile neither.
@@ -44,7 +46,20 @@ export function failure(id: string, error: unknown, context?: InvocationContext)
     ? error.details as Record<string, unknown>
     : undefined;
   if (error instanceof SddScriptError && error.exitCode === 2) return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message, ...(details === undefined ? {} : { details }) });
-  if (error instanceof SddScriptError) return { version: 1, command: id, status: "error", code: `${id}.refused`, exitCode: error.exitCode, message, ...(details === undefined ? {} : { details }) };
+  if (error instanceof SddScriptError) {
+    // see packages/engine/src/domains/workflow/sdd.ts (ProgressLedgerReadError) - the operator can restore the named ledger, so the generic script-error branch must not flatten this refusal.
+    // reachability: manual — the runnable retry is mstar sdd exec with a variadic argv the help grammar cannot prove; packages/commands/test/process.test.ts pins the refusal code and the recovery that names progress.md.
+    if ("code" in error && error.code === "resume.ledger-unreadable") return refusalEnvelope({
+      command: id,
+      status: "refused",
+      code: "resume.ledger-unreadable",
+      exitCode: 1,
+      message,
+      ...(details === undefined ? {} : { details }),
+      recovery: "Restore read access to the progress.md named in the message (it exists but cannot be read), then rerun mstar sdd exec --context <absolute-json> -- <executable> [args...]; the saved checkpoint is preserved and no child was started.",
+    });
+    return { version: 1, command: id, status: "error", code: `${id}.refused`, exitCode: error.exitCode, message, ...(details === undefined ? {} : { details }) };
+  }
   if (error !== null && typeof error === "object" && "exitCode" in error && typeof error.exitCode === "number") {
     return { version: 1, command: id, status: "error", code: "command.child-failed", exitCode: error.exitCode, message, ...(details === undefined ? {} : { details }) };
   }
@@ -108,7 +123,7 @@ function definitions(): readonly CommandDefinition[] {
     execute,
   });
   return [
-    make("sdd.exec", execInput, [{ key: "argv", required: true, variadic: true }], [{ key: "context", flags: "--context <path>", required: false }, { key: "task", flags: "--task <number>", required: false, help: "With --operation, record this unit's attempt in the resume checkpoint before spawning and settle it after; one plan records one in-flight unit at a time, and an interrupted launch stays started for reconciliation." }, { key: "operation", flags: "--operation <id>", required: false, help: "The attempt id recorded with --task, and the id mstar sdd resume and --phase settled name." }], ["read", "validate", "process"], "Run an admitted literal argv child in the SDD feature worktree. The launch requires the run origin its lead published in MSTAR_RUN_ORIGIN: mstar session run establishes it for a managed lead's restart, and a standalone launcher runs the single export line mstar run origin --shell prints before starting (without --shell, run origin prints the JSON envelope). No operation changes an already-running lead's environment, so either route is a restart that begins a new run and does not preserve the old process's elapsed time. A missing or invalid origin is refused before the child starts. --task with --operation makes the launch resumable: the attempt is recorded before any effect, settled after it, and a cancel leaves it to reconcile. The result reports the same run context and its resume handle, the observed signal or exit status, and whether the supervisor could report a cap or timeout.", async (input, invocation) => {
+    make("sdd.exec", execInput, [{ key: "argv", required: true, variadic: true }], [{ key: "context", flags: "--context <path>", required: false }, { key: "task", flags: "--task <number>", required: false, help: "With --operation, record this unit's attempt in the resume checkpoint before spawning and settle it after; one plan records one in-flight unit at a time, and an interrupted launch stays started for reconciliation." }, { key: "operation", flags: "--operation <id>", required: false, help: "The attempt id recorded with --task, and the id mstar sdd resume and --phase settled name." }, { key: "taskReview", flags: "--task-review <selected|none>", required: false, help: taskReviewHelp }], ["read", "validate", "process"], "Run an admitted literal argv child in the SDD feature worktree. The launch requires the run origin its lead published in MSTAR_RUN_ORIGIN: mstar session run establishes it for a managed lead's restart, and a standalone launcher runs the single export line mstar run origin --shell prints before starting (without --shell, run origin prints the JSON envelope). No operation changes an already-running lead's environment, so either route is a restart that begins a new run and does not preserve the old process's elapsed time. A missing or invalid origin is refused before the child starts. --task with --operation makes the launch resumable: the attempt is recorded before any effect, a normal exit settles it, and a cancel or a signal-terminated child leaves it to reconcile. The result reports the same run context and its resume handle, the observed signal or exit status, and whether the supervisor could report a cap or timeout.", async (input, invocation) => {
       try {
         if (!input.context || !path.isAbsolute(input.context)) throw new SddScriptError("usage: sdd exec --context <absolute.json> -- <executable> [args...]", 2);
         if (!input.argv?.length) throw new SddScriptError("argv after -- must include the child executable", 2);
@@ -124,7 +139,7 @@ function definitions(): readonly CommandDefinition[] {
           ? undefined
           : { task: Number(input.task), operationId: input.operation };
         if (attempt !== undefined) {
-          recordResumeBoundary({ planId: context.planId, planFile: context.planFile, sddDir: context.sddDir, run: origin, phase: "started", task: attempt.task, operationId: attempt.operationId });
+          recordResumeBoundary({ planId: context.planId, planFile: context.planFile, sddDir: context.sddDir, run: origin, phase: "started", task: attempt.task, operationId: attempt.operationId, ...(input.taskReview === undefined ? {} : { taskReview: input.taskReview }) });
         }
         const child = await invocation.effects.spawn({ argv: input.argv, cwd: context.featureCwd, env: { ...(process.env as Record<string, string>), [RUN_ORIGIN_ENV]: JSON.stringify(origin) }, signal: invocation.signal });
         // see packages/engine/src/domains/workflow/run-outcome.ts (RUN_ORIGIN_ENV) — the child inherits this ONE origin and the lead reads the same start off the result, so their elapsed times share an origin.
@@ -159,11 +174,11 @@ function definitions(): readonly CommandDefinition[] {
         });
         else if (child.signal !== null) observations.push({ kind: "interrupted", observed: `${child.signal} terminated the child` });
         const outcome = observations.length === 0 ? undefined : classifyRunOutcome(observations);
-        // see skills/mstar-sdd/references/file-handoffs.md (Bound child launch) - a cancelled launch keeps its attempt recorded as started: nobody inspected what the child wrote, so settling it here would claim an outcome the caller did not observe.
+        // see skills/mstar-sdd/references/file-handoffs.md (Bound child launch) - a cancelled launch keeps its attempt recorded as started: nobody inspected what the child wrote, so settling it here would claim an outcome the caller did not observe. A signal-terminated child is the same unverified state: only a normal exit settles itself.
         let settlement: string | undefined;
-        if (attempt !== undefined && !cancelled && outcome !== undefined) {
+        if (attempt !== undefined && !cancelled && child.signal === null && child.exitCode !== null && outcome !== undefined) {
           try {
-            recordResumeBoundary({ planId: context.planId, planFile: context.planFile, sddDir: context.sddDir, run: origin, phase: "settled", task: attempt.task, operationId: attempt.operationId, outcome: outcome.status });
+            recordResumeBoundary({ planId: context.planId, planFile: context.planFile, sddDir: context.sddDir, run: origin, phase: "settled", task: attempt.task, operationId: attempt.operationId, outcome: outcome.status, ...(input.taskReview === undefined ? {} : { taskReview: input.taskReview }) });
           } catch (error) {
             settlement = error instanceof Error ? error.message : String(error);
           }

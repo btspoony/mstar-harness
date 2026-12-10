@@ -687,7 +687,12 @@ export function readProgressCompletions(sddDir: string, options: { taskReview?: 
       const pointer = PROGRESS_REVIEW_POINTER.exec(clause);
       if (PROGRESS_REVIEWED_CLAUSE.test(clause)) reviewed = true;
       else if (PROGRESS_NO_REVIEW_CLAUSE.test(clause)) noReview = true;
-      else if (pointer !== null) review = pointer[1]!.replace(/[`"']/g, "");
+      else if (pointer !== null) {
+        const pointerPath = pointer[1]!.replace(/[`"']/g, "");
+        // see skills/mstar-sdd/references/file-handoffs.md (Progress ledger) - an empty quoted pointer names no report, so the row states no usable review evidence.
+        if (pointerPath === "") unknownClause = true;
+        else review = pointerPath;
+      }
       else unknownClause = true;
     }
     if (unknownClause || (reviewed && noReview)) continue;

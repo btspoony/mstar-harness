@@ -388,7 +388,12 @@ describe("sdd resume", () => {
     if (envelope.status === "ok") throw new Error("expected a refusal");
     expect(envelope.code).toBe("resume.ledger-unreadable");
     expect(envelope.message).toContain(join(realpathSync(f.sddDir), "progress.md"));
-    expect(recoveryOf(envelope)).toContain("restore read access");
+    expect(recoveryOf(envelope)).toContain("Restore read access");
+    expect(readResumeCheckpoint(realpathSync(f.sddDir))).toEqual(before);
+    const checkpoint = await run(definitionOf("sdd.checkpoint"), f, { context: f.contextFile, phase: "started", task: "1", operation: "op-2" });
+    expect(checkpoint).toMatchObject({ status: "refused", code: "resume.ledger-unreadable" });
+    expect(recoveryOf(checkpoint)).toContain("progress.md");
+    expect(recoveryOf(checkpoint)).toContain("saved checkpoint is preserved");
     expect(readResumeCheckpoint(realpathSync(f.sddDir))).toEqual(before);
   });
 

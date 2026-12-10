@@ -1767,4 +1767,16 @@ describe("dispatch validate run limits", () => {
       expect(limits[0]!.recovery).not.toBe("");
     });
   });
+
+  test("a refused widened budget projects its declaration as unusable", async () => {
+    await withTree({}, async (dir) => {
+      const widened = REVIEW_ASSIGNMENT.map((line) => line === "budget: 12 file opens / 10 minutes" ? "budget: 20 file opens or 20 minutes" : line);
+      const result = await validateAssignment(dir, widened);
+      // see packages/engine/src/domains/workflow/dispatch.ts (assignmentRunLimits) - the same refusal envelope must not describe a refused cap as usable.
+      expect(result).toMatchObject({ status: "refused", code: "assignment.field.budget-widens" });
+      const limits = limitsOf(result.details);
+      expect(limits.map(({ id, declared, declaration }) => ({ id, declared, field: declaration.field })))
+        .toEqual([{ id: "review-seat-expansion", declared: false, field: "budget" }]);
+    });
+  });
 });
