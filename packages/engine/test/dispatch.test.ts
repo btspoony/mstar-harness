@@ -55,6 +55,7 @@ import {
   assertDefaultBranchProtected,
   assertTriIdentity,
   assignmentHeaderRegion,
+  assignmentRunLimits,
   composeDispatchGate,
   executionModeToN,
   isReadOnlyAssignmentRole,
@@ -70,6 +71,7 @@ import {
   validateAssignmentFields,
   validateControlWriteAssignment,
   readAssignmentSource,
+  RUN_LIMITS,
 } from "../src/domains/workflow/dispatch.js";
 import { validateDocumentFrontmatter } from "../src/kernel/document-schema.js";
 import { parseDocumentFrontmatterEntries, DocumentFrontmatterError } from "../src/kernel/document-frontmatter.js";
@@ -752,6 +754,30 @@ describe("Task budget assignment gate", () => {
         writable: false,
       }).ok,
     ).toBe(true);
+  });
+});
+
+describe("assignmentRunLimits — enforced run limits projected from the Assignment", () => {
+  test("a review round projects the review-seat limit with its declaration state and full facts", () => {
+    const [limit] = assignmentRunLimits(parseAssignmentFields(assignment({
+      execute_as: "qc-specialist",
+      budget: "<= 12 file opens / <= 10 minutes",
+      return_shape: "verdict + findings; findings: [] when clean",
+    })));
+    expect(limit).toMatchObject({ id: "review-seat-expansion", declared: true, declaration: { field: "budget" } });
+    expect([limit!.owner, limit!.purpose, limit!.measurementSource, limit!.recovery].every((fact) => fact.trim() !== "")).toBe(true);
+  });
+
+  test("a missing or `N/A` declaration reports the limit as undeclared instead of measuring it", () => {
+    expect(assignmentRunLimits(parseAssignmentFields(assignment({ execute_as: "qc-specialist" }))))
+      .toEqual([{ ...RUN_LIMITS["review-seat-expansion"], declared: false }]);
+    expect(assignmentRunLimits(parseAssignmentFields(assignment({ task_budget: "N/A" }))))
+      .toEqual([{ ...RUN_LIMITS["implement-round-capacity"], declared: false }]);
+  });
+
+  test("an implement round projects the task-budget limit and the field that declares it", () => {
+    const [limit] = assignmentRunLimits(parseAssignmentFields(assignment({ task_budget: "S — one implementer round" })));
+    expect(limit).toMatchObject({ id: "implement-round-capacity", declared: true, declaration: { field: "task_budget" } });
   });
 });
 

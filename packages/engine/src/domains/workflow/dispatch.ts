@@ -54,6 +54,7 @@ import { applyEnforcement } from "../../kernel/core.js";
 import type { GateResult, ValidationResult, Severity } from "../../kernel/core.js";
 import { DocumentFrontmatterError, extractFrontmatterAndBody, fencedCodeTracker, parseDocumentFrontmatterEntries, type FrontmatterEntry, type FrontmatterProfile } from "../../kernel/document-frontmatter.js";
 import { validateDocumentFrontmatterExtraction } from "../../kernel/document-schema.js";
+import { RUN_LIMITS, type DeclaredRunLimit } from "./run-outcome.js";
 import {
   BUDGET_LABELS,
   RETURN_SHAPE_LABELS,
@@ -81,6 +82,7 @@ export {
   type EnforcementFlag,
   type EnforcementSource,
 };
+export { RUN_LIMITS, type DeclaredRunLimit } from "./run-outcome.js";
 
 /** see skills/mstar-dispatch-gates/SKILL.md
  * The three accepted branch forms (mstar-branch-worktree § "Assignment 要求"):
@@ -687,11 +689,8 @@ export function validateAssignmentFields(assignmentText: string, opts: ValidateA
       {
         code: "assignment.field.budget-missing",
         label: "Budget",
-// see skills/mstar-dispatch-gates/SKILL.md - The fix quotes the spec section title verbatim (Chinese). Code literals
-// stay pure-ASCII `\uXXXX` escapes per the ASCII literal lint (bun 1.2.17
-// misdecodes raw multi-byte UTF-8 in the CLI bundle); the runtime string is
-// identical. Section title: mstar-harness-core § 定向执行与验证边界.
-        fix: `add "budget: <cap> \u2014 may only tighten the default in mstar-harness-core \u00a7 \u5b9a\u5411\u6267\u884c\u4e0e\u9a8c\u8bc1\u8fb9\u754c, never loosen it" to the Assignment front matter`,
+        // see packages/engine/src/domains/workflow/run-outcome.ts - the fix is the limit's own declaration instruction, so the refusal and the run-limit projection cannot drift apart.
+        fix: RUN_LIMITS["review-seat-expansion"].declaration.instruction,
         value: fields.budget,
       },
       {
@@ -725,7 +724,7 @@ export function validateAssignmentFields(assignmentText: string, opts: ValidateA
           "high",
           "assignment.field.task-budget-missing",
           `implement/ops round "${role}" must declare a Task budget \u2014 ${missing}`,
-          'add "task_budget: <one implementer round closing the task\'s declared Files list and verification gates> \u2014 capacity contract spec \u00a7 A1/A2" to the Assignment front matter',
+          RUN_LIMITS["implement-round-capacity"].declaration.instruction,
         ),
       );
     }
@@ -801,6 +800,21 @@ export function validateAssignmentFields(assignmentText: string, opts: ValidateA
   }
 
   return { ok: violations.length === 0, violations };
+}
+
+/**
+ * The enforced run limits governing this Assignment, each paired with the
+ * front-matter field that declares it and whether that declaration is usable.
+ * Pure projection: it reads no clock, measures nothing, and reports the
+ * limit's owner, purpose, measurement source and recovery so the PM and the
+ * dispatched seat state what stops the run before it starts.
+ * see packages/engine/src/domains/workflow/run-outcome.ts
+ */
+export function assignmentRunLimits(fields: AssignmentFields): DeclaredRunLimit[] {
+  const { roundBounded } = classifyReviewOrAuditRound(fields.executeAs ?? "", fields.taskCategory ?? "");
+  return roundBounded
+    ? [{ ...RUN_LIMITS["review-seat-expansion"], declared: describeAbsence(fields.budget) === undefined }]
+    : [{ ...RUN_LIMITS["implement-round-capacity"], declared: describeAbsence(fields.taskBudget) === undefined }];
 }
 
 /** Verify control-domain writes against the Git-derived main checkout. */
