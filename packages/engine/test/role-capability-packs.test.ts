@@ -37,6 +37,7 @@ import {
   type CapabilityDeclaration,
   type SelectedCapability,
 } from "../src/domains/lint/role-capability-packs.js";
+import type { GateResult } from "../src/kernel/core.js";
 import { LEAD_ROLE_ID, ROLE_MAPPING } from "../src/domains/lint/role-inventory.js";
 
 const ROOT = resolve(import.meta.dir, "../../..");
@@ -1499,5 +1500,22 @@ describe("closure chapter type", () => {
       expect(unit.ok).toBe(false);
       if (!unit.ok) expect(unit.refusal.code).toBe("roles.capability.chapter.type");
     }
+  });
+
+  test("an object declaration chapter refuses without interpolating it", () => {
+    const declaration = {
+      role_id: "code-reviewer",
+      load_class: "task-selected",
+      target: "fixture-skill",
+      chapter: { toString: null },
+      trigger: "review",
+      delegation: "forbidden",
+    } as unknown as CapabilityDeclaration;
+    let result: GateResult | undefined;
+    expect(() => {
+      result = validateCapabilityDeclarations([declaration]);
+    }).not.toThrow();
+    expect(result?.ok).toBe(false);
+    if (result !== undefined) expect(refusalCodes(result)).toContain("roles.capability.chapter.type");
   });
 });
