@@ -6,11 +6,17 @@
  * defaults and named refusals, never a measured model result.
  */
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   ABLATION_SCHEMA_VERSION,
+  computeConfigHash,
+  prepareManifest,
   validateAblationFile,
   validateAblationSpec,
+  validateConfig,
   validateEvaluationProfile,
+  type Io,
 } from "./manifest.ts";
 
 type Doc = {
@@ -53,6 +59,24 @@ function baseDoc(): Doc {
 
 function errorsFor(doc: unknown, knownCaseIds?: ReadonlySet<string>): string[] {
   return validateAblationFile(doc, knownCaseIds ? { knownCaseIds } : undefined).errors;
+}
+
+function baseConfig(): Record<string, unknown> {
+  return {
+    plan: "synthetic-prepare-config",
+    sourceRefs: { baseline: "a".repeat(40), candidate: "b".repeat(40) },
+    cli: { path: "/opt/eval-cli", version: "eval-cli 0.0.0", helpHash: "c".repeat(64) },
+    requestedModel: null,
+    requestedModelReason: "synthetic fixture",
+    observedModel: null,
+    observedModelReason: "synthetic fixture",
+    ambient: { status: "engine-advisory", evidence: "synthetic fixture" },
+    sandbox: "read-only",
+    timeoutMs: 600000,
+    repeats: 1,
+    interleaveSeed: 20261210,
+    usageBasis: "unknown",
+  };
 }
 
 describe("validateAblationFile", () => {
@@ -248,11 +272,116 @@ describe("validateEvaluationProfile / validateAblationSpec", () => {
     expect(accepted.profile!.resume).toBe(false);
   });
 
-  test("an ablation without a rollback is refused and returns no spec", () => {
+  test("refuses a non-string modelReason even when the model is named", () => {
+    const doc = baseDoc();
+    doc.profile.modelReason = 42;
+    expect(errorsFor(doc).some((error) => error.startsWith("evaluation.profile.modelReason"))).toBe(true);
+  });
+
+  test("refuses an ablation without a rollback and returns no spec", () => {
     const spec = baseDoc().ablation;
     delete spec.rollback;
     const { ablation, errors } = validateAblationSpec(spec);
     expect(ablation).toBeUndefined();
     expect(errors.some((error) => error.startsWith("ablation.rollback"))).toBe(true);
+  });
+});
+
+describe("prepare config evaluation", () => {
+  test("accepts a declared ablation document and binds it into the config hash", () => {
+    const plain = validateConfig(baseConfig());
+    const declared = validateConfig({ ...baseConfig(), evaluation: baseDoc() });
+
+    expect(plain.errors).toEqual([]);
+    expect(declared.errors).toEqual([]);
+    expect(declared.config!.evaluation?.ablation.finding.id).toBe("f-1-duplicate-review");
+    expect(computeConfigHash(declared.config!)).not.toBe(computeConfigHash(plain.config!));
+    expect(computeConfigHash({ ...plain.config!, evaluation: undefined })).toBe(computeConfigHash(plain.config!));
+  });
+
+  test("refuses an invalid ablation document with its named cohort refusal", () => {
+    const { config, errors } = validateConfig({ ...baseConfig(), evaluation: { ...baseDoc(), cohort: [] } });
+    expect(config).toBeUndefined();
+    expect(errors.some((error) => error.includes("non-empty array of cohort tasks"))).toBe(true);
+  });
+});
+
+describe("prepare evaluation seam", () => {
+  const REPO_ROOT = "/repo";
+  const OUT_DIR = `${REPO_ROOT}/.tmp/skill-eval/prepare-seam`;
+  const CONFIG_PATH = `${OUT_DIR}/config.json`;
+  const CASES_PATH = join(import.meta.dir, "cases.json");
+  const corpus = JSON.parse(readFileSync(CASES_PATH, "utf8")) as {
+    cases: { id: string; split: "dev" | "heldout" }[];
+  };
+  const devCaseIds = corpus.cases.filter((c) => c.split === "dev").map((c) => c.id);
+  const heldOutCaseId = corpus.cases.find((c) => c.split === "heldout")!.id;
+
+  function memoryIo() {
+    const files = new Map<string, string>();
+    const io: Io = {
+      readText: (path) => {
+        const value = files.get(path);
+        if (value === undefined) throw new Error(`ENOENT: ${path}`);
+        return value;
+      },
+      writeText: (path, content) => {
+        files.set(path, content);
+      },
+      ensureDir: () => {},
+      exists: (path) => files.has(path),
+      realpath: (path) => path,
+    };
+    return { files, io };
+  }
+
+  function evaluationDoc() {
+    const doc = baseDoc();
+    doc.cohort = [
+      { caseId: devCaseIds[0]!, kind: "long-work" },
+      { caseId: devCaseIds[1]!, kind: "hard-failure" },
+    ];
+    doc.ablation.heldOutCaseIds = [heldOutCaseId];
+    return doc;
+  }
+
+  async function prepareWith(doc: unknown) {
+    const { files, io } = memoryIo();
+    files.set(CASES_PATH, readFileSync(CASES_PATH, "utf8"));
+    files.set(CONFIG_PATH, JSON.stringify({ ...baseConfig(), evaluation: doc }));
+    const result = await prepareManifest({
+      configPath: CONFIG_PATH,
+      casesPath: CASES_PATH,
+      outDir: OUT_DIR,
+      repoRoot: REPO_ROOT,
+      io,
+      readSourceTree: async () => ({}),
+      readMeasurementSource: async () => ({ commit: "a".repeat(40), dirty: false }),
+      exec: async () => {
+        throw new Error("prepare must not spawn a subprocess in this fixture");
+      },
+    });
+    return { result, files };
+  }
+
+  test("records the validated ablation document in the prepared manifest", async () => {
+    const { result, files } = await prepareWith(evaluationDoc());
+
+    expect(result.errors).toEqual([]);
+    expect(result.exit).toBe(0);
+    expect(result.manifest!.evaluation?.ablation.finding.id).toBe("f-1-duplicate-review");
+    expect(result.manifest!.evaluation?.ablation.heldOutCaseIds).toEqual([heldOutCaseId]);
+    const written = JSON.parse(files.get(result.manifestPath!)!) as { evaluation?: unknown };
+    expect(written.evaluation).toBeDefined();
+  });
+
+  test("refuses a cohort case id that is not in the loaded corpus", async () => {
+    const doc = evaluationDoc();
+    doc.cohort[0] = { caseId: "case-not-in-the-corpus", kind: "long-work" };
+    const { result, files } = await prepareWith(doc);
+
+    expect(result.exit).toBe(2);
+    expect(result.errors.some((error) => error.includes("case-not-in-the-corpus") && error.includes("not a case in the loaded corpus"))).toBe(true);
+    expect(files.has(`${OUT_DIR}/manifest.json`)).toBe(false);
   });
 });

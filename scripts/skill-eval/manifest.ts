@@ -244,6 +244,12 @@ export interface VariantRecord {
   closureBytes: number;
 }
 
+/**
+ * Runner-owned nonsecret prepare configuration. `evaluation` carries the
+ * authored ablation document when the comparison declares one; omit it when no
+ * experiment is declared and every efficacy claim stays unproven.
+ * see scripts/skill-eval/README.md
+ */
 export interface PrepareConfigInput {
   plan: string;
   sourceRefs: { baseline: string; candidate: string };
@@ -258,6 +264,7 @@ export interface PrepareConfigInput {
   repeats: (typeof REPEATS_ALLOWED)[number];
   interleaveSeed: number;
   usageBasis: UsageBasis;
+  evaluation?: AblationFile;
 }
 
 /**
@@ -315,6 +322,7 @@ export interface EvalManifest {
   usageBasis: UsageBasis;
   toolSchemaBytes: ToolSchemaMeasurement;
   heldoutDigest: string;
+  evaluation?: AblationFile;
 }
 
 export interface PrepareResult {
@@ -605,6 +613,13 @@ export function validateConfig(raw: unknown): { config?: PrepareConfigInput; err
     );
   }
 
+  let evaluation: AblationFile | undefined;
+  if (cfg.evaluation !== undefined) {
+    const validated = validateAblationFile(cfg.evaluation);
+    errors.push(...validated.errors);
+    evaluation = validated.file;
+  }
+
   if (errors.length > 0) return { errors };
   return {
     config: {
@@ -621,13 +636,14 @@ export function validateConfig(raw: unknown): { config?: PrepareConfigInput; err
       repeats: cfg.repeats as 1 | 3,
       interleaveSeed: cfg.interleaveSeed as number,
       usageBasis: cfg.usageBasis as UsageBasis,
+      ...(evaluation !== undefined ? { evaluation } : {}),
     },
     errors,
   };
 }
 
 function configHashFields(cfg: PrepareConfigInput) {
-  return {
+  const fields = {
     plan: cfg.plan,
     sourceRefs: cfg.sourceRefs,
     cli: cfg.cli,
@@ -642,6 +658,10 @@ function configHashFields(cfg: PrepareConfigInput) {
     interleaveSeed: cfg.interleaveSeed,
     usageBasis: cfg.usageBasis,
   };
+  // A config without an ablation document keeps its historical hash: adding
+  // the key unconditionally would invalidate every recorded manifest.
+  // see scripts/skill-eval/README.md
+  return cfg.evaluation === undefined ? fields : { ...fields, evaluation: cfg.evaluation };
 }
 
 /** sha256 over the runner-owned nonsecret configuration fields only. */
@@ -1001,6 +1021,10 @@ export function validateEvaluationProfile(raw: unknown): { profile?: EvaluationP
     }
   } else if (!nonEmptyString(p.model)) {
     errors.push("evaluation.profile.model must be null or a non-empty string naming the observed model");
+  }
+
+  if (p.modelReason !== undefined && p.modelReason !== null && !nonEmptyString(p.modelReason)) {
+    errors.push("evaluation.profile.modelReason must be null or a non-empty string");
   }
 
   if (!nonEmptyString(p.host)) {
@@ -1388,6 +1412,7 @@ export async function validateResolvedManifest(
     repeats: manifest.repeats as 1 | 3,
     interleaveSeed: manifest.interleaveSeed,
     usageBasis: manifest.usageBasis,
+    evaluation: manifest.evaluation,
   });
   if (manifest.configHash !== recomputedConfigHash) {
     errors.push("manifest.configHash does not match the resolved config fields");
@@ -1777,7 +1802,15 @@ export async function prepareManifest(args: PrepareArgs): Promise<PrepareResult>
   }
   const { cases, errors: caseErrors } = validateCases(casesRaw, { globalSandbox: config?.sandbox });
 
-  const earlyErrors = configErrors.concat(caseErrors);
+  // An authored ablation document names cases from the loaded corpus; the
+  // structural validation above ran before the corpus was available.
+  // see scripts/skill-eval/README.md
+  const evaluationErrors =
+    config?.evaluation !== undefined && cases !== undefined
+      ? validateAblationFile(config.evaluation, { knownCaseIds: new Set(cases.map((c) => c.id)) }).errors
+      : [];
+
+  const earlyErrors = configErrors.concat(caseErrors, evaluationErrors);
   if (earlyErrors.length > 0 || !config || !cases) return fail(earlyErrors);
 
  // -- Phase B: resolve trees + build manifest (no writes) -----------------
@@ -1857,6 +1890,7 @@ export async function prepareManifest(args: PrepareArgs): Promise<PrepareResult>
     interleaveSeed: config.interleaveSeed,
     usageBasis: config.usageBasis,
     toolSchemaBytes: measureToolSchemaBytes(measurementSource),
+    ...(config.evaluation !== undefined ? { evaluation: config.evaluation } : {}),
     heldoutDigest: sha256Hex(
       canonicalJson(
         preparedCases

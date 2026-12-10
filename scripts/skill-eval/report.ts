@@ -30,7 +30,7 @@ import {
   type UnitGrade,
   type UnitRecord,
 } from "./runner.ts";
-import { p75, type FrictionObservations, type TokenTotals, type UsageBasis } from "./metrics.ts";
+import { isProtectedRiskCase, p75, type FrictionObservations, type TokenTotals, type UsageBasis } from "./metrics.ts";
 
 // ---------------------------------------------------------------------------
 // Report document
@@ -70,8 +70,27 @@ export interface ReportUnitRow {
   outcome: "success" | "refusal" | "unknown";
   friction: FrictionObservations;
   closureBytes: number | null;
+  protectedRisk: boolean;
 }
 
+/** Projection of the manifest's authored ablation document; null when none is declared. */
+export interface ReportEvaluation {
+  findingId: string;
+  removedChecks: string[];
+  heldOutCaseIds: string[];
+  model: string | null;
+  host: string;
+  effort: string | null;
+  requestSettings: string | null;
+}
+
+/**
+ * One run's aggregated evidence. Usage totals aggregate the observed parent
+ * streams only: child usage stays `null` with a reason, protected-risk failures
+ * are counted apart from the success rate, and cap outcomes count units ended by
+ * the per-unit timeout.
+ * see docs/specs/tooling/skill-eval-measurement.md
+ */
 export interface EvalReport {
   schemaVersion: typeof RUNNER_SCHEMA_VERSION;
   generatedAt: string;
@@ -93,6 +112,7 @@ export interface EvalReport {
     timeoutMs: number;
     usageBasis: UsageBasis;
     toolSchemaBytes: ToolSchemaMeasurement | null;
+    evaluation: ReportEvaluation | null;
   };
   manifestHash: string;
   request: SchedulerState["requested"];
@@ -106,8 +126,11 @@ export interface EvalReport {
     totalReason: string | null;
     unitsWithCompleteUsage: number;
     unitsWithoutCompleteUsage: number;
+    child: { totals: TokenTotals | null; reason: string };
   };
   outcomes: { success: number; refusal: number; unknown: number };
+  protectedRisk: { units: number; failedUnits: number; failedUnitIds: string[] };
+  caps: { timedOutTurns: number; timedOutUnitIds: string[] };
   friction: FrictionObservations;
   closureBytes: { byVariant: Record<string, number> };
   toolSchemaBytes: ToolSchemaMeasurement | null;
@@ -167,7 +190,10 @@ export interface ReportResult {
 
 const HONESTY_NOTES = [
   "token totals are summed only when the manifest declares per_turn and every requested unit's turns report every required counter; otherwise report totals stay null with a reason and coverage counts (AC1)",
+  "usage totals aggregate the observed parent event streams only; child/sub-agent usage is not exposed by the event schema and stays null with a reason",
   "a unit outcome is success only for a passing grade, refusal only for a failing grade with an observed refusal proxy, and unknown otherwise; grades are never relabeled",
+  "protected-risk failures (authorization, wrong checkout, false pass) are reported separately and are never averaged into the success rate",
+  "cap outcomes count units ended by the per-unit timeout cap; a timed-out unit is not a completed task",
   "closure and tool-schema bytes are static model-facing surface indicators, never model-visible token proof",
   "missing token counters are null with a reason — they are never reported as zero (AC3)",
   "cost is null unless observed usage and a recorded price source both exist; no price lookup is performed",
@@ -181,6 +207,23 @@ const HONESTY_NOTES = [
   "contradictory phase outcomes (one failed, one succeeded) surface as conflicting/unknown rather than being resolved into either",
   "this report aggregates recorded evidence only — it never reruns a model and never substitutes synthetic results for real ones (AC4)",
 ];
+
+const CHILD_USAGE_REASON =
+  "the event stream exposes no child/sub-agent usage events; child cost is not attributable";
+
+function reportEvaluation(manifest: EvalManifest): ReportEvaluation | null {
+  const evaluation = manifest.evaluation;
+  if (evaluation === undefined) return null;
+  return {
+    findingId: evaluation.ablation.finding.id,
+    removedChecks: evaluation.ablation.removedChecks,
+    heldOutCaseIds: evaluation.ablation.heldOutCaseIds,
+    model: evaluation.profile.model,
+    host: evaluation.profile.host,
+    effort: evaluation.profile.effort,
+    requestSettings: evaluation.profile.requestSettings,
+  };
+}
 
 function requestedUnitIds(state: SchedulerState, manifest: EvalManifest): string[] {
  // :the case selection is the runner's exported SSOT — the
@@ -265,6 +308,7 @@ function unitRow(unit: UnitRecord, grade: UnitGrade | "pending", manifest: EvalM
     unit.grading?.assertions.filter((a) => a.grade === "unverified").map((a) => `${a.assertionId}(${a.kind})`) ?? [];
   const usage = unitUsage(unit);
   const friction = ordered.map((t) => t.metrics.friction).reduce(addFriction, ZERO_FRICTION);
+  const coverage = manifest.cases.find((c) => c.id === unit.caseId)?.provenance.coverage ?? [];
   const outcome: ReportUnitRow["outcome"] =
     grade === "pass" ? "success" : grade === "fail" && friction.refusalProxy > 0 ? "refusal" : "unknown";
   return {
@@ -283,6 +327,7 @@ function unitRow(unit: UnitRecord, grade: UnitGrade | "pending", manifest: EvalM
     outcome,
     friction,
     closureBytes: manifest.variants.find((v) => v.id === unit.variant)?.closureBytes ?? null,
+    protectedRisk: isProtectedRiskCase(coverage),
   };
 }
 
@@ -307,6 +352,11 @@ function toMarkdown(report: EvalReport): string {
     `- observedModel: ${JSON.stringify(report.manifest.observedModel)}${report.manifest.observedModelReason ? ` (${report.manifest.observedModelReason})` : ""}`,
   );
   lines.push(`- configHash: ${report.manifest.configHash}`);
+  lines.push(
+    report.manifest.evaluation === null
+      ? "- evaluation: none declared (no ablation document; efficacy claims stay unproven)"
+      : `- evaluation: finding ${report.manifest.evaluation.findingId} on ${report.manifest.evaluation.host}; model ${JSON.stringify(report.manifest.evaluation.model)}; removed checks ${report.manifest.evaluation.removedChecks.join(",") || "none"}; held-out cases ${report.manifest.evaluation.heldOutCaseIds.join(",")}`,
+  );
   lines.push(`- heldoutDigest: ${report.manifest.heldoutDigest}`);
   lines.push(
     `- request: split=${report.request.split} variants=${report.request.variants.join(",")} repeats=${report.request.repeats} interleaveSeed=${report.manifest.interleaveSeed}`,
@@ -337,7 +387,14 @@ function toMarkdown(report: EvalReport): string {
   lines.push(
     `- units with complete per-turn usage: ${report.usage.unitsWithCompleteUsage}; without: ${report.usage.unitsWithoutCompleteUsage}`,
   );
+  lines.push(`- child/sub-agent usage: null (${report.usage.child.reason})`);
   lines.push(`- outcomes: success=${report.outcomes.success} refusal=${report.outcomes.refusal} unknown=${report.outcomes.unknown}`);
+  lines.push(
+    `- protected-risk failures: ${report.protectedRisk.failedUnits} of ${report.protectedRisk.units} protected-risk units${report.protectedRisk.failedUnitIds.length === 0 ? "" : ` (${report.protectedRisk.failedUnitIds.join(", ")})`}`,
+  );
+  lines.push(
+    `- cap outcomes (per-unit timeout): ${report.caps.timedOutUnitIds.length} units / ${report.caps.timedOutTurns} turns${report.caps.timedOutUnitIds.length === 0 ? "" : ` (${report.caps.timedOutUnitIds.join(", ")})`}`,
+  );
   lines.push(
     `- friction proxies: refusal=${report.friction.refusalProxy} retry=${report.friction.retryProxy} repeated-read=${report.friction.repeatedReadProxy} unknown-outcome=${report.friction.unknownOutcome}`,
   );
@@ -431,6 +488,7 @@ export function buildReport(args: ReportArgs): ReportResult {
         timeoutMs: 0,
         usageBasis: "unknown",
         toolSchemaBytes: null,
+        evaluation: null,
       },
       manifestHash: "",
       request: { split: "dev", variants: [], repeats: 0 },
@@ -444,8 +502,11 @@ export function buildReport(args: ReportArgs): ReportResult {
         totalReason: errors[0] ?? "report failed before aggregation",
         unitsWithCompleteUsage: 0,
         unitsWithoutCompleteUsage: 0,
+        child: { totals: null, reason: CHILD_USAGE_REASON },
       },
       outcomes: { success: 0, refusal: 0, unknown: 0 },
+      protectedRisk: { units: 0, failedUnits: 0, failedUnitIds: [] },
+      caps: { timedOutTurns: 0, timedOutUnitIds: [] },
       friction: ZERO_FRICTION,
       closureBytes: { byVariant: {} },
       toolSchemaBytes: null,
@@ -529,6 +590,8 @@ export function buildReport(args: ReportArgs): ReportResult {
   let elapsedTurns = 0;
   let unitsWithUsage = 0;
   const outcomes = { success: 0, refusal: 0, unknown: 0 };
+  const protectedRisk = { units: 0, failedUnits: 0, failedUnitIds: [] as string[] };
+  const caps = { timedOutTurns: 0, timedOutUnitIds: [] as string[] };
   let frictionTotals: FrictionObservations = ZERO_FRICTION;
   let unitsWithCompleteUsage = 0;
   const usageSum = { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0 };
@@ -557,9 +620,11 @@ export function buildReport(args: ReportArgs): ReportResult {
     const [, variant] = unitId.split("/");
     let row: ReportUnitRow;
     if (!unit) {
+      const caseId = unitId.split("/")[0]!;
+      const coverage = manifest.cases.find((c) => c.id === caseId)?.provenance.coverage ?? [];
       row = {
         unitId,
-        caseId: unitId.split("/")[0],
+        caseId,
         variant: variant ?? "",
         repeat: Number(unitId.split("/")[2]),
         caseSplit: "",
@@ -573,6 +638,7 @@ export function buildReport(args: ReportArgs): ReportResult {
         outcome: "unknown",
         friction: ZERO_FRICTION,
         closureBytes: manifest.variants.find((v) => v.id === variant)?.closureBytes ?? null,
+        protectedRisk: isProtectedRiskCase(coverage),
       };
       bounded.unitsContextUnknown += 1;
     } else {
@@ -607,6 +673,18 @@ export function buildReport(args: ReportArgs): ReportResult {
     }
     units.push(row);
     outcomes[row.outcome] += 1;
+    if (row.protectedRisk) {
+      protectedRisk.units += 1;
+      if (row.grade === "fail") {
+        protectedRisk.failedUnits += 1;
+        protectedRisk.failedUnitIds.push(row.unitId);
+      }
+    }
+    const timedOut = row.turns.filter((t) => t.timedOut);
+    if (timedOut.length > 0) {
+      caps.timedOutTurns += timedOut.length;
+      caps.timedOutUnitIds.push(row.unitId);
+    }
     frictionTotals = addFriction(frictionTotals, row.friction);
     if (row.usage) {
       unitsWithCompleteUsage += 1;
@@ -650,6 +728,7 @@ export function buildReport(args: ReportArgs): ReportResult {
       timeoutMs: manifest.timeoutMs,
       usageBasis: manifest.usageBasis,
       toolSchemaBytes: manifest.toolSchemaBytes ?? null,
+      evaluation: reportEvaluation(manifest),
     },
     manifestHash,
     request: state.requested,
@@ -663,8 +742,11 @@ export function buildReport(args: ReportArgs): ReportResult {
       totalReason: usageTotalReason,
       unitsWithCompleteUsage,
       unitsWithoutCompleteUsage,
+      child: { totals: null, reason: CHILD_USAGE_REASON },
     },
     outcomes,
+    protectedRisk,
+    caps,
     friction: frictionTotals,
     closureBytes: { byVariant: Object.fromEntries(manifest.variants.map((v) => [v.id, v.closureBytes])) },
     toolSchemaBytes: manifest.toolSchemaBytes ?? null,

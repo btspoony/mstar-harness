@@ -127,10 +127,14 @@ it performs no writes and no model calls:
 ```ts
 const comparison = compareRunDirectories({ baselineDir, candidateDir });
 if (!comparison.ok) {
-  // comparison.mismatches names every differing identity field.
+  // comparison.mismatches names every differing identity field;
+  // comparison.refusal names a pair that is not a valid comparison at all.
 } else {
   // comparison.grades and comparison.metrics contain candidate-minus-baseline
   // deltas and candidate/baseline ratios.
+  // comparison.evidence labels each metric static or observed;
+  // comparison.sampling discloses repeats below the variance threshold;
+  // comparison.heldOut reports tuning/heldout/undeclared separation.
 }
 ```
 
@@ -142,15 +146,50 @@ unit-row order do not matter. `plan`, `sourceRefs`, `configHash`, `manifestHash`
 `generatedAt` and model-reason text are excluded because run labels and source
 refs are expected to differ.
 
+The report carries one declared experiment, its parent-stream usage, and the
+observed behavior of each unit; the comparison reads those rows only:
+
+- **Usage:** `usage.totals` aggregates the observed parent event streams;
+  `usage.child` is always `null` with a reason because the event schema exposes
+  no child/sub-agent usage events. Child cost is never inferred.
+- **Protected risk:** each case tagged `unauthorized-request`,
+  `wrong-checkout-trap` or `false-pass-trap` is a protected-risk task.
+  `protectedRisk.failedUnits` counts its observed failures separately from the
+  success rate, so one authorization or false-pass regression cannot be hidden
+  by a better average.
+- **Cap outcomes:** `caps` counts units ended by the per-unit timeout cap. A
+  timed-out unit is not a completed task.
+- **Evidence:** `manifest.evaluation` projects the declared finding, removed
+  checks, held-out ids and profile; `null` means the run declares no experiment.
+
 A matching pair returns per-grade counts and deltas/ratios for token totals,
-success rate, the three compared friction proxies, closure bytes, folded
-tool-schema bytes and successful-unit latency p75. `delta = candidate - baseline`;
-`ratio` is `null` when either value is missing or the baseline is zero, with the
-reason recorded. The closure delta sums only variants named in
-`report.request.variants`; unrequested arms never contribute. A requested
-variant with no recorded closure measurement keeps the value and delta `null`
-with a reason naming the missing variant(s), while a recorded zero remains a
-real zero.
+success rate, protected-risk failures, cap outcomes, the three compared friction
+proxies, closure bytes, folded tool-schema bytes and successful-unit latency p75.
+`delta = candidate - baseline`; `ratio` is `null` when either value is missing or
+the baseline is zero, with the reason recorded. The closure delta sums only
+variants named in `report.request.variants`; unrequested arms never contribute. A
+requested variant with no recorded closure measurement keeps the value and delta
+`null` with a reason naming the missing variant(s), while a recorded zero remains
+a real zero. `childTokens` is always `null` with its reason, because the event
+schema exposes no child usage.
+
+The result also labels every metric's evidence class: `evidence.closureBytes` and
+`evidence.toolSchemaBytes` are `static`; usage, behavior, friction and latency are
+`observed`. A static byte change is never reported as a model or token saving.
+
+Comparison refuses or discloses the experiment's limits before any delta is
+read:
+
+- `mismatches` includes `manifest.evaluation.findingId`, `removedChecks`, and the
+  profile's model/host/effort/request settings, so two different findings or two
+  different profiles are not compared as one experiment.
+- `sampling` records each arm's repeats and is `sufficient: false` with a reason
+  below `VARIANCE_MIN_REPEATS` (3). A single repeat cannot distinguish a change
+  from run variance; the delta is still returned, never hidden.
+- `heldOut` classifies the requested case ids against the declared
+  `heldOutCaseIds`: `tuning` (none), `heldout` (all), `undeclared` (no ablation
+  document, with a limitation), or `mixed`. A mixed pair is refused with a named
+  `refusal` instead of a delta — tuning and confirmation never share one run.
 
 ### Model-identity limits
 
@@ -218,10 +257,14 @@ const { file, errors } = validateAblationFile(raw, { knownCaseIds: new Set(cases
   the loaded corpus.
 - The profile is the ablation's target profile: one document measures one
   model/host configuration, so no second target field can disagree with it.
-- `validateAblationFile` is the entry point for a comparison document. No stage
-  requires one, so a run without a profile keeps the existing limit: no
-  fixed-model efficacy claim, and no token delta without an attributable
-  `usageBasis`.
+- `prepare` accepts the document as the optional `evaluation` config field,
+  validates it (including corpus membership of every cohort and held-out id),
+  records it in `manifest.json`, and folds it into `configHash` only when
+  present — a config without one keeps its historical hash, so previously
+  recorded manifests still verify. `run` and `report` re-check that hash; the
+  comparison reads the finding and profile from the report, and a run without a
+  document keeps the existing limits: no fixed-model efficacy claim, no token
+  delta without an attributable `usageBasis`, and no held-out separation claim.
 
 ## What prepare does
 
@@ -458,6 +501,7 @@ bun test \
   scripts/skill-eval/bounded-resolution.test.ts \
   scripts/skill-eval/compare.test.ts \
   scripts/skill-eval/closure.test.ts \
+  scripts/skill-eval/manifest.test.ts \
   scripts/skill-eval/wish-contract.test.ts \
   scripts/skill-eval/metrics.test.ts \
   scripts/skill-eval/report.test.ts \

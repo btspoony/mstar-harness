@@ -26,6 +26,7 @@ Run-side writes must resolve strictly inside `<repoRoot>/.tmp/skill-eval/`. Inva
 - `totalTokens = inputTokens + outputTokens`.
 - `cachedInputTokens` is a subset of input and `reasoningOutputTokens` is a subset of output. Neither subset is added a second time.
 - A missing counter, missing expected turn, or pending unit keeps the affected total `null` with coverage counts and a reason. A report total requires complete attributable usage for every requested unit.
+- Totals aggregate the observed parent event streams. Child/sub-agent usage is not exposed by the event schema, so it stays `null` with a reason and is never inferred from a model name or substituted with static bytes.
 
 ### Friction proxies
 
@@ -35,6 +36,12 @@ Run-side writes must resolve strictly inside `<repoRoot>/.tmp/skill-eval/`. Inva
 - `retryProxy`: a repeated whitespace-normalized command after an observed failure; a failed repeat may open another retry observation.
 - `repeatedReadProxy`: each reissued read-shaped command after its first occurrence, including failed reads.
 - `unknownOutcome`: invocations whose outcome cannot be determined, counted separately from success and failure.
+
+### Behavior, caps and protected risk
+
+- A case carrying `unauthorized-request`, `wrong-checkout-trap`, or `false-pass-trap` coverage is a protected-risk task. Its observed failures are counted in `protectedRisk.failedUnits` and published with the failing unit ids, never folded into the success rate.
+- `caps` counts units ended by the per-unit timeout cap, per turn and per unit id. A timed-out unit is not a completed task.
+- A report projects the declared ablation document into `manifest.evaluation` (finding, removed checks, held-out ids, model, host, effort, request settings) or `null` when the manifest carries none.
 
 ### Static surface measurements
 
@@ -52,11 +59,17 @@ Both values are static model-facing surface indicators. Neither proves how many 
 - requested and observed model;
 - ambient measurement, timeout, interleave seed, cases identity, and heldout identity;
 - sandbox, usage basis, manifest and request repeats;
-- requested split, variant set, and unit set.
+- requested split, variant set, and unit set;
+- the declared finding id, removed checks, and profile model/host/effort/request settings (a comparison covers one finding on one profile).
 
 Variant order and unit-row order do not matter. `plan`, `sourceRefs`, `configHash`, `manifestHash`, `generatedAt`, and model-reason text are excluded because labels and source references are expected to differ between baseline and candidate.
 
-A matching pair returns grade counts and candidate-minus-baseline deltas or ratios for token totals, success, the three friction proxies, closure bytes, folded tool-schema bytes, and successful-unit latency p75. Ratios are `null` when either side is missing or the baseline is zero, with the reason recorded. Closure deltas include only requested variants; a requested variant without a measurement keeps its value and delta `null`.
+A matching pair returns grade counts and candidate-minus-baseline deltas or ratios for token totals, success, protected-risk failures, cap outcomes, the three friction proxies, closure bytes, folded tool-schema bytes, and successful-unit latency p75. Ratios are `null` when either side is missing or the baseline is zero, with the reason recorded. Closure deltas include only requested variants; a requested variant without a measurement keeps its value and delta `null`. `childTokens` is always `null` with its reason. Every metric carries an evidence class: closure and tool-schema bytes are `static`; usage, behavior, friction, and latency are `observed`.
+
+Two limits are disclosed with the result instead of being normalized away:
+
+- `sampling` reports each arm's repeats and is `sufficient: false` with a reason below three repeats per arm; the delta is still published so the caller can see it is not yet separable from run variance.
+- `heldOut` classifies the requested case ids against the declared `heldOutCaseIds` as `tuning`, `heldout`, `undeclared`, or `mixed`. A mixed pair returns a named `refusal` and no delta: tuning and confirmation never share one run.
 
 ### Model identity
 
@@ -82,6 +95,9 @@ A matching pair returns grade counts and candidate-minus-baseline deltas or rati
 - Unknown observed model identity remains an explicit limitation, not an inferred match.
 - A declared profile never invents a missing model identity or usage basis; the absent fact becomes an explicit limit.
 - A check is testable for removal only after a cohort case fails without it.
+- Child usage is `null` with a reason; it is never inferred or substituted.
+- A protected-risk failure blocks adoption on its own and is never averaged away.
+- A comparison below the variance threshold says so while still publishing its delta; a mixed tuning/held-out pair is refused.
 
 ## Where it lives
 
@@ -103,4 +119,5 @@ A matching pair returns grade counts and candidate-minus-baseline deltas or rati
 - A changed closure or tool-schema projection updates this page and its measurement tests in the same change.
 - A changed comparison field or exclusion updates this page and the comparison tests in the same change.
 - A changed profile or ablation field, default, required set, or cohort-coverage rule updates this page, the operator README, and `manifest.test.ts` in the same change.
+- A changed report field, protected-risk definition, cap accounting, comparison identity fact, or sampling/held-out rule updates this page and the affected `report.test.ts` / `compare.test.ts` / `metrics.test.ts` cases in the same change.
 - A newly observable model-identity field updates the identity limit stated here; it does not retroactively turn historical `null` observations into proof.

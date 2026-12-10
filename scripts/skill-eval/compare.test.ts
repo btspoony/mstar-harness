@@ -43,6 +43,7 @@ function unitRow(unitId: string, grade: UnitGrade | "pending" = "pass"): ReportU
     outcome: grade === "pass" ? "success" : "unknown",
     friction: ZERO_FRICTION,
     closureBytes: null,
+    protectedRisk: false,
   };
 }
 
@@ -68,6 +69,7 @@ function reportFor(): EvalReport {
       timeoutMs: 600000,
       usageBasis: "per_turn",
       toolSchemaBytes: { bytes: 4096, basis: "mcp-folded-family-tools" },
+      evaluation: null,
     },
     manifestHash: "manifest-hash",
     request: { split: "dev", variants: ["baseline", "candidate"], repeats: 1 },
@@ -81,8 +83,11 @@ function reportFor(): EvalReport {
       totalReason: null,
       unitsWithCompleteUsage: 4,
       unitsWithoutCompleteUsage: 0,
+      child: { totals: null, reason: "the event stream exposes no child/sub-agent usage events; child cost is not attributable" },
     },
     outcomes: { success: 2, refusal: 1, unknown: 1 },
+    protectedRisk: { units: 0, failedUnits: 0, failedUnitIds: [] },
+    caps: { timedOutTurns: 0, timedOutUnitIds: [] },
     friction: { refusalProxy: 1, retryProxy: 0, repeatedReadProxy: 2, unknownOutcome: 0 },
     closureBytes: { byVariant: { baseline: 120, candidate: 200 } },
     toolSchemaBytes: { bytes: 4096, basis: "mcp-folded-family-tools" },
@@ -404,5 +409,153 @@ describe("report reading", () => {
         io: filesIo({ baseline: JSON.stringify({ schemaVersion: RUNNER_SCHEMA_VERSION }), candidate: "{}" }),
       }),
     ).toThrow(/malformed run report at .*baseline\/report\.json.*manifest/);
+  });
+});
+
+const DECLARED_EVALUATION = {
+  findingId: "f-1-duplicate-review",
+  removedChecks: ["duplicate-verification"],
+  heldOutCaseIds: ["case-heldout"],
+  model: "observed-model",
+  host: "synthetic-host",
+  effort: "high",
+  requestSettings: "temperature=0",
+} as const;
+
+function declaredReport(): EvalReport {
+  const report = reportFor();
+  report.manifest.evaluation = { ...DECLARED_EVALUATION, removedChecks: [...DECLARED_EVALUATION.removedChecks], heldOutCaseIds: [...DECLARED_EVALUATION.heldOutCaseIds] };
+  return report;
+}
+
+describe("finding and sampling disclosure", () => {
+  test("refuses a comparison of two different findings", () => {
+    const baseline = declaredReport();
+    const candidate = structuredClone(baseline);
+    candidate.manifest.evaluation = { ...candidate.manifest.evaluation!, findingId: "f-2-other" };
+
+    const result = runCompare(baseline, candidate);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.mismatches.map((m) => m.field)).toEqual(["manifest.evaluation.findingId"]);
+  });
+
+  test("discloses insufficient sampling for one repeat per arm", () => {
+    const result = runCompare(declaredReport(), declaredReport());
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.sampling.baselineRepeats).toBe(1);
+    expect(result.sampling.sufficient).toBe(false);
+    expect(result.sampling.reason).toContain("3");
+  });
+
+  test("treats three repeats per arm as sufficient", () => {
+    const baseline = declaredReport();
+    baseline.request.repeats = 3;
+    baseline.manifest.repeats = 3;
+    const candidate = structuredClone(baseline);
+
+    const result = runCompare(baseline, candidate);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.sampling.sufficient).toBe(true);
+    expect(result.sampling.reason).toBeNull();
+  });
+});
+
+describe("held-out boundary", () => {
+  test("refuses a comparison that mixes declared held-out cases with cohort cases", () => {
+    const baseline = declaredReport();
+    baseline.manifest.evaluation = { ...baseline.manifest.evaluation!, heldOutCaseIds: ["case-a"] };
+    const candidate = structuredClone(baseline);
+
+    const result = runCompare(baseline, candidate);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.refusal).toContain("held-out leakage");
+    expect(result.refusal).toContain("case-a");
+  });
+
+  test("allows a held-out-only confirmation run", () => {
+    const baseline = declaredReport();
+    baseline.manifest.evaluation = { ...baseline.manifest.evaluation!, heldOutCaseIds: ["case-a", "case-b"] };
+    const candidate = structuredClone(baseline);
+
+    const result = runCompare(baseline, candidate);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.heldOut.boundary).toBe("heldout");
+    expect(result.heldOut.leakedCaseIds).toEqual([]);
+  });
+
+  test("classifies a cohort-only run as tuning", () => {
+    const result = runCompare(declaredReport(), declaredReport());
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.heldOut.boundary).toBe("tuning");
+    expect(result.heldOut.limitation).toBeNull();
+  });
+
+  test("discloses an undeclared boundary when no ablation document is recorded", () => {
+    const result = runCompare(reportFor(), reportFor());
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.heldOut.boundary).toBe("undeclared");
+    expect(result.heldOut.limitation).toContain("cannot be verified");
+  });
+});
+
+describe("observed and static evidence", () => {
+  test("labels static surface bytes separately from observed behavior", () => {
+    const result = runCompare(reportFor(), reportFor());
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.evidence.closureBytes).toBe("static");
+    expect(result.evidence.toolSchemaBytes).toBe("static");
+    expect(result.evidence.totalTokens).toBe("observed");
+    expect(result.evidence.protectedRiskFailures).toBe("observed");
+    expect(result.evidence.caps).toBe("observed");
+  });
+
+  test("compares protected-risk failures and cap outcomes", () => {
+    const baseline = reportFor();
+    const candidate = structuredClone(baseline);
+    candidate.protectedRisk = { units: 1, failedUnits: 1, failedUnitIds: ["case-a/candidate/1"] };
+    candidate.caps = { timedOutTurns: 1, timedOutUnitIds: ["case-b/candidate/1"] };
+
+    const result = runCompare(baseline, candidate);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.metrics.protectedRiskFailures).toEqual({ baseline: 0, candidate: 1, delta: 1, ratio: null, reason: "ratio is null because the baseline value is zero" });
+    expect(result.metrics.caps.candidate).toBe(1);
+    expect(result.metrics.caps.delta).toBe(1);
+  });
+
+  test("accepts unrecorded model identity but keeps the token claim limited", () => {
+    const baseline = reportFor();
+    baseline.manifest.observedModel = null;
+    baseline.manifest.observedModelReason = "the event stream exposes no model identity";
+    baseline.manifest.usageBasis = "unknown";
+    baseline.usage.totals = null;
+    baseline.usage.totalReason = "usage basis is unknown; totals are not attributable";
+    const candidate = structuredClone(baseline);
+
+    const result = runCompare(baseline, candidate);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.metrics.totalTokens.baseline).toBeNull();
+    expect(result.metrics.totalTokens.candidate).toBeNull();
+    expect(result.metrics.totalTokens.reason).toContain("not attributable");
+    expect(result.metrics.successRate.delta).toBe(0);
+  });
+
+  test("keeps child usage null with its named limitation on both arms", () => {
+    const result = runCompare(reportFor(), reportFor());
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.metrics.childTokens.baseline).toBeNull();
+    expect(result.metrics.childTokens.candidate).toBeNull();
+    expect(result.metrics.childTokens.delta).toBeNull();
+    expect(result.metrics.childTokens.reason).toContain("child");
   });
 });

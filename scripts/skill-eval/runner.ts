@@ -2095,6 +2095,7 @@ export function manifestIntegrityErrors(
       repeats: manifest.repeats as 1 | 3,
       interleaveSeed: manifest.interleaveSeed,
       usageBasis: manifest.usageBasis,
+      evaluation: manifest.evaluation,
     });
     if (recomputed !== manifest.configHash) errors.push("manifest.configHash does not match the resolved config fields (frozen manifest tampered?)");
   } catch (error) {

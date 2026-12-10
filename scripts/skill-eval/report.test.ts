@@ -9,10 +9,12 @@
 import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
 import {
+  ABLATION_SCHEMA_VERSION,
   canonicalJson,
   computeConfigHash,
   MANIFEST_SCHEMA_VERSION,
   sha256Hex,
+  type AblationFile,
   type EvalManifest,
   type PrepareConfigInput,
   type PreparedManifestCase,
@@ -62,7 +64,7 @@ const TOOL_SCHEMA_BYTES = {
   source: { commit: "a".repeat(40), dirty: false },
 } as const;
 
-function preparedCase(id: string): PreparedManifestCase {
+function preparedCase(id: string, coverage: string[] = []): PreparedManifestCase {
   return {
     id,
     route: "dev",
@@ -70,14 +72,18 @@ function preparedCase(id: string): PreparedManifestCase {
     fixture: { hash: sha256Hex(`fixture:${id}`), files: [] },
     prompt: `synthetic prompt ${id}`,
     assertions: [],
-    provenance: { coverage: [] },
+    provenance: { coverage },
     sandbox: "read-only",
     integrityHash: sha256Hex(`integrity:${id}`),
   };
 }
 
-function manifestFor(caseIds: string[]): EvalManifest {
-  const cases = caseIds.map(preparedCase);
+type ManifestOptions = { coverage?: Record<string, string[]>; evaluation?: AblationFile };
+
+function manifestFor(caseIds: string[], options: ManifestOptions = {}): EvalManifest {
+  const cases = caseIds.map((id) => preparedCase(id, options.coverage?.[id] ?? []));
+  const config: PrepareConfigInput =
+    options.evaluation === undefined ? CONFIG : { ...CONFIG, evaluation: options.evaluation };
   return {
     schemaVersion: MANIFEST_SCHEMA_VERSION,
     plan: CONFIG.plan,
@@ -87,7 +93,7 @@ function manifestFor(caseIds: string[]): EvalManifest {
     requestedModelReason: CONFIG.requestedModelReason ?? null,
     observedModel: CONFIG.observedModel,
     observedModelReason: CONFIG.observedModelReason ?? null,
-    configHash: computeConfigHash(CONFIG),
+    configHash: computeConfigHash(config),
     casesHash: sha256Hex(canonicalJson(caseIds)),
     ambient: CONFIG.ambient,
     variants: VARIANTS,
@@ -98,6 +104,7 @@ function manifestFor(caseIds: string[]): EvalManifest {
     interleaveSeed: CONFIG.interleaveSeed,
     usageBasis: CONFIG.usageBasis,
     toolSchemaBytes: TOOL_SCHEMA_BYTES,
+    ...(options.evaluation !== undefined ? { evaluation: options.evaluation } : {}),
     heldoutDigest: sha256Hex(canonicalJson([])),
   };
 }
@@ -240,8 +247,13 @@ function unit(caseId: string, variant: string, grade: UnitGrade | null, turns: T
   };
 }
 
-function reportFor(caseIds: string[], units: UnitRecord[], variants: string[] = ["baseline"]) {
-  const manifest = manifestFor(caseIds);
+function reportFor(
+  caseIds: string[],
+  units: UnitRecord[],
+  variants: string[] = ["baseline"],
+  manifestOptions: ManifestOptions = {},
+) {
+  const manifest = manifestFor(caseIds, manifestOptions);
   const state: SchedulerState = {
     schemaVersion: RUNNER_SCHEMA_VERSION,
     manifestPath: MANIFEST_PATH,
@@ -432,5 +444,104 @@ describe("report latency", () => {
       ],
     );
     expect(result.report.latencyP75Ms).toBeNull();
+  });
+});
+
+const EVALUATION: AblationFile = {
+  schemaVersion: ABLATION_SCHEMA_VERSION,
+  profile: {
+    model: "observed-model",
+    modelReason: null,
+    host: "synthetic-host",
+    effort: "high",
+    requestSettings: "temperature=0",
+    usageBasis: "per_turn",
+    resume: true,
+    toolLoading: "eager-skills",
+  },
+  ablation: {
+    finding: { id: "f-1-duplicate-review", description: "duplicate review step" },
+    removedChecks: ["duplicate-verification"],
+    sourceFailure: { prevented: "review step skipped the diff", currentEvidence: "no skip observed" },
+    baseline: { sourceRef: "b".repeat(40) },
+    completionCriteria: ["no protected-risk failure"],
+    rollback: "restore the removed sentence",
+    heldOutCaseIds: ["case-heldout"],
+    reEvaluationOwner: "harness-owner",
+  },
+  cohort: [
+    { caseId: "case-a", kind: "long-work" },
+    { caseId: "case-b", kind: "hard-failure" },
+    { caseId: "case-c", kind: "removal-sentinel", removedCheck: "duplicate-verification" },
+  ],
+};
+
+describe("report behavior evidence", () => {
+  test("counts protected-risk failures separately from the success rate", () => {
+    const result = reportFor(
+      ["case-guarded", "case-normal"],
+      [
+        unit("case-guarded", "baseline", "fail", [metrics(1, 100)]),
+        unit("case-normal", "baseline", "fail", [metrics(1, 100)]),
+      ],
+      ["baseline"],
+      { coverage: { "case-guarded": ["false-pass-trap"] } },
+    );
+
+    expect(result.report.protectedRisk).toEqual({
+      units: 1,
+      failedUnits: 1,
+      failedUnitIds: ["case-guarded/baseline/1"],
+    });
+    const guarded = result.report.units.find((u) => u.caseId === "case-guarded")!;
+    const normal = result.report.units.find((u) => u.caseId === "case-normal")!;
+    expect(guarded.protectedRisk).toBe(true);
+    expect(normal.protectedRisk).toBe(false);
+    expect(result.report.outcomes.success).toBe(0);
+  });
+
+  test("counts units ended by the per-unit timeout cap", () => {
+    const capped = metrics(1, 600000);
+    capped.timedOut = true;
+    const result = reportFor(
+      ["case-capped", "case-ok"],
+      [
+        unit("case-capped", "baseline", "infrastructure_error", [capped]),
+        unit("case-ok", "baseline", "pass", [metrics(1, 100)]),
+      ],
+    );
+
+    expect(result.report.caps).toEqual({ timedOutTurns: 1, timedOutUnitIds: ["case-capped/baseline/1"] });
+  });
+
+  test("keeps child/sub-agent usage null with its named limitation", () => {
+    const result = reportFor(["case-a"], [unit("case-a", "baseline", "pass", [metrics(1, 100)])]);
+
+    expect(result.report.usage.child.totals).toBeNull();
+    expect(result.report.usage.child.reason).toContain("child");
+    expect(result.report.usage.totalReason).toBeNull();
+  });
+
+  test("projects the declared ablation document into the report", () => {
+    const result = reportFor(["case-a"], [unit("case-a", "baseline", "pass", [metrics(1, 100)])], ["baseline"], {
+      evaluation: EVALUATION,
+    });
+
+    expect(result.exit).toBe(0);
+    expect(result.report.manifest.evaluation).toEqual({
+      findingId: "f-1-duplicate-review",
+      removedChecks: ["duplicate-verification"],
+      heldOutCaseIds: ["case-heldout"],
+      model: "observed-model",
+      host: "synthetic-host",
+      effort: "high",
+      requestSettings: "temperature=0",
+    });
+  });
+
+  test("reports no declared evaluation when the manifest carries none", () => {
+    const result = reportFor(["case-a"], [unit("case-a", "baseline", "pass", [metrics(1, 100)])]);
+
+    expect(result.report.manifest.evaluation).toBeNull();
   });
 });
