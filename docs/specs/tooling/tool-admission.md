@@ -41,7 +41,7 @@ The checker joins the inventory to the registrations it actually finds under `pa
 
 | Code | Meaning |
 | --- | --- |
-| `tool-admission.record-shape` | A record field is missing, blank, of the wrong type, duplicated inside its list, names an `owner` or `evidence` path that no repository file matches, or the manifest/`records` value is unreadable. |
+| `tool-admission.record-shape` | A record field is missing, blank, of the wrong type, duplicated inside its list, names an `owner` or `evidence` path that is not a regular file inside the repository, or the manifest/`records` value is unreadable. |
 | `tool-admission.missing-justification` | The record states no justification. |
 | `tool-admission.duplicate-primary-interface` | Two records claim one `primaryInterface` and at least one member has no `distinction`, or two members repeat the same one. |
 | `tool-admission.undocumented-protected` | A `boundary` or `protocol` record lists no protected control. |
@@ -51,7 +51,7 @@ The checker joins the inventory to the registrations it actually finds under `pa
 | `tool-admission.duplicate-registration` | One tool name is registered by more than one `registerTool` call. |
 | `tool-admission.unscannable-registration` | A `registerTool` call yields no statically readable name: the first argument is not an object literal, `name` is not its first property, its value is neither a string literal nor a declared constant, or a referenced constant is absent from the scanned tree or resolves to more than one value. |
 
-The scan first blanks comments and string or template literal bodies, so a mention of `registerTool(...)` in prose or in a string is not a registration. Every remaining `registerTool(` call site must then yield a name; one that cannot is a refusal rather than a silent skip, so a new tool cannot enter the surface without an admission record. A name registered twice is also a refusal, so one record can never cover two registrations.
+The scan first blanks comments, string and template literal bodies, and regular-expression literals — including quote characters inside them — so a mention of `registerTool(...)` in prose, a string, a template body or a regex is not a registration, while executable code inside a template interpolation is still scanned. Every remaining `registerTool(` call site must then yield a name; one that cannot is a refusal rather than a silent skip, so a new tool cannot enter the surface without an admission record. A name registered twice is also a refusal, so one record can never cover two registrations.
 
 ### Description and result contract
 
@@ -91,7 +91,7 @@ The inventory is declarative evidence. It is never a second command schema, a ru
 
 - One registered specialized tool has exactly one record; one record names exactly one registered tool.
 - One tool name is registered by one `registerTool` call.
-- Every record's `owner` and `evidence` paths resolve to files in the repository.
+- Every record's `owner` and `evidence` paths resolve to regular files inside the repository.
 - No admitted tool exists without a justification.
 - Every `boundary` and `protocol` tool documents at least one protected control.
 - Two tools claiming one primary interface state distinct distinctions.

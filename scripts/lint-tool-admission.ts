@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // see docs/specs/tooling/tool-admission.md
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join, posix, relative, resolve } from "node:path";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 
 export const REFUSAL_CODES = {
   recordShape: "tool-admission.record-shape",
@@ -40,44 +40,176 @@ const CONST_STRING = /(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*(?::\s*[^=;\n]+
 
 export type PathExists = (repoRelativePath: string) => boolean;
 
+export function createPathExists(root: string): PathExists {
+  const base = resolve(root);
+  return (repoRelativePath) => {
+    if (isAbsolute(repoRelativePath)) return false;
+    const target = resolve(base, repoRelativePath);
+    const inside = relative(base, target);
+    if (inside === "" || inside === ".." || inside.startsWith(`..${sep}`)) return false;
+    try {
+      return statSync(target).isFile();
+    } catch {
+      return false;
+    }
+  };
+}
+
 type Masked = Readonly<{ code: string; literals: ReadonlyMap<number, string> }>;
 
 function blank(chars: string[], from: number, to: number): void {
   for (let index = from; index < to; index += 1) chars[index] = " ";
 }
 
+const REGEX_KEYWORDS: Record<string, true> = {
+  await: true,
+  case: true,
+  delete: true,
+  do: true,
+  else: true,
+  in: true,
+  instanceof: true,
+  new: true,
+  of: true,
+  return: true,
+  throw: true,
+  typeof: true,
+  void: true,
+  yield: true,
+};
+
 function maskSource(text: string): Masked {
   const chars = text.split("");
   const literals = new Map<number, string>();
-  let index = 0;
-  while (index < text.length) {
-    const char = text[index];
-    const next = text[index + 1];
-    if (char === "/" && next === "/") {
-      const end = text.indexOf("\n", index);
-      const stop = end === -1 ? text.length : end;
-      blank(chars, index, stop);
-      index = stop;
-      continue;
+  let lastSignificant = "";
+  const endValue = (): void => {
+    lastSignificant = ")";
+  };
+
+  // shortcut: a slash's regex-vs-division role comes from the preceding token, upgrade: parse with a TypeScript parser
+  const startsRegex = (at: number): boolean => {
+    if (lastSignificant === "") return true;
+    if (/[0-9)\]}]/.test(lastSignificant)) return false;
+    if (!/[A-Za-z_$]/.test(lastSignificant)) {
+      return !((lastSignificant === "+" || lastSignificant === "-") && text[at - 2] === lastSignificant);
     }
-    if (char === "/" && next === "*") {
-      const end = text.indexOf("*/", index + 2);
-      const stop = end === -1 ? text.length : end + 2;
-      blank(chars, index, stop);
-      index = stop;
-      continue;
+    let back = at - 1;
+    while (back >= 0 && /[\w$]/.test(text[back] as string)) back -= 1;
+    return REGEX_KEYWORDS[text.slice(back + 1, at)] === true;
+  };
+
+  const maskString = (quote: string, start: number): number => {
+    let cursor = start + 1;
+    while (cursor < text.length) {
+      if (text[cursor] === "\\") {
+        cursor += 2;
+        continue;
+      }
+      if (text[cursor] === quote) break;
+      cursor += 1;
     }
-    if (char === '"' || char === "'" || char === "`") {
-      let cursor = index + 1;
-      while (cursor < text.length && text[cursor] !== char) cursor += text[cursor] === "\\" ? 2 : 1;
-      const end = Math.min(cursor, text.length - 1);
-      literals.set(index, text.slice(index + 1, end));
-      blank(chars, index + 1, end);
-      index = end + 1;
-      continue;
+    const end = Math.min(cursor, text.length);
+    literals.set(start, text.slice(start + 1, end));
+    blank(chars, start + 1, end);
+    endValue();
+    return end + 1;
+  };
+
+  const maskRegex = (start: number): number => {
+    let cursor = start + 1;
+    let inClass = false;
+    while (cursor < text.length) {
+      const char = text[cursor] as string;
+      if (char === "\\") {
+        cursor += 2;
+        continue;
+      }
+      if (char === "\n") break;
+      if (inClass) {
+        if (char === "]") inClass = false;
+      } else if (char === "[") {
+        inClass = true;
+      } else if (char === "/") {
+        break;
+      }
+      cursor += 1;
     }
-    index += 1;
-  }
+    const close = Math.min(cursor, text.length);
+    blank(chars, start + 1, close);
+    let after = text[close] === "/" ? close + 1 : close;
+    while (after < text.length && /[a-z]/i.test(text[after] as string)) after += 1;
+    endValue();
+    return after;
+  };
+
+  const maskTemplate = (start: number): number => {
+    let cursor = start + 1;
+    while (cursor < text.length) {
+      const char = text[cursor] as string;
+      if (char === "\\") {
+        cursor += 2;
+        continue;
+      }
+      if (char === "`") break;
+      if (char === "$" && text[cursor + 1] === "{") {
+        cursor = maskCode(cursor + 2, true);
+        continue;
+      }
+      chars[cursor] = " ";
+      cursor += 1;
+    }
+    const end = Math.min(cursor, text.length);
+    literals.set(start, text.slice(start + 1, end));
+    endValue();
+    return end + 1;
+  };
+
+  const maskCode = (from: number, interpolation: boolean): number => {
+    let index = from;
+    let depth = 1;
+    while (index < text.length) {
+      const char = text[index] as string;
+      const next = text[index + 1];
+      if (char === "/" && next === "/") {
+        const end = text.indexOf("\n", index);
+        const stop = end === -1 ? text.length : end;
+        blank(chars, index, stop);
+        index = stop;
+        continue;
+      }
+      if (char === "/" && next === "*") {
+        const end = text.indexOf("*/", index + 2);
+        const stop = end === -1 ? text.length : end + 2;
+        blank(chars, index, stop);
+        index = stop;
+        continue;
+      }
+      if (char === '"' || char === "'") {
+        index = maskString(char, index);
+        continue;
+      }
+      if (char === "`") {
+        index = maskTemplate(index);
+        continue;
+      }
+      if (char === "/" && startsRegex(index)) {
+        index = maskRegex(index);
+        continue;
+      }
+      if (interpolation) {
+        if (char === "{") depth += 1;
+        else if (char === "}") {
+          depth -= 1;
+          if (depth === 0) return index + 1;
+        }
+      }
+      if (!/\s/.test(char)) lastSignificant = char;
+      index += 1;
+    }
+    return index;
+  };
+
+  maskCode(0, false);
   return { code: chars.join(""), literals };
 }
 
@@ -202,7 +334,11 @@ function readRecord(
     complete = false;
   } else if (!pathExists(owner)) {
     findings.push(
-      finding(REFUSAL_CODES.recordShape, subject, `\`owner\` names no file in this repository: ${owner}`),
+      finding(
+        REFUSAL_CODES.recordShape,
+        subject,
+        `\`owner\` must name a regular file inside this repository: ${owner}`,
+      ),
     );
     complete = false;
   }
@@ -217,7 +353,7 @@ function readRecord(
     const missing = evidence.filter((path) => !pathExists(path));
     if (missing.length > 0) {
       findings.push(
-        finding(REFUSAL_CODES.recordShape, subject, `\`evidence\` names no file in this repository: ${missing.join(", ")}`),
+        finding(REFUSAL_CODES.recordShape, subject, `\`evidence\` must name regular files inside this repository: ${missing.join(", ")}`),
       );
       complete = false;
     }
@@ -539,7 +675,7 @@ export function main(): number {
   const root = resolve(import.meta.dir, "..");
   const manifest = readAdmissionManifest(resolve(root, "scripts/tool-admission.manifest.json"));
   const discovered = discoverToolRegistrations(resolve(root, "packages/omp/src"), root);
-  const pathExists = (path: string): boolean => existsSync(resolve(root, path));
+  const pathExists = createPathExists(root);
   const findings = [
     ...manifest.findings,
     ...discovered.findings,

@@ -5,9 +5,9 @@ packages: root
 
 - Added a **specialized-tool admission gate**: `scripts/tool-admission.manifest.json` records each host-registered tool's general primitive, justification, protected controls, owner and evidence, and `lint:tool-admission` joins every record against the live `pi.registerTool` registrations.
 - The contract and its refusal codes live in `docs/specs/tooling/tool-admission.md`; the gate runs in CI beside the ASCII lint and refuses an unrecorded tool, an unjustified record, a repeated primary interface without a distinction, and a boundary or protocol tool without documented controls.
-- The scan blanks comments and string literals and then requires every `registerTool(` call site to resolve a name, so a variable descriptor or a name that is not the first property is refused instead of skipped, a name registered twice is refused, and every record's `owner` and `evidence` path must exist in the repository.
+- The scan blanks comments, string and template literals and regular expressions and then requires every `registerTool(` call site to resolve a name, so a variable descriptor or a name that is not the first property is refused instead of skipped, a name registered twice is refused, and every record's `owner` and `evidence` path must be a regular file inside the repository.
 
 <!-- CN -->
 - 新增**专用工具准入门禁**：`scripts/tool-admission.manifest.json` 记录每个宿主注册工具的通用原语、理由、受控面、持有者和证据，`lint:tool-admission` 将每条记录与实际的 `pi.registerTool` 注册逐一对齐。
 - 契约与拒绝码见 `docs/specs/tooling/tool-admission.md`；该门禁与 ASCII lint 一起在 CI 运行，拒绝未记录的专用工具、缺少理由的记录、重复主接口却无区分说明的记录，以及未记录受控面的 `boundary`/`protocol` 工具。
-- 扫描先屏蔽注释与字符串字面量，再要求每个 `registerTool(` 调用点解析出工具名：变量描述符或 `name` 不在首位的注册被拒绝而非跳过，同名注册两次被拒绝，记录的 `owner` 与 `evidence` 路径必须在仓库中存在。
+- 扫描先屏蔽注释、字符串/模板字面量与正则表达式，再要求每个 `registerTool(` 调用点解析出工具名：变量描述符或 `name` 不在首位的注册被拒绝而非跳过，同名注册两次被拒绝，记录的 `owner` 与 `evidence` 路径必须是仓库内的普通文件。

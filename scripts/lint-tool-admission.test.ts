@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   REFUSAL_CODES,
+  createPathExists,
   discoverToolRegistrations,
   readAdmissionManifest,
   scanToolRegistrations,
@@ -202,6 +202,50 @@ describe("scanToolRegistrations", () => {
     expect(scan.findings).toEqual([]);
   });
 
+  test("ignores a registration shape inside a regular-expression literal", () => {
+    const scan = scanToolRegistrations([
+      { file: "j.ts", text: "const pattern = /registerTool\\([^)]*\\)/;\nconst after = 1;" },
+    ]);
+    expect(scan.ids).toEqual([]);
+    expect(scan.findings).toEqual([]);
+  });
+
+  test("keeps scanning after a quote-bearing regular-expression literal", () => {
+    const scan = scanToolRegistrations([
+      { file: "k.ts", text: `const QUOTE = /['"]/g; pi.registerTool({ name: 'mstar_after_regex' });` },
+    ]);
+    expect(scan.ids).toEqual(["mstar_after_regex"]);
+    expect(scan.findings).toEqual([]);
+  });
+
+  test("an unrecorded tool after a quote-bearing regex fails the admission join", () => {
+    const scan = scanToolRegistrations([
+      { file: "k.ts", text: `const QUOTE = /'/;\npi.registerTool({ name: "mstar_unrecorded" });` },
+    ]);
+    const findings = validateAdmission([], scan.ids, EXISTS);
+    expect(codes(findings)).toContain(REFUSAL_CODES.missingRecord);
+    expect(findings.map((entry) => entry.subject)).toContain("mstar_unrecorded");
+  });
+
+  test("reads a registration after a division and not as a regex body", () => {
+    const scan = scanToolRegistrations([
+      { file: "m.ts", text: `const half = total / 2; pi.registerTool({ name: "mstar_after_division" });` },
+    ]);
+    expect(scan.ids).toEqual(["mstar_after_division"]);
+    expect(scan.findings).toEqual([]);
+  });
+
+  test("scans an executable template interpolation but not the template text", () => {
+    const scan = scanToolRegistrations([
+      {
+        file: "l.ts",
+        text: "const note = `registerTool( is prose`;\nconst label = `${pi.registerTool({ name: \"mstar_from_template\" })}`;",
+      },
+    ]);
+    expect(scan.ids).toEqual(["mstar_from_template"]);
+    expect(scan.findings).toEqual([]);
+  });
+
   test("refuses one tool id registered twice", () => {
     const scan = scanToolRegistrations([
       { file: "i.ts", text: 'pi.registerTool({ name: "mstar_twice" });\npi.registerTool({ name: "mstar_twice" });' },
@@ -219,7 +263,24 @@ describe("canonical inventory", () => {
     expect(manifest.findings).toEqual([]);
     expect(discovered.findings).toEqual([]);
     expect(discovered.ids.length).toBeGreaterThan(0);
-    expect(validateAdmission(manifest.records, discovered.ids, (path) => existsSync(resolve(root, path)))).toEqual([]);
+    expect(validateAdmission(manifest.records, discovered.ids, createPathExists(root))).toEqual([]);
+  });
+
+  test("resolves evidence only to regular files inside the repository", () => {
+    const root = resolve(import.meta.dir, "..");
+    const pathExists = createPathExists(root);
+    expect(pathExists("scripts/lint-tool-admission.ts")).toBe(true);
+    expect(pathExists("packages/omp/test")).toBe(false);
+    expect(pathExists("../package.json")).toBe(false);
+    expect(pathExists(resolve(root, "scripts/lint-tool-admission.ts"))).toBe(false);
+
+    const findings = validateAdmission(
+      [{ ...BASE, owner: "scripts/lint-tool-admission.ts", evidence: ["packages/omp/test"] }],
+      [BASE.id],
+      pathExists,
+    );
+    expect(codes(findings)).toContain(REFUSAL_CODES.recordShape);
+    expect(findings[0]?.message).toContain("packages/omp/test");
   });
 
   test("an unreadable manifest path is a record-shape finding", () => {
