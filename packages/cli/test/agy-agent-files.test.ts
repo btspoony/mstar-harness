@@ -112,9 +112,7 @@ describe("agy/agents shell corpus", () => {
       expect(parsed.commandExecutionPolicy).toBeUndefined();
       expect(Array.isArray(parsed.tools) && parsed.tools.includes("send_message")).toBe(false);
       expect(Array.isArray(parsed.tools) && parsed.tools.includes("manage_task")).toBe(false);
-      expect(body).toContain("mstar-harness-core");
-      expect(body).toContain("mstar-host");
-      expect(body).toContain("mstar-roles");
+      expect(body.trim()).toBe(`Use the drt skill and act as ${roleName}.`);
     }
   });
 });
