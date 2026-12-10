@@ -26,12 +26,14 @@ QC/PM Acceptance 原始过程报告默认是 **ephemeral review bundle**，置�
 | Targeted re-review（同波次原位更新，`## Revalidation`） | 原 `qcN.md`；**不建** `qcN-rev2.md` |
 | Full tri re-review 波次（新波次，首波保留） | `qc1-rev2.md` … `qc3-rev2.md`、`qc-consolidated-rev2.md` |
 | QC 单席报告（**`inline` / hotfix 例外**） | `qc.md` |
-| QC 汇总结论（**每种选择**） | `qc-consolidated.md` |
+| QC 汇总结论（**每种选择**；每波一份） | 首波 `qc-consolidated.md`，full tri 新波次 `qc-consolidated-rev2.md` |
 | PM Acceptance report | `pm-acceptance.md` (or an explicitly chosen same-directory basename; named after its gate, not a seat) |
 | L2 task review 报告（task review 被选中时；否则 `taskReview: none`，无 L2 报告） | `../task-N-review.md` |
 | Implementer 报告（**`Execution mode: sdd`**） | `../task-N-report.md` |
 
 后两行的 `../` 是**必需**前缀：这两份 artifact 落在 `{SDD_DIR}` 根，**不在** review bundle 内。按上表表头解析，`../task-N-review.md` = **`{SDD_DIR}/task-N-review.md`**，`../task-N-report.md` = **`{SDD_DIR}/task-N-report.md`**；漏掉该前缀（即让它们落在 `{SDD_DIR}/review/` 下）就是错误解析。两者由不同角色写、互不覆盖：implementer 始终写 `task-N-report.md` —— 它是 L2 的**输入**，永不被 L2 覆盖，也不能充当独立审查；被选中的 fresh L2 task reviewer 写 `task-N-review.md`（仅当该轮选择 task review 时；选中后不是可选、也不是只留在对话里）。**不存在**接受任一 basename 的 fallback。
+
+**Active wave 归属**：gate 只读**当前波次**的 consolidated 决策（每波一份，见上表）——上一波的 `qcN.md` 与 `qc-consolidated.md` 只作历史，不并入新决策；durable `QC inputs` 与该波次 consolidated 的 active-wave 声明指向同一份。
 
 PM Acceptance always lands its AC → evidence → result report; report procedure and template → `mstar-roles/references/project-manager/acceptance.md`. Report-only delivery does not waive landing.
 
@@ -53,7 +55,7 @@ Raw bundle files may disappear after the working context is gone. Before Done, P
   - `Decision`: `Approve` | `Approve with residuals` | `Request Changes` | `Needs Discussion`
   - `Review range / Diff basis`
   - `Review bundle`: `{SDD_DIR}/review/`
-  - `QC inputs`: the selected seat reports (`qc1.md`… / `qc.md`) + `qc-consolidated.md`
+  - `QC inputs`: the **active wave's** selected seat reports (`qc1.md`… / `qc.md`; `qcN-rev2.md` in a full tri re-review wave) + that wave's consolidated decision (`qc-consolidated.md`, or `qc-consolidated-rev2.md`)
   - `Task reviews`: compact per selected task review — task number + review range + earned `Task quality` + report pointer (`task-N-review.md` → `{SDD_DIR}/task-N-review.md`); `N/A — none selected` otherwise. The pointer names the L2 report, never the implementer's `task-N-report.md`
   - `Blocking result`: fixed / none / deferred with reason
   - `Residual findings`: each open issue — id + short title + issue severity + store tracking location + owner/target + blocker-defer flag (`N/A — none open` when none)
