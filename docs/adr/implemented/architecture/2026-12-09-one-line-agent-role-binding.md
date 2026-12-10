@@ -32,7 +32,7 @@ The decision adds no `/drt <role>` slash command, no renamed direct entry and no
 
 ### Canonical and generated surfaces
 
-Root `agents/*.md` is the canonical cross-host subagent shell source. Codex TOML definitions carry the same binding in their existing instruction field. Antigravity `agy/agents/*.md` and the OpenCode primary overlays carry the same binding with their host metadata; the OpenCode `drt` overlay keeps only direct-entry identity and host permission configuration, resolving its View from the request.
+Root `agents/*.md` is the canonical cross-host subagent shell source. Codex TOML definitions carry the same binding in their existing instruction field. Antigravity `agy/agents/*.md` carries the same binding with its host metadata; the OpenCode `drt` overlay keeps only direct-entry identity and host permission configuration, resolving its View from the request. OpenCode primary overlays keep their existing lead Boot and are not leaf bindings.
 
 Generated `harness-agents/`, bundled package agents and installed copies are rebuilt from these canonical sources through the package bundle/build paths. They are never edited independently, and every generator that publishes agent definitions publishes the same binding.
 
