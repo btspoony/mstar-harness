@@ -2,7 +2,7 @@
 
 ## Scope
 
-This page describes the current `scripts/skill-eval` measurement contract: frozen preparation, recorded execution, report aggregation, and same-configuration comparison. It covers token arithmetic, friction proxies, static surface measurements, comparison identity, and model-identity limits. It does not define an evaluation cohort, select a model, or establish a token-reduction result.
+This page describes the current `scripts/skill-eval` measurement contract: frozen preparation, recorded execution, report aggregation, and same-configuration comparison. It covers token arithmetic, friction proxies, static surface measurements, comparison identity, model-identity limits, and the authored evaluation-profile and ablation contract. It does not select a model, populate a real-task cohort, or establish a token-reduction result.
 
 ## Current state
 
@@ -62,6 +62,15 @@ A matching pair returns grade counts and candidate-minus-baseline deltas or rati
 
 `requestedModel` is an operator declaration. `observedModel` is populated only when the event stream exposes model identity; recorded Codex streams without that field keep it `null` with a reason. Comparison checks equality of both fields, but two `null` values do not prove that the same model ran. A fixed-model efficacy claim requires observed identity, and a token delta requires a defensible `usageBasis`.
 
+### Evaluation profile and ablation boundaries
+
+`manifest.ts` publishes the authored ablation contract as `EvaluationProfile`, `AblationSpec`, and the `AblationFile` that binds them to a cohort; `validateAblationFile` returns the normalized document or the named refusals.
+
+- The profile declares observed model identity, host, effort and request settings, usage visibility, resume support, and the tool-loading mechanism; a fact the operator cannot establish stays `null`, and `model: null` requires a non-empty reason. Defaults are `usageBasis: unknown`, `resume: false`, and null effort, request settings, and tool loading.
+- One document measures one finding: the source failure the removed structure prevented, why that failure no longer occurs or is handled elsewhere, a full-SHA baseline pin, completion criteria, the rollback condition, a non-empty held-out boundary, and the re-evaluation owner.
+- The cohort must include long work, the current hard failures, and one `removal-sentinel` task per removed check. A sentinel for an unlisted check is refused, a held-out case inside the cohort is refused, and a supplied case set refuses any cohort or held-out id that names no case.
+- These are declaration and coverage rules. They establish neither that the cohort is representative nor that a removal is safe; the comparison stages and an attributable model result remain the evidence.
+
 ## Invariants
 
 - Raw usage evidence is preserved; aggregation never fabricates missing counters as zero.
@@ -71,6 +80,8 @@ A matching pair returns grade counts and candidate-minus-baseline deltas or rati
 - Static closure and schema bytes are never presented as model-token proof.
 - Comparison is read-only and refuses mismatched execution identity rather than normalizing it away.
 - Unknown observed model identity remains an explicit limitation, not an inferred match.
+- A declared profile never invents a missing model identity or usage basis; the absent fact becomes an explicit limit.
+- A check is testable for removal only after a cohort case fails without it.
 
 ## Where it lives
 
@@ -78,6 +89,7 @@ A matching pair returns grade counts and candidate-minus-baseline deltas or rati
 | --- | --- |
 | Stage and operator contract | `scripts/skill-eval/README.md` |
 | Frozen manifest and fixtures | `scripts/skill-eval/manifest.ts`, `scripts/skill-eval/cases.json` |
+| Evaluation profile and ablation contract | `scripts/skill-eval/manifest.ts`, `scripts/skill-eval/manifest.test.ts` |
 | Execution and raw evidence | `scripts/skill-eval/runner.ts` |
 | Token arithmetic and friction proxies | `scripts/skill-eval/metrics.ts` |
 | Report aggregation | `scripts/skill-eval/report.ts` |
@@ -90,4 +102,5 @@ A matching pair returns grade counts and candidate-minus-baseline deltas or rati
 - A changed usage basis, counter, arithmetic rule, completeness requirement, or friction definition updates this page and the metric tests in the same change.
 - A changed closure or tool-schema projection updates this page and its measurement tests in the same change.
 - A changed comparison field or exclusion updates this page and the comparison tests in the same change.
+- A changed profile or ablation field, default, required set, or cohort-coverage rule updates this page, the operator README, and `manifest.test.ts` in the same change.
 - A newly observable model-identity field updates the identity limit stated here; it does not retroactively turn historical `null` observations into proof.

@@ -162,6 +162,67 @@ prove that the same model ran. Do not make a fixed-model efficacy claim without
 observed identity, and do not claim a token delta when a defensible
 `usageBasis` cannot be established.
 
+### Evaluation profile and one-finding ablation
+
+`manifest.ts` also owns the authored ablation contract a comparison carries:
+one document pairs the declared model/host profile with a single finding and a
+fixed cohort.
+
+```json
+{
+  "schemaVersion": 1,
+  "profile": {
+    "model": "<observed model>",
+    "host": "omp",
+    "effort": "high",
+    "requestSettings": "temperature=0",
+    "usageBasis": "per_turn",
+    "resume": true,
+    "toolLoading": "eager-skills"
+  },
+  "ablation": {
+    "finding": { "id": "<finding id>", "description": "<the one finding under test>" },
+    "removedChecks": ["<check id>"],
+    "sourceFailure": { "prevented": "<failure it was added to prevent>", "currentEvidence": "<why it no longer occurs>" },
+    "baseline": { "sourceRef": "<40-hex sha>" },
+    "completionCriteria": ["<observable success condition>"],
+    "rollback": "<rollback condition and smallest restoration>",
+    "heldOutCaseIds": ["<case id>"],
+    "reEvaluationOwner": "<owner>"
+  },
+  "cohort": [
+    { "caseId": "<case id>", "kind": "long-work" },
+    { "caseId": "<case id>", "kind": "hard-failure" },
+    { "caseId": "<case id>", "kind": "removal-sentinel", "removedCheck": "<check id>" }
+  ]
+}
+```
+
+```ts
+import { validateAblationFile } from "./manifest.ts";
+const { file, errors } = validateAblationFile(raw, { knownCaseIds: new Set(cases.map((c) => c.id)) });
+```
+
+- **Safe defaults:** `usageBasis` → `unknown` (token totals stay `null`),
+  `resume` → `false`, `effort` / `requestSettings` / `toolLoading` → `null`
+  (undeclared), `removedChecks` → `[]`. `model: null` requires a non-empty
+  `modelReason`; `host` has no default.
+- **Required:** finding, both halves of the source failure, a full-SHA
+  baseline pin, completion criteria, rollback, a non-empty held-out boundary
+  and the re-evaluation owner.
+- **Cohort coverage is validated:** at least one `long-work` task, one current
+  `hard-failure` task, and one `removal-sentinel` per `removedChecks` entry — a
+  check cannot be tested for removal before a case fails without it. A sentinel
+  for an unlisted check is refused, a held-out case inside the cohort is
+  refused, and with `knownCaseIds` every cohort and held-out id must exist in
+  the loaded corpus.
+- The profile is the ablation's target profile: one document measures one
+  model/host configuration, so no second target field can disagree with it.
+- `validateAblationFile` is the entry point for a comparison document. No stage
+  requires one, so a run without a profile keeps the existing limit: no
+  fixed-model efficacy claim, and no token delta without an attributable
+  `usageBasis`.
+
 ## What prepare does
 
 - Validates the runner-owned **nonsecret** config and the frozen 30-case set.
