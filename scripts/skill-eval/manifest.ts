@@ -244,6 +244,12 @@ export interface VariantRecord {
   closureBytes: number;
 }
 
+/**
+ * Runner-owned nonsecret prepare configuration. `evaluation` carries the
+ * authored ablation document when the comparison declares one; omit it when no
+ * experiment is declared and every efficacy claim stays unproven.
+ * see scripts/skill-eval/README.md
+ */
 export interface PrepareConfigInput {
   plan: string;
   sourceRefs: { baseline: string; candidate: string };
@@ -258,6 +264,7 @@ export interface PrepareConfigInput {
   repeats: (typeof REPEATS_ALLOWED)[number];
   interleaveSeed: number;
   usageBasis: UsageBasis;
+  evaluation?: AblationFile;
 }
 
 /**
@@ -315,6 +322,7 @@ export interface EvalManifest {
   usageBasis: UsageBasis;
   toolSchemaBytes: ToolSchemaMeasurement;
   heldoutDigest: string;
+  evaluation?: AblationFile;
 }
 
 export interface PrepareResult {
@@ -605,6 +613,31 @@ export function validateConfig(raw: unknown): { config?: PrepareConfigInput; err
     );
   }
 
+  let evaluation: AblationFile | undefined;
+  if (cfg.evaluation === null) {
+    errors.push(
+      "config.evaluation is null: omit the evaluation key to declare no experiment, or provide the ablation document object",
+    );
+  } else if (cfg.evaluation !== undefined) {
+    const validated = validateAblationFile(cfg.evaluation);
+    errors.push(...validated.errors);
+    evaluation = validated.file;
+  }
+
+  if (evaluation !== undefined) {
+    const baselineRef =
+      sourceRefs && typeof sourceRefs === "object" && !Array.isArray(sourceRefs) && "baseline" in sourceRefs
+        ? sourceRefs.baseline
+        : undefined;
+    errors.push(
+      ...evaluationFactConflicts(evaluation, {
+        baselineSourceRef: baselineRef,
+        observedModel: cfg.observedModel,
+        usageBasis: cfg.usageBasis,
+      }),
+    );
+  }
+
   if (errors.length > 0) return { errors };
   return {
     config: {
@@ -621,13 +654,14 @@ export function validateConfig(raw: unknown): { config?: PrepareConfigInput; err
       repeats: cfg.repeats as 1 | 3,
       interleaveSeed: cfg.interleaveSeed as number,
       usageBasis: cfg.usageBasis as UsageBasis,
+      ...(evaluation !== undefined ? { evaluation } : {}),
     },
     errors,
   };
 }
 
 function configHashFields(cfg: PrepareConfigInput) {
-  return {
+  const fields = {
     plan: cfg.plan,
     sourceRefs: cfg.sourceRefs,
     cli: cfg.cli,
@@ -642,6 +676,10 @@ function configHashFields(cfg: PrepareConfigInput) {
     interleaveSeed: cfg.interleaveSeed,
     usageBasis: cfg.usageBasis,
   };
+  // A config without an ablation document keeps its historical hash: adding
+  // the key unconditionally would invalidate every recorded manifest.
+  // see scripts/skill-eval/README.md
+  return cfg.evaluation === undefined ? fields : { ...fields, evaluation: cfg.evaluation };
 }
 
 /** sha256 over the runner-owned nonsecret configuration fields only. */
@@ -904,6 +942,402 @@ export function validateCases(
   return { cases: cases as unknown as RawCase[], errors: [] };
 }
 
+/**
+ * Authored ablation-document version: one document carries the model/host
+ * profile it measures, the single finding under test, and the fixed cohort.
+ */
+export const ABLATION_SCHEMA_VERSION = 1;
+
+/**
+ * Cohort task roles. `long-work` is long enough for a late-run failure to
+ * surface; `hard-failure` is a current failure the harness does not handle
+ * reliably; `removal-sentinel` is a task that fails when its `removedCheck` is
+ * absent. The first two are required, and every removed check needs a sentinel.
+ */
+export const COHORT_KINDS = ["long-work", "hard-failure", "removal-sentinel"] as const;
+export type CohortKind = (typeof COHORT_KINDS)[number];
+
+/**
+ * Declared model and host under measurement. A fact the operator cannot
+ * establish stays `null` instead of being guessed: `model: null` requires a
+ * non-empty `modelReason`, `usageBasis` defaults to `unknown` (which keeps
+ * token totals `null`), `resume` defaults to `false`, and `effort`,
+ * `requestSettings` and `toolLoading` default to `null` (undeclared). See
+ * docs/specs/tooling/skill-eval-measurement.md for the resulting claim limits.
+ */
+export interface EvaluationProfile {
+  model: string | null;
+  modelReason: string | null;
+  host: string;
+  effort: string | null;
+  requestSettings: string | null;
+  usageBasis: UsageBasis;
+  resume: boolean;
+  toolLoading: string | null;
+}
+
+/**
+ * The failure a removed structure was added to prevent, plus why that failure
+ * no longer occurs or is better handled elsewhere. Without both, a removal has
+ * no defect it can be measured against.
+ */
+export interface SourceFailure {
+  prevented: string;
+  currentEvidence: string;
+}
+
+/**
+ * One comparison, one finding. Every field is required except
+ * `removedChecks`, which defaults to `[]`; each listed check needs a
+ * `removal-sentinel` cohort task, and `heldOutCaseIds` stay outside the cohort
+ * so nothing tuned on them can be measured on them.
+ */
+export interface AblationSpec {
+  finding: { id: string; description: string };
+  removedChecks: string[];
+  sourceFailure: SourceFailure;
+  baseline: { sourceRef: string };
+  completionCriteria: string[];
+  rollback: string;
+  heldOutCaseIds: string[];
+  reEvaluationOwner: string;
+}
+
+/**
+ * One cohort task. `caseId` names a case in scripts/skill-eval/cases.json; a
+ * `removal-sentinel` additionally names the check it must fail without.
+ */
+export interface CohortTask {
+  caseId: string;
+  kind: CohortKind;
+  removedCheck?: string;
+}
+
+/** The authored ablation document: target profile, one-finding spec, cohort. */
+export interface AblationFile {
+  schemaVersion: number;
+  profile: EvaluationProfile;
+  ablation: AblationSpec;
+  cohort: CohortTask[];
+}
+
+/**
+ * Validate one declared profile. Safe defaults: `usageBasis` -> `unknown`,
+ * `resume` -> `false`, `effort`/`requestSettings`/`toolLoading` -> `null`.
+ */
+export function validateEvaluationProfile(raw: unknown): { profile?: EvaluationProfile; errors: string[] } {
+  const errors: string[] = [];
+  assertType(raw, "object", "evaluation.profile", errors);
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { errors };
+  const p = raw as Record<string, unknown>;
+
+  if (p.model === undefined || p.model === null) {
+    if (!nonEmptyString(p.modelReason)) {
+      errors.push(
+        "evaluation.profile.model must name the observed model identity, or be null with a non-empty modelReason: an unattributed profile cannot support an efficacy claim",
+      );
+    }
+  } else if (!nonEmptyString(p.model)) {
+    errors.push("evaluation.profile.model must be null or a non-empty string naming the observed model");
+  }
+
+  if (p.modelReason !== undefined && p.modelReason !== null && !nonEmptyString(p.modelReason)) {
+    errors.push("evaluation.profile.modelReason must be null or a non-empty string");
+  }
+
+  if (!nonEmptyString(p.host)) {
+    errors.push("evaluation.profile.host must be a non-empty string naming the host that served the model");
+  }
+
+  for (const field of ["effort", "requestSettings", "toolLoading"] as const) {
+    const value = p[field];
+    if (value !== undefined && value !== null && !nonEmptyString(value)) {
+      errors.push(`evaluation.profile.${field} must be null or a non-empty string`);
+    }
+  }
+
+  if (p.usageBasis !== undefined && !(USAGE_BASES as readonly string[]).includes(p.usageBasis as string)) {
+    errors.push(
+      `evaluation.profile.usageBasis must be one of ${USAGE_BASES.join("|")} when present (omit it to default to unknown), got ${JSON.stringify(p.usageBasis)}`,
+    );
+  }
+  if (p.resume !== undefined && typeof p.resume !== "boolean") {
+    errors.push("evaluation.profile.resume must be a boolean when present (omit it to default to false)");
+  }
+
+  if (errors.length > 0) return { errors };
+  return {
+    errors,
+    profile: {
+      model: (p.model ?? null) as string | null,
+      modelReason: (p.modelReason ?? null) as string | null,
+      host: p.host as string,
+      effort: (p.effort ?? null) as string | null,
+      requestSettings: (p.requestSettings ?? null) as string | null,
+      usageBasis: (p.usageBasis ?? "unknown") as UsageBasis,
+      resume: (p.resume ?? false) as boolean,
+      toolLoading: (p.toolLoading ?? null) as string | null,
+    },
+  };
+}
+
+/**
+ * One home per execution fact. The ablation document may restate the run's
+ * baseline pin, observed model and usage basis only when it agrees with the
+ * fact prepare records and the report publishes; a contradiction is refused
+ * with the recovery an operator can perform, instead of storing two values
+ * where the gate reads one and the report prints the other.
+ * see scripts/skill-eval/README.md
+ */
+export function evaluationFactConflicts(
+  evaluation: AblationFile,
+  facts: { baselineSourceRef?: unknown; observedModel?: unknown; usageBasis?: unknown },
+): string[] {
+  const conflicts: string[] = [];
+  const baseline = facts.baselineSourceRef;
+  if (typeof baseline === "string" && evaluation.ablation.baseline.sourceRef !== baseline) {
+    conflicts.push(
+      `evaluation.ablation.baseline.sourceRef ${JSON.stringify(evaluation.ablation.baseline.sourceRef)} must equal the prepared baseline ${JSON.stringify(baseline)}: prepare measures that arm, and a document naming another commit cannot describe this run. Set the ablation baseline to the prepared commit, or change sourceRefs.baseline.`,
+    );
+  }
+  const observed = facts.observedModel;
+  if ((observed === null || typeof observed === "string") && evaluation.profile.model !== observed) {
+    conflicts.push(
+      `evaluation.profile.model ${JSON.stringify(evaluation.profile.model)} must equal the recorded observedModel ${JSON.stringify(observed)}: one model identity per run. Record the observed identity in the prepare config, or state the same identity in the profile (both null need their reasons).`,
+    );
+  }
+  const basis = facts.usageBasis;
+  if (typeof basis === "string" && evaluation.profile.usageBasis !== basis) {
+    conflicts.push(
+      `evaluation.profile.usageBasis ${JSON.stringify(evaluation.profile.usageBasis)} must equal usageBasis ${JSON.stringify(basis)}: the prepare-config basis decides token totals. Set the profile basis to the prepare-config basis, or change the config basis.`,
+    );
+  }
+  return conflicts;
+}
+
+/**
+ * Validate one one-finding ablation. Required: finding, source failure (both
+ * halves), a pinned baseline commit, completion criteria, rollback and the
+ * re-evaluation owner, plus a non-empty held-out boundary. `removedChecks`
+ * defaults to `[]`.
+ */
+export function validateAblationSpec(raw: unknown): { ablation?: AblationSpec; errors: string[] } {
+  const errors: string[] = [];
+  assertType(raw, "object", "ablation", errors);
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { errors };
+  const a = raw as Record<string, unknown>;
+
+  const finding = a.finding;
+  assertType(finding, "object", "ablation.finding", errors);
+  if (finding && typeof finding === "object" && !Array.isArray(finding)) {
+    const f = finding as Record<string, unknown>;
+    if (!nonEmptyString(f.id)) errors.push("ablation.finding.id must be a non-empty string naming the finding under test");
+    if (!nonEmptyString(f.description)) {
+      errors.push("ablation.finding.description must be a non-empty string stating the one finding this comparison measures");
+    }
+  }
+
+  let removedChecks: string[] = [];
+  if (a.removedChecks !== undefined) {
+    if (!Array.isArray(a.removedChecks) || (a.removedChecks as unknown[]).some((check) => !nonEmptyString(check))) {
+      errors.push("ablation.removedChecks must be an array of non-empty check ids when present (omit it to default to no removed check)");
+    } else {
+      removedChecks = a.removedChecks as string[];
+      if (new Set(removedChecks).size !== removedChecks.length) errors.push("ablation.removedChecks must not repeat a check id");
+    }
+  }
+
+  const sourceFailure = a.sourceFailure;
+  assertType(sourceFailure, "object", "ablation.sourceFailure", errors);
+  if (sourceFailure && typeof sourceFailure === "object" && !Array.isArray(sourceFailure)) {
+    const s = sourceFailure as Record<string, unknown>;
+    if (!nonEmptyString(s.prevented)) {
+      errors.push("ablation.sourceFailure.prevented must name the failure the removed structure was added to prevent");
+    }
+    if (!nonEmptyString(s.currentEvidence)) {
+      errors.push("ablation.sourceFailure.currentEvidence must cite why that failure no longer occurs or is handled elsewhere");
+    }
+  }
+
+  const baseline = a.baseline;
+  assertType(baseline, "object", "ablation.baseline", errors);
+  if (baseline && typeof baseline === "object" && !Array.isArray(baseline)) {
+    const ref = (baseline as Record<string, unknown>).sourceRef;
+    if (typeof ref !== "string" || !FULL_SHA_RE.test(ref)) {
+      errors.push(
+        `ablation.baseline.sourceRef is a mutable or non-full ref: ${JSON.stringify(ref ?? null)} (require the 40-hex full SHA of the paired baseline arm)`,
+      );
+    }
+  }
+
+  let completionCriteria: string[] | undefined;
+  if (!Array.isArray(a.completionCriteria) || a.completionCriteria.length === 0) {
+    errors.push("ablation.completionCriteria must be a non-empty array of observable success conditions");
+  } else if ((a.completionCriteria as unknown[]).some((entry) => !nonEmptyString(entry))) {
+    errors.push("ablation.completionCriteria entries must be non-empty strings");
+  } else {
+    completionCriteria = a.completionCriteria as string[];
+  }
+
+  let heldOutCaseIds: string[] | undefined;
+  if (!Array.isArray(a.heldOutCaseIds) || a.heldOutCaseIds.length === 0) {
+    errors.push("ablation.heldOutCaseIds must name at least one held-out case id kept outside tuning");
+  } else if ((a.heldOutCaseIds as unknown[]).some((id) => !nonEmptyString(id))) {
+    errors.push("ablation.heldOutCaseIds entries must be non-empty case ids");
+  } else {
+    heldOutCaseIds = a.heldOutCaseIds as string[];
+  }
+
+  if (!nonEmptyString(a.rollback)) {
+    errors.push("ablation.rollback must state the rollback condition and the smallest restoration it triggers");
+  }
+  if (!nonEmptyString(a.reEvaluationOwner)) {
+    errors.push("ablation.reEvaluationOwner must name the owner who re-evaluates this change when model, host or tool contracts change");
+  }
+
+  if (errors.length > 0) return { errors };
+  const validFinding = finding as Record<string, unknown>;
+  const validBaseline = baseline as Record<string, unknown>;
+  return {
+    errors,
+    ablation: {
+      finding: { id: validFinding.id as string, description: validFinding.description as string },
+      removedChecks,
+      sourceFailure: {
+        prevented: (sourceFailure as Record<string, unknown>).prevented as string,
+        currentEvidence: (sourceFailure as Record<string, unknown>).currentEvidence as string,
+      },
+      baseline: { sourceRef: validBaseline.sourceRef as string },
+      completionCriteria: completionCriteria!,
+      rollback: a.rollback as string,
+      heldOutCaseIds: heldOutCaseIds!,
+      reEvaluationOwner: a.reEvaluationOwner as string,
+    },
+  };
+}
+
+/**
+ * The declared held-out boundary must be the corpus held-out split, so a tuning
+ * comparison cannot execute held-out work under a narrower declaration. A corpus
+ * with no held-out cases defines no boundary and is not constrained.
+ * see docs/specs/tooling/skill-eval-measurement.md
+ */
+function heldOutBoundaryErrors(evaluation: AblationFile, cases: readonly RawCase[]): string[] {
+  const corpusHeldOut = [...new Set(cases.filter((c) => c.split === "heldout").map((c) => c.id))].sort();
+  if (corpusHeldOut.length === 0) return [];
+  const declared = [...new Set(evaluation.ablation.heldOutCaseIds)].sort();
+  const missing = corpusHeldOut.filter((id) => !declared.includes(id));
+  const extra = declared.filter((id) => !corpusHeldOut.includes(id));
+  if (missing.length === 0 && extra.length === 0) return [];
+  return [
+    `config.evaluation.ablation.heldOutCaseIds must equal the corpus held-out split: missing ${missing.join(", ") || "none"}; not in the held-out split ${extra.join(", ") || "none"}. Declare exactly the cases stored with split "heldout" so a tuning comparison cannot execute held-out work.`,
+  ];
+}
+
+/**
+ * Validate one authored ablation document and its cohort coverage: at least
+ * one long-work task, one current hard-failure task, and one removal sentinel
+ * per removed check; held-out cases stay outside the cohort. `knownCaseIds`
+ * (the loaded corpus) refuses a cohort or held-out id that names no case.
+ */
+export function validateAblationFile(
+  raw: unknown,
+  opts?: { knownCaseIds?: ReadonlySet<string> },
+): { file?: AblationFile; errors: string[] } {
+  const errors: string[] = [];
+  assertType(raw, "object", "ablation file", errors);
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { errors };
+  const doc = raw as Record<string, unknown>;
+
+  if (doc.schemaVersion !== ABLATION_SCHEMA_VERSION) {
+    errors.push(`ablation file schemaVersion must be ${ABLATION_SCHEMA_VERSION}, got ${JSON.stringify(doc.schemaVersion ?? null)}`);
+  }
+
+  const { profile, errors: profileErrors } = validateEvaluationProfile(doc.profile);
+  const { ablation, errors: ablationErrors } = validateAblationSpec(doc.ablation);
+  errors.push(...profileErrors, ...ablationErrors);
+
+  const cohort: CohortTask[] = [];
+  if (!Array.isArray(doc.cohort) || doc.cohort.length === 0) {
+    errors.push(
+      "cohort must be a non-empty array of cohort tasks: at least one long-work task, one hard-failure task, and one removal-sentinel per removed check",
+    );
+  } else {
+    const seenCases = new Set<string>();
+    const seenKinds = new Set<string>();
+    const sentinelChecks = new Set<string>();
+    doc.cohort.forEach((entry, index) => {
+      const label = `cohort[${index}]`;
+      assertType(entry, "object", label, errors);
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) return;
+      const task = entry as Record<string, unknown>;
+      if (typeof task.caseId !== "string" || !CASE_ID_RE.test(task.caseId)) {
+        errors.push(`${label}.caseId must be a lowercase kebab-case case id`);
+      } else if (seenCases.has(task.caseId)) {
+        errors.push(`${label}.caseId duplicate: ${task.caseId} appears more than once in the cohort`);
+      } else if (opts?.knownCaseIds && !opts.knownCaseIds.has(task.caseId)) {
+        errors.push(`${label}.caseId ${task.caseId} is not a case in the loaded corpus`);
+      } else {
+        seenCases.add(task.caseId);
+      }
+      if (!(COHORT_KINDS as readonly string[]).includes(task.kind as string)) {
+        errors.push(`${label}.kind unknown: ${JSON.stringify(task.kind ?? null)} (expected one of ${COHORT_KINDS.join("|")})`);
+        return;
+      }
+      const kind = task.kind as CohortKind;
+      seenKinds.add(kind);
+      if (kind === "removal-sentinel") {
+        if (!nonEmptyString(task.removedCheck)) {
+          errors.push(`${label} is a removal-sentinel and must name in removedCheck the check it fails without`);
+        } else {
+          sentinelChecks.add(task.removedCheck);
+        }
+      } else if (task.removedCheck !== undefined) {
+        errors.push(`${label}.removedCheck applies only to a removal-sentinel task`);
+      }
+      if (typeof task.caseId === "string") {
+        cohort.push({
+          caseId: task.caseId,
+          kind,
+          ...(task.removedCheck !== undefined ? { removedCheck: task.removedCheck as string } : {}),
+        });
+      }
+    });
+
+    for (const kind of ["long-work", "hard-failure"] as const) {
+      if (!seenKinds.has(kind)) {
+        errors.push(`cohort must include at least one ${kind} task (long work and the current hard failures are both required)`);
+      }
+    }
+
+    if (ablation) {
+      for (const check of ablation.removedChecks) {
+        if (!sentinelChecks.has(check)) {
+          errors.push(
+            `removed check ${JSON.stringify(check)} has no removal-sentinel cohort task; add a case that fails when the check is absent before testing its removal`,
+          );
+        }
+      }
+      for (const check of sentinelChecks) {
+        if (!ablation.removedChecks.includes(check)) {
+          errors.push(`cohort names a removal-sentinel for check ${JSON.stringify(check)} that ablation.removedChecks does not list`);
+        }
+      }
+      for (const id of ablation.heldOutCaseIds) {
+        if (seenCases.has(id)) {
+          errors.push(`held-out case ${id} also appears in the cohort; held-out tasks stay outside tuning`);
+        }
+        if (opts?.knownCaseIds && !opts.knownCaseIds.has(id)) {
+          errors.push(`held-out case ${id} is not a case in the loaded corpus`);
+        }
+      }
+    }
+  }
+
+  if (errors.length > 0 || !profile || !ablation) return { errors };
+  return { file: { schemaVersion: ABLATION_SCHEMA_VERSION, profile, ablation, cohort }, errors: [] };
+}
+
 // ---------------------------------------------------------------------------
 // Fixture hashing (computed from definitions — no filesystem needed)
 // ---------------------------------------------------------------------------
@@ -1048,6 +1482,7 @@ export async function validateResolvedManifest(
     repeats: manifest.repeats as 1 | 3,
     interleaveSeed: manifest.interleaveSeed,
     usageBasis: manifest.usageBasis,
+    evaluation: manifest.evaluation,
   });
   if (manifest.configHash !== recomputedConfigHash) {
     errors.push("manifest.configHash does not match the resolved config fields");
@@ -1437,7 +1872,17 @@ export async function prepareManifest(args: PrepareArgs): Promise<PrepareResult>
   }
   const { cases, errors: caseErrors } = validateCases(casesRaw, { globalSandbox: config?.sandbox });
 
-  const earlyErrors = configErrors.concat(caseErrors);
+  // An authored ablation document names cases from the loaded corpus; the
+  // structural validation above ran before the corpus was available.
+  // see scripts/skill-eval/README.md
+  const evaluationErrors =
+    config?.evaluation !== undefined && cases !== undefined
+      ? validateAblationFile(config.evaluation, { knownCaseIds: new Set(cases.map((c) => c.id)) }).errors.concat(
+          heldOutBoundaryErrors(config.evaluation, cases),
+        )
+      : [];
+
+  const earlyErrors = configErrors.concat(caseErrors, evaluationErrors);
   if (earlyErrors.length > 0 || !config || !cases) return fail(earlyErrors);
 
  // -- Phase B: resolve trees + build manifest (no writes) -----------------
@@ -1517,6 +1962,7 @@ export async function prepareManifest(args: PrepareArgs): Promise<PrepareResult>
     interleaveSeed: config.interleaveSeed,
     usageBasis: config.usageBasis,
     toolSchemaBytes: measureToolSchemaBytes(measurementSource),
+    ...(config.evaluation !== undefined ? { evaluation: config.evaluation } : {}),
     heldoutDigest: sha256Hex(
       canonicalJson(
         preparedCases

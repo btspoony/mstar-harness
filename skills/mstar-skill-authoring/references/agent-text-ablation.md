@@ -63,6 +63,7 @@ A gap is reported for a later change; an authoring round does not patch runtime 
 - Grading is blind against a rubric registered before the first run.
 
 `scripts/skill-eval` is a maintenance-only harness whose `ablations.json` records `evidencePolicy.armMaterializationLimitation`: the runner does not materialize closure content, arm divergence is provenance-only, and model-visible inputs were identical, so a behavioral effect is not causally established. Until arms materialize, a paired run returns `insufficient evidence` rather than a verdict. A passing static check is correctness, and correctness is never reported as efficacy.
+A declared comparison precedes any deletion: the authored document names the profile, the one finding, the source failure, the baseline, completion criteria, rollback, held-out boundary and re-evaluation owner; `scripts/skill-eval/README.md` documents prepare/run/report/compare, and adoption/rollback plus the model/host re-evaluation trigger are owned by `docs/adr/proposed/testing/2026-12-10-model-calibrated-harness-maintenance.md`.
 
 ## Scorecard
 

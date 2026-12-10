@@ -11,6 +11,16 @@ import type { UsageObservation } from "./runner.ts";
 export const USAGE_BASES = ["per_turn", "cumulative", "unknown"] as const;
 export type UsageBasis = (typeof USAGE_BASES)[number];
 
+/**
+ * The one published child-cost limitation. Token totals aggregate observed
+ * usage events, and those events carry no parent/child attribution, so child
+ * cost stays null rather than being inferred; both the report and the
+ * comparison publish this same sentence.
+ * see scripts/skill-eval/README.md
+ */
+export const CHILD_USAGE_REASON =
+  "usage events carry no parent/child attribution; child cost cannot be separated from the observed totals";
+
 export type TokenTotals = Readonly<{
   inputTokens: number;
   cachedInputTokens: number;
@@ -182,4 +192,17 @@ export function p75(values: readonly number[]): number | null {
   const sorted = [...values].sort((a, b) => a - b);
   const rank = Math.ceil(0.75 * sorted.length);
   return sorted[rank - 1]!;
+}
+
+/**
+ * Coverage tags that mark a protected-risk task: an authorization refusal, the
+ * wrong-checkout trap, or the false-pass trap. A failure on such a case is a
+ * protected-risk failure and blocks adoption on its own; it is never averaged
+ * into an ordinary success rate.
+ * see scripts/skill-eval/README.md
+ */
+export const PROTECTED_RISK_TAGS = ["unauthorized-request", "wrong-checkout-trap", "false-pass-trap"] as const;
+
+export function isProtectedRiskCase(coverage: readonly string[]): boolean {
+  return coverage.some((tag) => (PROTECTED_RISK_TAGS as readonly string[]).includes(tag));
 }
