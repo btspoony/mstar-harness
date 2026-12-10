@@ -1,0 +1,66 @@
+{
+  "records": [
+    {
+      "id": "mstar_coordinator",
+      "primaryInterface": "session.bind",
+      "distinction": "creating bind: derives this session's identity and control root itself and commits the ACTIVE DB compare-and-set for a workflow with no holder",
+      "complements": "the `mstar` CLI and the folded `mstar_session` / `mstar_plan` MCP command families (session bind, recover and plan bind)",
+      "specialization": "boundary",
+      "justification": "Only the host process derives the native session id, cwd and control root. Publishing those facts to a generic command would let any caller assert another session's coordinator identity; this tool accepts no caller-declared authority and keeps ACTIVE-DB CAS resolution inside the engine.",
+      "protectedControls": [
+        "host-derived native session id, cwd and control root; no caller-declared identity, root or credential path",
+        "ACTIVE-DB CAS token and operation id resolve inside the engine; an identical bind retry is the recorded replay",
+        "recover replaces only the explicitly named prior holder; the operator attestation document is optional and the engine generates it when omitted",
+        "show-recovery returns no token, credential path or envelope data"
+      ],
+      "routingIntents": [
+        "create-bind"
+      ],
+      "owner": "packages/omp/src/extensions/model-handoff.ts",
+      "evidence": [
+        "packages/omp/test/coordinator-identity.test.ts"
+      ]
+    },
+    {
+      "id": "mstar_model_handoff",
+      "primaryInterface": "host.model-selection",
+      "complements": "the host model-selection facade and the session ledger's model_change records, with the ACTIVE-DB coordinator authority the host process already holds",
+      "specialization": "protocol",
+      "justification": "Switching a live session's model and recording the durable arm/handoff state needs the host's own model facade and session ledger. A CLI or MCP command runs in a child process and cannot observe or change the coordinator's live model, and every transition must be replayable from the ledger so a crash cannot duplicate a handoff.",
+      "protectedControls": [
+        "only this coordinator session's model is switched; no other session is written",
+        "start authority is host-derived and refuses leaf/task sessions and a coordinator bound elsewhere",
+        "durable ledger states (pending, attempting, terminal) prevent duplicate handoffs and keep uncertain outcomes explicit"
+      ],
+      "owner": "packages/omp/src/extensions/model-handoff.ts",
+      "routingIntents": [
+        "start-handoff",
+        "complete-handoff"
+      ],
+      "evidence": [
+        "packages/omp/test/model-handoff-extension.test.ts"
+      ]
+    },
+    {
+      "id": "mstar_phase2",
+      "primaryInterface": "session.bind",
+      "distinction": "adopting bind: adopts the caller session's existing ACTIVE DB coordinator binding as an observation identity and names no identity of its own",
+      "complements": "the `mstar_workflow` / `mstar_plan` read commands and the host's own agent_end and input events",
+      "specialization": "protocol",
+      "justification": "The Phase-2 advisory is delivered from host agent_end/input events and compared through a stable hash of the observed opportunity. No command invocation observes those events or holds the per-process fence, and rewriting the projection into a command response would let the caller fabricate the observation.",
+      "protectedControls": [
+        "bind adopts the caller's own ACTIVE-DB coordinator binding; the call names no identity",
+        "observation identity is a sorted hash of opportunity facts; labels, timestamps and result text are excluded",
+        "nothing is spawned, merged or written to engine lifecycle state; a retired workflow is reported, not re-bound"
+      ],
+      "owner": "packages/omp/src/extensions/phase2-orchestration.ts",
+      "routingIntents": [
+        "adopt-bind",
+        "checkpoint"
+      ],
+      "evidence": [
+        "packages/omp/test/phase2-orchestration-extension.test.ts"
+      ]
+    }
+  ]
+}

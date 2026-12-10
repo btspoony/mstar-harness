@@ -103,6 +103,7 @@ describe("phase2 extension ACTIVE authority", () => {
     const { fixture, session } = await activeFixture();
     const host = phase2Host(fixture.root);
     expect(host.description).toContain("ACTIVE DB coordinator binding");
+    expect(host.description).toContain("already holds this workflow's ACTIVE DB coordinator binding");
     expect(host.description).not.toMatch(/pre-activation|envelope/i);
 
     const bound = await host.call({ operation: "bind", workflowId: WORKFLOW_ID });
@@ -124,6 +125,16 @@ describe("phase2 extension ACTIVE authority", () => {
     expect(result.isError).toBe(true);
     expect(result.details.mstarPhase2?.code).toBe("phase2.not-bound");
     expect(host.entries).toEqual([]);
+  });
+
+  test("re-binding the same observation is an applied:false receipt and writes no second record", async () => {
+    const { fixture } = await activeFixture();
+    const host = phase2Host(fixture.root);
+    await host.call({ operation: "bind", workflowId: WORKFLOW_ID });
+    const again = await host.call({ operation: "bind", workflowId: WORKFLOW_ID });
+    expect(again.isError).not.toBe(true);
+    expect(again.details.mstarPhase2).toMatchObject({ code: "already-bound", applied: false, workflowId: WORKFLOW_ID });
+    expect(host.entries.filter((entry) => entry.type === "custom" && entry.customType === PHASE2_CUSTOM_TYPE)).toHaveLength(1);
   });
 
   test("foreign coordinators cannot bind the ACTIVE observation", async () => {
