@@ -1953,6 +1953,37 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expect(await workflowFootprint(fixture.context)).toEqual(before);
   });
 
+  test("an iteration close rejects a same-tree fork reachable only through a side branch", async () => {
+    const fixture = await workflowFixture("iteration-fork-side-parent", [], "iteration");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    writeText(join(fixture.integrationPath, "layer.txt"), "the landed layer\n");
+    runGit(["add", "-A"], fixture.integrationPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    const sideTip = headOf(fixture.integrationPath);
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the target
+    // lands it through a merge, so it is reachable but never on the first-parent line.
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "merge the side layer", sideTip], fixture.repoRoot);
+    writeText(join(fixture.repoRoot, "target.txt"), "target work\n");
+    runGit(["add", "-A"], fixture.repoRoot);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "target moves on"], fixture.repoRoot);
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the delivery
+    // forks at that side commit and records a same-tree predecessor.
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "accepted predecessor"], fixture.integrationPath);
+    publishDeliveryRef(fixture);
+    seedDeliveryHeadRef(fixture);
+    const firstParent = execFileSync("git", ["rev-list", "--first-parent", "main"], { cwd: fixture.repoRoot, encoding: "utf8" }).trim().split("\n");
+    expect(firstParent).not.toContain(sideTip);
+    expect(gitStatus(["merge-base", "--is-ancestor", sideTip, "main"], fixture.repoRoot)).toBe(0);
+
+    const before = await workflowFootprint(fixture.context);
+    const refused = await refusalOf(() =>
+      workflowMutation(fixture, "op-iteration-fork-side-close", { kind: "lifecycle", status: "completed", reason: "done" }),
+    );
+    expect(refused.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
+    expect(JSON.stringify(refused.details)).toContain("no non-merge commit on main's first-parent line after the fork carries the same tree");
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+  });
+
   test("an iteration close refuses a target commit with a different tree", async () => {
     const fixture = await workflowFixture("iteration-squash-mismatch", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");

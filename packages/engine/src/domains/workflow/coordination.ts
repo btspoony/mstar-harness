@@ -1195,7 +1195,12 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
     // carrying the tip's tree is the already-landed snapshot and must count too.
     const forkParents = gitRead(checkout, ["rev-list", "--parents", "-n", "1", fork])?.trim().split(/\s+/);
     const forkTree = gitRead(checkout, ["rev-parse", `${fork}^{tree}`]);
-    const forkCarries = forkParents !== undefined && forkParents.length <= 2 && forkTree === tipTree;
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the fork
+    // must be ON the target's first-parent line; reachability through a merged side branch is
+    // not a landing. An unreadable chain fails closed.
+    const firstParentChain = gitRead(checkout, ["rev-list", "--first-parent", target]);
+    const forkOnFirstParent = firstParentChain?.split("\n").includes(fork) ?? false;
+    const forkCarries = forkParents !== undefined && forkParents.length <= 2 && forkTree === tipTree && forkOnFirstParent;
     const carried = forkCarries || candidates.split("\n").some((line) => line.split(" ")[1] === tipTree);
     if (carried && acceptedLanded()) return [];
     if (carried) {
