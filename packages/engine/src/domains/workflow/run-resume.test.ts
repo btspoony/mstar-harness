@@ -28,6 +28,7 @@ import {
   type ResumeCheckpoint,
   type ResumeCheckpointRead,
 } from "./run-resume.js";
+import { createRunResourceContext } from "./run-outcome.js";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -496,6 +497,28 @@ describe("resetResumeCheckpoint", () => {
       expect((error as ResumeRefusal).code).toBe("resume.ambiguous-operation");
     }
     expect(resumeRun(scope(f))).toMatchObject({ status: "blocked", code: "resume.ambiguous-operation" });
+  });
+});
+
+// The measurement fixture: a capped unit is a premature stop, and a resume reports the elapsed
+// time from the origin the checkpoint inherited instead of restarting the clock.
+// see skills/mstar-harness-core/references/execution-contract.md § Verification boundaries
+describe("measurement fixture \u2014 inherited origin across a resume", () => {
+  test("a resumed run measures elapsed from the checkpoint's origin and skips only the verified unit", () => {
+    const f = fixture();
+    progress(f.sddDir, "Task 1: complete (aaaaaaa..bbbbbbb, review clean, review: task-1-review.md)");
+    review(f.sddDir, 1);
+    settleStarted(f, recordResumeBoundary({ ...scope(f), run: RUN, phase: "started" }), "capped");
+    const read = readResumeCheckpoint(f.sddDir);
+    if (read.status !== "ok") throw new Error(`expected a recorded checkpoint, received ${read.status}`);
+    expect([read.checkpoint.runId, read.checkpoint.startedAt]).toEqual([RUN.runId, RUN.startedAt]);
+    const context = createRunResourceContext({
+      runId: RUN.runId,
+      startedAt: RUN.startedAt,
+      now: Date.parse("2026-12-10T10:30:00.000Z"),
+    });
+    expect(context.elapsedMs).toBe(30 * 60_000);
+    expect(resumeRun(scope(f))).toMatchObject({ status: "resume", skip: [1], next: 2, unfinished: [2, 3] });
   });
 });
 

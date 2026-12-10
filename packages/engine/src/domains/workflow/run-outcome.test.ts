@@ -205,3 +205,46 @@ describe("classifyRunOutcome", () => {
     });
   });
 });
+
+// The measurement fixture: every case drives the module with an injected clock, so a cap is
+// reproduced by arithmetic rather than elapsed real time.
+// see skills/mstar-harness-core/references/execution-contract.md § Verification boundaries
+describe("measurement fixture \u2014 cap boundary and unmeasured host", () => {
+  const STARTED_AT = "2026-12-10T10:00:00.000Z";
+  const ORIGIN = Date.parse(STARTED_AT);
+  const CAP_MS = 10 * 60_000;
+
+  function cappedContext(elapsedMs: number, remaining: number) {
+    return createRunResourceContext({
+      runId: "run-measured",
+      startedAt: STARTED_AT,
+      now: ORIGIN + elapsedMs,
+      capacity: {
+        supported: true,
+        limitId: "review-seat-expansion",
+        remaining,
+        unit: "milliseconds",
+        measurementSource: "the seat's wall clock from the shared run origin",
+      },
+    });
+  }
+
+  test("an injected clock reaches the cap exactly, then one millisecond past it", () => {
+    expect(cappedContext(CAP_MS, 0)).toMatchObject({ elapsedMs: CAP_MS, capacity: { supported: true, remaining: 0 } });
+    expect(cappedContext(CAP_MS + 1, -1)).toMatchObject({ elapsedMs: CAP_MS + 1, capacity: { supported: true, remaining: -1 } });
+  });
+
+  test("the same elapsed time is capped, timed out or simply completed by the observed fact alone", () => {
+    expect(cappedContext(CAP_MS, 0).elapsedMs).toBe(CAP_MS);
+    expect(classifyRunOutcome([{ kind: "cap", limitId: "review-seat-expansion", observed: "10 minutes on the shared origin" }]).status).toBe("capped");
+    expect(classifyRunOutcome([{ kind: "timeout", observed: "the supervisor's wall clock ended the child" }]).status).toBe("timed_out");
+    expect(classifyRunOutcome([{ kind: "completed" }]).status).toBe("completed");
+  });
+
+  test("a host that measures nothing discloses it and still cannot report a pass", () => {
+    const context = createRunResourceContext({ runId: "run-unmeasured", startedAt: STARTED_AT, now: ORIGIN + CAP_MS });
+    expect(context.capacity).toEqual({ supported: false, reason: "this host exposes no remaining-capacity measurement for the run" });
+    expect(context.resume).toEqual({ supported: false, reason: "this host exposes no run resume handle" });
+    expect(isVerifiedPass(classifyRunOutcome([{ kind: "completed" }]))).toBe(false);
+  });
+});
