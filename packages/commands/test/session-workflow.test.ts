@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { mutateExecutionWorkflow } from "@mstar-harness/engine/application";
@@ -118,6 +118,53 @@ describe("session and workflow command families", () => {
     const context = testContext({ sessionId: RUN_CLAIMED });
     const result = await definition("session.run").execute({ workflow: RUN_WORKFLOW, role: "coordinator", argv: [process.execPath, "-e", "process.kill(process.pid, 'SIGTERM')"], harness }, context);
     expect(result).toMatchObject({ status: "error", exitCode: 143, code: "session.child-exit", details: { signal: "SIGTERM" } });
+  });
+
+  test("session.run establishes the lead's run origin and reuses an inherited one", async () => {
+    const { harness } = await runFixture("origin", { bind: RUN_CLAIMED });
+    const context = testContext({ sessionId: RUN_CLAIMED });
+    const record = path.join(context.cwd, "lead-run-origin.json");
+    const childScript = path.join(context.cwd, "lead-run-origin-child.mjs");
+    writeFileSync(childScript, `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(record)}, process.env.MSTAR_RUN_ORIGIN ?? "none");\n`);
+    const launch = () => definition("session.run").execute({ workflow: RUN_WORKFLOW, role: "coordinator", argv: [process.execPath, childScript], harness }, context);
+    const originOf = (result: { status: string }) => {
+      expect(result.status).toBe("ok");
+      const raw = readFileSync(record, "utf8");
+      expect(raw).not.toBe("none");
+      return JSON.parse(raw) as { runId: string; startedAt: string };
+    };
+    const prior = process.env.MSTAR_RUN_ORIGIN;
+    try {
+      delete process.env.MSTAR_RUN_ORIGIN;
+      const minted = originOf(await launch());
+      expect(minted.runId).toBeTruthy();
+      expect(Number.isNaN(Date.parse(minted.startedAt))).toBe(false);
+      process.env.MSTAR_RUN_ORIGIN = JSON.stringify(minted);
+      expect(originOf(await launch())).toEqual(minted);
+    } finally {
+      if (prior === undefined) delete process.env.MSTAR_RUN_ORIGIN;
+      else process.env.MSTAR_RUN_ORIGIN = prior;
+    }
+  });
+
+  test("session.run refuses an invalid inherited origin with a named cause and its recovery", async () => {
+    const { harness } = await runFixture("origin-invalid", { bind: RUN_CLAIMED });
+    const context = testContext({ sessionId: RUN_CLAIMED });
+    const prior = process.env.MSTAR_RUN_ORIGIN;
+    process.env.MSTAR_RUN_ORIGIN = "{ not json";
+    try {
+      const result = await definition("session.run").execute(
+        { workflow: RUN_WORKFLOW, role: "coordinator", argv: [process.execPath, "-e", "process.exit(0)"], harness },
+        context,
+      );
+      // see packages/engine/src/domains/workflow/run-outcome.ts (readRunOrigin) - the documented managed-lead recovery must not itself fail with an uncoded throw.
+      expect(result).toMatchObject({ status: "refused", code: "session.run.run-origin-invalid", exitCode: 1 });
+      expect(result.message).toContain("MSTAR_RUN_ORIGIN");
+      expect(result.details?.recovery).toContain("MSTAR_RUN_ORIGIN");
+    } finally {
+      if (prior === undefined) delete process.env.MSTAR_RUN_ORIGIN;
+      else process.env.MSTAR_RUN_ORIGIN = prior;
+    }
   });
 
   test("a refused recovery states the stop and operator-authorization gate it cannot produce", async () => {

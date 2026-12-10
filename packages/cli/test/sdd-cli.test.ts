@@ -30,6 +30,15 @@ import { expectUsageDiagnostic } from "./support/cli-assertions";
 /** Built entry when the suite runs against a built CLI (CI); else the source entry. */
 const CLI_ENTRY = process.env.MSTAR_CLI_ENTRY ?? SRC_ENTRY;
 
+/** The origin a lead publishes before launching children.
+ * see packages/commands/src/families/process.ts (sdd.exec) */
+const LEAD_RUN_ORIGIN = { runId: "run-sdd-cli-lead", startedAt: "2026-12-10T00:00:00.000Z" };
+/** Positive cases publish the lead's origin; the missing-origin case calls
+ * `runCli` directly.
+ * see packages/commands/src/families/process.ts (inheritedRunOrigin) */
+const runExec = (args: string[], opts: { cwd?: string; env?: Record<string, string | undefined> } = {}) =>
+  runCli(args, { ...opts, env: { MSTAR_RUN_ORIGIN: JSON.stringify(LEAD_RUN_ORIGIN), ...opts.env } });
+
 /** Sample plan mirroring the engine fixture: fenced fake headings + real ones.
  * A `plan_id` front matter fence is required — a brief without one is refused.
  * see docs/knowledge/conventions/plan-frontmatter-declarations.md
@@ -70,6 +79,7 @@ function envelopeOf(result: RunResult): {
   exitCode: number;
   message?: string;
   data?: Record<string, unknown>;
+  details?: Record<string, unknown>;
 } {
   const value = JSON.parse(result.stdout) as {
     status: string;
@@ -77,6 +87,7 @@ function envelopeOf(result: RunResult): {
     exitCode: number;
     message?: string;
     data?: Record<string, unknown>;
+    details?: Record<string, unknown>;
   };
   expect(value.exitCode).toBe(result.exitCode);
   return value;
@@ -586,7 +597,7 @@ describe("mstar sdd check-context — gate one action seam (spec A3)", () => {
 
 describe("mstar sdd exec — bound argv launcher (spec A3)", () => {
   test("help advertises --context and the literal argv placement after --", () => {
-    const result = runCli(["sdd", "exec", "--help"]);
+    const result = runExec(["sdd", "exec", "--help"]);
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain("--context");
     expect(result.stdout).toContain("--");
@@ -598,7 +609,7 @@ describe("mstar sdd exec — bound argv launcher (spec A3)", () => {
       const f = await executionFixture(root);
       const writer = childWriterFixture(root);
       const record = join(root, "record.json");
-      const result = runCli(
+      const result = runExec(
         ["sdd", "exec", "--context", f.ctxFile, "--", process.execPath, writer, record, "a b", "$(touch pwn.txt)", "`touch pwn.txt`", "*"],
         { cwd: f.control },
       );
@@ -613,6 +624,171 @@ describe("mstar sdd exec — bound argv launcher (spec A3)", () => {
     }
   });
 
+  test("parent and child derive elapsed time from ONE run origin; completion is not a verified pass", async () => {
+    const root = tmpRoot("mstar-sdd-exec-run-origin-");
+    try {
+      const f = await executionFixture(root);
+      // see packages/engine/src/domains/workflow/run-outcome.ts (readRunOrigin) — the child imports the real accessor, so this proves a consumer of the published origin, not a second origin minted for the test.
+      const accessor = resolve(import.meta.dir, "../../engine/src/domains/workflow/run-outcome.ts");
+      const childScript = join(root, "run-origin-child.mjs");
+      const record = join(root, "run-origin.json");
+      writeFileSync(
+        childScript,
+        `import { createRunResourceContext, readRunOrigin } from ${JSON.stringify(accessor)};\n` +
+          "import { writeFileSync } from 'node:fs';\n" +
+          "const context = createRunResourceContext({ ...readRunOrigin(process.env), now: Date.now() });\n" +
+          `writeFileSync(${JSON.stringify(record)}, JSON.stringify(context));\n`,
+      );
+      const result = runExec(["sdd", "exec", "--context", f.ctxFile, "--", process.execPath, childScript], { cwd: f.control });
+      expect(result.exitCode).toBe(0);
+      const run = envelopeOf(result).data?.run as { context: { runId: string; startedAt: string }; outcome: { status: string } };
+      const child = JSON.parse(readFileSync(record, "utf8")) as { runId: string; startedAt: string; elapsedMs: number };
+      expect([child.runId, child.startedAt]).toEqual([run.context.runId, run.context.startedAt]);
+      expect(child.elapsedMs).toBeGreaterThanOrEqual(0);
+      expect(run.outcome.status).toBe("completed");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("an inherited run origin is reused, and the supervisor's unsupported stop facts are disclosed", async () => {
+    const root = tmpRoot("mstar-sdd-exec-inherited-origin-");
+    try {
+      const f = await executionFixture(root);
+      const accessor = resolve(import.meta.dir, "../../engine/src/domains/workflow/run-outcome.ts");
+      const record = join(root, "inherited-run-origin.json");
+      const childScript = join(root, "inherited-run-origin-child.mjs");
+      writeFileSync(
+        childScript,
+        `import { readRunOrigin } from ${JSON.stringify(accessor)};\n` +
+          "import { writeFileSync } from 'node:fs';\n" +
+          `writeFileSync(${JSON.stringify(record)}, JSON.stringify(readRunOrigin(process.env)));\n`,
+      );
+      const inherited = { runId: "run-lead-7", startedAt: "2026-12-10T00:00:00.000Z" };
+      const result = runExec(["sdd", "exec", "--context", f.ctxFile, "--", process.execPath, childScript], {
+        cwd: f.control,
+        env: { MSTAR_RUN_ORIGIN: JSON.stringify(inherited) },
+      });
+      expect(result.exitCode).toBe(0);
+      expect(JSON.parse(readFileSync(record, "utf8"))).toEqual(inherited);
+      expect(envelopeOf(result).data).toMatchObject({
+        run: {
+          context: inherited,
+          outcome: { status: "completed" },
+          supervision: { supported: false, reason: expect.stringContaining("no cap or wall-clock timeout") },
+        },
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a nested sdd exec launch derives from the same origin as its launcher", async () => {
+    const root = tmpRoot("mstar-sdd-exec-nested-origin-");
+    try {
+      const f = await executionFixture(root);
+      const record = join(root, "nested-run-origin.json");
+      const childScript = join(root, "nested-run-origin-child.mjs");
+      writeFileSync(
+        childScript,
+        "import { execFileSync } from 'node:child_process';\n" +
+          "import { writeFileSync } from 'node:fs';\n" +
+          `const nested = execFileSync(process.execPath, ["run", ${JSON.stringify(CLI_ENTRY)}, "sdd", "exec", "--context", ${JSON.stringify(f.ctxFile)}, "--", process.execPath, "-e", "process.exit(0)"], { cwd: ${JSON.stringify(f.control)}, env: process.env, encoding: "utf8" });\n` +
+          `writeFileSync(${JSON.stringify(record)}, JSON.stringify({ own: JSON.parse(process.env.MSTAR_RUN_ORIGIN), nested: JSON.parse(nested).data.run.context }));\n`,
+      );
+      const result = runExec(["sdd", "exec", "--context", f.ctxFile, "--", process.execPath, childScript], { cwd: f.control });
+      expect(result.exitCode).toBe(0);
+      const nested = JSON.parse(readFileSync(record, "utf8")) as { own: { runId: string; startedAt: string }; nested: { runId: string; startedAt: string } };
+      expect(nested.nested).toMatchObject(nested.own);
+      expect(envelopeOf(result).data).toMatchObject({ run: { context: nested.own } });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a launch with no inherited origin refuses before the child starts and names its recovery", async () => {
+    const root = tmpRoot("mstar-sdd-exec-missing-origin-");
+    try {
+      const f = await executionFixture(root);
+      const writer = childWriterFixture(root);
+      const probe = join(f.feature, "probe-missing-origin.json");
+      const refused = runCli(["sdd", "exec", "--context", f.ctxFile, "--", process.execPath, writer, probe], { cwd: f.control });
+      expect(refused.exitCode).toBe(1);
+      const envelope = envelopeOf(refused);
+      expect(envelope).toMatchObject({ status: "refused", code: "sdd.exec.run-origin-missing", exitCode: 1 });
+      expect(envelope.message).toContain("MSTAR_RUN_ORIGIN");
+      expect(envelope.message).toContain("no operation can add the origin to an already-running lead");
+      // see packages/commands/src/families/process.ts (failure) - the recovery states the true boundary and both executable routes.
+      expect(envelope.details?.recovery).toContain("No operation can add an origin to an already-running lead");
+      expect(envelope.details?.recovery).toContain("mstar session run");
+      expect(envelope.details?.recovery).toContain("mstar run origin");
+      expect(envelope.details?.recovery).toContain("restart the standalone launcher");
+      expect(existsSync(probe)).toBe(false);
+
+      // see packages/commands/src/families/process.ts (inheritedRunOrigin) — the named recovery republishes the lead's origin.
+      const recovered = runExec(["sdd", "exec", "--context", f.ctxFile, "--", process.execPath, writer, probe], { cwd: f.control });
+      expect(recovered.exitCode).toBe(0);
+      expect(existsSync(probe)).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a corrupted inherited origin refuses and the same standalone new-run route recovers", async () => {
+    const root = tmpRoot("mstar-sdd-exec-invalid-origin-");
+    try {
+      const f = await executionFixture(root);
+      const writer = childWriterFixture(root);
+      const probe = join(f.feature, "probe-invalid-origin.json");
+      const refused = runCli(["sdd", "exec", "--context", f.ctxFile, "--", process.execPath, writer, probe], {
+        cwd: f.control,
+        env: { MSTAR_RUN_ORIGIN: "{ not json" },
+      });
+      expect(refused.exitCode).toBe(1);
+      const envelope = envelopeOf(refused);
+      expect(envelope).toMatchObject({ status: "refused", code: "sdd.exec.run-origin-invalid", exitCode: 1 });
+      // see packages/commands/src/families/process.ts (failure) — both the standalone new-run route and the managed restart are named, with the elapsed-time loss stated.
+      const recovery = envelope.details?.recovery;
+      expect(recovery).toContain("mstar run origin --shell");
+      expect(recovery).toContain("restart the standalone launcher");
+      expect(recovery).toContain("new run");
+      expect(recovery).toContain("elapsed time");
+      expect(recovery).toContain("mstar session run");
+      expect(existsSync(probe)).toBe(false);
+
+      const line = runCli(["run", "origin", "--shell"]).stdout.trimEnd();
+      const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
+      const script = `${line}\n${quote(process.execPath)} run ${quote(CLI_ENTRY)} sdd exec --context ${quote(f.ctxFile)} -- ${quote(process.execPath)} ${quote(writer)} ${quote(probe)}`;
+      const recovered = JSON.parse(execFileSync("/bin/sh", ["-c", script], { cwd: f.control, env: cliEnv(), encoding: "utf8" })) as { status: string };
+      expect(recovered.status).toBe("ok");
+      expect(existsSync(probe)).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a child's own SIGTERM or SIGSEGV is an interrupted run, never a timeout", async () => {
+    const root = tmpRoot("mstar-sdd-exec-signal-");
+    try {
+      const f = await executionFixture(root);
+      for (const [signal, exitCode] of [["SIGTERM", 128 + 15], ["SIGSEGV", 128 + 11]] as const) {
+        const result = runExec(["sdd", "exec", "--context", f.ctxFile, "--", process.execPath, "-e", `process.kill(process.pid, "${signal}")`], { cwd: f.control });
+        expect(result.exitCode).toBe(exitCode);
+        const envelope = JSON.parse(result.stdout) as { status: string; details?: Record<string, unknown> };
+        expect(envelope.status).toBe("error");
+        expect(envelope.details).toMatchObject({
+          signal,
+          run: {
+            outcome: { status: "interrupted", limits: [] },
+            supervision: { supported: false },
+          },
+        });
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("context failure exits 1 and launches no child", async () => {
     const root = tmpRoot("mstar-sdd-exec-gate-");
     try {
@@ -622,7 +798,7 @@ describe("mstar sdd exec — bound argv launcher (spec A3)", () => {
       // the probe (it would write the probe file as its first action).
       git(["checkout", "-q", "-b", "feature/detour"], f.feature);
       const probe = join(f.feature, "probe-should-not-exist.json");
-      const result = runCli(["sdd", "exec", "--context", f.ctxFile, "--", process.execPath, writer, probe], { cwd: f.control });
+      const result = runExec(["sdd", "exec", "--context", f.ctxFile, "--", process.execPath, writer, probe], { cwd: f.control });
       expect(result.exitCode).toBe(1);
       expect(envelopeOf(result)).toMatchObject({ status: "error", code: "sdd.exec.refused", exitCode: 1 });
       expect(existsSync(probe)).toBe(false);
@@ -635,9 +811,9 @@ describe("mstar sdd exec — bound argv launcher (spec A3)", () => {
     const root = tmpRoot("mstar-sdd-exec-exit-");
     try {
       const f = await executionFixture(root);
-      const exit7 = runCli(["sdd", "exec", "--context", f.ctxFile, "--", process.execPath, "-e", "process.exit(7)"], { cwd: f.control });
+      const exit7 = runExec(["sdd", "exec", "--context", f.ctxFile, "--", process.execPath, "-e", "process.exit(7)"], { cwd: f.control });
       expect(exit7.exitCode).toBe(7);
-      const notFound = runCli(["sdd", "exec", "--context", f.ctxFile, "--", "definitely-not-a-real-binary-xyz"], { cwd: f.control });
+      const notFound = runExec(["sdd", "exec", "--context", f.ctxFile, "--", "definitely-not-a-real-binary-xyz"], { cwd: f.control });
       expect(notFound.exitCode).toBe(127);
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -661,7 +837,7 @@ describe("mstar sdd exec — bound argv launcher (spec A3)", () => {
       );
       const proc = Bun.spawn(
         [process.execPath, "run", CLI_ENTRY, "sdd", "exec", "--context", f.ctxFile, "--", process.execPath, childScript],
-        { cwd: f.control, env: cliEnv(), stdin: "ignore", stdout: "ignore", stderr: "ignore" },
+        { cwd: f.control, env: cliEnv({ MSTAR_RUN_ORIGIN: JSON.stringify(LEAD_RUN_ORIGIN) }), stdin: "ignore", stdout: "ignore", stderr: "ignore" },
       );
       const deadline = Date.now() + 10_000;
       while (!existsSync(marker) && Date.now() < deadline) await Bun.sleep(50);
@@ -677,15 +853,15 @@ describe("mstar sdd exec — bound argv launcher (spec A3)", () => {
     const root = tmpRoot("mstar-sdd-exec-usage-");
     try {
       const f = await executionFixture(root);
-      const noContext = runCli(["sdd", "exec"], { cwd: root });
+      const noContext = runExec(["sdd", "exec"], { cwd: root });
       expect(noContext.exitCode).toBe(2);
       expectUsageDiagnostic(noContext, "argv");
 
-      const noArgv = runCli(["sdd", "exec", "--context", f.ctxFile], { cwd: f.control });
+      const noArgv = runExec(["sdd", "exec", "--context", f.ctxFile], { cwd: f.control });
       expect(noArgv.exitCode).toBe(2);
       expectUsageDiagnostic(noArgv, "argv");
 
-      const relativeCtx = runCli(["sdd", "exec", "--context", "ctx.json", "--", "true"], { cwd: f.control });
+      const relativeCtx = runExec(["sdd", "exec", "--context", "ctx.json", "--", "true"], { cwd: f.control });
       expect(relativeCtx.exitCode).toBe(2);
       expect(JSON.parse(relativeCtx.stdout)).toMatchObject({
         status: "usage",
@@ -696,6 +872,143 @@ describe("mstar sdd exec — bound argv launcher (spec A3)", () => {
           recovery: expect.any(String),
         },
       });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("mstar run origin — a new run's origin for a standalone launcher", () => {
+  test("prints a new origin as JSON with an executable export line, and every invocation is a new run", () => {
+    const first = runCli(["run", "origin"]);
+    expect(first.exitCode).toBe(0);
+    const envelope = envelopeOf(first);
+    expect(envelope).toMatchObject({ status: "ok", code: "run.origin.ok" });
+    const data = envelope.data as { origin: { runId: string; startedAt: string }; export: string };
+    expect(data.origin.runId.length).toBeGreaterThan(0);
+    expect(new Date(data.origin.startedAt).toISOString()).toBe(data.origin.startedAt);
+    const exported = /^export MSTAR_RUN_ORIGIN='(.*)'$/.exec(data.export)?.[1];
+    expect(exported).toBeDefined();
+    expect(JSON.parse(exported!)).toEqual(data.origin);
+
+    const second = runCli(["run", "origin"]);
+    const other = envelopeOf(second).data as { origin: { runId: string } };
+    expect(other.origin.runId).not.toBe(data.origin.runId);
+  });
+
+  test("--shell prints exactly one raw export line, and /bin/sh runs it as the launcher's origin", async () => {
+    const root = tmpRoot("mstar-run-origin-shell-");
+    try {
+      const f = await executionFixture(root);
+      const accessor = resolve(import.meta.dir, "../../engine/src/domains/workflow/run-outcome.ts");
+      const record = join(root, "shell-origin-child.json");
+      const originFile = join(root, "shell-origin.json");
+      const childScript = join(root, "shell-origin-child.mjs");
+      writeFileSync(
+        childScript,
+        `import { readRunOrigin } from ${JSON.stringify(accessor)};\n` +
+          "import { writeFileSync } from 'node:fs';\n" +
+          `writeFileSync(${JSON.stringify(record)}, JSON.stringify(readRunOrigin(process.env)));\n`,
+      );
+      const raw = runCli(["run", "origin", "--shell"]);
+      expect(raw.exitCode).toBe(0);
+      const line = raw.stdout.trimEnd();
+      expect(line.split("\n")).toHaveLength(1);
+      expect(line).toMatch(/^export MSTAR_RUN_ORIGIN='.*'$/);
+      const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
+      const script = `${line}\nprintf '%s' "$MSTAR_RUN_ORIGIN" > ${quote(originFile)}\n${quote(process.execPath)} run ${quote(CLI_ENTRY)} sdd exec --context ${quote(f.ctxFile)} -- ${quote(process.execPath)} ${quote(childScript)}`;
+      const launched = JSON.parse(execFileSync("/bin/sh", ["-c", script], { cwd: f.control, env: cliEnv(), encoding: "utf8" })) as {
+        status: string;
+        data: { run: { context: unknown } };
+      };
+      expect(launched.status).toBe("ok");
+      const origin = JSON.parse(readFileSync(originFile, "utf8")) as { runId: string; startedAt: string };
+      expect(origin.runId.length).toBeGreaterThan(0);
+      expect(new Date(origin.startedAt).toISOString()).toBe(origin.startedAt);
+      expect(JSON.parse(readFileSync(record, "utf8"))).toEqual(origin);
+      expect(launched.data.run.context).toMatchObject(origin);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("mstar sdd checkpoint/resume — resumable boundary state", () => {
+  test("a restarted shell settles the recorded attempt and resume returns its origin", async () => {
+    const root = tmpRoot("mstar-sdd-resume-origin-");
+    try {
+      const f = await executionFixture(root);
+      const sddDir = realpathSync(f.sddDir);
+      const origin = { runId: "run-cli-lead", startedAt: "2026-12-10T00:00:00.000Z" };
+      const started = runExec(["sdd", "checkpoint", "--context", f.ctxFile, "--phase", "started", "--task", "1", "--operation", "op-1"], {
+        cwd: f.control,
+        env: { MSTAR_RUN_ORIGIN: JSON.stringify(origin) },
+      });
+      expect(started.exitCode).toBe(0);
+      // see packages/cli/test/harness.ts (cliEnv) — a restarted shell inherits no origin unless the case re-pins it.
+      const settled = runCli(["sdd", "checkpoint", "--context", f.ctxFile, "--phase", "settled", "--task", "1", "--operation", "op-1", "--outcome", "capped"], { cwd: f.control });
+      expect(settled.exitCode).toBe(0);
+      expect(JSON.parse(readFileSync(join(sddDir, "resume-checkpoint.json"), "utf8"))).toMatchObject({
+        runId: origin.runId,
+        startedAt: origin.startedAt,
+        operation: { id: "op-1", task: 1, phase: "settled", outcome: "capped" },
+      });
+      const resumed = runCli(["sdd", "resume", "--context", f.ctxFile], { cwd: f.control });
+      expect(resumed.exitCode).toBe(0);
+      expect(envelopeOf(resumed).data).toMatchObject({ status: "resume", next: 1, origin });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("sdd exec records and settles a paired attempt, refuses a live one before spawning, and reports an unpaired launch unresumable", async () => {
+    const root = tmpRoot("mstar-sdd-exec-attempt-");
+    try {
+      const f = await executionFixture(root);
+      const sddDir = realpathSync(f.sddDir);
+      const checkpointFile = join(sddDir, "resume-checkpoint.json");
+      const writer = childWriterFixture(root);
+      const paired = join(f.feature, "probe-paired.json");
+      const first = runExec(["sdd", "exec", "--context", f.ctxFile, "--task", "1", "--operation", "op-cli-1", "--", process.execPath, writer, paired], { cwd: f.control });
+      expect(first.exitCode).toBe(0);
+      expect(envelopeOf(first).data?.run).toMatchObject({ context: { resume: { supported: true, handle: "op-cli-1" } } });
+      expect(JSON.parse(readFileSync(checkpointFile, "utf8"))).toMatchObject({
+        runId: LEAD_RUN_ORIGIN.runId,
+        operation: { id: "op-cli-1", task: 1, phase: "settled", outcome: "completed" },
+      });
+
+      // see skills/mstar-sdd/references/file-handoffs.md (Bound child launch) - a live attempt blocks the next launch before the child can start.
+      const live = JSON.parse(readFileSync(checkpointFile, "utf8")) as Record<string, unknown>;
+      writeFileSync(checkpointFile, JSON.stringify({ ...live, operation: { id: "op-live", task: 1, phase: "started" } }));
+      const probeLive = join(f.feature, "probe-live.json");
+      const refused = runExec(["sdd", "exec", "--context", f.ctxFile, "--task", "1", "--operation", "op-cli-2", "--", process.execPath, writer, probeLive], { cwd: f.control });
+      expect(refused.exitCode).toBe(1);
+      expect(envelopeOf(refused)).toMatchObject({ status: "refused", code: "resume.ambiguous-operation" });
+      expect(existsSync(probeLive)).toBe(false);
+
+      const unpaired = join(f.feature, "probe-unpaired.json");
+      const unpairedLaunch = runExec(["sdd", "exec", "--context", f.ctxFile, "--", process.execPath, writer, unpaired], { cwd: f.control });
+      expect(unpairedLaunch.exitCode).toBe(0);
+      expect(envelopeOf(unpairedLaunch).data?.run).toMatchObject({ context: { resume: { supported: false } } });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a run clock behind the shared origin keeps the child's own result", async () => {
+    const root = tmpRoot("mstar-sdd-exec-clock-");
+    try {
+      const f = await executionFixture(root);
+      const refused = runCli(
+        ["sdd", "exec", "--context", f.ctxFile, "--", process.execPath, "-e", "console.log('child-out'); process.exit(3)"],
+        { cwd: f.control, env: { MSTAR_RUN_ORIGIN: JSON.stringify({ runId: "run-future", startedAt: "2099-01-01T00:00:00.000Z" }) } },
+      );
+      expect(refused.exitCode).toBe(1);
+      const envelope = envelopeOf(refused);
+      expect(envelope).toMatchObject({ status: "refused", code: "sdd.exec.run-clock-invalid", exitCode: 1 });
+      // see packages/commands/src/families/process.ts (sdd.exec) - the child already ran, so its output and status survive the unmeasurable clock.
+      expect(envelope.details).toMatchObject({ stdout: expect.stringContaining("child-out"), exitCode: 3 });
+      expect(envelope.message).toContain("behind the shared run origin");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -861,7 +1174,7 @@ describe("mstar sdd bound surface with a nested feature worktree", () => {
       const f = await executionFixture(root, { nested: true });
       const writer = childWriterFixture(root);
       const record = join(f.sddDir, "child-record.json");
-      const result = runCli(["sdd", "exec", "--context", f.ctxFile, "--", process.execPath, writer, record], { cwd: f.control });
+      const result = runExec(["sdd", "exec", "--context", f.ctxFile, "--", process.execPath, writer, record], { cwd: f.control });
       expect(result.exitCode).toBe(0);
       const doc = JSON.parse(readFileSync(record, "utf8")) as { cwd: string; argv: string[] };
       expect(doc.cwd).toBe(realpathSync(f.feature));
@@ -948,7 +1261,7 @@ describe("sdd exec causal replay — same relative source writer, raw vs bound (
       // The same writer, bound: launched from the primary checkout (launch
       // gates the resolved destination, not the parent cwd), child starts in
       // the feature worktree.
-      const bound = runCli(["sdd", "exec", "--context", f.ctxFile, "--", process.execPath, writer], { cwd: f.primary });
+      const bound = runExec(["sdd", "exec", "--context", f.ctxFile, "--", process.execPath, writer], { cwd: f.primary });
       expect(bound.exitCode).toBe(0);
       expect(existsSync(join(f.feature, "src", "probe.txt"))).toBe(true);
       expect(existsSync(join(f.primary, "src", "probe.txt"))).toBe(false);
@@ -964,9 +1277,9 @@ describe("sdd exec causal replay — same relative source writer, raw vs bound (
     try {
       const f = await executionFixture(root);
       const writer = relativeSourceWriterFixture(root);
-      const fresh = runCli(["sdd", "exec", "--context", f.ctxFile, "--", process.execPath, writer], { cwd: f.primary });
+      const fresh = runExec(["sdd", "exec", "--context", f.ctxFile, "--", process.execPath, writer], { cwd: f.primary });
       expect(fresh.exitCode).toBe(0);
-      const resume = runCli(
+      const resume = runExec(
         ["sdd", "exec", "--context", f.ctxFile, "--", process.execPath, writer, "src/probe-resume.txt"],
         { cwd: f.primary },
       );
@@ -986,7 +1299,7 @@ describe("sdd exec causal replay — same relative source writer, raw vs bound (
     try {
       const f = await executionFixture(root);
       const writer = relativeSourceWriterFixture(root);
-      const bound = runCli(["sdd", "exec", "--context", f.ctxFile, "--", process.execPath, writer], { cwd: f.primary });
+      const bound = runExec(["sdd", "exec", "--context", f.ctxFile, "--", process.execPath, writer], { cwd: f.primary });
       expect(bound.exitCode).toBe(0);
 
       // Bound control-artifact producers: the sddDir is gitignored in the

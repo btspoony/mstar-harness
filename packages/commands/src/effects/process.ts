@@ -9,7 +9,8 @@ export type ProcessRequest = {
   stdinMode?: "inherit" | "ignore";
   signal: AbortSignal;
 };
-export type ProcessResult = { exitCode: number | null; signal: string | null; stdout: string; stderr: string };
+/** `timeout` is set only by a supervisor that enforced a cap or wall-clock limit; this spawner enforces neither, so a signal it returns is never a timeout. */
+export type ProcessResult = { exitCode: number | null; signal: string | null; stdout: string; stderr: string; timeout?: { observed: string } };
 /**
  * Classify a spawn failure. Runtime ENOENT messages differ per platform/Bun
  * build (thrown synchronously or delivered on the error event), so both are

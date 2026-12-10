@@ -1017,6 +1017,13 @@ export function registerCliCommands(
           context,
         );
         const envelope = admitted.success ? await admitted.execute(context) : admitted.envelope;
+        // see packages/commands/src/types.ts (renderCliOutput) - a shell-command result prints as raw stdout; every other success keeps the JSON envelope.
+        const raw = admitted.success ? definition.renderCliOutput?.(input ?? payload.input, envelope) : undefined;
+        if (raw !== undefined) {
+          console.log(raw);
+          process.exitCode = envelope.exitCode;
+          return;
+        }
         writeEnvelope(surfaceAssignmentRecovery(definition.id, envelope), received);
         if (definition.effects.includes("service") && envelope.status === "ok") {
           // The service runs until it is stopped: the signal that stopped it — not

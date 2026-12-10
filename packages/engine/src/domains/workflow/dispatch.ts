@@ -54,6 +54,7 @@ import { applyEnforcement } from "../../kernel/core.js";
 import type { GateResult, ValidationResult, Severity } from "../../kernel/core.js";
 import { DocumentFrontmatterError, extractFrontmatterAndBody, fencedCodeTracker, parseDocumentFrontmatterEntries, type FrontmatterEntry, type FrontmatterProfile } from "../../kernel/document-frontmatter.js";
 import { validateDocumentFrontmatterExtraction } from "../../kernel/document-schema.js";
+import { REVIEW_SEAT_BUDGET, RUN_LIMITS, type DeclaredRunLimit } from "./run-outcome.js";
 import {
   BUDGET_LABELS,
   RETURN_SHAPE_LABELS,
@@ -168,6 +169,27 @@ function describeAbsence(value: string | undefined): string | undefined {
       : value.trim().toLowerCase() === "n/a"
         ? 'the value is "N/A"'
         : undefined;
+}
+
+const BUDGET_AMOUNT = /(\d+(?:\.\d+)?)[ \t]*(file[ \t-]?opens?|hours?|minutes?|mins?)\b/giu;
+
+/**
+ * The declared review cap that widens the core default, or undefined when the
+ * declaration only tightens it. A `budget` states prose capacity, so only an
+ * explicit larger amount is refused; a declaration with no amount is read by
+ * the PM, not measured here.
+ *
+ * see packages/engine/src/domains/workflow/run-outcome.ts (REVIEW_SEAT_BUDGET)
+ */
+function widenReviewBudget(value: string): string | undefined {
+  for (const match of value.matchAll(BUDGET_AMOUNT)) {
+    const unit = match[2]!.toLowerCase();
+    const fileOpens = unit.startsWith("file");
+    const amount = unit.startsWith("h") ? Number(match[1]) * 60 : Number(match[1]);
+    const cap = fileOpens ? REVIEW_SEAT_BUDGET.fileOpens : REVIEW_SEAT_BUDGET.minutes;
+    if (amount > cap) return `${match[0].trim()} exceeds the core cap of ${cap} ${fileOpens ? "file opens" : "minutes"}`;
+  }
+  return undefined;
 }
 
 /** Shape-guard match of an Assignment core front matter key. The declaration
@@ -687,11 +709,8 @@ export function validateAssignmentFields(assignmentText: string, opts: ValidateA
       {
         code: "assignment.field.budget-missing",
         label: "Budget",
-// see skills/mstar-dispatch-gates/SKILL.md - The fix quotes the spec section title verbatim (Chinese). Code literals
-// stay pure-ASCII `\uXXXX` escapes per the ASCII literal lint (bun 1.2.17
-// misdecodes raw multi-byte UTF-8 in the CLI bundle); the runtime string is
-// identical. Section title: mstar-harness-core § 定向执行与验证边界.
-        fix: `add "budget: <cap> \u2014 may only tighten the default in mstar-harness-core \u00a7 \u5b9a\u5411\u6267\u884c\u4e0e\u9a8c\u8bc1\u8fb9\u754c, never loosen it" to the Assignment front matter`,
+        // see packages/engine/src/domains/workflow/run-outcome.ts - the fix is the limit's own declaration instruction, so the refusal and the run-limit projection cannot drift apart.
+        fix: RUN_LIMITS["review-seat-expansion"].declaration.instruction,
         value: fields.budget,
       },
       {
@@ -706,6 +725,18 @@ export function validateAssignmentFields(assignmentText: string, opts: ValidateA
       if (missing === undefined) continue;
       violations.push(
         violation("high", field.code, `${subject} must declare a round ${field.label} \u2014 ${missing}`, field.fix),
+      );
+    }
+    // see packages/engine/src/domains/workflow/run-outcome.ts (REVIEW_SEAT_BUDGET) - the core cap may only be tightened, so a wider declared amount is refused instead of projected as present.
+    const widening = fields.budget === undefined ? undefined : widenReviewBudget(fields.budget);
+    if (widening !== undefined) {
+      violations.push(
+        violation(
+          "high",
+          "assignment.field.budget-widens",
+          `${subject} Budget widens the core cap: ${widening}`,
+          `tighten "budget:" to at most ${REVIEW_SEAT_BUDGET.fileOpens} file opens or ${REVIEW_SEAT_BUDGET.minutes} minutes \u2014 the core default in mstar-harness-core may only be tightened`,
+        ),
       );
     }
   }
@@ -725,7 +756,7 @@ export function validateAssignmentFields(assignmentText: string, opts: ValidateA
           "high",
           "assignment.field.task-budget-missing",
           `implement/ops round "${role}" must declare a Task budget \u2014 ${missing}`,
-          'add "task_budget: <one implementer round closing the task\'s declared Files list and verification gates> \u2014 capacity contract spec \u00a7 A1/A2" to the Assignment front matter',
+          RUN_LIMITS["implement-round-capacity"].declaration.instruction,
         ),
       );
     }
@@ -801,6 +832,22 @@ export function validateAssignmentFields(assignmentText: string, opts: ValidateA
   }
 
   return { ok: violations.length === 0, violations };
+}
+
+/**
+ * The enforced run limits governing this Assignment, each paired with the
+ * front-matter field that declares it and whether that declaration is usable.
+ * Pure projection: it reads no clock, measures nothing, and reports the
+ * limit's owner, purpose, measurement source and recovery so the PM and the
+ * dispatched seat state what stops the run before it starts.
+ * see packages/engine/src/domains/workflow/run-outcome.ts
+ */
+export function assignmentRunLimits(fields: AssignmentFields): DeclaredRunLimit[] {
+  const { roundBounded } = classifyReviewOrAuditRound(fields.executeAs ?? "", fields.taskCategory ?? "");
+  return roundBounded
+    // see packages/engine/src/domains/workflow/dispatch.ts (widenReviewBudget) - a widened review budget is refused, so its declaration is unusable even when present.
+    ? [{ ...RUN_LIMITS["review-seat-expansion"], declared: describeAbsence(fields.budget) === undefined && widenReviewBudget(fields.budget ?? "") === undefined }]
+    : [{ ...RUN_LIMITS["implement-round-capacity"], declared: describeAbsence(fields.taskBudget) === undefined }];
 }
 
 /** Verify control-domain writes against the Git-derived main checkout. */
