@@ -11,7 +11,7 @@ import { CAPABILITY_TRIGGER_FACTS, DIRECT_REQUEST_KINDS, DIRECT_STARTUP_EXCLUSIO
 import type { AssignmentDispatch } from "@mstar-harness/engine/lint";
 import type { DirectMode, PresetDecision, UnitIntent } from "@mstar-harness/engine/lint";
 import { validateFindingDoc, validateQcReport } from "@mstar-harness/engine/review-qc";
-import { assertDefaultBranchProtected, assertQcAlignment, assertTriIdentity, activeLifecyclePlanId, declaredAssignmentBranches, executionModeToN, workflowEntryPreDispatchCheck, assertControlClean, deliveryTreeCheck, hasHarnessRoot, l1PreDispatchCheck, l2PreDispatchCheck, legacyAssignmentShape, legacyFormatViolation, probeCheckoutRoot, parseAssignmentBranchForms, parseAssignmentFields, parseBranchPolicyDirectOnBranch, SddScriptError, readAssignmentSource, validateAssignmentFields, validateControlWriteAssignment } from "@mstar-harness/engine/workflow";
+import { assertDefaultBranchProtected, assertQcAlignment, assertTriIdentity, assignmentRunLimits, activeLifecyclePlanId, declaredAssignmentBranches, executionModeToN, workflowEntryPreDispatchCheck, assertControlClean, deliveryTreeCheck, hasHarnessRoot, l1PreDispatchCheck, l2PreDispatchCheck, legacyAssignmentShape, legacyFormatViolation, probeCheckoutRoot, parseAssignmentBranchForms, parseAssignmentFields, parseBranchPolicyDirectOnBranch, SddScriptError, readAssignmentSource, validateAssignmentFields, validateControlWriteAssignment } from "@mstar-harness/engine/workflow";
 import type { AssignmentSourceResult, ActiveLifecycleBranch, QcAlignmentAssignment, ExecutionState } from "@mstar-harness/engine/workflow";
 import { refusalEnvelope } from "../envelope.js";
 import { resolveCliPath } from "../host-health.js";
@@ -40,9 +40,9 @@ function failed(id: string, error: unknown): CommandEnvelope<never> {
   return refusalEnvelope({ command: id, status: "refused", code, exitCode: 1, message, recovery: "Read this command's contract with mstar schema --command <id>, then rerun the command after correcting the reported problem." });
 }
 function required(value: string | undefined, message: string): string { if (value === undefined || value.trim() === "") throw new SddScriptError(message, 2); return value; }
-function rejected(id: string, result: GateResult, fallback: string): CommandEnvelope<never> {
+function rejected(id: string, result: GateResult, fallback: string, extra: Record<string, unknown> = {}): CommandEnvelope<never> {
   const first = result.violations[0];
-  return refusal(id, first?.code ?? fallback, first?.message ?? fallback, { violations: result.violations }, "Correct each violation listed in the details as its fix directs, then rerun this command; read this command's contract with mstar schema --command <id>.");
+  return refusal(id, first?.code ?? fallback, first?.message ?? fallback, { violations: result.violations, ...extra }, "Correct each violation listed in the details as its fix directs, then rerun this command; read this command's contract with mstar schema --command <id>.");
 }
 function gateData(result: GateResult) { return { ok: result.ok, violations: result.violations }; }
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -1008,7 +1008,9 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           }
         }
         const gate = { ok: violations.length === 0, violations };
-        return gate.ok ? ok(id, gateData(gate)) : rejected(id, gate, "dispatch.assignment.invalid");
+        // see packages/engine/src/domains/workflow/run-outcome.ts - both verdicts carry the enforced limit facts, so a refusal names the same recovery the limit declares.
+        const runLimits = assignmentRunLimits(fields);
+        return gate.ok ? ok(id, { ...gateData(gate), runLimits }) : rejected(id, gate, "dispatch.assignment.invalid", { runLimits });
       }
       case "worktree.check": {
         if (input.deliveryCheck !== undefined) {

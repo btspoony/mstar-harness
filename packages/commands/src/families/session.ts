@@ -5,7 +5,8 @@ import { z } from "zod";
 import { recoverExecutionCoordinator } from "@mstar-harness/engine/application";
 import { resolveProcessHarnessDir, serializeExecutionValue, redactSecrets } from "@mstar-harness/engine/kernel";
 import type { ActivationAttestation, ExecutionIdentity, ExecutionSessionRef } from "@mstar-harness/engine/kernel";
-import { executionContextFor, readExecutionState } from "@mstar-harness/engine/workflow";
+import { RUN_ORIGIN_ENV, executionContextFor, mintRunOrigin, readExecutionState, readRunOrigin } from "@mstar-harness/engine/workflow";
+import type { RunOrigin } from "@mstar-harness/engine/workflow";
 import { refusalEnvelope, type RefusalDiagnostic } from "../envelope.js";
 import { withLeafSeat } from "../identity-supplies.js";
 import { commandEnvelopeSchema } from "../envelope.js";
@@ -411,9 +412,23 @@ export function getSessionCommandDefinitions(): readonly CommandDefinition[] {
           context,
         );
         const binding = { verified: true as const, coordinator };
-        const env: Record<string, string> = { ...process.env as Record<string, string>, MSTAR_EXECUTION_IDENTITY: serializeExecutionValue(identity) };
-        delete env.MSTAR_HOST_SESSION_ID;
         try {
+          // see packages/engine/src/domains/workflow/run-outcome.ts (RUN_ORIGIN_ENV) — the lead owns the ONE run origin its children inherit.
+          let origin: RunOrigin;
+          try {
+            origin = readRunOrigin(process.env) ?? mintRunOrigin();
+          } catch (error) {
+            return refusalEnvelope({
+              command: "session.run",
+              status: "refused",
+              code: "session.run.run-origin-invalid",
+              exitCode: 1,
+              message: error instanceof Error ? error.message : String(error),
+              recovery: "Unset MSTAR_RUN_ORIGIN so this command mints the new run's origin, or set it to the JSON {runId, startedAt} a lead published; the launched lead and its children then share that one origin. Then rerun mstar session run --workflow <id> --role coordinator <argv>.",
+            });
+          }
+          const env: Record<string, string> = { ...process.env as Record<string, string>, MSTAR_EXECUTION_IDENTITY: serializeExecutionValue(identity), [RUN_ORIGIN_ENV]: JSON.stringify(origin) };
+          delete env.MSTAR_HOST_SESSION_ID;
           // why: The child derives the fixed root from the main worktree, so run it
           // there when this session already resolved one; the retired env pin
           // no longer carries a root.

@@ -1707,3 +1707,76 @@ describe("lint --annotations", () => {
     });
   });
 });
+
+describe("dispatch validate run limits", () => {
+  // see packages/engine/src/domains/workflow/run-outcome.ts - the projection
+  // reports the limit that governs the round, its full facts, and whether the
+  // Assignment declares it; it measures nothing.
+  async function validateAssignment(dir: string, lines: string[]) {
+    const definition = getCommandDefinitions().find(({ id }) => id === "dispatch.validate");
+    if (definition === undefined) throw new Error("missing dispatch.validate definition");
+    const file = join(dir, "assignment.md");
+    writeFileSync(file, lines.join("\n"));
+    return definition.execute(definition.input.parse({ assignmentFile: file }), invocation(dir));
+  }
+  const REVIEW_ASSIGNMENT = [
+    "---",
+    "execute_as: qc-specialist",
+    "delegation: forbidden",
+    "task_category: audit",
+    "working_branch: feature/foo",
+    "budget: 12 file opens / 10 minutes",
+    "return_shape: verdict and findings, empty findings when clean",
+    "---",
+    "",
+    "## Assignment",
+    "",
+  ];
+  const IMPLEMENT_ASSIGNMENT = [
+    "---",
+    "execute_as: fullstack-dev",
+    "delegation: forbidden",
+    "task_category: logic",
+    "working_branch: feature/foo",
+    "---",
+    "",
+    "## Assignment",
+    "",
+  ];
+  const limitsOf = (value: unknown) =>
+    ((value as { runLimits: { id: string; declared: boolean; owner: string; purpose: string; measurementSource: string; recovery: string; declaration: { field: string } }[] }).runLimits);
+
+  test("a review Assignment projects the enforced review-seat limit with its recovery", async () => {
+    await withTree({}, async (dir) => {
+      const result = await validateAssignment(dir, REVIEW_ASSIGNMENT);
+      expect(result.status).toBe("ok");
+      const limits = limitsOf(result.status === "ok" ? result.data : undefined);
+      expect(limits.map(({ id, declared, declaration }) => ({ id, declared, field: declaration.field })))
+        .toEqual([{ id: "review-seat-expansion", declared: true, field: "budget" }]);
+      expect([limits[0]!.owner, limits[0]!.purpose, limits[0]!.measurementSource, limits[0]!.recovery].every((fact) => fact.trim() !== "")).toBe(true);
+    });
+  });
+
+  test("a refusal names the exact limit its missing declaration left undeclared", async () => {
+    await withTree({}, async (dir) => {
+      const result = await validateAssignment(dir, IMPLEMENT_ASSIGNMENT);
+      expect(result).toMatchObject({ status: "refused", code: "assignment.field.task-budget-missing" });
+      const limits = limitsOf(result.details);
+      expect(limits.map(({ id, declared, declaration }) => ({ id, declared, field: declaration.field })))
+        .toEqual([{ id: "implement-round-capacity", declared: false, field: "task_budget" }]);
+      expect(limits[0]!.recovery).not.toBe("");
+    });
+  });
+
+  test("a refused widened budget projects its declaration as unusable", async () => {
+    await withTree({}, async (dir) => {
+      const widened = REVIEW_ASSIGNMENT.map((line) => line === "budget: 12 file opens / 10 minutes" ? "budget: 20 file opens or 20 minutes" : line);
+      const result = await validateAssignment(dir, widened);
+      // see packages/engine/src/domains/workflow/dispatch.ts (assignmentRunLimits) - the same refusal envelope must not describe a refused cap as usable.
+      expect(result).toMatchObject({ status: "refused", code: "assignment.field.budget-widens" });
+      const limits = limitsOf(result.details);
+      expect(limits.map(({ id, declared, declaration }) => ({ id, declared, field: declaration.field })))
+        .toEqual([{ id: "review-seat-expansion", declared: false, field: "budget" }]);
+    });
+  });
+});

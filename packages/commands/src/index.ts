@@ -40,6 +40,7 @@ export { getExecutionLedgerCommandDefinitions } from "./families/execution-ledge
 export type { RunningDashboard, StartDashboardOptions } from "./dashboard/index.js";
 export { startDashboard } from "./dashboard-start.js";
 export { getProcessCommandDefinitions } from "./families/process.js";
+export { getRunCommandDefinitions } from "./families/run.js";
 export { getLocalCommandDefinitions } from "./families/local.js";
 export { spawnFailure, spawnProcess } from "./effects/process.js";
 export type { CommandSchemaDescriptor, PayloadSchemaQuery } from "./families/schema.js";

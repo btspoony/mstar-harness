@@ -55,6 +55,7 @@ import {
   assertDefaultBranchProtected,
   assertTriIdentity,
   assignmentHeaderRegion,
+  assignmentRunLimits,
   composeDispatchGate,
   executionModeToN,
   isReadOnlyAssignmentRole,
@@ -752,6 +753,65 @@ describe("Task budget assignment gate", () => {
         writable: false,
       }).ok,
     ).toBe(true);
+  });
+});
+
+describe("assignmentRunLimits — enforced run limits projected from the Assignment", () => {
+  test("a review round projects the review-seat limit with its declaration state and full facts", () => {
+    const [limit] = assignmentRunLimits(parseAssignmentFields(assignment({
+      execute_as: "qc-specialist",
+      budget: "<= 12 file opens / <= 10 minutes",
+      return_shape: "verdict + findings; findings: [] when clean",
+    })));
+    expect(limit).toMatchObject({ id: "review-seat-expansion", declared: true, declaration: { field: "budget" } });
+    expect([limit!.owner, limit!.purpose, limit!.measurementSource, limit!.recovery].every((fact) => fact.trim() !== "")).toBe(true);
+  });
+
+  test("a missing or `N/A` declaration reports the limit as undeclared instead of measuring it", () => {
+    const [review] = assignmentRunLimits(parseAssignmentFields(assignment({ execute_as: "qc-specialist" })));
+    expect([review!.id, review!.declared]).toEqual(["review-seat-expansion", false]);
+    // see packages/engine/src/domains/workflow/run-outcome.ts (review-seat-expansion) — the PM reads this recovery verbatim, so an undeclared review budget still routes the remainder.
+    expect(review!.recovery).toContain("fresh or tightened reviewer assignment");
+    const [implement] = assignmentRunLimits(parseAssignmentFields(assignment({ task_budget: "N/A" })));
+    expect([implement!.id, implement!.declared]).toEqual(["implement-round-capacity", false]);
+    expect(implement!.measurementSource).toContain("never a measured token");
+  });
+
+  test("an implement round projects the task-budget limit and the field that declares it", () => {
+    const [limit] = assignmentRunLimits(parseAssignmentFields(assignment({ task_budget: "S — one implementer round" })));
+    expect(limit).toMatchObject({ id: "implement-round-capacity", declared: true, declaration: { field: "task_budget" } });
+  });
+});
+
+describe("review Budget cap — a declaration may only tighten the core default", () => {
+  const reviewWith = (budget: string) =>
+    validateAssignmentFields(assignment({ execute_as: "qc-specialist", budget, return_shape: "verdict + findings; findings: [] when clean" }));
+
+  test("accepts the exact core cap and any tighter value", () => {
+    for (const budget of ["12 file opens / 10 minutes", "<= 8 file opens or <= 5 minutes", "6 file opens / 6 minutes", "one narrow pass"]) {
+      expect(reviewWith(budget).ok).toBe(true);
+    }
+  });
+
+  test("refuses a widened file-open or wall-clock cap with the tightening fix", () => {
+    for (const budget of ["20 file opens or 20 minutes", "13 file opens / 2 minutes", "12 file opens / 11 minutes", "2 file opens / 1 hour"]) {
+      const result = reviewWith(budget);
+      expect(result.ok).toBe(false);
+      const violation = result.violations.find(({ code }) => code === "assignment.field.budget-widens");
+      expect(violation).toBeDefined();
+      expect(violation!.message).toContain("widens the core cap");
+      expect(violation!.fix).toContain("12 file opens or 10 minutes");
+    }
+  });
+
+  test("projects a widened budget as an unusable declaration", () => {
+    // see packages/engine/src/domains/workflow/dispatch.ts (assignmentRunLimits) - the refusal and the projection share one cap decision.
+    const [review] = assignmentRunLimits(parseAssignmentFields(assignment({ execute_as: "qc-specialist", budget: "20 file opens or 20 minutes", return_shape: "verdict + findings" })));
+    expect([review!.id, review!.declared]).toEqual(["review-seat-expansion", false]);
+  });
+
+  test("keeps task_budget presence-only, so a large numeric capacity is not a widening", () => {
+    expect(validateAssignmentFields(assignment({ task_budget: "40 file opens / 90 minutes" })).ok).toBe(true);
   });
 });
 

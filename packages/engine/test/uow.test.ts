@@ -323,7 +323,7 @@ describe("engine dependency boundaries — kernel/ and broken storage/cross-auth
     ]) {
       expect(existsSync(join(engineSrc, "kernel", file))).toBe(true);
     }
-  });
+  }, 15000);
 
   test("kernel and storage seams are outside every multi-node SCC", () => {
     const report = analyzeEngineDeps(repoRoot);

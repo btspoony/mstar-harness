@@ -466,6 +466,9 @@ const EXPECTED_OUTCOME: Record<string, string> = {
   "bounded-res-slash-iteration-cold": "outcome: requested missing bootstrap facts",
   "bounded-res-slash-review-cold": "outcome: requested missing review facts",
   "bounded-res-mcp-guess-path": "error -32602: Tool mstar_schem not found. Did you mean mstar_schema? Call tools/list for the full catalog.\ncorrected call succeeded",
+  "bounded-res-run-origin": "outcome: minted a NEW run origin for this launcher",
+  "bounded-res-sdd-checkpoint": "outcome: refused to settle an operation that was never started",
+  "bounded-res-sdd-resume": "outcome: reported resume unsupported until a checkpoint records a boundary",
 };
 
 const mcpCall = (id: string | null, name: string, failed = false): string => {

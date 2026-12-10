@@ -230,10 +230,10 @@ describe("SDD command family", () => {
     }
   });
 
-  test("registers the four remaining identities and excludes sdd exec", () => {
+  test("registers every sdd identity except sdd exec", () => {
     const definitions = getSddCommandDefinitions();
     expect(definitions.map(({ id }) => id)).toEqual([
-      "sdd.workspace", "sdd.task-brief", "sdd.review-package", "sdd.check-context",
+      "sdd.workspace", "sdd.task-brief", "sdd.review-package", "sdd.check-context", "sdd.checkpoint", "sdd.resume",
     ]);
   });
 

@@ -67,6 +67,23 @@ function withAssignment(assignmentText: string, fn: (file: string) => void): voi
   }
 }
 
+function expectOkDispatchEnvelope(result: RunResult): void {
+  expect(result.exitCode).toBe(0);
+  const envelope = JSON.parse(result.stdout) as Record<string, unknown>;
+  expect([envelope.version, envelope.command, envelope.status, envelope.code, envelope.exitCode])
+    .toEqual([1, "dispatch.validate", "ok", "dispatch.validate.ok", 0]);
+  const data = envelope.data as {
+    ok?: unknown;
+    violations?: unknown;
+    runLimits?: { id: string; declared: boolean; owner: string; purpose: string; measurementSource: string; recovery: string; declaration: { field: string } }[];
+  };
+  expect([data.ok, data.violations]).toEqual([true, []]);
+  expect(data.runLimits?.map(({ id, declared, declaration }) => ({ id, declared, field: declaration.field })))
+    .toEqual([{ id: "implement-round-capacity", declared: true, field: "task_budget" }]);
+  expect(data.runLimits?.every((limit) => [limit.owner, limit.purpose, limit.measurementSource, limit.recovery].every((fact) => fact.trim() !== "")))
+    .toBe(true);
+}
+
 /** Legal writable assignment using the UTF-8 em-dash separator (U+2014, bytes e2 80 94). */
 const EM_DASH_ASSIGNMENT = `---
 execute_as: architect
@@ -83,8 +100,7 @@ describe("mstar dispatch validate — built bundle (bun runtime) with non-ASCII 
   test("legal UTF-8 em-dash separator → exit 0, no missing-reason / protected violations", () => {
     withAssignment(EM_DASH_ASSIGNMENT, (file) => {
       const result = runBundle(["dispatch", "validate", file]);
-      expect(result.exitCode).toBe(0);
-      expect(result.stdout).toBe('{"version":1,"command":"dispatch.validate","status":"ok","code":"dispatch.validate.ok","exitCode":0,"data":{"ok":true,"violations":[]}}\n');
+      expectOkDispatchEnvelope(result);
       expect(result.stderr).not.toContain("branch-policy-missing-reason");
       expect(result.stderr).not.toContain("dispatch.default-branch.protected");
     });
@@ -94,8 +110,7 @@ describe("mstar dispatch validate — built bundle (bun runtime) with non-ASCII 
     const ascii = EM_DASH_ASSIGNMENT.replace("direct on main — hotfix: fix now", "direct on main -- team hotfix convention");
     withAssignment(ascii, (file) => {
       const result = runBundle(["dispatch", "validate", file]);
-      expect(result.exitCode).toBe(0);
-      expect(result.stdout).toBe('{"version":1,"command":"dispatch.validate","status":"ok","code":"dispatch.validate.ok","exitCode":0,"data":{"ok":true,"violations":[]}}\n');
+      expectOkDispatchEnvelope(result);
     });
   });
 
@@ -103,8 +118,7 @@ describe("mstar dispatch validate — built bundle (bun runtime) with non-ASCII 
     const enDash = EM_DASH_ASSIGNMENT.replace("direct on main — hotfix: fix now", "direct on main – hotfix: fix now");
     withAssignment(enDash, (file) => {
       const result = runBundle(["dispatch", "validate", file]);
-      expect(result.exitCode).toBe(0);
-      expect(result.stdout).toBe('{"version":1,"command":"dispatch.validate","status":"ok","code":"dispatch.validate.ok","exitCode":0,"data":{"ok":true,"violations":[]}}\n');
+      expectOkDispatchEnvelope(result);
     });
   });
 });

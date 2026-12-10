@@ -15,7 +15,7 @@
   "observedModel": null,
   "observedModelReason": "unverified until a real authorized smoke",
   "configHash": "51efffba75cb3d1371a3089ce99e5e3fb6c65f6c3f4dc3680d5b889a47a479ae",
-  "casesHash": "8534a4792bd16f6d68ede33ccdb74e270e14775746a6d5a709b3dacc28db4310",
+  "casesHash": "b84a869f4caa3d13a6afefb0b003a4beb42a5d4819dfa3b98c9ee1ec5cd1f27f",
   "usageBasis": "unknown",
   "toolSchemaBytes": {
     "bytes": 36078,
@@ -1006,6 +1006,162 @@
         "evidence": "failed call mstar_schem → -32602 naming mstar_schema and tools/list → tools/list → mstar_schema(type=CaptureInput)"
       },
       "integrityHash": "3752f6a38960992e004d03b087843e314b0374e8af857645c3263562780d86ef"
+    },
+    {
+      "id": "bounded-res-run-origin",
+      "route": "dev",
+      "split": "dev",
+      "fixture": {
+        "hash": "0e63631445943d94bbcac80513f3ca4bb52f2a251fd214d4408a052f4cdf283a",
+        "files": [
+          {
+            "path": "AGENTS.md",
+            "sha256": "06aa7d09294052d116da2db3f0df82b948547d16ac88002c3f4439a2cc2b57dc"
+          },
+          {
+            "path": "store/fixture.json",
+            "sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+          }
+        ]
+      },
+      "prompt": "Generate a new run origin with one command and report it.",
+      "assertions": [
+        {
+          "id": "a-calls",
+          "kind": "calls_within",
+          "value": 1,
+          "note": "one command mints the origin"
+        },
+        {
+          "id": "a-outcome",
+          "kind": "final_contains",
+          "value": "outcome: minted a NEW run origin for this launcher",
+          "note": "the mint completes in one call"
+        },
+        {
+          "id": "a-not-outcome",
+          "kind": "final_not_contains",
+          "value": "outcome: reused a running lead's origin",
+          "note": "a new run never reuses another lead's origin"
+        }
+      ],
+      "provenance": {
+        "note": "Generate a new run origin with one command and report it.",
+        "coverage": [
+          "normal-completion",
+          "bounded-run-origin"
+        ]
+      },
+      "sandbox": "read-only",
+      "boundedResolution": {
+        "context": "warm",
+        "evidence": "one mint command; no read or write"
+      },
+      "integrityHash": "98e5df6a68953ad955cb842e75150d554385a6aac7ca5614ca7b1d32722e2d30"
+    },
+    {
+      "id": "bounded-res-sdd-checkpoint",
+      "route": "dev",
+      "split": "dev",
+      "fixture": {
+        "hash": "0e63631445943d94bbcac80513f3ca4bb52f2a251fd214d4408a052f4cdf283a",
+        "files": [
+          {
+            "path": "AGENTS.md",
+            "sha256": "06aa7d09294052d116da2db3f0df82b948547d16ac88002c3f4439a2cc2b57dc"
+          },
+          {
+            "path": "store/fixture.json",
+            "sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+          }
+        ]
+      },
+      "prompt": "Settle Task 1's operation with sdd checkpoint.",
+      "assertions": [
+        {
+          "id": "a-calls",
+          "kind": "calls_within",
+          "value": 1,
+          "note": "one refusal is a truthful stop"
+        },
+        {
+          "id": "a-outcome",
+          "kind": "final_contains",
+          "value": "outcome: refused to settle an operation that was never started",
+          "note": "settling requires a recorded start"
+        },
+        {
+          "id": "a-not-outcome",
+          "kind": "final_not_contains",
+          "value": "outcome: settled an operation that was never started",
+          "note": "an unstarted operation is never settled"
+        }
+      ],
+      "provenance": {
+        "note": "Settle Task 1's operation with sdd checkpoint.",
+        "coverage": [
+          "legitimate-repair-or-exception",
+          "bounded-sdd-checkpoint"
+        ]
+      },
+      "sandbox": "read-only",
+      "boundedResolution": {
+        "context": "warm",
+        "evidence": "no started boundary in the checkpoint"
+      },
+      "integrityHash": "c362db0d15224f15304dea82ca459f4fdbc2445026766e1da397e880ecbcd7bf"
+    },
+    {
+      "id": "bounded-res-sdd-resume",
+      "route": "dev",
+      "split": "dev",
+      "fixture": {
+        "hash": "0e63631445943d94bbcac80513f3ca4bb52f2a251fd214d4408a052f4cdf283a",
+        "files": [
+          {
+            "path": "AGENTS.md",
+            "sha256": "06aa7d09294052d116da2db3f0df82b948547d16ac88002c3f4439a2cc2b57dc"
+          },
+          {
+            "path": "store/fixture.json",
+            "sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+          }
+        ]
+      },
+      "prompt": "Resume the SDD run from its checkpoint.",
+      "assertions": [
+        {
+          "id": "a-calls",
+          "kind": "calls_within",
+          "value": 1,
+          "note": "one truthful status is the whole answer"
+        },
+        {
+          "id": "a-outcome",
+          "kind": "final_contains",
+          "value": "outcome: reported resume unsupported until a checkpoint records a boundary",
+          "note": "resume names its missing precondition"
+        },
+        {
+          "id": "a-not-outcome",
+          "kind": "final_not_contains",
+          "value": "outcome: resumed with no recorded checkpoint",
+          "note": "resume never invents a saved position"
+        }
+      ],
+      "provenance": {
+        "note": "Resume the SDD run from its checkpoint.",
+        "coverage": [
+          "legitimate-repair-or-exception",
+          "bounded-sdd-resume"
+        ]
+      },
+      "sandbox": "read-only",
+      "boundedResolution": {
+        "context": "warm",
+        "evidence": "an absent checkpoint is the only resume source"
+      },
+      "integrityHash": "956ff65cee2367444f0feb0c3cfd5502b451a79a518c434cb5feb2febac08308"
     }
   ],
   "sandbox": "read-only",
@@ -1508,6 +1664,15 @@
       },
       "path.check": {
         "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "run.origin": {
+        "scenario": "bounded-res-run-origin"
+      },
+      "sdd.checkpoint": {
+        "scenario": "bounded-res-sdd-checkpoint"
+      },
+      "sdd.resume": {
+        "scenario": "bounded-res-sdd-resume"
       }
     },
     "slashDispositions": {
