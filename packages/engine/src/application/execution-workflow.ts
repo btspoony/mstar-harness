@@ -2092,7 +2092,13 @@ function applyWorkflowOperation(input: {
             { workflow_id: workflowId, proven_worktree: close.worktreePath, current_worktree: recordedWorktree ?? null },
           );
         }
-        header.delivery = { ...stored, head_ref: close.layerRef, head_sha: close.resultSha };
+        // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the
+        // FIRST close delta preserves the pre-delta accepted head; later deltas never
+        // overwrite it, so the terminal close proves the accepted snapshot itself.
+        const acceptedFloor = isPlainObject(stored.accepted_floor)
+          ? stored.accepted_floor
+          : { head_ref: close.previousHeadRef, head_sha: close.previousHeadSha };
+        header.delivery = { ...stored, accepted_floor: acceptedFloor, head_ref: close.layerRef, head_sha: close.resultSha };
         break;
       }
       header.delivery = applyDeliveryEvidence({ header, workflowId, delivery: operation.delivery });

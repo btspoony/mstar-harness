@@ -1123,7 +1123,13 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
   );
   if ("violations" in base) return base.violations;
   const { checkout, target } = base;
-  const accepted = isNonEmptyString(delivery.head_sha) ? delivery.head_sha : undefined;
+  // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a recorded
+  // close delta keeps the pre-delta accepted head as `accepted_floor`; the terminal
+  // proof measures THAT snapshot, falling back to head_sha only when no floor exists.
+  const floor = isPlainObject(delivery.accepted_floor) ? delivery.accepted_floor : undefined;
+  const accepted = isNonEmptyString(floor?.head_sha)
+    ? floor.head_sha
+    : isNonEmptyString(delivery.head_sha) ? delivery.head_sha : undefined;
   if (accepted === undefined) {
     return mergeUnproven(
       `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} records no accepted delivery result (delivery.head_sha), so its landed chain cannot be measured`,

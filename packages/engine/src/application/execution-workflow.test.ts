@@ -1984,6 +1984,98 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expect(await workflowFootprint(fixture.context)).toEqual(before);
   });
 
+  test("a recorded close delta does not let a dropped accepted snapshot close", async () => {
+    const fixture = await workflowFixture("iteration-delta-dropped", [], "iteration");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    writeText(join(fixture.integrationPath, "layer.txt"), "the delivered layer\n");
+    runGit(["add", "-A"], fixture.integrationPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    const accepted = publishDeliveryRef(fixture);
+    seedDeliveryHeadRef(fixture);
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the first
+    // close delta preserves the accepted floor.
+    writeText(join(fixture.integrationPath, "other.txt"), "other content\n");
+    runGit(["add", "-A"], fixture.integrationPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "close successor"], fixture.integrationPath);
+    const successor = headOf(fixture.integrationPath);
+    const closeRef = `iteration-stack/${WORKFLOW_ID}/s2`;
+    runGit(["update-ref", `refs/heads/${closeRef}`, successor], fixture.repoRoot);
+    const recorded = await workflowMutation(fixture, "op-delta-dropped-record", {
+      kind: "delivery",
+      delivery: { delivery_close: { base_sha: accepted, result_sha: successor, layer_ref: closeRef } },
+    });
+    const stored = (recorded.data.workflows[0]!.state as unknown as Record<string, unknown>).delivery as Record<string, unknown>;
+    expect(stored.accepted_floor).toEqual({ head_ref: DELIVERY_REF, head_sha: accepted });
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a later
+    // delta keeps the original floor.
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "second close successor"], fixture.integrationPath);
+    const secondRef = `iteration-stack/${WORKFLOW_ID}/s3`;
+    const second = publishDeliveryRef(fixture, secondRef);
+    const advanced = await workflowMutation(fixture, "op-delta-dropped-record-2", {
+      kind: "delivery",
+      delivery: { delivery_close: { base_sha: successor, result_sha: second, layer_ref: secondRef } },
+    });
+    const kept = (advanced.data.workflows[0]!.state as unknown as Record<string, unknown>).delivery as Record<string, unknown>;
+    expect(kept.accepted_floor).toEqual({ head_ref: DELIVERY_REF, head_sha: accepted });
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the target
+    // carries the successor tree, never the accepted snapshot.
+    const successorTree = execFileSync("git", ["rev-parse", `${second}^{tree}`], { cwd: fixture.repoRoot, encoding: "utf8" }).trim();
+    const carried = execFileSync(
+      "git",
+      ["-c", "user.email=t@t", "-c", "user.name=t", "commit-tree", successorTree, "-p", "main", "-m", "target carries the successor tree"],
+      { cwd: fixture.repoRoot, encoding: "utf8" },
+    ).trim();
+    runGit(["update-ref", "refs/heads/main", carried], fixture.repoRoot);
+    expect(gitStatus(["diff", "--quiet", second, "main"], fixture.repoRoot)).toBe(0);
+    expect(gitStatus(["diff", "--quiet", accepted, "main"], fixture.repoRoot)).toBe(1);
+
+    const before = await workflowFootprint(fixture.context);
+    const refused = await refusalOf(() =>
+      workflowMutation(fixture, "op-delta-dropped-close", { kind: "lifecycle", status: "completed", reason: "done" }),
+    );
+    expect(refused.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
+    expect(JSON.stringify(refused.details)).toContain("did not land on main's first-parent history at or after the accepted/target fork");
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+  });
+
+  test("a recorded close delta does not let a pre-fork old tree close", async () => {
+    const fixture = await workflowFixture("iteration-delta-prefork", [], "iteration");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    writeText(join(fixture.repoRoot, "shared.txt"), "shared content\n");
+    runGit(["add", "-A"], fixture.repoRoot);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "target once carried the shared tree"], fixture.repoRoot);
+    runGit(["rm", "-q", "shared.txt"], fixture.repoRoot);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "target dropped the shared tree"], fixture.repoRoot);
+    runGit(["reset", "--hard", "main"], fixture.integrationPath);
+    writeText(join(fixture.integrationPath, "shared.txt"), "shared content\n");
+    runGit(["add", "-A"], fixture.integrationPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "accepted layer"], fixture.integrationPath);
+    const accepted = publishDeliveryRef(fixture);
+    seedDeliveryHeadRef(fixture);
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the close
+    // delta preserves the pre-delta accepted floor.
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "close successor"], fixture.integrationPath);
+    const closeRef = `iteration-stack/${WORKFLOW_ID}/s2`;
+    const successor = publishDeliveryRef(fixture, closeRef);
+    await workflowMutation(fixture, "op-delta-prefork-record", {
+      kind: "delivery",
+      delivery: { delivery_close: { base_sha: accepted, result_sha: successor, layer_ref: closeRef } },
+    });
+    writeText(join(fixture.repoRoot, "target.txt"), "target work\n");
+    runGit(["add", "-A"], fixture.repoRoot);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "target moves on after the fork"], fixture.repoRoot);
+    const acceptedTree = execFileSync("git", ["rev-parse", `${accepted}^{tree}`], { cwd: fixture.repoRoot, encoding: "utf8" }).trim();
+    const carried = execFileSync("git", ["log", "--first-parent", "--format=%T", "main"], { cwd: fixture.repoRoot, encoding: "utf8" }).trim().split("\n");
+    expect(carried).toContain(acceptedTree);
+
+    const before = await workflowFootprint(fixture.context);
+    const refused = await refusalOf(() =>
+      workflowMutation(fixture, "op-delta-prefork-close", { kind: "lifecycle", status: "completed", reason: "done" }),
+    );
+    expect(refused.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+  });
+
   test("an iteration close refuses a target commit with a different tree", async () => {
     const fixture = await workflowFixture("iteration-squash-mismatch", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
