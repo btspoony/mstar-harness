@@ -2076,17 +2076,18 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expect(await workflowFootprint(fixture.context)).toEqual(before);
   });
 
-  test("a malformed accepted floor fails the terminal close instead of falling back", async () => {
+  test("a recorded floor without its head_sha fails the terminal close instead of falling back", async () => {
     const fixture = await workflowFixture("iteration-floor-malformed", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
     seedDeliveryHeadRef(fixture);
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a floor
-    // that exists but carries no usable head_sha is authoritative and never falls back.
+    // that exists without a head_sha is authoritative for the proof and never falls
+    // back to the successor head.
     withRaw(fixture.context, (db) => {
       const row = db.prepare("select state_json from execution_workflows where workflow_id = ?").get(WORKFLOW_ID) as { state_json: string };
       const state = parsedJson(row.state_json);
       const delivery = state.delivery as Record<string, unknown>;
-      state.delivery = { ...delivery, accepted_floor: { head_ref: DELIVERY_REF, head_sha: "0".repeat(40) } };
+      state.delivery = { ...delivery, accepted_floor: { head_ref: DELIVERY_REF } };
       db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(JSON.stringify(state), WORKFLOW_ID);
     });
 
