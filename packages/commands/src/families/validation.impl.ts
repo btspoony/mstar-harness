@@ -265,10 +265,23 @@ const pathInputs: Record<(typeof verbs)[number], readonly PathInput[]> = {
     { field: "skillsDir", subject: "the skills root", optional: true },
   ],
   "roles.direct": [
-    { field: "rolesDir", subject: "the role corpus directory" },
+    // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — Either directory names the corpus: `--skills-dir` derives
+    // `<skillsDir>/mstar-roles` and `--roles-dir` derives the skills root, so
+    // each value is absolute-only while the PAIR requirement is
+    // `pathInputGroups`.
+    { field: "rolesDir", subject: "the role corpus directory", optional: true },
     { field: "skillsDir", subject: "the skills root", optional: true },
   ],
   "qc.validate-report": [{ field: "reportFile", subject: "the report file" }],
+};
+/**
+ * see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md
+ * A member whose subject is named by ONE of several directory inputs: the
+ * handler derives the rest from whichever one the caller names, so no single
+ * field of the group carries the requirement on its own.
+ */
+const pathInputGroups: Partial<Record<(typeof verbs)[number], { fields: readonly (keyof Input)[]; subject: string }>> = {
+  "roles.direct": { fields: ["rolesDir", "skillsDir"], subject: "the role corpus directory" },
 };
 /**
  * see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md
@@ -278,6 +291,9 @@ const pathInputs: Record<(typeof verbs)[number], readonly PathInput[]> = {
  * resolving the relative path UNDER it, unchanged.
  */
 function launchDirectoryPaths(command: (typeof verbs)[number], input: Input, context: InvocationContext): CommandEnvelope<never> | undefined {
+  // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — `roles.direct --facts` answers from the compiled trigger tables and
+  // reads no path, so nothing it returns can come from the launch directory.
+  if (command === "roles.direct" && input.facts === true) return undefined;
   const fields = pathInputs[command].flatMap((entry): LaunchDirectoryField[] => {
     const value: unknown = input[entry.field];
     if (entry.each === true) {
@@ -295,6 +311,13 @@ function launchDirectoryPaths(command: (typeof verbs)[number], input: Input, con
       ...(entry.optional === true ? { optional: true as const } : {}),
     }];
   });
+  // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — a group's omission is one requirement: the handler derives the
+  // rest from whichever member is named, and with none named it falls back to
+  // discovery from the invocation directory.
+  const group = pathInputGroups[command];
+  if (group !== undefined && !group.fields.some((field) => typeof input[field] === "string")) {
+    fields.push({ field: group.fields[0]!, subject: group.subject, value: undefined });
+  }
   return fields.length === 0 ? undefined : launchDirectoryRefusal(command, context, { fields });
 }
 
