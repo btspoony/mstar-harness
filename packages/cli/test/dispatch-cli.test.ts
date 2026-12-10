@@ -37,7 +37,19 @@ function expectEnvelope(result: RunResult, status: string, code?: string): Recor
   expect(envelope.status).toBe(status);
   expect(envelope.exitCode).toBe(result.exitCode);
   if (code !== undefined) expect(envelope.code).toBe(code);
-  if (status === "ok") expect(envelope.data).toEqual({ ok: true, violations: [] });
+  if (status === "ok") {
+    const data = envelope.data as {
+      ok?: unknown;
+      violations?: unknown;
+      runLimits?: { id: string; owner: string; purpose: string; measurementSource: string; recovery: string; declaration: { field: string } }[];
+    };
+    expect([data.ok, data.violations]).toEqual([true, []]);
+    expect(Array.isArray(data.runLimits)).toBe(true);
+    for (const limit of data.runLimits ?? []) {
+      expect([limit.id, limit.owner, limit.purpose, limit.measurementSource, limit.recovery, limit.declaration.field]
+        .every((fact) => typeof fact === "string" && fact.trim() !== "")).toBe(true);
+    }
+  }
   return envelope;
 }
 

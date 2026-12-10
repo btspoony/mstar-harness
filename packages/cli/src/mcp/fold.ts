@@ -72,6 +72,7 @@ export const FAMILY_PURPOSE: Readonly<Record<string, string>> = {
   store: "Execution store: init, upgrade, migrate, backup, restore and export.",
   "workflow-note": "Workflow note ledger: append notes and read coverage facts.",
   sdd: "SDD task evidence: workspace, task briefs, review packages, context and exec.",
+  run: "Generate the origin of a NEW run for a standalone launcher.",
   audit: "Codebase audit: scaffold a review report, secret-scan and supply-chain checks.",
   dispatch: "Validate an Assignment's fields and branch protection.",
   worktree: "Worktree isolation: entry/plan checks, QC alignment and guarded cleanup.",

@@ -522,6 +522,42 @@ describe("resumeRun", () => {
     expect(resumeRun(scope(f))).toMatchObject({ status: "blocked", code: "resume.plan-mismatch" });
   });
 
+  test("blocks a started operation even when the plan no longer declares Task headings", () => {
+    const f = fixture();
+    const started = recordResumeBoundary({ ...scope(f), run: RUN, phase: "started", task: 1 });
+    writeFileSync(f.planFile, "# Plan\n\nrewritten without Task headings\n");
+    const status = resumeRun(scope(f));
+    expect(status).toMatchObject({ status: "blocked", code: "resume.ambiguous-operation" });
+    if (status.status !== "blocked") throw new Error("expected blocked");
+    expect(status.operation?.id).toBe(started.operation?.id ?? "");
+  });
+
+  test("blocks a foreign-plan checkpoint even when the plan declares no Task headings", () => {
+    const f = fixture();
+    writeResumeCheckpoint(f.sddDir, {
+      version: 1,
+      planId: "other-plan",
+      runId: null,
+      startedAt: null,
+      position: 1,
+      units: [],
+      unfinished: [1, 2, 3],
+      evidence: [],
+      operation: null,
+    });
+    writeFileSync(f.planFile, "# Plan\n\nrewritten without Task headings\n");
+    expect(resumeRun(scope(f))).toMatchObject({ status: "blocked", code: "resume.plan-mismatch" });
+  });
+
+  test("still reports a plan without Task headings unsupported when no checkpoint exists", () => {
+    const f = fixture();
+    writeFileSync(f.planFile, "# Plan\n\nrewritten without Task headings\n");
+    const status = resumeRun(scope(f));
+    expect(status).toMatchObject({ status: "unsupported" });
+    if (status.status !== "unsupported") throw new Error("expected unsupported");
+    expect(status.reason).toContain("no Task headings");
+  });
+
   test("resumes a checkpoint provided by the caller without re-reading the file", () => {
     const f = fixture();
     progress(f.sddDir, "Task 1: complete (aaaaaaa..bbbbbbb, review clean, review: task-1-review.md)");
