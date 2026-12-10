@@ -128,8 +128,8 @@ export function qoderSkillDocument(file: string, source: string): string {
     result = replaceRequired(result, /--host omp\|opencode\|dsh\|cursor\|agy\|codex\|qoder/, "--host qoder");
     result = replaceRequired(
       result,
-      /; for `codex` a checkout `skills\/` corpus serves a request only when every selected closure target is a readable regular file there; only a selected target that is missing, unreadable or not a regular file falls back to the installed `~\/\.mstar\/harness\/skills`, while a readable target whose declared chapter is absent keeps the checkout authoritative and refuses `roles\.closure\.chapter\.missing`; the source label says `host:codex:checkout` or `host:codex:installed`/,
-      "; a packaged Qoder plugin root (`$QODER_PLUGIN_ROOT/skills`) is the installed corpus and the source label says `host:qoder`",
+      /`omp`, `opencode` and `dsh` serve a complete checkout `skills\/` corpus first and their own install otherwise, while `cursor`, `agy` and `qoder` resolve only their install and refuse when it is absent, even when the invocation directory has skills; for `codex` a checkout `skills\/` corpus serves a request only when every selected closure target is a readable regular file there; only a selected target that is missing, unreadable or not a regular file falls back to the installed `~\/\.mstar\/harness\/skills`, while a readable target whose declared chapter is absent keeps the checkout authoritative and refuses `roles\.closure\.chapter\.missing`; the served tree is labelled `host:<id>:checkout` or `host:<id>:installed`; an explicitly selected corpus is never retried; explicit root flags outrank `--host`, and the response names the effective roots and their source\./,
+      "; a packaged Qoder plugin root (`$QODER_PLUGIN_ROOT/skills`) is the installed corpus and the source label says `host:qoder`; an explicitly selected corpus is never retried; explicit root flags outrank `--host`, and the response names the effective roots and their source.",
     );
   }
   if (file.startsWith("skills/mstar-sdd/references/") && file.endsWith("-prompt.md")) {
