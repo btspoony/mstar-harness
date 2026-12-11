@@ -24,7 +24,7 @@
  */
 import { afterEach, describe, expect, it } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { realpathSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -167,6 +167,28 @@ function envelopeOf(result: ToolExecutionResult): Record<string, unknown> {
 /** The refusal recovery text the envelope carries under `details`. */
 function recoveryOf(envelope: Record<string, unknown>): string {
   return String((envelope.details as { recovery?: string } | undefined)?.recovery ?? '')
+}
+
+
+
+function recoveryArgvOf(recovery: string, harnessDir: string): string[] {
+  const quoted = /`(mstar workflow resume[^`]*)`/.exec(recovery)
+  const from = quoted?.[1] ?? recovery.slice(recovery.search(/mstar workflow resume/))
+  const clause = from.split('(use')[0]!.trim().replace(/[.;,]+$/, '')
+  const placeholders: Record<string, string> = {
+    '<workflow-id>': WORKFLOW_ID,
+    '<session-id>': CHILD_ID,
+    '<path>': join(harnessDir, 'absent-attestation.json'),
+    '<text>': 'operator-authorized recovery',
+    '<id>': 'op-dsh-recovery-probe',
+  }
+  const tokens = clause.split(/\s+/).slice(1)
+  return tokens.map((token, index) => {
+    const value = placeholders[token]
+    if (value === undefined) return token
+    const flag = tokens[index - 1]
+    return flag === '--harness' ? harnessDir : value
+  })
 }
 
 /** The session's stored binding slot, narrowed through the read's own discriminant. */
@@ -447,6 +469,99 @@ describe('mstar_plan_bind — the command that writes the dsh durable binding', 
     expect(binding?.executionBinding?.session.workflowId).toBe(WORKFLOW_ID)
     expect(binding?.executionBinding?.session.sessionId).toBe(CHILD_ID)
     expect(await resolveExecutionLedgerTarget(CHILD_ID, app.root)).not.toBeNull()
+  })
+
+  it('returns the replayed transition as a success on a native retry, keeping the durable binding', async () => {
+    const app = await bootedWithFixture()
+    const bound = envelopeOf(await run(app.ctx, BIND_TOOL, agentOf(CHILD_ID, app.root), { workflow: WORKFLOW_ID }))
+    expect(bound.status).toBe('ok')
+    const adopted = storedBinding(app.harnessDir, app.root)?.executionBinding
+    expect(adopted?.session.sessionId).toBe(CHILD_ID)
+
+    const cli = join(import.meta.dir, '../../cli/dist/mstar-harness.js')
+    const closed = Bun.spawnSync([
+      process.execPath, cli, 'workflow', 'close', '--workflow', WORKFLOW_ID, '--outcome', 'failed',
+      '--reason', 'native fixture failure', '--operation', 'op-native-close-failed', '--harness', app.harnessDir,
+      '--session-id', CHILD_ID,
+    ], { cwd: app.root, stdout: 'pipe', stderr: 'pipe' })
+    expect(`${closed.exitCode}:${closed.stdout.toString()}${closed.stderr.toString()}`).toContain(':{"version":1,"command":"workflow.close","status":"ok"')
+
+    const request = { workflow: WORKFLOW_ID, reason: 'reopen the failed native lifecycle' }
+    const reopened = envelopeOf(await run(app.ctx, BIND_TOOL, agentOf(CHILD_ID, app.root), request))
+    expect(reopened.status).toBe('ok')
+
+    const retry = envelopeOf(await run(app.ctx, BIND_TOOL, agentOf(CHILD_ID, app.root), request))
+    expect(retry.status).toBe('ok')
+    const steps = retry.data as { steps?: { replayedTransition?: unknown; bind?: unknown } }
+    expect(steps.steps?.replayedTransition).toBeDefined()
+    expect(steps.steps?.bind).toBeUndefined()
+    expect(storedBinding(app.harnessDir, app.root)?.executionBinding).toEqual(adopted)
+    const state = await readExecutionState({ harnessDir: app.harnessDir })
+    expect(state.data.workflows.map((entry) => [entry.state.id, entry.state.status])).toEqual([[WORKFLOW_ID, 'running']])
+  })
+
+  it('names retry-without-reason when a replay finds no durable slot, and that retry adopts the bind receipt', async () => {
+    const app = await bootedWithFixture()
+    const bound = envelopeOf(await run(app.ctx, BIND_TOOL, agentOf(CHILD_ID, app.root), { workflow: WORKFLOW_ID }))
+    expect(bound.status).toBe('ok')
+    const cli = join(import.meta.dir, '../../cli/dist/mstar-harness.js')
+    const closed = Bun.spawnSync([
+      process.execPath, cli, 'workflow', 'close', '--workflow', WORKFLOW_ID, '--outcome', 'failed',
+      '--reason', 'native fixture failure', '--operation', 'op-native-close-missing-slot', '--harness', app.harnessDir,
+      '--session-id', CHILD_ID,
+    ], { cwd: app.root, stdout: 'pipe', stderr: 'pipe' })
+    expect(closed.exitCode).toBe(0)
+    const request = { workflow: WORKFLOW_ID, reason: 'reopen the failed native lifecycle' }
+    expect(envelopeOf(await run(app.ctx, BIND_TOOL, agentOf(CHILD_ID, app.root), request)).status).toBe('ok')
+
+    expect(envelopeOf(await run(app.ctx, CLEAR_TOOL, agentOf(CHILD_ID, app.root), {})).status).toBe('ok')
+    const replay = envelopeOf(await run(app.ctx, BIND_TOOL, agentOf(CHILD_ID, app.root), request))
+    expect(replay.status).toBe('refused')
+    expect(replay.code).toBe('binding.replay-slot-absent')
+    const recovery = recoveryOf(replay)
+    expect(recovery).toContain('WITHOUT --reason')
+    expect(recovery).toContain(WORKFLOW_ID)
+    expect(recovery).not.toContain('--expect')
+
+    const adoptedAgain = envelopeOf(await run(app.ctx, BIND_TOOL, agentOf(CHILD_ID, app.root), { workflow: WORKFLOW_ID }))
+    expect(adoptedAgain.status).toBe('ok')
+    expect(storedBinding(app.harnessDir, app.root)?.executionBinding?.session.workflowId).toBe(WORKFLOW_ID)
+    const state = await readExecutionState({ harnessDir: app.harnessDir })
+    expect(state.data.workflows.map((entry) => [entry.state.id, entry.state.status])).toEqual([[WORKFLOW_ID, 'running']])
+  })
+
+  it('refuses a replay whose slot names another workflow, for reference-only input too', async () => {
+    const app = await bootedWithFixture()
+    const bound = envelopeOf(await run(app.ctx, BIND_TOOL, agentOf(CHILD_ID, app.root), { workflow: WORKFLOW_ID }))
+    const wire = encodeExecutionSessionRef(
+      ((bound.data as { steps: { bind: { data: ExecutionSessionRef } } }).steps.bind.data),
+    )
+    const cli = join(import.meta.dir, '../../cli/dist/mstar-harness.js')
+    const closed = Bun.spawnSync([
+      process.execPath, cli, 'workflow', 'close', '--workflow', WORKFLOW_ID, '--outcome', 'failed',
+      '--reason', 'native fixture failure', '--operation', 'op-native-close-reference-only', '--harness', app.harnessDir,
+      '--session-id', CHILD_ID,
+    ], { cwd: app.root, stdout: 'pipe', stderr: 'pipe' })
+    expect(closed.exitCode).toBe(0)
+
+    const request = { resumeRef: wire, reason: 'reopen the failed native lifecycle' }
+    expect(envelopeOf(await run(app.ctx, BIND_TOOL, agentOf(CHILD_ID, app.root), request)).status).toBe('ok')
+    const otherRef: ExecutionSessionRef = {
+      storeId: decodeExecutionSessionRef(wire).storeId,
+      epoch: decodeExecutionSessionRef(wire).epoch,
+      workflowId: 'wf-native-other',
+      role: 'coordinator',
+      sessionId: CHILD_ID,
+    }
+    expect(updateWorkflowSessionBinding(app.harnessDir, CHILD_ID, app.root, {
+      executionBinding: { version: 1, harnessRoot: realpathSync(app.harnessDir), session: otherRef },
+      excludedBeforeSeq: 0,
+    }).kind).toBe('written')
+
+    const replay = envelopeOf(await run(app.ctx, BIND_TOOL, agentOf(CHILD_ID, app.root), request))
+    expect(replay.status).toBe('refused')
+    expect(replay.code).toBe('binding.replay-workflow-mismatch')
+    expect(storedBinding(app.harnessDir, app.root)?.executionBinding?.session.workflowId).toBe('wf-native-other')
   })
 
   it('refuses a known leaf seat fail-closed, before any admission or engine round-trip', async () => {
@@ -1496,6 +1611,7 @@ describe('post-commit adoption recovery — the failing stage selects the route'
     expect(recovery).toContain('store.stale-epoch')
     expect(recovery).toContain('mstar workflow resume --recover')
     expect(recovery).toContain('--prior-session')
+    expect(recovery).not.toContain('--expect')
   })
 
   it('keeps the resume re-bind as the recovery when only the durable slot write failed', () => {
@@ -1506,6 +1622,43 @@ describe('post-commit adoption recovery — the failing stage selects the route'
     // Without a recorded-workspace fact the recovery only describes the
     // condition (there is no `data.recordedCwd` to point at).
     expect(recovery).not.toContain('`data.recordedCwd`')
+  })
+
+  it('emits recovery arguments the public successor admits from a distinct replacement session', async () => {
+    const app = await bootedWithFixture()
+    const recoveries = [
+      adoptionRecoveryText('resume', 'store.stale-epoch'),
+      recoveryOf(postCommitAdoptionRefusal({ kind: 'receipt-unrecognizable', sessionId: CHILD_ID, workflowId: WORKFLOW_ID }) as unknown as Record<string, unknown>),
+      recoveryOf(postCommitAdoptionRefusal({ kind: 'no-harness', ref: ADOPTED_REF }) as unknown as Record<string, unknown>),
+    ]
+    const isolatedEnv = (sessionId: string): Record<string, string | undefined> => {
+      const env: Record<string, string | undefined> = { ...process.env }
+      delete env.DSH_SESSION_ID
+      delete env.MSTAR_EXECUTION_IDENTITY
+      delete env.DSH_MSTAR_LEAF_SEAT
+      delete env.MSTAR_LEAF_SEAT
+      env.MSTAR_HOST_SESSION_ID = sessionId
+      return env
+    }
+    const cli = join(import.meta.dir, '../../cli/dist/mstar-harness.js')
+    const runRecovery = (sessionId: string, argv: string[]) => Bun.spawnSync(
+      [process.execPath, cli, ...argv],
+      { cwd: app.root, stdout: 'pipe', stderr: 'pipe', env: isolatedEnv(sessionId) },
+    )
+    for (const recovery of recoveries) {
+      expect(recovery).toContain('DISTINCT replacement coordinator session')
+      const argv = recoveryArgvOf(recovery, app.harnessDir)
+      expect(argv).not.toContain('--expect')
+      const admitted = runRecovery('dsh-replacement-session', argv)
+      const admittedEnvelope = JSON.parse(admitted.stdout.toString()) as Record<string, unknown>
+      expect(admitted.exitCode).toBe(1)
+      expect(admittedEnvelope).toMatchObject({ command: 'workflow.resume', status: 'refused', code: 'ENOENT' })
+      const self = runRecovery(CHILD_ID, argv)
+      const selfEnvelope = JSON.parse(self.stdout.toString()) as Record<string, unknown>
+      expect(self.exitCode).toBe(2)
+      expect(selfEnvelope).toMatchObject({ command: 'workflow.resume', status: 'usage', code: 'command.invalid-input' })
+      expect(JSON.stringify(selfEnvelope.details)).toContain('names itself as the prior holder')
+    }
   })
 
   it('names the recorded workspace in the slot-write recovery when the store answered cwd-mismatch', () => {
@@ -1544,6 +1697,7 @@ describe('post-commit adoption refusals — the facts each recovery names', () =
     expect(recovery).toContain('--unowned=true')
     expect(recovery).toContain('BOUND')
     expect(recovery).toContain('NOT written')
+    expect(recovery).not.toContain('--expect')
     // A resume re-bind would carry the reference this arm could not read.
     expect(recovery).not.toContain('re-adopts the binding slot')
   })
@@ -1563,6 +1717,7 @@ describe('post-commit adoption refusals — the facts each recovery names', () =
     expect(recovery).toContain(`mstar workflow resume --recover --workflow ${WORKFLOW_ID}`)
     expect(recovery).toContain(`--prior-session ${CHILD_ID}`)
     expect(recovery).toContain('--unowned=true')
+    expect(recovery).not.toContain('--expect')
     // The plain re-bind is refused while the seat is bound: the recovery must
     // not advertise the loop it would present.
     expect(recovery).not.toContain('re-run the bind as a resume')

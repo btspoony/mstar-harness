@@ -54,5 +54,5 @@ The CLI publishes each command's owning skill itself: a refusal envelope carries
 | Draft an offline redacted issue report | `mstar report` |
 
 Per-family detail — refusal codes, JSON envelopes, sequence walkthroughs — is in the references listed at the end. Validator and lint families are indexed in `references/checks-and-lints.md`.
-Retired, never live alternatives: the residual-register and backlog verbs → `status.verb-retired`; removed plan verbs (including `plan residual-add` / `residual-close`) → exit `2`, `command.invalid-input`; `persist … residuals` → `persist.kind-retired`. Capture and disposition use issue verbs, not aliases.
+Removed routes are cleanly absent, never halting handlers: the parser refuses the status residual/backlog verbs and the removed plan verbs (including `plan residual-add` / `residual-close`) as unknown commands — exit `2`, `command.invalid-input`; the retired `persist … residuals` kind is refused by its input schema the same way (exit `2`, `command.invalid-input`). Capture and disposition use `mstar plan issue-add` / `mstar plan issue-close` (or the unscoped `mstar issue` routes), never aliases.
 

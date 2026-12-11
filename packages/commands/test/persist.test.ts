@@ -142,12 +142,20 @@ describe("persist command family", () => {
     }
   });
 
-  test("keeps json-list restriction and retired residuals refusal", async () => {
+  test("keeps the json-list restriction and refuses the retired residuals kind on every leaf", async () => {
     const { context } = setup();
     const listing = await definition("persist.list").execute({ kind: "json" }, context);
     expect(listing).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
-    const retired = await definition("persist.write").execute({ kind: "residuals", key: "legacy", input: "{}" }, context);
-    expect(retired).toMatchObject({ status: "refused", code: "persist.kind-retired", exitCode: 1 });
+    for (const [id, input] of [
+      ["persist.write", { kind: "residuals", key: "legacy", input: "{}" }],
+      ["persist.get", { kind: "residuals", key: "legacy" }],
+      ["persist.list", { kind: "residuals" }],
+      ["persist.delete", { kind: "residuals", key: "legacy" }],
+    ] as const) {
+      const refused = await definition(id).execute(input, context);
+      expect(refused).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
+      expect(refused.message.toLowerCase()).toContain("kind");
+    }
   });
 
   test("preserves unrelated JSON reads through injected stores under ACTIVE authority", async () => {

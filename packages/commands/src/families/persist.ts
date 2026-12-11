@@ -54,7 +54,7 @@ export function getPersistCommandDefinitions(): readonly CommandDefinition[] {
           { key: "harness", flags: "--harness <path>", required: false },
         ],
       },
-      input: z.object({ kind: z.string(), key: z.string().min(1), input: z.string().optional(), file: z.string().optional(), store: z.string().optional(), schema: z.string().optional(), harness: z.string().optional() }),
+      input: z.object({ kind: kindSchema, key: z.string().min(1), input: z.string().optional(), file: z.string().optional(), store: z.string().optional(), schema: z.string().optional(), harness: z.string().optional() }),
       payloads: payloadSchemas,
       output, effects: ["write"], description: "Replace one persisted review or JSON document.",
       execute: (input, context) => executePersist("persist.write", input, context),
@@ -62,7 +62,7 @@ export function getPersistCommandDefinitions(): readonly CommandDefinition[] {
     command({
       id: "persist.get",
       cli: { path: ["persist", "get"], aliases: [], arguments: [{ key: "kind", required: true, variadic: false, choices: kinds }], options: [{ key: "key", flags: "--key <key>", required: true }, { key: "validate", flags: "--validate", required: false }, { key: "versioned", flags: "--versioned", required: false }, { key: "store", flags: "--store <module>", required: false }, { key: "harness", flags: "--harness <path>", required: false }] },
-      input: z.object({ kind: z.string(), key: z.string().min(1), validate: z.boolean().optional(), versioned: z.boolean().optional(), store: z.string().optional(), harness: z.string().optional() }),
+      input: z.object({ kind: kindSchema, key: z.string().min(1), validate: z.boolean().optional(), versioned: z.boolean().optional(), store: z.string().optional(), harness: z.string().optional() }),
       output, effects: ["read"], description: "Read one persisted document.",
       requirements: (["cli", "mcp"] as const).flatMap((route) => [
         { name: "validate", ownership: "caller" as const, route, required: false, alternatives: { cardinality: "at-most-one" as const, members: [{ name: "validate", whenTrue: true }, { name: "versioned", whenTrue: true }] }, constraint: "--validate and --versioned cannot be combined" },
@@ -72,13 +72,13 @@ export function getPersistCommandDefinitions(): readonly CommandDefinition[] {
     command({
       id: "persist.list",
       cli: { path: ["persist", "list"], aliases: [], arguments: [{ key: "kind", required: true, variadic: false, choices: kinds }], options: [{ key: "store", flags: "--store <module>", required: false }, { key: "harness", flags: "--harness <path>", required: false }] },
-      input: z.object({ kind: z.string(), store: z.string().optional(), harness: z.string().optional() }), output, effects: ["read"], description: "List persisted keys.",
+      input: z.object({ kind: kindSchema, store: z.string().optional(), harness: z.string().optional() }), output, effects: ["read"], description: "List persisted keys.",
       execute: (input, context) => executePersist("persist.list", input, context),
     }),
     command({
       id: "persist.delete",
       cli: { path: ["persist", "delete"], aliases: [], arguments: [{ key: "kind", required: true, variadic: false, choices: kinds }], options: [{ key: "key", flags: "--key <key>", required: true }, { key: "store", flags: "--store <module>", required: false }, { key: "harness", flags: "--harness <path>", required: false }] },
-      input: z.object({ kind: z.string(), key: z.string().min(1), store: z.string().optional(), harness: z.string().optional() }), output, effects: ["write"], description: "Delete one persisted document.",
+      input: z.object({ kind: kindSchema, key: z.string().min(1), store: z.string().optional(), harness: z.string().optional() }), output, effects: ["write"], description: "Delete one persisted document.",
       execute: (input, context) => executePersist("persist.delete", input, context),
     }),
   ];
