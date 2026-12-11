@@ -17,8 +17,6 @@ import type { CommandDefinition, CommandRequirement } from "../types.js";
  * existing registration/transition seams in `./workflow.impl.js`, while the
  * three reads reuse the engine-reading half of the coordination-check family.
  */
-export type IterationVerb = "iteration.run" | "iteration.status" | "iteration.next" | "iteration.push-check";
-
 export function getIterationCommandDefinitions(): readonly CommandDefinition[] {
   const output = commandEnvelopeSchema;
   return [
