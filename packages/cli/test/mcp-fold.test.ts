@@ -9,8 +9,8 @@ import { publishedFoldMember, registerMcpCommands, type McpConnectionBasis, type
 import { inputFields } from "../src/schema-branches";
 import { FAMILY_PURPOSE, actionOf, familyOf, familyToolName, foldFamilyTools, publishedTriple } from "../src/mcp/fold";
 
-// shortcut: 37000 chars, upgrade: re-measure when the folded MCP surface changes; combined issue.batch and #945 worktree.check growth measured 36744.
-const PUBLISHED_SURFACE_CEILING_CHARS = 37_000;
+// shortcut: 37100 chars, upgrade: re-measure when the folded MCP surface changes; the object-first execution entries added plan run/status/done and workflow status/resume/close/cleanup, measured 37070.
+const PUBLISHED_SURFACE_CEILING_CHARS = 37_100;
 
 type PublishedTool = Readonly<{
   name: string;

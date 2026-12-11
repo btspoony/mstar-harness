@@ -3,7 +3,7 @@
  * every definition discoverable but replaces exactly the coordinator-seat
  * executions with a named refusal, so no engine round-trip or write is reached.
  * The set is the command layer's one rule; the dsh host mirror is pinned
- * separately.
+ * separately. see packages/commands/src/coordinator-seat.ts
  */
 import { describe, expect, test } from "bun:test";
 import { getCommandDefinitions, isSeatDefinition, type CommandEnvelope } from "@mstar-harness/commands";

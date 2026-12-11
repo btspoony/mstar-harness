@@ -45,6 +45,7 @@ async function fixture(planId = PLAN, title = "Entry plan", fields: Record<strin
   const declared = planFrontMatter(planId, `# ${title}\n`, { delivery_kind: "development", ...fields });
   // planFrontMatter carries the plan schema's own declarations; completion_policy
   // is an extra plan declaration, so it is inserted as one more frontmatter line.
+  // see packages/engine/src/plan-frontmatter.test-support.ts
   const content = fields.completion_policy === undefined
     ? declared
     : declared.replace(/^status:/m, `completion_policy: ${fields.completion_policy}\nstatus:`);
@@ -151,7 +152,7 @@ describe("plan.status reads one row and never picks the most recent workflow", (
   });
 });
 
-/** A row stepped through preparation and InReview, with the QC/acceptance evidence files ready. */
+/** A row stepped through preparation and InReview, with the QC/acceptance evidence files ready. see packages/commands/src/families/execution-entries.ts */
 async function completedWorld(): Promise<Fixture> {
   const world = await fixture();
   const worktree = featureWorktree(world, "feature/done", "done-checkout");
@@ -271,6 +272,7 @@ describe("workflow.resume, close and cleanup compose the existing operations", (
     const failed = await executeCommand("workflow.close", { workflow: PLAN, outcome: "failed", reason: "fixture failure", harness: world.harness }, { ...context(), cwd: world.base });
     expect(failed.status).toBe("ok");
     // The failed close never re-enters a completed state; the terminal row is explicit.
+    // see packages/engine/src/domains/workflow/execution-store.ts
     const status = await executeCommand("workflow.status", { workflow: PLAN, harness: world.harness }, { ...context(false), cwd: world.base });
     expect(okData(status)).toMatchObject({ workflow: { status: "failed" }, terminal: true });
   });
@@ -327,6 +329,7 @@ describe("plan.run derives its registration facts from the document", () => {
     const retry = okData(await runPlan(world));
     // The engine's derived replay identity is stable, so the retry returns the
     // SAME registration receipt instead of a fabricated one.
+    // see packages/engine/src/domains/workflow/execution-registration.ts
     expect(retry.registration).toEqual(first.registration);
     expect(await workflowIds(world.harness)).toEqual([PLAN]);
   });
@@ -361,6 +364,7 @@ describe("mode and selector validation refuses before any write", () => {
     const bound = await executeCommand("plan.bind", { workflow: PLAN, operation: "bind-ref", harness: world.harness }, { ...context(), cwd: world.base });
     // encodeExecutionSessionRef re-validates the shape at runtime; the cast only
     // bridges the envelope's opaque receipt data.
+    // see packages/engine/src/domains/workflow/execution-session.ts
     const ref = encodeExecutionSessionRef(okData(bound).data as never);
     const conflict = await executeCommand("workflow.resume", { workflow: "wf-elsewhere", resumeRef: ref, harness: world.harness }, { ...context(), cwd: world.base });
     expect(conflict).toMatchObject({ status: "usage" });

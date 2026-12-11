@@ -21,6 +21,7 @@ import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../t
  * binding/recovery/reopen/adoption, the terminal close and the discard. No
  * second state machine or store is introduced, and the superseded ids stay
  * published until the separate cutover.
+ * see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md
  */
 
 function ok<T>(id: string, data: T, next?: string[][]): CommandEnvelope<T> {
@@ -35,12 +36,12 @@ function refused(id: string, code: string, message: string, recovery: string, de
   return refusalEnvelope({ command: id, status: "refused", code, exitCode: 1, message, details, recovery });
 }
 
-/** The one invocation scope: a continuation carries the root and identity this call resolved. */
+/** The one invocation scope: a continuation carries the root and identity this call resolved. see packages/commands/src/families/navigation.ts */
 function scopeOf(context: InvocationContext, harness: string | undefined): NavigationScope {
   return { cwd: context.cwd, sessionId: context.sessionId, sessionIdSource: context.sessionIdSource, harness };
 }
 
-/** Results expose ids, state and evidence handles, never transport tokens. */
+/** Results expose ids, state and evidence handles, never transport tokens. see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md */
 function withoutTokens(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(withoutTokens);
   if (value === null || typeof value !== "object") return value;
@@ -65,7 +66,7 @@ type Workflows = ReadonlyArray<{
   coordinator: { sessionId?: string } | null;
 }>;
 
-/** Every ACTIVE lifecycle whose rows carry this plan id; the target is never the newest one. */
+/** Every ACTIVE lifecycle whose rows carry this plan id; the target is never the newest one. see packages/engine/src/domains/workflow/execution-read.ts */
 async function workflowsHoldingPlan(harnessDir: string, planId: string): Promise<Workflows> {
   const authority = await readExecutionAuthority({ harnessDir });
   const data = authority.data;
@@ -77,7 +78,7 @@ function planRowOf(workflow: Workflows[number], planId: string): Record<string, 
   return workflow.plans.find((row) => String(row.plan.id) === planId)?.plan;
 }
 
-/** The terminal identity row an unregistered lifecycle still publishes in one authority read. */
+/** The terminal identity row an unregistered lifecycle still publishes in one authority read. see packages/engine/src/domains/workflow/execution-store.ts */
 function terminalOf(data: {
   terminalUnregistered?: ReadonlyArray<{ id: string; status: string }>;
   terminalAdoptions?: ReadonlyArray<{ id: string; status: string }>;
@@ -85,7 +86,7 @@ function terminalOf(data: {
   return [...(data.terminalUnregistered ?? []), ...(data.terminalAdoptions ?? [])].find((entry) => entry.id === workflowId);
 }
 
-/** The scalar declarations a linted plan document states in its own frontmatter. */
+/** The scalar declarations a linted plan document states in its own frontmatter. see packages/engine/src/domains/workflow/plan-path.ts */
 function declaredScalars(file: string): Map<string, string> {
   const extraction = extractFrontmatterAndBody(readFileSync(file, "utf8"));
   if (!extraction.fenced || extraction.frontmatter === "") return new Map();
@@ -191,7 +192,7 @@ function definitionsById(): Map<string, CommandDefinition> {
   );
 }
 
-/** One delegated operation keeps its own receipt, CAS and refusal code. */
+/** One delegated operation keeps its own receipt, CAS and refusal code. see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md */
 async function delegate(id: string, input: unknown, context: InvocationContext): Promise<CommandEnvelope> {
   const definition = definitionsById().get(id);
   if (definition === undefined) throw new Error(`composed command ${id} is not published`);
@@ -254,7 +255,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         // from <base>` names both anchors, a plain scalar names the work branch,
         // and main_worktree_branch is the creation/merge anchor. An explicit input
         // wins; a development registration that still lacks an anchor refuses
-        // BEFORE any write.
+        // BEFORE any write. see packages/engine/src/domains/workflow/plan-path.ts
         const working = declared.get("working_branch");
         const main = declared.get("main_worktree_branch");
         const directive = working === undefined ? undefined : /^create\s+(\S+)\s+from\s+(\S+)$/i.exec(working);
@@ -278,6 +279,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         // workflow id refuses instead of creating a second workflow for one target.
         // The SAME derived id is left to the original registration transaction,
         // whose intent replay/conflict handling is the only replay authority.
+        // see packages/engine/src/domains/workflow/execution-registration.ts
         const existing = await workflowsHoldingPlan(resolved.root, planId).catch(() => undefined);
         if (existing === undefined) {
           return refused(id, "plan.run-authority-unreadable", "the execution authority could not be read, so no registration was attempted", "Correct the store or runtime condition with mstar status validate, then retry the same plan run.");
@@ -294,6 +296,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         // operation pins it, an omitted one is derived by the registration seam,
         // so an ordinary retry replays the committed receipt instead of colliding
         // with the create-only row. Composed steps get their own ids below.
+        // see packages/engine/src/domains/workflow/execution-registration.ts
         const operation = input.operation ?? randomUUID();
         const registerInput: WorkflowInput = {
           workflow: workflowId,
@@ -312,6 +315,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         if (registrationResult.status !== "ok") return registrationResult;
         // The registration records the creator; the coordinator binding is what
         // the same-invocation preparation acts through, and repeating it is a replay.
+        // see packages/commands/src/families/plan.ts
         const binding = await executePlan("plan.bind", {
           workflow: workflowId,
           operation: `${operation}.bind`,
@@ -418,6 +422,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         const input = parsed.data;
         // A completed close already recorded the terminal facts; re-running done
         // reports them from that receipt instead of re-opening a completed header.
+        // see packages/engine/src/domains/workflow/execution-store.ts
         if (input.workflow !== undefined) {
           const preRoot = resolveProcessHarnessDir(context.cwd, input.harness);
           if (preRoot !== null) {
@@ -458,6 +463,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         if (completed.status !== "ok") return completed;
         // The completion receipt names the workflow it wrote; the delivery fact is
         // the workflow's OWN terminal receipt, never a presence check.
+        // see packages/engine/src/kernel/contracts.ts
         const receiptData = "data" in completed && typeof completed.data === "object" && completed.data !== null ? completed.data as Record<string, unknown> : undefined;
         const receiptView = receiptData !== undefined && "workflow" in receiptData && typeof receiptData.workflow === "object" && receiptData.workflow !== null
           ? receiptData.workflow as Record<string, unknown>
@@ -490,6 +496,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         } catch {
           // A failed read leaves the delivery fact UNKNOWN: a successful completion
           // is never downgraded to "not delivered" by an unreadable store.
+          // see packages/engine/src/domains/workflow/execution-store.ts
           return ok(id, {
             ...withoutTokens(receiptData) as Record<string, unknown>,
             completion: completion({ complete: null, terminal: null, unknown: true, reason: "the execution authority could not be read; re-read it with mstar workflow status" }),
@@ -516,6 +523,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         try {
           // The terminal-aware read publishes both ACTIVE membership and the
           // terminal identity rows, so a closed workflow stays readable here.
+          // see packages/engine/src/domains/workflow/execution-store.ts
           state = (await readExecutionState({ harnessDir: resolved.root })).data;
         } catch (error) {
           return refused(id, "workflow.status-authority-unreadable", error instanceof Error ? error.message : String(error), "Correct the store or runtime condition with mstar status validate, then retry mstar workflow status --workflow <id>.");
@@ -576,6 +584,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         const modes = Number(input.recover === true) + Number(input.adopt === true);
         if (modes > 1) return usage(id, "--recover and --adopt select different operations: pass one");
         // A reference names the target; an explicit selector must agree with it.
+        // see packages/commands/src/families/plan.ts
         let decoded: ReturnType<typeof decodeExecutionSessionRef> | undefined;
         if (input.resumeRef !== undefined) {
           try {
@@ -657,6 +666,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         }
         // The bind uses the caller's own reference when one was supplied, so the
         // original plan.bind --resume-ref validation stays the authority.
+        // see packages/commands/src/families/plan.ts
         const bound = decoded === undefined
           ? await executePlan("plan.bind", { workflow, operation: `${operation}.bind`, ...(input.harness === undefined ? {} : { harness: input.harness }), ...(input.sessionRef === undefined ? {} : { sessionRef: input.sessionRef }) }, context)
           : await executePlan("plan.bind", { resumeRef: input.resumeRef!, operation: `${operation}.bind`, ...(input.harness === undefined ? {} : { harness: input.harness }) }, context);
