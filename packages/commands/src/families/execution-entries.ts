@@ -579,25 +579,22 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
                 if (input.sessionRef !== undefined) {
                   const ref = decodeExecutionSessionRef(input.sessionRef);
                   const authority = await readExecutionState({ harnessDir: preRoot });
-                  const recordedSession = (replay.coordination.coordinator as { session_id?: unknown } | undefined)?.session_id;
+                  const completedBy = (replay.coordination.completion as { completed_by?: unknown } | null | undefined)?.completed_by;
                   if (ref.workflowId !== replay.workflowId || ref.storeId !== authority.storeId || ref.epoch !== authority.epoch
-                    || (typeof recordedSession === "string" && ref.sessionId !== recordedSession)) {
-                    return usage(id, "sessionRef does not address this store/epoch and the recorded coordinator of the terminal completion");
+                    || ref.sessionId !== context.sessionId
+                    || (typeof completedBy === "string" && ref.sessionId !== completedBy)) {
+                    return usage(id, "sessionRef does not address this store/epoch and the recorded completing session of the terminal completion");
                   }
                 }
                 if (input.operation !== undefined) {
-                  // The recorded completion names its own operation even after a
-                  // close/adoption prunes the receipt; only that id may replay.
-                  // A same-workflow close receipt or an unrelated receipt is not
-                  // this completion.
+                  // Only the completion's own recorded operation may prove an
+                  // exact Done replay; a close/adopt operation or any other
+                  // surviving receipt of this workflow is not this completion.
                   // see packages/engine/src/domains/workflow/execution-store.ts
                   const recordedCompletion = replay.coordination.completion as { operation_id?: unknown } | null | undefined;
                   const recordedDoneOperation = typeof recordedCompletion?.operation_id === "string" ? recordedCompletion.operation_id : undefined;
                   if (recordedDoneOperation !== input.operation) {
-                    const recordedOperation = recordedDoneOperation === undefined ? null : await readOperationReceipt({ harnessDir: preRoot }, input.operation);
-                    if (recordedOperation === null || recordedOperation.workflowId !== replay.workflowId) {
-                      return usage(id, "operation is not a recorded completion of this terminal workflow; omit it or pass the completed operation id");
-                    }
+                    return usage(id, "operation is not the recorded completion of this terminal workflow; omit it or pass the completed operation id");
                   }
                 }
                 const recorded = replay.coordination.completion ?? null;

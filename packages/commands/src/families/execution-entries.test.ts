@@ -194,7 +194,7 @@ async function reportOnlyClosedWorld(): Promise<{ world: Fixture; evidence: stri
   }));
   const done = await executeCommand("plan.done", { workflow: PLAN, plan: PLAN, file: evidence, operation: "report-done", harness: world.harness }, { ...context(), cwd: world.base });
   if (done.status !== "ok") throw new Error(`fixture: plan.done failed: ${JSON.stringify(done)}`);
-  const closed = await executeCommand("workflow.close", { workflow: PLAN, reason: "fixture close", harness: world.harness }, { ...context(), cwd: world.base });
+  const closed = await executeCommand("workflow.close", { workflow: PLAN, operation: "report-close", reason: "fixture close", harness: world.harness }, { ...context(), cwd: world.base });
   if (closed.status !== "ok") throw new Error(`fixture: close failed: ${JSON.stringify(closed)}`);
   return { world, evidence };
 }
@@ -456,11 +456,15 @@ describe("terminal receipts are read through the terminal-aware contract", () =>
     // see packages/engine/src/application/execution-coordination.ts
     const prunedRetry = await executeCommand("plan.done", { plan: PLAN, file: evidence, operation: "done-report", harness: world.harness }, { ...context(), cwd: world.base });
     expect(prunedRetry).toMatchObject({ status: "ok" });
+    const closeOperation = await executeCommand("plan.done", { plan: PLAN, file: evidence, operation: "report-close", harness: world.harness }, { ...context(), cwd: world.base });
+    expect(closeOperation).toMatchObject({ status: "usage" });
     const authority = await readExecutionState({ harnessDir: world.harness });
     const fullRef = encodeExecutionSessionRef({ storeId: authority.storeId, epoch: authority.epoch, workflowId: PLAN, role: "coordinator", sessionId: SESSION });
     expect((await executeCommand("plan.done", { plan: PLAN, sessionRef: fullRef, file: evidence, harness: world.harness }, { ...context(), cwd: world.base })).status).toBe("ok");
     const wrongRef = encodeExecutionSessionRef({ storeId: authority.storeId, epoch: authority.epoch + 1, workflowId: PLAN, role: "coordinator", sessionId: SESSION });
     expect(await executeCommand("plan.done", { plan: PLAN, sessionRef: wrongRef, file: evidence, harness: world.harness }, { ...context(), cwd: world.base })).toMatchObject({ status: "usage" });
+    const foreignRef = encodeExecutionSessionRef({ storeId: authority.storeId, epoch: authority.epoch, workflowId: PLAN, role: "coordinator", sessionId: "foreign-session" });
+    expect(await executeCommand("plan.done", { plan: PLAN, sessionRef: foreignRef, file: evidence, harness: world.harness }, { ...context(), cwd: world.base })).toMatchObject({ status: "usage" });
 
   });
 });
