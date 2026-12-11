@@ -1098,6 +1098,10 @@ export type RegisterIterationWorkflowOptions = {
   projects?: string[];
   /** see skills/mstar-harness-core/SKILL.md - Registration timestamp (YYYY-MM-DD or RFC3339). Default: now. */
   startedAt?: string;
+  /** see skills/mstar-harness-core/SKILL.md - Optional execution policy recorded on the snapshot (accepted-but-opaque keys). */
+  executionPolicy?: NonNullable<WorkflowSnapshot["execution_policy"]>;
+  /** see skills/mstar-iteration/SKILL.md - Explicit values for facts the compass omits; a declared fact is never replaced. */
+  compassOverrides?: Readonly<{ iteration_base_branch?: string; target_branch?: string; pr_merge_policy?: string }>;
 };
 
 
@@ -1214,6 +1218,7 @@ export function iterationWorkflowSnapshot(
     started_at: startedAt,
     updated_at: startedAt.slice(0, 10),
     compass_ref: options.compassRef,
+    ...(options.executionPolicy === undefined ? {} : { execution_policy: options.executionPolicy }),
     branch: { base: options.branch.base, target: options.branch.target },
     // see skills/mstar-harness-core/SKILL.md - Each row stores the RESOLVED canonical pointer (E07 parity with the plan
     // producer): the reviewed spelling is input, and the resolver settles the

@@ -78,6 +78,14 @@ export async function executeCoordinationCheck(
           recovery: "Run mstar status validate to inspect the registered iteration ids, then retry with the exact id.",
         });
       }
+      if (held.state.type !== "iteration") {
+        return refusalEnvelope({
+          command: id, status: "refused", code: `${id}.wrong-kind`, exitCode: 1,
+          message: `'${parsed.iteration}' is a ${String(held.state.type)} workflow, not an iteration`,
+          details: { iteration: parsed.iteration, kind: held.state.type },
+          recovery: "Select an iteration workflow id. Run mstar status validate to list the registered workflows and their kinds.",
+        });
+      }
       if (verb === "iteration.status") {
         const compassRef = held.state.compass_ref;
         const authored = authoredCompassOf(root, compassRef);
@@ -115,7 +123,7 @@ export async function executeCoordinationCheck(
         transition: evaluated.facts.gate.transition,
         blocked,
         gate: evaluated.facts.gate,
-      }, phaseTransitionNext(root, parsed.iteration, evaluated.facts.compassPath, evaluated.facts.gate.transition));
+      }, phaseTransitionNext(root, parsed.iteration, evaluated.facts.compassPath, evaluated.facts.gate.transition, blocked));
     } catch (error) {
       return engineFailure(id, error, `${id}.refused`);
     }
@@ -238,9 +246,16 @@ export async function evaluateRegisteredPhaseGate(
       recovery: `Restore the reviewed compass at the registered pointer, then retry mstar iteration next --iteration ${iteration}.`,
     } };
   }
-  const branchTarget = typeof snapshot.branch?.target === "string" ? snapshot.branch.target : undefined;
+  if (snapshot.type !== "iteration") {
+    return { ok: false, failure: {
+      code: "iteration.wrong-kind",
+      message: `workflow '${iteration}' is a ${String(snapshot.type)} workflow, not an iteration`,
+      details: { iteration, kind: snapshot.type },
+      recovery: "Select an iteration workflow id. Run mstar status validate to list the registered workflows and their kinds.",
+    } };
+  }
   const { gate } = phaseGateFor(snapshot, readFileSync(compassPath, "utf8"), compassPath, {
-    target: probes.target ?? branchTarget,
+    target: probes.target,
     deliveryHead: probes.deliveryHead,
   });
   return { ok: true, facts: { snapshot, compassPath, gate } };
@@ -264,10 +279,10 @@ function scopedIterationNext(root: string, iteration: string): string[][] {
   return [["mstar", "iteration", "next", "--iteration", iteration, "--harness", root]];
 }
 
-function phaseTransitionNext(root: string, iteration: string, compassPath: string, transition: string): string[][] {
-  // see skills/mstar-iteration/SKILL.md — the close output is the delivery proof the terminal write consumes; the
-  // execute window's actionable step is the run that records the proved phase.
-  return transition === "phase-3-close"
-    ? [["mstar", "status", "workflow-close", "--workflow", iteration, "--reason", "<text>", "--harness", root]]
+function phaseTransitionNext(root: string, iteration: string, compassPath: string, transition: string, blocked: boolean): string[][] {
+  // see skills/mstar-iteration/SKILL.md — terminal close waits for Phase 3 work and
+  // delivery proof, and a blocked execute window never recommends its own run.
+  return blocked || transition === "phase-3-close"
+    ? [["mstar", "iteration", "status", "--iteration", iteration, "--harness", root]]
     : [["mstar", "iteration", "run", "--compass", compassPath, "--harness", root]];
 }

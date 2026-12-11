@@ -232,7 +232,12 @@ export function normalizeIterationPlanPaths(request: RegistrationRequest): Regis
   };
 }
 
-function assertReviewedCompassDocument(workflowId: string, harnessDir: string, compassRef: string): void {
+function assertReviewedCompassDocument(
+  workflowId: string,
+  harnessDir: string,
+  compassRef: string,
+  overrides: Readonly<{ iteration_base_branch?: string; target_branch?: string; pr_merge_policy?: string }> = {},
+): void {
   const path = canonicalizeNearestExisting(join(harnessDir, compassRef));
   let text: string;
   try {
@@ -250,11 +255,18 @@ function assertReviewedCompassDocument(workflowId: string, harnessDir: string, c
         `${error instanceof Error ? error.message : String(error)}`,
     );
   }
-  const validation = validateCompassFrontmatter(doc);
+  // see skills/mstar-iteration/SKILL.md — an explicit value fills only a fact the document omits; the merged form is
+  // proof input, while the stored pointer still names the authored document.
+  const merged = { ...doc };
+  for (const [key, value] of Object.entries(overrides)) {
+    if (value === undefined || doc[key] !== undefined) continue;
+    merged[key] = value;
+  }
+  const validation = validateCompassFrontmatter(merged);
   if (!validation.ok) {
     invalid(`options.compassRef names an invalid compass (${path}): ${validation.violations.map((entry) => entry.message).join("; ")}`);
   }
-  if (doc.iteration_id !== workflowId) {
+  if (merged.iteration_id !== workflowId) {
     invalid(
       `options.compassRef names the compass of iteration ${JSON.stringify(String(doc.iteration_id))}, not of workflow ` +
         `${workflowId} (${path}); registration records this iteration's own reviewed delivery compass`,
@@ -271,7 +283,7 @@ function assertReviewedCompassDocument(workflowId: string, harnessDir: string, c
  */
 export function assertRegisteredCompassDocument(workflow: RegistrationWorkflow): void {
   if (workflow.kind !== "iteration") return;
-  assertReviewedCompassDocument(workflow.workflowId, workflow.options.harnessDir, workflow.options.compassRef);
+  assertReviewedCompassDocument(workflow.workflowId, workflow.options.harnessDir, workflow.options.compassRef, workflow.options.compassOverrides);
 }
 
 /**

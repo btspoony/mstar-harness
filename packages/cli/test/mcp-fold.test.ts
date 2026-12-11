@@ -9,8 +9,8 @@ import { publishedFoldMember, registerMcpCommands, type McpConnectionBasis, type
 import { inputFields } from "../src/schema-branches";
 import { FAMILY_PURPOSE, actionOf, familyOf, familyToolName, foldFamilyTools, publishedTriple } from "../src/mcp/fold";
 
-// shortcut: 37000 chars, upgrade: re-measure when the folded MCP surface changes; combined issue.batch and #945 worktree.check growth measured 36744.
-const PUBLISHED_SURFACE_CEILING_CHARS = 37_000;
+// shortcut: 37100 chars, upgrade: re-measure when the folded MCP surface changes; the object-first iteration/worktree entries (mergePolicy plus their constraints) measured 37045 here.
+const PUBLISHED_SURFACE_CEILING_CHARS = 37_100;
 
 type PublishedTool = Readonly<{
   name: string;
@@ -298,7 +298,7 @@ describe("folded MCP command families", () => {
       return { definition, input: getCommandSchemas([definition])[0]!.input as Record<string, unknown> };
     });
     const fields = new Map(foldFamilyTools(members).flatMap((family) => [...family.acceptedFields]));
-    expect([...fields.get("run")!].sort()).toEqual(["branchBase", "branchTargetIteration", "compass", "deliveryHead", "harness", "operation"]);
+    expect([...fields.get("run")!].sort()).toEqual(["branchBase", "branchTargetIteration", "compass", "deliveryHead", "harness", "mergePolicy", "operation"]);
     expect([...fields.get("push-check")!].sort()).toEqual(["ciRunning", "iteration", "reviewWave"]);
     expect([...fields.get("register")!].sort()).toEqual(["delivery", "harness", "operation", "path", "purpose", "reason", "status", "workflow"]);
 

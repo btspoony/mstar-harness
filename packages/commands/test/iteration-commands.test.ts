@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
 import { initializeStore, openStore } from "@mstar-harness/engine/kernel";
 import { readExecutionAuthority, readExecutionState } from "@mstar-harness/engine/workflow";
+import { evaluateRegisteredPhaseGate } from "../src/families/coordination-checks.impl.js";
 import { executeCommand, getCommandDefinitions, getCommandSchemas } from "../src/index.js";
 import type { InvocationContext } from "../src/types.js";
 import { planFrontMatter } from "../../engine/src/plan-frontmatter.test-support.js";
@@ -52,7 +53,7 @@ async function iterationFixture(): Promise<{ root: string; harness: string; plan
   mkdirSync(dirname(join(harness, compassRef)), { recursive: true });
   writeFileSync(
     join(harness, compassRef),
-    `---\niteration_id: ${iteration}\nstart_date: 2026-12-11\nstatus: active\niteration_base_branch: main\ntarget_branch: main\nplans: [${planA}, ${planB}]\n---\n\n# ${iteration}\n\n## Plans\n\n| plan_id | Name | Status | Notes |\n|---|---|---|---|\n| ${planA} | Iteration plan A | Todo | |\n| ${planB} | Iteration plan B | Todo | |\n\n## PR stack\n\n| # | Accountable plan | Repo / PR | Branch refs | Witnessed base -> head | Readiness | Merge evidence |\n|---|---|---|---|---|---|---|\n| s1 | ${planA} | o/r #1 | layer-1 <- main | a -> b | landed | pending |\n| s2 | ${planB} | o/r #2 | layer-2 <- layer-1 | b -> c | landed | pending |\n`,
+    `---\niteration_id: ${iteration}\nstart_date: 2026-12-11\nstatus: active\niteration_base_branch: main\ntarget_branch: main\nplans: [${planA}, ${planB}]\npr_merge_policy: reviewed-auto\n---\n\n# ${iteration}\n\n## Plans\n\n| plan_id | Name | Status | Notes |\n|---|---|---|---|\n| ${planA} | Iteration plan A | Todo | |\n| ${planB} | Iteration plan B | Todo | |\n\n## PR stack\n\n| # | Accountable plan | Repo / PR | Branch refs | Witnessed base -> head | Readiness | Merge evidence |\n|---|---|---|---|---|---|---|\n| s1 | ${planA} | o/r #1 | layer-1 <- main | a -> b | landed | pending |\n| s2 | ${planB} | o/r #2 | layer-2 <- layer-1 | b -> c | landed | pending |\n`,
   );
   (await initializeStore({ harnessDir: harness })).close();
   await ensureCollaborationAuthority({ harnessDir: harness });
@@ -129,6 +130,10 @@ describe("iteration.run", () => {
     const before = await activeWorkflowState(fixture.harness, "iter-object-first");
     const refused = await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
     expect(refused).toMatchObject({ status: "refused", details: { gate: { ok: false } } });
+    const verdict = await executeCommand("iteration.next", { iteration: "iter-object-first", harness: fixture.harness }, context(fixture.root));
+    expect(verdict).toMatchObject({ status: "ok", data: { transition: "phase-2-execute", blocked: true } });
+    if (verdict.status !== "ok") throw new Error("unreachable");
+    expect(verdict.next).toEqual([["mstar", "iteration", "status", "--iteration", "iter-object-first", "--harness", fixture.harness]]);
     const after = await activeWorkflowState(fixture.harness, "iter-object-first");
     expect(after.workflowToken).toBe(before.workflowToken);
     expect(after.state.phase).toBe("phase-1-prepare");
@@ -142,7 +147,7 @@ describe("iteration.run", () => {
     await executeCommand("plan.bind", { workflow: "iter-object-first", expect: held.workflowToken, operation: "iteration-bind", harness: fixture.harness }, ctx);
     const boundState = await activeWorkflowState(fixture.harness, "iter-object-first");
     const refused = await executeCommand("iteration.run", {
-      compass: "iter-object-first", branchBase: "release", harness: fixture.harness,
+      compass: "iter-object-first", branchBase: "main", harness: fixture.harness,
     }, ctx);
     expect(refused).toMatchObject({ status: "usage", code: "command.invalid-input" });
     const after = await activeWorkflowState(fixture.harness, "iter-object-first");
@@ -205,10 +210,73 @@ describe("iteration.run", () => {
     } finally {
       store.close();
     }
+    const exitProbe = await evaluateRegisteredPhaseGate(fixture.harness, "iter-object-first", { deliveryHead: "recorded-head" });
+    expect(exitProbe.ok).toBe(true);
+    if (!exitProbe.ok) throw new Error("unreachable");
+    expect(exitProbe.facts.gate.exit.violations.map((entry) => entry.code)).toContain("EXIT_PR_BASE_UNVERIFIABLE");
     const close = await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
     expect(close).toMatchObject({ status: "ok", data: { transition: "phase-3-close", phase: "phase-3-close", applied: true, gate: { ok: false, entry: { ok: true } } } });
+    if (close.status !== "ok") throw new Error("unreachable");
+    expect(close.next).toEqual([["mstar", "iteration", "status", "--iteration", "iter-object-first", "--harness", fixture.harness]]);
     const after = await activeWorkflowState(fixture.harness, "iter-object-first");
     expect(after.state.phase).toBe("phase-3-close");
+  });
+
+  test("replays an exact registration retry by operation id before any phase intent", async () => {
+    const fixture = await iterationFixture();
+    const ctx = context(fixture.root, "iteration-session");
+    const request = { compass: "iter-object-first", operation: "op-iteration-register", harness: fixture.harness };
+    const first = await executeCommand("iteration.run", request, ctx);
+    expect(first).toMatchObject({ status: "ok", data: { created: true, phase: "phase-1-prepare" } });
+    const retry = await executeCommand("iteration.run", request, ctx);
+    expect(retry).toMatchObject({ status: "ok", data: { replayed: true, created: false, phase: "phase-1-prepare" } });
+    const held = await activeWorkflowState(fixture.harness, "iter-object-first");
+    await executeCommand("plan.bind", { workflow: "iter-object-first", expect: held.workflowToken, operation: "iteration-bind", harness: fixture.harness }, ctx);
+    const boundRetry = await executeCommand("iteration.run", request, ctx);
+    expect(boundRetry).toMatchObject({ status: "ok", data: { replayed: true, phase: "phase-1-prepare" } });
+    const after = await activeWorkflowState(fixture.harness, "iter-object-first");
+    expect(after.state.phase).toBe("phase-1-prepare");
+  });
+
+  test("fills missing compass anchors and policy from explicit values and rejects replacements", async () => {
+    const fixture = await iterationFixture();
+    const compassPath = join(fixture.harness, fixture.compassRef);
+    const text = readFileSync(compassPath, "utf8");
+    writeFileSync(compassPath, text.replace("iteration_base_branch: main\n", "").replace("pr_merge_policy: reviewed-auto\n", ""));
+    const noPolicy = await executeCommand("iteration.run", { compass: "iter-object-first", branchBase: "release", harness: fixture.harness }, context(fixture.root, "iteration-session"));
+    expect(noPolicy).toMatchObject({ status: "refused", code: "iteration.run.merge-policy-missing" });
+    const registered = await executeCommand("iteration.run", {
+      compass: "iter-object-first", branchBase: "release", mergePolicy: "reviewed-bot", harness: fixture.harness,
+    }, context(fixture.root, "iteration-session"));
+    expect(registered).toMatchObject({ status: "ok", data: { created: true } });
+    const held = await activeWorkflowState(fixture.harness, "iter-object-first");
+    expect(held.state.branch).toEqual({ base: "release", target: "main" });
+    expect(held.state.execution_policy).toEqual({ pr_merge_policy: "reviewed-bot" });
+  });
+
+  test("refuses a declared-policy replacement and a transition-only probe on the create arm", async () => {
+    const fixture = await iterationFixture();
+    const replaced = await executeCommand("iteration.run", {
+      compass: "iter-object-first", mergePolicy: "owner-gated", harness: fixture.harness,
+    }, context(fixture.root, "iteration-session"));
+    expect(replaced).toMatchObject({ status: "usage", code: "iteration.run.declared-policy-conflict" });
+    const probe = await executeCommand("iteration.run", {
+      compass: "iter-object-first", deliveryHead: "abc123", harness: fixture.harness,
+    }, context(fixture.root, "iteration-session"));
+    expect(probe).toMatchObject({ status: "usage", code: "iteration.run.transition-only-input" });
+    const state = await readExecutionState({ harnessDir: fixture.harness });
+    expect(state.data.workflows).toHaveLength(0);
+  });
+
+  test("resolves a bare compass id through the configured iteration directory", async () => {
+    const fixture = await iterationFixture();
+    const custom = join(fixture.harness, "custom-iterations");
+    mkdirSync(join(custom, "iter-custom"), { recursive: true });
+    writeFileSync(join(fixture.root, ".mstarc"), `${readFileSync(join(fixture.root, ".mstarc"), "utf8")}\n[config]\niteration_dir=.mstar/custom-iterations\n`);
+    const source = join(fixture.harness, fixture.compassRef);
+    writeFileSync(join(custom, "iter-custom", "delivery-compass.md"), readFileSync(source, "utf8").replace("iter-object-first", "iter-custom"));
+    const registered = await executeCommand("iteration.run", { compass: "iter-custom", harness: fixture.harness }, context(fixture.root, "iteration-session"));
+    expect(registered).toMatchObject({ status: "ok", data: { iteration: "iter-custom", created: true } });
   });
 
   test("refuses a sibling action's field before any execution", async () => {
@@ -312,8 +380,15 @@ describe("worktree.register", () => {
     const record = { workflow: "wf-worktree", path: worktree, reason: "review checkout", purpose: "review", harness };
     const first = await executeCommand("worktree.register", record, ctx);
     expect(first).toMatchObject({ status: "ok" });
+    const beforeSecond = await activeWorkflowState(harness, "wf-worktree");
     const second = await executeCommand("worktree.register", record, ctx);
-    expect(second).toMatchObject({ status: "ok" });
+    expect(second).toMatchObject({ status: "ok", data: { operationId: first.status === "ok" ? (first.data as { operationId: string }).operationId : undefined, replayed: true } });
+    const afterSecond = await activeWorkflowState(harness, "wf-worktree");
+    expect(afterSecond.workflowToken).toBe(beforeSecond.workflowToken);
+    if (second.status !== "ok") throw new Error("unreachable");
+    expect(second.next).toBeUndefined();
+    expect(JSON.stringify(second.data)).not.toContain("token");
+    expect(JSON.stringify(second.data)).not.toContain("root");
 
     const after = await activeWorkflowState(harness, "wf-worktree");
     const checkouts = (after.state.operation_checkouts ?? []) as Array<{ path: string; state: string }>;
@@ -326,12 +401,28 @@ describe("worktree.register", () => {
   test("registers the delivery checkout and emits a runnable workflow-level entry check", async () => {
     const { harness, worktree, ctx } = await worktreeWorld();
     const registered = await executeCommand("worktree.register", {
-      workflow: "wf-worktree", path: worktree, delivery: true, harness,
+      workflow: "wf-worktree", path: worktree, delivery: true, reason: "delivery checkout under test", harness,
     }, ctx);
     expect(registered).toMatchObject({ status: "ok" });
     expect(registered.next?.[0]).toEqual(["mstar", "worktree", "check", "--workflow", "wf-worktree", "--entry", "--harness", harness]);
     const checked = await executeCommand("worktree.check", { workflow: "wf-worktree", entry: true, harness }, ctx);
     expect(checked).toMatchObject({ status: "ok" });
+  });
+
+  test("refuses a relationship-marked CLI leaf before session.run can spawn", async () => {
+    const { harness, ctx } = await worktreeWorld();
+    const refused = await executeCommand("session.run", {
+      workflow: "wf-worktree", role: "coordinator", argv: ["true"], harness,
+    }, { ...ctx, leafSeat: true });
+    expect(refused).toMatchObject({ status: "refused", code: "session.run.leaf-seat" });
+  });
+
+  test("refuses a standalone workflow id on the iteration reads", async () => {
+    const { harness } = await worktreeWorld();
+    const status = await executeCommand("iteration.status", { iteration: "wf-worktree", harness }, context(process.cwd()));
+    expect(status).toMatchObject({ status: "refused", code: "iteration.status.wrong-kind" });
+    const next = await executeCommand("iteration.next", { iteration: "wf-worktree", harness }, context(process.cwd()));
+    expect(next).toMatchObject({ status: "refused", code: "iteration.next.wrong-kind" });
   });
 
   test("refuses both modes at once and the unselected mode's fields before any write", async () => {
@@ -341,8 +432,6 @@ describe("worktree.register", () => {
     expect(both).toMatchObject({ status: "usage", code: "command.invalid-input" });
     const statusOnly = await executeCommand("worktree.register", { ...record, delivery: true, status: "active" }, context(fixture.root, "worktree-session"));
     expect(statusOnly).toMatchObject({ status: "usage", code: "command.invalid-input" });
-    const reasonWithDelivery = await executeCommand("worktree.register", { ...record, delivery: true, reason: "unused in delivery mode" }, context(fixture.root, "worktree-session"));
-    expect(reasonWithDelivery).toMatchObject({ status: "usage", code: "command.invalid-input" });
     const neither = await executeCommand("worktree.register", record, context(fixture.root, "worktree-session"));
     expect(neither).toMatchObject({ status: "usage", code: "command.invalid-input" });
     const state = await readExecutionState({ harnessDir: fixture.harness });
@@ -353,7 +442,7 @@ describe("worktree.register", () => {
 describe("object-first discovery", () => {
   test("publishes exactly the consumed fields for each entry", () => {
     const expected: Record<string, string[]> = {
-      "iteration.run": ["branchBase", "branchTargetIteration", "compass", "deliveryHead", "harness", "operation"],
+      "iteration.run": ["branchBase", "branchTargetIteration", "compass", "deliveryHead", "harness", "mergePolicy", "operation"],
       "iteration.status": ["harness", "iteration"],
       "iteration.next": ["deliveryHead", "harness", "iteration", "target"],
       "iteration.push-check": ["ciRunning", "iteration", "reviewWave"],

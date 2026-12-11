@@ -454,7 +454,7 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
   const worktreeRegisterInput = z.object({
     workflow: z.string().min(1),
     path: z.string().min(1),
-    reason: z.string().min(1).optional(),
+    reason: z.string().min(1),
     delivery: z.boolean().optional(),
     purpose: z.enum(WORKFLOW_OPERATION_CHECKOUT_PURPOSES).optional(),
     status: z.enum(WORKFLOW_OPERATION_CHECKOUT_STATES).optional(),
@@ -473,7 +473,7 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
       options: [
         { key: "workflow", flags: "--workflow <id>", required: true },
         { key: "path", flags: "--path <path>", required: true },
-        { key: "reason", flags: "--reason <text>", required: false },
+        { key: "reason", flags: "--reason <text>", required: true },
         { key: "delivery", flags: "--delivery", required: false },
         { key: "purpose", flags: "--purpose <purpose>", required: false },
         { key: "status", flags: "--status <status>", required: false },
@@ -486,12 +486,9 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
     output: commandEnvelopeSchema,
     effects: ["write"],
     requirements: [
-      ...(["workflow", "path"] as const).flatMap((name) => [
+      ...(["workflow", "path", "reason"] as const).flatMap((name) => [
         { name, ownership: "caller" as const, route: "cli" as const, required: true },
         { name, ownership: "caller" as const, route: "mcp" as const, required: true },
-      ]),
-      ...(["cli", "mcp"] as const).flatMap((route) => [
-        { name: "reason" as const, ownership: "caller" as const, route, required: true, condition: { field: "delivery", present: false as const }, constraint: "required for an operation checkout; the delivery transition records no reason, so --delivery refuses it" },
       ]),
       modeRequirement("cli"),
       modeRequirement("mcp"),
@@ -502,7 +499,7 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
       ]),
     ],
     description:
-      "Register ONE existing linked checkout this workflow uses: either its dedicated detached delivery checkout (--delivery) or an operation checkout (--purpose, with optional --status). The Git facts are read from the named checkout, never supplied; this verb records ownership and never runs `git worktree add` or deletes a worktree. Release an operation checkout through the same entry with --status released and a reason.",
+      "Register ONE existing linked checkout this workflow uses: either its dedicated detached delivery checkout (--delivery) or an operation checkout (--purpose, with optional --status). The Git facts are read from the named checkout, never supplied; this verb records ownership and never runs `git worktree add` or deletes a worktree. The reason is recorded with the operation; release an operation checkout through the same entry with --status released and a reason.",
     execute: (input, context) =>
       import("./workflow.impl.js").then((module) => module.executeWorktreeRegister(input as never, context)),
   });

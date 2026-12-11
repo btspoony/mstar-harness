@@ -247,7 +247,7 @@ function assertWorkflowOperationShape(operation: unknown): asserts operation is 
       return;
     }
     case "delivery-worktree": {
-      assertExactKeys(op, ["kind", "path"], "a delivery-worktree operation");
+      assertExactKeys(op, ["kind", "path", "reason"], "a delivery-worktree operation");
       if (!isNonEmptyString(op.path) || !isAbsolute(op.path)) {
         throw invalidWorkflowInput("Invalid delivery-worktree operation: provide an absolute checkout path; retry through mstar workflow delivery-worktree.");
       }
@@ -1764,6 +1764,7 @@ export async function mutateExecutionWorkflow(
     const receipt: ExecutionRead<ExecutionState> = {
       ...applied.receipt,
       ...(operation.kind === "lifecycle" ? { actor_session_id: witness.session.sessionId, reason: operation.reason } : {}),
+      ...(operation.kind === "delivery-worktree" && operation.reason !== undefined ? { reason: operation.reason } : {}),
       ...(carried === undefined ? {} : { holder_live_warning: carried }),
     };
     writeOperationReceipt(tx, {
