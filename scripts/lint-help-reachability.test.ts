@@ -318,6 +318,17 @@ describe("help reachability lint", () => {
     expect(scanRecoveryText(source, "packages/commands/src/fixture.ts", grammar).map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
   });
 
+  test("fails closed when a wrapper receives a mutable recovery argument", () => {
+    const source = `
+      let cmd = "mstar worktree check --bogus";
+      function refuse(recovery: string) {
+        return refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked", recovery });
+      }
+      refuse(cmd);
+    `;
+    expect(scanRecoveryText(source, "packages/commands/src/fixture.ts", grammar).map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
+  });
+
   test("fails closed when a parameter shadows a bare recovery binding", () => {
     const source = `
       const cmd = "mstar worktree check";

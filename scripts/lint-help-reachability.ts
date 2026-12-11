@@ -340,6 +340,8 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
           }
         } else if (hasUnresolvedTemplate(recovery, scopeByNode.get(recovery), new Set(), bindings)
           || hasShadowedSpan(recovery, bindings)
+          || ((ts.isIdentifier(recovery) && bindings.has(recovery.text))
+            && (() => { const actual = bindings.get(recovery.text); return actual !== undefined && ts.isIdentifier(actual) && isMutableLocal(actual); })())
           || (ts.isIdentifier(recovery) && !bindings.has(recovery.text)
             && ((hasParameterShadow(recovery, recovery.text) && hasOuterBinding(recovery, recovery.text)) || isMutableLocal(recovery)))) {
           failures.push(unresolvedTemplateReason);
