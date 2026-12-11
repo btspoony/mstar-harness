@@ -1,9 +1,4 @@
-/**
- * Input contracts for the support-family actions this plan owns. Each action
- * publishes exactly the fields its handler consumes: a sibling verb's field is
- * refused by the schema, a field the selected mode never reads is refused, and
- * a conditional field is stated instead of being dropped at execution.
- */
+// see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md §1 — support-family actions admit only the fields their handler consumes; a sibling verb's field is refused, and a conditional field is stated instead of dropped at execution.
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,7 +19,6 @@ const OWNED = [
   "roles.direct",
 ] as const;
 
-/** One minimal consumed-fields-only call per owned action. */
 const CONSUMED = {
   "sdd.workspace": { planId: "plan-contract" },
   "sdd.task-brief": { planFile: join("/tmp", "plan.md"), taskNumber: "1" },
