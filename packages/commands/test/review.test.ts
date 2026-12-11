@@ -199,6 +199,40 @@ describe("review command family", () => {
     expect(second.next?.some((argv) => argv.includes("merge-gate") || argv.includes("post"))).toBe(false);
   });
 
+  test("a written run record survives shape drift, and an unreadable one names the repair", async () => {
+    const { ctx } = setupRepo();
+    const reviewsDir = path.join(ctx.cwd, ".review-runs");
+    const created = await definition("review.run").execute({ target: "branch:feature/topic", reviewsDir }, ctx);
+    const handle = dataOf(created);
+
+    // see packages/commands/src/families/review.impl.ts (readRecord) — the run
+    // directory carries the root and date, so a record written without them still
+    // names the same run.
+    const recordPath = runRecordPath(reviewsDir);
+    const legacy = JSON.parse(readFileSync(recordPath, "utf8")) as Record<string, unknown>;
+    delete legacy.reviewsDir;
+    delete legacy.date;
+    writeFileSync(recordPath, JSON.stringify(legacy));
+    const legacyBytes = readFileSync(recordPath, "utf8");
+    const reread = await definition("review.run").execute({ target: "branch:feature/topic", reviewsDir }, ctx);
+    expect(reread.status, JSON.stringify(reread)).toBe("ok");
+    expect(dataOf(reread)).toMatchObject({ reviewsDir, date: handle.date });
+    // see packages/commands/src/families/review.impl.ts (readRecord) — the record is
+    // preserved: a completed run is not rewritten just because the reader derived
+    // what it did not store.
+    expect(readFileSync(recordPath, "utf8")).toBe(legacyBytes);
+    expect(JSON.parse(readFileSync(recordPath, "utf8"))).toMatchObject({ target: "branch:feature/topic" });
+
+    // see packages/commands/src/families/review.impl.ts (RecordRefusal) — a record
+    // this command cannot parse refuses with a recovery that can run: rerunning
+    // alone would read the same bytes again.
+    writeFileSync(recordPath, "{");
+    const corrupt = await definition("review.run").execute({ target: "branch:feature/topic", reviewsDir }, ctx);
+    expect(corrupt).toMatchObject({ status: "refused", code: "review.run.record-unreadable", exitCode: 1 });
+    expect(String(corrupt.details?.recovery)).toContain("remove the record file named in the message");
+    expect(String(corrupt.details?.recovery)).toContain("mstar review run --target");
+  });
+
   test("every recorded continuation executes on the checkout it was recorded for", async () => {
     const { repo, ctx } = setupRepo();
     const reviewsDir = path.join(ctx.cwd, ".review-runs");

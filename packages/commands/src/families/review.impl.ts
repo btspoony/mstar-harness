@@ -132,27 +132,41 @@ function writeRecord(recordPath: string, record: RunRecord): void {
   renameSync(tmp, recordPath);
 }
 
+/**
+ * see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md —
+ * a run record this command cannot consume. The recovery names the one
+ * operation that repairs it (remove the record and rerun), because rerunning
+ * the same target alone would read the same file again.
+ */
+class RecordRefusal extends Error {
+  constructor(readonly code: string, message: string) { super(message); }
+}
+
 function readRecord(recordPath: string, command: ReviewCommand): RunRecord {
   let parsed: unknown;
   try {
     parsed = JSON.parse(readFileSync(recordPath, "utf8"));
   } catch {
-    throw new UsageRefusal(command, `the review run record ${recordPath} is not readable JSON; inspect it, then rerun the same review run target`);
+    throw new RecordRefusal("review.run.record-unreadable", `the review run record ${recordPath} is not readable JSON`);
   }
   const valid = parsed !== null && typeof parsed === "object"
     && "version" in parsed && parsed.version === 1
     && "target" in parsed && typeof parsed.target === "string"
     && "runDir" in parsed && typeof parsed.runDir === "string"
-    && "reviewsDir" in parsed && typeof parsed.reviewsDir === "string"
-    && "date" in parsed && typeof parsed.date === "string"
     && "prepared" in parsed
     && "diffFile" in parsed
     && "base" in parsed
     && "head" in parsed;
-  if (!valid) throw new UsageRefusal(command, `the review run record ${recordPath} is not a version 1 review run record; inspect it, then rerun the same review run target`);
+  if (!valid) throw new RecordRefusal("review.run.record-invalid", `the review run record ${recordPath} is not a version 1 review run record`);
   // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — the shape
   // was checked above field by field; the record holds no caller input beyond the target.
-  return parsed as RunRecord;
+  const record = parsed as RunRecord & { reviewsDir?: unknown; date?: unknown };
+  // see packages/engine/src/kernel/path.ts (resolveReviewRunDir) — the run
+  // directory itself carries both facts (`<reviewsDir>/<date>-<target>`), so a
+  // record written before they were stored still names the same run.
+  const date = typeof record.date === "string" ? record.date : /^(\d{4}-\d{2}-\d{2})-/.exec(path.basename(record.runDir))?.[1];
+  if (date === undefined) throw new RecordRefusal("review.run.record-invalid", `the review run record ${recordPath} names no review date`);
+  return { ...record, reviewsDir: typeof record.reviewsDir === "string" ? record.reviewsDir : path.dirname(record.runDir), date };
 }
 
 function handle(record: RunRecord, recordPath: string): Record<string, unknown> {
@@ -341,6 +355,13 @@ async function executeRun(raw: unknown, context: InvocationContext, command: Rev
     return ok(command, record, recordPath);
   } catch (error) {
     if (error instanceof UsageRefusal) return usage(command, error.message);
+    if (error instanceof RecordRefusal) {
+      return refusalEnvelope({
+        command: command.id, status: "refused", code: error.code, exitCode: 1,
+        message: error.message,
+        recovery: "Inspect or remove the record file named in the message, then rerun mstar review run --target <recorded-target>.",
+      });
+    }
     if (error instanceof ComposedRefusal) return composed(error.envelope, command);
     throw error;
   }
