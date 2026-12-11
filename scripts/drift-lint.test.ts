@@ -503,13 +503,13 @@ describe("canonical CLI command inventory", () => {
     for (const path of [
       "compound validate",
       "lint",
-      "iteration gate",
+      "iteration next",
       "review seats",
-      "plan bind",
+      "plan done",
       "persist get",
     ]) expect(cliCommands.has(path)).toBe(true);
 
-    for (const path of ["compound validate", "lint", "iteration gate", "review seats"]) {
+    for (const path of ["compound validate", "lint", "iteration next", "review seats"]) {
       const { failures: citationFailures } = checkCliCitationsInText(
         "fixture.md",
         `run \`mstar ${path}\``,

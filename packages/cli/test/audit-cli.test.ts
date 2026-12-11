@@ -1,7 +1,7 @@
 /**
  * CLI audit subcommands — thin engine-backed wrappers:
- *   mstar audit scaffold <findings-file> [--level] [--round] [--reviews-dir] [--dir],
- *   mstar audit secret-scan [path], mstar audit supply-chain [path].
+ *   mstar audit report <findings-file> [--level] [--round] [--reviews-dir] [--dir],
+ *   mstar audit scan <secret-scan|supply-chain> [path].
  * Moved from slice4-cli.test.ts during the command-owner test split.
  *
  * Exit-code contract (slice-2/3 convention): 0 = OK, 1 = violations / file
@@ -25,10 +25,10 @@ function gitMainWorktree(dir: string): void {
 }
 
 // ---------------------------------------------------------------------------
-// mstar audit scaffold
+// mstar audit report
 // ---------------------------------------------------------------------------
 
-describe("mstar audit scaffold — review run dir from findings JSON", () => {
+describe("mstar audit report — review run dir from findings JSON", () => {
   const FINDINGS = [
     { title: "Fix N+1 query", priority: "P1", effort: "M", risk: "HIGH", category: "perf", description: "Queries explode on the dashboard." },
     { title: "Add index", priority: "P2", effort: "XS", risk: "LOW", category: "tech-debt", description: "Index the audit table." },
@@ -39,9 +39,9 @@ describe("mstar audit scaffold — review run dir from findings JSON", () => {
       const findingsFile = join(dir, "findings.json");
       writeFileSync(findingsFile, JSON.stringify(FINDINGS));
       const outDir = join(dir, "audit-2026-08-08");
-      const result = runCli(["audit", "scaffold", findingsFile, "--dir", outDir, "--date", "2026-08-08"]);
+      const result = runCli(["audit", "report", findingsFile, "--dir", outDir, "--date", "2026-08-08"]);
       expect(result.exitCode).toBe(0);
-      const envelope = cliEnvelope(result, "ok", "audit.scaffold.ok");
+      const envelope = cliEnvelope(result, "ok", "audit.report.ok");
       expect(envelope.data).toMatchObject({ outDir, file: join(outDir, "README.md"), date: "2026-08-08", level: "standard", round: 1 });
       // The report index is the run's only artifact — no per-finding plan files.
       expect(readdirSync(outDir)).toEqual(["README.md"]);
@@ -61,24 +61,24 @@ describe("mstar audit scaffold — review run dir from findings JSON", () => {
       writeFileSync(findingsFile, JSON.stringify(FINDINGS));
       // macOS resolves /var to /private/var: the CLI path derives from the realpath'd cwd.
       const reviewsDir = join(realpathSync(dir), ".mstar", "reviews");
-      const base = ["audit", "scaffold", findingsFile, "--date", "2026-08-08", "--sha", "deadbee"];
+      const base = ["audit", "report", findingsFile, "--date", "2026-08-08", "--sha", "deadbee"];
 
       const first = runCli(base, { cwd: dir });
       expect(first.exitCode).toBe(0);
-      expect(cliEnvelope(first, "ok", "audit.scaffold.ok").data).toMatchObject({
+      expect(cliEnvelope(first, "ok", "audit.report.ok").data).toMatchObject({
         outDir: join(reviewsDir, "2026-08-08-codebase-standard-1"),
         file: join(reviewsDir, "2026-08-08-codebase-standard-1", "README.md"),
         date: "2026-08-08", level: "standard", round: 1,
       });
       // Another level takes its own run dir; an explicit round reuses that exact one.
-      expect(cliEnvelope(runCli([...base, "--level", "deep"], { cwd: dir }), "ok", "audit.scaffold.ok").data).toMatchObject({
+      expect(cliEnvelope(runCli([...base, "--level", "deep"], { cwd: dir }), "ok", "audit.report.ok").data).toMatchObject({
         outDir: join(reviewsDir, "2026-08-08-codebase-deep-1"), level: "deep", round: 1,
       });
-      expect(cliEnvelope(runCli([...base, "--round", "2"], { cwd: dir }), "ok", "audit.scaffold.ok").data).toMatchObject({
+      expect(cliEnvelope(runCli([...base, "--round", "2"], { cwd: dir }), "ok", "audit.report.ok").data).toMatchObject({
         outDir: join(reviewsDir, "2026-08-08-codebase-standard-2"), round: 2,
       });
       // --reviews-dir overrides the root; --level input stays validated.
-      expect(cliEnvelope(runCli([...base, "--reviews-dir", join(dir, "elsewhere")], { cwd: dir }), "ok", "audit.scaffold.ok").data).toMatchObject({
+      expect(cliEnvelope(runCli([...base, "--reviews-dir", join(dir, "elsewhere")], { cwd: dir }), "ok", "audit.report.ok").data).toMatchObject({
         outDir: join(dir, "elsewhere", "2026-08-08-codebase-standard-1"),
       });
       const badLevel = runCli([...base, "--level", "thorough"], { cwd: dir });
@@ -93,7 +93,7 @@ describe("mstar audit scaffold — review run dir from findings JSON", () => {
       writeFileSync(findingsFile, JSON.stringify(FINDINGS));
       const outDir = join(dir, "audit-2026-08-08");
       // cwd = this repo checkout → git rev-parse --short HEAD resolves
-      const result = runCli(["audit", "scaffold", findingsFile, "--dir", outDir, "--date", "2026-08-08"]);
+      const result = runCli(["audit", "report", findingsFile, "--dir", outDir, "--date", "2026-08-08"]);
       expect(result.exitCode).toBe(0);
       const report = readFileSync(join(outDir, "README.md"), "utf8");
       expect(report).toMatch(/@ [0-9a-f]{7,40} \(2026-08-08\)/);
@@ -106,7 +106,7 @@ describe("mstar audit scaffold — review run dir from findings JSON", () => {
       const findingsFile = join(dir, "findings.json");
       writeFileSync(findingsFile, JSON.stringify(FINDINGS));
       const outDir = join(dir, "audit-2026-08-08");
-      const result = runCli(["audit", "scaffold", findingsFile, "--dir", outDir, "--sha", "deadbee", "--date", "2026-08-08"]);
+      const result = runCli(["audit", "report", findingsFile, "--dir", outDir, "--sha", "deadbee", "--date", "2026-08-08"]);
       expect(result.exitCode).toBe(0);
       expect(readFileSync(join(outDir, "README.md"), "utf8")).toContain("@ deadbee (2026-08-08)");
     });
@@ -116,7 +116,7 @@ describe("mstar audit scaffold — review run dir from findings JSON", () => {
       // why: A cwd outside any checkout resolves no fixed harness root, so the
       // reviews dir is named explicitly; with no Git there is no SHA to read.
       const reviewsDir = join(dir, "reviews");
-      const result = runCli(["audit", "scaffold", findingsFile, "--reviews-dir", reviewsDir, "--date", "2026-08-08"], { cwd: dir });
+      const result = runCli(["audit", "report", findingsFile, "--reviews-dir", reviewsDir, "--date", "2026-08-08"], { cwd: dir });
       expect(result.exitCode).toBe(0);
       const report = join(reviewsDir, "2026-08-08-codebase-standard-1", "README.md");
       expect(existsSync(report)).toBe(true);
@@ -129,7 +129,7 @@ describe("mstar audit scaffold — review run dir from findings JSON", () => {
       writeFileSync(findingsFile, JSON.stringify(FINDINGS));
       // why: cwd = a fixture checkout: the run dir defaults under its fixed root.
       // --date pinned so the run dir is not a calendar flake.
-      const result = runCli(["audit", "scaffold", findingsFile, "--date", "2026-08-08", "--sha", "deadbee"], { cwd: dir });
+      const result = runCli(["audit", "report", findingsFile, "--date", "2026-08-08", "--sha", "deadbee"], { cwd: dir });
       expect(result.exitCode).toBe(0);
       const report = join(dir, ".mstar", "reviews", "2026-08-08-codebase-standard-1", "README.md");
       expect(existsSync(report)).toBe(true);
@@ -159,7 +159,7 @@ describe("mstar audit scaffold — review run dir from findings JSON", () => {
       );
       // Date/SHA pinned: the run report title is calendar/SHA flake-proof.
       const outDir = join(dir, "audit-2026-08-08");
-      const result = runCli(["audit", "scaffold", findingsFile, "--dir", outDir, "--sha", "deadbee", "--date", "2026-08-08"]);
+      const result = runCli(["audit", "report", findingsFile, "--dir", outDir, "--sha", "deadbee", "--date", "2026-08-08"]);
       expect(result.exitCode).toBe(0);
       const report = readFileSync(join(outDir, "README.md"), "utf8");
       // Explicit HIGH confidence is persisted, with the first evidence preview in the row.
@@ -173,7 +173,7 @@ describe("mstar audit scaffold — review run dir from findings JSON", () => {
       const findingsFile = join(dir, "findings.json");
       writeFileSync(findingsFile, JSON.stringify([{ title: "Add index", priority: "P2", effort: "XS", risk: "LOW", category: "tech-debt", description: "Index the audit table." }]));
       const outDir = join(dir, "audit-2026-08-08");
-      const result = runCli(["audit", "scaffold", findingsFile, "--dir", outDir, "--sha", "deadbee", "--date", "2026-08-08"]);
+      const result = runCli(["audit", "report", findingsFile, "--dir", outDir, "--sha", "deadbee", "--date", "2026-08-08"]);
       expect(result.exitCode).toBe(0);
       const report = readFileSync(join(outDir, "README.md"), "utf8");
       // The row's trailing "| MED |  |" (empty Evidence cell, two spaces) is
@@ -197,7 +197,7 @@ describe("mstar audit scaffold — review run dir from findings JSON", () => {
       withTempDir("mstar-slice4-cli-", (dir) => {
         const findingsFile = join(dir, "findings.json");
         writeFileSync(findingsFile, JSON.stringify([{ title: "X", priority: "P1", effort: "M", risk: "LOW", category: "perf", description: "d", ...bad }]));
-        const result = runCli(["audit", "scaffold", findingsFile, "--dir", join(dir, "out")]);
+        const result = runCli(["audit", "report", findingsFile, "--dir", join(dir, "out")]);
         expect({ input: bad, exitCode: result.exitCode }).toEqual({ input: bad, exitCode: 2 });
         // validation errors must not echo submitted values
         expect(result.stderr).not.toContain("CERTAIN");
@@ -210,7 +210,7 @@ describe("mstar audit scaffold — review run dir from findings JSON", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
       const findingsFile = join(dir, "findings.json");
       writeFileSync(findingsFile, "not json");
-      const result = runCli(["audit", "scaffold", findingsFile, "--dir", join(dir, "out")]);
+      const result = runCli(["audit", "report", findingsFile, "--dir", join(dir, "out")]);
       expect(result.exitCode).toBe(2);
       expect(cliEnvelope(result, "usage", "command.invalid-input").message).toContain("not valid JSON");
     });
@@ -220,7 +220,7 @@ describe("mstar audit scaffold — review run dir from findings JSON", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
       const findingsFile = join(dir, "findings.json");
       writeFileSync(findingsFile, "null");
-      const result = runCli(["audit", "scaffold", findingsFile, "--dir", join(dir, "out")]);
+      const result = runCli(["audit", "report", findingsFile, "--dir", join(dir, "out")]);
       expect(result.exitCode).toBe(2);
       expect(cliEnvelope(result, "usage", "command.invalid-input").message).toContain("must be an array or an object with a findings array");
     });
@@ -230,7 +230,7 @@ describe("mstar audit scaffold — review run dir from findings JSON", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
       const findingsFile = join(dir, "findings.json");
       writeFileSync(findingsFile, "{}");
-      const result = runCli(["audit", "scaffold", findingsFile, "--dir", join(dir, "out")]);
+      const result = runCli(["audit", "report", findingsFile, "--dir", join(dir, "out")]);
       expect(result.exitCode).toBe(2);
       expect(cliEnvelope(result, "usage", "command.invalid-input").message).toContain("must be an array or an object with a findings array");
     });
@@ -240,7 +240,7 @@ describe("mstar audit scaffold — review run dir from findings JSON", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
       const findingsFile = join(dir, "findings.json");
       writeFileSync(findingsFile, JSON.stringify({ findings: null }));
-      const result = runCli(["audit", "scaffold", findingsFile, "--dir", join(dir, "out")]);
+      const result = runCli(["audit", "report", findingsFile, "--dir", join(dir, "out")]);
       expect(result.exitCode).toBe(2);
       expect(cliEnvelope(result, "usage", "command.invalid-input").message).toContain("must be an array or an object with a findings array");
     });
@@ -261,7 +261,7 @@ describe("mstar audit scaffold — review run dir from findings JSON", () => {
         }),
       );
       const outDir = join(dir, "audit-2026-08-08");
-      const result = runCli(["audit", "scaffold", findingsFile, "--dir", outDir]);
+      const result = runCli(["audit", "report", findingsFile, "--dir", outDir]);
       expect(result.exitCode).toBe(0);
       const readme = readFileSync(join(outDir, "README.md"), "utf8");
       expect(readme).toContain("## Needs verification");
@@ -282,7 +282,7 @@ describe("mstar audit scaffold — review run dir from findings JSON", () => {
           hardeningChecked: [{ kind: "Note", text: "x" }],
         }),
       );
-      const result = runCli(["audit", "scaffold", findingsFile, "--dir", join(dir, "out")]);
+      const result = runCli(["audit", "report", findingsFile, "--dir", join(dir, "out")]);
       expect(result.exitCode).toBe(2);
       expect(cliEnvelope(result, "usage", "command.invalid-input").message).toContain("kind must be Hardening|Checked and clean");
     });
@@ -292,7 +292,7 @@ describe("mstar audit scaffold — review run dir from findings JSON", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
       const findingsFile = join(dir, "findings.json");
       writeFileSync(findingsFile, JSON.stringify([{ title: "X", priority: "P9", effort: "M", risk: "LOW", category: "perf", description: "d" }]));
-      const result = runCli(["audit", "scaffold", findingsFile, "--dir", join(dir, "out")]);
+      const result = runCli(["audit", "report", findingsFile, "--dir", join(dir, "out")]);
       expect(result.exitCode).toBe(2);
       expect(cliEnvelope(result, "usage", "command.invalid-input").message).toContain("priority must be one of P1|P2|P3");
     });
@@ -302,21 +302,21 @@ describe("mstar audit scaffold — review run dir from findings JSON", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
       const findingsFile = join(dir, "findings.json");
       writeFileSync(findingsFile, JSON.stringify([{ title: "X", priority: "P1", effort: "M", risk: "LOW", category: "perf" }]));
-      const result = runCli(["audit", "scaffold", findingsFile, "--dir", join(dir, "out")]);
+      const result = runCli(["audit", "report", findingsFile, "--dir", join(dir, "out")]);
       expect(result.exitCode).toBe(2);
       expect(cliEnvelope(result, "usage", "command.invalid-input").message).toContain("needs non-empty title and description");
     });
   });
 
   test("missing args → usage, exit 2", () => {
-    const result = runCli(["audit", "scaffold"]);
+    const result = runCli(["audit", "report"]);
     expect(result.exitCode).toBe(2);
     expect(cliEnvelope(result, "usage", "command.invalid-input").message).toContain("findings");
   });
 
   test("nonexistent findings file → exit 1", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
-      const result = runCli(["audit", "scaffold", join(dir, "nope.json"), "--dir", join(dir, "out")]);
+      const result = runCli(["audit", "report", join(dir, "nope.json"), "--dir", join(dir, "out")]);
       expect(result.exitCode).toBe(1);
       expect(cliEnvelope(result, "refused", "audit.scaffold.refused").message).toContain("findings file not found");
     });
@@ -349,7 +349,7 @@ describe("mstar audit scaffold — review run dir from findings JSON", () => {
         ]),
       );
       const outDir = join(dir, "audit-2026-08-08");
-      const result = runCli(["audit", "scaffold", findingsFile, "--dir", outDir, "--sha", "deadbee", "--date", "2026-08-08"]);
+      const result = runCli(["audit", "report", findingsFile, "--dir", outDir, "--sha", "deadbee", "--date", "2026-08-08"]);
       expect(result.exitCode).toBe(0);
       const report = readFileSync(join(outDir, "README.md"), "utf8");
       expect(report).toContain("Evidence | Fingerprint | Likelihood | Severity impact | Severity |");
@@ -381,7 +381,7 @@ describe("mstar audit scaffold — review run dir from findings JSON", () => {
       withTempDir("mstar-slice4-cli-", (dir) => {
         const findingsFile = join(dir, "findings.json");
         writeFileSync(findingsFile, JSON.stringify([{ title: "X", priority: "P1", effort: "M", risk: "LOW", category: "perf", description: "d", ...bad }]));
-        const result = runCli(["audit", "scaffold", findingsFile, "--dir", join(dir, "out")]);
+        const result = runCli(["audit", "report", findingsFile, "--dir", join(dir, "out")]);
         expect({ input: bad, exitCode: result.exitCode }).toEqual({ input: bad, exitCode: 2 });
         // gate diagnostics never echo submitted values
         expect(result.stderr).not.toContain("CERTAIN");
@@ -400,7 +400,7 @@ describe("mstar audit scaffold — review run dir from findings JSON", () => {
           { title: "B", priority: "P1", effort: "M", risk: "LOW", category: "perf", description: "d", fingerprint: "alpha-second" },
         ]),
       );
-      const result = runCli(["audit", "scaffold", findingsFile, "--dir", join(dir, "out")]);
+      const result = runCli(["audit", "report", findingsFile, "--dir", join(dir, "out")]);
       expect(result.exitCode).toBe(2);
       const envelope = cliEnvelope(result, "usage", "command.invalid-input");
       expect(envelope.message).toContain("audit.finding.fingerprint.order");
@@ -413,7 +413,7 @@ describe("mstar audit scaffold — review run dir from findings JSON", () => {
         findingsFile,
         JSON.stringify([{ title: "X", priority: "P1", effort: "M", risk: "LOW", category: "perf", description: "d", evidence: [{ file: "../escape.ts", line: 1, description: "d" }] }]),
       );
-      const result = runCli(["audit", "scaffold", findingsFile, "--dir", join(dir, "out")]);
+      const result = runCli(["audit", "report", findingsFile, "--dir", join(dir, "out")]);
       expect(result.exitCode).toBe(2);
       const envelope = cliEnvelope(result, "usage", "command.invalid-input");
       expect(envelope.message).toContain("audit.finding.path.unsafe");
@@ -425,7 +425,7 @@ describe("mstar audit scaffold — review run dir from findings JSON", () => {
         findingsFile,
         JSON.stringify([{ title: "X", priority: "P1", effort: "M", risk: "LOW", category: "perf", description: "d", fingerprint: "leak-AKIAIOSFODNN7EXAMPLE" }]),
       );
-      const result = runCli(["audit", "scaffold", findingsFile, "--dir", join(dir, "out")]);
+      const result = runCli(["audit", "report", findingsFile, "--dir", join(dir, "out")]);
       expect(result.exitCode).toBe(2);
       // grammar-valid but credential-shaped: the secret rule fires (not grammar)
       const envelope = cliEnvelope(result, "usage", "command.invalid-input");
@@ -441,7 +441,7 @@ describe("mstar audit scaffold — review run dir from findings JSON", () => {
       const outDir = join(dir, "out");
       const proposedDiff = ["--- a/AGENTS.md", "+++ b/AGENTS.md", "@@ -1 +1 @@", "-Be careful.", "+Preserve the recovery path."].join("\n");
       writeFileSync(findingsFile, JSON.stringify([{ title: "Rewrite booster", description: "State the constraint.", priority: "P2", effort: "XS", risk: "LOW", category: "docs", proposedDiff }]));
-      const result = runCli(["audit", "scaffold", findingsFile, "--dir", outDir, "--date", "2026-12-10"]);
+      const result = runCli(["audit", "report", findingsFile, "--dir", outDir, "--date", "2026-12-10"]);
       expect(result.exitCode).toBe(0);
       const report = readFileSync(join(outDir, "README.md"), "utf8");
       expect(report).toContain(`**Proposed diff**\n\n${"```"}diff\n${proposedDiff}\n${"```"}`);
@@ -456,7 +456,7 @@ describe("mstar audit scaffold — review run dir from findings JSON", () => {
       const findingsFile = join(dir, "findings.json");
       const outDir = join(dir, "out");
       writeFileSync(findingsFile, JSON.stringify([{ title: "X", description: "d", priority: "P2", effort: "XS", risk: "LOW", category: "dx", proposedDiff: "  \n" }]));
-      const result = runCli(["audit", "scaffold", findingsFile, "--dir", outDir]);
+      const result = runCli(["audit", "report", findingsFile, "--dir", outDir]);
       expect(result.exitCode).toBe(2);
       expect(cliEnvelope(result, "usage", "command.invalid-input").message).toContain("findings[0].proposedDiff");
       expect(existsSync(outDir)).toBe(false);
@@ -474,7 +474,7 @@ describe("mstar audit scaffold — review run dir from findings JSON", () => {
         findingsFile,
         JSON.stringify([{ title: "X", priority: "P1", effort: "M", risk: "LOW", category: "perf", description: "d", fingerprint: "-bad-grammar" }]),
       );
-      const result = runCli(["audit", "scaffold", findingsFile, "--dir", outDir]);
+      const result = runCli(["audit", "report", findingsFile, "--dir", outDir]);
       expect(result.exitCode).toBe(2);
       expect(readFileSync(readme, "utf8")).toBe("# pre-existing index\n");
       expect(readdirSync(outDir)).toEqual(["README.md"]);
@@ -483,10 +483,10 @@ describe("mstar audit scaffold — review run dir from findings JSON", () => {
 });
 
 // ---------------------------------------------------------------------------
-// mstar audit secret-scan / supply-chain — deterministic static checks
+// mstar audit scan <kind> — deterministic static checks
 // ---------------------------------------------------------------------------
 
-describe("mstar audit secret-scan — tracked-file credential scan", () => {
+describe("mstar audit scan secret-scan — tracked-file credential scan", () => {
   test("seeded secret in a tracked file → finding JSON + exit 1", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
       execFileSync("git", ["init", "-q"], { cwd: dir });
@@ -498,7 +498,7 @@ describe("mstar audit secret-scan — tracked-file credential scan", () => {
       writeFileSync(join(dir, "sub", "config.ts"), `token = "${awsKey}"\n`);
       writeFileSync(join(dir, ".env.production"), "SECRET=placeholder\n");
       execFileSync("git", ["add", "-A"], { cwd: dir });
-      const result = runCli(["audit", "secret-scan", dir]);
+      const result = runCli(["audit", "scan", "secret-scan", dir]);
       expect(result.exitCode).toBe(1);
       // 3 hits: the whole-match AWS shape + the VALUE_PATTERNS `token` row on
       // the same line, plus the never-commit `.env.production` filename.
@@ -521,9 +521,9 @@ describe("mstar audit secret-scan — tracked-file credential scan", () => {
       execFileSync("git", ["init", "-q"], { cwd: dir });
       writeFileSync(join(dir, "main.ts"), `const key = process.env.API_KEY;\n`);
       execFileSync("git", ["add", "-A"], { cwd: dir });
-      const result = runCli(["audit", "secret-scan", dir]);
+      const result = runCli(["audit", "scan", "secret-scan", dir]);
       expect(result.exitCode).toBe(0);
-      expect(cliEnvelope(result, "ok", "audit.secret-scan.ok").data).toMatchObject({ findings: [], unreadableFiles: 0, filesScanned: 1 });
+      expect(cliEnvelope(result, "ok", "audit.scan.ok").data).toMatchObject({ findings: [], unreadableFiles: 0, filesScanned: 1 });
     });
   });
 
@@ -533,15 +533,15 @@ describe("mstar audit secret-scan — tracked-file credential scan", () => {
       const token = randomBytes(24).toString("hex");
       writeFileSync(join(dir, "leak.ts"), `token = "${token}"\n`);
       // NOT staged → not tracked → not scanned
-      const result = runCli(["audit", "secret-scan", dir]);
+      const result = runCli(["audit", "scan", "secret-scan", dir]);
       expect(result.exitCode).toBe(0);
-      expect(cliEnvelope(result, "ok", "audit.secret-scan.ok").data).toMatchObject({ findings: [], unreadableFiles: 0, filesScanned: 0 });
+      expect(cliEnvelope(result, "ok", "audit.scan.ok").data).toMatchObject({ findings: [], unreadableFiles: 0, filesScanned: 0 });
       execFileSync("git", ["add", "leak.ts"], { cwd: dir });
-      const tracked = runCli(["audit", "secret-scan", dir]);
+      const tracked = runCli(["audit", "scan", "secret-scan", dir]);
       expect(tracked.exitCode).toBe(1);
       expect(cliEnvelope(tracked, "refused", "audit.secret-scan.findings").details?.findings?.map(({ type }) => type)).toContain("token");
       expect(tracked.stdout + tracked.stderr).not.toContain(token);
-      const bad = runCli(["audit", "secret-scan", join(dir, "no-such-dir")]);
+      const bad = runCli(["audit", "scan", "secret-scan", join(dir, "no-such-dir")]);
       expect(bad.exitCode).toBe(2);
       expect(cliEnvelope(bad, "usage", "command.invalid-input").message).toContain("not a directory");
     });
@@ -559,7 +559,7 @@ describe("mstar audit secret-scan — tracked-file credential scan", () => {
       writeFileSync(join(pkg, "leak.ts"), `token = "${stripeKey}"\n`);
       writeFileSync(join(dir, "readme.md"), "harmless\n");
       execFileSync("git", ["add", "-A"], { cwd: dir });
-      const result = runCli(["audit", "secret-scan", pkg]);
+      const result = runCli(["audit", "scan", "secret-scan", pkg]);
       expect(result.exitCode).toBe(1);
       const findings = cliEnvelope(result, "refused", "audit.secret-scan.findings").details?.findings ?? [];
       expect(findings.find(({ type }) => type === "stripe-live-key")).toEqual({ file: join(pkg, "leak.ts"), line: 1, type: "stripe-live-key" });
@@ -569,7 +569,7 @@ describe("mstar audit secret-scan — tracked-file credential scan", () => {
   test("non-git directory → exit 2, not a clean exit 0 ", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
       writeFileSync(join(dir, "main.ts"), `const ok = 1;\n`);
-      const result = runCli(["audit", "secret-scan", dir]);
+      const result = runCli(["audit", "scan", "secret-scan", dir]);
       expect(result.exitCode).toBe(2);
       expect(cliEnvelope(result, "usage", "command.invalid-input").message).toContain("not a git repository or git unavailable");
     });
@@ -583,7 +583,7 @@ describe("mstar audit secret-scan — tracked-file credential scan", () => {
       execFileSync("git", ["add", "-A"], { cwd: dir });
       chmodSync(locked, 0o000);
       try {
-        const result = runCli(["audit", "secret-scan", dir]);
+        const result = runCli(["audit", "scan", "secret-scan", dir]);
         expect(result.exitCode).not.toBe(0);
         const envelope = cliEnvelope(result, "refused", "audit.secret-scan.incomplete");
         expect(envelope.message).toContain("failed to read");
@@ -595,10 +595,10 @@ describe("mstar audit secret-scan — tracked-file credential scan", () => {
   });
 });
 
-describe("mstar audit supply-chain — lockfile + workflow checks", () => {
+describe("mstar audit scan supply-chain — lockfile + workflow checks", () => {
   test("lockfile missing at root → lockfile-missing finding + exit 1", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
-      const result = runCli(["audit", "supply-chain", dir]);
+      const result = runCli(["audit", "scan", "supply-chain", dir]);
       expect(result.exitCode).toBe(1);
       const findings = cliEnvelope(result, "refused", "audit.supply-chain.findings").details?.findings ?? [];
       expect(findings.map(({ kind }) => kind)).toContain("lockfile-missing");
@@ -608,7 +608,7 @@ describe("mstar audit supply-chain — lockfile + workflow checks", () => {
   test("two root lockfiles → lockfile-duplicate finding + exit 1", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
       for (const name of ["package-lock.json", "yarn.lock"]) writeFileSync(join(dir, name), "{}\n");
-      const result = runCli(["audit", "supply-chain", dir]);
+      const result = runCli(["audit", "scan", "supply-chain", dir]);
       expect(result.exitCode).toBe(1);
       expect(cliEnvelope(result, "refused", "audit.supply-chain.findings").details?.findings?.map(({ kind }) => kind)).toContain("lockfile-duplicate");
     });
@@ -623,9 +623,9 @@ describe("mstar audit supply-chain — lockfile + workflow checks", () => {
         join(dir, ".github", "workflows", "ci.yml"),
         ["name: ci", "on:", "  push:", "jobs:", "  build:", "    steps:", `      - uses: actions/checkout@${sha}`].join("\n") + "\n",
       );
-      const result = runCli(["audit", "supply-chain", dir]);
+      const result = runCli(["audit", "scan", "supply-chain", dir]);
       expect(result.exitCode).toBe(0);
-      expect(cliEnvelope(result, "ok", "audit.supply-chain.ok").data).toMatchObject({ ok: true, violations: [], findings: [] });
+      expect(cliEnvelope(result, "ok", "audit.scan.ok").data).toMatchObject({ ok: true, violations: [], findings: [] });
     });
   });
 });
@@ -635,15 +635,16 @@ describe("mstar audit supply-chain — lockfile + workflow checks", () => {
 // ---------------------------------------------------------------------------
 
 describe("mstar audit verbs", () => {
-  test("the retired promote verb is absent from CLI help and no longer resolves", () => {
+  test("help lists only the published verbs; every retired verb is a usage error", () => {
     const help = runCli(["audit", "--help"]);
     expect(help.exitCode).toBe(0);
+    for (const verb of ["report", "scan"]) expect(help.stdout).toContain(verb);
     expect(help.stdout).not.toContain("promote");
     expect(help.stdout).not.toContain("--delivery-kind");
-    for (const verb of ["scaffold", "secret-scan", "supply-chain"]) {
-      expect(help.stdout).toContain(verb);
+    // The per-kind verbs folded into `audit scan <kind>`: neither is a command.
+    for (const retired of ["scaffold", "secret-scan", "supply-chain"]) {
+      expect(runCli(["audit", retired, "x"]).exitCode).toBe(2);
     }
-    // Not a command any more: an unknown verb is a usage error.
     expect(runCli(["audit", "promote", "some-dir", "--delivery-kind", "development"]).exitCode).toBe(2);
   });
 });

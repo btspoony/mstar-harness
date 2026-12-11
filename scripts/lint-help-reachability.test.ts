@@ -116,7 +116,7 @@ describe("help reachability lint", () => {
 
   test("rejects a required option left without a value by the `--` terminator", () => {
     const surface = extractCliGrammar();
-    const findings = scanRecoveryText(envelope("Run mstar plan bind --workflow --"), "packages/commands/src/fixture.ts", surface);
+    const findings = scanRecoveryText(envelope("Run mstar worktree register --workflow --"), "packages/commands/src/fixture.ts", surface);
     expect(findings.map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
     expect(findings[0]?.reason).toMatch(/option value for --workflow/);
   });
@@ -124,7 +124,7 @@ describe("help reachability lint", () => {
   test("checks a next argv entry beside a valid recovery", () => {
     const surface = extractCliGrammar();
     const source = (next: string) => `refusalEnvelope({ command: "x", status: "refused", code: "NO_STATE", exitCode: 1, message: "Cannot continue", recovery: "Run mstar status validate", next: [${next}] });`;
-    const findings = scanRecoveryText(source('["mstar", "plan", "show", "--workflow", "wf", "--bogus"]'), "packages/commands/src/fixture.ts", surface);
+    const findings = scanRecoveryText(source('["mstar", "plan", "status", "--workflow", "wf", "--bogus"]'), "packages/commands/src/fixture.ts", surface);
     expect(findings.map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
     expect(findings[0]?.reason).toMatch(/unsupported option --bogus/);
     expect(scanRecoveryText(source('["mstar", "status", "validate"]'), "packages/commands/src/fixture.ts", surface)).toEqual([]);
@@ -157,7 +157,7 @@ describe("help reachability lint", () => {
   test("the repository gate rejects an invalid next argv entry", () => {
     const root = mkdtempSync(join(tmpdir(), "help-reachability-next-"));
     mkdirSync(join(root, "src"));
-    writeFileSync(join(root, "src", "next.ts"), `refusalEnvelope({ command: "x", status: "refused", code: "NO_STATE", exitCode: 1, message: "Cannot continue", recovery: "Run mstar status validate", next: [["mstar", "plan", "show", "--workflow", "wf", "--bogus"]] });`);
+    writeFileSync(join(root, "src", "next.ts"), `refusalEnvelope({ command: "x", status: "refused", code: "NO_STATE", exitCode: 1, message: "Cannot continue", recovery: "Run mstar status validate", next: [["mstar", "plan", "status", "--workflow", "wf", "--bogus"]] });`);
     const output: string[] = [];
     const originalLog = console.log;
     console.log = (...args: unknown[]) => output.push(args.join(" "));
