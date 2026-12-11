@@ -571,14 +571,20 @@ describe("review command family", () => {
     const reviewsDir = path.join(repo, ".review-runs");
     const runDir = path.join(reviewsDir, "2026-01-05-branch-feature-topic");
     const real = ctx.effects.spawn.bind(ctx.effects);
+    let realRemovals = 0;
     ctx.effects.spawn = async (request) => {
-      const reply = await real(request);
-      if (request.argv[1] === "worktree" && request.argv[2] === "add" && reply.exitCode === 0) {
-        // see packages/commands/src/families/review.impl.ts (recordWriteRefusal) — the read-only root fails the record write after material exists.
-        try { chmodSync(runDir, 0o555); } catch { }
-      }
-      if (request.argv[1] === "worktree" && request.argv[2] === "remove") {
+      // see packages/commands/src/families/review.impl.ts (unwindPrepared) — the lock is
+      // simulated before the real command runs, so the material is never removed.
+      if (request.argv.includes("worktree") && request.argv.includes("remove")) {
+        realRemovals += 1;
         return { exitCode: 1, signal: null, stdout: "", stderr: "worktree is locked" };
+      }
+      const reply = await real(request);
+      // see packages/commands/src/families/process.ts (setupReviewWorktree) — the
+      // merge-base probe is the setup's last read, so the material is complete before
+      // the root turns read-only and the record write fails.
+      if (request.argv.includes("merge-base") && reply.exitCode === 0) {
+        try { chmodSync(runDir, 0o555); } catch { }
       }
       return reply;
     };
@@ -630,14 +636,20 @@ describe("review command family", () => {
     const reviewsDir = path.join(repo, ".review-runs");
     const runDir = path.join(reviewsDir, "2026-01-05-branch-feature-topic");
     const real = ctx.effects.spawn.bind(ctx.effects);
+    let interceptedRemovals = 0;
     ctx.effects.spawn = async (request) => {
-      const reply = await real(request);
-      if (request.argv[1] === "worktree" && request.argv[2] === "add" && reply.exitCode === 0) {
-        // see packages/commands/src/families/review.impl.ts (recordWriteRefusal) — the read-only root fails the record write after material exists.
-        try { chmodSync(runDir, 0o555); } catch { }
-      }
-      if (request.argv[1] === "worktree" && request.argv[2] === "remove") {
+      // see packages/commands/src/families/review.impl.ts (unwindPrepared) — the lock is
+      // simulated before the real command runs, so the material is never removed.
+      if (request.argv.includes("worktree") && request.argv.includes("remove")) {
+        interceptedRemovals += 1;
         return { exitCode: 1, signal: null, stdout: "", stderr: "worktree is locked" };
+      }
+      const reply = await real(request);
+      // see packages/commands/src/families/process.ts (setupReviewWorktree) — the
+      // merge-base probe is the setup's last read, so the material is complete before
+      // the root turns read-only and the record write fails.
+      if (request.argv.includes("merge-base") && reply.exitCode === 0) {
+        try { chmodSync(runDir, 0o555); } catch { }
       }
       return reply;
     };
@@ -645,12 +657,43 @@ describe("review command family", () => {
       const result = await definition("review.run").execute({ target: "branch:feature/topic", reviewsDir, date: "2026-01-05" }, ctx);
       expect(result).toMatchObject({ status: "refused", code: "review.run.record-unwritable", exitCode: 1 });
       const recovery = String(result.details?.recovery);
+      expect(recovery).toContain("git worktree unlock");
       expect(recovery).toContain("git worktree remove --force");
       expect(recovery).toContain("git branch -D");
+      const retained = String(result.details?.retained);
+
+      // see packages/commands/src/families/review.impl.ts (unwindPrepared) — the locked
+      // removal is answered before the real command runs, so the fixture never deletes
+      // the material it claims is retained.
+      expect(interceptedRemovals).toBeGreaterThan(0);
+      expect(retained.length).toBeGreaterThan(0);
     } finally {
       // see packages/commands/src/families/review.impl.ts (ensureRunStorage) — the run directory may already be gone after the refusal.
       try { chmodSync(runDir, 0o755); } catch { }
     }
+  });
+
+  test("a legacy record the saved material cannot prove is refused, never pinned", async () => {
+    const { repo, ctx } = setupRepo();
+    const reviewsDir = path.join(repo, ".review-runs");
+    const diffFile = path.join(repo, "changes.diff");
+    writeFileSync(diffFile, git(["diff", "main...feature/topic"], repo));
+    const created = await definition("review.run").execute({ target: "diff:main..feature/topic", reviewsDir, diffFile }, ctx);
+    expect(created.status, JSON.stringify(created)).toBe("ok");
+    const recordPath = runRecordPath(reviewsDir);
+    const record = JSON.parse(readFileSync(recordPath, "utf8")) as Record<string, unknown>;
+    const legacy = { ...record, base: "main", head: "feature/topic" };
+    delete (legacy as Record<string, unknown>).mergeBase;
+    writeFileSync(recordPath, JSON.stringify(legacy));
+    // see packages/commands/src/families/review.impl.ts (pinRange) — the saved changeset
+    // no longer reproduces from today's refs, so the basis stays unproved.
+    writeFileSync(diffFile, "diff --git a/stale b/stale\n");
+    const before = readFileSync(recordPath, "utf8");
+    const refused = await definition("review.run").execute({ target: "diff:main..feature/topic", reviewsDir, diffFile }, ctx);
+    expect(refused).toMatchObject({ status: "refused", code: "review.run.comparison-unproven", exitCode: 1 });
+    const recovery = String(refused.details?.recovery);
+    expect(recovery).toContain("mstar review run --target <recorded-target> --reviews-dir <recorded-reviews-dir> --date <new-date> --diff-file <existing-diff-path>");
+    expect(readFileSync(recordPath, "utf8")).toBe(before);
   });
 
   test("an invalid record's recovery keeps the trusted invocation coordinates", async () => {

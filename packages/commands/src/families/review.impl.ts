@@ -359,7 +359,14 @@ async function pinRange(context: InvocationContext, record: RunRecord, options: 
     });
     if (proof.exitCode === 0 && proof.signal === null && proof.stdout.trim() === readFileSync(record.diffFile, "utf8").trim()) pinnedBasis = mergeBase;
   }
-  return { ...record, base: pinnedBasis ?? base!, head: head!, mergeBase: pinnedBasis };
+  if (pinnedBasis === null) {
+    // see packages/commands/src/families/review.impl.ts (pinRange) — an unproved basis
+    // is never pinned: the record and its saved changeset stay exactly as written, and
+    // the caller records the comparison deliberately as a new run.
+    throw new UnprovenComparisonRefusal("the saved material does not reproduce from today's refs, so this record's comparison cannot be re-adopted",
+      { target: record.target, base: record.base, head: record.head, resolvedBase: base, resolvedHead: head, mergeBase, reviewsDir: record.reviewsDir, date: record.date, diffFile: record.diffFile });
+  }
+  return { ...record, base: pinnedBasis, head: head!, mergeBase: pinnedBasis };
 }
 
 /**
@@ -374,7 +381,7 @@ async function unwindPrepared(context: InvocationContext, prepared: PreparedMate
   const removed = await context.effects.spawn({
     argv: ["git", "worktree", "remove", "--force", prepared.worktreePath], cwd: context.cwd, env, signal: context.signal,
   }).catch(() => undefined);
-  if (removed === undefined || removed.exitCode !== 0 || removed.signal !== null) retained.push(`worktree ${prepared.worktreePath}`);
+  if (removed === undefined || (removed.exitCode !== 0 || removed.signal !== null) && existsSync(prepared.worktreePath)) retained.push(`worktree ${prepared.worktreePath}`);
   // see packages/commands/src/families/process.ts (setupReviewWorktree) — a pr
   // preparation created its local review branch with the worktree; the name is one
   // it picked from the free set, so removing it owns no user ref. A failed removal is
@@ -404,17 +411,22 @@ function materialRefusal(command: ReviewCommand, code: string, message: string, 
   // must carry its changeset again or admission refuses the retry.
   const recovery = code === "review.run.record-unwritable"
     ? diffTarget
-      ? "Correct the review root's write permission. Remove each retained worktree with git worktree remove --force <path> and each retained branch with git branch -D <name>, then retry: mstar review run --target <recorded-target> --reviews-dir <recorded-reviews-dir> --date <recorded-date> --diff-file <existing-diff-path>."
-      : "Correct the review root's write permission. Remove each retained worktree with git worktree remove --force <path> and each retained branch with git branch -D <name>, then retry: mstar review run --target <recorded-target> --reviews-dir <recorded-reviews-dir> --date <recorded-date>."
+      ? "Correct the review root's write permission. For each retained worktree, unlock it with git worktree unlock <path>, then remove it with git worktree remove --force <path>; delete each retained branch with git branch -D <name>; keeping them is also valid. Then retry: mstar review run --target <recorded-target> --reviews-dir <recorded-reviews-dir> --date <recorded-date> --diff-file <existing-diff-path>."
+      : "Correct the review root's write permission. For each retained worktree, unlock it with git worktree unlock <path>, then remove it with git worktree remove --force <path>; delete each retained branch with git branch -D <name>; keeping them is also valid. Then retry: mstar review run --target <recorded-target> --reviews-dir <recorded-reviews-dir> --date <recorded-date>."
     : code === "review.run.material-moved"
       ? "Rerun this run after restoring its recorded material: mstar review run --target <recorded-target> --reviews-dir <recorded-reviews-dir> --date <recorded-date>. Or review today's material as a new run: mstar review run --target <recorded-target> --reviews-dir <recorded-reviews-dir> --date <new-date>."
-      : "Remove each retained worktree with git worktree remove --force <path> and each retained branch with git branch -D <name>, then retry: mstar review run --target <recorded-target>.";
+      : "For each retained worktree, unlock it with git worktree unlock <path>, then remove it with git worktree remove --force <path>; delete each retained branch with git branch -D <name>; keeping them is also valid. Then retry: mstar review run --target <recorded-target>.";
   return refusalEnvelope({
     command: command.id, status: "refused", code, exitCode: 1,
     message: retained.length === 0 ? message : `${message} Retained: ${retained.join("; ")}.`,
     details: { ...details, ...(retained.length === 0 ? {} : { retained }) },
     recovery,
   });
+}
+
+/** see packages/commands/src/families/review.impl.ts (pinRange) — an unprovable comparison keeps its record and starts a new run instead. */
+class UnprovenComparisonRefusal extends Error {
+  constructor(message: string, readonly details: Record<string, unknown>) { super(message); }
 }
 
 /** see skills/mstar-audit/references/pr-review.md — a comparison that cannot be reconstructed is never silently replaced. */
@@ -714,6 +726,13 @@ async function executeRun(raw: unknown, context: InvocationContext, command: Rev
     // see packages/commands/src/families/review.impl.ts (pinRange) — only a record
     // that carries a saved diff changeset reaches this refusal, so both answers name
     // the flags that changeset needs to be accepted again.
+    if (error instanceof UnprovenComparisonRefusal) {
+      return refusalEnvelope({
+        command: command.id, status: "refused", code: "review.run.comparison-unproven", exitCode: 1,
+        message: error.message, details: error.details,
+        recovery: "Start fresh for the comparison you intend: mstar review run --target <recorded-target> --reviews-dir <recorded-reviews-dir> --date <new-date> --diff-file <existing-diff-path>.",
+      });
+    }
     if (error instanceof ComparisonRefusal) {
       return refusalEnvelope({
         command: command.id, status: "refused", code: error.code, exitCode: 1,
