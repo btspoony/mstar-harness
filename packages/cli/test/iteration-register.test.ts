@@ -95,7 +95,7 @@ function planDocument(id: string, declarations: readonly string[] = CONTRACT_DEC
   // The requested declaration set is the fixture's state, never the renderer's
   // default: whatever the shared renderer supplies is replaced.
   // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md
-  const declared = planFrontMatter(id, `# Plan ${id}\n\n${GOAL_CONTRACT}\n`).replace(/^goal_contract_.*$\n?/gm, "");
+  const declared = planFrontMatter(id, `# Plan ${id}\n\n${GOAL_CONTRACT}\n`, { goal_contract: "" }).replace(/^goal_contract_.*$\n?/gm, "");
   return declarations.length === 0 ? declared : declared.replace(/^status:/m, `${declarations.join("\n")}\nstatus:`);
 }
 

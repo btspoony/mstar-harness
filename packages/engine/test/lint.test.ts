@@ -1741,6 +1741,73 @@ describe("planQualityBar Goal Contract", () => {
   test("renewal writes both revisions and admits", () => {
     expect(planQualityBar(contractPlan(GOAL_CONTRACT_SECTION, declarationsWith("r2", "r2"))).violations).toEqual([]);
   });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Revision ids are TEXT. An unquoted
+  // numeric-looking id decodes as a number, so `1.10` and `1.1` would collapse into one value and admit a
+  // revision the owner never confirmed.
+  test("differing numeric-looking revisions refuse with quote guidance", () => {
+    const result = planQualityBar(contractPlan(GOAL_CONTRACT_SECTION, declarationsWith("1.10", "1.1")));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.frontmatter.invalid", "lint.plan.frontmatter.invalid"]);
+    expect(result.violations.every((v) => v.message.includes("quote"))).toBe(true);
+    expect(result.violations.map((v) => v.code)).not.toContain("lint.plan.goal-contract.stale");
+  });
+
+  test("matching quoted numeric-looking revisions admit", () => {
+    expect(planQualityBar(contractPlan(GOAL_CONTRACT_SECTION, declarationsWith('"1.10"', '"1.10"'))).violations).toEqual([]);
+  });
+
+  // see skills/mstar-artifacts/templates/plan.main.md - Each Goal Contract slot is an author prompt carrying
+  // the existing TODO placeholder token, so an untouched slot can never be read as stated content.
+  test.skipIf(CORPUS === null)("every untouched template Goal Contract slot refuses as a placeholder", () => {
+    const template = readFileSync(join(CORPUS as string, "mstar-artifacts/templates/plan.main.md"), "utf8");
+    const section = template.slice(template.indexOf("## Goal Contract"), template.indexOf("## Architecture"));
+    const filled = (untouched: string): string => {
+      let part = "";
+      return section.split("\n").map((line) => {
+        const heading = /^### (.+)$/.exec(line);
+        if (heading !== null) part = heading[1]!;
+        if (!line.startsWith("[") || part === "") return line;
+        return part === untouched ? line : `Stated ${part.toLowerCase()} content.`;
+      }).join("\n");
+    };
+    for (const part of ["Goal", "Target users", "Expected behavior change", "Non-goals", "Success signals", "Assumptions"]) {
+      const result = planQualityBar(contractPlan(filled(part)));
+      const placeholder = result.violations.filter((v) => v.code === "lint.plan-quality.placeholder");
+      expect(placeholder.length, part).toBe(1);
+      expect(placeholder[0]!.message, part).toContain('placeholder token "TODO"');
+    }
+    expect(planQualityBar(contractPlan(filled(""))).violations).toEqual([]);
+  });
+
+  test("a second visible Goal Contract section refuses naming the duplicate", () => {
+    const result = planQualityBar(contractPlan(`${GOAL_CONTRACT_SECTION}\n${GOAL_CONTRACT_SECTION}`));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.duplicate"]);
+    expect(result.violations[0]!.message).toContain("duplicate ## Goal Contract section");
+    expect(result.violations[0]!.fix).toContain("remove the second ## Goal Contract section");
+  });
+
+  test("a duplicate Goal Contract part refuses naming the part", () => {
+    const section = GOAL_CONTRACT_SECTION.replace("### Target users", "### Goal\n\nA second, conflicting goal statement.\n\n### Target users");
+    const result = planQualityBar(contractPlan(section));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.duplicate"]);
+    expect(result.violations[0]!.message).toContain('duplicate Goal Contract part "### Goal"');
+    expect(result.violations[0]!.fix).toContain("consolidate");
+  });
+
+  test("an unexpected level-three heading inside the section refuses naming it", () => {
+    const section = GOAL_CONTRACT_SECTION.replace("### Non-goals", "### Priorities\n\nShip the gate.\n\n### Non-goals");
+    const result = planQualityBar(contractPlan(section));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.heading"]);
+    expect(result.violations[0]!.message).toContain('unexpected heading "### Priorities"');
+    expect(result.violations[0]!.fix).toContain("remove");
+  });
+
+  test.each([
+    ["a fenced copy", "```markdown\n## Goal Contract\n\n### Goal\n\nA competing goal.\n```"],
+    ["a commented copy", "<!--\n## Goal Contract\n\n### Goal\n\nA competing goal.\n-->"],
+  ])("%s leaves the one visible contract admitting", (_label, copy) => {
+    expect(planQualityBar(contractPlan(`${GOAL_CONTRACT_SECTION}\n${copy}\n`)).violations).toEqual([]);
+  });
 });
 
 // ---------------------------------------------------------------------------

@@ -47,8 +47,10 @@ function planSchema(): DocumentSchema {
       { name: "status", enum: ["Todo", "InProgress", "InReview", "Done", "Blocked"] },
       // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - the plan's
       // own contract revision, the revision the owner confirmed, and that confirmation.
-      { name: "goal_contract_revision" },
-      { name: "goal_contract_confirmed_revision" },
+      // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A revision id is TEXT: an
+      // unquoted numeric-looking id would decode as a number and could collapse with another id.
+      { name: "goal_contract_revision", type: "string" },
+      { name: "goal_contract_confirmed_revision", type: "string" },
       { name: "goal_contract_confirmation", enum: ["owner-confirmed"] },
       { name: "goal_contract_confirmed_at", type: "iso-date" },
     ],
@@ -415,6 +417,15 @@ export function validateDocumentFrontmatterExtraction(
           ),
         );
       }
+    } else if (field.type === "string" && typeof entry.value !== "string") {
+      violations.push(
+        violation(
+          "high",
+          "document.frontmatter.invalid",
+          `${source}:${entry.line}: invalid ${field.name} ${JSON.stringify(entry.value)} \u2014 accepted values: a string; quote a numeric-looking id so it stays text`,
+          `quote the ${field.name} value \u2014 write ${field.name}: "1.10" so a numeric-looking id is never decoded as a number`,
+        ),
+      );
     }
   }
 

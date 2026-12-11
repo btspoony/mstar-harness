@@ -4,15 +4,16 @@ import { basename } from "node:path";
 import { z } from "zod";
 import { findingsCleanupGate } from "@mstar-harness/engine/collaboration";
 import { WORKFLOW_DELIVERY_KINDS, extractFrontmatterAndBody, parseDocumentFrontmatterEntries, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
-import type { WorkflowSnapshot } from "@mstar-harness/engine/kernel";
-import { assertPlanAdmission, decodeExecutionSessionRef, derivePlanRegistration, isMissingPlanDocumentError, readExecutionAuthority, readExecutionCleanupState, readExecutionPlanAdmission, readExecutionState, readLatestTransitionReceipt, readOperationReceipt } from "@mstar-harness/engine/workflow";
+import type { ExecutionIdentity, WorkflowSnapshot } from "@mstar-harness/engine/kernel";
+import { assertPlanAdmission, canonicalRegisteredPlanPath, decodeExecutionSessionRef, derivePlanRegistration, executionContextFor, isMissingPlanDocumentError, lookupRegistrationRetry, readExecutionAuthority, readExecutionCleanupState, readExecutionPlanAdmission, readExecutionState, readLatestTransitionReceipt, readOperationReceipt } from "@mstar-harness/engine/workflow";
 import type { DerivedPlanRegistration } from "@mstar-harness/engine/workflow";
 import { commandEnvelopeSchema, refusalEnvelope } from "../envelope.js";
 import { executeWorkflowNoteCoverage } from "./execution-ledgers.js";
 import { executeSessionRecover } from "./session.js";
 import { authorityRecoveryHint, executeStatusWorkflowClose } from "./status.js";
 import { executePlan, completionEvidenceSchema } from "./plan.js";
-import { committedRegistrationReceipt, executeWorkflow, registrationIntentMismatch, workflowRefusalNext } from "./workflow.impl.js";
+import { withLeafSeat } from "../identity-supplies.js";
+import { committedRegistrationReceipt, executeWorkflow, workflowRefusalNext } from "./workflow.impl.js";
 import type { WorkflowInput } from "./workflow.js";
 import { scopedNext, statusRead, type NavigationScope } from "./navigation.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
@@ -384,36 +385,77 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         } catch (error) {
           // The plan document is the intent's own input, and one committed
           // operation id is authoritative for one intent: only a DELETED document
-          // falls back to its receipt, and only when that receipt is bound to the
-          // selected plan identity and kind. A readable document that fails
-          // derivation (changed id, title or frontmatter), and a target that
-          // exists but is not a readable file, refuse on their own error; every
-          // explicit option still has to match the committed registration, so a
-          // missing document cannot replay another intent.
+          // falls back to its receipt, and only when the caller presents that
+          // committed intent. The live header's anchors can move through a
+          // supported repair, so the comparison is the engine's registration
+          // fingerprint over the intent this call still holds — the caller
+          // session included — and never the current projection.
           // see packages/engine/src/domains/workflow/plan-path.ts (isMissingPlanDocumentError)
+          // see packages/engine/src/domains/workflow/execution-registration.ts (lookupRegistrationRetry)
           const selectedPlan = input.plan ?? basename(input.planFile).replace(/\.md$/, "");
           const stored = isMissingPlanDocumentError(error) && input.operation !== undefined
             ? await committedRegistrationReceipt(resolved.root, input.operation)
             : undefined;
-          const mismatch = stored === undefined ? undefined : registrationIntentMismatch(stored.workflow, {
-            type: "plan",
-            workflowId: selectedPlan,
-            ...(input.deliveryKind === undefined ? {} : { deliveryKind: input.deliveryKind }),
-            ...(input.completionPolicy === undefined ? {} : { completionPolicy: input.completionPolicy }),
-            branch: {
-              ...(input.branchWork === undefined ? {} : { work: input.branchWork }),
-              ...(input.branchBase === undefined ? {} : { base: input.branchBase }),
-              ...(input.branchTarget === undefined ? {} : { target: input.branchTarget }),
-            },
-          });
           if (stored === undefined) {
             const code = errorCodeOf(error) ?? "workflow.register.title-constraint";
             return refused(id, code, error instanceof Error ? error.message : String(error), "Correct the selected plan document or its declared id/title, then retry mstar plan run --plan-file <absolute-plan.md>.");
           }
-          if (mismatch !== undefined) {
-            return refused(id, "execution.operation-conflict", `operation '${String(input.operation)}' is committed for a different registration than the selected plan '${selectedPlan}': ${mismatch}`, "Rerun the committed operation with mstar plan run --plan-file <absolute-plan.md> --operation <committed-operation-id>, or pass a new --operation id for a new intent.");
+          const conflict = (why: string) => refused(id, "execution.operation-conflict", `operation '${String(input.operation)}' is committed for a different registration than the selected plan '${selectedPlan}': ${why}`, "Rerun the committed operation with mstar plan run --plan-file <absolute-plan.md> --operation <committed-operation-id>, or pass a new --operation id for a new intent.");
+          if (stored.workflowId !== selectedPlan) return conflict("it is committed for another workflow id");
+          const read = await readExecutionState({ harnessDir: resolved.root }).catch(() => undefined);
+          const view = read?.data.workflows.find((entry) => entry.state.id === stored.workflowId);
+          const plan = view?.plans.find((entry) => entry.plan.id === selectedPlan)?.plan;
+          if (view === undefined || plan === undefined || typeof plan.title !== "string" || typeof plan.file !== "string") {
+            return refused(id, "execution.operation-conflict", `operation '${String(input.operation)}' is committed for plan '${selectedPlan}', whose committed row is no longer readable`, "Read the registered workflows with mstar status validate, then retry with the row's own plan document and operation id.");
           }
-          return await composeRun(stored.workflowId, { operationId: stored.operationId, workflowId: stored.workflowId });
+          let pointer: string;
+          try {
+            pointer = canonicalRegisteredPlanPath({ harnessRoot: resolved.root, planId: selectedPlan, file: input.planFile }).planPath;
+          } catch {
+            return conflict("the selected plan file is not that plan's registered pointer");
+          }
+          if (pointer !== plan.file) return conflict("the selected plan file is that row's registered pointer in another spelling");
+          const branchBase = input.branchBase ?? (typeof view.state.branch?.base === "string" ? view.state.branch.base : undefined);
+          const branchWork = input.branchWork ?? (typeof view.state.branch?.work === "string" ? view.state.branch.work : typeof view.state.branch?.source === "string" ? view.state.branch.source : undefined);
+          const branchTarget = input.branchTarget ?? (typeof view.state.branch?.target === "string" ? view.state.branch.target : undefined);
+          const completionPolicy = input.completionPolicy ?? (typeof view.state.completion_policy === "string" ? view.state.completion_policy : undefined);
+          const deliveryKind = input.deliveryKind ?? view.state.delivery_kind;
+          if (deliveryKind === undefined) return conflict("its delivery kind is not readable");
+          const identity = withLeafSeat(
+            (context.executionIdentity ?? {
+              source: context.host === undefined ? "local" : "host",
+              sessionId: context.sessionId ?? "",
+              workflowId: selectedPlan,
+              role: "coordinator",
+            }) satisfies ExecutionIdentity,
+            context,
+          );
+          const retry = await lookupRegistrationRetry(
+            executionContextFor({ harnessDir: resolved.root }, identity, { allowUnsetSessionId: true }),
+            {
+              actor: "mcp:workflow-register",
+              operationId: input.operation,
+              workflow: {
+                kind: "plan",
+                workflowId: selectedPlan,
+                options: {
+                  harnessDir: resolved.root,
+                  plan: { id: selectedPlan, title: plan.title, file: plan.file },
+                  deliveryKind,
+                  ...(branchBase === undefined ? {} : { branchBase }),
+                  ...(branchWork === undefined ? {} : { branchWork }),
+                  ...(branchTarget === undefined ? {} : { branchTarget }),
+                  ...(completionPolicy === undefined ? {} : { completionPolicy }),
+                },
+              },
+            },
+          ).catch(() => ({ kind: "absent" as const }));
+          if (retry.kind === "conflict") return conflict("its caller, delivery facts or plan row changed");
+          if (retry.kind === "absent") {
+            const code = errorCodeOf(error) ?? "workflow.register.title-constraint";
+            return refused(id, code, error instanceof Error ? error.message : String(error), "Correct the selected plan document or its declared id/title, then retry mstar plan run --plan-file <absolute-plan.md>.");
+          }
+          return await composeRun(stored.workflowId, { operationId: retry.receipt.operationId, workflowId: retry.receipt.workflowId });
         }
         const planId = registration.plan.id;
         const declared = declaredScalars(registration.plan.file);

@@ -481,6 +481,28 @@ describe("validateDocumentFrontmatter — Goal Contract declarations", () => {
     expect(v.message).toContain("goal_contract_confirmed_at");
     expect(v.message).toContain("ISO-8601");
   });
+
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A revision id is TEXT: an unquoted
+  // numeric-looking id decodes as a number, and `1.10` would then equal `1.1`.
+  test("an unquoted numeric-looking revision refuses with quote guidance", () => {
+    const fm = PLAN_FM.replace("goal_contract_revision: r1", "goal_contract_revision: 1.10").replace(
+      "goal_contract_confirmed_revision: r1",
+      "goal_contract_confirmed_revision: 1.1",
+    );
+    const gate = validateDocumentFrontmatter("plan", doc(fm), "plan");
+    expect(gate.ok).toBe(false);
+    expect(codesOf(gate)).toEqual(["document.frontmatter.invalid", "document.frontmatter.invalid"]);
+    expect(gate.violations.some((v) => v.message.includes("goal_contract_revision") && v.fix.includes("quote"))).toBe(true);
+    expect(gate.violations.some((v) => v.message.includes("goal_contract_confirmed_revision") && v.fix.includes("quote"))).toBe(true);
+  });
+
+  test("matching quoted numeric-looking revisions admit", () => {
+    const fm = PLAN_FM.replace("goal_contract_revision: r1", 'goal_contract_revision: "1.10"').replace(
+      "goal_contract_confirmed_revision: r1",
+      'goal_contract_confirmed_revision: "1.10"',
+    );
+    expect(validateDocumentFrontmatter("plan", doc(fm), "plan").ok).toBe(true);
+  });
 });
 
 describe("validateDocumentFrontmatter — violation source and gate shape", () => {

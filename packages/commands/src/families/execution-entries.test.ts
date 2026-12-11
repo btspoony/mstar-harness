@@ -192,6 +192,43 @@ describe("plan.run admits a derived plan without duplicating state", () => {
     expect(await workflowIds(world.harness)).toEqual([PLAN]);
   });
 
+  test("a deleted plan replays only the caller the registration committed to", async () => {
+    const world = await fixture();
+    const operation = "op-plan-run-caller";
+    expect((await runPlan(world, { operation })).status).toBe("ok");
+    rmSync(join(world.harness, "plans", `${PLAN}.md`));
+
+    // see packages/engine/src/domains/workflow/execution-registration.ts - The registration fingerprint binds the
+    // trusted caller, so a foreign session presents a different intent and conflicts instead of receiving the receipt.
+    const otherSession = await executeCommand("plan.run", {
+      planFile: `plans/${PLAN}.md`, plan: PLAN, branchWork: "feature/entry", branchTarget: "main", operation, harness: world.harness,
+    }, { ...context(), sessionId: "other-session", cwd: world.base });
+    expect(otherSession).toMatchObject({ status: "refused", code: "execution.operation-conflict" });
+
+    const replay = await runPlan(world, { operation });
+    expect(replay.status).toBe("ok");
+  });
+
+  test("a repaired delivery anchor does not claim a plan registration's receipt", async () => {
+    const world = await fixture();
+    const operation = "op-plan-run-anchor-repair";
+    expect((await runPlan(world, { operation })).status).toBe("ok");
+    await bind(world, PLAN);
+    const repaired = await executeCommand("workflow.delivery-anchors", {
+      workflow: PLAN, branchTarget: "main-repaired", reason: "the recorded target was the wrong branch", harness: world.harness,
+    }, { ...context(), cwd: world.base });
+    expect(repaired).toMatchObject({ status: "ok" });
+    rmSync(join(world.harness, "plans", `${PLAN}.md`));
+
+    // see packages/engine/src/domains/workflow/execution-registration.ts - The committed fingerprint keeps the
+    // registration-time anchors: the repaired live target cannot claim the receipt, the original one still replays.
+    const substituted = await runPlan(world, { operation, branchTarget: "main-repaired" });
+    expect(substituted).toMatchObject({ status: "refused", code: "execution.operation-conflict" });
+
+    const replay = await runPlan(world, { operation });
+    expect(replay.status).toBe("ok");
+  });
+
   test("a changed plan intent under the same operation conflicts instead of replaying", async () => {
     const world = await fixture();
     const operation = "op-plan-run-changed";

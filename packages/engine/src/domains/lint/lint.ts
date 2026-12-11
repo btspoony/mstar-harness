@@ -1200,8 +1200,11 @@ function goalContractRevisionViolations(frontmatter: string): ValidationResult[]
   } catch {
     return [];
   }
-  const declared = scalarAsString(doc.goal_contract_revision).trim();
-  const confirmed = scalarAsString(doc.goal_contract_confirmed_revision).trim();
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Revision ids are TEXT and are
+  // compared as text: a non-string declaration is the schema's refusal, never a
+  // coerced value that could match another id.
+  const declared = typeof doc.goal_contract_revision === "string" ? doc.goal_contract_revision.trim() : "";
+  const confirmed = typeof doc.goal_contract_confirmed_revision === "string" ? doc.goal_contract_confirmed_revision.trim() : "";
   if (declared === "" || confirmed === "" || declared === confirmed) return [];
   return [
     violation(
@@ -1273,8 +1276,8 @@ function goalContractSectionViolations(body: ReadonlyArray<{ line: number; text:
     inComment = scanned.inComment;
     visible.push(text);
   }
-  const start = visible.findIndex((text) => /^##\s+Goal Contract\s*$/.test(text));
-  if (start === -1) {
+  const sectionStarts = visible.flatMap((text, index) => (/^##\s+Goal Contract\s*$/.test(text) ? [index] : []));
+  if (sectionStarts.length === 0) {
     return [
       violation(
         "high",
@@ -1284,21 +1287,59 @@ function goalContractSectionViolations(body: ReadonlyArray<{ line: number; text:
       ),
     ];
   }
+  const violations: ValidationResult[] = [];
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - One visible section carries the contract, so a
+  // second copy can never compete with it for the reader's intent.
+  for (const extra of sectionStarts.slice(1)) {
+    violations.push(
+      violation(
+        "high",
+        "lint.plan.goal-contract.duplicate",
+        `duplicate ## Goal Contract section at line ${body[extra]!.line} \u2014 the plan carries exactly one`,
+        "remove the second ## Goal Contract section, or merge its intent into the first one",
+      ),
+    );
+  }
   const parts = GOAL_CONTRACT_PARTS.map((name) => ({ name, present: false, filled: false }));
   let current: (typeof parts)[number] | null = null;
-  for (const text of visible.slice(start + 1)) {
+  for (const [offset, text] of visible.slice(sectionStarts[0]! + 1).entries()) {
+    const line = body[sectionStarts[0]! + 1 + offset]!.line;
     if (/^#{1,2}\s/.test(text)) break;
     const heading = /^###\s+(.+?)\s*$/.exec(text);
     if (heading !== null) {
-      const name = heading[1]!.toLowerCase();
-      current = parts.find((part) => part.name.toLowerCase() === name) ?? null;
-      if (current !== null) current.present = true;
+      const name = heading[1]!;
+      const part = parts.find((entry) => entry.name.toLowerCase() === name.toLowerCase());
+      if (part === undefined) {
+        // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The section carries the six named parts;
+        // a peer heading is a different structure and could hide competing intent.
+        violations.push(
+          violation(
+            "high",
+            "lint.plan.goal-contract.heading",
+            `unexpected heading "### ${name}" at line ${line} inside the Goal Contract \u2014 the section carries only ${GOAL_CONTRACT_PART_LIST}`,
+            `remove "### ${name}" or move its content under one of: ${GOAL_CONTRACT_PART_LIST}`,
+          ),
+        );
+        current = null;
+        continue;
+      }
+      if (part.present) {
+        violations.push(
+          violation(
+            "high",
+            "lint.plan.goal-contract.duplicate",
+            `duplicate Goal Contract part "### ${part.name}" at line ${line} \u2014 every part appears exactly once`,
+            `consolidate the repeated "### ${part.name}" part into one`,
+          ),
+        );
+      }
+      part.present = true;
+      current = part;
       continue;
     }
     // see skills/mstar-coding-behavior/references/comments.md - A nested heading opens structure inside a part; only text under it fills the part.
     if (current !== null && text !== "" && !/^#{1,6}\s/.test(text)) current.filled = true;
   }
-  const violations: ValidationResult[] = [];
   for (const part of parts) {
     if (!part.present) {
       violations.push(

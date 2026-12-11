@@ -21,22 +21,22 @@ status: Todo
 ## Goal Contract
 
 ### Goal
-[The outcome the owner asked for, in the owner's words; enumerate `G1…Gn` when the plan carries several]
+[TODO: the outcome the owner asked for, in the owner's words; enumerate `G1…Gn` when the plan carries several]
 
 ### Target users
-[Who the change is for; whose workflow changes and whose does not]
+[TODO: who the change is for; whose workflow changes and whose does not]
 
 ### Expected behavior change
-[What a user observes before and after]
+[TODO: what a user observes before and after]
 
 ### Non-goals
-[What the owner excluded or did not ask for]
+[TODO: what the owner excluded or did not ask for]
 
 ### Success signals
-[How the owner will know it worked, in the owner's terms — one per goal item]
+[TODO: how the owner will know it worked, in the owner's terms — one per goal item]
 
 ### Assumptions
-[What the author inferred and the owner did not say; a change here alone needs no renewed confirmation]
+[TODO: what the author inferred and the owner did not say; a change here alone needs no renewed confirmation]
 
 ## Architecture
 

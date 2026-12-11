@@ -74,7 +74,7 @@ function admittedPlan(planId: string, title: string): string {
     "goal_contract_confirmation: owner-confirmed",
     "goal_contract_confirmed_at: 2026-12-11",
   ];
-  return planFrontMatter(planId, `# ${title}\n\n${contract}\n`)
+  return planFrontMatter(planId, `# ${title}\n\n${contract}\n`, { goal_contract: "" })
     .replace(/^goal_contract_.*$\n?/gm, "")
     .replace(/^status:/m, `${declarations.join("\n")}\nstatus:`);
 }
