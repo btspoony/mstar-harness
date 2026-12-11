@@ -89,7 +89,7 @@ describe("iteration.run", () => {
       workflow: "iter-object-first", expect: held.workflowToken, operation: "iteration-bind", harness: fixture.harness,
     }, ctx);
     expect(bound).toMatchObject({ status: "ok" });
-    const transition = await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
+    const transition = await executeCommand("iteration.run", { compass: "iter-object-first", operation: "op-to-execute", harness: fixture.harness }, ctx);
     expect(transition).toMatchObject({ status: "ok", data: { iteration: "iter-object-first", transition: "phase-2-execute", applied: true } });
     const state = await readExecutionState({ harnessDir: fixture.harness });
     expect(state.data.workflows.filter((entry) => entry.state.id === "iter-object-first")).toHaveLength(1);
@@ -106,14 +106,14 @@ describe("iteration.run", () => {
     }, ctx);
     expect(bound).toMatchObject({ status: "ok" });
 
-    const transition = await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
+    const transition = await executeCommand("iteration.run", { compass: "iter-object-first", operation: "op-to-execute", harness: fixture.harness }, ctx);
     expect(transition).toMatchObject({
       status: "ok",
       data: { iteration: "iter-object-first", transition: "phase-2-execute", phase: "phase-2-execute", applied: true },
     });
     const afterFirst = await activeWorkflowState(fixture.harness, "iter-object-first");
-    const second = await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
-    expect(second).toMatchObject({ status: "ok", data: { transition: "phase-2-execute", applied: false, registration: { operationId: expect.any(String) } } });
+    const second = await executeCommand("iteration.run", { compass: "iter-object-first", operation: "op-to-execute", harness: fixture.harness }, ctx);
+    expect(second).toMatchObject({ status: "ok", data: { transition: "phase-2-execute", applied: false } });
     const afterSecond = await activeWorkflowState(fixture.harness, "iter-object-first");
     expect(afterSecond.workflowToken).toBe(afterFirst.workflowToken);
   });
@@ -129,7 +129,7 @@ describe("iteration.run", () => {
     const compassPath = join(fixture.harness, fixture.compassRef);
     writeFileSync(compassPath, readFileSync(compassPath, "utf8").replace(/## Plans[\s\S]*$/, "## Plans\n\n| plan_id |\n"));
     const before = await activeWorkflowState(fixture.harness, "iter-object-first");
-    const refused = await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
+    const refused = await executeCommand("iteration.run", { compass: "iter-object-first", operation: "op-blocked", harness: fixture.harness }, ctx);
     expect(refused).toMatchObject({ status: "refused", details: { gate: { ok: false } } });
     const verdict = await executeCommand("iteration.next", { iteration: "iter-object-first", harness: fixture.harness }, context(fixture.root));
     expect(verdict).toMatchObject({ status: "ok", data: { transition: "phase-2-execute", blocked: true } });
@@ -148,7 +148,7 @@ describe("iteration.run", () => {
     await executeCommand("plan.bind", { workflow: "iter-object-first", expect: held.workflowToken, operation: "iteration-bind", harness: fixture.harness }, ctx);
     const boundState = await activeWorkflowState(fixture.harness, "iter-object-first");
     const refused = await executeCommand("iteration.run", {
-      compass: "iter-object-first", branchBase: "main", harness: fixture.harness,
+      compass: "iter-object-first", branchBase: "main", operation: "op-anchors", harness: fixture.harness,
     }, ctx);
     expect(refused).toMatchObject({ status: "usage", code: "command.invalid-input" });
     const after = await activeWorkflowState(fixture.harness, "iter-object-first");
@@ -165,13 +165,61 @@ describe("iteration.run", () => {
     expect(state.data.workflows).toHaveLength(0);
   });
 
+  test("leaves the compass byte-unchanged whenever the create arm refuses", async () => {
+    const missingPlan = await iterationFixture();
+    const missingPath = join(missingPlan.harness, missingPlan.compassRef);
+    writeFileSync(missingPath, readFileSync(missingPath, "utf8")
+      .replace("iteration_base_branch: main\n", "").replace("pr_merge_policy: reviewed-auto\n", ""));
+    const beforeMissing = readFileSync(missingPath, "utf8");
+    rmSync(join(missingPlan.harness, "plans", `${missingPlan.planA}.md`));
+    const missing = await executeCommand("iteration.run", {
+      compass: "iter-object-first", branchBase: "release", mergePolicy: "reviewed-bot", harness: missingPlan.harness,
+    }, context(missingPlan.root, "iteration-session"));
+    expect(missing).toMatchObject({ status: "refused", code: "plan-path.not-a-file" });
+    expect(readFileSync(missingPath, "utf8")).toBe(beforeMissing);
+
+    const probe = await iterationFixture();
+    const probePath = join(probe.harness, probe.compassRef);
+    writeFileSync(probePath, readFileSync(probePath, "utf8").replace("iteration_base_branch: main\n", ""));
+    const beforeProbe = readFileSync(probePath, "utf8");
+    const transitionOnly = await executeCommand("iteration.run", { compass: "iter-object-first", deliveryHead: "abc123", branchBase: "release", harness: probe.harness }, context(probe.root, "iteration-session"));
+    expect(transitionOnly).toMatchObject({ status: "usage", code: "iteration.run.transition-only-input" });
+    expect(readFileSync(probePath, "utf8")).toBe(beforeProbe);
+
+    const scoped = await iterationFixture();
+    const scopedPath = join(scoped.harness, scoped.compassRef);
+    writeFileSync(scopedPath, readFileSync(scopedPath, "utf8").replace("iteration_base_branch: main\n", ""));
+    const beforeScoped = readFileSync(scopedPath, "utf8");
+    const wrongScope = await executeCommand("iteration.run", { compass: "iter-object-first", branchBase: "release", harness: scoped.harness }, {
+      ...context(scoped.root, "iteration-session"),
+      executionIdentity: { source: "host", sessionId: "iteration-session", workflowId: "iter-sibling", role: "coordinator" },
+    });
+    expect(wrongScope).toMatchObject({ status: "usage", code: "command.invalid-input" });
+    expect(readFileSync(scopedPath, "utf8")).toBe(beforeScoped);
+  });
+
+  test("returns the committed registration receipt for a bound no-ID Prepare run and never writes the phase", async () => {
+    const fixture = await iterationFixture();
+    const ctx = context(fixture.root, "iteration-session");
+    const first = await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
+    if (first.status !== "ok") throw new Error("unreachable");
+    const held = await activeWorkflowState(fixture.harness, "iter-object-first");
+    await executeCommand("plan.bind", { workflow: "iter-object-first", expect: held.workflowToken, operation: "iteration-bind", harness: fixture.harness }, ctx);
+    const before = await activeWorkflowState(fixture.harness, "iter-object-first");
+    const retry = await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
+    expect(retry).toMatchObject({ status: "ok", data: { replayed: true, phase: "phase-1-prepare", operationId: (first.data as { operationId: string }).operationId } });
+    const after = await activeWorkflowState(fixture.harness, "iter-object-first");
+    expect(after.state.phase).toBe("phase-1-prepare");
+    expect(after.workflowToken).toBe(before.workflowToken);
+  });
+
   test("refuses a shell leaf before the applied:false no-op arm", async () => {
     const fixture = await iterationFixture();
     const ctx = context(fixture.root, "iteration-session");
     await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
     const held = await activeWorkflowState(fixture.harness, "iter-object-first");
     await executeCommand("plan.bind", { workflow: "iter-object-first", expect: held.workflowToken, operation: "iteration-bind", harness: fixture.harness }, ctx);
-    const applied = await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
+    const applied = await executeCommand("iteration.run", { compass: "iter-object-first", operation: "op-to-execute", harness: fixture.harness }, ctx);
     expect(applied).toMatchObject({ status: "ok", data: { transition: "phase-2-execute", applied: true } });
     const before = await activeWorkflowState(fixture.harness, "iter-object-first");
     const leaf = await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, { ...ctx, leafSeat: true });
@@ -187,9 +235,9 @@ describe("iteration.run", () => {
     await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
     const held = await activeWorkflowState(fixture.harness, "iter-object-first");
     await executeCommand("plan.bind", { workflow: "iter-object-first", expect: held.workflowToken, operation: "iteration-bind", harness: fixture.harness }, ctx);
-    await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
-    const stranger = await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, context(fixture.root, "other-session"));
-    expect(stranger).toMatchObject({ status: "refused", code: "execution.operation-conflict" });
+    await executeCommand("iteration.run", { compass: "iter-object-first", operation: "op-to-execute", harness: fixture.harness }, ctx);
+    const stranger = await executeCommand("iteration.run", { compass: "iter-object-first", operation: "op-stranger", harness: fixture.harness }, context(fixture.root, "other-session"));
+    expect(stranger).toMatchObject({ status: "refused", code: "coordination.session-not-found" });
   });
 
   test("records the close-entry transition once every plan is Done", async () => {
@@ -215,7 +263,11 @@ describe("iteration.run", () => {
     expect(exitProbe.ok).toBe(true);
     if (!exitProbe.ok) throw new Error("unreachable");
     expect(exitProbe.facts.gate.exit.violations.map((entry) => entry.code)).toContain("EXIT_PR_BASE_UNVERIFIABLE");
-    const close = await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
+    const entryNext = await executeCommand("iteration.next", { iteration: "iter-object-first", harness: fixture.harness }, context(fixture.root));
+    expect(entryNext).toMatchObject({ status: "ok", data: { transition: "phase-3-close", blocked: false, phase: "phase-1-prepare" } });
+    if (entryNext.status !== "ok") throw new Error("unreachable");
+    expect(entryNext.next?.[0]).toEqual(["mstar", "iteration", "run", "--compass", join(fixture.harness, fixture.compassRef), "--harness", fixture.harness]);
+    const close = await executeCommand("iteration.run", { compass: "iter-object-first", operation: "op-to-close", harness: fixture.harness }, ctx);
     expect(close).toMatchObject({ status: "ok", data: { transition: "phase-3-close", phase: "phase-3-close", applied: true, gate: { ok: false, entry: { ok: true } } } });
     if (close.status !== "ok") throw new Error("unreachable");
     expect(close.next).toEqual([["mstar", "iteration", "next", "--iteration", "iter-object-first", "--harness", fixture.harness]]);
@@ -256,13 +308,13 @@ describe("iteration.run", () => {
     }, context(fixture.root, "iteration-session"));
     expect(registered).toMatchObject({ status: "ok", data: { created: true } });
     const authoredText = readFileSync(compassPath, "utf8");
-    expect(authoredText).toContain("iteration_base_branch: release");
-    expect(authoredText).toContain("pr_merge_policy: reviewed-bot");
+    expect(authoredText).toContain('iteration_base_branch: "release"');
+    expect(authoredText).toContain('pr_merge_policy: "reviewed-bot"');
     const held = await activeWorkflowState(fixture.harness, "iter-object-first");
     expect(held.state.branch).toEqual({ base: "release", target: "main" });
     expect(held.state.execution_policy).toEqual({ pr_merge_policy: "reviewed-bot" });
     await executeCommand("plan.bind", { workflow: "iter-object-first", expect: held.workflowToken, operation: "iteration-bind", harness: fixture.harness }, context(fixture.root, "iteration-session"));
-    const transition = await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, context(fixture.root, "iteration-session"));
+    const transition = await executeCommand("iteration.run", { compass: "iter-object-first", operation: "op-to-execute", harness: fixture.harness }, context(fixture.root, "iteration-session"));
     expect(transition).toMatchObject({ status: "ok", data: { transition: "phase-2-execute", applied: true } });
   });
 
@@ -305,7 +357,10 @@ describe("iteration.run", () => {
     await executeCommand("iteration.run", { compass: "iter-object-first", operation: "op-post-phase", harness: explicitFixture.harness }, explicitCtx);
     const held = await activeWorkflowState(explicitFixture.harness, "iter-object-first");
     await executeCommand("plan.bind", { workflow: "iter-object-first", expect: held.workflowToken, operation: "iteration-bind", harness: explicitFixture.harness }, explicitCtx);
-    await executeCommand("iteration.run", { compass: "iter-object-first", harness: explicitFixture.harness }, explicitCtx);
+    const phase = await executeCommand("iteration.run", { compass: "iter-object-first", operation: "op-phase", harness: explicitFixture.harness }, explicitCtx);
+    expect(phase).toMatchObject({ status: "ok", data: { transition: "phase-2-execute", applied: true } });
+    const phaseReplay = await executeCommand("iteration.run", { compass: "iter-object-first", operation: "op-phase", harness: explicitFixture.harness }, explicitCtx);
+    expect(phaseReplay).toMatchObject({ status: "ok", data: { phase: "phase-2-execute", applied: false } });
     const postAdvance = await executeCommand("iteration.run", { compass: "iter-object-first", operation: "op-post-phase", harness: explicitFixture.harness }, explicitCtx);
     expect(postAdvance).toMatchObject({ status: "ok", data: { operationId: "op-post-phase", replayed: true, phase: "phase-2-execute" } });
   });
@@ -341,13 +396,21 @@ describe("iteration.run", () => {
       compass: "iter-object-first", branchBase: "release", branchTargetIteration: "main", harness: fixture.harness,
     }, context(fixture.root, "iteration-session"));
     expect(registered).toMatchObject({ status: "ok", data: { created: true } });
-    expect(readFileSync(compassPath, "utf8")).toContain("iteration_base_branch: release");
+    expect(readFileSync(compassPath, "utf8")).toContain('iteration_base_branch: "release"');
 
     const other = await iterationFixture();
     const otherPath = join(other.harness, other.compassRef);
     writeFileSync(otherPath, readFileSync(otherPath, "utf8").replace("iteration_base_branch: main", "iteration_base_branch: [main]"));
     const refused = await executeCommand("iteration.run", { compass: "iter-object-first", branchBase: "release", harness: other.harness }, context(other.root, "iteration-session"));
     expect(refused).toMatchObject({ status: "refused", code: "iteration.run.invalid-compass" });
+
+    const policyFixture = await iterationFixture();
+    const policyPath = join(policyFixture.harness, policyFixture.compassRef);
+    writeFileSync(policyPath, readFileSync(policyPath, "utf8").replace("pr_merge_policy: reviewed-auto", "pr_merge_policy: [reviewed-auto]"));
+    const beforePolicy = readFileSync(policyPath, "utf8");
+    const policyRefused = await executeCommand("iteration.run", { compass: "iter-object-first", mergePolicy: "reviewed-auto", harness: policyFixture.harness }, context(policyFixture.root, "iteration-session"));
+    expect(policyRefused).toMatchObject({ status: "refused", code: "iteration.run.invalid-compass" });
+    expect(readFileSync(policyPath, "utf8")).toBe(beforePolicy);
   });
 
   test("reports the wrong kind before a missing compass on a colliding plan workflow id", async () => {

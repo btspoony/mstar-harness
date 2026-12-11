@@ -117,6 +117,11 @@ function registrationReplayForms(
   return forms;
 }
 
+/** see docs/specs/architecture/store-authority.md - the derived registration id a producer looks up before submitting any intent. */
+export function registrationOperationId(actor: string, workflow: RegistrationWorkflow): string {
+  return derivedOperationId({ actor, workflow });
+}
+
 /** see docs/specs/architecture/store-authority.md - The operation id a registration derives from its intent: the intent's stable form, hashed. */
 function derivedOperationId(intent: { actor: string; workflow: RegistrationWorkflow }): string {
   return `op-${createHash("sha256").update(stableJson(intent), "utf8").digest("hex").slice(0, 24)}`;

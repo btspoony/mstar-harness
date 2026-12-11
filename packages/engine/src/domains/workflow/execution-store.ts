@@ -918,6 +918,32 @@ export async function holdsLiveCoordinatorSession(
 }
 
 /**
+ * see docs/specs/architecture/store-authority.md — the committed registration receipt of one operation id,
+ * without submitting a registration intent: only the create-only registration result shape
+ * (`{operationId, workflowId}`) qualifies, so a phase receipt under the same id is not mistaken for it.
+ */
+export async function readRegistrationReceipt(
+  context: StoreContext,
+  workflowId: string,
+  operationId: string,
+): Promise<{ operationId: string; workflowId: string; creatorSessionId: string | null } | null> {
+  return withExecutionReadTransaction(context, (tx) => {
+    const recorded = readCommittedOperation(tx.db, tx.epoch, operationId);
+    if (recorded === null || recorded.workflowId !== workflowId) return null;
+    let stored: unknown;
+    try { stored = JSON.parse(recorded.resultJson); } catch { return null; }
+    if (!isPlainObject(stored) || !isPlainObject(stored.data)) return null;
+    const result = stored.data;
+    const keys = Object.keys(result).sort();
+    if (keys.length !== 2 || keys[0] !== "operationId" || keys[1] !== "workflowId") return null;
+    if (result.operationId !== operationId || result.workflowId !== workflowId) return null;
+    const row = tx.db.prepare("select creator_session_id from execution_workflows where workflow_id = ?").get(workflowId) as { creator_session_id?: unknown } | undefined;
+    const creator = row?.creator_session_id;
+    return { operationId, workflowId, creatorSessionId: typeof creator === "string" && creator !== "" ? creator : null };
+  });
+}
+
+/**
  * One ACTIVE lifecycle reduced to the facts branch-ownership collection reads
  * (`collectActiveLifecycleBranches`): the workflow id, its branch anchors and
  * each plan row's identity plus the branch metadata. `branch` and `metadata`

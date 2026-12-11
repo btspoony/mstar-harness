@@ -118,13 +118,14 @@ export async function executeCoordinationCheck(
       const blocked = evaluated.facts.gate.transition === "phase-2-execute"
         ? !evaluated.facts.gate.ok
         : !evaluated.facts.gate.entry.ok;
+      const next = phaseTransitionNext(root, parsed.iteration, evaluated.facts.compassPath, evaluated.facts.gate.transition, blocked, evaluated.facts.snapshot.phase);
       return ok(id, {
         iteration: parsed.iteration,
         phase: evaluated.facts.snapshot.phase,
         transition: evaluated.facts.gate.transition,
         blocked,
         gate: evaluated.facts.gate,
-      }, phaseTransitionNext(root, parsed.iteration, evaluated.facts.compassPath, evaluated.facts.gate.transition, blocked, evaluated.facts.snapshot.phase, evaluated.facts.gate.exit.ok));
+      }, next.length === 0 ? undefined : next);
     } catch (error) {
       return engineFailure(id, error, `${id}.refused`);
     }
@@ -255,14 +256,6 @@ export async function evaluateRegisteredPhaseGate(
       recovery: `Restore the reviewed compass at the registered pointer, then retry mstar iteration next --iteration ${iteration}.`,
     } };
   }
-  if (snapshot.type !== "iteration") {
-    return { ok: false, failure: {
-      code: "iteration.wrong-kind",
-      message: `workflow '${iteration}' is a ${String(snapshot.type)} workflow, not an iteration`,
-      details: { iteration, kind: snapshot.type },
-      recovery: "Select an iteration workflow id. Run mstar status validate to list the registered workflows and their kinds.",
-    } };
-  }
   const { gate } = phaseGateFor(snapshot, readFileSync(compassPath, "utf8"), compassPath, {
     target: probes.target,
     deliveryHead: probes.deliveryHead,
@@ -288,23 +281,13 @@ function scopedIterationNext(root: string, iteration: string): string[][] {
   return [["mstar", "iteration", "next", "--iteration", iteration, "--harness", root]];
 }
 
-function phaseTransitionNext(
-  root: string,
-  iteration: string,
-  compassPath: string,
-  transition: string,
-  blocked: boolean,
-  phase: unknown,
-  exitAccepted: boolean,
-): string[][] | undefined {
-  // see skills/mstar-iteration/SKILL.md — close entry is a run, and the terminal write
-  // is advertised only after the authored close and exit proof are accepted; a blocked
-  // or unfinished window recommends no mutation (and never loops through a read).
-  if (blocked) return undefined;
-  if (transition === "phase-3-close") {
-    return phase === "phase-3-close" && exitAccepted
-      ? [["mstar", "status", "workflow-close", "--workflow", iteration, "--reason", "<text>", "--harness", root]]
-      : undefined;
+function phaseTransitionNext(root: string, iteration: string, compassPath: string, transition: string, blocked: boolean, phase: unknown): string[][] {
+  // see skills/mstar-iteration/SKILL.md — phase entry and terminal close are separate commands under separate
+  // prerequisites: an un-entered close window still takes the run that records the proved entry, while an entered
+  // close window publishes no terminal write, because only whole-chain delivery proof may authorize it.
+  if (blocked) return [];
+  if (transition === "phase-2-execute" || phase !== transition) {
+    return [["mstar", "iteration", "run", "--compass", compassPath, "--harness", root]];
   }
-  return [["mstar", "iteration", "run", "--compass", compassPath, "--harness", root]];
+  return [];
 }
