@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { GateResult } from "@mstar-harness/engine/kernel";
-import { getCommandDefinitions } from "../definitions.js";
+import { getCommandDefinitions, executeCommand } from "../definitions.js";
 import { getCommandSchemas } from "./schema.js";
 import { invokedWorktreeGate } from "./validation.impl.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
@@ -197,6 +197,25 @@ describe("object-first scaffolds and audit actions", () => {
     const legacy = getCommandSchemas([definition("audit.scaffold")])[0]!;
     expect(report.cli.options.find((option) => option.key === "dir")?.help).toContain("exclusive with --level");
     expect(legacy.cli.options.find((option) => option.key === "dir")?.help).toContain("then ignored");
+  });
+
+  test("audit scaffold keeps the legacy dir mode while report refuses it", async () => {
+    await withGitDir(async (dir) => {
+      const findings = join(dir, "findings.json");
+      writeFileSync(findings, "[]", "utf8");
+      const legacy = await executeCommand("audit.scaffold", { findings, dir: join(dir, "legacy-out"), round: "0" }, invocation(dir));
+      expect(legacy.status).toBe("ok");
+      expect(existsSync(join(dir, "legacy-out", "README.md"))).toBe(true);
+      const report = await executeCommand("audit.report", { findings, dir: join(dir, "report-out"), round: "0" }, invocation(dir));
+      expect(report.status).toBe("usage");
+    });
+  });
+
+  test("worktree verify admits an L1 plan with its main-branch override", async () => {
+    await withGitDir(async (dir) => {
+      const result = await executeCommand("worktree.verify", { plan: "p", workflow: "w", mainBranch: "main" }, invocation(dir));
+      expect(result.status).not.toBe("usage");
+    });
   });
 
   test("audit report stamps the caller checkout HEAD, not the control harness", async () => {

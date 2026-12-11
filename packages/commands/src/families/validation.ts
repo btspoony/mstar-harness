@@ -127,7 +127,7 @@ function definition(verb: (typeof verbs)[number]): CommandDefinition<Input, unkn
     ...(verb === "worktree.verify" ? {
       requirements: (["cli", "mcp"] as const).flatMap((route) => [
         { name: "deliveryCheck", ownership: "caller" as const, route, required: false, alternatives: { cardinality: "at-most-one" as const, members: [{ name: "deliveryCheck" }, { name: "controlClean", whenTrue: true }, { name: "l2", whenTrue: true }, { name: "entry", whenTrue: true }] }, constraint: "one mode only: --delivery-check, --control-clean, --l2, --entry, or the default L1 check" },
-        { name: "entry", ownership: "caller" as const, route, required: false, alternatives: { cardinality: "at-most-one" as const, members: [{ name: "entry", whenTrue: true }, { name: "plan" }, { name: "planId" }, { name: "mainBranch" }] }, constraint: "entry mode accepts --workflow only; it refuses plan selectors and --main-branch" },
+        { name: "entry", ownership: "caller" as const, route, required: false, alternatives: { cardinality: "at-most-one" as const, members: [{ name: "entry", whenTrue: true }, { name: "plan" }, { name: "planId" }] }, constraint: "entry mode accepts --workflow only; it refuses plan selectors and --main-branch" },
         { name: "mainBranch", ownership: "caller" as const, route, required: false, constraint: "L1-only override; entry, L2, control-clean and delivery-check refuse it" },
         { name: "tracks", ownership: "caller" as const, route, required: true, condition: { field: "l2", equals: true }, constraint: "required when --l2 is selected; the other modes refuse it" },
       ]),

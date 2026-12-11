@@ -157,7 +157,8 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
           if (!declaration?.initializer || (declaration.parent.flags & ts.NodeFlags.Const) === 0) return undefined;
           const initializer = declaration.initializer;
           const branches = ts.isConditionalExpression(initializer) ? [initializer.whenTrue, initializer.whenFalse] : [initializer];
-          const expanded = branches.map((branch) => values(branch, scopeByNode.get(branch), seenDeclarations, bindings, seenBindings));
+          const nestedSeen = new Set(seenDeclarations).add(declaration);
+          const expanded = branches.map((branch) => values(branch, scopeByNode.get(branch), nestedSeen, bindings, seenBindings));
           if (expanded.some((entry) => entry === undefined)) return undefined;
           spanValues = expanded.flatMap((entry) => entry!);
         } else {
