@@ -643,7 +643,7 @@ describe("the independent-review regressions", () => {
     expect(JSON.stringify(adopted)).not.toContain("workflowToken");
     const authority = await readExecutionState({ harnessDir: world.harness });
     const adopterRef = encodeExecutionSessionRef({ storeId: authority.storeId, epoch: authority.epoch, workflowId: PLAN, role: "coordinator", sessionId: "adopter-session" });
-    const adopterReplay = await executeCommand("plan.done", { workflow: PLAN, plan: PLAN, sessionRef: adopterRef, file: evidence, harness: world.harness }, { ...context(), sessionId: "adopter-session", cwd: world.base });
+    const adopterReplay = await executeCommand("plan.done", { plan: PLAN, sessionRef: adopterRef, file: evidence, harness: world.harness }, { ...context(), sessionId: "adopter-session", cwd: world.base });
     expect(adopterReplay.status).toBe("ok");
     // An earlier same-world command's real (surviving) receipt is not the Done
     // operation and must refuse.
@@ -731,6 +731,37 @@ describe("the independent-review regressions", () => {
     writeFileSync(join(world.harness, "plans", `${PLAN}.md`), planFrontMatter(PLAN, "# Entry plan\n\nTBD\n", { delivery_kind: "development" }));
     const retry = await runPlan(world);
     expect(retry.status).toBe("ok");
+  });
+
+  test("a recovery session that only closed the header is not an adopter", async () => {
+    const world = await fixture(PLAN, "Entry plan", {
+      delivery_kind: "verification/report-only",
+      completion_policy: "evidence-backed report",
+      working_branch: "feature/report",
+      main_worktree_branch: "main",
+    });
+    await runPlan(world);
+    for (const status of ["InProgress", "InReview"]) {
+      expect((await executeCommand("plan.progress", {
+        workflow: PLAN, plan: PLAN, progress: { status, summary: "fixture step", evidence_paths: [] }, harness: world.harness,
+      }, { ...context(), cwd: world.base })).status).toBe("ok");
+    }
+    for (const file of ["qc.md", "qc-consolidated.md", "acceptance.md"]) writeFileSync(join(world.harness, "plans", file), "# fixture evidence\n");
+    const evidence = join(world.harness, "plans", "completion.json");
+    writeFileSync(evidence, JSON.stringify({
+      qc: { decision: "Approve", reports: [join(world.harness, "plans", "qc.md")], consolidated: join(world.harness, "plans", "qc-consolidated.md") },
+      acceptance: { gate: "pm-acceptance", decision: "pass", report: join(world.harness, "plans", "acceptance.md") },
+    }));
+    expect((await executeCommand("plan.done", { workflow: PLAN, plan: PLAN, file: evidence, operation: "done-recover", harness: world.harness }, { ...context(), cwd: world.base })).status).toBe("ok");
+    const recovered = await executeCommand("workflow.resume", {
+      workflow: PLAN, recover: true, priorSession: SESSION, reason: "fixture recovery", operation: "recover-op", harness: world.harness,
+    }, { ...context(), sessionId: "recovery-session", cwd: world.base });
+    expect(recovered.status).toBe("ok");
+    expect((await executeCommand("workflow.close", { workflow: PLAN, operation: "close-after-recovery", reason: "fixture close", harness: world.harness }, { ...context(), sessionId: "recovery-session", cwd: world.base })).status).toBe("ok");
+    const authority = await readExecutionState({ harnessDir: world.harness });
+    const recoveryRef = encodeExecutionSessionRef({ storeId: authority.storeId, epoch: authority.epoch, workflowId: PLAN, role: "coordinator", sessionId: "recovery-session" });
+    const refused = await executeCommand("plan.done", { plan: PLAN, sessionRef: recoveryRef, file: evidence, harness: world.harness }, { ...context(), sessionId: "recovery-session", cwd: world.base });
+    expect(refused).toMatchObject({ status: "usage" });
   });
 
   test("plan.done refuses a leaf before any replay or read", async () => {
