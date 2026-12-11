@@ -1854,6 +1854,33 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
   });
 
+  test("a merge landing that later deleted a delivered path does not close", async () => {
+    const fixture = await workflowFixture("iteration-merge-deleted", [], "iteration");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    writeText(join(fixture.integrationPath, "layer.txt"), "the delivered layer\n");
+    runGit(["add", "-A"], fixture.integrationPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    const accepted = publishDeliveryRef(fixture);
+    seedDeliveryHeadRef(fixture);
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the target
+    // lands the delivery normally, then deletes a delivered path.
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "land the stack", DELIVERY_REF], fixture.repoRoot);
+    runGit(["rm", "-q", "layer.txt"], fixture.repoRoot);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "delete the delivered path"], fixture.repoRoot);
+    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a same-tree
+    // successor keeps the tip off the target's ancestry.
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "close successor"], fixture.integrationPath);
+    publishDeliveryRef(fixture);
+    expect(gitStatus(["diff", "--quiet", accepted, "main"], fixture.repoRoot)).toBe(1);
+
+    const before = await workflowFootprint(fixture.context);
+    const refused = await refusalOf(() =>
+      workflowMutation(fixture, "op-iteration-merge-deleted-close", { kind: "lifecycle", status: "completed", reason: "done" }),
+    );
+    expect(refused.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+  });
+
   test("an iteration close accepts a landing that sits exactly on the delivery/target fork", async () => {
     const fixture = await workflowFixture("iteration-fork-landing", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");

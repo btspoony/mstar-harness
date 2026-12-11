@@ -1217,6 +1217,35 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
     }
     return true;
   };
+  // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — route (d)
+  // needs the delivered content itself, not an ancestry cheap positive: when the accepted
+  // snapshot is already an ancestor of the target, its delivered range is taken from its
+  // first parent. Every changed path must be carried at the target tip; a deleted path is
+  // absent. This closes a merge that later deleted a delivered path.
+  const acceptedContentOnTarget = (): boolean => {
+    const acceptedFork = gitRead(checkout, ["merge-base", target, accepted]);
+    if (acceptedFork === undefined) return false;
+    let entries: Array<{ status: string; path: string }> | undefined;
+    if (acceptedFork !== accepted) {
+      entries = acceptedRangeEntries(checkout, acceptedFork, accepted);
+    } else {
+      const parents = gitRead(checkout, ["rev-list", "--parents", "-n", "1", accepted])?.trim().split(/\s+/);
+      if (parents === undefined) return false;
+      entries = parents.length < 2 ? [] : acceptedRangeEntries(checkout, parents[1]!, accepted);
+    }
+    if (entries === undefined) return false;
+    for (const entry of entries) {
+      const carried = treeEntryAt(checkout, target, entry.path);
+      if (entry.status === "D") {
+        if (carried !== undefined) return false;
+        continue;
+      }
+      const delivered = treeEntryAt(checkout, accepted, entry.path);
+      if (delivered === undefined || carried === undefined) return false;
+      if (carried.mode !== delivered.mode || carried.object !== delivered.object) return false;
+    }
+    return true;
+  };
   // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the tip
   // carries the CURRENT target's exact tree (a reconciliation merge or a recorded
   // same-tree successor); a side branch sharing that tree has no target ancestor and
@@ -1236,7 +1265,7 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
   const acceptedTreeForRoute = gitRead(checkout, ["rev-parse", `${accepted}^{tree}`]);
   if (
     accepted !== target && tipTree !== undefined && acceptedTreeForRoute === tipTree &&
-    gitIsAncestor(checkout, accepted, target) && acceptedLanded()
+    gitIsAncestor(checkout, accepted, target) && acceptedContentOnTarget()
   ) return [];
   const fork = gitRead(checkout, ["merge-base", target, tip]);
   // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — only a
