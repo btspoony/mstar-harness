@@ -50,6 +50,15 @@ export interface ReviewPublisher {
   postReview(input: { host: string; owner: string; repo: string; pr: number; commitId: string;
                       body: string; comments: readonly ReviewInlineComment[] }, context: InvocationContext):
     Promise<{ ok: true; value: { reviewUrl: string } } | { ok: false; failure: ReviewPostFailure }>;
+  /**
+   * see packages/commands/src/families/pr-review.impl.ts (publicationReceipt) —
+   * the review this publication already created, when the forge can answer:
+   * identity is the head commit plus the marker the posted body carries, so both
+   * published spellings of the action recognise one another. A publisher that
+   * omits this hook advertises no replay check.
+   */
+  findReview?(input: { host: string; owner: string; repo: string; pr: number; commitId: string; marker: string }, context: InvocationContext):
+    Promise<{ ok: true; value: { reviewUrl: string } | undefined } | { ok: false; failure: ReviewPostFailure }>;
 }
 
 export const mergeGateProviders = new Map<string, MergeGateProvider>();
@@ -137,6 +146,23 @@ const githubReviewPublisher: ReviewPublisher = {
       return { ok: false, failure: { cause: "diff-unavailable", detail: result.stderr || "gh api compare failed" } };
     }
     return { ok: true, value: result.stdout };
+  },
+  async findReview({ host, owner, repo, pr, commitId, marker }, context) {
+    // see skills/mstar-audit/references/pr-review.md — the marker rides in the
+    // review body, so one scanned page proves whether THIS publication landed.
+    const result = await spawn(context, ["gh", "api", `repos/${owner}/${repo}/pulls/${pr}/reviews?per_page=100`], { env: { GH_HOST: host } });
+    if (result.exitCode !== 0 || result.signal !== null) {
+      return { ok: false, failure: { cause: "unknown-outcome", detail: result.stderr || "gh api review list failed", commitId } };
+    }
+    let parsed: unknown;
+    try { parsed = JSON.parse(result.stdout); } catch { return { ok: false, failure: { cause: "unknown-outcome", detail: "gh api review list returned non-JSON", commitId } }; }
+    const reviews = Array.isArray(parsed) ? parsed : [];
+    const found = reviews.find((entry) => {
+      if (entry === null || typeof entry !== "object") return false;
+      const review = entry as Record<string, unknown>;
+      return review.commit_id === commitId && typeof review.body === "string" && review.body.includes(marker);
+    }) as Record<string, unknown> | undefined;
+    return { ok: true, value: found === undefined ? undefined : { reviewUrl: typeof found.html_url === "string" ? found.html_url : "" } };
   },
   async postReview({ host, owner, repo, pr, commitId, body, comments }, context) {
     const apiPath = `repos/${owner}/${repo}/pulls/${pr}/reviews`;

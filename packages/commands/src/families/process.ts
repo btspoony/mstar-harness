@@ -546,8 +546,19 @@ async function setupReviewWorktree(input: ReviewPrepareInput, invocation: Invoca
   const reviewBranch = pickReviewBranchName(existing, seed, new Date().toISOString().slice(0, 10).replace(/-/g, ""));
   const repoReal = realpathSync(repoRoot);
   const defaultRoot = path.join(path.dirname(repoReal), `${path.basename(repoReal)}.worktrees`);
-  const worktreePath = path.resolve(input.targetPath ?? path.join(defaultRoot, `review-${reviewBranch}${mode === "pr" ? "" : `-${headSpec.slice(0, 8)}`}`));
-  if (input.targetPath === undefined) fs.mkdirSync(defaultRoot, { recursive: true });
+  // see skills/mstar-audit/references/pr-review.md (Worktree isolation) — the default destination is free in BOTH senses: no directory exists there, and no registered worktree holds it. A detached branch-mode checkout occupies its path without a local branch ref, so refs alone would re-select it.
+  const preferred = path.join(defaultRoot, `review-${reviewBranch}${mode === "pr" ? "" : `-${headSpec.slice(0, 8)}`}`);
+  let destination = input.targetPath ?? preferred;
+  if (input.targetPath === undefined) {
+    // see skills/mstar-audit/references/pr-review.md (Worktree isolation) — the
+    // probe reads once, and only for the automatic destination: an explicit
+    // --path is the caller's choice, not a collision to avoid.
+    const occupiedWorktrees = new Set((await git(invocation, ["worktree", "list", "--porcelain"], repoRoot))
+      .split(/\r?\n/).filter((line) => line.startsWith("worktree ")).map((line) => path.resolve(line.slice("worktree ".length))));
+    fs.mkdirSync(defaultRoot, { recursive: true });
+    for (let suffix = 2; fs.existsSync(destination) || occupiedWorktrees.has(path.resolve(destination)); suffix += 1) destination = `${preferred}-${suffix}`;
+  }
+  const worktreePath = path.resolve(destination);
   const origin = await gitProbe(invocation, ["remote", "get-url", "origin"], repoRoot);
   let fetched = true;
   let fetchError: string | undefined;

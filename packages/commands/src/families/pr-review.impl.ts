@@ -1,5 +1,6 @@
-import { existsSync, readFileSync, renameSync, unlinkSync, openSync, fstatSync, lstatSync, closeSync, linkSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, openSync, fstatSync, lstatSync, closeSync, linkSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import os from "node:os";
 import { resolveReviewDir } from "@mstar-harness/engine/kernel";
 import { computePrTally, planReviewPost, prReviewReportPath, prReviewSeatPrompt, prReviewSizing, resolvePrReviewSettlement, resolvePrReviewTier, PR_REVIEW_NUDGE_CADENCE, PR_REVIEW_TIER_BUDGETS, validatePrReviewReport, MERGE_CLASSES } from "@mstar-harness/engine/review-qc";
 import type { MergeClass, PrReportTarget, ReviewPostPlan } from "@mstar-harness/engine/review-qc";
@@ -18,6 +19,7 @@ import { ensurePrDefaults } from "./pr.impl.js";
 // `pr merge-gate` does, so `pr-review post` finds the GitHub publisher on a
 // fresh process. `ensure*` never overrides an existing registration.
 ensurePrDefaults();
+import { createHash } from "node:crypto";
 import { contracts, inputSchema,idFor, type Input, type ReviewCommand, type Verb } from "./pr-review.js";
 
 
@@ -222,6 +224,65 @@ function rangeFitsHunk(hunks: Map<string, Array<{ start: number; end: number }>>
   if (startLine === undefined) return true;
   return (hunks?.get(comment.path) ?? []).some((span) => span.start <= startLine && comment.line <= span.end);
 }
+/**
+ * see packages/commands/src/families/pr-review.impl.ts (execute) — a provider
+ * refusal keeps its reason but names the action the caller selected. Both
+ * spellings share one implementation, so only the published identity is
+ * rewritten; one entry's recovery must never point at the other's name.
+ */
+/**
+ * see skills/mstar-audit/references/pr-review.md (Replay) — the local attempt
+ * record for one publication, keyed by the body marker so both published
+ * spellings of the action share it. `pending` means a send may have landed.
+ */
+type PublicationReceiptState = "pending" | "completed";
+
+function publicationReceipt(context: InvocationContext, ownerRepo: string, pr: number, commitId: string, marker: string): Readonly<{
+  path: string;
+  read(): Readonly<{ state: PublicationReceiptState; reviewUrl: string }> | undefined;
+  write(state: PublicationReceiptState, reviewUrl: string): void;
+  remove(): void;
+}> {
+  // see skills/mstar-audit/references/pr-review.md (Replay) — a publication
+  // belongs to the checkout that issued it: the receipt keys on the invocation
+  // directory too, so two checkouts posting the same review keep their own
+  // attempt records, and a run outside a harness root still records it.
+  const scope = createHash("sha256").update(`${context.cwd}\u0000${marker}`).digest("hex").slice(0, 16);
+  const dir = (() => {
+    try { return path.join(resolveReviewDir(context.cwd), ".publications"); }
+    catch { return path.join(os.tmpdir(), "mstar-review-publications"); }
+  })();
+  const file = path.join(dir, `${ownerRepo.replace(/[^A-Za-z0-9._-]+/g, "-")}-${pr}-${commitId.slice(0, 12)}-${scope}.json`);
+  return {
+    path: file,
+    read() {
+      if (!existsSync(file)) return undefined;
+      try {
+        const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
+        if (parsed === null || typeof parsed !== "object") return undefined;
+        const row = parsed as Record<string, unknown>;
+        if (row.state !== "pending" && row.state !== "completed") return undefined;
+        return { state: row.state, reviewUrl: typeof row.reviewUrl === "string" ? row.reviewUrl : "" };
+      } catch { return undefined; }
+    },
+    write(state, reviewUrl) {
+      mkdirSync(dir, { recursive: true });
+      const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
+      writeFileSync(tmp, JSON.stringify({ state, reviewUrl, at: new Date().toISOString() }), { flag: "wx" });
+      renameSync(tmp, file);
+    },
+    remove() { rmSync(file, { force: true }); },
+  };
+}
+
+function reidentified(envelope: CommandEnvelope, command: ReviewCommand): CommandEnvelope {
+  if (envelope.status === "ok") return envelope;
+  const legacy = "pr-review.post";
+  const code = envelope.code.startsWith(`${legacy}.`) ? `${command.id}${envelope.code.slice(legacy.length)}` : envelope.code;
+  const recovery = `GitHub authentication and access to the requested pull request must be valid. Run ${command.cli} --pr <number> --body-file <review-file>.`;
+  return { ...envelope, command: command.id, code, details: { ...envelope.details, recovery } };
+}
+
 async function execute(verb: Verb, input: Input, context: InvocationContext, command: ReviewCommand): Promise<CommandEnvelope> {
   const { id } = command;
   try {
@@ -366,6 +427,13 @@ async function execute(verb: Verb, input: Input, context: InvocationContext, com
       return ok(id, settlement.settled && partialScope.length > 0 ? { ...result, declaredScopes: [...new Set(partialScope)] } : result);
     }
     if (verb === "report-path") {
+      // see packages/cli/src/mcp/stdio.ts (ROOT_FREE_COMMANDS) — the path is
+      // rooted at the review root, so a root the caller never named is the launch
+      // directory: refuse it rather than answer about the HOST checkout.
+      if (input.reviewsDir === undefined || !path.isAbsolute(input.reviewsDir)) {
+        const unnamedRoot = launchDirectoryRefusal(id, context, { subject: "the review root this path resolves from" });
+        if (unnamedRoot !== undefined) return unnamedRoot;
+      }
       const stage = input.stage === undefined ? undefined : input.stage === "1" ? 1 : input.stage === "2" ? 2 : (() => { throw new UsageError("--stage must be 1 or 2"); })();
       if ((stage !== undefined) !== (input.slug !== undefined)) throw new UsageError("--stage and --slug go together");
       if (input.date !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(input.date)) throw new UsageError("--date must be YYYY-MM-DD");
@@ -423,7 +491,7 @@ async function execute(verb: Verb, input: Input, context: InvocationContext, com
         comments = parsed.flatMap((entry, index) => { const value = parseFinding(entry, index); return value ? [value] : []; });
       }
       const resolved = await publisher.resolve({ pr: Number(input.pr) }, context);
-      if (!resolved.ok) return resolved.refusal;
+      if (!resolved.ok) return reidentified(resolved.refusal, command);
       const { url, head, base } = resolved.value;
       const plan = planReviewPost({ url, headRefOid: head }, { body, comments });
       if (plan.pr !== Number(input.pr)) {
@@ -448,11 +516,49 @@ async function execute(verb: Verb, input: Input, context: InvocationContext, com
         folded = inline.filter((comment) => !rangeFitsHunk(hunks, comment));
         inline = inline.filter((comment) => rangeFitsHunk(hunks, comment));
       }
+      // see skills/mstar-audit/references/pr-review.md (Replay) — publication
+      // identity is the head commit plus this payload's own digest, carried in a
+      // body marker: the same inputs name the same publication under either
+      // command spelling. A local receipt records the attempt; a completed
+      // receipt answers a replay without touching the forge, and a receipt left
+      // pending by an unknown outcome is reconciled against the forge before any
+      // second review could be sent.
+      const marker = `<!-- mstar-review:${plan.commitId}:${createHash("sha256").update(JSON.stringify({ body: plan.body, comments: plan.inlineComments })).digest("hex").slice(0, 32)} -->`;
+      const publishedBody = `${plan.body.trimEnd()}\n\n${marker}`;
+      const receipt = publicationReceipt(context, plan.ownerRepo, plan.pr, plan.commitId, marker);
+      const recorded = receipt.read();
+      if (recorded?.state === "completed") {
+        return ok(id, { posted: false, replay: true, comments: "present", review_url: recorded.reviewUrl || "(recorded review)" });
+      }
+      if (recorded?.state === "pending") {
+        if (publisher.findReview === undefined) {
+          return refusalEnvelope({
+            command: id, status: "refused", code: `${id}.replay-unverified`, exitCode: 1,
+            message: `an earlier post to ${plan.ownerRepo}#${plan.pr} at ${plan.commitId} has an unknown outcome and this publisher cannot list reviews`,
+            details: { pr: plan.pr, commitId: plan.commitId, receipt: receipt.path },
+            recovery: "Inspect the pull request's reviews for this head, then rerun mstar pr-review post --pr <number> --body-file <review.md>. Post again only when none exists, because a second review cannot be withdrawn.",
+          });
+        }
+        const existing = await publisher.findReview({ host: plan.host, owner, repo, pr: plan.pr, commitId: plan.commitId, marker }, context);
+        if (!existing.ok) {
+          return refusalEnvelope({
+            command: id, status: "refused", code: `${id}.replay-unverified`, exitCode: 1,
+            message: `cannot prove whether this review was already published on ${plan.ownerRepo}#${plan.pr}: ${existing.failure.detail}`,
+            details: { pr: plan.pr, commitId: plan.commitId, cause: existing.failure.cause, receipt: receipt.path },
+            recovery: "Inspect the pull request's reviews for this head, then rerun mstar pr-review post --pr <number> --body-file <review.md>. Post again only when none exists, because a second review cannot be withdrawn.",
+          });
+        }
+        if (existing.value !== undefined) {
+          receipt.write("completed", existing.value.reviewUrl);
+          return ok(id, { posted: false, replay: true, comments: "present", review_url: existing.value.reviewUrl || "(existing review)" });
+        }
+      }
+      receipt.write("pending", "");
       // see skills/mstar-audit/references/pr-review.md
       // The 422 fold-retry is a decision about what to send, so it stays here:
       // the publisher only ever sees a complete review payload.
       const send = (kept: ReviewPostPlan["inlineComments"], dropped: ReviewPostPlan["inlineComments"]) => publisher.postReview(
-        { host: plan.host, owner, repo, pr: plan.pr, commitId: plan.commitId, body: dropped.length ? foldComments(plan.body, dropped) : plan.body, comments: kept },
+        { host: plan.host, owner, repo, pr: plan.pr, commitId: plan.commitId, body: dropped.length ? foldComments(publishedBody, dropped) : publishedBody, comments: kept },
         context,
       );
       let response = await send(inline, folded);
@@ -463,6 +569,10 @@ async function execute(verb: Verb, input: Input, context: InvocationContext, com
       if (!response.ok && response.failure.cause === "rejected" && response.failure.status === 422 && inline.length) response = await send([], [...folded, ...inline]);
       if (!response.ok) {
         const postFailure: ReviewPostFailure = response.failure;
+        // see skills/mstar-audit/references/pr-review.md — a definite rejection
+        // proves no review was created, so its receipt is cleared; an unknown
+        // outcome keeps the pending receipt that the next invocation reconciles.
+        if (postFailure.cause === "rejected") receipt.remove();
         if (postFailure.cause === "unknown-outcome") {
           return {
             version: 1, command: id, status: "error", code: `${id}.unknown-outcome`, exitCode: 1,
@@ -482,6 +592,7 @@ async function execute(verb: Verb, input: Input, context: InvocationContext, com
         return refusalEnvelope({ command: id, status: "refused", code: `${id}.${postFailure.cause}`, exitCode: 1, message: postFailure.detail,
           recovery: "GitHub authentication and access to the requested pull request must be valid. Run mstar pr-review post --pr <number> --body-file <review.md>." });
       }
+      receipt.write("completed", response.value.reviewUrl);
       return ok(id, { posted: true, comments: "posted", review_url: response.value.reviewUrl || "(gh response)" });
     }
     if (verb === "worktree-cleanup") {

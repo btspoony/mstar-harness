@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { z } from "zod";
@@ -139,7 +139,7 @@ function writeRecord(recordPath: string, record: RunRecord): void {
  * the same target alone would read the same file again.
  */
 class RecordRefusal extends Error {
-  constructor(readonly code: string, message: string) { super(message); }
+  constructor(readonly code: string, message: string, readonly record: string) { super(message); }
 }
 
 function readRecord(recordPath: string): RunRecord {
@@ -147,7 +147,7 @@ function readRecord(recordPath: string): RunRecord {
   try {
     parsed = JSON.parse(readFileSync(recordPath, "utf8"));
   } catch {
-    throw new RecordRefusal("review.run.record-unreadable", `the review run record ${recordPath} is not readable JSON`);
+    throw new RecordRefusal("review.run.record-unreadable", `the review run record ${recordPath} is not readable JSON`, recordPath);
   }
   const valid = parsed !== null && typeof parsed === "object"
     && "version" in parsed && parsed.version === 1
@@ -157,7 +157,7 @@ function readRecord(recordPath: string): RunRecord {
     && "diffFile" in parsed
     && "base" in parsed
     && "head" in parsed;
-  if (!valid) throw new RecordRefusal("review.run.record-invalid", `the review run record ${recordPath} is not a version 1 review run record`);
+  if (!valid) throw new RecordRefusal("review.run.record-invalid", `the review run record ${recordPath} is not a version 1 review run record`, recordPath);
   // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — the shape
   // was checked above field by field; the record holds no caller input beyond the target.
   const record = parsed as RunRecord & { reviewsDir?: unknown; date?: unknown };
@@ -165,7 +165,7 @@ function readRecord(recordPath: string): RunRecord {
   // directory itself carries both facts (`<reviewsDir>/<date>-<target>`), so a
   // record written before they were stored still names the same run.
   const date = typeof record.date === "string" ? record.date : /^(\d{4}-\d{2}-\d{2})-/.exec(path.basename(record.runDir))?.[1];
-  if (date === undefined) throw new RecordRefusal("review.run.record-invalid", `the review run record ${recordPath} names no review date`);
+  if (date === undefined || !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new RecordRefusal("review.run.record-invalid", `the review run record ${recordPath} names no usable review date`, recordPath);
   return { ...record, reviewsDir: typeof record.reviewsDir === "string" ? record.reviewsDir : path.dirname(record.runDir), date };
 }
 
@@ -230,13 +230,40 @@ class ComposedRefusal extends Error {
   constructor(readonly envelope: CommandEnvelope, readonly command: ReviewCommand) { super("composed review preparation refused"); }
 }
 
+/** see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — the record destination is proven before material is created. */
+class StorageRefusal extends Error {
+  constructor(message: string, readonly reviewsDir: string, readonly runDir: string) { super(message); }
+}
+
+function ensureRunStorage(reviewsDir: string, runDir: string): void {
+  try {
+    mkdirSync(reviewsDir, { recursive: true });
+    mkdirSync(runDir, { recursive: true });
+    if (!statSync(reviewsDir).isDirectory() || !statSync(runDir).isDirectory()) throw new Error(`${reviewsDir} is not a directory`);
+  } catch (error) {
+    throw new StorageRefusal(error instanceof Error ? error.message : String(error), reviewsDir, runDir);
+  }
+}
+
 function composed(envelope: CommandEnvelope, command: ReviewCommand): CommandEnvelope {
   return envelope.status === "ok" ? envelope : { ...envelope, command: command.id };
 }
 
-/** see skills/mstar-audit/references/pr-review.md — a diff target records the resolved head commit, so a later ref move cannot retarget its materials. */
-function diffFacts(target: Extract<RunTarget, { kind: "diff" }>, headSha: string): Pick<RunRecord, "base" | "head"> {
-  return { base: target.base, head: headSha };
+/** see skills/mstar-audit/references/pr-review.md — a diff target records both resolved commits, so a later ref move cannot retarget its materials. */
+function diffFacts(baseSha: string, headSha: string): Pick<RunRecord, "base" | "head"> {
+  return { base: baseSha, head: headSha };
+}
+
+/**
+ * see packages/commands/src/families/process.ts (setupReviewWorktree) — the
+ * prepared worktree holds both sides of the comparison, so the recorded range
+ * is the one its diff snapshot was computed from.
+ */
+async function preparedRange(context: InvocationContext, prepared: PreparedMaterials): Promise<Pick<RunRecord, "base" | "head"> | undefined> {
+  const inWorktree: InvocationContext = { ...context, cwd: prepared.worktreePath };
+  const base = prepared.base === null ? undefined : await gitHeadSha(inWorktree, prepared.base);
+  const head = await gitHeadSha(inWorktree, "HEAD");
+  return base === undefined || head === undefined ? undefined : { base, head };
 }
 
 async function executeRun(raw: unknown, context: InvocationContext, command: ReviewCommand): Promise<CommandEnvelope> {
@@ -247,22 +274,29 @@ async function executeRun(raw: unknown, context: InvocationContext, command: Rev
   if (launch !== undefined) return launch;
   try {
     const target = parseRunTarget(input.target, command);
+    // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — a field of an unselected mode is foreign: refusing it here keeps the run from spending a preparation on input it never reads.
+    if (input.diffFile !== undefined && target.kind !== "diff") {
+      return usage(command, "diffFile belongs to a diff target", [{ path: "diffFile", code: "inactive-mode", message: "--diff-file is only valid with --target diff:<base>..<head>", expected: "absent", received: "present" }]);
+    }
     const date = runDate(input, command);
     const reviewsDir = input.reviewsDir === undefined ? resolveReviewDir(context.cwd) : resolveCliPath(input.reviewsDir, context.cwd);
     const headSha = target.kind === "diff" ? await gitHeadSha(context, target.head) : undefined;
-    if (target.kind === "diff" && headSha === undefined) {
+    const baseSha = target.kind === "diff" ? await gitHeadSha(context, target.base) : undefined;
+    if (target.kind === "diff" && (headSha === undefined || baseSha === undefined)) {
       return refusalEnvelope({
-        command: command.id, status: "refused", code: "review.run.unresolved-head", exitCode: 1,
-        message: `cannot resolve the diff target's head ${JSON.stringify(target.head)} to a commit`,
+        command: command.id, status: "refused", code: headSha === undefined ? "review.run.unresolved-head" : "review.run.unresolved-base", exitCode: 1,
+        message: headSha === undefined
+          ? `cannot resolve the diff target's head ${JSON.stringify(target.head)} to a commit`
+          : `cannot resolve the diff target's base ${JSON.stringify(target.base)} to a commit`,
         details: { target: input.target },
-        recovery: "Verify the head ref exists in this checkout, then rerun mstar review run --target <recorded-target> --diff-file <existing-diff-path>.",
+        recovery: "Verify both ends of the range exist in this checkout, then rerun mstar review run --target <recorded-target> --diff-file <existing-diff-path>.",
       });
     }
     const spec = target.kind === "pr"
       ? { kind: "pr" as const, n: target.n }
       : target.kind === "branch"
         ? { kind: "branch" as const, slug: target.slug }
-        : { kind: "diff" as const, headSha };
+        : { kind: "diff" as const, headSha: headSha! };
     // see packages/engine/src/kernel/path.ts (reviewToday) — the effective date is
     // fixed at creation so the recorded continuations select this run's directory
     // on any later day.
@@ -297,15 +331,19 @@ async function executeRun(raw: unknown, context: InvocationContext, command: Rev
         if (!missingWorktree && !missingDiff) return ok(command, existing, recordPath);
         // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — recreate missing materials exactly once.
         if (target.kind === "diff") throw new UsageRefusal(command, "a diff target prepares no materials; pass --diff-file");
+        ensureRunStorage(reviewsDir, runDir);
         // see packages/commands/src/families/process.ts (setupReviewWorktree) — a fresh path keeps the recovery non-destructive, since preparation never overwrites an existing checkout.
         const prepared = await prepareOnce(target, context, command, `${existing.prepared.worktreePath}.recovered-${randomUUID().slice(0, 8)}`);
-        const refreshed: RunRecord = { ...existing, prepared, base: prepared.base, head: target.kind === "pr" ? prepared.reviewBranch : `origin/${target.ref}` };
+        const range = await preparedRange(context, prepared);
+        if (range === undefined) throw new UsageRefusal(command, "the recreated review worktree does not resolve both sides of its comparison range");
+        const refreshed: RunRecord = { ...existing, prepared, ...range };
         writeRecord(recordPath, refreshed);
         return ok(command, refreshed, recordPath);
       }
       if (existing.diffFile !== null && existsSync(existing.diffFile)) return ok(command, existing, recordPath);
       const replacement = input.diffFile === undefined ? undefined : resolveCliPath(input.diffFile, context.cwd);
       if (replacement !== undefined && existsSync(replacement)) {
+        ensureRunStorage(reviewsDir, runDir);
         const refreshed: RunRecord = { ...existing, diffFile: replacement };
         writeRecord(recordPath, refreshed);
         return ok(command, refreshed, recordPath);
@@ -313,8 +351,8 @@ async function executeRun(raw: unknown, context: InvocationContext, command: Rev
       return refusalEnvelope({
         command: command.id, status: "refused", code: "review.run.diff-file-missing", exitCode: 1,
         message: `the recorded diff file for ${existing.target} no longer exists`,
-        details: { runDir: existing.runDir, record: recordPath, diffFile: existing.diffFile },
-        recovery: "The prepared changeset must be supplied again: mstar review run --target <recorded-target> --diff-file <existing-diff-path>.",
+        details: { runDir: existing.runDir, record: recordPath, reviewsDir: existing.reviewsDir, date: existing.date, diffFile: existing.diffFile },
+        recovery: "The prepared changeset must be supplied again: mstar review run --target <recorded-target> --reviews-dir <recorded-reviews-dir> --date <recorded-date> --diff-file <existing-diff-path>.",
       });
     }
     // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — a pr/branch target prepares once, a diff target records the caller's file.
@@ -333,12 +371,15 @@ async function executeRun(raw: unknown, context: InvocationContext, command: Rev
         });
       }
     }
+    // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — the destination is proven before anything is created beneath it.
+    ensureRunStorage(reviewsDir, runDir);
     const prepared = target.kind === "diff" ? null : await prepareOnce(target, context, command);
-    const facts = target.kind === "diff" ? diffFacts(target, headSha!) : {
-      base: prepared!.base,
-      head: target.kind === "pr" ? prepared!.reviewBranch : `origin/${target.ref}`,
-      diffFile: null,
-    };
+    const facts = target.kind === "diff"
+      ? diffFacts(baseSha!, headSha!)
+      : await preparedRange(context, prepared!).then((range) => {
+        if (range === undefined) throw new UsageRefusal(command, "the review worktree does not resolve both sides of its comparison range");
+        return range;
+      });
     const record: RunRecord = {
       version: 1,
       target: input.target,
@@ -359,7 +400,16 @@ async function executeRun(raw: unknown, context: InvocationContext, command: Rev
       return refusalEnvelope({
         command: command.id, status: "refused", code: error.code, exitCode: 1,
         message: error.message,
-        recovery: "Inspect or remove the record file named in the message, then rerun mstar review run --target <recorded-target>.",
+        details: { record: error.record },
+        recovery: "Inspect or remove the record file named in the message, then rerun mstar review run --target <recorded-target> --reviews-dir <recorded-reviews-dir> --date <recorded-date>; a diff target also needs --diff-file <existing-diff-path>.",
+      });
+    }
+    if (error instanceof StorageRefusal) {
+      return refusalEnvelope({
+        command: command.id, status: "refused", code: "review.run.storage-unusable", exitCode: 1,
+        message: `the review run root ${error.reviewsDir} cannot be created: ${error.message}`,
+        details: { reviewsDir: error.reviewsDir, runDir: error.runDir },
+        recovery: "Choose a writable --reviews-dir (an existing directory, not a file), then rerun mstar review run --target <recorded-target>.",
       });
     }
     if (error instanceof ComposedRefusal) return composed(error.envelope, command);
@@ -370,6 +420,12 @@ async function executeRun(raw: unknown, context: InvocationContext, command: Rev
 async function executePrepare(raw: unknown, context: InvocationContext, command: ReviewCommand): Promise<CommandEnvelope> {
   const parsed = prepareInput.safeParse(raw);
   if (!parsed.success) return usage(command, "Invalid input.", decodeInputDiagnostics(parsed.error, raw));
+  const launch = launchDirectoryRefusal(command.id, context, { subject: "the review worktree this preparation reads" });
+  if (launch !== undefined) return launch;
+  // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — the diff and working-tree modes patch the invocation checkout itself, so a destination chosen for a worktree mode is a foreign field there.
+  if ((parsed.data.diff === true || parsed.data.workingTree === true) && parsed.data.targetPath !== undefined) {
+    return usage(command, "targetPath belongs to a worktree-creating mode", [{ path: "targetPath", code: "inactive-mode", message: "--path is not used by --diff or --working-tree", expected: "absent", received: "present" }]);
+  }
   return prepareReviewMaterials(parsed.data, context, command);
 }
 

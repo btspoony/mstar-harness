@@ -249,7 +249,7 @@ describe("pr-review command family", () => {
     expect(calls).toHaveLength(2);
     expect(calls[1]!.argv).toEqual(["gh", "api", "--method", "POST", "repos/owner/repo/pulls/42/reviews", "--input", "-"]);
     expect(calls[1]!.env.GH_HOST).toBe("github.com");
-    expect(JSON.parse(calls[1]!.stdin ?? "")).toMatchObject({ event: "COMMENT", body: "Review summary", commit_id: "abcdef0123456" });
+    expect(JSON.parse(calls[1]!.stdin ?? "")).toMatchObject({ event: "COMMENT", body: expect.stringContaining("Review summary"), commit_id: "abcdef0123456" });
   });
 
   test("an unregistered posting provider refuses: registered ids fix a typo only, an unmatched forge takes the pr-delivery path or STOPs", async () => {
@@ -311,7 +311,8 @@ describe("pr-review command family", () => {
     // see packages/commands/src/families/pr.ts
     // why: the seam carries the plan's commit and inline comments, and no
     // `gh` transcript exists for a non-GitHub forge.
-    expect(postedInput).toMatchObject({ pr: 42, commitId: "abcdef0123456", body: "Review summary" });
+    // see packages/commands/src/families/pr-review.impl.ts (publicationReceipt) — the posted body carries the publication marker, so the assertion names the caller text it still starts with.
+    expect(postedInput).toMatchObject({ pr: 42, commitId: "abcdef0123456", body: expect.stringContaining("Review summary") });
     expect(postedInput.comments).toEqual([{ path: "src/a.ts", line: 3, side: "RIGHT", body: "Finding" }]);
     expect(calls).toHaveLength(0);
 

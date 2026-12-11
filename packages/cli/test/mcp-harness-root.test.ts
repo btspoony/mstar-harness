@@ -889,8 +889,8 @@ const CONTROL_ROOT_CLASS: Readonly<Record<string, "root" | "none">> = {
   "plan.issue-close": "root", "plan.prepare": "root", "plan.progress": "root",
   "plan.show": "root", "planboard.check": "root", "plugin.validate": "none", "pr.merge-gate": "none", "pr-review.budget": "none",
   "pr-review.post": "none", "pr.review.post": "none", "pr-review.report-path": "root", "pr-review.seat-prompt": "none",
-  "review.run": "root", "review.prepare": "root", "review.size": "none", "review.seat-prompt": "none",
-  "review.budget": "none", "review.tally": "none", "review.report-path": "root", "review.verify": "none",
+  "review.run": "none", "review.prepare": "none", "review.size": "none", "review.seat-prompt": "none",
+  "review.budget": "none", "review.tally": "none", "review.report-path": "none", "review.verify": "none",
   "pr-review.size": "none", "pr-review.tally": "none", "pr-review.validate-report": "none",
   "pr-review.worktree-cleanup": "none", "pr-review.worktree-setup": "root", "qc.validate-report": "none",
   "report": "none", "review.seats": "none",
@@ -974,6 +974,9 @@ const LAUNCH_CWD_DEFAULT: Readonly<Record<string, null | { readonly args: Record
   },
   "pr.review.post": { args: { pr: "1", bodyFile: path.join(os.tmpdir(), "mstar-mcp-root-unread-review.md") }, subject: "the repository this review is posted to" },
   "pr-review.size": { args: { base: "HEAD", head: "HEAD" }, subject: "the repository this size classifies" },
+  "review.run": { args: { target: "branch:main" }, subject: "the review run" },
+  "review.prepare": { args: { workingTree: true }, subject: "the review worktree this preparation reads" },
+  "review.report-path": { args: { target: "pr:1" }, subject: "the review root this path resolves from" },
   "review.size": { args: { base: "HEAD", head: "HEAD" }, subject: "the repository this size classifies" },
   "review.seat-prompt": {
     args: {
@@ -1156,6 +1159,29 @@ describe("MCP control-root admission class", () => {
       .map(([id]) => id)
       .sort();
     expect(Object.keys(LAUNCH_CWD_DEFAULT).sort()).toEqual(rootFree);
+  });
+
+  test("review run, prepare and report-path execute on a declared workspace", async () => {
+    // see packages/cli/src/mcp/stdio.ts (ROOT_FREE_COMMANDS) — an advertised
+    // action must reach its handler: a null root with a declared workspace is the
+    // lawful stdio route, and each action answers from that workspace.
+    const fixture = await launchDirectoryCheckout();
+    const resolver = createContextResolver({ workspace: fixture.workspace });
+    const reviewsDir = path.join(fixture.workspace, ".review-runs");
+    const diffFile = path.join(fixture.workspace, "changes.diff");
+    writeFileSync(diffFile, "diff --git a/x b/x\n", "utf8");
+
+    const run = rawEnvelope(await callRawTool(resolver, "review.run", { target: "diff:HEAD..HEAD", reviewsDir, diffFile }));
+    expect(run).toMatchObject({ status: "ok", command: "review.run" });
+    expect(String((run as { data?: { runDir?: string } }).data?.runDir)).toContain(reviewsDir);
+
+    writeFileSync(path.join(fixture.workspace, "dirty.txt"), "dirty\n", "utf8");
+    const prepared = rawEnvelope(await callRawTool(resolver, "review.prepare", { workingTree: true }));
+    expect(prepared).toMatchObject({ status: "ok", command: "review.prepare" });
+
+    const reportPath = rawEnvelope(await callRawTool(resolver, "review.report-path", { target: "pr:1", reviewsDir }));
+    expect(reportPath).toMatchObject({ status: "ok", command: "review.report-path" });
+    expect(String((reportPath as { data?: { path?: string } }).data?.path)).toContain(reviewsDir);
   });
 
   test("a root-free command that reads a path from the invocation directory refuses on an unpinned connection", async () => {
