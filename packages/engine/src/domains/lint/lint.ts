@@ -1184,6 +1184,89 @@ const VERIFICATION_LINE_RE = /^\s*(?:[-*]\s*\[[ xX]\]|Run\s*:)/;
  * than marking a placeholder). */
 const NEGATION_RE = /\b(?:no|not|without|none)\b/i;
 
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The six Goal Contract parts, in template order. A confirmed-field
+ * change advances `goal_contract_revision` and requires the owner to confirm
+ * it again. */
+const GOAL_CONTRACT_PARTS = ["Goal", "Target users", "Expected behavior change", "Non-goals", "Success signals", "Assumptions"] as const;
+const GOAL_CONTRACT_PART_LIST = GOAL_CONTRACT_PARTS.map((part) => `### ${part}`).join(", ");
+
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Contract freshness: the plan's revision admits only once the owner has
+ * confirmed that same revision. A proposed confirmed-field change leaves the
+ * two declarations out of step, and renewal writes the new identifier to both. */
+function goalContractRevisionViolations(frontmatter: string): ValidationResult[] {
+  let doc: JsonObject;
+  try {
+    doc = parseDocumentFrontmatter(frontmatter, "plan");
+  } catch {
+    return [];
+  }
+  const declared = scalarAsString(doc.goal_contract_revision).trim();
+  const confirmed = scalarAsString(doc.goal_contract_confirmed_revision).trim();
+  if (declared === "" || confirmed === "" || declared === confirmed) return [];
+  return [
+    violation(
+      "high",
+      "lint.plan.goal-contract.stale",
+      `Goal Contract revision ${declared} is not owner-confirmed \u2014 goal_contract_confirmed_revision still declares ${confirmed}`,
+      `renew owner confirmation of ${declared}, then set goal_contract_confirmed_revision: ${declared} and goal_contract_confirmed_at to the confirmation date`,
+    ),
+  ];
+}
+
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - One `## Goal Contract` section carrying the six parts. Unfenced lines
+ * only, so a fenced example cannot satisfy the check, and the section ends at
+ * the next level-1/2 heading. */
+function goalContractSectionViolations(body: ReadonlyArray<{ line: number; text: string }>): ValidationResult[] {
+  const start = body.findIndex((item) => /^##\s+Goal Contract\s*$/.test(item.text.trim()));
+  if (start === -1) {
+    return [
+      violation(
+        "high",
+        "lint.plan.goal-contract.missing",
+        `missing the ## Goal Contract section \u2014 the plan carries one section with the six parts: ${GOAL_CONTRACT_PART_LIST}`,
+        "add a ## Goal Contract section and fill its six ### parts",
+      ),
+    ];
+  }
+  const parts = GOAL_CONTRACT_PARTS.map((name) => ({ name, present: false, filled: false }));
+  let current: (typeof parts)[number] | null = null;
+  for (const item of body.slice(start + 1)) {
+    const text = item.text.trim();
+    if (/^#{1,2}\s/.test(text)) break;
+    const heading = /^###\s+(.+?)\s*$/.exec(text);
+    if (heading !== null) {
+      const name = heading[1]!.toLowerCase();
+      current = parts.find((part) => part.name.toLowerCase() === name) ?? null;
+      if (current !== null) current.present = true;
+      continue;
+    }
+    if (current !== null && text !== "") current.filled = true;
+  }
+  const violations: ValidationResult[] = [];
+  for (const part of parts) {
+    if (!part.present) {
+      violations.push(
+        violation(
+          "high",
+          "lint.plan.goal-contract.part",
+          `missing Goal Contract part "### ${part.name}" \u2014 a complete contract carries ${GOAL_CONTRACT_PART_LIST}`,
+          `add the "### ${part.name}" part with its text`,
+        ),
+      );
+    } else if (!part.filled) {
+      violations.push(
+        violation(
+          "high",
+          "lint.plan.goal-contract.part",
+          `Goal Contract part "### ${part.name}" is empty \u2014 every part states its content`,
+          `write the content of "### ${part.name}" under its heading`,
+        ),
+      );
+    }
+  }
+  return violations;
+}
+
 /** see skills/mstar-coding-behavior/references/comments.md - Strip inline code spans (backticks) so `...` / tokens inside code are
  * exempt — file lists like `src/{core,path,...}.ts` are legitimate. */
 function stripInlineCode(line: string): string {
@@ -1251,6 +1334,7 @@ export function planQualityBar(planText: string): PlanQualityResult {
   // see skills/mstar-coding-behavior/references/comments.md - Body lines outside fences and frontmatter: the verification-set pass reads
   // only these, so a fenced example can neither add a surface nor supply a check.
   const bodyLines: string[] = [];
+  const unfenced: Array<{ line: number; text: string }> = [];
   for (let i = start; i < lines.length; i++) {
     const trimmed = lines[i].trim();
     if (/^```/.test(trimmed) || /^~~~/.test(trimmed)) {
@@ -1259,6 +1343,7 @@ export function planQualityBar(planText: string): PlanQualityResult {
     }
     if (inFence) continue;
     bodyLines.push(lines[i]);
+    unfenced.push({ line: i + 1, text: lines[i] });
     const stripped = stripInlineCode(lines[i]);
  // see skills/mstar-coding-behavior/references/comments.md - Negation guard: "no TBD/placeholder/TODO" asserts absence (a mention
  // of the rule), not a placeholder. A negation word earlier in the same
@@ -1303,6 +1388,12 @@ export function planQualityBar(planText: string): PlanQualityResult {
         ),
       );
     }
+  }
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Goal Contract admission: the declared
+  // revision must be the owner-confirmed one, and the body must carry the six
+  // parts. An unfenced document is not a plan yet, so the schema refusal stands alone.
+  if (extraction.fenced) {
+    violations.push(...goalContractRevisionViolations(extraction.frontmatter), ...goalContractSectionViolations(unfenced));
   }
   // see skills/mstar-coding-behavior/references/comments.md - Verification set: a Files entry on a mapped code surface must be paired
   // with the check that surface maps to, on a verification line. Only the

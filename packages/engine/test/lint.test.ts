@@ -233,14 +233,53 @@ src/{core,path,status,...}.ts
 Inline: \`...\` stays exempt.
 `;
 
-/** Valid plan-schema frontmatter fence — rendered by the one shared fixture
- * renderer; the renderer's final newline is cut so body concatenation lands on
- * the exact lines the planQualityBar assertions number, and prepended to inputs
- * whose assertions expect zero violations or violation-only shape so the schema
- * check does not add `lint.plan.frontmatter.absent` to their result.
+/** A complete Goal Contract section: one `## Goal Contract` with the six parts
+ * (docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md). Every admitted-plan fixture below carries it, so
+ * the cases stay about the check under test. */
+const GOAL_CONTRACT_SECTION = `## Goal Contract
+
+### Goal
+
+Keep the plan's confirmed intent binding at admission.
+
+### Target users
+
+Owners who confirm a contract, plan authors and the registration producers.
+
+### Expected behavior change
+
+An incomplete, unconfirmed or stale contract refuses admission.
+
+### Non-goals
+
+Trace fields, prototype evidence and review scoring.
+
+### Success signals
+
+Admission refuses a missing part and a stale revision.
+
+### Assumptions
+
+The frontmatter reader stays the admission seam.
+`;
+
+const GOAL_CONTRACT_DECLARATIONS = [
+  "goal_contract_revision: r1",
+  "goal_contract_confirmed_revision: r1",
+  "goal_contract_confirmation: owner-confirmed",
+  "goal_contract_confirmed_at: 2026-12-11",
+].join("\n");
+
+/** Valid plan-schema frontmatter fence plus an admitted Goal Contract —
+ * rendered by the one shared fixture renderer, and prepended to inputs whose
+ * assertions expect zero violations or violation-only shape so the schema check
+ * does not add `lint.plan.frontmatter.absent` to their result.
  * see docs/knowledge/conventions/plan-frontmatter-declarations.md
  */
-const VALID_PLAN_FENCE = planFrontMatter("20991231-example-plan", "", { execution: "inline" }).slice(0, -1);
+const VALID_PLAN_FENCE = planFrontMatter("20991231-example-plan", GOAL_CONTRACT_SECTION, { execution: "inline" }).replace(
+  "status: InProgress",
+  `status: InProgress\n${GOAL_CONTRACT_DECLARATIONS}`,
+);
 
 const PLAN_PLACEHOLDER_MIXED_CASE = `# Plan
 - [ ] tbd lower-case
@@ -1350,15 +1389,15 @@ describe("planQualityBar", () => {
     const result = planQualityBar(VALID_PLAN_FENCE + PLAN_WITH_PLACEHOLDERS);
     expect(result.ok).toBe(false);
     expect(result.findings).toEqual([
-      { token: "TBD", line: 11, text: "- [ ] Task 1: figure out TBD details" },
-      { token: "TODO", line: 12, text: "- [ ] Task 2: TODO list" },
-      { token: "TBA", line: 13, text: "The API version is TBA." },
-      { token: "...", line: 14, text: "Files: a.ts, b.ts, ..." },
+      { token: "TBD", line: 41, text: "- [ ] Task 1: figure out TBD details" },
+      { token: "TODO", line: 42, text: "- [ ] Task 2: TODO list" },
+      { token: "TBA", line: 43, text: "The API version is TBA." },
+      { token: "...", line: 44, text: "Files: a.ts, b.ts, ..." },
     ]);
     expect(result.violations).toHaveLength(4);
     expect(result.violations.every((v) => v.code === "lint.plan-quality.placeholder")).toBe(true);
     expect(result.violations[0].message).toContain('"TBD"');
-    expect(result.violations[0].message).toContain("line 11");
+    expect(result.violations[0].message).toContain("line 41");
   });
 
   test("matches tbd/todo case-insensitively", () => {
@@ -1532,6 +1571,78 @@ describe("planQualityBar plan front-matter schema", () => {
     const result = planQualityBar(plan);
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.frontmatter.unknown"]);
     expect(result.violations[0]!.message).toContain("plan:9: unknown field flavor");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// planQualityBar — Goal Contract admission
+// see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md
+// ---------------------------------------------------------------------------
+
+describe("planQualityBar Goal Contract", () => {
+  function contractPlan(section: string, declarations = GOAL_CONTRACT_DECLARATIONS): string {
+    return planFrontMatter("20991231-example-plan", section, { execution: "inline" }).replace(
+      "status: InProgress",
+      `status: InProgress\n${declarations}`,
+    );
+  }
+
+  function declarationsWith(declared: string, confirmed: string): string {
+    return GOAL_CONTRACT_DECLARATIONS.replace("goal_contract_revision: r1", `goal_contract_revision: ${declared}`).replace(
+      "goal_contract_confirmed_revision: r1",
+      `goal_contract_confirmed_revision: ${confirmed}`,
+    );
+  }
+
+  test("a plan with the six parts and a matching revision admits", () => {
+    const result = planQualityBar(contractPlan(GOAL_CONTRACT_SECTION));
+    expect(result.violations).toEqual([]);
+  });
+
+  test("a plan without the Goal Contract section refuses naming the six parts", () => {
+    const result = planQualityBar(contractPlan("# Plan\n\n- [ ] Implement the gate.\n"));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.missing"]);
+    expect(result.violations[0]!.message).toContain("## Goal Contract");
+    expect(result.violations[0]!.message).toContain("### Non-goals");
+    expect(result.violations[0]!.fix).toContain("## Goal Contract section");
+  });
+
+  test.each(["Goal", "Target users", "Expected behavior change", "Non-goals", "Success signals", "Assumptions"])(
+    "a contract without the %s part refuses naming it",
+    (part) => {
+      const section = GOAL_CONTRACT_SECTION.split("\n")
+        .filter((line) => line !== `### ${part}`)
+        .join("\n");
+      const result = planQualityBar(contractPlan(section));
+      expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.part"]);
+      expect(result.violations[0]!.message).toContain(`### ${part}`);
+      expect(result.violations[0]!.fix).toContain(`### ${part}`);
+    },
+  );
+
+  test("a part with no content refuses as empty", () => {
+    const section = GOAL_CONTRACT_SECTION.replace("Keep the plan's confirmed intent binding at admission.\n", "");
+    const result = planQualityBar(contractPlan(section));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.part"]);
+    expect(result.violations[0]!.message).toContain('"### Goal" is empty');
+  });
+
+  test("a fenced Goal Contract example satisfies nothing", () => {
+    const section = `\`\`\`markdown\n${GOAL_CONTRACT_SECTION}\`\`\`\n`;
+    expect(planQualityBar(contractPlan(section)).violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.missing"]);
+  });
+
+  test("a revision the owner has not confirmed refuses and names the renewal", () => {
+    const result = planQualityBar(contractPlan(GOAL_CONTRACT_SECTION, declarationsWith("r2", "r1")));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.stale"]);
+    expect(result.violations[0]!.message).toContain("r2");
+    expect(result.violations[0]!.message).toContain("r1");
+    expect(result.violations[0]!.fix).toContain("goal_contract_confirmed_revision: r2");
+    expect(result.violations[0]!.fix).toContain("goal_contract_confirmed_at");
+  });
+
+  test("renewal writes both revisions and admits", () => {
+    expect(planQualityBar(contractPlan(GOAL_CONTRACT_SECTION, declarationsWith("r2", "r2"))).violations).toEqual([]);
   });
 });
 

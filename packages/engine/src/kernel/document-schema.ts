@@ -10,7 +10,7 @@ import {
 
 export type DocumentKind = "plan" | "assignment" | "sdd-brief" | "pm-acceptance";
 
-export type DocumentFieldType = "string" | "integer" | "list" | "iso-datetime";
+export type DocumentFieldType = "string" | "integer" | "list" | "iso-datetime" | "iso-date";
 
 /** One schema field row. */
 export type DocumentField = {
@@ -45,6 +45,12 @@ function planSchema(): DocumentSchema {
           values.ui_verification_mode === "visual-e2e" || values.ui_verification_mode === "unit-lint",
       },
       { name: "status", enum: ["Todo", "InProgress", "InReview", "Done", "Blocked"] },
+      // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - the plan's
+      // own contract revision, the revision the owner confirmed, and that confirmation.
+      { name: "goal_contract_revision" },
+      { name: "goal_contract_confirmed_revision" },
+      { name: "goal_contract_confirmation", enum: ["owner-confirmed"] },
+      { name: "goal_contract_confirmed_at", type: "iso-date" },
     ],
     optional: [{ name: "title" }, { name: "completion_policy" }],
   };
@@ -160,20 +166,27 @@ function violation(severity: ValidationResult["severity"], code: string, message
 }
 
 const ISO_DATETIME_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function isCalendarDay(year: number, month: number, day: number): boolean {
+  if (month < 1 || month > 12) return false;
+  const monthLength = [31, year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]!;
+  return day >= 1 && day <= monthLength;
+}
+
+function isIsoDate(value: string): boolean {
+  const match = value.match(ISO_DATE_RE);
+  return match !== null && isCalendarDay(Number(match[1]), Number(match[2]), Number(match[3]));
+}
 
 function isIsoDateTime(value: string): boolean {
   const match = value.match(ISO_DATETIME_RE);
   if (match === null) return false;
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
+  if (!isCalendarDay(Number(match[1]), Number(match[2]), Number(match[3]))) return false;
   const hour = Number(match[4]);
   const minute = Number(match[5]);
   const second = Number(match[6]);
   const zone = match[7]!;
-  if (month < 1 || month > 12) return false;
-  const monthLength = [31, year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]!;
-  if (day < 1 || day > monthLength) return false;
   if (hour > 23 || minute > 59 || second > 59) return false;
   if (zone !== "Z") {
     const offsetHour = Number(zone.slice(1, 3));
@@ -387,6 +400,18 @@ export function validateDocumentFrontmatterExtraction(
             "document.frontmatter.invalid",
             `${source}:${entry.line}: invalid ${field.name} ${JSON.stringify(entry.value)} \u2014 accepted values: ISO-8601 date-time YYYY-MM-DDTHH:mm:ssZ, optionally with a fractional-seconds part, or with a +HH:mm / -HH:mm offset between -14:00 and +14:00`,
             `set ${field.name} to an ISO-8601 date-time such as 2026-11-26T08:00:00Z`,
+          ),
+        );
+      }
+    } else if (field.type === "iso-date") {
+      const valid = typeof entry.value === "string" && (isIsoDate(entry.value) || isIsoDateTime(entry.value));
+      if (!valid) {
+        violations.push(
+          violation(
+            "high",
+            "document.frontmatter.invalid",
+            `${source}:${entry.line}: invalid ${field.name} ${JSON.stringify(entry.value)} \u2014 accepted values: an ISO-8601 date YYYY-MM-DD, optionally with a time part`,
+            `set ${field.name} to a calendar date such as 2026-11-26`,
           ),
         );
       }

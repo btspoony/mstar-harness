@@ -4,6 +4,7 @@ import { CoordinationError, isPlainObject } from "../../kernel/coordination-prim
 import { assertSafePathComponent, canonicalizeNearestExisting } from "../../kernel/path.js";
 import { parseCompassFrontmatter, validateCompassFrontmatter } from "./iteration.js";
 import { canonicalRegisteredPlanPath, resolveRegisteredPlanFile } from "./plan-path.js";
+import { planQualityBar } from "../lint/lint.js";
 import type { StoreContext } from "../../kernel/store-db.js";
 import { validateWorkflowEntry, type WorkflowEntry } from "./status.js";
 import {
@@ -286,6 +287,25 @@ export function assertRegisteredPlanDocuments(workflow: RegistrationWorkflow): v
   for (const row of workflow.options.rows) {
     resolveRegisteredPlanFile({ harnessRoot: resolve(workflow.options.harnessDir), planId: row.id, file: row.file });
   }
+}
+
+/**
+ * The one plan-admission proof both producers run for a genuinely new
+ * registration, after the operation replay and before any write
+ * (docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md): the plan schema, the quality bar and the Goal
+ * Contract verdict in one result. A refusal names every violation's stable
+ * code, the affected declaration and the supported correction, so the caller
+ * only maps the throw to its own refusal surface.
+ */
+export function assertPlanAdmission(planText: string, source: string): void {
+  const verdict = planQualityBar(planText);
+  if (verdict.ok) return;
+  invalid(
+    `plan admission refused at ${source}: ` +
+      verdict.violations
+        .map((entry) => `[${entry.code}] ${entry.message}${entry.fix === undefined ? "" : ` (fix: ${entry.fix})`}`)
+        .join("; "),
+  );
 }
 
 /** The pure derivation of one registration: its identity, snapshot and harness root. */

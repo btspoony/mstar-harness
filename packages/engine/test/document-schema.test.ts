@@ -31,6 +31,10 @@ const PLAN_FM = [
   "delivery_kind: development",
   "ui_verification_mode: N/A",
   "status: Todo",
+  "goal_contract_revision: r1",
+  "goal_contract_confirmed_revision: r1",
+  "goal_contract_confirmation: owner-confirmed",
+  "goal_contract_confirmed_at: 2026-12-11",
 ].join("\n");
 
 const ASSIGNMENT_FM = [
@@ -106,6 +110,10 @@ describe("validateDocumentFrontmatter — missing required fields", () => {
       "document.frontmatter.missing",
       "document.frontmatter.missing",
       "document.frontmatter.missing",
+      "document.frontmatter.missing",
+      "document.frontmatter.missing",
+      "document.frontmatter.missing",
+      "document.frontmatter.missing",
     ]);
     for (const v of gate.violations) {
       expect(v.severity).toBe("high");
@@ -117,6 +125,10 @@ describe("validateDocumentFrontmatter — missing required fields", () => {
     expect(fields.join(" ")).toContain("delivery_kind");
     expect(fields.join(" ")).toContain("ui_verification_mode");
     expect(fields.join(" ")).toContain("status");
+    expect(fields.join(" ")).toContain("goal_contract_revision");
+    expect(fields.join(" ")).toContain("goal_contract_confirmed_revision");
+    expect(fields.join(" ")).toContain("goal_contract_confirmation");
+    expect(fields.join(" ")).toContain("goal_contract_confirmed_at");
     // The confirmation follows the mode: without a declared mode the plan
     // reports one defect, not a guess at whether it is a frontend plan.
     // see docs/adr/implemented/process/2026-12-06-frontend-verification-mode.md
@@ -354,6 +366,10 @@ describe("documentSchema — the field table", () => {
       "ui_verification_mode",
       "ui_verification_confirmation",
       "status",
+      "goal_contract_revision",
+      "goal_contract_confirmed_revision",
+      "goal_contract_confirmation",
+      "goal_contract_confirmed_at",
     ]);
     expect(schema.optional.map((f) => f.name)).toContain("title");
     const status = schema.required.find((f) => f.name === "status");
@@ -443,6 +459,53 @@ describe("validateDocumentFrontmatter — plan ui verification declarations", ()
     const v = onlyViolation(validateDocumentFrontmatter("plan", doc(planFm("visual-e2e", "confirmed")), "plan"));
     expect(v.code).toBe("document.frontmatter.invalid");
     expect(v.message).toContain("owner-confirmed");
+  });
+});
+
+describe("validateDocumentFrontmatter — Goal Contract declarations", () => {
+  function planFmWithout(field: string): string {
+    return PLAN_FM.split("\n")
+      .filter((line) => !line.startsWith(`${field}:`))
+      .join("\n");
+  }
+
+  test.each(["goal_contract_revision", "goal_contract_confirmed_revision", "goal_contract_confirmation", "goal_contract_confirmed_at"])(
+    "a plan without %s refuses as a missing required field",
+    (field) => {
+      const v = onlyViolation(validateDocumentFrontmatter("plan", doc(planFmWithout(field)), "plan"));
+      expect(v.code).toBe("document.frontmatter.missing");
+      expect(v.severity).toBe("high");
+      expect(v.message).toContain(field);
+    },
+  );
+
+  test("a blank contract revision is missing, not admitted", () => {
+    const fm = PLAN_FM.replace("goal_contract_revision: r1", "goal_contract_revision:   ");
+    const v = onlyViolation(validateDocumentFrontmatter("plan", doc(fm), "plan"));
+    expect(v.code).toBe("document.frontmatter.missing");
+    expect(v.message).toContain("goal_contract_revision");
+  });
+
+  test("only owner-confirmed admits the contract", () => {
+    const fm = PLAN_FM.replace("goal_contract_confirmation: owner-confirmed", "goal_contract_confirmation: pending");
+    const v = onlyViolation(validateDocumentFrontmatter("plan", doc(fm), "plan"));
+    expect(v.code).toBe("document.frontmatter.invalid");
+    expect(v.message).toContain("goal_contract_confirmation");
+    expect(v.message).toContain("owner-confirmed");
+  });
+
+  test("the confirmation date accepts a calendar date and an ISO-8601 date-time", () => {
+    expect(validateDocumentFrontmatter("plan", doc(PLAN_FM), "plan").ok).toBe(true);
+    const datetime = PLAN_FM.replace("goal_contract_confirmed_at: 2026-12-11", "goal_contract_confirmed_at: 2026-12-11T09:30:00Z");
+    expect(validateDocumentFrontmatter("plan", doc(datetime), "plan").ok).toBe(true);
+  });
+
+  test.each(["yesterday", "2026-02-30"])("the confirmation date refuses %s", (value) => {
+    const fm = PLAN_FM.replace("goal_contract_confirmed_at: 2026-12-11", `goal_contract_confirmed_at: ${value}`);
+    const v = onlyViolation(validateDocumentFrontmatter("plan", doc(fm), "plan"));
+    expect(v.code).toBe("document.frontmatter.invalid");
+    expect(v.message).toContain("goal_contract_confirmed_at");
+    expect(v.message).toContain("ISO-8601");
   });
 });
 
@@ -741,9 +804,10 @@ describe("validateDocumentFrontmatter — empty fenced front matter", () => {
     expect(codesOf(gate)).not.toContain("document.frontmatter.absent");
     const missingCount = gate.violations.filter((v) => v.code === "document.frontmatter.missing").length;
     // The confirmation is conditional on a declared frontend mode, so an
-    // empty front matter owes its seven unconditional declarations only.
+    // empty front matter owes its seven unconditional declarations plus the
+    // four Goal Contract declarations only.
     // see docs/adr/implemented/process/2026-12-06-frontend-verification-mode.md
-    expect(missingCount).toBe(7);
+    expect(missingCount).toBe(11);
   });
 
   test("a whitespace-only fenced front matter is parsed, not absent", () => {
