@@ -563,6 +563,9 @@ async function execute(verb: Verb, input: Input, context: InvocationContext, com
       if (unnamedRepository !== undefined) return unnamedRepository;
       if (!/^\d+$/.test(need(input.pr, "--pr")) || Number(input.pr) < 1) throw new UsageError("--pr requires a positive integer");
       if (input.replay !== undefined && input.replay !== "present" && input.replay !== "absent") throw new UsageError("--replay must be present or absent");
+      // see packages/commands/src/families/pr-review.impl.ts (execute) — a head without
+      // an answer changes nothing, so it is an incomplete request, not a hint.
+      if (input.replay === undefined && input.replayHead !== undefined) throw new UsageError("--replay-head requires --replay present or absent");
       const providerId = input.provider ?? "github";
       const publisher = reviewPublisherFor(providerId);
       if (publisher === undefined) {
@@ -602,12 +605,20 @@ async function execute(verb: Verb, input: Input, context: InvocationContext, com
       // see skills/mstar-audit/references/pr-review.md (Replay) — the operator's
       // answer is evidence about ONE head commit: if the PR moved since that
       // inspection, the answer cannot complete a receipt for the new head.
+      if (input.replay !== undefined && input.replayHead === undefined) {
+        return addressedForPost(refusalEnvelope({
+          command: id, status: "refused", code: `${id}.replay-head-missing`, exitCode: 1,
+          message: `--replay must name the head it reconciled, and this PR resolves head ${plan.commitId}`,
+          details: { pr: plan.pr, currentHead: plan.commitId },
+          recovery: "Name the inspected head and the same answer: mstar pr-review post --pr <number> --body-file <review.md> --provider <id> --findings <file.json> --replay-head <sha> --replay <present|absent>. Omit --findings when the publication has none.",
+        }), command, { provider: providerId, findings: input.findings, bodyFile: input.bodyFile });
+      }
       if (input.replay !== undefined && input.replayHead !== plan.commitId) {
         return addressedForPost(refusalEnvelope({
           command: id, status: "refused", code: `${id}.replay-head-mismatch`, exitCode: 1,
           message: `--replay applies to head ${input.replayHead ?? "(none given)"}, but this PR now resolves head ${plan.commitId}`,
           details: { pr: plan.pr, inspHead: input.replayHead ?? null, currentHead: plan.commitId },
-          recovery: "Inspect the reviews of the current head, then rerun with its commit, the same answer and the original provider and findings: mstar pr-review post --pr <number> --body-file <review.md> --provider <id> --findings <file.json> --replay-head <sha> --replay <present|absent>.",
+          recovery: "Inspect the reviews of the current head, then rerun with its commit, the same answer and the original provider and findings: mstar pr-review post --pr <number> --body-file <review.md> --provider <id> --findings <file.json> --replay-head <sha> --replay <present|absent>. Omit --findings when the publication has none.",
         }), command, { provider: providerId, findings: input.findings, bodyFile: input.bodyFile });
       }
       const [owner = "", repo = ""] = plan.ownerRepo.split("/", 2);

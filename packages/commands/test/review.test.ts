@@ -427,6 +427,29 @@ describe("review command family", () => {
     expect(reread.next?.[0]).toEqual(expect.arrayContaining(["--base", baseSha, "--head", headSha]));
   });
 
+  test("a legacy v1 record derives its basis from the saved material", async () => {
+    const { repo, ctx } = setupRepo();
+    const reviewsDir = path.join(repo, ".review-runs");
+    const diffFile = path.join(repo, "changes.diff");
+    writeFileSync(diffFile, git(["diff", "main...feature/topic"], repo));
+    const created = await definition("review.run").execute({ target: "diff:main..feature/topic", reviewsDir, diffFile }, ctx);
+    expect(created.status, JSON.stringify(created)).toBe("ok");
+    const recordPath = runRecordPath(reviewsDir);
+    const record = JSON.parse(readFileSync(recordPath, "utf8")) as Record<string, unknown>;
+    // see packages/commands/src/families/review.impl.ts (pinRange) — a v1 diff record
+    // names symbolic refs and stores no basis; the saved changeset proves it.
+    const legacy = { ...record, base: "main", head: "feature/topic" };
+    delete (legacy as Record<string, unknown>).mergeBase;
+    writeFileSync(recordPath, JSON.stringify(legacy));
+    const basis = git(["merge-base", "main", "feature/topic"], repo).trim();
+    const reread = await definition("review.run").execute({ target: "diff:main..feature/topic", reviewsDir, diffFile }, ctx);
+    expect(reread.status, JSON.stringify(reread)).toBe("ok");
+    const after = JSON.parse(readFileSync(recordPath, "utf8")) as Record<string, unknown>;
+    expect(after.base).toBe(basis);
+    expect(after.mergeBase).toBe(basis);
+    expect(after.head).toBe(git(["rev-parse", "feature/topic"], repo).trim());
+  });
+
   test("a record that contradicts its own run is refused with complete repair invocations", async () => {
     const { ctx } = setupRepo();
     const reviewsDir = path.join(ctx.cwd, ".review-runs");
@@ -469,6 +492,50 @@ describe("review command family", () => {
     // see packages/commands/src/families/review.impl.ts (pinRange) — the same-run answer works: the saved changeset still resolves this run.
     const reuse = await definition("review.run").execute({ target: "diff:main..feature/topic", reviewsDir, date: "2026-01-05", diffFile }, ctx);
     expect(reuse.status, JSON.stringify(reuse)).toBe("ok");
+  });
+
+  test("a refresh whose base tip advanced but basis held still succeeds", async () => {
+    const { repo, ctx } = setupRepo();
+    const reviewsDir = path.join(repo, ".review-runs");
+    const created = await definition("review.run").execute({ target: "branch:feature/topic", reviewsDir }, ctx);
+    expect(created.status, JSON.stringify(created)).toBe("ok");
+    const recordPath = runRecordPath(reviewsDir);
+    const record = JSON.parse(readFileSync(recordPath, "utf8")) as { mergeBase?: string; prepared: { worktreePath: string } };
+    // see packages/commands/src/families/review.impl.ts (pinRange) — three-dot compares
+    // the merge base, so an unrelated base advance leaves the run's comparison intact.
+    git(["checkout", "-q", "main"], repo);
+    writeFileSync(path.join(repo, "unrelated.txt"), "later main work\n");
+    git(["add", "unrelated.txt"], repo);
+    git(["commit", "-q", "-m", "advance main"], repo);
+    git(["push", "-q", "origin", "main"], repo);
+    rmSync(record.prepared.worktreePath, { recursive: true, force: true });
+    const refreshed = await definition("review.run").execute({ target: "branch:feature/topic", reviewsDir }, ctx);
+    expect(refreshed.status, JSON.stringify(refreshed)).toBe("ok");
+    expect(JSON.parse(readFileSync(recordPath, "utf8"))).toMatchObject({ mergeBase: record.mergeBase });
+  });
+
+  test("a branch refresh refuses when the recreated head moved", async () => {
+    const { repo, ctx } = setupRepo();
+    const reviewsDir = path.join(repo, ".review-runs");
+    const created = await definition("review.run").execute({ target: "branch:feature/topic", reviewsDir }, ctx);
+    expect(created.status, JSON.stringify(created)).toBe("ok");
+    const recordPath = runRecordPath(reviewsDir);
+    const record = JSON.parse(readFileSync(recordPath, "utf8")) as { mergeBase?: string; head?: string; prepared: { worktreePath: string } };
+    const basis = record.mergeBase;
+    expect(typeof basis).toBe("string");
+    // see packages/commands/src/families/review.impl.ts (pinRange) — the reviewed ref
+    // now names a newer commit and the recorded worktree is gone.
+    git(["checkout", "-q", "feature/topic"], repo);
+    writeFileSync(path.join(repo, "later.txt"), "later topic work\n");
+    git(["add", "later.txt"], repo);
+    git(["commit", "-q", "-m", "advance topic"], repo);
+    git(["push", "-q", "origin", "feature/topic"], repo);
+    rmSync(record.prepared.worktreePath, { recursive: true, force: true });
+    const refreshed = await definition("review.run").execute({ target: "branch:feature/topic", reviewsDir }, ctx);
+    expect(refreshed).toMatchObject({ status: "refused", code: "review.run.material-moved", exitCode: 1 });
+    expect(refreshed.details?.recordedBasis).toBe(basis);
+    expect(refreshed.details?.recordedHead).toBe(record.head ?? refreshed.details?.recordedHead);
+    expect(refreshed.details?.recreatedHead).not.toBe(refreshed.details?.recordedHead);
   });
 
   test("a same-run reuse pins the recorded basis, not the advanced ref", async () => {
@@ -523,6 +590,63 @@ describe("review command family", () => {
       expect(String(result.message)).toContain("Retained:");
       const recovery = String(result.details?.recovery);
       expect(recovery).toContain("mstar review run --target <recorded-target> --reviews-dir <recorded-reviews-dir> --date <recorded-date>");
+    } finally {
+      // see packages/commands/src/families/review.impl.ts (ensureRunStorage) — the run directory may already be gone after the refusal.
+      try { chmodSync(runDir, 0o755); } catch { }
+    }
+  });
+
+  test("a legacy pin write failure names the trusted root, date and changeset", async () => {
+    // see packages/commands/src/families/review.impl.ts (materialRefusal) — the pin
+    // write happens inside the run it adopted, so its refusal keeps those coordinates.
+    if (typeof process.getuid === "function" && process.getuid() === 0) return;
+    const { repo, ctx } = setupRepo();
+    const reviewsDir = path.join(repo, ".review-runs");
+    const diffFile = path.join(repo, "changes.diff");
+    writeFileSync(diffFile, git(["diff", "main...feature/topic"], repo));
+    const created = await definition("review.run").execute({ target: "diff:main..feature/topic", reviewsDir, diffFile }, ctx);
+    expect(created.status, JSON.stringify(created)).toBe("ok");
+    const recordPath = runRecordPath(reviewsDir);
+    const record = JSON.parse(readFileSync(recordPath, "utf8")) as Record<string, unknown>;
+    const legacy = { ...record, base: "main", head: "feature/topic" };
+    delete (legacy as Record<string, unknown>).mergeBase;
+    writeFileSync(recordPath, JSON.stringify(legacy));
+    const runDir = path.dirname(recordPath);
+    chmodSync(runDir, 0o555);
+    try {
+      const refused = await definition("review.run").execute({ target: "diff:main..feature/topic", reviewsDir, diffFile }, ctx);
+      expect(refused).toMatchObject({ status: "refused", code: "review.run.record-unwritable", exitCode: 1 });
+      const recovery = String(refused.details?.recovery);
+      expect(recovery).toContain("mstar review run --target <recorded-target> --reviews-dir <recorded-reviews-dir> --date <recorded-date> --diff-file <existing-diff-path>");
+      expect(refused.details?.reviewsDir).toBe(reviewsDir);
+    } finally {
+      chmodSync(runDir, 0o755);
+    }
+  });
+
+  test("a retained-material refusal explains how to release it", async () => {
+    if (typeof process.getuid === "function" && process.getuid() === 0) return;
+    const { repo, ctx } = setupRepo();
+    const reviewsDir = path.join(repo, ".review-runs");
+    const runDir = path.join(reviewsDir, "2026-01-05-branch-feature-topic");
+    const real = ctx.effects.spawn.bind(ctx.effects);
+    ctx.effects.spawn = async (request) => {
+      const reply = await real(request);
+      if (request.argv[1] === "worktree" && request.argv[2] === "add" && reply.exitCode === 0) {
+        // see packages/commands/src/families/review.impl.ts (recordWriteRefusal) — the read-only root fails the record write after material exists.
+        try { chmodSync(runDir, 0o555); } catch { }
+      }
+      if (request.argv[1] === "worktree" && request.argv[2] === "remove") {
+        return { exitCode: 1, signal: null, stdout: "", stderr: "worktree is locked" };
+      }
+      return reply;
+    };
+    try {
+      const result = await definition("review.run").execute({ target: "branch:feature/topic", reviewsDir, date: "2026-01-05" }, ctx);
+      expect(result).toMatchObject({ status: "refused", code: "review.run.record-unwritable", exitCode: 1 });
+      const recovery = String(result.details?.recovery);
+      expect(recovery).toContain("git worktree remove --force");
+      expect(recovery).toContain("git branch -D");
     } finally {
       // see packages/commands/src/families/review.impl.ts (ensureRunStorage) — the run directory may already be gone after the refusal.
       try { chmodSync(runDir, 0o755); } catch { }
@@ -804,7 +928,7 @@ describe("review command family", () => {
     registerReviewPublisher("review-family-absent", absentPublisher);
     const absentBody = path.join(absentCtx.cwd, "body.md");
     writeFileSync(absentBody, "Review summary absent");
-    const first = await definition("pr.review.post").execute({ pr: "42", bodyFile: absentBody, provider: "review-family-absent", replayHead: "abcdef0123456" }, absentCtx);
+    const first = await definition("pr.review.post").execute({ pr: "42", bodyFile: absentBody, provider: "review-family-absent" }, absentCtx);
     expect(first).toMatchObject({ command: "pr.review.post", status: "ok" });
     expect(absentPublisher.posted).toBe(1);
     const absent = await definition("pr.review.post").execute({ pr: "42", bodyFile: absentBody, provider: "review-family-absent", replay: "absent", replayHead: "abcdef0123456" }, absentCtx);
@@ -846,6 +970,16 @@ describe("review command family", () => {
     expect(recovery).toContain("--replay-head <sha> --replay absent");
   });
 
+  test("--replay-head without --replay is an incomplete request", async () => {
+    const { repo } = setupRepo();
+    const bodyFile = path.join(repo, "body.md");
+    writeFileSync(bodyFile, "## Summary\nunchanged payload\n");
+    const { ctx } = setupRepo();
+    const result = await definition("pr.review.post").execute({ pr: "42", bodyFile, replayHead: "abcdef0123456" }, ctx);
+    expect(result).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
+    expect(String(result.message)).toContain("--replay-head requires --replay");
+  });
+
   test("a replay bound to another head cannot complete this head's receipt", async () => {
     const { repo } = setupRepo();
     const bodyFile = path.join(repo, "body.md");
@@ -869,6 +1003,7 @@ describe("review command family", () => {
     // answer is one complete runnable command carrying the inspected head, the
     // original provider/findings and the same --replay answer.
     expect(mismatchRecovery).toContain("mstar pr review post --pr <number> --body-file <review.md> --provider <id> --findings <file.json> --replay-head <sha> --replay <present|absent>");
+    expect(mismatchRecovery).toContain("Omit --findings when the publication has none.");
     expect(posted).toBe(0);
     // see packages/commands/src/families/pr-review.impl.ts (execute) — the same answer
     // bound to the resolved head completes the receipt without a second publication.

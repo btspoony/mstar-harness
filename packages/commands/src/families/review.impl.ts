@@ -345,7 +345,21 @@ async function pinRange(context: InvocationContext, record: RunRecord, options: 
     throw new ComparisonRefusal("review.run.comparison-moved", `the supplied changeset ${options.suppliedDiffFile ?? "(none)"} would replace the saved ${record.diffFile ?? "(none)"}: this run's comparison is fixed`,
       { target: record.target, base: record.base, head: record.head, resolvedBase: base, resolvedHead: head, mergeBase, recordedMergeBase: recordedBasis, reviewsDir: record.reviewsDir, date: record.date, diffFile: record.diffFile, suppliedDiffFile: options.suppliedDiffFile });
   }
-  return { ...record, base: recordedBasis ?? base!, head: head!, mergeBase };
+  // see skills/mstar-audit/references/pr-review.md — three-dot compares the merge base,
+  // so a base tip that advanced without moving that base changed nothing. A record
+  // written before the basis was stored proves its own basis from its saved material:
+  // today's three-dot range reproduces the saved file only when the basis is the one
+  // the snapshot used.
+  let pinnedBasis = recordedBasis;
+  if (pinnedBasis === null && record.diffFile !== null && existsSync(record.diffFile)) {
+    const proof = await context.effects.spawn({
+      argv: ["git", "diff", `${base}...${head}`], cwd: context.cwd,
+      env: Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)),
+      signal: context.signal,
+    });
+    if (proof.exitCode === 0 && proof.signal === null && proof.stdout.trim() === readFileSync(record.diffFile, "utf8").trim()) pinnedBasis = mergeBase;
+  }
+  return { ...record, base: pinnedBasis ?? base!, head: head!, mergeBase: pinnedBasis };
 }
 
 /**
@@ -390,11 +404,11 @@ function materialRefusal(command: ReviewCommand, code: string, message: string, 
   // must carry its changeset again or admission refuses the retry.
   const recovery = code === "review.run.record-unwritable"
     ? diffTarget
-      ? "Correct the review root's write permission, then rerun mstar review run --target <recorded-target> --reviews-dir <recorded-reviews-dir> --date <recorded-date> --diff-file <existing-diff-path>."
-      : "Correct the review root's write permission, then rerun mstar review run --target <recorded-target> --reviews-dir <recorded-reviews-dir> --date <recorded-date>."
+      ? "Correct the review root's write permission. Remove each retained worktree with git worktree remove --force <path> and each retained branch with git branch -D <name>, then retry: mstar review run --target <recorded-target> --reviews-dir <recorded-reviews-dir> --date <recorded-date> --diff-file <existing-diff-path>."
+      : "Correct the review root's write permission. Remove each retained worktree with git worktree remove --force <path> and each retained branch with git branch -D <name>, then retry: mstar review run --target <recorded-target> --reviews-dir <recorded-reviews-dir> --date <recorded-date>."
     : code === "review.run.material-moved"
       ? "Rerun this run after restoring its recorded material: mstar review run --target <recorded-target> --reviews-dir <recorded-reviews-dir> --date <recorded-date>. Or review today's material as a new run: mstar review run --target <recorded-target> --reviews-dir <recorded-reviews-dir> --date <new-date>."
-      : "Remove any retained worktree or branch the message names, then rerun mstar review run --target <recorded-target>.";
+      : "Remove each retained worktree with git worktree remove --force <path> and each retained branch with git branch -D <name>, then retry: mstar review run --target <recorded-target>.";
   return refusalEnvelope({
     command: command.id, status: "refused", code, exitCode: 1,
     message: retained.length === 0 ? message : `${message} Retained: ${retained.join("; ")}.`,
@@ -514,7 +528,9 @@ async function executeRun(raw: unknown, context: InvocationContext, command: Rev
       const suppliedDiffFile = input.diffFile === undefined ? null : resolveCliPath(input.diffFile, context.cwd);
       const pinned = await pinRange(context, existing, { suppliedDiffFile });
       if (pinned.base !== existing.base || pinned.head !== existing.head) {
-        try { writeRecord(recordPath, pinned); } catch (error) { return recordWriteRefusal(command, recordPath, pinned, error); }
+        try { writeRecord(recordPath, pinned); } catch (error) {
+          return materialRefusal(command, "review.run.record-unwritable", `the review run record ${recordPath} could not be written: ${error instanceof Error ? error.message : String(error)}`, { runDir, record: recordPath, reviewsDir, date: effectiveDate, diffFile: pinned.diffFile }, [], pinned.diffFile !== null);
+        }
       }
       // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — consume: the record owns the handle, so a rerun prepares nothing.
       if (pinned.prepared !== null) {
@@ -556,11 +572,18 @@ async function executeRun(raw: unknown, context: InvocationContext, command: Rev
         }
         // see skills/mstar-audit/references/pr-review.md — a moving remote tip must
         // never repurpose the run: the recorded head is the comparison it owns.
-        if (range.head !== pinned.head || range.base !== pinned.base) {
+        // see packages/commands/src/families/review.impl.ts (pinRange) — a branch run
+        // owns the merge base and the head its material was cut at; a moved base tip
+        // alone is not a changed comparison.
+        const recordedBasis = pinned.prepared.mergeBase ?? pinned.mergeBase ?? null;
+        const recreatedBasis = prepared.mergeBase;
+        const basisMoved = recordedBasis !== null && recreatedBasis !== null && recordedBasis !== recreatedBasis;
+        const basisUnprovable = recordedBasis !== null && recreatedBasis === null;
+        if (basisMoved || basisUnprovable || range.head !== pinned.head) {
           const retained = await unwindPrepared(context, prepared);
           return materialRefusal(command, "review.run.material-moved",
-            `the recreated review material compares ${range.base}...${range.head}, not the recorded ${pinned.base}...${pinned.head}`,
-            { runDir, record: recordPath, recordedBase: pinned.base, recordedHead: pinned.head, recreatedBase: range.base, recreatedHead: range.head }, retained);
+            `the recreated review material compares basis ${recreatedBasis ?? "(unknown)"} at head ${range.head}, not the recorded ${recordedBasis ?? "(unknown)"} at ${pinned.head}`,
+            { runDir, record: recordPath, recordedBasis, recreatedBasis, recordedHead: pinned.head, recreatedHead: range.head }, retained);
         }
         const refreshed: RunRecord = { ...pinned, prepared, ...range };
         let usable: boolean;
