@@ -1,10 +1,10 @@
-import { existsSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { mutateExecutionWorkflow, reopenExecutionWorkflow } from "@mstar-harness/engine/application";
 import { WORKFLOW_DELIVERY_KINDS, WORKFLOW_LIFECYCLE_STATUSES, WORKFLOW_OPERATION_CHECKOUT_STATES, canonicalTarget, resolveIterationDir, resolvePlanDir, resolveProcessHarnessDir, redactSecrets } from "@mstar-harness/engine/kernel";
 import type { ActivationAttestation, ExecutionIdentity, ExecutionToken, WorkflowDeliveryEvidence, WorkflowExecutionOperation, WorkflowExecutionPolicy, WorkflowOperationCheckoutState } from "@mstar-harness/engine/kernel";
-import { PREPARE_PHASE, adoptTerminalWorkflow, assertPlanAdmission, createFsStore, decodeExecutionSessionRef, derivePlanRegistration, discardExecutionWorkflow, executionContextFor, holdsLiveCoordinatorSession, parseCompassFrontmatterText, readExecutionAuthority, readExecutionState, readInactiveCoordinatorSessions, readOperationReceipt, lookupRegistrationRetry, promotionGapDisposition, registerShippedExecution, repairTerminalDeliveryEvidence, setArtifactStore, stableJson, validateCompassFrontmatter } from "@mstar-harness/engine/workflow";
+import { PREPARE_PHASE, adoptTerminalWorkflow, assertPlanAdmission, createFsStore, decodeExecutionSessionRef, derivePlanRegistration, discardExecutionWorkflow, executionContextFor, holdsLiveCoordinatorSession, isMissingPlanDocumentError, parseCompassFrontmatterText, readExecutionAuthority, readExecutionState, readInactiveCoordinatorSessions, readOperationReceipt, lookupRegistrationRetry, promotionGapDisposition, registerShippedExecution, repairTerminalDeliveryEvidence, setArtifactStore, stableJson, validateCompassFrontmatter } from "@mstar-harness/engine/workflow";
 import type { RegistrationReceipt, RegistrationWorkflow } from "@mstar-harness/engine/workflow";
 import { activationAttestationDocumentConstraints, activationAttestationDocumentSchema } from "../activation-attestation.js";
 import { unexpectedThrowFailure } from "./family-refusal.js";
@@ -1184,33 +1184,60 @@ type IterationRunInput = {
 
 const ITERATION_MERGE_POLICIES = ["reviewed-auto", "reviewed-bot", "owner-gated"] as const;
 
+/**
+ * The three target states one compass spelling can be in; only a missing
+ * state may answer a receipt.
+ * see packages/engine/src/domains/workflow/plan-path.ts (isMissingPlanDocumentError)
+ */
+function compassTargetState(target: string): "file" | "missing" | "not-a-file" {
+  try {
+    lstatSync(target);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : "not-a-file";
+  }
+  try {
+    return statSync(target).isFile() ? "file" : "not-a-file";
+  } catch {
+    return "not-a-file";
+  }
+}
+
 /** see packages/commands/src/families/iteration.ts — the one compass spelling this entry accepts: absolute, harness-relative, or a bare iteration id. */
 function resolveIterationCompass(input: string, root: string): { path: string } | { missing: boolean; failure: string } {
   const explicit = path.isAbsolute(input) ? input : path.resolve(root, input);
   const byId = path.join(resolveIterationDir(root), input, "delivery-compass.md");
   const bare = !path.isAbsolute(input) && !input.includes("/") && !input.includes("\\");
-  const explicitExists = existsSync(explicit) && statSync(explicit).isFile();
-  const byIdExists = bare && existsSync(byId) && statSync(byId).isFile();
-  if (explicitExists && byIdExists) {
+  const explicitState = compassTargetState(explicit);
+  const byIdState = bare ? compassTargetState(byId) : "missing";
+  if (explicitState === "file" && byIdState === "file") {
     return { missing: false, failure: `${JSON.stringify(input)} names both ${explicit} and the iteration compass ${byId}; pass the exact path you mean` };
   }
-  if (explicitExists) return { path: explicit };
-  if (byIdExists) return { path: byId };
+  if (byIdState === "not-a-file" || (!bare && explicitState === "not-a-file")) {
+    const target = byIdState === "not-a-file" ? byId : explicit;
+    return { missing: false, failure: `the compass target ${target} exists but is not a readable file` };
+  }
+  if (explicitState === "file") return { path: explicit };
+  if (byIdState === "file") return { path: byId };
   return { missing: true, failure: `no delivery compass at ${explicit}${bare ? ` or ${byId}` : ""}` };
 }
 
 /**
- * The one iteration id a compass selector names WITHOUT reading any document: a
- * bare id, or the canonical compass path under the harness iterations
- * directory. Any other spelling names no id, so a document that is gone cannot
- * be replayed as some other registration.
+ * The compass path a selector names WITHOUT reading any document, and the
+ * iteration id when the spelling itself states one: a bare id, or the canonical
+ * compass path under the harness iterations directory. Any other spelling names
+ * only its own path, so a document that is gone replays only the registration
+ * recorded from that same path.
  * see packages/commands/src/families/iteration.ts (the accepted compass spellings)
  */
-function selectedIterationId(input: string, root: string): string | undefined {
-  if (!path.isAbsolute(input) && !input.includes("/") && !input.includes("\\")) return input;
+function selectedCompassTarget(input: string, root: string): { iteration?: string; compassPath: string } {
+  if (!path.isAbsolute(input) && !input.includes("/") && !input.includes("\\")) {
+    return { iteration: input, compassPath: path.join(resolveIterationDir(root), input, "delivery-compass.md") };
+  }
   const target = path.isAbsolute(input) ? input : path.resolve(root, input);
   const parts = path.relative(resolveIterationDir(root), target).split(path.sep);
-  return parts.length === 2 && parts[0] !== ".." && parts[1] === "delivery-compass.md" ? parts[0] : undefined;
+  return parts.length === 2 && parts[0] !== ".." && parts[1] === "delivery-compass.md"
+    ? { iteration: parts[0], compassPath: target }
+    : { compassPath: target };
 }
 
 function iterationCompassRefOf(root: string, compassPath: string): string {
@@ -1229,7 +1256,7 @@ export type CommittedWorkflowView = {
     delivery_kind?: string;
     completion_policy?: string;
   };
-  plans: ReadonlyArray<{ plan: { id?: unknown } }>;
+  plans: ReadonlyArray<{ plan: { id?: unknown; title?: unknown; file?: unknown } }>;
 };
 
 /** One committed registration receipt together with the workflow view it addresses. */
@@ -1245,6 +1272,9 @@ export type RegistrationIntentFacts = {
   deliveryKind?: string;
   completionPolicy?: string;
   rows?: readonly string[];
+  /** The derived facts of each STILL-READABLE row; a row whose document is gone is absent here and unchecked.
+   * see packages/engine/src/domains/workflow/execution-registration-request.ts */
+  rowFacts?: readonly IterationRowFacts[];
 };
 
 /**
@@ -1283,6 +1313,14 @@ export function registrationIntentMismatch(workflow: CommittedWorkflowView, expe
     const committedRows = workflow.plans.map((entry) => entry.plan.id).filter((id): id is string => typeof id === "string");
     if (committedRows.join(",") !== expected.rows.join(",")) return `its committed plan rows are ${JSON.stringify(committedRows)}`;
   }
+  if (expected.rowFacts !== undefined) {
+    for (const row of expected.rowFacts) {
+      const recorded = workflow.plans.find((entry) => entry.plan.id === row.id)?.plan;
+      if (recorded === undefined) return `its committed plan rows do not include '${row.id}'`;
+      if (recorded.title !== row.title) return `plan row '${row.id}' is committed with title '${String(recorded.title)}', not '${row.title}'`;
+      if (recorded.file !== row.file) return `plan row '${row.id}' is committed at '${String(recorded.file)}', not '${row.file}'`;
+    }
+  }
   return undefined;
 }
 
@@ -1317,16 +1355,34 @@ export async function committedRegistrationReceipt(harnessDir: string, operation
   return { operationId, workflowId, workflow };
 }
 
-/** see packages/engine/src/domains/workflow/execution-registration-request.ts — the Todo plan rows a compass `plans` list declares, resolved through each plan document. */
-function iterationRowsOf(doc: Record<string, unknown>, root: string): Array<{ id: string; title: string; file: string }> {
+/** One compass plan row's derived registration facts.
+ * see packages/engine/src/domains/workflow/execution-registration-request.ts */
+type IterationRowFacts = { id: string; title: string; file: string };
+
+/**
+ * Every readable compass plan row, plus the derivation error of the first row
+ * whose document is genuinely gone. A missing row is absent from the readable
+ * facts, but every other row is still derived and its own error is propagated:
+ * one absent document never hides a changed, invalid or different sibling.
+ * see packages/engine/src/domains/workflow/plan-path.ts (isMissingPlanDocumentError)
+ */
+function scanIterationRows(doc: Record<string, unknown>, root: string): { rows: IterationRowFacts[]; absent?: unknown } {
   const plans = doc.plans;
   if (!Array.isArray(plans) || plans.length === 0) throw new WorkflowInputError("the compass declares no plans, so there is no execution to register");
   const planDir = resolvePlanDir(root);
-  return plans.map((planId) => {
+  const rows: IterationRowFacts[] = [];
+  let absent: unknown;
+  for (const planId of plans) {
     if (typeof planId !== "string" || planId.trim() === "") throw new WorkflowInputError("the compass plans list must contain non-empty plan ids");
-    const derived = derivePlanRegistration({ harnessDir: root, plan: { file: path.join(planDir, `${planId}.md`) } });
-    return { id: derived.plan.id, title: derived.plan.title, file: derived.plan.file };
-  });
+    try {
+      const derived = derivePlanRegistration({ harnessDir: root, plan: { file: path.join(planDir, `${planId}.md`) } });
+      rows.push({ id: derived.plan.id, title: derived.plan.title, file: derived.plan.file });
+    } catch (error) {
+      if (!isMissingPlanDocumentError(error)) throw error;
+      absent ??= error;
+    }
+  }
+  return { rows, ...(absent === undefined ? {} : { absent }) };
 }
 
 function iterationRegistrationWorkflow(input: {
@@ -1448,6 +1504,7 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
       branch?: { base?: string; target?: string };
       mergePolicy?: string;
       rows?: readonly string[];
+      rowFacts?: readonly IterationRowFacts[];
     } | undefined): Promise<CommandEnvelope | undefined> => {
       if (committed === undefined || selected === undefined) return undefined;
       const mismatch = registrationIntentMismatch(committed.workflow, {
@@ -1457,6 +1514,7 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
         ...(selected.branch === undefined ? {} : { branch: selected.branch }),
         ...(selected.mergePolicy === undefined ? {} : { mergePolicy: selected.mergePolicy }),
         ...(selected.rows === undefined ? {} : { rows: selected.rows }),
+        ...(selected.rowFacts === undefined ? {} : { rowFacts: selected.rowFacts }),
       });
       if (mismatch !== undefined) {
         return refusalEnvelope({
@@ -1477,19 +1535,25 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
     };
     const compass = resolveIterationCompass(input.compass, root);
     if ("failure" in compass) {
-      // A missing compass replays only when the selector still names exactly one
-      // iteration id and every explicit fact matches the committed registration;
-      // an ambiguous selector names no id, so it refuses.
+      // A missing compass replays only the registration recorded from the SAME
+      // reference and only when every explicit fact matches it; an ambiguous or
+      // non-file target is not a missing document, so it refuses.
       // see packages/commands/src/families/iteration.ts
-      const selected = compass.missing ? selectedIterationId(input.compass, root) : undefined;
-      const replay = await replayedRegistration(selected === undefined ? undefined : {
-        iteration: selected,
-        branch: {
-          ...(input.branchBase === undefined ? {} : { base: input.branchBase }),
-          ...(input.branchTargetIteration === undefined ? {} : { target: input.branchTargetIteration }),
-        },
-        ...(input.mergePolicy === undefined ? {} : { mergePolicy: input.mergePolicy }),
-      });
+      const target = compass.missing ? selectedCompassTarget(input.compass, root) : undefined;
+      const replay = target === undefined || committed === undefined
+        ? undefined
+        : await replayedRegistration({
+          // A bare id names its own canonical reference; an alternate explicit
+          // path is bound by the recorded compass reference alone.
+          // see packages/engine/src/domains/workflow/execution-registration-request.ts (canonicalIterationCompassRef)
+          iteration: target.iteration ?? committed.workflowId,
+          compassRef: iterationCompassRefOf(root, target.compassPath),
+          branch: {
+            ...(input.branchBase === undefined ? {} : { base: input.branchBase }),
+            ...(input.branchTargetIteration === undefined ? {} : { target: input.branchTargetIteration }),
+          },
+          ...(input.mergePolicy === undefined ? {} : { mergePolicy: input.mergePolicy }),
+        });
       if (replay !== undefined) return replay;
       return refusalEnvelope({
         command: id, status: "usage", code: "iteration.run.compass-not-found", exitCode: 2, message: compass.failure,
@@ -1650,7 +1714,11 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
       }
       // see packages/commands/src/families/iteration.ts — every authorization and proof gates the document edit: the
       // rows are resolved and validated before the compass gains the explicit facts, and a refused request leaves it byte-identical.
-      const rows = iterationRowsOf(doc, root);
+      const scanned = scanIterationRows(doc, root);
+      // A new registration needs every row document: only a retry has a receipt
+      // to answer with. see packages/engine/src/domains/workflow/execution-registration.ts (lookupRegistrationRetry)
+      if (scanned.absent !== undefined) throw scanned.absent;
+      const rows = scanned.rows;
       // The shared admission is the write authority's own proof, taken here before the compass gains the
       // explicit facts: a refused contract leaves the document byte-identical and never renames it.
       // see packages/engine/src/domains/workflow/execution-registration-request.ts (assertRegisteredPlanDocuments)
@@ -1702,29 +1770,26 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
     }
     // see packages/engine/src/domains/workflow/execution-registration.ts — a registration retry only LOOKS UP the receipt
     // under the current intent's own fingerprint: a changed intent behind the same id is a conflict, not a replay.
-    let registrationIntent: RegistrationWorkflow;
-    try {
-      registrationIntent = iterationRegistrationWorkflow({
-        iteration, root, compassPath: compass.path, branch: { base: branchBase, target: branchTarget }, rows: iterationRowsOf(doc, root), mergePolicy,
-      });
-    } catch (error) {
+    const scanned = scanIterationRows(doc, root);
+    if (scanned.absent !== undefined) {
       // see packages/engine/src/domains/workflow/execution-registration.ts — a row document is the intent's own input,
       // so a DELETED row still replays the receipt of its own operation, compared against every fact this call can
-      // still read (the compass and its declared rows). A readable row that fails its own proof, or any other
-      // derivation failure, refuses on its own error instead of receiving an old success.
-      const missingRow = error !== null && typeof error === "object" && "code" in error && error.code === "plan-path.not-a-file";
-      const replay = missingRow
-        ? await replayedRegistration({
-          iteration,
-          compassRef: iterationCompassRefOf(root, compass.path),
-          branch: { base: branchBase, target: branchTarget },
-          mergePolicy,
-          rows: Array.isArray(doc.plans) ? doc.plans.filter((value): value is string => typeof value === "string") : [],
-        })
-        : undefined;
+      // still read: the compass, its declared rows and the derived facts of every row that is still readable. A
+      // readable row that changed or fails its own proof refuses on its own error instead of receiving an old success.
+      const replay = await replayedRegistration({
+        iteration,
+        compassRef: iterationCompassRefOf(root, compass.path),
+        branch: { base: branchBase, target: branchTarget },
+        mergePolicy,
+        rows: Array.isArray(doc.plans) ? doc.plans.filter((value): value is string => typeof value === "string") : [],
+        rowFacts: scanned.rows,
+      });
       if (replay !== undefined) return replay;
-      throw error;
+      throw scanned.absent;
     }
+    const registrationIntent = iterationRegistrationWorkflow({
+      iteration, root, compassPath: compass.path, branch: { base: branchBase, target: branchTarget }, rows: scanned.rows, mergePolicy,
+    });
     // see skills/mstar-iteration/references/phase-1-prepare.md §1.5 (注册重试与 phase 写入) — an omitted id is a retry read only in Prepare.
     const retry = input.operation === undefined && held.state.phase !== PREPARE_PHASE
       ? { kind: "absent" as const }

@@ -214,6 +214,20 @@ describe("plan.run admits a derived plan without duplicating state", () => {
     expect(await workflowIds(world.harness)).toEqual([PLAN]);
   });
 
+  test("a plan document replaced by a directory refuses instead of replaying", async () => {
+    const world = await fixture();
+    const operation = "op-plan-run-directory";
+    expect((await runPlan(world, { operation })).status).toBe("ok");
+
+    // see packages/engine/src/domains/workflow/plan-path.ts - Only an absent document is deletion: a directory at the canonical path is not a missing file, so the committed receipt does not answer.
+    const document = join(world.harness, "plans", `${PLAN}.md`);
+    rmSync(document);
+    mkdirSync(document);
+    const refused = await runPlan(world, { operation });
+    expect(refused).toMatchObject({ status: "refused", code: "plan-path.not-a-file" });
+    expect(await workflowIds(world.harness)).toEqual([PLAN]);
+  });
+
   test("a deleted plan replays only the target and explicit inputs it was committed for", async () => {
     const world = await fixture();
     const operation = "op-plan-run-bound";

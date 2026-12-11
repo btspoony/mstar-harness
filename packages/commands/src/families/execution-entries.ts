@@ -5,7 +5,7 @@ import { z } from "zod";
 import { findingsCleanupGate } from "@mstar-harness/engine/collaboration";
 import { WORKFLOW_DELIVERY_KINDS, extractFrontmatterAndBody, parseDocumentFrontmatterEntries, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import type { WorkflowSnapshot } from "@mstar-harness/engine/kernel";
-import { assertPlanAdmission, decodeExecutionSessionRef, derivePlanRegistration, readExecutionAuthority, readExecutionCleanupState, readExecutionPlanAdmission, readExecutionState, readLatestTransitionReceipt, readOperationReceipt } from "@mstar-harness/engine/workflow";
+import { assertPlanAdmission, decodeExecutionSessionRef, derivePlanRegistration, isMissingPlanDocumentError, readExecutionAuthority, readExecutionCleanupState, readExecutionPlanAdmission, readExecutionState, readLatestTransitionReceipt, readOperationReceipt } from "@mstar-harness/engine/workflow";
 import type { DerivedPlanRegistration } from "@mstar-harness/engine/workflow";
 import { commandEnvelopeSchema, refusalEnvelope } from "../envelope.js";
 import { executeWorkflowNoteCoverage } from "./execution-ledgers.js";
@@ -386,13 +386,13 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
           // operation id is authoritative for one intent: only a DELETED document
           // falls back to its receipt, and only when that receipt is bound to the
           // selected plan identity and kind. A readable document that fails
-          // derivation (changed id, title or frontmatter) refuses on its own
-          // error, and every explicit option still has to match the committed
-          // registration, so a missing document cannot replay another intent.
-          // see packages/engine/src/domains/workflow/plan-path.ts
+          // derivation (changed id, title or frontmatter), and a target that
+          // exists but is not a readable file, refuse on their own error; every
+          // explicit option still has to match the committed registration, so a
+          // missing document cannot replay another intent.
+          // see packages/engine/src/domains/workflow/plan-path.ts (isMissingPlanDocumentError)
           const selectedPlan = input.plan ?? basename(input.planFile).replace(/\.md$/, "");
-          const planMissing = error !== null && typeof error === "object" && "code" in error && error.code === "plan-path.not-a-file";
-          const stored = planMissing && input.operation !== undefined
+          const stored = isMissingPlanDocumentError(error) && input.operation !== undefined
             ? await committedRegistrationReceipt(resolved.root, input.operation)
             : undefined;
           const mismatch = stored === undefined ? undefined : registrationIntentMismatch(stored.workflow, {

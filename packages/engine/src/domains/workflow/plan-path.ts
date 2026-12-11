@@ -36,7 +36,7 @@
  * caller reports or maps that code itself.
  * see docs/knowledge/architecture-patterns/assignment-file-carrier.md
  */
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, normalize, sep } from "node:path";
 import { canonicalTarget } from "../../kernel/coordination-primitives.js";
 import { DocumentFrontmatterError, extractFrontmatterAndBody, parseDocumentFrontmatterEntries, type FrontmatterAndBody } from "../../kernel/document-frontmatter.js";
@@ -356,7 +356,7 @@ export function resolveRegisteredPlanFile(input: RegisteredPlanFileInput): Regis
     throw refusal(
       "plan-path.not-a-file",
       `plan ${planId} markdown is not a readable file: ${expected}`,
-      { plan_id: planId },
+      { plan_id: planId, ...(planDocumentAbsent(expected) ? { missing: true } : {}) },
     );
   }
 
@@ -397,4 +397,32 @@ export function resolveRegisteredPlanFile(input: RegisteredPlanFileInput): Regis
     );
   }
   return { planPath: expected, planDir, declaredPlanId };
+}
+
+/**
+ * Whether the canonical target has no directory entry at all: an existing
+ * directory, an unreadable stat and a dangling symlink all have a target that
+ * exists, so only `ENOENT` is deletion.
+ * see packages/engine/src/domains/workflow/plan-path.ts (isMissingPlanDocumentError)
+ */
+function planDocumentAbsent(target: string): boolean {
+  try {
+    lstatSync(target);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT";
+  }
+}
+
+/**
+ * Whether a refusal is the genuinely absent document — the only state a
+ * registration replay may treat as deletion. A caller comparing a committed
+ * operation id against a deleted intent input asks this, never the code alone:
+ * `plan-path.not-a-file` also covers a directory, an unreadable target and an
+ * unexpected symlink, which must refuse instead of replaying.
+ * see packages/engine/src/domains/workflow/plan-path.ts (planDocumentAbsent)
+ */
+export function isMissingPlanDocumentError(error: unknown): boolean {
+  const refusal = error as { code?: unknown; details?: { missing?: unknown } } | null;
+  return refusal?.code === "plan-path.not-a-file" && refusal.details?.missing === true;
 }

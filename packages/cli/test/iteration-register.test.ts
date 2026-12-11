@@ -350,6 +350,97 @@ describe("mstar iteration run", () => {
     });
   });
 
+  test("a missing row hides no later row: a changed readable title refuses instead of replaying", async () => {
+    await setupHarness(async (harness) => {
+      const operation = "op-iteration-run-missing-then-changed-title";
+      expect(runCli(registerArgs(harness, ["--operation", operation])).exitCode).toBe(0);
+      const before = await registeredState(harness);
+      rmSync(join(harness, "plans", `${PLAN_A}.md`));
+      writeFileSync(join(harness, "plans", `${PLAN_B}.md`), planDocument(PLAN_B).replace(`# Plan ${PLAN_B}`, "# Rewritten beta"));
+
+      // see packages/commands/src/families/workflow.impl.ts - One absent row only leaves the comparison; every later readable row is still derived and compared to its committed title.
+      const changed = runCli(registerArgs(harness, ["--operation", operation]));
+      expect(changed.exitCode, changed.stdout).toBe(1);
+      expect(envelope(changed).code).toBe("execution.operation-conflict");
+      expect(message(changed)).toContain(`plan row '${PLAN_B}'`);
+      expect(await registeredState(harness)).toEqual(before);
+    });
+  });
+
+  test("a missing row hides no later row: an invalid readable plan_id refuses with its own error", async () => {
+    await setupHarness(async (harness) => {
+      const operation = "op-iteration-run-missing-then-invalid-row";
+      expect(runCli(registerArgs(harness, ["--operation", operation])).exitCode).toBe(0);
+      const before = await registeredState(harness);
+      rmSync(join(harness, "plans", `${PLAN_A}.md`));
+      writeFileSync(join(harness, "plans", `${PLAN_B}.md`), planDocument(PLAN_B).replace(`plan_id: ${PLAN_B}`, "plan_id: another-plan"));
+
+      // see packages/commands/src/families/workflow.impl.ts - A readable row's derivation error is propagated, never converted into the missing-row replay.
+      const changed = runCli(registerArgs(harness, ["--operation", operation]));
+      expect(changed.exitCode, changed.stdout).toBe(1);
+      expect(envelope(changed).code).toBe("plan-path.identity-mismatch");
+      expect(await registeredState(harness)).toEqual(before);
+    });
+  });
+
+  test("a row document replaced by a directory refuses instead of replaying", async () => {
+    await setupHarness(async (harness) => {
+      const operation = "op-iteration-run-directory-row";
+      expect(runCli(registerArgs(harness, ["--operation", operation])).exitCode).toBe(0);
+      const before = await registeredState(harness);
+      rmSync(join(harness, "plans", `${PLAN_A}.md`));
+      mkdirSync(join(harness, "plans", `${PLAN_A}.md`));
+
+      // see packages/engine/src/domains/workflow/plan-path.ts - Only a genuinely absent document is deletion: an entry that exists but is not a readable file refuses.
+      const refused = runCli(registerArgs(harness, ["--operation", operation]));
+      expect(refused.exitCode, refused.stdout).toBe(1);
+      expect(envelope(refused).code).toBe("plan-path.not-a-file");
+      expect(message(refused)).toContain("not a readable file");
+      expect(await registeredState(harness)).toEqual(before);
+    });
+  });
+
+  test("a compass replaced by a directory refuses instead of replaying", async () => {
+    await setupHarness(async (harness) => {
+      const operation = "op-iteration-run-directory-compass";
+      expect(runCli(registerArgs(harness, ["--operation", operation])).exitCode).toBe(0);
+      const before = await registeredState(harness);
+      rmSync(compassPath(harness));
+      mkdirSync(compassPath(harness));
+
+      // see packages/commands/src/families/workflow.impl.ts - The compass resolver distinguishes an absent target from one that is present and not a readable file, and only the former replays.
+      const refused = runCli(registerArgs(harness, ["--operation", operation]));
+      expect(refused.exitCode, refused.stdout).toBe(2);
+      expect(envelope(refused).code).toBe("iteration.run.compass-not-found");
+      expect(message(refused)).toContain("not a readable file");
+      expect(await registeredState(harness)).toEqual(before);
+    });
+  });
+
+  test("a missing explicit compass path replays only the reference it was registered from", async () => {
+    await setupHarness(async (harness) => {
+      const operation = "op-iteration-run-alternate-compass";
+      const alternate = join(harness, "alt", "compass-alpha.md");
+      mkdirSync(dirname(alternate), { recursive: true });
+      writeFileSync(alternate, compassFrontmatter(WORKFLOW_ID));
+      expect(runCli(registerArgs(harness, ["--operation", operation], alternate)).exitCode).toBe(0);
+      const before = await registeredState(harness);
+      rmSync(alternate);
+      rmSync(compassPath(harness));
+
+      // see packages/commands/src/families/workflow.impl.ts - A missing explicit path is bound to the registration's recorded compass reference: the canonical path of the same iteration id is another document and never replays.
+      const canonical = runCli(registerArgs(harness, ["--operation", operation]));
+      expect(canonical.exitCode, canonical.stdout).toBe(1);
+      expect(envelope(canonical).code).toBe("execution.operation-conflict");
+      expect(message(canonical)).toContain("recorded compass");
+
+      const replay = runCli(registerArgs(harness, ["--operation", operation], alternate));
+      expect(replay.exitCode, replay.stdout).toBe(0);
+      expect(envelope(replay).data).toMatchObject({ workflowId: WORKFLOW_ID, iteration: WORKFLOW_ID, replayed: true });
+      expect(await registeredState(harness)).toEqual(before);
+    });
+  });
+
   test("an unreadable row document refuses instead of replaying", async () => {
     await setupHarness(async (harness) => {
       const operation = "op-iteration-run-unreadable-row";
