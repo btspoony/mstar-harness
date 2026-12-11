@@ -1332,6 +1332,15 @@
       "plan.complete": {
         "excluded": "direct coordinator QC/QA and declared-route proof needs isolated source/merge/policy fixture"
       },
+      "plan.run": {
+        "excluded": "composed registration/prepare entry; needs an isolated plan document and coordinator fixture"
+      },
+      "plan.status": {
+        "excluded": "read-only plan-row projection; needs an isolated registered workflow fixture"
+      },
+      "plan.done": {
+        "excluded": "composed completion entry; needs isolated QC/PM Acceptance evidence and a registered workflow"
+      },
       "session.run": {
         "excluded": "coordinator-only child identity launch; isolated child fixture, no row scope or plan-PM role"
       },
@@ -1340,6 +1349,18 @@
       },
       "workflow.register": {
         "excluded": "requires a live coordinator session/workflow fixture; explicit unverified route"
+      },
+      "workflow.status": {
+        "excluded": "read-only workflow projection; needs an isolated registered workflow fixture"
+      },
+      "workflow.resume": {
+        "excluded": "composed bind/reopen/adopt/recovery entry; needs isolated coordinator and terminal-header fixtures"
+      },
+      "workflow.close": {
+        "excluded": "composed terminal close; needs an isolated delivery-evidence fixture"
+      },
+      "workflow.cleanup": {
+        "excluded": "composed discard of terminal execution rows; needs an isolated terminal workflow fixture"
       },
       "workflow.delivery-anchors": {
         "excluded": "repairs a RUNNING workflow's delivery anchors under its CAS token; requires a live coordinator session/workflow fixture; explicit unverified route"
