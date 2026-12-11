@@ -152,11 +152,13 @@ test("CLI scope gate constrains a minted identity to the scope it declares", asy
   });
   expect(await mintedIdentityScopeProblem(identity, { sessionRef: otherRef }, "plan.progress")).toBeDefined();
   // A bind to another workflow states a seat the identity does not declare.
+  // see packages/cli/src/command-adapter.ts (mintedIdentityScopeProblem)
   expect(await mintedIdentityScopeProblem(identity, { workflow: "wf-elsewhere" }, "workflow.resume")).toBeDefined();
 
   // A registration derives its workflow from the plan document, so its plan
   // selector is a row, not the caller seat: an id the identity does not declare
   // is never reinterpreted as a scope mismatch.
+  // see packages/cli/src/command-adapter.ts (mintedIdentityScopeProblem)
   expect(await mintedIdentityScopeProblem(identity, { plan: "plan-registered" }, "plan.run")).toBeUndefined();
 
   // `workflow resume` is the coordinator bind on its own command id: the short
