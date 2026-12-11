@@ -379,6 +379,26 @@ describe("help reachability lint", () => {
     expect(scanRecoveryText(envelope("Run mstar persist get review --key k"), "packages/engine/src/fixture.ts", surface)).toEqual([]);
   });
 
+  test("fails closed for a mutable alias of a deferred parameter", () => {
+    const source = `
+      export function refused(verb: string) {
+        let cmd = \`Run mstar \${verb} --resume\`;
+        return refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked", recovery: cmd });
+      }
+    `;
+    expect(scanRecoveryText(source, "packages/engine/src/fixture.ts", grammar).map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
+  });
+
+  test("follows an angle-bracket assertion alias to its deferred parameter", () => {
+    const source = `
+      export function refused(verb: string) {
+        const cmd = <string>\`Run mstar \${verb} --resume\`;
+        return refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked", recovery: cmd });
+      }
+    `;
+    expect(scanRecoveryText(source, "packages/engine/src/fixture.ts", grammar)).toEqual([]);
+  });
+
   test("defers a parameter-derived recovery alias like its inline template", () => {
     const aliased = `
       export function refused(verb: string) {

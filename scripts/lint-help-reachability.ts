@@ -324,15 +324,16 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
   const inspectEnvelope = (node: ts.Node, input: ts.Expression | undefined, bindings = new Map<string, ts.Expression>(), deferredParameters: ReadonlySet<string> = new Set()): void => {
     if (!input) return;
     const referencesDeferred = (expression: ts.Expression, seen: ReadonlySet<ts.VariableDeclaration> = new Set()): boolean => {
-      const node = ts.isParenthesizedExpression(expression) || ts.isAsExpression(expression) || ts.isSatisfiesExpression(expression)
+      const node = ts.isParenthesizedExpression(expression) || ts.isAsExpression(expression) || ts.isTypeAssertionExpression(expression) || ts.isSatisfiesExpression(expression)
         ? expression.expression
         : expression;
       if (ts.isIdentifier(node)) {
         if (deferredParameters.has(node.text)) return true;
+        if (hasParameterShadow(node, node.text)) return false;
         const scope = scopeByNode.get(node);
         const declaration = resolveLocalDeclaration(scope, node.text) ?? resolveDeclaration(scope, node.text);
-        return declaration?.initializer !== undefined && !seen.has(declaration)
-          && referencesDeferred(declaration.initializer, new Set(seen).add(declaration));
+        if (declaration?.initializer === undefined || (declaration.parent.flags & ts.NodeFlags.Const) === 0 || seen.has(declaration)) return false;
+        return referencesDeferred(declaration.initializer, new Set(seen).add(declaration));
       }
       return ts.isTemplateExpression(node) && node.templateSpans.some((span) => referencesDeferred(span.expression, seen));
     };
