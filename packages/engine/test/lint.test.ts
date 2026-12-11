@@ -1652,6 +1652,16 @@ describe("planQualityBar Goal Contract", () => {
     expect(planQualityBar(contractPlan(section)).violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.missing"]);
   });
 
+  test("a Goal Contract wholly inside an HTML comment satisfies nothing", () => {
+    const section = `<!-- hidden contract\n${GOAL_CONTRACT_SECTION}-->\n`;
+    expect(planQualityBar(contractPlan(section)).violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.missing"]);
+  });
+
+  test("a visible Goal Contract surrounded by HTML comments admits", () => {
+    const section = `<!-- author note: the owner confirmed this contract -->\n${GOAL_CONTRACT_SECTION}<!-- end of contract -->\n`;
+    expect(planQualityBar(contractPlan(section)).violations).toEqual([]);
+  });
+
   test("a revision the owner has not confirmed refuses and names the renewal", () => {
     const result = planQualityBar(contractPlan(GOAL_CONTRACT_SECTION, declarationsWith("r2", "r1")));
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.stale"]);

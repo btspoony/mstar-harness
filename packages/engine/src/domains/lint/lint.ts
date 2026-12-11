@@ -1238,9 +1238,18 @@ function visibleMarkdown(line: string, inComment: boolean): { text: string; inCo
 
 /** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - One `## Goal Contract` section carrying the six parts. Unfenced lines
  * only, so a fenced example cannot satisfy the check, and the section ends at
- * the next level-1/2 heading. */
+ * the next level-1/2 heading. Visibility spans the whole body so a comment
+ * opened before the heading hides the section instead of exposing its parts;
+ * index order matches `body`, so `body[index].line` still names the source line. */
 function goalContractSectionViolations(body: ReadonlyArray<{ line: number; text: string }>): ValidationResult[] {
-  const start = body.findIndex((item) => /^##\s+Goal Contract\s*$/.test(item.text.trim()));
+  const visible: string[] = [];
+  let inComment = false;
+  for (const item of body) {
+    const scanned = visibleMarkdown(item.text, inComment);
+    inComment = scanned.inComment;
+    visible.push(scanned.text.trim());
+  }
+  const start = visible.findIndex((text) => /^##\s+Goal Contract\s*$/.test(text));
   if (start === -1) {
     return [
       violation(
@@ -1253,11 +1262,7 @@ function goalContractSectionViolations(body: ReadonlyArray<{ line: number; text:
   }
   const parts = GOAL_CONTRACT_PARTS.map((name) => ({ name, present: false, filled: false }));
   let current: (typeof parts)[number] | null = null;
-  let inComment = false;
-  for (const item of body.slice(start + 1)) {
-    const visible = visibleMarkdown(item.text, inComment);
-    inComment = visible.inComment;
-    const text = visible.text.trim();
+  for (const text of visible.slice(start + 1)) {
     if (/^#{1,2}\s/.test(text)) break;
     const heading = /^###\s+(.+?)\s*$/.exec(text);
     if (heading !== null) {
