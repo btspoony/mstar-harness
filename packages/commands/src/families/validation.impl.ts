@@ -1161,7 +1161,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         const { readExecutionState } = await import("@mstar-harness/engine/workflow");
         const graph = (await readExecutionState({ harnessDir: harness })).data;
         const registered = graph.workflows.find(({ state }) => state.id === workflow);
-        if (!registered) return refusal(id, "worktree.l1.workflow-not-found", `workflow "${workflow}" not found in the active execution authority graph`, { workflowId: workflow, authorityGraph: harness }, `For entry mode rerun with --workflow <id> --entry; for L1 rerun with --plan <plan-id> --workflow <id>; then use mstar ${verbUsage}.`);
+        if (!registered) return refusal(id, "worktree.l1.workflow-not-found", `workflow "${workflow}" not found in the active execution authority graph`, { workflowId: workflow, authorityGraph: harness }, `Rerun with a valid workflow id, keeping your original --harness <path> and any --main-branch override for the same mode, then use mstar ${verbUsage}.`);
         const deliveryWorktreePath = typeof registered.state.delivery_worktree_path === "string" ? registered.state.delivery_worktree_path : undefined;
         const deliveryHeadRef = typeof registered.state.delivery?.head_ref === "string" ? registered.state.delivery.head_ref : undefined;
         if (input.entry) {
@@ -1180,9 +1180,9 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         const planView = plan === undefined
           ? registered.plans.length === 1 ? registered.plans[0] : undefined
           : registered.plans.find((candidate) => candidate.plan.id === plan);
-        if (!planView) return refusal(id, "worktree.l1.plan-not-found", `plan "${plan}" not found in active execution authority graph workflow "${workflow}"`, { workflowId: workflow, planId: plan, authorityGraph: harness }, `Rerun your original scoped call (same mode, plan and any --main-branch override) with mstar ${verbUsage}.`);
+        if (!planView) return refusal(id, "worktree.l1.plan-not-found", `plan "${plan}" not found in active execution authority graph workflow "${workflow}"`, { workflowId: workflow, planId: plan, authorityGraph: harness }, `Correct the plan id, keeping your original mode and any --main-branch override, then rerun with mstar ${verbUsage}.`);
         const selectedPlanId = planView.plan.id;
-        if (typeof selectedPlanId !== "string") return refusal(id, "worktree.l1.plan-not-found", `the selected plan row in workflow "${workflow}" has no string id`, { workflowId: workflow, authorityGraph: harness }, `Correct the plan row named in the details, then rerun your original scoped call (same mode, plan and any --main-branch override) with mstar ${verbUsage}.`);
+        if (typeof selectedPlanId !== "string") return refusal(id, "worktree.l1.plan-not-found", `the selected plan row in workflow "${workflow}" has no string id`, { workflowId: workflow, authorityGraph: harness }, `Correct the plan row's id, keeping your original mode and any --main-branch override, then rerun with mstar ${verbUsage}.`);
         const main = await awaitSpawn(context, ["git", "worktree", "list", "--porcelain"]);
         if (!main.ok) return refusal(id, "worktree.probe.unavailable", main.stderr || "main worktree probe failed", undefined, `Rerun your original scoped call (same mode, plan and any --main-branch override) after the main worktree and branch probes succeed, with mstar ${verbUsage}.`);
         const primary = main.stdout.split(/\r?\n/).find((line) => line.startsWith("worktree "))?.slice("worktree ".length);

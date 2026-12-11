@@ -676,6 +676,17 @@ describe("refusal quality scanner", () => {
     expect(broken.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
   });
 
+  test("fails closed when a destructured parameter shadows a declared value", () => {
+    const source = `
+      const verbUsage = flag ? "worktree verify" : "worktree check";
+      function scoped({ verbUsage }: { verbUsage: string }) {
+        refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked",
+          recovery: \`Rerun mstar \${verbUsage} --plan <plan-id>.\` });
+      }
+    `;
+    expect(scanSource(source, "packages/commands/src/fixture.ts").map(({ classification }) => classification)).toEqual(["missing-recovery"]);
+  });
+
   test("resolves a declared interpolation through its lexical immutable binding", () => {
     const mutable = scanSource(`
       let verbUsage = "worktree check";

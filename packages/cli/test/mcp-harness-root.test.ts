@@ -328,6 +328,8 @@ describe("MCP harness root", () => {
       // why: The refusal echoes the authority it actually read, which is the
       // outside-cwd harness the call named.
       expect(envelope).toMatchObject({ status: "refused", code: "worktree.l1.workflow-not-found" });
+      expect(envelope.message).toContain("keeping your original --harness <path> and any --main-branch override");
+      expect(envelope.message).toContain("mstar worktree check");
       expect((envelope.details as { authorityGraph?: string } | undefined)?.authorityGraph).toBe(fixture.harness);
 
       // why: A call that names no root is refused with the named cause instead of

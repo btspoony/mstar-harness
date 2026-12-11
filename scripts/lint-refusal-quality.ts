@@ -843,6 +843,15 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
     }
     return undefined;
   };
+  const bindingNames = (name: ts.BindingName): string[] => ts.isIdentifier(name)
+    ? [name.text]
+    : name.elements.flatMap((element) => ts.isOmittedExpression(element) ? [] : bindingNames(element.name));
+  const hasParameterShadow = (node: ts.Node, name: string): boolean => {
+    for (let current: ts.Node | undefined = node.parent; current; current = current.parent) {
+      if (ts.isFunctionLike(current) && current.parameters.some((parameter) => bindingNames(parameter.name).includes(name))) return true;
+    }
+    return false;
+  };
   const recoveryTextOf = (node: ts.Expression | undefined, context: RecoveryContext): RecoveryText | undefined => {
     if (!node) return undefined;
     if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isTypeAssertionExpression(node) || ts.isSatisfiesExpression(node)) {
@@ -860,6 +869,7 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
           if (DECLARED_SAFE_INTERPOLATIONS[span.expression.text] === true) {
             values = [`${span.expression.getText(sf)}`];
           } else if (DECLARED_INTERPOLATION_VALUES[span.expression.text] !== undefined) {
+            if (hasParameterShadow(span.expression, span.expression.text)) return undefined;
             const scope = context.scope ?? scopeByNode.get(span.expression);
             const resolved = resolveDeclaration(scope, span.expression.text, span.expression.getStart());
             if (!resolved || (resolved.declaration.parent.flags & ts.NodeFlags.Const) === 0 || !resolved.declaration.initializer) return undefined;
@@ -935,9 +945,11 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
     if (ts.isIdentifier(node)) {
       const scope = context.scope ?? scopeByNode.get(node);
       if (node.text === "undefined") return hasNearerBinding(scope, node.text) ? undefined : RECOVERY_NULLISH;
+      const shadowed = hasParameterShadow(node, node.text);
+      if (shadowed && !context.bindings.has(node.text)) return undefined;
       // Resolution is position-aware, so a hoisted `var` read and a `let`/`const` temporal
       // dead zone both fail closed before any initializer is considered.
-      const resolved = resolveDeclaration(scope, node.text, node.getStart());
+      const resolved = shadowed ? undefined : resolveDeclaration(scope, node.text, node.getStart());
       if (resolved) {
         const { declaration, owner } = resolved;
         if (!declaration.initializer || context.seen.has(declaration)) return undefined;

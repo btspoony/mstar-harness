@@ -135,11 +135,20 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
     });
     return bindings;
   };
+  const bindingNames = (name: ts.BindingName): string[] => ts.isIdentifier(name)
+    ? [name.text]
+    : name.elements.flatMap((element) => ts.isOmittedExpression(element) ? [] : bindingNames(element.name));
   const hasParameterShadow = (node: ts.Node, name: string): boolean => {
     for (let current: ts.Node | undefined = node.parent; current; current = current.parent) {
-      if (ts.isFunctionLike(current) && current.parameters.some((parameter) => ts.isIdentifier(parameter.name) && parameter.name.text === name)) return true;
+      if (ts.isFunctionLike(current) && current.parameters.some((parameter) => bindingNames(parameter.name).includes(name))) return true;
     }
     return false;
+  };
+  const isMutableLocal = (node: ts.Expression): boolean => {
+    if (!ts.isIdentifier(node)) return false;
+    const scope = scopeByNode.get(node);
+    const declaration = resolveLocalDeclaration(scope, node.text) ?? resolveDeclaration(scope, node.text);
+    return declaration !== undefined && (declaration.parent.flags & ts.NodeFlags.Const) === 0;
   };
   const values = (
     node: ts.Expression | undefined,
@@ -321,7 +330,9 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
             const failure = recoveryFailure(text, grammar);
             if (failure !== undefined && !failures.includes(failure)) failures.push(failure);
           }
-        } else if (hasUnresolvedTemplate(recovery, scopeByNode.get(recovery), new Set(), bindings)) {
+        } else if (ts.isTemplateExpression(recovery)
+          || hasUnresolvedTemplate(recovery, scopeByNode.get(recovery), new Set(), bindings)
+          || (ts.isIdentifier(recovery) && !bindings.has(recovery.text) && isMutableLocal(recovery))) {
           failures.push(unresolvedTemplateReason);
         }
       }

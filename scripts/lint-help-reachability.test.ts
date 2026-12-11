@@ -310,6 +310,25 @@ describe("help reachability lint", () => {
     expect(findings.map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
   });
 
+  test("fails closed for a bare mutable recovery", () => {
+    const source = `
+      let cmd = "mstar worktree verify";
+      refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked", recovery: cmd });
+    `;
+    expect(scanRecoveryText(source, "packages/commands/src/fixture.ts", grammar).map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
+  });
+
+  test("fails closed when a destructured parameter shadows a declared value", () => {
+    const source = `
+      const verbUsage = flag ? "worktree verify" : "worktree check";
+      function scoped({ verbUsage }: { verbUsage: string }) {
+        return refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked",
+          recovery: \`Rerun mstar \${verbUsage} --plan <plan-id>.\` });
+      }
+    `;
+    expect(scanRecoveryText(source, "packages/commands/src/fixture.ts", grammar).map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
+  });
+
   test("rejects runtime substitutions in otherwise-supported recovery templates", () => {
     const source = 'refusalEnvelope({ code: "NO_STATE", message: "Blocked", recovery: `Run mstar workflow --resume ${flag}` });';
     const findings = scanRecoveryText(source, "packages/engine/src/fixture.ts", grammar);
