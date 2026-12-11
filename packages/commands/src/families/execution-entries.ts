@@ -16,6 +16,12 @@ import type { WorkflowInput } from "./workflow.js";
 import { scopedNext, statusRead, type NavigationScope } from "./navigation.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 
+function statusReadRecovery(code: string): string {
+  if (code === "coordination.workflow-not-found") return "Read the registered workflows with mstar status validate, then pass the owning --workflow and --plan.";
+  if (code.startsWith("store.") || code === "execution.not-active") return "Repair the execution store with mstar status validate before reading plan status; retrying an unchanged corrupt store cannot succeed.";
+  return "Correct the store or runtime condition with mstar status validate, then retry mstar plan status --plan <plan-id>.";
+}
+
 function leafRefusal(id: string, action: string): CommandEnvelope<never> {
   return refusalEnvelope({ command: id, status: "refused", code: "coordination.leaf-seat", exitCode: 1,
     message: `known leaf sessions cannot hold a workflow coordinator seat: ${action}`,
@@ -437,7 +443,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
             admission = await readExecutionPlanAdmission({ harnessDir: resolved.root }, input.plan);
           } catch (error) {
             const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : "plan.status-authority-unreadable";
-            return refused(id, code, error instanceof Error ? error.message : String(error), "Correct the store or runtime condition with mstar status validate, then retry mstar plan status --plan <plan-id>.");
+            return refused(id, code, error instanceof Error ? error.message : String(error), statusReadRecovery(code));
           }
           if (admission.kind === "absent") {
             return refused(id, "coordination.plan-not-found", `plan ${input.plan} is not an ACTIVE plan row`, "Read the registered workflows with mstar status validate, then pass the owning --workflow and --plan.", { plan_id: input.plan });
@@ -453,9 +459,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
           workflows = "workflows" in data ? (data.workflows as Workflows) : [];
         } catch (error) {
           const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : "plan.status-authority-unreadable";
-          return refused(id, code, error instanceof Error ? error.message : String(error), code === "coordination.workflow-not-found"
-            ? "Read the registered workflows with mstar status validate, then pass the owning --workflow and --plan."
-            : "Correct the store or runtime condition with mstar status validate, then retry mstar plan status --plan <plan-id>.");
+          return refused(id, code, error instanceof Error ? error.message : String(error), statusReadRecovery(code));
         }
         const matches = workflows.filter((workflow) => planRowOf(workflow, input.plan) !== undefined);
         if (matches.length === 0) {
@@ -632,7 +636,11 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
                       complete: true,
                       recorded: true,
                       // see packages/engine/src/kernel/coordination-primitives.ts (CompletionRecord)
-                      evidence: null,
+                      evidence: recorded !== null && typeof recorded === "object" && "qc" in recorded
+                        && typeof recorded.qc === "object" && recorded.qc !== null && "consolidated" in recorded.qc
+                        && typeof recorded.qc.consolidated === "object" && recorded.qc.consolidated !== null
+                        && "path" in recorded.qc.consolidated && typeof recorded.qc.consolidated.path === "string"
+                        ? recorded.qc.consolidated.path : null,
                     },
                     delivery: { complete: true, terminal: true, unknown: false, recorded: recorded !== null, source: "terminal close receipt" },
                   },

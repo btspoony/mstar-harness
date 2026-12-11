@@ -456,7 +456,7 @@ describe("terminal receipts are read through the terminal-aware contract", () =>
     const authorized = await executeCommand("plan.done", { plan: PLAN, file: evidence, operation: "done-report", harness: world.harness }, { ...context(), cwd: world.base });
     expect(okData(authorized)).toMatchObject({ replayed: true, historicalRead: false });
     expect(replayData.completion).toMatchObject({ delivery: { complete: true, terminal: true, recorded: true } });
-    expect((replayData.completion as { implementation?: { evidence?: unknown } }).implementation?.evidence).toBeNull();
+    expect(String((replayData.completion as { implementation?: { evidence?: unknown } }).implementation?.evidence)).toMatch(/qc-consolidated\.md$/);
     expect(replayData.recorded).toMatchObject({ completion: expect.any(Object) });
     const unknown = await executeCommand("plan.done", { plan: PLAN, file: evidence, operation: "unknown-completion", harness: world.harness }, { ...context(), cwd: world.base });
     expect(unknown).toMatchObject({ status: "usage" });
@@ -738,6 +738,20 @@ describe("the independent-review regressions", () => {
     expect(readable.status).toBe("ok");
     const planRead = await executeCommand("plan.status", { plan: PLAN, harness: world.harness }, { ...leaf, cwd: world.base });
     expect(planRead).toMatchObject({ status: "ok" });
+  });
+
+  test("plan.status reports store corruption without a retry recovery", async () => {
+    const world = await fixture();
+    await runPlan(world);
+    const store = await openStore({ harnessDir: world.harness }, "write");
+    try {
+      store.db.prepare("update execution_registry set entry_json = ? where workflow_id = ?").run("{", PLAN);
+    } finally {
+      store.close();
+    }
+    const status = await executeCommand("plan.status", { plan: PLAN, harness: world.harness }, { ...context(), cwd: world.base });
+    expect(status).toMatchObject({ status: "refused", code: "store.corrupt" });
+    if (status.status === "refused") expect(String(status.recovery ?? "")).not.toContain("retry mstar plan status");
   });
 
   test("plan.prepare and plan.progress publish only their consumed fields", async () => {
