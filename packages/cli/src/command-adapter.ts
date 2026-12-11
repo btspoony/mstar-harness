@@ -125,8 +125,11 @@ export function mapParserError(error: unknown, argv: readonly string[], definiti
     if (!admission.success) {
       const details = admission.envelope.details ?? {};
       const admittedDiagnostics = details.diagnostics;
+      // see packages/commands/src/admission.ts (admitCommandInput) - the foreign flag becomes a named input fact only in the merged answer; a lone parser refusal keeps commander's own wording.
+      const foreign = /'([^']+)'/.exec(error.message)?.[1]?.replace(/^--?/, "").split("=")[0];
+      const namedDiagnostic = foreign === undefined ? diagnostic : { ...diagnostic, path: foreign };
       return usageEnvelope(command, "Invalid command input", {
-        diagnostics: Array.isArray(admittedDiagnostics) ? [diagnostic, ...admittedDiagnostics] : [diagnostic],
+        diagnostics: Array.isArray(admittedDiagnostics) ? [namedDiagnostic, ...admittedDiagnostics] : [namedDiagnostic],
         ...defaultsDetails,
         ...(details.required === undefined ? {} : { required: details.required }),
         ...(details.requirements === undefined ? {} : { requirements: details.requirements }),
@@ -199,8 +202,6 @@ function parserField(
     const key = optionKey(quoted);
     return definition?.cli.options.find((option) => option.key === key)?.key;
   }
-  // see packages/commands/src/admission.ts (admitCommandInput) - a flag the selected command does not declare is still one input field: the merged usage refusal names it beside the missing fields of that action.
-  if (error.code === "commander.unknownOption") return quoted.replace(/^--?/, "").split("=")[0];
   return undefined;
 }
 
