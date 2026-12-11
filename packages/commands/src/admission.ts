@@ -382,7 +382,9 @@ export function admitCommandInput(
     alternativeGroups.add(signature);
     const selected = alternatives.members.filter((member) => {
       const value = effectiveRecord[member.name];
-      return member.whenTrue === true ? value === true : value !== undefined;
+      if (member.whenTrue === true) return value === true;
+      // see packages/commands/src/families/validation.ts (rolesDirectRequirements) - an empty list selects nothing.
+      return value !== undefined && !(Array.isArray(value) && value.length === 0);
     });
     const invalid = alternatives.cardinality === "exactly-one" ? selected.length !== 1
       : alternatives.cardinality === "at-least-one" ? selected.length === 0 : selected.length > 1;

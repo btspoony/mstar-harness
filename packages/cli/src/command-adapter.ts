@@ -121,34 +121,49 @@ export function mapParserError(error: unknown, argv: readonly string[], definiti
     // flag is one input fact, not a separate syntax verdict: decode the known
     // CLI inputs exactly as the normal adapter does (list options become
     // arrays) and answer with its missing/conditional diagnostics plus every
-    // determinable parser fact in one envelope.
-    const scan = scanArgv(argv, definition);
+    // determinable parser fact in one envelope. A declared sibling option's
+    // arity keeps its operand out of the selected action's positionals.
+    const takesValue = (flag: string): boolean | undefined => {
+      for (const entry of definitions) {
+        for (const option of entry.cli.options) {
+          const names = option.flags.split(/[ ,|]+/).filter((part) => part.startsWith("-"));
+          if (names.includes(flag)) return option.flags.includes("<") || option.flags.includes("[");
+        }
+      }
+      return undefined;
+    };
+    const scan = scanArgv(argv, definition, takesValue);
     const decoded = decodeCliOptions(definition, scan.input);
     const payload = decodePayloadInputs(definition, decoded);
     const admission = admitCommandInput(definition, payload.input, getCommandSchemas([definition])[0]!);
-    if (!admission.success) {
-      const details = admission.envelope.details ?? {};
-      const admittedDiagnostics = details.diagnostics;
-      // see packages/commands/src/admission.ts (admitCommandInput) - the foreign flags become named input facts only in the merged answer; a lone parser refusal keeps commander's own wording.
-      const foreignDiagnostics = scan.foreign.length === 0 ? [diagnostic] : scan.foreign.map((entry) => ({
-        ...diagnostic,
-        path: entry.token.startsWith("--") ? entry.name : entry.token,
-        expected: "recognized option",
-        received: entry.token,
-        message: `unknown option '${entry.token}'`,
-        token: entry.token,
-        argvIndex: entry.index,
-      }));
-      return usageEnvelope(command, "Invalid command input", {
-        diagnostics: Array.isArray(admittedDiagnostics)
-          ? [...foreignDiagnostics, ...payload.diagnostics, ...admittedDiagnostics]
-          : [...foreignDiagnostics, ...payload.diagnostics],
+    // see packages/cli/src/command-adapter.ts (mapParserError) - a lone foreign flag with otherwise admitted input keeps commander's own wording; every additional foreign flag is part of one aggregated answer.
+    if (scan.foreign.length <= 1 && admission.success && payload.diagnostics.length === 0) {
+      return usageEnvelope(command, error.message, {
+        diagnostics: [diagnostic],
         ...defaultsDetails,
-        ...(details.required === undefined ? {} : { required: details.required }),
-        ...(details.requirements === undefined ? {} : { requirements: details.requirements }),
-        ...(details.conditionalRequirements === undefined ? {} : { conditionalRequirements: details.conditionalRequirements }),
       });
     }
+    const details = admission.success ? {} : admission.envelope.details ?? {};
+    const admittedDiagnostics = details.diagnostics;
+    // see packages/commands/src/admission.ts (admitCommandInput) - each foreign flag is named from its own argv token and position; a short flag keeps its spelling.
+    const foreignDiagnostics = scan.foreign.length === 0 ? [diagnostic] : scan.foreign.map((entry) => ({
+      ...diagnostic,
+      path: entry.token.startsWith("--") ? entry.name : entry.token,
+      expected: "recognized option",
+      received: entry.token,
+      message: `unknown option '${entry.token}'`,
+      token: entry.token,
+      argvIndex: entry.index,
+    }));
+    return usageEnvelope(command, "Invalid command input", {
+      diagnostics: Array.isArray(admittedDiagnostics)
+        ? [...foreignDiagnostics, ...payload.diagnostics, ...admittedDiagnostics]
+        : [...foreignDiagnostics, ...payload.diagnostics],
+      ...defaultsDetails,
+      ...(details.required === undefined ? {} : { required: details.required }),
+      ...(details.requirements === undefined ? {} : { requirements: details.requirements }),
+      ...(details.conditionalRequirements === undefined ? {} : { conditionalRequirements: details.conditionalRequirements }),
+    });
   }
   return usageEnvelope(command, error.message, {
     diagnostics: [diagnostic],
@@ -238,7 +253,11 @@ type ArgvScan = {
  * parsing, so every later token is a positional. Both parser diagnostics query
  * this scan, so a variadic option or a separator cannot yield two indices.
  */
-function scanArgv(argv: readonly string[], definition: CommandDefinition): ArgvScan {
+function scanArgv(
+  argv: readonly string[],
+  definition: CommandDefinition,
+  siblingTakesValue?: (flag: string) => boolean | undefined,
+): ArgvScan {
   const options = definition.cli.options.map((option) => ({
     option,
     flags: cliOptionFlags(definition, option),
@@ -299,8 +318,14 @@ function scanArgv(argv: readonly string[], definition: CommandDefinition): ArgvS
     if (foreignName !== "" && !foreign.some((entry) => entry.name === foreignName)) {
       foreign.push({ name: foreignName, index, token: foreignToken });
     }
+    // see packages/cli/src/command-adapter.ts (mapParserError) - a sibling
+    // option's declared arity decides whether its operand is consumed; an
+    // option unknown to every definition consumes a token only after every
+    // declared positional slot is filled.
+    const sibling = siblingTakesValue?.(foreignToken);
     const positionalSlotsFilled = !variadicPositional && argumentTokens.length >= definition.cli.arguments.length;
-    if (positionalSlotsFilled && argv[index + 1] !== undefined && !argv[index + 1]!.startsWith("-")) index++;
+    const consumesOperand = sibling === true || (sibling === undefined && positionalSlotsFilled);
+    if (consumesOperand && argv[index + 1] !== undefined && !argv[index + 1]!.startsWith("-")) index++;
   }
   const variadic = definition.cli.arguments.find((argument) => argument.variadic);
   if (variadic !== undefined) input[variadic.key] = argumentTokens;

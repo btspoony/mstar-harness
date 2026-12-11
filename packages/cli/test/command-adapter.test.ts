@@ -696,6 +696,26 @@ describe("generated CLI adapter", () => {
     expect(paths).toEqual(expect.arrayContaining(["branch", "facts=true|assignment|role|requestKind"]));
   });
 
+  test("every scanned foreign flag is reported even when admission succeeds", async () => {
+    const result = await run(["roles", "direct", "--request-kind", "review", "--branch", "main", "--bogus"]);
+    expect(result.status).toBe(2);
+    const envelope = JSON.parse(result.stdout) as {
+      details?: { diagnostics?: Array<{ code: string; path?: string }> };
+    };
+    const paths = (envelope.details?.diagnostics ?? []).map((diagnostic) => diagnostic.path);
+    expect(paths).toEqual(expect.arrayContaining(["branch", "bogus"]));
+  });
+
+  test("an empty request kind selects nothing and joins the foreign flag", async () => {
+    const result = await run(["roles", "direct", "--request-kind", "", "--branch", "main"]);
+    expect(result.status).toBe(2);
+    const envelope = JSON.parse(result.stdout) as {
+      details?: { diagnostics?: Array<{ code: string; path?: string }> };
+    };
+    const paths = (envelope.details?.diagnostics ?? []).map((diagnostic) => diagnostic.path);
+    expect(paths).toEqual(expect.arrayContaining(["branch", "facts=true|assignment|role|requestKind"]));
+  });
+
   test("unknown options map to a usage envelope and exit 2", async () => {
     const result = await run(["schema", "CaptureInput", "--nope"]);
     expect(result.status).toBe(2);
