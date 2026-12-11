@@ -13,11 +13,9 @@
  * The declaration is one explicit entry per command, not a prefix rule, so a
  * rename or a new `store.*` command cannot silently change transport
  * eligibility. `src/cli-only.test.ts` holds the declaration and the catalogue
- * together. Each entry's recovery is its own verbatim CLI command, written as a
- * literal because the refusal linter cannot prove a string assembled from the
- * id. `store.collaboration.restore` is the one exception: its three-token path
- * ends in an action word the linter reads as prose, so its recovery names the
- * `mstar schema --command` route that prints the command's CLI inputs instead.
+ * together. Each entry's recovery is its own verbatim CLI command with its
+ * required inputs, written as a literal because the refusal linter cannot prove
+ * a string assembled from the id.
  */
 import { refusalEnvelope } from "./envelope.js";
 import type { CommandEnvelope } from "./types.js";
@@ -48,8 +46,7 @@ export const CLI_ONLY_COMMANDS: Readonly<Record<string, Readonly<{ cli: string; 
   "store.collaboration.plan": { cli: "mstar store collaboration plan", refusal: () => cliOnlyRefusal("store.collaboration.plan", "mstar store collaboration plan", "Run mstar store collaboration plan --harness <path> from a shell; store-level commands stay off an MCP connection.") },
   "store.collaboration.apply": { cli: "mstar store collaboration apply", refusal: () => cliOnlyRefusal("store.collaboration.apply", "mstar store collaboration apply", "Run mstar store collaboration apply --harness <path> from a shell; store-level commands stay off an MCP connection.") },
   "store.collaboration.activate": { cli: "mstar store collaboration activate", refusal: () => cliOnlyRefusal("store.collaboration.activate", "mstar store collaboration activate", "Run mstar store collaboration activate --harness <path> from a shell; store-level commands stay off an MCP connection.") },
-    // see scripts/lint-refusal-quality.ts (recoveryFailure action-word scan) — a three-token path whose last token is an action word ("restore") cannot be proven from prose, so this entry names the CLI route through `mstar schema` instead.
-"store.collaboration.restore": { cli: "mstar store collaboration restore", refusal: () => cliOnlyRefusal("store.collaboration.restore", "mstar store collaboration restore", "Run mstar schema --command store.collaboration.restore from a shell: it prints the CLI inputs this action accepts, and the command runs there.") },
+  "store.collaboration.restore": { cli: "mstar store collaboration restore", refusal: () => cliOnlyRefusal("store.collaboration.restore", "mstar store collaboration restore", "Run mstar store collaboration restore --harness <path> --backup <path> from a shell; store-level commands stay off an MCP connection.") },
   "store.collaboration.adopt": { cli: "mstar store collaboration adopt", refusal: () => cliOnlyRefusal("store.collaboration.adopt", "mstar store collaboration adopt", "Run mstar store collaboration adopt --harness <path> from a shell; store-level commands stay off an MCP connection.") },
   "store.collaboration.migrate-export": { cli: "mstar store collaboration migrate-export", refusal: () => cliOnlyRefusal("store.collaboration.migrate-export", "mstar store collaboration migrate-export", "Run mstar store collaboration migrate-export --harness <path> --project <local-project-id> --migration-id <uuid> --out <path> from a shell; store-level commands stay off an MCP connection.") },
   "store.collaboration.remote.status": { cli: "mstar store collaboration remote status", refusal: () => cliOnlyRefusal("store.collaboration.remote.status", "mstar store collaboration remote status", "Run mstar store collaboration remote status --harness <path> from a shell; store-level commands stay off an MCP connection.") },
