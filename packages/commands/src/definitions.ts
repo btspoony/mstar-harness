@@ -20,6 +20,7 @@ import { getSddCommandDefinitions } from "./families/sdd.js";
 import { getValidationCommandDefinitions } from "./families/validation.js";
 import { getAuditCommandDefinitions } from "./families/audit.js";
 import { getPrReviewCommandDefinitions } from "./families/pr-review.js";
+import { getReviewCommandDefinitions } from "./families/review.js";
 import { getPrCommandDefinitions } from "./families/pr.js";
 import { getProcessCommandDefinitions } from "./families/process.js";
 import { getRunCommandDefinitions } from "./families/run.js";
@@ -65,6 +66,7 @@ const catalogWithoutSchema: CommandDefinition[] = [
   ...getAuditCommandDefinitions(),
   ...getValidationCommandDefinitions(),
   ...getPrReviewCommandDefinitions(),
+  ...getReviewCommandDefinitions(),
   ...getPrCommandDefinitions(),
   ...getProcessCommandDefinitions(),
   ...getRunCommandDefinitions(),
