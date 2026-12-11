@@ -31,7 +31,7 @@ const options = [
 ] as const;
 
 /**
- * see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md
+ * see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md
  * Publication belongs to the PR object: it shares the `pr-review.post`
  * implementation, so head alignment, the 422 fold and the unknown-outcome
  * contract stay one behavior.
@@ -49,7 +49,7 @@ export function getPrCommandDefinitions(): readonly CommandDefinition[] {
     effects: reviewPostContract.effects,
     description: reviewPostContract.description,
     execute: async (raw, context): Promise<CommandEnvelope> => {
-      // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md
+      // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md
       // The published schema is this entry's admission fact: a merge-gate field
       // (`confirm`, `maxPages`) is refused here rather than ignored by the
       // shared publisher's wider parse.

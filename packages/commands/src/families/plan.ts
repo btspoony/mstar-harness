@@ -25,7 +25,7 @@ const progressPayloadSchema = z.record(z.string(), z.unknown());
 const entriesPayloadSchema = z.array(issuePayloadSchema("CaptureInput").omit({ projectId: true }));
 const evidencePayloadSchema = z.record(z.string(), z.unknown());
 /**
- * see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — the declared payload shape of `plan done`: the ordinary completion
+ * see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — the declared payload shape of `plan done`: the ordinary completion
  * evidence the engine records, mirrored here so both transports publish one
  * contract. The engine re-validates the same fields (hashed `EvidenceRef`s,
  * accepted QC decisions, acceptance `pass`) — this schema is transport shaping,
@@ -421,7 +421,7 @@ async function failure(id: string, error: unknown, call: Call): Promise<CommandE
     command: id, status: "refused", code, exitCode: 1, message,
     ...(details === undefined ? {} : { details }),
     next: planRefusedNext(id, code, details, call, replacement),
-    // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — Rule #341 class 3 requires a statically provable recovery per refusal
+    // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — Rule #341 class 3 requires a statically provable recovery per refusal
     // branch, so this stays an inline chain of literal sentences rather than a
     // helper call. `coordination.invalid-transition` covers several causes on
     // plan.complete, so each branch below keys on the detail the engine attaches
@@ -815,7 +815,7 @@ const payloadByVerb: Partial<Record<PlanVerb, readonly (keyof typeof inputSchema
 };
 const payloadSchemaFor = (verb: PlanVerb, field: keyof typeof inputSchema.shape) => inputSchema.shape[field];
 /**
- * see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — per-verb supply disclosure for the shared `--expect` / `--session-ref`
+ * see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — per-verb supply disclosure for the shared `--expect` / `--session-ref`
  * options, stated only where the ACTIVE route consumes them.
  */
 const PLAN_EXPECT_HELP = `CAS expectation: ${TOKEN_SUPPLIES.plan}`;
@@ -850,7 +850,7 @@ function optionHelpFor(verb: PlanVerb): Partial<Record<string, string>> {
 export function getPlanCommandDefinitions(): readonly CommandDefinition[] {
   // P1 input narrowing: each verb publishes exactly the fields its handler
   // consumes. A sibling's field is refused by admission, never stripped.
-  // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md
+  // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md
   const prepareSchema = inputSchema.pick({
     workflow: true, plan: true, worktreePath: true, workingBranch: true, acceptanceGate: true,
     findingsCleanup: true, protectWorktreePath: true, unprotectWorktreePath: true,

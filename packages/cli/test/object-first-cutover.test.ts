@@ -5,7 +5,7 @@ import { getCommandDefinitions } from "@mstar-harness/commands";
 
 /**
  * The integrated cutover gate for the object-first command surface.
- * see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md
+ * see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md
  *
  * A merged-head slice publishes its successor entries; its superseded ids must then
  * be absent from the catalogue and every shipped discovery surface. The cutover-owned
@@ -63,7 +63,7 @@ const CUTOVER_RETIRED = [
   "pr-review.worktree-cleanup",
 ];
 
-/** see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md - these wait for their own proof. */
+/** see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md - these wait for their own proof. */
 const CUTOVER_GATED = ["status.validate", "status.findings-cleanup"];
 
 const REPO_ROOT = path.resolve(import.meta.dir, "../../..");
@@ -97,7 +97,7 @@ const SKIP_DIRS: Readonly<Record<string, true>> = {
 const SKIP_FILE = /(\.test\.|\.spec\.|^CHANGELOG|\.lock$|\.(png|jpe?g|gif|svg|webp|ico|woff2?|pdf)$)/;
 const INTERNAL_CODE = /(id [!=]== "|case ")/;
 
-/** see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md -- package READMEs are prose, not discovery surfaces. */
+/** see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md -- package READMEs are prose, not discovery surfaces. */
 function sourceFiles(root: string, includeMarkdown: boolean): string[] {
   const files: string[] = [];
   const walk = (dir: string): void => {
@@ -161,14 +161,14 @@ function offendersFor(ids: readonly string[]): Map<string, Offender[]> {
         const dottedHit = dotted.test(line) || dotted.test(normalized);
         const spacedHit = spaced.test(line) || spaced.test(normalized);
         if (!dottedHit && !spacedHit) continue;
-        // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md -- concept prose ("workflow lifecycle") is not a command spelling.
+        // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md -- concept prose ("workflow lifecycle") is not a command spelling.
         if (!dottedHit && markdown && !command.test(line) && !command.test(normalized)) continue;
         if (!markdown) {
           const trimmed = line.trim();
           if (trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*")) continue;
           if (INTERNAL_CODE.test(line)) continue;
         }
-        // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md -- engine internals keep operation names; only emitted recovery counts.
+        // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md -- engine internals keep operation names; only emitted recovery counts.
         if (recoveryOnly && !line.includes("mstar") && !normalized.includes("mstar")) continue;
         matches.push({ file: path.relative(REPO_ROOT, file), line: index + 1, text: line.trim().slice(0, 200) });
       }

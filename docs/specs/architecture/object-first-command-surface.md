@@ -1,0 +1,135 @@
+# Architecture: object-first command surface
+
+## Scope
+
+This page describes the model-visible command surface: object-first family naming, per-action input admission, the coordinator/leaf seat split, CLI and MCP discovery over one catalogue, and the recovery and navigation those surfaces emit. It covers the command definitions and transport adapters only. Engine domain internals, execution-store tables, collaboration data semantics and the shared envelope contract belong to [store authority](store-authority.md), [collaboration authority](collaboration-authority.md) and [agent navigation](agent-navigation.md).
+
+## Current state
+
+### One catalogue, object-first families
+
+`getCommandDefinitions()` in `packages/commands/src/definitions.ts` is the only registry. It publishes 123 definitions across 33 families and 778 options; every transport, help page, schema and host adapter reads it. There is no alias layer and no second registry.
+
+A command id is `<object>.<action>`. The object prefix answers what the command operates on and the action answers what it does, so execution entries read `plan run`, `plan done`, `workflow resume` and `iteration run` rather than a flat `run`/`done`/`verify`. Cross-object capabilities keep their own top-level families: `status`, `lint`, `doctor`, `schema`, `dashboard` and `report`.
+
+| Family | Entries |
+|---|---|
+| `plan` | `run`, `status`, `prepare`, `progress`, `done`, plus plan-scoped `issue-add`, `issue-close` |
+| `workflow` | `status`, `resume`, `close`, `evidence`, `cleanup`, `delivery-anchors`, `compass-ref` |
+| `workflow-note` | `append` |
+| `session` | `run` |
+| `iteration` | `run`, `status`, `next`, `push-check` |
+| `worktree` | `register`, `verify`, `qc-alignment`, `cleanup` |
+| `review` | `run`, `prepare`, `size`, `seat-prompt`, `budget`, `tally`, `report-path`, `verify`, `seats` |
+| `pr` | `review post`, `merge-gate` |
+| `sdd` | `workspace`, `task-brief`, `review-package`, `check-context`, `checkpoint`, `resume`, `exec` |
+| `run` | `origin` |
+| `status` | `validate`, `findings-cleanup`, `tech-debt` |
+| `persist` | `write`, `get`, `list`, `delete` |
+| `harness` | `init`, `paths` |
+| `audit` | `report`, `scan` |
+| `host` | `detect`, `skill-root` |
+| `roles` | `direct`, `validate` |
+| `planboard` | `check` |
+| `dispatch` | `validate` |
+| `lint`, `doctor`, `schema`, `dashboard`, `report` | the family's single action |
+| `design-md`, `compound`, `skill`, `qc`, `plugin` | `design-md validate`, `compound validate`, `skill lint`, `qc validate-report`, `plugin validate` — deterministic acceptance checks |
+| `issue`, `milestone`, `project`, `issue-sync`, `store` | persistent collaboration and data-lifecycle verbs, unchanged by the execution migration |
+
+### Plan and Workflow daily entries
+
+Eight entries are the daily Plan/Workflow surface: `plan run`, `plan status`, `plan progress`, `plan done`, `workflow status`, `workflow resume`, `workflow close` and `workflow cleanup`.
+
+- `plan run` reads a linted plan, derives identity from the document and branch anchors from the plan's own declarations, opens one execution transaction and records one supplied checkpoint. An existing plan returns current state or takes a supplied checkpoint without re-registering. A plan already owned by another workflow refuses instead of creating a second workflow.
+- `plan status` is the read projection of plan and workflow state; `workflow status` is the read projection of one workflow, including its notes coverage.
+- `plan progress` records a checkpoint under the caller's existing binding.
+- `plan done` requires coordinator authority, re-proves reviewed-head and acceptance evidence, records plan completion, and reports implementation completion and delivery completion as separate facts. It never merges.
+- `workflow resume` binds or recovers the coordinator seat, accepts a reason, an operation id and an optional attestation, and returns `ok` with `replayed: true` when the calling identity already holds the target.
+- `workflow close` verifies every required plan row and delivery proof, records the terminal close and reports the actual delivery state. It grants no merge authorization.
+- `workflow cleanup` is the explicit discard after a valid terminal close and required promotion; it requires a reason and deletes only execution rows.
+
+`plan prepare`, `workflow evidence`, `workflow.delivery-anchors`, `workflow.compass-ref` and `workflow-note append` remain independently callable reliability entries. They are not part of the eight-entry daily surface, and they are not duplicated by it: `plan run` and `plan done` compose their operations only within one invocation that consumes the result.
+
+Every daily entry is one-shot and waits for no model. Among the eight daily entries, none merges, publishes a product, deletes, captures or closes an issue, or cleans execution state outside `workflow cleanup`; none writes `Done` outside `plan done`. Plan-scoped issue capture and closure (`plan issue-add`, `plan issue-close`) and the collaboration actions are explicit writes outside that set.
+
+### Input admission
+
+A definition's `input` schema is that action's schema: the fields its handler reads plus the transport fields it needs. CLI help, `schema` and MCP `acceptedFields` are projections of that one declaration.
+
+`validateOne` in `packages/commands/src/admission.ts` holds CLI syntax keys and input schema keys together, so the help options and the schema cannot drift. `admitCommandInput` aggregates every diagnostic into one `usage` refusal before `execute` runs, so a malformed call performs no execution-state write. Rules:
+
+- A sibling action's field is refused, never stripped, on both transports; every foreign and missing field is reported once with recovery.
+- A mode selector is a discriminated union or a declared alternative; a field from the unselected mode is foreign.
+- Explicit input wins over invocation association; an ambiguous target refuses and the engine never picks the most recent one.
+- A fact the linted document declares is derived, not requested; a required fact it does not declare is explicit input, and its absence names the source field once.
+- Tokens and revisions are optional on explicit entries; the combined entries resolve them inside the transaction.
+
+### Seats and identity
+
+`packages/commands/src/coordinator-seat.ts` is the single seat rule. The MCP `--seat leaf` guard and the dsh `pre-execute` mirror both derive from it, and a regression suite pins the derivation to the whole catalogue.
+
+| Seat class | Entries |
+|---|---|
+| Coordinator-only | every `workflow` action except `workflow status`, plus `plan run`, `plan done`, `iteration run`, `session run`, `worktree register` and `workflow-note append` |
+| Acts through an existing binding | `plan prepare`, `plan progress` |
+| Read-only | `plan status`, `workflow status`, `status validate`, `iteration status`, `iteration next`, `iteration push-check`, `review size`, `review seat-prompt`, `review budget`, `review tally`, `review report-path`, `review verify`, `worktree verify`, `worktree qc-alignment`, `harness paths`, `host detect`, `host skill-root`, `planboard check`, `schema` |
+| Keeps its current reachability | `review run`, `review prepare`, `review seats`, `worktree cleanup`, and every collaboration, scaffold and acceptance entry |
+
+A leaf and a minted identity addressing another scope are refused before the command runs. Identity is transport-specific: the CLI uses its configured identity channel with no invented session argument; omp uses managed host identity injection; dsh uses `exec.agent.id` through native tools; a generic stdio MCP connection publishes a caller selector only under `--trust-caller-session-id` and otherwise refuses identity-dependent actions, naming the CLI or native route. An unpinned MCP root requires an explicit root selector and never treats the launch directory as a workspace.
+
+### CLI and MCP discovery
+
+CLI help, MCP tool discovery, `schema`, runtime skills and host adapters read the same definitions. MCP publishes one tool per catalogue family, named `mstar_<family>` with `.` and `-` folded to `_`, and selects the member by an `action` discriminator. The published tool count is the family count, derived from the catalogue rather than stated as a literal.
+
+`packages/cli/src/mcp/fold.ts` builds the fold: `action` is an enum of the family's actions, the property set is the union of its members' published fields, and each action's accepted field set comes from its own input declaration. `packages/cli/src/mcp/register.ts` applies connection-level shape: an unpinned connection makes declared root selectors required, and a caller session selector is published only when the launcher trusted caller identity. `tools/list` carries a short family purpose, the action list and the `mstar_schema` retrieval handle; large action payloads stay behind `schema --command <id>`.
+
+Store-level commands keep their ids in the CLI and are declared CLI-only in `packages/commands/src/cli-only.ts`, one explicit entry per command with no prefix rule (currently all 27 store actions). On MCP their actions stay listed on `mstar_store` and each call refuses with that command's verbatim CLI route. The transport decision is per command and independent of what that command reads or writes: `store backup` operates on the collaboration lane, while a remote status read returns selector, binding and project diagnostics rather than an execution-store payload.
+
+### Recovery and navigation
+
+Every `ok` and `refused` envelope may carry top-level `next?: string[][]`, where each inner array is one complete, grammar-valid argv command derived from engine state. `packages/commands/src/families/navigation.ts` owns the shared builders (`statusRead`, `scopedNext`, `bindArgv`, `recoverArgv`) and `replacement-registration.ts` owns the successor-route builder, so a command removal and its emitted navigation move together.
+
+A refusal names its cause and a supported recovery; recovery text is literal and proven runnable by the refusal-quality lint, not assembled at runtime. A discovery walkthrough stays within three calls, and every emitted recovery executes verbatim to `ok`. Plugin and CLI version skew produces a named refusal with an upgrade or CLI recovery instead of a stack error. The envelope contract, failure facts and the fixpoint rules are stated in [agent navigation](agent-navigation.md).
+
+### Collaboration exclusion
+
+The execution migration did not alter collaboration: `issue`, `milestone`, `project`, `issue-sync` and the collaboration subset of `store` keep their ids, inputs, MCP reachability and data contracts. Plan-scoped issue provenance, the `issue export` alias and the `status tech-debt` rollup keep their current behavior. Collaboration commands stay model-visible because they express user decisions that cannot be derived from execution state.
+
+## Invariants
+
+- One registry. CLI help, MCP discovery, `schema`, skills and host adapters read `getCommandDefinitions()`; an alias or second registry is a defect.
+- One published MCP tool per catalogue family, selected by `action`; restoring a capability adds an action, never a tool.
+- A foreign or unselected-mode field is refused, not stripped, and malformed input performs no execution-state write.
+- Missing input is reported once, naming its exact source field, before any write.
+- Every execution entry is one-shot; no command owns a resident process or a second state machine.
+- `Done` is written only by `plan done`; among the eight daily execution entries, none merges, publishes a product, deletes, captures or closes an issue. `plan issue-add` / `plan issue-close` and the collaboration actions remain explicit writes outside that eight-entry set.
+- The `workflow` seat family is coordinator-only except `workflow.status`; a new read-only workflow action joins another family or an explicit action list.
+- Results expose ids, state, evidence handles and `next[]`, never transport tokens — the retained `status validate` is the explicit exception until the token-free convergence gate is met, publishing root and workflow CAS tokens; an emitted `next[]` is non-empty and executable.
+- CLI-only entries publish a named MCP refusal with their verbatim CLI recovery; silence about a published capability is a defect.
+- Collaboration ids, semantics and data contracts change only under a collaboration decision, never as cleanup.
+
+## Where it lives
+
+| Concern | Location |
+|---|---|
+| Command catalogue | `packages/commands/src/definitions.ts` |
+| Family declarations | `packages/commands/src/families/` |
+| Admission, schema composition and input diagnostics | `packages/commands/src/admission.ts`, `packages/commands/src/input-diagnostics.ts` |
+| CLI-only transport declaration | `packages/commands/src/cli-only.ts` |
+| Seat rule and folded-name derivation | `packages/commands/src/coordinator-seat.ts`; dsh mirror `packages/dsh/src/gates/coordinator-seat.ts` |
+| MCP fold, registration and server guards | `packages/cli/src/mcp/fold.ts`, `packages/cli/src/mcp/register.ts`, `packages/cli/src/mcp/server.ts` |
+| CLI adapter and identity routes | `packages/cli/src/command-adapter.ts` |
+| Navigation and replacement builders | `packages/commands/src/families/navigation.ts`, `packages/commands/src/replacement-registration.ts` |
+| Cutover and fold regressions | `packages/cli/test/object-first-cutover.test.ts`, `packages/cli/test/mcp-fold.test.ts`, `packages/cli/test/mcp-leaf-seat.test.ts` |
+| Decision and its costs | [`docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md`](../../adr/implemented/architecture/2026-12-10-object-first-command-surface.md) |
+| Shared envelope contract | [`docs/specs/architecture/agent-navigation.md`](agent-navigation.md) |
+
+## Change obligations
+
+- **Adding an action.** Declare it with only the fields it consumes, accept tokens or revisions only where authorization or replay requires them, and update its family's schema and help in the same change.
+- **Adding a coordinator-only action.** Add it to the seat rule once; both leaf guards follow, and a read-only action must not join a seat family.
+- **Adding a family.** Add a one-line purpose to the MCP fold, and expect the published tool count to follow the catalogue rather than a literal.
+- **Removing or renaming an entry.** Remove the id from CLI help, MCP action enums, `schema`, skills, host registrations and every emitted `next[]` or recovery string in the same change; no alias preserves the old model contract.
+- **Changing the shared envelope or navigation rules.** Update [agent navigation](agent-navigation.md) instead of restating them here.
+- **Touching collaboration verbs.** Change them only under a collaboration decision; the execution surface does not own their semantics.
+- **Any change to the described catalogue, seat rule, admission rule or transport declaration** updates this page in the same change.
