@@ -36,6 +36,36 @@ afterAll(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: t
 
 type Fixture = Readonly<{ base: string; harness: string }>;
 
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - An owner-confirmed Goal Contract: every fixture plan carries a complete one. */
+const CONTRACT = [
+  "## Goal Contract",
+  "### Goal",
+  "Admit the fixture plan.",
+  "### Target users",
+  "The registration producers.",
+  "### Expected behavior change",
+  "A complete contract registers.",
+  "### Non-goals",
+  "New commands and store rows.",
+  "### Success signals",
+  "The fixture registers and replays.",
+  "### Assumptions",
+  "The frontmatter reader stays the admission seam.",
+].join("\n");
+
+const CONTRACT_DECLARATIONS = [
+  "goal_contract_revision: r1",
+  "goal_contract_confirmed_revision: r1",
+  "goal_contract_confirmation: owner-confirmed",
+  "goal_contract_confirmed_at: 2026-12-11",
+];
+
+function planDocument(body: string, declarations: readonly string[] = CONTRACT_DECLARATIONS): string {
+  const declared = planFrontMatter(PLAN, body, { delivery_kind: "development" });
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The shared renderer may declare the contract itself; keep a single copy.
+  return /^goal_contract_revision:/m.test(declared) ? declared : declared.replace(/^status:/m, `${declarations.join("\n")}\nstatus:`);
+}
+
 async function fixture(planId = PLAN, title = "Entry plan", fields: Record<string, string> = {}): Promise<Fixture> {
   const base = mkdtempSync(join(tmpdir(), "execution-entries-"));
   roots.push(base);
@@ -44,13 +74,15 @@ async function fixture(planId = PLAN, title = "Entry plan", fields: Record<strin
   writeFileSync(join(base, ".mstarc"), `[collaboration]\nmode=local\nrepo_id=fixture-${base.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").slice(-110)}\n`);
   const harness = join(base, ".mstar");
   mkdirSync(join(harness, "plans"), { recursive: true });
-  const declared = planFrontMatter(planId, `# ${title}\n`, { delivery_kind: "development", ...fields });
+  const declared = planFrontMatter(planId, `# ${title}\n\n${CONTRACT}\n`, { delivery_kind: "development", ...fields });
   // planFrontMatter carries the plan schema's own declarations; completion_policy
-  // is an extra plan declaration, so it is inserted as one more frontmatter line.
+  // and the Goal Contract declarations are added as further frontmatter lines.
   // see packages/engine/src/plan-frontmatter.test-support.ts
-  const content = fields.completion_policy === undefined
-    ? declared
-    : declared.replace(/^status:/m, `completion_policy: ${fields.completion_policy}\nstatus:`);
+  const extra = [
+    ...(fields.completion_policy === undefined ? [] : [`completion_policy: ${fields.completion_policy}`]),
+    ...(/^goal_contract_revision:/m.test(declared) ? [] : CONTRACT_DECLARATIONS),
+  ];
+  const content = declared.replace(/^status:/m, `${extra.join("\n")}\nstatus:`);
   writeFileSync(join(harness, "plans", `${planId}.md`), content);
   (await initializeStore({ harnessDir: harness })).close();
   await ensureCollaborationAuthority({ harnessDir: harness });
@@ -911,6 +943,48 @@ describe("the independent-review regressions", () => {
     writeFileSync(join(world.harness, "plans", `${PLAN}.md`), planFrontMatter(PLAN, "# Entry plan\n\nTBD\n", { delivery_kind: "development" }));
     const retry = await runPlan(world);
     expect(retry.status).toBe("ok");
+  });
+
+  test("plan.run refuses an incomplete, unconfirmed or stale Goal Contract before any write", async () => {
+    const world = await fixture();
+    const planPath = join(world.harness, "plans", `${PLAN}.md`);
+    const admissionDetails = (envelope: CommandEnvelope): string =>
+      envelope.status === "refused" && "details" in envelope ? JSON.stringify(envelope.details) : "";
+
+    writeFileSync(planPath, planDocument(`# Entry plan\n\n${CONTRACT.replace("### Non-goals\n", "")}`));
+    const incomplete = await runPlan(world);
+    expect(incomplete).toMatchObject({ status: "refused", code: "plan.run-quality" });
+    expect(admissionDetails(incomplete)).toContain("lint.plan.goal-contract.part");
+
+    writeFileSync(planPath, planDocument(`# Entry plan\n\n${CONTRACT}`, CONTRACT_DECLARATIONS.filter((line) => !line.startsWith("goal_contract_confirmation:"))));
+    const unconfirmed = await runPlan(world);
+    expect(unconfirmed).toMatchObject({ status: "refused", code: "plan.run-quality" });
+    expect(admissionDetails(unconfirmed)).toContain("goal_contract_confirmation");
+
+    writeFileSync(planPath, planDocument(`# Entry plan\n\n${CONTRACT}`, CONTRACT_DECLARATIONS.map((line) => line.replace("goal_contract_revision: r1", "goal_contract_revision: r2"))));
+    const stale = await runPlan(world);
+    expect(stale).toMatchObject({ status: "refused", code: "plan.run-quality" });
+    expect(admissionDetails(stale)).toContain("lint.plan.goal-contract.stale");
+    expect(admissionDetails(stale)).toContain("goal_contract_confirmed_revision: r2");
+    expect(await workflowIds(world.harness)).toEqual([]);
+  });
+
+  test("renewing the contract admits and an exact replay stays receipt-based", async () => {
+    const world = await fixture();
+    const planPath = join(world.harness, "plans", `${PLAN}.md`);
+    const renewed = CONTRACT_DECLARATIONS.map((line) => line.replace(": r1", ": r2"));
+    writeFileSync(planPath, planDocument(`# Entry plan\n\n${CONTRACT}`, CONTRACT_DECLARATIONS.map((line) => line.replace("goal_contract_revision: r1", "goal_contract_revision: r2"))));
+    expect((await runPlan(world)).status).toBe("refused");
+
+    writeFileSync(planPath, planDocument(`# Entry plan\n\n${CONTRACT}`, renewed));
+    const recovered = okData(await runPlan(world));
+    expect(recovered).toMatchObject({ workflowId: PLAN });
+    const first = recovered.registration;
+
+    // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The committed intent is the replay authority: a later edit to the plan bytes cannot re-open admission for the same registration.
+    writeFileSync(planPath, planFrontMatter(PLAN, "# Entry plan\n\nTBD\n", { delivery_kind: "development" }));
+    expect(okData(await runPlan(world)).registration).toEqual(first);
+    expect(await workflowIds(world.harness)).toEqual([PLAN]);
   });
 
   test("a recovery session that only closed the header is not an adopter", async () => {

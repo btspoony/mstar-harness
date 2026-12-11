@@ -276,16 +276,19 @@ export function assertRegisteredCompassDocument(workflow: RegistrationWorkflow):
 }
 
 /**
- * The plan documents of one canonical iteration registration, proven readable
- * and self-declaring. Run by the producers INSIDE their transaction after the
- * operation replay, next to `assertRegisteredCompassDocument`: a committed
- * operation id returns its recorded receipt even when its documents have since
- * been removed or edited (I-000868).
+ * The plan documents of one canonical iteration registration, proven readable,
+ * self-declaring and admitted by the shared Goal Contract proof. Run by the
+ * producers INSIDE their transaction after the operation replay, next to
+ * `assertRegisteredCompassDocument`: a committed operation id returns its
+ * recorded receipt even when its documents have since been removed or edited
+ * (I-000868), while a NEW registration cannot carry a row the standalone route
+ * would refuse.
  */
 export function assertRegisteredPlanDocuments(workflow: RegistrationWorkflow): void {
   if (workflow.kind !== "iteration") return;
   for (const row of workflow.options.rows) {
-    resolveRegisteredPlanFile({ harnessRoot: resolve(workflow.options.harnessDir), planId: row.id, file: row.file });
+    const registered = resolveRegisteredPlanFile({ harnessRoot: resolve(workflow.options.harnessDir), planId: row.id, file: row.file });
+    assertPlanAdmission(readFileSync(registered.planPath, "utf8"), `plan row ${JSON.stringify(row.id)}`);
   }
 }
 
@@ -294,17 +297,20 @@ export function assertRegisteredPlanDocuments(workflow: RegistrationWorkflow): v
  * registration, after the operation replay and before any write
  * (docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md): the plan schema, the quality bar and the Goal
  * Contract verdict in one result. A refusal names every violation's stable
- * code, the affected declaration and the supported correction, so the caller
- * only maps the throw to its own refusal surface.
+ * code, the affected declaration and the supported correction under
+ * `details.violations`, so the caller only maps the throw to its own refusal
+ * surface.
  */
 export function assertPlanAdmission(planText: string, source: string): void {
   const verdict = planQualityBar(planText);
   if (verdict.ok) return;
-  invalid(
+  throw new CoordinationError(
+    "coordination.invalid-input",
     `plan admission refused at ${source}: ` +
       verdict.violations
         .map((entry) => `[${entry.code}] ${entry.message}${entry.fix === undefined ? "" : ` (fix: ${entry.fix})`}`)
         .join("; "),
+    { violations: verdict.violations },
   );
 }
 

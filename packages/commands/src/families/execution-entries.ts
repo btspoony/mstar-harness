@@ -2,10 +2,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { findingsCleanupGate } from "@mstar-harness/engine/collaboration";
-import { planQualityBar } from "@mstar-harness/engine/lint";
 import { WORKFLOW_DELIVERY_KINDS, extractFrontmatterAndBody, parseDocumentFrontmatterEntries, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import type { WorkflowSnapshot } from "@mstar-harness/engine/kernel";
-import { decodeExecutionSessionRef, derivePlanRegistration, readExecutionAuthority, readExecutionCleanupState, readExecutionPlanAdmission, readExecutionState, readLatestTransitionReceipt, readOperationReceipt } from "@mstar-harness/engine/workflow";
+import { assertPlanAdmission, decodeExecutionSessionRef, derivePlanRegistration, readExecutionAuthority, readExecutionCleanupState, readExecutionPlanAdmission, readExecutionState, readLatestTransitionReceipt, readOperationReceipt } from "@mstar-harness/engine/workflow";
 import { commandEnvelopeSchema, refusalEnvelope } from "../envelope.js";
 import { executeWorkflowNoteCoverage } from "./execution-ledgers.js";
 import { executeSessionRecover } from "./session.js";
@@ -378,14 +377,19 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
           return refused(id, "plan.run-target-conflict", `plan ${planId} is already executed by workflow ${holder}, which is not the id this plan derives`, "Continue the workflow that already owns this plan with mstar plan status; registering a second workflow for one plan target is refused.", { plan_id: planId, workflow_id: holder });
         }
         const workflowId = planId;
-        // A NEW registration proves the plan quality bar first; a registration
-        // replay must not depend on the document's current bytes.
-        // see packages/engine/src/domains/lint/lint.ts
+        // A NEW registration proves the shared plan admission first: one result
+        // composing the schema, the quality bar and the Goal Contract, so this
+        // route and an iteration row admit and refuse the same documents. A
+        // registration replay must not depend on the document's current bytes.
+        // see packages/engine/src/domains/workflow/execution-registration-request.ts
         const replayExpected = existing.some((workflow) => workflow.state.id === planId);
         if (!replayExpected) {
-          const quality = planQualityBar(readFileSync(registration.plan.file, "utf8"));
-          if (!quality.ok) {
-            return refused(id, "plan.run-quality", "the selected plan document fails the plan quality bar", "Correct the reported plan violations, then retry mstar plan run --plan-file <absolute-plan.md>.", { violations: quality.violations });
+          try {
+            assertPlanAdmission(readFileSync(registration.plan.file, "utf8"), `plan ${planId}`);
+          } catch (error) {
+            const details = error !== null && typeof error === "object" && "details" in error ? error.details : undefined;
+            const violations = details !== null && typeof details === "object" && "violations" in details ? details.violations : [];
+            return refused(id, "plan.run-quality", "the selected plan document fails the plan quality bar", "Correct the reported plan violations, then retry mstar plan run --plan-file <absolute-plan.md>.", { violations });
           }
         }
         // The registration's replay identity is the INTENT: a caller-supplied
