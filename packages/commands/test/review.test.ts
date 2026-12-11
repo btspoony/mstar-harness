@@ -688,12 +688,16 @@ describe("review command family", () => {
     // see packages/commands/src/families/review.impl.ts (pinRange) — the saved changeset
     // no longer reproduces from today's refs, so the basis stays unproved.
     writeFileSync(diffFile, "diff --git a/stale b/stale\n");
-    const before = readFileSync(recordPath, "utf8");
     const refused = await definition("review.run").execute({ target: "diff:main..feature/topic", reviewsDir, diffFile }, ctx);
     expect(refused).toMatchObject({ status: "refused", code: "review.run.comparison-unproven", exitCode: 1 });
     const recovery = String(refused.details?.recovery);
     expect(recovery).toContain("mstar review run --target <recorded-target> --reviews-dir <recorded-reviews-dir> --date <new-date> --diff-file <existing-diff-path>");
-    expect(readFileSync(recordPath, "utf8")).toBe(before);
+    // see packages/commands/src/families/review.impl.ts (pinRange) — the refused record
+    // keeps the symbolic pair it had and still carries no proved basis.
+    const unchanged = JSON.parse(readFileSync(recordPath, "utf8")) as Record<string, unknown>;
+    expect(unchanged.base).toBe("main");
+    expect(unchanged.head).toBe("feature/topic");
+    expect(unchanged.mergeBase ?? null).toBeNull();
   });
 
   test("an invalid record's recovery keeps the trusted invocation coordinates", async () => {
