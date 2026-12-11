@@ -63,7 +63,7 @@ Cruft is not length. A shorter prompt that causes repeated lookups, lost context
 
 ## 5. Report and proposed changes
 
-Use the normal finding shape and `mstar audit scaffold`; map these findings to the existing `docs` or `dx` category. Put **Pattern**, **Tuned for**, **Assumption** (harness), **Action**, and **Proposed change** in labelled lines inside `fixSketch` — for example, `Pattern:`, `Tuned for:`, `Assumption:`, `Action:`, and `Proposed change:`. Those labels are report text, not JSON keys: the scaffold accepts only the fields in `finding-format.md`, and an unknown key would be silently dropped. The `description` carries the impact and evidence rationale; `proposedDiff` carries the optional unified diff in the finding detail.
+Use the normal finding shape and `mstar audit report`; map these findings to the existing `docs` or `dx` category. Put **Pattern**, **Tuned for**, **Assumption** (harness), **Action**, and **Proposed change** in labelled lines inside `fixSketch` — for example, `Pattern:`, `Tuned for:`, `Assumption:`, `Action:`, and `Proposed change:`. Those labels are report text, not JSON keys: the scaffold accepts only the fields in `finding-format.md`, and an unknown key would be silently dropped. The `description` carries the impact and evidence rationale; `proposedDiff` carries the optional unified diff in the finding detail.
 
 The report adds:
 

@@ -9,11 +9,13 @@ export type Verb = (typeof verbs)[number];
 export type Input = {
   findings?: string; dir?: string; level?: string; round?: string; reviewsDir?: string; sha?: string; date?: string; repo?: string;
   path?: string;
+  harness?: string;
 };
 const inputSchema = z.object({
   findings: z.string().optional(), dir: z.string().optional(), level: z.string().optional(), round: z.string().optional(), reviewsDir: z.string().optional(),
   sha: z.string().optional(), date: z.string().optional(), repo: z.string().optional(),
   path: z.string().optional(),
+  harness: z.string().min(1).optional(),
 });
 const contracts: Record<Verb, { args: { key: string; required: boolean; variadic: boolean }[]; options: { key: string; flags: string; required: boolean; help?: string; defaultValue?: unknown; context?: "sessionId" }[]; effects: readonly CommandEffect[]; description: string }> = {
   scaffold: { args: [{ key: "findings", required: true, variadic: false }], options: [
@@ -38,27 +40,35 @@ export function idFor(verb: Verb): string { return `audit.${verb}`; }
 export function makeAuditDefinition(
   verb: Verb,
   execute: (verb: Verb, input: Input, context: InvocationContext) => Promise<CommandEnvelope>,
+  published?: { id: string; path: string[]; withHarness?: boolean },
 ): CommandDefinition<Input, unknown> {
   const contract = contracts[verb];
-  const id = idFor(verb);
-  const fields = [...contract.args.map(({ key }) => key), ...contract.options.filter(({ context }) => context === undefined).map(({ key }) => key)];
+  const id = published?.id ?? idFor(verb);
+  const options = published?.withHarness === true
+    ? [
+        ...contract.options.map((option) => option.key === "dir" ? { ...option, help: "Whole run-dir override; exclusive with --level, --round and --reviews-dir." } : option),
+        { key: "harness", flags: "--harness <path>", required: false, help: "Absolute harness root; defaults to the invocation workspace." },
+      ]
+    : contract.options;
+  const fields = [...contract.args.map(({ key }) => key), ...options.filter(({ context }) => context === undefined).map(({ key }) => key)];
   const input = inputSchema.pick(Object.fromEntries(fields.map((field) => [field, true])) as never);
   const routes = ["cli", "mcp"] as const;
   const requirements = routes.flatMap((route) => {
     if (verb === "scaffold") return [
       { name: "findings", ownership: "caller" as const, route, required: true, constraint: "JSON array or object with findings array; each finding needs title, description, priority, effort, risk and category; confidence defaults to MED and evidence to []" },
       { name: "date", ownership: "derivable" as const, route, required: false, constraint: "defaults to the local calendar date" },
-      { name: "level", ownership: "derivable" as const, route, required: false, constraint: "one of quick | standard | deep; defaults to standard" },
-      { name: "round", ownership: "derivable" as const, route, required: false, constraint: "integer >= 1; omitted, one more than the highest round already present for the date and level" },
-      { name: "reviewsDir", ownership: "derivable" as const, route, required: false, constraint: "defaults to {REVIEW_DIR} under the harness dir" },
-      { name: "dir", ownership: "derivable" as const, route, required: false, constraint: "whole run-dir override; --level, --round and --reviews-dir are then ignored" },
+      { name: "level", ownership: "derivable" as const, route, required: false, ...(published?.withHarness === true ? { alternatives: { cardinality: "at-most-one" as const, members: [{ name: "dir" }, { name: "level" }] } } : {}), constraint: "one of quick | standard | deep; defaults to standard" },
+      { name: "round", ownership: "derivable" as const, route, required: false, ...(published?.withHarness === true ? { alternatives: { cardinality: "at-most-one" as const, members: [{ name: "dir" }, { name: "round" }] } } : {}), constraint: "integer >= 1; omitted, one more than the highest round already present for the date and level" },
+      { name: "reviewsDir", ownership: "derivable" as const, route, required: false, ...(published?.withHarness === true ? { alternatives: { cardinality: "at-most-one" as const, members: [{ name: "dir" }, { name: "reviewsDir" }] } } : {}), constraint: "defaults to {REVIEW_DIR} under the harness dir" },
+      { name: "dir", ownership: "derivable" as const, route, required: false, constraint: "whole run-dir override; the report action refuses --level, --round and --reviews-dir with it" },
       { name: "sha", ownership: "derivable" as const, route, required: false, constraint: "defaults to current Git HEAD short SHA or unknown if unavailable" },
+      ...(published?.withHarness === true ? [{ name: "harness", ownership: "caller" as const, route, required: false, constraint: "absolute harness root; required by an unpinned MCP connection and defaults to the invocation workspace on the CLI" }] : []),
     ];
     return [{ name: "path", ownership: "derivable" as const, route, required: false, constraint: "defaults to current working directory" }];
   });
   return {
     id,
-    cli: { path: ["audit", verb], aliases: [], arguments: contract.args, options: contract.options },
+    cli: { path: published?.path ?? ["audit", verb], aliases: [], arguments: contract.args, options },
     input, output: commandEnvelopeSchema, effects: contract.effects, description: contract.description,
     requirements,
     async execute(raw, context) {
@@ -74,10 +84,56 @@ export function makeAuditDefinition(
   };
 }
 
-export function getAuditCommandDefinitions(): readonly CommandDefinition[] {
-  return verbs.map((verb) => makeAuditDefinition(verb, executeAudit));
+const scanInputSchema = z.object({
+  kind: z.enum(["secret-scan", "supply-chain"]),
+  path: z.string().optional(),
+}).strict();
+type ScanInput = z.infer<typeof scanInputSchema>;
+
+function makeScanDefinition(): CommandDefinition<ScanInput, unknown> {
+  const id = "audit.scan";
+  const input = scanInputSchema;
+  return {
+    id,
+    cli: {
+      path: ["audit", "scan"], aliases: [],
+      arguments: [
+        { key: "kind", required: true, variadic: false, choices: ["secret-scan", "supply-chain"] },
+        { key: "path", required: false, variadic: false },
+      ],
+      options: [],
+    },
+    input, output: commandEnvelopeSchema, effects: ["read", "validate", "process"],
+    description: "Scan a repository under one explicit kind: secret-scan checks tracked files for credentials; supply-chain runs the dependency and policy checks. The kind is required; path defaults to the current directory.",
+    requirements: (["cli", "mcp"] as const).flatMap((route) => [
+      { name: "kind", ownership: "caller" as const, route, required: true, constraint: "secret-scan | supply-chain" },
+      { name: "path", ownership: "derivable" as const, route, required: false, constraint: "defaults to current working directory" },
+    ]),
+    async execute(raw, context) {
+      const parsed = input.safeParse(raw);
+      return parsed.success
+        ? executeAudit(parsed.data.kind, { path: parsed.data.path }, context, id)
+        : refusalEnvelope({
+            command: id, status: "usage", code: "command.invalid-input", exitCode: 2,
+            message: "Invalid input.",
+            diagnostics: decodeInputDiagnostics(parsed.error, raw),
+          });
+    },
+  };
 }
 
-function executeAudit(verb: Verb, input: Input, context: InvocationContext): Promise<CommandEnvelope> {
-  return import("./audit.impl.js").then((module) => module.executeAudit(verb, input, context));
+export function getAuditCommandDefinitions(): readonly CommandDefinition[] {
+  return [
+    ...verbs.map((verb) => makeAuditDefinition(verb, executeAudit)),
+    makeAuditDefinition("scaffold", (verb, input, context) => executeAudit(verb, input, context, "audit.report"), {
+      id: "audit.report",
+      path: ["audit", "report"],
+      withHarness: true,
+    }),
+    makeScanDefinition(),
+  ];
+}
+
+function executeAudit(verb: Verb, input: Input, context: InvocationContext, commandId?: string): Promise<CommandEnvelope> {
+  return import("./audit.impl.js").then((module) => module.executeAudit(verb, input, context, commandId));
 }

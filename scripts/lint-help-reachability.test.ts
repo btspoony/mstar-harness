@@ -258,6 +258,98 @@ describe("help reachability lint", () => {
     `;
     expect(scanRecoveryText(source, "packages/engine/src/fixture.ts", grammar).map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
   });
+  test("expands a declared closed-value interpolation and checks every value", () => {
+    const localGrammar = {
+      ...grammar,
+      verbs: new Set([...grammar.verbs, "worktree verify", "worktree check"]),
+      flagsByVerb: new Map([...grammar.flagsByVerb, ["worktree verify", new Set(["--plan"])], ["worktree check", new Set(["--plan"])]]),
+      optionsByVerb: new Map([...grammar.optionsByVerb, ["worktree verify", [{ flags: ["--plan"], required: false, takesValue: true }]], ["worktree check", [{ flags: ["--plan"], required: false, takesValue: true }]]]),
+    };
+    const source = `const verbUsage = flag ? "worktree verify" : "worktree check";
+      refusalEnvelope({ command: "x", status: "refused", code: "NO_STATE", exitCode: 1, message: "Blocked", recovery: \`Rerun mstar \${verbUsage} --plan <plan-id>.\` });`;
+    expect(scanRecoveryText(source, "packages/commands/src/fixture.ts", localGrammar)).toEqual([]);
+    const broken = source.replace("--plan", "--bogus");
+    expect(scanRecoveryText(broken, "packages/commands/src/fixture.ts", localGrammar).map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
+  });
+
+  test("fails closed for a mutable interpolation binding", () => {
+    const localGrammar = {
+      ...grammar,
+      verbs: new Set([...grammar.verbs, "worktree verify", "worktree check"]),
+      flagsByVerb: new Map([...grammar.flagsByVerb, ["worktree verify", new Set(["--plan"])], ["worktree check", new Set(["--plan"])]]),
+      optionsByVerb: new Map([...grammar.optionsByVerb, ["worktree verify", [{ flags: ["--plan"], required: false, takesValue: true }]], ["worktree check", [{ flags: ["--plan"], required: false, takesValue: true }]]]),
+    };
+    const source = `let cmd = "worktree check";
+      cmd = "worktree bogus";
+      refusalEnvelope({ command: "x", status: "refused", code: "NO_STATE", exitCode: 1, message: "Blocked", recovery: \`Rerun mstar \${cmd} --plan <plan-id>.\` });`;
+    const findings = scanRecoveryText(source, "packages/commands/src/fixture.ts", localGrammar);
+    expect(findings.map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
+    expect(findings[0]?.reason).toContain("unresolved runtime substitution");
+  });
+
+  test("bounds an oversized interpolation expansion", () => {
+    const source = `const verbUsage = flag ? "worktree verify" : "worktree check";
+      refusalEnvelope({ command: "x", status: "refused", code: "NO_STATE", exitCode: 1, message: "Blocked", recovery: \`\${verbUsage}\${verbUsage}\${verbUsage}\${verbUsage}\${verbUsage}\${verbUsage}\` });`;
+    expect(scanRecoveryText(source, "packages/commands/src/fixture.ts", grammar).map(({ classification }) => classification)).toContain("capability-unreachable");
+  });
+
+  test("fails closed for a parameter-shadowed named interpolation", () => {
+    const source = `const verbUsage = flag ? "worktree verify" : "worktree check";
+      function scoped(verbUsage: string) {
+        refusalEnvelope({ command: "x", status: "refused", code: "NO_STATE", exitCode: 1, message: "Blocked", recovery: \`mstar \${verbUsage} --plan <plan-id>.\` });
+      }`;
+    const findings = scanRecoveryText(source, "packages/commands/src/fixture.ts", grammar);
+    expect(findings.map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
+    expect(findings[0]?.reason).toContain("unresolved runtime substitution");
+  });
+
+  test("fails closed on a self-referential named interpolation", () => {
+    const source = `const verbUsage = flag ? verbUsage : "worktree check";
+      refusalEnvelope({ command: "x", status: "refused", code: "NO_STATE", exitCode: 1, message: "Blocked", recovery: \`mstar \${verbUsage} --plan <plan-id>.\` });`;
+    const findings = scanRecoveryText(source, "packages/commands/src/fixture.ts", grammar);
+    expect(findings.map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
+  });
+
+  test("fails closed for a bare mutable recovery", () => {
+    const source = `
+      let cmd = "mstar worktree verify";
+      refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked", recovery: cmd });
+    `;
+    expect(scanRecoveryText(source, "packages/commands/src/fixture.ts", grammar).map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
+  });
+
+  test("fails closed when a wrapper receives a mutable recovery argument", () => {
+    const source = `
+      let cmd = "mstar worktree check --bogus";
+      function refuse(recovery: string) {
+        return refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked", recovery });
+      }
+      refuse(cmd);
+    `;
+    expect(scanRecoveryText(source, "packages/commands/src/fixture.ts", grammar).map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
+  });
+
+  test("fails closed when a parameter shadows a bare recovery binding", () => {
+    const source = `
+      const cmd = "mstar worktree check";
+      function scoped({ cmd }: { cmd: string }) {
+        return refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked", recovery: cmd });
+      }
+    `;
+    expect(scanRecoveryText(source, "packages/commands/src/fixture.ts", grammar).map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
+  });
+
+  test("fails closed when a destructured parameter shadows a declared value", () => {
+    const source = `
+      const verbUsage = flag ? "worktree verify" : "worktree check";
+      function scoped({ verbUsage }: { verbUsage: string }) {
+        return refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked",
+          recovery: \`Rerun mstar \${verbUsage} --plan <plan-id>.\` });
+      }
+    `;
+    expect(scanRecoveryText(source, "packages/commands/src/fixture.ts", grammar).map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
+  });
+
   test("rejects runtime substitutions in otherwise-supported recovery templates", () => {
     const source = 'refusalEnvelope({ code: "NO_STATE", message: "Blocked", recovery: `Run mstar workflow --resume ${flag}` });';
     const findings = scanRecoveryText(source, "packages/engine/src/fixture.ts", grammar);
@@ -285,6 +377,187 @@ describe("help reachability lint", () => {
     expect(invalid.map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
     expect(invalid[0]?.reason).toContain("positional value is not in declared choices");
     expect(scanRecoveryText(envelope("Run mstar persist get review --key k"), "packages/engine/src/fixture.ts", surface)).toEqual([]);
+  });
+
+  test("prefers a relay parameter over an enclosing const binding", () => {
+    const source = `
+      const cmd = "Run mstar nonexistent";
+      function relay(cmd: string) {
+        return refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked", recovery: \`Run mstar \${cmd}\` });
+      }
+      relay("workflow");
+    `;
+    expect(scanRecoveryText(source, "packages/engine/src/fixture.ts", grammar)).toEqual([]);
+    const nested = `
+      function factory() {
+        const cmd = "Run mstar nonexistent";
+        function relay(cmd: string) {
+          return refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked", recovery: \`Run mstar \${cmd}\` });
+        }
+        relay("workflow");
+      }
+    `;
+    expect(scanRecoveryText(nested, "packages/engine/src/fixture.ts", grammar).map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
+    expect(scanRecoveryText(nested, "packages/engine/src/fixture.ts", grammar)[0]?.reason).toContain("unresolved runtime substitution");
+  });
+
+  test("resolves a nearer verbUsage const declared beside the parameter", () => {
+    const source = `
+      function scoped(verbUsage: string) {
+        {
+          const verbUsage = "workflow";
+          return refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked", recovery: \`Rerun mstar \${verbUsage} --resume\` });
+        }
+      }
+    `;
+    expect(scanRecoveryText(source, "packages/engine/src/fixture.ts", grammar)).toEqual([]);
+  });
+
+  test("prefers a nearer block const captured by a parameterless relay", () => {
+    const source = `
+      function outer(cmd: string) {
+        {
+          const cmd = "workflow";
+          function relay() {
+            return refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked", recovery: \`Run mstar \${cmd}\` });
+          }
+          relay();
+        }
+      }
+    `;
+    expect(scanRecoveryText(source, "packages/engine/src/fixture.ts", grammar)).toEqual([]);
+  });
+
+  test("defers an exported const-arrow wrapper's parameter", () => {
+    const source = `
+      export const refuse = (verb: string) => refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked", recovery: \`Run mstar \${verb}\` });
+    `;
+    expect(scanRecoveryText(source, "packages/engine/src/fixture.ts", grammar)).toEqual([]);
+  });
+
+  test("reports a literal wrapper violation once despite its call site", () => {
+    const source = `
+      function refuse() {
+        return refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked", recovery: "Run mstar nonexistent" });
+      }
+      refuse();
+    `;
+    expect(scanRecoveryText(source, "packages/engine/src/fixture.ts", grammar).map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
+  });
+
+  test("resolves a nested const shadow of the wrapper parameter", () => {
+    const source = `
+      export function refuse(verb: string) {
+        {
+          const verb = "workflow";
+          return refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked", recovery: \`Run mstar \${verb}\` });
+        }
+      }
+    `;
+    expect(scanRecoveryText(source, "packages/engine/src/fixture.ts", grammar)).toEqual([]);
+  });
+
+  test("fails closed when a declared-then-assigned local shadows the wrapper parameter", () => {
+    const source = `
+      export function refused(verb: string) {
+        let verb: string;
+        verb = "workflow";
+        return refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked", recovery: \`Run mstar \${verb} --resume\` });
+      }
+    `;
+    expect(scanRecoveryText(source, "packages/engine/src/fixture.ts", grammar).map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
+  });
+
+  test("fails closed when a nested block shadows the deferred wrapper parameter", () => {
+    const source = `
+      export function refused(verb: string) {
+        {
+          let verb = "workflow";
+          return refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked", recovery: \`Run mstar \${verb} --resume\` });
+        }
+      }
+    `;
+    expect(scanRecoveryText(source, "packages/engine/src/fixture.ts", grammar).map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
+  });
+
+  test("fails closed for a mutable alias of a deferred parameter", () => {
+    const source = `
+      export function refused(verb: string) {
+        let cmd = \`Run mstar \${verb} --resume\`;
+        return refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked", recovery: cmd });
+      }
+    `;
+    expect(scanRecoveryText(source, "packages/engine/src/fixture.ts", grammar).map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
+  });
+
+  test("follows an angle-bracket assertion alias to its deferred parameter", () => {
+    const source = `
+      export function refused(verb: string) {
+        const cmd = <string>\`Run mstar \${verb} --resume\`;
+        return refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked", recovery: cmd });
+      }
+    `;
+    expect(scanRecoveryText(source, "packages/engine/src/fixture.ts", grammar)).toEqual([]);
+  });
+
+  test("defers a parameter-derived recovery alias like its inline template", () => {
+    const aliased = `
+      export function refused(verb: string) {
+        const cmd = \`Run mstar \${verb} --resume\`;
+        return refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked", recovery: cmd });
+      }
+    `;
+    expect(scanRecoveryText(aliased, "packages/engine/src/fixture.ts", grammar)).toEqual([]);
+    const inline = `
+      export function refused(verb: string) {
+        return refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked", recovery: \`Run mstar \${verb} --resume\` });
+      }
+    `;
+    expect(scanRecoveryText(inline, "packages/engine/src/fixture.ts", grammar)).toEqual([]);
+    const literalAlias = `
+      export function refused(verb: string) {
+        const cmd = "Run mstar nonexistent";
+        return refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked", recovery: cmd });
+      }
+    `;
+    expect(scanRecoveryText(literalAlias, "packages/engine/src/fixture.ts", grammar).map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
+  });
+
+  test("checks an exported wrapper's literal recovery", () => {
+    const invalid = `
+      export function refused() {
+        return refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked", recovery: "Run mstar nonexistent" });
+      }
+    `;
+    expect(scanRecoveryText(invalid, "packages/engine/src/fixture.ts", grammar).map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
+    const valid = `
+      export function refused() {
+        return refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked", recovery: "Run mstar workflow --resume" });
+      }
+    `;
+    expect(scanRecoveryText(valid, "packages/engine/src/fixture.ts", grammar)).toEqual([]);
+  });
+
+  test("counts a qualified same-file wrapper call as its call site", () => {
+    const source = `
+      const recovery = "Run mstar workflow --resume";
+      function refused(recovery: string) {
+        return refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked", recovery });
+      }
+      const api = { refused };
+      api.refused("Run mstar nonexistent");
+    `;
+    expect(scanRecoveryText(source, "packages/engine/src/fixture.ts", grammar).map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
+  });
+
+  test("leaves an exported wrapper without same-file calls to its callers", () => {
+    const source = `
+      const recovery = "Run mstar workflow --resume";
+      export function refused(recovery: string) {
+        return refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked", recovery });
+      }
+    `;
+    expect(scanRecoveryText(source, "packages/engine/src/fixture.ts", grammar)).toEqual([]);
   });
 
   test("uses wrapper call-site arguments instead of shadowed outer recovery declarations", () => {

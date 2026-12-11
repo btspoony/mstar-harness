@@ -62,6 +62,7 @@ const COMMAND_OWNING_SKILL: Readonly<Record<string, string>> = {
   "status.findings-cleanup": "mstar-artifacts",
   "status.workflow-close": "mstar-iteration",
   "worktree.check": "mstar-branch-worktree",
+  "worktree.verify": "mstar-branch-worktree",
   "session.run": "mstar-iteration",
   "session.recover": "mstar-iteration",
   "worktree.qc-alignment": "mstar-branch-worktree",

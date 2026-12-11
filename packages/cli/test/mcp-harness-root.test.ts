@@ -328,6 +328,8 @@ describe("MCP harness root", () => {
       // why: The refusal echoes the authority it actually read, which is the
       // outside-cwd harness the call named.
       expect(envelope).toMatchObject({ status: "refused", code: "worktree.l1.workflow-not-found" });
+      expect(envelope.message).toContain("keeping your original --harness <path> and any --main-branch override");
+      expect(envelope.message).toContain("mstar worktree check");
       expect((envelope.details as { authorityGraph?: string } | undefined)?.authorityGraph).toBe(fixture.harness);
 
       // why: A call that names no root is refused with the named cause instead of
@@ -642,6 +644,32 @@ describe("MCP harness root", () => {
     }
   });
 
+  test("audit.report runs through the production stdio resolver with a named harness", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "mcp-audit-report-"));
+    roots.push(root);
+    const checkout = gitMainWorktree(root, "repo");
+    const harness = path.join(checkout, ".mstar");
+    await initializeHarness(harness);
+    const findings = path.join(root, "findings.json");
+    writeFileSync(findings, JSON.stringify([{ title: "T", priority: "P2", effort: "S", risk: "LOW", category: "tech-debt", description: "D" }]));
+    const outDir = path.join(root, "report-run");
+    const definition = getCommandDefinitions().find((entry) => entry.id === "audit.report");
+    if (definition === undefined) throw new Error("missing command: audit.report");
+    const server = createMcpServer(createContextResolver(), [definition]);
+    const client = new Client({ name: "audit-report-client", version: "1.0.0" });
+    const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
+    try {
+      await server.connect(serverEnd);
+      await client.connect(clientEnd);
+      const envelope = await toolEnvelope(client, "mstar_audit", withAction("audit.report", { harness, findings, dir: outDir }));
+      expect(envelope).toMatchObject({ status: "ok", command: "audit.report" });
+      expect(existsSync(path.join(outDir, "README.md"))).toBe(true);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
   test("the retired `mstar mcp --harness` flag is refused by name as an unknown option", async () => {
     const program = new Command();
     program.name("mstar").exitOverride();
@@ -866,9 +894,10 @@ async function relativeRootWorkspace(): Promise<{ base: string; harness: string;
  */
 const CONTROL_ROOT_CLASS: Readonly<Record<string, "root" | "none">> = {
   "audit.scaffold": "root", "audit.secret-scan": "none", "audit.supply-chain": "none",
+  "audit.report": "root", "audit.scan": "none",
   "compound.validate": "root", "dashboard": "root",
   "design-md.validate": "none", "dispatch.validate": "none", "doctor": "none",
-  "harness.scaffold": "none", "host.detect": "none", "host.skill-root": "none",
+  "harness.scaffold": "none", "harness.init": "none", "harness.paths": "none", "host.detect": "none", "host.skill-root": "none",
   "issue.add": "root", "issue.batch": "root", "issue.close": "root", "issue.duplicate": "root",
   "issue.export": "root", "issue.link": "root", "issue.list": "root",
   "issue.move": "root",
@@ -918,7 +947,7 @@ const CONTROL_ROOT_CLASS: Readonly<Record<string, "root" | "none">> = {
   "workflow.execution-policy": "root", "workflow.delivery-worktree": "root", "workflow.lifecycle": "root",
   "workflow.phase": "root", "workflow.register": "root", "workflow.reopen": "root", "workflow.discard": "root",
   "workflow.status": "root", "workflow.resume": "root", "workflow.close": "root", "workflow.cleanup": "root", "worktree.check": "root",
-  "worktree.cleanup": "root", "worktree.qc-alignment": "none", "worktree.register": "root",
+  "worktree.verify": "root", "worktree.cleanup": "root", "worktree.qc-alignment": "none", "worktree.register": "root",
 };
 
 /**
@@ -945,10 +974,13 @@ const CONTROL_ROOT_CLASS: Readonly<Record<string, "root" | "none">> = {
 const LAUNCH_CWD_DEFAULT: Readonly<Record<string, null | { readonly args: Record<string, unknown>; readonly subject: string }>> = {
   "audit.secret-scan": { args: {}, subject: "the repository to scan" },
   "audit.supply-chain": { args: {}, subject: "the repository to check" },
+  "audit.scan": { args: { kind: "secret-scan" }, subject: "the repository to scan" },
   "design-md.validate": { args: { dir: "design" }, subject: "the design directory" },
   "dispatch.validate": { args: { assignmentFile: "assignment.md" }, subject: "the assignment file" },
   "doctor": { args: { target: "omp" }, subject: "the project root this diagnosis reads" },
   "harness.scaffold": { args: {}, subject: "the scaffold root" },
+  "harness.init": { args: {}, subject: "the scaffold root" },
+  "harness.paths": { args: {}, subject: "the start directory" },
   "host.detect": null,
   "host.skill-root": null,
   "iteration.push-cadence": null,

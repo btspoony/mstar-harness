@@ -619,7 +619,12 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
                 }
                 if (input.sessionRef !== undefined) {
                   const authority = await readExecutionState({ harnessDir: preRoot });
-                  const ref = decodeExecutionSessionRef(input.sessionRef);
+                  let ref: ReturnType<typeof decodeExecutionSessionRef>;
+                  try {
+                    ref = decodeExecutionSessionRef(input.sessionRef);
+                  } catch (error) {
+                    return usage(id, `--session-ref is not a canonical session reference: ${error instanceof Error ? error.message : String(error)}`);
+                  }
                   if (ref.workflowId !== replay.workflowId || ref.storeId !== authority.storeId || ref.epoch !== authority.epoch
                     || ref.sessionId !== context.sessionId || !authorizedActor(ref.sessionId)) {
                     return usage(id, "sessionRef does not address this store/epoch and the recorded completing or adopted session of the terminal completion");

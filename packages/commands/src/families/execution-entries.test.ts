@@ -453,6 +453,8 @@ describe("terminal receipts are read through the terminal-aware contract", () =>
     const replay = await executeCommand("plan.done", { plan: PLAN, file: evidence, harness: world.harness }, { ...context(), cwd: world.base });
     const replayData = okData(replay);
     expect(replayData).toMatchObject({ workflowId: PLAN, replayed: false, historicalRead: true, terminal: true });
+    const malformed = await executeCommand("plan.done", { plan: PLAN, file: evidence, sessionRef: "not-a-session-ref", harness: world.harness }, { ...context(), cwd: world.base });
+    expect(malformed).toMatchObject({ status: "usage" });
     const authorized = await executeCommand("plan.done", { plan: PLAN, file: evidence, operation: "done-report", harness: world.harness }, { ...context(), cwd: world.base });
     expect(okData(authorized)).toMatchObject({ replayed: true, historicalRead: false });
     expect(replayData.completion).toMatchObject({ delivery: { complete: true, terminal: true, recorded: true } });

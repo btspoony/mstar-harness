@@ -7,7 +7,7 @@ description: "Use when a `remote` (provider-authoritative) checkout must verify 
 
 ## Load Order
 
-Read `mstar-harness-core` first. `remote` provider steps require `mstar path resolve`, live Linear MCP tools and `references/host-lane.md`; batch export uses `local`/`mirror` + `references/batch-migration.md`.
+Read `mstar-harness-core` first. `remote` provider steps require `mstar harness paths`, live Linear MCP tools and `references/host-lane.md`; batch export uses `local`/`mirror` + `references/batch-migration.md`.
 
 ## Workflow
 

@@ -1479,16 +1479,25 @@
       "audit.scaffold": {
         "excluded": "spawns processes or needs a report corpus; explicit unverified route"
       },
+      "audit.report": {
+        "excluded": "spawns processes or needs a report corpus; explicit unverified route"
+      },
       "audit.secret-scan": {
         "excluded": "spawns processes or needs a report corpus; explicit unverified route"
       },
       "audit.supply-chain": {
         "excluded": "spawns processes or needs a report corpus; explicit unverified route"
       },
+      "audit.scan": {
+        "excluded": "spawns processes or needs a report corpus; explicit unverified route"
+      },
       "dispatch.validate": {
         "excluded": "spawns processes or needs a report corpus; explicit unverified route"
       },
       "worktree.check": {
+        "excluded": "spawns processes or needs a report corpus; explicit unverified route"
+      },
+      "worktree.verify": {
         "excluded": "spawns processes or needs a report corpus; explicit unverified route"
       },
       "worktree.qc-alignment": {
@@ -1560,6 +1569,9 @@
       "harness.scaffold": {
         "excluded": "host-environment dependent or destructive corpus route; explicit unverified route"
       },
+      "harness.init": {
+        "excluded": "host-environment dependent or destructive corpus route; explicit unverified route"
+      },
       "doctor": {
         "excluded": "host-environment dependent or destructive corpus route; explicit unverified route"
       },
@@ -1567,6 +1579,9 @@
         "excluded": "host-environment dependent or destructive corpus route; explicit unverified route"
       },
       "path.resolve": {
+        "excluded": "host-environment dependent or destructive corpus route; explicit unverified route"
+      },
+      "harness.paths": {
         "excluded": "host-environment dependent or destructive corpus route; explicit unverified route"
       },
       "host.detect": {

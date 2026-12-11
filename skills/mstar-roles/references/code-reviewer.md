@@ -72,7 +72,7 @@ Mode B (audit) does not use this vocabulary either — it reports with the audit
 
 ### Output (Mode B)
 
-Follow `mstar-audit` output format — one review report `README.md` for the run (findings table, direction, needs-verification and hardening notes), stamped with the audit base commit and written by `mstar audit scaffold` under `{REVIEW_DIR}/<date>-codebase-<level>-<round>/` — per `mstar-audit/references/codebase-audit.md` § Output format.
+Follow `mstar-audit` output format — one review report `README.md` for the run (findings table, direction, needs-verification and hardening notes), stamped with the audit base commit and written by `mstar audit report` under `{REVIEW_DIR}/<date>-codebase-<level>-<round>/` — per `mstar-audit/references/codebase-audit.md` § Output format.
 
 ### Mode B identity boundary (role-owned, reachable under `none`)
 
