@@ -96,9 +96,11 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
   interface Scope { parent?: Scope; kind: "source" | "function" | "block"; declarations: Map<string, ts.VariableDeclaration>; }
   const scopeByNode = new WeakMap<ts.Node, Scope>();
   const sourceScope: Scope = { kind: "source", declarations: new Map() };
+  const functionByScope = new Map<Scope, ts.SignatureDeclaration>();
   const buildScopes = (node: ts.Node, inherited: Scope): void => {
     const kind = ts.isFunctionLike(node) ? "function" : ts.isBlock(node) ? "block" : undefined;
     const scope: Scope = kind ? { parent: inherited, kind, declarations: new Map() } : inherited;
+    if (kind === "function") functionByScope.set(scope, node as ts.SignatureDeclaration);
     scopeByNode.set(node, scope);
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
       let target = scope;
@@ -138,21 +140,24 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
   const bindingNames = (name: ts.BindingName): string[] => ts.isIdentifier(name)
     ? [name.text]
     : name.elements.flatMap((element) => ts.isOmittedExpression(element) ? [] : bindingNames(element.name));
+  type NearestBinding = { kind: "parameter"; parameter: ts.ParameterDeclaration } | { kind: "variable"; declaration: ts.VariableDeclaration };
+  const nearestBinding = (node: ts.Node, name: string): NearestBinding | undefined => {
+    for (let scope = scopeByNode.get(node); scope; scope = scope.parent) {
+      const declaration = scope.declarations.get(name);
+      if (declaration !== undefined) return { kind: "variable", declaration };
+      if (scope.kind === "function") {
+        const parameter = functionByScope.get(scope)?.parameters.find((candidate) => bindingNames(candidate.name).includes(name));
+        if (parameter !== undefined) return { kind: "parameter", parameter };
+      }
+    }
+    return undefined;
+  };
   const hasParameterShadow = (node: ts.Node, name: string): boolean => {
     for (let current: ts.Node | undefined = node.parent; current; current = current.parent) {
       if (ts.isFunctionLike(current) && current.parameters.some((parameter) => bindingNames(parameter.name).includes(name))) return true;
     }
     return false;
   };
-  const nearestFunction = (node: ts.Node): ts.Node | undefined => {
-    for (let current: ts.Node | undefined = node.parent; current; current = current.parent) {
-      if (ts.isFunctionLike(current)) return current;
-    }
-    return undefined;
-  };
-  const parameterShadowsLocal = (node: ts.Node, declaration: ts.VariableDeclaration): boolean => ts.isIdentifier(declaration.name)
-    && hasParameterShadow(node, declaration.name.text)
-    && nearestFunction(declaration) !== nearestFunction(node);
   const hasOuterBinding = (node: ts.Expression, name: string): boolean => {
     const scope = scopeByNode.get(node);
     return (resolveLocalDeclaration(scope, name) ?? resolveDeclaration(scope, name)) !== undefined;
@@ -200,18 +205,15 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
       return texts;
     }
     if (ts.isIdentifier(node)) {
-      const currentScope = scope ?? scopeByNode.get(node);
-      const local = resolveLocalDeclaration(currentScope, node.text);
-      if (local?.initializer && !parameterShadowsLocal(node, local) && (local.parent.flags & ts.NodeFlags.Const) !== 0 && !seenDeclarations.has(local)) {
-        return values(local.initializer, scopeByNode.get(local), new Set(seenDeclarations).add(local), bindings, seenBindings);
-      }
-      if (!bindings.has(node.text) && hasParameterShadow(node, node.text)) return undefined;
-      if (bindings.has(node.text) && !seenBindings.has(node.text)) {
+      const binding = nearestBinding(node, node.text);
+      if (binding?.kind === "parameter") {
+        if (!bindings.has(node.text) || seenBindings.has(node.text)) return undefined;
         const actual = bindings.get(node.text)!;
         return values(actual, scopeByNode.get(actual), seenDeclarations, bindings, new Set(seenBindings).add(node.text));
       }
-      const declaration = resolveDeclaration(currentScope, node.text);
-      if (declaration?.initializer && (declaration.parent.flags & ts.NodeFlags.Const) !== 0 && !seenDeclarations.has(declaration)) {
+      if (binding?.kind === "variable") {
+        const declaration = binding.declaration;
+        if (declaration.initializer === undefined || (declaration.parent.flags & ts.NodeFlags.Const) === 0 || seenDeclarations.has(declaration)) return undefined;
         return values(declaration.initializer, scopeByNode.get(declaration), new Set(seenDeclarations).add(declaration), bindings, seenBindings);
       }
     }
@@ -337,19 +339,14 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
         ? expression.expression
         : expression;
       if (ts.isIdentifier(node)) {
-        const scope = scopeByNode.get(node);
-        const local = resolveLocalDeclaration(scope, node.text);
-        if (local !== undefined && !parameterShadowsLocal(node, local)) {
-          if (local.initializer === undefined || (local.parent.flags & ts.NodeFlags.Const) === 0 || seen.has(local)) return false;
-          return referencesDeferred(local.initializer, new Set(seen).add(local));
-        }
-        if (hasParameterShadow(node, node.text)) return deferredParameters.has(node.text);
-        const declaration = resolveDeclaration(scope, node.text);
-        if (declaration !== undefined) {
+        const binding = nearestBinding(node, node.text);
+        if (binding?.kind === "parameter") return deferredParameters.has(node.text);
+        if (binding?.kind === "variable") {
+          const declaration = binding.declaration;
           if (declaration.initializer === undefined || (declaration.parent.flags & ts.NodeFlags.Const) === 0 || seen.has(declaration)) return false;
           return referencesDeferred(declaration.initializer, new Set(seen).add(declaration));
         }
-        return deferredParameters.has(node.text);
+        return false;
       }
       return ts.isTemplateExpression(node) && node.templateSpans.some((span) => referencesDeferred(span.expression, seen));
     };
