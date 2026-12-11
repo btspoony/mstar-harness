@@ -451,6 +451,11 @@ describe("terminal receipts are read through the terminal-aware contract", () =>
     expect(replayData.recorded).toMatchObject({ completion: expect.any(Object) });
     const unknown = await executeCommand("plan.done", { plan: PLAN, file: evidence, operation: "unknown-completion", harness: world.harness }, { ...context(), cwd: world.base });
     expect(unknown).toMatchObject({ status: "usage" });
+    // The close pruned the done receipt, but the recorded completion names its
+    // operation: the exact same-request retry still replays.
+    // see packages/engine/src/application/execution-coordination.ts
+    const prunedRetry = await executeCommand("plan.done", { plan: PLAN, file: evidence, operation: "done-report", harness: world.harness }, { ...context(), cwd: world.base });
+    expect(prunedRetry).toMatchObject({ status: "ok" });
     const authority = await readExecutionState({ harnessDir: world.harness });
     const fullRef = encodeExecutionSessionRef({ storeId: authority.storeId, epoch: authority.epoch, workflowId: PLAN, role: "coordinator", sessionId: SESSION });
     expect((await executeCommand("plan.done", { plan: PLAN, sessionRef: fullRef, file: evidence, harness: world.harness }, { ...context(), cwd: world.base })).status).toBe("ok");
@@ -658,6 +663,8 @@ describe("the independent-review regressions", () => {
     // see packages/engine/src/domains/workflow/execution-store.ts
     expect(await readOperationReceipt({ harnessDir: world.harness }, "resume-replay.running")).toBeNull();
     expect((await readExecutionState({ harnessDir: world.harness })).data).toEqual(beforeRetry);
+    const changedReason = await executeCommand("workflow.resume", { workflow: PLAN, reason: "different reason", operation: "resume-replay", harness: world.harness }, { ...context(), cwd: world.base });
+    expect(changedReason).toMatchObject({ status: "usage" });
   });
 
   test("a fresh running lifecycle with an irrelevant reason refuses without a write", async () => {
@@ -692,7 +699,9 @@ describe("the independent-review regressions", () => {
     expect(ran.status).toBe("ok");
     const status = await executeCommand("plan.status", { workflow: PLAN, plan: PLAN, harness: world.harness }, { ...context(false), cwd: world.base });
     expect(okData(status).prepared).toMatchObject({ findingsCleanup: "zero-residual" });
-    expect(okData(status).findings).toMatchObject({ mode: "zero-residual" });
+    expect(okData(status).findings).toMatchObject({ mode: "zero-residual", effectiveMode: "zero-residual" });
+    const whatIf = await executeCommand("plan.status", { workflow: PLAN, plan: PLAN, mode: "allow-residual", harness: world.harness }, { ...context(false), cwd: world.base });
+    expect(okData(whatIf).findings).toMatchObject({ whatIf: true, mode: "allow-residual", effectiveMode: "zero-residual" });
   });
 
   test("plan.run proves the plan quality bar for a new registration and skips it on replay", async () => {

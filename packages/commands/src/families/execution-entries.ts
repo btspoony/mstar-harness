@@ -418,8 +418,27 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         const resolved = await root(context, input.harness, id);
         if ("status" in resolved) return resolved;
         let workflows: Workflows;
+        // The ownership rule is the engine's ONE admission: an omitted workflow
+        // is resolved there instead of re-implementing the selection here.
+        // see packages/engine/src/domains/workflow/execution-store.ts
+        let workflowFilter = input.workflow;
+        if (workflowFilter === undefined) {
+          let admission;
+          try {
+            admission = await readExecutionPlanAdmission({ harnessDir: resolved.root }, input.plan);
+          } catch (error) {
+            return refused(id, "plan.status-authority-unreadable", error instanceof Error ? error.message : String(error), "Correct the store or runtime condition with mstar status validate, then retry mstar plan status --plan <plan-id>.");
+          }
+          if (admission.kind === "absent") {
+            return refused(id, "coordination.plan-not-found", `plan ${input.plan} is not an ACTIVE plan row`, "Read the registered workflows with mstar status validate, then pass the owning --workflow and --plan.", { plan_id: input.plan });
+          }
+          if (admission.kind === "ambiguous") {
+            return refused(id, "plan.status-ambiguous", `plan ${input.plan} resolves to ${admission.workflowIds.length} workflows`, "Read one of them with mstar plan status --workflow <workflow-id> --plan <plan-id>; the read never picks the most recent workflow.", { workflows: admission.workflowIds });
+          }
+          workflowFilter = admission.workflowId;
+        }
         try {
-          const authority = await readExecutionAuthority({ harnessDir: resolved.root }, input.workflow === undefined ? undefined : { workflowId: input.workflow });
+          const authority = await readExecutionAuthority({ harnessDir: resolved.root }, { workflowId: workflowFilter });
           const data = authority.data;
           workflows = "workflows" in data ? (data.workflows as Workflows) : [];
         } catch (error) {
@@ -450,8 +469,9 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         const plan = planRowOf(workflow, input.plan)!;
         const coordination = coordinationOf(workflow, input.plan) ?? {};
         const prepared = (coordination.prepared ?? {}) as Record<string, unknown>;
-        const effectiveCleanup = input.mode ?? (prepared.findings_cleanup === "zero-residual" ? "zero-residual" : "allow-residual");
-        const findings = await findingsCleanupGate({ harnessDir: resolved.root }, input.plan, { mode: effectiveCleanup })
+        const preparedCleanup = prepared.findings_cleanup === "zero-residual" ? "zero-residual" : "allow-residual";
+        const gateMode = input.mode ?? preparedCleanup;
+        const findings = await findingsCleanupGate({ harnessDir: resolved.root }, input.plan, { mode: gateMode })
           .then((gate) => gate.ok
             ? { ok: true, violations: [], collaboration: gate.collaboration }
             : { ok: false, code: gate.violations[0]?.code ?? "findings.cleanup-refused", violations: gate.violations })
@@ -474,7 +494,9 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
             worktreePath: metadata.worktree_path ?? null,
             workingBranch: metadata.working_branch ?? null,
           },
-          findings: input.mode === undefined ? { ...findings, mode: effectiveCleanup } : { ...findings, whatIf: true, mode: input.mode, effectiveMode: effectiveCleanup },
+          findings: input.mode === undefined
+            ? { ...findings, mode: preparedCleanup, effectiveMode: preparedCleanup }
+            : { ...findings, whatIf: true, mode: input.mode, effectiveMode: preparedCleanup },
           workflow: { id: workflowId, status: workflow.state.status, type: workflow.state.type, phase: workflow.state.phase },
         }, scopedNext(planStatusNext(workflowId, input.plan, status, workflow.plans.find((row) => String(row.plan.id) === input.plan)?.deliveryRoute === "integration"), scope));
       },
@@ -564,12 +586,18 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
                   }
                 }
                 if (input.operation !== undefined) {
-                  // Only the exact recorded completion operation may be called
-                  // a replay; an unknown or foreign receipt is never labeled one.
+                  // The recorded completion names its own operation even after a
+                  // close/adoption prunes the receipt; only that id may replay.
+                  // A same-workflow close receipt or an unrelated receipt is not
+                  // this completion.
                   // see packages/engine/src/domains/workflow/execution-store.ts
-                  const recordedOperation = await readOperationReceipt({ harnessDir: preRoot }, input.operation);
-                  if (recordedOperation === null || recordedOperation.workflowId !== replay.workflowId) {
-                    return usage(id, "operation is not a recorded completion of this terminal workflow; omit it or pass the completed operation id");
+                  const recordedCompletion = replay.coordination.completion as { operation_id?: unknown } | null | undefined;
+                  const recordedDoneOperation = typeof recordedCompletion?.operation_id === "string" ? recordedCompletion.operation_id : undefined;
+                  if (recordedDoneOperation !== input.operation) {
+                    const recordedOperation = recordedDoneOperation === undefined ? null : await readOperationReceipt({ harnessDir: preRoot }, input.operation);
+                    if (recordedOperation === null || recordedOperation.workflowId !== replay.workflowId) {
+                      return usage(id, "operation is not a recorded completion of this terminal workflow; omit it or pass the completed operation id");
+                    }
                   }
                 }
                 const recorded = replay.coordination.completion ?? null;
@@ -844,8 +872,10 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
           const lifecycleReceipt = await readOperationReceipt({ harnessDir: resolved.root }, `${input.operation}.running`);
           const reopenReceipt = lifecycleReceipt === null ? await readOperationReceipt({ harnessDir: resolved.root }, `${input.operation}.reopen`) : null;
           const recorded = lifecycleReceipt ?? reopenReceipt;
-          if (recorded === null || recorded.workflowId !== workflow) {
-            return usage(id, "--reason is recorded by a reopen or a paused-lifecycle resume; a running lifecycle binds without it");
+          const recordedReason = recorded !== null && typeof recorded.result === "object" && recorded.result !== null
+            && "reason" in recorded.result ? recorded.result.reason : undefined;
+          if (recorded === null || recorded.workflowId !== workflow || recordedReason !== input.reason) {
+            return usage(id, "--reason does not match the recorded transition's intent; a changed reason needs a new operation");
           }
           steps.replayedTransition = { kind: lifecycleReceipt !== null ? "lifecycle" : "reopen", replayed: true, receipt: withoutTokens(recorded.result) };
         }

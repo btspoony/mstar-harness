@@ -2394,7 +2394,7 @@ export async function completeExecutionPlan(
       // proof.
       for (const captured of witnesses.git) revalidateGitProofWitness(captured);
     },
-    (witness, tx, at) => completeInTransaction(witness, tx, at, resolved.read, operation, witnesses),
+    (witness, tx, at) => completeInTransaction(witness, tx, at, resolved.read, operation, witnesses, resolved.call.operationId),
   );
 }
 
@@ -2484,6 +2484,7 @@ function completeInTransaction(
   read: ResolvedPlanRead,
   operation: CompleteOperation,
   witnesses: CompletionWitnesses,
+  operationId: string,
 ): ExecutionRead<ExecutionPlanView> {
   const planId = witness.planId;
   // see docs/specs/architecture/store-authority.md - §E admission: the reviewed state is already recorded (`InReview`) or the one
@@ -2518,6 +2519,7 @@ function completeInTransaction(
     acceptance: refs.acceptance,
     completed_by: witness.session.sessionId,
     completed_at: at,
+    operation_id: operationId,
   };
   if (route === "development") {
     const anchors = standaloneDeliveryAnchors(snapshot, planId);
