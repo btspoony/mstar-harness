@@ -673,6 +673,29 @@ describe("generated CLI adapter", () => {
     expect(JSON.parse(result.stdout)).toMatchObject({ command: "status.archive-residuals", status: "refused", code: "status.verb-retired" });
   });
 
+  test("a foreign flag with a valid selector stays a lone parser refusal", async () => {
+    const result = await run(["roles", "direct", "--request-kind", "review", "--branch", "main"]);
+    expect(result.status).toBe(2);
+    const envelope = JSON.parse(result.stdout) as {
+      status: string;
+      details?: { diagnostics?: Array<{ code: string; path?: string }> };
+    };
+    expect(envelope.status).toBe("usage");
+    expect(envelope.details?.diagnostics).toHaveLength(1);
+    expect(envelope.details?.diagnostics?.[0]?.code).toBe("commander.unknownOption");
+  });
+
+  test("a no-selector call reports the selector group with the foreign flag", async () => {
+    const result = await run(["roles", "direct", "--branch", "main"]);
+    expect(result.status).toBe(2);
+    const envelope = JSON.parse(result.stdout) as {
+      status: string;
+      details?: { diagnostics?: Array<{ code: string; path?: string }> };
+    };
+    const paths = (envelope.details?.diagnostics ?? []).map((diagnostic) => diagnostic.path);
+    expect(paths).toEqual(expect.arrayContaining(["branch", "facts=true|assignment|role|requestKind"]));
+  });
+
   test("unknown options map to a usage envelope and exit 2", async () => {
     const result = await run(["schema", "CaptureInput", "--nope"]);
     expect(result.status).toBe(2);

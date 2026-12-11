@@ -91,8 +91,9 @@ const requirementsByVerb: Partial<Record<(typeof verbs)[number], readonly Comman
     { name: "outcome", ownership: "caller" as const, route, forbiddenWhen: { field: "phase", equals: "started" } },
   ]),
   resume: (["cli", "mcp"] as const).flatMap((route) => [
-    // see packages/engine/src/domains/workflow/run-resume.ts (resetResumeCheckpoint) - the certification belongs only to a reset.
+    // see packages/engine/src/domains/workflow/run-resume.ts (resetResumeCheckpoint) - the certification belongs only to a reset, and `reset` must be true for that path.
     { name: "reconciled", ownership: "caller" as const, route, forbiddenWhen: { field: "reset", present: false } },
+    { name: "reconciled", ownership: "caller" as const, route, forbiddenWhen: { field: "reset", equals: false } },
   ]),
 };
 

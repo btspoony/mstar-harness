@@ -603,6 +603,14 @@ describe("mstar sdd checkpoint — foreign flag aggregation", () => {
     const paths = (envelope.details?.diagnostics ?? []).map((diagnostic) => diagnostic.path);
     expect(paths).toEqual(expect.arrayContaining(["context", "phase"]));
   });
+
+  test("every foreign flag and the missing fields share one usage envelope", () => {
+    const result = runCli(["sdd", "checkpoint", "--reset", "--reconciled"]);
+    expect(result.exitCode).toBe(2);
+    const envelope = expectUsageDiagnostic(result, "reset");
+    const paths = (envelope.details?.diagnostics ?? []).map((diagnostic) => diagnostic.path);
+    expect(paths).toEqual(expect.arrayContaining(["reset", "reconciled", "context", "phase"]));
+  });
 });
 
 describe("mstar sdd exec — bound argv launcher (spec A3)", () => {

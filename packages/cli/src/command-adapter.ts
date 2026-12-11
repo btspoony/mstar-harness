@@ -118,18 +118,29 @@ export function mapParserError(error: unknown, argv: readonly string[], definiti
   const diagnostic = parserDiagnostic(error, argv, definitions);
   if (error.code === "commander.unknownOption" && definition !== undefined) {
     // see packages/commands/src/admission.ts (admitCommandInput) — a foreign
-    // flag is one input fact, not a separate syntax verdict: run the same
-    // admission the parsed invocation would reach and answer with its
-    // missing/conditional diagnostics plus this parser fact in one envelope.
-    const admission = admitCommandInput(definition, scanArgv(argv, definition).input, getCommandSchemas([definition])[0]!);
+    // flag is one input fact, not a separate syntax verdict: decode the known
+    // CLI inputs exactly as the normal adapter does (list options become
+    // arrays) and answer with its missing/conditional diagnostics plus every
+    // determinable parser fact in one envelope.
+    const scan = scanArgv(argv, definition);
+    const decoded = decodeCliOptions(definition, scan.input);
+    const payload = decodePayloadInputs(definition, decoded);
+    const admission = admitCommandInput(definition, payload.input, getCommandSchemas([definition])[0]!);
     if (!admission.success) {
       const details = admission.envelope.details ?? {};
       const admittedDiagnostics = details.diagnostics;
-      // see packages/commands/src/admission.ts (admitCommandInput) - the foreign flag becomes a named input fact only in the merged answer; a lone parser refusal keeps commander's own wording.
-      const foreign = /'([^']+)'/.exec(error.message)?.[1]?.replace(/^--?/, "").split("=")[0];
-      const namedDiagnostic = foreign === undefined ? diagnostic : { ...diagnostic, path: foreign };
+      // see packages/commands/src/admission.ts (admitCommandInput) - the foreign flags become named input facts only in the merged answer; a lone parser refusal keeps commander's own wording.
+      const foreignDiagnostics = scan.foreign.length === 0 ? [diagnostic] : scan.foreign.map((name) => ({
+        ...diagnostic,
+        path: name,
+        expected: "recognized option",
+        received: `--${name}`,
+        message: `unknown option '--${name}'`,
+      }));
       return usageEnvelope(command, "Invalid command input", {
-        diagnostics: Array.isArray(admittedDiagnostics) ? [namedDiagnostic, ...admittedDiagnostics] : [namedDiagnostic],
+        diagnostics: Array.isArray(admittedDiagnostics)
+          ? [...foreignDiagnostics, ...payload.diagnostics, ...admittedDiagnostics]
+          : [...foreignDiagnostics, ...payload.diagnostics],
         ...defaultsDetails,
         ...(details.required === undefined ? {} : { required: details.required }),
         ...(details.requirements === undefined ? {} : { requirements: details.requirements }),
@@ -212,6 +223,8 @@ type ArgvScan = {
   danglingOptionIndex: number | undefined;
   /** First index the syntax does not explain: the surplus positional, else a `<` option left without a value. */
   rejectedIndex: number | undefined;
+  // see packages/cli/src/command-adapter.ts (mapParserError) - the options the parser did not recognize, in argv order; a merged refusal reports every one of them, not only the first commander names.
+  foreign: readonly string[];
   // see packages/cli/src/command-adapter.ts (mapParserError) - the known option and argument values the scan matched before the parser refused, so a parser error can be merged with the shared admission diagnostics instead of answering with one parser fact per attempt.
   input: Record<string, unknown>;
 };
@@ -231,6 +244,7 @@ function scanArgv(argv: readonly string[], definition: CommandDefinition): ArgvS
   }));
   const positionals: number[] = [];
   const argumentTokens: string[] = [];
+  const foreign: string[] = [];
   const input: Record<string, unknown> = {};
   let danglingOptionIndex: number | undefined;
   let terminated = false;
@@ -269,7 +283,15 @@ function scanArgv(argv: readonly string[], definition: CommandDefinition): ArgvS
       }
     }
     positionals.push(index);
-    if (terminated || !token.startsWith("-")) argumentTokens.push(token);
+    if (terminated || !token.startsWith("-")) {
+      argumentTokens.push(token);
+      continue;
+    }
+    // see packages/cli/src/command-adapter.ts (mapParserError) - every foreign
+    // option is a determinable input fact, and its value is not a positional.
+    const foreignName = token.split("=")[0]!.replace(/^--?/, "");
+    if (foreignName !== "" && !foreign.includes(foreignName)) foreign.push(foreignName);
+    if (argv[index + 1] !== undefined && !argv[index + 1]!.startsWith("-")) index++;
   }
   const variadic = definition.cli.arguments.find((argument) => argument.variadic);
   if (variadic !== undefined) input[variadic.key] = argumentTokens;
@@ -280,6 +302,7 @@ function scanArgv(argv: readonly string[], definition: CommandDefinition): ArgvS
     positionals,
     danglingOptionIndex,
     rejectedIndex: positionals[definition.cli.arguments.length] ?? danglingOptionIndex,
+    foreign,
     input,
   };
 }

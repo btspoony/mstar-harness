@@ -136,6 +136,9 @@ describe("owned support-family input contracts", () => {
       }
       const reset = await executeCommand("sdd.resume", { context, reset: true, reconciled: true }, invocation(root));
       expect(reset.code).not.toBe("command.invalid-input");
+      const nonReset = await executeCommand("sdd.resume", { context, reset: false, reconciled: true }, invocation(root));
+      expect(nonReset.status).toBe("usage");
+      expect(diagnosticPaths(nonReset)).toContain("reconciled");
 
       // see packages/commands/src/admission.ts (admitCommandInput) - missing context and operation aggregate, and the absent peer is operation.
       const exec = await executeCommand("sdd.exec", { argv: ["node"], task: "1", taskReview: "none" }, invocation(root));
@@ -196,6 +199,10 @@ describe("owned support-family input contracts", () => {
       const pair = await executeCommand("roles.direct", { assignment: join(root, "assignment.md"), requestKind: ["review"] }, invocation(cwd));
       expect(pair.status).toBe("usage");
       expect(diagnosticPaths(pair)).toContain("assignment|requestKind");
+
+      const none = await executeCommand("roles.direct", {}, invocation(cwd));
+      expect(none.status).toBe("usage");
+      expect(diagnosticPaths(none)).toContain("facts=true|assignment|role|requestKind");
 
       // see packages/commands/src/families/validation.impl.ts (roles.direct) - explicit role keeps its precedence beside a request kind.
       const explicit = await executeCommand("roles.direct", { role: "code-reviewer", requestKind: ["review"] }, invocation(cwd));
