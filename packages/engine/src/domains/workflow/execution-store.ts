@@ -899,6 +899,25 @@ export async function readExecutionState(context: StoreContext): Promise<Executi
 }
 
 /**
+ * see docs/specs/architecture/store-authority.md — the addressed live-coordinator
+ * check `resolveWorkflowSession` performs, exposed as a READ for entries that
+ * must prove the seat without writing: the row is looked up by the caller's own
+ * session id, and it must be ACTIVE at the store's current epoch. A projection
+ * that only carries the workflow's first ACTIVE row cannot answer this.
+ */
+export async function holdsLiveCoordinatorSession(
+  context: StoreContext,
+  workflowId: string,
+  sessionId: string,
+): Promise<boolean> {
+  return withExecutionReadTransaction(context, (tx) => {
+    const rows = readSessionRows(tx.db, { storeId: tx.storeId, epoch: tx.epoch }, workflowId);
+    const mine = rows.find((row) => row.ref.sessionId === sessionId);
+    return mine !== undefined && mine.state === "active" && mine.ref.epoch === tx.epoch;
+  });
+}
+
+/**
  * One ACTIVE lifecycle reduced to the facts branch-ownership collection reads
  * (`collectActiveLifecycleBranches`): the workflow id, its branch anchors and
  * each plan row's identity plus the branch metadata. `branch` and `metadata`

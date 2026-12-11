@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { mutateExecutionWorkflow, reopenExecutionWorkflow } from "@mstar-harness/engine/application";
 import { WORKFLOW_DELIVERY_KINDS, WORKFLOW_LIFECYCLE_STATUSES, WORKFLOW_OPERATION_CHECKOUT_STATES, resolvePlanDir, resolveProcessHarnessDir, redactSecrets } from "@mstar-harness/engine/kernel";
 import type { ActivationAttestation, ExecutionIdentity, ExecutionToken, WorkflowDeliveryEvidence, WorkflowExecutionOperation, WorkflowExecutionPolicy, WorkflowOperationCheckoutState } from "@mstar-harness/engine/kernel";
-import { PREPARE_PHASE, adoptTerminalWorkflow, createFsStore, decodeExecutionSessionRef, derivePlanRegistration, discardExecutionWorkflow, executionContextFor, parseCompassFrontmatterText, readExecutionAuthority, readExecutionState, readInactiveCoordinatorSessions, promotionGapDisposition, registerShippedExecution, repairTerminalDeliveryEvidence, setArtifactStore, validateCompassFrontmatter } from "@mstar-harness/engine/workflow";
+import { PREPARE_PHASE, adoptTerminalWorkflow, createFsStore, decodeExecutionSessionRef, derivePlanRegistration, discardExecutionWorkflow, executionContextFor, holdsLiveCoordinatorSession, parseCompassFrontmatterText, readExecutionAuthority, readExecutionState, readInactiveCoordinatorSessions, promotionGapDisposition, registerShippedExecution, repairTerminalDeliveryEvidence, setArtifactStore, validateCompassFrontmatter } from "@mstar-harness/engine/workflow";
 import type { RegistrationWorkflow } from "@mstar-harness/engine/workflow";
 import { activationAttestationDocumentConstraints, activationAttestationDocumentSchema } from "../activation-attestation.js";
 import { unexpectedThrowFailure } from "./family-refusal.js";
@@ -1359,9 +1359,9 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
     }
     if (snapshot.phase === transition) {
       // A no-op run still proves the caller holds the seat the write arm would
-      // have been checked against.
-      // see packages/engine/src/application/execution-workflow.ts (resolveWorkflowWrite)
-      const holdsSeat = held.coordinator !== null && held.coordinator.sessionId === context.sessionId && held.coordinator.epoch === read.epoch;
+      // have been checked against, through the engine's addressed live-session rule.
+      // see packages/engine/src/domains/workflow/execution-store.ts (holdsLiveCoordinatorSession)
+      const holdsSeat = await holdsLiveCoordinatorSession({ harnessDir: root }, iteration, context.sessionId);
       if (!holdsSeat) {
         return refusalEnvelope({
           command: id, status: "refused", code: "coordination.session-not-found", exitCode: 1,
