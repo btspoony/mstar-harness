@@ -15,7 +15,14 @@ function fixture() {
     cwd, controlRoot: null, versions: { engine: null, cli: null, plugin: null, host: null, platform: null }, signal: new AbortController().signal,
     effects: {
       async readInput() { return ""; },
-      async spawn(request) { calls.push({ argv: request.argv, cwd: request.cwd, ...(request.stdin !== undefined ? { stdin: request.stdin } : {}), env: request.env }); return { exitCode: 1, signal: null, stdout: "", stderr: "authentication required" }; },
+      async spawn(request) {
+        // see packages/commands/src/families/pr-providers.ts (findReview) — the replay
+        // check reads the review list; an empty answer proves absence and is not part of
+        // the assertions that count the view/diff/post calls below.
+        if (request.argv.join(" ").includes("/reviews?per_page=")) return { exitCode: 0, signal: null, stdout: "[]", stderr: "" };
+        calls.push({ argv: request.argv, cwd: request.cwd, ...(request.stdin !== undefined ? { stdin: request.stdin } : {}), env: request.env });
+        return { exitCode: 1, signal: null, stdout: "", stderr: "authentication required" };
+      },
       async startDashboard() { throw new Error("unexpected dashboard effect"); }, async openBrowser() { throw new Error("unexpected browser effect"); },
     },
   };
@@ -255,6 +262,7 @@ describe("pr-review command family", () => {
 
     calls.length = 0;
     context.effects.spawn = async (request) => {
+      if (request.argv.join(" ").includes("/reviews?per_page=")) return { exitCode: 0, signal: null, stdout: "[]", stderr: "" };
       calls.push({ argv: request.argv, cwd: request.cwd, ...(request.stdin !== undefined ? { stdin: request.stdin } : {}), env: request.env });
       return { exitCode: 0, signal: null, stdout: JSON.stringify({ url: "https://github.com/owner/repo/pull/41", headRefOid: "abcdef0123456" }), stderr: "" };
     };
@@ -264,6 +272,7 @@ describe("pr-review command family", () => {
 
     calls.length = 0;
     context.effects.spawn = async (request) => {
+      if (request.argv.join(" ").includes("/reviews?per_page=")) return { exitCode: 0, signal: null, stdout: "[]", stderr: "" };
       calls.push({ argv: request.argv, cwd: request.cwd, ...(request.stdin !== undefined ? { stdin: request.stdin } : {}), env: request.env });
       if (request.argv[1] === "pr") return { exitCode: 0, signal: null, stdout: JSON.stringify({ url: "https://github.com/owner/repo/pull/42", headRefOid: "abcdef0123456" }), stderr: "" };
       return { exitCode: 0, signal: null, stdout: JSON.stringify({ html_url: "https://github.com/owner/repo/pull/42#review-1" }), stderr: "" };
@@ -407,6 +416,7 @@ describe("pr-review command family", () => {
     const diff = { exitCode: 0, signal: null, stdout: RANGE_DIFF, stderr: "" };
     const posted = { exitCode: 0, signal: null, stdout: JSON.stringify({ html_url: "https://github.com/owner/repo/pull/42#review-1" }), stderr: "" };
     context.effects.spawn = async (request) => {
+      if (request.argv.join(" ").includes("/reviews?per_page=")) return { exitCode: 0, signal: null, stdout: "[]", stderr: "" };
       calls.push({ argv: request.argv, cwd: request.cwd, ...(request.stdin !== undefined ? { stdin: request.stdin } : {}), env: request.env });
       if (request.argv[1] === "pr") return review;
       return request.argv.includes("-H") ? diff : posted;
@@ -446,6 +456,7 @@ describe("pr-review command family", () => {
     const diff = { exitCode: 0, signal: null, stdout: RANGE_DIFF, stderr: "" };
     const posted = { exitCode: 0, signal: null, stdout: JSON.stringify({ html_url: "https://git.acme.example/owner/repo/pull/42#review-1" }), stderr: "" };
     context.effects.spawn = async (request) => {
+      if (request.argv.join(" ").includes("/reviews?per_page=")) return { exitCode: 0, signal: null, stdout: "[]", stderr: "" };
       calls.push({ argv: request.argv, cwd: request.cwd, ...(request.stdin !== undefined ? { stdin: request.stdin } : {}), env: request.env });
       if (request.argv[1] === "pr") return review;
       return request.argv.includes("-H") ? diff : posted;
@@ -473,6 +484,7 @@ describe("pr-review command family", () => {
     const diff = { exitCode: 0, signal: null, stdout: RANGE_DIFF, stderr: "" };
     const posted = { exitCode: 0, signal: null, stdout: JSON.stringify({ html_url: "https://ghe.example:8443/owner/repo/pull/7#review-1" }), stderr: "" };
     context.effects.spawn = async (request) => {
+      if (request.argv.join(" ").includes("/reviews?per_page=")) return { exitCode: 0, signal: null, stdout: "[]", stderr: "" };
       calls.push({ argv: request.argv, cwd: request.cwd, ...(request.stdin !== undefined ? { stdin: request.stdin } : {}), env: request.env });
       if (request.argv[1] === "pr") return review;
       return request.argv.includes("-H") ? diff : posted;
@@ -501,6 +513,7 @@ describe("pr-review command family", () => {
     const diff = { exitCode: 0, signal: null, stdout: RANGE_DIFF, stderr: "" };
     const posted = { exitCode: 0, signal: null, stdout: JSON.stringify({ html_url: "https://github.com/owner/repo/pull/42#review-1" }), stderr: "" };
     context.effects.spawn = async (request) => {
+      if (request.argv.join(" ").includes("/reviews?per_page=")) return { exitCode: 0, signal: null, stdout: "[]", stderr: "" };
       calls.push({ argv: request.argv, cwd: request.cwd, ...(request.stdin !== undefined ? { stdin: request.stdin } : {}), env: request.env });
       if (request.argv[1] === "pr") return review;
       return request.argv.includes("-H") ? diff : posted;
@@ -531,6 +544,7 @@ describe("pr-review command family", () => {
     const diff = { exitCode: 0, signal: null, stdout: CONTENT_DIFF, stderr: "" };
     const posted = { exitCode: 0, signal: null, stdout: JSON.stringify({ html_url: "https://github.com/owner/repo/pull/42#review-1" }), stderr: "" };
     context.effects.spawn = async (request) => {
+      if (request.argv.join(" ").includes("/reviews?per_page=")) return { exitCode: 0, signal: null, stdout: "[]", stderr: "" };
       calls.push({ argv: request.argv, cwd: request.cwd, ...(request.stdin !== undefined ? { stdin: request.stdin } : {}), env: request.env });
       if (request.argv[1] === "pr") return review;
       return request.argv.includes("-H") ? diff : posted;
@@ -561,6 +575,7 @@ describe("pr-review command family", () => {
     const diff = { exitCode: 0, signal: null, stdout: QUOTED_DIFF, stderr: "" };
     const posted = { exitCode: 0, signal: null, stdout: JSON.stringify({ html_url: "https://github.com/owner/repo/pull/42#review-1" }), stderr: "" };
     context.effects.spawn = async (request) => {
+      if (request.argv.join(" ").includes("/reviews?per_page=")) return { exitCode: 0, signal: null, stdout: "[]", stderr: "" };
       calls.push({ argv: request.argv, cwd: request.cwd, ...(request.stdin !== undefined ? { stdin: request.stdin } : {}), env: request.env });
       if (request.argv[1] === "pr") return review;
       return request.argv.includes("-H") ? diff : posted;
@@ -593,6 +608,7 @@ describe("pr-review command family", () => {
     const diff = { exitCode: 0, signal: null, stdout: SPACE_DIFF, stderr: "" };
     const posted = { exitCode: 0, signal: null, stdout: JSON.stringify({ html_url: "https://github.com/owner/repo/pull/42#review-1" }), stderr: "" };
     context.effects.spawn = async (request) => {
+      if (request.argv.join(" ").includes("/reviews?per_page=")) return { exitCode: 0, signal: null, stdout: "[]", stderr: "" };
       calls.push({ argv: request.argv, cwd: request.cwd, ...(request.stdin !== undefined ? { stdin: request.stdin } : {}), env: request.env });
       if (request.argv[1] === "pr") return review;
       return request.argv.includes("-H") ? diff : posted;
@@ -618,6 +634,7 @@ describe("pr-review command family", () => {
     const diff = { exitCode: 0, signal: null, stdout: RENAME_DIFF, stderr: "" };
     const posted = { exitCode: 0, signal: null, stdout: JSON.stringify({ html_url: "https://github.com/owner/repo/pull/42#review-1" }), stderr: "" };
     context.effects.spawn = async (request) => {
+      if (request.argv.join(" ").includes("/reviews?per_page=")) return { exitCode: 0, signal: null, stdout: "[]", stderr: "" };
       calls.push({ argv: request.argv, cwd: request.cwd, ...(request.stdin !== undefined ? { stdin: request.stdin } : {}), env: request.env });
       if (request.argv[1] === "pr") return review;
       return request.argv.includes("-H") ? diff : posted;
@@ -646,6 +663,7 @@ describe("pr-review command family", () => {
     const diff = { exitCode: 0, signal: null, stdout: TAB_DIFF, stderr: "" };
     const posted = { exitCode: 0, signal: null, stdout: JSON.stringify({ html_url: "https://github.com/owner/repo/pull/42#review-1" }), stderr: "" };
     context.effects.spawn = async (request) => {
+      if (request.argv.join(" ").includes("/reviews?per_page=")) return { exitCode: 0, signal: null, stdout: "[]", stderr: "" };
       calls.push({ argv: request.argv, cwd: request.cwd, ...(request.stdin !== undefined ? { stdin: request.stdin } : {}), env: request.env });
       if (request.argv[1] === "pr") return review;
       return request.argv.includes("-H") ? diff : posted;
@@ -672,6 +690,7 @@ describe("pr-review command family", () => {
       { path: "src/b.ts", line: 4, body: "Single-line finding" },
     ]));
     context.effects.spawn = async (request) => {
+      if (request.argv.join(" ").includes("/reviews?per_page=")) return { exitCode: 0, signal: null, stdout: "[]", stderr: "" };
       calls.push({ argv: request.argv, cwd: request.cwd, ...(request.stdin !== undefined ? { stdin: request.stdin } : {}), env: request.env });
       if (request.argv[1] === "pr") return { exitCode: 0, signal: null, stdout: JSON.stringify({ url: "https://github.com/owner/repo/pull/42", headRefOid: "abcdef0123456" }), stderr: "" };
       return { exitCode: 0, signal: null, stdout: JSON.stringify({ html_url: "https://github.com/owner/repo/pull/42#review-1" }), stderr: "" };
@@ -697,6 +716,7 @@ describe("pr-review command family", () => {
       { path: "src/b.ts", line: 4, body: "Single-line finding" },
     ]));
     context.effects.spawn = async (request) => {
+      if (request.argv.join(" ").includes("/reviews?per_page=")) return { exitCode: 0, signal: null, stdout: "[]", stderr: "" };
       calls.push({ argv: request.argv, cwd: request.cwd, ...(request.stdin !== undefined ? { stdin: request.stdin } : {}), env: request.env });
       if (request.argv[1] === "pr") return { exitCode: 0, signal: null, stdout: JSON.stringify({ url: "https://github.com/owner/repo/pull/42", headRefOid: "abcdef0123456", baseRefOid: "1234567" }), stderr: "" };
       if (request.argv.includes("-H")) return { exitCode: 1, signal: null, stdout: "", stderr: "gh api compare failed" };
@@ -719,6 +739,7 @@ describe("pr-review command family", () => {
     // retrying would post the same review again.
     writeFileSync(findings, JSON.stringify([{ path: "src/a.ts", line: 4, start_line: 2, start_side: "RIGHT", body: "Range finding" }]));
     context.effects.spawn = async (request) => {
+      if (request.argv.join(" ").includes("/reviews?per_page=")) return { exitCode: 0, signal: null, stdout: "[]", stderr: "" };
       calls.push({ argv: request.argv, cwd: request.cwd, ...(request.stdin !== undefined ? { stdin: request.stdin } : {}), env: request.env });
       if (request.argv[1] === "pr") return { exitCode: 0, signal: null, stdout: JSON.stringify({ url: "https://github.com/owner/repo/pull/42", headRefOid: "abcdef0123456" }), stderr: "" };
       return { exitCode: 1, signal: null, stdout: "", stderr: 'HTTP 422: "line" must be part of the diff' };
@@ -742,6 +763,7 @@ describe("pr-review command family", () => {
     // the publisher's classification — an interrupted request is not a rejection.
     writeFileSync(findings, JSON.stringify([{ path: "src/x.ts", line: 3, body: "Off-by-one" }]));
     context.effects.spawn = async (request) => {
+      if (request.argv.join(" ").includes("/reviews?per_page=")) return { exitCode: 0, signal: null, stdout: "[]", stderr: "" };
       calls.push({ argv: request.argv, cwd: request.cwd, ...(request.stdin !== undefined ? { stdin: request.stdin } : {}), env: request.env });
       if (request.argv[1] === "pr") return { exitCode: 0, signal: null, stdout: JSON.stringify({ url: "https://github.com/owner/repo/pull/42", headRefOid: "abcdef0123456" }), stderr: "" };
       return { exitCode: 1, signal: null, stdout: "", stderr: "gh: request interrupted; HTTP 422 appears in a stale proxy log" };
@@ -765,6 +787,7 @@ describe("pr-review command family", () => {
       // why: an inline comment is present, so only the classification stops a retry.
       writeFileSync(findings, JSON.stringify([{ path: "src/x.ts", line: 3, body: "Off-by-one" }]));
       context.effects.spawn = async (request) => {
+      if (request.argv.join(" ").includes("/reviews?per_page=")) return { exitCode: 0, signal: null, stdout: "[]", stderr: "" };
         calls.push({ argv: request.argv, cwd: request.cwd, ...(request.stdin !== undefined ? { stdin: request.stdin } : {}), env: request.env });
         if (request.argv[1] === "pr") return { exitCode: 0, signal: null, stdout: JSON.stringify({ url: "https://github.com/owner/repo/pull/42", headRefOid: "abcdef0123456" }), stderr: "" };
         return outcome;
@@ -795,6 +818,7 @@ describe("pr-review command family", () => {
       // classification can stop a second POST here.
       writeFileSync(findings, JSON.stringify([{ path: "src/x.ts", line: 3, body: `${status} finding` }]));
       context.effects.spawn = async (request) => {
+      if (request.argv.join(" ").includes("/reviews?per_page=")) return { exitCode: 0, signal: null, stdout: "[]", stderr: "" };
         calls.push({ argv: request.argv, cwd: request.cwd, ...(request.stdin !== undefined ? { stdin: request.stdin } : {}), env: request.env });
         if (request.argv[1] === "pr") return { exitCode: 0, signal: null, stdout: JSON.stringify({ url: "https://github.com/owner/repo/pull/42", headRefOid: "abcdef0123456" }), stderr: "" };
         return { exitCode: 1, signal: null, stdout: "", stderr: `gh: HTTP ${status}: status text` };
@@ -819,6 +843,7 @@ describe("pr-review command family", () => {
     ]));
     let posts = 0;
     context.effects.spawn = async (request) => {
+      if (request.argv.join(" ").includes("/reviews?per_page=")) return { exitCode: 0, signal: null, stdout: "[]", stderr: "" };
       calls.push({ argv: request.argv, cwd: request.cwd, ...(request.stdin !== undefined ? { stdin: request.stdin } : {}), env: request.env });
       if (request.argv[1] === "pr") return { exitCode: 0, signal: null, stdout: JSON.stringify({ url: "https://github.com/owner/repo/pull/42", headRefOid: "abcdef0123456", baseRefOid: "1234567" }), stderr: "" };
       if (request.argv.includes("-H")) return { exitCode: 0, signal: null, stdout: RANGE_DIFF, stderr: "" };
@@ -879,6 +904,7 @@ describe("pr-review command family", () => {
     ]));
     let apiCalls = 0;
     context.effects.spawn = async (request) => {
+      if (request.argv.join(" ").includes("/reviews?per_page=")) return { exitCode: 0, signal: null, stdout: "[]", stderr: "" };
       calls.push({ argv: request.argv, cwd: request.cwd, ...(request.stdin !== undefined ? { stdin: request.stdin } : {}), env: request.env });
       if (request.argv[1] === "pr") return { exitCode: 0, signal: null, stdout: JSON.stringify({ url: "https://github.com/owner/repo/pull/42", headRefOid: "abcdef0123456", baseRefOid: "1234567" }), stderr: "" };
       if (request.argv.includes("-H")) return { exitCode: 0, signal: null, stdout: FOLD_DIFF, stderr: "" };
@@ -1481,6 +1507,7 @@ describe("pr-review command family", () => {
     const bodyFile = path.join(cwd, "body.md");
     writeFileSync(bodyFile, "Review summary");
     context.effects.spawn = async (request) => {
+      if (request.argv.join(" ").includes("/reviews?per_page=")) return { exitCode: 0, signal: null, stdout: "[]", stderr: "" };
       calls.push({ argv: request.argv, cwd: request.cwd, ...(request.stdin !== undefined ? { stdin: request.stdin } : {}), env: request.env });
       if (request.argv[1] === "pr") {
         return { exitCode: 0, signal: null, stdout: JSON.stringify({ url: "https://github.com/owner/repo/pull/42", headRefOid: "abcdef0123456" }), stderr: "" };

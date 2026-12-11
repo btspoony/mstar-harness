@@ -341,18 +341,19 @@ async function resolvePublicationState(input: {
       recovery: "Inspect the pull request's reviews for this head, then rerun mstar pr-review post --pr <number> --body-file <review-file> --replay present, or mstar pr-review post --pr <number> --body-file <review-file> --replay absent.",
     }), command, { provider: input.provider, findings: input.findings }),
   });
+  // see packages/commands/src/families/pr-review.impl.ts (execute) — the operator's
+  // explicit answer is the reconciliation a publisher without a review list cannot
+  // perform, so it decides before any local record is read, and no record may mask it.
+  if (replay === "present") { receipt.write("completed", ""); return { outcome: "published", reviewUrl: "" }; }
+  if (replay === "absent") { receipt.remove(); return { outcome: "send" }; }
   if (recorded?.state === "completed") return { outcome: "published", reviewUrl: recorded.reviewUrl };
-  if (recorded?.state === "pending") {
-    // see packages/commands/src/families/pr-review.impl.ts (execute) — the
-    // operator's inspection is the reconciliation a publisher without a review
-    // list cannot perform; both answers are explicit and leave no rerun trap.
-    if (replay === "present") { receipt.write("completed", ""); return { outcome: "published", reviewUrl: "" }; }
-    if (replay === "absent") { receipt.remove(); return { outcome: "send" }; }
-    if (publisher.findReview === undefined) {
-      return refuse(`an earlier post to ${plan.ownerRepo}#${plan.pr} at ${plan.commitId} has an unknown outcome and this publisher cannot list reviews`, {});
-    }
+  if (recorded?.state === "pending" && publisher.findReview === undefined) {
+    return refuse(`an earlier post to ${plan.ownerRepo}#${plan.pr} at ${plan.commitId} has an unknown outcome and this publisher cannot list reviews`, {});
   }
-  if (publisher.findReview !== undefined && (recorded?.state === "pending" || receipt.authoritative)) {
+  // see skills/mstar-audit/references/pr-review.md (Replay) — with no completed
+  // local record the forge is the authority, whether the receipt is missing or
+  // pending: only its own answer may prove the publication absent.
+  if (publisher.findReview !== undefined) {
     const existing = await publisher.findReview({ host: plan.host, owner, repo, pr: plan.pr, commitId: plan.commitId, marker }, context);
     if (!existing.ok) return refuse(`cannot prove whether this review was already published on ${plan.ownerRepo}#${plan.pr}: ${existing.failure.detail}`, { cause: existing.failure.cause });
     if (existing.value !== undefined) {

@@ -324,6 +324,18 @@ async function unwindPrepared(context: InvocationContext, prepared: PreparedMate
     env: Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)),
     signal: context.signal,
   }).catch(() => undefined);
+  // see packages/commands/src/families/process.ts (setupReviewWorktree) — a pr
+  // preparation created its local review branch with the worktree; leaving it behind
+  // would block the retry at the branch allocator. The name is one the preparation
+  // itself picked from the free set, so removing it owns no user ref.
+  if (prepared.reviewBranch !== null && prepared.reviewBranch !== "") {
+    await context.effects.spawn({
+      argv: ["git", "branch", "-D", prepared.reviewBranch],
+      cwd: context.cwd,
+      env: Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)),
+      signal: context.signal,
+    }).catch(() => undefined);
+  }
   for (const file of [prepared.diffFile, path.join(path.dirname(prepared.worktreePath), `.${path.basename(prepared.worktreePath)}.prreview.json`)]) {
     if (file === null) continue;
     try { rmSync(file, { force: true }); } catch {  }
@@ -427,7 +439,9 @@ async function executeRun(raw: unknown, context: InvocationContext, command: Rev
       // symbolic refs is pinned to its saved snapshot once; the continuation then
       // classifies the same comparison on every later run.
       const pinned = await pinRange(context, existing);
-      if (pinned.base !== existing.base || pinned.head !== existing.head) writeRecord(recordPath, pinned);
+      if (pinned.base !== existing.base || pinned.head !== existing.head) {
+        try { writeRecord(recordPath, pinned); } catch (error) { return recordWriteRefusal(command, recordPath, pinned, error); }
+      }
       // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — consume: the record owns the handle, so a rerun prepares nothing.
       if (pinned.prepared !== null) {
         const missingWorktree = !existsSync(pinned.prepared.worktreePath);
@@ -475,7 +489,7 @@ async function executeRun(raw: unknown, context: InvocationContext, command: Rev
       if (replacement !== undefined && existsSync(replacement)) {
         ensureRunStorage(reviewsDir, runDir);
         const refreshed: RunRecord = { ...pinned, diffFile: replacement };
-        writeRecord(recordPath, refreshed);
+        try { writeRecord(recordPath, refreshed); } catch (error) { return recordWriteRefusal(command, recordPath, refreshed, error); }
         return ok(command, refreshed, recordPath);
       }
       return refusalEnvelope({

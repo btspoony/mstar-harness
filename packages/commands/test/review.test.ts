@@ -443,6 +443,9 @@ describe("review command family", () => {
   });
 
   test("an existing but unwritable run directory refuses before preparing", async () => {
+    // see packages/commands/src/families/review.impl.ts (ensureRunStorage) — root
+    // bypasses directory permissions, so the fixture would prove nothing there.
+    if (typeof process.getuid === "function" && process.getuid() === 0) return;
     const { ctx } = setupRepo();
     const reviewsDir = path.join(ctx.cwd, ".review-runs");
     const runDir = path.join(reviewsDir, "2026-01-05-branch-feature-topic");
@@ -545,8 +548,10 @@ describe("review command family", () => {
       async findReview() {
         listed += 1;
         // see packages/commands/src/families/pr-review.impl.ts (publicationReceipt) —
-        // the forge holds the review the unknown send had already created.
-        return { ok: true, value: { reviewUrl: "https://forge.example/acme/proj/pull/42#review-1" } };
+        // the forge holds the review the unknown send had already created, and proves
+        // absence only while no publication has been attempted.
+        if (unknownFirst) return { ok: true, value: undefined };
+        return { ok: true, value: posted === 0 ? undefined : { reviewUrl: "https://forge.example/acme/proj/pull/42#review-1" } };
       },
     };
     registerReviewPublisher("review-family-replay", publisher);
@@ -559,7 +564,9 @@ describe("review command family", () => {
     expect(replay).toMatchObject({ command: "pr.review.post", status: "ok" });
     expect(replay.status === "ok" ? replay.data : {}).toMatchObject({ posted: false, replay: true });
     expect(posted).toBe(1);
-    expect(listed).toBe(0);
+    // see packages/commands/src/families/pr-review.impl.ts (resolvePublicationState) —
+    // the completed receipt answers the replay without asking the forge again.
+    expect(listed).toBe(1);
 
     // see packages/commands/src/families/pr-review.impl.ts (publicationReceipt) — an
     // unknown outcome leaves the attempt pending; the next invocation reconciles it
@@ -572,7 +579,7 @@ describe("review command family", () => {
     const reconciled = await definition("pr.review.post").execute({ pr: "42", bodyFile, provider: "review-family-replay" }, ctx);
     expect(reconciled).toMatchObject({ command: "pr.review.post", status: "ok" });
     expect(reconciled.status === "ok" ? reconciled.data : {}).toMatchObject({ posted: false, replay: true });
-    expect(listed).toBe(1);
+    expect(listed).toBe(3);
     expect(posted).toBe(2);
   });
 
@@ -659,6 +666,47 @@ describe("review command family", () => {
     expect(present).toMatchObject({ command: "pr.review.post", status: "ok" });
     expect(present.status === "ok" ? present.data : {}).toMatchObject({ posted: false, replay: true });
     expect(posted).toBe(1);
+  });
+
+  test("an explicit replay answer decides before any local receipt", async () => {
+    const publisher = (): ReviewPublisher & { posted: number } => {
+      const self = {
+        posted: 0,
+        async resolve() { return { ok: true, value: { url: "https://forge.example/acme/proj/pull/42", head: "abcdef0123456", base: "1234567" } }; },
+        async diff() { throw new Error("fixture has no diff"); },
+        async postReview() { self.posted += 1; return { ok: true, value: { reviewUrl: "https://forge.example/acme/proj/pull/42#review-1" } }; },
+      };
+      return self;
+    };
+
+    // see packages/commands/src/families/pr-review.impl.ts (resolvePublicationState) —
+    // `present` is the operator's proof of an unknown-outcome send: no receipt is
+    // needed and no review is posted.
+    const presentCtx = context();
+    const presentPublisher = publisher();
+    registerReviewPublisher("review-family-present", presentPublisher);
+    const presentBody = path.join(presentCtx.cwd, "body.md");
+    writeFileSync(presentBody, "Review summary present");
+    const present = await definition("pr.review.post").execute({ pr: "42", bodyFile: presentBody, provider: "review-family-present", replay: "present" }, presentCtx);
+    expect(present).toMatchObject({ command: "pr.review.post", status: "ok" });
+    expect(present.status === "ok" ? present.data : {}).toMatchObject({ posted: false, replay: true });
+    expect(presentPublisher.posted).toBe(0);
+
+    // see packages/commands/src/families/pr-review.impl.ts (resolvePublicationState) —
+    // `absent` overrides a completed receipt: the operator inspected the forge and the
+    // corrected publication must be sent.
+    const absentCtx = context();
+    const absentPublisher = publisher();
+    registerReviewPublisher("review-family-absent", absentPublisher);
+    const absentBody = path.join(absentCtx.cwd, "body.md");
+    writeFileSync(absentBody, "Review summary absent");
+    const first = await definition("pr.review.post").execute({ pr: "42", bodyFile: absentBody, provider: "review-family-absent" }, absentCtx);
+    expect(first).toMatchObject({ command: "pr.review.post", status: "ok" });
+    expect(absentPublisher.posted).toBe(1);
+    const absent = await definition("pr.review.post").execute({ pr: "42", bodyFile: absentBody, provider: "review-family-absent", replay: "absent" }, absentCtx);
+    expect(absent).toMatchObject({ command: "pr.review.post", status: "ok" });
+    expect(absent.status === "ok" ? absent.data : {}).toMatchObject({ posted: true });
+    expect(absentPublisher.posted).toBe(2);
   });
 
   test("a relative preparation destination resolves from the invocation directory", async () => {
