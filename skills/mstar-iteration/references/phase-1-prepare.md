@@ -197,6 +197,7 @@ iteration 正式全流程**必须**经 **`mstar iteration register`** 注册到�
 - 各 plan 行 `metadata.iteration_refs` 由 producer 从 compass 输入**派生**——PM 无需也不应手工构造；`spec_integration_branch` / `merge_target` 是退役字段，ACTIVE 行携带即被拒（delivery 线只经 `delivery.head_ref` 前进）。
 
 compass frontmatter 的 `iteration_base_branch` / `target_branch` **必须与**当前权威 workflow `branch` 一致；缺失处理见 Phase 2 §2.3。不得手工回填受保护状态。
+- **注册重试与 phase 写入**：`mstar iteration run` 的 registration retry 只有在当前意图（anchors、`pr_merge_policy`、plan 行与 compass）与已提交 receipt 的 fingerprint 一致时才读取该 receipt；意图改变或同一 operation id 被另一意图占用时以 `execution.operation-conflict` 拒绝。Prepare 阶段省略 `--operation` 只读取该 receipt，绝不写 phase；任何 phase 迁移都必须携带自己的 `--operation`，省略时以 `iteration.run.operation-required` 拒绝。
 
 ACTIVE 的中途增减范围先按 §1.5 取得 coordinator 身份（托管宿主走宿主入口，本地 `mstar plan bind --workflow <id>`），再经 `mstar plan prepare` 修订受影响 plan 行的 Prepare 配置（source worktree/branch、PM Acceptance gate、findings cleanup；形状见 help）：行集在注册期确定，行配置的修订面是 `mstar plan prepare`。
 

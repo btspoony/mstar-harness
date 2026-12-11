@@ -325,6 +325,16 @@ export function getSessionCommandDefinitions(): readonly CommandDefinition[] {
       ],
       description: "Launch argv under the workflow's live coordinator binding: resolve the claimed session id from --session-id or the inherited identity channel, verify it against the active execution authority, and refuse `session.run-unbound` with the recovery that matches the observed state (ownerless -> plan bind; foreign/live holder -> audited session recover; paused -> lifecycle resume; failed/stopped -> workflow reopen; completed -> a new lifecycle; unregistered -> workflow register). The launch writes no session row or lease, and the child carries the verified identity in MSTAR_EXECUTION_IDENTITY.",
       async execute(raw, context) {
+        // see packages/commands/src/families/iteration.ts — the shell leaf marker is
+        // fail-closed before the spawn effect, exactly as the MCP/dsh seat gates are.
+        if (context.leafSeat === true) {
+          return refusalEnvelope({
+            command: "session.run", status: "refused", code: "session.run.leaf-seat", exitCode: 1,
+            message: "known leaf sessions cannot hold a workflow coordinator seat; session.run is coordinator-only",
+            details: { leafSeat: true },
+            recovery: "Run mstar session run --workflow <id> --role coordinator -- <argv> from the non-leaf coordinating session.",
+          });
+        }
         const { workflow, role, argv = [], harness } = raw as z.infer<typeof runInput>;
         if (role !== "coordinator" || argv.length === 0 || argv[0]!.trim() === "") {
           return refusalEnvelope({ command: "session.run", status: "usage", code: "command.invalid-input", exitCode: 2, message: "session run requires --workflow, --role coordinator, and a child argv" });

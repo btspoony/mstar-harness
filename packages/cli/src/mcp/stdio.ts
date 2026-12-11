@@ -80,6 +80,7 @@ const ROOT_FREE_COMMANDS: ReadonlySet<string> = new Set([
   "dispatch.validate",
   "worktree.qc-alignment",
   "iteration.push-cadence",
+  "iteration.push-check",
   "audit.secret-scan",
   "audit.supply-chain",
   "audit.scan",

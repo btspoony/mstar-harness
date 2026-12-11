@@ -1,6 +1,6 @@
 /**
  * planboard.test.ts — proof for the planboard grammar and its five findings.
- * Run with `bun test packages/engine/src/planboard.test.ts`.
+ * Run with `bun test packages/engine/src/application/planboard.test.ts`.
  *
  * Fixture boards cover each finding and every malformed variant the closed
  * grammar names; the store-backed cases run against a real collaboration lane
