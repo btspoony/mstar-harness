@@ -1,10 +1,10 @@
-import { readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mutateExecutionWorkflow, reopenExecutionWorkflow } from "@mstar-harness/engine/application";
-import { WORKFLOW_DELIVERY_KINDS, WORKFLOW_LIFECYCLE_STATUSES, WORKFLOW_OPERATION_CHECKOUT_STATES, resolveProcessHarnessDir, redactSecrets } from "@mstar-harness/engine/kernel";
+import { WORKFLOW_DELIVERY_KINDS, WORKFLOW_LIFECYCLE_STATUSES, WORKFLOW_OPERATION_CHECKOUT_STATES, canonicalTarget, resolveIterationDir, resolvePlanDir, resolveProcessHarnessDir, redactSecrets } from "@mstar-harness/engine/kernel";
 import type { ActivationAttestation, ExecutionIdentity, ExecutionToken, WorkflowDeliveryEvidence, WorkflowExecutionOperation, WorkflowExecutionPolicy, WorkflowOperationCheckoutState } from "@mstar-harness/engine/kernel";
-import { adoptTerminalWorkflow, createFsStore, decodeExecutionSessionRef, derivePlanRegistration, discardExecutionWorkflow, executionContextFor, readExecutionAuthority, readInactiveCoordinatorSessions, promotionGapDisposition, registerShippedExecution, repairTerminalDeliveryEvidence, setArtifactStore } from "@mstar-harness/engine/workflow";
+import { PREPARE_PHASE, adoptTerminalWorkflow, createFsStore, decodeExecutionSessionRef, derivePlanRegistration, discardExecutionWorkflow, executionContextFor, holdsLiveCoordinatorSession, parseCompassFrontmatterText, readExecutionAuthority, readExecutionState, readInactiveCoordinatorSessions, lookupRegistrationRetry, promotionGapDisposition, registerShippedExecution, repairTerminalDeliveryEvidence, setArtifactStore, stableJson, validateCompassFrontmatter } from "@mstar-harness/engine/workflow";
 import type { RegistrationWorkflow } from "@mstar-harness/engine/workflow";
 import { activationAttestationDocumentConstraints, activationAttestationDocumentSchema } from "../activation-attestation.js";
 import { unexpectedThrowFailure } from "./family-refusal.js";
@@ -740,19 +740,31 @@ async function executeTransitionBody(transition: (typeof transitions)[number], i
               : transition.name === "checkout"
                 ? {
                   kind: "checkout",
-                  path: absolute(input.path, "path"),
+                  path: canonicalTarget(absolute(input.path, "path")),
                   ...(input.purpose === undefined ? {} : { purpose: input.purpose }),
-                  ...(input.status === undefined ? {} : { state: checkoutState(input.status) }),
+                  state: checkoutState(input.status ?? "active"),
                   reason: checkoutReason(input.reason),
                 }
-                : { kind: "delivery-worktree", path: absolute(input.path, "path") };
+                : { kind: "delivery-worktree", path: canonicalTarget(absolute(input.path, "path")), ...(input.reason === undefined ? {} : { reason: checkoutReason(input.reason) }) };
         const identity = withLeafSeat((acquired ?? { source: context.host === undefined ? "local" : "host", sessionId: context.sessionId, workflowId, role: "coordinator" }), context);
         setArtifactStore(createFsStore(root));
+        const operationId = input.operation ?? (transition.name === "checkout" || transition.name === "delivery-worktree"
+          ? derivedWorktreeOperationId({
+            workflow: workflowId,
+            mode: transition.name === "checkout" ? "checkout" : "delivery",
+            path: absolute(input.path, "path"),
+            ...(transition.name === "checkout" ? {
+              ...(input.purpose === undefined ? {} : { purpose: input.purpose }),
+              state: input.status ?? "active",
+              ...(input.reason === undefined ? {} : { reason: input.reason }),
+            } : (input.reason === undefined ? {} : { reason: input.reason })),
+          })
+          : randomUUID());
         const applied = await mutateExecutionWorkflow(executionContextFor({ harnessDir: root }, identity), {
           workflowId,
           ...(ref === undefined ? {} : { session: ref }),
           ...(input.expect === undefined ? {} : { expected: input.expect as never }),
-          operationId: input.operation ?? randomUUID(),
+          operationId,
           operation,
         });
         return ok(id, applied, await workflowNext(id, workflowId, applied, { context, harness: input.harness }));
@@ -1161,4 +1173,566 @@ export async function executeWorkflow(commandId: string, input: WorkflowInput, c
     }
   }
   throw new Error(`unknown workflow command ${commandId}`);
+}
+
+type IterationRunInput = {
+  compass: string;
+  branchBase?: string;
+  branchTargetIteration?: string;
+  deliveryHead?: string;
+  mergePolicy?: string;
+  operation?: string;
+  harness?: string;
+};
+
+const ITERATION_MERGE_POLICIES = ["reviewed-auto", "reviewed-bot", "owner-gated"] as const;
+
+/** see packages/commands/src/families/iteration.ts — the one compass spelling this entry accepts: absolute, harness-relative, or a bare iteration id. */
+function resolveIterationCompass(input: string, root: string): { path: string } | { failure: string } {
+  const explicit = path.isAbsolute(input) ? input : path.resolve(root, input);
+  const byId = path.join(resolveIterationDir(root), input, "delivery-compass.md");
+  const bare = !path.isAbsolute(input) && !input.includes("/") && !input.includes("\\");
+  const explicitExists = existsSync(explicit) && statSync(explicit).isFile();
+  const byIdExists = bare && existsSync(byId) && statSync(byId).isFile();
+  if (explicitExists && byIdExists) {
+    return { failure: `${JSON.stringify(input)} names both ${explicit} and the iteration compass ${byId}; pass the exact path you mean` };
+  }
+  if (explicitExists) return { path: explicit };
+  if (byIdExists) return { path: byId };
+  return { failure: `no delivery compass at ${explicit}${bare ? ` or ${byId}` : ""}` };
+}
+
+function iterationCompassRefOf(root: string, compassPath: string): string {
+  return path.relative(root, compassPath).split(path.sep).join("/");
+}
+
+/** see packages/engine/src/domains/workflow/execution-registration-request.ts — the Todo plan rows a compass `plans` list declares, resolved through each plan document. */
+function iterationRowsOf(doc: Record<string, unknown>, root: string): Array<{ id: string; title: string; file: string }> {
+  const plans = doc.plans;
+  if (!Array.isArray(plans) || plans.length === 0) throw new WorkflowInputError("the compass declares no plans, so there is no execution to register");
+  const planDir = resolvePlanDir(root);
+  return plans.map((planId) => {
+    if (typeof planId !== "string" || planId.trim() === "") throw new WorkflowInputError("the compass plans list must contain non-empty plan ids");
+    const derived = derivePlanRegistration({ harnessDir: root, plan: { file: path.join(planDir, `${planId}.md`) } });
+    return { id: derived.plan.id, title: derived.plan.title, file: derived.plan.file };
+  });
+}
+
+function iterationRegistrationWorkflow(input: {
+  iteration: string;
+  root: string;
+  compassPath: string;
+  branch: { base: string; target: string };
+  rows: Array<{ id: string; title: string; file: string }>;
+  mergePolicy: string;
+}): RegistrationWorkflow {
+  return {
+    kind: "iteration",
+    workflowId: input.iteration,
+    options: {
+      harnessDir: input.root,
+      compassRef: iterationCompassRefOf(input.root, input.compassPath),
+      branch: input.branch,
+      rows: input.rows,
+      executionPolicy: { pr_merge_policy: input.mergePolicy },
+    },
+  };
+}
+
+/** see packages/engine/src/kernel/path.ts (assertPlanWritingPath) — one containment owner for every compass spelling: the
+ * canonical path (through any intermediate or terminal symlink) must stay inside the harness before the first write.
+ */
+function compassWriteTarget(compassPath: string, root: string): { target: string } | { failure: string } {
+  let canonical: string;
+  try { canonical = realpathSync(compassPath); } catch (error) {
+    return { failure: `the compass ${compassPath} does not resolve: ${error instanceof Error ? error.message : String(error)}` };
+  }
+  let harness: string;
+  try { harness = realpathSync(root); } catch (error) {
+    return { failure: `the harness ${root} does not resolve: ${error instanceof Error ? error.message : String(error)}` };
+  }
+  const rel = path.relative(harness, canonical);
+  if (rel !== "" && (rel.startsWith("..") || path.isAbsolute(rel))) {
+    return { failure: `the compass ${compassPath} resolves outside the harness (${canonical}); refusing to author through it` };
+  }
+  return { target: canonical };
+}
+
+/** see docs/specs/architecture/store-authority.md — replace one document through a same-directory temporary and a rename. */
+function writeCompassBytes(compassPath: string, text: string): void {
+  const temporary = `${compassPath}.${process.pid}.mstar-author.tmp`;
+  try {
+    writeFileSync(temporary, text);
+    renameSync(temporary, compassPath);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+}
+
+/** see packages/commands/src/families/iteration.ts — author explicit facts into the compass frontmatter atomically, then
+ * prove the authored document still validates; a document that stopped parsing is restored before the refusal.
+ */
+function authorCompassFacts(compassPath: string, updates: Record<string, string>, readPath: string = compassPath): { ok: true } | { failure: string } {
+  if (Object.keys(updates).length === 0) return { ok: true };
+  let text: string;
+  try { text = readFileSync(compassPath, "utf8"); } catch (error) {
+    return { failure: `the compass ${compassPath} is not readable: ${error instanceof Error ? error.message : String(error)}` };
+  }
+  const lines = text.split("\n");
+  if (lines[0]?.trim() !== "---") return { failure: `the compass ${compassPath} has no frontmatter fence to author into` };
+  let close = lines.findIndex((line, index) => index > 0 && line.trim() === "---");
+  if (close < 0) return { failure: `the compass ${compassPath} has an unterminated frontmatter fence` };
+  for (const [key, value] of Object.entries(updates)) {
+    if (value.trim() === "" || /[\r\n]/.test(value)) return { failure: `the explicit ${key} value cannot be authored into the compass frontmatter` };
+    const authored = `${key}: ${JSON.stringify(value)}`;
+    const pattern = new RegExp(`^\\s*${key}\\s*:`);
+    const index = lines.findIndex((line, at) => at > 0 && at < close && pattern.test(line));
+    if (index >= 0) {
+      lines[index] = authored;
+      continue;
+    }
+    lines.splice(close, 0, authored);
+    close += 1;
+  }
+  const next = lines.join("\n");
+  try {
+    writeCompassBytes(compassPath, next);
+    const reparsed = parseCompassFrontmatterText(readFileSync(readPath, "utf8"), readPath);
+    if (!validateCompassFrontmatter(reparsed).ok) {
+      writeCompassBytes(compassPath, text);
+      return { failure: `authoring the explicit facts left ${compassPath} invalid; the original compass was restored` };
+    }
+  } catch (error) {
+    try { writeCompassBytes(compassPath, text); } catch { /* see packages/commands/src/families/workflow.impl.ts — the refusal below carries the authoring failure */ }
+    return { failure: `authoring the explicit facts into ${compassPath} failed: ${error instanceof Error ? error.message : String(error)}` };
+  }
+  return { ok: true };
+}
+
+/**
+ * `iteration.run`: one compass in, one execution decision out. New-registration
+ * retries replay the registration receipt before any phase intent; an existing
+ * iteration then evaluates the registered gate and records only the transition
+ * it proves. Neither arm writes `Done`, merges, publishes, deletes or captures.
+ */
+export async function executeIterationRun(input: IterationRunInput, context: InvocationContext): Promise<CommandEnvelope> {
+  const id = "iteration.run";
+  // see packages/cli/src/command-adapter.ts — the CLI shell leaf marker is fail-closed, before any arm.
+  if (context.leafSeat === true) {
+    return refusalEnvelope({
+      command: id, status: "refused", code: "iteration.run.leaf-seat", exitCode: 1,
+      message: "known leaf sessions cannot hold a workflow coordinator seat; iteration.run is coordinator-only",
+      details: { leafSeat: true },
+      recovery: "Run mstar iteration run --compass <path> from the non-leaf coordinating session, or let that session perform the phase transition.",
+    });
+  }
+  try {
+    const root = resolveProcessHarnessDir(context.cwd, input.harness);
+    if (root === null) return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "no control harness resolved; supply an absolute harness" });
+    const compass = resolveIterationCompass(input.compass, root);
+    if ("failure" in compass) {
+      return refusalEnvelope({
+        command: id, status: "usage", code: "iteration.run.compass-not-found", exitCode: 2, message: compass.failure,
+        recovery: "Pass the reviewed compass as an absolute path, a harness-relative pointer such as iterations/<id>/delivery-compass.md, or the bare iteration id. Run `mstar path resolve` to print the control root.",
+      });
+    }
+    const doc = parseCompassFrontmatterText(readFileSync(compass.path, "utf8"), compass.path);
+    if (typeof doc.iteration_id !== "string" || doc.iteration_id.trim() === "") {
+      return refusalEnvelope({
+        command: id, status: "refused", code: "iteration.run.invalid-compass", exitCode: 1,
+        message: `the selected compass declares no iteration_id: ${compass.path}`,
+        details: { compass: compass.path },
+        recovery: "Correct the compass frontmatter iteration_id, then retry mstar iteration run --compass <path>.",
+      });
+    }
+    const iteration = doc.iteration_id;
+    // see packages/commands/src/families/iteration.ts — a bare id is a selector, so the selected document must declare it; an
+    // explicit path is the caller's own authority and may name any iteration.
+    const bareSelector = !path.isAbsolute(input.compass) && !input.compass.includes("/") && !input.compass.includes("\\");
+    if (bareSelector && iteration !== input.compass) {
+      return refusalEnvelope({
+        command: id, status: "refused", code: "iteration.run.compass-id-mismatch", exitCode: 1,
+        message: `the compass selected as '${input.compass}' declares iteration_id '${iteration}'`,
+        details: { selector: input.compass, iteration },
+        recovery: "Pass the iteration id the document declares, or pass the compass path explicitly; rerun mstar iteration run --compass <path>.",
+      });
+    }
+    // see packages/commands/src/families/iteration.ts — explicit input fills only a fact the compass omits, and the
+    // filled value is authored into the compass before registration so every later consumer reads it.
+    const rawBase = doc.iteration_base_branch;
+    const rawTarget = doc.target_branch;
+    const rawPolicy = doc.pr_merge_policy;
+    const blank = (value: unknown): boolean => value === undefined || value === null || (typeof value === "string" && value.trim() === "");
+    const declaredBase = typeof rawBase === "string" && rawBase.trim() !== "" ? rawBase : undefined;
+    const declaredTarget = typeof rawTarget === "string" && rawTarget.trim() !== "" ? rawTarget : undefined;
+    const declaredPolicy = typeof rawPolicy === "string" && rawPolicy.trim() !== "" ? rawPolicy : undefined;
+    if (declaredBase !== undefined && input.branchBase !== undefined && input.branchBase !== declaredBase) {
+      return refusalEnvelope({
+        command: id, status: "usage", code: "iteration.run.declared-anchor-conflict", exitCode: 2,
+        message: `the compass declares iteration_base_branch '${declaredBase}'; --branch-base cannot replace it`,
+        details: { field: "branchBase", declared: declaredBase, supplied: input.branchBase },
+        recovery: "Omit --branch-base, or correct the compass frontmatter; rerun mstar iteration run --compass <path>.",
+      });
+    }
+    if (declaredTarget !== undefined && input.branchTargetIteration !== undefined && input.branchTargetIteration !== declaredTarget) {
+      return refusalEnvelope({
+        command: id, status: "usage", code: "iteration.run.declared-anchor-conflict", exitCode: 2,
+        message: `the compass declares target_branch '${declaredTarget}'; --branch-target-iteration cannot replace it`,
+        details: { field: "branchTargetIteration", declared: declaredTarget, supplied: input.branchTargetIteration },
+        recovery: "Omit --branch-target-iteration, or correct the compass frontmatter; rerun mstar iteration run --compass <path>.",
+      });
+    }
+    if (declaredPolicy !== undefined && input.mergePolicy !== undefined && input.mergePolicy !== declaredPolicy) {
+      return refusalEnvelope({
+        command: id, status: "usage", code: "iteration.run.declared-policy-conflict", exitCode: 2,
+        message: `the compass declares pr_merge_policy '${declaredPolicy}'; --merge-policy cannot replace it`,
+        details: { field: "mergePolicy", declared: declaredPolicy, supplied: input.mergePolicy },
+        recovery: "Omit --merge-policy, or correct the compass frontmatter; rerun mstar iteration run --compass <path>.",
+      });
+    }
+    if ((!blank(rawBase) && declaredBase === undefined) || (!blank(rawTarget) && declaredTarget === undefined) || (!blank(rawPolicy) && declaredPolicy === undefined)) {
+      return refusalEnvelope({
+        command: id, status: "refused", code: "iteration.run.invalid-compass", exitCode: 1,
+        message: `the compass declares a non-string branch anchor or merge policy: ${compass.path}`,
+        details: { compass: compass.path },
+        recovery: "Correct the compass frontmatter value, then retry mstar iteration run --compass <path>.",
+      });
+    }
+    const branchBase = declaredBase ?? (blank(rawBase) ? input.branchBase : undefined);
+    const branchTarget = declaredTarget ?? (blank(rawTarget) ? input.branchTargetIteration : undefined);
+    const mergePolicy = declaredPolicy ?? (blank(rawPolicy) ? input.mergePolicy : undefined);
+    if (branchBase === undefined || branchTarget === undefined) {
+      const missing = branchBase === undefined ? "iteration_base_branch" : "target_branch";
+      return refusalEnvelope({
+        command: id, status: "usage", code: "iteration.run.anchor-missing", exitCode: 2,
+        message: `the compass declares no ${missing} and no explicit value supplied it`,
+        details: { missing },
+        recovery: "Pass the missing anchor with the documented flag or author it into the compass frontmatter, then rerun mstar iteration run --compass <path>.",
+      });
+    }
+    if (mergePolicy === undefined) {
+      return refusalEnvelope({
+        command: id, status: "usage", code: "iteration.run.merge-policy-missing", exitCode: 2,
+        message: "the compass declares no pr_merge_policy and no explicit value supplied it",
+        recovery: "Pass --merge-policy or author pr_merge_policy into the compass frontmatter, then rerun mstar iteration run --compass <path>.",
+      });
+    }
+    if (!(ITERATION_MERGE_POLICIES as readonly string[]).includes(mergePolicy)) {
+      return refusalEnvelope({
+        command: id, status: "usage", code: "iteration.run.invalid-merge-policy", exitCode: 2,
+        message: `pr_merge_policy '${mergePolicy}' is not one of ${ITERATION_MERGE_POLICIES.join(" | ")}`,
+        details: { mergePolicy, allowed: ITERATION_MERGE_POLICIES },
+        recovery: "Correct the policy value; rerun mstar iteration run --compass <path>.",
+      });
+    }
+    const validation = validateCompassFrontmatter({ ...doc, iteration_base_branch: branchBase, target_branch: branchTarget, pr_merge_policy: mergePolicy });
+    if (!validation.ok) {
+      return refusalEnvelope({
+        command: id, status: "refused", code: "iteration.run.invalid-compass", exitCode: 1,
+        message: `the selected compass is not a valid iteration compass: ${compass.path}`,
+        details: { compass: compass.path, violations: validation.violations },
+        recovery: "Correct the compass frontmatter (iteration_id, start_date, status, iteration_base_branch, target_branch), then retry mstar iteration run --compass <path>.",
+      });
+    }
+    const compassUpdates: Record<string, string> = {
+      ...(declaredBase === undefined && branchBase !== undefined ? { iteration_base_branch: branchBase } : {}),
+      ...(declaredTarget === undefined && branchTarget !== undefined ? { target_branch: branchTarget } : {}),
+      ...(declaredPolicy === undefined && mergePolicy !== undefined ? { pr_merge_policy: mergePolicy } : {}),
+    };
+    const acquired = context.executionIdentity;
+    if (acquired !== undefined && (acquired.workflowId !== iteration || acquired.role !== "coordinator")) {
+      return refusalEnvelope({
+        command: id, status: "usage", code: "command.invalid-input", exitCode: 2,
+        message: `iteration.run cannot address iteration "${iteration}" from an identity launched for workflow "${acquired.workflowId}".`,
+        details: { iteration, declaredWorkflowId: acquired.workflowId },
+        recovery: "Run mstar iteration run --compass <path> from the addressed iteration's coordinator, or let that coordinator call it without a launched child identity.",
+      });
+    }
+    const identity = withLeafSeat(
+      (acquired ?? {
+        source: context.host === undefined ? "local" : "host",
+        sessionId: context.sessionId ?? "",
+        workflowId: iteration,
+        role: "coordinator",
+      }) satisfies ExecutionIdentity,
+      context,
+    );
+    const register = (rows: Array<{ id: string; title: string; file: string }>, operation?: string) => registerShippedExecution(
+      executionContextFor({ harnessDir: root }, identity, { allowUnsetSessionId: true }),
+      {
+        actor: "mcp:iteration-run",
+        workflow: iterationRegistrationWorkflow({
+          iteration, root, compassPath: compass.path, branch: { base: branchBase, target: branchTarget }, rows, mergePolicy,
+        }),
+        ...(operation === undefined ? {} : { operationId: operation }),
+      },
+    );
+    const read = await readExecutionState({ harnessDir: root });
+    const held = read.data.workflows.find((entry) => entry.state.id === iteration);
+    if (held === undefined) {
+      const terminal = read.data.terminalUnregistered?.find((entry) => entry.id === iteration)
+        ?? read.data.terminalAdoptions?.find((entry) => entry.id === iteration);
+      if (terminal !== undefined) {
+        return refusalEnvelope({
+          command: id, status: "refused", code: "iteration.run.not-active", exitCode: 1,
+          message: `iteration '${iteration}' is terminal (${terminal.status}) and is never run again`,
+          details: { iteration, terminalStatus: terminal.status },
+          recovery: "Register a new iteration id with mstar iteration run --compass <path>; a terminal lifecycle's identity, rows and receipts stay as history.",
+        });
+      }
+      if (input.deliveryHead !== undefined) {
+        return refusalEnvelope({
+          command: id, status: "usage", code: "iteration.run.transition-only-input", exitCode: 2,
+          message: "--delivery-head probes an existing iteration's close exit item; a new registration does not consume it",
+          details: { field: "deliveryHead" },
+          recovery: "Omit --delivery-head for registration; rerun mstar iteration run --compass <path>.",
+        });
+      }
+      // see packages/commands/src/families/iteration.ts — every authorization and proof gates the document edit: the
+      // rows are resolved and validated before the compass gains the explicit facts, and a refused request leaves it byte-identical.
+      const rows = iterationRowsOf(doc, root);
+      const needsAuthoring = Object.keys(compassUpdates).length > 0;
+      const writeTarget = needsAuthoring ? compassWriteTarget(compass.path, root) : undefined;
+      if (writeTarget !== undefined && "failure" in writeTarget) {
+        return refusalEnvelope({
+          command: id, status: "refused", code: "iteration.run.compass-not-authorable", exitCode: 1,
+          message: writeTarget.failure,
+          details: { compass: compass.path },
+          recovery: "Author the missing fact into the compass frontmatter yourself, then rerun mstar iteration run --compass <path>.",
+        });
+      }
+      const authoringTarget = writeTarget !== undefined && "target" in writeTarget ? writeTarget.target : undefined;
+      const originalCompass = authoringTarget === undefined ? undefined : readFileSync(authoringTarget, "utf8");
+      const authored = authorCompassFacts(authoringTarget ?? compass.path, compassUpdates, compass.path);
+      if ("failure" in authored) {
+        return refusalEnvelope({
+          command: id, status: "refused", code: "iteration.run.compass-not-authorable", exitCode: 1,
+          message: authored.failure,
+          details: { compass: compass.path },
+          recovery: "Author the missing fact into the compass frontmatter yourself, then rerun mstar iteration run --compass <path>.",
+        });
+      }
+      let receipt;
+      try {
+        receipt = await register(rows, input.operation);
+      } catch (error) {
+        if (originalCompass !== undefined) {
+          try {
+            if (authoringTarget !== undefined) writeCompassBytes(authoringTarget, originalCompass);
+          } catch (restoreError) {
+            return refusalEnvelope({
+              command: id, status: "refused", code: "iteration.run.compass-restore-failed", exitCode: 1,
+              message: `registration refused after the compass was authored, and restoring ${compass.path} failed: ${restoreError instanceof Error ? restoreError.message : String(restoreError)}`,
+              details: { compass: compass.path, registrationError: error instanceof Error ? error.message : String(error) },
+              recovery: "The file's committed form is the recovery source; run mstar iteration run --compass <path>.",
+            });
+          }
+        }
+        return await engineRefusal(id, error, { context, harness: input.harness }, iteration);
+      }
+      return ok(id, { ...receipt, iteration, phase: PREPARE_PHASE, created: true }, iterationNextRead(root, iteration));
+    }
+    // see packages/engine/src/domains/workflow/execution-registration.ts — a registration retry only LOOKS UP the receipt
+    // under the current intent's own fingerprint: a changed intent behind the same id is a conflict, not a replay.
+    const registrationIntent = () => iterationRegistrationWorkflow({
+      iteration, root, compassPath: compass.path, branch: { base: branchBase, target: branchTarget }, rows: iterationRowsOf(doc, root), mergePolicy,
+    });
+    // see skills/mstar-iteration/references/phase-1-prepare.md §1.5 (注册重试与 phase 写入) — an omitted id is a retry read only in Prepare.
+    const retry = input.operation === undefined && held.state.phase !== PREPARE_PHASE
+      ? { kind: "absent" as const }
+      : await lookupRegistrationRetry(
+        executionContextFor({ harnessDir: root }, identity, { allowUnsetSessionId: true }),
+        { actor: "mcp:iteration-run", workflow: registrationIntent(), ...(input.operation === undefined ? {} : { operationId: input.operation }) },
+      );
+    if (retry.kind === "match") {
+      return ok(id, { ...retry.receipt, iteration, phase: held.state.phase, created: false, replayed: true }, iterationNextRead(root, iteration));
+    }
+    if (retry.kind === "conflict") {
+      return refusalEnvelope({
+        command: id, status: "refused", code: "execution.operation-conflict", exitCode: 1,
+        message: `operation '${input.operation ?? "the derived registration id"}' is committed for a different registration intent of '${iteration}'`,
+        details: { ...(input.operation === undefined ? {} : { operationId: input.operation }), workflowId: iteration },
+        recovery: "Rerun mstar iteration run --compass <path> with the committed operation id and its original intent, or pass a new --operation id for a new intent.",
+      });
+    }
+    if (input.operation === undefined) {
+      return refusalEnvelope({
+        command: id, status: "usage", code: "iteration.run.operation-required", exitCode: 2,
+        message: "a phase transition needs an explicit operation id: only a retry of an existing registration intent may omit it",
+        details: { iteration, phase: held.state.phase },
+        recovery: "Rerun mstar iteration run --compass <path> --operation <id> with the operation id this transition is replayable under.",
+      });
+    }
+    if (input.branchBase !== undefined || input.branchTargetIteration !== undefined || input.mergePolicy !== undefined) {
+      return refusalEnvelope({
+        command: id, status: "usage", code: "command.invalid-input", exitCode: 2,
+        message: "branch anchors and merge policy are registration-only inputs; an existing iteration keeps its recorded facts",
+        details: { iteration, fields: ["branchBase", "branchTargetIteration", "mergePolicy"] },
+        recovery: "Repair a running iteration's anchors with mstar workflow delivery-anchors --workflow <id> --reason <text>, then retry mstar iteration run --compass <path>.",
+      });
+    }
+    if (context.sessionId === undefined || context.sessionId.trim() === "") {
+      return refusalEnvelope({
+        command: id, status: "usage", code: "command.invalid-input", exitCode: 2,
+        message: `applying an iteration phase transition requires an acquired coordinator identity: ${IDENTITY_RECOVERY}`,
+      });
+    }
+    const { evaluateRegisteredPhaseGate } = await import("./coordination-checks.impl.js");
+    const evaluated = await evaluateRegisteredPhaseGate(root, iteration, { deliveryHead: input.deliveryHead });
+    if (!evaluated.ok) {
+      return refusalEnvelope({
+        command: id, status: "refused", code: evaluated.failure.code, exitCode: 1,
+        message: evaluated.failure.message,
+        details: { ...(evaluated.failure.details ?? {}), recovery: evaluated.failure.recovery },
+        recovery: "Correct the reported iteration compass or execution fact, then rerun mstar iteration run --compass <path>.",
+      });
+    }
+    const { gate, snapshot, compassPath: registeredCompass } = evaluated.facts;
+    const transition = gate.transition;
+    // see packages/engine/src/domains/workflow/iteration.ts — in the close window only the exit
+    // checklist is deferred; the entry checklist stays a hard gate.
+    if (transition === "phase-2-execute" ? !gate.ok : !gate.entry.ok) {
+      return refusalEnvelope({
+        command: id, status: "refused", code: gate.violations[0]?.code ?? "iteration.run.gate-blocked", exitCode: 1,
+        message: `iteration '${iteration}' cannot record ${transition}: the gate it proves is blocked`,
+        details: { iteration, transition, gate },
+        recovery: "Resolve the reported blockers, then rerun mstar iteration run --compass <path>.",
+      });
+    }
+    if (snapshot.phase === transition) {
+      const holdsSeat = await holdsLiveCoordinatorSession({ harnessDir: root }, iteration, context.sessionId);
+      if (!holdsSeat) {
+        return refusalEnvelope({
+          command: id, status: "refused", code: "coordination.session-not-found", exitCode: 1,
+          message: `iteration '${iteration}' already records ${transition}, but this caller holds no live coordinator binding for it`,
+          details: { iteration, transition, sessionId: context.sessionId },
+          recovery: "Establish the coordinator binding with mstar plan bind --workflow <id>, then retry mstar iteration run --compass <path>.",
+        });
+      }
+      // see packages/commands/src/families/iteration.ts — a no-op response reports the current state; it never pretends to be a
+      // registration receipt, which only registration retries return.
+      return ok(id, { iteration, phase: snapshot.phase, transition, applied: false, gate }, iterationNextRead(root, iteration));
+    }
+    const applied = await mutateExecutionWorkflow(executionContextFor({ harnessDir: root }, identity), {
+      workflowId: iteration,
+      operationId: input.operation ?? randomUUID(),
+      operation: { kind: "phase", phase: transition, compassPath: registeredCompass },
+    });
+    return ok(id, { iteration, phase: transition, transition, applied: true, replayed: applied.replayed, gate }, iterationNextRead(root, iteration));
+  } catch (error) {
+    return await engineRefusal(id, error, { context, harness: input.harness });
+  }
+}
+
+function iterationNextRead(root: string, iteration: string): string[][] {
+  return [["mstar", "iteration", "next", "--iteration", iteration, "--harness", root]];
+}
+
+/** see packages/commands/src/families/iteration.ts — the canonical operation id a defaulted worktree registration derives, shared by both entry points. */
+function derivedWorktreeOperationId(intent: {
+  workflow: string;
+  mode: "delivery" | "checkout";
+  path: string;
+  purpose?: string;
+  state?: string;
+  reason?: string;
+}): string {
+  const canonical = {
+    workflow: intent.workflow,
+    mode: intent.mode,
+    path: canonicalTarget(intent.path),
+    purpose: intent.mode === "checkout" ? intent.purpose ?? null : null,
+    state: intent.mode === "checkout" ? intent.state ?? "active" : null,
+    reason: intent.reason ?? null,
+  };
+  return `worktree-register-${createHash("sha256").update(stableJson(canonical), "utf8").digest("hex").slice(0, 24)}`;
+}
+
+type WorktreeRegisterInput = {
+  workflow: string;
+  path: string;
+  reason: string;
+  delivery?: boolean;
+  purpose?: string;
+  status?: string;
+  harness?: string;
+  operation?: string;
+};
+
+/**
+ * `worktree.register`: one mode-selected registration over the existing
+ * delivery-worktree / checkout seams. The checkout's Git facts are read by the
+ * engine; this entry never provisions, detaches or deletes a worktree.
+ */
+export async function executeWorktreeRegister(input: WorktreeRegisterInput, context: InvocationContext): Promise<CommandEnvelope> {
+  const id = "worktree.register";
+  try {
+    if (input.delivery !== undefined && input.delivery !== true) {
+      return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "--delivery only accepts true; omit the flag to register an operation checkout" });
+    }
+    const deliverySelected = input.delivery === true;
+    if (deliverySelected === (input.purpose !== undefined)) {
+      return refusalEnvelope({
+        command: id, status: "usage", code: "command.invalid-input", exitCode: 2,
+        message: "select exactly one registration mode: --delivery for the dedicated delivery checkout, or --purpose <purpose> for an operation checkout",
+        details: { modes: ["delivery", "purpose"] },
+      });
+    }
+    if (deliverySelected && input.status !== undefined) {
+      return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "--status belongs to the operation-checkout mode; omit it with --delivery" });
+    }
+    if (input.reason === undefined || input.reason.trim() === "") {
+      return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "an owned checkout registration needs --reason: the operator-facing justification is recorded with the operation" });
+    }
+    if (context.sessionId === undefined || context.sessionId.trim() === "") {
+      return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: `registering a worktree requires an acquired coordinator identity: ${IDENTITY_RECOVERY}` });
+    }
+    const acquired = context.executionIdentity;
+    if (acquired !== undefined && (acquired.workflowId !== input.workflow || acquired.role !== "coordinator")) {
+      return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "acquired caller identity does not address the selected coordinator workflow" });
+    }
+    const root = resolveProcessHarnessDir(context.cwd, input.harness);
+    if (root === null) return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "no control harness resolved; supply an absolute harness" });
+    const checkoutPath = canonicalTarget(absolute(input.path, "path"));
+    const operation: WorkflowExecutionOperation = deliverySelected
+      ? { kind: "delivery-worktree", path: checkoutPath, reason: input.reason }
+      : { kind: "checkout", path: checkoutPath, purpose: input.purpose as never, state: checkoutState(input.status ?? "active"), reason: checkoutReason(input.reason) };
+    // see packages/engine/src/domains/workflow/execution-store.ts — a retry of the same canonical intent reuses one receipt; a changed intent
+    // (mode, path, purpose, state or reason) derives a different operation id.
+    const operationId = input.operation ?? derivedWorktreeOperationId({
+      workflow: input.workflow,
+      mode: deliverySelected ? "delivery" : "checkout",
+      path: checkoutPath,
+      ...(deliverySelected ? {} : { purpose: input.purpose, state: input.status ?? "active" }),
+      reason: input.reason,
+    });
+    const identity = withLeafSeat(
+      (acquired ?? {
+        source: context.host === undefined ? "local" : "host",
+        sessionId: context.sessionId,
+        workflowId: input.workflow,
+        role: "coordinator",
+      }) satisfies ExecutionIdentity,
+      context,
+    );
+    const applied = await mutateExecutionWorkflow(executionContextFor({ harnessDir: root }, identity), {
+      workflowId: input.workflow,
+      operationId,
+      operation,
+    });
+    // see packages/commands/src/families/iteration.ts — the action publishes this registration's receipt, never the token-bearing
+    // execution graph the engine returns internally.
+    const receipt = {
+      workflowId: input.workflow,
+      path: canonicalTarget(checkoutPath),
+      mode: deliverySelected ? "delivery" as const : "checkout" as const,
+      ...(deliverySelected ? {} : { purpose: input.purpose, state: input.status ?? "active" }),
+      operationId: applied.operationId,
+      replayed: applied.replayed,
+    };
+    const next = deliverySelected ? [["mstar", "worktree", "check", "--workflow", input.workflow, "--entry", "--harness", root]] : undefined;
+    return ok(id, receipt, next);
+  } catch (error) {
+    return await engineRefusal(id, error, { context, harness: input.harness }, input.workflow);
+  }
 }

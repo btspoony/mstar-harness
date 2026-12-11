@@ -29,8 +29,9 @@ import type { CommandDefinition } from "./types.js";
  *   state: every action of the `workflow` family (`evidence`,
  *   `delivery-anchors`, `adopt-terminal`, `phase`, `lifecycle`,
  *   `execution-policy`, `delivery-worktree`, and the create-only
- *   `register`), `status.workflow-close`, `workflow-note.append`, and the
- *   create-only `iteration.register`.
+ *   `register`), `status.workflow-close`, `workflow-note.append`, the
+ *   create-only `iteration.register`, the combined `iteration.run`, and the
+ *   mode-selected `worktree.register`.
  *
  * Naming a whole family is deliberate: a workflow action added later is
  * refused for a leaf the moment it is published, instead of waiting for someone
@@ -58,7 +59,8 @@ const SEAT_ACTIONS: Readonly<Record<string, readonly string[]>> = {
   session: ["recover", "run"],
   status: ["workflow-close"],
   "workflow-note": ["append"],
-  iteration: ["register"],
+  iteration: ["register", "run"],
+  worktree: ["register"],
 };
 
 /**

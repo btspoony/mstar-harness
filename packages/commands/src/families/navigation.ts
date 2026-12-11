@@ -33,7 +33,7 @@ export const SESSION_SELECTOR_VERBS: Readonly<Record<string, true>> = {
   "workflow compass-ref": true, "workflow adopt-terminal": true, "workflow reopen": true, "workflow discard": true,
   "workflow phase": true, "workflow lifecycle": true, "workflow execution-policy": true,
   "workflow delivery-worktree": true, "workflow checkout": true,
-  "iteration register": true, "workflow-note append": true,
+  "iteration register": true, "iteration run": true, "worktree register": true, "workflow-note append": true,
 };
 
 // see packages/cli/src/command-adapter.ts (resolveCliSessionIdentity): a flag-supplied identity does not survive into the next process.

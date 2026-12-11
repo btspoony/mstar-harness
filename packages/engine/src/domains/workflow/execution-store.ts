@@ -924,6 +924,25 @@ export async function readExecutionState(context: StoreContext): Promise<Executi
 }
 
 /**
+ * see docs/specs/architecture/store-authority.md — the seat predicate itself is owned by `addressedSessionIsLive`,
+ * shared with `liveSession`, so reads cannot drift from the write route.
+ *
+ * The READ looks up the CALLER's own coordinator row and requires it ACTIVE at the store's current epoch; it does not
+ * validate an incoming session reference (no reference store/epoch fence), because a read has no effect to authorize.
+ * `resolveWorkflowSession` remains the write route: it fences the reference via `assertReferenceAuthority` first.
+ */
+export async function holdsLiveCoordinatorSession(
+  context: StoreContext,
+  workflowId: string,
+  sessionId: string,
+): Promise<boolean> {
+  return withExecutionReadTransaction(context, (tx) => {
+    const rows = readSessionRows(tx.db, { storeId: tx.storeId, epoch: tx.epoch }, workflowId);
+    return addressedSessionIsLive(rows, sessionId, tx.epoch);
+  });
+}
+
+/**
  * One ACTIVE lifecycle reduced to the facts branch-ownership collection reads
  * (`collectActiveLifecycleBranches`): the workflow id, its branch anchors and
  * each plan row's identity plus the branch metadata. `branch` and `metadata`
@@ -1465,6 +1484,14 @@ function readCommittedOperation(
     workflowId: storedText(row.workflow_id, `${what}.workflow_id`),
     resultJson: storedText(row.result_json, `${what}.result_json`),
   };
+}
+
+/** see docs/specs/architecture/store-authority.md — the committed operation row a receipt lookup reads, without replay semantics. */
+export function readCommittedOperationRow(
+  tx: ExecutionTransaction,
+  operationId: string,
+): { requestHash: string; storeId: string; workflowId: string; resultJson: string } | null {
+  return readCommittedOperation(tx.db, tx.epoch, operationId);
 }
 
 /** see docs/specs/architecture/store-authority.md
@@ -2225,6 +2252,14 @@ function coordinatorRecoveryWork(input: {
  * epoch-invalidated session authorizes nothing, and no session file is ever
  * consulted as a substitute.
  */
+/** see docs/specs/architecture/store-authority.md — one owner for "this caller's coordinator row is ACTIVE at the current
+ * epoch"; a write route additionally fences an incoming reference via `assertReferenceAuthority`, a read does not.
+ */
+function addressedSessionIsLive(rows: readonly SessionRow[], sessionId: string, epoch: number): boolean {
+  const mine = rows.find((row) => row.ref.sessionId === sessionId);
+  return mine !== undefined && mine.state === "active" && mine.ref.epoch === epoch;
+}
+
 function liveSession(tx: ExecutionTransaction, address: SessionAddress): SessionRow {
   const store: StoreIdentity = { storeId: tx.storeId, epoch: tx.epoch };
   const rows = readSessionRows(tx.db, store, address.workflowId);
@@ -2233,7 +2268,7 @@ function liveSession(tx: ExecutionTransaction, address: SessionAddress): Session
   // reference must never advertise a recovery that the live holder would refuse.
   // see packages/engine/src/application/execution-workflow.ts (recoverExecutionCoordinator)
   const holder = rows.find((row) => row.state === "active" && row.ref.epoch === tx.epoch);
-  if (mine === undefined || mine.state !== "active" || mine.ref.epoch !== tx.epoch) {
+  if (!addressedSessionIsLive(rows, address.sessionId, tx.epoch)) {
     const problem: RecoveryProblem = {
       component: "session",
       path: "session",
@@ -2288,7 +2323,7 @@ function liveSession(tx: ExecutionTransaction, address: SessionAddress): Session
       }),
     );
   }
-  return mine;
+  return mine as SessionRow;
 }
 
 /** see docs/specs/architecture/store-authority.md - §2.1: a reference from another store or another epoch fences before anything is read. */

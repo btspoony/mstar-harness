@@ -89,6 +89,16 @@ function refusalOf(name: string, action: string): string | undefined {
   return leafSeatCoordinatorRefusal({ name, arguments: { action }, agent: leafAgent() })
 }
 
+describe('the object-first entries resolve their declared seat', () => {
+  test('refuses iteration.run and worktree.register for a leaf and admits the read-only entries', () => {
+    expect(refusalOf('mcp__mstar__mstar_iteration', 'run')).toContain('iteration.run')
+    expect(refusalOf('mcp__mstar__mstar_worktree', 'register')).toContain('worktree.register')
+    expect(refusalOf('mcp__mstar__mstar_iteration', 'status')).toBeUndefined()
+    expect(refusalOf('mcp__mstar__mstar_iteration', 'next')).toBeUndefined()
+    expect(refusalOf('mcp__mstar__mstar_iteration', 'push-check')).toBeUndefined()
+  })
+})
+
 describe('the folded tool name resolves to its family whatever the server name is', () => {
   test('reads the family through a server name that contains the separator', () => {
     for (const [name, action, commandId] of [

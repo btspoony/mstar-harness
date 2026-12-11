@@ -1386,6 +1386,18 @@
       "iteration.register": {
         "excluded": "requires a live coordinator session/workflow fixture; explicit unverified route"
       },
+      "iteration.run": {
+        "excluded": "composes registration or an existing iteration phase transition; requires a live coordinator session/workflow fixture; explicit unverified route"
+      },
+      "iteration.status": {
+        "excluded": "requires a live coordinator session/workflow fixture; explicit unverified route"
+      },
+      "iteration.next": {
+        "excluded": "requires a live coordinator session/workflow fixture; explicit unverified route"
+      },
+      "iteration.push-check": {
+        "excluded": "supplied CI/review-wave facts only; no live corpus route pinned, explicit unverified route"
+      },
       "issue.add": {
         "excluded": "store-backed mutation route; only the ungrouped close refusal is represented concretely"
       },
@@ -1535,6 +1547,9 @@
       },
       "worktree.cleanup": {
         "excluded": "spawns processes or needs a report corpus; explicit unverified route"
+      },
+      "worktree.register": {
+        "excluded": "requires a live coordinator session/workflow fixture and a linked checkout; explicit unverified route"
       },
       "pr-review.worktree-setup": {
         "excluded": "spawns processes or needs a report corpus; explicit unverified route"

@@ -8,6 +8,7 @@ import { getPlanCommandDefinitions } from "./families/plan.js";
 import { getExecutionEntryCommandDefinitions } from "./families/execution-entries.js";
 import { SESSION_SELECTOR_VERBS } from "./families/navigation.js";
 import { getSessionCommandDefinitions } from "./families/session.js";
+import { getIterationCommandDefinitions } from "./families/iteration.js";
 import { getWorkflowCommandDefinitions } from "./families/workflow.js";
 import { getStoreCommandDefinitions } from "./families/store.js";
 import { getIssueCommandDefinitions } from "./families/issue.js";
@@ -51,6 +52,7 @@ const catalogWithoutSchema: CommandDefinition[] = [
   ...getPlanCommandDefinitions(),
   ...getExecutionEntryCommandDefinitions(),
   ...getSessionCommandDefinitions(),
+  ...getIterationCommandDefinitions(),
   ...getWorkflowCommandDefinitions(),
   ...getIssueCommandDefinitions(),
   ...getMilestoneCommandDefinitions(),

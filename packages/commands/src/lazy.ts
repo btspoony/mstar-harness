@@ -34,6 +34,7 @@ export const commandFamilyLoaders = {
     return [...plan.getPlanCommandDefinitions(), ...entries.getExecutionEntryCommandDefinitions().filter((definition) => definition.cli.path[0] === "plan")];
   },
   session: async () => (await import("./families/session.js")).getSessionCommandDefinitions(),
+  iteration: async () => (await import("./families/iteration.js")).getIterationCommandDefinitions(),
   workflow: async () => {
     const [workflow, entries] = await Promise.all([import("./families/workflow.js"), import("./families/execution-entries.js")]);
     return [...workflow.getWorkflowCommandDefinitions(), ...entries.getExecutionEntryCommandDefinitions().filter((definition) => definition.cli.path[0] === "workflow")];
@@ -71,7 +72,8 @@ export const commandFamilyTokens: Readonly<Record<CommandFamily, readonly string
   "coordination-checks": ["iteration", "migrate"],
   plan: ["plan"],
   session: ["session"],
-  workflow: ["iteration", "workflow"],
+  iteration: ["iteration"],
+  workflow: ["iteration", "workflow", "worktree"],
   issue: ["issue"],
   milestone: ["milestone"],
   planboard: ["planboard"],

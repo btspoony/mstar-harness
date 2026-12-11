@@ -2,7 +2,7 @@
  * why: collaboration cutover -- reviewed manifest, verified staged copy, activation
  * claim, durable source fence, guarded publication and replay.
  *
- * Run with `bun test packages/engine/src/collaboration-cutover.test.ts`.
+ * Run with `bun test packages/engine/src/domains/collaboration/collaboration-cutover.test.ts`.
  *
  * Every case builds a synthetic checkout, a combined control store and an
  * isolated user home under the temp root; the home is installed at the one

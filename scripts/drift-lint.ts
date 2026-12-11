@@ -1390,9 +1390,9 @@ const PROVENANCE_SCAN_EXTS = [".ts", ".md"];
  * whitespace requirement, so `statement;// comment` qualifies). Returns -1
  * when no occurrence qualifies. simplify: the search trusts commentMask, so a
  * `/` the tokenizer reads as division (the regex-vs-division heuristic in
- * packages/engine/src/comment-scan.ts) masks a real trailing comment as
+ * packages/engine/src/domains/lint/comment-scan.ts) masks a real trailing comment as
  * literal. upgrade: let a parser decide regex-vs-division inside
- * packages/engine/src/comment-scan.ts and read the comment spans from it when
+ * packages/engine/src/domains/lint/comment-scan.ts and read the comment spans from it when
  * a masked line costs a real citation. */
 function trailingCommentStart(line: string, mask: Uint8Array, base: number): number {
   let idx = line.indexOf("//");
@@ -1418,8 +1418,8 @@ function trailingCommentStart(line: string, mask: Uint8Array, base: number): num
  * line-level first-token heuristic on top of the mask; residual ceilings =
  * the unconditional `*` line (over-inclusive once its block comment has
  * closed) and commentMask's own regex-vs-division heuristic
- * (packages/engine/src/comment-scan.ts). upgrade: replace the line prefilter
- * with exact comment spans from a parser inside packages/engine/src/comment-scan.ts
+ * (packages/engine/src/domains/lint/comment-scan.ts). upgrade: replace the line prefilter
+ * with exact comment spans from a parser inside packages/engine/src/domains/lint/comment-scan.ts
  * when a mis-read line costs a real citation. */
 function tsCommentLines(text: string): string {
   const mask = commentMask(text);

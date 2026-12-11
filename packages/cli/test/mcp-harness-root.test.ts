@@ -655,9 +655,6 @@ describe("MCP harness root", () => {
     }
     const envelope = mapParserError(caught, argv, []);
     expect(envelope).toMatchObject({ command: "mcp", status: "usage", exitCode: 2 });
-    // why: The launch pin is gone, not merely restricted: the flag is refused as
-    // unrecognized, and only `mstar mcp --workspace` survives as a launcher
-    // declaration.
     expect(String(envelope?.message)).toContain("unknown option '--harness'");
   });
 
@@ -880,6 +877,7 @@ const CONTROL_ROOT_CLASS: Readonly<Record<string, "root" | "none">> = {
   "issue-sync.apply": "root", "issue-sync.ingest": "root",
   "issue-sync.pending": "root",
   "iteration.gate": "root", "iteration.push-cadence": "none", "iteration.register": "root",
+  "iteration.run": "root", "iteration.status": "root", "iteration.next": "root", "iteration.push-check": "none",
   "lint": "none", "migrate": "root", "milestone.add": "root",
   "milestone.assign": "root", "milestone.list": "root", "milestone.status": "root",
   "milestone.update": "root", "path.resolve": "none", "path.check": "none", "persist.delete": "root",
@@ -918,7 +916,7 @@ const CONTROL_ROOT_CLASS: Readonly<Record<string, "root" | "none">> = {
   "workflow.execution-policy": "root", "workflow.delivery-worktree": "root", "workflow.lifecycle": "root",
   "workflow.phase": "root", "workflow.register": "root", "workflow.reopen": "root", "workflow.discard": "root",
   "workflow.status": "root", "workflow.resume": "root", "workflow.close": "root", "workflow.cleanup": "root", "worktree.check": "root",
-  "worktree.cleanup": "root", "worktree.qc-alignment": "none",
+  "worktree.cleanup": "root", "worktree.qc-alignment": "none", "worktree.register": "root",
 };
 
 /**
@@ -952,6 +950,7 @@ const LAUNCH_CWD_DEFAULT: Readonly<Record<string, null | { readonly args: Record
   "host.detect": null,
   "host.skill-root": null,
   "iteration.push-cadence": null,
+  "iteration.push-check": null,
   "lint": { args: { target: "app.ts" }, subject: "the lint target" },
   "path.resolve": { args: {}, subject: "the start directory" },
   "path.check": { args: {}, subject: "the path to check" },
@@ -979,7 +978,7 @@ const LAUNCH_CWD_DEFAULT: Readonly<Record<string, null | { readonly args: Record
   "report": null,
   "review.seats": { args: { assignmentFile: "assignment.md" }, subject: "the assignment file" },
   "roles.validate": { args: {}, subject: "the role corpus directory" },
-  "roles.direct": { args: {}, subject: "the role corpus directory" },
+  "roles.direct": { args: { role: "code-reviewer" }, subject: "the role corpus directory" },
   "run.origin": null,
   "schema": null,
   "sdd.checkpoint": null,
@@ -1514,20 +1513,19 @@ describe("MCP control-root admission class", () => {
       expect(facts.structuredContent).toMatchObject({ status: "ok", code: "roles.direct.ok" });
       expect(rawText(facts)).not.toContain(fixture.launch);
 
-      // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — no corpus named means
-      // discovery would read this launch directory.
+      // see packages/commands/src/families/validation.ts (rolesDirectRequirements) - a call with
+      // no selector is refused at admission, before any corpus path is read.
       const refused = await callRawTool(createContextResolver(), "roles.direct", {});
       expect(refused.isError).toBe(true);
-      const refusedEnvelope = refused.structuredContent as CommandEnvelope;
+      const refusedEnvelope = rawEnvelope(refused);
       expect(refusedEnvelope).toMatchObject({ status: "usage", code: "command.invalid-input" });
-      expect(refusedEnvelope.details?.diagnostics).toContainEqual(expect.objectContaining({ path: "rolesDir", code: "required" }));
+      expect(refusedEnvelope.details?.diagnostics).toContainEqual(expect.objectContaining({ path: "facts=true|assignment|role|requestKind", code: "alternative-required" }));
       expect(refusedEnvelope.data).toBeUndefined();
       const refusedText = rawText(refused);
-      expect(refusedText).toContain("the role corpus directory");
-      expect(refusedText).toContain("--workspace");
+      expect(refusedText).toContain("facts=true|assignment|role|requestKind");
       expect(refusedText).not.toContain(fixture.launch);
 
-      const relative = await callRawTool(createContextResolver(), "roles.direct", { skillsDir: "skills" });
+      const relative = await callRawTool(createContextResolver(), "roles.direct", { skillsDir: "skills", role: "code-reviewer" });
       expect(relative.isError).toBe(true);
       expect((relative.structuredContent as CommandEnvelope).details?.diagnostics).toEqual([
         expect.objectContaining({ path: "skillsDir", code: "invalid_type", expected: "absolute path", received: "relative path" }),

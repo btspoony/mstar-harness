@@ -673,6 +673,59 @@ describe("generated CLI adapter", () => {
     expect(JSON.parse(result.stdout)).toMatchObject({ command: "status.archive-residuals", status: "refused", code: "status.verb-retired" });
   });
 
+  test("a foreign flag with a valid selector stays a lone parser refusal", async () => {
+    const result = await run(["roles", "direct", "--request-kind", "review", "--branch", "main"]);
+    expect(result.status).toBe(2);
+    const envelope = JSON.parse(result.stdout) as {
+      status: string;
+      details?: { diagnostics?: Array<{ code: string; path?: string }> };
+    };
+    expect(envelope.status).toBe("usage");
+    expect(envelope.details?.diagnostics).toHaveLength(1);
+    expect(envelope.details?.diagnostics?.[0]?.code).toBe("commander.unknownOption");
+  });
+
+  test("a no-selector call reports the selector group with the foreign flag", async () => {
+    const result = await run(["roles", "direct", "--branch", "main"]);
+    expect(result.status).toBe(2);
+    const envelope = JSON.parse(result.stdout) as {
+      status: string;
+      details?: { diagnostics?: Array<{ code: string; path?: string }> };
+    };
+    const paths = (envelope.details?.diagnostics ?? []).map((diagnostic) => diagnostic.path);
+    expect(paths).toEqual(expect.arrayContaining(["branch", "facts=true|assignment|role|requestKind"]));
+  });
+
+  test("every scanned foreign flag is reported even when admission succeeds", async () => {
+    const result = await run(["roles", "direct", "--request-kind", "review", "--branch", "main", "--bogus"]);
+    expect(result.status).toBe(2);
+    const envelope = JSON.parse(result.stdout) as {
+      details?: { diagnostics?: Array<{ code: string; path?: string }> };
+    };
+    const paths = (envelope.details?.diagnostics ?? []).map((diagnostic) => diagnostic.path);
+    expect(paths).toEqual(expect.arrayContaining(["branch", "bogus"]));
+  });
+
+  test("an empty request kind selects nothing and joins the foreign flag", async () => {
+    const result = await run(["roles", "direct", "--request-kind", "", "--branch", "main"]);
+    expect(result.status).toBe(2);
+    const envelope = JSON.parse(result.stdout) as {
+      details?: { diagnostics?: Array<{ code: string; path?: string }> };
+    };
+    const paths = (envelope.details?.diagnostics ?? []).map((diagnostic) => diagnostic.path);
+    expect(paths).toEqual(expect.arrayContaining(["branch", "facts=true|assignment|role|requestKind"]));
+  });
+
+  test("an Assignment refuses an empty request-kind list as foreign to its mode", async () => {
+    const result = await run(["roles", "direct", "--assignment", "/tmp/assignment.md", "--request-kind", ""]);
+    expect(result.status).toBe(2);
+    const envelope = JSON.parse(result.stdout) as {
+      details?: { diagnostics?: Array<{ code: string; path?: string }> };
+    };
+    const paths = (envelope.details?.diagnostics ?? []).map((diagnostic) => diagnostic.path);
+    expect(paths).toContain("assignment|requestKind");
+  });
+
   test("unknown options map to a usage envelope and exit 2", async () => {
     const result = await run(["schema", "CaptureInput", "--nope"]);
     expect(result.status).toBe(2);
@@ -684,7 +737,7 @@ describe("generated CLI adapter", () => {
     };
     expect(envelope).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
     expect(envelope.details?.helpRoute).toBe("mstar schema --help");
-    // The unknown flag is not a determinable input field: no path is invented.
+    // see packages/cli/src/command-adapter.ts (mapParserError) - a lone unknown flag keeps commander's wording; no schema field is invented.
     expect(envelope.details?.diagnostics?.[0]?.code).toBe("commander.unknownOption");
     expect(envelope.details?.diagnostics?.[0]).not.toHaveProperty("path");
   });
