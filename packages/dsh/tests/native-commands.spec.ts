@@ -460,7 +460,7 @@ describe('mstar_plan_bind — the command that writes the dsh durable binding', 
         workflow: WORKFLOW_ID,
       }))
       expect(refused.status).toBe('refused')
-      expect(refused.code).toBe('workflow.resume.leaf-seat')
+      expect(refused.code).toBe('plan.bind.leaf-seat')
       expect(String(refused.message).split('\n')[0]).toBe('known leaf sessions cannot adopt, clear, or run on any operation')
       // Fail-closed means nothing was written: the durable slot stays absent.
       expect(adoptedBindingOf(app.harnessDir, app.root, CHILD_ID)).toBeNull()
