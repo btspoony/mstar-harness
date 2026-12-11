@@ -428,6 +428,56 @@ describe("iteration.run", () => {
     expect(readFileSync(aliasTarget, "utf8")).toBe(authored);
   });
 
+  test("refuses to author a compass whose canonical path leaves the harness", async () => {
+    const outside = mkdtempSync(join(tmpdir(), "iteration-outside-"));
+    roots.push(outside);
+    const externalCompass = join(outside, "delivery-compass.md");
+    const fixture = await iterationFixture();
+    const text = readFileSync(join(fixture.harness, fixture.compassRef), "utf8")
+      .replace("iteration_base_branch: main\n", "")
+      .replace("pr_merge_policy: reviewed-auto\n", "");
+    writeFileSync(externalCompass, text);
+    const external = await executeCommand("iteration.run", {
+      compass: externalCompass, branchBase: "main", mergePolicy: "reviewed-auto", harness: fixture.harness,
+    }, context(fixture.root, "iteration-session"));
+    expect(external).toMatchObject({ status: "refused", code: "iteration.run.compass-not-authorable" });
+    expect(readFileSync(externalCompass, "utf8")).toBe(text);
+
+    const linkedParentFixture = await iterationFixture();
+    const externalDir = join(outside, "linked-iterations");
+    mkdirSync(join(externalDir, "iter-object-first"), { recursive: true });
+    const linkedCompass = join(externalDir, "iter-object-first", "delivery-compass.md");
+    const linkedText = readFileSync(join(linkedParentFixture.harness, linkedParentFixture.compassRef), "utf8")
+      .replace("iteration_base_branch: main\n", "")
+      .replace("pr_merge_policy: reviewed-auto\n", "");
+    writeFileSync(linkedCompass, linkedText);
+    const linkedRoot = join(linkedParentFixture.harness, "linked-iterations");
+    symlinkSync(externalDir, linkedRoot);
+    const throughParent = await executeCommand("iteration.run", {
+      compass: join(linkedRoot, "iter-object-first", "delivery-compass.md"), branchBase: "main", mergePolicy: "reviewed-auto", harness: linkedParentFixture.harness,
+    }, context(linkedParentFixture.root, "iteration-session"));
+    expect(throughParent).toMatchObject({ status: "refused", code: "iteration.run.compass-not-authorable" });
+    expect(lstatSync(linkedRoot).isSymbolicLink()).toBe(true);
+    expect(readFileSync(linkedCompass, "utf8")).toBe(linkedText);
+
+    const outsideDirFixture = await iterationFixture();
+    const outsideIterations = join(outside, "iterations");
+    mkdirSync(join(outsideIterations, "iter-object-first"), { recursive: true });
+    const outsideCompass = join(outsideIterations, "iter-object-first", "delivery-compass.md");
+    const outsideText = readFileSync(join(outsideDirFixture.harness, outsideDirFixture.compassRef), "utf8")
+      .replace("iteration_base_branch: main\n", "")
+      .replace("pr_merge_policy: reviewed-auto\n", "");
+    writeFileSync(outsideCompass, outsideText);
+    writeFileSync(join(outsideDirFixture.root, ".mstarc"), `${readFileSync(join(outsideDirFixture.root, ".mstarc"), "utf8")}\n[config]\niteration_dir=${outsideIterations}\n`);
+    const outsideIterationDir = await executeCommand("iteration.run", {
+      compass: "iter-object-first", branchBase: "main", mergePolicy: "reviewed-auto", harness: outsideDirFixture.harness,
+    }, context(outsideDirFixture.root, "iteration-session"));
+    expect(outsideIterationDir).toMatchObject({ status: "refused", code: "iteration.run.compass-not-authorable" });
+    expect(readFileSync(outsideCompass, "utf8")).toBe(outsideText);
+    const state = await readExecutionState({ harnessDir: outsideDirFixture.harness });
+    expect(state.data.workflows).toHaveLength(0);
+  });
+
   test("restores the original compass when the commit refuses after authoring", async () => {
     const fixture = await iterationFixture();
     const ctx = context(fixture.root, "iteration-session");

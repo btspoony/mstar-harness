@@ -1239,26 +1239,21 @@ function iterationRegistrationWorkflow(input: {
   };
 }
 
-/** see packages/engine/src/kernel/path.ts (assertPlanWritingPath) — the document a symlinked compass points at must stay inside
- * the harness; the link itself is never replaced, so authoring and rollback write the canonical target.
+/** see packages/engine/src/kernel/path.ts (assertPlanWritingPath) — one containment owner for every compass spelling: the
+ * canonical path (through any intermediate or terminal symlink) must stay inside the harness before the first write.
  */
 function compassWriteTarget(compassPath: string, root: string): { target: string } | { failure: string } {
-  let stats;
-  try { stats = lstatSync(compassPath); } catch (error) {
-    return { failure: `the compass ${compassPath} is not readable: ${error instanceof Error ? error.message : String(error)}` };
-  }
-  if (!stats.isSymbolicLink()) return { target: compassPath };
   let canonical: string;
   try { canonical = realpathSync(compassPath); } catch (error) {
-    return { failure: `the compass alias ${compassPath} does not resolve: ${error instanceof Error ? error.message : String(error)}` };
+    return { failure: `the compass ${compassPath} does not resolve: ${error instanceof Error ? error.message : String(error)}` };
   }
-  const inside = (base: string) => {
-    const rel = path.relative(realpathSync(base), canonical);
-    return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
-  };
-  const iterationDir = resolveIterationDir(root);
-  if (!inside(root) && !(existsSync(iterationDir) && inside(iterationDir))) {
-    return { failure: `the compass alias ${compassPath} resolves outside the harness (${canonical}); refusing to author through it` };
+  let harness: string;
+  try { harness = realpathSync(root); } catch (error) {
+    return { failure: `the harness ${root} does not resolve: ${error instanceof Error ? error.message : String(error)}` };
+  }
+  const rel = path.relative(harness, canonical);
+  if (rel !== "" && (rel.startsWith("..") || path.isAbsolute(rel))) {
+    return { failure: `the compass ${compassPath} resolves outside the harness (${canonical}); refusing to author through it` };
   }
   return { target: canonical };
 }
@@ -1492,8 +1487,9 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
       // see packages/commands/src/families/iteration.ts — every authorization and proof gates the document edit: the
       // rows are resolved and validated before the compass gains the explicit facts, and a refused request leaves it byte-identical.
       const rows = iterationRowsOf(doc, root);
-      const writeTarget = compassWriteTarget(compass.path, root);
-      if ("failure" in writeTarget) {
+      const needsAuthoring = Object.keys(compassUpdates).length > 0;
+      const writeTarget = needsAuthoring ? compassWriteTarget(compass.path, root) : undefined;
+      if (writeTarget !== undefined && "failure" in writeTarget) {
         return refusalEnvelope({
           command: id, status: "refused", code: "iteration.run.compass-not-authorable", exitCode: 1,
           message: writeTarget.failure,
@@ -1501,8 +1497,9 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
           recovery: "Author the missing fact into the compass frontmatter yourself, then rerun mstar iteration run --compass <path>.",
         });
       }
-      const originalCompass = Object.keys(compassUpdates).length === 0 ? undefined : readFileSync(writeTarget.target, "utf8");
-      const authored = authorCompassFacts(writeTarget.target, compassUpdates, compass.path);
+      const authoringTarget = writeTarget !== undefined && "target" in writeTarget ? writeTarget.target : undefined;
+      const originalCompass = authoringTarget === undefined ? undefined : readFileSync(authoringTarget, "utf8");
+      const authored = authorCompassFacts(authoringTarget ?? compass.path, compassUpdates, compass.path);
       if ("failure" in authored) {
         return refusalEnvelope({
           command: id, status: "refused", code: "iteration.run.compass-not-authorable", exitCode: 1,
@@ -1517,7 +1514,7 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
       } catch (error) {
         if (originalCompass !== undefined) {
           try {
-            writeCompassBytes(writeTarget.target, originalCompass);
+            if (authoringTarget !== undefined) writeCompassBytes(authoringTarget, originalCompass);
           } catch (restoreError) {
             return refusalEnvelope({
               command: id, status: "refused", code: "iteration.run.compass-restore-failed", exitCode: 1,
