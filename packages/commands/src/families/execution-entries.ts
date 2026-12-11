@@ -5,7 +5,7 @@ import { findingsCleanupGate } from "@mstar-harness/engine/collaboration";
 import { planQualityBar } from "@mstar-harness/engine/lint";
 import { WORKFLOW_DELIVERY_KINDS, extractFrontmatterAndBody, parseDocumentFrontmatterEntries, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import type { WorkflowSnapshot } from "@mstar-harness/engine/kernel";
-import { decodeExecutionSessionRef, derivePlanRegistration, readExecutionAuthority, readExecutionCleanupState, readExecutionPlanAdmission, readExecutionState, readOperationReceipt } from "@mstar-harness/engine/workflow";
+import { decodeExecutionSessionRef, derivePlanRegistration, readExecutionAuthority, readExecutionCleanupState, readExecutionPlanAdmission, readExecutionState, readLatestTransitionReceipt, readOperationReceipt } from "@mstar-harness/engine/workflow";
 import { commandEnvelopeSchema, refusalEnvelope } from "../envelope.js";
 import { getExecutionLedgerCommandDefinitions } from "./execution-ledgers.js";
 import { getSessionCommandDefinitions } from "./session.js";
@@ -15,6 +15,10 @@ import { executeWorkflow } from "./workflow.impl.js";
 import type { WorkflowInput } from "./workflow.js";
 import { scopedNext, statusRead, type NavigationScope } from "./navigation.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
+
+function errorCodeOf(error: unknown): string | undefined {
+  return error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : undefined;
+}
 
 function statusReadRecovery(code: string, error: unknown): string {
   const facts = error !== null && typeof error === "object" ? error as { recovery?: unknown; details?: { recovery?: unknown } } : null;
@@ -923,7 +927,28 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
           // is still refused.
           // see packages/engine/src/domains/workflow/execution-store.ts
           if (input.operation === undefined) {
-            return usage(id, "--reason is recorded by a reopen or a paused-lifecycle resume; a running lifecycle binds without it");
+            // An unpinned retry locates the newest actual resume transition
+            // READ-ONLY; only an exact reason match replays, and nothing is written.
+            // see packages/engine/src/domains/workflow/execution-store.ts
+            let latest;
+            try {
+              latest = await readLatestTransitionReceipt({ harnessDir: resolved.root }, workflow, [".running", ".reopen"]);
+            } catch (error) {
+              const code = errorCodeOf(error) ?? "workflow.resume-receipt-unreadable";
+              return refused(id, code, error instanceof Error ? error.message : String(error), code === "store.corrupt"
+                ? "Restore the execution store before replaying the resume; inspect the authority with mstar status validate."
+                : "Correct the store or runtime condition with mstar status validate, then retry the same resume.");
+            }
+            const recordedReason = latest !== null && typeof latest.result === "object" && latest.result !== null && "reason" in latest.result ? latest.result.reason : undefined;
+            if (latest === null || latest.workflowId !== workflow || recordedReason !== input.reason) {
+              return usage(id, "--reason does not match a recorded resume transition; a fresh running lifecycle binds without --reason");
+            }
+            return ok(id, {
+              workflowId: workflow,
+              status: "running",
+              steps: { replayedTransition: { kind: latest.operationId.endsWith(".running") ? "lifecycle" : "reopen", replayed: true, receipt: withoutTokens(latest.result) } },
+              replayed: true,
+            }, scopedNext([["mstar", "plan", "status", "--workflow", workflow, "--plan", "<plan-id>"]], scopeOf(context, input.harness)));
           }
           let lifecycleReceipt;
           let reopenReceipt;

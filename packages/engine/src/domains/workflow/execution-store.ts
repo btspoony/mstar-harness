@@ -914,6 +914,31 @@ export async function readOperationReceipt(
  * authority is active — a migrated or staged store is never read as empty
  * authority, and this reader mints no store.
  */
+/** The newest workflow-level receipt whose operation id carries one of `suffixes`, or null — read-only. */
+export async function readLatestTransitionReceipt(
+  context: StoreContext,
+  workflowId: string,
+  suffixes: readonly string[],
+): Promise<{ operationId: string; workflowId: string; requestHash: string; result: unknown } | null> {
+  return withExecutionReadTransaction(context, (tx) => {
+    const rows = tx.db
+      .prepare("select operation_id, request_hash, store_id, workflow_id, result_json from execution_operations where workflow_id = ? and epoch = ? and plan_id is null order by rowid desc")
+      .all(workflowId, tx.epoch) as Array<{ operation_id: string; request_hash: string; store_id: string; workflow_id: string; result_json: string }>;
+    const row = rows.find((candidate) => suffixes.some((suffix) => candidate.operation_id.endsWith(suffix)));
+    if (row === undefined) return null;
+    if (row.store_id !== tx.storeId) {
+      throw new ExecutionError("store.corrupt", `operation ${JSON.stringify(row.operation_id)} carries store ${JSON.stringify(row.store_id)} but this authority is ${JSON.stringify(tx.storeId)}; the row is not served.`);
+    }
+    let result: unknown;
+    try {
+      result = JSON.parse(row.result_json);
+    } catch {
+      throw new ExecutionError("store.corrupt", `operation ${JSON.stringify(row.operation_id)} has an unreadable recorded result; restore the store before replaying.`);
+    }
+    return { operationId: row.operation_id, workflowId: row.workflow_id, requestHash: row.request_hash, result };
+  });
+}
+
 export async function readExecutionState(context: StoreContext): Promise<ExecutionRead<ExecutionState>> {
   return withExecutionReadTransaction(context, (tx) => ({
     data: readExecutionGraph(tx.db, { storeId: tx.storeId, epoch: tx.epoch }, tx.execution),

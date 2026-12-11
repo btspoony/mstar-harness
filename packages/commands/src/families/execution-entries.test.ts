@@ -708,6 +708,28 @@ describe("the independent-review regressions", () => {
     expect(changedReason).toMatchObject({ status: "usage" });
   });
 
+  test("an unpinned identical resume retry replays the newest transition", async () => {
+    const world = await fixture();
+    await runPlan(world);
+    await executeCommand("workflow.close", { workflow: PLAN, outcome: "failed", reason: "fixture failure", harness: world.harness }, { ...context(), cwd: world.base });
+    const first = await executeCommand("workflow.resume", { workflow: PLAN, reason: "natural retry", harness: world.harness }, { ...context(), cwd: world.base });
+    expect(first.status).toBe("ok");
+    const store = await openStore({ harnessDir: world.harness }, "read");
+    try {
+      const count = (store.db.prepare("select count(*) as total from execution_operations where workflow_id = ? and plan_id is null").get(PLAN) as { total: number }).total;
+      const beforeRetry = (await readExecutionState({ harnessDir: world.harness })).data;
+      const retry = await executeCommand("workflow.resume", { workflow: PLAN, reason: "natural retry", harness: world.harness }, { ...context(), cwd: world.base });
+      expect(okData(retry)).toMatchObject({ replayed: true, steps: { replayedTransition: { kind: "reopen", replayed: true } } });
+      const after = (store.db.prepare("select count(*) as total from execution_operations where workflow_id = ? and plan_id is null").get(PLAN) as { total: number }).total;
+      expect(after).toBe(count);
+      expect((await readExecutionState({ harnessDir: world.harness })).data).toEqual(beforeRetry);
+      const changed = await executeCommand("workflow.resume", { workflow: PLAN, reason: "different natural reason", harness: world.harness }, { ...context(), cwd: world.base });
+      expect(changed).toMatchObject({ status: "usage" });
+    } finally {
+      store.close();
+    }
+  });
+
   test("a fresh running lifecycle with an irrelevant reason refuses without a write", async () => {
     const world = await fixture();
     await runPlan(world);
