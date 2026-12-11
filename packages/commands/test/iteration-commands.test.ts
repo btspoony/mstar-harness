@@ -622,6 +622,39 @@ describe("iteration.run", () => {
     expect(refused).toMatchObject({ status: "refused", code: "execution.operation-conflict" });
   });
 
+  test("a bare missing selector never replays a receipt committed under its own spelling for another iteration", async () => {
+    const fixture = await iterationFixture();
+    const ctx = context(fixture.root, "iteration-session");
+    const rootSpelling = join(fixture.harness, "iter-foreign");
+    // see packages/commands/src/families/iteration.ts - an explicit path is the caller's own document and may declare
+    // any iteration, so the receipt keeps that root-level spelling.
+    writeFileSync(rootSpelling, readFileSync(join(fixture.harness, fixture.compassRef), "utf8"));
+    const operation = "op-replay-bare-foreign-id";
+    const registered = await executeCommand("iteration.run", { compass: rootSpelling, operation, harness: fixture.harness }, ctx);
+    expect(registered).toMatchObject({ status: "ok", data: { created: true, iteration: "iter-object-first" } });
+    rmSync(rootSpelling);
+
+    // see packages/commands/src/families/workflow.impl.ts - a bare id selects its own iteration, so the same spelling
+    // must never answer with a receipt committed for a different workflow.
+    const refused = await executeCommand("iteration.run", { compass: "iter-foreign", operation, harness: fixture.harness }, ctx);
+    expect(refused).toMatchObject({ status: "refused", code: "execution.operation-conflict" });
+  });
+
+  test("a changed readable sibling refuses a replay whose other row document is gone", async () => {
+    const fixture = await iterationFixture();
+    const ctx = context(fixture.root, "iteration-session");
+    const operation = "op-replay-missing-row-sibling";
+    const registered = await executeCommand("iteration.run", { compass: "iter-object-first", operation, harness: fixture.harness }, ctx);
+    expect(registered).toMatchObject({ status: "ok", data: { created: true } });
+    rmSync(join(fixture.harness, "plans", `${fixture.planA}.md`));
+    writeFileSync(join(fixture.harness, "plans", `${fixture.planB}.md`), planFrontMatter(fixture.planB, "# A rewritten sibling title\n"));
+
+    // see packages/commands/src/families/workflow.impl.ts - only the absent row's facts come from the retained
+    // registration intent; the readable sibling still forms the request, so its changed title conflicts.
+    const refused = await executeCommand("iteration.run", { compass: "iter-object-first", operation, harness: fixture.harness }, ctx);
+    expect(refused).toMatchObject({ status: "refused", code: "execution.operation-conflict" });
+  });
+
   test("surfaces a genuine registration proof error on an omitted-ID retry", async () => {
     const fixture = await iterationFixture();
     const ctx = context(fixture.root, "iteration-session");

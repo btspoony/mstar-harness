@@ -1773,6 +1773,23 @@ describe("planQualityBar Goal Contract", () => {
     expect(result.violations[0]!.fix).toContain('goal_contract_confirmed_revision: "1.10 "');
   });
 
+  // see packages/engine/src/kernel/document-frontmatter.ts (quoteFrontmatterScalar) - The suggested declaration is
+  // rendered by the same reader that will parse it, so the recovery round-trips: a reserved literal stays text
+  // and a backslash-bearing id keeps exactly one backslash.
+  test.each([
+    ["a boolean-looking id", '"true"'],
+    ["a false-looking id", '"false"'],
+    ["a null-looking id", '"null"'],
+    ["a backslash-bearing id", "'rev\\2'"],
+  ])("the stale recovery's suggested declaration parses back to the admitted id for %s", (_label, declaration) => {
+    const stale = planQualityBar(contractPlan(GOAL_CONTRACT_SECTION, declarationsWith(declaration, "r1")));
+    expect(stale.violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.stale"]);
+    const rendered = /goal_contract_confirmed_revision: (.*?) and goal_contract_confirmed_at/.exec(stale.violations[0]!.fix ?? "")?.[1];
+    expect(rendered).toBeTruthy();
+    const repaired = planQualityBar(contractPlan(GOAL_CONTRACT_SECTION, declarationsWith(declaration, rendered!)));
+    expect(repaired.violations).toEqual([]);
+  });
+
   // see skills/mstar-artifacts/templates/plan.main.md - Each Goal Contract slot is an author prompt carrying
   // the existing TODO placeholder token, so an untouched slot can never be read as stated content.
   test.skipIf(CORPUS === null)("every untouched template Goal Contract slot refuses as a placeholder", () => {

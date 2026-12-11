@@ -1539,18 +1539,18 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
       // ambiguous or non-file target is not a missing document, so it refuses.
       // see packages/commands/src/families/iteration.ts
       const target = compass.missing ? selectedCompassTarget(input.compass, root) : undefined;
-      // see packages/commands/src/families/iteration.ts - a bare id is a root-level
-      // document of its own name or the canonical iteration compass, so a receipt
-      // recorded from the root-level one replays from it; a receipt recorded from
-      // one spelling of an explicit path renews only from that spelling, because
-      // the registration fingerprint keeps the caller's own spelling. The workflow
-      // id is the RECEIPT's: a path that merely looks like another iteration's
-      // canonical compass names no other workflow, so only the spelling participates.
+      // see packages/commands/src/families/iteration.ts - a bare id selects an
+      // iteration of its own name, so a receipt committed for another workflow
+      // never answers it even when the registration's compass spelling was a
+      // root-level file of that same name; an explicit path names the caller's
+      // own document, so the RECEIPT's workflow answers it (a path that merely
+      // looks like another iteration's canonical compass names no other workflow).
+      // The registration fingerprint still keeps the caller's own spelling.
       // see packages/engine/src/domains/workflow/execution-registration-request.ts (canonicalRegistrationIdentity)
       const replay = target === undefined || committed === undefined
         ? undefined
         : await replayedRegistration({
-          workflowId: committed.workflowId,
+          workflowId: bareSelector ? input.compass : committed.workflowId,
           compassRefs: bareSelector && target.iteration !== undefined
             ? [iterationCompassRefOf(root, target.compassPath), target.iteration]
             : [iterationCompassRefOf(root, target.compassPath)],
@@ -1765,17 +1765,22 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
       // see packages/engine/src/domains/workflow/execution-registration.ts — a row document is the intent's own input,
       // so a DELETED row still replays the receipt of its own operation, presented against the intent this call can
       // still read: the compass, its declared rows and the derived facts of every row that is still readable. The
-      // missing row's own facts come from the committed row, so the fingerprint compares them unchanged; a readable
-      // row that changed, or names an id its pointer does not declare, conflicts instead of receiving an old success.
+      // missing row's own facts come from the retained registration intent, so the fingerprint compares them
+      // unchanged; a readable row that changed, or names an id its pointer does not declare, conflicts instead of
+      // receiving an old success. The live projection is never a source: it is not the intent the receipt committed.
       const planIds = Array.isArray(doc.plans) ? doc.plans.filter((value): value is string => typeof value === "string") : [];
+      const intent = committed === undefined || input.operation === undefined
+        ? null
+        : await readRegistrationIntent({ harnessDir: root }, input.operation);
+      const committedRows = intent?.workflow.kind === "iteration" ? intent.workflow.options.rows : undefined;
       const recorded = committed === undefined ? undefined : await committedView(iteration);
       const changed = scanned.rows.some((row) => !planIds.includes(row.id));
-      const rows = planIds.map((planId) => scanned.rows.find((row) => row.id === planId) ?? recorded?.rows.find((row) => row.id === planId));
+      const rows = planIds.map((planId) => scanned.rows.find((row) => row.id === planId) ?? committedRows?.find((row) => row.id === planId));
       // see packages/engine/src/domains/workflow/execution-registration.ts - the readable document states the intent
       // this retry presents, so a conflict names the first fact it disagrees with while the fingerprint stays the authority.
       const readableDifference = (() => {
         for (const row of scanned.rows) {
-          const committedRow = recorded?.rows.find((entry) => entry.id === row.id);
+          const committedRow = committedRows?.find((entry) => entry.id === row.id);
           if (committedRow === undefined) return `plan row '${row.id}' is not one this operation registered`;
           if (committedRow.title !== row.title) return `plan row '${row.id}' is committed with title '${committedRow.title}', not '${row.title}'`;
           if (committedRow.file !== row.file) return `plan row '${row.id}' is committed at '${committedRow.file}', not '${row.file}'`;

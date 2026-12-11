@@ -52,6 +52,7 @@ import {
   DocumentFrontmatterError,
   extractFrontmatterAndBody,
   parseDocumentFrontmatter,
+  quoteFrontmatterScalar,
   type JsonObject,
 } from "../../kernel/document-frontmatter.js";
 import { validateDocumentFrontmatterExtraction } from "../../kernel/document-schema.js";
@@ -1190,13 +1191,6 @@ const NEGATION_RE = /\b(?:no|not|without|none)\b/i;
 const GOAL_CONTRACT_PARTS = ["Goal", "Target users", "Expected behavior change", "Non-goals", "Success signals", "Assumptions"] as const;
 const GOAL_CONTRACT_PART_LIST = GOAL_CONTRACT_PARTS.map((part) => `### ${part}`).join(", ");
 
-/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - An id a YAML reader would decode as something other
- * than this exact text (a numeric-looking or whitespace-bearing one) renders as a quoted scalar, so a diagnostic and its
- * recovery decode back to the id that refused. */
-function revisionScalar(id: string): string {
-  return /^[A-Za-z][A-Za-z0-9._-]*$/.test(id) ? id : JSON.stringify(id);
-}
-
 /** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Contract freshness: the plan's revision admits only once the owner has
  * confirmed that same revision. A proposed confirmed-field change leaves the
  * two declarations out of step, and renewal writes the new identifier to both. */
@@ -1217,8 +1211,8 @@ function goalContractRevisionViolations(frontmatter: string): ValidationResult[]
     violation(
       "high",
       "lint.plan.goal-contract.stale",
-      `Goal Contract revision ${revisionScalar(declared)} is not owner-confirmed \u2014 goal_contract_confirmed_revision still declares ${revisionScalar(confirmed)}`,
-      `renew owner confirmation of ${revisionScalar(declared)}, then set goal_contract_confirmed_revision: ${revisionScalar(declared)} and goal_contract_confirmed_at to the confirmation date`,
+      `Goal Contract revision ${quoteFrontmatterScalar(declared)} is not owner-confirmed \u2014 goal_contract_confirmed_revision still declares ${quoteFrontmatterScalar(confirmed)}`,
+      `renew owner confirmation of ${quoteFrontmatterScalar(declared)}, then set goal_contract_confirmed_revision: ${quoteFrontmatterScalar(declared)} and goal_contract_confirmed_at to the confirmation date`,
     ),
   ];
 }
