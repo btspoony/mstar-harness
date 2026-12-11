@@ -27,7 +27,7 @@ afterEach(() => afterEachCleanup());
 
 /**
  * `closeable` registers a report-only lifecycle whose single row is already
- * `Done`, so the ordinary `completed` close (`mstar status workflow-close`) is
+ * `Done`, so the ordinary `completed` close (`mstar workflow close`) is
  * reachable through the public route instead of being refused for undelivered
  * work.
  */
@@ -176,13 +176,13 @@ describe("phase2 extension ACTIVE authority", () => {
     await host.call({ operation: "bind", workflowId: WORKFLOW_ID });
 
     // The ordinary close: the report-only policy is a registration-time
-    // declaration, so the terminal transition `mstar status workflow-close`
+    // declaration, so the terminal transition `mstar workflow close`
     // drives needs no evidence call. The registry row is dropped while the
     // coordinator session row survives.
     await mutateExecutionWorkflow(domain, {
       workflowId: WORKFLOW_ID,
       operationId: randomUUID(),
-      operation: { kind: "lifecycle", status: "completed", reason: "closed through status workflow-close" },
+      operation: { kind: "lifecycle", status: "completed", reason: "closed through workflow close" },
     });
     await expect(readExecutionAuthority({ harnessDir: fixture.harness }, { workflowId: WORKFLOW_ID })).rejects.toThrow();
 

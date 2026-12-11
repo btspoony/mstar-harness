@@ -89,7 +89,7 @@ describe("pr merge-gate", () => {
     const unreadable = await gate.execute({ pr: "42", confirm: cwd }, context);
     expect(unreadable).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
     expect(unreadable.status === "ok" ? "" : unreadable.message).toContain("cannot read the confirmation file");
-    expect(unreadable.status === "ok" ? "" : JSON.stringify(unreadable)).toContain("mstar pr merge-gate --pr <n> --provider github --confirm <file>");
+    expect(unreadable.status === "ok" ? "" : JSON.stringify(unreadable)).toContain("Pass a readable confirmation file. Run mstar pr merge-gate --pr <n>.");
     writeFileSync(confirm, "{ not json");
     const garbage = await gate.execute({ pr: "42", confirm }, context);
     expect(garbage).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
@@ -131,10 +131,11 @@ describe("pr merge-gate", () => {
     const capped = await gate.execute({ pr: "42", maxPages: "1" }, context);
     expect(capped).toMatchObject({ status: "refused", code: "pr.merge-gate.page-cap" });
     // see docs/adr/implemented/architecture/2026-09-28-recovery-first-operations.md
-    // why: the retry re-runs this invocation, so it must keep `--provider` — a
-    // bare `--max-pages` retry would rescan through GitHub. The concrete id is
-    // carried on details.provider because the retry text stays a literal.
-    expect(capped.status === "ok" ? "" : JSON.stringify(capped)).toContain("mstar pr merge-gate --pr <n> --provider <id> --max-pages <n>");
+    // why: the retry re-runs this invocation and must keep the selected adapter,
+    // which the refusal carries on details.provider; the retry text names both
+    // facts so an operator holding only the refusal can rerun the same scan.
+    expect(capped.status === "ok" ? "" : JSON.stringify(capped)).toContain("Raise the page cap for this scan");
+    expect(capped.status === "ok" ? "" : JSON.stringify(capped)).toContain("passing details.provider");
     expect(capped.status === "ok" ? {} : capped.details).toMatchObject({ provider: "github" });
     // why: the refusal names the one action that changes the outcome, so the
     // raised cap must actually complete the same scan.
@@ -151,7 +152,7 @@ describe("pr merge-gate", () => {
     // see skills/mstar-roles/references/project-manager/pr-delivery.md
     // Typo reading: the registered ids still name the correction.
     expect(refused.status === "ok" ? "" : refused.message).toContain("gitlab");
-    expect(recovery).toContain("--provider <id>");
+    expect(recovery).toContain("rerun with a registered provider id");
     // see skills/mstar-roles/references/project-manager/pr-delivery.md
     // why: github is listed to fix a typo, never as a suggestion that gh can
     // inspect a GitLab MR — the adapter must match the target forge.
@@ -177,7 +178,7 @@ describe("pr merge-gate", () => {
     // see skills/mstar-roles/references/project-manager/pr-delivery.md
     // why: a retry without the flag would rescan through the GitHub adapter.
     const recovery = refused.status === "ok" ? "" : (refused.details?.recovery as string);
-    expect(recovery).toContain("mstar pr merge-gate --pr <number> --provider <id> --confirm <file>");
+    expect(recovery).toContain("mstar pr merge-gate --pr <n>");
     expect(recovery).toContain("passing the provider id this invocation selected");
     // see docs/adr/implemented/architecture/2026-09-28-recovery-first-operations.md
     // why: the recovery asks for the id this invocation selected, so an
@@ -207,19 +208,19 @@ describe("pr merge-gate", () => {
     // refusal must carry the concrete id the operator has to pass.
     const unreadable = await gate.execute({ pr: "7", provider: "tfix" }, context);
     expect(unreadable).toMatchObject({ status: "refused", code: "pr.merge-gate.unreadable" });
-    expect(recoveryOf(unreadable)).toContain("mstar pr merge-gate --pr <n> --provider <id>");
+    expect(recoveryOf(unreadable)).toContain("passing details.provider");
     expect(unreadable.status === "ok" ? {} : unreadable.details).toMatchObject({ provider: "tfix" });
 
     mode = "moved";
     const moved = await gate.execute({ pr: "7", provider: "tfix" }, context);
     expect(moved).toMatchObject({ status: "refused", code: "pr.merge-gate.head-moved" });
-    expect(recoveryOf(moved)).toContain("mstar pr merge-gate --pr <n> --provider <id>");
+    expect(recoveryOf(moved)).toContain("passing details.provider");
     expect(moved.status === "ok" ? {} : moved.details).toMatchObject({ provider: "tfix", expected: head, actual: "9999999999999" });
 
     mode = "more";
     const capped = await gate.execute({ pr: "7", provider: "tfix", maxPages: "1" }, context);
     expect(capped).toMatchObject({ status: "refused", code: "pr.merge-gate.page-cap" });
-    expect(recoveryOf(capped)).toContain("mstar pr merge-gate --pr <n> --provider <id> --max-pages <n>");
+    expect(recoveryOf(capped)).toContain("Raise the page cap for this scan");
     expect(capped.status === "ok" ? {} : capped.details).toMatchObject({ provider: "tfix" });
   });
 

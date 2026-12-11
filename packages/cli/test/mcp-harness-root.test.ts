@@ -224,8 +224,8 @@ async function toolEnvelope(client: Client, name: string, args: Record<string, u
 
 /** Drive one real command call through the production registration path. */
 async function callWorktreeCheck(resolver: ResolveContext, args: Record<string, unknown> = {}): Promise<CommandEnvelope> {
-  const definition = getCommandDefinitions().find((entry) => entry.id === "worktree.check");
-  if (definition === undefined) throw new Error("missing command: worktree.check");
+  const definition = getCommandDefinitions().find((entry) => entry.id === "worktree.verify");
+  if (definition === undefined) throw new Error("missing command: worktree.verify");
   const server = new McpServer({ name: "harness-root-test-server", version: "1.0.0" });
   const client = new Client({ name: "harness-root-test-client", version: "1.0.0" });
   const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
@@ -235,7 +235,7 @@ async function callWorktreeCheck(resolver: ResolveContext, args: Record<string, 
     await client.connect(clientEnd);
     const result = await client.callTool({
       name: "mstar_worktree",
-      arguments: withAction("worktree.check", args),
+      arguments: withAction("worktree.verify", args),
     });
     if (result.structuredContent !== undefined) return result.structuredContent as CommandEnvelope;
     const text = (result.content ?? []).filter((block) => block.type === "text").map((block) => block.text).join("\n");
@@ -329,7 +329,7 @@ describe("MCP harness root", () => {
       // outside-cwd harness the call named.
       expect(envelope).toMatchObject({ status: "refused", code: "worktree.l1.workflow-not-found" });
       expect(envelope.message).toContain("keeping your original --harness <path> and any --main-branch override");
-      expect(envelope.message).toContain("mstar worktree check");
+      expect(envelope.message).toContain("mstar worktree verify");
       expect((envelope.details as { authorityGraph?: string } | undefined)?.authorityGraph).toBe(fixture.harness);
 
       // why: A call that names no root is refused with the named cause instead of
@@ -346,7 +346,7 @@ describe("MCP harness root", () => {
       // without naming the selector field.
       // see packages/cli/src/mcp/stdio.ts (unresolvedControlRootMessage)
       expect(unnamedText).toContain("retry this call with the absolute");
-      expect(unnamedText).toContain("mstar path resolve");
+      expect(unnamedText).toContain("mstar harness paths");
       // The launch-pin route was retired; the recovery must not advertise it.
       // see packages/cli/src/mcp/stdio.ts (unresolvedControlRootMessage)
       expect(unnamedText).not.toContain("pinned");
@@ -567,14 +567,14 @@ describe("MCP harness root", () => {
     }
   });
 
-  test("harness.scaffold targets the path the call names, never the launch cwd", async () => {
+  test("harness.init targets the path the call names, never the launch cwd", async () => {
     const fixture = scaffoldWorkspaces();
     const previousCwd = process.cwd();
     const previousHarness = process.env.MSTAR_HARNESS_DIR;
     delete process.env.MSTAR_HARNESS_DIR;
     process.chdir(fixture.launch);
-    const definition = getCommandDefinitions().find((entry) => entry.id === "harness.scaffold");
-    if (definition === undefined) throw new Error("missing command: harness.scaffold");
+    const definition = getCommandDefinitions().find((entry) => entry.id === "harness.init");
+    if (definition === undefined) throw new Error("missing command: harness.init");
     const server = createMcpServer(createContextResolver(), [definition]);
     const client = new Client({ name: "harness-root-test-client", version: "1.0.0" });
     const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
@@ -585,8 +585,8 @@ describe("MCP harness root", () => {
 
       // why: The call's `path` names the workspace to bootstrap: the fixed
       // `<path>/.mstar` is scaffolded there, never under the launch directory.
-      const envelope = await toolEnvelope(client, "mstar_harness", withAction("harness.scaffold", { path: fixture.target }));
-      expect(envelope).toMatchObject({ status: "ok", code: "harness.scaffold.ok" });
+      const envelope = await toolEnvelope(client, "mstar_harness", withAction("harness.init", { path: fixture.target }));
+      expect(envelope).toMatchObject({ status: "ok", code: "harness.init.ok" });
       const scaffolded = envelope.data as { harnessDir: string; projectDir: string; created: string[] };
       const targetHarness = path.join(fixture.target, ".mstar");
       expect(path.resolve(scaffolded.harnessDir)).toBe(path.resolve(targetHarness));
@@ -618,8 +618,8 @@ describe("MCP harness root", () => {
     const envHarness = path.join(fixture.launch, "env-harness");
     process.env.MSTAR_HARNESS_DIR = envHarness;
     process.chdir(fixture.launch);
-    const definition = getCommandDefinitions().find((entry) => entry.id === "harness.scaffold");
-    if (definition === undefined) throw new Error("missing command: harness.scaffold");
+    const definition = getCommandDefinitions().find((entry) => entry.id === "harness.init");
+    if (definition === undefined) throw new Error("missing command: harness.init");
     const server = createMcpServer(createContextResolver(), [definition]);
     const client = new Client({ name: "harness-root-test-client", version: "1.0.0" });
     const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
@@ -627,8 +627,8 @@ describe("MCP harness root", () => {
       await server.connect(serverEnd);
       await client.connect(clientEnd);
 
-      const envelope = await toolEnvelope(client, "mstar_harness", withAction("harness.scaffold", { path: fixture.target }));
-      expect(envelope).toMatchObject({ status: "ok", code: "harness.scaffold.ok" });
+      const envelope = await toolEnvelope(client, "mstar_harness", withAction("harness.init", { path: fixture.target }));
+      expect(envelope).toMatchObject({ status: "ok", code: "harness.init.ok" });
       const scaffolded = envelope.data as { harnessDir: string };
       expect(path.resolve(scaffolded.harnessDir)).toBe(path.resolve(fixture.target, ".mstar"));
       expect(existsSync(path.join(fixture.target, ".mstar", "projects", "_default"))).toBe(true);
@@ -718,7 +718,7 @@ describe("MCP harness root", () => {
       expect(text).toContain("mcp.control-root-unresolved");
       expect(text).toContain(realpathSync(fixture.cwd));
       expect(text).toContain("retry this call with the absolute");
-      expect(text).toContain("mstar path resolve");
+      expect(text).toContain("mstar harness paths");
       expect(text).not.toContain("pinned");
       expect(text).not.toContain("publishes no root selector");
       // why: The retired launch pins are not recoveries anymore.
@@ -760,8 +760,8 @@ describe("MCP harness root", () => {
     const previousHarness = process.env.MSTAR_HARNESS_DIR;
     delete process.env.MSTAR_HARNESS_DIR;
     try {
-      const definition = getCommandDefinitions().find((entry) => entry.id === "worktree.check");
-      if (definition === undefined) throw new Error("missing command: worktree.check");
+      const definition = getCommandDefinitions().find((entry) => entry.id === "worktree.verify");
+      if (definition === undefined) throw new Error("missing command: worktree.verify");
       // why: The root the ADMITTED call named becomes the context's control root,
       // and the invocation cwd is anchored at that root's parent.
       const context = await createContextResolver()(
@@ -775,7 +775,7 @@ describe("MCP harness root", () => {
     }
   });
 
-  test("an unpinned no-argument harness.scaffold is refused and writes nothing into the launch directory", async () => {
+  test("an unpinned no-argument harness.init is refused and writes nothing into the launch directory", async () => {
     const fixture = await plainForeignCwd();
     // A directory a scaffold would visibly change: it owns a .gitignore the
     // canonical snippet would be appended to, and a file of its own.
@@ -787,10 +787,10 @@ describe("MCP harness root", () => {
     delete process.env.MSTAR_HARNESS_DIR;
     process.chdir(fixture.cwd);
     try {
-      // A null root is harness.scaffold's premise, but the launch directory is
+      // A null root is harness.init's premise, but the launch directory is
       // the HOST's checkout, not a directory the caller named: the bootstrap
       // exception makes the null root admissible, never that directory.
-      const result = await callRawTool(createContextResolver(), "harness.scaffold", {});
+      const result = await callRawTool(createContextResolver(), "harness.init", {});
       expect(result.isError).toBe(true);
       const envelope = result.structuredContent as CommandEnvelope;
       expect(envelope).toMatchObject({ status: "usage", code: "command.invalid-input" });
@@ -809,7 +809,7 @@ describe("MCP harness root", () => {
     }
   });
 
-  test("harness.scaffold still bootstraps the workspace the launcher DECLARED", async () => {
+  test("harness.init still bootstraps the workspace the launcher DECLARED", async () => {
     const fixture = await plainForeignCwd();
     const previousHarness = process.env.MSTAR_HARNESS_DIR;
     delete process.env.MSTAR_HARNESS_DIR;
@@ -817,10 +817,10 @@ describe("MCP harness root", () => {
       // `--workspace` names the directory, so the bootstrap keeps working for a
       // mounting host: the exception is about the UNNAMED directory, not about
       // disabling the fresh-workspace channel.
-      const result = await callRawTool(createContextResolver({ workspace: fixture.cwd }), "harness.scaffold", {});
+      const result = await callRawTool(createContextResolver({ workspace: fixture.cwd }), "harness.init", {});
       expect(result.isError).toBe(false);
       const envelope = result.structuredContent as CommandEnvelope;
-      expect(envelope).toMatchObject({ status: "ok", code: "harness.scaffold.ok" });
+      expect(envelope).toMatchObject({ status: "ok", code: "harness.init.ok" });
       const scaffolded = envelope.data as { harnessDir: string };
       expect(realpathSync(scaffolded.harnessDir)).toBe(path.join(realpathSync(fixture.cwd), ".mstar"));
       expect(existsSync(scaffolded.harnessDir)).toBe(true);
@@ -893,61 +893,129 @@ async function relativeRootWorkspace(): Promise<{ base: string; harness: string;
  * class it belongs to and records it here.
  */
 const CONTROL_ROOT_CLASS: Readonly<Record<string, "root" | "none">> = {
-  "audit.scaffold": "root", "audit.secret-scan": "none", "audit.supply-chain": "none",
-  "audit.report": "root", "audit.scan": "none",
-  "compound.validate": "root", "dashboard": "root",
-  "design-md.validate": "none", "dispatch.validate": "none", "doctor": "none",
-  "harness.scaffold": "none", "harness.init": "none", "harness.paths": "none", "host.detect": "none", "host.skill-root": "none",
-  "issue.add": "root", "issue.batch": "root", "issue.close": "root", "issue.duplicate": "root",
-  "issue.export": "root", "issue.link": "root", "issue.list": "root",
+  "status.validate": "root",
+  "status.findings-cleanup": "root",
+  "status.tech-debt": "root",
+  "persist.write": "root",
+  "persist.get": "root",
+  "persist.list": "root",
+  "persist.delete": "root",
+  "plan.prepare": "root",
+  "plan.progress": "root",
+  "plan.issue-add": "root",
+  "plan.issue-close": "root",
+  "plan.run": "root",
+  "plan.status": "root",
+  "plan.done": "root",
+  "workflow.status": "root",
+  "workflow.resume": "root",
+  "workflow.close": "root",
+  "workflow.cleanup": "root",
+  "session.run": "root",
+  "iteration.run": "root",
+  "iteration.status": "root",
+  "iteration.next": "root",
+  "iteration.push-check": "none",
+  "workflow.evidence": "root",
+  "workflow.delivery-anchors": "root",
+  "workflow.compass-ref": "root",
+  "worktree.register": "root",
+  "issue.add": "root",
+  "issue.list": "root",
+  "issue.show": "root",
+  "issue.occurrence": "root",
+  "issue.triage": "root",
+  "issue.close": "root",
+  "issue.reopen": "root",
   "issue.move": "root",
-  "issue.occurrence": "root", "issue.reopen": "root", "issue.show": "root",
-  "issue.supersede": "root", "issue.triage": "root", "issue.waive": "root",
-  "issue-sync.apply": "root", "issue-sync.ingest": "root",
+  "issue.waive": "root",
+  "issue.duplicate": "root",
+  "issue.supersede": "root",
+  "issue.link": "root",
+  "issue.export": "root",
+  "issue.batch": "root",
+  "milestone.add": "root",
+  "milestone.update": "root",
+  "milestone.assign": "root",
+  "milestone.list": "root",
+  "milestone.status": "root",
+  "planboard.check": "root",
+  "project.bind": "root",
+  "project.register": "root",
+  "project.update": "root",
+  "project.show": "root",
   "issue-sync.pending": "root",
-  "iteration.gate": "root", "iteration.push-cadence": "none", "iteration.register": "root",
-  "iteration.run": "root", "iteration.status": "root", "iteration.next": "root", "iteration.push-check": "none",
-  "lint": "none", "migrate": "root", "milestone.add": "root",
-  "milestone.assign": "root", "milestone.list": "root", "milestone.status": "root",
-  "milestone.update": "root", "path.resolve": "none", "path.check": "none", "persist.delete": "root",
-  "project.bind": "root", "project.register": "root", "project.show": "root", "project.update": "root",
-  "persist.get": "root", "persist.list": "root", "persist.write": "root",
-  "plan.bind": "root", "plan.complete": "root", "plan.done": "root", "plan.issue-add": "root",
-  "plan.issue-close": "root", "plan.prepare": "root", "plan.progress": "root",
-  "plan.run": "root", "plan.show": "root", "plan.status": "root", "planboard.check": "root", "plugin.validate": "none", "pr.merge-gate": "none", "pr-review.budget": "none",
-  "pr-review.post": "none", "pr.review.post": "none", "pr-review.report-path": "root", "pr-review.seat-prompt": "none",
-  "review.run": "none", "review.prepare": "none", "review.size": "none", "review.seat-prompt": "none",
-  "review.budget": "none", "review.tally": "none", "review.report-path": "none", "review.verify": "none",
-  "pr-review.size": "none", "pr-review.tally": "none", "pr-review.validate-report": "none",
-  "pr-review.worktree-cleanup": "none", "pr-review.worktree-setup": "root", "qc.validate-report": "none",
-  "report": "none", "review.seats": "none",
-  "roles.validate": "none", "roles.direct": "none", "run.origin": "none", "schema": "none", "sdd.check-context": "root",
-  "sdd.checkpoint": "none", "sdd.resume": "none",
-  "sdd.exec": "root",
-  "sdd.review-package": "root", "sdd.task-brief": "root", "sdd.workspace": "root",
-  "session.recover": "root", "session.run": "root", "skill.lint": "none",
-  "status.archive-residuals": "root", "status.backlog-close": "root", "status.backlog-register": "root",
-  "status.findings-cleanup": "root", "status.tech-debt": "root", "status.validate": "root",
-  "status.workflow-close": "root", "store.activate": "root", "store.backup": "root",
-  "store.collaboration.activate": "none", "store.collaboration.apply": "none",
-  "store.collaboration.migrate-export": "root",
-  "store.collaboration.plan": "none", "store.collaboration.restore": "none", "store.collaboration.adopt": "none",
+  "issue-sync.apply": "root",
+  "issue-sync.ingest": "root",
+  "store.init": "root",
+  "store.upgrade": "root",
+  "store.migrate": "root",
+  "store.backup": "root",
+  "store.activate": "root",
+  "store.retire": "root",
   "store.composite-abandon": "root",
-  "store.collaboration.remote.status": "root", "store.collaboration.remote.bind": "root",
-  "store.collaboration.remote.migrate-admit": "root", "store.collaboration.remote.migrate-dispatch": "root",
+  "store.collaboration.plan": "none",
+  "store.collaboration.apply": "none",
+  "store.collaboration.activate": "none",
+  "store.collaboration.restore": "none",
+  "store.collaboration.adopt": "none",
+  "store.collaboration.migrate-export": "root",
+  "store.collaboration.remote.status": "root",
+  "store.collaboration.remote.bind": "root",
+  "store.collaboration.remote.observe": "root",
+  "store.collaboration.remote.adopt-issue": "root",
+  "store.collaboration.remote.migrate-admit": "root",
+  "store.collaboration.remote.migrate-dispatch": "root",
   "store.collaboration.remote.migrate-receipt": "root",
-  "store.collaboration.remote.observe": "root", "store.collaboration.remote.adopt-issue": "root",
-  "store.collaboration.remote.outbox-pending": "root", "store.collaboration.remote.outbox-show": "root",
-  "store.collaboration.remote.outbox-dispatch": "root", "store.collaboration.remote.outbox-receipt": "root",
-  "store.collaboration.remote.outbox-reconcile": "root", "store.collaboration.remote.outbox-resolve": "root",
+  "store.collaboration.remote.outbox-pending": "root",
+  "store.collaboration.remote.outbox-show": "root",
+  "store.collaboration.remote.outbox-dispatch": "root",
+  "store.collaboration.remote.outbox-receipt": "root",
+  "store.collaboration.remote.outbox-reconcile": "root",
+  "store.collaboration.remote.outbox-resolve": "root",
   "store.collaboration.remote.outbox-abandon": "root",
-  "store.init": "root", "store.migrate": "root", "store.retire": "root",
-  "store.upgrade": "root", "workflow-note.append": "root", "workflow-note.coverage": "root",
-  "workflow.adopt-terminal": "root", "workflow.checkout": "root", "workflow.compass-ref": "root", "workflow.delivery-anchors": "root", "workflow.evidence": "root",
-  "workflow.execution-policy": "root", "workflow.delivery-worktree": "root", "workflow.lifecycle": "root",
-  "workflow.phase": "root", "workflow.register": "root", "workflow.reopen": "root", "workflow.discard": "root",
-  "workflow.status": "root", "workflow.resume": "root", "workflow.close": "root", "workflow.cleanup": "root", "worktree.check": "root",
-  "worktree.verify": "root", "worktree.cleanup": "root", "worktree.qc-alignment": "none", "worktree.register": "root",
+  "workflow-note.append": "root",
+  "sdd.workspace": "root",
+  "sdd.task-brief": "root",
+  "sdd.review-package": "root",
+  "sdd.check-context": "root",
+  "sdd.checkpoint": "none",
+  "sdd.resume": "none",
+  "audit.report": "root",
+  "audit.scan": "none",
+  "dispatch.validate": "none",
+  "worktree.verify": "root",
+  "worktree.qc-alignment": "none",
+  "review.seats": "none",
+  "lint": "none",
+  "design-md.validate": "none",
+  "compound.validate": "root",
+  "skill.lint": "none",
+  "roles.validate": "none",
+  "roles.direct": "none",
+  "qc.validate-report": "none",
+  "review.run": "none",
+  "review.prepare": "none",
+  "review.size": "none",
+  "review.seat-prompt": "none",
+  "review.budget": "none",
+  "review.tally": "none",
+  "review.report-path": "none",
+  "review.verify": "none",
+  "pr.review.post": "none",
+  "pr.merge-gate": "none",
+  "sdd.exec": "root",
+  "worktree.cleanup": "root",
+  "run.origin": "none",
+  "harness.init": "none",
+  "harness.paths": "none",
+  "doctor": "none",
+  "plugin.validate": "none",
+  "host.detect": "none",
+  "host.skill-root": "none",
+  "dashboard": "root",
+  "report": "none",
+  "schema": "none",
 };
 
 /**
@@ -972,44 +1040,30 @@ const CONTROL_ROOT_CLASS: Readonly<Record<string, "root" | "none">> = {
  * the root class is — only the handler knows whether it reads a path.
  */
 const LAUNCH_CWD_DEFAULT: Readonly<Record<string, null | { readonly args: Record<string, unknown>; readonly subject: string }>> = {
-  "audit.secret-scan": { args: {}, subject: "the repository to scan" },
-  "audit.supply-chain": { args: {}, subject: "the repository to check" },
-  "audit.scan": { args: { kind: "secret-scan" }, subject: "the repository to scan" },
-  "design-md.validate": { args: { dir: "design" }, subject: "the design directory" },
-  "dispatch.validate": { args: { assignmentFile: "assignment.md" }, subject: "the assignment file" },
-  "doctor": { args: { target: "omp" }, subject: "the project root this diagnosis reads" },
-  "harness.scaffold": { args: {}, subject: "the scaffold root" },
-  "harness.init": { args: {}, subject: "the scaffold root" },
-  "harness.paths": { args: {}, subject: "the start directory" },
-  "host.detect": null,
-  "host.skill-root": null,
-  "iteration.push-cadence": null,
   "iteration.push-check": null,
+  "store.collaboration.plan": null,
+  "store.collaboration.apply": null,
+  "store.collaboration.activate": null,
+  "store.collaboration.restore": null,
+  "store.collaboration.adopt": null,
+  "sdd.checkpoint": null,
+  "sdd.resume": null,
+  "audit.scan": { args: { kind: "secret-scan" }, subject: "the repository to scan" },
+  "dispatch.validate": { args: { assignmentFile: "assignment.md" }, subject: "the assignment file" },
+  "worktree.qc-alignment": { args: { files: ["qc1.md", "qc2.md"] }, subject: "the assignment file" },
+  "review.seats": { args: { assignmentFile: "assignment.md" }, subject: "the assignment file" },
   "lint": { args: { target: "app.ts" }, subject: "the lint target" },
-  "path.resolve": { args: {}, subject: "the start directory" },
-  "path.check": { args: {}, subject: "the path to check" },
-  "plugin.validate": { args: {}, subject: "the plugin package" },
-  "pr-review.budget": null,
-  "pr-review.post": { args: { pr: "1", bodyFile: path.join(os.tmpdir(), "mstar-mcp-root-unread-review.md") }, subject: "the repository this review is posted to" },
-  "pr.merge-gate": { args: { pr: "1" }, subject: "the pull request whose review threads are read" },
+  "design-md.validate": { args: { dir: "design" }, subject: "the design directory" },
+  "skill.lint": { args: { skillDir: "skills/mstar-harness-core" }, subject: "the skill directory" },
+  "roles.validate": { args: {}, subject: "the role corpus directory" },
+  "roles.direct": { args: { role: "code-reviewer" }, subject: "the role corpus directory" },
+  "qc.validate-report": { args: { reportFile: "review.md" }, subject: "the report file" },
+  "review.run": { args: { target: "branch:main" }, subject: "the review run" },
+  "review.prepare": { args: { workingTree: true }, subject: "the review worktree this preparation reads" },
+  "review.size": { args: { base: "HEAD", head: "HEAD" }, subject: "the repository this size classifies" },
   // The worktree and skill root are named ABSOLUTELY here so the relative
   // diffFile is the one input left offending: each of the three seat paths has
   // its own assertion (the omitted pair is covered by its own test).
-  "pr-review.seat-prompt": {
-    args: {
-      stage: "1", domain: "cli", seat: "seat-1",
-      worktree: path.join(os.tmpdir(), "mstar-mcp-root-unread-worktree"),
-      skillRoot: path.join(os.tmpdir(), "mstar-mcp-root-unread-skills"),
-      diffFile: "diff.patch",
-    },
-    subject: "the review diff file",
-  },
-  "pr.review.post": { args: { pr: "1", bodyFile: path.join(os.tmpdir(), "mstar-mcp-root-unread-review.md") }, subject: "the repository this review is posted to" },
-  "pr-review.size": { args: { base: "HEAD", head: "HEAD" }, subject: "the repository this size classifies" },
-  "review.run": { args: { target: "branch:main" }, subject: "the review run" },
-  "review.prepare": { args: { workingTree: true }, subject: "the review worktree this preparation reads" },
-  "review.report-path": { args: { target: "pr:1" }, subject: "the review root this path resolves from" },
-  "review.size": { args: { base: "HEAD", head: "HEAD" }, subject: "the repository this size classifies" },
   "review.seat-prompt": {
     args: {
       stage: "1", domain: "cli", seat: "seat-1",
@@ -1021,26 +1075,19 @@ const LAUNCH_CWD_DEFAULT: Readonly<Record<string, null | { readonly args: Record
   },
   "review.budget": null,
   "review.tally": { args: { findings: "findings.json" }, subject: "the findings file" },
+  "review.report-path": { args: { target: "pr:1" }, subject: "the review root this path resolves from" },
   "review.verify": { args: { reportFile: "review.md" }, subject: "the report file" },
-  "pr-review.tally": { args: { findings: "findings.json" }, subject: "the findings file" },
-  "pr-review.validate-report": { args: { reportFile: "review.md" }, subject: "the report file" },
-  "pr-review.worktree-cleanup": { args: { worktreePath: "worktrees/review", branch: "review/x" }, subject: "the review worktree to remove" },
-  "qc.validate-report": { args: { reportFile: "review.md" }, subject: "the report file" },
-  "report": null,
-  "review.seats": { args: { assignmentFile: "assignment.md" }, subject: "the assignment file" },
-  "roles.validate": { args: {}, subject: "the role corpus directory" },
-  "roles.direct": { args: { role: "code-reviewer" }, subject: "the role corpus directory" },
+  "pr.review.post": { args: { pr: "1", bodyFile: path.join(os.tmpdir(), "mstar-mcp-root-unread-review.md") }, subject: "the repository this review is posted to" },
+  "pr.merge-gate": { args: { pr: "1" }, subject: "the pull request whose review threads are read" },
   "run.origin": null,
+  "harness.init": { args: {}, subject: "the scaffold root" },
+  "harness.paths": { args: {}, subject: "the start directory" },
+  "doctor": { args: { target: "omp" }, subject: "the project root this diagnosis reads" },
+  "plugin.validate": { args: {}, subject: "the plugin package" },
+  "host.detect": null,
+  "host.skill-root": null,
+  "report": null,
   "schema": null,
-  "sdd.checkpoint": null,
-  "sdd.resume": null,
-  "skill.lint": { args: { skillDir: "skills/mstar-harness-core" }, subject: "the skill directory" },
-  "store.collaboration.activate": null,
-  "store.collaboration.apply": null,
-  "store.collaboration.plan": null,
-  "store.collaboration.restore": null,
-  "store.collaboration.adopt": null,
-  "worktree.qc-alignment": { args: { files: ["qc1.md", "qc2.md"] }, subject: "the assignment file" },
 };
 
 /** An Assignment both `dispatch.validate` and `review.seats` accept. */
@@ -1308,7 +1355,7 @@ describe("MCP control-root admission class", () => {
       // The findings payload is RELATIVE and the coverage facts that settle the
       // run are missing: the launch-directory fault must join the family's one
       // collection phase, so this single response reports both.
-      const result = await callRawTool(createContextResolver(), "pr-review.tally", { findings: "findings.json" });
+      const result = await callRawTool(createContextResolver(), "review.tally", { findings: "findings.json" });
       expect(result.isError).toBe(true);
       const envelope = rawEnvelope(result);
       expect([envelope.status, envelope.code]).toEqual(["usage", "command.invalid-input"]);
@@ -1449,7 +1496,7 @@ describe("MCP control-root admission class", () => {
       // is no longer the host's: the same no-argument scan that refused above
       // answers about the DECLARED checkout instead.
       const declared = createContextResolver({ workspace: fixture.workspace });
-      const scanned = await callRawTool(declared, "audit.secret-scan", {});
+      const scanned = await callRawTool(declared, "audit.scan", { kind: "secret-scan" });
       expect(scanned.isError).toBe(false);
       expect((scanned.structuredContent as CommandEnvelope).data).toMatchObject({ findings: [] });
       expect(((scanned.structuredContent as CommandEnvelope).data as { filesScanned: number }).filesScanned).toBeGreaterThan(0);
@@ -1506,7 +1553,7 @@ describe("MCP control-root admission class", () => {
     delete process.env.MSTAR_HARNESS_DIR;
     process.chdir(fixture.launch);
     try {
-      for (const id of ["pr-review.validate-report", "qc.validate-report"]) {
+      for (const id of ["qc.validate-report", "qc.validate-report"]) {
         const relative = await callRawTool(createContextResolver(), id, { reportFile: "review.md" });
         expect([id, relative.isError]).toEqual([id, true]);
         const envelope = rawEnvelope(relative);
@@ -1519,7 +1566,7 @@ describe("MCP control-root admission class", () => {
 
       // The same file, named absolutely, IS answered: the caller named the
       // directory it belongs to.
-      const named = await callRawTool(createContextResolver(), "pr-review.validate-report", { reportFile: path.join(fixture.launch, "review.md") });
+      const named = await callRawTool(createContextResolver(), "qc.validate-report", { reportFile: path.join(fixture.launch, "review.md") });
       expect(rawEnvelope(named).status).not.toBe("usage");
       expect(rawText(named)).not.toContain("LAUNCH directory");
     } finally {
@@ -1538,7 +1585,7 @@ describe("MCP control-root admission class", () => {
     try {
       // Both seat paths are omitted: one attempt must report both, or the
       // caller learns them one retry at a time.
-      const refused = await callRawTool(createContextResolver(), "pr-review.seat-prompt", {
+      const refused = await callRawTool(createContextResolver(), "review.seat-prompt", {
         stage: "1", domain: "cli", seat: "seat-1",
       });
       expect(refused.isError).toBe(true);
@@ -1711,7 +1758,7 @@ describe("MCP control-root admission class", () => {
       const refused = await callRawTool(createContextResolver(), "status.validate", {});
       const text = rawText(refused);
       expect(text).toContain("retry this call with the absolute");
-      expect(text).toContain("mstar path resolve");
+      expect(text).toContain("mstar harness paths");
       expect(text).not.toContain("pinned");
       expect(text).not.toContain("publishes no root selector");
       // why: The retired launch pins are not recoveries anymore: there is no
@@ -1814,12 +1861,13 @@ describe("MCP control-root admission class", () => {
     delete process.env.MSTAR_HARNESS_DIR;
     process.chdir(fixture.launch);
     try {
-      // `audit.scaffold` publishes no `harness` field and derives `{REVIEW_DIR}`
-      // from the invocation workspace: a cwd probe would root it on the LAUNCH
-      // workspace's own harness and write a review run there.
-      const refused = await callRawTool(createContextResolver(), "audit.scaffold", { findings: "findings.json" });
+      // `audit.report` writes `{REVIEW_DIR}`, which an unpinned connection would
+      // otherwise resolve on the LAUNCH workspace's own harness; the entry
+      // publishes a `harness` selector and an unpinned call is refused at
+      // admission instead of being answered about the host checkout.
+      const refused = await callRawTool(createContextResolver(), "audit.report", { findings: "findings.json" });
       expect(refused.isError).toBe(true);
-      expect(rawText(refused)).toContain("mcp.control-root-unresolved");
+      expect(rawText(refused)).toContain("--harness");
       expect(readdirSync(fixture.launchHarness)).toEqual([]);
       expect(existsSync(path.join(fixture.launchHarness, "store.db"))).toBe(false);
     } finally {
@@ -1850,7 +1898,7 @@ describe("MCP control-root admission class", () => {
       const message = (caught as Error).message;
       expect(message).toContain("mcp.control-root-unresolved");
       expect(message).toContain(`status.tech-debt's "harness" selector must be an absolute path; got ${JSON.stringify(fixture.selector)}`);
-      expect(message).toContain("mstar path resolve");
+      expect(message).toContain("mstar harness paths");
 
       // The same selector through a real tool call is refused the same way,
       // instead of answering from the root it would have named before.
@@ -2055,7 +2103,7 @@ describe("MCP per-call root selectors and operation targets", () => {
       // With no control root the invocation workspace is the host's launch
       // directory: answering "here is the harness" would describe an unrelated
       // project. The start directory is a required input instead.
-      const omitted = await callRawTool(createContextResolver(), "path.resolve", {});
+      const omitted = await callRawTool(createContextResolver(), "harness.paths", {});
       expect(omitted.isError).toBe(true);
       const refused = omitted.structuredContent as CommandEnvelope;
       expect(refused).toMatchObject({ status: "usage", code: "command.invalid-input" });
@@ -2065,7 +2113,7 @@ describe("MCP per-call root selectors and operation targets", () => {
       expect(text).not.toContain(fixture.harnessA);
 
       // A caller-named start directory is still a complete answer.
-      const named = await callRawTool(createContextResolver(), "path.resolve", { path: fixture.rootA });
+      const named = await callRawTool(createContextResolver(), "harness.paths", { path: fixture.rootA });
       expect(named.isError).toBe(false);
       const resolved = (named.structuredContent as CommandEnvelope).data as { harnessDir: string };
       expect(realpathSync(resolved.harnessDir)).toBe(realpathSync(fixture.harnessA));
@@ -2076,19 +2124,21 @@ describe("MCP per-call root selectors and operation targets", () => {
     }
   });
 
-  test("an unpinned connection refuses pr-review.worktree-setup instead of running it in the host checkout", async () => {
+  test("an unpinned connection refuses the review worktree setup instead of running it in the host checkout", async () => {
     const fixture = twoGitWorkspaces();
     const previousCwd = process.cwd();
     process.chdir(fixture.rootA);
     try {
       // The host checkout IS a usable Git repository, which is exactly the trap:
-      // the command exposes no workspace field, so a null-root call would review
-      // the host's own repository. It must refuse with the named cause instead.
-      const result = await callRawTool(createContextResolver(), "pr-review.worktree-setup", { workingTree: true });
+      // the command is root-free and defaults its worktree to the invocation
+      // directory, so an unpinned call would review the host's own repository.
+      // It refuses with the named launch-directory cause and the declaration
+      // route instead of answering about that directory.
+      const result = await callRawTool(createContextResolver(), "review.prepare", { workingTree: true });
       expect(result.isError).toBe(true);
       const text = rawText(result);
-      expect(text).toContain("mcp.control-root-unresolved");
-      expect(text).toContain("publishes no root selector");
+      expect(text).toContain("LAUNCH directory");
+      expect(text).toContain("--workspace");
       expect(text).not.toContain("--harness");
     } finally {
       process.chdir(previousCwd);
@@ -2279,8 +2329,8 @@ async function runCancellationFixture(
   const root = mkdtempSync(path.join(os.tmpdir(), "mcp-delivery-check-cancel-"));
   const fixture = deliveryCheckFixture(root);
   const hold = holdWorktreeAdd(root);
-  const definition = getCommandDefinitions().find((entry) => entry.id === "worktree.check");
-  if (definition === undefined) throw new Error("missing command: worktree.check");
+  const definition = getCommandDefinitions().find((entry) => entry.id === "worktree.verify");
+  if (definition === undefined) throw new Error("missing command: worktree.verify");
   const captured = Promise.withResolvers<CommandEnvelope>();
   captured.promise.catch(() => undefined);
   let commandStarted = false;
@@ -2330,7 +2380,7 @@ async function runCancellationFixture(
     await client.connect(clientEnd);
     requestSettled = client.callTool({
       name: "mstar_worktree",
-      arguments: withAction("worktree.check", {
+      arguments: withAction("worktree.verify", {
         harness: fixture.harness,
         deliveryCheck: { repo: fixture.repo, head: "HEAD", testCommand: "true" },
       }),
@@ -2478,7 +2528,7 @@ type SurvivorOutcome = {
 
 /**
  * see packages/engine/src/domains/workflow/delivery-check.ts (runProcess): run one
- * `worktree.check` whose final command leaves a marker-held background group, then
+ * `worktree.verify` whose final command leaves a marker-held background group, then
  * release that group and await its natural exit. Nothing in this fixture signals a
  * process: the release marker is the only stop, and the signal spy spans the whole
  * case so any nonzero signal is observable.
@@ -2566,7 +2616,7 @@ async function runSurvivorScenario(): Promise<SurvivorOutcome> {
   return { envelope: envelope!, checkout: checkout!, signaled, checkoutPreserved };
 }
 
-describe("MCP worktree check final PR tree", () => {
+describe("MCP worktree verify final PR tree", () => {
   test("an unpinned call executes the final-tree check with typed payload", async () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "mcp-delivery-check-unpinned-"));
     roots.push(root);
@@ -2575,7 +2625,7 @@ describe("MCP worktree check final PR tree", () => {
       harness: fixture.harness,
       deliveryCheck: { repo: fixture.repo, head: "HEAD", testCommand: "test -f ready.txt" },
     });
-    expect(envelope).toMatchObject({ status: "ok", code: "worktree.check.ok" });
+    expect(envelope).toMatchObject({ status: "ok", code: "worktree.verify.ok" });
   });
 
   test("the harness root never replaces the payload repo", async () => {
@@ -2587,7 +2637,7 @@ describe("MCP worktree check final PR tree", () => {
       harness: path.join(harnessRepo, ".mstar"),
       deliveryCheck: { repo: fixture.repo, head: "HEAD", testCommand: "test -f ready.txt" },
     });
-    expect(envelope).toMatchObject({ status: "ok", code: "worktree.check.ok" });
+    expect(envelope).toMatchObject({ status: "ok", code: "worktree.verify.ok" });
   });
 
   test("a cancelled MCP request stops an in-flight worktree add, returns worktree.delivery.cancelled and removes its checkout", async () => {

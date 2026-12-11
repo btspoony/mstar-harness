@@ -1,9 +1,9 @@
 /**
- * CLI `mstar pr-review` commands:
- * `post` (gh-dependent — planning-path only when gh is absent), `worktree-setup`
- * / `worktree-cleanup` (sidecar + exactly-recorded-branch contract), `size`
- * (band boundaries + file watch), `seat-prompt` (ingredient spot checks), and
- * `lint --type finding` (pass/fail).
+ * CLI review-surface commands (`review`, `pr review`, `worktree`):
+ * `pr review post` (gh-dependent — planning-path only when gh is absent),
+ * `review prepare` / `worktree cleanup` (sidecar + exactly-recorded-branch
+ * contract), `review size` (band boundaries + file watch), `review seat-prompt`
+ * (ingredient spot checks), and `lint --type finding` (pass/fail).
  *
  * Exit codes: 0 = success, 1 = violations / refusal / API failure, 2 = usage.
  *
@@ -206,14 +206,14 @@ describe("mstar lint --type finding", () => {
 });
 
 // ---------------------------------------------------------------------------
-// mstar pr-review seat-prompt
+// mstar review seat-prompt
 // ---------------------------------------------------------------------------
 
-describe("mstar pr-review seat-prompt", () => {
+describe("mstar review seat-prompt", () => {
   test("stage 1 prints recon facts, worktree path, Hard Rules 4/5 and no-post clauses", () => {
     withTempDir((dir) => {
       const result = runCli([
-        "pr-review", "seat-prompt",
+        "review", "seat-prompt",
         "--stage", "1",
         "--domain", "backend",
         "--seat", "7",
@@ -236,7 +236,7 @@ describe("mstar pr-review seat-prompt", () => {
   test("--diff-file adds the pinned diff snapshot read-first ingredient", () => {
     withTempDir(() => {
       const result = runCli([
-        "pr-review", "seat-prompt",
+        "review", "seat-prompt",
         "--stage", "1",
         "--domain", "backend",
         "--seat", "7",
@@ -252,7 +252,7 @@ describe("mstar pr-review seat-prompt", () => {
   test("--collect-folded on a stage-2 domain seat renders the fold bullet", () => {
     withTempDir(() => {
       const result = runCli([
-        "pr-review", "seat-prompt",
+        "review", "seat-prompt",
         "--stage", "2",
         "--domain", "backend",
         "--seat", "7",
@@ -269,7 +269,7 @@ describe("mstar pr-review seat-prompt", () => {
   test("--collect-folded stage 1 reports the conditional stage input as usage", () => {
     withTempDir(() => {
       const result = runCli([
-        "pr-review", "seat-prompt",
+        "review", "seat-prompt",
         "--stage", "1",
         "--domain", "backend",
         "--seat", "7",
@@ -291,7 +291,7 @@ describe("mstar pr-review seat-prompt", () => {
   test("stage 2 security seat adds security lens path + Merge class instruction", () => {
     withTempDir(() => {
       const result = runCli([
-        "pr-review", "seat-prompt",
+        "review", "seat-prompt",
         "--stage", "2",
         "--domain", "auth",
         "--seat", "sec",
@@ -307,7 +307,7 @@ describe("mstar pr-review seat-prompt", () => {
   });
 
   test("bad stage value → usage, exit 2", () => {
-    const result = runCli(["pr-review", "seat-prompt", "--stage", "3", "--domain", "d", "--seat", "s", "--worktree", "/w"]);
+    const result = runCli(["review", "seat-prompt", "--stage", "3", "--domain", "d", "--seat", "s", "--worktree", "/w"]);
     expect(result.exitCode).toBe(2);
     const envelope = expectUsageDiagnostic(result, "stage");
     expect(envelope.details?.diagnostics).toEqual(
@@ -318,7 +318,7 @@ describe("mstar pr-review seat-prompt", () => {
   test("--tier quick shrinks read-first sections and omits deep-only ingredients", () => {
     withTempDir(() => {
       const result = runCli([
-        "pr-review", "seat-prompt",
+        "review", "seat-prompt",
         "--stage", "1",
         "--domain", "backend",
         "--seat", "q",
@@ -335,7 +335,7 @@ describe("mstar pr-review seat-prompt", () => {
   test("--tier deep adds cross-domain security seat + stage-as-wave line on stage 1", () => {
     withTempDir(() => {
       const result = runCli([
-        "pr-review", "seat-prompt",
+        "review", "seat-prompt",
         "--stage", "1",
         "--domain", "backend",
         "--seat", "d",
@@ -350,19 +350,19 @@ describe("mstar pr-review seat-prompt", () => {
   });
 
   test("bad --tier value → usage, exit 2", () => {
-    const result = runCli(["pr-review", "seat-prompt", "--stage", "1", "--domain", "d", "--seat", "s", "--worktree", "/w", "--tier", "nope"]);
+    const result = runCli(["review", "seat-prompt", "--stage", "1", "--domain", "d", "--seat", "s", "--worktree", "/w", "--tier", "nope"]);
     expect(result.exitCode).toBe(2);
     expect(message(result)).toContain("--tier must be quick | default | deep");
   });
 
   test("missing required options → commander usage error, nonzero exit", () => {
-    const result = runCli(["pr-review", "seat-prompt"]);
+    const result = runCli(["review", "seat-prompt"]);
     expect(result.exitCode === 1 || result.exitCode === 2).toBe(true);
   });
 });
 
 // ---------------------------------------------------------------------------
-// mstar pr-review size
+// mstar review size
 // ---------------------------------------------------------------------------
 
 /**
@@ -395,12 +395,12 @@ function repoWithAddedLines(root: string, lines: number): void {
   }
 }
 
-describe("mstar pr-review size", () => {
+describe("mstar review size", () => {
   test("~150 changed lines → small band, 2 collect seats, default tier inferred", () => {
     withTempDir((dir) => {
       const repo = join(dir, "repo");
       repoWithAddedLines(repo, 150);
-      const result = runCli(["pr-review", "size", "--base", "HEAD~1", "--head", "HEAD"], { cwd: repo });
+      const result = runCli(["review", "size", "--base", "HEAD~1", "--head", "HEAD"], { cwd: repo });
       expect(result.exitCode).toBe(0);
       const resultSize = size(result);
       expect(resultSize.band).toBe("small");
@@ -415,7 +415,7 @@ describe("mstar pr-review size", () => {
     withTempDir((dir) => {
       const repo = join(dir, "repo");
       repoWithAddedLines(repo, 1200);
-      const result = runCli(["pr-review", "size", "--base", "HEAD~1", "--head", "HEAD"], { cwd: repo });
+      const result = runCli(["review", "size", "--base", "HEAD~1", "--head", "HEAD"], { cwd: repo });
       expect(result.exitCode).toBe(0);
       const resultSize = size(result);
       expect(resultSize.band).toBe("too-large");
@@ -430,7 +430,7 @@ describe("mstar pr-review size", () => {
       const repo = join(dir, "repo");
       repoWithAddedLines(repo, 5);
       const result = runCli(
-        ["pr-review", "size", "--base", "HEAD~1", "--head", "HEAD", "--largest-file-total", "1500"],
+        ["review", "size", "--base", "HEAD~1", "--head", "HEAD", "--largest-file-total", "1500"],
         { cwd: repo },
       );
       expect(result.exitCode).toBe(0);
@@ -445,23 +445,23 @@ describe("mstar pr-review size", () => {
     withTempDir((dir) => {
       const at300 = join(dir, "at300");
       repoWithAddedLines(at300, 300);
-      const r300 = runCli(["pr-review", "size", "--base", "HEAD~1", "--head", "HEAD"], { cwd: at300 });
+      const r300 = runCli(["review", "size", "--base", "HEAD~1", "--head", "HEAD"], { cwd: at300 });
       expect(r300.exitCode).toBe(0);
       expect(size(r300).band).toBe("small");
 
       const at301 = join(dir, "at301");
       repoWithAddedLines(at301, 301);
-      const r301 = runCli(["pr-review", "size", "--base", "HEAD~1", "--head", "HEAD"], { cwd: at301 });
+      const r301 = runCli(["review", "size", "--base", "HEAD~1", "--head", "HEAD"], { cwd: at301 });
       expect(size(r301).band).toBe("large");
 
       const at1000 = join(dir, "at1000");
       repoWithAddedLines(at1000, 1000);
-      const r1000 = runCli(["pr-review", "size", "--base", "HEAD~1", "--head", "HEAD"], { cwd: at1000 });
+      const r1000 = runCli(["review", "size", "--base", "HEAD~1", "--head", "HEAD"], { cwd: at1000 });
       expect(size(r1000).band).toBe("large");
 
       const at1001 = join(dir, "at1001");
       repoWithAddedLines(at1001, 1001);
-      const r1001 = runCli(["pr-review", "size", "--base", "HEAD~1", "--head", "HEAD"], { cwd: at1001 });
+      const r1001 = runCli(["review", "size", "--base", "HEAD~1", "--head", "HEAD"], { cwd: at1001 });
       expect(size(r1001).band).toBe("too-large");
       expect(size(r1001).adviseSplit).toBe(true);
     });
@@ -493,7 +493,7 @@ describe("mstar pr-review size", () => {
       git(["commit", "-q", "-m", "unrelated"], repo);
 
       const result = runCli(
-        ["pr-review", "size", "--base", "main", "--head", "feature"],
+        ["review", "size", "--base", "main", "--head", "feature"],
         { cwd: repo },
       );
       expect(result.exitCode).toBe(0);
@@ -519,7 +519,7 @@ describe("mstar pr-review size", () => {
       writeFileSync(join(repo, "tricky.txt"), `${tricky.join("\n")}\n`);
       git(["add", "-A"], repo);
       git(["commit", "-q", "-m", "tricky lines"], repo);
-      const result = runCli(["pr-review", "size", "--base", "HEAD~1", "--head", "HEAD"], { cwd: repo });
+      const result = runCli(["review", "size", "--base", "HEAD~1", "--head", "HEAD"], { cwd: repo });
       expect(result.exitCode).toBe(0);
       expect(size(result).changedLines).toBe(100);
       expect(size(result).band).toBe("small");
@@ -528,17 +528,17 @@ describe("mstar pr-review size", () => {
 });
 
 // ---------------------------------------------------------------------------
-// mstar pr-review worktree-setup / worktree-cleanup (sidecar lifecycle)
+// mstar review prepare / worktree cleanup (sidecar lifecycle)
 // ---------------------------------------------------------------------------
 
-describe("mstar pr-review worktree-setup — detached modes with real temp repos", () => {
+describe("mstar review prepare — detached modes with real temp repos", () => {
   test("commit mode creates a detached review worktree + sidecar + records diff basis", () => {
     withTempDir((dir) => {
       const repo = join(dir, "repo");
       repoWithAddedLines(repo, 10);
       const sha = git(["rev-parse", "HEAD"], repo);
       const wtPath = join(dir, "rev-wt");
-      const result = runCli(["pr-review", "worktree-setup", "--commit", sha, "--path", wtPath], { cwd: repo });
+      const result = runCli(["review", "prepare", "--commit", sha, "--path", wtPath], { cwd: repo });
       expect(result.exitCode).toBe(0);
       const printed = data(result);
       expect(printed.worktreePath).toBe(wtPath);
@@ -560,7 +560,7 @@ describe("mstar pr-review worktree-setup — detached modes with real temp repos
       repoWithAddedLines(repo, 10);
       const sha = git(["rev-parse", "HEAD"], repo);
       // No --path: review worktrees default beside the repository.
-      const result = runCli(["pr-review", "worktree-setup", "--commit", sha], { cwd: repo });
+      const result = runCli(["review", "prepare", "--commit", sha], { cwd: repo });
       expect(result.exitCode).toBe(0);
       const printed = data(result);
       const wtPath = String(printed.worktreePath);
@@ -570,7 +570,7 @@ describe("mstar pr-review worktree-setup — detached modes with real temp repos
       expect(git(["status", "--porcelain"], repo)).toBe("");
       // Cleanup removes the worktree + sidecar + snapshot and stays clean.
       const ok = runCli(
-        ["pr-review", "worktree-cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
+        ["worktree", "cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
         { cwd: repo },
       );
       expect(ok.exitCode).toBe(0);
@@ -585,7 +585,7 @@ describe("mstar pr-review worktree-setup — detached modes with real temp repos
       repoWithAddedLines(repo, 10);
       const sha = git(["rev-parse", "HEAD"], repo);
       const wtPath = join(dir, "rev-wt");
-      const result = runCli(["pr-review", "worktree-setup", "--commit", sha, "--path", wtPath], { cwd: repo });
+      const result = runCli(["review", "prepare", "--commit", sha, "--path", wtPath], { cwd: repo });
       expect(result.exitCode).toBe(0);
       const printed = data(result);
       const diffFile = join(dir, ".rev-wt.prreview.diff");
@@ -606,7 +606,7 @@ describe("mstar pr-review worktree-setup — detached modes with real temp repos
       const repo = join(dir, "repo");
       repoWithAddedLines(repo, 3);
       writeFileSync(join(repo, "untracked.txt"), "untracked\n"); // untracked-only changeset must pass preflight
-      const result = runCli(["pr-review", "worktree-setup", "--working-tree"], { cwd: repo });
+      const result = runCli(["review", "prepare", "--working-tree"], { cwd: repo });
       expect(result.exitCode).toBe(0);
       const printed = data(result);
       expect(printed.worktreePath).toBe(realpathSync(repo));
@@ -618,7 +618,7 @@ describe("mstar pr-review worktree-setup — detached modes with real temp repos
       const repo = join(dir, "repo");
       repoWithAddedLines(repo, 3);
       writeFileSync(join(repo, "untracked.txt"), "untracked\n"); // untracked-only changeset must pass preflight
-      const result = runCli(["pr-review", "worktree-setup", "--working-tree"], { cwd: repo });
+      const result = runCli(["review", "prepare", "--working-tree"], { cwd: repo });
       expect(result.exitCode).toBe(0);
       const printed = data(result);
       expect(printed.diffFile).toBeNull();
@@ -631,9 +631,9 @@ describe("mstar pr-review worktree-setup — detached modes with real temp repos
     withTempDir((dir) => {
       const repo = join(dir, "repo");
       repoWithAddedLines(repo, 1);
-      const none = runCli(["pr-review", "worktree-setup"], { cwd: repo });
+      const none = runCli(["review", "prepare"], { cwd: repo });
       expect(none.exitCode).toBe(2);
-      const both = runCli(["pr-review", "worktree-setup", "--diff", "--working-tree"], { cwd: repo });
+      const both = runCli(["review", "prepare", "--diff", "--working-tree"], { cwd: repo });
       expect(both.exitCode).toBe(2);
     });
   });
@@ -643,7 +643,7 @@ describe("mstar pr-review worktree-setup — detached modes with real temp repos
       const repo = join(dir, "repo");
       repoWithAddedLines(repo, 1);
       const badSha = "0".repeat(40);
-      const result = runCli(["pr-review", "worktree-setup", "--commit", badSha, "--path", join(dir, "wt")], { cwd: repo });
+      const result = runCli(["review", "prepare", "--commit", badSha, "--path", join(dir, "wt")], { cwd: repo });
       expect(result.exitCode).toBe(1);
       const printed = envelope(result);
       expect(printed.status).toBe("refused");
@@ -654,7 +654,7 @@ describe("mstar pr-review worktree-setup — detached modes with real temp repos
 
   test("non-repo cwd → typed not-a-repository refusal, exit 1", () => {
     withTempDir((dir) => {
-      const result = runCli(["pr-review", "worktree-setup", "--branch", "main"], { cwd: dir });
+      const result = runCli(["review", "prepare", "--branch", "main"], { cwd: dir });
       expect(result.exitCode).toBe(1);
       const printed = envelope(result);
       expect(printed.status).toBe("refused");
@@ -670,7 +670,7 @@ describe("mstar pr-review worktree-setup — detached modes with real temp repos
       const sha = git(["rev-parse", "HEAD"], repo);
       const shortSha = git(["rev-parse", "--short", sha], repo);
       const wtPath = join(dir, "rev-wt");
-      const result = runCli(["pr-review", "worktree-setup", "--commit", sha, "--path", wtPath], { cwd: repo });
+      const result = runCli(["review", "prepare", "--commit", sha, "--path", wtPath], { cwd: repo });
       expect(result.exitCode).toBe(0);
       const content = readFileSync(join(dir, ".rev-wt.prreview.diff"), "utf8");
       // Commit mode has no range: header is the single-commit form and the
@@ -694,7 +694,7 @@ describe("mstar pr-review worktree-setup — detached modes with real temp repos
       git(["commit", "-q", "-m", "bulk"], repo);
       const sha = git(["rev-parse", "HEAD"], repo);
       const wtPath = join(dir, "rev-wt");
-      const result = runCli(["pr-review", "worktree-setup", "--commit", sha, "--path", wtPath], { cwd: repo });
+      const result = runCli(["review", "prepare", "--commit", sha, "--path", wtPath], { cwd: repo });
       expect(result.exitCode).toBe(0);
       const content = readFileSync(join(dir, ".rev-wt.prreview.diff"), "utf8");
       expect(content).toContain("## Diff");
@@ -713,7 +713,7 @@ describe("mstar pr-review worktree-setup — detached modes with real temp repos
       // new worktree back instead of leaving an orphan + no sidecar, and
       // must NOT delete the unowned directory occupying the snapshot path.
       mkdirSync(join(dir, ".rev-wt.prreview.diff"));
-      const result = runCli(["pr-review", "worktree-setup", "--commit", sha, "--path", wtPath], { cwd: repo });
+      const result = runCli(["review", "prepare", "--commit", sha, "--path", wtPath], { cwd: repo });
       expect(result.exitCode).toBe(1);
       expect(existsSync(wtPath)).toBe(false);
       expect(existsSync(join(dir, ".rev-wt.prreview.json"))).toBe(false);
@@ -743,7 +743,7 @@ describe("mstar pr-review worktree-setup — detached modes with real temp repos
       );
       chmodSync(fakeGit, 0o755);
       const env = { ...cliEnv(), PATH: `${fakeBin}:${cliEnv().PATH ?? ""}` };
-      const result = runCli(["pr-review", "worktree-setup", "--commit", sha, "--path", wtPath], { cwd: repo, env });
+      const result = runCli(["review", "prepare", "--commit", sha, "--path", wtPath], { cwd: repo, env });
       expect(result.exitCode).toBe(1);
       expect(message(result)).toContain("fatal: simulated capture failure");
       expect(existsSync(wtPath)).toBe(false);
@@ -773,7 +773,7 @@ describe("mstar pr-review worktree-setup — detached modes with real temp repos
       );
       chmodSync(fakeGit, 0o755);
       const env = { ...cliEnv(), PATH: `${fakeBin}:${cliEnv().PATH ?? ""}` };
-      const result = runCli(["pr-review", "worktree-setup", "--commit", sha, "--path", wtPath], { cwd: repo, env });
+      const result = runCli(["review", "prepare", "--commit", sha, "--path", wtPath], { cwd: repo, env });
       expect(result.exitCode).toBe(1);
       expect(message(result)).toContain("fatal: simulated capture failure");
       expect(existsSync(wtPath)).toBe(false);
@@ -800,7 +800,7 @@ describe("mstar pr-review worktree-setup — detached modes with real temp repos
       const snapshotPath = join(dir, ".rev-wt.prreview.diff");
       const payload = "unowned pre-existing payload\nsecond line\n";
       writeFileSync(snapshotPath, payload);
-      const result = runCli(["pr-review", "worktree-setup", "--commit", sha, "--path", wtPath], { cwd: repo });
+      const result = runCli(["review", "prepare", "--commit", sha, "--path", wtPath], { cwd: repo });
       expect(result.exitCode).toBe(1);
       expect(existsSync(wtPath)).toBe(false);
       expect(existsSync(join(dir, ".rev-wt.prreview.json"))).toBe(false);
@@ -830,7 +830,7 @@ describe("mstar pr-review worktree-setup — detached modes with real temp repos
       );
       chmodSync(fakeGit, 0o755);
       const env = { ...cliEnv(), PATH: `${fakeBin}:${cliEnv().PATH ?? ""}` };
-      const result = runCli(["pr-review", "worktree-setup", "--commit", sha, "--path", wtPath], { cwd: repo, env });
+      const result = runCli(["review", "prepare", "--commit", sha, "--path", wtPath], { cwd: repo, env });
       expect(result.exitCode).toBe(0);
       expect(message(result)).not.toContain("changeset-empty");
       expect(message(result)).not.toContain("no changes to review");
@@ -842,7 +842,7 @@ describe("mstar pr-review worktree-setup — detached modes with real temp repos
     withTempDir((dir) => {
       const repo = join(dir, "repo");
       repoWithAddedLines(repo, 3);
-      const result = runCli(["pr-review", "worktree-setup", "--diff"], { cwd: repo });
+      const result = runCli(["review", "prepare", "--diff"], { cwd: repo });
       expect(result.exitCode).toBe(0);
       const printed = data(result);
       expect(printed.diffFile).toBeNull();
@@ -852,7 +852,7 @@ describe("mstar pr-review worktree-setup — detached modes with real temp repos
   });
 });
 
-describe("mstar pr-review worktree-setup — branch mode snapshot (three-dot range split)", () => {
+describe("mstar review prepare — branch mode snapshot (three-dot range split)", () => {
   test("branch mode writes the snapshot from the three-dot range split (header main..feature)", () => {
     withTempDir((dir) => {
       // "Remote" repo with main + feature ahead of it; local origin wired so
@@ -880,7 +880,7 @@ describe("mstar pr-review worktree-setup — branch mode snapshot (three-dot ran
       g(["fetch", "-q", "origin"], clone);
 
       const wtPath = join(dir, "wt");
-      const result = runCli(["pr-review", "worktree-setup", "--branch", "feature", "--path", wtPath], { cwd: clone });
+      const result = runCli(["review", "prepare", "--branch", "feature", "--path", wtPath], { cwd: clone });
       expect(result.exitCode).toBe(0);
       const printed = data(result);
       const diffFile = join(dir, ".wt.prreview.diff");
@@ -902,7 +902,7 @@ describe("mstar pr-review worktree-setup — branch mode snapshot (three-dot ran
   });
 });
 
-describe("mstar pr-review worktree-setup — pr mode snapshot (mock gh)", () => {
+describe("mstar review prepare — pr mode snapshot (mock gh)", () => {
   /** Run the CLI with a mock gh bin dir on PATH, from a chosen cwd. */
   function runCliWithMockGhCwd(args: string[], mockBinDir: string, cwd: string, extraEnv: Record<string, string> = {}): RunResult {
     return runCli(args, { cwd, env: { PATH: `${mockBinDir}:${process.env.PATH ?? ""}`, ...extraEnv } });
@@ -954,7 +954,7 @@ describe("mstar pr-review worktree-setup — pr mode snapshot (mock gh)", () => 
 
       const wtPath = join(dir, "wt");
       const result = runCliWithMockGhCwd(
-        ["pr-review", "worktree-setup", "--pr", "9", "--path", wtPath],
+        ["review", "prepare", "--pr", "9", "--path", wtPath],
         mockBin,
         clone,
       );
@@ -986,16 +986,16 @@ function commitModeFixture(dir: string): { repo: string; wtPath: string } {
   repoWithAddedLines(repo, 10);
   const sha = git(["rev-parse", "HEAD"], repo);
   const wtPath = join(dir, "rev-wt");
-  const setup = runCli(["pr-review", "worktree-setup", "--commit", sha, "--path", wtPath], { cwd: repo });
+  const setup = runCli(["review", "prepare", "--commit", sha, "--path", wtPath], { cwd: repo });
   if (setup.exitCode !== 0) throw new Error(`fixture setup failed: ${setup.stderr}`);
   return { repo, wtPath };
 }
 
-describe("mstar pr-review worktree-cleanup — report gate + exactly-recorded branch", () => {
+describe("mstar worktree cleanup — report gate + exactly-recorded branch", () => {
   test("refuses cleanup while the local report is not saved (exit 1)", () => {
     withTempDir((dir) => {
       const { repo, wtPath } = commitModeFixture(dir);
-      const result = runCli(["pr-review", "worktree-cleanup", "--path", wtPath, "--branch", ""], { cwd: repo });
+      const result = runCli(["worktree", "cleanup", "--path", wtPath, "--branch", ""], { cwd: repo });
       expect(result.exitCode).toBe(1);
       expect(message(result)).toContain("report");
       expect(existsSync(wtPath)).toBe(true); // untouched
@@ -1006,7 +1006,7 @@ describe("mstar pr-review worktree-cleanup — report gate + exactly-recorded br
     withTempDir((dir) => {
       const { repo, wtPath } = commitModeFixture(dir);
       const result = runCli(
-        ["pr-review", "worktree-cleanup", "--path", wtPath, "--branch", "someone-elses-branch", "--report-saved"],
+        ["worktree", "cleanup", "--path", wtPath, "--branch", "someone-elses-branch", "--report-saved"],
         { cwd: repo },
       );
       expect(result.exitCode).toBe(1);
@@ -1019,7 +1019,7 @@ describe("mstar pr-review worktree-cleanup — report gate + exactly-recorded br
     withTempDir((dir) => {
       const { repo, wtPath } = commitModeFixture(dir);
       const ok = runCli(
-        ["pr-review", "worktree-cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
+        ["worktree", "cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
         { cwd: repo },
       );
       expect(ok.exitCode).toBe(0);
@@ -1036,7 +1036,7 @@ describe("mstar pr-review worktree-cleanup — report gate + exactly-recorded br
       const diffFile = join(dir, ".rev-wt.prreview.diff");
       expect(existsSync(diffFile)).toBe(true); // fixture setup wrote it
       const ok = runCli(
-        ["pr-review", "worktree-cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
+        ["worktree", "cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
         { cwd: repo },
       );
       expect(ok.exitCode).toBe(0);
@@ -1056,7 +1056,7 @@ describe("mstar pr-review worktree-cleanup — report gate + exactly-recorded br
       rmSync(join(dir, ".rev-wt.prreview.diff"), { force: true });
       mkdirSync(join(dir, ".rev-wt.prreview.diff"));
       const ok = runCli(
-        ["pr-review", "worktree-cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
+        ["worktree", "cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
         { cwd: repo },
       );
       expect(ok.exitCode).toBe(0);
@@ -1080,7 +1080,7 @@ describe("mstar pr-review worktree-cleanup — report gate + exactly-recorded br
       sidecar.diffFile = outside;
       writeFileSync(sidecarPath, JSON.stringify(sidecar, null, 2));
       const ok = runCli(
-        ["pr-review", "worktree-cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
+        ["worktree", "cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
         { cwd: repo },
       );
       expect(ok.exitCode).toBe(0);
@@ -1098,7 +1098,7 @@ describe("mstar pr-review worktree-cleanup — report gate + exactly-recorded br
       const wtPath = join(dir, "hand-made");
       git(["worktree", "add", wtPath, "HEAD"], repo);
       const result = runCli(
-        ["pr-review", "worktree-cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
+        ["worktree", "cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
         { cwd: repo },
       );
       expect(result.exitCode).toBe(1);
@@ -1135,7 +1135,7 @@ function which(name: string): string | null {
   return null;
 }
 
-describe("mstar pr-review post", () => {
+describe("mstar pr review post", () => {
   afterEach(() => {
     for (const dir of ghlessPaths.splice(0)) rmSync(dir, { recursive: true, force: true });
   });
@@ -1156,7 +1156,7 @@ describe("mstar pr-review post", () => {
       // PATH is a throwaway dir that symlinks only git (harness probing
       // needs it) — gh is unreachable on any platform regardless of where
       // the runner installed it, and no system prefix is trusted.
-      const result = runCli(["pr-review", "post", "--pr", "42", "--body-file", body, "--findings", findings], {
+      const result = runCli(["pr", "review", "post", "--pr", "42", "--body-file", body, "--findings", findings], {
         env: { PATH: ghlessPath() },
       });
       expect(result.exitCode).toBe(1);
@@ -1169,7 +1169,7 @@ describe("mstar pr-review post", () => {
     withTempDir((dir) => {
       const body = join(dir, "body.md");
       writeFileSync(body, "body\n");
-      const result = runCli(["pr-review", "post", "--pr", "4x2", "--body-file", body]);
+      const result = runCli(["pr", "review", "post", "--pr", "4x2", "--body-file", body]);
       expect(result.exitCode).toBe(2);
       expect(message(result)).toContain("--pr requires a positive integer");
     });
@@ -1177,7 +1177,7 @@ describe("mstar pr-review post", () => {
 
   test("missing body file exits 1 without invoking gh", () => {
     withTempDir((dir) => {
-      const result = runCli(["pr-review", "post", "--pr", "42", "--body-file", join(dir, "absent.md")]);
+      const result = runCli(["pr", "review", "post", "--pr", "42", "--body-file", join(dir, "absent.md")]);
       expect(result.exitCode).toBe(1);
       expect(message(result)).toContain("not found");
     });
@@ -1189,7 +1189,7 @@ describe("mstar pr-review post", () => {
       writeFileSync(body, "body\n");
       const findings = join(dir, "broken.json");
       writeFileSync(findings, "{nope");
-      const result = runCli(["pr-review", "post", "--pr", "42", "--body-file", body, "--findings", findings]);
+      const result = runCli(["pr", "review", "post", "--pr", "42", "--body-file", body, "--findings", findings]);
       expect(result.exitCode).toBe(1);
       expect(envelope(result).status).toBe("error");
     });
@@ -1201,7 +1201,7 @@ describe("mstar pr-review post", () => {
       writeFileSync(body, "body\n");
       const findings = join(dir, "inline.json");
       writeFileSync(findings, JSON.stringify([{ path: "a.ts", line: 0, body: "b" }, { path: "c.ts", line: 1, body: "ok" }]));
-      const result = runCli(["pr-review", "post", "--pr", "42", "--body-file", body, "--findings", findings]);
+      const result = runCli(["pr", "review", "post", "--pr", "42", "--body-file", body, "--findings", findings]);
       // Validation happens before gh (usage-shaped failure), so this cannot be
       // an environment-dependent case.
       expect(result.exitCode).toBe(2);
@@ -1214,7 +1214,7 @@ describe("mstar pr-review post", () => {
 // Fix-round tests (task-3-review Important 1-4)
 // ---------------------------------------------------------------------------
 
-describe("mstar pr-review post — 422 fallback (fix round)", () => {
+describe("mstar pr review post — 422 fallback (fix round)", () => {
   /**
    * Injectable-error harness: spawns the real CLI with a shell wrapper on
    * PATH named `gh`. Behavior is scripted via env:
@@ -1278,7 +1278,7 @@ describe("mstar pr-review post — 422 fallback (fix round)", () => {
       // Real gh prints `gh: HTTP 422: ...` on STDERR; the mock fails the
       // FIRST POST and succeeds on the single allowed retry.
       const result = runCliWithMockGh(
-        ["pr-review", "post", "--pr", "9", "--body-file", body, "--findings", findings],
+        ["pr", "review", "post", "--pr", "9", "--body-file", body, "--findings", findings],
         ghMockBinDir(dir),
         { GH_MOCK_HEAD_SHA: sha, GH_MOCK_STDERR: 'gh: HTTP 422: Unprocessable Entity', GH_MOCK_EXIT: "1", GH_MOCK_CALLS_FILE: callsFile },
         dir,
@@ -1312,7 +1312,7 @@ describe("mstar pr-review post — 422 fallback (fix round)", () => {
       writeFileSync(findings, JSON.stringify([{ path: "a.ts", line: 1, body: "x" }]));
       const callsFile = join(dir, "calls.log");
       const result = runCliWithMockGh(
-        ["pr-review", "post", "--pr", "9", "--body-file", body, "--findings", findings],
+        ["pr", "review", "post", "--pr", "9", "--body-file", body, "--findings", findings],
         ghMockBinDir(dir),
         { GH_MOCK_HEAD_SHA: sha, GH_MOCK_STDERR: "gh: HTTP 500: kaboom\n", GH_MOCK_EXIT: "1", GH_MOCK_CALLS_FILE: callsFile },
         dir,
@@ -1328,7 +1328,7 @@ describe("mstar pr-review post — 422 fallback (fix round)", () => {
   });
 });
 
-describe("mstar pr-review worktree-setup — explicit base refspec fetch (fix round)", () => {
+describe("mstar review prepare — explicit base refspec fetch (fix round)", () => {
   test("branch mode fetches origin +refs/heads/<base>:refs/remotes/origin/<base> explicitly", () => {
     withTempDir((dir) => {
       // "Remote" repo with main + feature branch ahead of it. Use the
@@ -1365,7 +1365,7 @@ describe("mstar pr-review worktree-setup — explicit base refspec fetch (fix ro
       }
 
       const wtPath = join(dir, "wt");
-      const result = runCli(["pr-review", "worktree-setup", "--branch", "feature", "--path", wtPath], { cwd: clone });
+      const result = runCli(["review", "prepare", "--branch", "feature", "--path", wtPath], { cwd: clone });
       expect(result.exitCode).toBe(0);
       expect(existsSync(wtPath)).toBe(true);
       // The explicit refspec must have CREATED refs/remotes/origin/main.
@@ -1374,7 +1374,7 @@ describe("mstar pr-review worktree-setup — explicit base refspec fetch (fix ro
   });
 });
 
-describe("mstar pr-review worktree-cleanup — recorded branch from sidecar repoRoot (fix round)", () => {
+describe("mstar worktree cleanup — recorded branch from sidecar repoRoot (fix round)", () => {
   test("deletes EXACTLY the recorded PR-mode review branch even when invoked from a foreign cwd", () => {
     withTempDir((dir) => {
       const repo = join(dir, "repo");
@@ -1404,7 +1404,7 @@ describe("mstar pr-review worktree-cleanup — recorded branch from sidecar repo
       git(["branch", "keeper-a", "HEAD"], repo);
       git(["branch", "keeper-b", "HEAD"], repo);
       const ok = runCli(
-        ["pr-review", "worktree-cleanup", "--path", wtPath, "--branch", "pr-777", "--report-saved"],
+        ["worktree", "cleanup", "--path", wtPath, "--branch", "pr-777", "--report-saved"],
         { cwd: foreignCwd },
       );
       expect(ok.exitCode).toBe(0);
@@ -1415,12 +1415,12 @@ describe("mstar pr-review worktree-cleanup — recorded branch from sidecar repo
   });
 });
 
-describe("mstar pr-review worktree-setup — changeset preflight + rollback (fix round)", () => {
+describe("mstar review prepare — changeset preflight + rollback (fix round)", () => {
   test("working-tree mode with EMPTY changeset preflights before success (no output, exit 1)", () => {
     withTempDir((dir) => {
       const repo = join(dir, "repo");
       repoWithAddedLines(repo, 3); // committed tree, nothing dirty or untracked
-      const result = runCli(["pr-review", "worktree-setup", "--working-tree"], { cwd: repo });
+      const result = runCli(["review", "prepare", "--working-tree"], { cwd: repo });
       expect(result.exitCode).toBe(1);
       expect(message(result)).toContain("changeset is empty");
     });
@@ -1433,7 +1433,7 @@ describe("mstar pr-review worktree-setup — changeset preflight + rollback (fix
       git(["commit", "-q", "--allow-empty", "-m", "empty commit"], repo); // `git show` emits no diff hunks
       const sha = git(["rev-parse", "HEAD"], repo);
       const wtPath = join(dir, "rev-wt");
-      const result = runCli(["pr-review", "worktree-setup", "--commit", sha, "--path", wtPath], { cwd: repo });
+      const result = runCli(["review", "prepare", "--commit", sha, "--path", wtPath], { cwd: repo });
       expect(result.exitCode).toBe(1);
       expect(message(result)).toContain("changeset is empty");
       // Rollback contract: no orphaned worktree, no leftover directory.
@@ -1449,7 +1449,7 @@ describe("mstar pr-review worktree-setup — changeset preflight + rollback (fix
 // a pre-existing sidecar is ALWAYS foreign — never auto-cleared)
 // ---------------------------------------------------------------------------
 
-describe("mstar pr-review worktree-setup — sidecar-first, foreign sidecar never auto-cleared (round 6)", () => {
+describe("mstar review prepare — sidecar-first, foreign sidecar never auto-cleared (round 6)", () => {
   test("crafted review-package header at the snapshot path is never reclaimed (P1)", () => {
     withTempDir((dir) => {
       const repo = join(dir, "repo");
@@ -1473,7 +1473,7 @@ describe("mstar pr-review worktree-setup — sidecar-first, foreign sidecar neve
       ].join("\n") + "\n";
       const snapshotPath = join(dir, ".rev-wt.prreview.diff");
       writeFileSync(snapshotPath, crafted);
-      const result = runCli(["pr-review", "worktree-setup", "--commit", sha, "--path", wtPath], { cwd: repo });
+      const result = runCli(["review", "prepare", "--commit", sha, "--path", wtPath], { cwd: repo });
       expect(result.exitCode).toBe(1);
       expect(envelope(result).status).toBe("refused");
       expect(existsSync(wtPath)).toBe(false); // the fresh worktree was rolled back
@@ -1497,20 +1497,20 @@ describe("mstar pr-review worktree-setup — sidecar-first, foreign sidecar neve
       const sidecarPath = join(dir, ".rev-wt.prreview.json");
       const sidecarBytes = JSON.stringify({ reviewBranch: "", worktreePath: wtPath, repoRoot: repo, reportSaved: false });
       writeFileSync(sidecarPath, sidecarBytes);
-      const result = runCli(["pr-review", "worktree-setup", "--commit", sha, "--path", wtPath], { cwd: repo });
+      const result = runCli(["review", "prepare", "--commit", sha, "--path", wtPath], { cwd: repo });
       expect(result.exitCode).toBe(1);
       expect(envelope(result).status).toBe("refused");
       expect(existsSync(wtPath)).toBe(false); // the fresh worktree was rolled back
       expect(readFileSync(sidecarPath, "utf8")).toBe(sidecarBytes); // byte-identical
       // Operator cleanup: explicit worktree-cleanup removes the stale sidecar.
       const ok = runCli(
-        ["pr-review", "worktree-cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
+        ["worktree", "cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
         { cwd: repo },
       );
       expect(ok.exitCode).toBe(0);
       expect(existsSync(sidecarPath)).toBe(false);
       // Retry succeeds.
-      const retry = runCli(["pr-review", "worktree-setup", "--commit", sha, "--path", wtPath], { cwd: repo });
+      const retry = runCli(["review", "prepare", "--commit", sha, "--path", wtPath], { cwd: repo });
       expect(retry.exitCode).toBe(0);
       const diffFile = join(dir, ".rev-wt.prreview.diff");
       expect(existsSync(diffFile)).toBe(true); // fresh snapshot written
@@ -1536,7 +1536,7 @@ describe("mstar pr-review worktree-setup — sidecar-first, foreign sidecar neve
       const snapshotPath = join(dir, ".rev-wt.prreview.diff");
       const snapshotBytes = "# Review package: deadbeef..cafebabe\n## Commits\nabc1234 some commit\n";
       writeFileSync(snapshotPath, snapshotBytes);
-      const result = runCli(["pr-review", "worktree-setup", "--commit", sha, "--path", wtPath], { cwd: repo });
+      const result = runCli(["review", "prepare", "--commit", sha, "--path", wtPath], { cwd: repo });
       expect(result.exitCode).toBe(1);
       expect(envelope(result).status).toBe("refused");
       expect(existsSync(wtPath)).toBe(false); // the fresh worktree was rolled back
@@ -1546,7 +1546,7 @@ describe("mstar pr-review worktree-setup — sidecar-first, foreign sidecar neve
   });
 });
 
-describe("mstar pr-review worktree-cleanup — fd-bound snapshot ownership (round 6)", () => {
+describe("mstar worktree cleanup — fd-bound snapshot ownership (round 6)", () => {
   test("cleanup leaves a replaced snapshot file in place (P1-3)", () => {
     withTempDir((dir) => {
       const { repo, wtPath } = commitModeFixture(dir);
@@ -1557,7 +1557,7 @@ describe("mstar pr-review worktree-cleanup — fd-bound snapshot ownership (roun
       rmSync(snapshotPath, { force: true });
       writeFileSync(snapshotPath, "replaced by user\n");
       const ok = runCli(
-        ["pr-review", "worktree-cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
+        ["worktree", "cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
         { cwd: repo },
       );
       expect(ok.exitCode).toBe(0);
@@ -1579,7 +1579,7 @@ describe("mstar pr-review worktree-cleanup — fd-bound snapshot ownership (roun
       rmSync(snapshotPath, { force: true });
       writeFileSync(snapshotPath, original);
       const ok = runCli(
-        ["pr-review", "worktree-cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
+        ["worktree", "cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
         { cwd: repo },
       );
       expect(ok.exitCode).toBe(0);
@@ -1608,7 +1608,7 @@ describe("mstar pr-review worktree-cleanup — fd-bound snapshot ownership (roun
       sidecar.diffFileMtimeMs = st.mtimeMs - 1000; // stale — not the mtime this setup recorded
       writeFileSync(sidecarPath, JSON.stringify(sidecar, null, 2));
       const ok = runCli(
-        ["pr-review", "worktree-cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
+        ["worktree", "cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
         { cwd: repo },
       );
       expect(ok.exitCode).toBe(0);
@@ -1630,7 +1630,7 @@ describe("mstar pr-review worktree-cleanup — fd-bound snapshot ownership (roun
       delete sidecar.diffFileMtimeMs;
       writeFileSync(sidecarPath, JSON.stringify(sidecar, null, 2));
       const ok = runCli(
-        ["pr-review", "worktree-cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
+        ["worktree", "cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
         { cwd: repo },
       );
       expect(ok.exitCode).toBe(0);
@@ -1654,7 +1654,7 @@ describe("mstar pr-review worktree-cleanup — fd-bound snapshot ownership (roun
         JSON.stringify({ reviewBranch: "", worktreePath: wtPath, repoRoot: repo, reportSaved: false }),
       );
       const ok = runCli(
-        ["pr-review", "worktree-cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
+        ["worktree", "cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
         { cwd: repo },
       );
       expect(ok.exitCode).toBe(0);

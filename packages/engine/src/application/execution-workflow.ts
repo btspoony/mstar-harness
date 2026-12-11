@@ -1763,7 +1763,7 @@ export async function mutateExecutionWorkflow(
       : undefined;
     const receipt: ExecutionRead<ExecutionState> = {
       ...applied.receipt,
-      ...(operation.kind === "lifecycle" ? { actor_session_id: witness.session.sessionId, reason: operation.reason } : {}),
+      ...(operation.kind === "lifecycle" ? { actor_session_id: witness.session.sessionId, reason: operation.reason, operation_kind: "lifecycle" } : {}),
       ...(operation.kind === "delivery-worktree" && operation.reason !== undefined ? { reason: operation.reason } : {}),
       ...(carried === undefined ? {} : { holder_live_warning: carried }),
     };
@@ -3078,6 +3078,7 @@ export async function reopenExecutionWorkflow(
       ...readExecutionStateGraph(tx),
       actor_session_id: caller.sessionId,
       reason: input.reason,
+      operation_kind: "reopen",
       operationRecovery: provenance,
     };
     writeOperationReceipt(tx, {

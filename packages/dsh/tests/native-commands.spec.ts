@@ -68,17 +68,14 @@ import { bootApp, executeToolCall, restartSeam, rootTableOf, seamDisposers, type
 
 const TS = '2026-09-21T00:00:00.000Z'
 
-describe('the native mstar_plan_bind slot stays on its predecessor until cutover', () => {
-  it('prefers plan.bind while both are published and falls back after its removal', () => {
-    const all = getCommandDefinitions()
-    expect(resolveNativeCommandDefinition(all).id).toBe('plan.bind')
-    const afterCutover = all.filter((definition) => definition.id !== 'plan.bind')
-    expect(resolveNativeCommandDefinition(afterCutover).id).toBe('workflow.resume')
+describe('the native mstar_plan_bind slot resolves its published definition', () => {
+  it('resolves workflow.resume from the published corpus', () => {
+    expect(resolveNativeCommandDefinition(getCommandDefinitions()).id).toBe('workflow.resume')
   })
 
-  it('names both the predecessor and its successor when neither definition is published', () => {
-    const none = getCommandDefinitions().filter((definition) => definition.id !== 'plan.bind' && definition.id !== 'workflow.resume')
-    expect(() => resolveNativeCommandDefinition(none)).toThrow(/plan\.bind.*workflow\.resume/)
+  it('names the successor when its definition is not published', () => {
+    const none = getCommandDefinitions().filter((definition) => definition.id !== 'workflow.resume')
+    expect(() => resolveNativeCommandDefinition(none)).toThrow(/workflow\.resume/)
     expect(nativeMissingDefinitionRefusal()).toMatchObject({ command: 'mstar_plan_bind', status: 'refused', code: 'native.definition-missing' })
   })
 })
@@ -460,7 +457,7 @@ describe('mstar_plan_bind — the command that writes the dsh durable binding', 
         workflow: WORKFLOW_ID,
       }))
       expect(refused.status).toBe('refused')
-      expect(refused.code).toBe('plan.bind.leaf-seat')
+      expect(refused.code).toBe('workflow.resume.leaf-seat')
       expect(String(refused.message).split('\n')[0]).toBe('known leaf sessions cannot adopt, clear, or run on any operation')
       // Fail-closed means nothing was written: the durable slot stays absent.
       expect(adoptedBindingOf(app.harnessDir, app.root, CHILD_ID)).toBeNull()
@@ -1466,7 +1463,7 @@ describe('durable adopted-root seam — a cross-root bind survives a restart', (
 // ---------------------------------------------------------------------------
 // The POST-COMMIT adoption contract — the failing stage selects the recovery
 //
-// Both arms run only after the shared `plan.bind` returned ok, so the engine
+// Both arms run only after the shared `workflow.resume` returned ok, so the engine
 // seat is bound either way; the two failures must never advertise the same
 // route. The deterministic trigger for the slot arm is the public store
 // cwd-mismatch regression above; the engine-resume arm has no public trigger
@@ -1507,7 +1504,7 @@ describe('post-commit adoption recovery — the failing stage selects the route'
     // …and the actual cause plus the engine's own coordinator recovery route
     // are named.
     expect(recovery).toContain('store.stale-epoch')
-    expect(recovery).toContain('mstar session recover')
+    expect(recovery).toContain('mstar workflow resume --recover')
     expect(recovery).toContain('--prior-session')
   })
 
@@ -1552,7 +1549,7 @@ describe('post-commit adoption refusals — the facts each recovery names', () =
     // only the workflow the bind input named.
     expect(postCommitFactsOf(refusal).data).toEqual({ workflowId: WORKFLOW_ID })
     const recovery = recoveryOf(refusal as unknown as Record<string, unknown>)
-    expect(recovery).toContain(`mstar session recover --workflow ${WORKFLOW_ID}`)
+    expect(recovery).toContain(`mstar workflow resume --recover --workflow ${WORKFLOW_ID}`)
     expect(recovery).toContain(`--prior-session ${CHILD_ID}`)
     expect(recovery).toContain('--unowned=true')
     expect(recovery).toContain('BOUND')
@@ -1573,7 +1570,7 @@ describe('post-commit adoption refusals — the facts each recovery names', () =
       workflowId: WORKFLOW_ID,
     })
     const recovery = recoveryOf(refusal as unknown as Record<string, unknown>)
-    expect(recovery).toContain(`mstar session recover --workflow ${WORKFLOW_ID}`)
+    expect(recovery).toContain(`mstar workflow resume --recover --workflow ${WORKFLOW_ID}`)
     expect(recovery).toContain(`--prior-session ${CHILD_ID}`)
     expect(recovery).toContain('--unowned=true')
     // The plain re-bind is refused while the seat is bound: the recovery must

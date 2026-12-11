@@ -102,9 +102,9 @@ describe('the object-first entries resolve their declared seat', () => {
 describe('the folded tool name resolves to its family whatever the server name is', () => {
   test('reads the family through a server name that contains the separator', () => {
     for (const [name, action, commandId] of [
-      ['mcp__mstar__prod__mstar_plan', 'complete', 'plan.complete'],
+      ['mcp__mstar__prod__mstar_plan', 'done', 'plan.done'],
       ['mcp__ops__mstar__mstar_workflow', 'evidence', 'workflow.evidence'],
-      ['mcp__a__b__c__mstar_session', 'recover', 'session.recover'],
+      ['mcp__a__b__c__mstar_iteration', 'run', 'iteration.run'],
     ]) {
       const refusal = refusalOf(name, action)
       expect([name, refusal?.includes('leaf-seat.coordinator-action'), refusal?.includes(commandId!)]).toEqual([name, true, true])
@@ -113,9 +113,9 @@ describe('the folded tool name resolves to its family whatever the server name i
 
   test('refuses a seat action whose published name carries the collision suffix', () => {
     // A replaced character keeps the raw name readable: only the suffix is added.
-    const normalized = refusalOf('mcp__mstar.prod__mstar_plan_0123456789ab', 'bind')
+    const normalized = refusalOf('mcp__mstar.prod__mstar_plan_0123456789ab', 'run')
     expect(normalized).toContain('leaf-seat.coordinator-action')
-    expect(normalized).toContain('plan.bind')
+    expect(normalized).toContain('plan.run')
     // A truncated name keeps only the HEAD of the family name, so more than one
     // family could be the one this call selected: fail closed instead of guessing.
     const truncated = `${'mcp__'}${'x'.repeat(40)}__msta_0123456789ab`
@@ -128,8 +128,8 @@ describe('the folded tool name resolves to its family whatever the server name i
     for (const [name, action] of [
       ['mcp__github__create_issue', 'run'],
       ['mcp__mstar__mstar_issue', 'add'],
-      ['mcp__mstar__mstar_plan', 'show'],
-      ['mcp__mstar__mstar_workflow_note', 'coverage'],
+      ['mcp__mstar__mstar_plan', 'status'],
+      ['mcp__mstar__mstar_worktree', 'verify'],
     ]) {
       expect([name, refusalOf(name, action)]).toEqual([name, undefined])
     }

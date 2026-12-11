@@ -732,6 +732,33 @@ describe("the independent-review regressions", () => {
     }
   });
 
+  test("an unpinned replay fences resumeRef and ignores a suffix-only receipt", async () => {
+    const world = await fixture();
+    await runPlan(world);
+    await executeCommand("workflow.close", { workflow: PLAN, outcome: "failed", reason: "fixture failure", harness: world.harness }, { ...context(), cwd: world.base });
+    const first = await executeCommand("workflow.resume", { workflow: PLAN, reason: "fenced retry", harness: world.harness }, { ...context(), cwd: world.base });
+    expect(first.status).toBe("ok");
+    const authority = await readExecutionState({ harnessDir: world.harness });
+    const validRef = encodeExecutionSessionRef({ storeId: authority.storeId, epoch: authority.epoch, workflowId: PLAN, role: "coordinator", sessionId: SESSION });
+    const foreignRef = encodeExecutionSessionRef({ storeId: authority.storeId, epoch: authority.epoch, workflowId: PLAN, role: "coordinator", sessionId: "foreign-session" });
+    const foreign = await executeCommand("workflow.resume", { workflow: PLAN, reason: "fenced retry", resumeRef: foreignRef, harness: world.harness }, { ...context(), cwd: world.base });
+    expect(foreign).toMatchObject({ status: "refused", code: "workflow.resume-ref-mismatch" });
+    const valid = await executeCommand("workflow.resume", { workflow: PLAN, reason: "fenced retry", resumeRef: validRef, harness: world.harness }, { ...context(), cwd: world.base });
+    expect(okData(valid)).toMatchObject({ replayed: true, steps: { replayedTransition: { kind: "reopen" } } });
+    // see packages/engine/src/domains/workflow/execution-store.ts (readLatestTransitionReceipt)
+    const store = await openStore({ harnessDir: world.harness }, "write");
+    try {
+      store.db.prepare("insert into execution_operations(epoch, operation_id, request_hash, store_id, workflow_id, plan_id, result_json, committed_at) values (?, ?, ?, ?, ?, null, ?, ?)").run(
+        authority.epoch, "evidence.running", "shadow", authority.storeId, PLAN,
+        JSON.stringify({ slim: true, storeId: authority.storeId, epoch: authority.epoch, reason: "fenced retry" }), new Date().toISOString(),
+      );
+    } finally {
+      store.close();
+    }
+    const shadowed = await executeCommand("workflow.resume", { workflow: PLAN, reason: "fenced retry", harness: world.harness }, { ...context(), cwd: world.base });
+    expect(okData(shadowed)).toMatchObject({ replayed: true, steps: { replayedTransition: { kind: "reopen" } } });
+  });
+
   test("a fresh running lifecycle with an irrelevant reason refuses without a write", async () => {
     const world = await fixture();
     await runPlan(world);

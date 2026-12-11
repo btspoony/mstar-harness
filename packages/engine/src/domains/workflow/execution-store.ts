@@ -178,6 +178,8 @@ export type ExecutionRead<T> = {
   /** see docs/specs/architecture/store-authority.md - Lifecycle attribution: the session that moved the lifecycle and the reason it stated. */
   actor_session_id?: string;
   reason?: string;
+  /** see docs/specs/architecture/store-authority.md - the engine-recorded transition kind (`lifecycle` or `reopen`) a resume replay trusts; a suffix alone is never proof. */
+  operation_kind?: string;
   /** see docs/specs/architecture/store-authority.md - A recover receipt's holder-live warning, carried onto the close of that same binding. */
   holder_live_warning?: HolderLiveWarning;
 };
@@ -918,13 +920,19 @@ export async function readOperationReceipt(
 export async function readLatestTransitionReceipt(
   context: StoreContext,
   workflowId: string,
-  suffixes: readonly string[],
-): Promise<{ operationId: string; workflowId: string; requestHash: string; result: unknown } | null> {
+): Promise<{ operationId: string; workflowId: string; requestHash: string; kind: "lifecycle" | "reopen"; result: unknown } | null> {
   return withExecutionReadTransaction(context, (tx) => {
     const rows = tx.db
       .prepare("select operation_id, request_hash, store_id, workflow_id, result_json from execution_operations where workflow_id = ? and epoch = ? and plan_id is null order by rowid desc")
       .all(workflowId, tx.epoch) as Array<{ operation_id: string; request_hash: string; store_id: string; workflow_id: string; result_json: string }>;
-    const row = rows.find((candidate) => suffixes.some((suffix) => candidate.operation_id.endsWith(suffix)));
+    const row = rows.find((candidate) => {
+      try {
+        const receipt = JSON.parse(candidate.result_json) as { operation_kind?: unknown };
+        return receipt.operation_kind === "lifecycle" || receipt.operation_kind === "reopen";
+      } catch {
+        return false;
+      }
+    });
     if (row === undefined) return null;
     if (row.store_id !== tx.storeId) {
       throw new ExecutionError("store.corrupt", `operation ${JSON.stringify(row.operation_id)} carries store ${JSON.stringify(row.store_id)} but this authority is ${JSON.stringify(tx.storeId)}; the row is not served.`);
@@ -935,7 +943,8 @@ export async function readLatestTransitionReceipt(
     } catch {
       throw new ExecutionError("store.corrupt", `operation ${JSON.stringify(row.operation_id)} has an unreadable recorded result; restore the store before replaying.`);
     }
-    return { operationId: row.operation_id, workflowId: row.workflow_id, requestHash: row.request_hash, result };
+    const kind = (JSON.parse(row.result_json) as { operation_kind?: unknown }).operation_kind;
+    return { operationId: row.operation_id, workflowId: row.workflow_id, requestHash: row.request_hash, kind: kind === "lifecycle" ? "lifecycle" : "reopen", result };
   });
 }
 
@@ -1614,7 +1623,7 @@ function holderLiveWarningOf(value: unknown): HolderLiveWarning | undefined {
  */
 function storedReceiptFacts(
   receipt: Record<string, unknown>,
-): Partial<Pick<ExecutionRead<unknown>, "actor_session_id" | "reason" | "holder_live_warning">> {
+): Partial<Pick<ExecutionRead<unknown>, "actor_session_id" | "reason" | "operation_kind" | "holder_live_warning">> {
   const recovery = isPlainObject(receipt.recovery) ? receipt.recovery : undefined;
   // see docs/specs/architecture/store-authority.md - A warning is a TYPED record, not any object: the top-level copy passes the
   // same gate the terminal projection uses, so a replay never serves a malformed
@@ -1623,6 +1632,7 @@ function storedReceiptFacts(
   return {
     ...(typeof receipt.actor_session_id === "string" ? { actor_session_id: receipt.actor_session_id } : {}),
     ...(typeof receipt.reason === "string" ? { reason: receipt.reason } : {}),
+    ...(typeof receipt.operation_kind === "string" ? { operation_kind: receipt.operation_kind } : {}),
     ...(warning === undefined ? {} : { holder_live_warning: warning }),
   };
 }
@@ -2896,6 +2906,7 @@ function receiptFacts(receipt: ExecutionRead<unknown>): Record<string, unknown> 
     ...(receipt.operationRecovery === undefined ? {} : { operationRecovery: receipt.operationRecovery }),
     ...(receipt.actor_session_id === undefined ? {} : { actor_session_id: receipt.actor_session_id }),
     ...(receipt.reason === undefined ? {} : { reason: receipt.reason }),
+    ...(receipt.operation_kind === undefined ? {} : { operation_kind: receipt.operation_kind }),
     ...(receipt.holder_live_warning === undefined ? {} : { holder_live_warning: receipt.holder_live_warning }),
   };
 }

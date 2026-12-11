@@ -983,9 +983,16 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
             // An unpinned retry locates the newest actual resume transition
             // READ-ONLY; only an exact reason match replays, and nothing is written.
             // see packages/engine/src/domains/workflow/execution-store.ts
+            if (decoded !== undefined) {
+              const authority = await readExecutionState({ harnessDir: resolved.root });
+              if (decoded.workflowId !== workflow || decoded.storeId !== authority.storeId || decoded.epoch !== authority.epoch
+                || decoded.sessionId !== context.sessionId) {
+                return refused(id, "workflow.resume-ref-mismatch", "resumeRef does not address this workflow, store/epoch and caller session", "Run mstar workflow resume --help, then pass the canonical --resume-ref for this workflow and caller, or omit it to bind without one.", { workflow_id: workflow });
+              }
+            }
             let latest;
             try {
-              latest = await readLatestTransitionReceipt({ harnessDir: resolved.root }, workflow, [".running", ".reopen"]);
+              latest = await readLatestTransitionReceipt({ harnessDir: resolved.root }, workflow);
             } catch (error) {
               const code = errorCodeOf(error) ?? "workflow.resume-receipt-unreadable";
               return refused(id, code, error instanceof Error ? error.message : String(error), code === "store.corrupt"
@@ -999,7 +1006,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
             return ok(id, {
               workflowId: workflow,
               status: "running",
-              steps: { replayedTransition: { kind: latest.operationId.endsWith(".running") ? "lifecycle" : "reopen", replayed: true, receipt: withoutTokens(latest.result) } },
+              steps: { replayedTransition: { kind: latest.kind, replayed: true, receipt: withoutTokens(latest.result) } },
               replayed: true,
             }, scopedNext([["mstar", "plan", "status", "--workflow", workflow, "--plan", "<plan-id>"]], scopeOf(context, input.harness)));
           }
