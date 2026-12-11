@@ -9,8 +9,8 @@ import { publishedFoldMember, registerMcpCommands, type McpConnectionBasis, type
 import { inputFields } from "../src/schema-branches";
 import { FAMILY_PURPOSE, actionOf, familyOf, familyToolName, foldFamilyTools, publishedTriple } from "../src/mcp/fold";
 
-// shortcut: 37100 chars, upgrade: re-measure when the folded MCP surface changes; the object-first iteration/worktree entries (mergePolicy plus their constraints) measured 37045 here.
-const PUBLISHED_SURFACE_CEILING_CHARS = 37_100;
+// shortcut: 37400 chars, upgrade: re-measure when the folded MCP surface changes; the object-first scaffolds/audit entries (harness init/paths, audit report/scan, worktree verify) measured 37391 here on top of the iteration/worktree entries.
+const PUBLISHED_SURFACE_CEILING_CHARS = 37_400;
 
 type PublishedTool = Readonly<{
   name: string;
