@@ -142,6 +142,13 @@ describe("object-first scaffolds and audit actions", () => {
       const before = readdirSync(dir).sort();
       const refused = await run("worktree.verify", {}, invocation(dir));
       expect(refused.status).toBe("usage");
+      if (refused.status === "ok") throw new Error("an incomplete verify was admitted");
+      expect(refused.message).toContain("usage: worktree verify");
+      expect(refused.message).not.toContain("usage: worktree check");
+      const legacy = await run("worktree.check", {}, invocation(dir));
+      expect(legacy.status).toBe("usage");
+      if (legacy.status === "ok") throw new Error("an incomplete check was admitted");
+      expect(legacy.message).toContain("usage: worktree check");
       expect(readdirSync(dir).sort()).toEqual(before);
     });
   });
