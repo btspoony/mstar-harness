@@ -406,7 +406,8 @@ async function unwindPrepared(context: InvocationContext, prepared: PreparedMate
 
 /** see packages/commands/src/families/review.impl.ts (unwindPrepared) — a failure after preparation names what it could not remove. */
 function materialRefusal(command: ReviewCommand, code: string, message: string, details: Record<string, unknown>, retained: readonly string[], diffTarget = false): CommandEnvelope<never> {
-  // A run that could not be recorded is re-recorded at the SAME root/date, and a diff run
+  // see packages/commands/src/families/review.impl.ts (materialRefusal) — a run that
+  // could not be recorded is re-recorded at the SAME root/date, and a diff run
   // must carry its changeset again or admission refuses the retry.
   const recovery = code === "review.run.record-unwritable"
     ? diffTarget
