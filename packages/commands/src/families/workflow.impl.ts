@@ -1540,6 +1540,11 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
       // non-file target is not a missing document, so it refuses.
       // see packages/commands/src/families/iteration.ts
       const target = compass.missing ? selectedCompassTarget(input.compass, root) : undefined;
+      // see packages/commands/src/families/iteration.ts - a bare id is a root-level
+      // document of its own name or the canonical iteration compass, so a receipt
+      // recorded from the root-level one replays from it; any other recorded
+      // reference still compares as the canonical one and refuses.
+      const recordedRef = committed?.workflow.state.compass_ref;
       const replay = target === undefined || committed === undefined
         ? undefined
         : await replayedRegistration({
@@ -1547,7 +1552,9 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
           // path is bound by the recorded compass reference alone.
           // see packages/engine/src/domains/workflow/execution-registration-request.ts (canonicalIterationCompassRef)
           iteration: target.iteration ?? committed.workflowId,
-          compassRef: iterationCompassRefOf(root, target.compassPath),
+          compassRef: target.iteration !== undefined && recordedRef === target.iteration
+            ? target.iteration
+            : iterationCompassRefOf(root, target.compassPath),
           branch: {
             ...(input.branchBase === undefined ? {} : { base: input.branchBase }),
             ...(input.branchTargetIteration === undefined ? {} : { target: input.branchTargetIteration }),

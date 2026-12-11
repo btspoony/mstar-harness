@@ -441,6 +441,57 @@ describe("mstar iteration run", () => {
     });
   });
 
+  test("a missing root-level bare compass replays the registration recorded from that document", async () => {
+    await setupHarness(async (harness) => {
+      const operation = "op-iteration-run-root-level-bare";
+      rmSync(compassPath(harness));
+      writeFileSync(join(harness, WORKFLOW_ID), compassFrontmatter(WORKFLOW_ID));
+      expect(runCli(registerArgs(harness, ["--operation", operation], WORKFLOW_ID)).exitCode).toBe(0);
+      const before = await registeredState(harness);
+
+      rmSync(join(harness, WORKFLOW_ID));
+      // see packages/commands/src/families/workflow.impl.ts - A bare id names either a root-level document or the canonical iteration compass; the receipt records which one, and that reference replays after deletion.
+      const replay = runCli(["iteration", "run", "--compass", WORKFLOW_ID, "--operation", operation, "--harness", harness]);
+      expect(replay.exitCode, replay.stdout).toBe(0);
+      expect(envelope(replay).data).toMatchObject({ workflowId: WORKFLOW_ID, iteration: WORKFLOW_ID, replayed: true });
+      expect(await registeredState(harness)).toEqual(before);
+    });
+  });
+
+  test("a missing canonical bare compass replays the registration recorded from that document", async () => {
+    await setupHarness(async (harness) => {
+      const operation = "op-iteration-run-canonical-bare";
+      expect(runCli(registerArgs(harness, ["--operation", operation])).exitCode).toBe(0);
+      const before = await registeredState(harness);
+
+      rmSync(compassPath(harness));
+      const replay = runCli(["iteration", "run", "--compass", WORKFLOW_ID, "--operation", operation, "--harness", harness]);
+      expect(replay.exitCode, replay.stdout).toBe(0);
+      expect(envelope(replay).data).toMatchObject({ workflowId: WORKFLOW_ID, iteration: WORKFLOW_ID, replayed: true });
+      expect(await registeredState(harness)).toEqual(before);
+    });
+  });
+
+  test("a bare compass never replays a receipt recorded from another reference", async () => {
+    await setupHarness(async (harness) => {
+      const operation = "op-iteration-run-bare-foreign-reference";
+      const alternate = join(harness, "alt", "compass-alpha.md");
+      mkdirSync(dirname(alternate), { recursive: true });
+      writeFileSync(alternate, compassFrontmatter(WORKFLOW_ID));
+      expect(runCli(registerArgs(harness, ["--operation", operation], alternate)).exitCode).toBe(0);
+      const before = await registeredState(harness);
+      rmSync(alternate);
+      rmSync(compassPath(harness));
+
+      // see packages/commands/src/families/workflow.impl.ts - The bare selector's two targets are its own root-level document and the canonical compass; a receipt recorded from any other reference is a different document, not a missing spelling.
+      const bare = runCli(["iteration", "run", "--compass", WORKFLOW_ID, "--operation", operation, "--harness", harness]);
+      expect(bare.exitCode, bare.stdout).toBe(1);
+      expect(envelope(bare).code).toBe("execution.operation-conflict");
+      expect(message(bare)).toContain("recorded compass");
+      expect(await registeredState(harness)).toEqual(before);
+    });
+  });
+
   test("an unreadable row document refuses instead of replaying", async () => {
     await setupHarness(async (harness) => {
       const operation = "op-iteration-run-unreadable-row";
