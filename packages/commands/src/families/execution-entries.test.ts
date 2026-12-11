@@ -456,8 +456,7 @@ describe("terminal receipts are read through the terminal-aware contract", () =>
     // see packages/engine/src/application/execution-coordination.ts
     const prunedRetry = await executeCommand("plan.done", { plan: PLAN, file: evidence, operation: "done-report", harness: world.harness }, { ...context(), cwd: world.base });
     expect(prunedRetry).toMatchObject({ status: "ok" });
-    const closeOperation = await executeCommand("plan.done", { plan: PLAN, file: evidence, operation: "report-close", harness: world.harness }, { ...context(), cwd: world.base });
-    expect(closeOperation).toMatchObject({ status: "usage" });
+
     const authority = await readExecutionState({ harnessDir: world.harness });
     const fullRef = encodeExecutionSessionRef({ storeId: authority.storeId, epoch: authority.epoch, workflowId: PLAN, role: "coordinator", sessionId: SESSION });
     expect((await executeCommand("plan.done", { plan: PLAN, sessionRef: fullRef, file: evidence, harness: world.harness }, { ...context(), cwd: world.base })).status).toBe("ok");
@@ -638,10 +637,20 @@ describe("the independent-review regressions", () => {
 
   test("an adopted completed header still replays plan.done from its retained plan rows", async () => {
     const { world, evidence } = await reportOnlyClosedWorld();
-    const adopted = await executeCommand("workflow.resume", { workflow: PLAN, adopt: true, reason: "fixture adoption", harness: world.harness }, { ...context(), sessionId: "adopter-session", cwd: world.base });
+    const adopted = await executeCommand("workflow.resume", { workflow: PLAN, adopt: true, reason: "fixture adoption", operation: "adopt-op", harness: world.harness }, { ...context(), sessionId: "adopter-session", cwd: world.base });
     expect(adopted).toMatchObject({ status: "ok", command: "workflow.resume" });
     expect(okData(adopted)).toMatchObject({ mode: "adopt", workflowId: PLAN });
     expect(JSON.stringify(adopted)).not.toContain("workflowToken");
+    const authority = await readExecutionState({ harnessDir: world.harness });
+    const adopterRef = encodeExecutionSessionRef({ storeId: authority.storeId, epoch: authority.epoch, workflowId: PLAN, role: "coordinator", sessionId: "adopter-session" });
+    const adopterReplay = await executeCommand("plan.done", { workflow: PLAN, plan: PLAN, sessionRef: adopterRef, file: evidence, harness: world.harness }, { ...context(), sessionId: "adopter-session", cwd: world.base });
+    expect(adopterReplay.status).toBe("ok");
+    // An earlier same-world command's real (surviving) receipt is not the Done
+    // operation and must refuse.
+    // see packages/commands/src/families/execution-entries.ts
+    expect(await readOperationReceipt({ harnessDir: world.harness }, "adopt-op")).not.toBeNull();
+    const adoptOperation = await executeCommand("plan.done", { workflow: PLAN, plan: PLAN, operation: "adopt-op", file: evidence, harness: world.harness }, { ...context(), sessionId: "adopter-session", cwd: world.base });
+    expect(adoptOperation).toMatchObject({ status: "usage" });
     const replay = await executeCommand("plan.done", { workflow: PLAN, plan: PLAN, file: evidence, harness: world.harness }, { ...context(), cwd: world.base });
     expect(okData(replay).completion).toMatchObject({ delivery: { complete: true, terminal: true } });
   });

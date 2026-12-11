@@ -542,7 +542,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
             if (state !== undefined) {
               const terminal = [...(state.terminalUnregistered ?? []), ...(state.terminalAdoptions ?? [])]
                 .filter((entry) => entry.status === "completed");
-              const candidates: Array<{ workflowId: string; plan: Record<string, unknown>; coordination: Record<string, unknown> }> = [];
+              const candidates: Array<{ workflowId: string; plan: Record<string, unknown>; coordination: Record<string, unknown>; actorSessionId?: string }> = [];
               for (const entry of terminal) {
                 if (input.workflow !== undefined && entry.id !== input.workflow) continue;
                 let snapshot;
@@ -556,10 +556,14 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
                   return rowId === input.plan && candidate.status === "Done";
                 });
                 if (row === undefined) continue;
+                const actorSessionId = typeof (entry as { actor_session_id?: unknown }).actor_session_id === "string"
+                  ? (entry as { actor_session_id: string }).actor_session_id
+                  : undefined;
                 candidates.push({
                   workflowId: entry.id,
                   plan: row as Record<string, unknown>,
                   coordination: (row as { coordination?: Record<string, unknown> }).coordination ?? {},
+                  ...(actorSessionId === undefined ? {} : { actorSessionId }),
                 });
               }
               if (candidates.length > 1) {
@@ -580,10 +584,13 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
                   const ref = decodeExecutionSessionRef(input.sessionRef);
                   const authority = await readExecutionState({ harnessDir: preRoot });
                   const completedBy = (replay.coordination.completion as { completed_by?: unknown } | null | undefined)?.completed_by;
+                  const currentOwner = input.workflow === undefined ? undefined : replay.actorSessionId;
+                  const callerMatches = ref.sessionId === context.sessionId;
+                  const acknowledged = (typeof completedBy === "string" && ref.sessionId === completedBy)
+                    || (currentOwner !== undefined && ref.sessionId === currentOwner);
                   if (ref.workflowId !== replay.workflowId || ref.storeId !== authority.storeId || ref.epoch !== authority.epoch
-                    || ref.sessionId !== context.sessionId
-                    || (typeof completedBy === "string" && ref.sessionId !== completedBy)) {
-                    return usage(id, "sessionRef does not address this store/epoch and the recorded completing session of the terminal completion");
+                    || !callerMatches || !acknowledged) {
+                    return usage(id, "sessionRef does not address this store/epoch and the recorded completing or current adopted session of the terminal completion");
                   }
                 }
                 if (input.operation !== undefined) {
