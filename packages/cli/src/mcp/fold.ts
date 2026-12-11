@@ -76,14 +76,14 @@ export const FAMILY_PURPOSE: Readonly<Record<string, string>> = {
   audit: "Codebase audit: scaffold a review report, secret-scan and supply-chain checks.",
   dispatch: "Validate an Assignment's fields and branch protection.",
   worktree: "Worktree isolation: entry/plan checks, QC alignment and guarded cleanup.",
-  review: "Map an execution mode to QC seats and assert tri identity.",
+  review: "Review process: create or consume a run record, prepare materials, size, seat prompt, budget, tally, report path and head verification; map an execution mode to QC seats and assert tri identity.",
   lint: "Lint harness artifacts by content type.",
   "design-md": "Validate DESIGN.md tokens, light/dark parity and completeness.",
   compound: "Validate a knowledge document and its index scope.",
   skill: "Lint a skill directory.",
   roles: "Validate the role mapping and load-order corpus.",
   qc: "Validate a saved QC seat report.",
-  pr: "Review-thread half of the merge gate: enumerate its threads and refuse while any stays unresolved, or verify a recorded waiver.",
+  pr: "PR state and effects: the read-only merge-gate thread check, and explicit publication of an already prepared review at the resolved head.",
   "pr-review": "PR review: size, seat prompt, tally, report path, worktree and post.",
   harness: "Scaffold harness directories and the default project.",
   doctor: "Validate the host setup for one supported target.",
@@ -98,6 +98,13 @@ export const FAMILY_PURPOSE: Readonly<Record<string, string>> = {
 /** One family member as the MCP route publishes it. */
 export type FoldMember = Readonly<{
   definition: CommandDefinition;
+  /**
+   * see packages/cli/src/mcp/register.ts (cliOnlyFoldMember) — a CLI-only
+   * member: the action is listed so a caller learns it exists, and its
+   * execution refuses with the named CLI-only envelope. Its fields are not
+   * published, because no call could ever accept one.
+   */
+  cliOnly?: true;
   /**
    * The member's published input JSON schema: the command descriptor's own
    * input. Merging the descriptor (rather than a hand-written list, or the
@@ -242,7 +249,15 @@ function familyDescription(
   perAction: readonly string[],
 ): string {
   const lines = [FAMILY_PURPOSE[family] ?? `${family} commands.`];
+  const cliOnlyActions: string[] = [];
   members.forEach((member, index) => {
+    // see packages/cli/src/mcp/register.ts (cliOnlyFoldMember) — one line for
+    // the whole CLI-only group: each action refuses with its own verbatim CLI
+    // command, so per-action field lines would advertise inputs no call can carry.
+    if (member.cliOnly === true) {
+      cliOnlyActions.push(actions[index]!);
+      return;
+    }
     const required = requiredFields(member.input);
     const alternatives = selectorAlternatives(member.input);
     // A payload contract is member detail, not a field requirement: naming it
@@ -256,6 +271,10 @@ function familyDescription(
     const groupNote = group === undefined ? "" : `; ${group.when}`;
     lines.push(`- ${actions[index]}: ${requirement}${payload}${groupNote}`);
   });
+  // see packages/cli/src/mcp/register.ts (cliOnlyFoldMember) — a CLI-only action
+  // has no fields here: it refuses with the command's own verbatim CLI spelling,
+  // which is the only route that runs it.
+  if (cliOnlyActions.length > 0) lines.push(`CLI only, refused here with the shell command: ${cliOnlyActions.join(", ")}.`);
   // A field the family cannot publish without contradicting one of its actions
   // is named here instead: the caller still learns it exists, and the per-action
   // contract stays the `mstar_schema` call the next line points at.

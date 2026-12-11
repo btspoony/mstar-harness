@@ -18,7 +18,7 @@ import { ensurePrDefaults } from "./pr.impl.js";
 // `pr merge-gate` does, so `pr-review post` finds the GitHub publisher on a
 // fresh process. `ensure*` never overrides an existing registration.
 ensurePrDefaults();
-import { contracts, inputSchema,idFor, type Input, type Verb } from "./pr-review.js";
+import { contracts, inputSchema,idFor, type Input, type ReviewCommand, type Verb } from "./pr-review.js";
 
 
 /**
@@ -222,8 +222,8 @@ function rangeFitsHunk(hunks: Map<string, Array<{ start: number; end: number }>>
   if (startLine === undefined) return true;
   return (hunks?.get(comment.path) ?? []).some((span) => span.start <= startLine && comment.line <= span.end);
 }
-async function execute(verb: Verb, input: Input, context: InvocationContext): Promise<CommandEnvelope> {
-  const id = idFor(verb);
+async function execute(verb: Verb, input: Input, context: InvocationContext, command: ReviewCommand): Promise<CommandEnvelope> {
+  const { id } = command;
   try {
     if (verb === "tally") {
       // see skills/mstar-audit/references/pr-review.md — The findings payload is what the verdict is computed FROM, so a
@@ -398,7 +398,7 @@ async function execute(verb: Verb, input: Input, context: InvocationContext): Pr
       if (publisher === undefined) {
         const registered = registeredReviewPublisherIds();
         // see docs/knowledge/best-practices/frozen-invariant-lints-need-ci-at-landing.md
-        // reachability: manual — the interpolation lists registered provider ids (names, not command paths) and retains the caller's --findings placeholder when supplied; the runnable retry is the literal `mstar pr-review post --pr <n> --body-file <file> --provider <id>` this recovery names.
+        // reachability: manual — the interpolation lists registered provider ids (names, not command paths), names the calling entry's own `post` spelling, and retains the caller's --findings placeholder when supplied; the runnable retry is `--pr <n> --body-file <file> --provider <id>` on that entry.
         return refusalEnvelope({
           command: id, status: "refused", code: `${id}.unsupported-provider`, exitCode: 1,
           message: `pr-review posting provider ${providerId} is not registered`,
@@ -408,7 +408,7 @@ async function execute(verb: Verb, input: Input, context: InvocationContext): Pr
           // registered publisher can only post to its own forge's PR, so the
           // recovery must route an unsupported forge to the documented
           // project-tooling path instead of naming a GitHub publisher for a GitLab MR.
-          recovery: `If ${providerId} is a typo, rerun with a registered provider id (${registered.join(", ")}): Run mstar pr-review post --pr <n> --body-file <file>${input.findings !== undefined ? " [--findings <file.json>]" : ""} --provider <id>, keeping the original arguments and replacing only the provider id. A registered id may be selected only when it matches the target forge's provider. For a forge no registered adapter serves, post the review with the project's own tooling per skills/mstar-roles/references/project-manager/pr-delivery.md (posting adds no authorization step of its own); when no documented equivalent exists, STOP — never post by hand.`,
+          recovery: `If ${providerId} is a typo, rerun with a registered provider id (${registered.join(", ")}): Run ${command.cli} --pr <n> --body-file <file>${input.findings !== undefined ? " [--findings <file.json>]" : ""} --provider <id>, keeping the original arguments and replacing only the provider id. A registered id may be selected only when it matches the target forge's provider. For a forge no registered adapter serves, post the review with the project's own tooling per skills/mstar-roles/references/project-manager/pr-delivery.md (posting adds no authorization step of its own); when no documented equivalent exists, STOP — never post by hand.`,
         });
       }
       const bodyFile = abs(context.cwd, need(input.bodyFile, "--body-file"));
@@ -577,16 +577,31 @@ async function execute(verb: Verb, input: Input, context: InvocationContext): Pr
 }
 
 
-export async function executePrReview(verb: Verb, raw: unknown, context: InvocationContext): Promise<CommandEnvelope> {
+/**
+ * The shared entry every published review id uses: parse the verb's own fields
+ * and execute under the caller's command identity. `executePrReview` keeps the
+ * `pr-review.*` ids; `review.verify` publishes `validate-report` under
+ * `review verify` without a second implementation.
+ */
+export async function executeReviewVerb(verb: Verb, raw: unknown, context: InvocationContext, command: ReviewCommand): Promise<CommandEnvelope> {
   ensurePrDefaults();
   const contract = contracts[verb];
-  const id = idFor(verb);
   const fields = [...contract.args.map(({ key }) => key), ...contract.options.map(({ key }) => key)];
   const parsed = inputSchema.pick(Object.fromEntries(fields.map((field) => [field, true])) as never).safeParse(raw);
-  if (parsed.success) return execute(verb, parsed.data, context);
+  if (parsed.success) return execute(verb, parsed.data, context, command);
   return refusalEnvelope({
-    command: id, status: "usage", code: "command.invalid-input", exitCode: 2,
+    command: command.id, status: "usage", code: "command.invalid-input", exitCode: 2,
     message: "Invalid input.",
     diagnostics: decodeInputDiagnostics(parsed.error, raw),
   });
+}
+
+/** Execute an already-parsed review action under a caller-supplied command identity. */
+export async function runReviewVerb(verb: Verb, input: Input, context: InvocationContext, command: ReviewCommand): Promise<CommandEnvelope> {
+  ensurePrDefaults();
+  return execute(verb, input, context, command);
+}
+
+export async function executePrReview(verb: Verb, raw: unknown, context: InvocationContext): Promise<CommandEnvelope> {
+  return executeReviewVerb(verb, raw, context, { id: idFor(verb), cli: `mstar pr-review ${verb}` });
 }

@@ -1,5 +1,5 @@
 import type { McpServer, StandardSchemaWithJSON } from "@modelcontextprotocol/server";
-import { admitCommandInput, getCommandSchemas, isCliOnlyCommand, isPayloadPlaceholder, refusalEnvelope, sanitizeInputScalar } from "@mstar-harness/commands/lazy";
+import { admitCommandInput, cliOnlyRefusalFor, getCommandSchemas, isCliOnlyCommand, isPayloadPlaceholder, refusalEnvelope, sanitizeInputScalar } from "@mstar-harness/commands/lazy";
 import { z } from "zod";
 import type { CommandAdmission, CommandDefinition, CommandEnvelope, CommandSchemaDescriptor, InvocationContext, RefusalDiagnostic } from "@mstar-harness/commands/lazy";
 import { createMcpEffects, type McpEffects } from "./effects.js";
@@ -765,6 +765,15 @@ function undeclaredInputRefusal(
     });
 }
 
+/**
+ * The published member of a CLI-only command: its action is listed and its
+ * execution refuses, so it publishes no field. Exported so the discovery-cost
+ * measurement folds exactly what registration publishes.
+ */
+export function cliOnlyFoldMember(definition: CommandDefinition): FoldMember {
+  return { definition, input: {}, cliOnly: true };
+}
+
 export function registerMcpCommands(
   server: McpServer,
   definitions: readonly CommandDefinition[],
@@ -796,11 +805,15 @@ export function registerMcpCommands(
     harnessDefault: boolean;
     rootInputs: readonly string[];
   }>();
-  // Store-level commands are CLI-only: their payload is the whole store, so
-  // publishing them on a shared connection would hand out `execution_sessions`
-  // rows that no redaction can remove without breaking a restore. MCP carries
-  // the runtime surface only.
-  const members = definitions.filter((definition) => !isCliOnlyCommand(definition.id)).map((definition) => {
+  // see packages/commands/src/cli-only.ts — store-level commands are CLI-only:
+  // their payload is the whole store, so publishing them on a shared connection
+  // would hand out `execution_sessions` rows that no redaction can remove
+  // without breaking a restore. Their ACTIONS are still published — silence
+  // would leave a caller guessing whether the tool exists — and each refuses
+  // with the command's own verbatim CLI route.
+  // No field is published for them, because no call could carry one.
+  const members = definitions.map((definition) => {
+    if (isCliOnlyCommand(definition.id)) return cliOnlyFoldMember(definition);
     const descriptor = getCommandSchemas([definition])[0]!;
     const published = publishedFoldMember(definition, descriptor, { unpinnedRootRequired, publishSelector: callerIdentity });
     prepared.set(definition.id, {
@@ -832,6 +845,12 @@ export function registerMcpCommands(
           if (definition === undefined) {
             return { issues: [{ message: JSON.stringify(unknownActionRefusal(family, action, familyWideInvalidFields(family, input, callerIdentity))) }] };
           }
+          // see packages/commands/src/cli-only.ts (cliOnlyRefusalFor) — a
+          // CLI-only action refuses before admission: nothing it could read
+          // changes the answer, and the named refusal carries the shell command
+          // that runs it.
+          const cliOnly = cliOnlyRefusalFor(definition.id);
+          if (cliOnly !== undefined) return { issues: [{ message: JSON.stringify(cliOnly) }] };
           // No caller-declared identity exists on this connection unless the
           // launcher opted in: the selector is unpublished, so a call that
           // supplies one is refused by name. `plan.progress` with a claimed

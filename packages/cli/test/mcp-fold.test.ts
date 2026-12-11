@@ -5,12 +5,12 @@ import { join } from "node:path";
 import { Client, InMemoryTransport, type CallToolResult } from "@modelcontextprotocol/client";
 import { McpServer } from "@modelcontextprotocol/server";
 import { getCommandDefinitions, getCommandSchemas, isCliOnlyCommand, type CommandDefinition, type CommandEnvelope, type InvocationContext } from "@mstar-harness/commands";
-import { publishedFoldMember, registerMcpCommands, type McpConnectionBasis, type ResolveContext } from "../src/mcp/register";
+import { cliOnlyFoldMember, publishedFoldMember, registerMcpCommands, type McpConnectionBasis, type ResolveContext } from "../src/mcp/register";
 import { inputFields } from "../src/schema-branches";
 import { FAMILY_PURPOSE, actionOf, familyOf, familyToolName, foldFamilyTools, publishedTriple } from "../src/mcp/fold";
 
-// shortcut: 37000 chars, upgrade: re-measure when the folded MCP surface changes; combined issue.batch and #945 worktree.check growth measured 36744.
-const PUBLISHED_SURFACE_CEILING_CHARS = 37_000;
+// shortcut: 40000 chars, upgrade: re-measure when the folded MCP surface changes; the object-first review group (review run/prepare/process actions, pr review post) plus the mstar_store CLI-only action surface measured 39877.
+const PUBLISHED_SURFACE_CEILING_CHARS = 40_000;
 
 type PublishedTool = Readonly<{
   name: string;
@@ -112,8 +112,9 @@ describe("folded MCP command families", () => {
   test("one published tool per family, carrying the family's real action list", async () => {
     const families = new Map<string, string[]>();
     for (const definition of definitions) {
-      // Store-level commands are CLI-only and are not published here.
-      if (isCliOnlyCommand(definition.id)) continue;
+      // see packages/commands/src/cli-only.ts — a CLI-only command publishes its
+      // action with no fields; it is still a member of its family tool, so the
+      // action list below covers it.
       const family = familyOf(definition);
       families.set(family, [...(families.get(family) ?? []), actionOf(definition.id)]);
     }
@@ -179,9 +180,9 @@ describe("folded MCP command families", () => {
   const SHARED_CONNECTION: McpConnectionBasis = { unpinnedRootRequired: true, publishSelector: false };
 
   function publishedMembers(basis: McpConnectionBasis = SHARED_CONNECTION) {
-    return definitions
-      .filter((definition) => !isCliOnlyCommand(definition.id))
-      .map((definition) => publishedFoldMember(definition, getCommandSchemas([definition])[0]!, basis));
+    return definitions.map((definition) => ({ member: isCliOnlyCommand(definition.id)
+      ? cliOnlyFoldMember(definition)
+      : publishedFoldMember(definition, getCommandSchemas([definition])[0]!, basis).member }));
   }
 
   /**
@@ -408,6 +409,46 @@ describe("folded MCP command families", () => {
   test("every family states its purpose, so the tool list stays readable", () => {
     const missing = [...new Set(definitions.map((definition) => familyOf(definition)))].filter((family) => FAMILY_PURPOSE[family] === undefined);
     expect(missing).toEqual([]);
+  });
+
+  test("store publishes one CLI-only action per command, refusing with its own shell route", async () => {
+    const storeIds = definitions.map((definition) => definition.id).filter((id) => id.startsWith("store."));
+    expect(storeIds.length).toBeGreaterThan(0);
+    await withClient(async (client, tools) => {
+      const store = tools.find((tool) => tool.name === familyToolName("store"));
+      expect(store).toBeDefined();
+      // see packages/commands/src/cli-only.ts — every command is discoverable as
+      // an action of this one tool.
+      expect(actionEnum(store!)).toEqual(storeIds.map((id) => actionOf(id)));
+      // see packages/commands/src/cli-only.ts — no store field is published: the
+      // refusal happens before admission, so a field would advertise an input no
+      // call can carry.
+      const fields = Object.keys((store!.inputSchema.properties ?? {}) as Record<string, unknown>).filter((name) => name !== "action");
+      expect(fields).toEqual([]);
+      const refused = envelope(await call(client, "mstar_store", { action: "init", harness: "/tmp/harness" }));
+      expect(refused).toMatchObject({ status: "refused", code: "store.init.cli-only", exitCode: 1 });
+      expect(refused.details?.cli).toBe("mstar store init");
+      expect(String(refused.details?.recovery)).toContain("mstar store init");
+    });
+  });
+
+  test("review and PR effects publish as actions on their existing tools, refusing a sibling's field", async () => {
+    await withClient(async (client, tools) => {
+      const reviewTool = tools.find((tool) => tool.name === "mstar_review");
+      const prTool = tools.find((tool) => tool.name === "mstar_pr");
+      expect(reviewTool).toBeDefined();
+      expect(prTool).toBeDefined();
+      expect(actionEnum(reviewTool!)).toEqual(expect.arrayContaining(["seats", "run", "prepare", "size", "seat-prompt", "budget", "tally", "report-path", "verify"]));
+      expect(actionEnum(prTool!)).toEqual(expect.arrayContaining(["merge-gate", "review.post"]));
+      // see packages/cli/src/mcp/fold.ts (familyToolName) — one tool per family:
+      // an action never becomes a tool of its own.
+      expect(tools.map((tool) => tool.name)).not.toContain("mstar_review_size");
+      const refused = envelope(await call(client, "mstar_review", { action: "size", base: "main", head: "HEAD", findings: "findings.json" }));
+      expect(refused).toMatchObject({ status: "usage", code: "command.invalid-input" });
+      expect(JSON.stringify(refused.details)).toContain("findings");
+      const schema = envelope(await call(client, "mstar_schema", { action: "schema", command: "review.verify" }));
+      expect(schema).toMatchObject({ status: "ok", command: "schema" });
+    });
   });
 
   test("two actions on one tool reach two different command ids with their own required fields", async () => {

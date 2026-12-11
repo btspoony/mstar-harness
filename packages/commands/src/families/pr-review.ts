@@ -35,17 +35,17 @@ export const contracts: Record<Verb, { args: { key: string; required: boolean; v
 export const idFor = (verb: Verb) => `pr-review.${verb}`;
 
 /**
- * The PR-review catalogue: verbs, CLI syntax, published input schemas and the
- * per-verb requirements. Execution (procedure parsing, seat tallies, the forge
- * publisher lookup) lives in `./pr-review.impl.js` behind the asynchronous
- * `execute` boundary, so publishing the catalogue does not initialize
- * `review-qc`.
+ * The identity one shared review action publishes under: the command id and
+ * its runnable CLI spelling. A shared implementation names neither itself, so
+ * `review prepare` and `pr-review.worktree-setup` can both call it and still
+ * publish their own `command`, `code` and recovery text.
  */
-export function getPrReviewCommandDefinitions(): readonly CommandDefinition[] {
-  return verbs.map((verb) => {
-    const contract = contracts[verb]; const id = idFor(verb);
-    const fields = [...contract.args.map(({ key }) => key), ...contract.options.map(({ key }) => key)];
-    const requirements = (["cli", "mcp"] as const).flatMap((route) => [
+export type ReviewCommand = Readonly<{ id: string; cli: string }>;
+
+/** The published requirements of one verb, shared by every id that publishes it. */
+export function requirementsFor(verb: Verb): CommandDefinition["requirements"] {
+  const contract = contracts[verb];
+  return (["cli", "mcp"] as const).flatMap((route) => [
       ...contract.args.filter(({ required }) => required).map(({ key }) => ({ name: key, ownership: "caller" as const, route, required: true })),
       ...contract.options.filter(({ required }) => required).map(({ key }) => ({ name: key, ownership: "caller" as const, route, required: true })),
       ...(verb === "tally" ? [
@@ -86,11 +86,24 @@ export function getPrReviewCommandDefinitions(): readonly CommandDefinition[] {
         { name: "diffFile", ownership: "caller" as const, route, required: true, condition: { field: "collectFolded", equals: true } },
         { name: "security", ownership: "caller" as const, route, required: false, condition: { field: "collectFolded", equals: true }, allowedValues: [false] },
       ] : []),
-    ]);
+  ]);
+}
+
+/**
+ * The PR-review catalogue: verbs, CLI syntax, published input schemas and the
+ * per-verb requirements. Execution (procedure parsing, seat tallies, the forge
+ * publisher lookup) lives in `./pr-review.impl.js` behind the asynchronous
+ * `execute` boundary, so publishing the catalogue does not initialize
+ * `review-qc`.
+ */
+export function getPrReviewCommandDefinitions(): readonly CommandDefinition[] {
+  return verbs.map((verb) => {
+    const contract = contracts[verb]; const id = idFor(verb);
+    const fields = [...contract.args.map(({ key }) => key), ...contract.options.map(({ key }) => key)];
     return {
       id, cli: { path: ["pr-review", verb], aliases: [], arguments: contract.args, options: contract.options },
       input: inputSchema.pick(Object.fromEntries(fields.map((field) => [field, true])) as never), output: commandEnvelopeSchema,
-      requirements,
+      requirements: requirementsFor(verb),
       effects: contract.effects,
       description: contract.description,
       execute: (raw, context): Promise<CommandEnvelope> =>

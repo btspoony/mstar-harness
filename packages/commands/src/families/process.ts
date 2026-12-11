@@ -12,6 +12,7 @@ import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../t
 import { refusalEnvelope } from "../envelope.js";
 import type { ProcessResult } from "../effects/process.js";
 import { unexpectedThrowFailure } from "./family-refusal.js";
+import type { ReviewCommand } from "./pr-review.js";
 
 type Input = { context?: string; argv?: string[]; task?: string; operation?: string; taskReview?: "selected" | "none"; workflow?: string; harness?: string; apply?: boolean; remote?: boolean; allWorkflows?: boolean; worktree?: string[]; verbose?: boolean; pr?: string; branch?: string; diff?: boolean; workingTree?: boolean; commit?: string; targetPath?: string };
 const execArgvSchema = z.array(z.string()).min(1);
@@ -37,7 +38,22 @@ const execInput = z.object({
   });
 }) as z.ZodType<Input>;
 const cleanupInput = z.object({ workflow: z.string(), harness: z.string().optional(), apply: z.boolean().optional(), remote: z.boolean().optional(), worktree: cleanupWorktreeSchema.optional(), allWorkflows: z.boolean().optional(), verbose: z.boolean().optional() }) as z.ZodType<Input>;
-const setupInput = z.object({ pr: z.string().optional(), branch: z.string().optional(), diff: z.boolean().optional(), workingTree: z.boolean().optional(), commit: z.string().optional(), targetPath: z.string().optional() }) as z.ZodType<Input>;
+const prepareObject = z.object({ pr: z.string().optional(), branch: z.string().optional(), diff: z.boolean().optional(), workingTree: z.boolean().optional(), commit: z.string().optional(), targetPath: z.string().optional() });
+const setupInput = prepareObject as unknown as z.ZodType<Input>;
+/**
+ * see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md
+ * The worktree-preparation contract published by both `pr-review.worktree-setup`
+ * and `review.prepare`: one declaration keeps their fields, help and effects
+ * identical while each publishes its own id.
+ */
+export const reviewPrepareDefinition = {
+  input: prepareObject,
+  options: [{ key: "pr", flags: "--pr <n>", required: false }, { key: "branch", flags: "--branch <name>", required: false }, { key: "diff", flags: "--diff", required: false }, { key: "workingTree", flags: "--working-tree", required: false }, { key: "commit", flags: "--commit <sha>", required: false }, { key: "targetPath", flags: "--path <dir>", required: false }],
+  effects: ["read", "write", "process"],
+  description: "Create an isolated review worktree: resolve the base, fetch explicit refs, run one admitted input mode, compute its diff basis inside the worktree, and write an identity-bound sidecar and diff snapshot.",
+} as const satisfies Readonly<{ input: z.ZodType; options: CommandDefinition["cli"]["options"]; effects: CommandDefinition["effects"]; description: string }>;
+/** see packages/commands/src/families/process.ts (setupReviewWorktree) — the inputs preparation consumes, resolved at execution. */
+export type ReviewPrepareInput = Readonly<{ pr?: string; branch?: string; diff?: boolean; workingTree?: boolean; commit?: string; targetPath?: string }>;
 
 function ok(id: string, data: unknown): CommandEnvelope { return { version: 1, command: id, status: "ok", code: `${id}.ok`, exitCode: 0, data }; }
 export function failure(id: string, error: unknown, context?: InvocationContext): CommandEnvelope<never> {
@@ -79,10 +95,10 @@ export function failure(id: string, error: unknown, context?: InvocationContext)
           : id === "sdd.exec"
         ? "Verify the admitted executable, feature-worktree context, working directory, and child environment. Run mstar sdd exec <command> <args...>."
         : code === "prreview.setup.probe-signaled"
-          ? "A signal-terminated optional probe leaves the base unknown, so no fallback base is assumed. Verify the base ref and source checkout are reachable and correct the worktree setup inputs. Run mstar pr-review worktree-setup --path <worktree-path> --branch <branch>."
+          ? `A signal-terminated optional probe leaves the base unknown, so no fallback base is assumed. Verify the base ref and source checkout are reachable and correct the worktree setup inputs. Run mstar pr-review worktree-setup --path <worktree-path> --branch <branch>.`
           : code === "prreview.setup.rollback-incomplete"
             // see packages/commands/src/families/process.ts (reviewSetupRollback)
-            ? "Read the retained-resource clauses in the message and execute the git command each one names: unlock the checkout, clean or preserve the changes it reports, make the commit it names reachable, delete the kept review branch, or prune a registration whose directory is gone. Then rerun mstar pr-review worktree-setup --path <worktree-path> --branch <branch>."
+            ? `Read the retained-resource clauses in the message and execute the git command each one names: unlock the checkout, clean or preserve the changes it reports, make the commit it names reachable, delete the kept review branch, or prune a registration whose directory is gone. Then rerun mstar pr-review worktree-setup --path <worktree-path> --branch <branch>.`
           : id === "worktree.cleanup" && code === "store.corrupt"
           // A malformed stored row is evidence, never something a live edit
           // repairs: preserve the bytes and rebuild the disposable execution
@@ -91,7 +107,7 @@ export function failure(id: string, error: unknown, context?: InvocationContext)
           ? "Preserve the store.db exactly where it is and inspect it with the release that wrote it; execution state is disposable. To continue work, clone the same repository into a fresh directory, create <new-clone-root>/.mstar, adopt the published collaboration authority with mstar store collaboration adopt --harness <new-clone-root>/.mstar --expect-store <store-id> (adoption precedes init, which never adopts an active authority), then run mstar harness scaffold <new-clone-root> and mstar store init --harness <new-clone-root>/.mstar. Leave the original checkout and its store.db untouched. When the store is readable, a terminal workflow's own execution rows are removed without touching anything else with mstar workflow discard --workflow <id> --reason <text>, after its promotion is proven."
           : id === "worktree.cleanup"
             ? "Correct the reported ownership, merge-evidence, checkout, or worktree-state blocker before cleanup. Run mstar worktree cleanup --workflow <workflow-id>."
-            : "Verify the base ref and source checkout are reachable and correct the worktree setup inputs. Run mstar pr-review worktree-setup --path <worktree-path> --branch <branch>."});
+            : `Verify the base ref and source checkout are reachable and correct the worktree setup inputs. Run mstar pr-review worktree-setup --path <worktree-path> --branch <branch>.`});
 }
 
 /** A child launch only ever reads the origin its lead published; it never mints
@@ -254,13 +270,7 @@ function definitions(): readonly CommandDefinition[] {
         return failure("worktree.cleanup", error, invocation);
       }
     }),
-    make("pr-review.worktree-setup", setupInput, [], [{ key: "pr", flags: "--pr <n>", required: false }, { key: "branch", flags: "--branch <name>", required: false }, { key: "diff", flags: "--diff", required: false }, { key: "workingTree", flags: "--working-tree", required: false }, { key: "commit", flags: "--commit <sha>", required: false }, { key: "targetPath", flags: "--path <dir>", required: false }], ["read", "write", "process"], "Create an isolated review worktree: resolve the base, fetch explicit refs, run one admitted input mode, compute its diff basis inside the worktree, and write an identity-bound sidecar and diff snapshot.", async (input, invocation) => {
-      try {
-        return await setupReviewWorktree(input, invocation);
-      } catch (error) {
-        return failure("pr-review.worktree-setup", error, invocation);
-      }
-    }),
+    make("pr-review.worktree-setup", setupInput, [], reviewPrepareDefinition.options, reviewPrepareDefinition.effects, reviewPrepareDefinition.description, async (input, invocation) => prepareReviewMaterials(input, invocation, { id: "pr-review.worktree-setup", cli: "mstar pr-review worktree-setup" })),
   ];
 }
 
@@ -448,30 +458,30 @@ async function reviewSetupRollback(invocation: InvocationContext, error: unknown
   if (residual.length === 0) return error;
   return Object.assign(new Error(`${errorText(error)} ${residual.join("; ")}`), { code: "prreview.setup.rollback-incomplete", cause: error });
 }
-async function setupReviewWorktree(input: Input, invocation: InvocationContext): Promise<CommandEnvelope> {
+async function setupReviewWorktree(input: ReviewPrepareInput, invocation: InvocationContext, command: ReviewCommand): Promise<CommandEnvelope> {
   const refused = (code: string, message: string, details?: Record<string, unknown>): CommandEnvelope<never> =>
     refusalEnvelope({
-      command: "pr-review.worktree-setup",
+      command: command.id,
       status: "refused",
       code,
       exitCode: 1,
       message,
       recovery: code === "prreview.setup.not-a-repository"
-        ? "Run mstar pr-review worktree-setup --path <worktree-path> --branch <branch> from inside a Git checkout, then retry."
+        ? `Run mstar pr-review worktree-setup --path <worktree-path> --branch <branch> from inside a Git checkout, then retry.`
         : code === "prreview.setup.fetch-failed"
-          ? "Verify network access and Git credentials for origin, then retry. Run mstar pr-review worktree-setup --path <worktree-path> --branch <branch> from inside the source checkout."
+          ? `Verify network access and Git credentials for origin, then retry. Run mstar pr-review worktree-setup --path <worktree-path> --branch <branch> from inside the source checkout.`
           : code === "prreview.setup.worktree-add-failed"
-            ? "Choose a free --path outside existing worktrees, or remove and prune the stale worktree entry. Run mstar pr-review worktree-setup --path <worktree-path> --branch <branch> to retry."
+            ? `Choose a free --path outside existing worktrees, or remove and prune the stale worktree entry. Run mstar pr-review worktree-setup --path <worktree-path> --branch <branch> to retry.`
             : code === "prreview.setup.probe-signaled"
-              ? "A signal-terminated optional probe leaves the base unknown, so no fallback base is assumed. Verify the base ref and source checkout are reachable and correct the worktree setup inputs. Run mstar pr-review worktree-setup --path <worktree-path> --branch <branch>."
+              ? `A signal-terminated optional probe leaves the base unknown, so no fallback base is assumed. Verify the base ref and source checkout are reachable and correct the worktree setup inputs. Run mstar pr-review worktree-setup --path <worktree-path> --branch <branch>.`
               : code === "prreview.preflight.refs-unresolved" || code === "prreview.preflight.changeset-empty"
-                ? "Verify the base ref and source checkout are reachable and correct the worktree setup inputs. Run mstar pr-review worktree-setup --path <worktree-path> --branch <branch>."
-                : "Correct the reported worktree setup input, then rerun mstar pr-review worktree-setup --path <worktree-path> --branch <branch>.",
+                ? `Verify the base ref and source checkout are reachable and correct the worktree setup inputs. Run mstar pr-review worktree-setup --path <worktree-path> --branch <branch>.`
+                : `Correct the reported worktree setup input, then rerun mstar pr-review worktree-setup --path <worktree-path> --branch <branch>.`,
       details: details ?? {},
       failure: { category: "input", retryable: true },
     });
   const modes = [input.pr !== undefined, input.branch !== undefined, input.diff === true, input.workingTree === true, input.commit !== undefined].filter(Boolean).length;
-  if (modes !== 1) throw new SddScriptError("usage: pr-review worktree-setup requires exactly one of --pr, --branch, --diff, --working-tree, or --commit", 2);
+  if (modes !== 1) throw new SddScriptError(`usage: ${command.cli.replace(/^mstar /, "")} requires exactly one of --pr, --branch, --diff, --working-tree, or --commit`, 2);
   let repoRoot: string;
   try {
     repoRoot = await git(invocation, ["rev-parse", "--show-toplevel"], invocation.cwd);
@@ -498,7 +508,7 @@ async function setupReviewWorktree(input: Input, invocation: InvocationContext):
         );
       }
     }
-    return ok("pr-review.worktree-setup", { reviewBranch: null, worktreePath: repoRoot, base: null, mergeBase: null, diffCmd: mode === "diff" ? "(provided changeset)" : "git diff + git diff --cached + ls-files --others", diffFile: null });
+    return ok(command.id, { reviewBranch: null, worktreePath: repoRoot, base: null, mergeBase: null, diffCmd: mode === "diff" ? "(provided changeset)" : "git diff + git diff --cached + ls-files --others", diffFile: null });
   }
   let baseRef = "";
   let headSpec = input.commit ?? input.branch ?? "";
@@ -618,7 +628,7 @@ async function setupReviewWorktree(input: Input, invocation: InvocationContext):
     diffFd = undefined;
     fs.closeSync(sidecarFd);
     sidecarFd = undefined;
-    return ok("pr-review.worktree-setup", { reviewBranch: mode === "pr" ? reviewBranch : null, worktreePath, base: recordedBase, mergeBase: mergeBase || null, diffCmd, diffFile });
+    return ok(command.id, { reviewBranch: mode === "pr" ? reviewBranch : null, worktreePath, base: recordedBase, mergeBase: mergeBase || null, diffCmd, diffFile });
   } catch (error) {
     if (diffFd !== undefined) {
       const openStat = fs.fstatSync(diffFd);
@@ -636,6 +646,19 @@ async function setupReviewWorktree(input: Input, invocation: InvocationContext):
   }
   } catch (error) {
     throw await reviewSetupRollback(invocation, error, { repoRoot, worktreePath, createdWorktree, createdHead, branch: mode === "pr" ? reviewBranch : "", branchPreExisting: existing.has(reviewBranch) });
+  }
+}
+
+/**
+ * see packages/commands/src/families/review.impl.ts (executeRun)
+ * Prepare review materials under a caller-supplied command identity; a composed
+ * call refuses with the same codes as the standalone entry.
+ */
+export async function prepareReviewMaterials(input: ReviewPrepareInput, invocation: InvocationContext, command: ReviewCommand): Promise<CommandEnvelope> {
+  try {
+    return await setupReviewWorktree(input, invocation, command);
+  } catch (error) {
+    return failure(command.id, error, invocation);
   }
 }
 /** Engine-defined layer-ref namespace (`iteration-stack/<workflow-id>/sNN`) — see skills/mstar-iteration/references/pr-stack.md. */

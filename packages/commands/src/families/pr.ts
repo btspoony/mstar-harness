@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
+import { refusalEnvelope } from "../envelope.js";
+import { decodeInputDiagnostics } from "../input-diagnostics.js";
 import type { CommandDefinition, CommandEnvelope } from "../types.js";
+import { contracts as reviewContracts, inputSchema as reviewInput, requirementsFor as reviewRequirements } from "./pr-review.js";
 
 export {
   registerMergeGateProvider,
@@ -27,8 +30,39 @@ const options = [
   { key: "provider", flags: "--provider <id>", required: false, defaultValue: "github", help: "Optional; the registered forge adapter that resolves the PR and enumerates its review threads. Defaults to github; an unregistered id refuses." },
 ] as const;
 
+/**
+ * see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md
+ * Publication belongs to the PR object: it shares the `pr-review.post`
+ * implementation, so head alignment, the 422 fold and the unknown-outcome
+ * contract stay one behavior.
+ */
+const reviewPostContract = reviewContracts.post;
+const reviewPostInput = reviewInput.pick({ pr: true, bodyFile: true, findings: true, provider: true }).strict();
+
 export function getPrCommandDefinitions(): readonly CommandDefinition[] {
   return [{
+    id: "pr.review.post",
+    cli: { path: ["pr", "review", "post"], aliases: [], arguments: [], options: reviewPostContract.options },
+    input: reviewPostInput,
+    output: commandEnvelopeSchema,
+    requirements: reviewRequirements("post"),
+    effects: reviewPostContract.effects,
+    description: reviewPostContract.description,
+    execute: async (raw, context): Promise<CommandEnvelope> => {
+      // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md
+      // The published schema is this entry's admission fact: a merge-gate field
+      // (`confirm`, `maxPages`) is refused here rather than ignored by the
+      // shared publisher's wider parse.
+      const parsed = reviewPostInput.safeParse(raw);
+      if (!parsed.success) {
+        return refusalEnvelope({
+          command: "pr.review.post", status: "usage", code: "command.invalid-input", exitCode: 2,
+          message: "Invalid input.", diagnostics: decodeInputDiagnostics(parsed.error, raw),
+        });
+      }
+      return import("./pr-review.impl.js").then((module) => module.runReviewVerb("post", parsed.data, context, { id: "pr.review.post", cli: "mstar pr review post" }));
+    },
+  }, {
     id,
     cli: { path: ["pr", "merge-gate"], aliases: [], arguments: [], options },
     input: inputSchema,

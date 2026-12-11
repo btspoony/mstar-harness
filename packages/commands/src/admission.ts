@@ -102,8 +102,12 @@ export function validateCommandDefinitions(definitions: readonly CommandDefiniti
       cliSpellings.add(spelling);
     }
 
-    const toolName = `mstar_${definition.id.replace(/[.-]/g, "_")}`;
-    if (toolNames.has(toolName)) throw new CommandDefinitionError(`Duplicate MCP tool name: ${toolName}`);
+    // see packages/cli/src/mcp/fold.ts — one tool is published per CLI family,
+    // selected by the action the id names after its first segment. Two ids that
+    // normalize alike but publish into different families (`pr.review.post` and
+    // `pr-review.post`) are two tools, so the published key is family + action.
+    const toolName = `${definition.cli.path[0] ?? ""}/${definition.id.split(".").slice(1).join(".") || definition.id}`;
+    if (toolNames.has(toolName)) throw new CommandDefinitionError(`Duplicate MCP family action: ${toolName}`);
     toolNames.add(toolName);
   }
 }
