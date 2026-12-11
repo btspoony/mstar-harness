@@ -71,9 +71,9 @@ const TS = '2026-09-21T00:00:00.000Z'
 describe('the native mstar_plan_bind slot routes the workflow.resume successor', () => {
   it('prefers the predecessor while it is published and falls back to the successor after cutover', () => {
     const all = getCommandDefinitions()
-    expect(resolveNativeCommandDefinition(all).id).toBe('plan.bind')
-    const afterCutover = all.filter((definition) => definition.id !== 'plan.bind')
-    expect(resolveNativeCommandDefinition(afterCutover).id).toBe('workflow.resume')
+    expect(resolveNativeCommandDefinition(all).id).toBe('workflow.resume')
+    const beforeSuccessor = all.filter((definition) => definition.id !== 'workflow.resume')
+    expect(resolveNativeCommandDefinition(beforeSuccessor).id).toBe('plan.bind')
   })
 
   it('names both the predecessor and its successor when neither definition is published', () => {
@@ -459,7 +459,7 @@ describe('mstar_plan_bind — the command that writes the dsh durable binding', 
         workflow: WORKFLOW_ID,
       }))
       expect(refused.status).toBe('refused')
-      expect(refused.code).toBe('plan.bind.leaf-seat')
+      expect(refused.code).toBe('workflow.resume.leaf-seat')
       expect(String(refused.message).split('\n')[0]).toBe('known leaf sessions cannot adopt, clear, or run on any operation')
       // Fail-closed means nothing was written: the durable slot stays absent.
       expect(adoptedBindingOf(app.harnessDir, app.root, CHILD_ID)).toBeNull()

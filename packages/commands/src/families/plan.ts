@@ -84,7 +84,7 @@ const bindInputSchema = inputSchema.omit({ plan: true }).strict();
 type PlanInput = z.infer<typeof inputSchema>;
 
 const optionKeys = Object.keys(inputSchema.shape);
-const bindOptionKeys = optionKeys.filter((key) => key !== "plan");
+
 // see packages/commands/src/families/plan.ts (executePrepareOnlyOptionRefusal) — the keep-claim pair is published on every verb
 // because the CLI syntax and the input schema must agree, and every verb but `prepare` refuses it in its own refusal.
 const PREPARE_ONLY_HELP: Readonly<Record<string, string>> = {
@@ -878,13 +878,14 @@ export function getPlanCommandDefinitions(): readonly CommandDefinition[] {
     findingsCleanup: true, protectWorktreePath: true, unprotectWorktreePath: true,
     expect: true, operation: true, harness: true, sessionRef: true,
   });
+  const bindSchema = inputSchema.pick({ resumeRef: true, workflow: true, harness: true, expect: true, operation: true, sessionRef: true }).strict();
   const progressSchema = inputSchema.pick({
     workflow: true, plan: true, progress: true, file: true, expect: true, operation: true, harness: true, sessionRef: true,
   });
   return commandNames.map((verb) => {
     const id = `plan.${verb}`;
     const help = optionHelpFor(verb);
-    const verbSchema = verb === "prepare" ? prepareSchema : verb === "progress" ? progressSchema : undefined;
+    const verbSchema = verb === "prepare" ? prepareSchema : verb === "progress" ? progressSchema : verb === "bind" ? bindSchema : undefined;
     const verbKeys = verbSchema === undefined ? undefined : Object.keys(verbSchema.shape);
     return command<PlanInput, unknown>({
       id,
@@ -893,7 +894,7 @@ export function getPlanCommandDefinitions(): readonly CommandDefinition[] {
         aliases: [],
         arguments: [],
         options: [
-          ...(verb === "bind" ? bindOptionKeys : verbKeys ?? optionKeys).map((key) => {
+          ...(verbKeys ?? optionKeys).map((key) => {
             const optionHelp = help[key] ?? (verb === "prepare" ? undefined : PREPARE_ONLY_HELP[key]);
             return {
               key,
@@ -907,8 +908,6 @@ export function getPlanCommandDefinitions(): readonly CommandDefinition[] {
       },
       input: verbSchema !== undefined
         ? verbSchema
-        : verb === "bind"
-        ? bindInputSchema
         : verb === "complete"
           ? inputSchema.extend({ evidence: completionEvidenceSchema.optional() })
           : inputSchema,

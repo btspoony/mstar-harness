@@ -889,6 +889,25 @@ function readExecutionGraph(db: StoreDb, store: StoreIdentity, meta: ExecutionMe
  * authority is active — a migrated or staged store is never read as empty
  * authority, and this reader mints no store.
  */
+/** The committed receipt identity of one operation id, or null — a READ, never a probe write. */
+export async function readOperationReceipt(
+  context: StoreContext,
+  operationId: string,
+): Promise<{ operationId: string; workflowId: string; requestHash: string; result: unknown } | null> {
+  if (!isNonEmptyString(operationId)) throw invalidInput("Invalid operation id: provide a non-empty value; inspect registered workflows with mstar status validate.");
+  return withExecutionReadTransaction(context, (tx) => {
+    const row = readCommittedOperation(tx.db, tx.epoch, operationId);
+    if (row === null) return null;
+    let result: unknown;
+    try {
+      result = JSON.parse(row.resultJson);
+    } catch {
+      result = undefined;
+    }
+    return { operationId, workflowId: row.workflowId, requestHash: row.requestHash, result };
+  });
+}
+
 export async function readExecutionState(context: StoreContext): Promise<ExecutionRead<ExecutionState>> {
   return withExecutionReadTransaction(context, (tx) => ({
     data: readExecutionGraph(tx.db, { storeId: tx.storeId, epoch: tx.epoch }, tx.execution),

@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
 import { initializeStore } from "@mstar-harness/engine/kernel";
-import { encodeExecutionSessionRef, readExecutionAuthority, readExecutionState } from "@mstar-harness/engine/workflow";
+import { encodeExecutionSessionRef, readExecutionAuthority, readExecutionState, readOperationReceipt } from "@mstar-harness/engine/workflow";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -449,6 +449,7 @@ describe("terminal receipts are read through the terminal-aware contract", () =>
     expect(replayData).toMatchObject({ workflowId: PLAN, replayed: true, terminal: true });
     expect(replayData.completion).toMatchObject({ delivery: { complete: true, terminal: true, recorded: true } });
     expect(replayData.recorded).toMatchObject({ completion: expect.any(Object) });
+
   });
 });
 
@@ -635,10 +636,28 @@ describe("the independent-review regressions", () => {
     await executeCommand("workflow.close", { workflow: PLAN, outcome: "failed", reason: "fixture failure", harness: world.harness }, { ...context(), cwd: world.base });
     const first = await executeCommand("workflow.resume", { workflow: PLAN, reason: "fixture recovery", operation: "resume-replay", harness: world.harness }, { ...context(), cwd: world.base });
     expect(first.status).toBe("ok");
+    const reopenReceipt = await readOperationReceipt({ harnessDir: world.harness }, "resume-replay.reopen");
+    expect(reopenReceipt).not.toBeNull();
+    const beforeRetry = (await readExecutionState({ harnessDir: world.harness })).data;
     const retry = await executeCommand("workflow.resume", { workflow: PLAN, reason: "fixture recovery", operation: "resume-replay", harness: world.harness }, { ...context(), cwd: world.base });
     expect(retry.status).toBe("ok");
-    const steps = okData(retry).steps;
-    expect(steps !== null && typeof steps === "object" && ("reopen" in steps || "lifecycle" in steps)).toBe(true);
+    const transition = (okData(retry).steps as { replayedTransition?: { receipt?: unknown } }).replayedTransition;
+    expect(transition?.receipt).toEqual(reopenReceipt!.result);
+    // No new lifecycle receipt and no state write on the exact retry.
+    // see packages/engine/src/domains/workflow/execution-store.ts
+    expect(await readOperationReceipt({ harnessDir: world.harness }, "resume-replay.running")).toBeNull();
+    expect((await readExecutionState({ harnessDir: world.harness })).data).toEqual(beforeRetry);
+  });
+
+  test("a fresh running lifecycle with an irrelevant reason refuses without a write", async () => {
+    const world = await fixture();
+    await runPlan(world);
+    const before = (await readExecutionState({ harnessDir: world.harness })).data;
+    const refused = await executeCommand("workflow.resume", { workflow: PLAN, reason: "no transition", operation: "fresh-probe", harness: world.harness }, { ...context(), cwd: world.base });
+    expect(refused).toMatchObject({ status: "usage" });
+    expect(await readOperationReceipt({ harnessDir: world.harness }, "fresh-probe.running")).toBeNull();
+    expect(await readOperationReceipt({ harnessDir: world.harness }, "fresh-probe.reopen")).toBeNull();
+    expect((await readExecutionState({ harnessDir: world.harness })).data).toEqual(before);
   });
 
   test("plan.prepare and plan.progress publish only their consumed fields", async () => {
@@ -651,6 +670,18 @@ describe("the independent-review regressions", () => {
     expect(keys(progress)).toEqual(["expect", "file", "harness", "operation", "plan", "progress", "sessionRef", "workflow"]);
     const done = definitions.find((definition) => definition.id === "plan.done");
     expect(keys(done)).not.toContain("evidence");
+  });
+
+  test("the default findings verdict uses the prepared zero-residual policy", async () => {
+    const world = await fixture();
+    const ran = await executeCommand("plan.run", {
+      planFile: `plans/${PLAN}.md`, plan: PLAN, branchWork: "feature/entry", branchTarget: "main",
+      findingsCleanup: "zero-residual", harness: world.harness,
+    }, { ...context(), cwd: world.base });
+    expect(ran.status).toBe("ok");
+    const status = await executeCommand("plan.status", { workflow: PLAN, plan: PLAN, harness: world.harness }, { ...context(false), cwd: world.base });
+    expect(okData(status).prepared).toMatchObject({ findingsCleanup: "zero-residual" });
+    expect(okData(status).findings).toMatchObject({ mode: "zero-residual" });
   });
 
   test("plan.run proves the plan quality bar for a new registration and skips it on replay", async () => {

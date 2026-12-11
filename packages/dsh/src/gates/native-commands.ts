@@ -658,6 +658,11 @@ async function adoptNativeExecutionBinding(
   // id, never by an input flag, so every lawful spelling adopts.
   // see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md
   if (envelope.command !== resolvedNativeCommandId) return envelope
+  const mode = envelope.data !== null && typeof envelope.data === "object" ? (envelope.data as Record<string, unknown>).mode : undefined
+  // recover/adopt are workflow.resume outcomes, not bind receipts: no slot is
+  // adopted and the token-free envelope surfaces unchanged.
+  // see packages/commands/src/families/execution-entries.ts
+  if (mode === "recover" || mode === "adopt") return envelope
   // `exec.agent.id` is guaranteed by `invocationContextOf` (it throws before
   // any admission without one); every refusal below names the holder it is
   // actually leaving bound.
@@ -1042,7 +1047,7 @@ function auditValidateTool() {
  */
 /** The native slot follows the predecessor until the cutover publishes its successor. */
 export function resolveNativeCommandDefinition(definitions: readonly CommandDefinition[]): CommandDefinition {
-  for (const id of [NATIVE_COMMAND_ID, NATIVE_COMMAND_SUCCESSOR]) {
+  for (const id of [NATIVE_COMMAND_SUCCESSOR, NATIVE_COMMAND_ID]) {
     const definition = definitions.find((candidate: CommandDefinition) => candidate.id === id)
     if (definition !== undefined) return definition
   }
@@ -1054,10 +1059,18 @@ export function resolveNativeCommandDefinition(definitions: readonly CommandDefi
 
 export function registerNativeCommandTools(ctx: Context, resolver: { forAgent(agent: unknown): string | null }): void {
   ctx.inject(['tools'], (toolsCtx) => {
-    const definition = resolveNativeCommandDefinition(getCommandDefinitions())
-    resolvedNativeCommandId = definition.id
+    let definition: CommandDefinition | undefined
+    try {
+      definition = resolveNativeCommandDefinition(getCommandDefinitions())
+      resolvedNativeCommandId = definition.id
+    } catch (error) {
+      // A missing native definition never blocks the other native tools: the
+      // refusal is named once and the remaining registrations still bind.
+      // see packages/commands/src/coordinator-seat.ts
+      console.error(error instanceof Error ? error.message : String(error))
+    }
     const disposers: Array<() => void> = [
-      toolsCtx.tools.register(nativeCommandTool(definition, resolver)),
+      ...(definition === undefined ? [] : [toolsCtx.tools.register(nativeCommandTool(definition, resolver))]),
       toolsCtx.tools.register(auditValidateTool()),
       toolsCtx.tools.register(executionClearTool(resolver)),
     ]
