@@ -400,6 +400,18 @@ describe("help reachability lint", () => {
     expect(scanRecoveryText(nested, "packages/engine/src/fixture.ts", grammar).map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
   });
 
+  test("resolves a nearer verbUsage const declared beside the parameter", () => {
+    const source = `
+      function scoped(verbUsage: string) {
+        {
+          const verbUsage = "workflow";
+          return refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked", recovery: \`Rerun mstar \${verbUsage} --resume\` });
+        }
+      }
+    `;
+    expect(scanRecoveryText(source, "packages/engine/src/fixture.ts", grammar)).toEqual([]);
+  });
+
   test("prefers a nearer block const captured by a parameterless relay", () => {
     const source = `
       function outer(cmd: string) {

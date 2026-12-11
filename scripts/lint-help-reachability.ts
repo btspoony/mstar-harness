@@ -184,11 +184,10 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
         if (ts.isIdentifier(span.expression) && DECLARED_SAFE_INTERPOLATIONS[span.expression.text] === true) {
           spanValues = [`${span.expression.getText(source)}`];
         } else if (ts.isIdentifier(span.expression) && DECLARED_INTERPOLATION_VALUES[span.expression.text] !== undefined) {
-          const scope = scopeByNode.get(span.expression);
-          if (hasParameterShadow(span.expression, span.expression.text)) return undefined;
-          const local = resolveLocalDeclaration(scope, span.expression.text);
-          const declaration = local ?? resolveDeclaration(scope, span.expression.text);
-          if (!declaration?.initializer || (declaration.parent.flags & ts.NodeFlags.Const) === 0 || seenDeclarations.has(declaration)) return undefined;
+          const binding = nearestBinding(span.expression, span.expression.text);
+          if (binding?.kind !== "variable") return undefined;
+          const declaration = binding.declaration;
+          if (!declaration.initializer || (declaration.parent.flags & ts.NodeFlags.Const) === 0 || seenDeclarations.has(declaration)) return undefined;
           const initializer = declaration.initializer;
           const branches = ts.isConditionalExpression(initializer) ? [initializer.whenTrue, initializer.whenFalse] : [initializer];
           const nestedSeen = new Set(seenDeclarations).add(declaration);
