@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
@@ -287,7 +288,9 @@ function phaseTransitionNext(root: string, iteration: string, compassPath: strin
   // close window publishes no terminal write, because only whole-chain delivery proof may authorize it.
   if (blocked) return [];
   if (transition === "phase-2-execute" || phase !== transition) {
-    return [["mstar", "iteration", "run", "--compass", compassPath, "--harness", root]];
+    // see skills/mstar-iteration/SKILL.md — a phase mutation carries its own replayable operation id, so the same follow-up
+    // either transitions once or replays that transition; without it the run would only read the registration receipt.
+    return [["mstar", "iteration", "run", "--compass", compassPath, "--operation", randomUUID(), "--harness", root]];
   }
   return [];
 }

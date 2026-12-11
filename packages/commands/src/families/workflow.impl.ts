@@ -4,7 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mutateExecutionWorkflow, reopenExecutionWorkflow } from "@mstar-harness/engine/application";
 import { WORKFLOW_DELIVERY_KINDS, WORKFLOW_LIFECYCLE_STATUSES, WORKFLOW_OPERATION_CHECKOUT_STATES, canonicalTarget, resolveIterationDir, resolvePlanDir, resolveProcessHarnessDir, redactSecrets } from "@mstar-harness/engine/kernel";
 import type { ActivationAttestation, ExecutionIdentity, ExecutionToken, WorkflowDeliveryEvidence, WorkflowExecutionOperation, WorkflowExecutionPolicy, WorkflowOperationCheckoutState } from "@mstar-harness/engine/kernel";
-import { PREPARE_PHASE, adoptTerminalWorkflow, createFsStore, decodeExecutionSessionRef, derivePlanRegistration, discardExecutionWorkflow, executionContextFor, holdsLiveCoordinatorSession, parseCompassFrontmatterText, readExecutionAuthority, readExecutionState, readInactiveCoordinatorSessions, readRegistrationReceipt, registrationOperationId, promotionGapDisposition, registerShippedExecution, repairTerminalDeliveryEvidence, setArtifactStore, stableJson, validateCompassFrontmatter } from "@mstar-harness/engine/workflow";
+import { PREPARE_PHASE, adoptTerminalWorkflow, createFsStore, decodeExecutionSessionRef, derivePlanRegistration, discardExecutionWorkflow, executionContextFor, holdsLiveCoordinatorSession, parseCompassFrontmatterText, readExecutionAuthority, readExecutionState, readInactiveCoordinatorSessions, lookupRegistrationRetry, promotionGapDisposition, registerShippedExecution, repairTerminalDeliveryEvidence, setArtifactStore, stableJson, validateCompassFrontmatter } from "@mstar-harness/engine/workflow";
 import type { RegistrationWorkflow } from "@mstar-harness/engine/workflow";
 import { activationAttestationDocumentConstraints, activationAttestationDocumentSchema } from "../activation-attestation.js";
 import { unexpectedThrowFailure } from "./family-refusal.js";
@@ -1239,6 +1239,13 @@ function iterationRegistrationWorkflow(input: {
   };
 }
 
+/** see docs/specs/architecture/store-authority.md — replace one document through a same-directory temporary and a rename. */
+function writeCompassBytes(compassPath: string, text: string): void {
+  const temporary = `${compassPath}.${process.pid}.mstar-author.tmp`;
+  writeFileSync(temporary, text);
+  renameSync(temporary, compassPath);
+}
+
 /** see packages/commands/src/families/iteration.ts — author explicit facts into the compass frontmatter atomically, then
  * prove the authored document still validates; a document that stopped parsing is restored before the refusal.
  */
@@ -1265,24 +1272,15 @@ function authorCompassFacts(compassPath: string, updates: Record<string, string>
     close += 1;
   }
   const next = lines.join("\n");
-  const temporary = `${compassPath}.${process.pid}.mstar-author.tmp`;
-  const restore = () => {
-    try {
-      writeFileSync(temporary, text);
-      renameSync(temporary, compassPath);
-    } catch { /* see docs/specs/architecture/store-authority.md — the original write already failed; the refusal reports it */ }
-  };
   try {
-    writeFileSync(temporary, next);
-    renameSync(temporary, compassPath);
+    writeCompassBytes(compassPath, next);
     const reparsed = parseCompassFrontmatterText(readFileSync(compassPath, "utf8"), compassPath);
     if (!validateCompassFrontmatter(reparsed).ok) {
-      restore();
+      writeCompassBytes(compassPath, text);
       return { failure: `authoring the explicit facts left ${compassPath} invalid; the original compass was restored` };
     }
   } catch (error) {
-    rmSync(temporary, { force: true });
-    restore();
+    try { writeCompassBytes(compassPath, text); } catch { /* see packages/commands/src/families/workflow.impl.ts — the refusal below carries the authoring failure */ }
     return { failure: `authoring the explicit facts into ${compassPath} failed: ${error instanceof Error ? error.message : String(error)}` };
   }
   return { ok: true };
@@ -1470,6 +1468,7 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
       // see packages/commands/src/families/iteration.ts — every authorization and proof gates the document edit: the
       // rows are resolved and validated before the compass gains the explicit facts, and a refused request leaves it byte-identical.
       const rows = iterationRowsOf(doc, root);
+      const originalCompass = Object.keys(compassUpdates).length === 0 ? undefined : readFileSync(compass.path, "utf8");
       const authored = authorCompassFacts(compass.path, compassUpdates);
       if ("failure" in authored) {
         return refusalEnvelope({
@@ -1479,42 +1478,53 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
           recovery: "Author the missing fact into the compass frontmatter yourself, then rerun mstar iteration run --compass <path>.",
         });
       }
-      const receipt = await register(rows, input.operation);
+      let receipt;
+      try {
+        receipt = await register(rows, input.operation);
+      } catch (error) {
+        if (originalCompass !== undefined) {
+          try {
+            writeCompassBytes(compass.path, originalCompass);
+          } catch (restoreError) {
+            return refusalEnvelope({
+              command: id, status: "refused", code: "iteration.run.compass-restore-failed", exitCode: 1,
+              message: `registration refused after the compass was authored, and restoring ${compass.path} failed: ${restoreError instanceof Error ? restoreError.message : String(restoreError)}`,
+              details: { compass: compass.path, registrationError: error instanceof Error ? error.message : String(error) },
+              recovery: "The file's committed form is the recovery source; run mstar iteration run --compass <path>.",
+            });
+          }
+        }
+        return await engineRefusal(id, error, { context, harness: input.harness }, iteration);
+      }
       return ok(id, { ...receipt, iteration, phase: PREPARE_PHASE, created: true }, iterationNextRead(root, iteration));
     }
-    // see packages/engine/src/domains/workflow/execution-registration.ts — a registration retry is a READ of its committed
-    // receipt, never a submitted registration intent: the phase route owns its own operation id and fingerprint.
+    // see packages/engine/src/domains/workflow/execution-registration.ts — a registration retry only LOOKS UP the receipt
+    // under the current intent's own fingerprint: a changed intent behind the same id is a conflict, not a replay.
     const registrationIntent = () => iterationRegistrationWorkflow({
       iteration, root, compassPath: compass.path, branch: { base: branchBase, target: branchTarget }, rows: iterationRowsOf(doc, root), mergePolicy,
     });
-    if (input.operation !== undefined) {
-      const receipt = await readRegistrationReceipt({ harnessDir: root }, iteration, input.operation);
-      if (receipt !== null) {
-        const registeredCompass = typeof held.state.compass_ref === "string"
-          ? canonicalTarget(path.resolve(root, held.state.compass_ref))
-          : null;
-        if (registeredCompass !== canonicalTarget(compass.path)) {
-          // see docs/specs/architecture/store-authority.md — the id is committed for another registration intent;
-          // this retry neither replays nor writes.
-          return refusalEnvelope({
-            command: id, status: "refused", code: "execution.operation-conflict", exitCode: 1,
-            message: `operation '${input.operation}' is committed for a different registration intent of '${iteration}'`,
-            details: { operationId: input.operation, workflowId: iteration },
-            recovery: "Rerun mstar iteration run --compass <path> with the committed operation id and its original compass, or pass a new --operation id for a new intent.",
-          });
-        }
-        // see packages/engine/src/domains/workflow/execution-registration.ts — the retry proves the current intent before its receipt is served.
-        iterationRowsOf(doc, root);
-        return ok(id, { operationId: receipt.operationId, workflowId: receipt.workflowId, iteration, phase: held.state.phase, created: false, replayed: true }, iterationNextRead(root, iteration));
-      }
-    } else if (held.state.phase === PREPARE_PHASE) {
-      const derived = registrationOperationId("mcp:iteration-run", registrationIntent());
-      const receipt = await readRegistrationReceipt({ harnessDir: root }, iteration, derived);
-      // see skills/mstar-iteration/SKILL.md — a still-Prepare run without an operation id is a retry read for the registrant
-      // and a recovered caller alike: it returns the committed receipt and never writes the phase; a mutation carries an id.
-      if (receipt !== null) {
-        return ok(id, { operationId: receipt.operationId, workflowId: receipt.workflowId, iteration, phase: held.state.phase, created: false, replayed: true }, iterationNextRead(root, iteration));
-      }
+    const retry = await lookupRegistrationRetry(
+      executionContextFor({ harnessDir: root }, identity, { allowUnsetSessionId: true }),
+      { actor: "mcp:iteration-run", workflow: registrationIntent(), ...(input.operation === undefined ? {} : { operationId: input.operation }) },
+    );
+    if (retry.kind === "match") {
+      return ok(id, { ...retry.receipt, iteration, phase: held.state.phase, created: false, replayed: true }, iterationNextRead(root, iteration));
+    }
+    if (retry.kind === "conflict") {
+      return refusalEnvelope({
+        command: id, status: "refused", code: "execution.operation-conflict", exitCode: 1,
+        message: `operation '${input.operation ?? "the derived registration id"}' is committed for a different registration intent of '${iteration}'`,
+        details: { ...(input.operation === undefined ? {} : { operationId: input.operation }), workflowId: iteration },
+        recovery: "Rerun mstar iteration run --compass <path> with the committed operation id and its original intent, or pass a new --operation id for a new intent.",
+      });
+    }
+    if (input.operation === undefined) {
+      return refusalEnvelope({
+        command: id, status: "usage", code: "iteration.run.operation-required", exitCode: 2,
+        message: "a phase transition needs an explicit operation id: only a retry of an existing registration intent may omit it",
+        details: { iteration, phase: held.state.phase },
+        recovery: "Rerun mstar iteration run --compass <path> --operation <id> with the operation id this transition is replayable under.",
+      });
     }
     if (input.branchBase !== undefined || input.branchTargetIteration !== undefined || input.mergePolicy !== undefined) {
       return refusalEnvelope({
