@@ -882,13 +882,6 @@ function readExecutionGraph(db: StoreDb, store: StoreIdentity, meta: ExecutionMe
   };
 }
 
-/**
- * §3 consistent state read: one read-only transaction over the whole graph,
- * returning the root register with its active lifecycles and the root token the
- * caller passes back as CAS. Refuses `execution.not-active` unless the execution
- * authority is active — a migrated or staged store is never read as empty
- * authority, and this reader mints no store.
- */
 /** The committed receipt identity of one operation id, or null — a READ, never a probe write. */
 export async function readOperationReceipt(
   context: StoreContext,
@@ -914,6 +907,13 @@ export async function readOperationReceipt(
   });
 }
 
+/**
+ * §3 consistent state read: one read-only transaction over the whole graph,
+ * returning the root register with its active lifecycles and the root token the
+ * caller passes back as CAS. Refuses `execution.not-active` unless the execution
+ * authority is active — a migrated or staged store is never read as empty
+ * authority, and this reader mints no store.
+ */
 export async function readExecutionState(context: StoreContext): Promise<ExecutionRead<ExecutionState>> {
   return withExecutionReadTransaction(context, (tx) => ({
     data: readExecutionGraph(tx.db, { storeId: tx.storeId, epoch: tx.epoch }, tx.execution),

@@ -719,6 +719,26 @@ describe("the independent-review regressions", () => {
     expect(resumed).toMatchObject({ status: "refused", code: "store.corrupt" });
   });
 
+  test("every new coordinator entry refuses a leaf before any store work", async () => {
+    const leaf = { ...context(), leafSeat: true as const };
+    const inputs: Record<string, Record<string, unknown>> = {
+      "plan.run": { planFile: join(tmpdir(), "absent-plan.md") },
+      "plan.status": { plan: PLAN },
+      "plan.done": { plan: PLAN, file: join(tmpdir(), "absent-evidence.json") },
+      "workflow.resume": { workflow: PLAN, reason: "leaf" },
+      "workflow.close": { workflow: PLAN, outcome: "failed", reason: "leaf" },
+      "workflow.cleanup": { workflow: PLAN, reason: "leaf" },
+    };
+    for (const [id, probe] of Object.entries(inputs)) {
+      const refusedLeaf = await executeCommand(id, probe, leaf);
+      expect(refusedLeaf, id).toMatchObject({ status: "refused", code: "coordination.leaf-seat" });
+    }
+    const world = await fixture();
+    await runPlan(world);
+    const readable = await executeCommand("workflow.status", { workflow: PLAN, harness: world.harness }, { ...leaf, cwd: world.base });
+    expect(readable.status).toBe("ok");
+  });
+
   test("plan.prepare and plan.progress publish only their consumed fields", async () => {
     const { getPlanCommandDefinitions } = await import("./plan.js");
     const definitions = getPlanCommandDefinitions();

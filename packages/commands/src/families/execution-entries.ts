@@ -16,6 +16,14 @@ import type { WorkflowInput } from "./workflow.js";
 import { scopedNext, statusRead, type NavigationScope } from "./navigation.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 
+function leafRefusal(id: string, action: string): CommandEnvelope<never> {
+  return refusalEnvelope({ command: id, status: "refused", code: "coordination.leaf-seat", exitCode: 1,
+    message: `known leaf sessions cannot hold a workflow coordinator seat: ${action}`,
+    details: { leaf_seat: true },
+    recovery: "Run mstar workflow status in the leaf, then retry this entry in the non-leaf coordinating session." });
+}
+
+
 /*
  * The execution group's owner-approved entries. Every entry COMPOSES an existing
  * domain operation: registration, preparation, completion, the read projection,
@@ -241,6 +249,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
       description: "Admit one linted plan document into execution: derive its id, title and pointer, register the workflow and, when a worktree and branch are named, prepare the row in the same invocation. It writes no Done, merge, cleanup or issue, and a retry resolves the same workflow instead of creating a second one.",
       async execute(raw, context) {
         const id = "plan.run";
+        if (context.leafSeat === true) return leafRefusal(id, "plan run registers a workflow and prepares its plan");
         const parsed = planRunInput.safeParse(raw);
         if (!parsed.success) return usage(id, parsed.error.issues.map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`).join("; "));
         const input = parsed.data;
@@ -412,6 +421,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
       description: "Read one plan row's authoritative state, progress and open-findings verdict plus the lawful next steps. Read-only; an ambiguous plan id refuses instead of selecting the most recent workflow.",
       async execute(raw, context) {
         const id = "plan.status";
+        if (context.leafSeat === true) return leafRefusal(id, "plan status reads coordinator progress and prepared policy");
         const parsed = planStatusInput.safeParse(raw);
         if (!parsed.success) return usage(id, parsed.error.issues.map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`).join("; "));
         const input = parsed.data;
@@ -522,12 +532,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         // A leaf never reaches a coordinator write, and a terminal replay is a
         // coordinator read of the close receipt: both refuse before any path.
         // see packages/commands/src/identity-supplies.ts
-        if (context.leafSeat === true) {
-          return refusalEnvelope({ command: id, status: "refused", code: "coordination.leaf-seat", exitCode: 1,
-            message: "known leaf sessions cannot hold a workflow coordinator seat: plan done records completion and reads its terminal receipt",
-            details: { leaf_seat: true },
-            recovery: "Run plan done in the non-leaf coordinating session; a leaf continues with its own plan-row work." });
-        }
+        if (context.leafSeat === true) return leafRefusal(id, "plan done records completion and reads its terminal receipt");
         // A completed close already recorded the terminal facts; re-running done
         // reports THOSE facts. The replay resolves the terminal plan owner even
         // without --workflow, and never echoes the caller's file as evidence.
@@ -806,6 +811,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
       description: "Resume one workflow through its existing operations: bind a running lifecycle, reopen a failed or stopped one, return a paused one to running, adopt a terminal header or run the audited recovery. A live foreign holder is never taken over.",
       async execute(raw, context) {
         const id = "workflow.resume";
+        if (context.leafSeat === true) return leafRefusal(id, "workflow resume binds or reopens the coordinator lifecycle");
         const parsed = workflowResumeInput.safeParse(raw);
         if (!parsed.success) return usage(id, parsed.error.issues.map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`).join("; "));
         const input = parsed.data;
@@ -947,6 +953,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
       description: "Close one workflow through the existing terminal seam: a completed close re-proves delivery evidence, while --outcome failed or stopped records the explicit failure or abandonment. It never authorizes a merge and never disguises failure as completed.",
       async execute(raw, context) {
         const id = "workflow.close";
+        if (context.leafSeat === true) return leafRefusal(id, "workflow close records the terminal lifecycle");
         const parsed = workflowCloseInput.safeParse(raw);
         if (!parsed.success) return usage(id, parsed.error.issues.map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`).join("; "));
         const input = parsed.data;
@@ -996,6 +1003,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
       description: "Delete one terminal workflow's EXECUTION rows after the existing promotion checks. It deletes no Git, collaboration, planboard or document state.",
       async execute(raw, context) {
         const id = "workflow.cleanup";
+        if (context.leafSeat === true) return leafRefusal(id, "workflow cleanup discards a terminal workflow");
         const parsed = workflowCleanupInput.safeParse(raw);
         if (!parsed.success) return usage(id, parsed.error.issues.map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`).join("; "));
         const input = parsed.data;
