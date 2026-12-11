@@ -443,7 +443,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
                 },
               },
             },
-          ).catch(() => ({ kind: "absent" as const }));
+          );
           if (retry.kind === "conflict") return conflict("its caller, delivery facts or plan row changed");
           if (retry.kind === "absent") {
             const code = errorCodeOf(error) ?? "workflow.register.title-constraint";

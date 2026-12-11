@@ -132,8 +132,9 @@ export type RegistrationRetryLookup =
   | { kind: "match"; receipt: RegistrationReceipt };
 
 /** see docs/specs/architecture/store-authority.md - The `data` of a stored receipt when that receipt is a registration's, or
- * null for any other operation kind: a registration carries exactly its operation and workflow. */
-function registrationReceiptData(stored: unknown): Record<string, unknown> | null {
+ * null for any other operation kind: a registration carries exactly its operation and workflow. The one discriminator the
+ * engine lookup and the commands' public receipt reader both apply. */
+export function registrationReceiptData(stored: unknown): Record<string, unknown> | null {
   const data = isPlainObject(stored) && isPlainObject(stored.data) ? stored.data : null;
   return data !== null && Object.keys(data).sort().join(",") === "operationId,workflowId" ? data : null;
 }
