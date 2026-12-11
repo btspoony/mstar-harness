@@ -328,12 +328,19 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
         ? expression.expression
         : expression;
       if (ts.isIdentifier(node)) {
-        if (deferredParameters.has(node.text)) return true;
-        if (hasParameterShadow(node, node.text)) return false;
         const scope = scopeByNode.get(node);
-        const declaration = resolveLocalDeclaration(scope, node.text) ?? resolveDeclaration(scope, node.text);
-        if (declaration?.initializer === undefined || (declaration.parent.flags & ts.NodeFlags.Const) === 0 || seen.has(declaration)) return false;
-        return referencesDeferred(declaration.initializer, new Set(seen).add(declaration));
+        const local = resolveLocalDeclaration(scope, node.text);
+        if (local?.initializer !== undefined) {
+          if ((local.parent.flags & ts.NodeFlags.Const) === 0 || seen.has(local)) return false;
+          return referencesDeferred(local.initializer, new Set(seen).add(local));
+        }
+        if (hasParameterShadow(node, node.text)) return deferredParameters.has(node.text);
+        const declaration = resolveDeclaration(scope, node.text);
+        if (declaration?.initializer !== undefined) {
+          if ((declaration.parent.flags & ts.NodeFlags.Const) === 0 || seen.has(declaration)) return false;
+          return referencesDeferred(declaration.initializer, new Set(seen).add(declaration));
+        }
+        return deferredParameters.has(node.text);
       }
       return ts.isTemplateExpression(node) && node.templateSpans.some((span) => referencesDeferred(span.expression, seen));
     };
