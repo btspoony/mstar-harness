@@ -19,7 +19,7 @@ export function getRunCommandDefinitions(): readonly CommandDefinition[] {
       arguments: [],
       options: [{ key: "shell", flags: "--shell", required: false, help: `Print only the export ${RUN_ORIGIN_ENV} line, exactly as a shell should run it, instead of the JSON envelope.` }],
     },
-    input: z.object({ shell: z.boolean().optional() }),
+    input: z.object({ shell: z.boolean().optional() }).strict(),
     output: commandEnvelopeSchema,
     effects: ["read"],
     description: `Generate the origin of a NEW run for a standalone launcher: a runId and the current instant as startedAt. The default output is the JSON envelope; --shell prints exactly the one export ${RUN_ORIGIN_ENV}='<json>' line to run. No operation can read or change the environment of an already-running lead, so run the export line in the launcher's environment and restart that launcher; the restart begins a new run, and the old process's elapsed time is not preserved.`,

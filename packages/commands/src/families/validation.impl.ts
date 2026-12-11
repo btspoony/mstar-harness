@@ -1709,7 +1709,8 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         let assignment: AssignmentDispatch | undefined;
 
         if (input.assignment !== undefined) {
-          if ((input.requestKind ?? []).length > 0) {
+          // see packages/commands/src/admission.ts (admitCommandInput) - the Assignment mode excludes request kinds on presence; an empty list supplies the field and stays foreign to this mode.
+          if (input.requestKind !== undefined) {
             return refusal(
               id,
               "roles.direct.assignment.request-kind",
