@@ -191,12 +191,12 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
       return texts;
     }
     if (ts.isIdentifier(node)) {
-      if (!bindings.has(node.text) && hasParameterShadow(node, node.text)) return undefined;
       const currentScope = scope ?? scopeByNode.get(node);
       const local = resolveLocalDeclaration(currentScope, node.text);
       if (local?.initializer && (local.parent.flags & ts.NodeFlags.Const) !== 0 && !seenDeclarations.has(local)) {
         return values(local.initializer, scopeByNode.get(local), new Set(seenDeclarations).add(local), bindings, seenBindings);
       }
+      if (!bindings.has(node.text) && hasParameterShadow(node, node.text)) return undefined;
       if (bindings.has(node.text) && !seenBindings.has(node.text)) {
         const actual = bindings.get(node.text)!;
         return values(actual, scopeByNode.get(actual), seenDeclarations, bindings, new Set(seenBindings).add(node.text));
@@ -414,17 +414,21 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
         }
       } else if (callee === "refusalEnvelope") {
         const hostEntry = [...wrappers.entries()].find(([, wrapper]) => wrapper.inner === node);
-        const hostFunction = hostEntry === undefined ? undefined : (() => {
+        const exported = hostEntry === undefined ? false : (() => {
           for (let current: ts.Node | undefined = hostEntry[1].inner.parent; current; current = current.parent) {
-            if (ts.isFunctionDeclaration(current)) return current;
+            if (ts.isFunctionDeclaration(current)) return current.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword) ?? false;
+            if (ts.isVariableDeclaration(current)) {
+              const statement = current.parent?.parent;
+              return ts.isVariableStatement(statement) && (statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword) ?? false);
+            }
           }
-          return undefined;
+          return false;
         })();
-        const exported = hostFunction?.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword) ?? false;
-        const deferred = hostEntry !== undefined && (exported || (wrapperCallCounts.get(hostEntry[0]) ?? 0) > 0)
+        const checkedAtCallSites = hostEntry !== undefined && (wrapperCallCounts.get(hostEntry[0]) ?? 0) > 0;
+        const deferred = exported && hostEntry !== undefined
           ? new Set(hostEntry[1].parameters.flatMap((parameter) => ts.isIdentifier(parameter.name) ? [parameter.name.text] : []))
           : new Set<string>();
-        inspectEnvelope(node, node.arguments[0], new Map(), deferred);
+        if (!checkedAtCallSites) inspectEnvelope(node, node.arguments[0], new Map(), deferred);
       }
     }
     ts.forEachChild(node, visit);

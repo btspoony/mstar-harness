@@ -379,6 +379,35 @@ describe("help reachability lint", () => {
     expect(scanRecoveryText(envelope("Run mstar persist get review --key k"), "packages/engine/src/fixture.ts", surface)).toEqual([]);
   });
 
+  test("defers an exported const-arrow wrapper's parameter", () => {
+    const source = `
+      export const refuse = (verb: string) => refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked", recovery: \`Run mstar \${verb}\` });
+    `;
+    expect(scanRecoveryText(source, "packages/engine/src/fixture.ts", grammar)).toEqual([]);
+  });
+
+  test("reports a literal wrapper violation once despite its call site", () => {
+    const source = `
+      function refuse() {
+        return refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked", recovery: "Run mstar nonexistent" });
+      }
+      refuse();
+    `;
+    expect(scanRecoveryText(source, "packages/engine/src/fixture.ts", grammar).map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
+  });
+
+  test("resolves a nested const shadow of the wrapper parameter", () => {
+    const source = `
+      export function refuse(verb: string) {
+        {
+          const verb = "workflow";
+          return refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked", recovery: \`Run mstar \${verb}\` });
+        }
+      }
+    `;
+    expect(scanRecoveryText(source, "packages/engine/src/fixture.ts", grammar)).toEqual([]);
+  });
+
   test("fails closed when a declared-then-assigned local shadows the wrapper parameter", () => {
     const source = `
       export function refused(verb: string) {
