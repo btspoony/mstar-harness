@@ -142,7 +142,7 @@ class RecordRefusal extends Error {
   constructor(readonly code: string, message: string) { super(message); }
 }
 
-function readRecord(recordPath: string, command: ReviewCommand): RunRecord {
+function readRecord(recordPath: string): RunRecord {
   let parsed: unknown;
   try {
     parsed = JSON.parse(readFileSync(recordPath, "utf8"));
@@ -269,7 +269,7 @@ async function executeRun(raw: unknown, context: InvocationContext, command: Rev
     const effectiveDate = date ?? reviewToday();
     const runDir = resolveReviewRunDir({ reviewsDir, date: effectiveDate, spec });
     const recordPath = path.join(runDir, "run.json");
-    const existing = existsSync(recordPath) ? readRecord(recordPath, command) : undefined;
+    const existing = existsSync(recordPath) ? readRecord(recordPath) : undefined;
     // see skills/mstar-audit/references/pr-review.md — the tier is fixed at creation, so a later call states a different run.
     if (existing !== undefined && input.tier !== undefined && existing.tier !== input.tier) {
       return refusalEnvelope({
