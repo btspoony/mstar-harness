@@ -379,6 +379,21 @@ describe("help reachability lint", () => {
     expect(scanRecoveryText(envelope("Run mstar persist get review --key k"), "packages/engine/src/fixture.ts", surface)).toEqual([]);
   });
 
+  test("checks an exported wrapper's literal recovery", () => {
+    const invalid = `
+      export function refused() {
+        return refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked", recovery: "Run mstar nonexistent" });
+      }
+    `;
+    expect(scanRecoveryText(invalid, "packages/engine/src/fixture.ts", grammar).map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
+    const valid = `
+      export function refused() {
+        return refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked", recovery: "Run mstar workflow --resume" });
+      }
+    `;
+    expect(scanRecoveryText(valid, "packages/engine/src/fixture.ts", grammar)).toEqual([]);
+  });
+
   test("counts a qualified same-file wrapper call as its call site", () => {
     const source = `
       const recovery = "Run mstar workflow --resume";

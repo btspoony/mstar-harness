@@ -321,8 +321,12 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
     }
     return entries;
   };
-  const inspectEnvelope = (node: ts.Node, input: ts.Expression | undefined, bindings = new Map<string, ts.Expression>()): void => {
+  const inspectEnvelope = (node: ts.Node, input: ts.Expression | undefined, bindings = new Map<string, ts.Expression>(), deferredParameters: ReadonlySet<string> = new Set()): void => {
     if (!input) return;
+    const referencesDeferred = (expression: ts.Expression): boolean => ts.isIdentifier(expression)
+      ? deferredParameters.has(expression.text)
+      : ts.isTemplateExpression(expression)
+        && expression.templateSpans.some((span) => ts.isIdentifier(span.expression) && deferredParameters.has(span.expression.text));
     const alternatives = objectAlternatives(resolveBound(input, bindings));
     const failures = alternatives.flatMap(({ fields }) => {
       const failures: string[] = [];
@@ -334,11 +338,11 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
             const failure = recoveryFailure(text, grammar);
             if (failure !== undefined && !failures.includes(failure)) failures.push(failure);
           }
-        } else if (hasUnresolvedTemplate(recovery, scopeByNode.get(recovery), new Set(), bindings)
+        } else if (!referencesDeferred(recovery) && (hasUnresolvedTemplate(recovery, scopeByNode.get(recovery), new Set(), bindings)
           || ((ts.isIdentifier(recovery) && bindings.has(recovery.text))
             && (() => { const actual = bindings.get(recovery.text); return actual !== undefined && ts.isIdentifier(actual) && isMutableLocal(actual); })())
           || (ts.isIdentifier(recovery) && !bindings.has(recovery.text)
-            && ((hasParameterShadow(recovery, recovery.text) && hasOuterBinding(recovery, recovery.text)) || isMutableLocal(recovery)))) {
+            && ((hasParameterShadow(recovery, recovery.text) && hasOuterBinding(recovery, recovery.text)) || isMutableLocal(recovery))))) {
           failures.push(unresolvedTemplateReason);
         }
       }
@@ -400,8 +404,10 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
           return undefined;
         })();
         const exported = hostFunction?.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword) ?? false;
-        const checkedAtCallSites = hostEntry !== undefined && (exported || (wrapperCallCounts.get(hostEntry[0]) ?? 0) > 0);
-        if (!checkedAtCallSites) inspectEnvelope(node, node.arguments[0]);
+        const deferred = hostEntry !== undefined && (exported || (wrapperCallCounts.get(hostEntry[0]) ?? 0) > 0)
+          ? new Set(hostEntry[1].parameters.flatMap((parameter) => ts.isIdentifier(parameter.name) ? [parameter.name.text] : []))
+          : new Set<string>();
+        inspectEnvelope(node, node.arguments[0], new Map(), deferred);
       }
     }
     ts.forEachChild(node, visit);
