@@ -114,9 +114,29 @@ export function mapParserError(error: unknown, argv: readonly string[], definiti
   // see packages/commands/src/families/schema.ts `commandSchemaDescriptor`
   const definition = definitions.find((entry) => entry.id === command);
   const defaults = definition === undefined ? undefined : getCommandSchemas([definition])[0]!.defaults;
+  const defaultsDetails = defaults === undefined || Object.keys(defaults).length === 0 ? {} : { defaults };
+  const diagnostic = parserDiagnostic(error, argv, definitions);
+  if (error.code === "commander.unknownOption" && definition !== undefined) {
+    // see packages/commands/src/admission.ts (admitCommandInput) — a foreign
+    // flag is one input fact, not a separate syntax verdict: run the same
+    // admission the parsed invocation would reach and answer with its
+    // missing/conditional diagnostics plus this parser fact in one envelope.
+    const admission = admitCommandInput(definition, scanArgv(argv, definition).input, getCommandSchemas([definition])[0]!);
+    if (!admission.success) {
+      const details = admission.envelope.details ?? {};
+      const admittedDiagnostics = details.diagnostics;
+      return usageEnvelope(command, "Invalid command input", {
+        diagnostics: Array.isArray(admittedDiagnostics) ? [diagnostic, ...admittedDiagnostics] : [diagnostic],
+        ...defaultsDetails,
+        ...(details.required === undefined ? {} : { required: details.required }),
+        ...(details.requirements === undefined ? {} : { requirements: details.requirements }),
+        ...(details.conditionalRequirements === undefined ? {} : { conditionalRequirements: details.conditionalRequirements }),
+      });
+    }
+  }
   return usageEnvelope(command, error.message, {
-    diagnostics: [parserDiagnostic(error, argv, definitions)],
-    ...(defaults === undefined || Object.keys(defaults).length === 0 ? {} : { defaults }),
+    diagnostics: [diagnostic],
+    ...defaultsDetails,
   });
 }
 
@@ -179,6 +199,8 @@ function parserField(
     const key = optionKey(quoted);
     return definition?.cli.options.find((option) => option.key === key)?.key;
   }
+  // see packages/commands/src/admission.ts (admitCommandInput) - a flag the selected command does not declare is still one input field: the merged usage refusal names it beside the missing fields of that action.
+  if (error.code === "commander.unknownOption") return quoted.replace(/^--?/, "").split("=")[0];
   return undefined;
 }
 
@@ -189,6 +211,8 @@ type ArgvScan = {
   danglingOptionIndex: number | undefined;
   /** First index the syntax does not explain: the surplus positional, else a `<` option left without a value. */
   rejectedIndex: number | undefined;
+  // see packages/cli/src/command-adapter.ts (mapParserError) - the known option and argument values the scan matched before the parser refused, so a parser error can be merged with the shared admission diagnostics instead of answering with one parser fact per attempt.
+  input: Record<string, unknown>;
 };
 
 /**
@@ -205,6 +229,8 @@ function scanArgv(argv: readonly string[], definition: CommandDefinition): ArgvS
     names: option.flags.split(/[ ,|]+/).filter((flag) => flag.startsWith("-")),
   }));
   const positionals: number[] = [];
+  const argumentTokens: string[] = [];
+  const input: Record<string, unknown> = {};
   let danglingOptionIndex: number | undefined;
   let terminated = false;
   for (let index = 2 + definition.cli.path.length; index < argv.length; index++) {
@@ -220,27 +246,40 @@ function scanArgv(argv: readonly string[], definition: CommandDefinition): ArgvS
         // see packages/cli/src/command-adapter.ts (mapParserError: commander reports a value on a valueless option as unknown)
         if (token.includes("=")) {
           if (!known.flags.includes("<") && !known.flags.includes("[")) positionals.push(index);
+          else input[known.option.key] = token.slice(name.length + 1);
           continue;
         }
         if (known.flags.includes("<")) {
           if (argv[index + 1] === undefined) {
             danglingOptionIndex ??= index;
           } else if (known.option.variadic) {
-            index++; // Consume the required first value even if it looks like a flag.
-            while (argv[index + 1] !== undefined && !argv[index + 1]!.startsWith("-")) index++;
+            const values = [argv[++index]!]; // see packages/cli/src/command-adapter.ts (scanArgv) - consume the required first value even if it looks like a flag.
+            while (argv[index + 1] !== undefined && !argv[index + 1]!.startsWith("-")) values.push(argv[++index]!);
+            input[known.option.key] = values;
           } else {
-            index++;
+            input[known.option.key] = argv[++index];
           }
-        } else if (known.flags.includes("[") && argv[index + 1] !== undefined && !argv[index + 1]!.startsWith("-")) index++;
+        } else if (known.flags.includes("[") && argv[index + 1] !== undefined && !argv[index + 1]!.startsWith("-")) {
+          input[known.option.key] = argv[++index];
+        } else {
+          input[known.option.key] = true;
+        }
         continue;
       }
     }
     positionals.push(index);
+    if (terminated || !token.startsWith("-")) argumentTokens.push(token);
   }
+  const variadic = definition.cli.arguments.find((argument) => argument.variadic);
+  if (variadic !== undefined) input[variadic.key] = argumentTokens;
+  else definition.cli.arguments.forEach((argument, index) => {
+    if (argumentTokens[index] !== undefined) input[argument.key] = argumentTokens[index];
+  });
   return {
     positionals,
     danglingOptionIndex,
     rejectedIndex: positionals[definition.cli.arguments.length] ?? danglingOptionIndex,
+    input,
   };
 }
 
@@ -337,6 +376,7 @@ export function renderCommandContract(
         entry.help,
         entry.constraint === undefined ? undefined : `constraint: ${entry.constraint}`,
         entry.condition === undefined ? undefined : `when ${entry.condition.field}${entry.condition.equals !== undefined ? `=${JSON.stringify(entry.condition.equals)}` : entry.condition.present === false ? " is absent" : " is present"}`,
+        entry.forbiddenWhen === undefined ? undefined : `must be absent when ${entry.forbiddenWhen.field}${entry.forbiddenWhen.equals !== undefined ? `=${JSON.stringify(entry.forbiddenWhen.equals)}` : entry.forbiddenWhen.present === false ? " is absent" : " is present"}`,
         entry.allowedValues === undefined ? undefined : `allowed values: ${entry.allowedValues.map((value) => JSON.stringify(value)).join(" | ")}`,
       ].filter((value): value is string => value !== undefined).join("; ");
       return description === "" ? entry.name : `${entry.name} (${description})`;

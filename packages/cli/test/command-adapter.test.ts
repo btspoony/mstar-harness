@@ -684,9 +684,8 @@ describe("generated CLI adapter", () => {
     };
     expect(envelope).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
     expect(envelope.details?.helpRoute).toBe("mstar schema --help");
-    // The unknown flag is not a determinable input field: no path is invented.
-    expect(envelope.details?.diagnostics?.[0]?.code).toBe("commander.unknownOption");
-    expect(envelope.details?.diagnostics?.[0]).not.toHaveProperty("path");
+    // see packages/cli/src/command-adapter.ts (mapParserError) - a foreign flag is one input field, so the merged usage refusal names it.
+    expect(envelope.details?.diagnostics?.[0]).toMatchObject({ code: "commander.unknownOption", path: "nope" });
   });
 
   test("a root unknown option routes recovery to the root help, never a doubled command", async () => {

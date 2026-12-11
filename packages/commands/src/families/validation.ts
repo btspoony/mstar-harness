@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { GateResult } from "@mstar-harness/engine/kernel";
 import { commandEnvelopeSchema } from "../envelope.js";
-import type { CommandDefinition, CommandEnvelope, InvocationContext, PayloadDescriptor } from "../types.js";
+import type { CommandDefinition, CommandEnvelope, CommandRequirement, InvocationContext, PayloadDescriptor } from "../types.js";
 
 const trackPrefix = (path: readonly PropertyKey[]): string => {
   const index = path.filter((part) => typeof part === "number").at(-1);
@@ -52,6 +52,19 @@ export type Input = {
 /** see packages/commands/src/families/validation.ts `lintOne` — `line` is 1-based; a rule that computes one sets it so the annotation output can locate the finding. */
 export type Violation = GateResult["violations"][number] & { line?: number };
 
+// see packages/commands/src/families/validation.impl.ts (roles.direct) — the mode rule is part of the admitted record, so a foreign selector refuses in the first envelope and discovery publishes the same alternatives; explicit `--role` keeps its precedence inside both request and Assignment modes.
+const rolesDirectRequirements: readonly CommandRequirement[] = (["cli", "mcp"] as const).flatMap((route) => [
+  // see packages/commands/src/families/validation.impl.ts (roles.direct) - `--facts` answers from the compiled trigger tables and returns before any other field is read.
+  ...["role", "requestKind", "trigger", "skillPresets", "mode", "intent", "preset", "assignment", "host", "rolesDir", "skillsDir"].map((name) => ({
+    name,
+    ownership: "caller" as const,
+    route,
+    forbiddenWhen: { field: "facts", equals: true },
+  })),
+  // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md §1 - an Assignment dispatch resolves its method from the Assignment, never from request kinds.
+  { name: "assignment", ownership: "caller" as const, route, alternatives: { cardinality: "at-most-one" as const, members: [{ name: "assignment" }, { name: "requestKind" }] } },
+]);
+
 export const verbs = ["dispatch.validate", "worktree.check", "worktree.qc-alignment", "review.seats", "lint", "design-md.validate", "compound.validate", "skill.lint", "roles.validate", "roles.direct", "qc.validate-report"] as const;
 export const schemas: Record<(typeof verbs)[number], z.ZodType<Input>> = {
   "dispatch.validate": z.object({ assignmentFile: z.string().optional(), branch: z.string().optional() }).strict(),
@@ -76,19 +89,7 @@ export const schemas: Record<(typeof verbs)[number], z.ZodType<Input>> = {
     host: z.string().optional(),
     rolesDir: z.string().optional(),
     skillsDir: z.string().optional(),
-  }).strict().superRefine((value, ctx) => {
-    // see packages/commands/src/families/validation.impl.ts (roles.direct) — `--facts` answers from the compiled trigger tables and returns before any other field is read, so a call that also names one would have it dropped.
-    if (value.facts !== true) return;
-    for (const key of ["role", "requestKind", "trigger", "skillPresets", "mode", "intent", "preset", "assignment", "host", "rolesDir", "skillsDir"] as const) {
-      if (value[key] !== undefined) {
-        ctx.addIssue({
-          code: "custom",
-          path: [key],
-          message: `--facts reads no other input; omit ${key} or drop --facts to select a closure`,
-        });
-      }
-    }
-  }),
+  }).strict(),
   "qc.validate-report": z.object({ reportFile: z.string().optional() }),
 };
 
@@ -129,6 +130,7 @@ function definition(verb: (typeof verbs)[number]): CommandDefinition<Input, unkn
         { ...assignmentHeaderRequirement, route: "mcp" as const },
       ],
     } : {}),
+    ...(verb === "roles.direct" ? { requirements: rolesDirectRequirements } : {}),
     ...(payloads === undefined ? {} : { payloads }),
     execute: (input, context) => executeValidation(id, input, context),
   };

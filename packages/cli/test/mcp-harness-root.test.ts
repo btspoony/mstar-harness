@@ -655,10 +655,10 @@ describe("MCP harness root", () => {
     }
     const envelope = mapParserError(caught, argv, []);
     expect(envelope).toMatchObject({ command: "mcp", status: "usage", exitCode: 2 });
-    // why: The launch pin is gone, not merely restricted: the flag is refused as
-    // unrecognized, and only `mstar mcp --workspace` survives as a launcher
-    // declaration.
-    expect(String(envelope?.message)).toContain("unknown option '--harness'");
+    // see packages/cli/src/command-adapter.ts (mapParserError) - the launch pin is gone, not merely restricted: the flag is refused as unrecognized and named as an input field, and only `mstar mcp --workspace` survives as a launcher declaration.
+    expect(envelope?.details?.diagnostics).toContainEqual(
+      expect.objectContaining({ code: "commander.unknownOption", path: "harness" }),
+    );
   });
 
   test("a rootless server proceeds when the admitted call names its own harness (F-3)", async () => {

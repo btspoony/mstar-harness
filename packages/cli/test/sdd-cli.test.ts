@@ -595,6 +595,16 @@ describe("mstar sdd check-context — gate one action seam (spec A3)", () => {
   });
 });
 
+describe("mstar sdd checkpoint — foreign flag aggregation", () => {
+  test("a sibling flag and the missing fields share one usage envelope", () => {
+    const result = runCli(["sdd", "checkpoint", "--reset"]);
+    expect(result.exitCode).toBe(2);
+    const envelope = expectUsageDiagnostic(result, "reset");
+    const paths = (envelope.details?.diagnostics ?? []).map((diagnostic) => diagnostic.path);
+    expect(paths).toEqual(expect.arrayContaining(["context", "phase"]));
+  });
+});
+
 describe("mstar sdd exec — bound argv launcher (spec A3)", () => {
   test("help advertises --context and the literal argv placement after --", () => {
     const result = runExec(["sdd", "exec", "--help"]);

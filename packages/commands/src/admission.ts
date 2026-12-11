@@ -349,6 +349,19 @@ export function admitCommandInput(
     const expected = entry.allowedValues.map((allowed) => JSON.stringify(allowed)).join(" | ");
     return [{ path: entry.name, code: "not_allowed", message: `${entry.name} must be one of ${expected}`, expected, received: safeReceivedValue(value) }];
   });
+  const forbiddenDiagnostics = contract.requirements.flatMap((entry) => {
+    if (entry.forbiddenWhen === undefined || !inputConditionMatches(entry.forbiddenWhen, effectiveRecord)) return [];
+    const value = effectiveRecord[entry.name];
+    if (value === undefined) return [];
+    const when = `${entry.forbiddenWhen.field}${entry.forbiddenWhen.equals !== undefined ? `=${JSON.stringify(entry.forbiddenWhen.equals)}` : entry.forbiddenWhen.present === false ? " is absent" : " is present"}`;
+    return [{
+      path: entry.name,
+      code: "not_allowed",
+      message: `${entry.name} must not be supplied when ${when}`,
+      expected: "absent",
+      received: safeReceivedValue(value),
+    }];
+  });
   const alternativeGroups = new Set<string>();
   const alternativeDiagnostics = contract.requirements.flatMap((entry) => {
     const alternatives = entry.alternatives;
@@ -370,11 +383,11 @@ export function admitCommandInput(
     const received = selected.map((member) => `${member.name}${member.whenTrue === true ? "=true" : ""}`).join(" | ") || "none";
     return [{ path: members.join("|"), code: alternatives.cardinality === "at-most-one" ? "exclusive" : "alternative-required", message: `${expected}; received ${received}`, expected, received }];
   });
-  const allDiagnostics = [...diagnostics, ...requiredDiagnostics, ...allowedValueDiagnostics, ...alternativeDiagnostics, ...selectorDiagnostic];
+  const allDiagnostics = [...diagnostics, ...requiredDiagnostics, ...forbiddenDiagnostics, ...allowedValueDiagnostics, ...alternativeDiagnostics, ...selectorDiagnostic];
   const conditionalRequirementFacts = contract.requirements.filter((entry) =>
-    entry.condition !== undefined || entry.alternatives !== undefined || entry.allowedValues !== undefined
+    entry.condition !== undefined || entry.forbiddenWhen !== undefined || entry.alternatives !== undefined || entry.allowedValues !== undefined
   );
-  if (!parsed.success || missing.length > 0 || allowedValueDiagnostics.length > 0 || alternativeDiagnostics.length > 0 || selectorInvalid) {
+  if (!parsed.success || missing.length > 0 || forbiddenDiagnostics.length > 0 || allowedValueDiagnostics.length > 0 || alternativeDiagnostics.length > 0 || selectorInvalid) {
     const first = allDiagnostics[0];
     const facts = first?.path === undefined || first.expected === undefined || first.received === undefined
       ? undefined

@@ -1,11 +1,12 @@
 // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md §1 — support-family actions admit only the fields their handler consumes; a sibling verb's field is refused, and a conditional field is stated instead of dropped at execution.
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { executeCommand, getCommandDefinitions } from "../definitions.js";
-import type { CommandDefinition, InvocationContext } from "../types.js";
+import { getCommandSchemas } from "./schema.js";
+import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 
 const OWNED = [
   "sdd.workspace",
@@ -68,6 +69,21 @@ function invocation(cwd: string): InvocationContext {
   };
 }
 
+function diagnosticsOf(envelope: CommandEnvelope): readonly Record<string, unknown>[] {
+  const diagnostics = envelope.status === "usage" ? envelope.details?.diagnostics : undefined;
+  return Array.isArray(diagnostics)
+    ? diagnostics.filter((entry): entry is Record<string, unknown> => entry !== null && typeof entry === "object" && !Array.isArray(entry))
+    : [];
+}
+
+function diagnosticPaths(envelope: CommandEnvelope): string[] {
+  return diagnosticsOf(envelope).flatMap((entry) => typeof entry.path === "string" ? [entry.path] : []);
+}
+
+function diagnosticCodes(envelope: CommandEnvelope, path: string): string[] {
+  return diagnosticsOf(envelope).flatMap((entry) => entry.path === path && typeof entry.code === "string" ? [entry.code] : []);
+}
+
 describe("owned support-family input contracts", () => {
   test("each action publishes exactly the CLI syntax fields its schema declares", () => {
     for (const id of OWNED) {
@@ -101,24 +117,104 @@ describe("owned support-family input contracts", () => {
     }
   });
 
-  test("conditional fields are refused when their trigger is absent", async () => {
-    const resume = definitionOf("sdd.resume");
-    const strayReconciled = resume.input.safeParse({ context: join("/tmp", "context.json"), reconciled: true });
-    expect(strayReconciled.success).toBe(false);
-    if (!strayReconciled.success) expect(strayReconciled.error.issues.map((issue) => issue.path.join("."))).toContain("reconciled");
-    expect(resume.input.safeParse({ context: join("/tmp", "context.json"), reset: true, reconciled: true }).success).toBe(true);
+  test("conditional fields refuse at admission and name the peer each one needs", async () => {
+    const root = mkdtempSync(join(tmpdir(), "input-contract-conditional-"));
+    try {
+      const context = join(root, "missing-context.json");
+      // see packages/commands/src/families/sdd.ts (requirementsByVerb) - reconciled is refused on presence, not only when true.
+      for (const reconciled of [true, false]) {
+        const envelope = await executeCommand("sdd.resume", { context, reconciled }, invocation(root));
+        expect(envelope.status).toBe("usage");
+        expect(diagnosticPaths(envelope)).toContain("reconciled");
+      }
+      const reset = await executeCommand("sdd.resume", { context, reset: true, reconciled: true }, invocation(root));
+      expect(reset.code).not.toBe("command.invalid-input");
 
-    const exec = definitionOf("sdd.exec");
-    const strayPolicy = exec.input.safeParse({ context: join("/tmp", "context.json"), argv: ["node"], taskReview: "none" });
-    expect(strayPolicy.success).toBe(false);
-    if (!strayPolicy.success) expect(strayPolicy.error.issues.map((issue) => issue.path.join("."))).toContain("taskReview");
-    expect(exec.input.safeParse({ context: join("/tmp", "context.json"), argv: ["node"], task: "1", operation: "op-1", taskReview: "none" }).success).toBe(true);
+      // see packages/commands/src/admission.ts (admitCommandInput) - missing context and operation aggregate, and the absent peer is operation.
+      const exec = await executeCommand("sdd.exec", { argv: ["node"], task: "1", taskReview: "none" }, invocation(root));
+      expect(exec.status).toBe("usage");
+      expect(diagnosticPaths(exec)).toEqual(expect.arrayContaining(["context", "operation"]));
+      expect(diagnosticPaths(exec)).not.toContain("task");
 
-    const roles = definitionOf("roles.direct");
-    const strayMode = roles.input.safeParse({ facts: true, role: "code-reviewer" });
-    expect(strayMode.success).toBe(false);
-    if (!strayMode.success) expect(strayMode.error.issues.map((issue) => issue.path.join("."))).toContain("role");
-    expect(roles.input.safeParse({ facts: true }).success).toBe(true);
+      const settled = await executeCommand("sdd.checkpoint", { context, phase: "settled" }, invocation(root));
+      expect(settled.status).toBe("usage");
+      expect(diagnosticPaths(settled)).toEqual(expect.arrayContaining(["task", "operation", "outcome"]));
+
+      const started = await executeCommand("sdd.checkpoint", { context, phase: "started", outcome: "completed" }, invocation(root));
+      expect(started.status).toBe("usage");
+      expect(diagnosticPaths(started)).toContain("outcome");
+
+      const artifact = await executeCommand("sdd.check-context", { context, kind: "artifact" }, invocation(root));
+      expect(artifact.status).toBe("usage");
+      expect(diagnosticPaths(artifact)).toContain("target");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a settled checkpoint without its inputs writes no lock or checkpoint", async () => {
+    const root = mkdtempSync(join(tmpdir(), "input-contract-lock-"));
+    try {
+      const sddDir = join(root, "sdd");
+      const contextFile = join(root, "context.json");
+      writeFileSync(contextFile, JSON.stringify({
+        planId: "input-contract",
+        controlHarnessRoot: root,
+        featureCwd: root,
+        workingBranch: "main",
+        planFile: join(root, "plan.md"),
+        sddDir,
+      }));
+      const envelope = await executeCommand("sdd.checkpoint", { context: contextFile, phase: "settled" }, invocation(root));
+      expect(envelope.status).toBe("usage");
+      expect(diagnosticPaths(envelope)).toEqual(expect.arrayContaining(["task", "operation", "outcome"]));
+      expect(existsSync(sddDir)).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("roles direct rejects fields outside the selected mode before execution", async () => {
+    const root = mkdtempSync(join(tmpdir(), "input-contract-roles-"));
+    try {
+      const cwd = join(import.meta.dir, "../../../..");
+      const facts = await executeCommand("roles.direct", { facts: true, role: "code-reviewer" }, invocation(cwd));
+      expect(facts.status).toBe("usage");
+      expect(diagnosticPaths(facts)).toContain("role");
+
+      const malformed = await executeCommand("roles.direct", { facts: true, role: 42 }, invocation(cwd));
+      expect(malformed.status).toBe("usage");
+      expect(diagnosticCodes(malformed, "role")).toEqual(expect.arrayContaining(["invalid_type", "not_allowed"]));
+
+      const pair = await executeCommand("roles.direct", { assignment: join(root, "assignment.md"), requestKind: ["review"] }, invocation(cwd));
+      expect(pair.status).toBe("usage");
+      expect(diagnosticPaths(pair)).toContain("assignment|requestKind");
+
+      // see packages/commands/src/families/validation.impl.ts (roles.direct) - explicit role keeps its precedence beside a request kind.
+      const explicit = await executeCommand("roles.direct", { role: "code-reviewer", requestKind: ["review"] }, invocation(cwd));
+      expect(explicit.code).not.toBe("command.invalid-input");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("discovery publishes the conditional and mode rules admission enforces", () => {
+    const roles = getCommandSchemas([definitionOf("roles.direct")])[0]!;
+    expect(roles.requirements).toContainEqual(expect.objectContaining({
+      alternatives: expect.objectContaining({ cardinality: "at-most-one" }),
+    }));
+    expect(roles.requirements).toContainEqual(expect.objectContaining({ forbiddenWhen: { field: "facts", equals: true } }));
+    const resume = getCommandSchemas([definitionOf("sdd.resume")])[0]!;
+    expect(resume.requirements).toContainEqual(expect.objectContaining({
+      name: "reconciled",
+      forbiddenWhen: { field: "reset", present: false },
+    }));
+    const checkpoint = getCommandSchemas([definitionOf("sdd.checkpoint")])[0]!;
+    expect(checkpoint.requirements).toContainEqual(expect.objectContaining({
+      name: "task",
+      required: true,
+      condition: { field: "phase", equals: "settled" },
+    }));
   });
 
   test("every owned action admits a consumed-fields-only call", async () => {
@@ -132,7 +228,7 @@ describe("owned support-family input contracts", () => {
       // decision are per command, so an ambient signing-enabled config and
       // any installed hooks cannot change the fixture.
       const globalConfig = join(root, "global.gitconfig");
-      writeFileSync(globalConfig, `[commit]\n\tgpgsign = true\n[core]\n\thooksPath = ${hooks}\n`);
+      writeFileSync(globalConfig, `[commit]\n\tgpgsign = true\n[core]\n\thooksPath = ${JSON.stringify(hooks)}\n`);
       const gitEnv = {
         ...process.env,
         GIT_CONFIG_GLOBAL: globalConfig,

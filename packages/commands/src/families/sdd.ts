@@ -19,7 +19,7 @@ import {
 } from "@mstar-harness/engine/workflow";
 import type { RunOutcomeStatus, SddExecutionContext, TaskReviewPolicy } from "@mstar-harness/engine/workflow";
 import { z } from "zod";
-import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
+import type { CommandDefinition, CommandEnvelope, CommandRequirement, InvocationContext } from "../types.js";
 import { commandEnvelopeSchema } from "../envelope.js";
 
 const nonBlank = z.string().refine((value) => value.trim() !== "", "must be a non-empty string");
@@ -68,18 +68,32 @@ const inputSchemas: Record<(typeof verbs)[number], z.ZodType<SddInput>> = {
     outcome: z.enum(runOutcomeStatuses).optional(),
     taskReview: z.enum(["selected", "none"]).optional(),
   }).strict() as z.ZodType<SddInput>,
-  resume: z.object({ context: absolutePath, reset: z.boolean().optional(), reconciled: z.boolean().optional(), taskReview: z.enum(["selected", "none"]).optional() })
-    .strict()
-    .superRefine((value, ctx) => {
-      // see packages/engine/src/domains/workflow/run-resume.ts (resetResumeCheckpoint) — `--reconciled` certifies inspection of the effects a reset discards, so it is consumed only together with `--reset`; alone it used to vanish.
-      if (value.reconciled === true && value.reset !== true) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["reconciled"],
-          message: "--reconciled belongs only with --reset; it certifies the unfinished units a reset rebuilds",
-        });
-      }
-    }) as z.ZodType<SddInput>,
+  resume: z.object({ context: absolutePath, reset: z.boolean().optional(), reconciled: z.boolean().optional(), taskReview: z.enum(["selected", "none"]).optional() }).strict() as z.ZodType<SddInput>,
+};
+
+// see packages/commands/src/admission.ts (admitCommandInput) — conditional facts are stated once for both transports; the admitted record is checked after parsing, so an independent missing field and a foreign field refuse in the same usage envelope.
+const requirementsByVerb: Partial<Record<(typeof verbs)[number], readonly CommandRequirement[]>> = {
+  "check-context": (["cli", "mcp"] as const).flatMap((route) => [
+    {
+      name: "target",
+      ownership: "caller" as const,
+      route,
+      required: true,
+      condition: { field: "kind", equals: "artifact" },
+      constraint: "an artifact seam names the output path the gate checks; the engine still enforces its containment",
+    },
+  ]),
+  checkpoint: (["cli", "mcp"] as const).flatMap((route) => [
+    { name: "task", ownership: "caller" as const, route, required: true, condition: { field: "phase", equals: "settled" } },
+    { name: "operation", ownership: "caller" as const, route, required: true, condition: { field: "phase", equals: "settled" } },
+    { name: "outcome", ownership: "caller" as const, route, required: true, condition: { field: "phase", equals: "settled" } },
+    // see packages/engine/src/domains/workflow/run-resume.ts (recordResumeBoundary) - a started boundary records no outcome.
+    { name: "outcome", ownership: "caller" as const, route, forbiddenWhen: { field: "phase", equals: "started" } },
+  ]),
+  resume: (["cli", "mcp"] as const).flatMap((route) => [
+    // see packages/engine/src/domains/workflow/run-resume.ts (resetResumeCheckpoint) - the certification belongs only to a reset.
+    { name: "reconciled", ownership: "caller" as const, route, forbiddenWhen: { field: "reset", present: false } },
+  ]),
 };
 
 function ok(id: string, data: unknown): CommandEnvelope {
@@ -232,6 +246,7 @@ const contract: Record<(typeof verbs)[number], { path: string[]; arguments: { ke
 function cliDefinition(verb: (typeof verbs)[number]): CommandDefinition<SddInput, unknown> {
   const id = `sdd.${verb}`;
   const shape = contract[verb];
+  const requirements = requirementsByVerb[verb];
   return {
     id,
     cli: { path: shape.path, aliases: [], arguments: shape.arguments, options: shape.options },
@@ -239,6 +254,7 @@ function cliDefinition(verb: (typeof verbs)[number]): CommandDefinition<SddInput
     // why: `workspace` resolves its own root from `controlRoot`, not from a
     // `harness` field: name the real selector so the per-call root governs it.
     ...(verb === "workspace" ? { rootInputs: ["controlRoot"] } : { payloads: contextPayload }),
+    ...(requirements === undefined ? {} : { requirements }),
     output: commandEnvelopeSchema,
     effects: shape.effects,
     description: shape.description,
