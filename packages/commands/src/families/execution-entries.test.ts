@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
-import { initializeStore } from "@mstar-harness/engine/kernel";
+import { initializeStore, openStore } from "@mstar-harness/engine/kernel";
 import { encodeExecutionSessionRef, readExecutionAuthority, readExecutionState, readOperationReceipt } from "@mstar-harness/engine/workflow";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -456,6 +456,7 @@ describe("terminal receipts are read through the terminal-aware contract", () =>
     const authorized = await executeCommand("plan.done", { plan: PLAN, file: evidence, operation: "done-report", harness: world.harness }, { ...context(), cwd: world.base });
     expect(okData(authorized)).toMatchObject({ replayed: true, historicalRead: false });
     expect(replayData.completion).toMatchObject({ delivery: { complete: true, terminal: true, recorded: true } });
+    expect((replayData.completion as { implementation?: { evidence?: unknown } }).implementation?.evidence).toBeNull();
     expect(replayData.recorded).toMatchObject({ completion: expect.any(Object) });
     const unknown = await executeCommand("plan.done", { plan: PLAN, file: evidence, operation: "unknown-completion", harness: world.harness }, { ...context(), cwd: world.base });
     expect(unknown).toMatchObject({ status: "usage" });
@@ -699,6 +700,23 @@ describe("the independent-review regressions", () => {
     expect(await readOperationReceipt({ harnessDir: world.harness }, "fresh-probe.running")).toBeNull();
     expect(await readOperationReceipt({ harnessDir: world.harness }, "fresh-probe.reopen")).toBeNull();
     expect((await readExecutionState({ harnessDir: world.harness })).data).toEqual(before);
+  });
+
+  test("a corrupt recorded receipt surfaces the named store refusal at workflow.resume", async () => {
+    const world = await fixture();
+    await runPlan(world);
+    const seeded = await executeCommand("plan.progress", {
+      workflow: PLAN, plan: PLAN, progress: { status: "InProgress", summary: "seed", evidence_paths: [] }, operation: "corrupt-seed", harness: world.harness,
+    }, { ...context(), cwd: world.base });
+    expect(seeded.status).toBe("ok");
+    const store = await openStore({ harnessDir: world.harness }, "write");
+    try {
+      store.db.prepare("update execution_operations set operation_id = ?, result_json = ? where operation_id = ?").run("corrupt-op.running", "{", "corrupt-seed");
+    } finally {
+      store.close();
+    }
+    const resumed = await executeCommand("workflow.resume", { workflow: PLAN, reason: "replay", operation: "corrupt-op", harness: world.harness }, { ...context(), cwd: world.base });
+    expect(resumed).toMatchObject({ status: "refused", code: "store.corrupt" });
   });
 
   test("plan.prepare and plan.progress publish only their consumed fields", async () => {

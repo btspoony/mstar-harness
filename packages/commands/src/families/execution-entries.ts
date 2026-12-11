@@ -427,7 +427,8 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
           try {
             admission = await readExecutionPlanAdmission({ harnessDir: resolved.root }, input.plan);
           } catch (error) {
-            return refused(id, "plan.status-authority-unreadable", error instanceof Error ? error.message : String(error), "Correct the store or runtime condition with mstar status validate, then retry mstar plan status --plan <plan-id>.");
+            const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : "plan.status-authority-unreadable";
+            return refused(id, code, error instanceof Error ? error.message : String(error), "Correct the store or runtime condition with mstar status validate, then retry mstar plan status --plan <plan-id>.");
           }
           if (admission.kind === "absent") {
             return refused(id, "coordination.plan-not-found", `plan ${input.plan} is not an ACTIVE plan row`, "Read the registered workflows with mstar status validate, then pass the owning --workflow and --plan.", { plan_id: input.plan });
@@ -626,10 +627,8 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
                     implementation: {
                       complete: true,
                       recorded: true,
-                      evidence: recorded !== null && typeof recorded === "object" && "qc" in recorded
-                        && typeof recorded.qc === "object" && recorded.qc !== null && "reports" in recorded.qc
-                        && Array.isArray(recorded.qc.reports) && typeof recorded.qc.reports[0]?.path === "string"
-                        ? recorded.qc.reports[0].path : null,
+                      // see packages/engine/src/kernel/coordination-primitives.ts (CompletionRecord)
+                      evidence: null,
                     },
                     delivery: { complete: true, terminal: true, unknown: false, recorded: recorded !== null, source: "terminal close receipt" },
                   },
@@ -890,8 +889,17 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
           if (input.operation === undefined) {
             return usage(id, "--reason is recorded by a reopen or a paused-lifecycle resume; a running lifecycle binds without it");
           }
-          const lifecycleReceipt = await readOperationReceipt({ harnessDir: resolved.root }, `${input.operation}.running`);
-          const reopenReceipt = lifecycleReceipt === null ? await readOperationReceipt({ harnessDir: resolved.root }, `${input.operation}.reopen`) : null;
+          let lifecycleReceipt;
+          let reopenReceipt;
+          try {
+            lifecycleReceipt = await readOperationReceipt({ harnessDir: resolved.root }, `${input.operation}.running`);
+            reopenReceipt = lifecycleReceipt === null ? await readOperationReceipt({ harnessDir: resolved.root }, `${input.operation}.reopen`) : null;
+          } catch (error) {
+            const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : "workflow.resume-receipt-unreadable";
+            return refused(id, code, error instanceof Error ? error.message : String(error), code === "store.corrupt"
+              ? "Restore the execution store before replaying the resume; inspect the authority with mstar status validate."
+              : "Correct the store or runtime condition with mstar status validate, then retry the same resume.");
+          }
           const recorded = lifecycleReceipt ?? reopenReceipt;
           const recordedReason = recorded !== null && typeof recorded.result === "object" && recorded.result !== null
             && "reason" in recorded.result ? recorded.result.reason : undefined;
