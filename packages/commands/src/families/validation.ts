@@ -61,7 +61,7 @@ const rolesDirectRequirements: readonly CommandRequirement[] = (["cli", "mcp"] a
     route,
     forbiddenWhen: { field: "facts", equals: true },
   })),
-  // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md §1 - an Assignment dispatch resolves its method from the Assignment, never from request kinds; one selector group keeps a no-selector call and a foreign field in the same envelope.
+  // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md §1 - an Assignment dispatch resolves its method from the Assignment, never from request kinds; one selector group keeps a no-selector call and a foreign field in the same envelope.
   { name: "assignment", ownership: "caller" as const, route, alternatives: { cardinality: "at-most-one" as const, members: [{ name: "assignment" }, { name: "requestKind" }] } },
   { name: "assignment", ownership: "caller" as const, route, alternatives: { cardinality: "at-least-one" as const, members: [{ name: "facts", whenTrue: true }, { name: "assignment" }, { name: "role" }, { name: "requestKind" }] } },
 ]);

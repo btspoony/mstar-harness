@@ -41,7 +41,7 @@ const cleanupInput = z.object({ workflow: z.string().optional(), path: z.string(
 const prepareObject = z.object({ pr: z.string().optional(), branch: z.string().optional(), diff: z.boolean().optional(), workingTree: z.boolean().optional(), commit: z.string().optional(), targetPath: z.string().optional() });
 const setupInput = prepareObject as unknown as z.ZodType<Input>;
 /**
- * see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md
+ * see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md
  * The worktree-preparation contract published by both `pr-review.worktree-setup`
  * and `review.prepare`: one declaration keeps their fields, help and effects
  * identical while each publishes its own id.

@@ -5,7 +5,7 @@ import { contracts, inputSchema as prReviewInput, requirementsFor, type Verb } f
 import { reviewPrepareDefinition } from "./process.js";
 
 /**
- * see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md
+ * see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md
  * The review-process catalogue: one object-first entry per action. Nothing here
  * posts, merges or authorizes a merge: publication belongs to `pr review post`,
  * the thread check to `pr merge-gate`.

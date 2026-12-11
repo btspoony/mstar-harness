@@ -143,7 +143,7 @@ describe("review command family", () => {
     for (const [id, cliPath] of canonical) {
       const current = definition(id);
       expect(current.cli.path, id).toEqual(cliPath);
-      // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — an
+      // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — an
       // action publishes only the fields it actually consumes: the input schema and
       // the CLI surface agree, with no retired sibling's field leaking in.
       expect(schemaKeys(current.input), id).toEqual(
@@ -189,7 +189,7 @@ describe("review command family", () => {
     expect(worktreeAdds.count()).toBe(1);
     expect(dataOf(second)).toEqual(handle);
     expect(recordOf(reviewsDir)).toMatchObject({ target: "branch:feature/topic", prepared: { worktreePath: prepared.worktreePath } });
-    // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — no
+    // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — no
     // publication and no merge happens inside the run.
     expect(JSON.stringify(second)).not.toContain("posted");
     expect(second.next?.some((argv) => argv.includes("merge-gate") || argv.includes("post"))).toBe(false);

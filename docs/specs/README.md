@@ -14,13 +14,14 @@ The repository separates long-lived writing into three layers by purpose:
 
 ## Current state
 
-The corpus currently carries six architecture pages and three tooling pages:
+The corpus currently carries seven architecture pages and three tooling pages:
 
 - [`architecture/overview.md`](architecture/overview.md) — system layers and data flow: repo layout, engine, commands, CLI/MCP, host plugins, skills/agents; where authority lives.
 - [`architecture/store-authority.md`](architecture/store-authority.md) — `{HARNESS_DIR}/store.db` as the execution state authority: table domains, execution lifecycle, pre-activation state, read/write refusal surface.
 - [`architecture/collaboration-authority.md`](architecture/collaboration-authority.md) — the repository's user-level collaboration authority: identity and mode, staged/active lifecycle, cutover fence, read completeness and gate evidence, the remote outbox with batch migration, the local issue batch, composite receipts, backup/restore.
 - [`architecture/document-corpus.md`](architecture/document-corpus.md) — the tracked document corpora and their boundaries: knowledge vs specs vs adr, process artifacts, path resolution chains, git tracking policy, direct document discovery, and Git input pins.
 - [`architecture/agent-navigation.md`](architecture/agent-navigation.md) — the shared CLI/MCP command envelope: top-level `next[]`, failure facts, unexpected-error classification, holder replay, executable recovery, and the ceremony-free bind shape.
+- [`architecture/object-first-command-surface.md`](architecture/object-first-command-surface.md) — the model-visible command catalogue: object-first families, the eight Plan/Workflow daily entries, per-action input admission, the coordinator/leaf seat split, one-tool-per-family MCP discovery, CLI-only transport refusals, and recovery navigation.
 - [`architecture/task-pack-loading.md`](architecture/task-pack-loading.md) — standalone direct-entry task packs: router/task-card ownership, the authoritative `Closure:` contract, optional-reference triggers, excluded startup loads, and the registered `/amazing-wish` pack.
 - [`tooling/skill-eval-measurement.md`](tooling/skill-eval-measurement.md) — the skill-evaluation pipeline: usage attribution, token arithmetic, friction proxies, static surface measurements, same-configuration comparison, and model-identity limits.
 - [`tooling/model-cohort-evidence.md`](tooling/model-cohort-evidence.md) — the recorded fixed-profile cohort comparisons: execution identity, pinned refs, cohort ids, measured grades and tokens, exact failures, attribution coverage and adoption outcomes.

@@ -55,7 +55,7 @@ function leafRefusal(id: string, action: string): CommandEnvelope<never> {
  * binding/recovery/reopen/adoption, the terminal close and the discard. No
  * second state machine or store is introduced, and the superseded ids stay
  * published until the separate cutover.
- * see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md
+ * see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md
  */
 
 function ok<T>(id: string, data: T, next?: string[][]): CommandEnvelope<T> {
@@ -70,10 +70,10 @@ function refused(id: string, code: string, message: string, recovery: string, de
   return refusalEnvelope({ command: id, status: "refused", code, exitCode: 1, message, details, recovery });
 }
 
-/** see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — The public resume owns its attestation repair: the same verb rerun without the rejected document. */
+/** see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — The public resume owns its attestation repair: the same verb rerun without the rejected document. */
 function publicResumeRefusal(id: string, refusal: CommandEnvelope, input: Record<string, unknown>, workflow: string): CommandEnvelope {
   const published = publicEnvelope(id, refusal);
-// see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — The public resume owns its code family; the engine's reopen/discard codes stay internal.
+// see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — The public resume owns its code family; the engine's reopen/discard codes stay internal.
   const translated = published.status === "ok"
     ? published
     : published.code.startsWith("workflow.reopen-")
@@ -86,7 +86,7 @@ function publicResumeRefusal(id: string, refusal: CommandEnvelope, input: Record
     return { ...translated, next: [["mstar", "plan", "run", "--plan-file", "<absolute-plan.md>", ...(typeof input.harness === "string" ? ["--harness", input.harness] : [])]] };
   }
   if (translated.code === "ENOENT") {
-// see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — The attestation document could not be read: the store read plus the corrected input is the repair.
+// see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — The attestation document could not be read: the store read plus the corrected input is the repair.
     return { ...translated, next: [["mstar", "status", "validate", ...(typeof input.harness === "string" ? ["--harness", input.harness] : [])]] };
   }
   if (!/attestation/.test(translated.code)) return translated;
@@ -95,10 +95,10 @@ function publicResumeRefusal(id: string, refusal: CommandEnvelope, input: Record
   return { ...translated, next };
 }
 
-/** see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — The public close owns its envelope: the transition supplies the facts, this entry supplies id and the safe continuation. */
+/** see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — The public close owns its envelope: the transition supplies the facts, this entry supplies id and the safe continuation. */
 async function publicCloseRefusal(id: string, refusal: CommandEnvelope, workflow: string, input: Record<string, unknown>, context: InvocationContext): Promise<CommandEnvelope> {
   const published = publicEnvelope(id, refusal);
-// see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — The public resume owns its code family; the engine's reopen/discard codes stay internal.
+// see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — The public resume owns its code family; the engine's reopen/discard codes stay internal.
   const translated = published.status === "ok"
     ? published
     : published.code.startsWith("workflow.reopen-")
@@ -114,7 +114,7 @@ async function publicCloseRefusal(id: string, refusal: CommandEnvelope, workflow
   return next === undefined ? translated : { ...translated, next };
 }
 
-/** see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — A composed internal operation keeps its code, details and recovery; only the owning public id is published. */
+/** see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — A composed internal operation keeps its code, details and recovery; only the owning public id is published. */
 function publicEnvelope(id: string, envelope: CommandEnvelope): CommandEnvelope {
   return envelope.command === id ? envelope : { ...envelope, command: id };
 }
@@ -124,7 +124,7 @@ function scopeOf(context: InvocationContext, harness: string | undefined): Navig
   return { cwd: context.cwd, sessionId: context.sessionId, sessionIdSource: context.sessionIdSource, harness };
 }
 
-/** Results expose ids, state and evidence handles, never transport tokens. see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md */
+/** Results expose ids, state and evidence handles, never transport tokens. see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md */
 function withoutTokens(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(withoutTokens);
   if (value === null || typeof value !== "object") return value;
@@ -964,7 +964,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         }
         if (lifecycle === "completed") {
           const closed = refused(id, "workflow.resume-completed", `workflow ${workflow} is completed and is never reopened or rebound`, "Register a replacement workflow with mstar plan run --plan-file <absolute-plan.md>, then resume the new workflow.", { workflow_id: workflow, status: lifecycle });
-// see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — The replacement restates the closed header's own route so the new registration keeps the delivery shape.
+// see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — The replacement restates the closed header's own route so the new registration keeps the delivery shape.
           const branch = state?.branch as { base?: unknown; work?: unknown; target?: unknown } | undefined;
           const anchor = (flag: string, value: unknown): string[] => (typeof value === "string" && value !== "" ? [flag, value] : []);
           const policy = state?.completion_policy;
@@ -1132,7 +1132,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         }, context);
         if (discarded.status !== "ok") {
           const translated = publicEnvelope(id, discarded);
-// see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — The public entry owns the published code family; the internal discard keeps its own.
+// see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — The public entry owns the published code family; the internal discard keeps its own.
           if (translated.status !== "ok" && translated.code.startsWith("workflow.discard-")) {
             const renamed = { ...translated, code: translated.code.replace("workflow.discard-", "workflow.cleanup-") };
             const next = await workflowRefusalNext(renamed.code, renamed.details, workflow, input, context);

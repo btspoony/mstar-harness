@@ -372,7 +372,7 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
   // The object-first worktree entry composes the existing delivery-worktree and
   // checkout registration seams: one action, two declared modes, no alias for
   // either superseded id.
-  // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md
+  // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md
   const worktreeRegisterInput = z.object({
     workflow: z.string().min(1),
     path: z.string().min(1),

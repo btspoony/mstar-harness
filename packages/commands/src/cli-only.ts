@@ -1,12 +1,12 @@
 /**
  * Commands that belong to the local CLI only.
  *
- * see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md § 7
- * Store-level operations move or reshape the WHOLE execution store — including
- * `execution_sessions` rows, whose `session_id` is a bearer identity on an
- * opted-in MCP connection. They cannot be redacted without making a backup
- * unrestorable, and they are not runtime work: an operator runs them against a
- * checkout, in a shell. MCP carries the runtime surface, so every one of these
+ * see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md § 8
+ * Store-level operations are operator-only maintenance, declared CLI-only one
+ * command at a time rather than by a prefix rule. The decision is independent
+ * of what an individual command reads or writes: backup covers the
+ * collaboration lane and remote status returns diagnostics. They are not
+ * runtime work, so MCP carries the runtime surface and every one of these
  * commands publishes a NAMED refusal instead (silence is forbidden): the CLI
  * spelling it names is the supported route.
  *
@@ -28,7 +28,7 @@ import type { CommandEnvelope } from "./types.js";
 function cliOnlyRefusal(id: string, cli: string, recovery: string): CommandEnvelope<never> {
   return refusalEnvelope({
     command: id, status: "refused", code: `${id}.cli-only`, exitCode: 1,
-    message: `${id} (${cli}) is CLI-only: it moves or reshapes the whole execution store, whose session rows cannot be redacted for a shared connection. Nothing was executed and the store is unchanged.`,
+    message: `${id} (${cli}) is CLI-only: it is an operator-only maintenance command and stays off shared MCP connections. Nothing was executed and the store is unchanged.`,
     details: { transport: "cli", cli },
     recovery,
   });
