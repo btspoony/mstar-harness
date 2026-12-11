@@ -1537,7 +1537,7 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
     const registrationIntent = () => iterationRegistrationWorkflow({
       iteration, root, compassPath: compass.path, branch: { base: branchBase, target: branchTarget }, rows: iterationRowsOf(doc, root), mergePolicy,
     });
-    // see skills/mstar-iteration/SKILL.md — an omitted id is a retry read only while the iteration is still in Prepare.
+    // see skills/mstar-iteration/references/phase-1-prepare.md §1.5 (注册重试与 phase 写入) — an omitted id is a retry read only in Prepare.
     const retry = input.operation === undefined && held.state.phase !== PREPARE_PHASE
       ? { kind: "absent" as const }
       : await lookupRegistrationRetry(
