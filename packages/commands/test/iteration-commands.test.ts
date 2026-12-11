@@ -189,7 +189,7 @@ describe("iteration.run", () => {
     await executeCommand("plan.bind", { workflow: "iter-object-first", expect: held.workflowToken, operation: "iteration-bind", harness: fixture.harness }, ctx);
     await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
     const stranger = await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, context(fixture.root, "other-session"));
-    expect(stranger).toMatchObject({ status: "refused", code: "coordination.session-not-found" });
+    expect(stranger).toMatchObject({ status: "refused", code: "execution.operation-conflict" });
   });
 
   test("records the close-entry transition once every plan is Done", async () => {
@@ -246,21 +246,24 @@ describe("iteration.run", () => {
     expect(after.state.phase).toBe("phase-1-prepare");
   });
 
-  test("refuses explicit fallbacks for facts the authored compass omits", async () => {
+  test("authors explicit fallbacks into the compass for later consumers", async () => {
     const fixture = await iterationFixture();
     const compassPath = join(fixture.harness, fixture.compassRef);
     const text = readFileSync(compassPath, "utf8");
     writeFileSync(compassPath, text.replace("iteration_base_branch: main\n", "").replace("pr_merge_policy: reviewed-auto\n", ""));
-    const noAnchor = await executeCommand("iteration.run", { compass: "iter-object-first", branchBase: "release", harness: fixture.harness }, context(fixture.root, "iteration-session"));
-    expect(noAnchor).toMatchObject({ status: "usage", code: "iteration.run.anchor-missing" });
-
-    const policyFixture = await iterationFixture();
-    const policyPath = join(policyFixture.harness, policyFixture.compassRef);
-    writeFileSync(policyPath, readFileSync(policyPath, "utf8").replace("pr_merge_policy: reviewed-auto\n", ""));
-    const noPolicy = await executeCommand("iteration.run", {
-      compass: "iter-object-first", mergePolicy: "reviewed-bot", harness: policyFixture.harness,
-    }, context(policyFixture.root, "iteration-session"));
-    expect(noPolicy).toMatchObject({ status: "usage", code: "iteration.run.merge-policy-missing" });
+    const registered = await executeCommand("iteration.run", {
+      compass: "iter-object-first", branchBase: "release", mergePolicy: "reviewed-bot", harness: fixture.harness,
+    }, context(fixture.root, "iteration-session"));
+    expect(registered).toMatchObject({ status: "ok", data: { created: true } });
+    const authoredText = readFileSync(compassPath, "utf8");
+    expect(authoredText).toContain("iteration_base_branch: release");
+    expect(authoredText).toContain("pr_merge_policy: reviewed-bot");
+    const held = await activeWorkflowState(fixture.harness, "iter-object-first");
+    expect(held.state.branch).toEqual({ base: "release", target: "main" });
+    expect(held.state.execution_policy).toEqual({ pr_merge_policy: "reviewed-bot" });
+    await executeCommand("plan.bind", { workflow: "iter-object-first", expect: held.workflowToken, operation: "iteration-bind", harness: fixture.harness }, context(fixture.root, "iteration-session"));
+    const transition = await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, context(fixture.root, "iteration-session"));
+    expect(transition).toMatchObject({ status: "ok", data: { transition: "phase-2-execute", applied: true } });
   });
 
   test("refuses a declared-policy replacement and a transition-only probe on the create arm", async () => {
@@ -327,7 +330,7 @@ describe("iteration.run", () => {
     expect(conflict).toMatchObject({ status: "refused", code: "execution.operation-conflict" });
   });
 
-  test("refuses blank-but-declared anchors and non-string declarations", async () => {
+  test("authors blank-but-declared anchors and refuses non-string declarations", async () => {
     const fixture = await iterationFixture();
     const compassPath = join(fixture.harness, fixture.compassRef);
     const text = readFileSync(compassPath, "utf8")
@@ -337,13 +340,14 @@ describe("iteration.run", () => {
     const registered = await executeCommand("iteration.run", {
       compass: "iter-object-first", branchBase: "release", branchTargetIteration: "main", harness: fixture.harness,
     }, context(fixture.root, "iteration-session"));
-    expect(registered).toMatchObject({ status: "usage", code: "iteration.run.anchor-missing" });
+    expect(registered).toMatchObject({ status: "ok", data: { created: true } });
+    expect(readFileSync(compassPath, "utf8")).toContain("iteration_base_branch: release");
 
     const other = await iterationFixture();
     const otherPath = join(other.harness, other.compassRef);
     writeFileSync(otherPath, readFileSync(otherPath, "utf8").replace("iteration_base_branch: main", "iteration_base_branch: [main]"));
     const refused = await executeCommand("iteration.run", { compass: "iter-object-first", branchBase: "release", harness: other.harness }, context(other.root, "iteration-session"));
-    expect(refused).toMatchObject({ status: "usage", code: "iteration.run.anchor-missing" });
+    expect(refused).toMatchObject({ status: "refused", code: "iteration.run.invalid-compass" });
   });
 
   test("reports the wrong kind before a missing compass on a colliding plan workflow id", async () => {

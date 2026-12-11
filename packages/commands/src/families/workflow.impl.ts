@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { mutateExecutionWorkflow, reopenExecutionWorkflow } from "@mstar-harness/engine/application";
@@ -1239,6 +1239,29 @@ function iterationRegistrationWorkflow(input: {
   };
 }
 
+/** see packages/commands/src/families/iteration.ts — author explicit facts into the compass frontmatter so later consumers read the same values. */
+function authorCompassFacts(compassPath: string, updates: Record<string, string>): { ok: true } | { failure: string } {
+  if (Object.keys(updates).length === 0) return { ok: true };
+  const text = readFileSync(compassPath, "utf8");
+  const lines = text.split("\n");
+  if (lines[0]?.trim() !== "---") return { failure: `the compass ${compassPath} has no frontmatter fence to author into` };
+  let close = lines.findIndex((line, index) => index > 0 && line.trim() === "---");
+  if (close < 0) return { failure: `the compass ${compassPath} has an unterminated frontmatter fence` };
+  for (const [key, value] of Object.entries(updates)) {
+    if (value.trim() === "" || /[\r\n]/.test(value)) return { failure: `the explicit ${key} value cannot be authored into the compass frontmatter` };
+    const pattern = new RegExp(`^\\s*${key}\\s*:`);
+    const index = lines.findIndex((line, at) => at > 0 && at < close && pattern.test(line));
+    if (index >= 0) {
+      lines[index] = `${key}: ${value}`;
+      continue;
+    }
+    lines.splice(close, 0, `${key}: ${value}`);
+    close += 1;
+  }
+  writeFileSync(compassPath, lines.join("\n"));
+  return { ok: true };
+}
+
 /**
  * `iteration.run`: one compass in, one execution decision out. New-registration
  * retries replay the registration receipt before any phase intent; an existing
@@ -1287,9 +1310,15 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
         recovery: "Pass the iteration id the document declares, or pass the compass path explicitly; rerun mstar iteration run --compass <path>.",
       });
     }
-    // see packages/commands/src/families/iteration.ts — explicit input fills only a fact the compass omits; it never replaces a declaration.
-    const declaredBase = typeof doc.iteration_base_branch === "string" && doc.iteration_base_branch.trim() !== "" ? doc.iteration_base_branch : undefined;
-    const declaredTarget = typeof doc.target_branch === "string" && doc.target_branch.trim() !== "" ? doc.target_branch : undefined;
+    // see packages/commands/src/families/iteration.ts — explicit input fills only a fact the compass omits, and the
+    // filled value is authored into the compass before registration so every later consumer reads it.
+    const rawBase = doc.iteration_base_branch;
+    const rawTarget = doc.target_branch;
+    const rawPolicy = doc.pr_merge_policy;
+    const blank = (value: unknown): boolean => value === undefined || value === null || (typeof value === "string" && value.trim() === "");
+    const declaredBase = typeof rawBase === "string" && rawBase.trim() !== "" ? rawBase : undefined;
+    const declaredTarget = typeof rawTarget === "string" && rawTarget.trim() !== "" ? rawTarget : undefined;
+    const declaredPolicy = typeof rawPolicy === "string" && rawPolicy.trim() !== "" ? rawPolicy : undefined;
     if (declaredBase !== undefined && input.branchBase !== undefined && input.branchBase !== declaredBase) {
       return refusalEnvelope({
         command: id, status: "usage", code: "iteration.run.declared-anchor-conflict", exitCode: 2,
@@ -1306,18 +1335,6 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
         recovery: "Omit --branch-target-iteration, or correct the compass frontmatter; rerun mstar iteration run --compass <path>.",
       });
     }
-    const branchBase = declaredBase;
-    const branchTarget = declaredTarget;
-    if (branchBase === undefined || branchTarget === undefined) {
-      const missing = branchBase === undefined ? "iteration_base_branch" : "target_branch";
-      return refusalEnvelope({
-        command: id, status: "usage", code: "iteration.run.anchor-missing", exitCode: 2,
-        message: `the compass declares no ${missing}; later phase and delivery consumers read the authored compass, so an explicit flag cannot substitute`,
-        details: { missing },
-        recovery: "Author the missing anchor into the compass frontmatter, then retry mstar iteration run --compass <path>.",
-      });
-    }
-    const declaredPolicy = typeof doc.pr_merge_policy === "string" && doc.pr_merge_policy.trim() !== "" ? doc.pr_merge_policy : undefined;
     if (declaredPolicy !== undefined && input.mergePolicy !== undefined && input.mergePolicy !== declaredPolicy) {
       return refusalEnvelope({
         command: id, status: "usage", code: "iteration.run.declared-policy-conflict", exitCode: 2,
@@ -1326,12 +1343,31 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
         recovery: "Omit --merge-policy, or correct the compass frontmatter; rerun mstar iteration run --compass <path>.",
       });
     }
-    const mergePolicy = declaredPolicy;
+    if ((!blank(rawBase) && declaredBase === undefined) || (!blank(rawTarget) && declaredTarget === undefined)) {
+      return refusalEnvelope({
+        command: id, status: "refused", code: "iteration.run.invalid-compass", exitCode: 1,
+        message: `the compass declares a non-string branch anchor: ${compass.path}`,
+        details: { compass: compass.path },
+        recovery: "Correct the compass frontmatter anchor value, then retry mstar iteration run --compass <path>.",
+      });
+    }
+    const branchBase = declaredBase ?? (blank(rawBase) ? input.branchBase : undefined);
+    const branchTarget = declaredTarget ?? (blank(rawTarget) ? input.branchTargetIteration : undefined);
+    const mergePolicy = declaredPolicy ?? (blank(rawPolicy) ? input.mergePolicy : undefined);
+    if (branchBase === undefined || branchTarget === undefined) {
+      const missing = branchBase === undefined ? "iteration_base_branch" : "target_branch";
+      return refusalEnvelope({
+        command: id, status: "usage", code: "iteration.run.anchor-missing", exitCode: 2,
+        message: `the compass declares no ${missing} and no explicit value supplied it`,
+        details: { missing },
+        recovery: "Pass the missing anchor with the documented flag or author it into the compass frontmatter, then rerun mstar iteration run --compass <path>.",
+      });
+    }
     if (mergePolicy === undefined) {
       return refusalEnvelope({
         command: id, status: "usage", code: "iteration.run.merge-policy-missing", exitCode: 2,
-        message: "the compass declares no pr_merge_policy; delivery consumers read the authored compass, so an explicit flag cannot substitute",
-        recovery: "Author pr_merge_policy into the compass frontmatter (reviewed-auto, reviewed-bot or owner-gated), then retry mstar iteration run --compass <path>.",
+        message: "the compass declares no pr_merge_policy and no explicit value supplied it",
+        recovery: "Pass --merge-policy or author pr_merge_policy into the compass frontmatter, then rerun mstar iteration run --compass <path>.",
       });
     }
     if (!(ITERATION_MERGE_POLICIES as readonly string[]).includes(mergePolicy)) {
@@ -1342,13 +1378,26 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
         recovery: "Correct the policy value; rerun mstar iteration run --compass <path>.",
       });
     }
-    const validation = validateCompassFrontmatter(doc);
+    const validation = validateCompassFrontmatter({ ...doc, iteration_base_branch: branchBase, target_branch: branchTarget, pr_merge_policy: mergePolicy });
     if (!validation.ok) {
       return refusalEnvelope({
         command: id, status: "refused", code: "iteration.run.invalid-compass", exitCode: 1,
         message: `the selected compass is not a valid iteration compass: ${compass.path}`,
         details: { compass: compass.path, violations: validation.violations },
         recovery: "Correct the compass frontmatter (iteration_id, start_date, status, iteration_base_branch, target_branch), then retry mstar iteration run --compass <path>.",
+      });
+    }
+    const authored = authorCompassFacts(compass.path, {
+      ...(declaredBase === undefined && branchBase !== undefined ? { iteration_base_branch: branchBase } : {}),
+      ...(declaredTarget === undefined && branchTarget !== undefined ? { target_branch: branchTarget } : {}),
+      ...(declaredPolicy === undefined && mergePolicy !== undefined ? { pr_merge_policy: mergePolicy } : {}),
+    });
+    if ("failure" in authored) {
+      return refusalEnvelope({
+        command: id, status: "refused", code: "iteration.run.compass-not-authorable", exitCode: 1,
+        message: authored.failure,
+        details: { compass: compass.path },
+        recovery: "Author the missing fact into the compass frontmatter yourself, then rerun mstar iteration run --compass <path>.",
       });
     }
     const acquired = context.executionIdentity;
@@ -1417,10 +1466,9 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
       const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : undefined;
       // see packages/engine/src/domains/workflow/execution-registration.ts — an explicit retry's failure is its own. An omitted id continues only for
       // a new operation (not-empty) or another caller's registration conflict; any genuine proof error is surfaced.
-      const sessionId = context.sessionId;
-      const seatsElsewhere = input.operation === undefined && code === "execution.operation-conflict" && (sessionId === undefined || sessionId.trim() === "" ||
-        !(await holdsLiveCoordinatorSession({ harnessDir: root }, iteration, sessionId)));
-      if (code !== "execution.not-empty" && !seatsElsewhere) {
+      // see packages/engine/src/domains/workflow/execution-registration.ts — only a new operation id's create-only refusal
+      // falls through; every other registration error is the retry's own.
+      if (code !== "execution.not-empty") {
         return await engineRefusal(id, error, { context, harness: input.harness }, iteration);
       }
     }
