@@ -309,14 +309,24 @@ async function pinRange(context: InvocationContext, record: RunRecord): Promise<
   const base = await gitHeadSha(context, record.base);
   const head = await gitHeadSha(context, record.head);
   if (base === undefined || head === undefined) fail(`${record.base}...${record.head} no longer resolves in this checkout`);
+  // see skills/mstar-audit/references/pr-review.md — the saved changeset compared
+  // base..head, so a pin is lawful only while the resolved base is still exactly the
+  // merge base: any advance of either side (absorbed head included) moved it.
+  const basis = await context.effects.spawn({
+    argv: ["git", "merge-base", base!, head!], cwd: context.cwd,
+    env: Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)),
+    signal: context.signal,
+  });
+  if (basis.exitCode !== 0 || basis.signal !== null) fail(`${record.base}...${record.head} has no common ancestor in this checkout`);
+  const mergeBase = basis.stdout.trim();
   const ancestry = await context.effects.spawn({
     argv: ["git", "merge-base", "--is-ancestor", head!, base!], cwd: context.cwd,
     env: Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)),
     signal: context.signal,
   });
-  if (ancestry.exitCode === 0) {
-    throw new ComparisonRefusal("review.run.comparison-moved", `the recorded base ${record.base} now contains the recorded head ${record.head}, so its saved changeset cannot be reconstructed`,
-      { target: record.target, base: record.base, head: record.head, resolvedBase: base, resolvedHead: head });
+  if (ancestry.exitCode === 0 || mergeBase !== base) {
+    throw new ComparisonRefusal("review.run.comparison-moved", `the recorded base ${record.base} no longer equals the comparison basis ${mergeBase}: the range has moved since this changeset was saved`,
+      { target: record.target, base: record.base, head: record.head, resolvedBase: base, resolvedHead: head, mergeBase });
   }
   return { ...record, base: base!, head: head! };
 }
@@ -357,12 +367,20 @@ async function unwindPrepared(context: InvocationContext, prepared: PreparedMate
 }
 
 /** see packages/commands/src/families/review.impl.ts (unwindPrepared) — a failure after preparation names what it could not remove. */
-function materialRefusal(command: ReviewCommand, code: string, message: string, details: Record<string, unknown>, retained: readonly string[]): CommandEnvelope<never> {
+function materialRefusal(command: ReviewCommand, code: string, message: string, details: Record<string, unknown>, retained: readonly string[], diffTarget = false): CommandEnvelope<never> {
+  // see packages/commands/src/families/review.impl.ts (recordWriteRefusal) — a run
+  // that could not be recorded is re-recorded at the SAME root/date, and a diff run
+  // must carry its changeset again or admission refuses the retry.
+  const recovery = code === "review.run.record-unwritable"
+    ? diffTarget
+      ? "Correct the review root's write permission, then rerun mstar review run --target <recorded-target> --reviews-dir <recorded-reviews-dir> --date <recorded-date> --diff-file <existing-diff-path>."
+      : "Correct the review root's write permission, then rerun mstar review run --target <recorded-target> --reviews-dir <recorded-reviews-dir> --date <recorded-date>."
+    : "Remove any retained worktree or branch the message names, then rerun mstar review run --target <recorded-target>.";
   return refusalEnvelope({
     command: command.id, status: "refused", code, exitCode: 1,
     message: retained.length === 0 ? message : `${message} Retained: ${retained.join("; ")}.`,
     details: { ...details, ...(retained.length === 0 ? {} : { retained }) },
-    recovery: "Remove any retained worktree or branch the message names, then rerun mstar review run --target <recorded-target>.",
+    recovery,
   });
 }
 
@@ -377,7 +395,7 @@ function comparisonRefusal(command: ReviewCommand, error: ComparisonRefusal): Co
     command: command.id, status: "refused", code: error.code, exitCode: 1,
     message: error.message, details: error.details,
     recovery: error.code === "review.run.comparison-moved"
-      ? "Reuse the recorded changeset: mstar review run --target <recorded-target> --diff-file <existing-diff-path>. Or record the moved comparison as a new run: mstar review run --target <recorded-target> --date <new-date>."
+      ? "Reuse the recorded changeset: mstar review run --target <recorded-target> --diff-file <existing-diff-path>. Or record the moved comparison as a new run: mstar review run --target <recorded-target> --date <new-date> --diff-file <existing-diff-path>."
       : "Record the moved comparison as a new run: mstar review run --target <recorded-target> --date <new-date>. Or restore the recorded worktree at the recorded head, then rerun the same target.",
   });
 }
@@ -545,7 +563,7 @@ async function executeRun(raw: unknown, context: InvocationContext, command: Rev
         }
         try { writeRecord(recordPath, refreshed); } catch (error) {
           const retained = await unwindPrepared(context, prepared);
-          return materialRefusal(command, "review.run.record-unwritable", `the review run record ${recordPath} could not be written: ${error instanceof Error ? error.message : String(error)}`, { runDir, record: recordPath }, retained);
+          return materialRefusal(command, "review.run.record-unwritable", `the review run record ${recordPath} could not be written: ${error instanceof Error ? error.message : String(error)}`, { runDir, record: recordPath, reviewsDir, date: effectiveDate }, retained);
         }
         return ok(command, refreshed, recordPath);
       }
@@ -638,7 +656,7 @@ async function executeRun(raw: unknown, context: InvocationContext, command: Rev
     }
     try { writeRecord(recordPath, record); } catch (error) {
       const retained = prepared === null ? [] : await unwindPrepared(context, prepared);
-      return materialRefusal(command, "review.run.record-unwritable", `the review run record ${recordPath} could not be written: ${error instanceof Error ? error.message : String(error)}`, { runDir, record: recordPath }, retained);
+      return materialRefusal(command, "review.run.record-unwritable", `the review run record ${recordPath} could not be written: ${error instanceof Error ? error.message : String(error)}`, { runDir, record: recordPath, reviewsDir, date: effectiveDate }, retained, target.kind === "diff");
     }
     return ok(command, record, recordPath);
   } catch (error) {

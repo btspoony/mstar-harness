@@ -599,6 +599,17 @@ async function execute(verb: Verb, input: Input, context: InvocationContext, com
       if (plan.pr !== Number(input.pr)) {
         return refusalEnvelope({ command: id, status: "refused", code: `${id}.wrong-target`, exitCode: 1, message: `resolved PR ${plan.pr} does not match requested PR ${input.pr}` , recovery: "Select the pull request matching the resolved review target. Run mstar pr-review post --pr <number> --body-file <review.md>."});
       }
+      // see skills/mstar-audit/references/pr-review.md (Replay) — the operator's
+      // answer is evidence about ONE head commit: if the PR moved since that
+      // inspection, the answer cannot complete a receipt for the new head.
+      if (input.replay !== undefined && input.replayHead !== plan.commitId) {
+        return addressedForPost(refusalEnvelope({
+          command: id, status: "refused", code: `${id}.replay-head-mismatch`, exitCode: 1,
+          message: `--replay applies to head ${input.replayHead ?? "(none given)"}, but this PR now resolves head ${plan.commitId}`,
+          details: { pr: plan.pr, inspHead: input.replayHead ?? null, currentHead: plan.commitId },
+          recovery: "Inspect the reviews of the current head, then rerun with its commit. Run mstar pr-review post --pr <number> --body-file <review.md> --replay-head <sha>.",
+        }), command, { provider: providerId, findings: input.findings, bodyFile: input.bodyFile });
+      }
       const [owner = "", repo = ""] = plan.ownerRepo.split("/", 2);
       // see skills/mstar-audit/references/pr-review.md
       // why: GitHub accepts `start_line` + `line` only when both ends sit in

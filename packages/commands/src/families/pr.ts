@@ -37,7 +37,7 @@ const options = [
  * contract stay one behavior.
  */
 const reviewPostContract = reviewContracts.post;
-const reviewPostInput = reviewInput.pick({ pr: true, bodyFile: true, findings: true, provider: true, replay: true }).strict();
+const reviewPostInput = reviewInput.pick({ pr: true, bodyFile: true, findings: true, provider: true, replay: true, replayHead: true }).strict();
 
 export function getPrCommandDefinitions(): readonly CommandDefinition[] {
   return [{

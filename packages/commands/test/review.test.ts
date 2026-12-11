@@ -466,6 +466,35 @@ describe("review command family", () => {
     expect(after.head).toBe("feature/topic");
   });
 
+  test("a partially advanced base is refused, not pinned to a narrower range", async () => {
+    const { repo, ctx } = setupRepo();
+    const reviewsDir = path.join(repo, ".review-runs");
+    const diffFile = path.join(repo, "changes.diff");
+    writeFileSync(diffFile, "diff --git a/x b/x\n");
+    const first = await definition("review.run").execute({ target: "diff:main..feature/topic", reviewsDir, date: "2026-01-05", diffFile }, ctx);
+    expect(first.status, JSON.stringify(first)).toBe("ok");
+    const recordPath = runRecordPath(reviewsDir);
+    const created = JSON.parse(readFileSync(recordPath, "utf8")) as Record<string, unknown>;
+    writeFileSync(recordPath, JSON.stringify({ ...created, base: "main", head: "feature/topic" }));
+    // see packages/commands/src/families/review.impl.ts (pinRange) — main advances by
+    // its own commit, so the merge base is no longer main: the saved changeset
+    // compared a different range, and pinning today's base would silently narrow it.
+    git(["checkout", "-q", "main"], repo);
+    writeFileSync(path.join(repo, "unrelated.txt"), "later main work\n");
+    git(["add", "unrelated.txt"], repo);
+    git(["commit", "-q", "-m", "advance main"], repo);
+    const result = await definition("review.run").execute({ target: "diff:main..feature/topic", reviewsDir, date: "2026-01-05", diffFile }, ctx);
+    expect(result).toMatchObject({ status: "refused", code: "review.run.comparison-moved", exitCode: 1 });
+    expect(result.details?.mergeBase).not.toBe(result.details?.resolvedBase);
+    const recovery = String(result.details?.recovery);
+    // see packages/commands/src/families/review.impl.ts (comparisonRefusal) — both
+    // diff answers must pass admission on their own, so both carry --diff-file.
+    expect(recovery).toContain("mstar review run --target <recorded-target> --diff-file <existing-diff-path>");
+    expect(recovery).toContain("mstar review run --target <recorded-target> --date <new-date> --diff-file <existing-diff-path>");
+    const after = JSON.parse(readFileSync(recordPath, "utf8")) as Record<string, unknown>;
+    expect(after.base).toBe("main");
+  });
+
   test("a refusal after preparation names the material it could not remove", async () => {
     // see packages/commands/src/families/review.impl.ts (unwindPrepared) — a cleanup
     // that cannot run must surface as retained material, never as silence.
@@ -491,7 +520,8 @@ describe("review command family", () => {
       expect(Array.isArray(result.details?.retained)).toBe(true);
       expect(String(result.details?.retained)).toContain("worktree ");
       expect(String(result.message)).toContain("Retained:");
-      expect(String(result.details?.recovery)).toContain("mstar review run --target <recorded-target>");
+      const recovery = String(result.details?.recovery);
+      expect(recovery).toContain("mstar review run --target <recorded-target> --reviews-dir <recorded-reviews-dir> --date <recorded-date>");
     } finally {
       // see packages/commands/src/families/review.impl.ts (ensureRunStorage) — the run directory may already be gone after the refusal.
       try { chmodSync(runDir, 0o755); } catch { }
@@ -735,7 +765,7 @@ describe("review command family", () => {
     expect(refused.details?.provider).toBe("review-family-pending");
     expect(posted).toBe(1);
 
-    const present = await definition("pr.review.post").execute({ pr: "42", bodyFile, provider: "review-family-pending", replay: "present" }, ctx);
+    const present = await definition("pr.review.post").execute({ pr: "42", bodyFile, provider: "review-family-pending", replay: "present", replayHead: "abcdef0123456" }, ctx);
     expect(present).toMatchObject({ command: "pr.review.post", status: "ok" });
     expect(present.status === "ok" ? present.data : {}).toMatchObject({ posted: false, replay: true });
     expect(posted).toBe(1);
@@ -760,7 +790,7 @@ describe("review command family", () => {
     registerReviewPublisher("review-family-present", presentPublisher);
     const presentBody = path.join(presentCtx.cwd, "body.md");
     writeFileSync(presentBody, "Review summary present");
-    const present = await definition("pr.review.post").execute({ pr: "42", bodyFile: presentBody, provider: "review-family-present", replay: "present" }, presentCtx);
+    const present = await definition("pr.review.post").execute({ pr: "42", bodyFile: presentBody, provider: "review-family-present", replay: "present", replayHead: "abcdef0123456" }, presentCtx);
     expect(present).toMatchObject({ command: "pr.review.post", status: "ok" });
     expect(present.status === "ok" ? present.data : {}).toMatchObject({ posted: false, replay: true });
     expect(presentPublisher.posted).toBe(0);
@@ -773,10 +803,10 @@ describe("review command family", () => {
     registerReviewPublisher("review-family-absent", absentPublisher);
     const absentBody = path.join(absentCtx.cwd, "body.md");
     writeFileSync(absentBody, "Review summary absent");
-    const first = await definition("pr.review.post").execute({ pr: "42", bodyFile: absentBody, provider: "review-family-absent" }, absentCtx);
+    const first = await definition("pr.review.post").execute({ pr: "42", bodyFile: absentBody, provider: "review-family-absent", replayHead: "abcdef0123456" }, absentCtx);
     expect(first).toMatchObject({ command: "pr.review.post", status: "ok" });
     expect(absentPublisher.posted).toBe(1);
-    const absent = await definition("pr.review.post").execute({ pr: "42", bodyFile: absentBody, provider: "review-family-absent", replay: "absent" }, absentCtx);
+    const absent = await definition("pr.review.post").execute({ pr: "42", bodyFile: absentBody, provider: "review-family-absent", replay: "absent", replayHead: "abcdef0123456" }, absentCtx);
     expect(absent).toMatchObject({ command: "pr.review.post", status: "ok" });
     expect(absent.status === "ok" ? absent.data : {}).toMatchObject({ posted: true });
     expect(absentPublisher.posted).toBe(2);
@@ -813,6 +843,34 @@ describe("review command family", () => {
     expect(recovery).toContain("--provider <id>");
     expect(recovery).toContain("--findings <file.json>");
     expect(recovery).toContain("mstar pr review post --pr <number> --body-file <review-file> --provider <id> --findings <file.json> --replay absent");
+  });
+
+  test("a replay bound to another head cannot complete this head's receipt", async () => {
+    const { repo } = setupRepo();
+    const bodyFile = path.join(repo, "body.md");
+    writeFileSync(bodyFile, "## Summary\nunchanged payload\n");
+    let posted = 0;
+    registerReviewPublisher("review-family-bound", {
+      async use() { return {}; },
+      async resolve() { return { ok: true as const, value: { url: "https://github.com/o/r/pull/42", head: "abcdef0123456", base: "main" } }; },
+      async view() { throw new Error("fixture view is unused"); },
+      async post() { posted += 1; return { ok: true as const, value: { reviewUrl: "https://github.com/o/r/pull/42#review-1" } }; },
+      async findReview() { return { ok: true as const, value: undefined }; },
+    } as ReviewPublisher);
+    const { ctx } = setupRepo();
+    const refuse = await definition("pr.review.post").execute({
+      pr: "42", bodyFile, provider: "review-family-bound", replay: "present", replayHead: "f".repeat(40),
+    }, ctx);
+    expect(refuse).toMatchObject({ status: "refused", code: "pr.review.post.replay-head-mismatch", exitCode: 1 });
+    expect(refuse.details?.currentHead).toBe("abcdef0123456");
+    expect(posted).toBe(0);
+    // see packages/commands/src/families/pr-review.impl.ts (execute) — the same answer
+    // bound to the resolved head completes the receipt without a second publication.
+    const matched = await definition("pr.review.post").execute({
+      pr: "42", bodyFile, provider: "review-family-bound", replay: "present", replayHead: "abcdef0123456",
+    }, ctx);
+    expect(matched.status).toBe("ok");
+    expect(posted).toBe(0);
   });
 
   test("pr merge-gate stays a read-only check and review entries declare no publication effect", () => {
