@@ -125,15 +125,31 @@ describe("owned support-family input contracts", () => {
     const root = mkdtempSync(join(tmpdir(), "input-contract-exec-"));
     try {
       const repo = join(root, "repo");
+      const hooks = join(root, "empty-hooks");
       mkdirSync(repo);
-      const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, stdio: "pipe" });
+      mkdirSync(hooks);
+      // see packages/cli/test/lint-cli.test.ts - the identity and signing
+      // decision are per command, so an ambient signing-enabled config and
+      // any installed hooks cannot change the fixture.
+      const globalConfig = join(root, "global.gitconfig");
+      writeFileSync(globalConfig, `[commit]\n\tgpgsign = true\n[core]\n\thooksPath = ${hooks}\n`);
+      const gitEnv = {
+        ...process.env,
+        GIT_CONFIG_GLOBAL: globalConfig,
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_TERMINAL_PROMPT: "0",
+      };
+      const git = (...args: string[]) => execFileSync("git", [
+        "-c", "user.name=Input Contract",
+        "-c", "user.email=input-contract@example.com",
+        "-c", "commit.gpgsign=false",
+        ...args,
+      ], { cwd: repo, env: gitEnv, stdio: "pipe" });
       git("init", "-q");
-      git("config", "user.email", "input-contract@example.com");
-      git("config", "user.name", "Input Contract");
       writeFileSync(join(repo, "one.txt"), "one\n");
       git("add", "-A");
       git("commit", "-q", "-m", "one");
-      const base = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).trim();
+      const base = git("rev-parse", "HEAD").toString().trim();
       writeFileSync(join(repo, "two.txt"), "two\n");
       git("add", "-A");
       git("commit", "-q", "-m", "two");
