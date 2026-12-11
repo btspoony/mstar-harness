@@ -43,6 +43,7 @@ import {
   type RegistrationRequest,
 } from "./execution-registration-request.js";
 import {
+  readExecutionPlanAdmission,
   readExecutionState,
   type ExecutionCaller,
   type ExecutionContext,
@@ -488,6 +489,26 @@ describe("execution-registration", () => {
       { ...plan, expected: current.token },
     );
     expect(receipt.workflowId).toBe(WORKFLOW_ID);
+  });
+
+  test("admission selects the plan owner beside a lawful iteration row", async () => {
+    const fixture = await activeFixture("admission-plan-owner");
+    const iterationId = "iter-20260921-admission";
+    const iteration = iterationCarrying(fixture, iterationId, "op-iteration-admission", PLAN_ID);
+    await commitExecutionRegistration(
+      { ...fixture.context, caller: { ...fixture.caller, workflowId: iterationId } },
+      { ...iteration, expected: fixture.rootToken },
+    );
+    const current = await readExecutionState(fixture.context);
+    const plan = planRequest({ context: fixture.context, operationId: "op-plan-admission" });
+    await commitExecutionRegistration(
+      { ...fixture.context, caller: fixture.caller },
+      { ...plan, expected: current.token },
+    );
+    const admission = await readExecutionPlanAdmission(fixture.context, PLAN_ID);
+    expect(admission.kind).toBe("row");
+    if (admission.kind !== "row") throw new Error("expected a governing row");
+    expect(admission.workflowId).toBe(WORKFLOW_ID);
   });
 
   test("two iterations may carry the same reviewed plan row", async () => {

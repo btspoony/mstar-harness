@@ -1002,7 +1002,13 @@ export async function readExecutionPlanAdmission(
     }
     if (matches.length === 0) return { kind: "absent", graph };
     if (matches.length > 1) {
-      return { kind: "ambiguous", graph, workflowIds: matches.map((match) => match.workflowId) };
+      // Only a PLAN lifecycle owns an executable plan target, so a lawful
+      // iteration row next to its plan owner is not ambiguity. More than one
+      // plan owner is still refused.
+      // see packages/engine/src/domains/workflow/execution-registration.ts
+      const planOwners = matches.filter((match) => match.state.type === "plan");
+      if (planOwners.length === 1) return { kind: "row", graph, ...planOwners[0]! };
+      return { kind: "ambiguous", graph, workflowIds: (planOwners.length > 1 ? planOwners : matches).map((match) => match.workflowId) };
     }
     return { kind: "row", graph, ...matches[0]! };
   });

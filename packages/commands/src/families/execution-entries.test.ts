@@ -479,6 +479,37 @@ describe("the independent-review regressions", () => {
     expect(okData(ran)).toMatchObject({ workflowId: PLAN, planId: PLAN });
   });
 
+  test("iteration row then plan.run lets plan.done resolve the plan owner without --workflow", async () => {
+    const world = await fixture();
+    const compassRef = "iterations/iter-entry/delivery-compass.md";
+    mkdirSync(join(world.harness, "iterations", "iter-entry"), { recursive: true });
+    writeFileSync(join(world.harness, compassRef), "---\niteration_id: iter-entry\nstart_date: 2026-12-11\nstatus: active\niteration_base_branch: main\ntarget_branch: main\n---\n");
+    expect((await executeCommand("iteration.register", {
+      workflow: "iter-entry", compassRef, branchBase: "main", branchTargetIteration: "main",
+      row: [JSON.stringify({ id: PLAN, title: "Entry plan", file: `plans/${PLAN}.md` })], harness: world.harness,
+    }, { ...context(), cwd: world.base })).status).toBe("ok");
+    expect((await runPlan(world)).status).toBe("ok");
+    const worktree = featureWorktree(world, "feature/entry", "entry-checkout");
+    expect((await executeCommand("plan.prepare", {
+      workflow: PLAN, plan: PLAN, worktreePath: worktree, workingBranch: "feature/entry", harness: world.harness,
+    }, { ...context(), cwd: world.base })).status).toBe("ok");
+    for (const status of ["InProgress", "InReview"]) {
+      const stepped = await executeCommand("plan.progress", {
+        workflow: PLAN, plan: PLAN, progress: { status, summary: "fixture step", evidence_paths: [] }, harness: world.harness,
+      }, { ...context(), cwd: world.base });
+      expect(stepped.status).toBe("ok");
+    }
+    for (const file of ["qc.md", "qc-consolidated.md", "acceptance.md"]) writeFileSync(join(world.harness, "plans", file), "# fixture evidence\n");
+    const evidence = join(world.harness, "plans", "completion.json");
+    writeFileSync(evidence, JSON.stringify({
+      qc: { decision: "Approve", reports: [join(world.harness, "plans", "qc.md")], consolidated: join(world.harness, "plans", "qc-consolidated.md") },
+      acceptance: { gate: "pm-acceptance", decision: "pass", report: join(world.harness, "plans", "acceptance.md") },
+    }));
+    const done = await executeCommand("plan.done", { plan: PLAN, file: evidence, harness: world.harness }, { ...context(), cwd: world.base });
+    expect(done.status).toBe("ok");
+    expect(okData(done).completion).toMatchObject({ implementation: { complete: true } });
+  });
+
   test("plan.done success publishes the lawful workflow-close next", async () => {
     const world = await completedWorld();
     const evidence = join(world.harness, "plans", "completion.json");

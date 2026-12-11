@@ -208,12 +208,12 @@ export async function commitExecutionRegistration(
       revision: tx.execution.revision,
     });
 
-    // Plan-target ownership is a REGISTRATION rule, enforced for the requester
-    // and the holder alike: only a PLAN lifecycle owns an executable plan
-    // target. An iteration may carry the same reviewed plan row another
-    // iteration carries, but it may never coexist with a plan lifecycle that
-    // owns that target, and an iteration row never blocks a plan lifecycle from
-    // owning it.
+    // Plan-target ownership is one rule read from the HOLDER side for every
+    // requester: only a PLAN lifecycle owns an executable plan target. An
+    // iteration row never counts as an owner, so it neither blocks a plan
+    // lifecycle from taking the target nor makes the registration ambiguous;
+    // it is refused only when a plan lifecycle already owns that target. Two
+    // iterations may carry the same reviewed plan row.
     // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md
     const planIds = plan.snapshot.plans.flatMap(rowPlanIds);
     const planOwner = tx.db.prepare(
