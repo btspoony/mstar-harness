@@ -144,6 +144,15 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
     }
     return false;
   };
+  const nearestFunction = (node: ts.Node): ts.Node | undefined => {
+    for (let current: ts.Node | undefined = node.parent; current; current = current.parent) {
+      if (ts.isFunctionLike(current)) return current;
+    }
+    return undefined;
+  };
+  const parameterShadowsLocal = (node: ts.Node, declaration: ts.VariableDeclaration): boolean => ts.isIdentifier(declaration.name)
+    && hasParameterShadow(node, declaration.name.text)
+    && nearestFunction(declaration) !== nearestFunction(node);
   const hasOuterBinding = (node: ts.Expression, name: string): boolean => {
     const scope = scopeByNode.get(node);
     return (resolveLocalDeclaration(scope, name) ?? resolveDeclaration(scope, name)) !== undefined;
@@ -193,7 +202,7 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
     if (ts.isIdentifier(node)) {
       const currentScope = scope ?? scopeByNode.get(node);
       const local = resolveLocalDeclaration(currentScope, node.text);
-      if (local?.initializer && (local.parent.flags & ts.NodeFlags.Const) !== 0 && !seenDeclarations.has(local)) {
+      if (local?.initializer && !parameterShadowsLocal(node, local) && (local.parent.flags & ts.NodeFlags.Const) !== 0 && !seenDeclarations.has(local)) {
         return values(local.initializer, scopeByNode.get(local), new Set(seenDeclarations).add(local), bindings, seenBindings);
       }
       if (!bindings.has(node.text) && hasParameterShadow(node, node.text)) return undefined;
@@ -330,7 +339,7 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
       if (ts.isIdentifier(node)) {
         const scope = scopeByNode.get(node);
         const local = resolveLocalDeclaration(scope, node.text);
-        if (local !== undefined) {
+        if (local !== undefined && !parameterShadowsLocal(node, local)) {
           if (local.initializer === undefined || (local.parent.flags & ts.NodeFlags.Const) === 0 || seen.has(local)) return false;
           return referencesDeferred(local.initializer, new Set(seen).add(local));
         }

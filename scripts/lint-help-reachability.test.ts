@@ -379,6 +379,27 @@ describe("help reachability lint", () => {
     expect(scanRecoveryText(envelope("Run mstar persist get review --key k"), "packages/engine/src/fixture.ts", surface)).toEqual([]);
   });
 
+  test("prefers a relay parameter over an enclosing const binding", () => {
+    const source = `
+      const cmd = "Run mstar nonexistent";
+      function relay(cmd: string) {
+        return refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked", recovery: \`Run mstar \${cmd}\` });
+      }
+      relay("workflow");
+    `;
+    expect(scanRecoveryText(source, "packages/engine/src/fixture.ts", grammar)).toEqual([]);
+    const nested = `
+      function factory() {
+        const cmd = "Run mstar nonexistent";
+        function relay(cmd: string) {
+          return refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked", recovery: \`Run mstar \${cmd}\` });
+        }
+        relay("workflow");
+      }
+    `;
+    expect(scanRecoveryText(nested, "packages/engine/src/fixture.ts", grammar).map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
+  });
+
   test("defers an exported const-arrow wrapper's parameter", () => {
     const source = `
       export const refuse = (verb: string) => refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked", recovery: \`Run mstar \${verb}\` });
