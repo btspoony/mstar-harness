@@ -1,6 +1,5 @@
-import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { findingsCleanupGate } from "@mstar-harness/engine/collaboration";
 import { WORKFLOW_DELIVERY_KINDS, extractFrontmatterAndBody, parseDocumentFrontmatterEntries, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
@@ -336,6 +335,17 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         }, context);
         if (binding.status !== "ok") return binding;
         let preparation: unknown;
+        // The preparation payload is part of the operation identity: an identical
+        // retry replays it, a changed payload gets a new id instead of colliding
+        // with the registration-derived one.
+        // see packages/engine/src/application/execution-coordination.ts
+        const preparationDigest = createHash("sha256").update(JSON.stringify({
+          worktreePath: input.worktreePath ?? null,
+          workingBranch: input.workingBranch ?? null,
+          acceptanceGate: input.acceptanceGate ?? null,
+          findingsCleanup: input.findingsCleanup ?? null,
+        }), "utf8").digest("hex").slice(0, 16);
+        const preparationOperation = input.operation === undefined ? `${operation}.prepare.${preparationDigest}` : `${operation}.prepare`;
         const hasPreparation = input.worktreePath !== undefined || input.workingBranch !== undefined
           || input.acceptanceGate !== undefined || input.findingsCleanup !== undefined;
         if (hasPreparation) {
@@ -347,7 +357,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
             ...(input.acceptanceGate === undefined ? {} : { acceptanceGate: input.acceptanceGate }),
             ...(input.findingsCleanup === undefined ? {} : { findingsCleanup: input.findingsCleanup }),
             ...(input.harness === undefined ? {} : { harness: input.harness }),
-            operation: `${operation}.prepare`,
+            operation: preparationOperation,
           }, context);
           if (prepared.status !== "ok") return prepared;
           preparation = withoutTokens(prepared.data);
@@ -453,9 +463,6 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         if (input.workflow !== undefined) {
           const preRoot = resolveProcessHarnessDir(context.cwd, input.harness);
           if (preRoot !== null) {
-            if (!isAbsolute(input.file) || !existsSync(input.file)) {
-              return usage(id, "--file must be an absolute path to an existing completion evidence JSON file");
-            }
             try {
               // The cleanup read is the terminal-aware one: an adopted completed
               // header keeps its retained row and plan rows outside registry

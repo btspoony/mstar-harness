@@ -439,6 +439,10 @@ describe("terminal receipts are read through the terminal-aware contract", () =>
     expect(closed.status).toBe("ok");
     const status = await executeCommand("workflow.status", { workflow: PLAN, harness: world.harness }, { ...context(false), cwd: world.base });
     expect(okData(status)).toMatchObject({ workflow: { status: "completed" }, terminal: true });
+    // A recorded terminal receipt is the authority: rotated evidence cannot make
+    // an already-recorded completion unreadable.
+    // see packages/engine/src/domains/workflow/execution-read.ts
+    rmSync(evidence);
     const replay = await executeCommand("plan.done", { workflow: PLAN, plan: PLAN, file: evidence, operation: "done-report", harness: world.harness }, { ...context(), cwd: world.base });
     expect(okData(replay).completion).toMatchObject({ delivery: { complete: true, terminal: true } });
   });
@@ -494,6 +498,24 @@ describe("the independent-review regressions", () => {
     const retry = okData(await runPlan(world, { worktreePath: worktree, workingBranch: "feature/stable", branchWork: "feature/stable" }));
     expect((retry.binding as { operationId?: unknown }).operationId).toBe((first.binding as { operationId?: unknown }).operationId);
     expect((retry.preparation as { operationId?: unknown }).operationId).toBe((first.preparation as { operationId?: unknown }).operationId);
+  });
+
+  test("a changed preparation payload gets its own operation instead of colliding", async () => {
+    const world = await fixture();
+    const first = await executeCommand("plan.run", {
+      planFile: `plans/${PLAN}.md`, plan: PLAN, branchWork: "feature/entry", branchTarget: "main",
+      findingsCleanup: "allow-residual", harness: world.harness,
+    }, { ...context(), cwd: world.base });
+    expect(first.status).toBe("ok");
+    const second = await executeCommand("plan.run", {
+      planFile: `plans/${PLAN}.md`, plan: PLAN, branchWork: "feature/entry", branchTarget: "main",
+      findingsCleanup: "zero-residual", harness: world.harness,
+    }, { ...context(), cwd: world.base });
+    const secondData = okData(second);
+    const firstData = okData(first);
+    expect(second.status).toBe("ok");
+    expect((secondData.preparation as { operationId?: unknown }).operationId)
+      .not.toBe((firstData.preparation as { operationId?: unknown }).operationId);
   });
 
   test("workflow.resume does not publish the sessionRef field it cannot consume", async () => {

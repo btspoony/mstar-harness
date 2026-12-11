@@ -10,6 +10,7 @@ import {
   type RegistrationWorkflow,
 } from "./execution-registration-request.js";
 import { isPlainObject } from "../../kernel/coordination-primitives.js";
+import { rowPlanIds } from "../../kernel/contracts.js";
 import {
   ExecutionError,
   assertActiveExecutionAuthority,
@@ -207,13 +208,13 @@ export async function commitExecutionRegistration(
       revision: tx.execution.revision,
     });
 
-    // Plan-target uniqueness is a REGISTRATION rule, not a command rule: the
+    // Plan-target uniqueness is a REGISTRATION rule for PLAN lifecycles: the
     // explicit and composed paths share this transaction, so a second ACTIVE
-    // workflow can never take a plan target another one already executes.
+    // plan workflow can never take a plan target another lifecycle executes.
+    // An iteration keeps its own row membership semantics (its rows may be the
+    // same reviewed plan documents another iteration carries).
     // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md
-    const planIds = plan.snapshot.plans
-      .map((row) => (typeof row.id === "string" ? row.id : typeof row.plan_id === "string" ? row.plan_id : undefined))
-      .filter((id): id is string => id !== undefined && id !== "");
+    const planIds = plan.request.workflow.kind === "plan" ? plan.snapshot.plans.flatMap(rowPlanIds) : [];
     const planOwner = tx.db.prepare(
       "select p.workflow_id as workflow_id, p.plan_id as plan_id from execution_plans p " +
         "join execution_registry r on r.workflow_id = p.workflow_id " +
