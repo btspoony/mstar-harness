@@ -307,6 +307,15 @@ describe("iteration.run", () => {
     expect(postAdvance).toMatchObject({ status: "ok", data: { operationId: "op-post-phase", replayed: true, phase: "phase-2-execute" } });
   });
 
+  test("surfaces a genuine registration proof error on an omitted-ID retry", async () => {
+    const fixture = await iterationFixture();
+    const ctx = context(fixture.root, "iteration-session");
+    await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
+    rmSync(join(fixture.harness, "plans", `${fixture.planA}.md`));
+    const refused = await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
+    expect(refused).toMatchObject({ status: "refused", code: "plan-path.not-a-file" });
+  });
+
   test("surfaces a registration-retry conflict instead of falling into the phase arm", async () => {
     const fixture = await iterationFixture();
     const ctx = context(fixture.root, "iteration-session");
@@ -499,6 +508,16 @@ describe("worktree.register", () => {
       workflow: "wf-worktree", path: worktree, delivery: true, reason: "changed justification", operation: "op-delivery", harness,
     }, ctx);
     expect(changedReason).toMatchObject({ status: "refused", code: "execution.operation-conflict" });
+    const retained = await executeCommand("workflow.delivery-worktree", {
+      workflow: "wf-worktree", path: worktree, reason: "delivery checkout under test", harness,
+    }, ctx);
+    expect(retained).toMatchObject({ status: "ok" });
+    if (retained.status !== "ok" || registered.status !== "ok") throw new Error("unreachable");
+    expect((retained.data as { operationId: string }).operationId).toBe((registered.data as { operationId: string }).operationId);
+    const shared = await executeCommand("worktree.register", {
+      workflow: "wf-worktree", path: worktree, delivery: true, reason: "delivery checkout under test", harness,
+    }, ctx);
+    expect(shared).toMatchObject({ status: "ok", data: { replayed: true } });
   });
 
   test("refuses a relationship-marked CLI leaf before session.run can spawn", async () => {

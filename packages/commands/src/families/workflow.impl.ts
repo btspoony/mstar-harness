@@ -745,7 +745,7 @@ async function executeTransitionBody(transition: (typeof transitions)[number], i
                   state: checkoutState(input.status ?? "active"),
                   reason: checkoutReason(input.reason),
                 }
-                : { kind: "delivery-worktree", path: absolute(input.path, "path") };
+                : { kind: "delivery-worktree", path: absolute(input.path, "path"), ...(input.reason === undefined ? {} : { reason: checkoutReason(input.reason) }) };
         const identity = withLeafSeat((acquired ?? { source: context.host === undefined ? "local" : "host", sessionId: context.sessionId, workflowId, role: "coordinator" }), context);
         setArtifactStore(createFsStore(root));
         const operationId = input.operation ?? (transition.name === "checkout" || transition.name === "delivery-worktree"
@@ -757,7 +757,7 @@ async function executeTransitionBody(transition: (typeof transitions)[number], i
               ...(input.purpose === undefined ? {} : { purpose: input.purpose }),
               state: input.status ?? "active",
               ...(input.reason === undefined ? {} : { reason: input.reason }),
-            } : {}),
+            } : (input.reason === undefined ? {} : { reason: input.reason })),
           })
           : randomUUID());
         const applied = await mutateExecutionWorkflow(executionContextFor({ harnessDir: root }, identity), {
@@ -1415,9 +1415,12 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
       registrationReplay = replayed;
     } catch (error) {
       const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : undefined;
-      // see packages/engine/src/domains/workflow/execution-registration.ts — an explicit retry's failure is its own; an omitted id may simply be a new
-      // phase intent (or another caller), so it continues into the phase arm.
-      if (input.operation !== undefined && code !== "execution.not-empty") {
+      // see packages/engine/src/domains/workflow/execution-registration.ts — an explicit retry's failure is its own. An omitted id continues only for
+      // a new operation (not-empty) or another caller's registration conflict; any genuine proof error is surfaced.
+      const sessionId = context.sessionId;
+      const seatsElsewhere = input.operation === undefined && code === "execution.operation-conflict" && (sessionId === undefined || sessionId.trim() === "" ||
+        !(await holdsLiveCoordinatorSession({ harnessDir: root }, iteration, sessionId)));
+      if (code !== "execution.not-empty" && !seatsElsewhere) {
         return await engineRefusal(id, error, { context, harness: input.harness }, iteration);
       }
     }
