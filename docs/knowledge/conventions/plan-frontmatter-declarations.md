@@ -1,6 +1,7 @@
 ---
 module: plan documents and their consumers (engine, lint, commands)
 date: 2026-11-26
+last_updated: 2026-12-12
 problem_type: convention
 category: conventions
 severity: medium
@@ -29,7 +30,10 @@ A plan's machine-read fields used to be body labels (`**plan_id:**`, `**Main wor
 
 5. **Migrate fixtures through one per-package renderer.** Twenty-odd copies of the same seven-field string drift the first time a field is added. Put the renderer in the package's test-support location, import it from every migrated test, and keep a local literal only for a deliberately malformed input or an exact diagnostic line.
 
-6. **The registration comparison is the resolver's job.** `workflow.register` compares `--plan-id` with the front matter `plan_id`; the help text should name that comparison and the H1 title comparison it also performs, so an author is not refused by a rule the contract never stated.
+6. **The registration comparison is the resolver's job.** `plan.run` compares the selected plan id with the front matter `plan_id`; the help text names that comparison and the H1 title comparison it also performs, so an author is not refused by a rule the contract never stated.
+7. **Goal Contract declarations are text.** `goal_contract_revision` and `goal_contract_confirmed_revision` are nonblank strings compared verbatim; numeric-looking, boolean-like or whitespace-bearing ids must be quoted so the reader decodes the same text. The stale-recovery suggestion uses the reader's scalar-quoting helper and round-trips through the real parser.
+8. **The contract is one visible section with six parts.** `## Goal Contract` carries Goal, Target users, Expected behavior change, Non-goals, Success signals and Assumptions exactly once. Fenced and commented copies do not count; optional Markdown closing markers do not change heading identity. The first five parts require owner confirmation and revision renewal when changed; Assumptions carries author inferences and may change without renewed confirmation.
+9. **Registration replay retains its original intent.** A new registration stores the canonical request beside its receipt. A retry after document deletion compares the caller, workflow kind, selected compass spelling, anchors, policy and row facts through that retained intent, not mutable live workflow anchors or rows. A bare compass selector still selects its own iteration id; only an explicit path may use the receipt-bound workflow. Missing rows use retained facts, while every readable sibling remains part of the comparison.
 
 ## Consequences
 
