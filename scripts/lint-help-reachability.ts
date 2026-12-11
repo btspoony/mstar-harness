@@ -321,10 +321,6 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
     }
     return entries;
   };
-  const hasShadowedSpan = (node: ts.Expression, bindings: Map<string, ts.Expression>): boolean =>
-    ts.isTemplateExpression(node)
-    && node.templateSpans.some((span) => ts.isIdentifier(span.expression) && !bindings.has(span.expression.text)
-      && hasParameterShadow(span.expression, span.expression.text) && hasOuterBinding(span.expression, span.expression.text));
   const inspectEnvelope = (node: ts.Node, input: ts.Expression | undefined, bindings = new Map<string, ts.Expression>()): void => {
     if (!input) return;
     const alternatives = objectAlternatives(resolveBound(input, bindings));
@@ -339,7 +335,6 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
             if (failure !== undefined && !failures.includes(failure)) failures.push(failure);
           }
         } else if (hasUnresolvedTemplate(recovery, scopeByNode.get(recovery), new Set(), bindings)
-          || hasShadowedSpan(recovery, bindings)
           || ((ts.isIdentifier(recovery) && bindings.has(recovery.text))
             && (() => { const actual = bindings.get(recovery.text); return actual !== undefined && ts.isIdentifier(actual) && isMutableLocal(actual); })())
           || (ts.isIdentifier(recovery) && !bindings.has(recovery.text)
@@ -371,7 +366,10 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
   };
   const wrapperCallCounts = new Map<string, number>();
   const countWrapperCalls = (node: ts.Node): void => {
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) wrapperCallCounts.set(node.expression.text, (wrapperCallCounts.get(node.expression.text) ?? 0) + 1);
+    if (ts.isCallExpression(node)) {
+      const name = node.expression.getText(source).split(".").at(-1);
+      if (name !== undefined) wrapperCallCounts.set(name, (wrapperCallCounts.get(name) ?? 0) + 1);
+    }
     ts.forEachChild(node, countWrapperCalls);
   };
   countWrapperCalls(source);
@@ -395,7 +393,14 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
         }
       } else if (callee === "refusalEnvelope") {
         const hostEntry = [...wrappers.entries()].find(([, wrapper]) => wrapper.inner === node);
-        const checkedAtCallSites = hostEntry !== undefined && (wrapperCallCounts.get(hostEntry[0]) ?? 0) > 0;
+        const hostFunction = hostEntry === undefined ? undefined : (() => {
+          for (let current: ts.Node | undefined = hostEntry[1].inner.parent; current; current = current.parent) {
+            if (ts.isFunctionDeclaration(current)) return current;
+          }
+          return undefined;
+        })();
+        const exported = hostFunction?.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword) ?? false;
+        const checkedAtCallSites = hostEntry !== undefined && (exported || (wrapperCallCounts.get(hostEntry[0]) ?? 0) > 0);
         if (!checkedAtCallSites) inspectEnvelope(node, node.arguments[0]);
       }
     }
