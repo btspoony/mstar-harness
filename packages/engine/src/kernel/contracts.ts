@@ -345,6 +345,8 @@ export type WorkflowExecutionPolicy = {
   plan_parallelism?: unknown;
   worktree_mode?: unknown;
   push_policy?: unknown;
+  /** see skills/mstar-roles/references/project-manager/pr-delivery.md — the iteration's authored merge authorization policy. */
+  pr_merge_policy?: unknown;
 };
 
 /** The branch anchors of one lifecycle (`type: plan` and `type: iteration`). */
@@ -2780,7 +2782,7 @@ export type WorkflowExecutionOperation =
   | { kind: "phase"; phase: NonNullable<WorkflowSnapshot["phase"]>; compassPath: string }
   | { kind: "lifecycle"; status: WorkflowSnapshot["status"]; reason: string }
   | { kind: "execution-policy"; policy: NonNullable<WorkflowSnapshot["execution_policy"]> }
-  | { kind: "delivery-worktree"; path: string }
+  | { kind: "delivery-worktree"; path: string; reason?: string }
   | { kind: "delivery"; delivery: NonNullable<WorkflowSnapshot["delivery"]> }
   | { kind: "delivery-anchors"; branch: { base?: string; work?: string; target?: string }; reason: string }
   | {

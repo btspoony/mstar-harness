@@ -145,6 +145,15 @@ describe("MCP leaf seat", () => {
     expect(seat).toBeGreaterThan(0);
   });
 
+  test("the object-first entries keep their declared leaf reachability", () => {
+    for (const id of ["iteration.run", "worktree.register", "session.run"]) {
+      expect({ id, seat: isCoordinatorSeatCommand(id) }).toEqual({ id, seat: true });
+    }
+    for (const id of ["iteration.status", "iteration.next", "iteration.push-check"]) {
+      expect({ id, seat: isCoordinatorSeatCommand(id) }).toEqual({ id, seat: false });
+    }
+  });
+
   test("an allowed command runs end-to-end on the leaf connection", async () => {
     const fixture = harnessFixture();
     try {
