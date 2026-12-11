@@ -53,6 +53,8 @@ type RunRecord = Readonly<{
   prepared: PreparedMaterials | null;
   base: string;
   head: string;
+  /** see packages/commands/src/families/review.impl.ts (pinRange) — the basis the saved changeset compared; a legacy record stores null. */
+  mergeBase?: string | null;
 }>;
 
 type RunTarget =
@@ -286,13 +288,25 @@ async function rangeUsable(context: InvocationContext, cwd: string, base: string
   return result.exitCode === 0 && result.signal === null && result.stdout.trim() !== "";
 }
 
+/** see packages/commands/src/families/review.impl.ts (pinRange) — the comparison basis a record must carry to be pinnable. */
+async function mergeBaseOf(context: InvocationContext, cwd: string, base: string, head: string): Promise<string | null> {
+  const result = await context.effects.spawn({
+    argv: ["git", "merge-base", base, head], cwd,
+    env: Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)),
+    signal: context.signal,
+  });
+  return result.exitCode === 0 && result.signal === null ? result.stdout.trim() || null : null;
+}
+
 /**
  * see packages/commands/src/families/process.ts (setupReviewWorktree) — a record
  * written before ranges were pinned names symbolic refs. The saved material is the
  * authority: the prepared worktree's own HEAD and the merge base its diff snapshot
  * used, or the resolved endpoints of a caller-supplied changeset.
  */
-async function pinRange(context: InvocationContext, record: RunRecord): Promise<RunRecord> {
+async function pinRange(context: InvocationContext, record: RunRecord, options: { suppliedDiffFile: string | null }): Promise<RunRecord> {
+  // see packages/commands/src/families/review.impl.ts (mergeBaseOf) — both ends are
+  // already resolved commits, so the saved comparison cannot move.
   if (COMMIT_SHA.test(record.base) && COMMIT_SHA.test(record.head)) return record;
   const fail = (reason: string): never => {
     throw new RecordRefusal("review.run.record-invalid", `the review run record names a comparison that cannot be pinned: ${reason}`, path.join(record.runDir, "run.json"));
@@ -300,18 +314,18 @@ async function pinRange(context: InvocationContext, record: RunRecord): Promise<
   if (record.prepared !== null) {
     const inWorktree: InvocationContext = { ...context, cwd: record.prepared.worktreePath };
     const head = await gitHeadSha(inWorktree, "HEAD");
-    const base = record.prepared.mergeBase !== null && COMMIT_SHA.test(record.prepared.mergeBase)
-      ? record.prepared.mergeBase
-      : record.prepared.base === null ? undefined : await gitHeadSha(inWorktree, record.prepared.base);
+    const mergeBase = record.prepared.mergeBase !== null && COMMIT_SHA.test(record.prepared.mergeBase) ? record.prepared.mergeBase : null;
+    const base = mergeBase ?? (record.prepared.base === null ? undefined : await gitHeadSha(inWorktree, record.prepared.base));
     if (head === undefined || base === undefined) fail(`${record.base}...${record.head} no longer resolves in its prepared worktree`);
-    return { ...record, base: base!, head: head! };
+    return { ...record, base: base!, head: head!, mergeBase };
   }
   const base = await gitHeadSha(context, record.base);
   const head = await gitHeadSha(context, record.head);
   if (base === undefined || head === undefined) fail(`${record.base}...${record.head} no longer resolves in this checkout`);
-  // see skills/mstar-audit/references/pr-review.md — the saved changeset compared
-  // base..head, so a pin is lawful only while the resolved base is still exactly the
-  // merge base: any advance of either side (absorbed head included) moved it.
+  // see skills/mstar-audit/references/pr-review.md — the saved changeset compared a
+  // fixed merge base. Identity, not ancestry, is what a pin may rely on: a base that
+  // fast-forwards to a commit still under head keeps the old two-dot diff clean while
+  // silently narrowing the comparison.
   const basis = await context.effects.spawn({
     argv: ["git", "merge-base", base!, head!], cwd: context.cwd,
     env: Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)),
@@ -319,16 +333,19 @@ async function pinRange(context: InvocationContext, record: RunRecord): Promise<
   });
   if (basis.exitCode !== 0 || basis.signal !== null) fail(`${record.base}...${record.head} has no common ancestor in this checkout`);
   const mergeBase = basis.stdout.trim();
-  const ancestry = await context.effects.spawn({
-    argv: ["git", "merge-base", "--is-ancestor", head!, base!], cwd: context.cwd,
-    env: Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)),
-    signal: context.signal,
-  });
-  if (ancestry.exitCode === 0 || mergeBase !== base) {
-    throw new ComparisonRefusal("review.run.comparison-moved", `the recorded base ${record.base} no longer equals the comparison basis ${mergeBase}: the range has moved since this changeset was saved`,
-      { target: record.target, base: record.base, head: record.head, resolvedBase: base, resolvedHead: head, mergeBase });
+  const recordedBasis = record.mergeBase ?? null;
+  // see skills/mstar-audit/references/pr-review.md — a diff run's comparison IS its
+  // saved changeset. Supplying that same file re-adopts it, so the run continues on
+  // the basis it saved (the recorded merge base when one is known). Supplying a
+  // different file would replace the comparison in place, which is a different
+  // review: it is refused, and the caller either reuses this run or records a new one.
+  const sameChangeset = options.suppliedDiffFile === null
+    || (record.diffFile !== null && path.resolve(options.suppliedDiffFile) === path.resolve(record.diffFile));
+  if (!sameChangeset) {
+    throw new ComparisonRefusal("review.run.comparison-moved", `the supplied changeset ${options.suppliedDiffFile ?? "(none)"} would replace the saved ${record.diffFile ?? "(none)"}: this run's comparison is fixed`,
+      { target: record.target, base: record.base, head: record.head, resolvedBase: base, resolvedHead: head, mergeBase, recordedMergeBase: recordedBasis, reviewsDir: record.reviewsDir, date: record.date, diffFile: record.diffFile, suppliedDiffFile: options.suppliedDiffFile });
   }
-  return { ...record, base: base!, head: head! };
+  return { ...record, base: recordedBasis ?? base!, head: head!, mergeBase };
 }
 
 /**
@@ -375,7 +392,9 @@ function materialRefusal(command: ReviewCommand, code: string, message: string, 
     ? diffTarget
       ? "Correct the review root's write permission, then rerun mstar review run --target <recorded-target> --reviews-dir <recorded-reviews-dir> --date <recorded-date> --diff-file <existing-diff-path>."
       : "Correct the review root's write permission, then rerun mstar review run --target <recorded-target> --reviews-dir <recorded-reviews-dir> --date <recorded-date>."
-    : "Remove any retained worktree or branch the message names, then rerun mstar review run --target <recorded-target>.";
+    : code === "review.run.material-moved"
+      ? "Rerun this run after restoring its recorded material: mstar review run --target <recorded-target> --reviews-dir <recorded-reviews-dir> --date <recorded-date>. Or review today's material as a new run: mstar review run --target <recorded-target> --reviews-dir <recorded-reviews-dir> --date <new-date>."
+      : "Remove any retained worktree or branch the message names, then rerun mstar review run --target <recorded-target>.";
   return refusalEnvelope({
     command: command.id, status: "refused", code, exitCode: 1,
     message: retained.length === 0 ? message : `${message} Retained: ${retained.join("; ")}.`,
@@ -389,16 +408,7 @@ class ComparisonRefusal extends Error {
   constructor(readonly code: string, message: string, readonly details: Record<string, unknown>) { super(message); }
 }
 
-/** see packages/commands/src/families/review.impl.ts (ComparisonRefusal) — the two lawful answers to a moved comparison, one literal per code. */
-function comparisonRefusal(command: ReviewCommand, error: ComparisonRefusal): CommandEnvelope<never> {
-  return refusalEnvelope({
-    command: command.id, status: "refused", code: error.code, exitCode: 1,
-    message: error.message, details: error.details,
-    recovery: error.code === "review.run.comparison-moved"
-      ? "Reuse the recorded changeset: mstar review run --target <recorded-target> --diff-file <existing-diff-path>. Or record the moved comparison as a new run: mstar review run --target <recorded-target> --date <new-date> --diff-file <existing-diff-path>."
-      : "Record the moved comparison as a new run: mstar review run --target <recorded-target> --date <new-date>. Or restore the recorded worktree at the recorded head, then rerun the same target.",
-  });
-}
+
 
 /**
  * see packages/commands/src/families/process.ts (setupReviewWorktree) — a record
@@ -501,7 +511,8 @@ async function executeRun(raw: unknown, context: InvocationContext, command: Rev
       // see skills/mstar-audit/references/pr-review.md — a record that stores
       // symbolic refs is pinned to its saved snapshot once; the continuation then
       // classifies the same comparison on every later run.
-      const pinned = await pinRange(context, existing);
+      const suppliedDiffFile = input.diffFile === undefined ? null : resolveCliPath(input.diffFile, context.cwd);
+      const pinned = await pinRange(context, existing, { suppliedDiffFile });
       if (pinned.base !== existing.base || pinned.head !== existing.head) {
         try { writeRecord(recordPath, pinned); } catch (error) { return recordWriteRefusal(command, recordPath, pinned, error); }
       }
@@ -545,11 +556,11 @@ async function executeRun(raw: unknown, context: InvocationContext, command: Rev
         }
         // see skills/mstar-audit/references/pr-review.md — a moving remote tip must
         // never repurpose the run: the recorded head is the comparison it owns.
-        if (range.head !== pinned.head) {
+        if (range.head !== pinned.head || range.base !== pinned.base) {
           const retained = await unwindPrepared(context, prepared);
           return materialRefusal(command, "review.run.material-moved",
-            `the recreated review material names head ${range.head}, not the recorded ${pinned.head}`,
-            { runDir, record: recordPath, recordedHead: pinned.head, recreatedHead: range.head }, retained);
+            `the recreated review material compares ${range.base}...${range.head}, not the recorded ${pinned.base}...${pinned.head}`,
+            { runDir, record: recordPath, recordedBase: pinned.base, recordedHead: pinned.head, recreatedBase: range.base, recreatedHead: range.head }, retained);
         }
         const refreshed: RunRecord = { ...pinned, prepared, ...range };
         let usable: boolean;
@@ -567,14 +578,14 @@ async function executeRun(raw: unknown, context: InvocationContext, command: Rev
         }
         return ok(command, refreshed, recordPath);
       }
-      if (pinned.diffFile !== null && existsSync(pinned.diffFile)) return ok(command, pinned, recordPath);
-      const replacement = input.diffFile === undefined ? undefined : resolveCliPath(input.diffFile, context.cwd);
-      if (replacement !== undefined && existsSync(replacement)) {
-        ensureRunStorage(reviewsDir, runDir);
-        const refreshed: RunRecord = { ...pinned, diffFile: replacement };
-        try { writeRecord(recordPath, refreshed); } catch (error) { return recordWriteRefusal(command, recordPath, refreshed, error); }
-        return ok(command, refreshed, recordPath);
+      // see packages/commands/src/families/review.impl.ts (pinRange) — the saved
+      // changeset is this run's comparison, so another file is a different review and
+      // never replaces it, whether or not the saved file is still on disk.
+      if (pinned.diffFile !== null && suppliedDiffFile !== null && path.resolve(suppliedDiffFile) !== path.resolve(pinned.diffFile)) {
+        throw new ComparisonRefusal("review.run.comparison-moved", `the supplied changeset ${suppliedDiffFile} would replace the saved ${pinned.diffFile}: this run's comparison is fixed`,
+          { target: pinned.target, base: pinned.base, head: pinned.head, reviewsDir: pinned.reviewsDir, date: pinned.date, diffFile: pinned.diffFile, suppliedDiffFile });
       }
+      if (pinned.diffFile !== null && existsSync(pinned.diffFile)) return ok(command, pinned, recordPath);
       return refusalEnvelope({
         command: command.id, status: "refused", code: "review.run.diff-file-missing", exitCode: 1,
         message: `the recorded diff file for ${existing.target} no longer exists`,
@@ -615,12 +626,12 @@ async function executeRun(raw: unknown, context: InvocationContext, command: Rev
     // see packages/commands/src/families/review.impl.ts (unwindPrepared) — once
     // material exists, every later failure owns it: the refusal either removed it or
     // names exactly what remains.
-    let facts: Pick<RunRecord, "base" | "head">;
+    let facts: Pick<RunRecord, "base" | "head"> & { mergeBase: string | null };
     if (target.kind === "diff") {
-      facts = diffFacts(baseSha!, headSha!);
+      facts = { ...diffFacts(baseSha!, headSha!), mergeBase: await mergeBaseOf(context, context.cwd, baseSha!, headSha!) };
     } else {
-      let range: Pick<RunRecord, "base" | "head"> | undefined;
-      try { range = await preparedRange(context, prepared!); } catch (error) {
+      let range: (Pick<RunRecord, "base" | "head"> & { mergeBase: string | null }) | undefined;
+      try { range = await preparedRange(context, prepared!).then(async (found) => found === undefined ? undefined : { ...found, mergeBase: await mergeBaseOf(context, prepared!.worktreePath, found.base, found.head) }); } catch (error) {
         const retained = await unwindPrepared(context, prepared!);
         return materialRefusal(command, "review.run.preparation-failed", `the review worktree preparation failed: ${error instanceof Error ? error.message : String(error)}`, { runDir, record: recordPath }, retained);
       }
@@ -677,7 +688,16 @@ async function executeRun(raw: unknown, context: InvocationContext, command: Rev
         recovery: "Choose a writable --reviews-dir (an existing directory, not a file), then rerun mstar review run --target <recorded-target>.",
       });
     }
-    if (error instanceof ComparisonRefusal) return comparisonRefusal(command, error);
+    // see packages/commands/src/families/review.impl.ts (pinRange) — only a record
+    // that carries a saved diff changeset reaches this refusal, so both answers name
+    // the flags that changeset needs to be accepted again.
+    if (error instanceof ComparisonRefusal) {
+      return refusalEnvelope({
+        command: command.id, status: "refused", code: error.code, exitCode: 1,
+        message: error.message, details: error.details,
+        recovery: "Reuse the saved changeset: mstar review run --target <recorded-target> --reviews-dir <recorded-reviews-dir> --date <recorded-date> --diff-file <existing-diff-path>. Or submit today's refs: mstar review run --target <recorded-target> --reviews-dir <recorded-reviews-dir> --date <new-date> --diff-file <existing-diff-path>.",
+      });
+    }
     if (error instanceof ComposedRefusal) return composed(error.envelope, command);
     throw error;
   }

@@ -274,7 +274,7 @@ function familyDescription(
   // see packages/cli/src/mcp/register.ts (cliOnlyFoldMember) — a CLI-only action
   // has no fields here: it refuses with the command's own verbatim CLI spelling,
   // which is the only route that runs it.
-  if (cliOnlyActions.length > 0) lines.push(`CLI only, refused here: ${cliOnlyActions.join(", ")}; each refusal names that command's shell route.`);
+  if (cliOnlyActions.length > 0) lines.push(`CLI only, refused here: ${cliOnlyActions.join(", ")}; each names its shell route.`);
   // A field the family cannot publish without contradicting one of its actions
   // is named here instead: the caller still learns it exists, and the per-action
   // contract stays the `mstar_schema` call the next line points at.

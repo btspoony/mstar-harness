@@ -344,7 +344,7 @@ async function resolvePublicationState(input: {
       command: command.id, status: "refused", code: `${command.id}.replay-unverified`, exitCode: 1,
       message,
       details: { pr: plan.pr, commitId: plan.commitId, receipt: receipt.path, ...detail },
-      recovery: "Inspect the pull request's reviews for this head, then rerun mstar pr-review post --pr <number> --body-file <review-file> --provider <id> --findings <file.json> --replay present, or mstar pr-review post --pr <number> --body-file <review-file> --provider <id> --findings <file.json> --replay absent. Keep the original provider and findings values, and omit --findings when the publication has none.",
+      recovery: "Inspect the pull request's reviews for this head, then rerun with that commit and the same answer: mstar pr-review post --pr <number> --body-file <review-file> --provider <id> --findings <file.json> --replay-head <sha> --replay present, or mstar pr-review post --pr <number> --body-file <review-file> --provider <id> --findings <file.json> --replay-head <sha> --replay absent. Keep the original provider and findings values, and omit --findings when the publication has none.",
     }), command, { provider: input.provider, findings: input.findings, bodyFile: input.bodyFile }),
   });
   // see packages/commands/src/families/pr-review.impl.ts (execute) — the operator's
@@ -607,7 +607,7 @@ async function execute(verb: Verb, input: Input, context: InvocationContext, com
           command: id, status: "refused", code: `${id}.replay-head-mismatch`, exitCode: 1,
           message: `--replay applies to head ${input.replayHead ?? "(none given)"}, but this PR now resolves head ${plan.commitId}`,
           details: { pr: plan.pr, inspHead: input.replayHead ?? null, currentHead: plan.commitId },
-          recovery: "Inspect the reviews of the current head, then rerun with its commit. Run mstar pr-review post --pr <number> --body-file <review.md> --replay-head <sha>.",
+          recovery: "Inspect the reviews of the current head, then rerun with its commit, the same answer and the original provider and findings: mstar pr-review post --pr <number> --body-file <review.md> --provider <id> --findings <file.json> --replay-head <sha> --replay <present|absent>.",
         }), command, { provider: providerId, findings: input.findings, bodyFile: input.bodyFile });
       }
       const [owner = "", repo = ""] = plan.ownerRepo.split("/", 2);

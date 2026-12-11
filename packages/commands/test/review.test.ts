@@ -259,7 +259,7 @@ describe("review command family", () => {
     expect(existsSync(reviewsDir)).toBe(false);
   });
 
-  test("a diff run records the caller's changeset, refuses a missing one and accepts a replacement", async () => {
+  test("a diff run records the caller's changeset, refuses a missing one and never swaps in another", async () => {
     const { repo, ctx } = setupRepo();
     const reviewsDir = path.join(repo, ".review-runs");
     const diff = git(["diff", "main...feature/topic"], repo);
@@ -284,9 +284,13 @@ describe("review command family", () => {
 
     const replacement = path.join(repo, "changes-2.diff");
     writeFileSync(replacement, diff);
-    const updated = await definition("review.run").execute({ target: "diff:main..feature/topic", reviewsDir, diffFile: replacement }, ctx);
-    expect(dataOf(updated)).toMatchObject({ diffFile: replacement });
-    expect(recordOf(reviewsDir)).toMatchObject({ diffFile: replacement });
+    // see packages/commands/src/families/review.impl.ts (pinRange) — the saved
+    // changeset is this run's comparison, so another file is a different review.
+    const swapped = await definition("review.run").execute({ target: "diff:main..feature/topic", reviewsDir, diffFile: replacement }, ctx);
+    expect(swapped).toMatchObject({ status: "refused", code: "review.run.comparison-moved", exitCode: 1 });
+    expect(recordOf(reviewsDir)).toMatchObject({ diffFile });
+    const fresh = await definition("review.run").execute({ target: "diff:main..feature/topic", reviewsDir, date: "2026-06-01", diffFile: replacement }, ctx);
+    expect(fresh.status, JSON.stringify(fresh)).toBe("ok");
   });
 
   test("a diff target without a diff file is refused and writes no record", async () => {
@@ -442,7 +446,7 @@ describe("review command family", () => {
     expect(recovery).toContain("For a diff target");
   });
 
-  test("a moved comparison is refused instead of silently pinned to newer material", async () => {
+  test("a different changeset is refused instead of replacing the saved comparison", async () => {
     const { repo, ctx } = setupRepo();
     const reviewsDir = path.join(repo, ".review-runs");
     const diffFile = path.join(repo, "changes.diff");
@@ -451,22 +455,23 @@ describe("review command family", () => {
     expect(first.status, JSON.stringify(first)).toBe("ok");
     const recordPath = runRecordPath(reviewsDir);
     const created = JSON.parse(readFileSync(recordPath, "utf8")) as Record<string, unknown>;
-    // see packages/commands/src/families/review.impl.ts (pinRange) — a legacy record
-    // names symbolic refs; once main absorbs the topic the saved changeset cannot be
-    // reconstructed from today's refs.
-    writeFileSync(recordPath, JSON.stringify({ ...created, base: "main", head: "feature/topic" }));
-    git(["reset", "--hard", "-q", "feature/topic"], repo);
-    const result = await definition("review.run").execute({ target: "diff:main..feature/topic", reviewsDir, date: "2026-01-05", diffFile }, ctx);
+    const other = path.join(repo, "other.diff");
+    writeFileSync(other, "diff --git a/y b/y\n");
+    const result = await definition("review.run").execute({ target: "diff:main..feature/topic", reviewsDir, date: "2026-01-05", diffFile: other }, ctx);
     expect(result).toMatchObject({ status: "refused", code: "review.run.comparison-moved", exitCode: 1 });
     const recovery = String(result.details?.recovery);
-    expect(recovery).toContain("mstar review run --target <recorded-target> --diff-file <existing-diff-path>");
-    expect(recovery).toContain("mstar review run --target <recorded-target> --date <new-date>");
+    // see packages/commands/src/families/review.impl.ts (pinRange) — both answers name
+    // the recorded root/date, and both pass admission on their own.
+    expect(recovery).toContain("mstar review run --target <recorded-target> --reviews-dir <recorded-reviews-dir> --date <recorded-date> --diff-file <existing-diff-path>");
+    expect(recovery).toContain("mstar review run --target <recorded-target> --reviews-dir <recorded-reviews-dir> --date <new-date> --diff-file <existing-diff-path>");
     const after = JSON.parse(readFileSync(recordPath, "utf8")) as Record<string, unknown>;
-    expect(after.base).toBe("main");
-    expect(after.head).toBe("feature/topic");
+    expect(after.diffFile).toBe(diffFile);
+    // see packages/commands/src/families/review.impl.ts (pinRange) — the same-run answer works: the saved changeset still resolves this run.
+    const reuse = await definition("review.run").execute({ target: "diff:main..feature/topic", reviewsDir, date: "2026-01-05", diffFile }, ctx);
+    expect(reuse.status, JSON.stringify(reuse)).toBe("ok");
   });
 
-  test("a partially advanced base is refused, not pinned to a narrower range", async () => {
+  test("a same-run reuse pins the recorded basis, not the advanced ref", async () => {
     const { repo, ctx } = setupRepo();
     const reviewsDir = path.join(repo, ".review-runs");
     const diffFile = path.join(repo, "changes.diff");
@@ -475,24 +480,20 @@ describe("review command family", () => {
     expect(first.status, JSON.stringify(first)).toBe("ok");
     const recordPath = runRecordPath(reviewsDir);
     const created = JSON.parse(readFileSync(recordPath, "utf8")) as Record<string, unknown>;
+    const basis = created.mergeBase;
+    expect(typeof basis).toBe("string");
     writeFileSync(recordPath, JSON.stringify({ ...created, base: "main", head: "feature/topic" }));
     // see packages/commands/src/families/review.impl.ts (pinRange) — main advances by
-    // its own commit, so the merge base is no longer main: the saved changeset
-    // compared a different range, and pinning today's base would silently narrow it.
+    // its own commits; the run's saved basis still identifies its comparison.
     git(["checkout", "-q", "main"], repo);
     writeFileSync(path.join(repo, "unrelated.txt"), "later main work\n");
     git(["add", "unrelated.txt"], repo);
     git(["commit", "-q", "-m", "advance main"], repo);
-    const result = await definition("review.run").execute({ target: "diff:main..feature/topic", reviewsDir, date: "2026-01-05", diffFile }, ctx);
-    expect(result).toMatchObject({ status: "refused", code: "review.run.comparison-moved", exitCode: 1 });
-    expect(result.details?.mergeBase).not.toBe(result.details?.resolvedBase);
-    const recovery = String(result.details?.recovery);
-    // see packages/commands/src/families/review.impl.ts (comparisonRefusal) — both
-    // diff answers must pass admission on their own, so both carry --diff-file.
-    expect(recovery).toContain("mstar review run --target <recorded-target> --diff-file <existing-diff-path>");
-    expect(recovery).toContain("mstar review run --target <recorded-target> --date <new-date> --diff-file <existing-diff-path>");
+    const reuse = await definition("review.run").execute({ target: "diff:main..feature/topic", reviewsDir, date: "2026-01-05", diffFile }, ctx);
+    expect(reuse.status, JSON.stringify(reuse)).toBe("ok");
     const after = JSON.parse(readFileSync(recordPath, "utf8")) as Record<string, unknown>;
-    expect(after.base).toBe("main");
+    expect(after.base).toBe(basis);
+    expect(after.mergeBase).toBe(basis);
   });
 
   test("a refusal after preparation names the material it could not remove", async () => {
@@ -842,7 +843,7 @@ describe("review command family", () => {
     expect(recovery).toContain("mstar pr review post");
     expect(recovery).toContain("--provider <id>");
     expect(recovery).toContain("--findings <file.json>");
-    expect(recovery).toContain("mstar pr review post --pr <number> --body-file <review-file> --provider <id> --findings <file.json> --replay absent");
+    expect(recovery).toContain("--replay-head <sha> --replay absent");
   });
 
   test("a replay bound to another head cannot complete this head's receipt", async () => {
@@ -863,6 +864,11 @@ describe("review command family", () => {
     }, ctx);
     expect(refuse).toMatchObject({ status: "refused", code: "pr.review.post.replay-head-mismatch", exitCode: 1 });
     expect(refuse.details?.currentHead).toBe("abcdef0123456");
+    const mismatchRecovery = String(refuse.details?.recovery);
+    // see packages/commands/src/families/pr-review.impl.ts (execute) — the mismatch
+    // answer is one complete runnable command carrying the inspected head, the
+    // original provider/findings and the same --replay answer.
+    expect(mismatchRecovery).toContain("mstar pr review post --pr <number> --body-file <review.md> --provider <id> --findings <file.json> --replay-head <sha> --replay <present|absent>");
     expect(posted).toBe(0);
     // see packages/commands/src/families/pr-review.impl.ts (execute) — the same answer
     // bound to the resolved head completes the receipt without a second publication.
