@@ -9,7 +9,12 @@ applies_when:
   - "a plan document declares plan_id, execution, branches, delivery kind or status"
   - "migrating plan fixtures or a template from body labels to front matter"
   - "a consumer compares a plan declaration with a CLI argument or a Git ref"
-tags: [frontmatter, plan, registration, residency, fixtures]
+tags:
+  - frontmatter
+  - plan
+  - registration
+  - residency
+  - fixtures
 ---
 
 # Plan declarations live only in front matter
