@@ -105,7 +105,7 @@ describe("shared host-health helpers", () => {
     execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root });
     writeText(root, ".mstarc", "[config]\nreview_dir=process/reviews\n");
     mkdirSync(path.join(root, ".mstar"), { recursive: true });
-    const definition = getLocalCommandDefinitions().find(({ id }) => id === "path.resolve");
+    const definition = getLocalCommandDefinitions().find(({ id }) => id === "harness.paths");
     expect(definition).toBeDefined();
     if (!definition) return;
     // No control root, so the start directory is an explicit input: the
@@ -166,7 +166,7 @@ describe("shared host-health helpers", () => {
     // repository's worktrees.
     mkdirSync(path.join(linked, ".agents", "plugins"), { recursive: true });
     const controlHarness = path.join(main, ".mstar");
-    const definition = getLocalCommandDefinitions().find(({ id }) => id === "path.resolve");
+    const definition = getLocalCommandDefinitions().find(({ id }) => id === "harness.paths");
     expect(definition).toBeDefined();
     if (!definition) return;
     const context = {
@@ -247,7 +247,7 @@ describe("shared host-health helpers", () => {
     mkdirSync(path.join(main, ".mstar"), { recursive: true });
     writeText(main, ".mstarc", "[collaboration]\nmode=local\n");
     git("worktree", "add", "--quiet", "-b", "linked-fixture", linked);
-    const definition = getLocalCommandDefinitions().find(({ id }) => id === "path.resolve");
+    const definition = getLocalCommandDefinitions().find(({ id }) => id === "harness.paths");
     expect(definition).toBeDefined();
     if (!definition) return;
     const context = {
@@ -304,7 +304,7 @@ describe("shared host-health helpers", () => {
     git("commit", "--quiet", "-m", "fixture");
     mkdirSync(path.join(main, ".mstar"), { recursive: true });
     git("worktree", "add", "--quiet", "-b", "nested-fixture", nested);
-    const definition = getLocalCommandDefinitions().find(({ id }) => id === "path.resolve");
+    const definition = getLocalCommandDefinitions().find(({ id }) => id === "harness.paths");
     expect(definition).toBeDefined();
     if (!definition) return;
     const result = await definition.execute({ path: nested }, {
@@ -354,7 +354,7 @@ describe("shared host-health helpers", () => {
     git("add", "README.md", ".gitignore", ".mstarc");
     git("commit", "--quiet", "-m", "fixture");
     git("worktree", "add", "--quiet", "-b", "linked-fixture", linked);
-    const definition = getLocalCommandDefinitions().find(({ id }) => id === "path.resolve");
+    const definition = getLocalCommandDefinitions().find(({ id }) => id === "harness.paths");
     expect(definition).toBeDefined();
     if (!definition) return;
     const result = await definition.execute({ path: linked }, {
@@ -393,7 +393,7 @@ describe("shared host-health helpers", () => {
     git("add", "README.md", "docs/specs/README.md");
     git("commit", "--quiet", "-m", "fixture");
     git("worktree", "add", "--quiet", "-b", "linked-fixture", linked);
-    const definition = getLocalCommandDefinitions().find(({ id }) => id === "path.resolve");
+    const definition = getLocalCommandDefinitions().find(({ id }) => id === "harness.paths");
     expect(definition).toBeDefined();
     if (!definition) return;
     const result = await definition.execute({ path: linked }, {
@@ -431,7 +431,7 @@ describe("shared host-health helpers", () => {
     git("add", "README.md");
     git("commit", "--quiet", "-m", "fixture");
     mkdirSync(path.join(main, ".mstar"), { recursive: true });
-    const definition = getLocalCommandDefinitions().find(({ id }) => id === "path.resolve");
+    const definition = getLocalCommandDefinitions().find(({ id }) => id === "harness.paths");
     expect(definition).toBeDefined();
     if (!definition) return;
     const result = await definition.execute({ path: nested }, {
@@ -475,7 +475,7 @@ describe("shared host-health helpers", () => {
     git("add", "README.md");
     git("commit", "--quiet", "-m", "fixture");
     git("worktree", "add", "--quiet", "-b", "linked-no-harness", linked);
-    const definition = getLocalCommandDefinitions().find(({ id }) => id === "path.resolve");
+    const definition = getLocalCommandDefinitions().find(({ id }) => id === "harness.paths");
     expect(definition).toBeDefined();
     if (!definition) return;
     const result = await definition.execute({ path: linked }, {
@@ -508,7 +508,7 @@ describe("shared host-health helpers", () => {
     // so no main worktree can be read from it. MSTAR_HARNESS_DIR is retired
     // and ignored, so nothing short-circuits the walk.
     writeText(orphan, ".git", "gitdir: /nonexistent/mstar-fixture.git\n");
-    const definition = getLocalCommandDefinitions().find(({ id }) => id === "path.resolve");
+    const definition = getLocalCommandDefinitions().find(({ id }) => id === "harness.paths");
     expect(definition).toBeDefined();
     if (!definition) return;
     const result = await definition.execute({ path: orphan }, {
@@ -540,7 +540,7 @@ describe("shared host-health helpers", () => {
     mkdirSync(inner, { recursive: true });
     chmodSync(blocked, 0o000);
     try {
-      const definition = getLocalCommandDefinitions().find(({ id }) => id === "path.resolve");
+      const definition = getLocalCommandDefinitions().find(({ id }) => id === "harness.paths");
       expect(definition).toBeDefined();
       if (!definition) return;
       const result = await definition.execute({ path: inner }, {
@@ -579,7 +579,7 @@ describe("shared host-health helpers", () => {
 
   test("path resolve still refuses outside git with no harness", async () => {
     const root = fixture();
-    const definition = getLocalCommandDefinitions().find(({ id }) => id === "path.resolve");
+    const definition = getLocalCommandDefinitions().find(({ id }) => id === "harness.paths");
     expect(definition).toBeDefined();
     if (!definition) return;
     const result = await definition.execute({ path: root }, {
@@ -1134,7 +1134,7 @@ describe("trusted root, author.declared ignore, and host capability", () => {
     const root = fixture();
     const ignore = "# authored policy\n/.mstar/**\n";
     writeText(root, ".gitignore", ignore);
-    const definition = getLocalCommandDefinitions().find(({ id }) => id === "harness.scaffold");
+    const definition = getLocalCommandDefinitions().find(({ id }) => id === "harness.init");
     expect(definition).toBeDefined();
     if (!definition) return;
     const context = {

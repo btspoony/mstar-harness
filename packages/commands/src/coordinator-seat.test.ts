@@ -24,15 +24,13 @@ describe("coordinator-seat derivation", () => {
       expect(ids).toContain(definition.id);
     }
     for (const id of [
-      "plan.bind",
-      "plan.complete",
       "plan.run",
       "plan.done",
-      "session.recover",
       "session.run",
-      "status.workflow-close",
+      "workflow.resume",
+      "workflow.close",
+      "workflow.cleanup",
       "workflow-note.append",
-      "iteration.register",
       "iteration.run",
       "worktree.register",
     ]) {
@@ -54,7 +52,7 @@ describe("coordinator-seat derivation", () => {
       "iteration.status",
       "iteration.next",
       "iteration.push-check",
-      "worktree.check",
+      "worktree.verify",
       "schema",
     ]) {
       expect(isCoordinatorSeatCommand(id)).toBe(false);

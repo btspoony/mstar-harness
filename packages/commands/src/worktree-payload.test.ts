@@ -22,20 +22,20 @@ function context(signal: AbortSignal = new AbortController().signal): Invocation
   };
 }
 
-function worktreeCheckDefinition(): CommandDefinition {
-  const definition = getValidationCommandDefinitions().find((entry) => entry.id === "worktree.check");
-  if (definition === undefined) throw new Error("worktree.check definition not found");
+function worktreeVerifyDefinition(): CommandDefinition {
+  const definition = getValidationCommandDefinitions().find((entry) => entry.id === "worktree.verify");
+  if (definition === undefined) throw new Error("worktree.verify definition not found");
   return definition;
 }
 
 function tracksDescriptor(): NonNullable<CommandDefinition["payloads"]>[string] {
-  const descriptor = worktreeCheckDefinition().payloads?.tracks;
+  const descriptor = worktreeVerifyDefinition().payloads?.tracks;
   if (descriptor === undefined) throw new Error("tracks payload descriptor not declared");
   return descriptor;
 }
 
 function deliveryCheckDescriptor(): NonNullable<CommandDefinition["payloads"]>[string] {
-  const descriptor = worktreeCheckDefinition().payloads?.deliveryCheck;
+  const descriptor = worktreeVerifyDefinition().payloads?.deliveryCheck;
   if (descriptor === undefined) throw new Error("deliveryCheck payload descriptor not declared");
   return descriptor;
 }
@@ -48,7 +48,7 @@ const deliveryCheckPayload = {
 
 describe("worktree tracks payload", () => {
   test("tracks publishes a typed payload descriptor instead of an opaque string", () => {
-    const definition = worktreeCheckDefinition();
+    const definition = worktreeVerifyDefinition();
     const descriptor = tracksDescriptor();
     expect(descriptor.schema.safeParse([{ worktreePath: "/tmp/wt", workingBranch: "feature/x" }]).success).toBe(true);
     // The published input schema IS the runtime contract: a typed array with
@@ -63,20 +63,20 @@ describe("worktree tracks payload", () => {
 
   test("family validates tracks at the input boundary with indexed paths", async () => {
     // The string transport form is no longer advertised: the boundary refuses it.
-    expect(worktreeCheckDefinition().input.safeParse({ l2: true, tracks: "[{bad" }).success).toBe(false);
+    expect(worktreeVerifyDefinition().input.safeParse({ l2: true, tracks: "[{bad" }).success).toBe(false);
 
-    const missing = await executeCommand("worktree.check", { l2: true, tracks: [{ worktreePath: "/tmp/wt" }] }, context());
+    const missing = await executeCommand("worktree.verify", { l2: true, tracks: [{ worktreePath: "/tmp/wt" }] }, context());
     expect(missing).toMatchObject({ status: "usage", exitCode: 2 });
     expect(missing.status === "usage" && missing.message.includes("tracks[0].workingBranch")).toBe(true);
 
-    const wrongType = await executeCommand("worktree.check", { l2: true, tracks: [{ worktreePath: 7, workingBranch: "b" }] }, context());
+    const wrongType = await executeCommand("worktree.verify", { l2: true, tracks: [{ worktreePath: 7, workingBranch: "b" }] }, context());
     expect(wrongType).toMatchObject({ status: "usage", exitCode: 2 });
     expect(wrongType.status === "usage" && wrongType.message.includes("tracks[0].worktreePath")).toBe(true);
 
-    const emptyString = await executeCommand("worktree.check", { l2: true, tracks: "" }, context());
+    const emptyString = await executeCommand("worktree.verify", { l2: true, tracks: "" }, context());
     expect(emptyString).toMatchObject({ status: "usage", exitCode: 2 });
 
-    const rawString = await executeCommand("worktree.check", { l2: true, tracks: "[{bad" }, context());
+    const rawString = await executeCommand("worktree.verify", { l2: true, tracks: "[{bad" }, context());
     expect(rawString).toMatchObject({ status: "usage", exitCode: 2 });
   });
 
@@ -86,12 +86,12 @@ describe("worktree tracks payload", () => {
     expect(descriptor.schema.safeParse(cliDecoded).success).toBe(true);
     expect(descriptor.schema.safeParse([{ worktreePath: "/tmp/wt", workingBranch: "feature/x" }]).success).toBe(true);
 
-    const emptyTracks = await executeCommand("worktree.check", { l2: true, tracks: [] }, context());
+    const emptyTracks = await executeCommand("worktree.verify", { l2: true, tracks: [] }, context());
     expect(emptyTracks).toMatchObject({ status: "refused", code: "worktree.l2.no-tracks", exitCode: 1 });
 
     const missingPath = `/tmp/mstar-wt-payload-missing-${process.pid}`;
     const gateRan = await executeCommand(
-      "worktree.check",
+      "worktree.verify",
       { l2: true, tracks: [{ worktreePath: missingPath, workingBranch: "feature/x" }] },
       context(),
     );
@@ -99,11 +99,11 @@ describe("worktree tracks payload", () => {
   });
 
   test("absent tracks and the L1 path keep their usage gates", async () => {
-    const absent = await executeCommand("worktree.check", { l2: true }, context());
+    const absent = await executeCommand("worktree.verify", { l2: true }, context());
     expect(absent).toMatchObject({ status: "usage", exitCode: 2 });
     expect(absent.status === "usage" && absent.message.includes("--tracks")).toBe(true);
 
-    const l1 = await executeCommand("worktree.check", {}, context());
+    const l1 = await executeCommand("worktree.verify", {}, context());
     expect(l1).toMatchObject({ status: "usage", exitCode: 2 });
     expect(l1.status === "usage" && l1.message.includes("<plan-id>")).toBe(true);
   });
@@ -120,7 +120,7 @@ describe("worktree tracks payload", () => {
 
 describe("worktree delivery check payload", () => {
   test("deliveryCheck publishes the final-tree contract without range selectors", () => {
-    const definition = worktreeCheckDefinition();
+    const definition = worktreeVerifyDefinition();
     const descriptor = deliveryCheckDescriptor();
     expect(descriptor.schema.safeParse(deliveryCheckPayload).success).toBe(true);
     const inputSchema = definition.input.toJSONSchema() as {
@@ -143,26 +143,27 @@ describe("worktree delivery check payload", () => {
   });
 
   test("deliveryCheck validates required members and limits at the input boundary", async () => {
-    const missing = await executeCommand("worktree.check", { deliveryCheck: { repo: deliveryCheckPayload.repo, head: "HEAD" } }, context());
+    const missing = await executeCommand("worktree.verify", { deliveryCheck: { repo: deliveryCheckPayload.repo, head: "HEAD" } }, context());
     expect(missing).toMatchObject({ status: "usage", exitCode: 2 });
     expect(missing.status === "usage" && missing.message.includes("deliveryCheck.testCommand")).toBe(true);
     for (const timeoutMs of [0, 2_147_483_648]) {
-      const result = await executeCommand("worktree.check", { deliveryCheck: { ...deliveryCheckPayload, timeoutMs } }, context());
+      const result = await executeCommand("worktree.verify", { deliveryCheck: { ...deliveryCheckPayload, timeoutMs } }, context());
       expect(result).toMatchObject({ status: "usage", exitCode: 2 });
       expect(result.status === "usage" && result.message.includes("deliveryCheck.timeoutMs")).toBe(true);
     }
-    const nul = await executeCommand("worktree.check", { deliveryCheck: { ...deliveryCheckPayload, head: "HEAD\u0000" } }, context());
+    const nul = await executeCommand("worktree.verify", { deliveryCheck: { ...deliveryCheckPayload, head: "HEAD\u0000" } }, context());
     expect(nul).toMatchObject({ status: "usage", exitCode: 2 });
     expect(nul.status === "usage" && nul.message.includes("deliveryCheck.head")).toBe(true);
   });
 
   test("deliveryCheck is exclusive and pre-abort reaches the engine", async () => {
-    const conflict = await executeCommand("worktree.check", { l2: true, tracks: [], deliveryCheck: deliveryCheckPayload }, context());
+    const conflict = await executeCommand("worktree.verify", { l2: true, tracks: [], deliveryCheck: deliveryCheckPayload }, context());
     expect(conflict).toMatchObject({ status: "usage", exitCode: 2 });
-    expect(conflict.status === "usage" && conflict.message.includes("--delivery-check")).toBe(true);
+    // The successor publishes named buckets and refuses a mixed call at admission.
+    expect(conflict.status === "usage" && conflict.message.includes("expected at most one of")).toBe(true);
     const controller = new AbortController();
     controller.abort();
-    const aborted = await executeCommand("worktree.check", { deliveryCheck: deliveryCheckPayload }, context(controller.signal));
+    const aborted = await executeCommand("worktree.verify", { deliveryCheck: deliveryCheckPayload }, context(controller.signal));
     expect(aborted).toMatchObject({ status: "refused", code: "worktree.delivery.cancelled", exitCode: 1 });
   });
 });

@@ -47,30 +47,20 @@ function diagnosticsOf(envelope: Awaited<ReturnType<typeof executeCommand>>): re
   return diagnostics as readonly Record<string, unknown>[];
 }
 
-describe("session.recover input discovery", () => {
+describe("workflow.resume --recover input discovery", () => {
   test("reports every independently known missing field and the source alternative", async () => {
     const { root, harness } = fixture();
     const before = readdirSync(harness);
-    const result = await executeCommand("session.recover", { workflow: "wf-recover", harness }, context(root));
+    const result = await executeCommand("workflow.resume", { workflow: "wf-recover", recover: true, harness }, context(root));
     expect(result).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
-    const diagnostics = diagnosticsOf(result);
-    // The unconditional minima (workflow itself is present) plus the
-    // caller identity are each reported on their own path. `expect` is
-    // optional: an omitted expectation is derived inside the guarded
-    // transaction, so it is never a missing-field diagnostic. `attestation`
-    // is optional too: the override file is never required, because the
-    // engine generates the recovery document when it is omitted (I-000297).
-    for (const field of ["reason", "operation", "sessionId"]) {
-      expect(diagnostics).toContainEqual(expect.objectContaining({ path: field, code: "required" }));
-    }
-    expect(diagnostics).not.toContainEqual(expect.objectContaining({ path: "expect" }));
-    expect(diagnostics).not.toContainEqual(expect.objectContaining({ path: "attestation" }));
-    // The source is the contract's exactly-one alternative, not two required
-    // fields: with no source selected and none required individually, the
-    // reported fact is the cardinality one.
-    expect(diagnostics).toContainEqual(expect.objectContaining({ path: "priorSession|unowned=true", code: "alternative-required" }));
-    expect(diagnostics).not.toContainEqual(expect.objectContaining({ path: "priorSession", code: "required" }));
-    expect(diagnostics).not.toContainEqual(expect.objectContaining({ path: "unowned", code: "required" }));
+    // The successor states the recovery minima in one message: the address
+    // (`--workflow`), the replay id and the reason are each named, while the
+    // optional expectation and the generated attestation are not demanded.
+    if (result.status === "ok") throw new Error("expected a usage refusal");
+    const message = result.message;
+    for (const field of ["workflow", "operation", "reason"]) expect(message).toContain(field);
+    expect(message).not.toContain("--expect");
+    expect(message).not.toContain("--attestation");
     // The refusal wrote nothing: the isolated harness directory is untouched.
     expect(readdirSync(harness)).toEqual(before);
   });
@@ -80,14 +70,15 @@ describe("session.recover input discovery", () => {
     // `sessionId` travels in the request exactly as the CLI adapter collects the
     // session selector from the flag/environment, so this case isolates the
     // source-cardinality fact.
-    const result = await executeCommand("session.recover", {
-      workflow: "wf-recover", priorSession: "stopped-session", unowned: true, sessionId: "caller-session",
-      reason: "recovery", attestation: path.join(root, "attestation.json"), expect: "token", operation: "recover-1", harness,
+    const result = await executeCommand("workflow.resume", {
+      workflow: "wf-recover", recover: true, priorSession: "stopped-session", unowned: true, sessionId: "caller-session",
+      reason: "recovery", attestation: path.join(root, "attestation.json"), operation: "recover-1", harness,
     }, context(root));
     expect(result).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
-    const diagnostics = diagnosticsOf(result);
-    expect(diagnostics).toContainEqual(expect.objectContaining({ path: "priorSession|unowned=true", code: "alternative-required" }));
-    expect(diagnostics).not.toContainEqual(expect.objectContaining({ code: "required" }));
+    if (result.status === "ok") throw new Error("expected a usage refusal");
+    expect(result.message).toContain("--prior-session");
+    expect(result.message).toContain("--unowned");
+    expect(result.message).toContain("exactly one of");
   });
 
   test("an exactly-one source resolves past the gate and reaches the FILE boundary's own refusal", async () => {
@@ -96,9 +87,9 @@ describe("session.recover input discovery", () => {
     // reported missing, so the call runs the FILE consumer boundary instead of
     // refusing the input — and the missing document refuses with its own real
     // POSIX code, not this family's synthetic fallback or a usage envelope.
-    const result = await executeCommand("session.recover", {
-      workflow: "wf-recover", unowned: true, sessionId: "caller-session",
-      reason: "recovery", attestation: path.join(root, "absent-attestation.json"), expect: "token", operation: "recover-1", harness,
+    const result = await executeCommand("workflow.resume", {
+      workflow: "wf-recover", recover: true, unowned: true, sessionId: "caller-session",
+      reason: "recovery", attestation: path.join(root, "absent-attestation.json"), operation: "recover-1", harness,
     }, context(root));
     expect(result).toMatchObject({ status: "refused", code: "ENOENT", exitCode: 1 });
     expect(result.status === "ok" ? undefined : result.details?.diagnostics).toBeUndefined();
@@ -108,10 +99,9 @@ describe("session.recover input discovery", () => {
 
   test("a relative attestation path is a usage refusal before any read", async () => {
     const { root, harness } = fixture();
-    const result = await executeCommand("session.recover", {
-      workflow: "wf-recover", priorSession: "stopped", sessionId: "caller-session",
-      reason: "recovery", attestation: "attestation.json",
-      expect: "token", operation: "recover-1", harness,
+    const result = await executeCommand("workflow.resume", {
+      workflow: "wf-recover", recover: true, priorSession: "stopped", sessionId: "caller-session",
+      reason: "recovery", attestation: "attestation.json", operation: "recover-1", harness,
     }, context(root));
     expect(result).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
     if (result.status === "ok") throw new Error("expected a usage refusal");
@@ -141,13 +131,13 @@ describe("session.recover input discovery", () => {
       const { root, harness } = fixture();
       const attestation = path.join(root, "attestation.json");
       writeFileSync(attestation, document);
-      const result = await executeCommand("session.recover", {
-        workflow: "wf-recover", unowned: true, sessionId: "caller-session",
-        reason: "recovery", attestation, expect: "token", operation: "recover-1", harness,
+      const result = await executeCommand("workflow.resume", {
+        workflow: "wf-recover", recover: true, unowned: true, sessionId: "caller-session",
+        reason: "recovery", attestation, operation: "recover-1", harness,
       }, context(root));
 
       // Stable, specific classification — not a generic usage envelope.
-      expect(result, label).toMatchObject({ status: "refused", code: "session.recover.attestation-malformed", exitCode: 1 });
+      expect(result, label).toMatchObject({ status: "refused", code: "workflow.resume.attestation-malformed", exitCode: 1 });
       if (result.status === "ok") throw new Error(label);
       // The published cause must preserve the runtime's own parser-authored
       // grammar, not a generic wrapper. The oracle is the same runtime's raw
@@ -223,9 +213,9 @@ describe("session.recover input discovery", () => {
       ? `position ${position}`
       : lineColumn === null ? "" : `line ${lineColumn[1]} column ${lineColumn[2]}`;
 
-    const result = await executeCommand("session.recover", {
-      workflow: "wf-recover", unowned: true, sessionId: "caller-session",
-      reason: "recovery", attestation, expect: "token", operation: "recover-1", harness,
+    const result = await executeCommand("workflow.resume", {
+      workflow: "wf-recover", recover: true, unowned: true, sessionId: "caller-session",
+      reason: "recovery", attestation, operation: "recover-1", harness,
     }, context(root));
     if (result.status === "ok") throw new Error("expected the malformed refusal");
     if (expectedLocation === "") {

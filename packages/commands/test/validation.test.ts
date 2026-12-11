@@ -63,11 +63,11 @@ const realSpawn: CommandEffects["spawn"] = async ({ argv, cwd }) => {
 describe("validation command family", () => {
   test("registers the ten inventory identities with their effect classes", () => {
     const commands = getCommandDefinitions().filter(({ id }) => [
-      "dispatch.validate", "worktree.check", "worktree.qc-alignment", "review.seats", "lint",
+      "dispatch.validate", "worktree.verify", "worktree.qc-alignment", "review.seats", "lint",
       "design-md.validate", "compound.validate", "skill.lint", "roles.validate", "qc.validate-report",
     ].includes(id));
     expect(commands.map(({ id }) => id)).toEqual([
-      "dispatch.validate", "worktree.check", "worktree.qc-alignment", "review.seats", "lint",
+      "dispatch.validate", "worktree.verify", "worktree.qc-alignment", "review.seats", "lint",
       "design-md.validate", "compound.validate", "skill.lint", "roles.validate", "qc.validate-report",
     ]);
     expect(commands.map(({ effects }) => effects)).toEqual([
@@ -100,7 +100,7 @@ describe("validation command family", () => {
       integration_worktree_path: path.join(cwd, "integration"),
       plans: [{ id: "plan-a", title: "Plan A", file: path.join(cwd, "plan.md"), status: "InProgress", metadata: { worktree_path: path.join(cwd, "feature"), working_branch: "feature/plan-a" } }],
     }));
-    const result = await definition("worktree.check").execute(
+    const result = await definition("worktree.verify").execute(
       { planId: "plan-a", workflow: "wf-checkout", harness },
       context(cwd, async ({ argv }) => argv[1] === "worktree"
         ? { exitCode: 0, signal: null, stdout: `worktree ${cwd}\nbranch feature\n`, stderr: "" }
@@ -146,7 +146,7 @@ describe("validation command family", () => {
       expected: initialized.token,
       operationId: "workflow-synthetic",
     });
-    const entryCheck = await definition("worktree.check").execute(
+    const entryCheck = await definition("worktree.verify").execute(
       { workflow: "workflow-synthetic", harness, entry: true },
       context(cwd, async ({ argv }) => argv[1] === "worktree"
         ? { exitCode: 0, signal: null, stdout: `worktree ${cwd}\nbranch main\n`, stderr: "" }
@@ -169,7 +169,7 @@ describe("validation command family", () => {
     // The recorded checkout was real when prepared; its later removal must
     // refuse dispatch, not turn the missing physical source into a default.
     execFileSync("git", ["worktree", "remove", removedWorktree], { cwd });
-    const result = await definition("worktree.check").execute(
+    const result = await definition("worktree.verify").execute(
       { planId: "plan-synthetic", workflow: "workflow-synthetic", harness, mainBranch: "main" },
       context(cwd, async ({ argv }) => argv[1] === "worktree"
         ? { exitCode: 0, signal: null, stdout: `worktree ${cwd}\nbranch main\n`, stderr: "" }
@@ -183,27 +183,27 @@ describe("validation command family", () => {
       session: bound.data, planId: "plan-synthetic", operationId: "prepare-synthetic",
       operation: { kind: "prepare", config: { worktreePath: featureWorktree, workingBranch: "feature/synthetic" } },
     });
-    const matching = await definition("worktree.check").execute(
+    const matching = await definition("worktree.verify").execute(
       { planId: "plan-synthetic", workflow: "workflow-synthetic", harness, mainBranch: "main" },
       context(cwd, async ({ argv }) => argv[1] === "worktree"
         ? { exitCode: 0, signal: null, stdout: `worktree ${cwd}\nbranch main\n`, stderr: "" }
         : { exitCode: 0, signal: null, stdout: "main", stderr: "" }),
     );
     expect(matching.status).toBe("ok");
-    const selectedByOption = await definition("worktree.check").execute(
+    const selectedByOption = await definition("worktree.verify").execute(
       { plan: "plan-synthetic", workflow: "workflow-synthetic", harness, mainBranch: "main" },
       context(cwd, async ({ argv }) => argv[1] === "worktree"
         ? { exitCode: 0, signal: null, stdout: `worktree ${cwd}\nbranch main\n`, stderr: "" }
         : { exitCode: 0, signal: null, stdout: "main", stderr: "" }),
     );
     expect(selectedByOption.status).toBe("ok");
-    const unknownPlan = await definition("worktree.check").execute(
+    const unknownPlan = await definition("worktree.verify").execute(
       { plan: "plan-missing", workflow: "workflow-synthetic", harness, mainBranch: "main" },
       context(cwd),
     );
     expect(unknownPlan).toMatchObject({ status: "refused", code: "worktree.l1.plan-not-found" });
     expect(unknownPlan.message).toContain("plan-missing");
-    const missing = await definition("worktree.check").execute(
+    const missing = await definition("worktree.verify").execute(
       { planId: "plan-synthetic", workflow: "workflow-unregistered", harness },
       context(cwd),
     );
@@ -243,10 +243,10 @@ describe("validation command family", () => {
     execFileSync("git", ["-c", "user.email=test@example.com", "-c", "user.name=Test", "commit", "-q", "-m", "initial"], { cwd: dirty });
     mkdirSync(path.join(dirty, ".mstar"), { recursive: true });
     const harness = path.join(dirty, ".mstar");
-    const cleanRoot = await definition("worktree.check").execute({ controlClean: true, harness }, context(dirty));
+    const cleanRoot = await definition("worktree.verify").execute({ controlClean: true, harness }, context(dirty));
     expect(cleanRoot).toMatchObject({ status: "ok" });
     writeFileSync(path.join(dirty, "README.md"), "fixture edited\n");
-    const refused = await definition("worktree.check").execute({ controlClean: true, harness }, context(dirty));
+    const refused = await definition("worktree.verify").execute({ controlClean: true, harness }, context(dirty));
     expect(refused).toMatchObject({ status: "refused", exitCode: 1, code: "worktree.main.tracked-changes" });
     expect(refused.message).toContain("README.md");
     const refusedDetails = (refused as { details?: { recovery?: string } }).details ?? {};
@@ -255,7 +255,7 @@ describe("validation command family", () => {
     const plain = tempRoot();
     execFileSync("git", ["init", "-q", "-b", "main"], { cwd: plain });
     writeFileSync(path.join(plain, "README.md"), "fixture\n");
-    const skipped = await definition("worktree.check").execute({ controlClean: true }, context(plain));
+    const skipped = await definition("worktree.verify").execute({ controlClean: true }, context(plain));
     expect(skipped).toMatchObject({ status: "ok" });
   });
 
@@ -267,14 +267,14 @@ describe("validation command family", () => {
     execFileSync("git", ["-c", "user.email=test@example.com", "-c", "user.name=Test", "commit", "-q", "-m", "initial"], { cwd });
     mkdirSync(path.join(cwd, ".mstar"), { recursive: true });
     // why: a clean control root must not turn the combination into a silent success.
-    const withL2 = await definition("worktree.check").execute({ controlClean: true, l2: true }, context(cwd));
+    const withL2 = await definition("worktree.verify").execute({ controlClean: true, l2: true }, context(cwd));
     expect(withL2).toMatchObject({ status: "usage", exitCode: 2 });
     expect(withL2.message).toContain("--l2");
     expect(withL2.message).toContain("separate");
-    const withTracks = await definition("worktree.check").execute({ controlClean: true, tracks: [{ worktreePath: cwd, workingBranch: "main" }] }, context(cwd));
+    const withTracks = await definition("worktree.verify").execute({ controlClean: true, tracks: [{ worktreePath: cwd, workingBranch: "main" }] }, context(cwd));
     expect(withTracks).toMatchObject({ status: "usage", exitCode: 2 });
     expect(withTracks.message).toContain("--tracks");
-    const withEntry = await definition("worktree.check").execute({ controlClean: true, entry: true }, context(cwd));
+    const withEntry = await definition("worktree.verify").execute({ controlClean: true, entry: true }, context(cwd));
     expect(withEntry).toMatchObject({ status: "usage", exitCode: 2 });
     expect(withEntry.message).toContain("--entry");
   });
@@ -290,13 +290,13 @@ describe("validation command family", () => {
     execFileSync("git", ["add", "-A"], { cwd });
     execFileSync("git", ["-c", "user.email=test@example.com", "-c", "user.name=Test", "commit", "-q", "-m", "initial"], { cwd });
     writeFileSync(path.join(cwd, ".agents", "specs", "spec.md"), "spec edited\n");
-    const fixed = await definition("worktree.check").execute({ controlClean: true }, context(cwd));
+    const fixed = await definition("worktree.verify").execute({ controlClean: true }, context(cwd));
     expect(fixed).toMatchObject({ status: "refused", exitCode: 1, code: "worktree.main.tracked-changes" });
 
     // invariant: a relative anchor resolves from the invocation workspace, and
     // the fixed root it names is the harness the chain resolves, so a dirty
     // checkout is refused rather than skipped.
-    expect(await definition("worktree.check").execute({ controlClean: true, harness: ".mstar" }, context(cwd))).toMatchObject({ status: "refused", code: "worktree.main.tracked-changes" });
+    expect(await definition("worktree.verify").execute({ controlClean: true, harness: ".mstar" }, context(cwd))).toMatchObject({ status: "refused", code: "worktree.main.tracked-changes" });
 
     // invariant: an existing directory the chain does not resolve as a harness
     // is not one, so the check skips even on a dirty checkout - the path
@@ -309,7 +309,7 @@ describe("validation command family", () => {
     execFileSync("git", ["-c", "user.email=test@example.com", "-c", "user.name=Test", "commit", "-q", "-m", "initial"], { cwd: plain });
     mkdirSync(path.join(plain, "state", ".mstar"), { recursive: true });
     writeFileSync(path.join(plain, "README.md"), "fixture edited\n");
-    expect(await definition("worktree.check").execute({ controlClean: true, harness: "state/.mstar" }, context(plain))).toMatchObject({ status: "ok" });
+    expect(await definition("worktree.verify").execute({ controlClean: true, harness: "state/.mstar" }, context(plain))).toMatchObject({ status: "ok" });
   });
   test("role conflict preserves the invalid SDD reviewer identity", async () => {
     const cwd = tempRoot();

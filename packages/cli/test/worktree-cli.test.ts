@@ -33,7 +33,7 @@ function expectOutput(
   status: string,
   code: string,
   exitCode: number,
-  command = "worktree.check",
+  command = "worktree.verify",
 ): CommandOutput {
   const output = commandOutput(result);
   expect(output).toMatchObject({ version: 1, command, status, code, exitCode });
@@ -126,7 +126,7 @@ import { createExecutionWorkflow, readExecutionAuthority } from "@mstar-harness/
   const workflowToken = proc.stdout.toString().trim();
   if (workflowToken.length === 0) throw new Error("ACTIVE fixture registration returned no workflow token");
   const bound = runCli([
-    "plan", "bind", "--workflow", workflowId, "--expect", workflowToken, "--operation", `bind-${workflowId}`,
+    "workflow", "resume", "--workflow", workflowId, "--operation", `bind-${workflowId}`,
     "--harness", dir, "--session-id", `fixture-creator-${workflowId}`,
   ], { cwd: dir });
   if (bound.exitCode !== 0) throw new Error(`ACTIVE coordinator bind failed: ${bound.stdout}${bound.stderr}`);
@@ -182,8 +182,8 @@ describe("mstar worktree check — L1 (main residency + delivery + feature isola
       const topo = topologyFixture(root);
       writeSnapshot(root, iterationSnapshotDoc(topo, [PLAN_A(topo.linked)]));
       const result = runCli(
-        ["worktree", "check", "plan-a", "--workflow", WORKFLOW_ID, "--harness", root, "--main-branch", topo.mainBranch], { cwd: root });
-      const output = expectOutput(result, "ok", "worktree.check.ok", 0);
+        ["worktree", "verify", "plan-a", "--workflow", WORKFLOW_ID, "--harness", root, "--main-branch", topo.mainBranch], { cwd: root });
+      const output = expectOutput(result, "ok", "worktree.verify.ok", 0);
       expect(output.data).toMatchObject({ ok: true, violations: [] });
       expect(result.stderr).toBe("");
     } finally {
@@ -198,7 +198,7 @@ describe("mstar worktree check — L1 (main residency + delivery + feature isola
       writeSnapshot(root, iterationSnapshotDoc(topo, [PLAN_A(topo.linked)]));
       git(["checkout", "-q", "-b", "feature/main-switch"], root);
       const result = runCli(
-        ["worktree", "check", "plan-a", "--workflow", WORKFLOW_ID, "--harness", root, "--main-branch", topo.mainBranch], { cwd: root });
+        ["worktree", "verify", "plan-a", "--workflow", WORKFLOW_ID, "--harness", root, "--main-branch", topo.mainBranch], { cwd: root });
       expectOutput(result, "refused", "worktree.main.residency-switched", 1);
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -211,7 +211,7 @@ describe("mstar worktree check — L1 (main residency + delivery + feature isola
       const topo = topologyFixture(root);
       writeSnapshot(root, snapshotDoc([PLAN_A(topo.linked)], { delivery_worktree_path: topo.delivery }));
       const result = runCli(
-        ["worktree", "check", "plan-a", "--workflow", WORKFLOW_ID, "--harness", root], { cwd: root });
+        ["worktree", "verify", "plan-a", "--workflow", WORKFLOW_ID, "--harness", root], { cwd: root });
       expectOutput(result, "refused", "worktree.main.expected-branch-missing", 1);
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -223,8 +223,8 @@ describe("mstar worktree check — L1 (main residency + delivery + feature isola
     try {
       const topo = topologyFixture(root);
       writeSnapshot(root, iterationSnapshotDoc(topo, [PLAN_A(topo.linked)]));
-      const result = runCli(["worktree", "check", "plan-a", "--workflow", WORKFLOW_ID, "--harness", root], { cwd: root });
-      expectOutput(result, "ok", "worktree.check.ok", 0);
+      const result = runCli(["worktree", "verify", "plan-a", "--workflow", WORKFLOW_ID, "--harness", root], { cwd: root });
+      expectOutput(result, "ok", "worktree.verify.ok", 0);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -238,7 +238,7 @@ describe("mstar worktree check — L1 (main residency + delivery + feature isola
       const topo = topologyFixture(root);
       writeSnapshot(root, iterationSnapshotDoc(topo, [PLAN_A(root, topo.mainBranch)]));
       const result = runCli(
-        ["worktree", "check", "plan-a", "--workflow", WORKFLOW_ID, "--harness", root, "--main-branch", topo.mainBranch], { cwd: root });
+        ["worktree", "verify", "plan-a", "--workflow", WORKFLOW_ID, "--harness", root, "--main-branch", topo.mainBranch], { cwd: root });
       const output = expectOutput(result, "refused", "worktree.l1.feature-equals-main", 1);
       expect(output.details?.violations).toContainEqual(expect.objectContaining({ code: "worktree.l1.feature-equals-main", severity: "critical" }));
     } finally {
@@ -253,7 +253,7 @@ describe("mstar worktree check — L1 (main residency + delivery + feature isola
       const mainBranch = git(["branch", "--show-current"], root);
       writeSnapshot(root, standaloneSnapshotDoc(mainBranch, [PLAN_A(join(root, "no-such-worktree"))]));
       const result = runCli(
-        ["worktree", "check", "--plan", "plan-a", "--workflow", WORKFLOW_ID, "--harness", root, "--main-branch", mainBranch], { cwd: root });
+        ["worktree", "verify", "--plan", "plan-a", "--workflow", WORKFLOW_ID, "--harness", root, "--main-branch", mainBranch], { cwd: root });
       expectOutput(result, "refused", "worktree.l1.feature-missing", 1);
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -267,7 +267,7 @@ describe("mstar worktree check — L1 (main residency + delivery + feature isola
       const mainBranch = git(["branch", "--show-current"], root);
       writeSnapshot(root, standaloneSnapshotDoc(mainBranch, [PLAN_A(linked, "feature/wrong")]));
       const result = runCli(
-        ["worktree", "check", "--plan", "plan-a", "--workflow", WORKFLOW_ID, "--harness", root, "--main-branch", mainBranch], { cwd: root });
+        ["worktree", "verify", "--plan", "plan-a", "--workflow", WORKFLOW_ID, "--harness", root, "--main-branch", mainBranch], { cwd: root });
       expectOutput(result, "refused", "worktree.l1.branch-mismatch", 1);
       expect(commandOutput(result).message).toContain("feature/plan-a");
       expect(commandOutput(result).message).toContain("feature/wrong");
@@ -280,7 +280,7 @@ describe("mstar worktree check — L1 (main residency + delivery + feature isola
     const root = tmpRoot("mstar-wt-l1-noplan-");
     try {
       writeSnapshot(root, snapshotDoc([]));
-      const result = runCli(["worktree", "check", "--plan", "plan-a", "--workflow", WORKFLOW_ID, "--harness", root]);
+      const result = runCli(["worktree", "verify", "--plan", "plan-a", "--workflow", WORKFLOW_ID, "--harness", root]);
       expectOutput(result, "refused", "worktree.l1.plan-not-found", 1);
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -293,7 +293,7 @@ describe("mstar worktree check — L1 (main residency + delivery + feature isola
       const topo = topologyFixture(root);
       writeSnapshot(root, snapshotDoc([PLAN_A(topo.linked)], { branch: { base: topo.mainBranch, target: topo.mainBranch } }));
       const result = runCli(
-        ["worktree", "check", "plan-a", "--workflow", WORKFLOW_ID, "--harness", root, "--main-branch", topo.mainBranch], { cwd: root });
+        ["worktree", "verify", "plan-a", "--workflow", WORKFLOW_ID, "--harness", root, "--main-branch", topo.mainBranch], { cwd: root });
       expectOutput(result, "refused", "worktree.l1.delivery-path-missing", 1);
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -305,8 +305,8 @@ describe("mstar worktree check — L1 (main residency + delivery + feature isola
     try {
       writeSnapshot(root, snapshotDoc([]));
       for (const bad of ["../../etc", "a/b", "..", "."]) {
-        const result = runCli(["worktree", "check", "--plan", "plan-a", "--workflow", bad, "--harness", root]);
-        const output = expectOutput(result, "refused", "worktree.check.refused", 1);
+        const result = runCli(["worktree", "verify", "--plan", "plan-a", "--workflow", bad, "--harness", root]);
+        const output = expectOutput(result, "refused", "worktree.verify.refused", 1);
         expect(output.message).toContain("invalid workflow id");
       }
     } finally {
@@ -320,8 +320,8 @@ describe("mstar worktree check — L1 (main residency + delivery + feature isola
       const topo = topologyFixture(root);
       writeSnapshot(root, iterationSnapshotDoc(topo, [PLAN_A(topo.linked)]));
       const result = runCli(
-        ["worktree", "check", "plan-a", "--workflow", WORKFLOW_ID, "--harness", root, "--main-branch", topo.mainBranch], { cwd: root });
-      expectOutput(result, "ok", "worktree.check.ok", 0);
+        ["worktree", "verify", "plan-a", "--workflow", WORKFLOW_ID, "--harness", root, "--main-branch", topo.mainBranch], { cwd: root });
+      expectOutput(result, "ok", "worktree.verify.ok", 0);
       expect(result.stderr).toBe("");
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -347,8 +347,8 @@ describe("mstar worktree check — L1 (main residency + delivery + feature isola
       const topo = topologyFixture(root, { nested: true });
       writeSnapshot(root, iterationSnapshotDoc(topo, [PLAN_A(topo.linked)]));
       const result = runCli(
-        ["worktree", "check", "plan-a", "--workflow", WORKFLOW_ID, "--harness", root, "--main-branch", topo.mainBranch], { cwd: root });
-      expectOutput(result, "ok", "worktree.check.ok", 0);
+        ["worktree", "verify", "plan-a", "--workflow", WORKFLOW_ID, "--harness", root, "--main-branch", topo.mainBranch], { cwd: root });
+      expectOutput(result, "ok", "worktree.verify.ok", 0);
       expect(result.stderr).toBe("");
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -369,7 +369,7 @@ describe("mstar worktree check — L1 (main residency + delivery + feature isola
       const mainBranch = git(["branch", "--show-current"], root);
       writeSnapshot(root, standaloneSnapshotDoc(mainBranch, [PLAN_A(subdir, mainBranch)]));
       const result = runCli(
-        ["worktree", "check", "plan-a", "--workflow", WORKFLOW_ID, "--harness", root, "--main-branch", mainBranch], { cwd: root });
+        ["worktree", "verify", "plan-a", "--workflow", WORKFLOW_ID, "--harness", root, "--main-branch", mainBranch], { cwd: root });
       const output = expectOutput(result, "refused", "worktree.l1.feature-equals-main", 1);
       expect(output.details?.violations).toContainEqual(expect.objectContaining({ code: "worktree.l1.feature-equals-main", severity: "critical" }));
     } finally {
@@ -391,7 +391,7 @@ describe("mstar worktree check — L1 (main residency + delivery + feature isola
       const mainBranch = git(["branch", "--show-current"], root);
       writeSnapshot(root, standaloneSnapshotDoc(mainBranch, [PLAN_A(alias, mainBranch)]));
       const result = runCli(
-        ["worktree", "check", "plan-a", "--workflow", WORKFLOW_ID, "--harness", root, "--main-branch", mainBranch], { cwd: root });
+        ["worktree", "verify", "plan-a", "--workflow", WORKFLOW_ID, "--harness", root, "--main-branch", mainBranch], { cwd: root });
       const output = expectOutput(result, "refused", "worktree.l1.feature-equals-main", 1);
       expect(output.details?.violations).toContainEqual(expect.objectContaining({ code: "worktree.l1.feature-equals-main", severity: "critical" }));
     } finally {
@@ -412,7 +412,7 @@ describe("mstar worktree check — lifecycle-owned branches from ALL active work
         { id: "wf-2", type: "plan", branch: { base: mainBranch, target: mainBranch } },
       ), "wf-2");
       const result = runCli(
-        ["worktree", "check", "plan-a", "--workflow", WORKFLOW_ID, "--harness", root, "--main-branch", "recorded-main"], { cwd: root });
+        ["worktree", "verify", "plan-a", "--workflow", WORKFLOW_ID, "--harness", root, "--main-branch", "recorded-main"], { cwd: root });
       const output = expectOutput(result, "refused", "worktree.main.residency-switched", 1);
       expect(output.details?.violations).toContainEqual(expect.objectContaining({
         code: "worktree.main.residency-switched",
@@ -460,8 +460,8 @@ describe("mstar worktree check — process-harness discovery starts at the verif
       );
       // No --harness: discovery must start at the verified main worktree.
       const result = runCli(
-        ["worktree", "check", "plan-a", "--workflow", WORKFLOW_ID, "--main-branch", mainBranch], { cwd: linked });
-      expectOutput(result, "ok", "worktree.check.ok", 0);
+        ["worktree", "verify", "plan-a", "--workflow", WORKFLOW_ID, "--main-branch", mainBranch], { cwd: linked });
+      expectOutput(result, "ok", "worktree.verify.ok", 0);
       expect(result.stderr).toBe("");
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -477,8 +477,8 @@ describe("mstar worktree check — L2 (parallel writable tracks)", () => {
     try {
       const linked = worktreeFixture(root);
       const tracks = JSON.stringify([{ worktreePath: linked, workingBranch: "feature/plan-a" }]);
-      const result = runCli(["worktree", "check", "--l2", "--tracks", tracks]);
-      expectOutput(result, "ok", "worktree.check.ok", 0);
+      const result = runCli(["worktree", "verify", "--l2", "--tracks", tracks]);
+      expectOutput(result, "ok", "worktree.verify.ok", 0);
       expect(result.stderr).toBe("");
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -490,7 +490,7 @@ describe("mstar worktree check — L2 (parallel writable tracks)", () => {
     try {
       const missing = join(root, "no-such-track");
       const tracks = JSON.stringify([{ worktreePath: missing, workingBranch: "feature/plan-a" }]);
-      const result = runCli(["worktree", "check", "--l2", "--tracks", tracks]);
+      const result = runCli(["worktree", "verify", "--l2", "--tracks", tracks]);
       expectOutput(result, "refused", "worktree.l2.track-missing", 1);
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -502,7 +502,7 @@ describe("mstar worktree check — L2 (parallel writable tracks)", () => {
     try {
       const linked = worktreeFixture(root);
       const tracks = JSON.stringify([{ worktreePath: linked, workingBranch: "feature/other" }]);
-      const result = runCli(["worktree", "check", "--l2", "--tracks", tracks]);
+      const result = runCli(["worktree", "verify", "--l2", "--tracks", tracks]);
       expectOutput(result, "refused", "worktree.l2.branch-mismatch", 1);
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -510,32 +510,32 @@ describe("mstar worktree check — L2 (parallel writable tracks)", () => {
   });
 
   test("empty tracks array → worktree.l2.no-tracks, exit 1", () => {
-    const result = runCli(["worktree", "check", "--l2", "--tracks", "[]"]);
+    const result = runCli(["worktree", "verify", "--l2", "--tracks", "[]"]);
     expectOutput(result, "refused", "worktree.l2.no-tracks", 1);
   });
 
   test("--l2 without --tracks → usage, exit 2", () => {
-    const result = runCli(["worktree", "check", "--l2"]);
-    const output = expectOutput(result, "usage", "usage", 2);
-    expect(output.message).toContain("usage: worktree check --l2 --tracks");
+    const result = runCli(["worktree", "verify", "--l2"]);
+    const output = expectOutput(result, "usage", "command.invalid-input", 2);
+    expect(output.message).toContain("--tracks");
   });
 
   test("--tracks invalid JSON → usage, exit 2", () => {
-    const result = runCli(["worktree", "check", "--l2", "--tracks", "{not json"]);
+    const result = runCli(["worktree", "verify", "--l2", "--tracks", "{not json"]);
     const output = expectOutput(result, "usage", "command.invalid-input", 2);
     const diagnostics = output.details?.diagnostics as Array<{ path: string; code: string }>;
     expect(diagnostics).toMatchObject([{ path: "tracks", code: "invalid_json" }]);
   });
 
   test("--tracks not an array → usage, exit 2", () => {
-    const result = runCli(["worktree", "check", "--l2", "--tracks", '{"worktreePath": "/x"}' ]);
+    const result = runCli(["worktree", "verify", "--l2", "--tracks", '{"worktreePath": "/x"}' ]);
     const output = expectOutput(result, "usage", "command.invalid-input", 2);
     const diagnostics = output.details?.diagnostics as Array<{ path: string; code: string }>;
     expect(diagnostics).toMatchObject([{ path: "tracks", code: "invalid_type" }]);
   });
 
   test("--tracks entry missing workingBranch → usage, exit 2", () => {
-    const result = runCli(["worktree", "check", "--l2", "--tracks", '[{"worktreePath": "/abs/path"}]']);
+    const result = runCli(["worktree", "verify", "--l2", "--tracks", '[{"worktreePath": "/abs/path"}]']);
     const output = expectOutput(result, "usage", "command.invalid-input", 2);
     const diagnostics = output.details?.diagnostics as Array<{ path: string; code: string }>;
     expect(diagnostics).toMatchObject([{ path: "tracks[0].workingBranch", code: "invalid_type" }]);
@@ -570,8 +570,8 @@ describe("mstar worktree check — final PR tree (--delivery-check)", () => {
       const { repo, base } = boundaryFixture(root);
       commitFiles(repo, { "ready.txt": "red\n" }, "intermediate red");
       commitFiles(repo, { "ready.txt": "green\n" }, "final green");
-      const result = runCli(["worktree", "check", "--delivery-check", JSON.stringify({ repo, head: "HEAD", testCommand: "test \"$(cat ready.txt)\" = green" })]);
-      const output = expectOutput(result, "ok", "worktree.check.ok", 0);
+      const result = runCli(["worktree", "verify", "--delivery-check", JSON.stringify({ repo, head: "HEAD", testCommand: "test \"$(cat ready.txt)\" = green" })]);
+      const output = expectOutput(result, "ok", "worktree.verify.ok", 0);
       expect(output.data?.violations).toEqual([]);
       expect(base).not.toBe(git(["rev-parse", "HEAD"], repo));
     } finally {
@@ -584,7 +584,7 @@ describe("mstar worktree check — final PR tree (--delivery-check)", () => {
     try {
       const { repo } = boundaryFixture(root);
       const head = commitFiles(repo, { "ready.txt": "red\n" }, "final red");
-      const result = runCli(["worktree", "check", "--delivery-check", JSON.stringify({ repo, head: "HEAD", testCommand: "test -f missing.txt" })]);
+      const result = runCli(["worktree", "verify", "--delivery-check", JSON.stringify({ repo, head: "HEAD", testCommand: "test -f missing.txt" })]);
       const output = expectOutput(result, "refused", "worktree.delivery.failed", 1);
       expect(output.message).toContain(head.slice(0, 12));
       expect(output.message).toContain("testCommand");
@@ -595,14 +595,14 @@ describe("mstar worktree check — final PR tree (--delivery-check)", () => {
   });
 
   test("malformed JSON and invalid members refuse at the input boundary", () => {
-    const malformed = runCli(["worktree", "check", "--delivery-check", "{not json"]);
+    const malformed = runCli(["worktree", "verify", "--delivery-check", "{not json"]);
     const diagnostics = expectOutput(malformed, "usage", "command.invalid-input", 2).details?.diagnostics as Array<{ path: string; code: string }>;
     expect(diagnostics).toMatchObject([{ path: "deliveryCheck", code: "invalid_json" }]);
-    const missing = runCli(["worktree", "check", "--delivery-check", JSON.stringify({ repo: "/abs/repo", head: "HEAD" })]);
+    const missing = runCli(["worktree", "verify", "--delivery-check", JSON.stringify({ repo: "/abs/repo", head: "HEAD" })]);
     const missingDiagnostics = expectOutput(missing, "usage", "command.invalid-input", 2).details?.diagnostics as Array<{ path: string }>;
     expect(missingDiagnostics.map((entry) => entry.path)).toContain("deliveryCheck.testCommand");
     for (const timeoutMs of [0, 2_147_483_648]) {
-      const invalid = runCli(["worktree", "check", "--delivery-check", JSON.stringify({ repo: "/abs/repo", head: "HEAD", testCommand: "true", timeoutMs })]);
+      const invalid = runCli(["worktree", "verify", "--delivery-check", JSON.stringify({ repo: "/abs/repo", head: "HEAD", testCommand: "true", timeoutMs })]);
       const invalidDiagnostics = expectOutput(invalid, "usage", "command.invalid-input", 2).details?.diagnostics as Array<{ path: string }>;
       expect(invalidDiagnostics.map((entry) => entry.path)).toContain("deliveryCheck.timeoutMs");
     }
@@ -611,12 +611,12 @@ describe("mstar worktree check — final PR tree (--delivery-check)", () => {
   test("--delivery-check conflicts with every other selector", () => {
     const payload = JSON.stringify({ repo: "/abs/repo", head: "HEAD", testCommand: "true" });
     for (const [args, token] of [
-      [["worktree", "check", "--l2", "--tracks", "[]", "--delivery-check", payload], "--l2"],
-      [["worktree", "check", "plan-a", "--delivery-check", payload], "the <plan-id> argument"],
-      [["worktree", "check", "--control-clean", "--delivery-check", payload], "--control-clean"],
+      [["worktree", "verify", "--l2", "--tracks", "[]", "--delivery-check", payload], "l2=true"],
+      [["worktree", "verify", "--control-clean", "--delivery-check", payload], "controlClean=true"],
     ] as const) {
-      const output = expectOutput(runCli([...args]), "usage", "usage", 2);
-      expect(output.message).toContain("--delivery-check");
+      const output = expectOutput(runCli([...args]), "usage", "command.invalid-input", 2);
+      // The successor names the buckets in camelCase rather than the flag spelling.
+      expect(output.message).toContain("deliveryCheck");
       expect(output.message).toContain(token);
     }
   });

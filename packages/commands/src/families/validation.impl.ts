@@ -19,7 +19,7 @@ import { launchDirectoryRefusal, type LaunchDirectoryField } from "./launch-work
 import type { CommandEnvelope, InvocationContext } from "../types.js";
 import { verbs, type Input, type Violation } from "./validation.js";
 
-/** see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — One contract for `worktree.check --tracks`: the typed input field drives publication and boundary validation, while the shared schema also serves the CLI's JSON decoding and the discovery descriptor. Error messages carry indexed `tracks[N].<field>` paths (the array index is the last numeric path segment, whether the schema runs wrapped in the input object or bare), so a refused request names the offending member. */
+/** see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — One contract for `worktree.verify --tracks`: the typed input field drives publication and boundary validation, while the shared schema also serves the CLI's JSON decoding and the discovery descriptor. Error messages carry indexed `tracks[N].<field>` paths (the array index is the last numeric path segment, whether the schema runs wrapped in the input object or bare), so a refused request names the offending member. */
 
 /**
  * A deliberate expected-input condition (missing report/assignment/lint target/
@@ -313,7 +313,7 @@ type PathInput = Readonly<{
  * verdict for the wrong project. The CLI never trips the rule: its `cwd` is the
  * directory the operator ran from.
  *
- * `worktree.check`, `worktree.verify` and `compound.validate` declare none: they read the
+ * `worktree.verify` and `compound.validate` declare none: they read the
  * invocation control root, so the resolver refuses them on such a connection
  * before a launch-directory workspace exists.
  */
