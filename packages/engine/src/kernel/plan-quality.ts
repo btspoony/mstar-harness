@@ -170,18 +170,29 @@ function atxHeading(text: string): { level: number; name: string } | null {
 
 /** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - One `## Goal Contract` section carrying the six parts,
  * visible in source order: a fence delimiter counts only outside a comment and outside the opposing fence, a fence hides
- * its lines, and a comment delimiter inside a real fence is literal. One pass keeps the two states from bleeding into
- * each other, so neither a fenced example nor a hidden contract satisfies the check and neither hides a visible one.
+ * its lines, a comment delimiter inside a real fence is literal, and a four-space or tab indented code line is a sample
+ * rather than stated content. One pass keeps these states from bleeding into each other, so neither a fenced, commented
+ * nor indented example satisfies the check and none of them hides a visible contract.
  * `visible` keeps one entry per `body` line, so `body[index].line` still names the source line. */
 function goalContractSectionViolations(body: ReadonlyArray<{ line: number; text: string }>): ValidationResult[] {
   const visible: string[] = [];
   let inComment = false;
   let fence: { marker: string; length: number } | null = null;
+  let inIndented = false;
+  let paragraphOpen = false;
   for (const item of body) {
     if (fence !== null) {
       if (closesFence(item.text, fence)) fence = null;
       visible.push("");
+      paragraphOpen = false;
       continue;
+    }
+    if (inIndented) {
+      if (item.text.trim() === "" || /^(?: {4,}|\t)/.test(item.text)) {
+        visible.push("");
+        continue;
+      }
+      inIndented = false;
     }
     const scanned = visibleMarkdown(item.text, inComment);
     const text = scanned.text.trim();
@@ -190,10 +201,21 @@ function goalContractSectionViolations(body: ReadonlyArray<{ line: number; text:
       fence = { marker: opening[0]!, length: opening.length };
       inComment = false;
       visible.push("");
+      paragraphOpen = false;
+      continue;
+    }
+    // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - An indented line opens code only outside a
+    // comment and outside a paragraph, because Markdown continues an open paragraph instead of opening code. A list
+    // item stays prose at any depth: a nested plan list is content the part states, not a sample.
+    if (!inComment && text !== "" && !paragraphOpen && /^(?: {4,}|\t)/.test(item.text) && !/^(?:[-*+]|\d+[.)])\s/.test(text)) {
+      inIndented = true;
+      visible.push("");
+      paragraphOpen = false;
       continue;
     }
     inComment = scanned.inComment;
     visible.push(text);
+    paragraphOpen = text !== "" && atxHeading(text) === null;
   }
   const sectionStarts = visible.flatMap((text, index) => {
     const heading = atxHeading(text);
