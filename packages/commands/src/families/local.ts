@@ -381,7 +381,7 @@ function pathCheckEnvelope(
     message: findings.map((finding) => finding.message).join("; "),
     details: { ...data, ok: false, findings, warnings },
     recovery: namedPath
-      ? "Keep Git-ignored harness files in the control checkout and committable results in the checkout that carries your branch; if a result dir is ignored, write it under .agents/ or declare specs_dir / knowledge_dir / adr_dir in .mstarc. To recheck the same <path> you named, run mstar harness paths --check."
+      ? "Keep Git-ignored harness files in the control checkout and committable results in the checkout that carries your branch; if a result dir is ignored, write it under .agents/ or declare specs_dir / knowledge_dir / adr_dir in .mstarc. To recheck the same <path> you named, run mstar harness paths --check <path>."
       : "Keep Git-ignored harness files in the control checkout and committable results in the checkout that carries your branch; if a result dir is ignored, write it under .agents/ or declare specs_dir / knowledge_dir / adr_dir in .mstarc. Run mstar harness paths --check.",
   });
 }

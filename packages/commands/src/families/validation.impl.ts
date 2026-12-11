@@ -1069,6 +1069,9 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           if (input.entry === true && (input.plan !== undefined || input.planId !== undefined)) {
             throw new SddScriptError("usage: worktree verify --entry --workflow <id> accepts no plan selector; plan selection belongs to the L1 mode", 2);
           }
+          if (input.entry === true && input.mainBranch !== undefined) {
+            throw new SddScriptError("usage: worktree verify --entry --workflow <id> accepts no --main-branch; the override belongs to the L1 mode", 2);
+          }
           if (input.l2 !== true && input.tracks !== undefined) {
             throw new SddScriptError("usage: worktree verify --tracks <json> is only valid with --l2; the entry, control-clean, delivery-check and default L1 modes refuse it", 2);
           }
@@ -1158,7 +1161,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         const { readExecutionState } = await import("@mstar-harness/engine/workflow");
         const graph = (await readExecutionState({ harnessDir: harness })).data;
         const registered = graph.workflows.find(({ state }) => state.id === workflow);
-        if (!registered) return refusal(id, "worktree.l1.workflow-not-found", `workflow "${workflow}" not found in the active execution authority graph`, { workflowId: workflow, authorityGraph: harness }, `Rerun mstar ${verbUsage} --workflow <id> --plan <plan-id> with a workflow id registered in the execution authority.`);
+        if (!registered) return refusal(id, "worktree.l1.workflow-not-found", `workflow "${workflow}" not found in the active execution authority graph`, { workflowId: workflow, authorityGraph: harness }, `For entry mode rerun with --workflow <id> --entry; for L1 rerun with --plan <plan-id> --workflow <id>; then use mstar ${verbUsage}.`);
         const deliveryWorktreePath = typeof registered.state.delivery_worktree_path === "string" ? registered.state.delivery_worktree_path : undefined;
         const deliveryHeadRef = typeof registered.state.delivery?.head_ref === "string" ? registered.state.delivery.head_ref : undefined;
         if (input.entry) {
@@ -1207,7 +1210,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           gate.ok = gate.violations.length === 0;
         }
         const gateResult = { ...gateData(invokedWorktreeGate(id, gate)), lease };
-        return gate.ok ? ok(id, gateResult) : refusal(id, gate.violations[0]?.code ?? "worktree.l1.invalid", gate.violations[0]?.message ?? "L1 worktree check failed", gateResult, `Correct each violation listed in the details as its fix directs, then rerun mstar ${verbUsage} --plan <plan-id> --workflow <id>.`);
+        return gate.ok ? ok(id, gateResult) : refusal(id, gate.violations[0]?.code ?? "worktree.l1.invalid", gate.violations[0]?.message ?? "L1 worktree check failed", gateResult, `Correct each violation listed in the details as its fix directs, then rerun mstar ${verbUsage} --plan <plan-id> --workflow <id> --main-branch <branch>.`);
       }
       case "worktree.qc-alignment": {
         const files = input.files ?? [];

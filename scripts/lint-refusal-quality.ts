@@ -857,9 +857,20 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
       for (const span of node.templateSpans) {
         let values: readonly string[] | undefined;
         if (ts.isIdentifier(span.expression)) {
-          values = DECLARED_SAFE_INTERPOLATIONS[span.expression.text] === true
-            ? [`${span.expression.getText(sf)}`]
-            : DECLARED_INTERPOLATION_VALUES[span.expression.text];
+          if (DECLARED_SAFE_INTERPOLATIONS[span.expression.text] === true) {
+            values = [`${span.expression.getText(sf)}`];
+          } else if (DECLARED_INTERPOLATION_VALUES[span.expression.text] !== undefined) {
+            const scope = context.scope ?? scopeByNode.get(span.expression);
+            const resolved = resolveDeclaration(scope, span.expression.text, span.expression.getStart());
+            if (!resolved || (resolved.declaration.parent.flags & ts.NodeFlags.Const) === 0 || !resolved.declaration.initializer) return undefined;
+            const actual = recoveryTextOf(resolved.declaration.initializer, {
+              ...context,
+              scope: scopeByNode.get(resolved.declaration),
+              seen: new Set(context.seen).add(resolved.declaration),
+            });
+            if (!actual || !hasOnlyText(actual) || actual.texts.length === 0) return undefined;
+            values = actual.texts;
+          }
         }
         if (values === undefined) return undefined;
         texts = texts.flatMap((prefix) => values.map((value) => `${prefix}${value}${span.literal.text}`));

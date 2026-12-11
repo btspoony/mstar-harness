@@ -206,14 +206,14 @@ export async function executeAudit(verb: Verb, input: Input, context: Invocation
       const result = scanSecrets(files);
       return result.unreadableFiles > 0 || result.findings.length > 0
         ? refusalEnvelope({ command: id, status: "refused", code: result.unreadableFiles > 0 ? "audit.secret-scan.incomplete" : "audit.secret-scan.findings", exitCode: 1, message: result.unreadableFiles > 0 ? `failed to read ${result.unreadableFiles} tracked files; refusing to report clean` : `${result.findings.length} secret findings`, details: { findings: result.findings, unreadableFiles: result.unreadableFiles } , recovery: result.unreadableFiles > 0 && result.findings.length > 0
-            ? "Restore access to each unreadable tracked file and rotate or revoke every reported credential before purging it from tracked content. Retry the same path you named (or the current directory) with mstar audit scan secret-scan."
+            ? "Restore access to each unreadable tracked file and rotate or revoke every reported credential before purging it from tracked content. Retry the same path you named (or `.` for the current directory) with mstar audit scan secret-scan <path>."
             : result.unreadableFiles > 0
-              ? "Restore read access to every unreadable tracked file. Retry the same path you named (or the current directory) with mstar audit scan secret-scan."
-              : "Rotate or revoke every reported credential and purge it from tracked content. Retry the same path you named (or the current directory) with mstar audit scan secret-scan."})
+              ? "Restore read access to every unreadable tracked file. Retry the same path you named (or `.` for the current directory) with mstar audit scan secret-scan <path>."
+              : "Rotate or revoke every reported credential and purge it from tracked content. Retry the same path you named (or `.` for the current directory) with mstar audit scan secret-scan <path>."})
         : ok(id, { findings: [], unreadableFiles: 0, filesScanned: files.length });
     }
     const result = supplyChainChecks(root);
-    return result.ok ? ok(id, result) : refusalEnvelope({ command: id, status: "refused", code: "audit.supply-chain.findings", exitCode: 1, message: `${result.findings.length} supply-chain findings`, details: { findings: result.findings, violations: result.violations } , recovery: "Resolve the listed dependency and policy violations. Retry the same path you named (or the current directory) with mstar audit scan supply-chain."});
+    return result.ok ? ok(id, result) : refusalEnvelope({ command: id, status: "refused", code: "audit.supply-chain.findings", exitCode: 1, message: `${result.findings.length} supply-chain findings`, details: { findings: result.findings, violations: result.violations } , recovery: "Resolve the listed dependency and policy violations. Retry the same path you named (or `.` for the current directory) with mstar audit scan supply-chain <path>."});
   } catch (error) {
     // A known input refusal keeps its usage contract, and so does an expected
     // filesystem failure (an unreadable/nonexistent findings path): both are

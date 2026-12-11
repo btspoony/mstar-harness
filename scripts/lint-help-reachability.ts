@@ -147,11 +147,22 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
     if (ts.isTemplateExpression(node)) {
       let texts = [node.head.text];
       for (const span of node.templateSpans) {
-        const spanValues = ts.isIdentifier(span.expression) && DECLARED_SAFE_INTERPOLATIONS[span.expression.text] === true
-          ? [`${span.expression.getText(source)}`]
-          : ts.isIdentifier(span.expression) && DECLARED_INTERPOLATION_VALUES[span.expression.text] !== undefined
-            ? DECLARED_INTERPOLATION_VALUES[span.expression.text]
-            : values(span.expression, scopeByNode.get(span.expression), seenDeclarations, bindings, seenBindings);
+        let spanValues: readonly string[] | undefined;
+        if (ts.isIdentifier(span.expression) && DECLARED_SAFE_INTERPOLATIONS[span.expression.text] === true) {
+          spanValues = [`${span.expression.getText(source)}`];
+        } else if (ts.isIdentifier(span.expression) && DECLARED_INTERPOLATION_VALUES[span.expression.text] !== undefined) {
+          const scope = scopeByNode.get(span.expression);
+          const local = resolveLocalDeclaration(scope, span.expression.text);
+          const declaration = local ?? resolveDeclaration(scope, span.expression.text);
+          if (!declaration?.initializer || (declaration.parent.flags & ts.NodeFlags.Const) === 0) return undefined;
+          const initializer = declaration.initializer;
+          const branches = ts.isConditionalExpression(initializer) ? [initializer.whenTrue, initializer.whenFalse] : [initializer];
+          const expanded = branches.map((branch) => values(branch, scopeByNode.get(branch), seenDeclarations, bindings, seenBindings));
+          if (expanded.some((entry) => entry === undefined)) return undefined;
+          spanValues = expanded.flatMap((entry) => entry!);
+        } else {
+          spanValues = values(span.expression, scopeByNode.get(span.expression), seenDeclarations, bindings, seenBindings);
+        }
         if (spanValues === undefined) return undefined;
         texts = texts.flatMap((prefix) => spanValues.map((value) => `${prefix}${value}${span.literal.text}`));
         if (texts.length > ALTERNATIVE_LIMIT) return undefined;
@@ -248,7 +259,7 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
     if (ts.isIdentifier(node)) {
       const currentScope = scope ?? scopeByNode.get(node);
       const local = resolveLocalDeclaration(currentScope, node.text);
-      if (local?.initializer && (local.parent.flags & ts.NodeFlags.Const) !== 0 && !seenDeclarations.has(local)) {
+      if (local?.initializer && !seenDeclarations.has(local)) {
         return hasUnresolvedTemplate(local.initializer, scopeByNode.get(local), new Set(seenDeclarations).add(local), bindings, seenBindings);
       }
       if (bindings.has(node.text) && !seenBindings.has(node.text)) {
@@ -256,7 +267,7 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
         return hasUnresolvedTemplate(actual, scopeByNode.get(actual), seenDeclarations, bindings, new Set(seenBindings).add(node.text));
       }
       const declaration = resolveDeclaration(currentScope, node.text);
-      if (declaration?.initializer && (declaration.parent.flags & ts.NodeFlags.Const) !== 0 && !seenDeclarations.has(declaration)) {
+      if (declaration?.initializer && !seenDeclarations.has(declaration)) {
         return hasUnresolvedTemplate(declaration.initializer, scopeByNode.get(declaration), new Set(seenDeclarations).add(declaration), bindings, seenBindings);
       }
     }

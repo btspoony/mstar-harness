@@ -60,7 +60,7 @@ export function makeAuditDefinition(
       { name: "level", ownership: "derivable" as const, route, required: false, constraint: "one of quick | standard | deep; defaults to standard" },
       { name: "round", ownership: "derivable" as const, route, required: false, constraint: "integer >= 1; omitted, one more than the highest round already present for the date and level" },
       { name: "reviewsDir", ownership: "derivable" as const, route, required: false, constraint: "defaults to {REVIEW_DIR} under the harness dir" },
-      { name: "dir", ownership: "derivable" as const, route, required: false, constraint: "whole run-dir override; the report action refuses --level, --round and --reviews-dir with it" },
+      { name: "dir", ownership: "derivable" as const, route, required: false, alternatives: { cardinality: "at-most-one" as const, members: [{ name: "dir" }, { name: "level" }, { name: "round" }, { name: "reviewsDir" }] }, constraint: "whole run-dir override; the report action refuses --level, --round and --reviews-dir with it" },
       { name: "sha", ownership: "derivable" as const, route, required: false, constraint: "defaults to current Git HEAD short SHA or unknown if unavailable" },
       ...(published?.withHarness === true ? [{ name: "harness", ownership: "caller" as const, route, required: false, constraint: "absolute harness root; required by an unpinned MCP connection and defaults to the invocation workspace on the CLI" }] : []),
     ];

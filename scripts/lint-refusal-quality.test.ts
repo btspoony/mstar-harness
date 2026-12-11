@@ -676,6 +676,22 @@ describe("refusal quality scanner", () => {
     expect(broken.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
   });
 
+  test("resolves a declared interpolation through its lexical immutable binding", () => {
+    const mutable = scanSource(`
+      let verbUsage = "worktree check";
+      verbUsage = "worktree bogus";
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
+        recovery: \`Rerun mstar \${verbUsage} --plan <plan-id>.\` });
+    `, "packages/commands/src/fixture.ts");
+    expect(mutable.map(({ classification }) => classification)).toEqual(["missing-recovery"]);
+    const shadowed = scanSource(`
+      const verbUsage = "worktree check --bogus";
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
+        recovery: \`Rerun mstar \${verbUsage} --plan <plan-id>.\` });
+    `, "packages/commands/src/fixture.ts");
+    expect(shadowed.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+  });
+
   test("keeps failing recovery text whose interpolation is not a declared-safe placeholder", () => {
     const findings = scanSource(`
       function dynamicRecovery(code: string): string {

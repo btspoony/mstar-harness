@@ -183,6 +183,8 @@ describe("object-first scaffolds and audit actions", () => {
       expect(combined).toMatchObject({ command: "worktree.verify", status: "usage" });
       const entryPlan = await run("worktree.verify", { entry: true, workflow: "wf", plan: "p" }, context);
       expect(entryPlan).toMatchObject({ command: "worktree.verify", status: "usage" });
+      const entryMain = await run("worktree.verify", { entry: true, workflow: "wf", mainBranch: "main" }, context);
+      expect(entryMain).toMatchObject({ command: "worktree.verify", status: "usage" });
       const l2Extra = await run("worktree.verify", { l2: true, workflow: "wf", tracks }, context);
       expect(l2Extra).toMatchObject({ command: "worktree.verify", status: "usage" });
       const tracksWithoutL2 = await run("worktree.verify", { tracks }, context);
@@ -204,25 +206,27 @@ describe("object-first scaffolds and audit actions", () => {
       mkdirSync(repo, { recursive: true });
       const git = (cwd: string, args: string[]) => execFileSync("git", ["-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture", ...args], { cwd, stdio: "ignore" });
       execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo, stdio: "ignore" });
-      execFileSync("git", ["-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture", "commit", "-q", "--allow-empty", "-m", "main"], { cwd: repo, stdio: "ignore" });
+      const mainSubject = `main-provenance-${process.pid}`;
+      const featureSubject = `feature-provenance-${process.pid}`;
+      execFileSync("git", ["-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture", "commit", "-q", "--allow-empty", "-m", mainSubject], { cwd: repo, stdio: "ignore" });
       await run("harness.init", {}, invocation(repo));
       git(repo, ["add", "-A"]);
       git(repo, ["commit", "-q", "-m", "harness"]);
-      const mainHead = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: repo, encoding: "utf8" }).trim();
       const linked = join(root, "linked");
       execFileSync("git", ["worktree", "add", "-q", "-b", "feature", linked], { cwd: repo, stdio: "ignore" });
       writeFileSync(join(linked, "feature.txt"), "feature\n", "utf8");
       git(linked, ["add", "-A"]);
-      git(linked, ["commit", "-q", "-m", "feature"]);
-      const expected = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: linked, encoding: "utf8" }).trim();
-      expect(expected).not.toBe(mainHead);
+      git(linked, ["commit", "-q", "-m", featureSubject]);
       const findings = join(root, "findings.json");
       writeFileSync(findings, "[]", "utf8");
       const result = await run("audit.report", { harness: join(repo, ".mstar"), findings, dir: join(root, "out") }, invocation(linked));
       expect(result.status).toBe("ok");
       const report = readFileSync(join(root, "out", "README.md"), "utf8");
-      expect(report).toContain(expected);
-      expect(report).not.toContain(mainHead);
+      const reported = /@ ([0-9a-f]{7,40}) \(/.exec(report)?.[1];
+      expect(reported).toBeDefined();
+      const reportedSubject = execFileSync("git", ["show", "-s", "--format=%s", reported!], { cwd: linked, encoding: "utf8" }).trim();
+      expect(reportedSubject).toBe(featureSubject);
+      expect(reportedSubject).not.toBe(mainSubject);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -247,6 +251,7 @@ describe("object-first scaffolds and audit actions", () => {
       expect(named.status).toBe("refused");
       if (named.status === "ok") throw new Error("an unreadable target was reported clean");
       expect(named.details?.recovery).toContain("the same path you named");
+      expect(named.details?.recovery).toContain("mstar audit scan secret-scan <path>");
       const defaulted = await run("audit.scan", { kind: "secret-scan" }, context);
       expect(defaulted.status).toBe("refused");
       if (defaulted.status === "ok") throw new Error("an unreadable target was reported clean");
@@ -268,6 +273,7 @@ describe("object-first scaffolds and audit actions", () => {
       expect(refused.status).toBe("refused");
       if (refused.status === "ok") throw new Error("a linked-checkout process path was reported clean");
       expect(refused.details?.recovery).toContain("same <path> you named");
+      expect(refused.details?.recovery).toContain("mstar harness paths --check <path>");
     });
   });
 
