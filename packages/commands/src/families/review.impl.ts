@@ -406,8 +406,8 @@ async function unwindPrepared(context: InvocationContext, prepared: PreparedMate
 
 /** see packages/commands/src/families/review.impl.ts (unwindPrepared) — a failure after preparation names what it could not remove. */
 function materialRefusal(command: ReviewCommand, code: string, message: string, details: Record<string, unknown>, retained: readonly string[], diffTarget = false): CommandEnvelope<never> {
-  // see packages/commands/src/families/review.impl.ts (recordWriteRefusal) — a run
-  // that could not be recorded is re-recorded at the SAME root/date, and a diff run
+  // see packages/commands/src/families/review.impl.ts (materialRefusal) — a run that
+  // could not be recorded is re-recorded at the SAME root/date, and a diff run
   // must carry its changeset again or admission refuses the retry.
   const recovery = code === "review.run.record-unwritable"
     ? diffTarget
@@ -432,22 +432,6 @@ class UnprovenComparisonRefusal extends Error {
 /** see skills/mstar-audit/references/pr-review.md — a comparison that cannot be reconstructed is never silently replaced. */
 class ComparisonRefusal extends Error {
   constructor(readonly code: string, message: string, readonly details: Record<string, unknown>) { super(message); }
-}
-
-
-
-/**
- * see packages/commands/src/families/process.ts (setupReviewWorktree) — a record
- * that cannot be published names the material it could not adopt, and the caller
- * keeps a rerunnable root instead of an orphaned worktree.
- */
-function recordWriteRefusal(command: ReviewCommand, recordPath: string, record: RunRecord, error: unknown): CommandEnvelope<never> {
-  return refusalEnvelope({
-    command: command.id, status: "refused", code: "review.run.record-unwritable", exitCode: 1,
-    message: `the review run record ${recordPath} could not be written: ${error instanceof Error ? error.message : String(error)}`,
-    details: { runDir: record.runDir, record: recordPath, reviewsDir: record.reviewsDir, date: record.date },
-    recovery: "Correct the review root's write permission, then rerun mstar review run --target <recorded-target> with the same --reviews-dir and --date.",
-  });
 }
 
 function composed(envelope: CommandEnvelope, command: ReviewCommand): CommandEnvelope {

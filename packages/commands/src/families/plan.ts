@@ -80,7 +80,6 @@ const inputSchema = z.object({
   deliveryLayerRef: z.string().min(1).optional(),
   expectIssue: z.number().int().nonnegative().optional(),
 });
-const bindInputSchema = inputSchema.omit({ plan: true }).strict();
 type PlanInput = z.infer<typeof inputSchema>;
 
 const optionKeys = Object.keys(inputSchema.shape);

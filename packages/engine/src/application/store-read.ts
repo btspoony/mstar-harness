@@ -49,7 +49,6 @@ import {
   type IssueKind,
   type IssuePage,
   type MilestoneRead,
-  type PlanRow,
   type ProviderOnlyIssue,
   type StoreReadQuery as KernelStoreReadQuery,
   type StoreReadSourcesShape,

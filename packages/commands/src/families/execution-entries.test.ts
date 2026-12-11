@@ -299,7 +299,7 @@ describe("workflow.resume, close and cleanup compose the existing operations", (
     expect(okData(cleaned)).toMatchObject({ workflowId: PLAN, deleted: true });
     expect(await workflowIds(world.harness)).toEqual([]);
     const again = await executeCommand("workflow.cleanup", { workflow: PLAN, reason: "fixture cleanup", operation: "different", harness: world.harness }, { ...context(), cwd: world.base });
-    expect(again).toMatchObject({ status: "refused", code: "workflow.discard-unknown" });
+    expect(again).toMatchObject({ status: "refused", code: "workflow.cleanup-unknown" });
   });
 
   test("a completed close is not a merge authorization and a resumed completed workflow refuses", async () => {

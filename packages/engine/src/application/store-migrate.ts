@@ -542,18 +542,6 @@ export function migrationPhaseOperationId(phase: MigrationPhase, manifestHash: s
   return `migration:${phase}:${manifestHash}`;
 }
 
-let migrationMarkerGapForTest: ((manifest: MigrationManifest, manifestHash: string) => void) | undefined;
-/**
- * Test-only seam: runs after the read-only preflight and before the lane
- * transaction, so a case can publish the applied marker another caller would
- * have written in that window.
- */
-export function setStoreMigrationMarkerGapForTest(
-  callback: ((manifest: MigrationManifest, manifestHash: string) => void) | undefined,
-): void {
-  migrationMarkerGapForTest = callback;
-}
-
 /** One recorded phase row; `rowid` is its commit order in the lane. */
 export type MigrationPhaseRow = { resultJson: string; committedAt: string; rowid: number };
 
@@ -986,7 +974,6 @@ export async function applyStoreMigration(
       return { priorApplications, priorByTuple, marker };
     };
 
-  let persistedMarker: StoredApply | undefined;
   await readCollaborationStage(location, ({ db, authority }) => {
     if (authority.state !== "staged") {
       throw new StoreMigrationError(
@@ -1002,11 +989,9 @@ export async function applyStoreMigration(
           `publication record(s)); its target is that manifest's, not a file-era register import's. Nothing was written.`,
       );
     }
-    persistedMarker = preflightLane()(db).marker;
+    preflightLane()(db);
     return null;
   });
-
-  migrationMarkerGapForTest?.(manifest, manifestHash);
 
   const applied = await writeCollaborationStage(location, ({ db, authority }) => {
     if (authority.state !== "staged") {

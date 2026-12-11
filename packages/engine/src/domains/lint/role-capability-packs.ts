@@ -28,7 +28,7 @@ import {
   CAPABILITY_TRIGGER_FACTS,
   ROLE_CAPABILITY_DECLARATIONS,
 } from "./role-capability-inventory.js";
-import type { CapabilityDeclaration, DelegationPolicy, LoadClass } from "./role-capability-inventory.js";
+import type { CapabilityDeclaration, LoadClass } from "./role-capability-inventory.js";
 
 export { CAPABILITY_TRIGGER_FACTS, ROLE_CAPABILITY_DECLARATIONS };
 export type { CapabilityDeclaration, DelegationPolicy, LoadClass } from "./role-capability-inventory.js";
