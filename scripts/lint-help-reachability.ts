@@ -144,6 +144,10 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
     }
     return false;
   };
+  const hasOuterBinding = (node: ts.Expression, name: string): boolean => {
+    const scope = scopeByNode.get(node);
+    return (resolveLocalDeclaration(scope, name) ?? resolveDeclaration(scope, name)) !== undefined;
+  };
   const isMutableLocal = (node: ts.Expression): boolean => {
     if (!ts.isIdentifier(node)) return false;
     const scope = scopeByNode.get(node);
@@ -317,6 +321,10 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
     }
     return entries;
   };
+  const hasShadowedSpan = (node: ts.Expression, bindings: Map<string, ts.Expression>): boolean =>
+    ts.isTemplateExpression(node)
+    && node.templateSpans.some((span) => ts.isIdentifier(span.expression) && !bindings.has(span.expression.text)
+      && hasParameterShadow(span.expression, span.expression.text) && hasOuterBinding(span.expression, span.expression.text));
   const inspectEnvelope = (node: ts.Node, input: ts.Expression | undefined, bindings = new Map<string, ts.Expression>()): void => {
     if (!input) return;
     const alternatives = objectAlternatives(resolveBound(input, bindings));
@@ -330,9 +338,10 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
             const failure = recoveryFailure(text, grammar);
             if (failure !== undefined && !failures.includes(failure)) failures.push(failure);
           }
-        } else if (ts.isTemplateExpression(recovery)
-          || hasUnresolvedTemplate(recovery, scopeByNode.get(recovery), new Set(), bindings)
-          || (ts.isIdentifier(recovery) && !bindings.has(recovery.text) && isMutableLocal(recovery))) {
+        } else if (hasUnresolvedTemplate(recovery, scopeByNode.get(recovery), new Set(), bindings)
+          || hasShadowedSpan(recovery, bindings)
+          || (ts.isIdentifier(recovery) && !bindings.has(recovery.text)
+            && ((hasParameterShadow(recovery, recovery.text) && hasOuterBinding(recovery, recovery.text)) || isMutableLocal(recovery)))) {
           failures.push(unresolvedTemplateReason);
         }
       }
@@ -358,6 +367,12 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
     }
     if (text && !/\bmstar\s+[a-z][a-z0-9.-]*/i.test(text)) inspect(node, text);
   };
+  const wrapperCallCounts = new Map<string, number>();
+  const countWrapperCalls = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) wrapperCallCounts.set(node.expression.text, (wrapperCallCounts.get(node.expression.text) ?? 0) + 1);
+    ts.forEachChild(node, countWrapperCalls);
+  };
+  countWrapperCalls(source);
   const visit = (node: ts.Node): void => {
     if (ts.isNewExpression(node) && node.expression.getText(source).split(".").at(-1) === "CoordinationError") {
       inspectCoordinationError(node, node.arguments?.[1]);
@@ -377,7 +392,9 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
           reportFailure(node, unresolvedTemplateReason);
         }
       } else if (callee === "refusalEnvelope") {
-        inspectEnvelope(node, node.arguments[0]);
+        const hostEntry = [...wrappers.entries()].find(([, wrapper]) => wrapper.inner === node);
+        const checkedAtCallSites = hostEntry !== undefined && (wrapperCallCounts.get(hostEntry[0]) ?? 0) > 0;
+        if (!checkedAtCallSites) inspectEnvelope(node, node.arguments[0]);
       }
     }
     ts.forEachChild(node, visit);
