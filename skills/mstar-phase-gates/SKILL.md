@@ -27,6 +27,7 @@ Read `mstar-harness-core` first on `lead`/`standard` startup. `{PLAN_DIR}` and p
   - **方案呈现（owner-facing solutions）**：向 owner 提出待实施的方案、或判断某个已定方向是否须重开时，契约唯一权威在 **`mstar-solution-options`**，按其触发条件与「问题实际有意义的一至三档」契约执行；本 skill 只保留这一指针，不保留契约副本。
 - **`plan`** — 技术方案、长期目标状态、模块边界/接口契约、风险与回滚点、验证计划。
   - **意图门禁**：锁 plan 前须能书面写清**真实目标 / 成功判据 / 非目标**三项；否则 Prepare 未通过。
+  - **Goal Contract（锁 plan 前）**：正文一个 `## Goal Contract` 覆盖 Goal / Target users / Expected behavior change / Non-goals / Success signals / Assumptions 六部分且每部分有可见内容；front matter 写 `goal_contract_revision`、owner 确认的 `goal_contract_confirmed_revision`、`goal_contract_confirmation: owner-confirmed` 与 `goal_contract_confirmed_at`。任一确认字段变化都推进 revision 并须重新取得 owner 确认，两个 revision 不等即 stale、锁前拒绝；判据 → **`mstar-artifacts/references/plan-quality-bar.md`** item 1。
   - **长期方案优先**：默认先设计目标状态，再裁剪本轮可交付切片；不得以“临时方案 / 混合方案 / 以后再说”替代目标设计。
   - **Durable Roadmap Gate**：若本轮只做部分范围，plan 必须写明 roadmap（批次、依赖、暂缓项、owner/触发条件、最终完成定义）。只有一句“后续再做 / next plan”视为未通过 plan gate。
   - **Recall receipt（锁 plan 前）**：记录相关 knowledge/research 输入——复用与被否决策一并注明；无适用输入时**如实记空**。不做全库扫描、不发明知识；收据缺失不进入 plan lock。语义 → `mstar-artifacts/references/plan-workflow-lifecycle-contract.md`。
@@ -96,6 +97,7 @@ per-plan Done 是 per-plan 的闭环终点；compound 是每个 **development pl
 10. 实现说明中是否体现"最小耐久切片 + 手术式改动 + 可验证检查"？
 11. 每个任务是否满足容量判据：声明 Effort band、单轮闭合其 Files 与验证门、写明 split point（Task shape / session fit → `mstar-artifacts/references/plan-quality-bar.md` item 7）？
 12. 含 frontend 交付面的 plan 是否带 owner 确认的 `ui_verification_mode`（非前端写 `N/A`）？
+13. plan 是否带完整、owner 已确认且两个 revision 一致的 `## Goal Contract`？
 
 **任一项为「否」时，`Gate decision` 必须是 `blocked`**。
 

@@ -273,13 +273,13 @@ const GOAL_CONTRACT_DECLARATIONS = [
 /** Valid plan-schema frontmatter fence plus an admitted Goal Contract —
  * rendered by the one shared fixture renderer, and prepended to inputs whose
  * assertions expect zero violations or violation-only shape so the schema check
- * does not add `lint.plan.frontmatter.absent` to their result.
+ * does not add `lint.plan.frontmatter.absent` to their result. Each case's own
+ * contract section and declaration set replace the renderer's defaults.
  * see docs/knowledge/conventions/plan-frontmatter-declarations.md
  */
-const VALID_PLAN_FENCE = planFrontMatter("20991231-example-plan", GOAL_CONTRACT_SECTION, { execution: "inline" }).replace(
-  "status: InProgress",
-  `status: InProgress\n${GOAL_CONTRACT_DECLARATIONS}`,
-);
+const VALID_PLAN_FENCE = planFrontMatter("20991231-example-plan", GOAL_CONTRACT_SECTION, { execution: "inline", goal_contract: "" })
+  .replace(/^goal_contract_.*$\n?/gm, "")
+  .replace("status: InProgress", `status: InProgress\n${GOAL_CONTRACT_DECLARATIONS}`);
 
 const PLAN_PLACEHOLDER_MIXED_CASE = `# Plan
 - [ ] tbd lower-case
@@ -1580,11 +1580,11 @@ describe("planQualityBar plan front-matter schema", () => {
 // ---------------------------------------------------------------------------
 
 describe("planQualityBar Goal Contract", () => {
+  /** see packages/engine/src/plan-frontmatter.test-support.ts - Each case's own contract section and declaration set replace the renderer's defaults. */
   function contractPlan(section: string, declarations = GOAL_CONTRACT_DECLARATIONS): string {
-    return planFrontMatter("20991231-example-plan", section, { execution: "inline" }).replace(
-      "status: InProgress",
-      `status: InProgress\n${declarations}`,
-    );
+    return planFrontMatter("20991231-example-plan", section, { execution: "inline", goal_contract: "" })
+      .replace(/^goal_contract_.*$\n?/gm, "")
+      .replace("status: InProgress", `status: InProgress\n${declarations}`);
   }
 
   function declarationsWith(declared: string, confirmed: string): string {

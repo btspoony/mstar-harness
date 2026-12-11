@@ -512,7 +512,8 @@ describe("iteration.run", () => {
     const refused = await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
     expect(refused).toMatchObject({ status: "refused", code: "plan-path.not-a-file" });
     const explicit = await executeCommand("iteration.run", { compass: "iter-object-first", operation: registrationId, harness: fixture.harness }, ctx);
-    expect(explicit).toMatchObject({ status: "refused", code: "plan-path.not-a-file" });
+    // see packages/commands/src/families/workflow.impl.ts (committedRegistrationReceipt) - one committed operation id is authoritative for one intent, so the explicit retry is answered by its receipt even after the plan document is deleted.
+    expect(explicit).toMatchObject({ status: "ok", data: { operationId: registrationId, replayed: true } });
   });
 
   test("surfaces a registration-retry conflict instead of falling into the phase arm", async () => {

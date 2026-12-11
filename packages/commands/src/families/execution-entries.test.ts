@@ -61,10 +61,11 @@ const CONTRACT_DECLARATIONS = [
 ];
 
 function planDocument(body: string, declarations: readonly string[] = CONTRACT_DECLARATIONS): string {
-  // The requested declaration set is the fixture's state, never the renderer's
-  // default: whatever the shared renderer supplies is replaced.
+  // The requested declaration set and body section are the fixture's state,
+  // never the renderer's default: whatever the shared renderer supplies is
+  // replaced.
   // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md
-  const declared = planFrontMatter(PLAN, body, { delivery_kind: "development" }).replace(/^goal_contract_.*$\n?/gm, "");
+  const declared = planFrontMatter(PLAN, body, { delivery_kind: "development", goal_contract: "" }).replace(/^goal_contract_.*$\n?/gm, "");
   return declarations.length === 0 ? declared : declared.replace(/^status:/m, `${declarations.join("\n")}\nstatus:`);
 }
 
@@ -86,7 +87,7 @@ async function fixture(planId = PLAN, title = "Entry plan", fields: Record<strin
   writeFileSync(join(base, ".mstarc"), `[collaboration]\nmode=local\nrepo_id=fixture-${base.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").slice(-110)}\n`);
   const harness = join(base, ".mstar");
   mkdirSync(join(harness, "plans"), { recursive: true });
-  const declared = planFrontMatter(planId, `# ${title}\n\n${CONTRACT}\n`, { delivery_kind: "development", ...fields });
+  const declared = planFrontMatter(planId, `# ${title}\n\n${CONTRACT}\n`, { delivery_kind: "development", goal_contract: "", ...fields });
   // planFrontMatter carries the plan schema's own declarations; completion_policy
   // and the Goal Contract declarations are added as further frontmatter lines,
   // replacing any contract declarations the shared renderer supplies by default.

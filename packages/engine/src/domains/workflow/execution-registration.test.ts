@@ -1100,8 +1100,11 @@ describe("assertPlanAdmission", () => {
     "goal_contract_confirmed_at: 2026-12-11",
   ].join("\n");
 
+  /** see packages/engine/src/plan-frontmatter.test-support.ts - The requested declaration set is the fixture's state: whatever contract the renderer supplies by default is replaced, and each case states its own body. */
   function planOf(body: string, declarations = DECLARATIONS): string {
-    return planFrontMatter(PLAN_ID, body).replace("status: InProgress", `status: InProgress\n${declarations}`);
+    return planFrontMatter(PLAN_ID, body, { goal_contract: "" })
+      .replace(/^goal_contract_.*$\n?/gm, "")
+      .replace("status: InProgress", `status: InProgress\n${declarations}`);
   }
 
   function admissionRefusal(planText: string): { code: string; message: string } {
