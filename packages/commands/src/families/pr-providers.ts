@@ -148,21 +148,30 @@ const githubReviewPublisher: ReviewPublisher = {
     return { ok: true, value: result.stdout };
   },
   async findReview({ host, owner, repo, pr, commitId, marker }, context) {
-    // see skills/mstar-audit/references/pr-review.md — the marker rides in the
-    // review body, so one scanned page proves whether THIS publication landed.
-    const result = await spawn(context, ["gh", "api", `repos/${owner}/${repo}/pulls/${pr}/reviews?per_page=100`], { env: { GH_HOST: host } });
-    if (result.exitCode !== 0 || result.signal !== null) {
-      return { ok: false, failure: { cause: "unknown-outcome", detail: result.stderr || "gh api review list failed", commitId } };
+    // see skills/mstar-audit/references/pr-review.md (Replay) — the marker rides
+    // in the review body, so a COMPLETE scan proves whether this publication
+    // landed. A short page is the only proof of completeness: a capped scan that
+    // stopped early could miss the review and let a second one be sent, so an
+    // unreadable page or an over-cap page count fails closed instead.
+    const perPage = 100;
+    const maxPages = 50;
+    for (let page = 1; page <= maxPages; page += 1) {
+      const result = await spawn(context, ["gh", "api", `repos/${owner}/${repo}/pulls/${pr}/reviews?per_page=${perPage}&page=${page}`], { env: { GH_HOST: host } });
+      if (result.exitCode !== 0 || result.signal !== null) {
+        return { ok: false, failure: { cause: "unknown-outcome", detail: `review list page ${page} is unreadable: ${result.stderr || "gh api failed"}`, commitId } };
+      }
+      let parsed: unknown;
+      try { parsed = JSON.parse(result.stdout); } catch { return { ok: false, failure: { cause: "unknown-outcome", detail: `review list page ${page} returned non-JSON`, commitId } }; }
+      if (!Array.isArray(parsed)) return { ok: false, failure: { cause: "unknown-outcome", detail: `review list page ${page} is not a list`, commitId } };
+      const found = parsed.find((entry) => {
+        if (entry === null || typeof entry !== "object") return false;
+        const review = entry as Record<string, unknown>;
+        return review.commit_id === commitId && typeof review.body === "string" && review.body.includes(marker);
+      }) as Record<string, unknown> | undefined;
+      if (found !== undefined) return { ok: true, value: { reviewUrl: typeof found.html_url === "string" ? found.html_url : "" } };
+      if (parsed.length < perPage) return { ok: true, value: undefined };
     }
-    let parsed: unknown;
-    try { parsed = JSON.parse(result.stdout); } catch { return { ok: false, failure: { cause: "unknown-outcome", detail: "gh api review list returned non-JSON", commitId } }; }
-    const reviews = Array.isArray(parsed) ? parsed : [];
-    const found = reviews.find((entry) => {
-      if (entry === null || typeof entry !== "object") return false;
-      const review = entry as Record<string, unknown>;
-      return review.commit_id === commitId && typeof review.body === "string" && review.body.includes(marker);
-    }) as Record<string, unknown> | undefined;
-    return { ok: true, value: found === undefined ? undefined : { reviewUrl: typeof found.html_url === "string" ? found.html_url : "" } };
+    return { ok: false, failure: { cause: "unknown-outcome", detail: `review list exceeds ${maxPages} pages`, commitId } };
   },
   async postReview({ host, owner, repo, pr, commitId, body, comments }, context) {
     const apiPath = `repos/${owner}/${repo}/pulls/${pr}/reviews`;

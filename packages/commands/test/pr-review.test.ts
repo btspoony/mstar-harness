@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { getCommandDefinitions, executeCommand } from "../src/index.js";
-import { registerReviewPublisher, type ReviewPublisher } from "../src/families/pr.js";
+import { registerReviewPublisher, reviewPublisherFor, type ReviewPublisher } from "../src/families/pr.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../src/types.js";
 
 const roots: string[] = [];
@@ -190,6 +190,30 @@ const FOLD_DIFF = [
   "",
 ].join("\n");
 
+/** see packages/commands/src/families/pr-providers.ts (findReview) — a context whose `gh api` calls are answered per page by `answer`. */
+function scanContext(answer: (page: number, argv: readonly string[]) => { exitCode: number; stdout: string; stderr?: string }): InvocationContext & { pages: number[] } {
+  const pages: number[] = [];
+  const context = {
+    cwd: os.tmpdir(), controlRoot: null, versions: { engine: null, cli: null, plugin: null, host: null, platform: null }, signal: new AbortController().signal,
+    effects: {
+      async readInput() { return ""; },
+      async spawn(request: { argv: readonly string[] }) {
+        const page = Number(/[?&]page=(\d+)/.exec(request.argv.join(" "))?.[1] ?? "1");
+        pages.push(page);
+        const reply = answer(page, request.argv);
+        return { exitCode: reply.exitCode, signal: null, stdout: reply.stdout, stderr: reply.stderr ?? "" };
+      },
+      async startDashboard() { throw new Error("unexpected dashboard effect"); }, async openBrowser() { throw new Error("unexpected browser effect"); },
+    },
+  };
+  return Object.assign(context, { pages }) as InvocationContext & { pages: number[] };
+}
+
+/** see packages/commands/src/families/pr-providers.ts (findReview) — one review row as the API returns it. */
+function reviewRow(commitId: string, body: string): Record<string, unknown> {
+  return { commit_id: commitId, body, html_url: "https://github.com/owner/repo/pull/42#review-existing" };
+}
+
 describe("pr-review command family", () => {
 
   test("computes tally from fixture findings and validates fixture report verdicts", async () => {
@@ -285,6 +309,44 @@ describe("pr-review command family", () => {
     const withFindings = await command("pr-review.post").execute({ pr: "42", bodyFile: "body.md", findings: "f.json", provider: "nope" }, context);
     const findingsRecovery = withFindings.status === "ok" ? "" : (withFindings.details?.recovery as string | undefined) ?? "";
     expect(findingsRecovery).toContain("[--findings <file.json>]");
+  });
+
+  test("the review scan reads every page, and an unreadable or capped scan fails closed", async () => {
+    const publisher = reviewPublisherFor("github");
+    if (publisher?.findReview === undefined) throw new Error("the github publisher must list reviews");
+    const findReview = publisher.findReview.bind(publisher);
+    const commitId = "abcdef0123456";
+    const marker = "<!-- mstar-review:abcdef0123456:abc -->";
+    const unrelated = Array.from({ length: 100 }, (_, index) => reviewRow("0".repeat(40), `review ${index}`));
+
+    // see packages/commands/src/families/pr-providers.ts (findReview) — a >100-review PR: the publication sits on page 2, past a single page.
+    const secondPage = scanContext((page) => ({ exitCode: 0, stdout: JSON.stringify(page === 1 ? unrelated : [reviewRow(commitId, `body ${marker}`)]) }));
+    const found = await findReview({ host: "github.com", owner: "owner", repo: "repo", pr: 42, commitId, marker }, secondPage);
+    expect(found).toEqual({ ok: true, value: { reviewUrl: "https://github.com/owner/repo/pull/42#review-existing" } });
+    expect(secondPage.pages).toEqual([1, 2]);
+
+    // see packages/commands/src/families/pr-providers.ts (findReview) — a short page proves the scan complete: absence is then a real answer.
+    const complete = scanContext((page) => ({ exitCode: 0, stdout: JSON.stringify(page === 1 ? unrelated : []) }));
+    expect(await findReview({ host: "github.com", owner: "owner", repo: "repo", pr: 42, commitId, marker }, complete)).toEqual({ ok: true, value: undefined });
+
+    // see packages/commands/src/families/pr-providers.ts (findReview) — an unreadable page cannot prove absence, so it fails closed.
+    const unreadable = scanContext(() => ({ exitCode: 1, stdout: "", stderr: "rate limited" }));
+    expect(await findReview({ host: "github.com", owner: "owner", repo: "repo", pr: 42, commitId, marker }, unreadable))
+      .toMatchObject({ ok: false, failure: { cause: "unknown-outcome" } });
+
+    // see packages/commands/src/families/pr-providers.ts (findReview) — a scan that exceeds the page cap cannot prove absence either.
+    const capped = scanContext(() => ({ exitCode: 0, stdout: JSON.stringify(unrelated) }));
+    expect(await findReview({ host: "github.com", owner: "owner", repo: "repo", pr: 42, commitId, marker }, capped))
+      .toMatchObject({ ok: false, failure: { cause: "unknown-outcome" } });
+    expect(capped.pages.length).toBe(50);
+  });
+
+  test("publication declares the local receipt write on both spellings", () => {
+    // see packages/commands/src/families/pr-review.ts (contracts.post) — the
+    // receipt is a local file, so the effect list says so for both ids.
+    for (const id of ["pr-review.post", "pr.review.post"]) {
+      expect([id, command(id).effects.includes("write")]).toEqual([id, true]);
+    }
   });
 
   test("a publisher registered under a second id posts through --provider with no gh call", async () => {
