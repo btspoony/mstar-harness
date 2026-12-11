@@ -870,9 +870,22 @@ function optionHelpFor(verb: (typeof commandNames)[number]): Partial<Record<stri
   return { expect: PLAN_EXPECT_HELP, sessionRef: `optional session transport: ${SESSION_REF_SUPPLIES}` };
 }
 export function getPlanCommandDefinitions(): readonly CommandDefinition[] {
+  // P1 input narrowing: each verb publishes exactly the fields its handler
+  // consumes. A sibling's field is refused by admission, never stripped.
+  // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md
+  const prepareSchema = inputSchema.pick({
+    workflow: true, plan: true, worktreePath: true, workingBranch: true, acceptanceGate: true,
+    findingsCleanup: true, protectWorktreePath: true, unprotectWorktreePath: true,
+    expect: true, operation: true, harness: true, sessionRef: true,
+  });
+  const progressSchema = inputSchema.pick({
+    workflow: true, plan: true, progress: true, file: true, expect: true, operation: true, harness: true, sessionRef: true,
+  });
   return commandNames.map((verb) => {
     const id = `plan.${verb}`;
     const help = optionHelpFor(verb);
+    const verbSchema = verb === "prepare" ? prepareSchema : verb === "progress" ? progressSchema : undefined;
+    const verbKeys = verbSchema === undefined ? undefined : Object.keys(verbSchema.shape);
     return command<PlanInput, unknown>({
       id,
       cli: {
@@ -880,7 +893,7 @@ export function getPlanCommandDefinitions(): readonly CommandDefinition[] {
         aliases: [],
         arguments: [],
         options: [
-          ...(verb === "bind" ? bindOptionKeys : optionKeys).map((key) => {
+          ...(verb === "bind" ? bindOptionKeys : verbKeys ?? optionKeys).map((key) => {
             const optionHelp = help[key] ?? (verb === "prepare" ? undefined : PREPARE_ONLY_HELP[key]);
             return {
               key,
@@ -892,7 +905,9 @@ export function getPlanCommandDefinitions(): readonly CommandDefinition[] {
           { key: "sessionId", flags: "--session-id <value>", required: false, context: "sessionId" as const },
         ],
       },
-      input: verb === "bind"
+      input: verbSchema !== undefined
+        ? verbSchema
+        : verb === "bind"
         ? bindInputSchema
         : verb === "complete"
           ? inputSchema.extend({ evidence: completionEvidenceSchema.optional() })

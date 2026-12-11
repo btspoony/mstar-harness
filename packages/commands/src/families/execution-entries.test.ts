@@ -398,7 +398,7 @@ describe("mode and selector validation refuses before any write", () => {
     expect(conflict).toMatchObject({ status: "usage" });
     const resumed = await executeCommand("workflow.resume", { resumeRef: ref, operation: "resume-ref", harness: world.harness }, { ...context(), cwd: world.base });
     expect(resumed.status).toBe("ok");
-    expect(okData(resumed)).toMatchObject({ workflowId: PLAN, status: "running" });
+    expect(okData(resumed)).toMatchObject({ workflowId: PLAN, status: "running", replayed: true });
   });
 });
 
@@ -440,11 +440,15 @@ describe("terminal receipts are read through the terminal-aware contract", () =>
     const status = await executeCommand("workflow.status", { workflow: PLAN, harness: world.harness }, { ...context(false), cwd: world.base });
     expect(okData(status)).toMatchObject({ workflow: { status: "completed" }, terminal: true });
     // A recorded terminal receipt is the authority: rotated evidence cannot make
-    // an already-recorded completion unreadable.
+    // an already-recorded completion unreadable, and the sparse retry resolves
+    // the plan owner without --workflow.
     // see packages/engine/src/domains/workflow/execution-read.ts
     rmSync(evidence);
-    const replay = await executeCommand("plan.done", { workflow: PLAN, plan: PLAN, file: evidence, operation: "done-report", harness: world.harness }, { ...context(), cwd: world.base });
-    expect(okData(replay).completion).toMatchObject({ delivery: { complete: true, terminal: true } });
+    const replay = await executeCommand("plan.done", { plan: PLAN, file: evidence, operation: "done-report", harness: world.harness }, { ...context(), cwd: world.base });
+    const replayData = okData(replay);
+    expect(replayData).toMatchObject({ workflowId: PLAN, replayed: true, terminal: true });
+    expect(replayData.completion).toMatchObject({ delivery: { complete: true, terminal: true, recorded: true } });
+    expect(replayData.recorded).toMatchObject({ completion: expect.any(Object) });
   });
 });
 
@@ -544,6 +548,10 @@ describe("the independent-review regressions", () => {
     expect(data.preparation).toBeDefined();
     const status = await executeCommand("plan.status", { workflow: PLAN, plan: PLAN, harness: world.harness }, { ...context(false), cwd: world.base });
     expect(okData(status).findings).toMatchObject({ ok: true });
+    expect(okData(status).prepared).toMatchObject({ acceptanceGate: "pm-acceptance", findingsCleanup: "allow-residual" });
+    expect(okData(status).progress).toBeNull();
+    const whatIf = await executeCommand("plan.status", { workflow: PLAN, plan: PLAN, mode: "zero-residual", harness: world.harness }, { ...context(false), cwd: world.base });
+    expect(okData(whatIf).findings).toMatchObject({ whatIf: true, mode: "zero-residual" });
   });
 
   test("a retry without --operation reuses the registration-derived bind and prepare receipts", async () => {
@@ -613,10 +621,52 @@ describe("the independent-review regressions", () => {
 
   test("an adopted completed header still replays plan.done from its retained plan rows", async () => {
     const { world, evidence } = await reportOnlyClosedWorld();
-    const adopted = await executeCommand("workflow.adopt-terminal", { workflow: PLAN, reason: "fixture adoption", harness: world.harness }, { ...context(), sessionId: "adopter-session", cwd: world.base });
-    expect(adopted.status).toBe("ok");
+    const adopted = await executeCommand("workflow.resume", { workflow: PLAN, adopt: true, reason: "fixture adoption", harness: world.harness }, { ...context(), sessionId: "adopter-session", cwd: world.base });
+    expect(adopted).toMatchObject({ status: "ok", command: "workflow.resume" });
+    expect(okData(adopted)).toMatchObject({ mode: "adopt", workflowId: PLAN });
+    expect(JSON.stringify(adopted)).not.toContain("workflowToken");
     const replay = await executeCommand("plan.done", { workflow: PLAN, plan: PLAN, file: evidence, operation: "report-done", harness: world.harness }, { ...context(), cwd: world.base });
     expect(okData(replay).completion).toMatchObject({ delivery: { complete: true, terminal: true } });
+  });
+
+  test("a reopen resume retry replays its recorded transition before the running-reason rule", async () => {
+    const world = await fixture();
+    await runPlan(world);
+    await executeCommand("workflow.close", { workflow: PLAN, outcome: "failed", reason: "fixture failure", harness: world.harness }, { ...context(), cwd: world.base });
+    const first = await executeCommand("workflow.resume", { workflow: PLAN, reason: "fixture recovery", operation: "resume-replay", harness: world.harness }, { ...context(), cwd: world.base });
+    expect(first.status).toBe("ok");
+    const retry = await executeCommand("workflow.resume", { workflow: PLAN, reason: "fixture recovery", operation: "resume-replay", harness: world.harness }, { ...context(), cwd: world.base });
+    expect(retry.status).toBe("ok");
+    const steps = okData(retry).steps;
+    expect(steps !== null && typeof steps === "object" && ("reopen" in steps || "lifecycle" in steps)).toBe(true);
+  });
+
+  test("plan.prepare and plan.progress publish only their consumed fields", async () => {
+    const { getPlanCommandDefinitions } = await import("./plan.js");
+    const definitions = getPlanCommandDefinitions();
+    const prepare = definitions.find((definition) => definition.id === "plan.prepare");
+    const progress = definitions.find((definition) => definition.id === "plan.progress");
+    const keys = (definition: typeof prepare) => definition?.input instanceof Object && "shape" in definition.input ? Object.keys(definition.input.shape as object).sort() : [];
+    expect(keys(prepare)).toEqual(["acceptanceGate", "expect", "findingsCleanup", "harness", "operation", "plan", "protectWorktreePath", "sessionRef", "unprotectWorktreePath", "workflow", "workingBranch", "worktreePath"]);
+    expect(keys(progress)).toEqual(["expect", "file", "harness", "operation", "plan", "progress", "sessionRef", "workflow"]);
+    const done = definitions.find((definition) => definition.id === "plan.done");
+    expect(keys(done)).not.toContain("evidence");
+  });
+
+  test("plan.run proves the plan quality bar for a new registration and skips it on replay", async () => {
+    const invalid = await fixture("plan-invalid", "Invalid plan", {});
+    writeFileSync(join(invalid.harness, "plans", "plan-invalid.md"), planFrontMatter("plan-invalid", "# Invalid plan\n\nTBD\n", { delivery_kind: "development" }));
+    const refusedRun = await executeCommand("plan.run", {
+      planFile: "plans/plan-invalid.md", plan: "plan-invalid", branchWork: "feature/invalid", branchTarget: "main", harness: invalid.harness,
+    }, { ...context(), cwd: invalid.base });
+    expect(refusedRun).toMatchObject({ status: "refused", code: "plan.run-quality" });
+    expect(await workflowIds(invalid.harness)).toEqual([]);
+
+    const world = await fixture();
+    expect((await runPlan(world)).status).toBe("ok");
+    writeFileSync(join(world.harness, "plans", `${PLAN}.md`), planFrontMatter(PLAN, "# Entry plan\n\nTBD\n", { delivery_kind: "development" }));
+    const retry = await runPlan(world);
+    expect(retry.status).toBe("ok");
   });
 
   test("plan.done refuses a leaf before any replay or read", async () => {
