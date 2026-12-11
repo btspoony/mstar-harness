@@ -1259,14 +1259,6 @@ describe('dispatch gate — the carrying-session hint is derived ONLY where the 
 
 /* ---------------------------------- leaf-seat tool boundary ---------------------------------- */
 
-/**
- * PR #558 must-fix 1: the profile-wide `mstar-mcp` row mounts ONE GENERIC
- * connection for the whole host (no identity, no `--seat`), so a known leaf
- * could name a bound coordinator session on that connection and run
- * `plan.done`. The guard lives on `tools/pre-execute`, where the host knows
- * the calling agent is a leaf, and reads the folded tool's `action` from the
- * call's arguments.
- */
 
 /** The folded plan tool as the shipped bundle's `mstar` server publishes it. */
 const PLAN_TOOL = 'mcp__mstar__mstar_plan'
@@ -1316,9 +1308,6 @@ describe('leaf-seat tool boundary — coordinator actions on the folded MCP surf
       foldedCall(PLAN_TOOL, { action: 'progress' }, leafAgent()),
       foldedCall(PLAN_TOOL, { action: 'status' }, leafAgent()),
       foldedCall('mcp__mstar__mstar_issue', { action: 'add' }, leafAgent()),
-      // `workflow.status` is the workflow family's ONE declared leaf-readable
-      // action, so the guard is not refusing a whole family it was never asked
-      // about.
       foldedCall('mcp__mstar__mstar_workflow', { action: 'status', workflow: 'wf-a' }, leafAgent()),
       foldedCall('mcp__mstar__mstar_sdd', { task_number: 1 }, leafAgent()),
       foldedCall('mcp__mstar__mstar_schema', { family: 'plan' }, leafAgent()),

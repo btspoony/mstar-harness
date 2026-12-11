@@ -1,15 +1,3 @@
-/**
- * CLI review-surface commands (`review`, `pr review`, `worktree`):
- * `pr review post` (gh-dependent — planning-path only when gh is absent),
- * `review prepare` / `worktree cleanup` (sidecar + exactly-recorded-branch
- * contract), `review size` (band boundaries + file watch), `review seat-prompt`
- * (ingredient spot checks), and `lint --type finding` (pass/fail).
- *
- * Exit codes: 0 = success, 1 = violations / refusal / API failure, 2 = usage.
- *
- * Each case runs the real CLI as a subprocess against temp fixtures (and real
- * temp git repos where cheap) and asserts the exit code + printed output.
- */
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { accessSync, constants, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync, existsSync, realpathSync, chmodSync, lstatSync } from "node:fs";
@@ -205,9 +193,6 @@ describe("mstar lint --type finding", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// mstar review seat-prompt
-// ---------------------------------------------------------------------------
 
 describe("mstar review seat-prompt", () => {
   test("stage 1 prints recon facts, worktree path, Hard Rules 4/5 and no-post clauses", () => {
@@ -361,9 +346,6 @@ describe("mstar review seat-prompt", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// mstar review size
-// ---------------------------------------------------------------------------
 
 /**
  * Hermetic temp git repo: fixed `main` default branch (CI has no
@@ -527,9 +509,6 @@ describe("mstar review size", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// mstar review prepare / worktree cleanup (sidecar lifecycle)
-// ---------------------------------------------------------------------------
 
 describe("mstar review prepare — detached modes with real temp repos", () => {
   test("commit mode creates a detached review worktree + sidecar + records diff basis", () => {

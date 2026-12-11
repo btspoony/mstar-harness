@@ -87,7 +87,6 @@ describe("object-first scaffolds and audit actions", () => {
     expect(definition("audit.report").cli.path).toEqual(["audit", "report"]);
     expect(definition("audit.scan").cli.path).toEqual(["audit", "scan"]);
     expect(definition("worktree.verify").cli.path).toEqual(["worktree", "verify"]);
-    // The superseded ids are cut over: only the object-first entries remain published.
   });
 
   test("every successor publishes exactly its consumed fields on CLI and schema", () => {
@@ -288,8 +287,6 @@ describe("object-first scaffolds and audit actions", () => {
 
   test("the verify gate publishes the engine's own fix text with no compatibility rewrite", () => {
     const gate: GateResult = { ok: false, violations: [{ ok: false, severity: "high", code: "worktree.entry.invalid", message: "m", fix: "Rerun mstar worktree verify --workflow w --entry." }] };
-    // The retired `worktree check` spelling has no translation layer left: the
-    // gate's text is the engine's, verbatim, in either direction.
     const legacy: GateResult = { ...gate, violations: [{ ...gate.violations[0]!, fix: "Rerun mstar worktree check --workflow w --entry." }] };
     expect(legacy.violations[0]?.fix).toBe("Rerun mstar worktree check --workflow w --entry.");
   });

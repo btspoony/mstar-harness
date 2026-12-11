@@ -78,8 +78,6 @@ const FOREIGN = "mcp__other_server__mstar_plan_bind";
 /** One fixture registry: a mixed family, a uniform one, an unindexed one, a foreign tool. */
 function fixtureTools(): Array<{ name: string; description: string; parameters: unknown }> {
   return [
-    // `mstar_workflow` in miniature: `close` declares the selector,
-    // `status` does not, and both share one published `sessionId` property.
     {
       name: MIXED,
       description: "workflow",
@@ -184,14 +182,6 @@ describe("mcp-identity extension (host tool_call path)", () => {
     expect(uniform).toEqual({ input: { action: "progress", execution: true, sessionId } });
   });
 
-  /**
-   * The P1: the family publishes `sessionId` for the whole tool, but only
-   * `close` declares it. Injecting it into `status` made the CLI
-   * refuse every non-identity action of a mixed family with a recovery ("drop
-   * `sessionId`") this hook would undo on the next call. The untouched return is
-   * the whole guarantee: no key is added, so what reaches the transport is byte
-   * for byte what the model sent.
-   */
   test("leaves a sibling action that declares no selector untouched, even when the caller supplies one", async () => {
     const { runner } = await createHarness("mcp-id-mixed-sibling");
     const plain = await runner.emitToolCall({

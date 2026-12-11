@@ -123,8 +123,6 @@ describe("built CLI remote workflow registration", () => {
 
     const replay = sandbox.runJson(runArgs(file, sandbox, "op-remote-workflow-offline"));
     expect(replay.exitCode, replay.result.stderr).toBe(0);
-    // An identical retry replays the recorded receipts; only the bind's own
-    // replay marker differs between the commit and the served replay.
     expect(replay.data).toEqual({
       ...first.data,
       binding: { ...(first.data.binding as Record<string, unknown>), replayed: true },

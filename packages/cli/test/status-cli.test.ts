@@ -178,13 +178,8 @@ describe("mstar status findings-cleanup — issue-linkage gate over the issue st
   });
 });
 
-// ---------------------------------------------------------------------------
-// mstar status — retired verbs; the successor family owns the operation
-// ---------------------------------------------------------------------------
 
 describe("mstar status — retired verbs resolve to their successor family", () => {
-  // why: retirement is only complete when the successor is reachable: the
-  // retired verb is an unknown command AND the named replacement resolves.
   for (const [verb, family, successor] of [
     ["backlog-register", "plan", "issue-add"],
     ["backlog-close", "plan", "issue-close"],

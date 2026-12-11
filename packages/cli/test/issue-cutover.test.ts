@@ -355,8 +355,6 @@ describe("mstar issue — the retired commands refuse with the migration path (G
       ["backlog-close", "plan issue-close"],
     ] as const) {
       const refused = runCli(["status", verb], fixture.root);
-      // The retired verb is gone from the catalogue: the parser is the refusal,
-      // and the surviving replacement is the registered plan-row write.
       expect(`${verb} -> ${refused.exitCode}`).toBe(`${verb} -> 2`);
       expect(jsonOf(refused).code).toBe("command.invalid-input");
       expect(jsonOf(refused).message).toContain(`unknown command '${verb}'`);

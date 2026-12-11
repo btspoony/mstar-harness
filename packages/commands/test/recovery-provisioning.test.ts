@@ -1,9 +1,3 @@
-/**
- * `workflow resume --recover` automatic attestation provisioning (I-000297),
- * driven through the public `executeCommand` route: no `--attestation` succeeds
- * and records the generated document; an explicit file overrides it 1:1; the
- * caller cannot name itself as the prior holder it replaces.
- */
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -124,9 +118,6 @@ describe("workflow resume --recover generates its operator document when --attes
     );
     expect(result.status === "ok" ? undefined : JSON.stringify(result)).toBeUndefined();
     const payload = result.status === "ok" ? result.data : null;
-    // The envelope carries the receipt; the receipt's own data is the bound
-    // session, and the narrowed provenance warning survives generation unchanged
-    // because the prior holder was LIVE when attested stopped.
     expect(payload).toMatchObject({
       mode: "recover",
       workflowId: WORKFLOW,

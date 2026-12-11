@@ -374,9 +374,6 @@ describe("MCP session identity", () => {
     const paths = diagnostics.map((entry) => entry.path);
     expect(paths).toContain("sessionId");
     expect(paths).toContain("unknownKey");
-    // `workflow.resume` addresses a row by `--workflow` or `--resume-ref`, so
-    // admission reports no missing field here; the attesting document stays
-    // optional because the engine generates it when omitted.
     expect(diagnostics).not.toContainEqual(expect.objectContaining({ path: "workflow" }));
     expect(diagnostics).not.toContainEqual(expect.objectContaining({ path: "attestation" }));
     // The identity cause and recovery still travel with the aggregated refusal.

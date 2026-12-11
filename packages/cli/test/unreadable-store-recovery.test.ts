@@ -41,7 +41,7 @@ describe("unreadable store — refusal boundary and preserved evidence", () => {
       expect(refusal.code).toBe("store.corrupt");
       expect(refusal.data).toBeUndefined();
       const recovery = String(refusal.details?.selfCheck?.recovery ?? "");
-      expect(recovery).toContain("mstar harness scaffold");
+      expect(recovery).toContain("mstar harness init");
       expect(recovery).toContain("mstar store init");
       expect(recovery).toContain("documents are read from Git directly");
       expect(recovery).not.toContain("mstar store restore");

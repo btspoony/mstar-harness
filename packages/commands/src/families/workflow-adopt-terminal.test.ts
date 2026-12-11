@@ -111,7 +111,6 @@ const terminalStateSchema = z.object({
   }),
 });
 const adoptionReceiptSchema = z.object({ replayed: z.boolean() }).passthrough();
-/** The engine receipt under the public resume wrapper. */
 function receiptOf(data: unknown): unknown {
   return data !== null && typeof data === "object" && "receipt" in data ? (data as { receipt: unknown }).receipt : data;
 }
@@ -223,7 +222,6 @@ test("workflow adopt-terminal publishes revision source, replays, and reports ad
   if (schema.status !== "ok") throw new Error("expected the public workflow.adopt-terminal schema descriptor");
   const descriptor = selectionSchema.parse(schema.data).descriptor;
   expect(descriptor.id).toBe("workflow.resume");
-  // The attestation is a FILE input on the successor; its document schema is the activation-attestation owner.
   expect(activationAttestationDocumentSchema.safeParse({ version: 2 }).success).toBe(false);
 });
 

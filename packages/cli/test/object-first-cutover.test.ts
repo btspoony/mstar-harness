@@ -95,7 +95,6 @@ const SKIP_DIRS: Readonly<Record<string, true>> = {
   "harness-agents": true,
 };
 const SKIP_FILE = /(\.test\.|\.spec\.|^CHANGELOG|\.lock$|\.(png|jpe?g|gif|svg|webp|ico|woff2?|pdf)$)/;
-/** Implementation-only comparisons keep internal operation names; they are not a shipped surface. */
 const INTERNAL_CODE = /(id [!=]== "|case ")/;
 
 /** see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md -- package READMEs are prose, not discovery surfaces. */
@@ -135,7 +134,6 @@ function boundary(id: string): RegExp {
 
 type Offender = Readonly<{ file: string; line: number; text: string }>;
 
-/** One pass over the shipped surfaces: dotted ids and their published CLI spellings. */
 function offendersFor(ids: readonly string[]): Map<string, Offender[]> {
   const findings = new Map<string, Offender[]>();
   const patterns = ids.map((id) => {
@@ -187,7 +185,6 @@ function offendersFor(ids: readonly string[]): Map<string, Offender[]> {
   return findings;
 }
 
-/** The bare migrate verb was a retirement stub; only its command spellings retire with it. */
 function migrateOffenders(): Offender[] {
   const findings: Offender[] = [];
   const patterns = [/mstar migrate(?![-.\w])/];
@@ -239,7 +236,6 @@ describe("object-first cutover: cutover-gated ids", () => {
   });
 });
 
-/** Every successor entry this cutover relies on is actually published. */
 const SUCCESSORS = [
   "plan run", "plan status", "plan done",
   "workflow resume", "workflow close", "workflow status", "workflow cleanup",

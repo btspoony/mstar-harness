@@ -76,10 +76,6 @@ export interface MstarEngineStatusPayload {
   readonly harnessDir: string | null
   /** Repo-level hard-enforcement flag from the iteration compass. */
   readonly enforcement: EnforcementFlag
-  /**
-   * Iteration phase-gate section: present when an ACTIVE workflow and its
-   * steering compass resolve (the `mstar iteration next` tool result shape).
-   */
   readonly iteration?: MstarIterationGateView
   readonly state: MstarHarnessState | null
 }

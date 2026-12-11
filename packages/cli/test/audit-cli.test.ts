@@ -1,13 +1,3 @@
-/**
- * CLI audit subcommands — thin engine-backed wrappers:
- *   mstar audit report <findings-file> [--level] [--round] [--reviews-dir] [--dir],
- *   mstar audit scan <secret-scan|supply-chain> [path].
- * Moved from slice4-cli.test.ts during the command-owner test split.
- *
- * Exit-code contract (slice-2/3 convention): 0 = OK, 1 = violations / file
- * errors, 2 = usage (missing/invalid args). Each case runs the real CLI as a
- * subprocess against /tmp fixtures and asserts exit code + reported codes.
- */
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -24,9 +14,6 @@ function gitMainWorktree(dir: string): void {
   execFileSync("git", ["-c", "user.email=f@f", "-c", "user.name=f", "commit", "-q", "--allow-empty", "-m", "init"], { cwd: dir });
 }
 
-// ---------------------------------------------------------------------------
-// mstar audit report
-// ---------------------------------------------------------------------------
 
 describe("mstar audit report — review run dir from findings JSON", () => {
   const FINDINGS = [
@@ -482,9 +469,6 @@ describe("mstar audit report — review run dir from findings JSON", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// mstar audit scan <kind> — deterministic static checks
-// ---------------------------------------------------------------------------
 
 describe("mstar audit scan secret-scan — tracked-file credential scan", () => {
   test("seeded secret in a tracked file → finding JSON + exit 1", () => {
@@ -641,7 +625,6 @@ describe("mstar audit verbs", () => {
     for (const verb of ["report", "scan"]) expect(help.stdout).toContain(verb);
     expect(help.stdout).not.toContain("promote");
     expect(help.stdout).not.toContain("--delivery-kind");
-    // The per-kind verbs folded into `audit scan <kind>`: neither is a command.
     for (const retired of ["scaffold", "secret-scan", "supply-chain"]) {
       expect(runCli(["audit", retired, "x"]).exitCode).toBe(2);
     }

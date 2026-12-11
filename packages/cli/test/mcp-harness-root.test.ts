@@ -787,9 +787,6 @@ describe("MCP harness root", () => {
     delete process.env.MSTAR_HARNESS_DIR;
     process.chdir(fixture.cwd);
     try {
-      // A null root is harness.init's premise, but the launch directory is
-      // the HOST's checkout, not a directory the caller named: the bootstrap
-      // exception makes the null root admissible, never that directory.
       const result = await callRawTool(createContextResolver(), "harness.init", {});
       expect(result.isError).toBe(true);
       const envelope = result.structuredContent as CommandEnvelope;
@@ -1061,9 +1058,6 @@ const LAUNCH_CWD_DEFAULT: Readonly<Record<string, null | { readonly args: Record
   "review.run": { args: { target: "branch:main" }, subject: "the review run" },
   "review.prepare": { args: { workingTree: true }, subject: "the review worktree this preparation reads" },
   "review.size": { args: { base: "HEAD", head: "HEAD" }, subject: "the repository this size classifies" },
-  // The worktree and skill root are named ABSOLUTELY here so the relative
-  // diffFile is the one input left offending: each of the three seat paths has
-  // its own assertion (the omitted pair is covered by its own test).
   "review.seat-prompt": {
     args: {
       stage: "1", domain: "cli", seat: "seat-1",
@@ -1861,10 +1855,6 @@ describe("MCP control-root admission class", () => {
     delete process.env.MSTAR_HARNESS_DIR;
     process.chdir(fixture.launch);
     try {
-      // `audit.report` writes `{REVIEW_DIR}`, which an unpinned connection would
-      // otherwise resolve on the LAUNCH workspace's own harness; the entry
-      // publishes a `harness` selector and an unpinned call is refused at
-      // admission instead of being answered about the host checkout.
       const refused = await callRawTool(createContextResolver(), "audit.report", { findings: "findings.json" });
       expect(refused.isError).toBe(true);
       expect(rawText(refused)).toContain("--harness");
@@ -2129,11 +2119,6 @@ describe("MCP per-call root selectors and operation targets", () => {
     const previousCwd = process.cwd();
     process.chdir(fixture.rootA);
     try {
-      // The host checkout IS a usable Git repository, which is exactly the trap:
-      // the command is root-free and defaults its worktree to the invocation
-      // directory, so an unpinned call would review the host's own repository.
-      // It refuses with the named launch-directory cause and the declaration
-      // route instead of answering about that directory.
       const result = await callRawTool(createContextResolver(), "review.prepare", { workingTree: true });
       expect(result.isError).toBe(true);
       const text = rawText(result);

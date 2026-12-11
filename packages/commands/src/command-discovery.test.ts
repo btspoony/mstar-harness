@@ -239,8 +239,6 @@ describe("command discovery", () => {
       input: Record<string, unknown>;
       cli: { options: readonly { key: string; help?: string }[] };
     } });
-    // The successor evidence contract makes the file mandatory and leaves the
-    // delivery triple optional, so no dependency group is published any more.
     expect(descriptor.input.required).toEqual(expect.arrayContaining(["file"]));
     expect(descriptor.input.dependentRequired).toBeUndefined();
     for (const key of ["deliveryBaseSha", "deliveryResultSha", "deliveryLayerRef"]) {

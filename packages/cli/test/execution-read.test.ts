@@ -226,8 +226,6 @@ describe("execution-cli-read — the CLI answers execution-source reads by route
     expect(envelope.command).toBe("plan.status");
     expect((view.plan as Record<string, unknown>).id).toBe(PLAN_ID);
     expect((view.plan as Record<string, unknown>).status).toBe("Todo");
-    // The addressed row is the DB's, not the planted snapshot's: no file plan,
-    // no file lease, and no file session credential anywhere in the answer.
     expect(result.stdout).not.toContain("plan-from-the-file");
     expect(result.stdout).not.toContain("holder-from-the-file");
     expect(result.stdout).not.toContain("leftover-session");
@@ -249,13 +247,10 @@ describe("execution-cli-read — the CLI answers execution-source reads by route
     expect(legacyRead.exitCode).toBe(2);
     expect(jsonOf(legacyRead).code).toBe("command.invalid-input");
 
-    // A read with no plan address is refused before any store access.
     const bare = runCli(["plan", "status"], fixture);
     expect(bare.exitCode).toBe(2);
     expect(jsonOf(bare).code).toBe("command.invalid-input");
 
-    // An address resolved against a different authority root refuses instead of
-    // answering from the newest/only row in that store.
     const other = await emptyActiveFixture("cli-read-session-other-root");
     const noAuthority = runCli(planStatusArgs(fixture, other.harnessDir), other);
     expect(noAuthority.exitCode).toBe(1);
@@ -264,18 +259,13 @@ describe("execution-cli-read — the CLI answers execution-source reads by route
 
   test("the gate read takes its verdict from the authority row, and validates usage first", async () => {
     const fixture = await activeFixture("cli-read-gates");
-    // A snapshot claiming a held lease and a Done plan for the same id.
     plantLeftoverSnapshot(fixture);
 
-    // The addressed row is read from the authority and its kind decides the
-    // answer: the file's claims are not a verdict.
     const wrongKind = runCli(["iteration", "next", "--iteration", WORKFLOW_ID], fixture);
     expect(wrongKind.exitCode).toBe(1);
     expect(jsonOf(wrongKind).code).toBe("iteration.next.wrong-kind");
     expect(wrongKind.stdout).not.toContain("plan-from-the-file");
 
-    // Usage is decided before the authority read: no address is exit 2 even on
-    // an ACTIVE store, and an address the authority does not hold refuses.
     const missingAddress = runCli(["iteration", "next"], fixture);
     expect(missingAddress.exitCode).toBe(2);
     expect(jsonOf(missingAddress).code).toBe("command.invalid-input");
@@ -415,9 +405,6 @@ describe("execution-cross-domain", () => {
     expect(jsonOf(status).code).toBe("store.corrupt");
     const gate = runCli(["iteration", "next", "--iteration", WORKFLOW_ID], fixture);
     expect(gate.exitCode).toBe(1);
-    // The gate read reports its own coordination code and forwards the store's
-    // cause, so the unavailable authority stays visible instead of becoming a
-    // verdict derived from the planted files.
     expect(jsonOf(gate)).toMatchObject({ status: "refused", code: "coordination.check-refused", details: { underlyingCode: "store.corrupt" } });
 
     // The dashboard's projection boundary is not an authority on an unreadable

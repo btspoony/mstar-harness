@@ -86,7 +86,6 @@ assert.ok(existsSync(join(REPO, "package.json")), `repository root did not resol
 assert.ok(existsSync(join(CLI_ROOT, "package.json")), `CLI package root did not resolve: ${CLI_ROOT}`);
 
 const PLAN_ID = "20260921-r3-parity-plan";
-/** `plan run` derives the workflow id from the plan document's own id. */
 const WORKFLOW_ID = PLAN_ID;
 
 import { planFrontMatter } from "./support/plan-frontmatter.mjs";
@@ -356,9 +355,6 @@ test("built CLI runs bind/resume/read/write on a populated execution store (DB-o
   const progressPath = join(fixture.root, "progress.json");
   writeJson(progressPath, { status: "InReview", summary: "r3 assembled-package regression", evidence_paths: [evidencePath] });
 
-  // --- write: plan admission through the ACTIVE route ----------------------
-  // One invocation derives the row and pointer from the document, binds the
-  // coordinator session and records the preparation it was given.
   const registered = ok(
     runCli(
       fixture,
@@ -431,7 +427,6 @@ test("built CLI runs bind/resume/read/write on a populated execution store (DB-o
   assert.equal(resumed.command, "workflow.resume");
   assert.equal(resumed.status, "ok");
   assert.equal(resumed.data.workflowId, WORKFLOW_ID);
-  // A resume is a read: it replays the recorded binding, never a new write.
   assert.equal(resumed.data.replayed, true);
   assert.equal(resumed.data.steps.bind.data.sessionId, COORDINATOR_ID);
 
@@ -569,7 +564,6 @@ test("the store the built CLI wrote is a real node:sqlite authority", async () =
       .prepare("select operation_id from execution_operations where workflow_id = ? order by operation_id")
       .all(WORKFLOW_ID)
       .map((row) => row.operation_id);
-    // `plan run` composes the bind under its own operation id.
     assert.ok(operations.includes("register-1.bind"), `the bind's replay key is not recorded: ${JSON.stringify(operations)}`);
   } finally {
     db.close();

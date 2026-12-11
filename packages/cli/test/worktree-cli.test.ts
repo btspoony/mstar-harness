@@ -615,7 +615,6 @@ describe("mstar worktree check — final PR tree (--delivery-check)", () => {
       [["worktree", "verify", "--control-clean", "--delivery-check", payload], "controlClean=true"],
     ] as const) {
       const output = expectOutput(runCli([...args]), "usage", "command.invalid-input", 2);
-      // The successor names the buckets in camelCase rather than the flag spelling.
       expect(output.message).toContain("deliveryCheck");
       expect(output.message).toContain(token);
     }

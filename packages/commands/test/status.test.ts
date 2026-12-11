@@ -63,7 +63,6 @@ describe("status command family", () => {
       const result = await statusDefinition("workflow.close").execute({ workflow: "closed-flow", harness: dir, endedAt: "2026-01-01T00:00:00.000Z" }, { ...context(dir), sessionId: "close-session" });
       expect(result).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
       if (result.status === "ok") throw new Error("expected a usage refusal");
-      // The retired FILE-close input is refused by name at admission.
       expect(String(result.message)).toContain("endedAt");
       expect(readFileSync(snapshotPath, "utf8")).toBe(before);
     } finally {
@@ -121,8 +120,6 @@ describe("status command family", () => {
       // generation a session ref must match is read back instead of re-created.
       const authority = { storeId: store.storeId, epoch: store.epoch };
       store.close();
-      // The superseded generation is a BOUND SESSION fact now: record the row at
-      // the old epoch, advance the store, then close under that identity.
       const writer = await openStore({ harnessDir: dir }, "write");
       try {
         const at = "2026-01-01T00:00:00.000Z";
@@ -140,8 +137,6 @@ describe("status command family", () => {
         { workflow: "wf-close", harness: dir, operation: "close-1", reason: "wave complete" },
         { ...context(dir), sessionId: "main-session" },
       );
-      // The superseded generation is reported as the session fact it is: the
-      // typed cause plus the work that would rebind at the current epoch.
       expect(result).toMatchObject({ status: "refused", code: "execution.session-unavailable", exitCode: 1 });
       const details = result.status === "ok" ? undefined : result.details;
       expect(details?.available_work).toEqual(expect.arrayContaining([expect.stringContaining("epoch 2")]));
@@ -313,7 +308,6 @@ describe("status command family", () => {
       writeFileSync(path.join(dir, "sentinel"), "unchanged");
       const before = readdirSync(dir).sort();
       for (const id of ["status.archive-residuals", "status.backlog-register", "status.backlog-close"]) {
-        // Retired entirely: no catalogue entry answers the id at all.
         expect(getCommandDefinitions().some((definition) => definition.id === id)).toBe(false);
       }
       expect(readdirSync(dir).sort()).toEqual(before);

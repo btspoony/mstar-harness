@@ -30,7 +30,6 @@ afterAll(() => {
   rmSync(HOME_ROOT, { recursive: true, force: true });
 });
 
-/** Write one plan evidence document and return its absolute path. */
 function evidenceFile(root: string, payload: Record<string, unknown>): string {
   const file = path.join(root, "plan-evidence.json");
   writeFileSync(file, JSON.stringify(payload));
@@ -109,7 +108,6 @@ function workflowTokenOf(created: { data: unknown }): ExecutionToken {
   return workflow.workflowToken as ExecutionToken;
 }
 
-/** The plan row inside a `plan.status` payload, narrowed at runtime. */
 function planRowOf(envelope: { status: string; data: unknown }): { id: string } {
   if (envelope.status !== "ok" || envelope.data === null || typeof envelope.data !== "object" || !("plan" in envelope.data)) {
     throw new Error("plan.status returned no plan row");
@@ -119,7 +117,6 @@ function planRowOf(envelope: { status: string; data: unknown }): { id: string } 
   return { id: read.id };
 }
 
-/** The binding receipt a resume returns, under the composite replay shape. */
 function boundReceipt(envelope: { status: string; data: unknown }): never {
   const data = envelope.data as { steps?: { bind?: { data?: unknown } }; data?: unknown };
   const receipt = data?.steps?.bind?.data ?? data?.data ?? envelope.data;
@@ -256,7 +253,6 @@ describe("plan command family", () => {
     const parsed = definition.input.safeParse(valid);
     expect(parsed.success).toBe(true);
     if (parsed.success) expect(parsed.data.file).toBe(valid.file);
-    // The evidence document is read from the file input; inlining it is not a published field.
     expect(definition.input.safeParse({ ...valid, evidence: { evidence_paths: [] } }).success).toBe(false);
     expect(definition.input.safeParse({ plan: "plan-a" }).success).toBe(false);
     expect(contract.input.properties).toHaveProperty("file");
@@ -450,13 +446,10 @@ describe("plan command family", () => {
     );
     expect(shortForm.status).toBe("ok");
 
-    // The successor consumes no caller expectation token: an identical request replays its receipt.
     const replay = await definition("workflow.resume").execute({ ...bind, operation: "bind-coordinator" } as never, ctx);
     expect(replay.status).toBe("ok");
     if (replay.status === "ok" && first.status === "ok") expect(replay.data).toMatchObject({ replayed: true, status: "running" });
 
-    // A changed request is refused at the input boundary; the idempotency conflict itself is covered on the
-    // transition surfaces that carry a typed expectation (see plan.progress and iteration commands).
     const conflict = await definition("workflow.resume").execute({ ...bind, recover: true, operation: "bind-coordinator" } as never, ctx);
     expect(conflict).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
 
@@ -575,7 +568,6 @@ describe("plan command family", () => {
         { workflow: data.workflow, harness: data.harness, reason: "repair the terminated lifecycle", operation: "bind-terminal" } as never,
         ctx,
       );
-      // The successor reopens a paused or stopped lifecycle on the same resume entry.
       expect(refused.status).toBe("ok");
       expect(refused.data).toMatchObject({ status: "running" });
     }
@@ -815,7 +807,6 @@ describe("plan command family", () => {
     // see packages/engine/src/application/execution-workflow.ts (the caller-supplied attestation is the stop evidence)
     expect(recovery).toContain("your attestation document is that authorization");
     expect(recovery).not.toContain("the recovery records the operator authorization");
-    // The revoked reference is a resume subject; `plan.status` reads the row and carries no session reference.
   });
 
   test("a refusal from a root outside the process cwd reads through the plan row", async () => {
@@ -1341,7 +1332,6 @@ describe("plan command family", () => {
     expect(argv).toEqual(expect.arrayContaining(["--plan", row, "--operation", "<new-operation-id>", "--harness", world.harness]));
     expect(argv.some((token) => token === "<workflow-id>" || token === "<plan-id>")).toBe(false);
 
-    // The emitted read addresses the row the refused write named.
     const read = await definition("plan.status").execute({ workflow: world.workflow, plan: row, harness: world.harness } as never, world.ctx);
     expect(planRowOf(read).id).toBe(row);
   });
@@ -1455,7 +1445,6 @@ async function installContinuationResolverProbe(): Promise<void> {
       return realReadPlan(...args);
     },
     readExecutionPlanAdmission: (...args: Parameters<typeof realAdmission>) => {
-      // plan.status resolves its owner through the admission read, so the probe throws there too.
       if (uncodedThrowFlag) throw new Error("boom");
       return realAdmission(...args);
     },
@@ -1790,7 +1779,6 @@ describe("plan residual-add / residual-close composite commands", () => {
       world.ctx,
     );
     expect(refused).toMatchObject({ status: "refused", code: "coordination.plan-not-found" });
-    // The continuation names the root the read resolved, discovered or explicit.
     expect(refused.next?.[0]?.slice(0, 3)).toEqual(["mstar", "status", "validate"]);
     expect(refused.next?.[0]?.at(-1)).toBe(realpathSync(world.harness));
   });

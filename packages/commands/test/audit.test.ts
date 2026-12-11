@@ -62,8 +62,6 @@ describe("audit command family", () => {
     const findings = path.join(root, "findings.json");
     const outDir = path.join(root, "pinned-run");
     writeFileSync(findings, JSON.stringify([{ title: "Bounded finding", description: "A fixture finding", priority: "P2", effort: "S", risk: "LOW", category: "bug" }]));
-    // The successor validates the exclusivity instead of silently ignoring the
-    // extra fields: a whole-run override takes no level/round/reviews-dir.
     const result = await command("audit.report").execute({ findings, dir: outDir, level: "thorough", round: "0", date: "2026-09-27" }, context(root));
     expect(result).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
     expect(existsSync(outDir)).toBe(false);

@@ -32,7 +32,7 @@ import { runCli, type RunResult } from "./harness";
 const PROJECT_ID = "p-authority";
 const MILESTONE_NAME = "Recovered milestone";
 const ISSUE_TITLE = "Reclone finding";
-const WORKFLOW_ID = "plan-authority"; // a plan workflow is named by its plan document id
+const WORKFLOW_ID = "plan-authority";
 const PLAN_ID = "plan-authority";
 const COORDINATOR_ID = "coord-authority";
 const WORKING_BRANCH = "feature/authority-fixture";

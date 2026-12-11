@@ -144,6 +144,7 @@ export interface McpStdioOptions {
    * `launchDirectory: true`: a root-free command may not default a path from it
    * (it is the HOST's checkout), so declaring this flag is also how a mounting
    * host names the directory `harness.init` may bootstrap.
+   * see packages/cli/src/mcp/command.ts (launchDirectory)
    */
   workspace?: string;
   /**

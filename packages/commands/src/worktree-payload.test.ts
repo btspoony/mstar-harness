@@ -159,7 +159,6 @@ describe("worktree delivery check payload", () => {
   test("deliveryCheck is exclusive and pre-abort reaches the engine", async () => {
     const conflict = await executeCommand("worktree.verify", { l2: true, tracks: [], deliveryCheck: deliveryCheckPayload }, context());
     expect(conflict).toMatchObject({ status: "usage", exitCode: 2 });
-    // The successor publishes named buckets and refuses a mixed call at admission.
     expect(conflict.status === "usage" && conflict.message.includes("expected at most one of")).toBe(true);
     const controller = new AbortController();
     controller.abort();

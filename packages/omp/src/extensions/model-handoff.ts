@@ -12,6 +12,7 @@
  * uncertainty is never replayed, and an invoked action is never retried.
  *
  * Navigation fencing is in-memory and synchronous at the event boundary;
+ * see packages/omp/README.md (Model handoff)
  * notices disclose observed state without asserting a guessed status.
  */
 import { isAbsolute } from "node:path";

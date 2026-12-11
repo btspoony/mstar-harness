@@ -1,15 +1,3 @@
-/**
- * CLI `mstar review` — thin engine-backed wrappers over the Task 1/3
- * engine APIs (`computePrTally` / `prReviewReportPath` /
- * `validatePrReviewReport`, pr-review.md § Tally / § Output shape and the
- * {REVIEW_DIR} run-directory layout).
- *
- * Exit codes: 0 = success, 1 = execution failures / report violations,
- * 2 = invalid input or usage.
- *
- * Each case runs the real CLI as a subprocess against temp fixtures and
- * asserts the exit code + printed output.
- */
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";

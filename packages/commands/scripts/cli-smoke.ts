@@ -29,7 +29,6 @@ if (read.status !== 0 || readEnvelope.data?.host !== "opencode") {
   throw new Error(`built read failed: status=${read.status} stdout=${read.stdout} stderr=${read.stderr}`);
 }
 
-// A retired verb is absent from the catalogue, so the parser is its refusal.
 const refusal = run(["status", "archive-residuals"]);
 const refusalEnvelope = JSON.parse(refusal.stdout);
 if (refusal.status !== 2 || refusalEnvelope.code !== "command.invalid-input") {

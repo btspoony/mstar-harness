@@ -777,7 +777,6 @@ describe("folded MCP command families", () => {
       expect(accepted.command).toBe("workflow.close");
       expect(accepted.message).not.toContain("does not declare");
 
-      // No `mstar_harness` action declares the selector, so the guard is silent.
       const uniform = envelope(await call(client, "mstar_harness", { action: "init", sessionId: "uniform-session" }));
       expect(uniform.command).toBe("harness.init");
       expect(uniform.message).not.toContain("does not declare");

@@ -125,7 +125,6 @@ describe("uncoded throws reach the shared classifier from each family", () => {
   });
 
   test("review.seat-prompt publishes the failure facts", async () => {
-    // why: the review action consumes no harness field, so it runs without one.
     const { ctx } = fixture();
     await installUncodedProbe();
     uncodedFlag = true;

@@ -45,8 +45,6 @@ function definition(id: string) {
 describe("session and workflow command families", () => {
   test("iteration.run derives its plan rows from the compass and publishes no row payload", () => {
     const iteration = definition("iteration.run");
-    // The retired registration took a sparse row payload; the successor reads
-    // its rows from the reviewed compass, so no row payload is published.
     expect(iteration.payloads?.row).toBeUndefined();
   });
 
@@ -200,7 +198,6 @@ describe("session and workflow command families", () => {
     const context = testContext();
     const result = await definition("workflow.resume").execute({ workflow: "wf-recovery", recover: true, sessionId: "child-agent-session", priorSession: "stopped", reason: "reload", attestation: "/tmp/wf-recovery-attestation.json", operation: "recover-1" }, context);
     expect(result).toMatchObject({ status: "usage", code: "command.invalid-input" });
-    // The successor names the missing runtime identity in its own message.
     if (result.status === "ok") throw new Error("expected a usage refusal");
     expect(result.message).toContain("sessionId");
   });
@@ -217,8 +214,6 @@ describe("session and workflow command families", () => {
     // The declared plan file is missing, so the refusal comes from the ACTIVE
     // resolver rather than from a retired pre-activation branch.
     const registration = definition("plan.run");
-    // No FILE transport is published: the successor's only input is the plan
-    // document path, and no `file`/`workflow` option exists on it.
     const optionKeys = (registration.cli.options ?? []).map((option) => option.key);
     expect(optionKeys).not.toContain("file");
     expect(optionKeys).not.toContain("workflow");
@@ -226,7 +221,6 @@ describe("session and workflow command families", () => {
       planFile: path.join(harnessDir, "plans", "plan-active.md"),
       deliveryKind: "development", harness: harnessDir,
     }, context);
-    // The ACTIVE resolver refuses the missing document; no file-route bytes appear.
     expect(result.status).not.toBe("ok");
     expect(existsSync(path.join(harnessDir, "status.json"))).toBe(false);
     expect(existsSync(path.join(harnessDir, "workflows", "plan-active"))).toBe(false);

@@ -94,11 +94,6 @@ function cleanupFixture(fixture: Fixture): void {
   rmSync(fixture.root, { recursive: true, force: true });
 }
 
-/**
- * Register the fixture plan and acquire its coordinator seat in ONE invocation:
- * `plan run` derives the workflow id from the document, so the workflow id and
- * the plan id are the same string.
- */
 function registerFixtureWorkflow(fixture: Fixture, session: string): Envelope {
   const registered = envelope(
     runCli([
@@ -116,7 +111,6 @@ function registerFixtureWorkflow(fixture: Fixture, session: string): Envelope {
   return registered;
 }
 
-/** The bind receipt's inner payload is the canonical session reference. */
 function sessionRef(registered: Envelope): string {
   const binding = registered.data.binding as { data?: unknown } | undefined;
   return "exec-session-v1:" + Buffer.from(JSON.stringify(binding?.data), "utf8").toString("base64url");
@@ -142,7 +136,6 @@ function readTokens(fixture: Fixture): Tokens {
   return { root: read.data.token as string, workflow, plan };
 }
 
-/** Fill the published placeholder slots a continuation names. */
 function fillHoles(argv: readonly string[], fixture: Fixture): string[] {
   const attestation = path.join(fixture.root, "recovery-attestation.json");
   writeFileSync(attestation, JSON.stringify({
@@ -173,25 +166,18 @@ describe("#324 fixture discovery walkthrough", () => {
     try {
       let tokenReads = 0;
 
-      // Input 1 — the root token: one `status validate` call (help names data.token).
       tokenReads += 1;
       const firstRead = envelope(runCli(["status", "validate"], fixture.root).stdout);
       expect(firstRead.status).toBe("ok");
       expect(typeof firstRead.data.token).toBe("string");
 
-      // Registration derives the workflow id, title and pointers from the plan
-      // document; the same invocation acquires the coordinator seat.
       const registered = registerFixtureWorkflow(fixture, "walk-holder");
       expect((registered.data.registration as Record<string, unknown>).workflowId).toBe(WORKFLOW_ID);
 
-      // Inputs 2+3 — workflow and plan tokens: the same second `status validate`
-      // call, at the JSON paths the help names.
       tokenReads += 1;
       const tokens = readTokens(fixture);
       expect(tokenReads).toBeLessThanOrEqual(3);
 
-      // Input 4 — the session reference: the registration's own bind receipt
-      // supplies the complete public identity, which the evidence write consumes.
       const wire = sessionRef(registered);
       const planRead = envelope(
         runCli(["plan", "status", "--workflow", WORKFLOW_ID, "--plan", WORKFLOW_ID, "--harness", fixture.harness], fixture.root).stdout,
@@ -199,8 +185,6 @@ describe("#324 fixture discovery walkthrough", () => {
       expect(planRead.status).toBe("ok");
       expect(planRead.data).toMatchObject({ plan: { id: WORKFLOW_ID } });
 
-      // The derived session reference, identity and workflow token pass a real
-      // CAS write: recording the compound disposition commits.
       const evidenceFile = path.join(fixture.root, "evidence.json");
       writeFileSync(evidenceFile, JSON.stringify({ compound: { outcome: "created" } }));
       const recorded = envelope(
@@ -217,9 +201,6 @@ describe("#324 fixture discovery walkthrough", () => {
       );
       expect(recorded.status).toBe("ok");
 
-      // The close then reaches the workflow-lifecycle DOMAIN guard — every #324
-      // input passed its gate; the remaining refusal is the row-completion
-      // prerequisite, out of #324 scope (see header).
       const refusedClose = envelope(
         runCli([
           "workflow", "close",
@@ -257,9 +238,7 @@ describe("#324 fixture discovery walkthrough", () => {
       const wrongKind = envelope(runCli(evidenceArgs(tokens.plan), fixture.root).stdout);
       expect(wrongKind.status).toBe("refused");
       expect(wrongKind.code).toBe("execution.token-kind");
-      // The refusal names the read that publishes the workflow token...
       expect(String(wrongKind.details?.recovery)).toContain("mstar status validate");
-      // ...and that read really answers with the token the retry needs.
       expect(readTokens(fixture).workflow).toBe(tokens.workflow);
       expect(envelope(runCli(evidenceArgs(tokens.workflow), fixture.root).stdout).status).toBe("ok");
     } finally {
@@ -306,13 +285,11 @@ describe("#324 fixture discovery walkthrough", () => {
       expect(statusRead.status).toBe("ok");
       nextRuns(statusRead);
 
-      // A missing plan row refuses, and its continuation is the registry read.
       const missing = run(["plan", "status", "--workflow", WORKFLOW_ID, "--plan", "no-such-plan", "--harness", fixture.harness]);
       expect(missing).toMatchObject({ status: "refused", code: "coordination.plan-not-found" });
       const registry = nextRuns(missing);
       expect((registry.data.workflows as Array<{ id: string }>).some((workflow) => workflow.id === WORKFLOW_ID)).toBe(true);
 
-      // A close blocked by unfinished rows names the plan read that shows them.
       const blockedClose = run([
         "workflow", "close", "--workflow", WORKFLOW_ID, "--session-id", "walk-holder",
         "--operation", "op-close", "--harness", fixture.harness,
@@ -340,9 +317,6 @@ describe("#324 fixture discovery walkthrough", () => {
         runCli(["workflow", "resume", "--workflow", WORKFLOW_ID, "--harness", fixture.harness], fixture.root, "walk-intruder").stdout,
       );
       expect(conflicted).toMatchObject({ status: "refused", code: "execution.session-unavailable" });
-      // The published continuation is the audited recovery, and it runs as
-      // given once its placeholders are filled: the replacement becomes the
-      // coordinator on that same workflow.
       expect(conflicted.next?.[0]).toEqual(expect.arrayContaining(["mstar", "workflow", "resume", "--workflow", WORKFLOW_ID, "--recover"]));
       expect(String(conflicted.details?.recovery)).toContain("mstar workflow resume");
       const filled = fillHoles(conflicted.next![0]!, fixture);
@@ -350,7 +324,6 @@ describe("#324 fixture discovery walkthrough", () => {
       expect({ command: filled.join(" "), status: recovered.status }).toEqual({ command: filled.join(" "), status: "ok" });
       expect(recovered.data).toMatchObject({ workflowId: WORKFLOW_ID });
 
-      // The workflow continues under the replacement session.
       const read = envelope(
         runCli(["plan", "status", "--workflow", WORKFLOW_ID, "--plan", WORKFLOW_ID, "--harness", fixture.harness], fixture.root).stdout,
       );

@@ -1519,7 +1519,7 @@ describe("mstar worktree cleanup — apply executes exactly the current remove r
     } finally {
       rmSync(fx.root, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 
   test("a failed worktree removal exits 1 and leaves its branch checked-out/refused", async () => {
     const fx = await basicFixture("mstar-cleanup-failrem-");
@@ -2645,13 +2645,13 @@ describe("mstar worktree cleanup — a legacy completion without a review base",
       // see skills/mstar-branch-worktree/references/worktree-cleanup.md
       const refusedRecovery = String((JSON.parse(refused.stdout) as { details?: { recovery?: unknown } }).details?.recovery);
       expect(refusedRecovery).toContain("Preserve the store.db exactly where it is");
-      expect(refusedRecovery).toContain("mstar harness scaffold");
+      expect(refusedRecovery).toContain("mstar harness init");
       expect(refusedRecovery).toContain("mstar store collaboration adopt");
       expect(refusedRecovery).toContain("mstar store init");
       // The same guidance names the supported disposal of a READABLE store's
       // terminal execution rows, so an operator never edits the file instead.
       // see packages/commands/src/families/process.ts
-      expect(refusedRecovery).toContain("mstar workflow discard --workflow <id> --reason <text>");
+      expect(refusedRecovery).toContain("mstar workflow cleanup --workflow <id> --reason <text>");
       expect(refusedRecovery).toContain("after its promotion is proven");
       expect(refusedRecovery.indexOf("store collaboration adopt")).toBeLessThan(refusedRecovery.indexOf("mstar store init"));
       expect(refusedRecovery).not.toContain("store execution");
@@ -2670,8 +2670,8 @@ describe("mstar worktree cleanup — a legacy completion without a review base",
 
       // The supported recovery: clone the SAME repository — the clone inherits
       // the tracked `.mstarc` repo_id and the Git history, so it resolves the
-      // same collaboration authority — then adopt, scaffold, init. Adoption
-      // precedes `harness scaffold` because an unbound checkout refuses there,
+      // same collaboration authority — then adopt and init. Adoption
+      // precedes `harness init` because an unbound checkout refuses there,
       // and both adoption and init name the harness directory.
       // see skills/mstar-branch-worktree/references/worktree-cleanup.md
       const cloneHome = tmpRoot("mstar-cleanup-fresh-clone-");
@@ -2697,8 +2697,8 @@ describe("mstar worktree cleanup — a legacy completion without a review base",
         const adoption = (JSON.parse(adopted.stdout) as { data?: { authority?: { storeId?: string } } }).data;
         expect(adoption?.authority?.storeId).toBe(originalAuthority.storeId);
 
-        const scaffold = runCli(["harness", "scaffold", clone], clone);
-        expect(scaffold.exitCode, scaffold.stdout).toBe(0);
+        const initialized = runCli(["harness", "init", clone], clone);
+        expect(initialized.exitCode, initialized.stdout).toBe(0);
 
         const fresh = runCli(["store", "init", "--harness", join(clone, ".mstar")], clone);
         expect(fresh.exitCode, fresh.stdout).toBe(0);

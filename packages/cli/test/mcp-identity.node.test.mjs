@@ -45,7 +45,7 @@ const CLI_ENTRY = join(CLI_ROOT, "dist", "mstar-harness.js");
 
 assert.ok(existsSync(CLI_ENTRY), `built CLI bundle missing: ${CLI_ENTRY} (run the package build first)`);
 
-const WORKFLOW_ID = "20261004-t4-omp-plan"; // a plan workflow is named by its plan document id
+const WORKFLOW_ID = "20261004-t4-omp-plan";
 const PLAN_ID = "20261004-t4-omp-plan";
 
 import { planFrontMatter } from "./support/plan-frontmatter.mjs";
@@ -232,7 +232,6 @@ test("T4: stdio MCP chain - identity-free shared connection, per-call injected i
     }
     assert.equal(byName.has("mstar_lease"), false, "retired lease family is not exposed; use worktree check");
 
-    // --- register: the plan document is the identity authority ---------------
     const registered = await callTool(server, "mstar_plan", {
       action: "run",
       planFile: `${fixture.harness}/plans/${PLAN_ID}.md`,
@@ -244,10 +243,8 @@ test("T4: stdio MCP chain - identity-free shared connection, per-call injected i
       sessionId: NATIVE_ID,
     }, "plan run registration");
     assert.equal(registered.data.workflowId, PLAN_ID);
-    // The creator binds at registration; the authority records that session.
     assert.equal(creatorOf(fixture.harness, PLAN_ID), NATIVE_ID, "registration records its creator");
 
-    // --- coordinator bind: the same session id resumes its own binding -------
     const bound = await callTool(server, "mstar_workflow", {
       action: "resume",
       workflow: PLAN_ID,

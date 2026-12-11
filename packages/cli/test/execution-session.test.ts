@@ -49,7 +49,7 @@ const atOrAboveRuntime = (() => {
 /** Built entry when the suite runs against a built CLI (CI); else the source entry. */
 const CLI_ENTRY = process.env.MSTAR_CLI_ENTRY ?? SRC_ENTRY;
 
-const WORKFLOW_ID = "20260921-execution-session-plan"; // a plan workflow is named by its plan document id
+const WORKFLOW_ID = "20260921-execution-session-plan";
 const PLAN_ID = "20260921-execution-session-plan";
 
 const COORDINATOR_ID = "coord-exec-session";
@@ -483,9 +483,6 @@ describe("mstar session run — documented invocation", () => {
     );
     expect(resumed.exitCode, resumed.stdout).toBe(0);
     expect(jsonOf(resumed).command).toBe("workflow.resume");
-    // A resume addressed by its stored reference REPORTS that replay, and the
-    // envelope carries no operation receipt of its own: the reference comes back
-    // under steps.bind, exactly as the bind returns it.
     expect(dataOf(resumed).replayed).toBe(true);
     expect(dataOf(resumed).operationId).toBeUndefined();
     const resumedBind = objectMember(objectMember(dataOf(resumed), "steps"), "bind");
@@ -551,7 +548,6 @@ describe("mstar session run — documented invocation", () => {
   }, 30_000);
 });
 
-/** The full public `plan run` registration argv the active route requires. */
 function registerArgs(fixture: Fixture, operationId: string, extra: string[] = []): string[] {
   return [
     "plan", "run",
@@ -601,7 +597,6 @@ describe("mstar session run — inherited identity transport", () => {
       source: "local", sessionId: COORDINATOR_ID, workflowId: WORKFLOW_ID, role: "coordinator",
     });
 
-    // The child's own stdout is the plan.status success of that inherited identity.
     const childStdout = JSON.parse(String(dataOf(launched).stdout).trim()) as Record<string, unknown>;
     expect(childStdout).toMatchObject({ command: "plan.status", status: "ok" });
 
@@ -618,9 +613,6 @@ describe("mstar session run — inherited identity transport", () => {
       fixture,
       { ...cliEnv(fixture), MSTAR_EXECUTION_IDENTITY: serializeExecutionValue(foreign) },
     );
-    // The complete request reaches the registration's identity/scope gate,
-    // which refuses a creation addressed by a foreign workflow id before any
-    // write with the engine's own typed cause (not a missing-field usage).
     expect(refused.exitCode).toBe(1);
     expect(jsonOf(refused).code).toBe("execution.scope-mismatch");
     expect(fieldOf(jsonOf(refused), "details")).toMatchObject({ recovery: expect.stringContaining("mstar status validate") });
@@ -666,9 +658,6 @@ describe("mstar session run — inherited identity transport", () => {
       second,
       cliEnv(second),
     );
-    // Registration is a coordinator ACTION: `plan run` refuses before any write
-    // when no identity is supplied at all, rather than registering an
-    // unattributed creator the bind could never adopt.
     expect(absent.exitCode, absent.stdout).toBe(2);
     expect(jsonOf(absent)).toMatchObject({ command: "plan.run", status: "usage", code: "command.invalid-input" });
     expect(String(jsonOf(absent).message)).toContain("plan run requires an acquired coordinator identity");
@@ -726,8 +715,6 @@ describe("mstar plan — identity channel", () => {
     expect(absent.exitCode).toBe(2);
     expect(jsonOf(absent).code).toBe("command.invalid-input");
 
-    // The refusal wrote nothing: the registration's own composed bind still
-    // holds the seat, and both CAS tokens are the ones this call read.
     const workflow = await workflowStateOf(fixture);
     expect(workflow.coordinator?.sessionId).toBe(COORDINATOR_ID);
     const after = await tokensOf(fixture);
@@ -836,8 +823,6 @@ describe("mstar plan — transport disjointness", () => {
     expect(copied.exitCode).toBe(1);
     expect(String(jsonOf(copied).code)).toMatch(/^(coordination|execution)\./);
 
-    // A reference the store does not hold is refused even though it is a
-    // canonical wire value for this very workflow.
     const staleWire = encodeExecutionSessionRef({ ...coordinator, sessionId: "coord-exec-session-unheld" });
     const stale = runCli(
       ["workflow", "resume", "--resume-ref", staleWire, "--harness", fixture.harnessDir],
@@ -976,11 +961,6 @@ async function storedLease(fixture: Fixture): Promise<Record<string, unknown>> {
   }
 }
 
-/**
- * The phase-6 post-merge close gate of this workflow, read through the engine:
- * the gate is engine logic with no CLI verb of its own, so the case watches the
- * same evaluation the close enforces instead of a projection of it.
- */
 async function phase6ViolationCodes(fixture: Fixture): Promise<string[]> {
   const gate = await evaluatePostMergeCloseFromExecutionAuthority(fixture.context, WORKFLOW_ID);
   return gate.violations.map((entry) => entry.code);
@@ -1023,9 +1003,6 @@ describe("mstar workflow resume --recover — a terminal workflow's held lease",
     const attestationPath = join(fixture.root, "terminal-attestation.json");
     writeJson(attestationPath, attestationFor(COORDINATOR_ID));
     const successor: ExecutionIdentity = { ...coordinatorIdentity(), sessionId: SUCCESSOR_ID };
-    // The advertised invocation: no CAS token is supplied at all (the verb has
-    // no such flag any more), and the recovery derives the frozen header's
-    // token inside its guarded transaction.
     const released = runCli(
       [
         "workflow",
@@ -1059,16 +1036,10 @@ describe("mstar workflow resume --recover — a terminal workflow's held lease",
       release_reason: `terminal-release:${COORDINATOR_ID}`,
     });
 
-    // The gate no longer reports the dangling lease.
     expect(await phase6ViolationCodes(fixture)).not.toContain("PHASE6_DANGLING_LEASE");
   });
 
   test("the spawned release clears the held lease of an ADOPTED terminal lifecycle", async () => {
-    // The other terminal shape: the header left the ACTIVE registry and was
-    // settled through terminal adoption, so `status validate` publishes it in
-    // `data.authority.terminalAdoptions[]` as an identity row. The gate's
-    // recovery must stay reachable for that shape too, and the release must
-    // clear the lease without any caller-supplied token.
     const fixture = await activeFixture("mstar-terminal-lease-adopted");
     const identity = coordinatorIdentity();
     registerThroughAuthority(fixture, identity);
@@ -1244,8 +1215,6 @@ describe("mstar status validate — disclosed authority state", () => {
     expect(details.selfCheck?.couldNotRead).toContain("not a readable regular store file");
     // see packages/commands/src/families/status.ts (self-check): the executable commands are the contract, not the operator copy around them.
     const recovery = details.selfCheck?.recovery ?? "";
-    // The no-hidden-data-loss boundary: continue in a fresh clone, adopting the
-    // published collaboration authority before either store command runs.
     expect(recovery).toContain("mstar store collaboration adopt --harness <new-clone-root>/.mstar");
     expect(recovery).toContain("mstar harness init <new-clone-root>");
     expect(recovery).toContain("mstar store init --harness <new-clone-root>/.mstar");
@@ -1323,9 +1292,6 @@ describe("plan run — state-aware transport refusals", () => {
     const legacy = await legacyFixture("mstar-session-legacy-refusal");
     const active = await activeFixture("mstar-session-active-refusal");
 
-    // Registration no longer takes a CAS token at all: `plan run` derives its
-    // own transaction scope. The retired carrier is refused by admission, and
-    // the legacy store keeps every byte it had.
     const legacyDb = join(legacy.harnessDir, "store.db");
     const legacyBefore = readFileSync(legacyDb);
     const legacyResult = runCli([
@@ -1619,8 +1585,6 @@ describe("mstar plan — direct coordinator prepare and completion (standalone d
     expect(completedRow.status).toBe("completed");
     expect(typeof completedRow.ended_at).toBe("string");
 
-    // The phase-6 projection the closed lifecycle must pass, read through the
-    // engine gate the close itself enforces.
     expect(await phase6ViolationCodes(fixture)).toEqual([]);
   }, 30_000);
 
@@ -1935,12 +1899,6 @@ function mergeInto(integrationPath: string, sourceSha: string, message: string):
   return headAt(integrationPath);
 }
 
-/**
- * A temp Git workspace with an ACTIVE authority and TWO plan rows of ONE
- * iteration: a real feature checkout per row and a real integration checkout
- * on the registered integration branch. The rows are registered through the
- * CLI (`iteration run`), so the fixture only prepares the artifacts.
- */
 async function continuationFixture(label: string): Promise<ContinuationFixture> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), `${label}-`)));
   roots.push(root);
@@ -2067,8 +2025,6 @@ describe("mstar plan — ONE session drives two plans of one workflow (issue #40
       return result;
     };
 
-    // (1) The reviewed compass declares BOTH rows of ONE iteration; the run
-    // registers them, and the compass is the only row authority.
     const registered = step(
       [
         "iteration", "run",
@@ -2097,7 +2053,6 @@ describe("mstar plan — ONE session drives two plans of one workflow (issue #40
     expect(reference?.sessionId).toBe(COORDINATOR_ID);
     expect(reference?.role).toBe("coordinator");
 
-    // The integration checkout is registered as the workflow's delivery checkout.
     step(
       [
         "worktree", "register",

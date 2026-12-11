@@ -41,7 +41,7 @@ const declaredNodeFloor = (
 /** Injected current runtime: at/above the declared floor. */
 const atOrAboveRuntime = `${Number.parseInt(declaredNodeFloor.split(".")[0]!, 10) + 1}.0.0`;
 
-const WORKFLOW_ID = "20260922-execution-workflow-plan"; // a plan workflow is named by its plan document id
+const WORKFLOW_ID = "20260922-execution-workflow-plan";
 const PLAN_ID = "20260922-execution-workflow-plan";
 
 const COORDINATOR_ID = "coord-exec-workflow";
@@ -340,8 +340,6 @@ describe("mstar workflow \u2014 documented invocation", () => {
     expect(String(jsonOf(delivery).message)).toContain("records no delivery evidence");
     expect((await storedHeader(fixture)).delivery).toBeUndefined();
 
-    // One exact retry of the accepted resume replays the recorded receipt
-    // instead of advancing again.
     const retried = runCli(
       ["workflow", "resume", "--workflow", WORKFLOW_ID, "--operation", "bind-coordinator", "--harness", fixture.harnessDir, "--session-id", identity.sessionId],
       fixture,
@@ -408,8 +406,6 @@ describe("mstar workflow \u2014 documented invocation", () => {
     expect(noIdentity.exitCode).toBe(1);
     expect(String(jsonOf(noIdentity).code)).toBe("coordination.identity-missing");
 
-    // Every row Done is the close precondition: the completion close then ends
-    // the lifecycle in ONE transaction.
     await plantDoneRow(fixture);
     const beforeStopToken = await workflowTokenOf(fixture);
     const stopped = runCli(
@@ -614,8 +610,6 @@ describe("mstar workflow \u2014 documented invocation", () => {
     expect(registerReportOnlyWorkflow(fixture, identity, await rootTokenOf(fixture)).exitCode).toBe(0);
     const bound = bindCoordinator(fixture, WORKFLOW_ID, await workflowTokenOf(fixture));
 
-    // One operation id records one intent: a second, different intent on the
-    // same id is refused before any write.
     const firstToken = await workflowTokenOf(fixture);
     const accepted = runCli(
       workflowVerbArgs("resume", fixture, bound, firstToken, "lifecycle-op-1", []),
@@ -632,8 +626,6 @@ describe("mstar workflow \u2014 documented invocation", () => {
       fixture,
       identity,
     );
-    // A changed intent on a recorded operation is refused at admission, before
-    // any write; the recovery names a new operation id.
     expect(conflicting.exitCode).toBe(2);
     expect(jsonOf(conflicting)).toMatchObject({ status: "usage", code: "command.invalid-input" });
     expect(String(jsonOf(conflicting).message)).toContain("a changed reason needs a new operation");
@@ -650,9 +642,6 @@ describe("mstar workflow \u2014 documented invocation", () => {
     expect(jsonOf(wrongScope).code).toBe("execution.session-unavailable");
     expect((await storedHeader(fixture)).status).toBe("running");
 
-    // `--session` is not one of the resume flags, so a mixed invocation is
-    // commander's own usage refusal (exit 2); the explicit "disjoint
-    // transports" diagnostic belongs to the verbs owning BOTH transports.
     const mixed = runCli(
       [
         "workflow",
@@ -985,8 +974,6 @@ describe("mstar workflow \u2014 documented invocation", () => {
   });
   test("session recover --unowned accepts empty stoppedSessions only for a workflow with no coordinator", async () => {
     const fixture = await activeFixture("mstar-session-recover-unowned");
-    // The unowned-recovery contract addresses a header with NO coordinator: the
-    // engine creates the plan header directly, with no creator binding.
     const created = await createExecutionWorkflow(executionContextFor({ harnessDir: fixture.harnessDir }, coordinatorIdentity(WORKFLOW_ID, "fixture-creator")), {
       entry: { id: WORKFLOW_ID, type: "iteration", status: "running", started_at: "2026-10-04T00:00:00.000Z", dir: `workflows/${WORKFLOW_ID}` } as never,
       snapshot: {
@@ -1071,8 +1058,6 @@ describe("mstar workflow \u2014 published payload contracts", () => {
     return descriptor;
   }
   test("the evidence payload publishes its document shape with schema-linked help", () => {
-    // `workflow.execution-policy` retired with no successor; the surviving
-    // published document contract is the evidence payload.
 
     const delivery = descriptorOf("workflow.evidence").payloadSchemas.delivery as Record<string, any>;
     const members = JSON.stringify(delivery.anyOf);
@@ -1103,8 +1088,6 @@ describe("mstar workflow \u2014 published payload contracts", () => {
       fixture,
       identity,
     );
-    // A report-only lifecycle records no delivery evidence: the write refuses
-    // at the engine with the honest cause and persists nothing.
     expect(refused.exitCode, refused.stdout).toBe(1);
     const envelope = jsonOf(refused);
     expect(envelope).toMatchObject({ status: "refused", code: "coordination.invalid-transition" });

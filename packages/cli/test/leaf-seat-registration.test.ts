@@ -59,7 +59,6 @@ async function bindThroughCli(cwd: string, harness: string) {
     {
       workflow: "wf-leaf",
       harness,
-      // A complete bind input: the leaf refusal is the FIRST engine contact.
       operation: "leaf-bind",
     },
     { ...context(cwd, "leaf-session"), ...identity },

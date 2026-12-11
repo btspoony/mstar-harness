@@ -1,12 +1,3 @@
-/**
- * CLI `mstar iteration run` — active registration input contract plus the
- * registered-plan path resolver contract.
- *
- * The CLI test uses a real active harness and a reviewed compass declaring its
- * plan rows; the resolver cases call the engine's shared resolver directly,
- * which is the contract that canonicalizes absolute and harness-relative plan
- * pointers.
- */
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
@@ -111,8 +102,6 @@ describe("iteration registration inputs and registered plan paths", () => {
         join(fixture.harness, compassRefFor(workflowId)),
         `---\niteration_id: ${workflowId}\nstart_date: 2026-09-18\nstatus: active\niteration_base_branch: main\ntarget_branch: main\npr_merge_policy: reviewed-bot\nplans:\n  - ${PLAN_ID}\n---\n`,
       );
-      // The compass pointer is harness-relative: registration resolves it, and
-      // the plan row's pointer is resolved from the plan document the same way.
       const result = runCli(
         ["iteration", "run", "--compass", compassRefFor(workflowId), "--operation", `register-${workflowId}`, "--harness", fixture.harness, "--session-id", `coord-${workflowId}`],
         fixture.harness,
@@ -131,8 +120,6 @@ describe("iteration registration inputs and registered plan paths", () => {
       expect(registered?.plans[0]?.plan).toMatchObject({
         id: PLAN_ID,
         title: `Plan ${PLAN_ID}`,
-        // The registered-plan path contract persists the resolver's canonical
-        // absolute pointer; the compass's relative plan root is accepted input.
         file: fixture.planPath,
         status: "Todo",
       });

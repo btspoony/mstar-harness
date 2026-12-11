@@ -75,7 +75,6 @@ async function harness(prefix = "workflow-family-"): Promise<string> {
   return harnessDir;
 }
 
-/** Write one completion evidence document and return its absolute path. */
 function completionFile(harnessDir: string, payload: Record<string, unknown>): string {
   const file = join(dirname(harnessDir), "completion-evidence.json");
   writeFileSync(file, JSON.stringify(payload));
@@ -98,7 +97,6 @@ async function register(harnessDir: string, branches: { base: string; work: stri
 }
 
 let fixtureOpSeq = 0;
-/** Convert a registration fixture into the plan.run input shape (absolute plan file, no retired ids). */
 function planRunInput(input: Record<string, unknown>): Record<string, unknown> {
   const harness = typeof input.harness === "string" ? input.harness : undefined;
   const planFile = String(input.planFile ?? "plans/plan-anchor.md");
@@ -233,7 +231,6 @@ async function iterationWorld(): Promise<World> {
 }
 
 function lifecycle(world: World, status: string): Promise<CommandEnvelope<unknown>> {
-  // A terminal lifecycle is closed with the close entry; a running one is bound through resume.
   if (status === "failed" || status === "stopped") {
     return executeCommand("workflow.close", {
       workflow: world.workflow, outcome: status, reason: `fixture ${status}`, harness: world.harness,
@@ -290,7 +287,6 @@ async function insertWorkflow(
     store.db.prepare(
       "insert into execution_workflows(workflow_id, revision, creator_session_id, state_json, created_at, updated_at) values (?, 1, null, ?, ?, ?)",
     ).run(state.id, JSON.stringify({ schema_version: 1, type: "plan", started_at: at, updated_at: at, ...state }), at, at);
-    // A live (non-terminal) row is visible only when the root registry lists it.
     if (state.status !== "completed" && state.status !== "stopped" && state.status !== "failed") {
       store.db.prepare("insert or ignore into execution_registry(workflow_id, entry_json) values (?, ?)").run(
         state.id,
@@ -393,7 +389,6 @@ describe("workflow envelopes carry next", () => {
     expect(refused).toMatchObject({ status: "refused", code: "workflow.resume-completed" });
     const retry = refused.next?.[0] ?? [];
     expect(retry.slice(0, 5)).toEqual(["mstar", "plan", "run", "--plan-file", "<absolute-plan.md>"]);
-    // A header that recorded no route publishes no anchor placeholders; the development replacement below does.
     expect(retry.filter((arg) => arg === "--harness")).toHaveLength(1);
   });
 
@@ -437,7 +432,6 @@ describe("workflow envelopes carry next", () => {
       operation: `fixture-op-${++fixtureOpSeq}`,
       workflow: WORKFLOW, reason: "fixture reopen", harness: harnessDir,
     }, { ...context(), sessionId: "other-operator" });
-    // Another operator cannot win the live holder's seat; the recovery names that holder.
     expect(reopened).toMatchObject({ status: "refused", code: "execution.session-unavailable" });
     expect(reopened.next?.[0]).toEqual(expect.arrayContaining(["mstar", "workflow", "resume", "--workflow", WORKFLOW, "--prior-session", SESSION]));
     expect(reopened.next?.[0]).not.toContain("plan");
@@ -470,7 +464,6 @@ describe("workflow envelopes carry next", () => {
       operation: `fixture-op-${++fixtureOpSeq}`,
       workflow: "wf-adopted", reason: "fixture reopen after adoption", harness: harnessDir,
     }, sessionContext());
-    // The adopted header leaves a revoked holder row: the recovery names it and no bind wins.
     expect(reopened).toMatchObject({ status: "refused", code: "execution.session-unavailable" });
     expect(reopened.next?.[0]).toEqual(expect.arrayContaining(["mstar", "workflow", "resume", "--prior-session", "former-holder"]));
     expect(reopened.next?.[0]).not.toContain("plan");
@@ -482,10 +475,8 @@ describe("workflow envelopes carry next", () => {
       operation: `fixture-op-${++fixtureOpSeq}`,
       workflow: "wf-adopted", reason: "fixture second reopen", harness: harnessDir,
     }, sessionContext());
-    // A second reopen of the now-running lifecycle is not a transition: the changed reason is refused at input.
     expect(repeated).toMatchObject({ status: "usage", code: "command.invalid-input" });
     expect("message" in repeated ? repeated.message : "").toContain("--reason does not match");
-    // The safe continuation is the row read; no retired or replacement command is advertised.
     const repeatedRecovery = repeated.details !== undefined && typeof repeated.details.recovery === "string" ? repeated.details.recovery : "";
     const repeatedText = `${repeatedRecovery} ${JSON.stringify(repeated.next)}`;
     expect(repeatedText).toContain("mstar plan status");
@@ -528,7 +519,6 @@ describe("workflow envelopes carry next", () => {
       workflow: "wf-recovered", reason: "fixture repeat reopen", harness: harnessDir,
     }, { ...context(), sessionId: "recovered-holder" });
     expect(refused).toMatchObject({ status: "usage", code: "command.invalid-input" });
-    // The live seat is this caller's; the safe continuation is the row read, never the revoked former holder.
     const seatText = `${typeof refused.details?.recovery === "string" ? refused.details.recovery : ""} ${JSON.stringify(refused.next)}`;
     expect(seatText).toContain("mstar plan status");
     expect(seatText).not.toContain("former-holder");
@@ -732,7 +722,6 @@ describe("workflow envelopes carry next", () => {
     expect(await executeCommand("workflow.resume", {
       operation: "reopen-first", workflow: WORKFLOW, reason: "fixture reopen", harness: harnessDir,
     }, sessionContext())).toMatchObject({ status: "ok" });
-    // A committed operation replays only its own request: a changed reason is refused, and no token is re-sent.
     const changed = await executeCommand("workflow.resume", {
       operation: "reopen-first", workflow: WORKFLOW, reason: "fixture changed reason", harness: harnessDir,
     }, sessionContext());
@@ -750,8 +739,6 @@ describe("workflow envelopes carry next", () => {
       operation: `fixture-op-${++fixtureOpSeq}`,
       workflow: WORKFLOW, harness: harnessDir,
     }, sessionContext());
-    // The holder's own bind replays, and the continuation names the resolved root.
-    // Another operator is refused: see the live-holder recovery case below.
     expect(refused).toMatchObject({ status: "ok" });
     expect(refused.next?.[0]?.slice(0, 3)).toEqual(["mstar", "plan", "status"]);
     expect(refused.next?.[0]).toEqual(expect.arrayContaining(["--workflow", WORKFLOW, "--harness", harnessDir]));
@@ -1343,7 +1330,6 @@ describe("workflow navigation enumeration", () => {
             workflow: active.workflow, path: checkout, delivery: true, reason: "fixture delivery checkout", harness: active.harness,
           }, active.ctx);
         },
-        // The delivery checkout continues with its own verify read.
         assert: (envelope) => expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "worktree", "verify"]),
       },
       {
@@ -1385,7 +1371,6 @@ describe("workflow navigation enumeration", () => {
           const store = await openStore({ harnessDir: world.harness }, "write");
           try {
             const at = "2026-10-01T00:00:00.000Z";
-            // A header outside the root registry: adoption cannot address it.
             store.db.prepare("insert into execution_workflows(workflow_id, revision, creator_session_id, state_json, created_at, updated_at) values(?, 1, null, ?, ?, ?)")
               .run("wf-adopt-ok", JSON.stringify({ id: "wf-adopt-ok", schema_version: 1, type: "plan", status: "stopped", started_at: at, ended_at: at, updated_at: at }), at, at);
           } finally {
@@ -1396,7 +1381,6 @@ describe("workflow navigation enumeration", () => {
             workflow: "wf-adopt-ok", reason: "fixture adoption", harness: world.harness,
           }, world.ctx);
         },
-        // Adoption makes the header addressable; binding the adopted lifecycle is the runnable next step.
         assert: (envelope) => expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "workflow", "resume"]),
       },
       {
@@ -1430,7 +1414,6 @@ describe("workflow navigation enumeration", () => {
           return retried;
         },
         assert: (envelope) => {
-          // A successful reopen continues with the row read; no second resume is advertised.
           expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "plan", "status"]);
           expect(JSON.stringify(envelope.next)).not.toContain("--prior-session");
         },
@@ -1664,7 +1647,6 @@ describe("workflow navigation enumeration", () => {
           }, active.ctx);
         },
         assert: (envelope) => {
-          // The caller-token field is retired on this entry; the value is refused by name, never dropped.
           expect(envelope).toMatchObject({ status: "usage", code: "command.invalid-input" });
           expect(JSON.stringify(envelope)).not.toContain("--expect");
         },
@@ -1766,7 +1748,6 @@ async function installUncodedThrowProbe(): Promise<void> {
   mock.module("@mstar-harness/engine/kernel", () => ({
     ...kernel,
     resolveProcessHarnessDir: (...args: Parameters<typeof realResolve>) => {
-      // The resume entry resolves its root before its local authority catch, so this reaches the dispatcher classifier.
       if (uncodedThrowFlag) throw new Error("boom");
       return realResolve(...args);
     },
@@ -1781,7 +1762,6 @@ async function installUncodedThrowProbe(): Promise<void> {
       return realRead(...args);
     },
     readExecutionState: (...args: Parameters<typeof realState>) => {
-      // The resume entry reads the lifecycle through this projection before any transition.
       if (uncodedThrowFlag) throw new Error("boom");
       return realState(...args);
     },
@@ -1973,7 +1953,6 @@ describe("workflow checkout — the operation-checkout record", () => {
       workflow: world.workflow, path: checkout, purpose: "review", reason: "fixture operation checkout", harness: world.harness,
     }, world.ctx);
     expect(recorded).toMatchObject({ status: "ok", code: "worktree.register.ok" });
-    // The record lives in the workflow header; read it back through the authority.
     const recordOf = async (): Promise<Record<string, unknown> | undefined> => {
       const authority = await readExecutionAuthority({ harnessDir: world.harness }, { workflowId: world.workflow });
       const workflows = "workflows" in authority.data ? authority.data.workflows : [];

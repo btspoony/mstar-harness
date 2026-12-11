@@ -373,7 +373,6 @@ describe("workflow note bounded consumers", () => {
     expect(bytesAfterSecond.startsWith(bytesAfterFirst)).toBe(true);
     expect(bytesAfterSecond.length).toBeGreaterThan(bytesAfterFirst.length);
 
-    // The retained-note projection is published by `workflow status` after coverage retired.
     const coverage = await countedCall(interaction, "execute", "workflow.status", {
       workflow: fixture.workflow,
       harness: fixture.harness,
@@ -609,7 +608,6 @@ describe("status family witness", () => {
     const { context } = await issueStoreContext();
     const interaction: Interaction = { label: "retired archive", context: "warm", extraDependency: "", calls: [] };
 
-    // The verb is gone from the catalogue, so the registry itself refuses it in one call.
     const retired = await countedCall(interaction, "execute", "status.archive-residuals", {}, context);
     expect(retired).toMatchObject({ status: "error", code: "command.unknown", exitCode: 1 });
 

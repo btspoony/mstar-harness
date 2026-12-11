@@ -1,30 +1,3 @@
-/**
- * CLI `mstar workflow close` — the post-merge lifecycle close verb.
- *
- * The close runs on the ACTIVE execution authority only: it is one terminal
- * `lifecycle` transition on the workflow mutation API, which re-checks the
- * plan-row completion prerequisite, consults the registered delivery-kind
- * evidence,
- * refuses a dangling integration merge claim, writes the terminal state and
- * unregisters the root entry in one transaction. The pre-activation file route
- * (`closeFileWorkflow`, the retired `--ended-at` / `--session <path>`
- * transports) is absent from the surface entirely, so this suite pins:
- * - exit 0: a fully-closed ACTIVE lifecycle (stored `completed` + `ended_at`,
- *   the root register no longer serving the id, the phase-6 projection passing
- *   on the same state), and the idempotent re-run of that close (the retained
- *   terminal header is reported back with an explicit nothing-to-close receipt).
- * - exit 1 refusals before any write: an unfinished plan row
- *   (`coordination.invalid-transition`, header bytes unchanged), a control root
- *   with no ACTIVE authority (`execution.not-active` — the recovery names the
- *   ACTIVE route, and the legacy `status.json` / snapshot bytes are untouched),
- *   and a missing caller identity (`coordination.identity-missing`).
- * - exit 2 usage: missing `--workflow`; the unknown file-route transports.
- * - exit 1: a hostile workflow id is rejected up front by the shared id guard.
- *
- * Every case runs the real CLI as a subprocess against a temp fixture with an
- * ACTIVE authority (or, for the retired-route case, a legacy file root) — no
- * live workflow is ever touched.
- */
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -357,7 +330,6 @@ describe("mstar workflow close — ACTIVE lifecycle close", () => {
       status: "ok",
       data: {
         workflowId: WORKFLOW_ID, status: "completed", alreadyClosed: true, outcome: "completed",
-        // The retained terminal receipt itself carries the nothing-to-close facts.
         receipt: expect.objectContaining({ applied: false, message: expect.stringContaining("nothing to close") }),
       },
     });
@@ -625,15 +597,6 @@ test("historical mandatory completion replays only its exact receipt", async () 
   const replay = submit(evidence);
   expect(replay.exitCode, replay.stdout).toBe(0);
   expect(dataOf(replay)).toMatchObject({ replayed: true, data: { coordination: { completion: { qa: { gate: "mandatory" } } } } });
-  // The replay IS that recorded receipt: every field, not only the marker. The
-  // row stores the read envelope (so it has no served top-level `operationId`)
-  // and names the recorded sidecar `operationRecovery`; the engine re-exposes
-  // that same sidecar as `recovery`. Rename it here, at the call site, so the
-  // comparison still covers the recorded decision field for field.
-  // plan.done publishes the delivery-completion view the recorded pre-cutover
-  // receipt has no field for, and omits the transport token the row still
-  // stores; neither is a business fact the replay duplicates, so both are
-  // renamed away here rather than weakening the field-for-field comparison.
   const { operationId: _servedOperationId, completion: _servedCompletion, ...servedReceipt } = receiptStable(dataOf(replay));
   const { operationRecovery, token: _recordedToken, ...recordedReceipt } = receiptStable(historicalReceipt);
   expect(servedReceipt).toEqual(
@@ -699,8 +662,6 @@ describe("mstar workflow close — usage and the retired file transports", () =>
     const fixture = await activeFixture("mstar-close-file-flags");
     await registerAndBind(fixture);
 
-    // The pre-activation transports are gone from the published help, not
-    // merely refused at execution.
     const help = runCli(["workflow", "close", "--help"], fixture.root).stdout;
     expect(help).not.toContain("--ended-at");
     expect(help).not.toContain("--session <");
@@ -795,8 +756,6 @@ describe("mstar workflow resume — the explicit operator route back from a term
     for (const flag of ["--workflow <value>", "--reason <value>", "--attestation <value>", "--recover", "--adopt", "--operation <value>", "--session-id <value>"]) {
       expect(text).toContain(flag);
     }
-    // A caller-supplied attestation only travels with the audited recovery; the
-    // help states that the transport identity is attribution, not authorization.
     expect(text).toContain("attestation");
     expect(text).toContain("transport-resolved attribution, not authorization");
     expect(text).toContain("A live foreign holder is never taken over");
@@ -1003,7 +962,6 @@ describe("mstar workflow cleanup — promotion-guarded terminal cleanup", () => 
     for (const flag of ["--workflow <value>", "--reason <value>", "--operation <value>"]) {
       expect(help).toContain(flag);
     }
-    // The deletion is scoped to execution rows; the help states that boundary.
     expect(help).toContain("deletes no Git, collaboration, planboard or document state");
     const schema = runCli(["schema", "--command", "workflow.cleanup"], fixture.root);
     expect(schema.exitCode, schema.stdout).toBe(0);

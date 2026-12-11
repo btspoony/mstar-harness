@@ -174,7 +174,6 @@ describe("workflow-note public routes", () => {
     const fx = await activeFixture();
     const ctx = context(fx.root);
 
-    // The retained-note projection is published by `workflow status` after coverage retired.
     const absent = await executeCommand("workflow.status", { workflow: WORKFLOW, harness: fx.harnessDir }, ctx);
     expect(absent.status).toBe("ok");
     if (absent.status !== "ok") throw new Error("expected an ok status envelope");

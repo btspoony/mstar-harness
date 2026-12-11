@@ -2713,7 +2713,7 @@ export async function recoverExecutionCoordinator(
           prior.state === "revoked" &&
           hasCoordinatorRecoveryChain(tx, workflowId, live, priorSessionId);
         if (!continuation) {
-          // reachability: manual — the message names the ACTIVE holder and the named prior holder it refuses, so the ids it states are runtime facts; its `mstar workflow resume --recover` text keeps the literal argv with placeholders and the refusal details publish the concrete workflow/holder/named targets.
+          // reachability: manual — the message names the ACTIVE holder and the named prior holder it refuses, so the ids it states are runtime facts; its `mstar workflow resume --workflow` text keeps the literal argv with placeholders and the refusal details publish the concrete workflow/holder/named targets.
           throw new CoordinationError(
             "coordination.invalid-transition",
             `workflow ${workflowId} holds the ACTIVE coordinator session ${live.ref.sessionId} at epoch ${tx.epoch}; the named ` +
@@ -3393,8 +3393,8 @@ function requireLiveCoordinator(tx: ExecutionTransaction, workflowId: string, se
         `replays is no longer the binding the store records \u2014 ` +
         (recorded === undefined
           ? `no coordinator session is recorded, so there is no held session to stop or reload and the audited recovery is ` +
-            `the only route: with explicit operator authorization, from a distinct replacement session, run mstar session ` +
-            `recover --workflow ${workflowId} --unowned --reason <text> --operation <id> --session-id <new-session-id>.`
+            `the only route: with explicit operator authorization, from a distinct replacement session, run mstar workflow ` +
+            `resume --workflow ${workflowId} --unowned --reason <text> --operation <id> --session-id <new-session-id>.`
           : `first stop or reload the held session ${JSON.stringify(recorded.ref.sessionId)} and obtain explicit operator ` +
             `authorization before the audited recovery (the recovery asserts the stop on that authorization), then from a ` +
             `distinct replacement session run mstar workflow resume --workflow ${workflowId} --prior-session ` +

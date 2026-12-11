@@ -1460,16 +1460,6 @@ describe('durable adopted-root seam — a cross-root bind survives a restart', (
   })
 })
 
-// ---------------------------------------------------------------------------
-// The POST-COMMIT adoption contract — the failing stage selects the recovery
-//
-// Both arms run only after the shared `workflow.resume` returned ok, so the engine
-// seat is bound either way; the two failures must never advertise the same
-// route. The deterministic trigger for the slot arm is the public store
-// cwd-mismatch regression above; the engine-resume arm has no public trigger
-// (the reference was minted by the bind that just succeeded), so the pure
-// selection is asserted directly.
-// ---------------------------------------------------------------------------
 
 /** The post-commit facts an adoption refusal carries beside its canonical envelope. */
 function postCommitFactsOf(envelope: unknown): { committed?: unknown; data?: unknown } {

@@ -1,27 +1,3 @@
-/**
- * CLI `mstar harness scaffold` — one-shot harness bootstrap wrapper.
- *
- * Thin wrapper over engine `path.scaffoldHarness` + `path.emitGitignoreSnippet`
- * (plan-conventions § 初始化 Plan 目录 / § Git 跟踪策略; mstar-project-governance
- * § `_default` 回退):
- * - Creates the resolved harness dir (default `.mstar/`; `.mstarc`
- *   harness_dir honored) with plans/iterations/sdd/reviews + `_default/`
- *   under the resolved `{PROJECT_DIR}` (a directory only; roadmap content is
- *   imported explicitly), the tracked `.mstarc` declaring the layout, the
- *   resolved `.agents/{knowledge,specs,adr}` corpora, an ADR tree seeded with
- *   README + both templates, and no residuals register.
- * - Appends the canonical `.gitignore` snippet when the file states no
- *   harness-root declaration (only for the default `.mstar/` layout — custom
- *   layouts are skipped). An authored harness-root declaration (`.mstar/…`,
- *   `.agents/…`, with or without a leading slash or `!`) makes the file
- *   author-owned: the fence writes no bytes at all — no append, reorder,
- *   dedupe or normalization.
- * - Writes a minimal `.agents/AGENTS.md` (harness-layer rule file; tracked)
- *   when absent.
- * - Idempotent: re-running on an initialized tree changes nothing.
- *
- * Each case runs the real CLI as a subprocess against a temp fixture tree.
- */
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -46,12 +22,10 @@ function scaffoldData(result: RunResult): ScaffoldData {
   return data;
 }
 
-/** Spawn `mstar harness scaffold` against a fixture root. */
 function runScaffold(args: string[]): RunResult {
-  return runCli(["harness", "scaffold", ...args]);
+  return runCli(["harness", "init", ...args]);
 }
 
-/** Empty temp root; `.mstar/` and specs content added per test. */
 function withRoot(fn: (root: string) => void): void {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "mstar-scaffold-")));
   try {
@@ -77,14 +51,14 @@ function gitInit(root: string): void {
 /** Canonical `.mstar/` fence entries, verbatim from plan-conventions § Git 跟踪策略. */
 const MSTAR_FENCE_ENTRIES = [".mstar/"];
 
-describe("mstar harness scaffold — one-shot harness bootstrap", () => {
+describe("mstar harness init — one-shot harness bootstrap", () => {
   test("a linked checkout scaffolds the main worktree's ignore and guidance", () => {
     withRoot((root) => {
       execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root });
       execFileSync("git", ["-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"], { cwd: root });
       const linked = join(root, "task");
       execFileSync("git", ["worktree", "add", "-q", linked, "-b", "feature/linked-scaffold"], { cwd: root });
-      const result = runCli(["harness", "scaffold", "."], { cwd: linked });
+      const result = runCli(["harness", "init", "."], { cwd: linked });
       expect(result.exitCode, result.stdout + result.stderr).toBe(0);
       expect(existsSync(join(root, ".mstar"))).toBe(true);
       expect(readFileSync(join(root, ".gitignore"), "utf8")).toContain(".mstar");
@@ -103,7 +77,7 @@ describe("mstar harness scaffold — one-shot harness bootstrap", () => {
       expect(help.exitCode, help.stdout + help.stderr).toBe(0);
       const outside = mkdtempSync(join(tmpdir(), "mstar-scaffold-outside-"));
       try {
-        const result = runCli(["harness", "scaffold", root], { cwd: outside });
+        const result = runCli(["harness", "init", root], { cwd: outside });
         expect(result.exitCode, result.stdout + result.stderr).toBe(0);
         expect(existsSync(join(root, ".mstar"))).toBe(true);
       } finally {
@@ -329,7 +303,7 @@ describe("mstar harness scaffold — one-shot harness bootstrap", () => {
 
   test("fresh bootstrap: defaults to cwd when [path] is omitted", () => {
     withRoot((root) => {
-      const procResult = runCli(["harness", "scaffold"], { cwd: root });
+      const procResult = runCli(["harness", "init"], { cwd: root });
       expect(procResult.exitCode).toBe(0);
       expect(scaffoldData(procResult).harnessDir.endsWith(join(".mstar"))).toBe(true);
       expect(existsSync(join(root, ".mstar", "status.json"))).toBe(false);
@@ -349,7 +323,7 @@ describe("mstar harness scaffold — one-shot harness bootstrap", () => {
       // why: Spawned from a nested directory with the checkout root named: the
       // harness dir is `<repoRoot>/.mstar` and BOTH the comparison and the
       // fence target anchor at the git top-level.
-      const result = runCli(["harness", "scaffold", root], { cwd: join(root, "packages", "foo") });
+      const result = runCli(["harness", "init", root], { cwd: join(root, "packages", "foo") });
       expect(result.exitCode).toBe(0);
       const resultData = scaffoldData(result);
       expect(resultData.harnessDir).toBe(join(realpathSync(root), ".mstar"));

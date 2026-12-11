@@ -25,12 +25,6 @@ import { PHASE2_CUSTOM_TYPE, PHASE2_PHASE, default as phase2Orchestration, deriv
 
 afterEach(() => afterEachCleanup());
 
-/**
- * `closeable` registers a report-only lifecycle whose single row is already
- * `Done`, so the ordinary `completed` close (`mstar workflow close`) is
- * reachable through the public route instead of being refused for undelivered
- * work.
- */
 async function activeFixture(options: { closeable?: boolean } = {}) {
   const fixture = makeFixture();
   rmSync(join(fixture.harness, "status.json"), { force: true });
@@ -175,10 +169,6 @@ describe("phase2 extension ACTIVE authority", () => {
     const host = phase2Host(fixture.root);
     await host.call({ operation: "bind", workflowId: WORKFLOW_ID });
 
-    // The ordinary close: the report-only policy is a registration-time
-    // declaration, so the terminal transition `mstar workflow close`
-    // drives needs no evidence call. The registry row is dropped while the
-    // coordinator session row survives.
     await mutateExecutionWorkflow(domain, {
       workflowId: WORKFLOW_ID,
       operationId: randomUUID(),

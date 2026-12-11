@@ -117,9 +117,6 @@ describe("workflow.reopen — the public verb on a terminal lifecycle", () => {
     const retry = await definition("workflow.resume").execute(request, invocation(root));
     expect(retry).toMatchObject({ status: "ok", code: "workflow.resume.ok", exitCode: 0 });
     expect(JSON.stringify(retry.data)).toContain('"replayed\":true');
-    // The served replay reproduces the committed receipt, not merely exit 0.
-    // The successor serves a slim replay receipt carrying the same operation
-    // and reason rather than the first call's full transition body.
     const replayText = JSON.stringify(retry.data);
     expect(replayText).toContain("op-reopen-retry");
     expect(replayText).toContain("resume the stopped lifecycle under the operator\'s authorization");
@@ -128,14 +125,10 @@ describe("workflow.reopen — the public verb on a terminal lifecycle", () => {
 
   test("reason is required, and an attestation belongs to --recover rather than an ordinary reopen", async () => {
     const { root, harness } = await fixture("stopped");
-    // An ordinary reopen takes no operator document: the reason is the whole
-    // authorization fact, and the call succeeds without one.
     const reopened = await definition("workflow.resume").execute({
       workflow: WORKFLOW_ID, harness, reason: "no operator document supplied", operation: "op-reopen-no-doc",
     }, invocation(root));
     expect(reopened).toMatchObject({ status: "ok", code: "workflow.resume.ok", exitCode: 0 });
-    // The attesting document is a `--recover` input; claiming it here is refused
-    // with the recovery that names the owning mode.
     const wrongMode = await fixture("stopped");
     const withAttestation = await definition("workflow.resume").execute({
       workflow: WORKFLOW_ID, harness: wrongMode.harness, reason: "attestation without recover",

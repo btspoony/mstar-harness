@@ -59,6 +59,7 @@
  * command enforced. The same session-header predicate also ATTESTED the fact on
  * the §3.1 identity this file hands the engine (`leafSeat`), so the engine's
  * `validateExecutionIdentity` refuses `coordination.leaf-seat` behind it: the
+ * see docs/adr/implemented/architecture/2026-10-19-dsh-native-identity-channels.md
  * engine holds no second leaf rule, only the adapter-attested fact.
  */
 import { existsSync, readFileSync } from 'node:fs'
@@ -91,11 +92,6 @@ import { adoptExecutionBinding, refusalOf } from './workflow-selection.ts'
 import { clearExecutionSessionBinding } from './execution-session.ts'
 import { clearExecutionBindingRoot, executionBindingRootOf, recordExecutionBindingRoot } from './execution-binding-roots.ts'
 
-/**
- * The ONE native command tool. `workflow resume` is here as the PRODUCER of the dsh
- * durable record (the `executionBinding` slot + the adoption receipt); the
- * other six writable commands are MCP `action`s and stay there.
- */
 const NATIVE_COMMAND_ID = 'workflow.resume'
 let resolvedNativeCommandId = NATIVE_COMMAND_ID
 
@@ -211,14 +207,6 @@ function payloadTypeOf(node: unknown, depth: number): string {
   return type ?? 'json'
 }
 
-/**
- * The compact member summary of one published JSON Schema node: required
- * members unmarked, optional members suffixed `?`, nested objects expanded
- * one level (depth-capped), unions listed branch-by-branch. The source is
- * ALWAYS the published schema — the payload descriptor's own JSON Schema when
- * the input node is a permissive placeholder (the issue payloads), else the
- * input node itself (the shaped fields like `plan done`'s evidence).
- */
 function compactPayloadSummary(node: unknown, depth = 0): string | undefined {
   if (node === null || typeof node !== 'object' || Array.isArray(node)) return undefined
   const record = node as Record<string, unknown>
@@ -398,13 +386,6 @@ function toCanonicalValue(envelope: CommandEnvelope): JsonValue {
   return JSON.parse(JSON.stringify(envelope)) as JsonValue
 }
 
-/**
- * The engine session reference inside a successful `workflow resume` envelope: both
- * bind arms (execution and resume) answer the engine's
- * `ExecutionRead<ExecutionSessionRef>` receipt as the envelope `data`, whose
- * `data` member is the canonical ref. `undefined` — not a recognizable bind
- * receipt (a shared-command shape drift) — is never guessed into a ref.
- */
 function bindReceiptRefOf(envelope: CommandEnvelope): ExecutionSessionRef | undefined {
   if (envelope.status !== 'ok') return undefined
   const receipt = (envelope as { data?: unknown }).data
@@ -426,12 +407,6 @@ function bindReceiptRefOf(envelope: CommandEnvelope): ExecutionSessionRef | unde
   return candidate
 }
 
-/**
- * The workflow a `workflow resume` call addressed, for a refusal whose bind receipt
- * could not be read: the explicit `workflow` selector, else the workflow named
- * by the caller-supplied `resumeRef` (both bind arms require one of the two,
- * and the shared admission decodes the reference before committing).
- */
 function bindWorkflowIdOf(input: Record<string, unknown>): string | undefined {
   if (typeof input.workflow === 'string' && input.workflow.trim() !== '') return input.workflow
   if (typeof input.resumeRef !== 'string') return undefined
@@ -476,7 +451,6 @@ type AdoptionRefusalFacts = Readonly<{
   /** The engine-minted session reference, in the wire shape the bind accepts back as `resumeRef`. */
   ref?: ExecutionSessionRef
   workflowId?: string
-  /** The control root the engine bind committed in — `workflow resume`'s own root, never the plugin's probe. */
   harness?: string
   /** The workspace the session's durable records are keyed to, when the store answered `cwd-mismatch`. */
   recordedCwd?: string
@@ -639,6 +613,7 @@ export function postCommitAdoptionRefusal(failure: PostCommitAdoptionFailure): C
  * and the adoption must resume and persist its slot in the store the engine
  * actually wrote. An adoption failure returns a refused envelope carrying the
  * engine's own code/message verbatim plus the recovery for the stage that
+ * see packages/dsh/src/gates/workflow-ledger.ts (resolveExecutionLedgerTarget)
  * failed; the command itself already committed engine-side.
  */
 async function adoptNativeExecutionBinding(
@@ -780,9 +755,6 @@ function nativeCommandTool(
     // parallel with siblings), matching the read-only tools' registry default.
     isConcurrencySafe: () => false,
     async execute(args, exec) {
-      // Fail-closed leaf guard FIRST: `workflow resume` is the command that mints a
-      // coordinator seat, and a known leaf seat can never own one — refuse
-      // before any admission or engine round-trip.
       if (isLeafSeatHeader(sessionHeaderOf(exec))) {
         return toCanonicalValue(leafSeatRefusal(commandId))
       }
@@ -963,18 +935,6 @@ const AUDIT_VALIDATE_VIOLATION_SCHEMA = {
   },
 } as const
 
-/**
- * The native `mstar_audit_validate` tool — the review-report credential scan of
- * `mstar-audit` Hard Rule 4 (`redactSecrets`), and the validator behind
- * `mstar audit report`. It has NO MCP twin: the `mstar_audit` family publishes
- * `scaffold` / `secret-scan` / `supply-chain`, none of which validates a report
- * document, so removing it would remove the capability instead of folding it.
- *
- * It reuses the seam validator (`validateAuditDoc` — the SAME path the
- * fs-intent seam runs) and layers the findings summary on top: line + type only,
- * never a secret value (Hard Rule 4). A missing report file is an error result
- * naming the absolute path, not a manufactured `ok`.
- */
 
 function auditValidateTool() {
   return defineTool({

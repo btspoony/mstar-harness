@@ -567,6 +567,7 @@ function decodeCliOptions(definition: CommandDefinition, input: Record<string, u
       // A scalar-or-list union (the registration entries share the same
       // repeatable --project schema but records ONE id) admits one bare id:
       // keep the string verbatim, never fabricate a one-element list.
+      // see packages/commands/src/types.ts (PayloadDescriptor)
       if (hasType(schema, "string")) continue;
       decoded[option.key] = value.split(",").map((entry) => entry.trim()).filter(Boolean);
       continue;

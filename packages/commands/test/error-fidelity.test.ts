@@ -53,9 +53,6 @@ describe("workflow.resume --recover input discovery", () => {
     const before = readdirSync(harness);
     const result = await executeCommand("workflow.resume", { workflow: "wf-recover", recover: true, harness }, context(root));
     expect(result).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
-    // The successor states the recovery minima in one message: the address
-    // (`--workflow`), the replay id and the reason are each named, while the
-    // optional expectation and the generated attestation are not demanded.
     if (result.status === "ok") throw new Error("expected a usage refusal");
     const message = result.message;
     for (const field of ["workflow", "operation", "reason"]) expect(message).toContain(field);
