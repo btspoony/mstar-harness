@@ -9,11 +9,11 @@ Read `mstar-harness-core` first on `lead`/`standard` startup; a `direct` unit lo
 
 ## Workflow
 
-解析路径符号 → 需要初始化时运行 **`mstar harness scaffold` + `mstar store init`** → 按 canonical gitignore/AGENTS 分层落盘 → 多 Plan 同 Spec 时登记显式 branch anchors → 主 plan 写入 `{PLAN_DIR}`。无 harness root 或无 ACTIVE store 时走对话追踪（no-plan mode），QC/PM Acceptance 门禁照常。
+解析路径符号 → 需要初始化时运行 **`mstar harness init` + `mstar store init`** → 按 canonical gitignore/AGENTS 分层落盘 → 多 Plan 同 Spec 时登记显式 branch anchors → 主 plan 写入 `{PLAN_DIR}`。无 harness root 或无 ACTIVE store 时走对话追踪（no-plan mode），QC/PM Acceptance 门禁照常。
 
 ## 路径符号（SSOT）
 
-下表是**默认值**，不是布局声明。写任何符号前先运行 **`mstar path resolve [path]`** 或读取 engine resolver 结果；`.mstarc` 只覆盖对应子目录/corpus 键，**不得用默认路径自行拼出目标**。
+下表是**默认值**，不是布局声明。写任何符号前先运行 **`mstar harness paths [path]`** 或读取 engine resolver 结果；`.mstarc` 只覆盖对应子目录/corpus 键，**不得用默认路径自行拼出目标**。
 
 | 符号 | 默认 / owner |
 |------|--------------|
@@ -32,7 +32,7 @@ Read `mstar-harness-core` first on `lead`/`standard` startup; a `direct` unit lo
 | `{HARNESS_DIR}/store.db` | execution authority；document/issue/project 分界 → `mstar-artifacts` / `mstar-project-governance` |
 | `{HARNESS_DIR}/planboard.md` | 本地指针板；语法与读写 → `mstar-iteration` Phase 1 §1.1 / Phase 3 §3.3；漂移 → `mstar planboard check` |
 
-> **Engine check:** engine `resolveHarnessDir` / `resolvePlanDir` / `resolveSddDir` / `resolveIterationDir` / `resolveKnowledgeDir` / `resolveSpecsDir` / `resolveAdrDir` / `resolveWorkflowDir` / `resolveProjectDir` / `resolveReviewDir` — or run `mstar path resolve [path]`, whose JSON envelope prints the resolved dirs (including `specsDir`, `knowledgeDir`, `adrDir`) — to confirm the resolution below. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+> **Engine check:** engine `resolveHarnessDir` / `resolvePlanDir` / `resolveSddDir` / `resolveIterationDir` / `resolveKnowledgeDir` / `resolveSpecsDir` / `resolveAdrDir` / `resolveWorkflowDir` / `resolveProjectDir` / `resolveReviewDir` — or run `mstar harness paths [path]`, whose JSON envelope prints the resolved dirs (including `specsDir`, `knowledgeDir`, `adrDir`) — to confirm the resolution below. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 ### `{HARNESS_DIR}` 解析
 
@@ -50,7 +50,7 @@ INI 子集、目录键、`enforcement` 优先级、相邻配置查找与 engine-
 
 声明权威、非空候选链、默认创建、legacy 位置与 `repoRoot` 语义 → **`references/path-resolution.md` § Knowledge and ADR directories**。Executable owners：`resolveKnowledgeDir` / `resolveAdrDir`。
 
-> **Engine check:** engine `resolveSpecsDir` / `resolveKnowledgeDir` / `resolveAdrDir` — or run `mstar path resolve` (prints all three) — to confirm the candidate order (empty-dir-as-absent included). On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+> **Engine check:** engine `resolveSpecsDir` / `resolveKnowledgeDir` / `resolveAdrDir` — or run `mstar harness paths` (prints all three) — to confirm the candidate order (empty-dir-as-absent included). On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 ## 内容边界（摘要）
 
@@ -70,7 +70,7 @@ README 与目录索引不是登记面；文档 identity/kind/lifecycle 由路径
 
 ## 初始化 Plan 目录
 
-1. **Bootstrap 唯一路径 = `mstar harness scaffold` + `mstar store init`**：scaffold 建目录、tracked 语料、`.mstarc` 与 `.agents/AGENTS.md`；`store init` 激活 ACTIVE execution authority。scaffold 不写 `status.json`，也不代替 store init。
+1. **Bootstrap 唯一路径 = `mstar harness init` + `mstar store init`**：scaffold 建目录、tracked 语料、`.mstarc` 与 `.agents/AGENTS.md`；`store init` 激活 ACTIVE execution authority。scaffold 不写 `status.json`，也不代替 store init。
 2. per-plan SDD 子目录 → **`mstar-sdd`** → `mstar sdd workspace <plan-id>`；`workflows/` 由 domain writers 按需创建。
 3. gitignore 与 AGENTS 分层 → **`references/git-tracking-and-gitignore.md`** + **`references/harness-bootstrap-and-agents-layering.md`**；无 ACTIVE store 时用对话追踪，门禁照常。
 
@@ -78,7 +78,7 @@ README 与目录索引不是登记面；文档 identity/kind/lifecycle 由路径
 
 ## Git 跟踪策略（进程 vs 结果）
 
-**进程留在本地；结果与团队共享。** Tracked defaults、canonical snippet、author-owned 判定、multi-worktree 可见性与 `mstar path check` 语义 → **`references/git-tracking-and-gitignore.md`**（唯一契约本体）。
+**进程留在本地；结果与团队共享。** Tracked defaults、canonical snippet、author-owned 判定、multi-worktree 可见性与 `mstar harness paths --check` 语义 → **`references/git-tracking-and-gitignore.md`**（唯一契约本体）。
 
 ## Spec 驱动的分支模型（多 Plan · 同一 Spec）
 
@@ -98,7 +98,7 @@ Plans are written to **`{PLAN_DIR}`** when persistent plan tracking is enabled. 
 
 ## 未启用 Plan 时
 
-无 plan 目录或无 ACTIVE store：PM 用对话追踪（no-plan mode）；门禁（QC/PM Acceptance）仍适用；复杂度上升时可建议初始化（`mstar harness scaffold` + `mstar store init`）。
+无 plan 目录或无 ACTIVE store：PM 用对话追踪（no-plan mode）；门禁（QC/PM Acceptance）仍适用；复杂度上升时可建议初始化（`mstar harness init` + `mstar store init`）。
 
 ## 实现角色最小阅读
 
@@ -106,7 +106,7 @@ Plans are written to **`{PLAN_DIR}`** when persistent plan tracking is enabled. 
 
 ## Evidence
 
-正确结果 = `mstar path resolve` 输出与符号表一致；`mstar plan show` / `mstar status validate` 返回对应执行行与 root register；plan authored 文件存在于 `{PLAN_DIR}`；tracked 正文经 `listDocuments` / `getDocument` 在解析根与 frontmatter 下一致发现；gitignore/AGENTS 分层符合 canonical references。迁移源 `status.json` / snapshot 不构成 ACTIVE 证据。
+正确结果 = `mstar harness paths` 输出与符号表一致；`mstar plan show` / `mstar status validate` 返回对应执行行与 root register；plan authored 文件存在于 `{PLAN_DIR}`；tracked 正文经 `listDocuments` / `getDocument` 在解析根与 frontmatter 下一致发现；gitignore/AGENTS 分层符合 canonical references。迁移源 `status.json` / snapshot 不构成 ACTIVE 证据。
 
 ## References
 

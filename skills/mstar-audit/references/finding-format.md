@@ -46,9 +46,9 @@ Choose the smallest fix that preserves required behavior and safeguards. Name th
 | `DOCS` | Documentation |
 | `DIR` | Direction (features & roadmap) |
 
-## Machine-readable findings file (`mstar audit scaffold`)
+## Machine-readable findings file (`mstar audit report`)
 
-The scaffold command `mstar audit scaffold <findings-file> [--level <quick|standard|deep>] [--round <n>] [--reviews-dir <dir>]` writes this run's audit report (`README.md`) into `{REVIEW_DIR}/<date>-codebase-<level>-<round>/` from a findings file. The file is either a bare JSON array of finding objects or an object `{findings, needsVerification?, hardeningChecked?}`. This section is the contract for the finding objects; what the engine enforces is **carrier acceptance only** — deciding whether a finding is reportable, choosing its severity wording, grouping one root cause, and keeping a claim out of Needs-verification stay reviewer judgement.
+The scaffold command `mstar audit report <findings-file> [--level <quick|standard|deep>] [--round <n>] [--reviews-dir <dir>]` writes this run's audit report (`README.md`) into `{REVIEW_DIR}/<date>-codebase-<level>-<round>/` from a findings file. The file is either a bare JSON array of finding objects or an object `{findings, needsVerification?, hardeningChecked?}`. This section is the contract for the finding objects; what the engine enforces is **carrier acceptance only** — deciding whether a finding is reportable, choosing its severity wording, grouping one root cause, and keeping a claim out of Needs-verification stay reviewer judgement.
 
 ### Field mapping and defaults
 

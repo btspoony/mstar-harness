@@ -16,7 +16,7 @@ import type { ResolveContext, ResolveContextCall } from "./register.js";
  * resolver admits them without one (the bootstrap channel a fresh workspace
  * uses to establish its harness over MCP).
  */
-const NULL_ROOT_BOOTSTRAP_COMMANDS = new Set(["harness.scaffold"]);
+const NULL_ROOT_BOOTSTRAP_COMMANDS = new Set(["harness.scaffold", "harness.init"]);
 
 /**
  * Commands whose CONTRACT reads no control root: the answer they produce does
@@ -64,6 +64,7 @@ const ROOT_FREE_COMMANDS: ReadonlySet<string> = new Set([
   "schema",
   "path.resolve",
   "path.check",
+  "harness.paths",
   "host.detect",
   "host.skill-root",
   "doctor",
@@ -82,6 +83,7 @@ const ROOT_FREE_COMMANDS: ReadonlySet<string> = new Set([
   "iteration.push-check",
   "audit.secret-scan",
   "audit.supply-chain",
+  "audit.scan",
   "pr-review.tally",
   "pr-review.budget",
   "pr-review.validate-report",

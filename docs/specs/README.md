@@ -40,7 +40,7 @@ Every page follows the same sections in order — `Scope`, `Current state`, `Inv
 ## Where it lives
 
 - Bodies: `docs/specs/` at the repository root, with one subdirectory per subject area (`architecture/` and `tooling/` today).
-- Resolution: `.mstarc` `[config] specs_dir=docs/specs` is authoritative and skips the candidate chain; `mstar path resolve` prints the resolved `specsDir`.
+- Resolution: `.mstarc` `[config] specs_dir=docs/specs` is authoritative and skips the candidate chain; `mstar harness paths` prints the resolved `specsDir`.
 - Discovery: `listDocuments` / `getDocument` in `packages/engine/src/documents.ts` read the resolved roots directly; a prepared plan freezes its inputs as a `GitInputPin` in `execution_inputs.input_pin_json`.
 
 ## Change obligations

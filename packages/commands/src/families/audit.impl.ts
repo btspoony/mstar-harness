@@ -19,12 +19,12 @@ import { idFor, type Input, type Verb } from "./audit.js";
  * asynchronous `execute` boundary.
  */
 function ok<T>(id: string, data: T): CommandEnvelope<T> { return { version: 1, command: id, status: "ok", code: `${id}.ok`, exitCode: 0, data }; }
-export function failure(id: string, error: unknown): CommandEnvelope<never> {
+export function failure(id: string, error: unknown, domainId: string = id): CommandEnvelope<never> {
   const message = error instanceof Error ? error.message : String(error);
   if (error instanceof SddScriptError && error.exitCode === 2) return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message });
   const { code, details, recovery } = engineErrorFacts(error);
   return refusalEnvelope({
-    command: id, status: "refused", code: code ?? `${id}.refused`, exitCode: 1, message,
+    command: id, status: "refused", code: code ?? `${domainId}.refused`, exitCode: 1, message,
     details: details ?? {},
     recovery: recovery ?? "Correct the reported audit input or source problem, then rerun the command.",
   });
@@ -125,33 +125,46 @@ function parseFindings(text: string): { findings: AuditFinding[]; needsVerificat
     ...(parsedHardening !== undefined ? { hardeningChecked: parsedHardening } : {}),
   };
 }
-export async function executeAudit(verb: Verb, input: Input, context: InvocationContext): Promise<CommandEnvelope> {
-  const id = idFor(verb);
+export async function executeAudit(verb: Verb, input: Input, context: InvocationContext, commandId: string = idFor(verb)): Promise<CommandEnvelope> {
+  const id = commandId;
   try {
     if (verb === "scaffold") {
       const findingsFile = resolvePath(context.cwd, required(input.findings, "findings"));
       if (!existsSync(findingsFile)) throw new Error(`findings file not found: ${findingsFile}`);
       if (input.date !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(input.date)) throw new SddScriptError("--date must be YYYY-MM-DD", 2);
       if (input.sha !== undefined && !/^[0-9a-f]{7,40}$/.test(input.sha)) throw new SddScriptError("--sha must be a 7-40 char hex commit SHA", 2);
+      const harnessDir = input.harness === undefined
+        ? context.controlRoot ?? undefined
+        : resolvePath(context.cwd, input.harness);
       const dirOverride = input.dir === undefined ? undefined : resolvePath(context.cwd, input.dir);
-      // see skills/mstar-audit/SKILL.md — --dir pins the run dir outright: --level / --round are then ignored
-      // entirely (not even validated), and the harness review root is only
-      // resolved when the engine has to derive the run dir from it; otherwise
-      // its parent stands in as a root the engine never reads.
+      // see skills/mstar-audit/SKILL.md — --dir pins the run dir outright; the predecessor
+      // ignored the derived-run selectors, while the successor refuses the unselected mode.
       const derived = dirOverride === undefined;
+      if (id === "audit.report" && !derived) {
+        const conflicting = [
+          input.level === undefined ? undefined : "--level",
+          input.round === undefined ? undefined : "--round",
+          input.reviewsDir === undefined ? undefined : "--reviews-dir",
+        ].filter((option): option is string => option !== undefined);
+        if (conflicting.length > 0) {
+          throw new SddScriptError(`usage: audit report --dir <out-dir> is exclusive with ${conflicting.join(" / ")}; pass --dir alone, or omit it to derive the run directory`, 2);
+        }
+      }
       const level = !derived || input.level === undefined ? undefined : REVIEW_RUN_LEVELS.find((candidate) => candidate === input.level);
       if (derived && input.level !== undefined && level === undefined) throw new SddScriptError(`--level must be one of ${REVIEW_RUN_LEVELS.join(" | ")}`, 2);
       if (derived && input.round !== undefined && !/^[1-9]\d*$/.test(input.round)) throw new SddScriptError("--round must be an integer >= 1", 2);
       const reviewsDir = input.reviewsDir !== undefined
         ? resolvePath(context.cwd, input.reviewsDir)
-        : derived ? resolveReviewDir(context.cwd) : path.dirname(dirOverride);
+        : derived ? resolveReviewDir(harnessDir ?? context.cwd, harnessDir === undefined ? {} : { harnessDir }) : path.dirname(dirOverride);
       const payload = parseFindings(readFileSync(findingsFile, "utf8"));
       let sha = input.sha;
       if (sha === undefined) {
+        const probe = (cwd: string): string => execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
         try {
-          const out = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: context.cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
-          sha = out.trim();
-        } catch { sha = "unknown"; }
+          sha = probe(context.cwd);
+        } catch {
+          try { sha = harnessDir === undefined ? "unknown" : probe(harnessDir); } catch { sha = "unknown"; }
+        }
       }
       let result;
       try {
@@ -193,22 +206,23 @@ export async function executeAudit(verb: Verb, input: Input, context: Invocation
       const result = scanSecrets(files);
       return result.unreadableFiles > 0 || result.findings.length > 0
         ? refusalEnvelope({ command: id, status: "refused", code: result.unreadableFiles > 0 ? "audit.secret-scan.incomplete" : "audit.secret-scan.findings", exitCode: 1, message: result.unreadableFiles > 0 ? `failed to read ${result.unreadableFiles} tracked files; refusing to report clean` : `${result.findings.length} secret findings`, details: { findings: result.findings, unreadableFiles: result.unreadableFiles } , recovery: result.unreadableFiles > 0 && result.findings.length > 0
-            ? "Restore access to each unreadable tracked file and rotate or revoke every reported credential before purging it from tracked content. Run mstar audit secret-scan."
+            ? "Restore access to each unreadable tracked file and rotate or revoke every reported credential before purging it from tracked content. Retry the same path you named (or `.` for the current directory) with mstar audit scan secret-scan <path>."
             : result.unreadableFiles > 0
-              ? "Restore read access to every unreadable tracked file. Run mstar audit secret-scan."
-              : "Rotate or revoke every reported credential and purge it from tracked content. Run mstar audit secret-scan."})
+              ? "Restore read access to every unreadable tracked file. Retry the same path you named (or `.` for the current directory) with mstar audit scan secret-scan <path>."
+              : "Rotate or revoke every reported credential and purge it from tracked content. Retry the same path you named (or `.` for the current directory) with mstar audit scan secret-scan <path>."})
         : ok(id, { findings: [], unreadableFiles: 0, filesScanned: files.length });
     }
     const result = supplyChainChecks(root);
-    return result.ok ? ok(id, result) : refusalEnvelope({ command: id, status: "refused", code: "audit.supply-chain.findings", exitCode: 1, message: `${result.findings.length} supply-chain findings`, details: { findings: result.findings, violations: result.violations } , recovery: "Resolve the listed dependency and policy violations. Run mstar audit supply-chain."});
+    return result.ok ? ok(id, result) : refusalEnvelope({ command: id, status: "refused", code: "audit.supply-chain.findings", exitCode: 1, message: `${result.findings.length} supply-chain findings`, details: { findings: result.findings, violations: result.violations } , recovery: "Resolve the listed dependency and policy violations. Retry the same path you named (or `.` for the current directory) with mstar audit scan supply-chain <path>."});
   } catch (error) {
     // A known input refusal keeps its usage contract, and so does an expected
     // filesystem failure (an unreadable/nonexistent findings path): both are
     // caller-repairable input problems, not internal faults. Only a genuinely
     // uncoded throw is classified.
     // see packages/commands/src/families/family-refusal.ts (unexpectedThrowFailure)
+    const domainId = verb === "scaffold" && expectedScaffoldFileFailure(error) ? idFor("scaffold") : id;
     return error instanceof SddScriptError || engineErrorFacts(error).code !== undefined || expectedScaffoldFileFailure(error)
-      ? failure(id, error)
+      ? failure(id, error, domainId)
       : unexpectedThrowFailure(id, error, context);
   }
 }

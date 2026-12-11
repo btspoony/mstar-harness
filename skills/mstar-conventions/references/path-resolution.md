@@ -1,6 +1,6 @@
 # Path resolution details
 
-This reference is part of `mstar-conventions`. Load it when resolving a harness/corpus path, authoring `.mstarc`, or working without the engine. The startup skill keeps the symbol table and the executable `mstar path resolve` route.
+This reference is part of `mstar-conventions`. Load it when resolving a harness/corpus path, authoring `.mstarc`, or working without the engine. The startup skill keeps the symbol table and the executable `mstar harness paths` route.
 
 ## Assignment directories
 
@@ -14,7 +14,7 @@ This reference is part of `mstar-conventions`. Load it when resolving a harness/
 
 - **`harness_dir` 已退役**：`.mstarc` 仍可声明该键，值被解析后**忽略**，根永远是 `<git main worktree root>/.mstar/`；无需改文件，删掉该行只是清理。
 - **`MSTAR_HARNESS_DIR` 已退役**：设置后不再选择根（值被忽略，无报错、无需 `unset`）；Git 之外启动的 CLI 用 `--harness <absolute .mstar>` 显式命名根。
-- **legacy 候选已退役**：`.agents/`、`.plans/`、`plans/` 永不被探测或采纳；只有这些目录而没有 `.mstar` 的仓库**不报错**，只是解析不到 harness 根——用 `mstar harness scaffold` 建出固定根，再用 `mstar store init` 建 active execution store。
+- **legacy 候选已退役**：`.agents/`、`.plans/`、`plans/` 永不被探测或采纳；只有这些目录而没有 `.mstar` 的仓库**不报错**，只是解析不到 harness 根——用 `mstar harness init` 建出固定根，再用 `mstar store init` 建 active execution store。
 - 无 harness 根 → 未启用 plan；进度走对话与 Completion Report。
 
 ## `.mstarc` format
