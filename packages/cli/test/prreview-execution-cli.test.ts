@@ -1261,9 +1261,9 @@ describe("mstar pr-review post — 422 fallback (fix round)", () => {
 
 
   function runCliWithMockGh(args: string[], mockBinDir: string, extraEnv: Record<string, string>, cwd: string): RunResult {
-    // see packages/commands/src/families/pr-review.impl.ts (publicationReceipt) — the
-    // publication attempt record follows the invocation directory, so each fixture runs
-    // in its own temp checkout instead of sharing the suite's durable receipts.
+    // see packages/commands/src/families/pr-review.impl.ts (publicationReceipt) — this
+    // fixture has no harness root, so its receipt uses the per-directory fallback store;
+    // running each case in its own temp directory keeps those fallback records apart.
     return runCli(args, { cwd, env: { PATH: `${mockBinDir}:${process.env.PATH ?? ""}`, ...extraEnv } });
   }
 

@@ -170,9 +170,11 @@ function readRecord(recordPath: string): RunRecord {
   // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — the
   // reader trusts only coordinates that select THIS run: the record's directory, its
   // parent root and the date its own name carries.
+  // see packages/commands/src/families/review.impl.ts (executeRun) — the refused
+  // record's own fields are NOT recovery coordinates: the caller merges the trusted
+  // invocation target/root/date, so a corrupt root cannot point the retry elsewhere.
   const invalid = (reason: string): never => {
-    throw new RecordRefusal("review.run.record-invalid", `the review run record ${recordPath} ${reason}`, recordPath,
-      { target: typeof record.target === "string" ? record.target : undefined, reviewsDir: resolved.reviewsDir, date });
+    throw new RecordRefusal("review.run.record-invalid", `the review run record ${recordPath} ${reason}`, recordPath);
   };
   if (path.dirname(record.runDir) !== resolved.reviewsDir) invalid("names a run root that does not contain it");
   if (path.dirname(path.resolve(recordPath)) !== path.resolve(record.runDir)) invalid("does not sit in the run directory it names");
@@ -293,8 +295,7 @@ async function rangeUsable(context: InvocationContext, cwd: string, base: string
 async function pinRange(context: InvocationContext, record: RunRecord): Promise<RunRecord> {
   if (COMMIT_SHA.test(record.base) && COMMIT_SHA.test(record.head)) return record;
   const fail = (reason: string): never => {
-    throw new RecordRefusal("review.run.record-invalid", `the review run record names a comparison that cannot be pinned: ${reason}`, path.join(record.runDir, "run.json"),
-      { target: record.target, reviewsDir: record.reviewsDir, date: record.date });
+    throw new RecordRefusal("review.run.record-invalid", `the review run record names a comparison that cannot be pinned: ${reason}`, path.join(record.runDir, "run.json"));
   };
   if (record.prepared !== null) {
     const inWorktree: InvocationContext = { ...context, cwd: record.prepared.worktreePath };
@@ -308,6 +309,15 @@ async function pinRange(context: InvocationContext, record: RunRecord): Promise<
   const base = await gitHeadSha(context, record.base);
   const head = await gitHeadSha(context, record.head);
   if (base === undefined || head === undefined) fail(`${record.base}...${record.head} no longer resolves in this checkout`);
+  const ancestry = await context.effects.spawn({
+    argv: ["git", "merge-base", "--is-ancestor", head!, base!], cwd: context.cwd,
+    env: Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)),
+    signal: context.signal,
+  });
+  if (ancestry.exitCode === 0) {
+    throw new ComparisonRefusal("review.run.comparison-moved", `the recorded base ${record.base} now contains the recorded head ${record.head}, so its saved changeset cannot be reconstructed`,
+      { target: record.target, base: record.base, head: record.head, resolvedBase: base, resolvedHead: head });
+  }
   return { ...record, base: base!, head: head! };
 }
 
@@ -317,29 +327,59 @@ async function pinRange(context: InvocationContext, record: RunRecord): Promise<
  * Removing that material is the only honest outcome; a failure here is reported as
  * part of the refusal rather than hidden.
  */
-async function unwindPrepared(context: InvocationContext, prepared: PreparedMaterials): Promise<void> {
-  await context.effects.spawn({
-    argv: ["git", "worktree", "remove", "--force", prepared.worktreePath],
-    cwd: context.cwd,
-    env: Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)),
-    signal: context.signal,
+async function unwindPrepared(context: InvocationContext, prepared: PreparedMaterials): Promise<readonly string[]> {
+  const env = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined));
+  const retained: string[] = [];
+  const removed = await context.effects.spawn({
+    argv: ["git", "worktree", "remove", "--force", prepared.worktreePath], cwd: context.cwd, env, signal: context.signal,
   }).catch(() => undefined);
+  if (removed === undefined || removed.exitCode !== 0 || removed.signal !== null) retained.push(`worktree ${prepared.worktreePath}`);
   // see packages/commands/src/families/process.ts (setupReviewWorktree) — a pr
-  // preparation created its local review branch with the worktree; leaving it behind
-  // would block the retry at the branch allocator. The name is one the preparation
-  // itself picked from the free set, so removing it owns no user ref.
+  // preparation created its local review branch with the worktree; the name is one
+  // it picked from the free set, so removing it owns no user ref. A failed removal is
+  // reported, never swallowed.
   if (prepared.reviewBranch !== null && prepared.reviewBranch !== "") {
-    await context.effects.spawn({
-      argv: ["git", "branch", "-D", prepared.reviewBranch],
-      cwd: context.cwd,
-      env: Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)),
-      signal: context.signal,
+    const deleted = await context.effects.spawn({
+      argv: ["git", "branch", "-D", prepared.reviewBranch], cwd: context.cwd, env, signal: context.signal,
     }).catch(() => undefined);
+    if (deleted === undefined || deleted.exitCode !== 0 || deleted.signal !== null) retained.push(`branch ${prepared.reviewBranch}`);
   }
-  for (const file of [prepared.diffFile, path.join(path.dirname(prepared.worktreePath), `.${path.basename(prepared.worktreePath)}.prreview.json`)]) {
-    if (file === null) continue;
-    try { rmSync(file, { force: true }); } catch {  }
+  // see packages/commands/src/families/review.impl.ts (materialRefusal) — the
+  // sidecar and diff are the evidence that identifies retained material, so they
+  // survive exactly when something above could not be removed.
+  if (retained.length === 0) {
+    for (const file of [prepared.diffFile, path.join(path.dirname(prepared.worktreePath), `.${path.basename(prepared.worktreePath)}.prreview.json`)]) {
+      if (file === null) continue;
+      try { rmSync(file, { force: true }); } catch {  }
+    }
   }
+  return retained;
+}
+
+/** see packages/commands/src/families/review.impl.ts (unwindPrepared) — a failure after preparation names what it could not remove. */
+function materialRefusal(command: ReviewCommand, code: string, message: string, details: Record<string, unknown>, retained: readonly string[]): CommandEnvelope<never> {
+  return refusalEnvelope({
+    command: command.id, status: "refused", code, exitCode: 1,
+    message: retained.length === 0 ? message : `${message} Retained: ${retained.join("; ")}.`,
+    details: { ...details, ...(retained.length === 0 ? {} : { retained }) },
+    recovery: "Remove any retained worktree or branch the message names, then rerun mstar review run --target <recorded-target>.",
+  });
+}
+
+/** see skills/mstar-audit/references/pr-review.md — a comparison that cannot be reconstructed is never silently replaced. */
+class ComparisonRefusal extends Error {
+  constructor(readonly code: string, message: string, readonly details: Record<string, unknown>) { super(message); }
+}
+
+/** see packages/commands/src/families/review.impl.ts (ComparisonRefusal) — the two lawful answers to a moved comparison, one literal per code. */
+function comparisonRefusal(command: ReviewCommand, error: ComparisonRefusal): CommandEnvelope<never> {
+  return refusalEnvelope({
+    command: command.id, status: "refused", code: error.code, exitCode: 1,
+    message: error.message, details: error.details,
+    recovery: error.code === "review.run.comparison-moved"
+      ? "Reuse the recorded changeset: mstar review run --target <recorded-target> --diff-file <existing-diff-path>. Or record the moved comparison as a new run: mstar review run --target <recorded-target> --date <new-date>."
+      : "Record the moved comparison as a new run: mstar review run --target <recorded-target> --date <new-date>. Or restore the recorded worktree at the recorded head, then rerun the same target.",
+  });
 }
 
 /**
@@ -381,6 +421,7 @@ async function executeRun(raw: unknown, context: InvocationContext, command: Rev
   const parsed = runInput.safeParse(raw);
   if (!parsed.success) return usage(command, "Invalid input.", decodeInputDiagnostics(parsed.error, raw));
   const input = parsed.data;
+  let trusted: { target: string; reviewsDir?: string; date?: string } = { target: input.target };
   const launch = launchDirectoryRefusal(command.id, context, { subject: "the review run" });
   if (launch !== undefined) return launch;
   try {
@@ -414,6 +455,10 @@ async function executeRun(raw: unknown, context: InvocationContext, command: Rev
     const effectiveDate = date ?? reviewToday();
     const runDir = resolveReviewRunDir({ reviewsDir, date: effectiveDate, spec });
     const recordPath = path.join(runDir, "run.json");
+    // see packages/commands/src/families/review.impl.ts (readRecord) — recovery names
+    // the coordinates THIS invocation resolved, never fields read from a record the
+    // reader just rejected.
+    trusted = { target: input.target, reviewsDir, date: effectiveDate };
     const existing = existsSync(recordPath) ? readRecord(recordPath) : undefined;
     // see skills/mstar-audit/references/pr-review.md — the tier is fixed at creation, so a later call states a different run.
     if (existing !== undefined && input.tier !== undefined && existing.tier !== input.tier) {
@@ -447,7 +492,15 @@ async function executeRun(raw: unknown, context: InvocationContext, command: Rev
         const missingWorktree = !existsSync(pinned.prepared.worktreePath);
         const missingDiff = pinned.prepared.diffFile !== null && !existsSync(pinned.prepared.diffFile);
         if (!missingWorktree && !missingDiff) {
-          const usable = await rangeUsable(context, pinned.prepared.worktreePath, pinned.base, pinned.head);
+          let usable: boolean;
+          try { usable = await rangeUsable(context, pinned.prepared.worktreePath, pinned.base, pinned.head); } catch (error) {
+            return refusalEnvelope({
+              command: command.id, status: "refused", code: "review.run.comparison-unverified", exitCode: 1,
+              message: `cannot verify the recorded comparison: ${error instanceof Error ? error.message : String(error)}`,
+              details: { runDir: pinned.runDir, record: recordPath, base: pinned.base, head: pinned.head },
+              recovery: "Verify both ends of the recorded comparison are reachable, then rerun mstar review run --target <recorded-target>.",
+            });
+          }
           if (!usable) {
             return refusalEnvelope({
               command: command.id, status: "refused", code: "review.run.unusable-range", exitCode: 1,
@@ -463,24 +516,36 @@ async function executeRun(raw: unknown, context: InvocationContext, command: Rev
         ensureRunStorage(reviewsDir, runDir);
         // see packages/commands/src/families/process.ts (setupReviewWorktree) — a fresh path keeps the recovery non-destructive, since preparation never overwrites an existing checkout.
         const prepared = await prepareOnce(target, context, command, `${pinned.prepared.worktreePath}.recovered-${randomUUID().slice(0, 8)}`);
-        const range = await preparedRange(context, prepared);
+        let range: Pick<RunRecord, "base" | "head"> | undefined;
+        try { range = await preparedRange(context, prepared); } catch (error) {
+          const retained = await unwindPrepared(context, prepared);
+          return materialRefusal(command, "review.run.preparation-failed", `recreating the recorded review material failed: ${error instanceof Error ? error.message : String(error)}`, { runDir, record: recordPath }, retained);
+        }
         if (range === undefined) {
-          await unwindPrepared(context, prepared);
-          throw new UsageRefusal(command, "the recreated review worktree does not resolve both sides of its comparison range");
+          const retained = await unwindPrepared(context, prepared);
+          return materialRefusal(command, "review.run.unusable-range", "the recreated review worktree resolves no comparison range", { runDir, record: recordPath }, retained);
+        }
+        // see skills/mstar-audit/references/pr-review.md — a moving remote tip must
+        // never repurpose the run: the recorded head is the comparison it owns.
+        if (range.head !== pinned.head) {
+          const retained = await unwindPrepared(context, prepared);
+          return materialRefusal(command, "review.run.material-moved",
+            `the recreated review material names head ${range.head}, not the recorded ${pinned.head}`,
+            { runDir, record: recordPath, recordedHead: pinned.head, recreatedHead: range.head }, retained);
         }
         const refreshed: RunRecord = { ...pinned, prepared, ...range };
-        if (!(await rangeUsable(context, prepared.worktreePath, refreshed.base, refreshed.head))) {
-          await unwindPrepared(context, prepared);
-          return refusalEnvelope({
-            command: command.id, status: "refused", code: "review.run.unusable-range", exitCode: 1,
-            message: `the recreated range ${refreshed.base}...${refreshed.head} has no comparison basis`,
-            details: { runDir: refreshed.runDir, record: recordPath, base: refreshed.base, head: refreshed.head },
-            recovery: "Choose a review whose two ends share history: mstar review run --target <recorded-target> --date <recorded-date>.",
-          });
+        let usable: boolean;
+        try { usable = await rangeUsable(context, prepared.worktreePath, refreshed.base, refreshed.head); } catch (error) {
+          const retained = await unwindPrepared(context, prepared);
+          return materialRefusal(command, "review.run.comparison-unverified", `cannot verify the recreated comparison: ${error instanceof Error ? error.message : String(error)}`, { runDir, record: recordPath }, retained);
+        }
+        if (!usable) {
+          const retained = await unwindPrepared(context, prepared);
+          return materialRefusal(command, "review.run.unusable-range", `the recreated range ${refreshed.base}...${refreshed.head} has no comparison basis`, { runDir, record: recordPath, base: refreshed.base, head: refreshed.head }, retained);
         }
         try { writeRecord(recordPath, refreshed); } catch (error) {
-          await unwindPrepared(context, prepared);
-          return recordWriteRefusal(command, recordPath, refreshed, error);
+          const retained = await unwindPrepared(context, prepared);
+          return materialRefusal(command, "review.run.record-unwritable", `the review run record ${recordPath} could not be written: ${error instanceof Error ? error.message : String(error)}`, { runDir, record: recordPath }, retained);
         }
         return ok(command, refreshed, recordPath);
       }
@@ -529,12 +594,24 @@ async function executeRun(raw: unknown, context: InvocationContext, command: Rev
     // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — the destination is proven before anything is created beneath it.
     ensureRunStorage(reviewsDir, runDir);
     const prepared = target.kind === "diff" ? null : await prepareOnce(target, context, command);
-    const facts = target.kind === "diff"
-      ? diffFacts(baseSha!, headSha!)
-      : await preparedRange(context, prepared!).then((range) => {
-        if (range === undefined) throw new UsageRefusal(command, "the review worktree does not resolve both sides of its comparison range");
-        return range;
-      });
+    // see packages/commands/src/families/review.impl.ts (unwindPrepared) — once
+    // material exists, every later failure owns it: the refusal either removed it or
+    // names exactly what remains.
+    let facts: Pick<RunRecord, "base" | "head">;
+    if (target.kind === "diff") {
+      facts = diffFacts(baseSha!, headSha!);
+    } else {
+      let range: Pick<RunRecord, "base" | "head"> | undefined;
+      try { range = await preparedRange(context, prepared!); } catch (error) {
+        const retained = await unwindPrepared(context, prepared!);
+        return materialRefusal(command, "review.run.preparation-failed", `the review worktree preparation failed: ${error instanceof Error ? error.message : String(error)}`, { runDir, record: recordPath }, retained);
+      }
+      if (range === undefined) {
+        const retained = await unwindPrepared(context, prepared!);
+        return materialRefusal(command, "review.run.unusable-range", "the review worktree resolves no comparison range", { runDir, record: recordPath }, retained);
+      }
+      facts = range;
+    }
     const record: RunRecord = {
       version: 1,
       target: input.target,
@@ -550,18 +627,18 @@ async function executeRun(raw: unknown, context: InvocationContext, command: Rev
     // see skills/mstar-audit/references/pr-review.md — the advertised continuation
     // must classify THIS comparison: two unrelated commits have no three-dot basis.
     const comparisonCwd = prepared === null ? context.cwd : prepared.worktreePath;
-    if (!(await rangeUsable(context, comparisonCwd, record.base!, record.head!))) {
-      if (prepared !== null) await unwindPrepared(context, prepared);
-      return refusalEnvelope({
-        command: command.id, status: "refused", code: "review.run.unusable-range", exitCode: 1,
-        message: `the range ${record.base}...${record.head} has no comparison basis`,
-        details: { target: input.target, base: record.base, head: record.head },
-        recovery: "Choose a range whose two ends share history: mstar review run --target <recorded-target>.",
-      });
+    let usable: boolean;
+    try { usable = await rangeUsable(context, comparisonCwd, record.base!, record.head!); } catch (error) {
+      const retained = prepared === null ? [] : await unwindPrepared(context, prepared);
+      return materialRefusal(command, "review.run.comparison-unverified", `cannot verify the comparison: ${error instanceof Error ? error.message : String(error)}`, { target: input.target, base: record.base, head: record.head }, retained);
+    }
+    if (!usable) {
+      const retained = prepared === null ? [] : await unwindPrepared(context, prepared);
+      return materialRefusal(command, "review.run.unusable-range", `the range ${record.base}...${record.head} has no comparison basis`, { target: input.target, base: record.base, head: record.head }, retained);
     }
     try { writeRecord(recordPath, record); } catch (error) {
-      if (prepared !== null) await unwindPrepared(context, prepared);
-      return recordWriteRefusal(command, recordPath, record, error);
+      const retained = prepared === null ? [] : await unwindPrepared(context, prepared);
+      return materialRefusal(command, "review.run.record-unwritable", `the review run record ${recordPath} could not be written: ${error instanceof Error ? error.message : String(error)}`, { runDir, record: recordPath }, retained);
     }
     return ok(command, record, recordPath);
   } catch (error) {
@@ -570,7 +647,7 @@ async function executeRun(raw: unknown, context: InvocationContext, command: Rev
       return refusalEnvelope({
         command: command.id, status: "refused", code: error.code, exitCode: 1,
         message: error.message,
-        details: { record: error.record, ...error.details },
+        details: { record: error.record, target: trusted.target, ...(trusted.reviewsDir === undefined ? {} : { reviewsDir: trusted.reviewsDir }), ...(trusted.date === undefined ? {} : { date: trusted.date }) },
         recovery: "Inspect or remove the record file named in the message, then rerun the recorded run. For a pr or branch target, run mstar review run --target <recorded-target> --reviews-dir <recorded-reviews-dir> --date <recorded-date>. For a diff target, run mstar review run --target <recorded-target> --reviews-dir <recorded-reviews-dir> --date <recorded-date> --diff-file <existing-diff-path>.",
       });
     }
@@ -582,6 +659,7 @@ async function executeRun(raw: unknown, context: InvocationContext, command: Rev
         recovery: "Choose a writable --reviews-dir (an existing directory, not a file), then rerun mstar review run --target <recorded-target>.",
       });
     }
+    if (error instanceof ComparisonRefusal) return comparisonRefusal(command, error);
     if (error instanceof ComposedRefusal) return composed(error.envelope, command);
     throw error;
   }
