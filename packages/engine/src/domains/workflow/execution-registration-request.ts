@@ -105,6 +105,7 @@ export function validateRegistrationRequest(request: unknown): RegistrationReque
         const value = (options.plan as Record<string, unknown>)[field];
         if (value !== undefined) requireText(value, `request.workflow.options.plan.${field}`);
       }
+      assertDeliveryRegistrationFor(options, "request.workflow");
       validated = { kind: "plan", workflowId: requireText(workflow.workflowId, "request.workflow.workflowId"), options: options as unknown as RegisterPlanWorkflowOptions };
       break;
     }
@@ -345,9 +346,6 @@ export function resolveRegistrationPlan(context: StoreContext, request: unknown)
     workflow.kind === "plan"
       ? planWorkflowSnapshot(workflowId, workflow.options, startedAt)
       : iterationWorkflowSnapshot(workflowId, workflow.options, startedAt);
-  if (workflow.kind === "plan") {
-    assertDeliveryRegistrationFor(workflow.options as unknown as Record<string, unknown>, "request.workflow");
-  }
   return { kind: workflow.kind, workflowId, harnessDir, snapshot, request: validated };
 }
 
