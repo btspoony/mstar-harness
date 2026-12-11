@@ -398,6 +398,7 @@ describe("help reachability lint", () => {
       }
     `;
     expect(scanRecoveryText(nested, "packages/engine/src/fixture.ts", grammar).map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
+    expect(scanRecoveryText(nested, "packages/engine/src/fixture.ts", grammar)[0]?.reason).toContain("unresolved runtime substitution");
   });
 
   test("resolves a nearer verbUsage const declared beside the parameter", () => {

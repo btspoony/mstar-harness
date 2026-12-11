@@ -643,6 +643,7 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
   const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const scopeByNode = new WeakMap<ts.Node, Scope>();
   const sourceScope: Scope = { kind: "source", declarations: new Map(), functions: new Map(), shadowNames: new Set() };
+  const functionByScope = new Map<Scope, ts.SignatureDeclaration>();
   // Every binding form the parser sees names a shadowing binding, initializer or not:
   // `let f: () => string;`, `const { f } = …`, `catch (f)`, class and import names.
   const collectBindingNames = (name: ts.BindingName, into: Set<string>): void => {
@@ -659,6 +660,7 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
       && (node.initializer.flags & (ts.NodeFlags.Const | ts.NodeFlags.Let)) !== 0;
     const kind: Scope["kind"] | undefined = ts.isFunctionLike(node) ? "function" : ts.isClassLike(node) ? "class" : ts.isBlock(node) || ts.isCatchClause(node) || loopScope ? "block" : undefined;
     const scope: Scope = kind ? { parent: inherited, kind, declarations: new Map(), functions: new Map(), shadowNames: new Set() } : inherited;
+    if (kind === "function") functionByScope.set(scope, node as ts.SignatureDeclaration);
     scopeByNode.set(node, scope);
     // A named function or class expression binds its own name inside its own body only.
     if ((ts.isFunctionExpression(node) || ts.isClassExpression(node)) && node.name) scope.shadowNames.add(node.name.text);
@@ -681,6 +683,23 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
     ts.forEachChild(node, (child) => buildScopes(child, scope));
   };
   buildScopes(sf, sourceScope);
+  type NearestRefusalBinding = { kind: "parameter" } | { kind: "variable"; declaration: ts.VariableDeclaration; owner: Scope };
+  const bindingNameMatches = (name: ts.BindingName, expected: string): boolean => ts.isIdentifier(name)
+    ? name.text === expected
+    : name.elements.some((element) => !ts.isOmittedExpression(element) && bindingNameMatches(element.name, expected));
+  const nearestBinding = (node: ts.Node, name: string): NearestRefusalBinding | undefined => {
+    for (let scope = scopeByNode.get(node); scope; scope = scope.parent) {
+      if (scope.kind === "function") {
+        const parameter = functionByScope.get(scope)?.parameters.find((candidate) => bindingNameMatches(candidate.name, name));
+        if (parameter !== undefined) return { kind: "parameter" };
+      }
+      if (scope.declarations.has(name) || scope.shadowNames.has(name)) {
+        const resolved = resolveDeclaration(scope, name, node.getStart());
+        return resolved === undefined ? undefined : { kind: "variable", ...resolved };
+      }
+    }
+    return undefined;
+  };
   const findings: RefusalFinding[] = [];
   const wrappers = findRefusalWrappers(sf);
   const calledWrappers = new Set<string>();
@@ -843,15 +862,6 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
     }
     return undefined;
   };
-  const bindingNames = (name: ts.BindingName): string[] => ts.isIdentifier(name)
-    ? [name.text]
-    : name.elements.flatMap((element) => ts.isOmittedExpression(element) ? [] : bindingNames(element.name));
-  const hasParameterShadow = (node: ts.Node, name: string): boolean => {
-    for (let current: ts.Node | undefined = node.parent; current; current = current.parent) {
-      if (ts.isFunctionLike(current) && current.parameters.some((parameter) => bindingNames(parameter.name).includes(name))) return true;
-    }
-    return false;
-  };
   const recoveryTextOf = (node: ts.Expression | undefined, context: RecoveryContext): RecoveryText | undefined => {
     if (!node) return undefined;
     if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isTypeAssertionExpression(node) || ts.isSatisfiesExpression(node)) {
@@ -869,14 +879,14 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
           if (DECLARED_SAFE_INTERPOLATIONS[span.expression.text] === true) {
             values = [`${span.expression.getText(sf)}`];
           } else if (DECLARED_INTERPOLATION_VALUES[span.expression.text] !== undefined) {
-            if (hasParameterShadow(span.expression, span.expression.text)) return undefined;
-            const scope = context.scope ?? scopeByNode.get(span.expression);
-            const resolved = resolveDeclaration(scope, span.expression.text, span.expression.getStart());
-            if (!resolved || (resolved.declaration.parent.flags & ts.NodeFlags.Const) === 0 || !resolved.declaration.initializer) return undefined;
-            const actual = recoveryTextOf(resolved.declaration.initializer, {
+            const binding = nearestBinding(span.expression, span.expression.text);
+            if (binding?.kind !== "variable") return undefined;
+            const declaration = binding.declaration;
+            if ((declaration.parent.flags & ts.NodeFlags.Const) === 0 || !declaration.initializer) return undefined;
+            const actual = recoveryTextOf(declaration.initializer, {
               ...context,
-              scope: scopeByNode.get(resolved.declaration),
-              seen: new Set(context.seen).add(resolved.declaration),
+              scope: scopeByNode.get(declaration),
+              seen: new Set(context.seen).add(declaration),
             });
             if (!actual || !hasOnlyText(actual) || actual.texts.length === 0) return undefined;
             values = actual.texts;
@@ -945,13 +955,18 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
     if (ts.isIdentifier(node)) {
       const scope = context.scope ?? scopeByNode.get(node);
       if (node.text === "undefined") return hasNearerBinding(scope, node.text) ? undefined : RECOVERY_NULLISH;
-      const shadowed = hasParameterShadow(node, node.text);
-      if (shadowed && !context.bindings.has(node.text)) return undefined;
-      // Resolution is position-aware, so a hoisted `var` read and a `let`/`const` temporal
-      // dead zone both fail closed before any initializer is considered.
-      const resolved = shadowed ? undefined : resolveDeclaration(scope, node.text, node.getStart());
-      if (resolved) {
-        const { declaration, owner } = resolved;
+      const binding = nearestBinding(node, node.text);
+      if (binding?.kind === "parameter") {
+        const boundValue = context.bindings.get(node.text);
+        if (boundValue && !context.bound.has(node.text) && enclosingFunctionScope(scope) === context.bindingScope) {
+          return recoveryTextOf(boundValue, {
+            ...context, seen: new Set(context.seen), bound: new Set(context.bound).add(node.text),
+          });
+        }
+        return undefined;
+      }
+      if (binding?.kind === "variable") {
+        const { declaration, owner } = binding;
         if (!declaration.initializer || context.seen.has(declaration)) return undefined;
         // A `const` binding cannot change; a `let`/`var` proves from its initializer only when
         // no write to this binding falls between that declaration and this use. A read inside
@@ -964,14 +979,6 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
         }
         return recoveryTextOf(declaration.initializer, {
           ...context, scope: scopeByNode.get(declaration), seen: new Set(context.seen).add(declaration),
-        });
-      }
-      // A wrapper parameter takes the argument its call site passes, but only from that
-      // wrapper's own scope: a same-named parameter of another function is a different value.
-      const boundValue = context.bindings.get(node.text);
-      if (boundValue && !context.bound.has(node.text) && enclosingFunctionScope(scope) === context.bindingScope) {
-        return recoveryTextOf(boundValue, {
-          ...context, seen: new Set(context.seen), bound: new Set(context.bound).add(node.text),
         });
       }
       return undefined;
