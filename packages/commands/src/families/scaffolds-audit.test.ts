@@ -1,0 +1,167 @@
+/**
+ * Object-first scaffolds and audit acceptance: the successor actions publish
+ * only their own fields, refuse an unknown one before execution, and leave the
+ * checkout unchanged when their contract is read-only.
+ */
+import { describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { getCommandDefinitions } from "../definitions.js";
+import { getCommandSchemas } from "./schema.js";
+import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
+
+function invocation(cwd: string, overrides: Partial<InvocationContext> = {}): InvocationContext {
+  return {
+    cwd,
+    controlRoot: null,
+    versions: { engine: null, cli: "test", plugin: null, host: null, platform: "test" },
+    signal: new AbortController().signal,
+    effects: {
+      async readInput() { return ""; },
+      async spawn() { throw new Error("unused"); },
+      async startDashboard() { throw new Error("unused"); },
+      async openBrowser() { throw new Error("unused"); },
+    },
+    ...overrides,
+  };
+}
+
+function definition(id: string): CommandDefinition {
+  const found = getCommandDefinitions().find((entry) => entry.id === id);
+  if (found === undefined) throw new Error(`missing definition ${id}`);
+  return found;
+}
+
+function cliKeys(definition: CommandDefinition): string[] {
+  return [
+    ...definition.cli.arguments.map(({ key }) => key),
+    ...definition.cli.options.filter(({ context }) => context === undefined).map(({ key }) => key),
+  ].sort();
+}
+
+function schemaKeys(definition: CommandDefinition): string[] {
+  const { input } = getCommandSchemas([definition])[0]!;
+  if (input === null || typeof input !== "object" || !("properties" in input)) return [];
+  const properties = input.properties;
+  if (properties === null || typeof properties !== "object") return [];
+  return Object.keys(properties).sort();
+}
+
+async function run(id: string, input: unknown, context: InvocationContext): Promise<CommandEnvelope> {
+  return definition(id).execute(input, context);
+}
+
+function okData(envelope: CommandEnvelope, id: string): Record<string, unknown> {
+  if (envelope.status !== "ok" || envelope.data === null || typeof envelope.data !== "object") {
+    throw new Error(`${id} did not return an object payload`);
+  }
+  return Object.fromEntries(Object.entries(envelope.data));
+}
+
+function stringList(value: unknown, field: string): string[] {
+  if (!Array.isArray(value)) throw new Error(`${field} is not an array`);
+  return value.filter((entry): entry is string => typeof entry === "string");
+}
+
+function withGitDir<T>(run: (dir: string) => Promise<T> | T): Promise<T> {
+  const dir = mkdtempSync(join(tmpdir(), "scaffolds-audit-"));
+  const done = async (): Promise<T> => {
+    try {
+      execFileSync("git", ["init", "-q"], { cwd: dir, stdio: "ignore" });
+      return await run(dir);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  return done();
+}
+
+describe("object-first scaffolds and audit actions", () => {
+  test("the successor actions publish their object-first CLI path", () => {
+    expect(definition("harness.init").cli.path).toEqual(["harness", "init"]);
+    expect(definition("harness.paths").cli.path).toEqual(["harness", "paths"]);
+    expect(definition("audit.report").cli.path).toEqual(["audit", "report"]);
+    expect(definition("audit.scan").cli.path).toEqual(["audit", "scan"]);
+    expect(definition("worktree.verify").cli.path).toEqual(["worktree", "verify"]);
+    // The superseded ids stay callable until cutover.
+    expect(definition("harness.scaffold")).toBeDefined();
+    expect(definition("path.resolve")).toBeDefined();
+    expect(definition("audit.scaffold")).toBeDefined();
+    expect(definition("worktree.check")).toBeDefined();
+  });
+
+  test("every successor publishes exactly its consumed fields on CLI and schema", () => {
+    for (const id of ["harness.init", "harness.paths", "audit.report", "audit.scan", "worktree.verify"]) {
+      const action = definition(id);
+      expect(schemaKeys(action), id).toEqual(cliKeys(action));
+    }
+    expect(schemaKeys(definition("doctor"))).toEqual(cliKeys(definition("doctor")));
+    expect(schemaKeys(definition("doctor"))).not.toContain("output");
+  });
+
+  test("audit scan requires its kind and refuses a foreign field before execution", async () => {
+    const context = invocation(process.cwd());
+    const missing = await run("audit.scan", {}, context);
+    expect(missing).toMatchObject({ command: "audit.scan", status: "usage", code: "command.invalid-input", exitCode: 2 });
+
+    const unknownKind = await run("audit.scan", { kind: "dependency" }, context);
+    expect(unknownKind.status).toBe("usage");
+
+    // `round` belongs to the report action, not to a scan.
+    const sibling = await run("audit.scan", { kind: "secret-scan", round: "1" }, context);
+    expect(sibling).toMatchObject({ command: "audit.scan", status: "usage" });
+    if (sibling.status === "ok") throw new Error("a foreign field was admitted");
+    expect(sibling.message).toContain("Invalid input");
+  });
+
+  test("audit scan is read-only and replays to the same verdict", async () => {
+    await withGitDir(async (dir) => {
+      writeFileSync(join(dir, "tracked.txt"), "no credentials here\n", "utf8");
+      const before = readdirSync(dir).sort();
+      const context = invocation(dir, {
+        effects: {
+          ...invocation(dir).effects,
+          async spawn() {
+            return { exitCode: 0, signal: null, stdout: "tracked.txt\0", stderr: "" };
+          },
+        },
+      });
+      const first = await run("audit.scan", { kind: "secret-scan" }, context);
+      const second = await run("audit.scan", { kind: "secret-scan" }, context);
+      expect(first.status).toBe("ok");
+      expect(second).toEqual(first);
+      expect(readdirSync(dir).sort()).toEqual(before);
+    });
+  });
+
+  test("worktree verify refuses an incomplete call without writing", async () => {
+    await withGitDir(async (dir) => {
+      const before = readdirSync(dir).sort();
+      const refused = await run("worktree.verify", {}, invocation(dir));
+      expect(refused.status).toBe("usage");
+      expect(readdirSync(dir).sort()).toEqual(before);
+    });
+  });
+
+  test("harness init is repeatable and harness paths replays the resolved root", async () => {
+    await withGitDir(async (dir) => {
+      const context = invocation(dir);
+      const created = await run("harness.init", {}, context);
+      expect(created.status).toBe("ok");
+      const createdData = okData(created, "harness.init");
+      expect(existsSync(join(dir, ".mstar"))).toBe(true);
+      expect(stringList(createdData.created, "created")).toContain(".agents/AGENTS.md");
+
+      const repeated = await run("harness.init", {}, context);
+      expect(repeated.status).toBe("ok");
+      expect(stringList(okData(repeated, "harness.init").skipped, "skipped")).toContain(".agents/AGENTS.md (already present)");
+
+      const resolved = await run("harness.paths", {}, context);
+      expect(resolved.status).toBe("ok");
+      expect(okData(resolved, "harness.paths").harnessDir).toBe(realpathSync(join(dir, ".mstar")));
+      expect(await run("harness.paths", {}, context)).toEqual(resolved);
+    });
+  });
+});

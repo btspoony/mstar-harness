@@ -313,13 +313,14 @@ type PathInput = Readonly<{
  * verdict for the wrong project. The CLI never trips the rule: its `cwd` is the
  * directory the operator ran from.
  *
- * `worktree.check` and `compound.validate` declare none: both read the
+ * `worktree.check`, `worktree.verify` and `compound.validate` declare none: they read the
  * invocation control root, so the resolver refuses them on such a connection
  * before a launch-directory workspace exists.
  */
 const pathInputs: Record<(typeof verbs)[number], readonly PathInput[]> = {
   "dispatch.validate": [{ field: "assignmentFile", subject: "the assignment file" }],
   "worktree.check": [],
+  "worktree.verify": [],
   "worktree.qc-alignment": [{ field: "files", subject: "the assignment file", each: true }],
   "review.seats": [{ field: "assignmentFile", subject: "the assignment file" }],
   // `lint` is root-free: an omitted target falls back to --type corpus
@@ -1034,6 +1035,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         const runLimits = assignmentRunLimits(fields);
         return gate.ok ? ok(id, { ...gateData(gate), runLimits }) : rejected(id, gate, "dispatch.assignment.invalid", { runLimits });
       }
+      case "worktree.verify":
       case "worktree.check": {
         if (input.deliveryCheck !== undefined) {
           const conflicting = [

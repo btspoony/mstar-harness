@@ -869,9 +869,10 @@ async function relativeRootWorkspace(): Promise<{ base: string; harness: string;
  */
 const CONTROL_ROOT_CLASS: Readonly<Record<string, "root" | "none">> = {
   "audit.scaffold": "root", "audit.secret-scan": "none", "audit.supply-chain": "none",
+  "audit.report": "root", "audit.scan": "none",
   "compound.validate": "root", "dashboard": "root",
   "design-md.validate": "none", "dispatch.validate": "none", "doctor": "none",
-  "harness.scaffold": "none", "host.detect": "none", "host.skill-root": "none",
+  "harness.scaffold": "none", "harness.init": "none", "harness.paths": "none", "host.detect": "none", "host.skill-root": "none",
   "issue.add": "root", "issue.batch": "root", "issue.close": "root", "issue.duplicate": "root",
   "issue.export": "root", "issue.link": "root", "issue.list": "root",
   "issue.move": "root",
@@ -917,6 +918,7 @@ const CONTROL_ROOT_CLASS: Readonly<Record<string, "root" | "none">> = {
   "workflow.adopt-terminal": "root", "workflow.checkout": "root", "workflow.compass-ref": "root", "workflow.delivery-anchors": "root", "workflow.evidence": "root",
   "workflow.execution-policy": "root", "workflow.delivery-worktree": "root", "workflow.lifecycle": "root",
   "workflow.phase": "root", "workflow.register": "root", "workflow.reopen": "root", "workflow.discard": "root", "worktree.check": "root",
+  "worktree.verify": "root",
   "worktree.cleanup": "root", "worktree.qc-alignment": "none",
 };
 
@@ -944,10 +946,13 @@ const CONTROL_ROOT_CLASS: Readonly<Record<string, "root" | "none">> = {
 const LAUNCH_CWD_DEFAULT: Readonly<Record<string, null | { readonly args: Record<string, unknown>; readonly subject: string }>> = {
   "audit.secret-scan": { args: {}, subject: "the repository to scan" },
   "audit.supply-chain": { args: {}, subject: "the repository to check" },
+  "audit.scan": { args: { kind: "secret-scan" }, subject: "the repository to scan" },
   "design-md.validate": { args: { dir: "design" }, subject: "the design directory" },
   "dispatch.validate": { args: { assignmentFile: "assignment.md" }, subject: "the assignment file" },
   "doctor": { args: { target: "omp" }, subject: "the project root this diagnosis reads" },
   "harness.scaffold": { args: {}, subject: "the scaffold root" },
+  "harness.init": { args: {}, subject: "the scaffold root" },
+  "harness.paths": { args: {}, subject: "the start directory" },
   "host.detect": null,
   "host.skill-root": null,
   "iteration.push-cadence": null,

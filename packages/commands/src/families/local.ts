@@ -28,7 +28,7 @@ import {
   resolveDshProfileDir,
   validateAgentPlugin,
 } from "../host-health.js";
-import type { CommandDefinition, CommandEnvelope } from "../types.js";
+import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 import { launchDirectoryRefusal } from "./launch-workspace.js";
 import {
   classifyOpencodeProbeError,
@@ -55,7 +55,7 @@ const agentsTemplate = `# AGENTS.md — .agents/ (harness layer)
 
 - Path symbols. The values below are the **bootstrap default** layout — the paths
   this scaffold creates when the repository declares nothing; a \`.mstarc\` declaration
-  overrides them (resolve the live values with \`mstar path resolve\`):
+  overrides them (resolve the live values with \`mstar harness paths\`):
   {HARNESS_DIR} = .mstar/; {PLAN_DIR} = .mstar/plans/; {SDD_DIR} = .mstar/sdd/<plan-id>/;
   {ITERATION_DIR} = .mstar/iterations/; {KNOWLEDGE_DIR} = .agents/knowledge/;
   {SPECS_DIR} = .agents/specs/; {ADR_DIR} = .agents/adr/; {WORKFLOW_DIR} = .mstar/workflows/;
@@ -379,8 +379,273 @@ function pathCheckEnvelope(
     exitCode: 1,
     message: findings.map((finding) => finding.message).join("; "),
     details: { ...data, ok: false, findings, warnings },
-    recovery: "Keep Git-ignored harness files in the control checkout and committable results in the checkout that carries your branch; if a result dir is ignored, write it under .agents/ or declare specs_dir / knowledge_dir / adr_dir in .mstarc. Run mstar path check.",
+    recovery: "Keep Git-ignored harness files in the control checkout and committable results in the checkout that carries your branch; if a result dir is ignored, write it under .agents/ or declare specs_dir / knowledge_dir / adr_dir in .mstarc. Run mstar harness paths --check.",
   });
+}
+
+async function scaffoldHarnessAt(commandId: string, input: { path?: string }, context: InvocationContext): Promise<CommandEnvelope> {
+  // see packages/engine/src/application/scaffold.ts
+  // A scaffold WRITES, so it may only land in a directory somebody named:
+  // the explicit `path`, the declared workspace, or the pinned harness. On
+  // a connection that declared no workspace the invocation directory is
+  // the server's launch directory (the HOST's checkout), and the null-root
+  // bootstrap exception does not make it a target.
+  const unnamedRoot = launchDirectoryRefusal(commandId, context, {
+    fields: [{ field: "path", subject: "the scaffold root", value: input.path }],
+  });
+  if (unnamedRoot !== undefined) return unnamedRoot;
+  // see packages/engine/src/application/scaffold.ts
+  // why: An omitted path is the invocation workspace. The harness root is
+  // fixed at the Git main worktree's `.mstar`, so the scaffold targets
+  // that checkout instead of re-deriving a root from the workspace.
+  const root = input.path === undefined ? context.cwd : resolveCliPath(input.path, context.cwd);
+  setArtifactStore(createFsStore(resolveScaffoldDirs(root).harnessDir));
+  const harnessDir = await scaffoldHarness(root);
+  const projectDir = resolveProjectDir(root, { harnessDir });
+  const created: string[] = [];
+  const skipped: string[] = [];
+  // see packages/engine/src/application/scaffold.ts
+  // why: the engine targets the main worktree, so the ignore rule and
+  // generated guidance must land there too — a linked checkout's own
+  // files would leave the main harness unignored and unguided.
+  const workspaceRoot = path.dirname(harnessDir);
+  const defaultHarness = path.join(workspaceRoot, ".mstar");
+  const sameDir = (a: string, b: string): boolean => {
+    try {
+      return fs.realpathSync(a) === fs.realpathSync(b);
+    } catch {
+      return path.resolve(a) === path.resolve(b);
+    }
+  };
+  if (sameDir(harnessDir, defaultHarness)) {
+    const gitignorePath = path.join(workspaceRoot, ".gitignore");
+    const current = fs.existsSync(gitignorePath) ? fs.readFileSync(gitignorePath, "utf8") : "";
+    if (hasHarnessRootDeclaration(current)) skipped.push(".gitignore (author-owned harness-root declaration)");
+    else {
+      const lines = new Set(current.split(/\r?\n/).map((line) => line.trim()));
+      const snippetLines = emitGitignoreSnippet().split("\n").map((line) => line.trim());
+      const missing = snippetLines.filter((line) => line !== "" && !lines.has(line));
+      if (missing.length > 0) {
+        const prefix = current !== "" && !current.endsWith("\n") ? "\n" : "";
+        fs.appendFileSync(gitignorePath, `${prefix}${missing.join("\n")}\n`, "utf8");
+        created.push(".gitignore (canonical harness snippet)");
+      } else skipped.push(".gitignore (canonical harness snippet already present)");
+    }
+  } else skipped.push(".gitignore (canonical harness snippet) — custom harness layout manages its own ignore rules");
+  const agentsPath = path.join(workspaceRoot, ".agents", "AGENTS.md");
+  if (!fs.existsSync(agentsPath)) {
+    fs.mkdirSync(path.dirname(agentsPath), { recursive: true });
+    fs.writeFileSync(agentsPath, agentsTemplate, "utf8");
+    created.push(".agents/AGENTS.md");
+  } else skipped.push(".agents/AGENTS.md (already present)");
+  return ok(commandId, { harnessDir, projectDir, created, skipped });
+}
+
+async function resolveHarnessPaths(commandId: string, input: { path?: string }, context: InvocationContext): Promise<CommandEnvelope> {
+  // see packages/commands/src/families/launch-workspace.ts
+  // On a connection that declared no workspace the invocation directory is
+  // the MCP server's LAUNCH directory (the host's checkout), which says
+  // nothing about the caller's workspace: deriving harness/workflow/
+  // project/review paths from it would answer about an unrelated project.
+  // The start directory is then a required, absolute input.
+  const unnamedStart = launchDirectoryRefusal(commandId, context, {
+    fields: [{ field: "path", subject: "the start directory", value: input.path }],
+  });
+  if (unnamedStart !== undefined) return unnamedStart;
+  const startDir = input.path === undefined ? context.cwd : resolveCliPath(input.path, context.cwd);
+  // see packages/engine/src/kernel/path.ts
+  // The `.agents/<kind>/` default belongs to the checkout, never to the
+  // harness's parent: a harness configured outside the repository (or
+  // nested below it) would otherwise place the created corpus beside
+  // itself, where nobody can commit it. Git's top level is the checkout;
+  // outside Git the start directory is the only identity available.
+  const repoRoot = probeCheckoutRoot(startDir) ?? startDir;
+  // see packages/engine/src/kernel/path.ts
+  // `controlRoot` is a HARNESS dir, not a workspace boundary; feeding it
+  // as `workspaceRoot` makes the resolver refuse the very harness it
+  // sits inside (the boundary contains the answer). Resolve from the
+  // start directory alone, as the contract's canonical form does.
+  const { harnessDir, controlRoot, controlHarnessDir, linkedWorktree, control, unavailable } = controlFacts(startDir);
+  // see packages/engine/src/kernel/path.ts
+  // A linked checkout whose main worktree cannot be read must not fall
+  // back to local artifacts — misreporting the worktree's own directory
+  // as the process root is the confusion this command exists to remove.
+  if (unavailable !== undefined) {
+    return refusalEnvelope({ command: commandId, status: "refused", code: unavailable.code, exitCode: 1, message: `the checkout  cannot read its control root`, details: {
+      startDir, harnessDir: null, specsDir: null, workflowDir: null, projectDir: null, reviewDir: null, ...control, local: { harnessDir },
+    } , recovery: "From the main worktree: run mstar status validate; or run mstar harness paths and use its controlHarnessDir."});
+  }
+  if (linkedWorktree && controlRoot !== null) {
+  // see packages/engine/src/kernel/path.ts
+    // In a linked checkout the local probe is the worktree's own
+    // directory (tracked plugin dirs, usually not a harness at all);
+    // the process documents live at the control harness.
+    if (controlHarnessDir === null) {
+      return refusalEnvelope({ command: commandId, status: "refused", code: "path.harness-not-found", exitCode: 1, message: `no control harness dir found for the linked checkout ${startDir} (control root ${controlRoot})`, details: {
+        startDir, harnessDir: null, specsDir: null, workflowDir: null, projectDir: null, reviewDir: null, ...control, local: { harnessDir },
+      } , recovery: "From the main worktree: run mstar harness init; or run mstar harness paths and use its controlHarnessDir."});
+    }
+  // see docs/specs/architecture/collaboration-authority.md
+    // Two owners: gitignored process state follows the control harness,
+    // tracked results follow the checkout that carries the branch. The
+    // `.mstarc` declaration is read from the main harness (single config
+    // source) and applied to the caller checkout only where the path is
+    // committable there — the rule `path check` enforces.
+    const trackedBase = probeCheckoutRoot(startDir) ?? controlRoot;
+    return ok(commandId, {
+      startDir,
+  // see packages/engine/src/kernel/path.ts
+      // `harnessDir` stays the process root: a caller appending
+      // `plans/` lands at the process documents. Tracked results are
+      // answered explicitly below.
+      harnessDir: controlHarnessDir,
+      specsDir: resolveTrackedResultDir(trackedBase, controlHarnessDir, "specsDir"),
+      knowledgeDir: resolveTrackedResultDir(trackedBase, controlHarnessDir, "knowledgeDir"),
+      adrDir: resolveTrackedResultDir(trackedBase, controlHarnessDir, "adrDir"),
+      workflowDir: resolveWorkflowDir(controlRoot),
+      projectDir: resolveProjectDir(controlRoot),
+      reviewDir: resolveReviewDir(controlRoot),
+      collaboration: collaborationDiagnostic({ harnessDir: controlHarnessDir, checkoutRoot: controlRoot }),
+      ...control,
+      local: {
+        harnessDir,
+        specsDir: harnessDir === null ? null : resolveSpecsDir(harnessDir, { create: false, repoRoot }),
+        knowledgeDir: harnessDir === null ? null : resolveKnowledgeDir(harnessDir, { create: false, repoRoot }),
+        adrDir: harnessDir === null ? null : resolveAdrDir(harnessDir, { create: false, repoRoot }),
+        workflowDir: harnessDir === null ? null : resolveWorkflowDir(startDir),
+        projectDir: harnessDir === null ? null : resolveProjectDir(startDir),
+        reviewDir: harnessDir === null ? null : resolveReviewDir(startDir),
+      },
+    });
+  }
+  if (harnessDir === null) {
+    return refusalEnvelope({ command: commandId, status: "refused", code: "path.harness-not-found", exitCode: 1, message: `no harness dir found from ${startDir}${controlRoot === null ? "" : ` (control root ${controlRoot})`}`, details: {
+      startDir, harnessDir: null, specsDir: null, workflowDir: null, projectDir: null, reviewDir: null, ...control,
+    } , recovery: "Set the starting path to a directory inside an existing harness. Run mstar harness paths."});
+  }
+  return ok(commandId, {
+    startDir,
+    harnessDir,
+    specsDir: resolveSpecsDir(harnessDir, { create: false, repoRoot }),
+    knowledgeDir: resolveKnowledgeDir(harnessDir, { create: false, repoRoot }),
+    adrDir: resolveAdrDir(harnessDir, { create: false, repoRoot }),
+    workflowDir: resolveWorkflowDir(startDir),
+    projectDir: resolveProjectDir(startDir),
+    reviewDir: resolveReviewDir(startDir),
+    collaboration: collaborationDiagnostic({ harnessDir, checkoutRoot: controlRoot ?? startDir }),
+    ...control,
+  });
+}
+
+async function checkHarnessPaths(commandId: string, input: { path?: string }, context: InvocationContext): Promise<CommandEnvelope> {
+  // see packages/commands/src/families/launch-workspace.ts
+  // Same launch-directory rule as path resolution: an unnamed start path
+  // would answer about the host's checkout instead of the caller's.
+  const unnamedStart = launchDirectoryRefusal(commandId, context, {
+    fields: [{ field: "path", subject: "the path to check", value: input.path }],
+  });
+  if (unnamedStart !== undefined) return unnamedStart;
+  const startDir = input.path === undefined ? context.cwd : resolveCliPath(input.path, context.cwd);
+  if (input.path !== undefined) {
+  // see packages/engine/src/domains/workflow/path-check.ts
+    // The verdict comes from Git state; the resolved result dirs only
+    // decide whether an ignored-but-legal path also earns the warning.
+    // The anchor is the nearest existing directory — Git and the harness
+    // probe both need a real path, and the target may not exist.
+    const anchor = nearestExistingDir(startDir);
+    const facts = controlFacts(anchor);
+    const { controlRoot } = facts;
+    const processHarness = facts.controlHarnessDir ?? facts.harnessDir;
+  // see packages/engine/src/domains/workflow/path-check.ts
+    // The caller is the invoker, not the named target: a committable path
+    // checked from a linked checkout that lives in the control checkout
+    // belongs to the wrong checkout. Outside Git the target's own
+    // checkout is the only identity available.
+    const callerCheckoutRoot = probeCheckoutRoot(context.cwd) ?? probeCheckoutRoot(anchor);
+    const trackedHarness = trackedHarnessOf(callerCheckoutRoot);
+    const resultDirs =
+      callerCheckoutRoot === null || processHarness === null
+        ? []
+        : [
+            resolveTrackedResultDir(callerCheckoutRoot, processHarness, "specsDir"),
+            resolveTrackedResultDir(callerCheckoutRoot, processHarness, "knowledgeDir"),
+            resolveTrackedResultDir(callerCheckoutRoot, processHarness, "adrDir"),
+          ];
+    const probe = probePathOwnership(
+      { path: startDir, result: isResultPath(startDir, resultDirs), ...(input.path.endsWith("/") ? { kind: "directory" as const } : {}) },
+      controlRoot,
+      callerCheckoutRoot,
+    );
+    const warning = pathOwnershipWarning(probe);
+    return pathCheckEnvelope(
+      commandId,
+      { startDir, trackedHarness, controlRoot, callerCheckoutRoot, result: probe.result, ignored: probe.ignored, checkoutRoot: probe.checkoutRoot },
+      probe.code === null ? [] : [probe],
+      warning === null ? [] : [warning],
+    );
+  }
+  const { harnessDir, controlRoot, controlHarnessDir, linkedWorktree, control, unavailable } = controlFacts(startDir);
+  if (unavailable !== undefined) {
+    return refusalEnvelope({ command: commandId, status: "refused", code: unavailable.code, exitCode: 1, message: `the checkout  cannot read its control root`, details: {
+      startDir, ...control, checked: [],
+    } , recovery: "From the main worktree: run mstar status validate; or run mstar harness paths and use its controlHarnessDir."});
+  }
+  // see docs/specs/architecture/collaboration-authority.md
+  // The two domains have different owners. Ignored harness files live in
+  // the control harness (unchanged by path resolution). Committable
+  // results live in the CALLER's checkout: a linked worktree shares the
+  // control harness for ignored state, but its results must be committed
+  // from the branch it carries, so resolving them from the control
+  // harness would check the wrong checkout and bless results the caller
+  // never has.
+  const processHarness = linkedWorktree && controlRoot !== null ? controlHarnessDir : harnessDir;
+  if (processHarness === null) {
+    return refusalEnvelope({ command: commandId, status: "refused", code: "path.harness-not-found", exitCode: 1, message: `no harness dir found from ${startDir}${controlRoot === null ? "" : ` (control root ${controlRoot})`}`, details: {
+      startDir, ...control, checked: [],
+    } , recovery: "From the main worktree: run mstar harness init; or run mstar harness paths and use its controlHarnessDir."});
+  }
+  const callerCheckoutRoot = probeCheckoutRoot(startDir);
+  // see packages/engine/src/kernel/path.ts
+  // Without a probed harness the caller checkout still names a result
+  // base; it is only a probe base — nothing is created there.
+  const trackedHarness = trackedHarnessOf(callerCheckoutRoot);
+  const specsDir = callerCheckoutRoot === null ? null : resolveTrackedResultDir(callerCheckoutRoot, processHarness, "specsDir");
+  const knowledgeDir = callerCheckoutRoot === null ? null : resolveTrackedResultDir(callerCheckoutRoot, processHarness, "knowledgeDir");
+  const adrDir = callerCheckoutRoot === null ? null : resolveTrackedResultDir(callerCheckoutRoot, processHarness, "adrDir");
+  const targets: PathOwnershipTarget[] = [
+  // see packages/engine/src/domains/workflow/path-check.ts
+    // The result marking only adds the ignored-result warning.
+    ...[specsDir, knowledgeDir, adrDir].flatMap((dir) => (dir === null ? [] : [{ path: dir, result: true }])),
+    { path: resolvePlanDir(processHarness) },
+  // see packages/engine/src/kernel/path.ts
+    // The per-plan join makes `dirname` the SDD base, declaration included.
+    { path: path.dirname(resolveSddDir(processHarness, "path-check")) },
+    { path: resolveIterationDir(processHarness) },
+    { path: resolveWorkflowDir(processHarness, { harnessDir: processHarness }) },
+    { path: resolveProjectDir(processHarness, { harnessDir: processHarness }) },
+    { path: resolveReviewDir(processHarness, { harnessDir: processHarness }) },
+  ].map((target) => ({ ...target, kind: "directory" as const }));
+  // see docs/specs/architecture/store-authority.md
+  // The execution store is a file at the harness root.
+  targets.push({ path: path.join(processHarness, "store.db"), kind: "file" });
+  const check = checkPathOwnership(targets, controlRoot, callerCheckoutRoot);
+  return pathCheckEnvelope(
+    commandId,
+    {
+      startDir,
+      controlRoot,
+      callerCheckoutRoot,
+      linkedWorktree,
+      trackedHarness,
+      processHarness,
+      specsDir,
+      knowledgeDir,
+      adrDir,
+      checked: targets,
+    },
+    check.findings,
+    check.warnings,
+  );
 }
 
 export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
@@ -391,58 +656,28 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
       effects: ["write"],
       description: "Create the harness directories and default project; then run mstar store init to activate execution authority.",
       async execute(input, context) {
-        // A scaffold WRITES, so it may only land in a directory somebody named:
-        // the explicit `path`, the declared workspace, or the pinned harness. On
-        // a connection that declared no workspace the invocation directory is
-        // the server's launch directory (the HOST's checkout), and the null-root
-        // bootstrap exception does not make it a target.
-        const unnamedRoot = launchDirectoryRefusal("harness.scaffold", context, {
-          fields: [{ field: "path", subject: "the scaffold root", value: input.path }],
-        });
-        if (unnamedRoot !== undefined) return unnamedRoot;
-        // why: An omitted path is the invocation workspace. The harness root is
-        // fixed at the Git main worktree's `.mstar`, so the scaffold targets
-        // that checkout instead of re-deriving a root from the workspace.
-        const root = input.path === undefined ? context.cwd : resolveCliPath(input.path, context.cwd);
-        setArtifactStore(createFsStore(resolveScaffoldDirs(root).harnessDir));
-        const harnessDir = await scaffoldHarness(root);
-        const projectDir = resolveProjectDir(root, { harnessDir });
-        const created: string[] = [];
-        const skipped: string[] = [];
-        // why: the engine targets the main worktree, so the ignore rule and
-        // generated guidance must land there too — a linked checkout's own
-        // files would leave the main harness unignored and unguided.
-        const workspaceRoot = path.dirname(harnessDir);
-        const defaultHarness = path.join(workspaceRoot, ".mstar");
-        const sameDir = (a: string, b: string): boolean => {
-          try {
-            return fs.realpathSync(a) === fs.realpathSync(b);
-          } catch {
-            return path.resolve(a) === path.resolve(b);
-          }
-        };
-        if (sameDir(harnessDir, defaultHarness)) {
-          const gitignorePath = path.join(workspaceRoot, ".gitignore");
-          const current = fs.existsSync(gitignorePath) ? fs.readFileSync(gitignorePath, "utf8") : "";
-          if (hasHarnessRootDeclaration(current)) skipped.push(".gitignore (author-owned harness-root declaration)");
-          else {
-            const lines = new Set(current.split(/\r?\n/).map((line) => line.trim()));
-            const snippetLines = emitGitignoreSnippet().split("\n").map((line) => line.trim());
-            const missing = snippetLines.filter((line) => line !== "" && !lines.has(line));
-            if (missing.length > 0) {
-              const prefix = current !== "" && !current.endsWith("\n") ? "\n" : "";
-              fs.appendFileSync(gitignorePath, `${prefix}${missing.join("\n")}\n`, "utf8");
-              created.push(".gitignore (canonical harness snippet)");
-            } else skipped.push(".gitignore (canonical harness snippet already present)");
-          }
-        } else skipped.push(".gitignore (canonical harness snippet) — custom harness layout manages its own ignore rules");
-        const agentsPath = path.join(workspaceRoot, ".agents", "AGENTS.md");
-        if (!fs.existsSync(agentsPath)) {
-          fs.mkdirSync(path.dirname(agentsPath), { recursive: true });
-          fs.writeFileSync(agentsPath, agentsTemplate, "utf8");
-          created.push(".agents/AGENTS.md");
-        } else skipped.push(".agents/AGENTS.md (already present)");
-        return ok("harness.scaffold", { harnessDir, projectDir, created, skipped });
+        return scaffoldHarnessAt("harness.scaffold", input, context);
+      },
+    }),
+    command("harness.init", {
+      cli: { path: ["harness", "init"], aliases: [], arguments: [{ key: "path", required: false, variadic: false }], options: [] },
+      input: z.object({ path: z.string().min(1).optional() }),
+      effects: ["write"],
+      description: "Create the harness directories and default project; then run mstar store init to activate execution authority.",
+      async execute(input, context) {
+        return scaffoldHarnessAt("harness.init", input, context);
+      },
+    }),
+    command("harness.paths", {
+      cli: {
+        path: ["harness", "paths"], aliases: [], arguments: [{ key: "path", required: false, variadic: false }],
+        options: [{ key: "check", flags: "--check", required: false, help: "Verify ownership instead of resolving: Git-ignored files must live in the control checkout and committable results in the caller's checkout." }],
+      },
+      input: z.object({ path: z.string().min(1).optional(), check: z.boolean().optional() }),
+      effects: ["read"],
+      description: "Resolve harness, specs, knowledge, adr, workflow, project and review directories from a start directory; --check verifies their ownership from Git state.",
+      async execute(input, context) {
+        return input.check === true ? checkHarnessPaths("harness.paths", input, context) : resolveHarnessPaths("harness.paths", input, context);
       },
     }),
     command("doctor", {
@@ -451,14 +686,12 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
         options: [
           { key: "target", flags: "--target <target>", required: false, defaultValue: "opencode" },
           { key: "scope", flags: "--scope <scope>", required: false, defaultValue: "project" },
-          { key: "output", flags: "--output <path>", required: false },
           { key: "generation", flags: "--opencode-generation <generation>", required: false },
         ],
       },
       input: z.object({
         target: z.enum(doctorTargets).default("opencode"),
         scope: z.enum(["global", "project"]).default("project"),
-        output: z.string().optional(),
         generation: z.enum(["v1", "v2"]).optional(),
       }),
       effects: ["read"],
@@ -555,7 +788,6 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
             context.versions.cli ?? "unknown",
             context.effects.detectPluginVersion?.({ target: input.target, scope: input.scope }) ?? null,
           ),
-          ...(input.output === undefined ? {} : { output: input.output }),
         };
         return errors.length === 0
           ? ok("doctor", data)
@@ -589,92 +821,7 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
       effects: ["read"],
       description: "Resolve harness, specs, knowledge, adr, workflow, project, and review directories from a start directory.",
       async execute(input, context) {
-        // On a connection that declared no workspace the invocation directory is
-        // the MCP server's LAUNCH directory (the host's checkout), which says
-        // nothing about the caller's workspace: deriving harness/workflow/
-        // project/review paths from it would answer about an unrelated project.
-        // The start directory is then a required, absolute input.
-        const unnamedStart = launchDirectoryRefusal("path.resolve", context, {
-          fields: [{ field: "path", subject: "the start directory", value: input.path }],
-        });
-        if (unnamedStart !== undefined) return unnamedStart;
-        const startDir = input.path === undefined ? context.cwd : resolveCliPath(input.path, context.cwd);
-        // The `.agents/<kind>/` default belongs to the checkout, never to the
-        // harness's parent: a harness configured outside the repository (or
-        // nested below it) would otherwise place the created corpus beside
-        // itself, where nobody can commit it. Git's top level is the checkout;
-        // outside Git the start directory is the only identity available.
-        const repoRoot = probeCheckoutRoot(startDir) ?? startDir;
-        // `controlRoot` is a HARNESS dir, not a workspace boundary; feeding it
-        // as `workspaceRoot` makes the resolver refuse the very harness it
-        // sits inside (the boundary contains the answer). Resolve from the
-        // start directory alone, as the contract's canonical form does.
-        const { harnessDir, controlRoot, controlHarnessDir, linkedWorktree, control, unavailable } = controlFacts(startDir);
-        // A linked checkout whose main worktree cannot be read must not fall
-        // back to local artifacts — misreporting the worktree's own directory
-        // as the process root is the confusion this command exists to remove.
-        if (unavailable !== undefined) {
-          return refusalEnvelope({ command: "path.resolve", status: "refused", code: unavailable.code, exitCode: 1, message: `the checkout  cannot read its control root`, details: {
-            startDir, harnessDir: null, specsDir: null, workflowDir: null, projectDir: null, reviewDir: null, ...control, local: { harnessDir },
-          } , recovery: "From the main worktree: run mstar status validate; or run mstar path resolve and use its controlHarnessDir."});
-        }
-        if (linkedWorktree && controlRoot !== null) {
-          // In a linked checkout the local probe is the worktree's own
-          // directory (tracked plugin dirs, usually not a harness at all);
-          // the process documents live at the control harness.
-          if (controlHarnessDir === null) {
-            return refusalEnvelope({ command: "path.resolve", status: "refused", code: "path.harness-not-found", exitCode: 1, message: `no control harness dir found for the linked checkout ${startDir} (control root ${controlRoot})`, details: {
-              startDir, harnessDir: null, specsDir: null, workflowDir: null, projectDir: null, reviewDir: null, ...control, local: { harnessDir },
-            } , recovery: "From the main worktree: run mstar harness scaffold; or run mstar path resolve and use its controlHarnessDir."});
-          }
-          // Two owners: gitignored process state follows the control harness,
-          // tracked results follow the checkout that carries the branch. The
-          // `.mstarc` declaration is read from the main harness (single config
-          // source) and applied to the caller checkout only where the path is
-          // committable there — the rule `path check` enforces.
-          const trackedBase = probeCheckoutRoot(startDir) ?? controlRoot;
-          return ok("path.resolve", {
-            startDir,
-            // `harnessDir` stays the process root: a caller appending
-            // `plans/` lands at the process documents. Tracked results are
-            // answered explicitly below.
-            harnessDir: controlHarnessDir,
-            specsDir: resolveTrackedResultDir(trackedBase, controlHarnessDir, "specsDir"),
-            knowledgeDir: resolveTrackedResultDir(trackedBase, controlHarnessDir, "knowledgeDir"),
-            adrDir: resolveTrackedResultDir(trackedBase, controlHarnessDir, "adrDir"),
-            workflowDir: resolveWorkflowDir(controlRoot),
-            projectDir: resolveProjectDir(controlRoot),
-            reviewDir: resolveReviewDir(controlRoot),
-            collaboration: collaborationDiagnostic({ harnessDir: controlHarnessDir, checkoutRoot: controlRoot }),
-            ...control,
-            local: {
-              harnessDir,
-              specsDir: harnessDir === null ? null : resolveSpecsDir(harnessDir, { create: false, repoRoot }),
-              knowledgeDir: harnessDir === null ? null : resolveKnowledgeDir(harnessDir, { create: false, repoRoot }),
-              adrDir: harnessDir === null ? null : resolveAdrDir(harnessDir, { create: false, repoRoot }),
-              workflowDir: harnessDir === null ? null : resolveWorkflowDir(startDir),
-              projectDir: harnessDir === null ? null : resolveProjectDir(startDir),
-              reviewDir: harnessDir === null ? null : resolveReviewDir(startDir),
-            },
-          });
-        }
-        if (harnessDir === null) {
-          return refusalEnvelope({ command: "path.resolve", status: "refused", code: "path.harness-not-found", exitCode: 1, message: `no harness dir found from ${startDir}${controlRoot === null ? "" : ` (control root ${controlRoot})`}`, details: {
-            startDir, harnessDir: null, specsDir: null, workflowDir: null, projectDir: null, reviewDir: null, ...control,
-          } , recovery: "Set the starting path to a directory inside an existing harness. Run mstar path resolve."});
-        }
-        return ok("path.resolve", {
-          startDir,
-          harnessDir,
-          specsDir: resolveSpecsDir(harnessDir, { create: false, repoRoot }),
-          knowledgeDir: resolveKnowledgeDir(harnessDir, { create: false, repoRoot }),
-          adrDir: resolveAdrDir(harnessDir, { create: false, repoRoot }),
-          workflowDir: resolveWorkflowDir(startDir),
-          projectDir: resolveProjectDir(startDir),
-          reviewDir: resolveReviewDir(startDir),
-          collaboration: collaborationDiagnostic({ harnessDir, checkoutRoot: controlRoot ?? startDir }),
-          ...control,
-        });
+        return resolveHarnessPaths("path.resolve", input, context);
       },
     }),
     command("path.check", {
@@ -683,106 +830,7 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
       effects: ["read"],
       description: "Check harness file ownership from Git state: Git-ignored files must live in the control checkout, committable files in the caller's checkout; an ignored result dir is reported as a warning.",
       async execute(input, context) {
-        // Same launch-directory rule as `path resolve`: an unnamed start path
-        // would answer about the host's checkout instead of the caller's.
-        const unnamedStart = launchDirectoryRefusal("path.check", context, {
-          fields: [{ field: "path", subject: "the path to check", value: input.path }],
-        });
-        if (unnamedStart !== undefined) return unnamedStart;
-        const startDir = input.path === undefined ? context.cwd : resolveCliPath(input.path, context.cwd);
-        if (input.path !== undefined) {
-          // The verdict comes from Git state; the resolved result dirs only
-          // decide whether an ignored-but-legal path also earns the warning.
-          // The anchor is the nearest existing directory — Git and the harness
-          // probe both need a real path, and the target may not exist.
-          const anchor = nearestExistingDir(startDir);
-          const facts = controlFacts(anchor);
-          const { controlRoot } = facts;
-          const processHarness = facts.controlHarnessDir ?? facts.harnessDir;
-          // The caller is the invoker, not the named target: a committable path
-          // checked from a linked checkout that lives in the control checkout
-          // belongs to the wrong checkout. Outside Git the target's own
-          // checkout is the only identity available.
-          const callerCheckoutRoot = probeCheckoutRoot(context.cwd) ?? probeCheckoutRoot(anchor);
-          const trackedHarness = trackedHarnessOf(callerCheckoutRoot);
-          const resultDirs =
-            callerCheckoutRoot === null || processHarness === null
-              ? []
-              : [
-                  resolveTrackedResultDir(callerCheckoutRoot, processHarness, "specsDir"),
-                  resolveTrackedResultDir(callerCheckoutRoot, processHarness, "knowledgeDir"),
-                  resolveTrackedResultDir(callerCheckoutRoot, processHarness, "adrDir"),
-                ];
-          const probe = probePathOwnership(
-            { path: startDir, result: isResultPath(startDir, resultDirs), ...(input.path.endsWith("/") ? { kind: "directory" as const } : {}) },
-            controlRoot,
-            callerCheckoutRoot,
-          );
-          const warning = pathOwnershipWarning(probe);
-          return pathCheckEnvelope(
-            "path.check",
-            { startDir, trackedHarness, controlRoot, callerCheckoutRoot, result: probe.result, ignored: probe.ignored, checkoutRoot: probe.checkoutRoot },
-            probe.code === null ? [] : [probe],
-            warning === null ? [] : [warning],
-          );
-        }
-        const { harnessDir, controlRoot, controlHarnessDir, linkedWorktree, control, unavailable } = controlFacts(startDir);
-        if (unavailable !== undefined) {
-          return refusalEnvelope({ command: "path.check", status: "refused", code: unavailable.code, exitCode: 1, message: `the checkout  cannot read its control root`, details: {
-            startDir, ...control, checked: [],
-          } , recovery: "From the main worktree: run mstar status validate; or run mstar path resolve and use its controlHarnessDir."});
-        }
-        // The two domains have different owners. Ignored harness files live in
-        // the control harness (unchanged by `path resolve`). Committable
-        // results live in the CALLER's checkout: a linked worktree shares the
-        // control harness for ignored state, but its results must be committed
-        // from the branch it carries, so resolving them from the control
-        // harness would check the wrong checkout and bless results the caller
-        // never has.
-        const processHarness = linkedWorktree && controlRoot !== null ? controlHarnessDir : harnessDir;
-        if (processHarness === null) {
-          return refusalEnvelope({ command: "path.check", status: "refused", code: "path.harness-not-found", exitCode: 1, message: `no harness dir found from ${startDir}${controlRoot === null ? "" : ` (control root ${controlRoot})`}`, details: {
-            startDir, ...control, checked: [],
-          } , recovery: "From the main worktree: run mstar harness scaffold; or run mstar path resolve and use its controlHarnessDir."});
-        }
-        const callerCheckoutRoot = probeCheckoutRoot(startDir);
-        // Without a probed harness the caller checkout still names a result
-        // base; it is only a probe base — nothing is created there.
-        const trackedHarness = trackedHarnessOf(callerCheckoutRoot);
-        const specsDir = callerCheckoutRoot === null ? null : resolveTrackedResultDir(callerCheckoutRoot, processHarness, "specsDir");
-        const knowledgeDir = callerCheckoutRoot === null ? null : resolveTrackedResultDir(callerCheckoutRoot, processHarness, "knowledgeDir");
-        const adrDir = callerCheckoutRoot === null ? null : resolveTrackedResultDir(callerCheckoutRoot, processHarness, "adrDir");
-        const targets: PathOwnershipTarget[] = [
-          // The result marking only adds the ignored-result warning.
-          ...[specsDir, knowledgeDir, adrDir].flatMap((dir) => (dir === null ? [] : [{ path: dir, result: true }])),
-          { path: resolvePlanDir(processHarness) },
-          // The per-plan join makes `dirname` the SDD base, declaration included.
-          { path: path.dirname(resolveSddDir(processHarness, "path-check")) },
-          { path: resolveIterationDir(processHarness) },
-          { path: resolveWorkflowDir(processHarness, { harnessDir: processHarness }) },
-          { path: resolveProjectDir(processHarness, { harnessDir: processHarness }) },
-          { path: resolveReviewDir(processHarness, { harnessDir: processHarness }) },
-        ].map((target) => ({ ...target, kind: "directory" as const }));
-        // The execution store is a file at the harness root.
-        targets.push({ path: path.join(processHarness, "store.db"), kind: "file" });
-        const check = checkPathOwnership(targets, controlRoot, callerCheckoutRoot);
-        return pathCheckEnvelope(
-          "path.check",
-          {
-            startDir,
-            controlRoot,
-            callerCheckoutRoot,
-            linkedWorktree,
-            trackedHarness,
-            processHarness,
-            specsDir,
-            knowledgeDir,
-            adrDir,
-            checked: targets,
-          },
-          check.findings,
-          check.warnings,
-        );
+        return checkHarnessPaths("path.check", input, context);
       },
     }),
     command("host.detect", {

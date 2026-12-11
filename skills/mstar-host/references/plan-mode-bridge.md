@@ -10,13 +10,13 @@ Priority order: (1) user explicit instructions this turn > (2) project `AGENTS.m
 
 ## Bootstrap init and plan steps
 
-Before the first formal plan: discover `{HARNESS_DIR}` / `{PLAN_DIR}` per `mstar-conventions`, initialize directories and gitignore via `mstar harness scaffold`, and activate the store via `mstar store init` (or `mstar store init --discard-legacy` when execution-era files remain at the harness root).
+Before the first formal plan: discover `{HARNESS_DIR}` / `{PLAN_DIR}` per `mstar-conventions`, initialize directories and gitignore via `mstar harness init`, and activate the store via `mstar store init` (or `mstar store init --discard-legacy` when execution-era files remain at the harness root).
 
 Include these three bootstrap steps first in the Plan-mode plan (such as `CreatePlan` or the session plan outline), in order, and complete all three on disk/store before marking any implementation task `InProgress`:
 
 | Step ID | Goal | On-disk / store outcome |
 |---|---|---|
-| `harness-init` | Bootstrap harness root | `{HARNESS_DIR}/`, `{PLAN_DIR}/`, gitignore via `mstar harness scaffold`, plus ACTIVE `mstar store init` |
+| `harness-init` | Bootstrap harness root | `{HARNESS_DIR}/`, `{PLAN_DIR}/`, gitignore via `mstar harness init`, plus ACTIVE `mstar store init` |
 | `mirror-plan` | Write SSOT main plan | `{PLAN_DIR}/<plan-id>-<name>.md` with frontmatter, task checkboxes (`- [ ]`), and `Roadmap / deferred scope` when staged |
 | `spec-register` | Register in ACTIVE store | Workflow/plan rows via `mstar workflow register` and prepared inputs via `mstar plan prepare` (after mirror plan exists) |
 

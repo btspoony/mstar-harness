@@ -38,7 +38,7 @@ The remaining harness directories are process artifacts, gitignored, with the st
 - `{ITERATION_DIR}` (`{HARNESS_DIR}/iterations/`) — per-iteration packages (`<iteration-id>/delivery-compass.md`, `guides/`, `specs/`); promoted at iteration-close.
 - `{SDD_DIR}` (`{HARNESS_DIR}/sdd/<plan-id>/`) — SDD runtime scratch and the review bundle (`review/qc1.md`…`qc3.md`, `qc-consolidated.md`); ephemeral process evidence.
 - `{WORKFLOW_DIR}` (`{HARNESS_DIR}/workflows/`) — retained workflow bodies, the append-only `notes.jsonl` ledger, workflow-owned `reports/`.
-- `{REVIEW_DIR}` (`{HARNESS_DIR}/reviews/`) — review run trees for codebase audits and PR/branch/diff reviews (`mstar audit scaffold` writes; `mstar pr-review report-path` resolves).
+- `{REVIEW_DIR}` (`{HARNESS_DIR}/reviews/`) — review run trees for codebase audits and PR/branch/diff reviews (`mstar audit report` writes; `mstar pr-review report-path` resolves).
 - `{PROJECT_DIR}` (`{HARNESS_DIR}/projects/`) — project files including `<id>/references/` research corpora bound to one project.
 - `{HARNESS_DIR}/store.db` — the disposable execution authority (see [store-authority.md](store-authority.md)). It holds no document identity, path, kind or content registry. The collaboration authority, a separate user-level database outside the harness root, owns issues, project identity and milestones (see [collaboration-authority.md](collaboration-authority.md)).
 
@@ -51,11 +51,11 @@ Resolved by `trackedDirCandidates` and the corpus resolvers. A `.mstarc` directo
 - `{ADR_DIR}` (`resolveAdrDir`): `.mstarc` `adr_dir` → `<repo-root>/.agents/adr/` → `docs/adr/`, then create `<repo-root>/.agents/adr/`.
 - `{HARNESS_DIR}` itself: fixed `<git main worktree>/.mstar/`; `harness_dir` and `MSTAR_HARNESS_DIR` are retired and ignored, and the legacy `.agents/` / `plans/` candidates are never probed — a checkout without `.mstar` resolves no harness root rather than an error.
 
-Without a `.mstarc`, all three corpora therefore prefer `.agents/<kind>/`, outside the harness root: the tracked corpus survives a fully gitignored `.mstar/`. `<repo-root>` in those chains is the checkout the `.agents/` default belongs to: callers that know it pass `opts.repoRoot` (the CLI uses the start directory's Git top level, the scaffold uses its scaffold root, document discovery uses its caller's checkout); only when it is unknown does the harness directory's parent stand in. The harness root is fixed at `<git main worktree>/.mstar/`. This repository's `.mstarc` declares all three keys — `specs_dir=docs/specs`, `knowledge_dir=docs/knowledge`, `adr_dir=docs/adr` — so each resolution takes the declared value and skips its chain. `mstar path resolve` prints the resolved values.
+Without a `.mstarc`, all three corpora therefore prefer `.agents/<kind>/`, outside the harness root: the tracked corpus survives a fully gitignored `.mstar/`. `<repo-root>` in those chains is the checkout the `.agents/` default belongs to: callers that know it pass `opts.repoRoot` (the CLI uses the start directory's Git top level, the scaffold uses its scaffold root, document discovery uses its caller's checkout); only when it is unknown does the harness directory's parent stand in. The harness root is fixed at `<git main worktree>/.mstar/`. This repository's `.mstarc` declares all three keys — `specs_dir=docs/specs`, `knowledge_dir=docs/knowledge`, `adr_dir=docs/adr` — so each resolution takes the declared value and skips its chain. `mstar harness paths` prints the resolved values.
 
 ### Git tracking policy
 
-Principle: process stays local; results are shared. Under the default layout, tracked results are `.agents/AGENTS.md`, `{KNOWLEDGE_DIR}/**`, `{SPECS_DIR}/**`, and `{ADR_DIR}/**` — the first lives in `.agents/` and the last three default to `.agents/<kind>/`, all outside `{HARNESS_DIR}`; everything under `{HARNESS_DIR}` (plans, iterations, sdd, workflows, projects, reviews, archived, `store.db`, `status.json`) is gitignored. Cross-clone handoff is therefore knowledge + specs + ADR + AGENTS layering or the collaboration records; a finding that must cross clones is promoted into a tracked corpus or captured as a collaboration issue. In this repository the corpora resolve outside `{HARNESS_DIR}` (to `docs/`), so they follow normal branch tracking directly; `mstar path check` verifies this layout.
+Principle: process stays local; results are shared. Under the default layout, tracked results are `.agents/AGENTS.md`, `{KNOWLEDGE_DIR}/**`, `{SPECS_DIR}/**`, and `{ADR_DIR}/**` — the first lives in `.agents/` and the last three default to `.agents/<kind>/`, all outside `{HARNESS_DIR}`; everything under `{HARNESS_DIR}` (plans, iterations, sdd, workflows, projects, reviews, archived, `store.db`, `status.json`) is gitignored. Cross-clone handoff is therefore knowledge + specs + ADR + AGENTS layering or the collaboration records; a finding that must cross clones is promoted into a tracked corpus or captured as a collaboration issue. In this repository the corpora resolve outside `{HARNESS_DIR}` (to `docs/`), so they follow normal branch tracking directly; `mstar harness paths --check` verifies this layout.
 
 ### Document discovery
 
@@ -95,7 +95,7 @@ README files in any corpus (including this one) are prose navigation only — no
 
 - Resolvers: `resolveSpecsDir`, `resolveKnowledgeDir`, `resolveAdrDir`, and `resolveHarnessDir` in `packages/engine/src/path.ts`; path symbols are summarized in `skills/mstar-conventions/SKILL.md`.
 - Declared overrides: `.mstarc` `[config]` (`specs_dir`, `knowledge_dir`, `adr_dir`, plus the process-directory keys); `harness_dir` is parsed and ignored.
-- Git reality check: `mstar path check`; the harness root is gitignored in this repository's `.gitignore`.
+- Git reality check: `mstar harness paths --check`; the harness root is gitignored in this repository's `.gitignore`.
 - Document discovery: `listDocuments` / `getDocument` in `packages/engine/src/documents.ts`.
 - Input pins: `freezeGitInputs` / `readGitInputPin` / `verifyGitInputPin` in `packages/engine/src/git-input-pin.ts`; the value lives in `execution_inputs.input_pin_json` (see [store-authority.md](store-authority.md)).
 - Work items and project identity: the collaboration lane (see [collaboration-authority.md](collaboration-authority.md)).

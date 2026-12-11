@@ -38,9 +38,10 @@ export function idFor(verb: Verb): string { return `audit.${verb}`; }
 export function makeAuditDefinition(
   verb: Verb,
   execute: (verb: Verb, input: Input, context: InvocationContext) => Promise<CommandEnvelope>,
+  published?: { id: string; path: string[] },
 ): CommandDefinition<Input, unknown> {
   const contract = contracts[verb];
-  const id = idFor(verb);
+  const id = published?.id ?? idFor(verb);
   const fields = [...contract.args.map(({ key }) => key), ...contract.options.filter(({ context }) => context === undefined).map(({ key }) => key)];
   const input = inputSchema.pick(Object.fromEntries(fields.map((field) => [field, true])) as never);
   const routes = ["cli", "mcp"] as const;
@@ -58,7 +59,7 @@ export function makeAuditDefinition(
   });
   return {
     id,
-    cli: { path: ["audit", verb], aliases: [], arguments: contract.args, options: contract.options },
+    cli: { path: published?.path ?? ["audit", verb], aliases: [], arguments: contract.args, options: contract.options },
     input, output: commandEnvelopeSchema, effects: contract.effects, description: contract.description,
     requirements,
     async execute(raw, context) {
@@ -74,10 +75,55 @@ export function makeAuditDefinition(
   };
 }
 
-export function getAuditCommandDefinitions(): readonly CommandDefinition[] {
-  return verbs.map((verb) => makeAuditDefinition(verb, executeAudit));
+const scanInputSchema = z.object({
+  kind: z.enum(["secret-scan", "supply-chain"]),
+  path: z.string().optional(),
+}).strict();
+type ScanInput = z.infer<typeof scanInputSchema>;
+
+function makeScanDefinition(): CommandDefinition<ScanInput, unknown> {
+  const id = "audit.scan";
+  const input = scanInputSchema;
+  return {
+    id,
+    cli: {
+      path: ["audit", "scan"], aliases: [],
+      arguments: [
+        { key: "kind", required: true, variadic: false, choices: ["secret-scan", "supply-chain"] },
+        { key: "path", required: false, variadic: false },
+      ],
+      options: [],
+    },
+    input, output: commandEnvelopeSchema, effects: ["read", "validate", "process"],
+    description: "Scan a repository under one explicit kind: secret-scan checks tracked files for credentials; supply-chain runs the dependency and policy checks. The kind is required; path defaults to the current directory.",
+    requirements: (["cli", "mcp"] as const).flatMap((route) => [
+      { name: "kind", ownership: "caller" as const, route, required: true, constraint: "secret-scan | supply-chain" },
+      { name: "path", ownership: "derivable" as const, route, required: false, constraint: "defaults to current working directory" },
+    ]),
+    async execute(raw, context) {
+      const parsed = input.safeParse(raw);
+      return parsed.success
+        ? executeAudit(parsed.data.kind, { path: parsed.data.path }, context, id)
+        : refusalEnvelope({
+            command: id, status: "usage", code: "command.invalid-input", exitCode: 2,
+            message: "Invalid input.",
+            diagnostics: decodeInputDiagnostics(parsed.error, raw),
+          });
+    },
+  };
 }
 
-function executeAudit(verb: Verb, input: Input, context: InvocationContext): Promise<CommandEnvelope> {
-  return import("./audit.impl.js").then((module) => module.executeAudit(verb, input, context));
+export function getAuditCommandDefinitions(): readonly CommandDefinition[] {
+  return [
+    ...verbs.map((verb) => makeAuditDefinition(verb, executeAudit)),
+    makeAuditDefinition("scaffold", (verb, input, context) => executeAudit(verb, input, context, "audit.report"), {
+      id: "audit.report",
+      path: ["audit", "report"],
+    }),
+    makeScanDefinition(),
+  ];
+}
+
+function executeAudit(verb: Verb, input: Input, context: InvocationContext, commandId?: string): Promise<CommandEnvelope> {
+  return import("./audit.impl.js").then((module) => module.executeAudit(verb, input, context, commandId));
 }

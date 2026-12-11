@@ -125,8 +125,8 @@ function parseFindings(text: string): { findings: AuditFinding[]; needsVerificat
     ...(parsedHardening !== undefined ? { hardeningChecked: parsedHardening } : {}),
   };
 }
-export async function executeAudit(verb: Verb, input: Input, context: InvocationContext): Promise<CommandEnvelope> {
-  const id = idFor(verb);
+export async function executeAudit(verb: Verb, input: Input, context: InvocationContext, commandId: string = idFor(verb)): Promise<CommandEnvelope> {
+  const id = commandId;
   try {
     if (verb === "scaffold") {
       const findingsFile = resolvePath(context.cwd, required(input.findings, "findings"));
@@ -193,14 +193,14 @@ export async function executeAudit(verb: Verb, input: Input, context: Invocation
       const result = scanSecrets(files);
       return result.unreadableFiles > 0 || result.findings.length > 0
         ? refusalEnvelope({ command: id, status: "refused", code: result.unreadableFiles > 0 ? "audit.secret-scan.incomplete" : "audit.secret-scan.findings", exitCode: 1, message: result.unreadableFiles > 0 ? `failed to read ${result.unreadableFiles} tracked files; refusing to report clean` : `${result.findings.length} secret findings`, details: { findings: result.findings, unreadableFiles: result.unreadableFiles } , recovery: result.unreadableFiles > 0 && result.findings.length > 0
-            ? "Restore access to each unreadable tracked file and rotate or revoke every reported credential before purging it from tracked content. Run mstar audit secret-scan."
+            ? "Restore access to each unreadable tracked file and rotate or revoke every reported credential before purging it from tracked content. Run mstar audit scan secret-scan."
             : result.unreadableFiles > 0
-              ? "Restore read access to every unreadable tracked file. Run mstar audit secret-scan."
-              : "Rotate or revoke every reported credential and purge it from tracked content. Run mstar audit secret-scan."})
+              ? "Restore read access to every unreadable tracked file. Run mstar audit scan secret-scan."
+              : "Rotate or revoke every reported credential and purge it from tracked content. Run mstar audit scan secret-scan."})
         : ok(id, { findings: [], unreadableFiles: 0, filesScanned: files.length });
     }
     const result = supplyChainChecks(root);
-    return result.ok ? ok(id, result) : refusalEnvelope({ command: id, status: "refused", code: "audit.supply-chain.findings", exitCode: 1, message: `${result.findings.length} supply-chain findings`, details: { findings: result.findings, violations: result.violations } , recovery: "Resolve the listed dependency and policy violations. Run mstar audit supply-chain."});
+    return result.ok ? ok(id, result) : refusalEnvelope({ command: id, status: "refused", code: "audit.supply-chain.findings", exitCode: 1, message: `${result.findings.length} supply-chain findings`, details: { findings: result.findings, violations: result.violations } , recovery: "Resolve the listed dependency and policy violations. Run mstar audit scan supply-chain."});
   } catch (error) {
     // A known input refusal keeps its usage contract, and so does an expected
     // filesystem failure (an unreadable/nonexistent findings path): both are
