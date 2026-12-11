@@ -1679,7 +1679,7 @@ describe("resolveSddExecutionContext — A3 declared-context resolution", () => 
       const f = executionFixture(root);
       const rejection = await rejectionOf(() => resolveSddExecutionContext(contextOf(f)));
       expect(rejection.code).toBe("store.not-initialized");
-      expect(rejection.message).toContain("mstar harness scaffold");
+      expect(rejection.message).toContain("mstar harness init");
       expect(rejection.message).toContain("mstar store init");
       expect(rejection.message).toContain("mstar store init --discard-legacy");
       // see docs/specs/architecture/store-authority.md
@@ -1771,7 +1771,7 @@ describe("resolveSddExecutionContext — A3 declared-context resolution", () => 
       expect(err.exitCode).toBe(1);
       expect(err.message).toContain("sdd.context.plan-not-registered");
       // The refusal names the registration command and the recovery path.
-      expect(err.message).toContain("mstar workflow register");
+      expect(err.message).toContain("mstar plan run");
       expect(err.message).toContain("--delivery-kind");
       expect(err.message).toContain("retry");
     } finally {

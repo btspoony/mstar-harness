@@ -3973,7 +3973,7 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
       });
       // The recovery names the supported route, not a dead end: a distinct
       // replacement session on the same CLI verb.
-      expect(String(refused.details.recovery), label).toContain("mstar workflow resume --recover");
+      expect(String(refused.details.recovery), label).toContain("mstar workflow resume --workflow");
       expect(String(refused.details.recovery), label).toContain("--session-id");
       // Nothing was written on either branch.
       expect(await workflowFootprint(fixture.context), label).toEqual(before);
@@ -4046,11 +4046,11 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
       new RegExp(`^workflow ${WORKFLOW_ID} holds the ACTIVE coordinator session ${RECOVERY_ID} at epoch ${fixture.epoch}`),
     );
     // see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md (rule 2: the advertised command is literal, the concrete targets ride in details)
-    expect(third.message).toContain("mstar workflow resume --recover --workflow <workflow-id> --prior-session <holder-session-id>");
+    expect(third.message).toContain("mstar workflow resume --workflow <workflow-id> --prior-session <holder-session-id>");
     // see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2: regression — the suggested recovery auto-provisions its stop attestation, so the message must state the stop/reload and operator-authorization prerequisite before presenting it.
     expect(third.message).toContain("stop or reload the recorded holder");
     expect(third.message).toContain("explicit operator authorization before the audited recovery");
-    expect(third.message).toContain("from a distinct replacement session run mstar workflow resume --recover");
+    expect(third.message).toContain("from a distinct replacement session run mstar workflow resume --workflow");
     expect(third.message).not.toContain("Ownership");
     expect(third.details).toMatchObject({ workflow_id: WORKFLOW_ID, holder: RECOVERY_ID, named: COORDINATOR_ID });
     expect(String(third.details.note)).toContain("ownership is not replaceable");
@@ -4718,7 +4718,7 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
     expect(stale.message).toContain(`first stop or reload the held session "host-successor"`);
     expect(stale.message).toContain("explicit operator authorization before the audited recovery");
     expect(stale.message).toContain(
-      `mstar workflow resume --recover --workflow ${WORKFLOW_ID} --prior-session "host-successor" --reason <text> --operation <id> --session-id <new-session-id>.`,
+      `mstar workflow resume --workflow ${WORKFLOW_ID} --prior-session "host-successor" --reason <text> --operation <id> --session-id <new-session-id>.`,
     );
   });
 });

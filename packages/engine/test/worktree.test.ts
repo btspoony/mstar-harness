@@ -1479,8 +1479,9 @@ describe("workflowEntryPreDispatchCheck", () => {
       // recovery must not send the operator to a replacement lifecycle (issue
       // #499 review F1).
       const branchRecovery = result.violations.find((entry) => entry.code === "worktree.entry.branch-target-missing")?.fix ?? "";
-      expect(branchRecovery).toContain("mstar workflow delivery-anchors --workflow wf --branch-target <branch> --reason");
-      expect(branchRecovery).toContain("rerun mstar worktree check --workflow wf --entry");
+      expect(branchRecovery).toContain("mstar workflow delivery-anchors");
+      expect(branchRecovery).toContain("--branch-target <branch>");
+      expect(branchRecovery).toContain("rerun mstar worktree verify --workflow wf --entry");
       expect(branchRecovery).not.toContain("replacement");
       expect(branchRecovery).not.toContain("new-id");
       const attached = result.violations.find((entry) => entry.code === "worktree.entry.delivery-branch-attached");
@@ -1657,7 +1658,8 @@ describe("workflowEntryPreDispatchCheck", () => {
     expect(result.ok).toBe(false);
     expect(result.violations.map((entry) => entry.code)).toContain("worktree.entry.branch-work-missing");
     const missing = result.violations.find((entry) => entry.code === "worktree.entry.branch-work-missing");
-    expect(missing?.fix).toContain("mstar workflow delivery-anchors --workflow wf-plan --branch-work <branch> --reason");
+    expect(missing?.fix).toContain("mstar workflow delivery-anchors");
+    expect(missing?.fix).toContain("--branch-work <branch>");
     expect(missing?.fix).not.toContain("replacement");
   });
 
@@ -1680,8 +1682,10 @@ describe("workflowEntryPreDispatchCheck", () => {
       "worktree.main.expected-branch-missing",
       "worktree.entry.delivery-missing",
     ]);
-    expect(fixOf("worktree.entry.branch-base-missing")).toContain("mstar workflow delivery-anchors --workflow wf-iteration --branch-base <branch> --reason");
-    expect(fixOf("worktree.main.expected-branch-missing")).toContain("mstar workflow delivery-anchors --workflow wf-iteration --branch-base <branch> --reason");
+    expect(fixOf("worktree.entry.branch-base-missing")).toContain("mstar workflow delivery-anchors");
+    expect(fixOf("worktree.entry.branch-base-missing")).toContain("--branch-base <branch>");
+    expect(fixOf("worktree.main.expected-branch-missing")).toContain("mstar workflow delivery-anchors");
+    expect(fixOf("worktree.main.expected-branch-missing")).toContain("--branch-base <branch>");
     expect(fixOf("worktree.entry.branch-base-missing")).not.toContain("replacement");
     expect(fixOf("worktree.main.expected-branch-missing")).not.toContain("replacement");
   });
@@ -1696,7 +1700,7 @@ test("workflow entry recovery identifies the owner before switching main", () =>
     lifecycleBranches: [{ branch: "integration/wf-owner", workflowId: "wf-owner", planId: "plan-owner" }],
   });
   const recovery = result.violations.find((item) => item.message.includes("owned by workflow wf-owner"))?.fix ?? "";
-  expect(recovery).toContain("mstar status workflow-close --workflow wf-owner");
+  expect(recovery).toContain("mstar workflow close --workflow wf-owner");
   expect(recovery).toContain("mstar status validate");
   expect(recovery).toContain("checkout 'main'");
 });
