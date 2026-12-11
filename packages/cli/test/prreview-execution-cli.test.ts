@@ -1238,7 +1238,7 @@ describe("mstar pr-review post — 422 fallback (fix round)", () => {
       "# The publication replay check reads the review list (GET); it must not be",
       "# mistaken for the POST, recorded as a call, or consume a payload slot.",
       'case "$2" in',
-      '  *"/reviews?per_page="*) printf \'[]\'; exit 0 ;;',
+      '  *"/reviews?per_page="*) echo "$@" >> "$GH_MOCK_CALLS_FILE.gets"; printf \'[]\'; exit 0 ;;',
       "esac",
       "# POST path: FIRST POST records argv/captures payload then fails as scripted;",
       "# the single allowed RETRY captures payload-2 and SUCCEEDS.",
@@ -1260,8 +1260,11 @@ describe("mstar pr-review post — 422 fallback (fix round)", () => {
   }
 
 
-  function runCliWithMockGh(args: string[], mockBinDir: string, extraEnv: Record<string, string>): RunResult {
-    return runCli(args, { env: { PATH: `${mockBinDir}:${process.env.PATH ?? ""}`, ...extraEnv } });
+  function runCliWithMockGh(args: string[], mockBinDir: string, extraEnv: Record<string, string>, cwd: string): RunResult {
+    // see packages/commands/src/families/pr-review.impl.ts (publicationReceipt) — the
+    // publication attempt record follows the invocation directory, so each fixture runs
+    // in its own temp checkout instead of sharing the suite's durable receipts.
+    return runCli(args, { cwd, env: { PATH: `${mockBinDir}:${process.env.PATH ?? ""}`, ...extraEnv } });
   }
 
   test("422 on STDERR triggers exactly one retry without inline comments, folding dropped entries into the body", () => {
@@ -1278,13 +1281,18 @@ describe("mstar pr-review post — 422 fallback (fix round)", () => {
         ["pr-review", "post", "--pr", "9", "--body-file", body, "--findings", findings],
         ghMockBinDir(dir),
         { GH_MOCK_HEAD_SHA: sha, GH_MOCK_STDERR: 'gh: HTTP 422: Unprocessable Entity', GH_MOCK_EXIT: "1", GH_MOCK_CALLS_FILE: callsFile },
+        dir,
       );
       expect(result.exitCode).toBe(0); // fallback saved it
       const calls = readFileSync(callsFile, "utf8").trim().split("\n");
       expect(calls.length).toBe(2); // at-most-once retry: initial + exactly one fallback
       // see packages/commands/src/families/pr-providers.ts (findReview) — the replay
-      // scan is a GET: it never reaches the POST ledger, so the recorded calls are
-      // the only review writes.
+      // scan is one GET, logged apart from the POST ledger: the two recorded calls are
+      // the only review writes and no scan was ever sent as one.
+      const scans = readFileSync(`${callsFile}.gets`, "utf8").trim().split("\n");
+      expect(scans).toHaveLength(1);
+      expect(scans[0]).toContain("/reviews?per_page=");
+      expect(scans[0]).toContain("page=1");
       expect(calls.every((line) => !line.includes("/reviews?per_page="))).toBe(true);
       const firstPayload = JSON.parse(readFileSync(`${callsFile}.payload-1`, "utf8")) as { comments?: unknown[]; body?: string };
       const retryPayload = JSON.parse(readFileSync(`${callsFile}.payload-2`, "utf8")) as { comments?: unknown[]; body?: string };
@@ -1307,12 +1315,15 @@ describe("mstar pr-review post — 422 fallback (fix round)", () => {
         ["pr-review", "post", "--pr", "9", "--body-file", body, "--findings", findings],
         ghMockBinDir(dir),
         { GH_MOCK_HEAD_SHA: sha, GH_MOCK_STDERR: "gh: HTTP 500: kaboom\n", GH_MOCK_EXIT: "1", GH_MOCK_CALLS_FILE: callsFile },
+        dir,
       );
       expect(result.exitCode).toBe(1);
       expect(message(result)).toContain("gh: HTTP 500: kaboom");
       const calls = readFileSync(callsFile, "utf8").trim().split("\n");
       expect(calls.length).toBe(1); // no retry on non-422
-      expect(calls.every((line) => !line.includes("/reviews?per_page="))).toBe(true);
+      const scans = readFileSync(`${callsFile}.gets`, "utf8").trim().split("\n");
+      expect(scans).toHaveLength(1);
+      expect(scans[0]).toContain("/reviews?per_page=");
     });
   });
 });

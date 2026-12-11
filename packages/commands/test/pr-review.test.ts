@@ -350,12 +350,31 @@ describe("pr-review command family", () => {
     expect(capped.pages.length).toBe(50);
   });
 
-  test("publication declares the local receipt write on both spellings", () => {
+  test("publication declares its local write and leaves an attempt record that answers a replay", async () => {
     // see packages/commands/src/families/pr-review.ts (contracts.post) — the
     // receipt is a local file, so the effect list says so for both ids.
     for (const id of ["pr-review.post", "pr.review.post"]) {
       expect([id, command(id).effects.includes("write")]).toEqual([id, true]);
     }
+    // see packages/commands/src/families/pr-review.impl.ts (publicationReceipt) — the
+    // effect is observed, not just declared: a publisher with no review list can only
+    // answer this replay from the record the first post wrote.
+    const { cwd, context } = fixture();
+    const bodyFile = path.join(cwd, "body.md");
+    writeFileSync(bodyFile, "Review summary receipt");
+    let posted = 0;
+    registerReviewPublisher("receipt-fixture", {
+      async resolve() { return { ok: true, value: { url: "https://forge.example/acme/proj/pull/42", head: "abcdef0123456", base: "1234567" } }; },
+      async diff() { throw new Error("fixture has no diff"); },
+      async postReview() { posted += 1; return { ok: true, value: { reviewUrl: "https://forge.example/acme/proj/pull/42#review-1" } }; },
+    });
+    const first = await command("pr.review.post").execute({ pr: "42", bodyFile, provider: "receipt-fixture" }, context);
+    expect(first).toMatchObject({ status: "ok" });
+    expect(posted).toBe(1);
+    const replay = await command("pr.review.post").execute({ pr: "42", bodyFile, provider: "receipt-fixture" }, context);
+    expect(replay).toMatchObject({ status: "ok" });
+    expect(replay.status === "ok" ? replay.data : {}).toMatchObject({ posted: false, replay: true });
+    expect(posted).toBe(1);
   });
 
   test("a publisher registered under a second id posts through --provider with no gh call", async () => {
