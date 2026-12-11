@@ -1,6 +1,7 @@
 // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md §1 — support-family actions admit only the fields their handler consumes; a sibling verb's field is refused, and a conditional field is stated instead of dropped at execution.
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { executeCommand, getCommandDefinitions } from "../definitions.js";
@@ -120,8 +121,52 @@ describe("owned support-family input contracts", () => {
     expect(roles.input.safeParse({ facts: true }).success).toBe(true);
   });
 
-  test("a consumed-fields-only call still runs", async () => {
-    const envelope = await executeCommand("run.origin", {}, invocation(process.cwd()));
-    expect(envelope).toMatchObject({ status: "ok", code: "run.origin.ok" });
+  test("every owned action admits a consumed-fields-only call", async () => {
+    const root = mkdtempSync(join(tmpdir(), "input-contract-exec-"));
+    try {
+      const repo = join(root, "repo");
+      mkdirSync(repo);
+      const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, stdio: "pipe" });
+      git("init", "-q");
+      git("config", "user.email", "input-contract@example.com");
+      git("config", "user.name", "Input Contract");
+      writeFileSync(join(repo, "one.txt"), "one\n");
+      git("add", "-A");
+      git("commit", "-q", "-m", "one");
+      const base = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).trim();
+      writeFileSync(join(repo, "two.txt"), "two\n");
+      git("add", "-A");
+      git("commit", "-q", "-m", "two");
+
+      const planFile = join(root, "plan.md");
+      writeFileSync(planFile, "---\nplan_id: input-contract\n---\n\n# Contract plan\n\n## Task 1: one\n\n- item\n");
+      const control = join(root, "control");
+      mkdirSync(control);
+      const missingContext = join(root, "missing-context.json");
+
+      // see packages/cli/test/sdd-cli.test.ts, packages/cli/test/roles-cli.test.ts and
+      // packages/cli/test/dispatch-cli.test.ts - the successful behavior of each
+      // verb; this table proves admission accepts the same consumed-only shape.
+      const cases: ReadonlyArray<{ id: (typeof OWNED)[number]; input: Record<string, unknown>; cwd: string; ok: boolean }> = [
+        { id: "sdd.workspace", input: { planId: "input-contract", controlRoot: control }, cwd: root, ok: true },
+        { id: "sdd.task-brief", input: { planFile, taskNumber: "1", outfile: join(root, "brief.md") }, cwd: root, ok: true },
+        { id: "sdd.review-package", input: { base, head: "HEAD", outfile: join(root, "review.md") }, cwd: repo, ok: true },
+        { id: "sdd.check-context", input: { context: missingContext, kind: "source" }, cwd: root, ok: false },
+        { id: "sdd.checkpoint", input: { context: missingContext, phase: "started" }, cwd: root, ok: false },
+        { id: "sdd.resume", input: { context: missingContext }, cwd: root, ok: false },
+        { id: "sdd.exec", input: { context: missingContext, argv: ["node", "--version"] }, cwd: root, ok: false },
+        { id: "run.origin", input: {}, cwd: root, ok: true },
+        { id: "dispatch.validate", input: { assignmentFile: join(root, "missing-assignment.md") }, cwd: root, ok: false },
+        { id: "roles.direct", input: { role: "code-reviewer" }, cwd: join(import.meta.dir, "../../../.."), ok: true },
+      ];
+      for (const entry of cases) {
+        const envelope = await executeCommand(entry.id, entry.input, invocation(entry.cwd));
+        if (entry.ok) expect({ id: entry.id, status: envelope.status }).toEqual({ id: entry.id, status: "ok" });
+        // see packages/commands/src/admission.ts (admitCommandInput) — a consumed-only call may still refuse on its own environment (a missing fixture); what it must never do is fail admission.
+        else expect({ id: entry.id, code: envelope.code }).not.toEqual({ id: entry.id, code: "command.invalid-input" });
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
