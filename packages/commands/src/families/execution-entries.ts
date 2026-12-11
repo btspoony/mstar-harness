@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { basename } from "node:path";
 import { z } from "zod";
 import { findingsCleanupGate } from "@mstar-harness/engine/collaboration";
 import { WORKFLOW_DELIVERY_KINDS, extractFrontmatterAndBody, parseDocumentFrontmatterEntries, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
@@ -11,7 +12,7 @@ import { executeWorkflowNoteCoverage } from "./execution-ledgers.js";
 import { executeSessionRecover } from "./session.js";
 import { authorityRecoveryHint, executeStatusWorkflowClose } from "./status.js";
 import { executePlan, completionEvidenceSchema } from "./plan.js";
-import { committedRegistrationReceipt, executeWorkflow, workflowRefusalNext } from "./workflow.impl.js";
+import { committedRegistrationReceipt, executeWorkflow, registrationIntentMismatch, workflowRefusalNext } from "./workflow.impl.js";
 import type { WorkflowInput } from "./workflow.js";
 import { scopedNext, statusRead, type NavigationScope } from "./navigation.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
@@ -381,22 +382,38 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         try {
           registration = derivePlanRegistration({ harnessDir: resolved.root, plan: { ...(input.plan === undefined ? {} : { id: input.plan }), file: input.planFile } });
         } catch (error) {
-          // The plan document is the intent's own input. A committed receipt for the
-          // caller's explicit operation answers for the exact operation once that
-          // document is deleted: one operation id is authoritative for one intent,
-          // and the fingerprint it was committed under cannot be recomputed. A
-          // changed intent whose document is still readable is fingerprinted and
-          // conflicts, and a new operation id has no receipt and still refuses.
-          // see packages/engine/src/domains/workflow/execution-registration.ts
-          const stored = input.operation === undefined ? undefined : await committedRegistrationReceipt(resolved.root, input.operation);
+          // The plan document is the intent's own input, and one committed
+          // operation id is authoritative for one intent: only a DELETED document
+          // falls back to its receipt, and only when that receipt is bound to the
+          // selected plan identity and kind. A readable document that fails
+          // derivation (changed id, title or frontmatter) refuses on its own
+          // error, and every explicit option still has to match the committed
+          // registration, so a missing document cannot replay another intent.
+          // see packages/engine/src/domains/workflow/plan-path.ts
+          const selectedPlan = input.plan ?? basename(input.planFile).replace(/\.md$/, "");
+          const planMissing = error !== null && typeof error === "object" && "code" in error && error.code === "plan-path.not-a-file";
+          const stored = planMissing && input.operation !== undefined
+            ? await committedRegistrationReceipt(resolved.root, input.operation)
+            : undefined;
+          const mismatch = stored === undefined ? undefined : registrationIntentMismatch(stored.workflow, {
+            type: "plan",
+            workflowId: selectedPlan,
+            ...(input.deliveryKind === undefined ? {} : { deliveryKind: input.deliveryKind }),
+            ...(input.completionPolicy === undefined ? {} : { completionPolicy: input.completionPolicy }),
+            branch: {
+              ...(input.branchWork === undefined ? {} : { work: input.branchWork }),
+              ...(input.branchBase === undefined ? {} : { base: input.branchBase }),
+              ...(input.branchTarget === undefined ? {} : { target: input.branchTarget }),
+            },
+          });
           if (stored === undefined) {
             const code = errorCodeOf(error) ?? "workflow.register.title-constraint";
             return refused(id, code, error instanceof Error ? error.message : String(error), "Correct the selected plan document or its declared id/title, then retry mstar plan run --plan-file <absolute-plan.md>.");
           }
-          if (input.plan !== undefined && input.plan !== stored.workflowId) {
-            return refused(id, "execution.operation-conflict", `operation '${input.operation}' is committed for workflow '${stored.workflowId}', not the selected plan '${input.plan}'`, "Rerun mstar plan run --plan-file <absolute-plan.md> --operation <committed-operation-id>, or pass a new --operation id for a new intent.");
+          if (mismatch !== undefined) {
+            return refused(id, "execution.operation-conflict", `operation '${String(input.operation)}' is committed for a different registration than the selected plan '${selectedPlan}': ${mismatch}`, "Rerun the committed operation with mstar plan run --plan-file <absolute-plan.md> --operation <committed-operation-id>, or pass a new --operation id for a new intent.");
           }
-          return await composeRun(stored.workflowId, stored);
+          return await composeRun(stored.workflowId, { operationId: stored.operationId, workflowId: stored.workflowId });
         }
         const planId = registration.plan.id;
         const declared = declaredScalars(registration.plan.file);

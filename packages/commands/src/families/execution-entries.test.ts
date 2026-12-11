@@ -68,9 +68,14 @@ function planDocument(body: string, declarations: readonly string[] = CONTRACT_D
   return declarations.length === 0 ? declared : declared.replace(/^status:/m, `${declarations.join("\n")}\nstatus:`);
 }
 
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The renderer's `## Goal Contract` body through the next level-1/2 heading, so the fixture states no contract whatever the default renderer supplies. */
+function withoutGoalContract(text: string): string {
+  return text.replace(/^## Goal Contract[^\n]*\n[\s\S]*?(?=^#{1,2} |(?![\s\S]))/m, "");
+}
+
 /** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md — a plan stating no Goal Contract, whatever the shared renderer supplies by default. */
 function contractlessPlan(planId: string, title: string): string {
-  return planFrontMatter(planId, `# ${title}\n\nTBD\n`, { delivery_kind: "development" }).replace(/^goal_contract_.*$\n?/gm, "");
+  return withoutGoalContract(planFrontMatter(planId, `# ${title}\n\nTBD\n`, { delivery_kind: "development" })).replace(/^goal_contract_.*$\n?/gm, "");
 }
 
 async function fixture(planId = PLAN, title = "Entry plan", fields: Record<string, string> = {}): Promise<Fixture> {
@@ -195,6 +200,36 @@ describe("plan.run admits a derived plan without duplicating state", () => {
     writeFileSync(join(world.harness, "plans", `${PLAN}.md`), planDocument(`# A rewritten heading\n\n${CONTRACT}`));
     const changed = await runPlan(world, { operation });
     expect(changed).toMatchObject({ status: "refused", code: "execution.operation-conflict" });
+    expect(await workflowIds(world.harness)).toEqual([PLAN]);
+  });
+  test("a readable plan whose identity changed refuses instead of replaying a committed operation", async () => {
+    const world = await fixture();
+    const operation = "op-plan-run-identity";
+    expect((await runPlan(world, { operation })).status).toBe("ok");
+
+    // see packages/commands/src/families/execution-entries.ts - Only a deleted document falls back to the committed receipt: a readable document that fails its own derivation refuses.
+    writeFileSync(join(world.harness, "plans", `${PLAN}.md`), planDocument(`# Entry plan\n\n${CONTRACT}`).replace(`plan_id: ${PLAN}`, "plan_id: another-plan"));
+    const changed = await runPlan(world, { operation });
+    expect(changed).toMatchObject({ status: "refused", code: "plan-path.identity-mismatch" });
+    expect(await workflowIds(world.harness)).toEqual([PLAN]);
+  });
+
+  test("a deleted plan replays only the target and explicit inputs it was committed for", async () => {
+    const world = await fixture();
+    const operation = "op-plan-run-bound";
+    expect((await runPlan(world, { operation })).status).toBe("ok");
+    rmSync(join(world.harness, "plans", `${PLAN}.md`));
+
+    // see packages/commands/src/families/execution-entries.ts - The receipt is bound to the selected plan identity, so another missing document never presents it as its own success.
+    const otherTarget = await executeCommand("plan.run", {
+      planFile: "plans/plan-other.md", plan: "plan-other", branchWork: "feature/entry", branchTarget: "main", operation, harness: world.harness,
+    }, { ...context(), cwd: world.base });
+    expect(otherTarget.status).toBe("refused");
+    expect(otherTarget).toMatchObject({ code: "execution.operation-conflict" });
+
+    const changedInput = await runPlan(world, { operation, branchWork: "feature/other" });
+    expect(changedInput.status).toBe("refused");
+    expect(changedInput).toMatchObject({ code: "execution.operation-conflict" });
     expect(await workflowIds(world.harness)).toEqual([PLAN]);
   });
 });
