@@ -280,7 +280,7 @@ export function deliveryEvidenceViolations(value: unknown, what: string): Valida
     invalid("must be an object");
     return violations;
   }
-  const members = ["compound", "merge", "head_ref", "base_sha", "head_sha", "delivery_close"] as const;
+  const members = ["compound", "merge", "head_ref", "base_sha", "head_sha", "accepted_floor", "delivery_close"] as const;
   const unknownMembers = Object.keys(value).filter((key) => !(members as readonly string[]).includes(key));
   if (unknownMembers.length > 0) invalid(`unknown member(s) ${unknownMembers.join(", ")} \u2014 expected ${members.join(" | ")}`);
 
@@ -292,6 +292,16 @@ export function deliveryEvidenceViolations(value: unknown, what: string): Valida
     const commit = value[member];
     if (commit !== undefined && (typeof commit !== "string" || !DELIVERY_COMMIT_RE.test(commit))) {
       invalid(`${member} must be a full lowercase 40- or 64-hex Git object id`);
+    }
+  }
+  const floor = value.accepted_floor;
+  if (floor !== undefined) {
+    if (!isPlainObject(floor)) invalid("accepted_floor must be an object");
+    else {
+      const unknown = Object.keys(floor).filter((key) => key !== "head_ref" && key !== "head_sha");
+      if (unknown.length > 0) invalid(`accepted_floor has unknown key(s) ${unknown.join(", ")} \u2014 expected head_ref | head_sha`);
+      if (typeof floor.head_ref !== "string" || floor.head_ref.trim() === "") invalid("accepted_floor.head_ref must be a non-empty string naming the preserved accepted head ref");
+      if (floor.head_sha !== undefined && (typeof floor.head_sha !== "string" || floor.head_sha.trim() === "")) invalid("accepted_floor.head_sha must be a non-empty string naming the preserved accepted result");
     }
   }
   const close = value.delivery_close;

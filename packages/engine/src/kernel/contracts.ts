@@ -292,6 +292,13 @@ export type WorkflowOperationCheckoutState = (typeof WORKFLOW_OPERATION_CHECKOUT
 export type WorkflowDeliveryCloseInput = { base_sha: string; result_sha: string; layer_ref: string };
 
 /**
+ * The accepted delivery result a first close delta preserved: the pre-delta
+ * delivery head. Later close deltas never overwrite it, so the terminal close
+ * proves the accepted snapshot rather than the latest successor.
+ */
+export type WorkflowAcceptedFloor = { head_ref: string; head_sha: string };
+
+/**
  * Delivery evidence recorded on a workflow snapshot.
  *
  * `merge` records the provider commit(s) the delivery landed as: one `commit`
@@ -304,6 +311,7 @@ export type WorkflowDeliveryEvidence = {
   head_ref?: string;
   base_sha?: string;
   head_sha?: string;
+  accepted_floor?: WorkflowAcceptedFloor;
   delivery_close?: WorkflowDeliveryCloseInput;
   compound?: { outcome: WorkflowCompoundOutcome; reason?: string };
   merge?: { commit?: string; commits?: string[] };
