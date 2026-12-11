@@ -84,6 +84,13 @@ function diagnosticCodes(envelope: CommandEnvelope, path: string): string[] {
   return diagnosticsOf(envelope).flatMap((entry) => entry.path === path && typeof entry.code === "string" ? [entry.code] : []);
 }
 
+function conditionalRequirementsOf(envelope: CommandEnvelope): readonly Record<string, unknown>[] {
+  const value = envelope.details?.conditionalRequirements;
+  return Array.isArray(value)
+    ? value.filter((entry): entry is Record<string, unknown> => entry !== null && typeof entry === "object" && !Array.isArray(entry))
+    : [];
+}
+
 describe("owned support-family input contracts", () => {
   test("each action publishes exactly the CLI syntax fields its schema declares", () => {
     for (const id of OWNED) {
@@ -215,6 +222,33 @@ describe("owned support-family input contracts", () => {
       required: true,
       condition: { field: "phase", equals: "settled" },
     }));
+  });
+
+  test("a forbidden field publishes one diagnostic and reaches handler envelopes", async () => {
+    const root = mkdtempSync(join(tmpdir(), "input-contract-publish-"));
+    try {
+      const context = join(root, "missing-context.json");
+      const resume = await executeCommand("sdd.resume", { context, reconciled: true }, invocation(root));
+      expect(resume.status).toBe("usage");
+      expect(diagnosticsOf(resume).filter((entry) => entry.path === "reconciled" && entry.code === "not_allowed")).toHaveLength(1);
+      expect(conditionalRequirementsOf(resume)).toContainEqual(expect.objectContaining({
+        name: "reconciled",
+        forbiddenWhen: { field: "reset", present: false },
+      }));
+
+      // see packages/commands/src/admission.ts (runAdmitted) - the handler-selected envelope publishes the same conditional contract as the admission refusal; only the context resolution fails here.
+      const reached = await executeCommand("sdd.resume", { context }, invocation(root));
+      expect(reached.status).not.toBe("ok");
+      expect(conditionalRequirementsOf(reached)).toContainEqual(expect.objectContaining({
+        name: "reconciled",
+        forbiddenWhen: { field: "reset", present: false },
+      }));
+
+      const facts = await executeCommand("roles.direct", { facts: true, role: "code-reviewer" }, invocation(join(import.meta.dir, "../../../..")));
+      expect(diagnosticsOf(facts).filter((entry) => entry.path === "role" && entry.code === "not_allowed")).toHaveLength(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   test("every owned action admits a consumed-fields-only call", async () => {
