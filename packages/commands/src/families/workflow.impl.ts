@@ -1358,6 +1358,18 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
       });
     }
     if (snapshot.phase === transition) {
+      // A no-op run still proves the caller holds the seat the write arm would
+      // have been checked against.
+      // see packages/engine/src/application/execution-workflow.ts (resolveWorkflowWrite)
+      const holdsSeat = held.coordinator !== null && held.coordinator.sessionId === context.sessionId && held.coordinator.epoch === read.epoch;
+      if (!holdsSeat) {
+        return refusalEnvelope({
+          command: id, status: "refused", code: "coordination.session-not-found", exitCode: 1,
+          message: `iteration '${iteration}' already records ${transition}, but this caller holds no live coordinator binding for it`,
+          details: { iteration, transition, sessionId: context.sessionId },
+          recovery: "Establish the coordinator binding with mstar plan bind --workflow <id>, then retry mstar iteration run --compass <path>.",
+        });
+      }
       return ok(id, { iteration, phase: snapshot.phase, transition, applied: false, gate }, next);
     }
     const identity = withLeafSeat(

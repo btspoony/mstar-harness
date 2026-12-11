@@ -175,6 +175,17 @@ describe("iteration.run", () => {
     expect(after.state.phase).toBe("phase-2-execute");
   });
 
+  test("refuses a no-op run from a session without the live binding", async () => {
+    const fixture = await iterationFixture();
+    const ctx = context(fixture.root, "iteration-session");
+    await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
+    const held = await activeWorkflowState(fixture.harness, "iter-object-first");
+    await executeCommand("plan.bind", { workflow: "iter-object-first", expect: held.workflowToken, operation: "iteration-bind", harness: fixture.harness }, ctx);
+    await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
+    const stranger = await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, context(fixture.root, "other-session"));
+    expect(stranger).toMatchObject({ status: "refused", code: "coordination.session-not-found" });
+  });
+
   test("records the close-entry transition once every plan is Done", async () => {
     const fixture = await iterationFixture();
     const ctx = context(fixture.root, "iteration-session");

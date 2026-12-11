@@ -102,10 +102,18 @@ export async function executeCoordinationCheck(
           recovery: "Correct the reported iteration compass or execution fact, then rerun mstar iteration next --iteration <id>.",
         });
       }
+      // `blocked` is the same applicability rule iteration run applies: the
+      // execute window needs an unblocked gate, while the close window defers
+      // only the exit checklist and keeps the entry checklist hard.
+      // see packages/commands/src/families/workflow.impl.ts (executeIterationRun)
+      const blocked = evaluated.facts.gate.transition === "phase-2-execute"
+        ? !evaluated.facts.gate.ok
+        : !evaluated.facts.gate.entry.ok;
       return ok(id, {
         iteration: parsed.iteration,
         phase: evaluated.facts.snapshot.phase,
         transition: evaluated.facts.gate.transition,
+        blocked,
         gate: evaluated.facts.gate,
       }, phaseTransitionNext(root, parsed.iteration, evaluated.facts.compassPath, evaluated.facts.gate.transition));
     } catch (error) {
