@@ -135,6 +135,12 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
     });
     return bindings;
   };
+  const hasParameterShadow = (node: ts.Node, name: string): boolean => {
+    for (let current: ts.Node | undefined = node.parent; current; current = current.parent) {
+      if (ts.isFunctionLike(current) && current.parameters.some((parameter) => ts.isIdentifier(parameter.name) && parameter.name.text === name)) return true;
+    }
+    return false;
+  };
   const values = (
     node: ts.Expression | undefined,
     scope?: Scope,
@@ -152,9 +158,10 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
           spanValues = [`${span.expression.getText(source)}`];
         } else if (ts.isIdentifier(span.expression) && DECLARED_INTERPOLATION_VALUES[span.expression.text] !== undefined) {
           const scope = scopeByNode.get(span.expression);
+          if (hasParameterShadow(span.expression, span.expression.text)) return undefined;
           const local = resolveLocalDeclaration(scope, span.expression.text);
           const declaration = local ?? resolveDeclaration(scope, span.expression.text);
-          if (!declaration?.initializer || (declaration.parent.flags & ts.NodeFlags.Const) === 0) return undefined;
+          if (!declaration?.initializer || (declaration.parent.flags & ts.NodeFlags.Const) === 0 || seenDeclarations.has(declaration)) return undefined;
           const initializer = declaration.initializer;
           const branches = ts.isConditionalExpression(initializer) ? [initializer.whenTrue, initializer.whenFalse] : [initializer];
           const nestedSeen = new Set(seenDeclarations).add(declaration);
@@ -171,6 +178,7 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
       return texts;
     }
     if (ts.isIdentifier(node)) {
+      if (!bindings.has(node.text) && hasParameterShadow(node, node.text)) return undefined;
       const currentScope = scope ?? scopeByNode.get(node);
       const local = resolveLocalDeclaration(currentScope, node.text);
       if (local?.initializer && (local.parent.flags & ts.NodeFlags.Const) !== 0 && !seenDeclarations.has(local)) {

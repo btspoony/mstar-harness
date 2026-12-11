@@ -293,6 +293,23 @@ describe("help reachability lint", () => {
     expect(scanRecoveryText(source, "packages/commands/src/fixture.ts", grammar).map(({ classification }) => classification)).toContain("capability-unreachable");
   });
 
+  test("fails closed for a parameter-shadowed named interpolation", () => {
+    const source = `const verbUsage = flag ? "worktree verify" : "worktree check";
+      function scoped(verbUsage: string) {
+        refusalEnvelope({ command: "x", status: "refused", code: "NO_STATE", exitCode: 1, message: "Blocked", recovery: \`mstar \${verbUsage} --plan <plan-id>.\` });
+      }`;
+    const findings = scanRecoveryText(source, "packages/commands/src/fixture.ts", grammar);
+    expect(findings.map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
+    expect(findings[0]?.reason).toContain("unresolved runtime substitution");
+  });
+
+  test("fails closed on a self-referential named interpolation", () => {
+    const source = `const verbUsage = flag ? verbUsage : "worktree check";
+      refusalEnvelope({ command: "x", status: "refused", code: "NO_STATE", exitCode: 1, message: "Blocked", recovery: \`mstar \${verbUsage} --plan <plan-id>.\` });`;
+    const findings = scanRecoveryText(source, "packages/commands/src/fixture.ts", grammar);
+    expect(findings.map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
+  });
+
   test("rejects runtime substitutions in otherwise-supported recovery templates", () => {
     const source = 'refusalEnvelope({ code: "NO_STATE", message: "Blocked", recovery: `Run mstar workflow --resume ${flag}` });';
     const findings = scanRecoveryText(source, "packages/engine/src/fixture.ts", grammar);

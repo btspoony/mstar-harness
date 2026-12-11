@@ -199,6 +199,21 @@ describe("object-first scaffolds and audit actions", () => {
     expect(legacy.cli.options.find((option) => option.key === "dir")?.help).toContain("then ignored");
   });
 
+  test("audit report keeps the derived-run selectors valid without --dir", async () => {
+    await withGitDir(async (dir) => {
+      const findings = join(dir, "findings.json");
+      writeFileSync(findings, "[]", "utf8");
+      const reviews = join(dir, "reviews");
+      const derived = await executeCommand("audit.report", { findings, level: "quick", round: "1", reviewsDir: reviews }, invocation(dir));
+      expect(derived.status).toBe("ok");
+      expect(readdirSync(reviews).some((entry) => entry.endsWith("-codebase-quick-1"))).toBe(true);
+      const withLevel = await executeCommand("audit.report", { findings, dir: join(dir, "a"), level: "quick" }, invocation(dir));
+      expect(withLevel.status).toBe("usage");
+      const withReviews = await executeCommand("audit.report", { findings, dir: join(dir, "b"), reviewsDir: reviews }, invocation(dir));
+      expect(withReviews.status).toBe("usage");
+    });
+  });
+
   test("audit scaffold keeps the legacy dir mode while report refuses it", async () => {
     await withGitDir(async (dir) => {
       const findings = join(dir, "findings.json");

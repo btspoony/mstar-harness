@@ -1180,15 +1180,15 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         const planView = plan === undefined
           ? registered.plans.length === 1 ? registered.plans[0] : undefined
           : registered.plans.find((candidate) => candidate.plan.id === plan);
-        if (!planView) return refusal(id, "worktree.l1.plan-not-found", `plan "${plan}" not found in active execution authority graph workflow "${workflow}"`, { workflowId: workflow, planId: plan, authorityGraph: harness }, `Rerun mstar ${verbUsage} --plan <plan-id> --workflow <id> with a plan id that exists in the workflow.`);
+        if (!planView) return refusal(id, "worktree.l1.plan-not-found", `plan "${plan}" not found in active execution authority graph workflow "${workflow}"`, { workflowId: workflow, planId: plan, authorityGraph: harness }, `Rerun your original scoped call (same mode, plan and any --main-branch override) with mstar ${verbUsage}.`);
         const selectedPlanId = planView.plan.id;
-        if (typeof selectedPlanId !== "string") return refusal(id, "worktree.l1.plan-not-found", `the selected plan row in workflow "${workflow}" has no string id`, { workflowId: workflow, authorityGraph: harness }, `Correct the plan row named in the details, then rerun mstar ${verbUsage} --plan <plan-id> --workflow <id>.`);
+        if (typeof selectedPlanId !== "string") return refusal(id, "worktree.l1.plan-not-found", `the selected plan row in workflow "${workflow}" has no string id`, { workflowId: workflow, authorityGraph: harness }, `Correct the plan row named in the details, then rerun your original scoped call (same mode, plan and any --main-branch override) with mstar ${verbUsage}.`);
         const main = await awaitSpawn(context, ["git", "worktree", "list", "--porcelain"]);
-        if (!main.ok) return refusal(id, "worktree.probe.unavailable", main.stderr || "main worktree probe failed", undefined, `Rerun mstar ${verbUsage} --workflow <id> --plan <plan-id> after the main worktree and branch probes succeed.`);
+        if (!main.ok) return refusal(id, "worktree.probe.unavailable", main.stderr || "main worktree probe failed", undefined, `Rerun your original scoped call (same mode, plan and any --main-branch override) after the main worktree and branch probes succeed, with mstar ${verbUsage}.`);
         const primary = main.stdout.split(/\r?\n/).find((line) => line.startsWith("worktree "))?.slice("worktree ".length);
-        if (!primary) return refusal(id, "worktree.probe.unavailable", "main worktree probe returned no worktree", undefined, `Rerun mstar ${verbUsage} --workflow <id> --plan <plan-id> after the main worktree and branch probes succeed.`);
+        if (!primary) return refusal(id, "worktree.probe.unavailable", "main worktree probe returned no worktree", undefined, `Rerun your original scoped call (same mode, plan and any --main-branch override) after the main worktree and branch probes succeed, with mstar ${verbUsage}.`);
         const mainBranch = await awaitSpawn(context, ["git", "branch", "--show-current"], primary);
-        if (!mainBranch.ok) return refusal(id, "worktree.probe.unavailable", mainBranch.stderr || "branch probe failed", undefined, `Rerun mstar ${verbUsage} --workflow <id> --plan <plan-id> after the main worktree and branch probes succeed.`);
+        if (!mainBranch.ok) return refusal(id, "worktree.probe.unavailable", mainBranch.stderr || "branch probe failed", undefined, `Rerun your original scoped call (same mode, plan and any --main-branch override) after the main worktree and branch probes succeed, with mstar ${verbUsage}.`);
         const branch = registered.state.branch ?? {};
         const lifecycleBranches = activeGraphLifecycleBranches(graph);
         const metadata = isPlainRecord(planView.plan.metadata) ? planView.plan.metadata : {};
@@ -1210,7 +1210,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           gate.ok = gate.violations.length === 0;
         }
         const gateResult = { ...gateData(invokedWorktreeGate(id, gate)), lease };
-        return gate.ok ? ok(id, gateResult) : refusal(id, gate.violations[0]?.code ?? "worktree.l1.invalid", gate.violations[0]?.message ?? "L1 worktree check failed", gateResult, `Correct each violation listed in the details as its fix directs, then rerun mstar ${verbUsage} --plan <plan-id> --workflow <id> --main-branch <branch>.`);
+        return gate.ok ? ok(id, gateResult) : refusal(id, gate.violations[0]?.code ?? "worktree.l1.invalid", gate.violations[0]?.message ?? "L1 worktree check failed", gateResult, `Correct each violation listed in the details as its fix directs, then rerun your original scoped call (same mode, plan and any --main-branch override) with mstar ${verbUsage}.`);
       }
       case "worktree.qc-alignment": {
         const files = input.files ?? [];
