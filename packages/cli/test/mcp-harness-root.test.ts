@@ -1072,6 +1072,36 @@ async function launchDirectoryCheckout(): Promise<{ launch: string; workspace: s
 }
 
 /**
+ * see packages/commands/src/families/process.ts (setupReviewWorktree) — a
+ * workspace with an origin, a base branch and a pushed feature branch, so a
+ * branch preparation can run from a process directory outside it.
+ */
+async function branchWorkspace(): Promise<{ launch: string; workspace: string }> {
+  const root = mkdtempSync(path.join(os.tmpdir(), "mcp-review-branch-"));
+  roots.push(root);
+  const remote = path.join(root, "remote.git");
+  const workspace = path.join(root, "workspace");
+  const git = (cwd: string, args: string[]): void => {
+    execFileSync("git", args, { cwd, stdio: ["ignore", "ignore", "ignore"] });
+  };
+  mkdirSync(workspace, { recursive: true });
+  git(root, ["init", "--bare", "-q", remote]);
+  git(workspace, ["init", "-q", "-b", "main"]);
+  writeFileSync(path.join(workspace, "base.txt"), "base\n", "utf8");
+  git(workspace, ["add", "-A"]);
+  git(workspace, ["-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture", "commit", "--quiet", "-m", "base"]);
+  git(workspace, ["remote", "add", "origin", remote]);
+  git(workspace, ["push", "-q", "-u", "origin", "main"]);
+  git(workspace, ["checkout", "-q", "-b", "feature/topic"]);
+  writeFileSync(path.join(workspace, "topic.txt"), "topic\n", "utf8");
+  git(workspace, ["add", "-A"]);
+  git(workspace, ["-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture", "commit", "--quiet", "-m", "topic"]);
+  git(workspace, ["push", "-q", "origin", "HEAD:refs/heads/feature/topic"]);
+  git(workspace, ["checkout", "-q", "main"]);
+  return { launch: root, workspace };
+}
+
+/**
  * A workspace that declares itself: its own `package.json` stops the project
  * root walk-up AT the workspace, so a project-scoped command that reads this
  * process's directory instead answers about a different checkout.
@@ -1182,6 +1212,26 @@ describe("MCP control-root admission class", () => {
     const reportPath = rawEnvelope(await callRawTool(resolver, "review.report-path", { target: "pr:1", reviewsDir }));
     expect(reportPath).toMatchObject({ status: "ok", command: "review.report-path" });
     expect(String((reportPath as { data?: { path?: string } }).data?.path)).toContain(reviewsDir);
+  });
+
+  test("a relative prepare destination is anchored to the declared workspace, not the launch directory", async () => {
+    // see packages/commands/src/families/process.ts (setupReviewWorktree) — the
+    // server process runs outside the workspace; only the admitted cwd may anchor
+    // a relative --path, and its sidecars must land there too.
+    const fixture = await branchWorkspace();
+    const previousCwd = process.cwd();
+    process.chdir(fixture.launch);
+    try {
+      const prepared = rawEnvelope(await callRawTool(createContextResolver({ workspace: fixture.workspace }), "review.prepare", {
+        branch: "feature/topic", targetPath: "review-topic",
+      }));
+      expect(prepared).toMatchObject({ status: "ok", command: "review.prepare" });
+      expect(String((prepared as { data?: { worktreePath?: string } }).data?.worktreePath)).toBe(path.join(fixture.workspace, "review-topic"));
+      expect(existsSync(path.join(fixture.workspace, "review-topic"))).toBe(true);
+      expect(existsSync(path.join(fixture.launch, "review-topic"))).toBe(false);
+    } finally {
+      process.chdir(previousCwd);
+    }
   });
 
   test("a root-free command that reads a path from the invocation directory refuses on an unpinned connection", async () => {

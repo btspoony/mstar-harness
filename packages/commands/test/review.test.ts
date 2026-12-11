@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { z } from "zod";
 import os from "node:os";
 import path from "node:path";
@@ -382,6 +382,82 @@ describe("review command family", () => {
     expect(posted).toHaveLength(1);
   });
 
+  test("an unrelated range is refused instead of advertising a failing size", async () => {
+    const { repo, ctx } = setupRepo();
+    const reviewsDir = path.join(repo, ".review-runs");
+    // see packages/commands/src/families/review.impl.ts (rangeUsable) — an orphan
+    // branch shares no ancestor with main: both ends resolve, but a three-dot
+    // comparison has no basis.
+    git(["checkout", "-q", "--orphan", "docs-only"], repo);
+    writeFileSync(path.join(repo, "docs.md"), "docs\n");
+    git(["add", "-A"], repo);
+    git(["commit", "-q", "-m", "docs"], repo);
+    git(["checkout", "-q", "main"], repo);
+    const diffFile = path.join(repo, "changes.diff");
+    writeFileSync(diffFile, "diff --git a/x b/x\n");
+    const result = await definition("review.run").execute({ target: "diff:main..docs-only", reviewsDir, diffFile }, ctx);
+    expect(result).toMatchObject({ status: "refused", code: "review.run.unusable-range", exitCode: 1 });
+    expect(existsSync(reviewsDir)).toBe(false);
+  });
+
+  test("a legacy symbolic range is pinned to its saved snapshot", async () => {
+    const { repo, ctx } = setupRepo();
+    const reviewsDir = path.join(repo, ".review-runs");
+    const diffFile = path.join(repo, "changes.diff");
+    writeFileSync(diffFile, git(["diff", "main...feature/topic"], repo));
+    const created = await definition("review.run").execute({ target: "diff:main..feature/topic", reviewsDir, diffFile }, ctx);
+    expect(created.status, JSON.stringify(created)).toBe("ok");
+    const recordPath = runRecordPath(reviewsDir);
+    const headSha = git(["rev-parse", "feature/topic"], repo).trim();
+    const baseSha = git(["rev-parse", "main"], repo).trim();
+    // see packages/commands/src/families/review.impl.ts (pinRange) — a v1 record
+    // written before ranges were pinned names symbolic refs.
+    const legacy = JSON.parse(readFileSync(recordPath, "utf8")) as Record<string, unknown>;
+    writeFileSync(recordPath, JSON.stringify({ ...legacy, base: "main", head: "feature/topic" }));
+    const reread = await definition("review.run").execute({ target: "diff:main..feature/topic", reviewsDir }, ctx);
+    expect(reread.status, JSON.stringify(reread)).toBe("ok");
+    // see packages/commands/src/families/review.impl.ts (pinRange) — pinned once: the
+    // record and the continuation now name commits, so a later move of either ref
+    // cannot change what the run classifies.
+    expect(JSON.parse(readFileSync(recordPath, "utf8"))).toMatchObject({ base: baseSha, head: headSha });
+    expect(reread.next?.[0]).toEqual(expect.arrayContaining(["--base", baseSha, "--head", headSha]));
+  });
+
+  test("a record that contradicts its own run is refused with complete repair invocations", async () => {
+    const { ctx } = setupRepo();
+    const reviewsDir = path.join(ctx.cwd, ".review-runs");
+    const created = await definition("review.run").execute({ target: "branch:feature/topic", reviewsDir }, ctx);
+    expect(created.status, JSON.stringify(created)).toBe("ok");
+    const recordPath = runRecordPath(reviewsDir);
+    const record = JSON.parse(readFileSync(recordPath, "utf8")) as Record<string, unknown>;
+    // see packages/commands/src/families/review.impl.ts (readRecord) — a branch run
+    // that records no prepared worktree: field presence passes, but the recovery
+    // would have told the operator to rerun with a diff field admission rejects.
+    writeFileSync(recordPath, JSON.stringify({ ...record, prepared: null, diffFile: null }));
+    const refused = await definition("review.run").execute({ target: "branch:feature/topic", reviewsDir }, ctx);
+    expect(refused).toMatchObject({ status: "refused", code: "review.run.record-invalid", exitCode: 1 });
+    const recovery = String(refused.details?.recovery);
+    expect(recovery).toContain("--reviews-dir <recorded-reviews-dir>");
+    expect(recovery).toContain("For a pr or branch target");
+    expect(recovery).toContain("For a diff target");
+  });
+
+  test("an existing but unwritable run directory refuses before preparing", async () => {
+    const { ctx } = setupRepo();
+    const reviewsDir = path.join(ctx.cwd, ".review-runs");
+    const runDir = path.join(reviewsDir, "2026-01-05-branch-feature-topic");
+    mkdirSync(runDir, { recursive: true });
+    chmodSync(runDir, 0o555);
+    const adds = countSpawns(ctx, (argv) => argv[0] === "git" && argv[1] === "worktree" && argv[2] === "add");
+    try {
+      const result = await definition("review.run").execute({ target: "branch:feature/topic", reviewsDir, date: "2026-01-05" }, ctx);
+      expect(result).toMatchObject({ status: "refused", code: "review.run.storage-unusable", exitCode: 1 });
+      expect(adds.count()).toBe(0);
+    } finally {
+      chmodSync(runDir, 0o755);
+    }
+  });
+
   test("a field of an inactive mode is refused before any preparation or record", async () => {
     const { repo, ctx } = setupRepo();
     const reviewsDir = path.join(ctx.cwd, ".review-runs");
@@ -516,6 +592,80 @@ describe("review command family", () => {
     const refused = await definition("pr.review.post").execute({ pr: "42", bodyFile, provider: "review-family-refusal" }, ctx);
     expect(refused).toMatchObject({ command: "pr.review.post", status: "refused", code: "pr.review.post.unauthorized" });
     expect(String(refused.details?.recovery)).toContain("mstar pr review post");
+  });
+
+  test("a replay from another directory is reconciled with the forge", async () => {
+    const { repo } = setupRepo();
+    mkdirSync(path.join(repo, ".mstar"), { recursive: true });
+    const sub = path.join(repo, "sub");
+    mkdirSync(sub, { recursive: true });
+    const bodyFile = path.join(repo, "body.md");
+    writeFileSync(bodyFile, "Review summary");
+    let posted = 0;
+    let scans = 0;
+    const publisher: ReviewPublisher = {
+      async resolve() { return { ok: true, value: { url: "https://forge.example/acme/proj/pull/42", head: "abcdef0123456", base: "1234567" } }; },
+      async diff() { throw new Error("fixture has no diff"); },
+      async postReview() { posted += 1; return { ok: true, value: { reviewUrl: "https://forge.example/acme/proj/pull/42#review-1" } }; },
+      async findReview() {
+        scans += 1;
+        return { ok: true, value: posted === 0 ? undefined : { reviewUrl: "https://forge.example/acme/proj/pull/42#review-1" } };
+      },
+    };
+    registerReviewPublisher("review-family-crossdir", publisher);
+    // see packages/commands/src/families/pr-review.impl.ts (publicationReceipt) — the
+    // receipt lives in the shared harness root, so a subdirectory run finds it; when
+    // it does not, the forge answers before anything is sent again.
+    const first = await definition("pr.review.post").execute({ pr: "42", bodyFile, provider: "review-family-crossdir" }, context(repo));
+    expect(first).toMatchObject({ command: "pr.review.post", status: "ok" });
+    expect(posted).toBe(1);
+    const second = await definition("pr.review.post").execute({ pr: "42", bodyFile, provider: "review-family-crossdir" }, context(sub));
+    expect(second).toMatchObject({ command: "pr.review.post", status: "ok" });
+    expect(second.status === "ok" ? second.data : {}).toMatchObject({ posted: false, replay: true });
+    expect(posted).toBe(1);
+  });
+
+  test("an unreconcilable pending publication names both supported answers", async () => {
+    const ctx = context();
+    const bodyFile = path.join(ctx.cwd, "body.md");
+    writeFileSync(bodyFile, "Review summary pending");
+    let posted = 0;
+    const publisher: ReviewPublisher = {
+      async resolve() { return { ok: true, value: { url: "https://forge.example/acme/proj/pull/42", head: "abcdef0123456", base: "1234567" } }; },
+      async diff() { throw new Error("fixture has no diff"); },
+      async postReview() {
+        posted += 1;
+        return posted === 1
+          ? { ok: false, failure: { cause: "unknown-outcome", detail: "connection reset", commitId: "abcdef0123456" } }
+          : { ok: true, value: { reviewUrl: "https://forge.example/acme/proj/pull/42#review-1" } };
+      },
+    };
+    registerReviewPublisher("review-family-pending", publisher);
+    const unknown = await definition("pr.review.post").execute({ pr: "42", bodyFile, provider: "review-family-pending" }, ctx);
+    expect(unknown).toMatchObject({ status: "error", code: "pr.review.post.unknown-outcome" });
+
+    // see packages/commands/src/families/pr-review.impl.ts (resolvePublicationState) —
+    // the publisher cannot list reviews, so the refusal names the only two supported
+    // answers and keeps the selected inputs.
+    const refused = await definition("pr.review.post").execute({ pr: "42", bodyFile, provider: "review-family-pending" }, ctx);
+    expect(refused).toMatchObject({ command: "pr.review.post", status: "refused", code: "pr.review.post.replay-unverified" });
+    const recovery = String(refused.details?.recovery);
+    expect(recovery).toContain("--replay present");
+    expect(recovery).toContain("--replay absent");
+    expect(refused.details?.provider).toBe("review-family-pending");
+    expect(posted).toBe(1);
+
+    const present = await definition("pr.review.post").execute({ pr: "42", bodyFile, provider: "review-family-pending", replay: "present" }, ctx);
+    expect(present).toMatchObject({ command: "pr.review.post", status: "ok" });
+    expect(present.status === "ok" ? present.data : {}).toMatchObject({ posted: false, replay: true });
+    expect(posted).toBe(1);
+  });
+
+  test("a relative preparation destination resolves from the invocation directory", async () => {
+    const { repo, ctx } = setupRepo();
+    const prepared = await definition("review.prepare").execute({ branch: "feature/topic", targetPath: "review-relative" }, ctx);
+    expect(prepared.status, JSON.stringify(prepared)).toBe("ok");
+    expect(String(dataOf(prepared).worktreePath)).toBe(path.join(repo, "review-relative"));
   });
 
   test("pr merge-gate stays a read-only check and review entries declare no publication effect", () => {

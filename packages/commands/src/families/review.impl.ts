@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { z } from "zod";
@@ -51,8 +51,8 @@ type RunRecord = Readonly<{
   createdAt: string;
   diffFile: string | null;
   prepared: PreparedMaterials | null;
-  base: string | null;
-  head: string | null;
+  base: string;
+  head: string;
 }>;
 
 type RunTarget =
@@ -139,7 +139,7 @@ function writeRecord(recordPath: string, record: RunRecord): void {
  * the same target alone would read the same file again.
  */
 class RecordRefusal extends Error {
-  constructor(readonly code: string, message: string, readonly record: string) { super(message); }
+  constructor(readonly code: string, message: string, readonly record: string, readonly details: Record<string, unknown> = {}) { super(message); }
 }
 
 function readRecord(recordPath: string): RunRecord {
@@ -166,7 +166,28 @@ function readRecord(recordPath: string): RunRecord {
   // record written before they were stored still names the same run.
   const date = typeof record.date === "string" ? record.date : /^(\d{4}-\d{2}-\d{2})-/.exec(path.basename(record.runDir))?.[1];
   if (date === undefined || !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new RecordRefusal("review.run.record-invalid", `the review run record ${recordPath} names no usable review date`, recordPath);
-  return { ...record, reviewsDir: typeof record.reviewsDir === "string" ? record.reviewsDir : path.dirname(record.runDir), date };
+  const resolved: RunRecord = { ...record, reviewsDir: typeof record.reviewsDir === "string" ? record.reviewsDir : path.dirname(record.runDir), date };
+  // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — the
+  // reader trusts only coordinates that select THIS run: the record's directory, its
+  // parent root and the date its own name carries.
+  const invalid = (reason: string): never => {
+    throw new RecordRefusal("review.run.record-invalid", `the review run record ${recordPath} ${reason}`, recordPath,
+      { target: typeof record.target === "string" ? record.target : undefined, reviewsDir: resolved.reviewsDir, date });
+  };
+  if (path.dirname(record.runDir) !== resolved.reviewsDir) invalid("names a run root that does not contain it");
+  if (path.dirname(path.resolve(recordPath)) !== path.resolve(record.runDir)) invalid("does not sit in the run directory it names");
+  if (!path.basename(record.runDir).startsWith(`${date}-`)) invalid("names a run directory outside its recorded date");
+  let mode: RunTarget;
+  try { mode = parseRunTarget(record.target, RUN); } catch { return invalid("names no usable review target"); }
+  if (typeof record.base !== "string" || record.base === "" || typeof record.head !== "string" || record.head === "") invalid("names no comparison range");
+  if (mode.kind === "diff") {
+    if (record.prepared !== null) invalid("records prepared material for a diff target");
+    if (typeof record.diffFile !== "string") invalid("records no diff file for a diff target");
+  } else {
+    if (record.prepared === null || typeof record.prepared !== "object" || typeof (record.prepared as PreparedMaterials).worktreePath !== "string") invalid("records no prepared worktree for a pr or branch target");
+    if (record.diffFile !== null) invalid("records a diff file for a pr or branch target");
+  }
+  return resolved;
 }
 
 function handle(record: RunRecord, recordPath: string): Record<string, unknown> {
@@ -240,9 +261,87 @@ function ensureRunStorage(reviewsDir: string, runDir: string): void {
     mkdirSync(reviewsDir, { recursive: true });
     mkdirSync(runDir, { recursive: true });
     if (!statSync(reviewsDir).isDirectory() || !statSync(runDir).isDirectory()) throw new Error(`${reviewsDir} is not a directory`);
+    // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md —
+    // an existing directory is not a writable one: reserve a record-sized write in
+    // the run directory BEFORE any material exists, so a read-only archive fails here.
+    const probe = path.join(runDir, `.record-probe-${process.pid}-${randomUUID()}`);
+    writeFileSync(probe, "{}", { flag: "wx" });
+    rmSync(probe, { force: true });
   } catch (error) {
     throw new StorageRefusal(error instanceof Error ? error.message : String(error), reviewsDir, runDir);
   }
+}
+
+const COMMIT_SHA = /^[0-9a-f]{7,64}$/i;
+
+/** see skills/mstar-audit/references/pr-review.md — both sides must compare: an unrelated pair has no three-dot diff. */
+async function rangeUsable(context: InvocationContext, cwd: string, base: string, head: string): Promise<boolean> {
+  const result = await context.effects.spawn({
+    argv: ["git", "merge-base", base, head], cwd,
+    env: Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)),
+    signal: context.signal,
+  });
+  return result.exitCode === 0 && result.signal === null && result.stdout.trim() !== "";
+}
+
+/**
+ * see packages/commands/src/families/process.ts (setupReviewWorktree) — a record
+ * written before ranges were pinned names symbolic refs. The saved material is the
+ * authority: the prepared worktree's own HEAD and the merge base its diff snapshot
+ * used, or the resolved endpoints of a caller-supplied changeset.
+ */
+async function pinRange(context: InvocationContext, record: RunRecord): Promise<RunRecord> {
+  if (COMMIT_SHA.test(record.base) && COMMIT_SHA.test(record.head)) return record;
+  const fail = (reason: string): never => {
+    throw new RecordRefusal("review.run.record-invalid", `the review run record names a comparison that cannot be pinned: ${reason}`, path.join(record.runDir, "run.json"),
+      { target: record.target, reviewsDir: record.reviewsDir, date: record.date });
+  };
+  if (record.prepared !== null) {
+    const inWorktree: InvocationContext = { ...context, cwd: record.prepared.worktreePath };
+    const head = await gitHeadSha(inWorktree, "HEAD");
+    const base = record.prepared.mergeBase !== null && COMMIT_SHA.test(record.prepared.mergeBase)
+      ? record.prepared.mergeBase
+      : record.prepared.base === null ? undefined : await gitHeadSha(inWorktree, record.prepared.base);
+    if (head === undefined || base === undefined) fail(`${record.base}...${record.head} no longer resolves in its prepared worktree`);
+    return { ...record, base: base!, head: head! };
+  }
+  const base = await gitHeadSha(context, record.base);
+  const head = await gitHeadSha(context, record.head);
+  if (base === undefined || head === undefined) fail(`${record.base}...${record.head} no longer resolves in this checkout`);
+  return { ...record, base: base!, head: head! };
+}
+
+/**
+ * see packages/commands/src/families/process.ts (setupReviewWorktree) — a record
+ * this invocation could not publish leaves the material it just created unowned.
+ * Removing that material is the only honest outcome; a failure here is reported as
+ * part of the refusal rather than hidden.
+ */
+async function unwindPrepared(context: InvocationContext, prepared: PreparedMaterials): Promise<void> {
+  await context.effects.spawn({
+    argv: ["git", "worktree", "remove", "--force", prepared.worktreePath],
+    cwd: context.cwd,
+    env: Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)),
+    signal: context.signal,
+  }).catch(() => undefined);
+  for (const file of [prepared.diffFile, path.join(path.dirname(prepared.worktreePath), `.${path.basename(prepared.worktreePath)}.prreview.json`)]) {
+    if (file === null) continue;
+    try { rmSync(file, { force: true }); } catch {  }
+  }
+}
+
+/**
+ * see packages/commands/src/families/process.ts (setupReviewWorktree) — a record
+ * that cannot be published names the material it could not adopt, and the caller
+ * keeps a rerunnable root instead of an orphaned worktree.
+ */
+function recordWriteRefusal(command: ReviewCommand, recordPath: string, record: RunRecord, error: unknown): CommandEnvelope<never> {
+  return refusalEnvelope({
+    command: command.id, status: "refused", code: "review.run.record-unwritable", exitCode: 1,
+    message: `the review run record ${recordPath} could not be written: ${error instanceof Error ? error.message : String(error)}`,
+    details: { runDir: record.runDir, record: recordPath, reviewsDir: record.reviewsDir, date: record.date },
+    recovery: "Correct the review root's write permission, then rerun mstar review run --target <recorded-target> with the same --reviews-dir and --date.",
+  });
 }
 
 function composed(envelope: CommandEnvelope, command: ReviewCommand): CommandEnvelope {
@@ -324,34 +423,65 @@ async function executeRun(raw: unknown, context: InvocationContext, command: Rev
       });
     }
     if (existing !== undefined) {
+      // see skills/mstar-audit/references/pr-review.md — a record that stores
+      // symbolic refs is pinned to its saved snapshot once; the continuation then
+      // classifies the same comparison on every later run.
+      const pinned = await pinRange(context, existing);
+      if (pinned.base !== existing.base || pinned.head !== existing.head) writeRecord(recordPath, pinned);
       // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — consume: the record owns the handle, so a rerun prepares nothing.
-      if (existing.prepared !== null) {
-        const missingWorktree = !existsSync(existing.prepared.worktreePath);
-        const missingDiff = existing.prepared.diffFile !== null && !existsSync(existing.prepared.diffFile);
-        if (!missingWorktree && !missingDiff) return ok(command, existing, recordPath);
+      if (pinned.prepared !== null) {
+        const missingWorktree = !existsSync(pinned.prepared.worktreePath);
+        const missingDiff = pinned.prepared.diffFile !== null && !existsSync(pinned.prepared.diffFile);
+        if (!missingWorktree && !missingDiff) {
+          const usable = await rangeUsable(context, pinned.prepared.worktreePath, pinned.base, pinned.head);
+          if (!usable) {
+            return refusalEnvelope({
+              command: command.id, status: "refused", code: "review.run.unusable-range", exitCode: 1,
+              message: `the recorded range ${pinned.base}...${pinned.head} has no comparison basis`,
+              details: { runDir: pinned.runDir, record: recordPath, base: pinned.base, head: pinned.head },
+              recovery: "Choose a review whose two ends share history: mstar review run --target <recorded-target> --date <recorded-date>.",
+            });
+          }
+          return ok(command, pinned, recordPath);
+        }
         // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — recreate missing materials exactly once.
         if (target.kind === "diff") throw new UsageRefusal(command, "a diff target prepares no materials; pass --diff-file");
         ensureRunStorage(reviewsDir, runDir);
         // see packages/commands/src/families/process.ts (setupReviewWorktree) — a fresh path keeps the recovery non-destructive, since preparation never overwrites an existing checkout.
-        const prepared = await prepareOnce(target, context, command, `${existing.prepared.worktreePath}.recovered-${randomUUID().slice(0, 8)}`);
+        const prepared = await prepareOnce(target, context, command, `${pinned.prepared.worktreePath}.recovered-${randomUUID().slice(0, 8)}`);
         const range = await preparedRange(context, prepared);
-        if (range === undefined) throw new UsageRefusal(command, "the recreated review worktree does not resolve both sides of its comparison range");
-        const refreshed: RunRecord = { ...existing, prepared, ...range };
-        writeRecord(recordPath, refreshed);
+        if (range === undefined) {
+          await unwindPrepared(context, prepared);
+          throw new UsageRefusal(command, "the recreated review worktree does not resolve both sides of its comparison range");
+        }
+        const refreshed: RunRecord = { ...pinned, prepared, ...range };
+        if (!(await rangeUsable(context, prepared.worktreePath, refreshed.base, refreshed.head))) {
+          await unwindPrepared(context, prepared);
+          return refusalEnvelope({
+            command: command.id, status: "refused", code: "review.run.unusable-range", exitCode: 1,
+            message: `the recreated range ${refreshed.base}...${refreshed.head} has no comparison basis`,
+            details: { runDir: refreshed.runDir, record: recordPath, base: refreshed.base, head: refreshed.head },
+            recovery: "Choose a review whose two ends share history: mstar review run --target <recorded-target> --date <recorded-date>.",
+          });
+        }
+        try { writeRecord(recordPath, refreshed); } catch (error) {
+          await unwindPrepared(context, prepared);
+          return recordWriteRefusal(command, recordPath, refreshed, error);
+        }
         return ok(command, refreshed, recordPath);
       }
-      if (existing.diffFile !== null && existsSync(existing.diffFile)) return ok(command, existing, recordPath);
+      if (pinned.diffFile !== null && existsSync(pinned.diffFile)) return ok(command, pinned, recordPath);
       const replacement = input.diffFile === undefined ? undefined : resolveCliPath(input.diffFile, context.cwd);
       if (replacement !== undefined && existsSync(replacement)) {
         ensureRunStorage(reviewsDir, runDir);
-        const refreshed: RunRecord = { ...existing, diffFile: replacement };
+        const refreshed: RunRecord = { ...pinned, diffFile: replacement };
         writeRecord(recordPath, refreshed);
         return ok(command, refreshed, recordPath);
       }
       return refusalEnvelope({
         command: command.id, status: "refused", code: "review.run.diff-file-missing", exitCode: 1,
         message: `the recorded diff file for ${existing.target} no longer exists`,
-        details: { runDir: existing.runDir, record: recordPath, reviewsDir: existing.reviewsDir, date: existing.date, diffFile: existing.diffFile },
+        details: { runDir: pinned.runDir, record: recordPath, reviewsDir: pinned.reviewsDir, date: pinned.date, diffFile: pinned.diffFile },
         recovery: "The prepared changeset must be supplied again: mstar review run --target <recorded-target> --reviews-dir <recorded-reviews-dir> --date <recorded-date> --diff-file <existing-diff-path>.",
       });
     }
@@ -370,6 +500,17 @@ async function executeRun(raw: unknown, context: InvocationContext, command: Rev
           recovery: "Write the prepared changeset, then rerun mstar review run --target <recorded-target> --diff-file <diff-path>.",
         });
       }
+    }
+    // see skills/mstar-audit/references/pr-review.md — a caller-supplied changeset is
+    // proven comparable before any run storage exists; prepared material is proven
+    // after its own preparation below.
+    if (target.kind === "diff" && !(await rangeUsable(context, context.cwd, baseSha!, headSha!))) {
+      return refusalEnvelope({
+        command: command.id, status: "refused", code: "review.run.unusable-range", exitCode: 1,
+        message: `the range ${baseSha}...${headSha} has no comparison basis`,
+        details: { target: input.target, base: baseSha, head: headSha },
+        recovery: "Choose a range whose two ends share history: mstar review run --target <recorded-target>.",
+      });
     }
     // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md — the destination is proven before anything is created beneath it.
     ensureRunStorage(reviewsDir, runDir);
@@ -392,7 +533,22 @@ async function executeRun(raw: unknown, context: InvocationContext, command: Rev
       prepared,
       ...facts,
     };
-    writeRecord(recordPath, record);
+    // see skills/mstar-audit/references/pr-review.md — the advertised continuation
+    // must classify THIS comparison: two unrelated commits have no three-dot basis.
+    const comparisonCwd = prepared === null ? context.cwd : prepared.worktreePath;
+    if (!(await rangeUsable(context, comparisonCwd, record.base!, record.head!))) {
+      if (prepared !== null) await unwindPrepared(context, prepared);
+      return refusalEnvelope({
+        command: command.id, status: "refused", code: "review.run.unusable-range", exitCode: 1,
+        message: `the range ${record.base}...${record.head} has no comparison basis`,
+        details: { target: input.target, base: record.base, head: record.head },
+        recovery: "Choose a range whose two ends share history: mstar review run --target <recorded-target>.",
+      });
+    }
+    try { writeRecord(recordPath, record); } catch (error) {
+      if (prepared !== null) await unwindPrepared(context, prepared);
+      return recordWriteRefusal(command, recordPath, record, error);
+    }
     return ok(command, record, recordPath);
   } catch (error) {
     if (error instanceof UsageRefusal) return usage(command, error.message);
@@ -400,8 +556,8 @@ async function executeRun(raw: unknown, context: InvocationContext, command: Rev
       return refusalEnvelope({
         command: command.id, status: "refused", code: error.code, exitCode: 1,
         message: error.message,
-        details: { record: error.record },
-        recovery: "Inspect or remove the record file named in the message, then rerun mstar review run --target <recorded-target> --reviews-dir <recorded-reviews-dir> --date <recorded-date>; a diff target also needs --diff-file <existing-diff-path>.",
+        details: { record: error.record, ...error.details },
+        recovery: "Inspect or remove the record file named in the message, then rerun the recorded run. For a pr or branch target, run mstar review run --target <recorded-target> --reviews-dir <recorded-reviews-dir> --date <recorded-date>. For a diff target, run mstar review run --target <recorded-target> --reviews-dir <recorded-reviews-dir> --date <recorded-date> --diff-file <existing-diff-path>.",
       });
     }
     if (error instanceof StorageRefusal) {

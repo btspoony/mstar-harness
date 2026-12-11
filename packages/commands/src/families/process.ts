@@ -558,7 +558,10 @@ async function setupReviewWorktree(input: ReviewPrepareInput, invocation: Invoca
     fs.mkdirSync(defaultRoot, { recursive: true });
     for (let suffix = 2; fs.existsSync(destination) || occupiedWorktrees.has(path.resolve(destination)); suffix += 1) destination = `${preferred}-${suffix}`;
   }
-  const worktreePath = path.resolve(destination);
+  // see packages/cli/src/mcp/stdio.ts (createContextResolver) — `cwd` is the
+  // admitted workspace, which the MCP resolver sets from the declared root. A
+  // one-argument resolve would anchor a relative --path to the server process.
+  const worktreePath = path.resolve(invocation.cwd, destination);
   const origin = await gitProbe(invocation, ["remote", "get-url", "origin"], repoRoot);
   let fetched = true;
   let fetchError: string | undefined;
