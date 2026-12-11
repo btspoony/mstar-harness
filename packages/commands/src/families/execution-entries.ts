@@ -421,7 +421,6 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
       description: "Read one plan row's authoritative state, progress and open-findings verdict plus the lawful next steps. Read-only; an ambiguous plan id refuses instead of selecting the most recent workflow.",
       async execute(raw, context) {
         const id = "plan.status";
-        if (context.leafSeat === true) return leafRefusal(id, "plan status reads coordinator progress and prepared policy");
         const parsed = planStatusInput.safeParse(raw);
         if (!parsed.success) return usage(id, parsed.error.issues.map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`).join("; "));
         const input = parsed.data;

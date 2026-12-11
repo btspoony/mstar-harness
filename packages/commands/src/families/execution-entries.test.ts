@@ -723,7 +723,6 @@ describe("the independent-review regressions", () => {
     const leaf = { ...context(), leafSeat: true as const };
     const inputs: Record<string, Record<string, unknown>> = {
       "plan.run": { planFile: join(tmpdir(), "absent-plan.md") },
-      "plan.status": { plan: PLAN },
       "plan.done": { plan: PLAN, file: join(tmpdir(), "absent-evidence.json") },
       "workflow.resume": { workflow: PLAN, reason: "leaf" },
       "workflow.close": { workflow: PLAN, outcome: "failed", reason: "leaf" },
@@ -737,6 +736,8 @@ describe("the independent-review regressions", () => {
     await runPlan(world);
     const readable = await executeCommand("workflow.status", { workflow: PLAN, harness: world.harness }, { ...leaf, cwd: world.base });
     expect(readable.status).toBe("ok");
+    const planRead = await executeCommand("plan.status", { plan: PLAN, harness: world.harness }, { ...leaf, cwd: world.base });
+    expect(planRead).toMatchObject({ status: "ok" });
   });
 
   test("plan.prepare and plan.progress publish only their consumed fields", async () => {
