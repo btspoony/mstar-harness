@@ -1100,8 +1100,6 @@ export type RegisterIterationWorkflowOptions = {
   startedAt?: string;
   /** see skills/mstar-harness-core/SKILL.md - Optional execution policy recorded on the snapshot (accepted-but-opaque keys). */
   executionPolicy?: NonNullable<WorkflowSnapshot["execution_policy"]>;
-  /** see skills/mstar-iteration/SKILL.md - Explicit values for facts the compass omits; a declared fact is never replaced. */
-  compassOverrides?: Readonly<{ iteration_base_branch?: string; target_branch?: string; pr_merge_policy?: string }>;
 };
 
 
