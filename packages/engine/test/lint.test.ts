@@ -1858,6 +1858,185 @@ describe("planQualityBar Goal Contract", () => {
 });
 
 // ---------------------------------------------------------------------------
+// planQualityBar — criterion and task trace
+// see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md § 2
+// ---------------------------------------------------------------------------
+
+describe("planQualityBar criterion trace", () => {
+  const TRACE_HEADER = "| ID | Contract revision | Goal items | Evidence type | Prototype revision | Definition |\n|---|---|---|---|---|---|";
+
+  /** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A six-part contract enumerating the goal items the trace maps. */
+  function contract(behavior: string, signals: string): string {
+    return `## Goal Contract
+
+### Goal
+
+Trace the plan.
+
+### Target users
+
+Plan authors.
+
+### Expected behavior change
+
+${behavior}
+
+### Non-goals
+
+Nothing past the trace.
+
+### Success signals
+
+${signals}
+
+### Assumptions
+
+The frontmatter reader stays the admission seam.
+`;
+  }
+
+  const TWO_GOALS = contract("G1 changes the outcome and G2 carries the handoff.", "- G1: it works.\n- G2: it hands off.");
+  const ONE_GOAL = contract("G1 changes the outcome.", "- G1: it works.");
+
+  function tracePlan(body: string, declarations = GOAL_CONTRACT_DECLARATIONS): string {
+    return planFrontMatter("20991231-example-plan", body, { execution: "inline", goal_contract: "" })
+      .replace(/^goal_contract_.*$\n?/gm, "")
+      .replace("status: InProgress", `status: InProgress\n${declarations}`);
+  }
+
+  function table(rows: readonly string[]): string {
+    return `## Acceptance Criteria\n\n${TRACE_HEADER}\n${rows.join("\n")}\n`;
+  }
+
+  function task(number: number, satisfies: string | null): string {
+    return `### Task ${number}: Trace the gate\n\n**Effort:** XS\n\n${satisfies === null ? "" : `Satisfies: ${satisfies}\n`}\n`;
+  }
+
+  const VALID_ROWS = [
+    "| AC-1 | r1 | G1 | test | N/A | Parses the table. |",
+    "| AC-2 | r1 | G1 | trace | N/A | Refuses a gap. |",
+    "| AC-3 | r1 | G2 | screenshot/video | N/A | Shows the handoff. |",
+    "| AC-4 | r1 | G2 | manual checklist | N/A | Checks the trace. |",
+  ];
+
+  test("a six-column table with all four evidence types and traced tasks admits", () => {
+    const body = `${TWO_GOALS}\n${table(VALID_ROWS)}\n## Tasks\n\n${task(1, "AC-1, AC-2")}\n${task(2, "AC-3, AC-4")}`;
+    expect(planQualityBar(tracePlan(body)).violations).toEqual([]);
+  });
+
+  test("a fenced criterion table satisfies nothing", () => {
+    const body = `${TWO_GOALS}\n\`\`\`markdown\n${table(VALID_ROWS)}\`\`\`\n## Tasks\n\n${task(1, "AC-1")}`;
+    expect(planQualityBar(tracePlan(body)).violations.map((v) => v.code)).toEqual(["lint.plan.trace.table"]);
+  });
+
+  test("a commented criterion table satisfies nothing", () => {
+    const body = `${TWO_GOALS}\n<!--\n${table(VALID_ROWS)}-->\n`;
+    expect(planQualityBar(tracePlan(body)).violations.map((v) => v.code)).toEqual(["lint.plan.trace.table"]);
+  });
+
+  test("a fenced malformed example neither adds a criterion nor violates", () => {
+    const example = "\n```markdown\n| AC-9 | r9 | G9 | bogus | N/A | ignored |\n```\n";
+    expect(planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}${example}`)).violations).toEqual([]);
+  });
+
+  test("a commented malformed row neither adds a row nor violates", () => {
+    const rows = [...VALID_ROWS, "<!-- | AC-9 | r9 | G9 | bogus | N/A | ignored | -->"];
+    expect(planQualityBar(tracePlan(`${TWO_GOALS}\n${table(rows)}\n`)).violations).toEqual([]);
+  });
+
+  test("a commented Satisfies line does not trace the task", () => {
+    const taskBlock = `### Task 1: Trace the gate\n\n**Effort:** XS\n\n<!--\nSatisfies: AC-1\n-->\n`;
+    const body = `${TWO_GOALS}\n${table(VALID_ROWS)}\n## Tasks\n\n${taskBlock}`;
+    const result = planQualityBar(tracePlan(body));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.task"]);
+    expect(result.violations[0]!.message).toContain("Task 1");
+  });
+
+  test("a plan enumerating goal items without a criterion table refuses", () => {
+    const body = `${TWO_GOALS}\n## Tasks\n\n${task(1, "AC-1")}`;
+    const result = planQualityBar(tracePlan(body));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.table"]);
+    expect(result.violations[0]!.fix).toContain("## Acceptance Criteria");
+  });
+
+  test("a reordered or incomplete header refuses naming the six columns", () => {
+    const body = `${TWO_GOALS}\n## Acceptance Criteria\n\n| ID | Goal items | Contract revision | Evidence type | Prototype revision | Definition |\n|---|---|---|---|---|---|\n| AC-1 | G1 | r1 | test | N/A | Fine. |\n`;
+    const result = planQualityBar(tracePlan(body));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.table"]);
+    expect(result.violations[0]!.message).toContain("Contract revision");
+    expect(result.violations[0]!.message).toContain("Goal items");
+  });
+
+  test("a duplicate criterion id refuses naming it", () => {
+    const rows = VALID_ROWS.slice(0, 3).concat("| AC-1 | r1 | G2 | test | N/A | Repeated. |");
+    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.criterion"]);
+    expect(result.violations[0]!.message).toContain("AC-1");
+  });
+
+  test("a criterion repeating a different contract revision refuses naming it", () => {
+    const rows = VALID_ROWS.slice(1).concat("| AC-5 | r2 | G1 | test | N/A | Stale. |");
+    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.revision"]);
+    expect(result.violations[0]!.message).toContain("AC-5");
+    expect(result.violations[0]!.message).toContain("r2");
+  });
+
+  test("a criterion with no goal item refuses naming it", () => {
+    const rows = ["| AC-1 | r1 | G1 | test | N/A | Traced. |", "| AC-2 | r1 |  | test | N/A | Untraced. |"];
+    const result = planQualityBar(tracePlan(`${ONE_GOAL}\n${table(rows)}\n`));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.goal"]);
+    expect(result.violations[0]!.message).toContain("AC-2");
+  });
+
+  test("a criterion naming an unknown goal item refuses naming it and the goal", () => {
+    const rows = VALID_ROWS.concat("| AC-5 | r1 | G9 | test | N/A | Unknown. |");
+    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.goal"]);
+    expect(result.violations[0]!.message).toContain("AC-5");
+    expect(result.violations[0]!.message).toContain("G9");
+  });
+
+  test.each([
+    ["missing", "  ", "has no evidence type"],
+    ["invalid", "unit test", "invalid evidence type"],
+  ])("a criterion with a %s evidence type refuses naming it", (_label, evidence, detail) => {
+    const rows = VALID_ROWS.slice(1).concat(`| AC-5 | r1 | G1 | ${evidence} | N/A | Evidence. |`);
+    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.evidence"]);
+    expect(result.violations[0]!.message).toContain("AC-5");
+    expect(result.violations[0]!.message).toContain(detail);
+  });
+
+  test("an enumerated goal item without a criterion refuses naming it", () => {
+    const rows = ["| AC-1 | r1 | G1 | test | N/A | Cover G1 only. |"];
+    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(rows)}\n`));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.uncovered"]);
+    expect(result.violations[0]!.message).toContain("G2");
+  });
+
+  test("a task with no Satisfies line refuses naming the task", () => {
+    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n## Tasks\n\n${task(1, null)}`));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.task"]);
+    expect(result.violations[0]!.message).toContain("Task 1");
+    expect(result.violations[0]!.fix).toContain("Satisfies:");
+  });
+
+  test("a task naming an unknown criterion refuses naming the task and the id", () => {
+    const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n## Tasks\n\n${task(1, "AC-1, AC-9")}`));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.trace.satisfies"]);
+    expect(result.violations[0]!.message).toContain("Task 1");
+    expect(result.violations[0]!.message).toContain("AC-9");
+  });
+
+  test("a fenced Goal Contract example adds no trace violation beyond the contract refusal", () => {
+    const body = `\`\`\`markdown\n${TWO_GOALS}${table(VALID_ROWS)}\`\`\`\n`;
+    const result = planQualityBar(tracePlan(body));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.missing"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // parseFrontmatter — delegated to the shared document-frontmatter reader:
 // no continuation join, no bare unfenced body, BOM still stripped
 // ---------------------------------------------------------------------------

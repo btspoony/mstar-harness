@@ -1259,12 +1259,12 @@ function atxHeading(text: string): { level: number; name: string } | null {
   return name === "" ? null : { level: match[1]!.length, name };
 }
 
-/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - One `## Goal Contract` section carrying the six parts,
- * visible in source order: a fence delimiter counts only outside a comment and outside the opposing fence, a fence hides
- * its lines, and a comment delimiter inside a real fence is literal. One pass keeps the two states from bleeding into
- * each other, so neither a fenced example nor a hidden contract satisfies the check and neither hides a visible one.
- * `visible` keeps one entry per `body` line, so `body[index].line` still names the source line. */
-function goalContractSectionViolations(body: ReadonlyArray<{ line: number; text: string }>): ValidationResult[] {
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - One visible-text entry per body line, in source order:
+ * a fence delimiter counts only outside a comment and outside the opposing fence, a fence hides its lines, and a comment
+ * delimiter inside a real fence is literal. One pass keeps the two states from bleeding into each other, so neither a
+ * fenced example nor a hidden declaration satisfies a check and neither hides a visible one. Index alignment keeps
+ * `body[index].line` naming the source line. */
+function visibleBodyLines(body: ReadonlyArray<{ line: number; text: string }>): string[] {
   const visible: string[] = [];
   let inComment = false;
   let fence: { marker: string; length: number } | null = null;
@@ -1286,6 +1286,15 @@ function goalContractSectionViolations(body: ReadonlyArray<{ line: number; text:
     inComment = scanned.inComment;
     visible.push(text);
   }
+  return visible;
+}
+
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - One `## Goal Contract` section carrying the six parts,
+ * visible in source order; the scanner is shared with criterion trace so both read the same visible text. */
+function goalContractSectionViolations(
+  body: ReadonlyArray<{ line: number; text: string }>,
+  visible: readonly string[],
+): ValidationResult[] {
   const sectionStarts = visible.flatMap((text, index) => {
     const heading = atxHeading(text);
     return heading !== null && heading.level === 2 && heading.name === "Goal Contract" ? [index] : [];
@@ -1370,6 +1379,265 @@ function goalContractSectionViolations(body: ReadonlyArray<{ line: number; text:
           "lint.plan.goal-contract.part",
           `Goal Contract part "### ${part.name}" is empty \u2014 every part states its content`,
           `write the content of "### ${part.name}" under its heading`,
+        ),
+      );
+    }
+  }
+  return violations;
+}
+
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The six criterion columns, in order; the header is
+ * identified by name so a reworded or reordered column is a malformed table, never a silent column shift. */
+const TRACE_COLUMNS = ["ID", "Contract revision", "Goal items", "Evidence type", "Prototype revision", "Definition"] as const;
+const TRACE_COLUMN_LIST = TRACE_COLUMNS.join(", ");
+const TRACE_EVIDENCE_TYPES: Readonly<Record<string, true>> = {
+  test: true,
+  trace: true,
+  "screenshot/video": true,
+  "manual checklist": true,
+};
+const TRACE_EVIDENCE_LIST = "test, trace, screenshot/video, manual checklist";
+const TRACE_GOAL_PARTS: Readonly<Record<string, true>> = { "expected behavior change": true, "success signals": true };
+const TRACE_GOAL_ITEM_RE = /(?<![\w-])G(\d+)(?![\w-])/g;
+const TRACE_TASK_HEADING_RE = /^Task\s+\d+\b/;
+const TRACE_SATISFIES_RE = /^Satisfies:\s*(.*)$/;
+
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The goal items the contract enumerates in Expected
+ * behavior change and Success signals, numerically sorted for a deterministic report. `null` when no visible contract
+ * section exists: its own refusal owns the fix, and no goal universe means coverage cannot be judged. */
+function contractGoalItems(visible: readonly string[]): string[] | null {
+  const start = visible.findIndex((text) => {
+    const heading = atxHeading(text);
+    return heading !== null && heading.level === 2 && heading.name === "Goal Contract";
+  });
+  if (start < 0) return null;
+  const goals = new Set<string>();
+  let part = "";
+  for (const text of visible.slice(start + 1)) {
+    const heading = atxHeading(text);
+    if (heading !== null) {
+      if (heading.level <= 2) break;
+      if (heading.level === 3) part = heading.name.toLowerCase();
+      continue;
+    }
+    if (TRACE_GOAL_PARTS[part] !== true) continue;
+    for (const match of text.matchAll(TRACE_GOAL_ITEM_RE)) goals.add(`G${match[1]!}`);
+  }
+  return [...goals].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
+}
+
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - One task block's declared criteria, read from the
+ * visible `Satisfies:` line inside the block. A fenced or commented line is not a declaration. */
+type TraceTask = { name: string; satisfies: string[] | null };
+
+function traceTasks(visible: readonly string[]): TraceTask[] {
+  const tasks: TraceTask[] = [];
+  for (let index = 0; index < visible.length; index++) {
+    const heading = atxHeading(visible[index]!);
+    if (heading === null || heading.level !== 3 || !TRACE_TASK_HEADING_RE.test(heading.name)) continue;
+    let satisfies: string[] | null = null;
+    for (let inner = index + 1; inner < visible.length; inner++) {
+      const next = atxHeading(visible[inner]!);
+      if (next !== null && next.level <= 3) break;
+      const match = TRACE_SATISFIES_RE.exec(visible[inner]!);
+      if (match === null) continue;
+      satisfies = match[1]!
+        .split(",")
+        .map((id) => id.trim())
+        .filter((id) => id !== "");
+      break;
+    }
+    tasks.push({ name: heading.name, satisfies });
+  }
+  return tasks;
+}
+
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Criterion and task trace: every criterion row names
+ * the confirmed contract revision, at least one enumerated goal item and exactly one evidence type; every goal item is
+ * served by a criterion; every task names only declared criteria. Goal inference from prose is not performed, and a plan
+ * that declares no trace at all (no goal items, table or tasks) keeps the trace check inert. */
+function goalTraceViolations(
+  visible: readonly string[],
+  frontmatter: string,
+): ValidationResult[] {
+  const goals = contractGoalItems(visible);
+  if (goals === null) return [];
+  const table = compassTable(visible, "Acceptance Criteria");
+  const tasks = traceTasks(visible);
+  if (goals.length === 0 && table === null && tasks.length === 0) return [];
+  const violations: ValidationResult[] = [];
+  let declaredRevision = "";
+  try {
+    const doc = parseDocumentFrontmatter(frontmatter, "plan");
+    if (typeof doc.goal_contract_revision === "string" && doc.goal_contract_revision.trim() !== "") {
+      declaredRevision = doc.goal_contract_revision;
+    }
+  } catch {
+    // see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md - The schema refusal owns an unreadable fence.
+  }
+  const goalList = goals.join(", ");
+  const declaredIds = new Set<string>();
+  const covered = new Set<string>();
+  let headerValid = false;
+  if (table === null) {
+    violations.push(
+      violation(
+        "high",
+        "lint.plan.trace.table",
+        `missing the ## Acceptance Criteria table \u2014 criteria declare ${TRACE_COLUMN_LIST}`,
+        "add a ## Acceptance Criteria table with the six columns in order and one row per criterion",
+      ),
+    );
+  } else if (table.header.map(cellText).join("|") !== TRACE_COLUMNS.join("|")) {
+    violations.push(
+      violation(
+        "high",
+        "lint.plan.trace.table",
+        `## Acceptance Criteria must carry exactly these six columns in order: ${TRACE_COLUMN_LIST} \u2014 found: ${table.header.map(cellText).join(", ") || "no header row"}`,
+        `rewrite the header as | ${TRACE_COLUMNS.join(" | ")} |`,
+      ),
+    );
+  } else {
+    headerValid = true;
+    for (const [offset, cells] of table.rows.entries()) {
+      const row = offset + 2;
+      if (cells.length !== TRACE_COLUMNS.length) {
+        violations.push(
+          violation(
+            "high",
+            "lint.plan.trace.table",
+            `criterion row ${row} has ${cells.length} cells \u2014 every row carries the six columns in order: ${TRACE_COLUMN_LIST}`,
+            "rewrite the row with one value per column",
+          ),
+        );
+        continue;
+      }
+      const id = cellText(cells[0]!);
+      const label = id === "" ? `criterion row ${row}` : `criterion ${id}`;
+      if (id === "") {
+        violations.push(
+          violation("high", "lint.plan.trace.criterion", `criterion row ${row} has no ID`, "give the criterion a stable id in the ID column"),
+        );
+      } else if (declaredIds.has(id)) {
+        violations.push(
+          violation(
+            "high",
+            "lint.plan.trace.criterion",
+            `duplicate criterion id "${id}" \u2014 every criterion id is stable and unique`,
+            `merge the repeated "${id}" rows into one row or rename the second criterion`,
+          ),
+        );
+      } else {
+        declaredIds.add(id);
+      }
+      const revision = cellText(cells[1]!);
+      if (declaredRevision !== "" && revision !== declaredRevision) {
+        violations.push(
+          violation(
+            "high",
+            "lint.plan.trace.revision",
+            `${label} declares contract revision "${revision}" but the plan declares "${declaredRevision}"`,
+            `set the ${label} Contract revision cell to "${declaredRevision}"`,
+          ),
+        );
+      }
+      const goalIds = cellText(cells[2]!)
+        .split(",")
+        .map((goal) => goal.trim())
+        .filter((goal) => goal !== "");
+      if (goalIds.length === 0) {
+        violations.push(
+          violation(
+            "high",
+            "lint.plan.trace.goal",
+            `${label} names no goal item \u2014 every criterion serves at least one enumerated G<N>`,
+            `name the goal item the ${label} serves in its Goal items cell`,
+          ),
+        );
+      }
+      for (const goal of goalIds) {
+        if (!goals.includes(goal)) {
+          violations.push(
+            violation(
+              "high",
+              "lint.plan.trace.goal",
+              `${label} names unknown goal item "${goal}" \u2014 the Goal Contract enumerates ${goalList}`,
+              `use one of ${goalList}, or enumerate "${goal}" in the Goal Contract during Prepare`,
+            ),
+          );
+        } else {
+          covered.add(goal);
+        }
+      }
+      const evidence = cellText(cells[3]!);
+      if (evidence === "") {
+        violations.push(
+          violation(
+            "high",
+            "lint.plan.trace.evidence",
+            `${label} has no evidence type \u2014 name exactly one of ${TRACE_EVIDENCE_LIST}`,
+            `name one evidence type for ${label}: ${TRACE_EVIDENCE_LIST}`,
+          ),
+        );
+      } else if (TRACE_EVIDENCE_TYPES[evidence] !== true) {
+        violations.push(
+          violation(
+            "high",
+            "lint.plan.trace.evidence",
+            `${label} declares invalid evidence type "${evidence}" \u2014 the enum is exactly ${TRACE_EVIDENCE_LIST}`,
+            `replace "${evidence}" with one of ${TRACE_EVIDENCE_LIST}`,
+          ),
+        );
+      }
+    }
+  }
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Coverage is judged only from a parsed table: a
+  // missing or malformed header is one table violation, not one uncovered goal per row.
+  if (headerValid) {
+    for (const goal of goals) {
+      if (covered.has(goal)) continue;
+      violations.push(
+        violation(
+          "high",
+          "lint.plan.trace.uncovered",
+          `goal item ${goal} has no criterion \u2014 every enumerated goal item is served by at least one criterion row`,
+          `add a criterion row serving ${goal}, or remove ${goal} from the Goal Contract during Prepare`,
+        ),
+      );
+    }
+  }
+  for (const task of tasks) {
+    if (task.satisfies === null) {
+      violations.push(
+        violation(
+          "high",
+          "lint.plan.trace.task",
+          `task "${task.name}" has no Satisfies line \u2014 every task names the criteria it satisfies`,
+          `add "Satisfies: <criterion ids>" to task "${task.name}"`,
+        ),
+      );
+      continue;
+    }
+    if (task.satisfies.length === 0) {
+      violations.push(
+        violation(
+          "high",
+          "lint.plan.trace.task",
+          `task "${task.name}" names no criterion \u2014 every task names at least one criterion it satisfies`,
+          `name at least one declared criterion on the Satisfies line of task "${task.name}"`,
+        ),
+      );
+      continue;
+    }
+    if (!headerValid) continue;
+    for (const id of task.satisfies) {
+      if (declaredIds.has(id)) continue;
+      violations.push(
+        violation(
+          "high",
+          "lint.plan.trace.satisfies",
+          `task "${task.name}" names unknown criterion "${id}" \u2014 not declared in ## Acceptance Criteria`,
+          `declare "${id}" in ## Acceptance Criteria, or name a declared criterion on the task's Satisfies line`,
         ),
       );
     }
@@ -1503,7 +1771,14 @@ export function planQualityBar(planText: string): PlanQualityResult {
   // revision must be the owner-confirmed one, and the body must carry the six
   // parts. An unfenced document is not a plan yet, so the schema refusal stands alone.
   if (extraction.fenced) {
-    violations.push(...goalContractRevisionViolations(extraction.frontmatter), ...goalContractSectionViolations(bodySource));
+    // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Contract completeness and criterion trace read one
+    // visible-body scan, so a fenced example or hidden declaration can satisfy neither check.
+    const visible = visibleBodyLines(bodySource);
+    violations.push(
+      ...goalContractRevisionViolations(extraction.frontmatter),
+      ...goalContractSectionViolations(bodySource, visible),
+      ...goalTraceViolations(visible, extraction.frontmatter),
+    );
   }
   // see skills/mstar-coding-behavior/references/comments.md - Verification set: a Files entry on a mapped code surface must be paired
   // with the check that surface maps to, on a verification line. Only the
