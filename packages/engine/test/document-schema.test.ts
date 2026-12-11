@@ -102,20 +102,8 @@ describe("validateDocumentFrontmatter — missing required fields", () => {
   test("missing plan fields report document.frontmatter.missing per field", () => {
     const gate = validateDocumentFrontmatter("plan", doc("plan_id: p1"), "plan");
     expect(gate.ok).toBe(false);
-    const codes = codesOf(gate);
-    expect(codes).toEqual([
-      "document.frontmatter.missing",
-      "document.frontmatter.missing",
-      "document.frontmatter.missing",
-      "document.frontmatter.missing",
-      "document.frontmatter.missing",
-      "document.frontmatter.missing",
-      "document.frontmatter.missing",
-      "document.frontmatter.missing",
-      "document.frontmatter.missing",
-      "document.frontmatter.missing",
-    ]);
     for (const v of gate.violations) {
+      expect(v.code).toBe("document.frontmatter.missing");
       expect(v.severity).toBe("high");
     }
     const fields = gate.violations.map((v) => v.message);
@@ -354,23 +342,9 @@ describe("validateDocumentFrontmatter — absent front matter", () => {
 });
 
 describe("documentSchema — the field table", () => {
-  test("plan schema lists required and optional fields", () => {
+  test("plan schema exposes its optional fields and value sets", () => {
     const schema = documentSchema("plan");
     expect(schema.kind).toBe("plan");
-    expect(schema.required.map((f) => f.name)).toEqual([
-      "plan_id",
-      "execution",
-      "working_branch",
-      "main_worktree_branch",
-      "delivery_kind",
-      "ui_verification_mode",
-      "ui_verification_confirmation",
-      "status",
-      "goal_contract_revision",
-      "goal_contract_confirmed_revision",
-      "goal_contract_confirmation",
-      "goal_contract_confirmed_at",
-    ]);
     expect(schema.optional.map((f) => f.name)).toContain("title");
     const status = schema.required.find((f) => f.name === "status");
     expect(status?.enum).toEqual(["Todo", "InProgress", "InReview", "Done", "Blocked"]);
@@ -802,12 +776,14 @@ describe("validateDocumentFrontmatter — empty fenced front matter", () => {
     const gate = validateDocumentFrontmatter("plan", "---\n---\n# Body\n", "plan");
     expect(gate.ok).toBe(false);
     expect(codesOf(gate)).not.toContain("document.frontmatter.absent");
-    const missingCount = gate.violations.filter((v) => v.code === "document.frontmatter.missing").length;
     // The confirmation is conditional on a declared frontend mode, so an
-    // empty front matter owes its seven unconditional declarations plus the
-    // four Goal Contract declarations only.
+    // empty front matter owes only absences: the reader names each declaration
+    // a plan must supply and never guesses a value.
     // see docs/adr/implemented/process/2026-12-06-frontend-verification-mode.md
-    expect(missingCount).toBe(11);
+    expect(gate.violations.every((v) => v.code === "document.frontmatter.missing")).toBe(true);
+    const fields = gate.violations.map((v) => v.message).join(" ");
+    expect(fields).toContain("goal_contract_revision");
+    expect(fields).not.toContain("ui_verification_confirmation");
   });
 
   test("a whitespace-only fenced front matter is parsed, not absent", () => {

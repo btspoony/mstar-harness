@@ -1627,6 +1627,26 @@ describe("planQualityBar Goal Contract", () => {
     expect(result.violations[0]!.message).toContain('"### Goal" is empty');
   });
 
+  test.each([
+    ["a single-line HTML comment", "<!-- awaiting owner input -->"],
+    ["a multi-line HTML comment", "<!-- awaiting owner input\nand more context -->"],
+    ["a nested heading", "#### Details"],
+    ["nested headings only", "#### Details\n\n##### More details"],
+  ])("a Goal part carrying only %s refuses as empty", (_label, content) => {
+    const section = GOAL_CONTRACT_SECTION.replace("Keep the plan's confirmed intent binding at admission.", content);
+    const result = planQualityBar(contractPlan(section));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.part"]);
+    expect(result.violations[0]!.message).toContain('"### Goal" is empty');
+  });
+
+  test.each([
+    ["a nested heading followed by prose", "#### Why\n\nKeep the plan's confirmed intent binding at admission."],
+    ["an inline HTML comment followed by prose", "<!-- rationale --> Keep the plan's confirmed intent binding at admission."],
+  ])("a Goal part with %s admits", (_label, content) => {
+    const section = GOAL_CONTRACT_SECTION.replace("Keep the plan's confirmed intent binding at admission.", content);
+    expect(planQualityBar(contractPlan(section)).violations).toEqual([]);
+  });
+
   test("a fenced Goal Contract example satisfies nothing", () => {
     const section = `\`\`\`markdown\n${GOAL_CONTRACT_SECTION}\`\`\`\n`;
     expect(planQualityBar(contractPlan(section)).violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.missing"]);

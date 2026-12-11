@@ -1213,6 +1213,29 @@ function goalContractRevisionViolations(frontmatter: string): ValidationResult[]
   ];
 }
 
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A contract part is filled by visible Markdown only: an HTML comment
+ * (single- or multi-line) and a nested heading are structure, not content.
+ * Returns the line's visible text and whether a comment stays open. */
+function visibleMarkdown(line: string, inComment: boolean): { text: string; inComment: boolean } {
+  let text = "";
+  let rest = line;
+  let open = inComment;
+  for (;;) {
+    if (open) {
+      const end = rest.indexOf("-->");
+      if (end === -1) return { text, inComment: true };
+      rest = rest.slice(end + 3);
+      open = false;
+    } else {
+      const begin = rest.indexOf("<!--");
+      if (begin === -1) return { text: text + rest, inComment: false };
+      text += rest.slice(0, begin);
+      rest = rest.slice(begin + 4);
+      open = true;
+    }
+  }
+}
+
 /** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - One `## Goal Contract` section carrying the six parts. Unfenced lines
  * only, so a fenced example cannot satisfy the check, and the section ends at
  * the next level-1/2 heading. */
@@ -1230,8 +1253,11 @@ function goalContractSectionViolations(body: ReadonlyArray<{ line: number; text:
   }
   const parts = GOAL_CONTRACT_PARTS.map((name) => ({ name, present: false, filled: false }));
   let current: (typeof parts)[number] | null = null;
+  let inComment = false;
   for (const item of body.slice(start + 1)) {
-    const text = item.text.trim();
+    const visible = visibleMarkdown(item.text, inComment);
+    inComment = visible.inComment;
+    const text = visible.text.trim();
     if (/^#{1,2}\s/.test(text)) break;
     const heading = /^###\s+(.+?)\s*$/.exec(text);
     if (heading !== null) {
@@ -1240,7 +1266,8 @@ function goalContractSectionViolations(body: ReadonlyArray<{ line: number; text:
       if (current !== null) current.present = true;
       continue;
     }
-    if (current !== null && text !== "") current.filled = true;
+    // see skills/mstar-coding-behavior/references/comments.md - A nested heading opens structure inside a part; only text under it fills the part.
+    if (current !== null && text !== "" && !/^#{1,6}\s/.test(text)) current.filled = true;
   }
   const violations: ValidationResult[] = [];
   for (const part of parts) {
