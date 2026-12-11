@@ -661,6 +661,8 @@ const COORDINATOR_SEAT_ROUTES: Record<string, true> = {
   "workflow.reopen": true,
   "session.run": true,
   "session.recover": true,
+  "iteration.run": true,
+  "worktree.register": true,
 };
 
 /**

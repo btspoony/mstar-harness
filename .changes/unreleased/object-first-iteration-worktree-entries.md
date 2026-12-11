@@ -1,0 +1,13 @@
+---
+category: Added
+packages: root,commands,cli,dsh
+---
+
+- **Object-first iteration and worktree entries.** `mstar iteration run` registers a new iteration from its reviewed compass (workflow id, branch anchors and Todo rows derived from the compass and its plan documents) or applies only the phase transition the registered gate proves on an existing one; `iteration status`, `iteration next` and `iteration push-check` are read-only, leaf-reachable projections with no CAS token; `session run` keeps its verified-binding launch; and `worktree register` composes the delivery-worktree and operation-checkout registration seams in one mode-selected, coordinator-only action that never creates or deletes a worktree. Superseded ids stay published until the cutover, with no aliases or shims.
+- CLI, MCP, `schema` and dsh publish the same six definitions; the coordinator seat rule and its dsh mirror refuse a leaf before any write for `iteration run`, `session run` and `worktree register`, while the three reads stay reachable.
+- Updated `mstar-use-cli` task index and the MCP family purpose text.
+
+<!-- CN -->
+- **对象优先的 iteration 与 worktree 入口。** `mstar iteration run` 对新 iteration 从其评审过的 compass 注册（workflow id、分支锚点与 Todo 行均由 compass 及其 plan 文档派生），对已存在的 iteration 只应用注册 phase gate 证明的迁移；`iteration status`、`iteration next`、`iteration push-check` 是只读、leaf 可达的投影且不发布 CAS token；`session run` 保持已验证绑定的启动语义；`worktree register` 以单入口、模式选择、仅协调者的动作组合既有的 delivery-worktree 与 operation-checkout 注册缝合，绝不创建或删除 worktree。被取代的 id 在切换前保持发布，但不提供 alias 或 shim。
+- CLI、MCP、`schema` 与 dsh 发布同一组六个定义；协调者席位规则及其 dsh 镜像在 `iteration run`、`session run`、`worktree register` 上于写入前拒绝 leaf，三个读取入口保持可达。
+- 更新 `mstar-use-cli` 任务索引与 MCP family 用途文本。

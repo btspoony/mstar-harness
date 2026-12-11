@@ -1,7 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import { lintIterationCompass } from "@mstar-harness/engine/lint";
-import { evaluatePhaseGate, evaluatePostMergeCloseFromExecutionAuthority, parseCompassFrontmatterText, pushCadenceProbe, readRegisteredWorkflowFromExecutionAuthority } from "@mstar-harness/engine/workflow";
+import { evaluatePhaseGate, evaluatePostMergeCloseFromExecutionAuthority, parseCompassFrontmatterText, pushCadenceProbe, readExecutionState, readRegisteredWorkflowFromExecutionAuthority } from "@mstar-harness/engine/workflow";
+import type { PhaseGateResult, WorkflowSnapshot } from "@mstar-harness/engine/workflow";
 import { z } from "zod";
 import { refusalEnvelope } from "../envelope.js";
 import { resolveCliPath } from "../host-health.js";
@@ -15,8 +17,8 @@ import type { CommandEnvelope, InvocationContext } from "../types.js";
  */
 import type { CoordinationCheckVerb } from "./coordination-checks.js";
 
-function ok<T>(command: string, data: T): CommandEnvelope<T> {
-  return { version: 1, command, status: "ok", code: `${command}.ok`, exitCode: 0, data };
+function ok<T>(command: string, data: T, next?: string[][]): CommandEnvelope<T> {
+  return { version: 1, command, status: "ok", code: `${command}.ok`, exitCode: 0, data, ...(next === undefined ? {} : { next }) };
 }
 function engineFailure(command: string, error: unknown, fallback: string): CommandEnvelope<never> {
   if (error instanceof z.ZodError) return refusalEnvelope({ command, status: "usage", code: "command.invalid-input", exitCode: 2, message: error.issues.map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`).join("; ") });
@@ -46,6 +48,69 @@ export async function executeCoordinationCheck(
   input: unknown,
   context: InvocationContext,
 ): Promise<CommandEnvelope> {
+  if (verb === "iteration.push-check") {
+    const id = "iteration.push-check";
+    const parsed = input as { iteration: string; ciRunning?: boolean; reviewWave?: boolean };
+    const gate = pushCadenceProbe(parsed.ciRunning === true, parsed.reviewWave === true);
+    return gate.ok
+      ? ok(id, { iteration: parsed.iteration, allowed: true, blockers: [] })
+      : refusalEnvelope({
+        command: id, status: "refused", code: gate.violations[0]?.code ?? "iteration.push-check.blocked", exitCode: 1,
+        message: "push blocked by active CI or review wave", details: { iteration: parsed.iteration, blockers: gate.violations },
+        recovery: "Wait for the reported CI/review wave to settle, then rerun mstar iteration push-check --iteration <id>.",
+      });
+  }
+  if (verb === "iteration.status" || verb === "iteration.next") {
+    const id = verb;
+    const parsed = input as { iteration: string; target?: string; harness?: string };
+    try {
+      const root = harnessDir(context, parsed.harness);
+      assertWorkflowId(parsed.iteration);
+      const read = await readExecutionState({ harnessDir: root });
+      const held = read.data.workflows.find((entry) => entry.state.id === parsed.iteration);
+      if (held === undefined) {
+        const terminal = read.data.terminalUnregistered?.find((entry) => entry.id === parsed.iteration)
+          ?? read.data.terminalAdoptions?.find((entry) => entry.id === parsed.iteration);
+        return refusalEnvelope({
+          command: id, status: "refused", code: `${id}.not-active`, exitCode: 1,
+          message: `iteration '${parsed.iteration}' is not an ACTIVE execution row${terminal === undefined ? "" : ` (recorded terminal status: ${terminal.status})`}`,
+          details: { iteration: parsed.iteration, ...(terminal === undefined ? {} : { terminalStatus: terminal.status }) },
+          recovery: "Run mstar status validate to inspect the registered iteration ids, then retry with the exact id.",
+        });
+      }
+      if (verb === "iteration.status") {
+        const compassRef = held.state.compass_ref;
+        return ok(id, {
+          iteration: parsed.iteration,
+          authored: authoredCompassOf(root, compassRef),
+          execution: {
+            status: held.state.status,
+            phase: held.state.phase,
+            startedAt: held.state.started_at,
+          },
+          plans: held.plans.map(({ plan: row }) => ({ id: row.id, title: row.title, file: row.file, status: row.status })),
+        }, scopedIterationNext(root, parsed.iteration));
+      }
+      const evaluated = await evaluateRegisteredPhaseGate(root, parsed.iteration, { target: parsed.target });
+      if (!evaluated.ok) {
+        return refusalEnvelope({
+          command: id, status: "refused", code: evaluated.failure.code, exitCode: 1,
+          message: evaluated.failure.message,
+          details: { ...(evaluated.failure.details ?? {}), recovery: evaluated.failure.recovery },
+          recovery: "Correct the reported iteration compass or execution fact, then rerun mstar iteration next --iteration <id>.",
+        });
+      }
+      return ok(id, {
+        iteration: parsed.iteration,
+        phase: evaluated.facts.snapshot.phase,
+        transition: evaluated.facts.gate.transition,
+        blocked: !evaluated.facts.gate.ok,
+        gate: evaluated.facts.gate,
+      }, phaseTransitionNext(root, parsed.iteration, evaluated.facts.compassPath, evaluated.facts.gate.transition));
+    } catch (error) {
+      return engineFailure(id, error, `${id}.refused`);
+    }
+  }
   if (verb === "iteration.push-cadence") {
     const id = "iteration.push-cadence";
     const parsed = input as { ciRunning?: boolean; reviewWave?: boolean };
@@ -78,27 +143,12 @@ export async function executeCoordinationCheck(
     const compassPath = resolveCliPath(parsed.compass!, context.cwd);
     if (!existsSync(compassPath)) return refusalEnvelope({ command: id, status: "refused", code: "iteration.gate.compass-not-found", exitCode: 1, message: `compass file not found: ${compassPath}`, recovery: "The compass must exist at the reported path before mstar iteration gate --workflow <workflow-id> --compass <compass-path>." });
     const compassText = readFileSync(compassPath, "utf8");
-    // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md — the layer
-    // reminder joins this gate's entry findings rather than opening a second verdict, and only an
-    // iteration has layers: a standalone workflow's compass owes no `## PR stack` row. The owed
-    // window is the store's `Done` rows, because a `Status` cell lagging behind the store would
-    // drop the last plan.
-    const storedDonePlanIds = snapshot.plans.flatMap((row) => {
-      const storedId = typeof row.id === "string" ? row.id : row.plan_id;
-      return row.status === "Done" && typeof storedId === "string" && storedId !== "" ? [storedId] : [];
-    });
-    const layerViolations = snapshot.type === "iteration"
-      ? lintIterationCompass(compassText, { storedDonePlanIds }).violations
-      : [];
-    // A `## Plans` header the rule cannot read verifies nothing at all, so it refuses in every
-    // window: a reminder is an obligation not yet met, while an unreadable table is an obligation
-    // that cannot be stated.
+    // The layer reminder joins this gate's entry findings rather than opening a
+    // second verdict; only an iteration has layers, and the owed window is the
+    // store's `Done` rows.
     // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
-    const unverifiable = layerViolations.some((item) => item.code === "lint.iteration.plans-header-missing");
-    const gate = evaluatePhaseGate(snapshot, parseCompassFrontmatterText(compassText, compassPath), {
-      deliveryHeadRef: parsed.deliveryHead,
-      prBaseBranch: parsed.target,
-      entryFindings: { violations: layerViolations, unverifiable },
+    const { gate, layerViolations } = phaseGateFor(snapshot, compassText, compassPath, {
+      deliveryHead: parsed.deliveryHead, target: parsed.target,
     });
     // The layer finding is the more actionable refusal: a plan-level entry code says one plan is
     // unfinished, while a missing row or an unreadable `## Plans` header says the layer record
@@ -109,4 +159,99 @@ export async function executeCoordinationCheck(
       ? ok(id, { transition: gate.transition, entry: gate.entry, exit: gate.exit })
       : refusalEnvelope({ command: id, status: "refused", code: layerCode ?? gate.violations[0]?.code ?? "iteration.gate.blocked", exitCode: 1, message: "iteration phase gate is blocked", details: { gate }, recovery: "Resolve the reported phase blockers, then run mstar status validate and mstar iteration gate --workflow <workflow-id> --compass <compass-path>." });
   } catch (error) { return engineFailure(id, error, "iteration.gate.refused"); }
+}
+
+/** The one gate evaluation both `iteration.gate` and `iteration.next` read. */
+function phaseGateFor(
+  snapshot: WorkflowSnapshot,
+  compassText: string,
+  compassPath: string,
+  probes: { deliveryHead?: string; target?: string } = {},
+): { gate: PhaseGateResult; layerViolations: ReturnType<typeof lintIterationCompass>["violations"] } {
+  const storedDonePlanIds = snapshot.plans.flatMap((row) => {
+    const storedId = typeof row.id === "string" ? row.id : row.plan_id;
+    return row.status === "Done" && typeof storedId === "string" && storedId !== "" ? [storedId] : [];
+  });
+  const layerViolations = snapshot.type === "iteration"
+    ? lintIterationCompass(compassText, { storedDonePlanIds }).violations
+    : [];
+  // A `## Plans` header the rule cannot read verifies nothing at all, so it refuses in every
+  // window: a reminder is an obligation not yet met, while an unreadable table is an obligation
+  // that cannot be stated.
+  // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
+  const unverifiable = layerViolations.some((item) => item.code === "lint.iteration.plans-header-missing");
+  const gate = evaluatePhaseGate(snapshot, parseCompassFrontmatterText(compassText, compassPath), {
+    deliveryHeadRef: probes.deliveryHead,
+    prBaseBranch: probes.target,
+    entryFindings: { violations: layerViolations, unverifiable },
+  });
+  return { gate, layerViolations };
+}
+
+export type RegisteredPhaseGate =
+  | { ok: true; facts: { snapshot: WorkflowSnapshot; compassPath: string; gate: PhaseGateResult } }
+  | { ok: false; failure: { code: string; message: string; details?: Record<string, unknown>; recovery: string } };
+
+/**
+ * Evaluate one ACTIVE iteration's phase gate against the compass the workflow
+ * registered: the gate never trusts a caller-supplied verdict or compass. Both
+ * `iteration.next` and `iteration.run`'s existing-iteration arm read it, so the
+ * two cannot disagree about which transition the current state proves.
+ */
+export async function evaluateRegisteredPhaseGate(
+  root: string,
+  iteration: string,
+  probes: { target?: string } = {},
+): Promise<RegisteredPhaseGate> {
+  const snapshot = await readRegisteredWorkflowFromExecutionAuthority({ harnessDir: root }, iteration);
+  if (snapshot === null) {
+    return { ok: false, failure: {
+      code: "iteration.gate.workflow-not-found",
+      message: `iteration '${iteration}' is not an ACTIVE execution row`,
+      recovery: `Run mstar status validate --harness ${root} to inspect the registered iteration ids, then retry with the exact id.`,
+    } };
+  }
+  const compassRef = snapshot.compass_ref;
+  if (typeof compassRef !== "string" || compassRef.trim() === "") {
+    return { ok: false, failure: {
+      code: "iteration.gate.compass-ref-missing",
+      message: `iteration '${iteration}' records no compass_ref, so no phase gate can be evaluated`,
+      details: { iteration },
+      recovery: `Repair the registered compass pointer with mstar workflow compass-ref --workflow ${iteration} --compass <path> --reason <text>, then retry mstar iteration next --iteration ${iteration}.`,
+    } };
+  }
+  const compassPath = resolve(root, compassRef);
+  if (!existsSync(compassPath)) {
+    return { ok: false, failure: {
+      code: "iteration.gate.compass-not-found",
+      message: `registered compass file not found: ${compassPath}`,
+      details: { iteration, compass: compassPath },
+      recovery: `Restore the reviewed compass at the registered pointer, then retry mstar iteration next --iteration ${iteration}.`,
+    } };
+  }
+  const { gate } = phaseGateFor(snapshot, readFileSync(compassPath, "utf8"), compassPath, { target: probes.target });
+  return { ok: true, facts: { snapshot, compassPath, gate } };
+}
+
+function authoredCompassOf(root: string, compassRef: unknown): Record<string, unknown> | null {
+  if (typeof compassRef !== "string" || compassRef.trim() === "") return null;
+  const path = resolve(root, compassRef);
+  try {
+    const doc = parseCompassFrontmatterText(readFileSync(path, "utf8"), path);
+    return { path: compassRef, status: doc.status, startDate: doc.start_date, endDate: doc.end_date, plans: doc.plans };
+  } catch {
+    return null;
+  }
+}
+
+function scopedIterationNext(root: string, iteration: string): string[][] {
+  return [["mstar", "iteration", "next", "--iteration", iteration, "--harness", root]];
+}
+
+function phaseTransitionNext(root: string, iteration: string, compassPath: string, transition: string): string[][] {
+  // The close output is the delivery proof the terminal write consumes; the
+  // execute window's actionable step is the run that records the proved phase.
+  return transition === "phase-3-close"
+    ? [["mstar", "status", "workflow-close", "--workflow", iteration, "--reason", "<text>", "--harness", root]]
+    : [["mstar", "iteration", "run", "--compass", compassPath, "--harness", root]];
 }

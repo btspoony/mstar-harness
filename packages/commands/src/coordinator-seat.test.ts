@@ -31,6 +31,8 @@ describe("coordinator-seat derivation", () => {
       "status.workflow-close",
       "workflow-note.append",
       "iteration.register",
+      "iteration.run",
+      "worktree.register",
     ]) {
       expect(ids).toContain(id);
     }
@@ -45,6 +47,10 @@ describe("coordinator-seat derivation", () => {
       "plan.issue-close",
       "workflow-note.coverage",
       "issue.add",
+      "iteration.status",
+      "iteration.next",
+      "iteration.push-check",
+      "worktree.check",
       "schema",
     ]) {
       expect(isCoordinatorSeatCommand(id)).toBe(false);

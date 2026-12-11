@@ -4,7 +4,7 @@ import type { WorkflowCompoundOutcome, WorkflowDeliveryEvidence } from "@mstar-h
 import { activationAttestationDocumentConstraints, activationAttestationDocumentSchema } from "../activation-attestation.js";
 import { commandEnvelopeSchema } from "../envelope.js";
 import { SESSION_REF_SUPPLIES, TOKEN_SUPPLIES } from "../identity-supplies.js";
-import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
+import type { CommandDefinition, CommandEnvelope, CommandRequirement, InvocationContext } from "../types.js";
 
 export const transitions = [
   { name: "phase", effect: "write" as const }, { name: "lifecycle", effect: "write" as const },
@@ -447,5 +447,61 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
     }, transition.name === "execution-policy" ? { policy: workflowExecutionPolicySchema } : {}));
   }
   defs.push(makeDefinition("iteration.register", "Register a create-only iteration workflow with its branch anchors and Todo rows.", "write", ["workflow", "compassRef", "branchBase", "branchTargetIteration", "row", "project", "startedAt", "harness", "expect", "operation"], run("iteration.register"), [{ key: "sessionId", context: "sessionId" }], { expect: `Optional checked CAS constraint: ${TOKEN_SUPPLIES.root}` }));
+  // The object-first worktree entry composes the existing delivery-worktree and
+  // checkout registration seams: one action, two declared modes, no alias for
+  // either superseded id.
+  // see docs/adr/proposed/architecture/2026-12-10-object-first-command-surface.md
+  const worktreeRegisterInput = z.object({
+    workflow: z.string().min(1),
+    path: z.string().min(1),
+    reason: z.string().min(1),
+    delivery: z.boolean().optional(),
+    purpose: z.enum(WORKFLOW_OPERATION_CHECKOUT_PURPOSES).optional(),
+    status: z.enum(WORKFLOW_OPERATION_CHECKOUT_STATES).optional(),
+    harness: z.string().optional(),
+    operation: z.string().min(1).optional(),
+  }).strict();
+  const modeRequirement = (route: "cli" | "mcp"): CommandRequirement => ({
+    name: "delivery" as const, ownership: "caller" as const, route, required: false as const,
+    alternatives: { cardinality: "exactly-one" as const, members: [{ name: "delivery", whenTrue: true }, { name: "purpose" }] },
+    constraint: "--delivery records the dedicated detached delivery checkout; --purpose records an operation checkout. Select exactly one, and --status belongs only to the operation-checkout mode",
+  });
+  defs.push({
+    id: "worktree.register",
+    cli: {
+      path: ["worktree", "register"], aliases: [], arguments: [],
+      options: [
+        { key: "workflow", flags: "--workflow <id>", required: true },
+        { key: "path", flags: "--path <path>", required: true },
+        { key: "reason", flags: "--reason <text>", required: true },
+        { key: "delivery", flags: "--delivery", required: false },
+        { key: "purpose", flags: "--purpose <purpose>", required: false },
+        { key: "status", flags: "--status <status>", required: false },
+        { key: "harness", flags: "--harness <path>", required: false },
+        { key: "operation", flags: "--operation <id>", required: false },
+        { key: "sessionId", flags: "--session-id <value>", required: false, context: "sessionId" },
+      ],
+    },
+    input: worktreeRegisterInput,
+    output: commandEnvelopeSchema,
+    effects: ["write"],
+    requirements: [
+      ...(["workflow", "path", "reason"] as const).flatMap((name) => [
+        { name, ownership: "caller" as const, route: "cli" as const, required: true },
+        { name, ownership: "caller" as const, route: "mcp" as const, required: true },
+      ]),
+      modeRequirement("cli"),
+      modeRequirement("mcp"),
+      ...(["cli", "mcp"] as const).flatMap((route) => [
+        { name: "purpose" as const, ownership: "caller" as const, route, required: false as const, allowedValues: WORKFLOW_OPERATION_CHECKOUT_PURPOSES },
+        { name: "status" as const, ownership: "caller" as const, route, required: false as const, allowedValues: WORKFLOW_OPERATION_CHECKOUT_STATES },
+        { name: "operation" as const, ownership: "caller" as const, route, required: false as const, constraint: "optional replay identity; when omitted the transition generates one and the same path target is refreshed, never duplicated" },
+      ]),
+    ],
+    description:
+      "Register ONE existing linked checkout this workflow uses: either its dedicated detached delivery checkout (--delivery) or an operation checkout (--purpose, with optional --status). The Git facts are read from the named checkout, never supplied; this verb records ownership and never runs `git worktree add` or deletes a worktree. Release an operation checkout through the same entry with --status released and a reason.",
+    execute: (input, context) =>
+      import("./workflow.impl.js").then((module) => module.executeWorktreeRegister(input as never, context)),
+  });
   return defs;
 }

@@ -3,7 +3,7 @@ import { refusalEnvelope } from "../envelope.js";
 import { commandEnvelopeSchema } from "../envelope.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 
-export type CoordinationCheckVerb = "iteration.gate" | "iteration.push-cadence";
+export type CoordinationCheckVerb = "iteration.gate" | "iteration.push-cadence" | "iteration.status" | "iteration.next" | "iteration.push-check";
 
 function command<I, O>(definition: CommandDefinition<I, O>): CommandDefinition<I, O> { return definition; }
 

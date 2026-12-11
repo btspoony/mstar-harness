@@ -880,6 +880,7 @@ const CONTROL_ROOT_CLASS: Readonly<Record<string, "root" | "none">> = {
   "issue-sync.apply": "root", "issue-sync.ingest": "root",
   "issue-sync.pending": "root",
   "iteration.gate": "root", "iteration.push-cadence": "none", "iteration.register": "root",
+  "iteration.run": "root", "iteration.status": "root", "iteration.next": "root", "iteration.push-check": "none",
   "lint": "none", "migrate": "root", "milestone.add": "root",
   "milestone.assign": "root", "milestone.list": "root", "milestone.status": "root",
   "milestone.update": "root", "path.resolve": "none", "path.check": "none", "persist.delete": "root",
@@ -917,7 +918,7 @@ const CONTROL_ROOT_CLASS: Readonly<Record<string, "root" | "none">> = {
   "workflow.adopt-terminal": "root", "workflow.checkout": "root", "workflow.compass-ref": "root", "workflow.delivery-anchors": "root", "workflow.evidence": "root",
   "workflow.execution-policy": "root", "workflow.delivery-worktree": "root", "workflow.lifecycle": "root",
   "workflow.phase": "root", "workflow.register": "root", "workflow.reopen": "root", "workflow.discard": "root", "worktree.check": "root",
-  "worktree.cleanup": "root", "worktree.qc-alignment": "none",
+  "worktree.cleanup": "root", "worktree.qc-alignment": "none", "worktree.register": "root",
 };
 
 /**
@@ -951,6 +952,7 @@ const LAUNCH_CWD_DEFAULT: Readonly<Record<string, null | { readonly args: Record
   "host.detect": null,
   "host.skill-root": null,
   "iteration.push-cadence": null,
+  "iteration.push-check": null,
   "lint": { args: { target: "app.ts" }, subject: "the lint target" },
   "path.resolve": { args: {}, subject: "the start directory" },
   "path.check": { args: {}, subject: "the path to check" },

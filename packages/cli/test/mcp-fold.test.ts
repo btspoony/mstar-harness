@@ -290,6 +290,28 @@ describe("folded MCP command families", () => {
     expect([...folded!.acceptedFields.get("one-of")!].sort()).toEqual(["mode", "target"]);
   });
 
+  test("object-first iteration and worktree actions publish and refuse only their own fields", async () => {
+    const newIds = ["iteration.run", "iteration.status", "iteration.next", "iteration.push-check", "worktree.register"];
+    const members = newIds.map((id) => {
+      const definition = definitions.find((entry) => entry.id === id);
+      if (definition === undefined) throw new Error(`missing definition ${id}`);
+      return { definition, input: getCommandSchemas([definition])[0]!.input as Record<string, unknown> };
+    });
+    const fields = new Map(foldFamilyTools(members).flatMap((family) => [...family.acceptedFields]));
+    expect([...fields.get("run")!].sort()).toEqual(["branchBase", "branchTargetIteration", "compass", "harness", "operation"]);
+    expect([...fields.get("push-check")!].sort()).toEqual(["ciRunning", "iteration", "reviewWave"]);
+    expect([...fields.get("register")!].sort()).toEqual(["delivery", "harness", "operation", "path", "purpose", "reason", "status", "workflow"]);
+
+    await withClient(async (client) => {
+      const refused = envelope(await call(client, "mstar_iteration", {
+        action: "push-check", iteration: "iter-a", compass: "iterations/iter-a/delivery-compass.md",
+      }));
+      expect(refused).toMatchObject({ status: "usage", code: "command.invalid-input" });
+      expect([...(refused.details?.acceptedFields as string[] ?? [])].sort()).toEqual(["ciRunning", "iteration", "reviewWave"]);
+      expect(refused.message).toContain("compass");
+    }, members.map(({ definition }) => definition));
+  });
+
   /**
    * One derivation of family identity. Publication groups by the definition's
    * authored `cli.path[0]` — the segment `mstar_schema --family` accepts — while
@@ -585,7 +607,7 @@ describe("folded MCP command families", () => {
   test("a session selector the selected action does not read refuses before admission", async () => {
     const cases = [
       { tool: "mstar_status", id: "status.tech-debt", action: "tech-debt", accepting: ["validate", "workflow-close"] },
-      { tool: "mstar_iteration", id: "iteration.gate", action: "gate", accepting: ["register"] },
+      { tool: "mstar_iteration", id: "iteration.gate", action: "gate", accepting: ["run", "register"] },
       { tool: "mstar_workflow_note", id: "workflow-note.coverage", action: "coverage", accepting: ["append"] },
     ] as const;
     await withClient(async (client, tools) => {
@@ -662,7 +684,7 @@ describe("folded MCP command families", () => {
       // The refused selector, the rejected key, then the action's own admission
       // problem — the refused selector is never re-offered to admission.
       expect(paths).toEqual(["sessionId", "bogus", "workflow"]);
-      expect(refused.details?.selectors).toEqual([{ key: "sessionId", acceptingActions: ["register"] }]);
+      expect(refused.details?.selectors).toEqual([{ key: "sessionId", acceptingActions: ["run", "register"] }]);
       expect(refused.details?.fields).toEqual(["bogus"]);
       for (const text of [refused.message, String(refused.details?.recovery)]) {
         expect(text).toContain("bogus");

@@ -1,0 +1,239 @@
+import { afterAll, describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
+import { initializeStore } from "@mstar-harness/engine/kernel";
+import { readExecutionAuthority, readExecutionState } from "@mstar-harness/engine/workflow";
+import { executeCommand, getCommandDefinitions, getCommandSchemas } from "../src/index.js";
+import type { InvocationContext } from "../src/types.js";
+import { planFrontMatter } from "../../engine/src/plan-frontmatter.test-support.js";
+
+const roots: string[] = [];
+afterAll(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
+
+function context(cwd: string, sessionId?: string): InvocationContext {
+  return {
+    cwd, controlRoot: null, ...(sessionId === undefined ? {} : { sessionId }),
+    versions: { engine: null, cli: null, plugin: null, host: null, platform: null },
+    signal: new AbortController().signal,
+    effects: {
+      async readInput() { return ""; },
+      async spawn() { throw new Error("iteration and worktree commands must not spawn a process"); },
+      async startDashboard() { throw new Error("dashboard is unavailable in this test"); },
+      async openBrowser() { throw new Error("browser is unavailable in this test"); },
+    },
+  };
+}
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+}
+
+/**
+ * A control root holding an ACTIVE execution authority, two plan documents and
+ * one reviewed compass whose `plans` list names them.
+ */
+async function iterationFixture(): Promise<{ root: string; harness: string; planA: string; planB: string; compassRef: string }> {
+  const root = mkdtempSync(join(tmpdir(), "iteration-commands-"));
+  roots.push(root);
+  git(root, "init", "-q", "-b", "main");
+  git(root, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init");
+  writeFileSync(join(root, ".mstarc"), `[collaboration]\nmode=local\nrepo_id=fixture-${root.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").slice(-110)}\n`);
+  const harness = join(root, ".mstar");
+  const planA = "plan-iteration-a";
+  const planB = "plan-iteration-b";
+  mkdirSync(join(harness, "plans"), { recursive: true });
+  writeFileSync(join(harness, "plans", `${planA}.md`), planFrontMatter(planA, "# Iteration plan A\n"));
+  writeFileSync(join(harness, "plans", `${planB}.md`), planFrontMatter(planB, "# Iteration plan B\n"));
+  const iteration = "iter-object-first";
+  const compassRef = `iterations/${iteration}/delivery-compass.md`;
+  mkdirSync(dirname(join(harness, compassRef)), { recursive: true });
+  writeFileSync(
+    join(harness, compassRef),
+    `---\niteration_id: ${iteration}\nstart_date: 2026-12-11\nstatus: active\niteration_base_branch: main\ntarget_branch: main\nplans: [${planA}, ${planB}]\n---\n\n# ${iteration}\n`,
+  );
+  (await initializeStore({ harnessDir: harness })).close();
+  await ensureCollaborationAuthority({ harnessDir: harness });
+  return { root, harness, planA, planB, compassRef };
+}
+
+async function activeWorkflowState(harness: string, id: string) {
+  const authority = await readExecutionAuthority({ harnessDir: harness }, { workflowId: id });
+  if (!("workflows" in authority.data)) throw new Error("fixture: registration produced no workflow view");
+  const held = authority.data.workflows.find((entry) => entry.state.id === id);
+  if (held === undefined) throw new Error(`fixture: workflow ${id} absent from the execution view`);
+  return held;
+}
+
+describe("iteration.run", () => {
+  test("registers one iteration from its compass and replays a retry without a duplicate", async () => {
+    const fixture = await iterationFixture();
+    const ctx = context(fixture.root, "iteration-session");
+    const first = await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
+    expect(first).toMatchObject({ status: "ok", data: { iteration: "iter-object-first", created: true, phase: "phase-1-prepare" } });
+
+    const held = await activeWorkflowState(fixture.harness, "iter-object-first");
+    expect(held.plans.map(({ plan }) => plan.id).sort()).toEqual([fixture.planA, fixture.planB]);
+    expect(held.plans.every(({ plan }) => String(plan.title).startsWith("Iteration plan"))).toBe(true);
+    expect(held.state.branch).toEqual({ base: "main", target: "main" });
+    expect(held.state.compass_ref).toBe(fixture.compassRef);
+
+    const replay = await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
+    expect(replay).toMatchObject({ status: "ok", data: { iteration: "iter-object-first" } });
+    const state = await readExecutionState({ harnessDir: fixture.harness });
+    expect(state.data.workflows.filter((entry) => entry.state.id === "iter-object-first")).toHaveLength(1);
+  });
+
+  test("applies only the transition the phase gate proves on an existing iteration", async () => {
+    const fixture = await iterationFixture();
+    const ctx = context(fixture.root, "iteration-session");
+    const registered = await executeCommand("iteration.run", { compass: fixture.compassRef, harness: fixture.harness }, ctx);
+    if (registered.status !== "ok") throw new Error(`fixture: run failed: ${JSON.stringify(registered)}`);
+    const held = await activeWorkflowState(fixture.harness, "iter-object-first");
+    const bound = await executeCommand("plan.bind", {
+      workflow: "iter-object-first", expect: held.workflowToken, operation: "iteration-bind", harness: fixture.harness,
+    }, ctx);
+    expect(bound).toMatchObject({ status: "ok" });
+
+    const transition = await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
+    expect(transition).toMatchObject({
+      status: "ok",
+      data: { iteration: "iter-object-first", transition: "phase-2-execute", phase: "phase-2-execute", applied: true },
+    });
+    const afterFirst = await activeWorkflowState(fixture.harness, "iter-object-first");
+    const second = await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
+    expect(second).toMatchObject({ status: "ok", data: { transition: "phase-2-execute", applied: false } });
+    const afterSecond = await activeWorkflowState(fixture.harness, "iter-object-first");
+    expect(afterSecond.workflowToken).toBe(afterFirst.workflowToken);
+  });
+
+  test("refuses a sibling action's field before any execution", async () => {
+    const fixture = await iterationFixture();
+    const sibling = await executeCommand("iteration.run", {
+      compass: "iter-object-first", iteration: "iter-object-first", harness: fixture.harness,
+    }, context(fixture.root, "iteration-session"));
+    expect(sibling).toMatchObject({ status: "usage", code: "command.invalid-input" });
+    const state = await readExecutionState({ harnessDir: fixture.harness });
+    expect(state.data.workflows).toHaveLength(0);
+  });
+});
+
+describe("iteration.status / iteration.next / iteration.push-check", () => {
+  test("reads the authored and execution projections without writing or publishing a token", async () => {
+    const fixture = await iterationFixture();
+    const ctx = context(fixture.root, "iteration-session");
+    const registered = await executeCommand("iteration.run", { compass: "iter-object-first", harness: fixture.harness }, ctx);
+    if (registered.status !== "ok") throw new Error(`fixture: run failed: ${JSON.stringify(registered)}`);
+    const before = await activeWorkflowState(fixture.harness, "iter-object-first");
+
+    const status = await executeCommand("iteration.status", { iteration: "iter-object-first", harness: fixture.harness }, context(fixture.root));
+    expect(status).toMatchObject({
+      status: "ok",
+      data: {
+        iteration: "iter-object-first",
+        authored: { status: "active", plans: [fixture.planA, fixture.planB] },
+        execution: { status: "running", phase: "phase-1-prepare" },
+        plans: expect.arrayContaining([expect.objectContaining({ id: fixture.planA, status: "Todo" })]),
+      },
+    });
+    if (status.status !== "ok") throw new Error("unreachable");
+    expect(JSON.stringify(status.data)).not.toContain("Token");
+
+    const next = await executeCommand("iteration.next", { iteration: "iter-object-first", harness: fixture.harness }, context(fixture.root));
+    expect(next).toMatchObject({
+      status: "ok",
+      data: { iteration: "iter-object-first", transition: "phase-2-execute", gate: { transition: "phase-2-execute" } },
+    });
+    if (next.status !== "ok") throw new Error("unreachable");
+    expect(next.next?.[0]).toEqual(["mstar", "iteration", "run", "--compass", join(fixture.harness, fixture.compassRef), "--harness", fixture.harness]);
+
+    const allowed = await executeCommand("iteration.push-check", { iteration: "iter-object-first" }, context(fixture.root));
+    expect(allowed).toMatchObject({ status: "ok", data: { iteration: "iter-object-first", allowed: true, blockers: [] } });
+    const blocked = await executeCommand("iteration.push-check", { iteration: "iter-object-first", ciRunning: true }, context(fixture.root));
+    expect(blocked).toMatchObject({ status: "refused", details: { iteration: "iter-object-first" } });
+
+    const after = await activeWorkflowState(fixture.harness, "iter-object-first");
+    expect(after.workflowToken).toBe(before.workflowToken);
+  });
+
+  test("refuses an unknown iteration instead of selecting another one", async () => {
+    const fixture = await iterationFixture();
+    const status = await executeCommand("iteration.status", { iteration: "iter-absent", harness: fixture.harness }, context(fixture.root));
+    expect(status).toMatchObject({ status: "refused", code: "iteration.status.not-active" });
+    const next = await executeCommand("iteration.next", { iteration: "iter-absent", harness: fixture.harness }, context(fixture.root));
+    expect(next).toMatchObject({ status: "refused", code: "iteration.next.not-active" });
+  });
+});
+
+describe("worktree.register", () => {
+  test("records one operation checkout without creating or deleting a worktree, and replays", async () => {
+    const root = mkdtempSync(join(tmpdir(), "worktree-register-"));
+    roots.push(root);
+    git(root, "init", "-q", "-b", "main");
+    git(root, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init");
+    writeFileSync(join(root, ".mstarc"), `[collaboration]\nmode=local\nrepo_id=fixture-${root.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").slice(-110)}\n`);
+    const harness = join(root, ".mstar");
+    mkdirSync(join(harness, "plans"), { recursive: true });
+    writeFileSync(join(harness, "plans", "plan-wt.md"), planFrontMatter("plan-wt", "# Worktree plan\n"));
+    (await initializeStore({ harnessDir: harness })).close();
+    await ensureCollaborationAuthority({ harnessDir: harness });
+    const worktree = join(root, "review-checkout");
+    git(root, "worktree", "add", "-q", "--detach", worktree, "main");
+    const ctx = context(root, "worktree-session");
+    const registered = await executeCommand("workflow.register", {
+      workflow: "wf-worktree", planId: "plan-wt", planTitle: "Worktree plan", planFile: "plans/plan-wt.md",
+      deliveryKind: "development", project: "engine", branchBase: "main", branchWork: "feature/worktree", branchTarget: "main", harness,
+    }, ctx);
+    expect(registered).toMatchObject({ status: "ok" });
+    const held = await activeWorkflowState(harness, "wf-worktree");
+    const bound = await executeCommand("plan.bind", { workflow: "wf-worktree", expect: held.workflowToken, operation: "wt-bind", harness }, ctx);
+    expect(bound).toMatchObject({ status: "ok" });
+
+    const checkoutsBefore = execFileSync("git", ["worktree", "list", "--porcelain"], { cwd: root, encoding: "utf8" }).trim().split("\n").filter((line: string) => line.startsWith("worktree ")).length;
+    const record = { workflow: "wf-worktree", path: worktree, reason: "review checkout", purpose: "review", harness };
+    const first = await executeCommand("worktree.register", record, ctx);
+    expect(first).toMatchObject({ status: "ok" });
+    const second = await executeCommand("worktree.register", record, ctx);
+    expect(second).toMatchObject({ status: "ok" });
+
+    const after = await activeWorkflowState(harness, "wf-worktree");
+    const checkouts = (after.state.operation_checkouts ?? []) as Array<{ path: string; state: string }>;
+    expect(checkouts.filter((entry) => entry.path === realpathSync(worktree) && entry.state === "active")).toHaveLength(1);
+    const checkoutsAfter = execFileSync("git", ["worktree", "list", "--porcelain"], { cwd: root, encoding: "utf8" }).trim().split("\n").filter((line: string) => line.startsWith("worktree ")).length;
+    expect(checkoutsAfter).toBe(checkoutsBefore);
+    expect(statSync(worktree).isDirectory()).toBe(true);
+  });
+
+  test("refuses both modes at once and the unselected mode's fields before any write", async () => {
+    const fixture = await iterationFixture();
+    const record = { workflow: "wf-absent", path: join(fixture.root, "checkout"), reason: "mode conflict", harness: fixture.harness };
+    const both = await executeCommand("worktree.register", { ...record, delivery: true, purpose: "review" }, context(fixture.root, "worktree-session"));
+    expect(both).toMatchObject({ status: "usage", code: "command.invalid-input" });
+    const statusOnly = await executeCommand("worktree.register", { ...record, delivery: true, status: "active" }, context(fixture.root, "worktree-session"));
+    expect(statusOnly).toMatchObject({ status: "usage", code: "command.invalid-input" });
+    const neither = await executeCommand("worktree.register", record, context(fixture.root, "worktree-session"));
+    expect(neither).toMatchObject({ status: "usage", code: "command.invalid-input" });
+    const state = await readExecutionState({ harnessDir: fixture.harness });
+    expect(state.data.workflows).toHaveLength(0);
+  });
+});
+
+describe("object-first discovery", () => {
+  test("publishes exactly the consumed fields for each entry", () => {
+    const expected: Record<string, string[]> = {
+      "iteration.run": ["branchBase", "branchTargetIteration", "compass", "harness", "operation"],
+      "iteration.status": ["harness", "iteration"],
+      "iteration.next": ["harness", "iteration", "target"],
+      "iteration.push-check": ["ciRunning", "iteration", "reviewWave"],
+      "worktree.register": ["delivery", "harness", "operation", "path", "purpose", "reason", "status", "workflow"],
+    };
+    for (const [id, fields] of Object.entries(expected)) {
+      const definition = getCommandDefinitions().find((entry) => entry.id === id);
+      if (definition === undefined) throw new Error(`missing definition ${id}`);
+      const properties = Object.keys((getCommandSchemas([definition])[0]!.input as { properties: Record<string, unknown> }).properties).sort();
+      expect({ id, properties }).toEqual({ id, properties: [...fields].sort() });
+    }
+  });
+});
