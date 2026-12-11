@@ -1,4 +1,5 @@
 /**
+ * see packages/cli/src/mcp/fold.ts - the folded family index and accepted fields.
  * The scaffolds and audit successors publish one folded MCP action each, with
  * exactly the fields that action consumes; a sibling field is refused before
  * admission instead of being stripped.

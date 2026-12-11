@@ -1,4 +1,5 @@
 /**
+ * see packages/commands/src/families/local.ts - the shared scaffold and path handlers.
  * Object-first scaffolds and audit acceptance: the successor actions publish
  * only their own fields, refuse an unknown one before execution, and leave the
  * checkout unchanged when their contract is read-only.
@@ -85,7 +86,7 @@ describe("object-first scaffolds and audit actions", () => {
     expect(definition("audit.report").cli.path).toEqual(["audit", "report"]);
     expect(definition("audit.scan").cli.path).toEqual(["audit", "scan"]);
     expect(definition("worktree.verify").cli.path).toEqual(["worktree", "verify"]);
-    // The superseded ids stay callable until cutover.
+    // see docs/commands.md - the superseded ids stay callable until cutover.
     expect(definition("harness.scaffold")).toBeDefined();
     expect(definition("path.resolve")).toBeDefined();
     expect(definition("audit.scaffold")).toBeDefined();
@@ -109,7 +110,7 @@ describe("object-first scaffolds and audit actions", () => {
     const unknownKind = await run("audit.scan", { kind: "dependency" }, context);
     expect(unknownKind.status).toBe("usage");
 
-    // `round` belongs to the report action, not to a scan.
+    // see packages/commands/src/families/audit.ts - `round` belongs to the report action, not to a scan.
     const sibling = await run("audit.scan", { kind: "secret-scan", round: "1" }, context);
     expect(sibling).toMatchObject({ command: "audit.scan", status: "usage" });
     if (sibling.status === "ok") throw new Error("a foreign field was admitted");
