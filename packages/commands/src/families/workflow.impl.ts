@@ -1214,12 +1214,13 @@ function resolveIterationCompass(input: string, root: string): { path: string } 
   if (explicitState === "file" && byIdState === "file") {
     return { missing: false, failure: `${JSON.stringify(input)} names both ${explicit} and the iteration compass ${byId}; pass the exact path you mean` };
   }
-  if (explicitState === "not-a-file" || byIdState === "not-a-file") {
-    const target = byIdState === "not-a-file" ? byId : explicit;
-    return { missing: false, failure: `the compass target ${target} exists but is not a readable file` };
-  }
   if (explicitState === "file") return { path: explicit };
+  // see packages/commands/src/families/iteration.ts - A bare id names its own iteration, so the readable canonical
+  // compass wins over a same-named root-level entry that is not a file; only when no candidate is readable does a
+  // present target refuse, because a non-file is not a deleted document.
   if (byIdState === "file") return { path: byId };
+  if (byIdState === "not-a-file") return { missing: false, failure: `the compass target ${byId} exists but is not a readable file` };
+  if (explicitState === "not-a-file") return { missing: false, failure: `the compass target ${explicit} exists but is not a readable file` };
   return { missing: true, failure: `no delivery compass at ${explicit}${bare ? ` or ${byId}` : ""}` };
 }
 
