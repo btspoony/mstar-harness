@@ -349,7 +349,7 @@ describe("plan command family", () => {
   test("plan.bind shared admission refuses the retired execution and coordinator inputs", async () => {
     // The published contract no longer advertises the retired keys at all: a stricter
     // schema that still listed them would invite the request it refuses.
-    // see packages/commands/src/families/plan.ts (bindInputSchema)
+    // see packages/commands/src/families/plan.ts (inputSchema)
     const bindDescriptor = getCommandSchemas(getCommandDefinitions()).find(({ id }) => id === "plan.bind");
     const published = bindDescriptor?.input as { properties?: Record<string, unknown> } | undefined;
     expect(published?.properties ?? {}).not.toHaveProperty("execution");

@@ -1,7 +1,5 @@
-import type { z, ZodType } from "zod";
-import type { CommandFailureFacts, ExecutionIdentity, RecoveryProblem } from "@mstar-harness/engine/kernel";
-
-export type CommandStatus = "ok" | "refused" | "usage" | "error";
+import type { ZodType } from "zod";
+import type { CommandFailureFacts, ExecutionIdentity } from "@mstar-harness/engine/kernel";
 
 /**
  * `next` is the lawful continuation of an envelope as argv: one inner array per
@@ -12,12 +10,6 @@ export type CommandEnvelope<T = unknown> =
   | { version: 1; command: string; status: "ok"; code: string; exitCode: 0; data: T; details?: Record<string, unknown>; next?: string[][] }
   | ({ version: 1; command: string; status: "refused" | "error"; code: string; exitCode: number; message: string; details?: Record<string, unknown>; helpRoute?: string; recovery?: string; next?: string[][] } & Partial<CommandFailureFacts>)
   | ({ version: 1; command: string; status: "usage"; code: string; exitCode: 2; message: string; details?: Record<string, unknown>; helpRoute?: string; recovery?: string; next?: string[][] } & Partial<CommandFailureFacts>);
-
-export type IndexedDiagnostic = RecoveryProblem & Readonly<{ index: number }>;
-
-export type DecodeResult<T> =
-  | Readonly<{ success: true; data: T }>
-  | Readonly<{ success: false; diagnostics: readonly IndexedDiagnostic[] }>;
 
 export type PayloadDescriptor = Readonly<{
   schema: ZodType;
@@ -204,5 +196,3 @@ export interface CommandDefinition<I = unknown, O = unknown> {
   renderCliOutput?(input: I, envelope: CommandEnvelope<O>): string | undefined;
   execute(input: I, context: InvocationContext): Promise<CommandEnvelope<O>>;
 }
-
-export type CommandInput<T extends CommandDefinition> = z.infer<T["input"]>;

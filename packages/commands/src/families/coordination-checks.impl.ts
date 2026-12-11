@@ -119,7 +119,7 @@ export async function executeCoordinationCheck(
       const blocked = evaluated.facts.gate.transition === "phase-2-execute"
         ? !evaluated.facts.gate.ok
         : !evaluated.facts.gate.entry.ok;
-      const next = phaseTransitionNext(root, parsed.iteration, evaluated.facts.compassPath, evaluated.facts.gate.transition, blocked, evaluated.facts.snapshot.phase);
+      const next = phaseTransitionNext(root, evaluated.facts.compassPath, evaluated.facts.gate.transition, blocked, evaluated.facts.snapshot.phase);
       return ok(id, {
         iteration: parsed.iteration,
         phase: evaluated.facts.snapshot.phase,
@@ -282,7 +282,7 @@ function scopedIterationNext(root: string, iteration: string): string[][] {
   return [["mstar", "iteration", "next", "--iteration", iteration, "--harness", root]];
 }
 
-function phaseTransitionNext(root: string, iteration: string, compassPath: string, transition: string, blocked: boolean, phase: unknown): string[][] {
+function phaseTransitionNext(root: string, compassPath: string, transition: string, blocked: boolean, phase: unknown): string[][] {
   // see skills/mstar-iteration/SKILL.md — phase entry and terminal close are separate commands under separate
   // prerequisites: an un-entered close window still takes the run that records the proved entry, while an entered
   // close window publishes no terminal write, because only whole-chain delivery proof may authorize it.
