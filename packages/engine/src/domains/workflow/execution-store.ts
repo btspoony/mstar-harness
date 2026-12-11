@@ -182,6 +182,8 @@ export type ExecutionRead<T> = {
   operation_kind?: string;
   /** see docs/specs/architecture/store-authority.md - A recover receipt's holder-live warning, carried onto the close of that same binding. */
   holder_live_warning?: HolderLiveWarning;
+  /** see docs/specs/architecture/store-authority.md - The intent a registration committed, recorded once with its receipt: a degraded retry rebuilds its request from this record because the live header can move through a supported repair. */
+  registration_intent?: unknown;
 };
 
 /** One coordinator view of an explicitly addressed plan. */

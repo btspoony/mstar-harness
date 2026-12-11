@@ -229,6 +229,23 @@ describe("plan.run admits a derived plan without duplicating state", () => {
     expect(replay.status).toBe("ok");
   });
 
+  test("a repaired delivery base never stands in for a plan registration's committed base", async () => {
+    const world = await fixture();
+    const operation = "op-plan-run-base-repair";
+    expect((await runPlan(world, { operation })).status).toBe("ok");
+    await bind(world, PLAN);
+    const repaired = await executeCommand("workflow.delivery-anchors", {
+      workflow: PLAN, branchBase: "release-base", reason: "the recorded base was the wrong branch", harness: world.harness,
+    }, { ...context(), cwd: world.base });
+    expect(repaired).toMatchObject({ status: "ok" });
+    rmSync(join(world.harness, "plans", `${PLAN}.md`));
+
+    // see packages/engine/src/domains/workflow/execution-registration.ts - The receipt records the intent it was
+    // committed under, so its omitted base replays the registration's own value, not the repaired live header.
+    const replay = await runPlan(world, { operation });
+    expect(replay.status).toBe("ok");
+  });
+
   test("a changed plan intent under the same operation conflicts instead of replaying", async () => {
     const world = await fixture();
     const operation = "op-plan-run-changed";

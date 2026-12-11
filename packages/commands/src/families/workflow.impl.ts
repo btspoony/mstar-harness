@@ -4,7 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mutateExecutionWorkflow, reopenExecutionWorkflow } from "@mstar-harness/engine/application";
 import { WORKFLOW_DELIVERY_KINDS, WORKFLOW_LIFECYCLE_STATUSES, WORKFLOW_OPERATION_CHECKOUT_STATES, canonicalTarget, resolveIterationDir, resolvePlanDir, resolveProcessHarnessDir, redactSecrets } from "@mstar-harness/engine/kernel";
 import type { ActivationAttestation, ExecutionIdentity, ExecutionToken, WorkflowDeliveryEvidence, WorkflowExecutionOperation, WorkflowExecutionPolicy, WorkflowOperationCheckoutState } from "@mstar-harness/engine/kernel";
-import { PREPARE_PHASE, adoptTerminalWorkflow, assertPlanAdmission, createFsStore, decodeExecutionSessionRef, derivePlanRegistration, discardExecutionWorkflow, executionContextFor, holdsLiveCoordinatorSession, isMissingPlanDocumentError, parseCompassFrontmatterText, readExecutionAuthority, readExecutionState, readInactiveCoordinatorSessions, readOperationReceipt, lookupRegistrationRetry, promotionGapDisposition, registerShippedExecution, repairTerminalDeliveryEvidence, setArtifactStore, stableJson, validateCompassFrontmatter } from "@mstar-harness/engine/workflow";
+import { PREPARE_PHASE, adoptTerminalWorkflow, assertPlanAdmission, createFsStore, decodeExecutionSessionRef, derivePlanRegistration, discardExecutionWorkflow, executionContextFor, holdsLiveCoordinatorSession, isMissingPlanDocumentError, parseCompassFrontmatterText, readExecutionAuthority, readExecutionState, readInactiveCoordinatorSessions, readOperationReceipt, lookupRegistrationRetry, readRegistrationIntent, promotionGapDisposition, registerShippedExecution, repairTerminalDeliveryEvidence, setArtifactStore, stableJson, validateCompassFrontmatter } from "@mstar-harness/engine/workflow";
 import type { RegistrationReceipt, RegistrationWorkflow } from "@mstar-harness/engine/workflow";
 import { activationAttestationDocumentConstraints, activationAttestationDocumentSchema } from "../activation-attestation.js";
 import { unexpectedThrowFailure } from "./family-refusal.js";
@@ -1444,7 +1444,7 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
       command: id, status: "refused", code: "execution.operation-conflict", exitCode: 1,
       message: `operation '${String(input.operation)}' is committed for a different registration than the selected iteration '${workflowId}': ${why ?? "its recorded compass, caller, delivery anchors, merge policy or plan rows changed"}`,
       details: { operationId: input.operation, workflowId },
-      recovery: "Rerun the committed operation with its original registration intent and caller session, or pass a new --operation id for a new intent.",
+      recovery: "Rerun mstar iteration run --compass <path> --operation <operation-id> with the registration's original intent and caller session, or pass a new --operation id for a new intent.",
     });
     const committedView = async (workflowId: string) => {
       const read = await readExecutionState({ harnessDir: root }).catch(() => undefined);
@@ -1456,12 +1456,14 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
     };
     /**
      * A degraded retry (a deleted compass or plan row) cannot re-derive the
-     * intent its documents carried, so it presents the intent it still holds and
-     * the engine compares that request's trusted-caller fingerprint with the
-     * committed receipt: the caller, compass spelling, anchors, policy and plan
-     * rows all participate, so a repaired live anchor cannot claim the receipt
-     * and a foreign caller or changed selection conflicts.
-     * see packages/engine/src/domains/workflow/execution-registration.ts (lookupRegistrationRetry)
+     * intent its documents carried, so it presents the registration's own
+     * recorded intent: the actor and workflow that receipt was committed under,
+     * with the caller's explicit inputs presented as given and every omitted
+     * fact taken from that record. The live header is never a source — a
+     * repaired anchor must not stand in for the registration's own value — and
+     * the engine compares the resulting fingerprint with the committed receipt,
+     * so a changed explicit anchor still conflicts.
+     * see packages/engine/src/domains/workflow/execution-registration.ts (readRegistrationIntent, lookupRegistrationRetry)
      */
     const replayedRegistration = async (selected: {
       workflowId: string;
@@ -1476,13 +1478,17 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
       if (selected.workflowId !== committed.workflowId) return registrationConflict(selected.workflowId, selected.reason);
       const identityRefusal = foreignIdentityRefusal(selected.workflowId);
       if (identityRefusal !== undefined) return identityRefusal;
+      const intent = await readRegistrationIntent({ harnessDir: root }, input.operation);
+      if (intent === null || intent.workflow.kind !== "iteration") {
+        return registrationConflict(selected.workflowId, "its receipt records no retained registration intent");
+      }
       const recorded = await committedView(selected.workflowId);
       if (recorded === undefined) return undefined;
-      const state = recorded.view.state;
-      const base = selected.branch?.base ?? (typeof state.branch?.base === "string" ? state.branch.base : undefined);
-      const target = selected.branch?.target ?? (typeof state.branch?.target === "string" ? state.branch.target : undefined);
-      const policy = selected.mergePolicy ?? (typeof state.execution_policy?.pr_merge_policy === "string" ? state.execution_policy.pr_merge_policy : undefined);
-      const rows = selected.rows ?? recorded.rows;
+      const options = intent.workflow.options;
+      const base = selected.branch?.base ?? options.branch.base;
+      const target = selected.branch?.target ?? options.branch.target;
+      const policy = selected.mergePolicy ?? options.executionPolicy?.pr_merge_policy;
+      const rows = selected.rows ?? options.rows;
       if (base === undefined || target === undefined || policy === undefined || rows.length === 0) return undefined;
       if (selected.changed === true) return registrationConflict(selected.workflowId, selected.reason);
       let conflicted = false;
@@ -1492,13 +1498,13 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
           retry = await lookupRegistrationRetry(
             executionContextFor({ harnessDir: root }, identityFor(selected.workflowId), { allowUnsetSessionId: true }),
             {
-              actor: "mcp:iteration-run",
+              actor: intent.actor,
               operationId: input.operation,
               workflow: {
                 kind: "iteration",
                 workflowId: selected.workflowId,
                 options: {
-                  harnessDir: root,
+                  ...options,
                   compassRef,
                   branch: { base, target },
                   rows: [...rows],
@@ -1515,7 +1521,7 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
           return ok(id, {
             ...retry.receipt,
             iteration: selected.workflowId,
-            phase: state.phase,
+            phase: recorded.view.state.phase,
             created: false,
             replayed: true,
           }, iterationNextRead(root, selected.workflowId));
@@ -1537,12 +1543,14 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
       // document of its own name or the canonical iteration compass, so a receipt
       // recorded from the root-level one replays from it; a receipt recorded from
       // one spelling of an explicit path renews only from that spelling, because
-      // the registration fingerprint keeps the caller's own spelling.
+      // the registration fingerprint keeps the caller's own spelling. The workflow
+      // id is the RECEIPT's: a path that merely looks like another iteration's
+      // canonical compass names no other workflow, so only the spelling participates.
       // see packages/engine/src/domains/workflow/execution-registration-request.ts (canonicalRegistrationIdentity)
       const replay = target === undefined || committed === undefined
         ? undefined
         : await replayedRegistration({
-          workflowId: target.iteration ?? committed.workflowId,
+          workflowId: committed.workflowId,
           compassRefs: bareSelector && target.iteration !== undefined
             ? [iterationCompassRefOf(root, target.compassPath), target.iteration]
             : [iterationCompassRefOf(root, target.compassPath)],

@@ -5,7 +5,7 @@ import { z } from "zod";
 import { findingsCleanupGate } from "@mstar-harness/engine/collaboration";
 import { WORKFLOW_DELIVERY_KINDS, extractFrontmatterAndBody, parseDocumentFrontmatterEntries, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import type { ExecutionIdentity, WorkflowSnapshot } from "@mstar-harness/engine/kernel";
-import { assertPlanAdmission, canonicalRegisteredPlanPath, decodeExecutionSessionRef, derivePlanRegistration, executionContextFor, isMissingPlanDocumentError, lookupRegistrationRetry, readExecutionAuthority, readExecutionCleanupState, readExecutionPlanAdmission, readExecutionState, readLatestTransitionReceipt, readOperationReceipt } from "@mstar-harness/engine/workflow";
+import { assertPlanAdmission, canonicalRegisteredPlanPath, decodeExecutionSessionRef, derivePlanRegistration, executionContextFor, isMissingPlanDocumentError, lookupRegistrationRetry, readRegistrationIntent, readExecutionAuthority, readExecutionCleanupState, readExecutionPlanAdmission, readExecutionState, readLatestTransitionReceipt, readOperationReceipt } from "@mstar-harness/engine/workflow";
 import type { DerivedPlanRegistration } from "@mstar-harness/engine/workflow";
 import { commandEnvelopeSchema, refusalEnvelope } from "../envelope.js";
 import { executeWorkflowNoteCoverage } from "./execution-ledgers.js";
@@ -402,25 +402,20 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
           }
           const conflict = (why: string) => refused(id, "execution.operation-conflict", `operation '${String(input.operation)}' is committed for a different registration than the selected plan '${selectedPlan}': ${why}`, "Rerun the committed operation with mstar plan run --plan-file <absolute-plan.md> --operation <committed-operation-id>, or pass a new --operation id for a new intent.");
           if (stored.workflowId !== selectedPlan) return conflict("it is committed for another workflow id");
-          const read = await readExecutionState({ harnessDir: resolved.root }).catch(() => undefined);
-          const view = read?.data.workflows.find((entry) => entry.state.id === stored.workflowId);
-          const plan = view?.plans.find((entry) => entry.plan.id === selectedPlan)?.plan;
-          if (view === undefined || plan === undefined || typeof plan.title !== "string" || typeof plan.file !== "string") {
-            return refused(id, "execution.operation-conflict", `operation '${String(input.operation)}' is committed for plan '${selectedPlan}', whose committed row is no longer readable`, "Read the registered workflows with mstar status validate, then retry with the row's own plan document and operation id.");
-          }
+          // see packages/engine/src/domains/workflow/execution-registration.ts - The receipt records the intent it was
+          // committed under: a deleted document cannot re-derive its facts and the live header can move through a
+          // supported repair, so the retry presents the recorded plan row and delivery facts with the caller's explicit
+          // inputs as given. A changed explicit input still conflicts in the fingerprint.
+          const intent = input.operation === undefined ? null : await readRegistrationIntent({ harnessDir: resolved.root }, input.operation);
+          if (intent === null || intent.workflow.kind !== "plan") return conflict("its receipt records no retained registration intent");
+          const recorded = intent.workflow.options;
           let pointer: string;
           try {
             pointer = canonicalRegisteredPlanPath({ harnessRoot: resolved.root, planId: selectedPlan, file: input.planFile }).planPath;
           } catch {
             return conflict("the selected plan file is not that plan's registered pointer");
           }
-          if (pointer !== plan.file) return conflict("the selected plan file is that row's registered pointer in another spelling");
-          const branchBase = input.branchBase ?? (typeof view.state.branch?.base === "string" ? view.state.branch.base : undefined);
-          const branchWork = input.branchWork ?? (typeof view.state.branch?.work === "string" ? view.state.branch.work : typeof view.state.branch?.source === "string" ? view.state.branch.source : undefined);
-          const branchTarget = input.branchTarget ?? (typeof view.state.branch?.target === "string" ? view.state.branch.target : undefined);
-          const completionPolicy = input.completionPolicy ?? (typeof view.state.completion_policy === "string" ? view.state.completion_policy : undefined);
-          const deliveryKind = input.deliveryKind ?? view.state.delivery_kind;
-          if (deliveryKind === undefined) return conflict("its delivery kind is not readable");
+          if (pointer !== recorded.plan.file) return conflict("the selected plan file is that row's registered pointer in another spelling");
           const identity = withLeafSeat(
             (context.executionIdentity ?? {
               source: context.host === undefined ? "local" : "host",
@@ -433,19 +428,18 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
           const retry = await lookupRegistrationRetry(
             executionContextFor({ harnessDir: resolved.root }, identity, { allowUnsetSessionId: true }),
             {
-              actor: "mcp:workflow-register",
+              actor: intent.actor,
               operationId: input.operation,
               workflow: {
                 kind: "plan",
-                workflowId: selectedPlan,
+                workflowId: stored.workflowId,
                 options: {
-                  harnessDir: resolved.root,
-                  plan: { id: selectedPlan, title: plan.title, file: plan.file },
-                  deliveryKind,
-                  ...(branchBase === undefined ? {} : { branchBase }),
-                  ...(branchWork === undefined ? {} : { branchWork }),
-                  ...(branchTarget === undefined ? {} : { branchTarget }),
-                  ...(completionPolicy === undefined ? {} : { completionPolicy }),
+                  ...recorded,
+                  ...(input.deliveryKind === undefined ? {} : { deliveryKind: input.deliveryKind }),
+                  ...(input.branchBase === undefined ? {} : { branchBase: input.branchBase }),
+                  ...(input.branchWork === undefined ? {} : { branchWork: input.branchWork }),
+                  ...(input.branchTarget === undefined ? {} : { branchTarget: input.branchTarget }),
+                  ...(input.completionPolicy === undefined ? {} : { completionPolicy: input.completionPolicy }),
                 },
               },
             },

@@ -1190,6 +1190,13 @@ const NEGATION_RE = /\b(?:no|not|without|none)\b/i;
 const GOAL_CONTRACT_PARTS = ["Goal", "Target users", "Expected behavior change", "Non-goals", "Success signals", "Assumptions"] as const;
 const GOAL_CONTRACT_PART_LIST = GOAL_CONTRACT_PARTS.map((part) => `### ${part}`).join(", ");
 
+/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - An id a YAML reader would decode as something other
+ * than this exact text (a numeric-looking or whitespace-bearing one) renders as a quoted scalar, so a diagnostic and its
+ * recovery decode back to the id that refused. */
+function revisionScalar(id: string): string {
+  return /^[A-Za-z][A-Za-z0-9._-]*$/.test(id) ? id : JSON.stringify(id);
+}
+
 /** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Contract freshness: the plan's revision admits only once the owner has
  * confirmed that same revision. A proposed confirmed-field change leaves the
  * two declarations out of step, and renewal writes the new identifier to both. */
@@ -1202,16 +1209,16 @@ function goalContractRevisionViolations(frontmatter: string): ValidationResult[]
   }
   // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Revision ids are TEXT and are
   // compared as text: a non-string declaration is the schema's refusal, never a
-  // coerced value that could match another id.
-  const declared = typeof doc.goal_contract_revision === "string" ? doc.goal_contract_revision.trim() : "";
-  const confirmed = typeof doc.goal_contract_confirmed_revision === "string" ? doc.goal_contract_confirmed_revision.trim() : "";
-  if (declared === "" || confirmed === "" || declared === confirmed) return [];
+  // coerced value that could match another id, and trimming is only the blank test.
+  const declared = typeof doc.goal_contract_revision === "string" ? doc.goal_contract_revision : "";
+  const confirmed = typeof doc.goal_contract_confirmed_revision === "string" ? doc.goal_contract_confirmed_revision : "";
+  if (declared.trim() === "" || confirmed.trim() === "" || declared === confirmed) return [];
   return [
     violation(
       "high",
       "lint.plan.goal-contract.stale",
-      `Goal Contract revision ${declared} is not owner-confirmed \u2014 goal_contract_confirmed_revision still declares ${confirmed}`,
-      `renew owner confirmation of ${declared}, then set goal_contract_confirmed_revision: ${declared} and goal_contract_confirmed_at to the confirmation date`,
+      `Goal Contract revision ${revisionScalar(declared)} is not owner-confirmed \u2014 goal_contract_confirmed_revision still declares ${revisionScalar(confirmed)}`,
+      `renew owner confirmation of ${revisionScalar(declared)}, then set goal_contract_confirmed_revision: ${revisionScalar(declared)} and goal_contract_confirmed_at to the confirmation date`,
     ),
   ];
 }
@@ -1249,6 +1256,15 @@ function closesFence(line: string, fence: { marker: string; length: number }): b
   return run >= fence.length && text.slice(run).trim() === "";
 }
 
+/** see skills/mstar-coding-behavior/references/comments.md - The heading one visible Markdown line states: its ATX level and text,
+ * with the optional closing `#` sequence removed (`### Goal ##` names `Goal`). A line that is no heading is not a heading. */
+function atxHeading(text: string): { level: number; name: string } | null {
+  const match = /^(#{1,6})\s+(.+)$/.exec(text);
+  if (match === null) return null;
+  const name = match[2]!.replace(/\s+#+\s*$/, "").trim();
+  return name === "" ? null : { level: match[1]!.length, name };
+}
+
 /** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - One `## Goal Contract` section carrying the six parts,
  * visible in source order: a fence delimiter counts only outside a comment and outside the opposing fence, a fence hides
  * its lines, and a comment delimiter inside a real fence is literal. One pass keeps the two states from bleeding into
@@ -1276,7 +1292,10 @@ function goalContractSectionViolations(body: ReadonlyArray<{ line: number; text:
     inComment = scanned.inComment;
     visible.push(text);
   }
-  const sectionStarts = visible.flatMap((text, index) => (/^##\s+Goal Contract\s*$/.test(text) ? [index] : []));
+  const sectionStarts = visible.flatMap((text, index) => {
+    const heading = atxHeading(text);
+    return heading !== null && heading.level === 2 && heading.name === "Goal Contract" ? [index] : [];
+  });
   if (sectionStarts.length === 0) {
     return [
       violation(
@@ -1304,10 +1323,10 @@ function goalContractSectionViolations(body: ReadonlyArray<{ line: number; text:
   let current: (typeof parts)[number] | null = null;
   for (const [offset, text] of visible.slice(sectionStarts[0]! + 1).entries()) {
     const line = body[sectionStarts[0]! + 1 + offset]!.line;
-    if (/^#{1,2}\s/.test(text)) break;
-    const heading = /^###\s+(.+?)\s*$/.exec(text);
-    if (heading !== null) {
-      const name = heading[1]!;
+    const heading = atxHeading(text);
+    if (heading !== null && heading.level <= 2) break;
+    if (heading !== null && heading.level === 3) {
+      const name = heading.name;
       const part = parts.find((entry) => entry.name.toLowerCase() === name.toLowerCase());
       if (part === undefined) {
         // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The section carries the six named parts;
@@ -1338,7 +1357,7 @@ function goalContractSectionViolations(body: ReadonlyArray<{ line: number; text:
       continue;
     }
     // see skills/mstar-coding-behavior/references/comments.md - A nested heading opens structure inside a part; only text under it fills the part.
-    if (current !== null && text !== "" && !/^#{1,6}\s/.test(text)) current.filled = true;
+    if (current !== null && text !== "" && heading === null) current.filled = true;
   }
   for (const part of parts) {
     if (!part.present) {

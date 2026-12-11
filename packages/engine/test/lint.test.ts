@@ -1756,6 +1756,23 @@ describe("planQualityBar Goal Contract", () => {
     expect(planQualityBar(contractPlan(GOAL_CONTRACT_SECTION, declarationsWith('"1.10"', '"1.10"'))).violations).toEqual([]);
   });
 
+  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A quoted revision keeps its text
+  // exactly, so trimming before the comparison would admit a revision the owner never confirmed.
+  test("a quoted revision differing only by trailing whitespace refuses", () => {
+    const result = planQualityBar(contractPlan(GOAL_CONTRACT_SECTION, declarationsWith('"r2 "', '"r2"')));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.stale"]);
+  });
+
+  test("a quoted revision with trailing whitespace matched verbatim admits", () => {
+    expect(planQualityBar(contractPlan(GOAL_CONTRACT_SECTION, declarationsWith('"r2 "', '"r2 "'))).violations).toEqual([]);
+  });
+
+  test("a stale revision renders the confirmed id as a scalar that decodes back to it", () => {
+    const result = planQualityBar(contractPlan(GOAL_CONTRACT_SECTION, declarationsWith('"1.10 "', '"1.1"')));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.stale"]);
+    expect(result.violations[0]!.fix).toContain('goal_contract_confirmed_revision: "1.10 "');
+  });
+
   // see skills/mstar-artifacts/templates/plan.main.md - Each Goal Contract slot is an author prompt carrying
   // the existing TODO placeholder token, so an untouched slot can never be read as stated content.
   test.skipIf(CORPUS === null)("every untouched template Goal Contract slot refuses as a placeholder", () => {
@@ -1800,6 +1817,19 @@ describe("planQualityBar Goal Contract", () => {
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.heading"]);
     expect(result.violations[0]!.message).toContain('unexpected heading "### Priorities"');
     expect(result.violations[0]!.fix).toContain("remove");
+  });
+
+  // see skills/mstar-coding-behavior/references/comments.md - A Markdown ATX closing sequence is syntax,
+  // not heading text, so a closed spelling names the same section and part.
+  test("a duplicate Goal Contract section written with closing markers refuses naming the duplicate", () => {
+    const result = planQualityBar(contractPlan(`${GOAL_CONTRACT_SECTION}\n## Goal Contract ##\n`));
+    expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.duplicate"]);
+    expect(result.violations[0]!.message).toContain("duplicate ## Goal Contract section");
+  });
+
+  test("a part heading written with closing markers fills the same part", () => {
+    const section = GOAL_CONTRACT_SECTION.replace("### Non-goals", "### Non-goals ##");
+    expect(planQualityBar(contractPlan(section)).violations).toEqual([]);
   });
 
   test.each([

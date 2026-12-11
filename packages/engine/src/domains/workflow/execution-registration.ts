@@ -4,6 +4,7 @@ import {
   canonicalRegistrationIdentity,
   normalizeIterationPlanPaths,
   resolveRegistrationPlan,
+  validateRegistrationRequest,
   workflowEntryOf,
   type RegistrationReceipt,
   type RegistrationRequest,
@@ -28,6 +29,7 @@ import {
   type ExecutionToken,
   type ExecutionTransaction,
 } from "./execution-store.js";
+import type { StoreContext } from "../../kernel/contracts.js";
 import { selectSemanticFields, type SemanticSelection } from "../../kernel/recovery-intent.js";
 import { readExecution as withExecutionReadTransaction } from "../../kernel/uow.js";
 import { createHash } from "node:crypto";
@@ -129,6 +131,13 @@ export type RegistrationRetryLookup =
   | { kind: "conflict" }
   | { kind: "match"; receipt: RegistrationReceipt };
 
+/** see docs/specs/architecture/store-authority.md - The `data` of a stored receipt when that receipt is a registration's, or
+ * null for any other operation kind: a registration carries exactly its operation and workflow. */
+function registrationReceiptData(stored: unknown): Record<string, unknown> | null {
+  const data = isPlainObject(stored) && isPlainObject(stored.data) ? stored.data : null;
+  return data !== null && Object.keys(data).sort().join(",") === "operationId,workflowId" ? data : null;
+}
+
 export async function lookupRegistrationRetry(
   context: ExecutionContext,
   request: Omit<RegistrationRequest, "operationId"> & { operationId?: string },
@@ -143,10 +152,9 @@ export async function lookupRegistrationRetry(
     if (recorded === null) return { kind: "absent" };
     let stored: unknown;
     try { stored = JSON.parse(recorded.resultJson); } catch { return { kind: "absent" }; }
-    const data = isPlainObject(stored) && isPlainObject(stored.data) ? stored.data : null;
-    const registrationShaped = data !== null && Object.keys(data).sort().join(",") === "operationId,workflowId";
+    const data = registrationReceiptData(stored);
     // see docs/specs/architecture/store-authority.md — an id committed by a phase receipt is not this lookup's conflict: the phase route replays it.
-    if (!registrationShaped) return { kind: "absent" };
+    if (data === null) return { kind: "absent" };
     if (recorded.workflowId !== identity.workflow.workflowId || !hashes.includes(recorded.requestHash)) {
       return { kind: "conflict" };
     }
@@ -154,6 +162,32 @@ export async function lookupRegistrationRetry(
       return { kind: "conflict" };
     }
     return { kind: "match", receipt: { operationId: identity.operationId, workflowId: identity.workflow.workflowId } };
+  });
+}
+
+/** One registration's immutable intent: the actor and workflow its request fingerprint was committed over. */
+export type RegistrationIntent = { actor: string; workflow: RegistrationWorkflow };
+
+/**
+ * see docs/specs/architecture/store-authority.md - The registration intent a committed operation recorded, or null when
+ * the id is no registration or records none. A degraded retry rebuilds its request from THIS record: the live header can
+ * move through a supported anchor repair, so it is never the intent the receipt was committed under.
+ */
+export async function readRegistrationIntent(context: StoreContext, operationId: string): Promise<RegistrationIntent | null> {
+  return withExecutionReadTransaction(context, (tx) => {
+    const recorded = readCommittedOperationRow(tx, operationId);
+    if (recorded === null) return null;
+    let stored: unknown;
+    try { stored = JSON.parse(recorded.resultJson); } catch { return null; }
+    if (registrationReceiptData(stored) === null || !isPlainObject(stored)) return null;
+    const intent = stored.registration_intent;
+    if (!isPlainObject(intent)) return null;
+    try {
+      const validated = validateRegistrationRequest({ operationId, actor: intent.actor, workflow: intent.workflow });
+      return { actor: validated.actor, workflow: validated.workflow };
+    } catch {
+      return null;
+    }
   });
 }
 
@@ -303,7 +337,15 @@ export async function commitExecutionRegistration(
       workflowId: plan.workflowId,
       planId: null,
       now,
-      receipt: { data: result, token: executionRootTokenOf(tx), storeId: tx.storeId, epoch: tx.epoch },
+      // see docs/specs/architecture/store-authority.md - The receipt carries the intent it was committed under, so a
+      // retry after the documents are gone reconstructs that intent instead of the repairable live header.
+      receipt: {
+        data: result,
+        token: executionRootTokenOf(tx),
+        storeId: tx.storeId,
+        epoch: tx.epoch,
+        registration_intent: { actor: identity.actor, workflow: identity.workflow },
+      },
     });
     return result;
   });
