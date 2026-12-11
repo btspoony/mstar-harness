@@ -510,8 +510,9 @@ export function adoptionRecoveryText(
   if (stage === 'resume') {
     return 'The engine coordinator seat from the bind stays BOUND, but the durable execution binding slot was NOT written: ' +
       `the engine refused to resume this session reference (${causeCode}), so the resume re-bind that re-adopts is not available. ` +
-      'Recover the seat through the engine\'s own coordinator recovery: run `mstar workflow resume --recover --workflow <workflow-id> ' +
-      '--prior-session <session-id> --reason <text> --attestation <path> --expect <token> --operation <id>` ' +
+      'Recover the seat through the engine\'s own coordinator recovery: from a DISTINCT replacement coordinator session (never the ' +
+      '--prior-session caller, whose self-recovery is refused) run `mstar workflow resume --recover --workflow <workflow-id> ' +
+      '--prior-session <session-id> --reason <text> --attestation <path> --operation <id> --harness <path>` ' +
       '(both ids are carried in this refusal\'s `data.resumeRef`; use `--unowned=true` instead of `--prior-session` when the ' +
       'workflow records no coordinator row), then re-run the bind.'
   }
@@ -542,19 +543,15 @@ export type PostCommitAdoptionFailure =
  */
 export function postCommitAdoptionRefusal(failure: PostCommitAdoptionFailure): CommandEnvelope<never> {
   if (failure.kind === 'receipt-unrecognizable') {
-    // The engine bind committed, but its envelope carried no readable
-    // reference, so the durable slot cannot be written and the resume re-bind
-    // has nothing to carry. A plain re-execution bind is refused while the
-    // live holder exists — the engine's own coordinator recovery is the way
-    // out (it replaces the recorded holder after operator attestation).
     const workflow = failure.workflowId ?? '<workflow-id>'
     return adoptionRefusal(
       'binding.receipt-unrecognizable',
       'the workflow resume envelope carried no recognizable execution session reference — the execution binding was NOT adopted',
       'The engine coordinator seat from the bind stays BOUND (a live ACTIVE holder is never replaced by a bind), but the durable execution binding slot was NOT written: ' +
         'this build could not read the minted reference back out of the bind receipt. ' +
-        `Recover the seat through the engine's own coordinator recovery: run \`mstar workflow resume --recover --workflow ${workflow} ` +
-        `--prior-session ${failure.sessionId} --reason <text> --attestation <path> --expect <token> --operation <id>\` ` +
+        `Recover the seat through the engine's own coordinator recovery: from a DISTINCT replacement coordinator session (never the ` +
+        `--prior-session caller, whose self-recovery is refused) run \`mstar workflow resume --recover --workflow ${workflow} ` +
+        `--prior-session ${failure.sessionId} --reason <text> --attestation <path> --operation <id> --harness <path>\` ` +
         '(use `--unowned=true` instead of `--prior-session` when the workflow records no coordinator row), then re-run the bind.',
       { ...(failure.workflowId === undefined ? {} : { workflowId: failure.workflowId }) },
     )
@@ -571,8 +568,9 @@ export function postCommitAdoptionRefusal(failure: PostCommitAdoptionFailure): C
       'binding.no-harness',
       'the carrying session has no resolved control root or workspace — the execution binding was NOT adopted',
       'The engine coordinator seat from the bind stays BOUND, but the durable execution binding slot was NOT written: this adoption could not resolve the control root the shared bind committed in. ' +
-        `Recover the seat through the engine's own coordinator recovery: run \`mstar workflow resume --recover --workflow ${failure.ref.workflowId} ` +
-        `--prior-session ${failure.ref.sessionId} --reason <text> --attestation <path> --expect <token> --operation <id>\` ` +
+        `Recover the seat through the engine's own coordinator recovery: from a DISTINCT replacement coordinator session (never the ` +
+        `--prior-session caller, whose self-recovery is refused) run \`mstar workflow resume --recover --workflow ${failure.ref.workflowId} ` +
+        `--prior-session ${failure.ref.sessionId} --reason <text> --attestation <path> --operation <id> --harness <path>\` ` +
         '(use `--unowned=true` instead of `--prior-session` when the workflow records no coordinator row), then re-run the bind.',
       { ref: failure.ref, workflowId: failure.ref.workflowId },
     )
@@ -637,6 +635,9 @@ async function adoptNativeExecutionBinding(
   // adopted and the token-free envelope surfaces unchanged.
   // see packages/commands/src/families/execution-entries.ts
   if (mode === "recover" || mode === "adopt") return envelope
+  // see packages/commands/src/families/execution-entries.ts (replayedTransition) — a retry replays the committed transition.
+  const replay = replayedTransitionOf(envelope)
+  if (replay !== undefined) return adoptReplayedBinding(envelope, input, exec)
   // `exec.agent.id` is guaranteed by `invocationContextOf` (it throws before
   // any admission without one); every refusal below names the holder it is
   // actually leaving bound.
@@ -724,6 +725,96 @@ async function adoptNativeExecutionBinding(
     })
   }
   return envelope
+}
+
+function replayedTransitionOf(envelope: CommandEnvelope): Record<string, unknown> | undefined {
+  if (envelope.status !== 'ok') return undefined
+  const data = (envelope as { data?: unknown }).data
+  const record = typeof data === 'object' && data !== null ? (data as Record<string, unknown>) : undefined
+  const steps = record !== undefined && typeof record.steps === 'object' && record.steps !== null
+    ? (record.steps as Record<string, unknown>)
+    : undefined
+  const replayed = steps?.replayedTransition
+  return typeof replayed === 'object' && replayed !== null ? (replayed as Record<string, unknown>) : undefined
+}
+
+/**
+ * A REPLAYED resume already bound the caller: the engine replayed a committed
+ * transition instead of minting a second bind receipt, so success requires the
+ * durable slot to already name this workflow and caller. A missing slot is not
+ * a failure of this replay — retrying the same native bind WITHOUT `--reason`
+ * reaches the ordinary bind-replay arm, which carries the real engine receipt
+ * and adopts it.
+ *
+ * see packages/commands/src/families/execution-entries.ts (replayedTransition)
+ */
+async function adoptReplayedBinding(
+  envelope: CommandEnvelope,
+  input: Record<string, unknown>,
+  exec: ToolExecution,
+): Promise<CommandEnvelope> {
+  const sessionId = callerSessionIdOf(exec)
+  const cwd = sessionCwdOf(exec.agent)
+  const callHarness = typeof input.harness === 'string' && input.harness.trim() !== '' ? input.harness : undefined
+  let harnessDir: string | null = null
+  try {
+    harnessDir = cwd === undefined ? null : resolveProcessHarnessDir(cwd, callHarness)
+  } catch {
+    harnessDir = null
+  }
+  if (harnessDir === null || cwd === undefined) {
+    return adoptionRefusal(
+      'binding.replay-unresolved',
+      'the resumed transition replayed, but this adoption could not resolve the control root — the execution binding was NOT adopted',
+      'Retry the same native bind for this workflow WITHOUT --reason; the engine replays the bind receipt and the adoption writes the slot.',
+      {},
+    )
+  }
+  const existing = readDshSessionBinding({ harnessDir }, sessionId, cwd)
+  if (existing.kind === 'unavailable') {
+    return adoptionRefusal(
+      'binding.replay-unresolved',
+      'the resumed transition replayed, but the durable selection is recorded under another workspace — the execution binding was NOT adopted',
+      `Retry the same native bind WITHOUT --reason from the RECORDED workspace \`data.recordedCwd\` (${existing.recordedCwd ?? '<recorded-workspace>'}); the engine replays the bind receipt and the adoption writes the slot.`,
+      existing.recordedCwd === undefined ? {} : { recordedCwd: existing.recordedCwd },
+    )
+  }
+  const expected = bindWorkflowIdOf(input) ?? replayedWorkflowIdOf(envelope)
+  const slot = decodeStoredBinding(existing.binding?.executionBinding)
+  if (slot !== undefined) {
+    return expected !== undefined && slot.session.sessionId === sessionId && slot.session.workflowId === expected
+      ? envelope
+      : adoptionRefusal(
+        'binding.replay-workflow-mismatch',
+        `the replayed transition names ${expected ?? '<unresolved-workflow>'}, but the durable execution binding records ${slot.session.workflowId} for this session — the replay is not this binding`,
+        'Retry the same native bind for the workflow this session adopted, or clear the durable binding first with mstar_execution_clear.',
+        { ref: slot.session, ...(expected === undefined ? {} : { workflowId: expected }), harness: harnessDir },
+      )
+  }
+  const workflow = expected ?? '<workflow-id>'
+  return adoptionRefusal(
+    'binding.replay-slot-absent',
+    'the resumed transition replayed, but no durable execution binding is recorded for this session — the execution binding was NOT adopted',
+    `Retry the same native bind for ${workflow} WITHOUT --reason: the engine replays the bind receipt, and that ordinary adoption writes the slot.`,
+    { workflowId: workflow, harness: harnessDir },
+  )
+}
+
+function replayedWorkflowIdOf(envelope: CommandEnvelope): string | undefined {
+  const data = (envelope as { data?: unknown }).data
+  const record = typeof data === 'object' && data !== null ? (data as Record<string, unknown>) : undefined
+  const candidate = record?.workflowId
+  return typeof candidate === 'string' && candidate !== '' ? candidate : undefined
+}
+
+function decodeStoredBinding(raw: string | null | undefined): { session: ExecutionSessionRef } | undefined {
+  if (typeof raw !== 'string' || raw.trim() === '') return undefined
+  try {
+    const parsed = JSON.parse(raw) as { session?: ExecutionSessionRef }
+    return parsed.session === undefined ? undefined : { session: parsed.session }
+  } catch {
+    return undefined
+  }
 }
 
 /** Build the native tool for one shared command definition. */

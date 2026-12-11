@@ -372,12 +372,17 @@ describe("mstar issue — the retired commands refuse with the migration path (G
     const payloadPath = join(fixture.root, "register.json");
     writeJson(payloadPath, { entries: {} });
 
-    const retiredKind = runCli(
-      ["persist", "residuals", "--key", PROJECT_ID, "--file", payloadPath],
-      fixture.root,
-    );
-    expect(retiredKind.exitCode).toBe(2);
-    expect(jsonOf(retiredKind).code).toBe("command.invalid-input");
+    for (const argv of [
+      ["persist", "write", "residuals", "--key", PROJECT_ID, "--file", payloadPath],
+      ["persist", "get", "residuals", "--key", "example"],
+      ["persist", "list", "residuals"],
+      ["persist", "delete", "residuals", "--key", "example"],
+    ]) {
+      const refused = runCli(argv, fixture.root);
+      expect(`${argv.join(" ")} -> ${refused.exitCode}`).toBe(`${argv.join(" ")} -> 2`);
+      expect(jsonOf(refused).code).toBe("command.invalid-input");
+      expect(JSON.stringify(jsonOf(refused).details)).toContain("kind");
+    }
 
     const alias = runCli(
       ["persist", "json", "--key", fixture.registerPath, "--file", payloadPath],

@@ -83,9 +83,6 @@ async function resolveStore(storeFlag: string | undefined, root: string | null):
 function parseKind(kind: unknown, command: string): PersistKind | CommandEnvelope<never> {
   const parsed = kindSchema.safeParse(kind);
   if (parsed.success) return parsed.data;
-  if (kind === "residuals") {
-    return refusalEnvelope({ command: command, status: "refused", code: "persist.kind-retired", exitCode: 1, message: "persist residuals is retired; the issue store is the only findings authority", recovery: "The issue store is the sole findings authority; inspect registered findings with mstar issue list before using an issue lifecycle operation." });
-  }
   return refusalEnvelope({ command: command, status: "usage", code: "command.invalid-input", exitCode: 2, message: "kind must be review or json" });
 }
 

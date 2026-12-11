@@ -157,24 +157,23 @@ describe("mstar persist — FsStore round-trip in a fixed <git root>/.mstar harn
   // Dispositions (issue #428): the status/snapshot persist faces are retired
   // with the pre-activation file route. Protected coordination documents are
   // written only through the engine's lifecycle producers (asserted in the
-  // ACTIVE execution suites), and the validated status document is no longer a
-  // persist kind. The retired residuals alias refusal below stays asserted.
-  test("issue authority: the retired residuals kind refuses with the migration path and writes no register", () => {
+  test("issue authority: the retired residuals kind is refused at admission on every face and writes no register", () => {
     withTempDir((dir) => {
       const payloadFile = writePayload(dir, "payload.json", REGISTER_PAYLOAD);
       const put = runCli(["persist", "write", "residuals", "--key", "proj-1", "--file", payloadFile], {
         ...harnessOpts(dir),
       });
-      expect(put.exitCode).toBe(1);
-      expect(message(put)).toContain("residuals is retired");
-      expect(message(put)).toContain("issue store is the only findings authority");
+      expectUsageDiagnostic(put, "kind");
       expect(existsSync(join(dir, "projects", "proj-1", "residuals.json"))).toBe(false);
       expect(existsSync(join(dir, "projects"))).toBe(false);
 
-      // The read/delete faces refuse the same way — the kind has no authority.
-      const get = runCli(["persist", "get", "residuals", "--key", "proj-1"], harnessOpts(dir));
-      expect(get.exitCode).toBe(1);
-      expect(message(get)).toContain("residuals is retired");
+      for (const argv of [
+        ["persist", "get", "residuals", "--key", "proj-1"],
+        ["persist", "list", "residuals"],
+        ["persist", "delete", "residuals", "--key", "proj-1"],
+      ]) {
+        expectUsageDiagnostic(runCli(argv, harnessOpts(dir)), "kind");
+      }
     });
   });
 
@@ -260,19 +259,15 @@ describe("mstar persist — validators run before put", () => {
     });
   });
 
-  test("issue authority: the retired residuals kind is refused before any payload is read (exit 1)", () => {
+  test("issue authority: the retired residuals kind is refused at admission before any payload is read", () => {
     withTempDir((dir) => {
       const payloadFile = writePayload(dir, "bad-residuals.json", { nope: 1 });
-      const r = runCli(["persist", "write", "residuals", "--key", "proj-1", "--file", payloadFile], harnessOpts(dir),);
-      expect(r.exitCode).toBe(1);
-      expect(message(r)).toContain("residuals is retired");
+      expectUsageDiagnostic(runCli(["persist", "write", "residuals", "--key", "proj-1", "--file", payloadFile], harnessOpts(dir)), "kind");
       expect(existsSync(join(dir, "projects", "proj-1", "residuals.json"))).toBe(false);
-      // Retirement precedes the payload read: a missing file changes nothing.
       const missing = runCli(["persist", "write", "residuals", "--key", "proj-1", "--file", join(dir, "absent.json")], {
         ...harnessOpts(dir),
       });
-      expect(missing.exitCode).toBe(1);
-      expect(message(missing)).toContain("residuals is retired");
+      expectUsageDiagnostic(missing, "kind");
       expect(message(missing)).not.toContain("payload file not found");
     });
   });
@@ -431,13 +426,8 @@ describe("mstar persist — usage errors", () => {
   test("unknown kind → usage, exit 2", () => {
     withTempDir((dir) => {
       const payloadFile = writePayload(dir, "payload.json", { a: 1 });
-      const put = runCli(["persist", "write", "bogus", "--key", "k", "--file", payloadFile], harnessOpts(dir));
-      expect(put.exitCode).toBe(2);
-      expect(message(put)).toContain("kind must be review or json");
-
-      const get = runCli(["persist", "get", "bogus", "--key", "k"], harnessOpts(dir));
-      expect(get.exitCode).toBe(2);
-      expect(message(get)).toContain("kind must be review or json");
+      expectUsageDiagnostic(runCli(["persist", "write", "bogus", "--key", "k", "--file", payloadFile], harnessOpts(dir)), "kind");
+      expectUsageDiagnostic(runCli(["persist", "get", "bogus", "--key", "k"], harnessOpts(dir)), "kind");
     });
   });
 
@@ -659,9 +649,7 @@ describe("mstar persist list — D4/D5 enumeration face", () => {
 
   test("unknown kind → usage, exit 2", () => {
     withTempDir((dir) => {
-      const list = runCli(["persist", "list", "bogus"], harnessOpts(dir));
-      expect(list.exitCode).toBe(2);
-      expect(message(list)).toContain("kind must be review or json");
+      expectUsageDiagnostic(runCli(["persist", "list", "bogus"], harnessOpts(dir)), "kind");
     });
   });
 
@@ -799,9 +787,7 @@ describe("mstar persist get --validate + persist delete — D1/D2 faces", () => 
 
   test("delete with an unknown kind → usage error exit 2 (D5)", () => {
     withTempDir((dir) => {
-      const del = runCli(["persist", "delete", "bogus", "--key", "x"], harnessOpts(dir));
-      expect(del.exitCode).toBe(2);
-      expect(message(del)).toContain("kind must be review or json");
+      expectUsageDiagnostic(runCli(["persist", "delete", "bogus", "--key", "x"], harnessOpts(dir)), "kind");
     });
   });
 

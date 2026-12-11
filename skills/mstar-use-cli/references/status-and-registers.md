@@ -45,7 +45,7 @@ A third legacy document still exists — the project register `{PROJECT_DIR}/<pr
 
 **Active file-route guard first** — raw root/snapshot/session-file writes and deletes refuse `execution.direct-write-refused`; reads refuse `execution.consumer-not-ready`, including canonical generic-file aliases. Do not retry via `persist json`; use the public verb.
 
-**Unconditionally retired** — `residuals` kind refuses `persist.kind-retired`; project residual registers are migration history, not a live persist read/write surface. The root/snapshot file kinds are outside the persist surface entirely — it accepts `review` and `json` only. Open findings use issue verbs.
+**Unconditionally retired** — the `residuals` kind is not an input of `mstar persist` at all, so the parser-level admission refuses it with exit `2`, `command.invalid-input`; project residual registers are migration history, not a live persist read/write surface. The root/snapshot file kinds are outside the persist surface entirely — it accepts `review` and `json` only. Open findings use issue verbs.
 
 **Unprotected** — the review envelope kind and unrelated generic files. They keep the ordinary put / get / list / delete contract, delete is an idempotent no-op when absent, and there is no confirmation prompt. A review envelope is not a coordination document: its schema and validation belong to the review workflow's owning skill; the store face only persists and reads it.
 
