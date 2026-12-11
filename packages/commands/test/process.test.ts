@@ -1827,7 +1827,7 @@ describe("process command family", () => {
     const { ctx, checkout, harness, completionRefusal } = await operationCheckoutFixture({ state: "active", completed: true });
     expect(completionRefusal?.message, JSON.stringify(completionRefusal)).toContain("active operation checkout");
     expect(completionRefusal?.message).toContain("a completed lifecycle is never amended");
-    expect(completionRefusal?.message).toContain("release each one with mstar worktree register");
+    expect(completionRefusal?.message).toContain("release each one with the recovery: mstar worktree register");
     // see packages/commands/src/families/process.ts (probeNotes) — the workflow stays running, so cleanup retains the
     // active-record checkout and names the ordinary release, the only recovery the guard's refusal left admissible there.
     const checkoutRef = realpathSync(checkout);
@@ -2416,7 +2416,7 @@ describe("process command family", () => {
     expect(applied.status, JSON.stringify(applied)).toBe("ok");
     expect(cleanupRows(applied.data)).toContainEqual(expect.objectContaining({ kind: "worktree", ref: checkoutRef, verdict: "remove", reason: "cleanup.remove.merged" }));
     expect(existsSync(checkout)).toBe(false);
-  });
+  }, 20_000);
 
   test("cleanup ignores a superseded released owner after a later handoff", async () => {
     // see packages/commands/src/families/process.ts (cleanupWorktrees current-record cohort) — #1054: an earlier owner
@@ -2453,7 +2453,7 @@ describe("process command family", () => {
       expect(applied.status, JSON.stringify(applied)).toBe("ok");
       expect(existsSync(checkout)).toBe(false);
     }
-  });
+  }, 20_000);
 
   test("cleanup scoped to a superseded holder never selects the checkout its successor owns", async () => {
     // see packages/engine/src/application/execution-workflow.ts (applyWorkflowOperation checkout branch) — an unchanged

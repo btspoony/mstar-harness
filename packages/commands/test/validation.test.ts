@@ -270,7 +270,7 @@ describe("validation command family", () => {
     const withL2 = await definition("worktree.verify").execute({ controlClean: true, l2: true }, context(cwd));
     expect(withL2).toMatchObject({ status: "usage", exitCode: 2 });
     expect(withL2.message).toContain("--l2");
-    expect(withL2.message).toContain("separate");
+    expect(withL2.message).toContain("accepts one mode");
     const withTracks = await definition("worktree.verify").execute({ controlClean: true, tracks: [{ worktreePath: cwd, workingBranch: "main" }] }, context(cwd));
     expect(withTracks).toMatchObject({ status: "usage", exitCode: 2 });
     expect(withTracks.message).toContain("--tracks");
