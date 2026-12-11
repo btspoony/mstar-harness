@@ -649,6 +649,11 @@ export function resolveCliSessionIdentity(
  */
 const COORDINATOR_SEAT_ROUTES: Record<string, true> = {
   "workflow.register": true,
+  "workflow.resume": true,
+  "workflow.close": true,
+  "workflow.cleanup": true,
+  "plan.run": true,
+  "plan.done": true,
   "workflow.evidence": true,
   "workflow.phase": true,
   "workflow.lifecycle": true,

@@ -39,7 +39,7 @@ const evidencePayloadSchema = z.record(z.string(), z.unknown());
 const EVIDENCE_PATH_DESCRIPTION =
   "Absolute path to an existing evidence file inside the plan area ({PLAN_DIR} or {SDD_DIR}/<plan-id>); " +
   "a relative path, a missing file or a path outside the plan area is refused with the offending field. Inspect the plan scope with mstar plan show.";
-const completionEvidenceSchema = z.object({
+export const completionEvidenceSchema = z.object({
   source_sha: z.string().min(1).optional(),
   review_base: z.string().min(1).optional(),
   review_head: z.string().min(1).optional(),
@@ -619,7 +619,7 @@ function fileOperation(id: string, input: PlanInput): PlanCoordinationOperation 
       throw new PlanInputError(`unsupported plan operation ${id}`);
   }
 }
-async function execute(id: string, input: PlanInput, context: InvocationContext): Promise<CommandEnvelope<unknown>> {
+export async function executePlan(id: string, input: PlanInput, context: InvocationContext): Promise<CommandEnvelope<unknown>> {
   const call: Call = { context, input };
   try {
     // see packages/engine/src/application/execution-coordination.ts (protectionEdit) — the keep-claim edit belongs to
@@ -920,7 +920,7 @@ export function getPlanCommandDefinitions(): readonly CommandDefinition[] {
         : verb === "prepare"
           ? "Prepare ordinary revisable plan execution configuration: source worktree/branch, acceptance gate and findings cleanup for one plan row; --protect-worktree-path and --unprotect-worktree-path edit that row's cleanup keep-claim in a call of their own."
           : `Coordinator plan ${verb} operation; the engine enforces workflow/plan addressing, state and concurrency guards.`,
-      execute: (input, context) => execute(id, input, context),
+      execute: (input, context) => executePlan(id, input, context),
     });
   });
 }

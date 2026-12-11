@@ -39,7 +39,7 @@ function leafSeatRefusal(command: string): CommandEnvelope<never> {
  * different commands.
  * see packages/commands/src/coordinator-seat.ts (isSeatDefinition)
  */
-function seatDefinitions(
+export function seatDefinitions(
   definitions: readonly CommandDefinition[],
   seat: McpSeat | undefined,
 ): readonly CommandDefinition[] {

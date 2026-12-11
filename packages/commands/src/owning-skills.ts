@@ -41,6 +41,9 @@ const FAMILY_OWNING_SKILL: Readonly<Record<string, string>> = {
 /** Command overrides where one command visibly belongs to one skill inside a multi-owner family. */
 const COMMAND_OWNING_SKILL: Readonly<Record<string, string>> = {
   "plan.show": "mstar-artifacts",
+  "plan.run": "mstar-artifacts",
+  "plan.status": "mstar-artifacts",
+  "plan.done": "mstar-artifacts",
   "plan.bind": "mstar-iteration",
   "plan.prepare": "mstar-artifacts",
   "plan.progress": "mstar-sdd",
